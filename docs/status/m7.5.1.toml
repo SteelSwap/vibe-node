@@ -1,0 +1,22 @@
+module = "m7.5.1"
+vnode = "VNODE-443"
+pr = 248
+state = "verified"
+closes = ["PLU-6"]
+summary = "Untyped Plutus Core AST, DefaultUni and the strict, iterative flat decoder and encoder (UntypedPlutusCore.Core.Type, UntypedPlutusCore.Core.Instance.Flat decodeProgram with its constant/builtin/constr check hooks, PlutusCore.Default.Universe, PlutusCore.Flat.Decoder, PlutusCore.FlatInstances, PlutusCore.Default.Builtins 7-bit builtin tags, PlutusCore.Flat.Filler and the strictDecoder end check of PlutusCore.Flat.Decoder.Run) live in the uplc fork (uplc.flat_decoder, uplc.flat_encoder, uplc.universe, uplc.value, uplc.ast), ported from vibe #183 under Elder's MIT grant and pinned at f334fd9. Vibe reaches them only through vibe.cardano.core_types (unflatten, ScriptDecodeError). No trailing bits or bytes after the final padding, constr tags above 2^64-1 rejected, no Python recursion at any depth. Module 5.7 re-verifies the CBOR wrapping layer."
+
+[[evidence]]
+label = "1087 malformed and edge-case flat programs (appended bytes, padding bit flips, apply-50k, delay-200k, constr-30k-deep, constr tag 2^64) accepted or rejected as uplc 1.71.0.0 answered"
+url = "https://github.com/theeldermillenial/uplc/blob/f334fd9581bf68b40b77223f448cafbee077486a/tests/test_flat_mutations.py"
+
+[[evidence]]
+label = "frozen uplc 1.71.0.0 answers for the flat mutation corpus (1087 cases)"
+url = "https://github.com/theeldermillenial/uplc/blob/f334fd9581bf68b40b77223f448cafbee077486a/tests/golden/flat_mutations.golden.json"
+
+[[evidence]]
+label = "plutus-conformance 1.71 flat and flat_expected tiers: every .flat decodes alpha-equivalent to its .uplc and re-encodes byte-identically"
+url = "https://github.com/theeldermillenial/uplc/blob/f334fd9581bf68b40b77223f448cafbee077486a/tests/test_plutus_conformance.py"
+
+[[evidence]]
+label = "decodeProgram check hooks (constant, builtin, constr)"
+url = "https://github.com/theeldermillenial/uplc/blob/f334fd9581bf68b40b77223f448cafbee077486a/tests/test_flat_hooks.py"

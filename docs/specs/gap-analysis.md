@@ -157,7 +157,37 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Haskell does:** cardano-protocol 0.2.0.3 decodes `HeaderBody` and `HeaderRaw` with the `RecD` coder below version 12 (`vendor/cardano-ledger-protocol/libs/cardano-protocol/src/Cardano/Protocol/Praos/BlockHeader.hs:207-248`). `decodeCount (RecD cn) n = decodeRecordNamed "RecD" (const n) (pure (n, cn))` (`vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Coders.hs:482`) runs the list-length check around a decoder that reads no fields, so an indefinite-length list fails with "Excess terms in array" and a wrong definite length fails with a size mismatch. From version 12 `decodeRecordNamed` wraps the field decoders, so indefinite-length lists are accepted; wrong lengths are still rejected. The node decodes every era's headers at that era's `eraProtVerLow` (`eraDecoder`, `vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Block.hs:319-327`): 7 for Babbage, 9 for Conway, 12 for Dijkstra (`vendor/cardano-ledger/libs/cardano-ledger-core/internal/Cardano/Ledger/Internal/Definition/Era.hs:124,132,140`).
 **Delta:** On Babbage and Conway chains Haskell rejects indefinite-length header and header-body lists that the CDDL allows; on Dijkstra it accepts them. Headers with 9 or 11 body fields, or 3 header elements, are rejected in every version.
 **Implications:** vibe-node's header decoder must reject indefinite-length header lists at decoder versions below 12 and accept them from 12, and must pick the version from the era tag (`eraProtVerLow`), not from the protocol version in the header.
-**Discovered during:** M7.0.8 (ledger oracle), verified with the oracle against the Conway example header at decoder versions 9 to 12 (`tests/conformance/test_ledger_oracle_decode.py::test_praos_header_list_length`).
+**Discovered during:** M7.0.8 (ledger oracle), verified with the oracle against the Conway example header at decoder versions 9 to 12 (`tests/conformance/test_ledger_oracle_decode.py::test_praos_header_list_length`). Confirmed for vibe's decoder in M7.1.5 (praos-headers): the 11.2.4 oracle's verdict and failure offset on 132 crafted rows at versions 7, 9 and 12 (`packages/vibe-cardano/tests/protocol/golden/praos_header.oracle.jsonl`) show that `RecD` matches the length at the list header, before any field, and that the OCert and the protocol version inside the body, being `CBORGroup`s (`groupRecord`), accept an indefinite list at every version. `vibe.cardano.protocol.praos.header` gives the same verdict and offset on every row.
+
+### Serialization — a Praos header's VRF output length is not checked below version 12
+
+**Spec reference:** Conway CDDL `vrf_cert = [bytes, bytes .size 80]` (`vendor/cardano-ledger/eras/conway/impl/cddl/data/conway.cddl:86`)
+**Era:** Babbage, Conway (every `CertifiedVRF` decoded below version 12)
+**Spec says:** the VRF output is `bytes` of any length; the proof is 80 bytes.
+**Haskell does:** `DecCBOR (OutputVRF v)` reads a byte array and checks `sizeOutputVRF` (64 bytes for `PraosVRF`) only from version 12; below 12 `CertifiedVRF` is `enforceSize "CertifiedVRF" 2` (a definite list only) and the output may have any length. The proof is always `decodeFixedSized` (80 bytes) (`vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/DecCBOR.hs:627-652`).
+**Delta:** the CDDL and Haskell agree below version 12; from 12 Haskell requires 64 bytes, which the CDDL does not say. The 11.2.4 oracle accepts a header with a 63- or 65-byte VRF output at versions 7 and 9 and rejects it at 12 (rows `preview/vrf_output_63`, `preview/vrf_output_65`). Such a header fails later, in header validation: its proof does not hash to that output.
+**Implications:** `CertifiedVRF.decode` (`vibe.cardano.crypto.vrf`) copies the version gate. It must not reject a wrong-length output at decode time below 12, or vibe would close a connection where Haskell only rejects the header in validation (module m7.3.9).
+**Discovered during:** M7.1.5 (praos-headers), oracle table above.
+
+### Serialization — a header's protocol major version may be 13
+
+**Spec reference:** Conway CDDL `protocol_version = [major_protocol_version, uint .size 4]`, `major_protocol_version = 0 .. 12` (`conway.cddl:103-105`)
+**Era:** Babbage, Conway (Praos headers)
+**Spec says:** the major version is at most 12.
+**Haskell does:** the major is a `Version`, decoded by `decodeVersion = decodeWord32 >>= mkVersion32` (`vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Decoder.hs:452-454`), which accepts `[MinVersion, MaxVersion]` = `[0, 13]` (`Version.hs:59-63`): 13 decodes, 14 fails with "Unsupported version value: 14".
+**Delta:** one value the CDDL excludes and the decoder accepts (oracle rows `preview/protver_major_13`, `preview/protver_major_14`). Whether such a header is valid is decided later, by the `ObsoleteNode` envelope check against `MaxMajorProtVer` (module m7.3.8).
+**Implications:** the header decoder uses `decode_version`, not the CDDL range.
+**Discovered during:** M7.1.5 (praos-headers), oracle table above.
+
+### Serialization — a header's hash and its KES message are different bytes
+
+**Spec reference:** Shelley formal spec, `bhHash` and the `OCERT` rule (`V^KES_{vk_hot}(serialised{bhb})`); Babbage and Conway CDDL `header`
+**Era:** Shelley onward (Praos and TPraos headers)
+**Spec says:** the header hash is the hash of the serialised header and the KES signature is over the serialised header body, as if each value had one serialisation.
+**Haskell does:** `Header` is a `MemoBytes` (`vendor/cardano-ledger-protocol/libs/cardano-protocol/src/Cardano/Protocol/Praos/BlockHeader.hs:143-175`): `headerHash` is Blake2b-256 of the bytes the header was received in. The KES message is `getSignableRepresentation hb = serialize' (pvMajor (hbProtVer hb)) hb` (`:118-122`), a fresh, canonical encoding of the decoded body.
+**Delta:** for a header written non-canonically (a wider integer head, an indefinite CBOR group) the two differ: the hash covers the bytes as written, the KES check covers the canonical body. The oracle accepts such headers and hashes their original bytes (rows `preview/*_wide`, `preview/ocert_indef`, `preview/protver_indef`); the pool's real KES signature still verifies over vibe's re-encoding of each (`packages/vibe-cardano/tests/protocol/praos/test_header_oracle.py::test_kes_message_is_the_canonical_body`).
+**Implications:** never hash a re-encoded header (SER-1, SER-2) and never KES-verify the received body slice: `header_hash` reads the memoized bytes, `signable_representation` re-encodes.
+**Discovered during:** M7.1.5 (praos-headers).
 
 ### Storage — the disk CDDLs have drifted from the Haskell encoders
 
@@ -256,8 +286,9 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Era:** Alonzo
 **Spec says:** the Alonzo genesis supplies the protocol parameters the Alonzo spec adds (`coinsPerUTxOWord`, `prices`, the cost models, ...); the specs define no file format.
 **Haskell does:** `eitherDecodeFileStrict "golden/mainnet-alonzo-genesis.json"` as `AlonzoGenesis`, then `` deserialized `shouldBe` Right expectedGenesis ``: every field is compared, including `CoinPerWord 34482`, the prices 0.0577 / 0.0000721 and the full PlutusV1 cost model.
-**Delta:** vibe's case (`alonzo-suite/mainnet-alonzo-genesis.json`, check mode `decode`) passes on a successful decode, so a misread cost model or price would pass.
-**Implications:** none today: the case is a strict xfail (`MissingCodecError`, owner `m7.4.18-genesis-initial-state`). Deepen later: port `expectedGenesis` and compare.
+**Delta:** none since M7.4.18. vibe's adapter (`tests/conformance/golden/golden_adapters/genesis.py`) decodes the file and compares the value with `expectedGenesis`, ported field by field with the 166 `expectedPParams` (`tests/conformance/genesis_examples.py`). Before M7.4.18 the case (check mode `decode`) passed on a successful decode alone.
+**Implications:** none: the case passes, and a misread cost model or price fails it.
+**Status:** closed (M7.4.18); kept as the record of the deepened check.
 **Discovered during:** M7.0.4b (golden follow-up), the review of the decode-only goldens.
 
 ### Conformance — the Alonzo node-issue-4228 block is decoded but its minimum fee is not checked
@@ -276,8 +307,9 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Era:** Shelley
 **Spec says:** the specs define no genesis file format.
 **Haskell does:** `goldenTestJSON exampleShelleyGenesis "test/Golden/ShelleyGenesis"` encodes the example to JSON and decodes it back as `ShelleyGenesis` (:53-55), decodes the file (:56), and asserts the two values are equal (`val @?= expected`, :57). That checks the file's decode and the example's `ToJSON`.
-**Delta:** vibe's case (`shelley-suite/ShelleyGenesis`, check mode `decode`) passes on a successful decode and compares nothing.
-**Implications:** none today: the case is a strict xfail (`MissingCodecError`, owner `m7.4.18-genesis-initial-state`). Deepen later: port `exampleShelleyGenesis` and compare the decoded file with it.
+**Delta:** since M7.4.18 vibe's adapter decodes the file and compares the value with `exampleShelleyGenesis`, ported in `tests/conformance/genesis_examples.py`. The values Haskell derives from key seeds (pool id, VRF hash, reward account, owner) are copied from the same module's `expectedTokens` (:79-175), not from the file under test. One difference remains. Haskell compares the file with the decoded `toJSON` of the example. vibe has no `ToJSON` for `ShelleyGenesis`, so it compares the file with the example itself. The two checks agree whenever `toJSON` then `parseJSON` gives back the example, which is what the Haskell golden asserts. The example's `ToJSON` is not checked.
+**Implications:** none for decoding: the case passes, and any misread field fails it. Port `ToJSON` when vibe needs to write genesis files.
+**Status:** closed for the decode (M7.4.18); `ToJSON` not ported.
 **Discovered during:** M7.0.4b (golden follow-up), the review of the decode-only goldens.
 
 ### Conformance — the ledger translations goldens are round-tripped but the TxInfo is not recomputed
@@ -290,14 +322,24 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Implications:** none today: the three cases are strict xfails (`MissingCodecError`; owners `m7.5.11-txinfo-alonzo-babbage-eras` and `m7.5.9b-txinfo-conway-v3`). Deepen later, as the decode-only gaps: once vibe can decode the instances, compute each TxInfo with vibe's translation and compare it with the stored result. The Dijkstra `translations.cbor` is read by no Haskell test at the pin, so it is skipped (`UNREAD`), not divergent.
 **Discovered during:** M7.0.4b adversarial review, comparing each kind's check with the Haskell test that reads its files.
 
+### Conformance — the gen-header vectors compare the PraosValidationErr constructor, not its fields
+
+**Spec reference:** none (a test tool). Haskell: ouroboros-consensus 5.5.0.0 `ouroboros-consensus-cardano/src/unstable-cardano-tools/Cardano/Tools/Headers.hs:80-86` (`validate`), `ouroboros-consensus-protocol/src/unstable-protocol-testlib/Test/Ouroboros/Consensus/Protocol/Praos/Header.hs:240-260` (`expectedError`), `ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:345-383` (`PraosValidationErr`), all under `vendor/ouroboros-consensus` at 88ae3dbc.
+**Era:** Babbage, Conway (Praos headers)
+**Spec says:** nothing about these vectors.
+**Haskell does:** each `PraosValidationErr` constructor carries the values that failed (`KESBeforeStartOCERT` the certificate's start period and the current one, `CounterTooSmallOCERT` the last and current counters, `InvalidKesSignatureOCERT` the periods, evolutions and the KES error text, ...). gen-header's `validate` runs `doValidateKESSignature` then `doValidateVRFSignature` and answers `Valid m` when the error matches `expectedError m`. Each case of `expectedError` is a record wildcard on one constructor (`KESBeforeStartOCERT{} -> True`), so any field values pass. Only an unexpected error prints its fields (`Invalid m (show err)`).
+**Delta:** the m7.0.10c vectors record, per mutated header, the constructor Haskell rejected it with, never the error's fields. A vibe-node error with the right constructor but a wrong period, counter or message would match them.
+**Implications:** module 3.9 (M7.3.9, Praos header validation) compares constructors only from these vectors; checking the fields would need other evidence. Elder accepted this on 2026-12-23 and asked for no field exporter.
+**Discovered during:** M7.0.10c (Haskell's gen-header in the ledger oracle), the review of what `validate`'s `Valid` verdict proves.
+
 ### Conformance — round-trip goldens are re-encoded but the decoded value is not compared with the Haskell example
 
 **Spec reference:** none (test methodology). Haskell, at the 11.2.4 pins: cardano-ledger (8af7a3a9) `libs/cardano-ledger-binary/testlib/Test/Cardano/Ledger/Binary/Golden.hs:179-200` (`cborGoldenSpec`) and `:204-225` (`cborAnnGoldenSpec`), `RoundTrip.hs:214-228` and `:254-264`; `libs/cardano-ledger-core/testlib/Test/Cardano/Ledger/Common.hs:224-257` (`aesonGoldenSpec`, `roundTripAesonProperty`); `libs/cardano-ledger-binary/testlib/Test/Cardano/Ledger/Binary/Vintage/Helpers/GoldenRoundTrip.hs:141-155` and cardano-base (c42ce806) `cardano-binary/testlib/Test/Cardano/Binary/Helpers/GoldenRoundTrip.hs:139-153` (`goldenTestExplicit`, behind the Byron `goldenTestCBOR`).
 **Era:** all (Byron, Shelley to Conway, Dijkstra and Leios goldens)
 **Spec says:** nothing: the specs define the encodings, not how a golden test checks them.
 **Haskell does:** these helpers check two things. The file must equal the encoding of the Haskell example, and decoding must give the example back: `` tDecoded `shouldBe` t `` (RoundTrip.hs:228, :264, after the `Golden` check of `goldenForEncCBOR`/`goldenForToCBOR`), `` produced `shouldBeExpr` expected `` (Common.hs:257), `fmap decode target === Just (Right x)` (Vintage GoldenRoundTrip.hs:155, cardano-base :153). The CBOR ledger helpers decode the example's encoding, which the first check makes equal to the file, and `aesonGoldenSpec` parses the example's `toJSON` value, whose pretty-printed form the first check makes equal to the file (Common.hs:253-257); the Byron helper decodes the file itself (`goldenTestCBOR`, `goldenTestCBORExplicit` and the local `filledInGoldenTestCBOR`, eras/byron/ledger/impl `testlib/Test/Cardano/Chain/MempoolPayload/CBOR.hs:66-84`). Other helpers compare bytes or text only, and match vibe: the consensus `goldenTestCBOR` (ouroboros-consensus 88ae3dbc `ouroboros-consensus/src/unstable-consensus-testlib/Test/Util/Serialisation/Golden.hs:93-192`, no decoder; every `cardano/`, `shelley/`, `byron/` golden; its `cddlTestCase` on the `cardano` N2N `Block`, `Header`, `GenTx` and `GenTxId` goldens is mirrored by the CDDL lane), `itGoldenToJSON` (Common.hs:212-221) and `goldenJsonPParamsUpdateSpec` (`Core/JSON.hs:78-87`).
-**Delta:** vibe's `round-trip` check decodes the golden, re-encodes the value and compares bytes. It has no Haskell example to compare the decoded value with, so a decoder that puts a field in the wrong place, and an encoder that puts it back, would pass. 138 files in 15 kinds (`VALUE_GAP_KINDS` in `golden.py`): the round-trip Byron CBOR goldens (74), `alonzo-suite/block`, the two `aesonGoldenSpec` files of `alonzo-suite/json`, `ledger/tx` (7), `ledger-api/cbor` (48) and the six Leios `ledger-binary` goldens. The `ledger/translations` goldens have their own gap (the TxInfo is not recomputed), not this one.
-**Implications:** four affected cases pass today (`ledger-binary/LeiosCommittee*` and `LeiosSeat*`), on the weaker check; the other 134 are strict xfails. Nothing changes which cases pass or fail. Deepen later, per Elder's decision of 2026-12-23: port each Haskell example the owning system needs, and compare the decoded value with it, not just the bytes. `test_check_modes.py` re-derives the affected cases from the vendored Haskell helpers.
+**Delta:** vibe's `round-trip` check decodes the golden, re-encodes the value and compares bytes. It has no Haskell example to compare the decoded value with, so a decoder that puts a field in the wrong place, and an encoder that puts it back, would pass. The round-trip cases of 15 kinds (`VALUE_GAP_KINDS` in `golden.py`; at the pins, <!-- m7:golden-totals value-gap -->, generated): the round-trip Byron CBOR goldens (74), `alonzo-suite/block`, the two `aesonGoldenSpec` files of `alonzo-suite/json`, `ledger/tx` (7), `ledger-api/cbor` (48) and the six Leios `ledger-binary` goldens. The `ledger/translations` goldens have their own gap (the TxInfo is not recomputed), not this one.
+**Implications:** the affected cases that pass (counted above) pass on the weaker check; the others are strict xfails. Nothing changes which cases pass or fail. Deepen later, per Elder's decision of 2026-12-23: port each Haskell example the owning system needs, and compare the decoded value with it, not just the bytes. `test_check_modes.py` re-derives the affected cases from the vendored Haskell helpers.
 **Discovered during:** M7.0.4b follow-up, comparing each round-trip kind's check with the Haskell helper that reads its files.
 
 ## Deliberate deviations found in the 2026-12-21 review
@@ -315,7 +357,7 @@ Status values:
 | Storage | [LedgerDB UTxO tables in a sqlite store](gaps/storage.md#storage-ledgerdb-utxo-tables-in-a-sqlite-store-instead-of-v2inmemorys-in-ram-datamap); [snapshot publication instead of STM](gaps/storage.md#storage-chaindb-and-ledgerdb-publish-state-through-one-immutable-snapshot-swap-not-stm); [database tools not ported](gaps/storage.md#storage-haskells-database-tools-are-not-ported); [snapshot encoding v2 refused](gaps/storage.md#storage-ledger-snapshot-encoding-v2-cardano-node-113-is-refused); [API shape of the storage contracts](gaps/storage.md#storage-api-shape-of-the-python-storage-contracts); [clean marker written after the ChainDB closes](gaps/storage.md#storage-the-clean-shutdown-marker-is-written-after-the-chaindb-closes) |
 | Serialization | [CBOR from Python libraries, not cborg](gaps/serialization.md#serialization-cbor-comes-from-python-libraries-elders-cbor2-fork-plus-a-ledger-binary-layer-not-cborg); [iterative where Haskell recurses](gaps/serialization.md#serialization-iterative-decoders-and-evaluators-where-haskell-recurses); [message framing scanner](gaps/serialization.md#serialization-network-messages-are-framed-by-a-separate-item-boundary-scanner); [`MemoBytes` without a stored hash](gaps/serialization.md#serialization-memobytes-stores-no-hash-and-safehash-has-no-phantom-index); [eager `with_slice`](gaps/serialization.md#serialization-annotator-decoding-is-replaced-by-an-eager-with_slice-over-a-fully-buffered-input); [`Term`-keyed map order](gaps/serialization.md#serialization-maps-keyed-by-a-cbor-term-keep-wire-order-not-ord-term-order) |
 | Ledger | [ledger state containers](gaps/ledger.md#ledger-ledger-state-maps-are-python-containers-and-disk-backed-maps-not-persistent-datamaps-with-structural-sharing); [STS framework](gaps/ledger.md#ledger-the-sts-framework-is-python-callables-over-a-rule-handle-not-a-free-monad); [integer and rational arithmetic](gaps/ledger.md#ledger-fixed-width-integers-rational-and-fixedpoint-are-python-int-and-fraction); [eager evaluation](gaps/ledger.md#ledger-eager-evaluation-where-haskell-relies-on-lazy-fields) |
-| Consensus | [Praos mode only](gaps/consensus.md#consensus-praos-mode-only-no-genesis-mode-gsm-peras-behaviour-block-diffusion-pipelining-or-checkpoint-enforcement); [float slot arithmetic](gaps/consensus.md#consensus-slot-and-wall-clock-arithmetic-uses-floats-instead-of-fixed-point-time); [Peras round queries not ported](gaps/consensus.md#consensus-the-hard-fork-history-ports-peras-bounds-and-round-lengths-not-the-peras-round-queries); [`PastHorizonException` and invariant messages print Python values](gaps/consensus.md#consensus-pasthorizonexception-and-invariantsummary-messages-print-python-values-not-haskell-show) |
+| Consensus | [Praos mode only](gaps/consensus.md#consensus-praos-mode-only-no-genesis-mode-gsm-peras-behaviour-block-diffusion-pipelining-or-checkpoint-enforcement); [float slot arithmetic](gaps/consensus.md#consensus-slot-and-wall-clock-arithmetic-uses-floats-instead-of-fixed-point-time); [Peras round queries not ported](gaps/consensus.md#consensus-the-hard-fork-history-ports-peras-bounds-and-round-lengths-not-the-peras-round-queries); [`PastHorizonException` and invariant messages print Python values](gaps/consensus.md#consensus-pasthorizonexception-and-invariantsummary-messages-print-python-values-not-haskell-show); [header validation: no Byron EBB rules, block-specific envelope checks in m7.3.8b](gaps/consensus.md#consensus-header-validation-has-no-byron-tipinfoisebb-rules-and-the-block-specific-envelope-checks-wait-for-m738b) |
 | Plutus | [Python evaluator](gaps/plutus.md#plutus-the-evaluator-is-python-elders-uplc-fork-not-compiled-code); [integer builtins and budgets](gaps/plutus.md#plutus-integer-builtins-and-budgets-use-cpython-int-with-emulated-truncation-and-saturation); [crypto builtin bindings](gaps/plutus.md#plutus-crypto-builtins-go-through-python-bindings-python-secp256k1-pyblst-not-cardano-crypto-class-ffi); [shared types through one facade](gaps/plutus.md#plutus-shared-types-reach-vibe-through-one-facade-module-not-through-each-defining-package) |
 | Mempool | [validation speed under the timeouts](gaps/mempool.md#mempool-python-validation-speed-under-haskells-wall-clock-mempool-timeouts); [`TxSeq` structure](gaps/mempool.md#mempool-txseq-is-an-ordered-structure-with-cumulative-measures-not-a-finger-tree) |
 | Networking | [static peers, no governors](gaps/networking.md#networking-no-peer-selection-governor-connection-manager-or-inbound-governor-static-peers-only); [socket options](gaps/networking.md#networking-socket-setup-sets-only-tcp_nodelay); [runtime-checked typed protocols](gaps/networking.md#networking-typed-protocol-state-machines-are-enforced-at-runtime-not-by-the-type-checker); [`AnchoredFragment` tree](gaps/networking.md#networking-anchoredfragment-sits-on-an-avl-rope-with-chunked-leaves-not-a-strictfingertree); [N2N versions and protocols not offered](gaps/miniprotocols_n2n.md#miniprotocols-n2n-v16-txsubmission-inbound-v2-peras-object-diffusion-and-leios-are-not-offered) |
@@ -636,13 +678,67 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Haskell does:** decodes each `initialFunds` key as an address and refuses a malformed one (`Decoding Hash: Not enough bytes supplied: 0. Expected: 28`). A negative `initialFunds` coin decodes, and the node dies when it builds the initial ledger state (`mkBasicTxOut`, Shelley `Transition.hs:654`): `Illegal value in TxOut: MaryValue (Coin (-1)) …` from the Alonzo `TxOut` (a Conway devnet) or `Illegal Value in TxOut: …` from the Babbage one (the legacy compare configuration), each with a `CallStack`.
 
-**Delta:** vibe checks the key is hex (with Haskell's message for bad hex) but cannot decode it: `decodeAddr` is still a stub of m7.1.4. The `staking` pool parameters and Conway's `delegs`/`initialDReps` values are likewise kept as JSON until m7.4.18 injects them (their keys are decoded).
+**Delta:** vibe checks the key is hex (with Haskell's message for bad hex) but cannot decode it: `decodeAddr` is still a stub of m7.1.4. The funds are injected with the address bytes as given. For a canonical address those bytes are what `serialiseAddr` gives back, so the pseudo input (`initialFundsPseudoTxIn`, the Blake2b-256 of `serialiseAddr addr`) and the output are the same as Haskell's. A non-canonical address would get a different pseudo input. Haskell decodes the address and re-serialises it, which normalises it (for example, a pointer address with oversized pointer fields). Since M7.4.18 the `staking` pool parameters and Conway's `delegs`/`initialDReps` values are typed (`StakePoolParams`, `Delegatee`, `DRepState`). A coin outside `Word64` is refused when the funds are injected (`register_initial_funds`) with the Conway text `Illegal Value in TxOut: MaryValue (Coin (-1)) (MultiAsset (fromList []))`, measured with the 11.2.4 ledger (`tests/conformance/vectors/node/genesis/injection.json`). The node injects into whatever era the chain starts in, so a configuration that starts in Alonzo gets the Alonzo text (`Illegal value …`); vibe's injection is Conway's only. vibe's start-up does not build the initial ledger state yet (`protocol_info_cardano`, m7.3.16), so the node still starts.
 
-**Implications:** a testnet genesis with a malformed address or a negative coin starts on vibe and not on Haskell. Strict xfails `*/shelley_initialfunds_badaddr`, `*/shelley_initialfunds_neg_coin`.
+**Implications:** a testnet genesis with a malformed address or a negative coin starts on vibe and not on Haskell. Strict xfails `*/shelley_initialfunds_badaddr` (m7.1.4) and `*/shelley_initialfunds_neg_coin` (m7.3.16, which builds the initial state at start-up).
 
-**Status:** open; owner m7.1.4 (addresses), then m7.4.18 (injection).
+**Status:** open; owners m7.1.4 (addresses) and m7.3.16 (start-up).
 
 **Discovered during:** M7.3.7
+
+### Genesis files — injection payload errors are not all checked against the node
+
+**Spec reference:** none. Haskell: the `FromJSON` instances of `StakePoolParams`, `StakePoolRelay`, `PoolMetadata`, `BlsKey` (cardano-ledger-core `Cardano/Ledger/State/StakePool.hs:345-394, 502-515, 589-604`), `Credential` (`Credential.hs:159-190`), `DRep` and `DRepState` (`DRep.hs:142-155, 213-221`), Conway `Delegatee` (`Conway/TxCert.hs:401-409`); cardano-base `Cardano.Base.IP` (`IP.hs:63-67, 96-100`), iproute 1.7.15 `Data.IP.Addr` (`Read IPv4`/`Read IPv6`), base16-bytestring 1.0.2.0 `decode`.
+
+**Era:** Shelley, Conway (genesis files)
+
+**Spec says:** nothing.
+
+**Haskell does:** decodes each payload field by field. A relay or an object credential is an `asum` of alternatives, so when none parses the error is aeson's `empty`. An IP address is read with iproute's `Read` instance, an appar parser: `<|>` resumes where the left side failed, `many` succeeds at a failure point, only `' '` is skipped before an address, and trailing Haskell `isSpace` characters are allowed after an IPv6 address (`"::1:"` and `" ::1\n"` read; `"fe80::1%eth0"` and `"\t1.2.3.4"` do not). `parseJsonBase16` checks the byte length before the characters (`invalid bytestring size`). A BLS key goes through `rawDecodeFixedSized`, which uncompresses the point, checks the group and refuses infinity. A list's error names `[]`.
+
+**Delta:** none left that was measured. The 1,712 vectors of `tests/conformance/vectors/node/genesis/payloads.json` (hand-picked boundaries for every payload type, 1,500 seeded IP strings, valid and invalid BLS points), recorded by `vibe.tools.oracle.genesis_payload_oracle` with the 11.2.4 ledger packages in GHCi, give the same acceptance, the same address and the same aeson text in vibe (`tests/conformance/test_genesis_payload_goldens.py`). vibe ports iproute's parser and appar's combinators exactly (`vibe.cardano.ledger.core._iproute`), base16-bytestring's decoder (`genesis_json.base16_decode`, also used for the `initialFunds` key errors), and checks BLS points with the same pyblst calls as the ledger-state CBOR decoder.
+
+**Implications:** none known. The vectors are a sample: an input outside them could still differ.
+
+**Status:** closed by measurement (M7.4.18 review).
+
+**Discovered during:** M7.4.18
+
+### Genesis files — injection file parse errors are not json-stream's
+
+**Spec reference:** none. Haskell: `foldInjectionData` (cardano-ledger `eras/shelley/impl/src/Cardano/Ledger/Shelley/Genesis.hs:874-937`), json-stream 0.4.6.1 `objectItems value`.
+
+**Era:** Shelley, Conway (genesis files)
+
+**Spec says:** nothing.
+
+**Haskell does:** streams an `InjectionFromFile` source in 64 KiB chunks, hashes each chunk with Blake2b-256 and parses the object's items one at a time with json-stream. A bad key or value gets aeson's text (`Failed to parse key from text: …`, `Failed to parse value for key …`). The hash is compared after the fold, and only covers the chunks read before the parser finished. Measured with the 11.2.4 ledger (`tests/conformance/vectors/node/genesis/injection.json`): text after the closing `}` is never read, and neither is any chunk after the one holding it, so a file larger than 64 KiB whose object ends in its first chunk only matches the Blake2b-256 of that first chunk, not of the whole file; a file that is an array or a string (`[]`, `[1,}`, `"x"`) folds no items and succeeds; a repeated key inside an item keeps its first value; a key that is not UTF-8 is `JSON parse error: Cannot decode input: Data.Text.Internal.Encoding.decodeUtf8: Invalid UTF-8 stream`; other bad JSON is `JSON parse error: ` and json-stream's text (`aeValue - unexpected token: ObjectEnd ""`). A file that is empty, blank, unterminated, or a bare number or literal makes json-stream ask for more input after the end of the file, and the fold never returns (`go (cont BS.empty) (pure ())`, Genesis.hs:917-921): the node hangs at start-up.
+
+**Delta:** vibe streams the same chunks, hashes the same bytes, folds the same pairs in file order and handles the framing above the same way (`vibe.cardano.ledger.eras.shelley._injection`). Two differences remain. For bad JSON other than invalid UTF-8, vibe prints its own text after `JSON parse error: `. For the inputs on which Haskell hangs, vibe stops with an `InjectionParseError`.
+
+**Implications:** start-up only, test networks only. A broken injection file stops both nodes (or hangs Haskell's), with a different message.
+
+**Status:** kept.
+
+**Discovered during:** M7.4.18
+
+### Genesis initial state — the devnet epoch-0 state comes from the era translations, not createInitialState alone
+
+**Spec reference:** none. Haskell: ouroboros-consensus `Ouroboros/Consensus/Cardano/Node.hs:883-958` (`mkInitExtLedgerStateCardano`), `:398-411` (`seedInitialStakeSnapshots`); cardano-ledger `eras/conway/impl/src/Cardano/Ledger/Conway/Translation.hs:160-175` (`translateGovState`).
+
+**Era:** Conway (devnet start-up)
+
+**Spec says:** nothing about how a test network's first state is built.
+
+**Haskell does:** a devnet node starts from the Byron genesis state, translates it through every era at epoch 0 (Conway's `translateGovState` sets the committee and the constitution), runs `injectIntoTestState` on the Conway state, and then seeds the set and go snapshots from the mark (`seedInitialStakeSnapshots`). The ledger's `createInitialState`, which the ledger's tests and benchmarks use, builds the state directly from the genesis and leaves the committee empty and the constitution at its default.
+
+**Delta:** M7.4.18 ports `createInitialState` and the whole injection (`vibe.cardano.ledger.eras.conway._transition`). The translation chain is m7.3.15's and the start-up path m7.3.16's. Until they land, vibe can build the state Haskell's ledger tooling builds, but not yet the devnet node's: that state has the committee and constitution from the Conway genesis, the set and go snapshots, and the Byron-translated parts. `resetStakeDistribution` and `emptySnapShots` are stubs of m7.4.13, so the injection stops at that step (strict xfails in `packages/vibe-cardano/tests/genesis/` and `tests/conformance/test_genesis_payload_goldens.py`). Up to that step the state is measured: for 39 genesis cases (the conway devnet, its legacy-field form, every `processDelegation` branch, file sources with repeated keys, and the error cases) the 11.2.4 ledger's `createInitialState` plus `injectIntoTestState`, run in GHCi, gives the same reserves, UTxO, instant stake, accounts, pools and delegators, DReps and their delegators, protocol parameters and governance defaults as vibe, or the same error text (`tests/conformance/vectors/node/genesis/injection.json`). The recorded `PoolDistr` and mark snapshot wait for m7.4.13.
+
+**Implications:** the devnet's sigma = 0 at epoch 0 (EPOCH-16) is fixed only once m7.4.13, m7.3.15 and m7.3.16 land on top of this module. The oracle check, our epoch-0 state equal to the Haskell `DebugNewEpochState` at an empty first block, waits for them and for the NES codec (m7.4.19).
+
+**Status:** open; owners m7.4.13, m7.3.15, m7.3.16.
+
+**Discovered during:** M7.4.18
 
 ### Genesis files — zero era parameters are refused at start-up, not lazily
 

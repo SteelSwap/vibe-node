@@ -110,42 +110,42 @@ note = "byron/n2n/GenTxId Byron: Byron ledger/PBFT codecs are DEFER-LOW"
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Byron]"
 finding = "BHFC-2"
 owner_branch = "m7.4.27-byron-ledger-pbft"
-raises = ["MissingCodecError"]
+raises = ["NotImplementedError"]
 note = "cardano/disk/AnnTip Byron: Byron ledger/PBFT codecs are DEFER-LOW"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ChainDepState_Allegra]"
 finding = "CPH-9"
 owner_branch = "m7.3.18-tpraos-validation"
-raises = ["MissingCodecError"]
+raises = ["NotImplementedError"]
 note = "cardano/disk/ChainDepState allegra: TPraosState codec is DEFER-LOW (inside the HFC telescope for the cardano file)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ChainDepState_Alonzo]"
 finding = "CPH-9"
 owner_branch = "m7.3.18-tpraos-validation"
-raises = ["MissingCodecError"]
+raises = ["NotImplementedError"]
 note = "cardano/disk/ChainDepState alonzo: TPraosState codec is DEFER-LOW (inside the HFC telescope for the cardano file)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ChainDepState_Byron]"
 finding = "BHFC-2"
 owner_branch = "m7.4.27-byron-ledger-pbft"
-raises = ["MissingCodecError"]
+raises = ["NotImplementedError"]
 note = "cardano/disk/ChainDepState Byron: Byron ledger/PBFT codecs are DEFER-LOW"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ChainDepState_Mary]"
 finding = "CPH-9"
 owner_branch = "m7.3.18-tpraos-validation"
-raises = ["MissingCodecError"]
+raises = ["NotImplementedError"]
 note = "cardano/disk/ChainDepState mary: TPraosState codec is DEFER-LOW (inside the HFC telescope for the cardano file)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ChainDepState_Shelley]"
 finding = "CPH-9"
 owner_branch = "m7.3.18-tpraos-validation"
-raises = ["MissingCodecError"]
+raises = ["NotImplementedError"]
 note = "cardano/disk/ChainDepState shelley: TPraosState codec is DEFER-LOW (inside the HFC telescope for the cardano file)"
 
 [[divergence]]
@@ -187,7 +187,7 @@ note = "cardano/disk/ExtLedgerState shelley: the header state holds a TPraosStat
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Byron]"
 finding = "BHFC-2"
 owner_branch = "m7.4.27-byron-ledger-pbft"
-raises = ["MissingCodecError"]
+raises = ["NotImplementedError"]
 note = "cardano/disk/LedgerState Byron: Byron ledger/PBFT codecs are DEFER-LOW"
 
 [[divergence]]

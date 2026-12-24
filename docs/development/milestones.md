@@ -295,15 +295,15 @@ The repair target is **cardano-node 11.2.4**, the latest stable release; the ora
 
 ### Snapshot, 2026-12-22
 
-From the kickoff (#155) to #219 (00:41 UTC on 2026-12-23), 60 PRs merged. Following `docs/status/` on `main`, 43 of the 148 repair modules are merged, 7 of them marked verified against Haskell. The generated tables below stay current; this snapshot is the state at the [2026-12-22 devlog entry](devlog/2026-12-22-m7-rework-day-two.md).
+From the kickoff (#155) to #219 (00:41 UTC on 2026-12-23), 60 PRs merged. Following `docs/status/` on `main`, 43 of the 148 repair modules are merged, 7 of them marked verified against Haskell. The denominators below are recounted from `docs/status/registry.toml` (its `kind = "repair"` entries per system), so they include m7.0.10c (gen-header), m7.0.6b (devnet short slot) and m7.4.1b (binary-reader cutover), registered after the snapshot: 151 repair modules, 19 of them in m7.0 and 30 in m7.4. The generated tables below stay current; this snapshot is the state at the [2026-12-22 devlog entry](devlog/2026-12-22-m7-rework-day-two.md).
 
 | System | Merged / repair modules | Merged modules |
 |---|---|---|
-| m7.0 Conformance | 11 / 17 | 0 kickoff, 1 vendor bump 11.2.4, 2 oracle toolbox, 3 test layout, 4 golden corpus, 5 CDDL sidecar, 6 devnet 11.2.4 (verified), 8 ledger oracle decode, 10 ledger oracle apply-tx, 10b oracle extras, 13 soak memory |
+| m7.0 Conformance | 11 / 19 | 0 kickoff, 1 vendor bump 11.2.4, 2 oracle toolbox, 3 test layout, 4 golden corpus, 5 CDDL sidecar, 6 devnet 11.2.4 (verified), 8 ledger oracle decode, 10 ledger oracle apply-tx, 10b oracle extras, 13 soak memory |
 | m7.1 Serialization & Crypto | 3 / 15 | 0 contracts, 1 binary decoder (on the cbor2 fork), 2 DSIGN libsodium (verified) |
 | m7.2 Storage & Node Runtime | 8 / 13 | 0 contracts, 1 ImmutableDB chunks and index, 2 validate on open, 3 append and cache, 4 iterator, 5 VolatileDB port, 8 checked DB, 9 node config |
 | m7.3 Consensus & HFC | 5 / 19 | 0a/0b contracts, 1 dead-code removal, 2 CardanoEra index (verified), 3 PraosState (verified) |
-| m7.4 Ledger | 6 / 29 | 0a/0b contracts, 1 STS base types, 2 Conway pparams, 3 Conway governance types, 4 ledger state (with the sqlite StateMap, #200) |
+| m7.4 Ledger | 6 / 30 | 0a/0b contracts, 1 STS base types, 2 Conway pparams, 3 Conway governance types, 4 ledger state (with the sqlite StateMap, #200) |
 | m7.5 Plutus | 3 / 14 | 0 contracts and oracle sidecar, 2 Plutus Data, 3 versions and param names (all verified) |
 | m7.6 ChainDB & LedgerDB | 2 / 8 | 1 contracts, 2 fragment diff and Paths |
 | m7.7 Network (N2N) | 2 / 14 | 0 contracts, 1 network API types |

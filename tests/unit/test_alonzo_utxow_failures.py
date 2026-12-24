@@ -365,8 +365,8 @@ class TestPPViewHashesDontMatchMismatched:
             )
         ]
         datums = [cbor2.dumps(99)]
-        cost_models: dict[Language, dict[str, int]] = {Language.PLUTUS_V1: {"a": 1}}
-        languages = {Language.PLUTUS_V1}
+        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [1]}
+        languages = {Language.PlutusV1}
 
         # Intentionally wrong hash
         wrong_hash = b"\x00" * 32

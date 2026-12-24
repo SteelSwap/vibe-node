@@ -38,7 +38,7 @@ from vibe.cardano.crypto.kes import (
     KesSecretKey,
     kes_sign,
 )
-from vibe.cardano.crypto.ocert import OperationalCert
+from vibe.cardano.protocol.praos.header import OCert
 from vibe.cardano.serialization import legacy_cbor
 
 logger = logging.getLogger(__name__)
@@ -199,7 +199,7 @@ def _build_header_body(
     vrf_result: tuple[bytes, bytes],
     body_size: int,
     body_hash: bytes,
-    ocert: OperationalCert,
+    ocert: OCert,
     protocol_version: tuple[int, int] = DEFAULT_PROTOCOL_VERSION,
 ) -> list[Any]:
     """Build the header body as a CBOR-encodable list.
@@ -244,7 +244,7 @@ def _build_header_body(
         body_size,
         body_hash,
         # Operational cert (nested array in Babbage/Conway format)
-        [ocert.kes_vk, ocert.cert_count, ocert.kes_period_start, ocert.cold_sig],
+        [ocert.vk_hot, ocert.n, ocert.kes_period, ocert.sigma],
         # Protocol version (nested array in Babbage/Conway format)
         [protocol_version[0], protocol_version[1]],
     ]
@@ -263,7 +263,7 @@ def forge_block(
     mempool_txs: list[bytes],
     kes_sk: KesSecretKey,
     kes_period: int,
-    ocert: OperationalCert,
+    ocert: OCert,
     pool_vk: bytes,
     vrf_vk: bytes,
     *,
@@ -296,9 +296,11 @@ def forge_block(
         slot: The slot the block is forged in (``curSlot``).
         is_leader: The certified VRF that proves leadership in ``slot``
             (``PraosIsLeader``, Ouroboros.Consensus.Protocol.Praos).
-        prev_block_number: Block number of the previous block.
+        prev_block_number: Block number of the previous block (ignored when
+            ``prev_header_hash`` is None).
         prev_header_hash: Blake2b-256 hash of the previous block header,
-            or None if this is the first block after genesis.
+            or None if this is the first block after genesis, which gets
+            block number 0.
         mempool_txs: List of CBOR-encoded transactions from the mempool.
         kes_sk: KES secret key for signing.
         kes_period: Current KES period (relative to OCert start).
@@ -315,7 +317,12 @@ def forge_block(
     Raises:
         ValueError: If KES period is out of range.
     """
-    block_number = prev_block_number + 1
+    # mkCurrentBlockContext (ouroboros-consensus-diffusion
+    # Ouroboros/Consensus/NodeKernel/Forge.hs:212-215 at 88ae3dbc): on an empty
+    # chain anchored at genesis the block number is expectedFirstBlockNo, which
+    # is BlockNo 0 (HeaderValidation.hs:312-313); otherwise it is the
+    # predecessor's block number plus one (blockContextFromPrevHeader).
+    block_number = 0 if prev_header_hash is None else prev_block_number + 1
 
     # Step 1: Build block body (4 separate CBOR-encoded parts)
     body_cbor, num_txs, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = _build_block_body(

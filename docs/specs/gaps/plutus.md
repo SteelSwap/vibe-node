@@ -1,6 +1,6 @@
 # Plutus — Critical Gap Analysis
 
-**35 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**38 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -641,6 +641,74 @@ Each gap must be matched to Haskell behavior exactly.
 ---
 
 
+## 36. Language views: a language with no cost model, and where the evidence comes from
+
+**Spec reference:** Conway CDDL, comment on `script_data_hash` (`vendor/cardano-ledger/eras/conway/impl/cddl/data/conway.cddl:550-613`, "language views CDDL"); Alonzo ledger spec, `hashScriptIntegrity`
+
+**Era:** Alonzo through Conway
+
+**Spec says:** The language views are `{ * language => script_integrity_data }`, canonically encoded with keys sorted shortest first and then bytewise. PlutusV1's tag is `4100` and its parameters are an indefinite list wrapped in a bytestring ("our apologies"); PlutusV2 and V3 use the plain tag and a definite list. "Each Plutus language represented inside a transaction must have a cost model in the cost_models protocol parameter in order to execute, regardless of what the script integrity data is."
+
+**Haskell does:** `getLanguageView` (`Alonzo/PParams.hs:554-573`) encodes `maybe encodeNull encodeCostModel` of `costModelsValid`, so a language used by the transaction but absent from the protocol parameters gets the view `params = f6` (CBOR `null`; for PlutusV1 the bytestring `41f6`). `encodeLangViews` (`:575-585`) writes a definite map of the `Set`'s views, sorted with `shortLex` on the tag. `hashScriptIntegrity` (`Alonzo/Tx.hs:428-460`) hashes `originalBytes` of the redeemers, the datum bytes only if there are datums, and those views.
+
+**Delta:** The CDDL does not say what the view of a language without a cost model is. Haskell hashes `null` for it, so the transaction fails `PPViewHashesDontMatch` (or, with a matching hash, fails later when the script has no cost model) instead of the view being undefined.
+
+**Implications:** `get_language_view` encodes `null` for a missing cost model. The cardano-ledger `golden/tx.cbor` files cannot verify any of this: their `scriptIntegrityHash` is `mkDummySafeHash 42`, not a computed hash. The evidence is `Golden.hs` (`exampleLangDepViewPV1/PV2`) and the oracle's `PPViewHashesDontMatch` answers for crafted V1/V2/V3 transactions (`packages/vibe-cardano/tests/plutus/test_cost_models_haskell.py`).
+
+**Our status:** Ported (m7.5.8); the Golden.hs vectors and seven oracle hashes match. `hashScriptIntegrity` with the transaction's original redeemer and datum bytes is module 1.10's (SER-11).
+
+**Discovered during:** M7 rework, module 5.8 (cost models and language views)
+
+---
+
+## 37. Cost-model parameter counts: plutus 1.71 warns, it does not reject
+
+**Spec reference:** Alonzo ledger spec, `CostModel` (a total map from parameter names to integers); plutus-ledger-api 1.71 `PlutusLedgerApi.Common.ParamName.tagWithParamNames`
+
+**Era:** Alonzo through Conway
+
+**Spec says:** A cost model assigns a value to every parameter of its language.
+
+**Haskell does:** `mkCostModel` (`CostModels.hs:107-165`) calls `mkEvaluationContext`, whose `tagWithParamNames` (plutus 1.71, `ParamName.hs`) only records `CMTooFewParamsWarn` or `CMTooManyParamsWarn`: missing parameters are filled with `maxBound :: Int64` and extra ones are dropped. A `CostModelApplyError` can come only from `applyCostModelParams`. The counts are enforced elsewhere: `decodeCostModelLegacy` before protocol version 9 (exactly 166 for PlutusV1, 175 for PlutusV2, `CostModels.hs:391-409`), and `costModelFromMap`/`validateCostModel` for the JSON form.
+
+**Delta:** The m7.5.8 brief said to validate a cost model "by its parameter count only". In 1.71 the count never fails the evaluation context. A 166-value PlutusV1 model (the on-chain size; 1.71 has 351 names) is valid and carries a warning.
+
+**Implications:** `mk_cost_model` rejects only values outside Int64 and keeps the 1.71 warnings in a `PendingEvaluationContext`. The real evaluation context, and the only `CostModelApplyError`, come with module 5.7. The pre-9 exact counts are in `decode_cost_models_failing`, checked against the oracle's messages ("Expected array with 166 entries, but encoded array has 165 entries.").
+
+**Our status:** Ported (m7.5.8); evaluation context pending 5.7.
+
+**Discovered during:** M7 rework, module 5.8 (cost models and language views)
+
+---
+
+## 38. Builtin semantics variants: the spec has two, plutus-core 1.71 has seven
+
+**Spec reference:** Plutus Core specification (plutus 1.71.0.0, `doc/plutus-core-spec/cardano/cardano.tex` "Built-in semantics variants", table `bs-variants`; `versions.tex` table `bs-introduction`; `builtins1.tex` note `consbytestring`)
+
+**Era:** Alonzo onwards (every Plutus ledger language)
+
+**Spec says:** There are two variants. They differ only in `consByteString`: variant 1 reduces the first argument modulo 256, variant 2 fails unless it is in 0..255. PlutusV1 uses variant 1 and PlutusV3 variant 2. The table has no PlutusV2 row and no dependence on the protocol version.
+
+**Haskell does:** `BuiltinSemanticsVariant DefaultFun` has seven variants, A to G (`PlutusCore/Default/Builtins.hs:1084-1091`):
+
+- `consByteString` uses `consByteStringMeaning_V1` (modulo 256) under A, B, D and F, and `_V2` (`Word8`) under C, E and G (`Builtins.hs:1313-1320`).
+- `appendString`, `equalsString` and `encodeUtf8` use `_V2` under D to G, which costs the text by its UTF-8 byte length (`TextCostedByByteLength`) instead of its character count (`Builtins.hs:1519-1605`).
+- `ensurableInteger` (D and E, `Builtins.hs:2806-2811`) makes the arguments of the nine integer builtins, and the first argument of `consByteString` under D, `CInteger`. Unlifting one outside [-2^262143, 2^262143 - 1] fails (`PlutusCore/Default/Universe.hs:905-916`, bounds in `Universe/Cardano.hs:9-15`). The results stay `Integer`, so a sum can pass the bound; it fails only when it is passed to one of those nine builtins.
+- `ensurableByteString` (D to G, `Builtins.hs:2813-2820`) makes most bytestring arguments `CByteString`, at most 65536 bytes (`Universe.hs:931-941`). It also narrows `constrData`'s tag to `Word64` and the shift and rotate amounts to `Int`, limits `writeBits`'s input to 4096 bytes, and makes the BLS12-381 `scalarMul` scalars bounded (`scalarMulE`).
+- plutus-ledger-api's `mkEvaluationContext` selects the variant (`PlutusLedgerApi/V1..V4/EvaluationContext.hs`). PlutusV1 and PlutusV2 use A before protocol version 9, B before 11, D before 12 and F after. PlutusV3 uses C before 11, E before 12 and G after. PlutusV4 always uses G.
+- The machine and builtin costs of F are those of D, and those of G are those of E (`ExBudgetingDefaults.hs:151-159`).
+
+**Delta:** The spec describes only the A/B versus C split of `consByteString`. It says nothing about variants D to G, the integer and bytestring argument bounds, byte-length string costing, the PlutusV2 row, or the protocol-version boundaries.
+
+**Implications:** Follow Haskell, not the spec. From protocol version 11, PlutusV1 and PlutusV2 scripts run under D and PlutusV3 scripts under E. Both bound integer arguments, so a script that computes an integer past 2^262143 and passes it to an integer builtin fails there, where the spec says it succeeds.
+
+**Our status:** Ported in the uplc fork (m7.5.5a, theeldermillenial/uplc#12): `uplc.semantics`, `uplc.builtin_semantics`, and the variant selection in `uplc.ledger_api.machine_parameters`. It is checked against 213 builtin cases recorded from plutus 1.71.0.0 `uplc` under each of A to G, and against the 945 corpus cases under A to F. Re-exporting it through `vibe.cardano.core_types` is left to 5.7.
+
+**Discovered during:** M7 rework, module 5.5a review (builtins-core-variants)
+
+---
+
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). Iterative evaluation is recorded under [serialization](serialization.md#serialization-iterative-decoders-and-evaluators-where-haskell-recurses).
@@ -679,7 +747,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** exact if ported faithfully; the corpus budgets catch mistakes. CPython bigints are slower than GMP on huge operands, which adds to the timing-gate risk.
 
-**Status:** kept by decision.
+**Status:** kept by decision. The integer builtins, with the `ensurableInteger` bounds of semantics variants D and E, are in the uplc fork since m7.5.5a (theeldermillenial/uplc#12): the plutus 1.71.0.0 conformance corpus passes eval 1009/0 and budget 1009/0 at variant G with cost model E, and the integer cases recorded from plutus 1.71.0.0 `uplc` under variants A-G match in result, and in budget where Haskell succeeds. The variant bounds are gap 38. The budget side (`SatInt` saturation in Haskell's order, the `ExMemoryUsage` size streams including `maxBound` for pairs and 100-character chunks for strings, element-wise `CostStream` spending, the 1.71 cost models A-E): ported in the uplc fork (m7.5.4, master 9f95730); not yet in vibe's pin, arrives with 5.10.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
@@ -717,7 +785,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Delta:** vibe-node builds on Python forks (uplc, pycardano, cbor2) that grew some of the same types independently. Until a shared core-types package exists (Plane VNODE-599), `vibe.cardano.core_types` re-exports the one chosen source of each shared type, and `tests/contracts/test_core_types_facade.py` fails if vibe imports such a type from anywhere else or defines one with the same name. Plutus `Data`, its codec (`encodeData`/`decodeData`/`sizeData`) and the plutus-ledger-api version and parameter-name tables come from the uplc fork, which mirrors Haskell's split (Data in plutus-core, not in the ledger). The ledger's `Language` and plutus-ledger-api's `PlutusLedgerLanguage` stay two types, as in Haskell. Contracts, which otherwise import only the standard library and other contracts, may import the facade because it imports no vibe module.
 
-**Implications:** none for behaviour: the facade adds no code, only names. Byte-for-byte evidence runs through it (`packages/vibe-cardano/tests/plutus/data/`: DataStability.hs, the cardano-ledger tx and translation goldens, and the plutus 1.71 `uplc` oracle). The types vibe shares with pycardano (34 class names) are still defined twice; the PR for m7.5.2b and VNODE-599 list which source each should come from and which module switches it. One vibe-uplc duplicate is also left: the legacy `PlutusVersion` of `vibe.cardano.plutus.cost_model` against `uplc.cost_model.PlutusVersion`; it serves only the old evaluator bridge, and module 5.8 deletes it with that file.
+**Implications:** none for behaviour: the facade adds no code, only names. Byte-for-byte evidence runs through it (`packages/vibe-cardano/tests/plutus/data/`: DataStability.hs, the cardano-ledger tx and translation goldens, and the plutus 1.71 `uplc` oracle). The types vibe shares with pycardano (34 class names) are still defined twice; the PR for m7.5.2b and VNODE-599 list which source each should come from and which module switches it. The last vibe-uplc duplicate, the legacy `PlutusVersion` of `vibe.cardano.plutus.cost_model`, was deleted by module 5.8 with the old evaluator bridge.
 
 **Status:** kept by decision (Elder, 2026-12-22: "one owner per type"; interim facade).
 

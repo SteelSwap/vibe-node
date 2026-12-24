@@ -16,7 +16,7 @@ ouroboros-consensus (1,973 src functions), ouroboros-consensus-protocol (73 func
 - Chain selection (SelectView, LedgerView)
 - Leader check (VRF)
 - KES key evolution
-- Hard fork combinator (multi-era): era index, history (`Summary`/`Qry`/`EpochInfo`), the `HardForkState` telescope, `ExtLedgerState`, protocol parameters and the blockchain clock. Contracts at their final paths since M7.3.0b; see the [consensus reference](../../node-reference/cardano/consensus/index.md#hard-fork-and-time-contracts-m730b)
+- Hard fork combinator (multi-era): era index, history (`Summary`/`Qry`/`EpochInfo`), the `HardForkState` telescope, `ExtLedgerState`, protocol parameters and the blockchain clock. Contracts at their final paths since M7.3.0b; see the [consensus reference](../../node-reference/cardano/consensus/index.md#hard-fork-and-time-contracts-m730b). The `HardForkState` telescope (disk codecs, `reconstructSummary`, `extendToSlot`, `WrongEra`), `ShelleyLedgerState` and the Shelley/Byron transition rules are implemented since M7.3.12 ([reference](../../node-reference/cardano/consensus/index.md#the-hard-fork-telescope-m7312)); era translations follow in M7.3.15
 - Forecasting (ledger views for header validation)
 
 ## Contracts
@@ -65,9 +65,10 @@ flowchart LR
 | `consensus/protocol/praos_common.py` | `Ouroboros.Consensus.Protocol.Praos.Common` | m7.3.5 (chain order), m7.3.10 (credentials) |
 | `consensus/protocol/leader.py` | `checkIsLeader`/`meetsLeaderThreshold` (`…Protocol.Praos`), `Cardano.Protocol.TPraos.BlockHeader` (`checkLeaderNatValue`), `Cardano.Ledger.NonIntegral` (`taylorExpCmp`) | m7.3.6 |
 | `consensus/protocol/hotkey.py` | `Ouroboros.Consensus.Protocol.Ledger.HotKey` | m7.3.10 |
-| `consensus/header_validation.py` | `Ouroboros.Consensus.HeaderValidation`, `Ouroboros.Consensus.HeaderStateHistory` | m7.3.8 |
-| `consensus/shelley/block.py` | `Ouroboros.Consensus.Shelley.Ledger.Block` (+ `.Ledger.Protocol`, `.Protocol.Praos`, `.Protocol.EnvelopeChecks`) | m7.3.5 (views), m7.3.8 (wrappers, envelope, `blockMatchesHeader`) |
-| `consensus/shelley/integrity.py` | `Ouroboros.Consensus.Shelley.Ledger.Integrity` | m7.3.8 |
+| `consensus/header_validation.py` | `Ouroboros.Consensus.HeaderValidation`, `Ouroboros.Consensus.HeaderStateHistory` | m7.3.8a |
+| `consensus/hardfork/combinator/block.py` | `Ouroboros.Consensus.HardFork.Combinator.Block` (`OneEraTipInfo`, `distribAnnTip`, `BasicEnvelopeValidation (HardForkBlock xs)`) | m7.3.8a |
+| `consensus/shelley/block.py` | `Ouroboros.Consensus.Shelley.Ledger.Block` (+ `.Ledger.Protocol`, `.Protocol.Praos`, `.Protocol.EnvelopeChecks`) | m7.3.5 (views), m7.3.8a (header accessors and fields), m7.3.8b (block wrappers, `envelopeChecks`, `blockMatchesHeader`) |
+| `consensus/shelley/integrity.py` | `Ouroboros.Consensus.Shelley.Ledger.Integrity` | m7.3.8b |
 | `consensus/forecast.py` | `Ouroboros.Consensus.Forecast`, `LedgerSupportsProtocol` (Praos instance) | m7.3.11 |
 
 Consumers unit-test against `FakeHeaderValidator`
@@ -76,7 +77,7 @@ from golden headers and refuses any header it has no verdict for. A test that
 uses it never counts as verified against Haskell.
 
 `block_matches_header`, `verify_block_integrity` and `verify_header_integrity`
-belong to m7.3.8 (rework plan §2.3 #9), because the storage modules that check
+belong to m7.3.8b (rework plan §2.3 #9), because the storage modules that check
 block integrity on open wait on them.
 
 Chain order has two parts, as in Haskell. `prefer_candidate` (`preferCandidate`)
@@ -138,6 +139,57 @@ This is a library: the running node still keeps its nonces in
 `consensus/praos_state.py` and `consensus/nonce.py` until the module that
 wires `PraosState` into the ChainDB and LedgerDB (after checkpoint C2)
 replaces them and their JSON cache.
+
+## Header validation (m7.3.8a)
+
+`consensus/header_validation.py` ports `Ouroboros.Consensus.HeaderValidation`
+and `HeaderStateHistory`. Each Haskell type class is a protocol on the header
+object, so a header carries its block type's dictionary:
+
+| Haskell class | Python |
+|---|---|
+| `HasAnnTip` (`getTipInfo`, `tipInfoHash`) | `ValidateEnvelope.get_tip_info`; `ann_tip_hash` |
+| `BasicEnvelopeValidation` (defaults) | `BasicEnvelopeValidationDefaults` mixin |
+| `ValidateEnvelope` (`additionalEnvelopeChecks`, `OtherHeaderEnvelopeError`) | `ValidateEnvelope.additional_envelope_checks`, `other_header_envelope_error()` |
+| `BlockSupportsProtocol` (`validateView`, `BlockProtocol`) | `BlockSupportsProtocol.validate_view`, `block_protocol()`, `protocol_validation_err()` |
+
+`validate_envelope` runs Haskell's checks in Haskell's order: block number,
+slot, previous hash (`GenesisHash` from `Origin`), checkpoint, then
+`additionalEnvelopeChecks`. Only the associated error types become verdicts
+(`OtherHeaderEnvelopeError`, `HeaderProtocolError`): any other exception, such
+as a `NotImplementedError` from a stub, propagates instead of turning into a
+rejection. `revalidate_header` uses `reupdateChainDepState` and skips the
+envelope, as a release build of Haskell does (`assertWithMsg` is compiled out).
+`HeaderStateHistory` is a tuple with an anchor, with `trim` as `anchorNewest`
+and `rewind` as `splitAfterMeasure` on the slot, newest first.
+
+The hard fork block's instances live in `consensus/hardfork/combinator/block.py`
+(`OneEraTipInfo`, `distrib_ann_tip`/`undistrib_ann_tip`, `HardForkHeader`) and
+`ledger.py` (`additional_envelope_checks`: `HardForkEnvelopeErrWrongEra`, then
+the era's checks as `HardForkEnvelopeErrFromEra`). The NS `AnnTip` disk codec
+is `serialise_disk.encode_disk_ann_tip`/`decode_disk_ann_tip`. The Shelley
+header (`consensus/shelley/block.py`) has `mk_shelley_header` and the header
+field accessors.
+
+Evidence:
+
+- `cardano/disk/AnnTip_{Shelley..Conway}` and `shelley/disk/AnnTip` decode and
+  re-encode byte for byte (golden adapter), as does the `HeaderState` slice of
+  `cardano/disk/ExtLedgerState_{Shelley..Conway}` and of an 11.2.4 devnet
+  snapshot (`tests/consensus/test_header_validation.py`);
+- the 460 headers of three Haskell-written preview ImmutableDB chunks hash to
+  their secondary-index hashes and pass the generic envelope one after another;
+- supporting only: crafted mutations of those headers, a port of
+  `Test/Consensus/HeaderValidation.hs`'s `validateIfCheckpoint` properties,
+  `HeaderStateHistory` cases and the hard fork rules
+  (`test_header_state_history.py`, `test_hfc_ann_tip.py`). The Haskell verdicts
+  for the mutations (a `validate_header` ledger-oracle op) are pending the
+  oracle image queue, and devnet verification is pending.
+
+Left for m7.3.8b: `distribTopLevelConfig` and the Shelley `envelopeChecks`
+(`ObsoleteNode`, header and body size), the block wrappers,
+`blockMatchesHeader` and the integrity checks. Byron's `TipInfoIsEBB` rules
+are DEFER-LOW (gap entry in `docs/specs/gaps/consensus.md`).
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

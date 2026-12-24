@@ -397,13 +397,28 @@ class TestNegotiateVersion:
         assert result is not None
         assert result.version_data.initiator_only_diffusion_mode is False
 
-    def test_peer_sharing_uses_server_preference(self) -> None:
-        """Server's peer sharing preference wins in merge."""
-        client = {N2N_V14: _make_version_data(magic=1, peer_sharing=PeerSharing.ENABLED)}
-        server = {N2N_V14: _make_version_data(magic=1, peer_sharing=PeerSharing.DISABLED)}
+    @pytest.mark.parametrize(
+        ("client_ps", "server_ps", "agreed"),
+        [
+            (PeerSharing.ENABLED, PeerSharing.ENABLED, PeerSharing.ENABLED),
+            (PeerSharing.ENABLED, PeerSharing.DISABLED, PeerSharing.DISABLED),
+            (PeerSharing.DISABLED, PeerSharing.ENABLED, PeerSharing.DISABLED),
+            (PeerSharing.DISABLED, PeerSharing.DISABLED, PeerSharing.DISABLED),
+        ],
+    )
+    def test_peer_sharing_is_enabled_only_when_both_sides_enable_it(
+        self, client_ps: PeerSharing, server_ps: PeerSharing, agreed: PeerSharing
+    ) -> None:
+        """``peerSharing local <> remote`` (NodeToNode/Version.hs:141): the
+        semigroup gives Enabled only for Enabled <> Enabled, whichever side
+        proposed it. NET-4: the server's preference used to win, so a client
+        that disabled peer sharing could be told it was enabled.
+        """
+        client = {N2N_V14: _make_version_data(magic=1, peer_sharing=client_ps)}
+        server = {N2N_V14: _make_version_data(magic=1, peer_sharing=server_ps)}
         result = negotiate_version(client, server)
         assert result is not None
-        assert result.version_data.peer_sharing == PeerSharing.DISABLED
+        assert result.version_data.peer_sharing == agreed
 
     def test_query_uses_client_preference(self) -> None:
         """Client's query flag is used in merge."""
@@ -530,6 +545,48 @@ class TestRunHandshakeClient:
     async def test_default_timeout_is_spec_mandated(self) -> None:
         """Default timeout matches the spec-mandated 10 seconds."""
         assert HANDSHAKE_TIMEOUT_S == 10.0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("ours", "servers", "agreed"),
+        [
+            (PeerSharing.DISABLED, 1, PeerSharing.DISABLED),
+            (PeerSharing.ENABLED, 0, PeerSharing.DISABLED),
+            (PeerSharing.ENABLED, 1, PeerSharing.ENABLED),
+        ],
+    )
+    async def test_client_agrees_peer_sharing_with_the_servers_data(
+        self, ours: PeerSharing, servers: int, agreed: PeerSharing
+    ) -> None:
+        """The client runs ``acceptVersion`` on its own data and the server's
+        (Handshake/Client.hs:161-172), so it ends with ``local <> remote``
+        even if the server's reply says Enabled. NET-4: the client used to
+        take the server's data as is.
+        """
+        response_bytes = cbor2.dumps([1, N2N_V15, [PREPROD_NETWORK_MAGIC, False, servers, False]])
+        channel = MockChannel(response_bytes)
+
+        result = await run_handshake_client(channel, PREPROD_NETWORK_MAGIC, peer_sharing=ours)
+
+        assert result.version_data.peer_sharing == agreed
+        sent = cbor2.loads(channel.sent[0])
+        assert {vd[2] for vd in sent[1].values()} == {int(ours)}
+
+    @pytest.mark.asyncio
+    async def test_client_rejects_a_version_it_did_not_propose(self) -> None:
+        """``NotRecognisedVersion`` (Handshake/Client.hs:149-152)."""
+        response_bytes = cbor2.dumps([1, 13, [PREPROD_NETWORK_MAGIC, False, 0, False]])
+        with pytest.raises(HandshakeError, match="NotRecognisedVersion 13"):
+            await run_handshake_client(MockChannel(response_bytes), PREPROD_NETWORK_MAGIC)
+
+    @pytest.mark.asyncio
+    async def test_client_rejects_accepted_data_with_another_magic(self) -> None:
+        """``InvalidServerSelection`` when ``acceptVersion`` refuses the
+        server's data (Handshake/Client.hs:169-172).
+        """
+        response_bytes = cbor2.dumps([1, N2N_V15, [MAINNET_NETWORK_MAGIC, False, 0, False]])
+        with pytest.raises(HandshakeError, match="InvalidServerSelection"):
+            await run_handshake_client(MockChannel(response_bytes), PREPROD_NETWORK_MAGIC)
 
 
 # ---------------------------------------------------------------------------
@@ -1092,9 +1149,17 @@ class TestQueryVersionMode:
         assert result.version_data.query is True
 
     def test_query_flag_server_true_client_false(self) -> None:
-        """Server has query=True, client False. Client's preference wins
-        in our implementation (query comes from client).
+        """Server has query=True, client False: ``query local || remote``
+        (NodeToNode/Version.hs:142) gives True.
         """
+        client = {N2N_V14: _make_version_data(magic=1, query=False)}
+        server = {N2N_V14: _make_version_data(magic=1, query=True)}
+        result = negotiate_version(client, server)
+        assert result is not None
+        assert result.version_data.query is True
+
+    def test_query_flag_both_false(self) -> None:
+        """Neither side asks for query mode: the agreed flag is False."""
         client = {N2N_V14: _make_version_data(magic=1, query=False)}
         server = {N2N_V14: _make_version_data(magic=1, query=False)}
         result = negotiate_version(client, server)

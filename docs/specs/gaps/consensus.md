@@ -1336,13 +1336,33 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** runs the GSM in every mode, and Genesis components when `ConsensusMode: GenesisMode`. The official mainnet configuration sets `GenesisMode`; the `cardano-testnet` template keeps `PraosMode`. Peras weights are empty in 11.2.4.
 
-**Delta:** vibe-node implements Praos mode only. There is no GSM, no `LedgerStateJudgement`, no `gsm/` directory, no LoE, no tentative headers and no checkpoint enforcement. Only the `PerasState` placeholder of `ExtLedgerState` and its CBOR exist.
+**Delta:** vibe-node implements Praos mode only. There is no GSM, no `LedgerStateJudgement`, no `gsm/` directory, no LoE, no tentative headers and no checkpoint enforcement in the running node: the checkpoints file is read into `TopLevelConfig.checkpoints`, and `header_validation.validate_envelope` checks it (`validateIfCheckpoint`, m7.3.8a), but no live call site validates headers before m7.3.8b and the ChainDB cutover. Only the `PerasState` placeholder of `ExtLedgerState` and its CBOR exist.
 
 **Implications:** steady-state Praos chain selection, which is what a Praos-mode devnet tests, is unchanged. Catch-up behaviour next to Genesis-mode peers differs (LoE, GDD/LoP disconnections). Per D1, a configuration that asks for `GenesisMode` is **refused loudly**, never silently run as Praos. Recheck if a release flips a default before the claim.
 
 **Status:** kept by decision (NEW items in the rework plan); loud refusal required by D1.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Consensus — header validation has no Byron `TipInfoIsEBB` rules, and the block-specific envelope checks wait for m7.3.8b
+
+**Spec reference:** none (consensus). Haskell: `validateEnvelope` and `validateHeader` (ouroboros-consensus `HeaderValidation.hs:368-429`, `:514-542`), `BasicEnvelopeValidation (HardForkBlock xs)` (`HardFork/Combinator/Block.hs:237-279`), `ValidateEnvelope (HardForkBlock xs)` (`HardFork/Combinator/Ledger.hs:392-440`), Byron's `BasicEnvelopeValidation ByronBlock` (ouroboros-consensus-cardano `Byron/Ledger/HeaderValidation.hs:38-52`) and the Shelley `envelopeChecks` (`Shelley/Protocol/Praos.hs`, `Shelley/Ledger/Protocol.hs`).
+
+**Era:** Byron (EBB rules); Shelley … Conway (block-specific checks)
+
+**Spec says:** nothing; the envelope is a consensus construction.
+
+**Haskell does:** within Byron, an EBB shares its block number with its predecessor and its slot with its successor (`TipInfoIsEBB`). Within every era, `additionalEnvelopeChecks` runs the era's own checks after the generic block-number, slot, previous-hash and checkpoint checks: for the Shelley-based eras, the major protocol version against `MaxMajorProtVer`, the header size and the block body size.
+
+**Delta:** `consensus.header_validation` ports the generic checks, `validateHeader`/`revalidateHeader` and `HeaderStateHistory` in full, and the hard fork block's instances (`OneEraTipInfo`, `distribAnnTip`, the cross-era `succ` rule, `HardForkEnvelopeErrWrongEra`/`FromEra`). Two pieces are not there yet. First, the Byron `TipInfoIsEBB` rules: a Byron tip followed by a Byron header raises `ByronBlockNotSupported` instead of a verdict, and the Byron `AnnTip` disk codec is refused. A Byron tip followed by a Shelley header needs no Byron code, because Haskell expects `succ` across an era boundary. Second, the per-era hook: `distribTopLevelConfig` and the Shelley `envelopeChecks` are m7.3.8b, and until then a header whose era matches the ledger view raises `NotImplementedError`, which `validate_envelope` does not turn into a verdict. The Haskell-computed verdicts for crafted envelope mutations are the ledger oracle's `validate_header` op, which waits in the oracle image queue. Until it runs, the crafted-mutation tests are supporting evidence only (the golden bytes and the real Haskell-adopted chain are not).
+
+**Implications:** none for a node started from a Conway Mithril snapshot once m7.3.8b lands. Syncing Byron from genesis needs the Byron block (m7.4.27). No live call site validates headers with this code before m7.3.8b and the ChainDB cutover.
+
+**Status:** Byron EBB paths kept (DEFER-LOW). Block-specific checks: open, m7.3.8b (VNODE-570).
+
+**Discovered during:** M7.3.8a (VNODE-570)
 
 ---
 
@@ -1423,3 +1443,59 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept.
 
 **Discovered during:** M7.3.4 (VNODE-507)
+
+---
+
+## Consensus — the HFC reads Conway's next-epoch parameters by projection, and has no pre-Conway `ShelleyGovState` or Byron update state
+
+**Spec reference:** none (consensus). Haskell: `shelleyTransition` (ouroboros-consensus-cardano `Shelley/ShelleyHFC.hs:193-228`), `pparamsUpdate` (`Shelley/Ledger/Inspect.hs:51-60`), `nextEpochUpdatedPParams` (cardano-ledger-core `State/Governance.hs:125-133`), `byronTransition` (`Byron/ByronHFC.hs:161-208`).
+
+**Era:** Byron … Conway
+
+**Spec says:** nothing; the HFC is a consensus construction.
+
+**Haskell does:** decodes the whole ledger state, so `shelleyTransition` reads `nextEpochUpdatedPParams` from the typed gov state of every Shelley-based era (`ShelleyGovState` before Conway, `ConwayGovState` from Conway), and Byron's `byronTransition` reads the Byron update state's adopted protocol version.
+
+**Delta:** the ledger's `NewEpochState` codec still holds the gov state as one undecoded term (its typed hook is m7.4.3's). For Conway, `consensus.shelley.ledger` reads that term read-only: it checks the 7-field `ConwayGovState` record, decodes the sixth field (`FuturePParams`) with the ledger's own decoder and skips the other fields whole (decision of 2026-12-23, route (b); a full decode also needs the credential decoder, m7.1.4). Before Conway there is no `ShelleyGovState` decoder, so a protocol-version trigger out of Shelley … Babbage raises `GovStateNotDecoded`, and one out of Byron raises `ByronLedgerNotDecoded` (Byron is DEFER-LOW). Both are raised only when the answer would be needed; `k` blocks after the voting deadline is tested first, as Haskell's guards are pure.
+
+**Implications:** none for a node started from a Conway Mithril snapshot, which only ever asks the Conway question. Replaying pre-Conway history with protocol-version triggers (mainnet and preprod from genesis) stops with a typed error instead of guessing an era boundary. The projection reads the same parameters Haskell reads from a term the snapshot load already accepted, but it does not re-validate the skipped fields.
+
+**Status:** kept until m7.4.3 types the gov state in the `NewEpochState` codec and the ledger ports `ShelleyGovState` (then `_conway_future_pparams` goes away).
+
+**Evidence (preview, run 2026-12-23):** a preview relay snapshot at slot 131397079, written after cardano-node 10.7 (`meta`: backend `utxohd-mem`, `tablesCodecVersion` 1; `state` 50,420,608 bytes, SHA-256 `84ae9b59…9f5529`; `tables` 673,564,115 bytes). The pinned ledger oracle (`sha256:e3949e62817bb893123dc6d908d567ddceb18f27827cf80e5bf0f7bfe4f5d9ae`, cardano-node 11.2.4 code) loaded it twice with the preview `config.json`: once with the real `tables` (V2 `loadSnapshot`, which checks `crcOfConcat` of the two files against `meta`, ouroboros-consensus 5.5.0.0 `Storage/LedgerDB/V2/InMemory.hs:231-275`), once with the `state` alone beside an empty table (the `hfc_summary_vectors --preview-state` layout). vibe decoded the same `state` through `serialise_disk.decode_disk_ledger_state_from` and `decode_disk_chain_dep_state_from` and computed `encode_interpreter(mk_interpreter(hard_fork_summary(cfg, st)))` with the `HardForkLedgerConfig` built from the same file. Every field agrees:
+
+| Field | Haskell 11.2.4 | vibe |
+|---|---|---|
+| `summary` op bytes (`GetInterpreter` answer) | 282 B, SHA-256 `af445fcc…47d6b6` (both loads) | the same 282 bytes |
+| Era summaries | 7: Byron, Shelley, Allegra, Mary end at slot 0; Alonzo ends at slot 259,200 (epoch 3); Babbage at 55,814,400 (epoch 646); Conway starts there and ends at the safe-zone horizon, slot 131,500,800 (epoch 1522) | equal field for field (start, end, epoch size, slot length, safe zone, genesis window) |
+| Current era | Conway | Conway (ledger and ChainDepState telescopes) |
+| Tip | slot 131,397,079, hash `41116eba…632bc8` | the same; block 4,987,892 |
+| Epoch | `nesEL` 1520; the summary puts the tip in 1520 | `nes_el` 1520; `epoch_info_ledger` 1520 |
+| Protocol version | 11.0 (current `PParams`) | 11.0; the current `PParams` term is Haskell's 2,993 bytes and `ConwayPParams` re-encodes to them |
+| Transition | none known (the summary ends at the safe zone) | `TransitionUnknown`, `nextEpochUpdatedPParams` = `None` by the projection above |
+| `GovState`, `PraosState`, `NewEpochState` | digests of the loaded state | equal (SHA-256, bytes, all 50,403,793 bytes; the UTxO lives in `tables`, so it is empty in both `NewEpochState`s) |
+| Re-encoding | the `ExtLedgerState` written back is the `state` file (SHA-256 equal) | the ledger and ChainDepState telescopes re-encode to their spans of the file |
+
+The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 accepts it. vibe has no V2 `tables` loader yet (the LedgerDB snapshot path is M7.6.3); a probe with vibe's CBOR decoder and its MemPack `TxIn`/`TxOut` unpackers reads the whole file, `[ {_ TxIn => TxOut} ]` (`valuesMKDecoder`, `Ledger/Tables.hs:286-292`; `encodeMap encodeMemPack` of the Conway outputs, ouroboros-consensus-cardano `Cardano/Ledger.hs:187-211`), 3,205,496 entries with keys in ascending order and no unpack error, so vibe rejects nothing that Haskell accepts here. Haskell's UTxO count was not taken: its `digests` op stows the whole UTxO and was killed for memory (exit 137) in the local Docker VM.
+
+**Discovered during:** M7.3.12 (VNODE-512)
+
+---
+
+## Consensus — the disk telescopes keep a current Byron ledger state and a Byron or TPraos protocol state undecoded
+
+**Spec reference:** none. Haskell: `EncodeDisk`/`DecodeDisk (HardForkBlock xs)` for `LedgerState` and `HardForkChainDepState` (`HardFork/Combinator/Serialisation/SerialiseDisk.hs:111-160`) with Byron's `encodeByronLedgerState`, `PBftState` and the Shelley `TPraosState` codecs.
+
+**Era:** Byron (ledger state); Byron, Shelley … Alonzo (protocol state)
+
+**Spec says:** nothing.
+
+**Haskell does:** decodes the current era's state in full in every era.
+
+**Delta:** `consensus.hardfork.combinator.serialise_disk` decodes the telescope itself in every era, a current `ShelleyLedgerState` (Shelley … Conway) and a current `PraosState` (Babbage, Conway) in full, and keeps a current Byron ledger state or a current `PBftState`/`TPraosState` as one undecoded term that is written back unchanged. Past eras hold only bounds, so this affects only a chain whose tip is in those eras. The golden tests refuse those cases rather than count a byte copy as a codec (`tests/conformance/divergences/byron-deferred.toml`).
+
+**Implications:** none for a Conway chain. Syncing from genesis through Byron and the TPraos eras needs the Byron ledger and PBFT (m7.4.27) and the TPraos state (m7.3.18).
+
+**Status:** kept (DEFER-LOW).
+
+**Discovered during:** M7.3.12 (VNODE-512)

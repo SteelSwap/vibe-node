@@ -950,10 +950,15 @@ def test_a_queued_release_drained_after_the_file_was_replaced_or_closed(
 # -- follow-up 5 (PR question 36): the bound is a liveness test, not a size test -------------
 
 
-def _reward_sized_flush(store: StateStore, m: Any, rng: random.Random, n: int) -> Any:
+def _reward_sized_map(m: Any, rng: random.Random, n: int) -> Any:
     m = m.copy()
     for _ in range(n):  # every account's balance, as ``applyRUpd`` credits rewards
         m[_cred(rng)] = CompactCoin(rng.randrange(1, 1 << 40))
+    return m
+
+
+def _reward_sized_flush(store: StateStore, m: Any, rng: random.Random, n: int) -> Any:
+    m = _reward_sized_map(m, rng, n)
     store.flush([m], label=b"rewards")
     return m
 
@@ -1016,8 +1021,12 @@ def test_a_stale_driver_past_the_bound_hands_the_backlog_back(
     with StateStore.open(tmp_path) as store, _driven(store):
         m, _big, scan = _boundary_with_a_reader(store, rng, 20_000)
         assert sum(1 for _ in scan) > 0
+        # the rows are built before the driver's last pass: on a loaded runner building
+        # 30,000 of them outlasted the 0.5 s window, and the flush found the driver stale
+        # (CI at d5e81e1b); only the flush's start is judged
+        m = _reward_sized_map(m, rng, 30_000)
         store._note_progress()  # the driver's last pass
-        m = _reward_sized_flush(store, m, rng, 30_000)  # within the window: left to the driver
+        store.flush([m], label=b"rewards")  # within the window: left to the driver
         assert store.maintenance_pending and _autocheckpoint(store) == 0
         time.sleep(0.6)  # the driver passes no checkpoint for longer than the window
         m = _tip(store, m, rng, b"tip-0")

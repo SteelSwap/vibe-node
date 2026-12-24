@@ -9,8 +9,13 @@ Haskell (paths relative to
 * ``HardFork/Combinator/State.hs`` — ``getTip`` (:62-68),
   ``mostRecentTransitionInfo`` (:119-144), ``reconstructSummaryLedger``
   (:146-155), ``epochInfoLedger`` (:161-168), ``extendToSlot`` (:187-337);
+* ``HardFork/Combinator/State/Infra.hs`` — ``reconstructSummary`` (:194-302);
+* ``HardFork/Combinator/State/Instances.hs`` — ``encodeCurrent``/``decodeCurrent``
+  and ``encodePast``/``decodePast`` (:126-154);
 * ``HardFork/Combinator/Serialisation/Common.hs`` — ``encodeTelescope``
-  (:375-395) and ``decodeTelescope`` (:397-411).
+  (:375-395) and ``decodeTelescope`` (:397-411);
+* ``HardFork/Combinator/AcrossEras.hs`` — ``MismatchEraInfo`` (``WrongEra``),
+  built from ``Data.SOP.Match.matchNS``.
 
 The same telescope holds the ledger state (``HardForkLedgerState``: per-era
 ``ShelleyLedgerState`` wrapping the ledger's ``NewEpochState``) and the
@@ -21,29 +26,59 @@ TPraos/PBFT states only for past eras). The current era is
 current era as ``[start, state]`` (the ``ExtLedgerState_*`` goldens:
 Byron 1 entry … Conway 7).
 
-Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.12
-(m7.3.12-hfc-telescope); era translations: 3.15.
+A per-era partial ledger config (``HardForkLedgerConfig.per_era``) is any
+object with ``single_era_transition(era_params, era_start, state) -> epoch |
+None`` (Haskell's ``SingleEraBlock.singleEraTransition``): Byron's
+``ByronPartialLedgerConfig`` (``vibe.cardano.consensus.byron.ledger``) and the
+Shelley-based ``ShelleyPartialLedgerConfig``
+(``vibe.cardano.consensus.shelley.ledger``). A per-era state answers
+``ledger_tip_slot()`` (``ledgerTipSlot``).
+
+Contract module (rework plan §2.2, S3b row). Implemented by plan module 3.12
+(m7.3.12-hfc-telescope); the era translations behind :func:`extend_to_slot`
+are plan module 3.15's (until then crossing an era boundary raises
+:class:`EraTranslationNotAvailable`, and crossing into Dijkstra raises
+``UnsupportedEra``, decision D1).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_of_index
+from vibe.cardano.binary.decoding import Decoder
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    DIJKSTRA_ERA_INDEX,
+    CardanoEra,
+    UnsupportedEra,
+    era_name,
+    era_of_index,
+)
 from vibe.cardano.consensus.hardfork.history.epoch_info import EpochInfo
-from vibe.cardano.consensus.hardfork.history.summary import Bound, Shape, Summary
+from vibe.cardano.consensus.hardfork.history.era_params import EraParams, StandardSafeZone
+from vibe.cardano.consensus.hardfork.history.summary import (
+    Bound,
+    EraEnd,
+    EraSummary,
+    Shape,
+    Summary,
+)
+from vibe.cardano.consensus.ledger.query import MismatchEraInfo, SingleEraInfo
 from vibe.cardano.consensus.protocol.praos import PraosState
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.Combinator.State"
 
-# --- Consumed contract types -------------------------------------------------
-# Defined once by their owners (plan §2.2); typing.Any until those merge.
-type ShelleyLedgerState = Any  # vibe.cardano.consensus.shelley.ledger (m7.3.12)
+# --- Consumed types -----------------------------------------------------------
+# ``ShelleyLedgerState`` is defined once, in the implementation module
+# vibe.cardano.consensus.shelley.ledger (m7.3.12). A contract may not import an
+# implementation module at import time, so it is named here as ``Any``; a
+# current Byron era holds an undecoded term instead (Byron ledger: DEFER-LOW).
+type ShelleyLedgerState = Any
 
 __all__ = [
     "Current",
+    "EraTranslationNotAvailable",
     "HardForkLedgerConfig",
     "HardForkChainDepState",
     "HardForkLedgerState",
@@ -56,10 +91,15 @@ __all__ = [
     "TransitionUnknown",
     "Translate",
     "decode_telescope",
+    "decode_telescope_from",
     "encode_telescope",
+    "encode_telescope_into",
     "epoch_info_ledger",
     "extend_to_slot",
+    "ledger_translations",
+    "match_era",
     "most_recent_transition_info",
+    "reconstruct_summary",
     "reconstruct_summary_ledger",
 ]
 
@@ -132,7 +172,12 @@ translation (plan module 3.15); live Byron ledgers are DEFER-LOW.
 """
 
 type HardForkChainDepState = HardForkState[PraosState]
-"""``ChainDepState (HardForkProtocol xs)``: the telescope of per-era protocol states."""
+"""``ChainDepState (HardForkProtocol xs)``: the telescope of per-era protocol states.
+
+The current Babbage or Conway state is a :class:`PraosState`; a current Byron
+(PBFT) or Shelley..Alonzo (TPraos) state is an undecoded term until plan
+modules 3.15 and 3.18 type them. Past eras hold only their bounds.
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,17 +225,132 @@ class Translate[X, Y]:
     translate_with: Callable[[int, X], Y]
 
 
+class EraTranslationNotAvailable(NotImplementedError):
+    """Crossing this era boundary needs an era translation that plan module 3.15 has not landed.
+
+    Not a validity verdict: a Conway ledger state (every Mithril start) never
+    crosses a boundary, because no later era is enabled (Dijkstra is the
+    upgrade track and raises ``UnsupportedEra``).
+
+    Haskell: the boundary's ``translateLedgerState`` of ``CanHardFork``
+    (ouroboros-consensus-cardano Ouroboros/Consensus/Cardano/CanHardFork.hs:139-745).
+    """
+
+    def __init__(self, from_era: int) -> None:
+        super().__init__(
+            f"no ledger translation {era_name(from_era)} -> {era_name(from_era + 1)} "
+            "(plan module 3.15, m7.3.15-hfc-era-translations)"
+        )
+        self.from_era = from_era
+
+
+def _untranslated(from_era: int) -> Translate[Any, Any]:
+    def translate(_epoch: int, _st: Any) -> Any:
+        raise EraTranslationNotAvailable(from_era)
+
+    return Translate(translate)
+
+
+def ledger_translations(cfg: HardForkLedgerConfig) -> tuple[Translate[Any, Any], ...]:
+    """The ledger-state translation of each era boundary ``i -> i + 1`` (``InPairs``).
+
+    Every entry raises :class:`EraTranslationNotAvailable` until plan module
+    3.15 fills the table (``translateLedgerState hardForkEraTranslation``,
+    with the configs of both eras: ``InPairs.requiringBoth cfgs``).
+
+    Haskell: ``translateLS`` in ``extendToSlot`` (State.hs:327-330).
+    """
+    return tuple(_untranslated(i) for i in range(len(cfg.shape.eras) - 1))
+
+
+def _ledger_tip_slot(st: Any) -> int | None:
+    """``ledgerTipSlot``; an undecoded (Byron) state has none to give."""
+    tip = getattr(st, "ledger_tip_slot", None)
+    if tip is None:
+        raise NotImplementedError(
+            f"ledgerTipSlot of an undecoded ledger state ({type(st).__name__}); "
+            "the Byron ledger is DEFER-LOW (m7.4.27)"
+        )
+    return tip()
+
+
+def _single_era_transition(cfg: HardForkLedgerConfig, era: int, cur: Current[Any]) -> int | None:
+    """``singleEraTransition'`` of era ``era`` (Abstract/SingleEraBlock.hs:130-137)."""
+    return cfg.per_era[era].single_era_transition(
+        cfg.shape.eras[era], cur.current_start, cur.current_state
+    )
+
+
 def most_recent_transition_info(
     cfg: HardForkLedgerConfig, st: HardForkLedgerState
 ) -> TransitionInfo:
     """``mostRecentTransitionInfo``: what the current era knows about its end.
 
     Calls the era's ``singleEraTransition`` (Shelley eras: ``shelleyTransition``,
-    the next era's major version adopted at least ``k`` blocks deep).
+    the next era's major version adopted at least ``k`` blocks deep):
+    ``TransitionKnown`` of its answer, else ``TransitionUnknown`` of the tip slot.
 
     Haskell: ``mostRecentTransitionInfo`` (State.hs:119-144).
     """
-    raise NotImplementedError("most_recent_transition_info lands in m7.3.12-hfc-telescope")
+    era = len(st.past)
+    epoch = _single_era_transition(cfg, era, st.current)
+    if epoch is None:
+        return TransitionUnknown(_ledger_tip_slot(st.current.current_state))
+    return TransitionKnown(epoch)
+
+
+def _apply_safe_zone(params: EraParams, start: Bound, slot: int) -> EraEnd:
+    """``applySafeZone`` (State/Infra.hs:287-297): ``EraUnbounded`` or the epoch
+    boundary at or after ``slot + safeFromTip``.
+    """
+    from vibe.cardano.consensus.hardfork.history.summary import (
+        mk_upper_bound,
+        slot_to_epoch_bound,
+    )
+
+    zone = params.era_safe_zone
+    if not isinstance(zone, StandardSafeZone):
+        return None
+    return mk_upper_bound(
+        params, start, slot_to_epoch_bound(params, start, slot + zone.safe_from_tip)
+    )
+
+
+def reconstruct_summary[T](
+    shape: Shape, transition: TransitionInfo, st: HardForkState[T]
+) -> Summary:
+    """``reconstructSummary``: the ``Summary`` a telescope implies, given the tip's transition.
+
+    Past eras keep their recorded bounds. The current era ends at a known
+    transition (and the next era, if the shape has one, gets a safe zone from
+    its start), or a safe zone after the tip (``TransitionUnknown``: from
+    ``next tip``, 0 at Origin), or a safe zone from its own start
+    (``TransitionImpossible``). A known transition in the shape's last era
+    ends that era with no successor summary.
+
+    Haskell: ``reconstructSummary`` (State/Infra.hs:194-302).
+    """
+    from vibe.cardano.consensus.hardfork.history.summary import mk_upper_bound
+
+    if len(st.past) >= len(shape.eras):
+        raise ValueError("reconstructSummary: the telescope is longer than the shape")
+    eras = [EraSummary(p.past_start, p.past_end, shape.eras[i]) for i, p in enumerate(st.past)]
+    i = len(st.past)
+    params = shape.eras[i]
+    start = st.current.current_start
+    if isinstance(transition, TransitionKnown):
+        end = mk_upper_bound(params, start, transition.epoch)
+        eras.append(EraSummary(start, end, params))
+        if i + 1 < len(shape.eras):
+            nxt = shape.eras[i + 1]
+            eras.append(EraSummary(end, _apply_safe_zone(nxt, end, end.bound_slot), nxt))
+    elif isinstance(transition, TransitionUnknown):
+        tip = transition.ledger_tip
+        next_slot = 0 if tip is None else tip + 1
+        eras.append(EraSummary(start, _apply_safe_zone(params, start, next_slot), params))
+    else:
+        eras.append(EraSummary(start, _apply_safe_zone(params, start, start.bound_slot), params))
+    return Summary(tuple(eras))
 
 
 def reconstruct_summary_ledger(cfg: HardForkLedgerConfig, st: HardForkLedgerState) -> Summary:
@@ -201,7 +361,7 @@ def reconstruct_summary_ledger(cfg: HardForkLedgerConfig, st: HardForkLedgerStat
 
     Haskell: ``reconstructSummaryLedger`` (State.hs:146-155).
     """
-    raise NotImplementedError("reconstruct_summary_ledger lands in m7.3.12-hfc-telescope")
+    return reconstruct_summary(cfg.shape, most_recent_transition_info(cfg, st), st)
 
 
 def epoch_info_ledger(cfg: HardForkLedgerConfig, st: HardForkLedgerState) -> EpochInfo:
@@ -209,22 +369,112 @@ def epoch_info_ledger(cfg: HardForkLedgerConfig, st: HardForkLedgerState) -> Epo
 
     A snapshot only, with a limited range: do not store it.
     """
-    raise NotImplementedError("epoch_info_ledger lands in m7.3.12-hfc-telescope")
+    from vibe.cardano.consensus.hardfork.history.epoch_info import summary_to_epoch_info
+
+    return summary_to_epoch_info(reconstruct_summary_ledger(cfg, st))
 
 
 def extend_to_slot(
-    cfg: HardForkLedgerConfig, slot: int, st: HardForkLedgerState
+    cfg: HardForkLedgerConfig,
+    slot: int,
+    st: HardForkLedgerState,
+    translations: Sequence[Translate[Any, Any]] | None = None,
 ) -> HardForkLedgerState:
     """``extendToSlot``: cross every era boundary that lies at or before ``slot``.
 
-    Each crossed boundary turns the current era into a :class:`Past` and
-    translates its state into the next era (plan module 3.15's translations;
-    until they land, crossing raises a typed error). Ledger-table diffs of the
-    translation are the LedgerDB's concern (plan module 6.3).
+    While the current era knows its end (``singleEraTransition``) and ``slot``
+    is at or past that end's slot, the current era becomes a :class:`Past`
+    ``[start, end]`` and its state is translated into the next era, which
+    starts at ``end`` (``translateLedgerStateWith`` at the end's epoch). The
+    shape's last era is never left. ``translations`` defaults to
+    :func:`ledger_translations` (plan module 3.15's table); crossing into
+    Dijkstra raises ``UnsupportedEra`` (D1). With no boundary to cross the
+    state is returned unchanged. Ledger-table diffs of the translation are the
+    LedgerDB's concern (plan module 6.3).
 
-    Haskell: ``extendToSlot`` (State.hs:187-337).
+    Haskell: ``extendToSlot`` (State.hs:187-337; ``whenExtend`` :258-281,
+    ``howExtend`` :283-325, ``Telescope.extend``).
     """
-    raise NotImplementedError("extend_to_slot lands in m7.3.12-hfc-telescope")
+    from vibe.cardano.consensus.hardfork.history.summary import mk_upper_bound
+
+    past = list(st.past)
+    cur: Current[Any] = st.current
+    table: Sequence[Translate[Any, Any]] | None = translations
+    while len(past) + 1 < len(cfg.shape.eras):
+        era = len(past)
+        epoch = _single_era_transition(cfg, era, cur)
+        if epoch is None:
+            break
+        end = mk_upper_bound(cfg.shape.eras[era], cur.current_start, epoch)
+        if not slot >= end.bound_slot:
+            break
+        if era + 1 == DIJKSTRA_ERA_INDEX:
+            raise UnsupportedEra(era_name(DIJKSTRA_ERA_INDEX))
+        if table is None:
+            table = ledger_translations(cfg)
+        translated = table[era].translate_with(end.bound_epoch, cur.current_state)
+        past.append(Past(cur.current_start, end))
+        cur = Current(end, translated)
+    if len(past) == len(st.past):
+        return st
+    return HardForkState(tuple(past), cur)
+
+
+def match_era(other_era: int, st: HardForkState[Any]) -> MismatchEraInfo | None:
+    """``WrongEra``: ``None`` if ``other_era`` is the telescope's current era, else the mismatch.
+
+    ``other_era`` is the ``CardanoEras`` index of the block, header, transaction
+    or query; the ledger side is the telescope's tip. Both sides carry the
+    era's ``singleEraName``.
+
+    Haskell: ``matchNS``/``matchTelescope`` (sop-extras ``Data.SOP.Match``),
+    turned into ``MismatchEraInfo`` (AcrossEras.hs:469-475) by the HFC's
+    ``applyBlockLedgerResult`` (Ledger.hs:256-265), ``check`` (Protocol.hs:316-335)
+    and ``applyTx`` (Mempool.hs).
+    """
+    ledger_era = len(st.past)
+    if other_era == ledger_era:
+        return None
+    return MismatchEraInfo(
+        other_era_index=other_era,
+        other_era=SingleEraInfo(era_name(other_era)),
+        ledger_era_index=ledger_era,
+        ledger_era=SingleEraInfo(era_name(ledger_era)),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Serialisation (Serialisation/Common.hs:375-411, State/Instances.hs:126-154)
+# ---------------------------------------------------------------------------
+
+_MAX_TELESCOPE = DIJKSTRA_ERA_INDEX + 1
+"""``CardanoEras`` has 8 eras; a ninth entry makes Haskell's ``decodeTelescope`` call
+``error "decodeTelescope: invalid telescope length"``."""
+
+
+def encode_telescope_into[T](
+    buf: bytearray,
+    encode_current: Callable[[bytearray, CardanoEra, T], None],
+    st: HardForkState[T],
+) -> None:
+    """``encodeTelescope`` into ``buf``; ``encode_current`` appends the current state."""
+    from vibe.cardano.consensus.hardfork.history.era_params import _serialise
+    from vibe.cardano.consensus.hardfork.history.summary import encode_bound_into
+
+    def list_len(n: int) -> bytes:
+        return _serialise(lambda e: e.encode_list_len(n))
+
+    era = st.era  # UnsupportedEra for a Dijkstra telescope
+    buf += list_len(len(st.past) + 1)
+    for p in st.past:
+        # encodePast: [pastStart, pastEnd] (State/Instances.hs:141-147)
+        buf += list_len(2)
+        encode_bound_into(buf, p.past_start)
+        encode_bound_into(buf, p.past_end)
+    # encodeCurrent: [currentStart, state] (State/Instances.hs:126-132)
+    buf += list_len(2)
+    encode_bound_into(buf, st.current.current_start)
+    encode_current(buf, era, st.current.current_state)
 
 
 def encode_telescope[T](
@@ -233,20 +483,67 @@ def encode_telescope[T](
     """``encodeTelescope``: ``[past_0, …, past_{n-1}, current]`` with ``Past`` as ``[start, end]``.
 
     ``encode_current`` encodes the current era's state (the part after the
-    start bound) for the given era.
+    start bound) for the given era. Bounds are written in the 4-field form.
 
     Haskell: ``encodeTelescope`` (HardFork/Combinator/Serialisation/Common.hs:375-395).
     """
-    raise NotImplementedError("encode_telescope lands in m7.3.12-hfc-telescope")
+    buf = bytearray()
+
+    def enc(b: bytearray, era: CardanoEra, x: T) -> None:
+        b += encode_current(era, x)
+
+    encode_telescope_into(buf, enc, st)
+    return bytes(buf)
+
+
+def decode_telescope_from[T](
+    d: Decoder, decode_current: Callable[[Decoder, CardanoEra], T]
+) -> HardForkState[T]:
+    """``decodeTelescope`` from an open decoder.
+
+    A definite list of ``n >= 1`` entries: ``n - 1`` past eras
+    (``enforceSize "decodePast" 2``, two ``Bound``s, each 3 or 4 fields) and
+    the current era (``enforceSize "decodeCurrent" 2``, a ``Bound`` and the
+    state, read by ``decode_current`` for era ``n - 1``). ``n < 1`` fails as
+    Haskell does; ``n = 8`` is a Dijkstra telescope and raises
+    ``UnsupportedEra`` once the pasts are read (D1); ``n > 8`` is Haskell's
+    ``error`` (raised here as a decoder failure).
+
+    Haskell: ``decodeTelescope`` (Serialisation/Common.hs:397-411).
+    """
+    from vibe.cardano.binary.decoder import enforce_size
+    from vibe.cardano.consensus.hardfork.history.summary import decode_bound_from
+
+    n = d.decode_list_len()
+    if n < 1:
+        d.fail(f"decodeTelescope: invalid telescope length {n}")
+    past: list[Past] = []
+    for _ in range(min(n, _MAX_TELESCOPE) - 1):
+        enforce_size(d, "decodePast", 2)
+        start = decode_bound_from(d)
+        past.append(Past(start, decode_bound_from(d)))
+    if n > _MAX_TELESCOPE:
+        d.fail("decodeTelescope: invalid telescope length")
+    era = era_of_index(n - 1)  # UnsupportedEra for Dijkstra
+    enforce_size(d, "decodeCurrent", 2)
+    start = decode_bound_from(d)
+    return HardForkState(tuple(past), Current(start, decode_current(d, era)))
 
 
 def decode_telescope[T](
     decode_current: Callable[[CardanoEra, bytes], T], data: bytes
 ) -> HardForkState[T]:
-    """``decodeTelescope``: the inverse of :func:`encode_telescope`.
+    """``decodeTelescope``: the inverse of :func:`encode_telescope`, over all of ``data``.
 
+    ``decode_current`` gets the era and the bytes of the current state's term.
     A list of 8 entries (a Dijkstra current era) raises ``UnsupportedEra``.
 
     Haskell: ``decodeTelescope`` (HardFork/Combinator/Serialisation/Common.hs:397-411).
     """
-    raise NotImplementedError("decode_telescope lands in m7.3.12-hfc-telescope")
+    from vibe.cardano.binary.decoder import decode_full
+
+    def current(d: Decoder, era: CardanoEra) -> T:
+        _, raw = d.with_slice(lambda d: d.skip_term())  # type: ignore[attr-defined]
+        return decode_current(era, bytes(raw))
+
+    return decode_full(2, "HardForkState", lambda d: decode_telescope_from(d, current), data)

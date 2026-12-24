@@ -29,12 +29,21 @@ async def launch_responder_bundle(
     stop_event: asyncio.Event,
     peer_info: str = "",
     peer_registry: Any = None,
+    *,
+    peer_sharing: bool = False,
 ) -> list[asyncio.Task[None]]:
     """Start responder-side miniprotocol tasks for an N2N connection.
 
     Launches keep-alive server, chain-sync server, block-fetch server,
-    and tx-submission server on the appropriate channels.  Each is wrapped
-    in ``_safe()`` so that peer disconnects don't produce noisy tracebacks.
+    and tx-submission server on the appropriate channels, and the
+    peer-sharing server when the handshake agreed ``PeerSharingEnabled``.
+    Each is wrapped in ``_safe()`` so that peer disconnects don't produce
+    noisy tracebacks, and in ``_restarting()``: a responder that ends
+    cleanly (the peer sent ``MsgDone``) is run again on the same channel,
+    as Haskell's inbound governor does on ``MiniProtocolTerminated`` with
+    ``Right ()`` (ouroboros-network f4bf3dd0,
+    ``framework/lib/Ouroboros/Network/InboundGovernor.hs:433-475``,
+    ``TrResponderRestarted``). An error or a closed channel ends it.
 
     Args:
         channels: ``dict[int, MiniProtocolChannel]`` mapping protocol_id to channel.
@@ -42,6 +51,11 @@ async def launch_responder_bundle(
         mempool: Mempool instance (or None to skip tx-submission).
         stop_event: Signalled on connection teardown.
         peer_info: Human-readable peer identifier for log messages.
+        peer_registry: Source of the peers the server shares; ``None``
+            shares none.
+        peer_sharing: Whether the handshake agreed ``PeerSharingEnabled``
+            (:func:`vibe.cardano.network.handshake_protocol.peer_sharing_enabled`).
+            Haskell runs the PeerSharing responder only then (``mkApps``).
 
     Returns:
         List of created ``asyncio.Task`` objects.
@@ -68,15 +82,34 @@ async def launch_responder_bundle(
         except Exception as exc:
             logger.warning("Responder %s: %s error: %s", peer_info, name, exc)
 
+    async def _restarting(run_once: Any, name: str) -> None:
+        """Run ``run_once()`` again each time it returns cleanly.
+
+        An exception (a closed channel, a protocol error) propagates to
+        ``_safe`` and ends the responder: Haskell's ``Left e`` case, where
+        the mux stops instead.
+        """
+        while not stop_event.is_set():
+            await run_once()
+            if stop_event.is_set():
+                return
+            logger.debug("Responder %s: %s terminated cleanly, restarting", peer_info, name)
+            # Every real run first waits on its channel; yield anyway so a
+            # run that returns at once cannot starve the event loop.
+            await asyncio.sleep(0)
+
     tasks: list[asyncio.Task[None]] = []
 
     # Keep-alive server (echo pings back).
     tasks.append(
         asyncio.create_task(
             _safe(
-                run_keep_alive_server(
-                    channels[KEEP_ALIVE_PROTOCOL_ID],
-                    stop_event=stop_event,
+                _restarting(
+                    lambda: run_keep_alive_server(
+                        channels[KEEP_ALIVE_PROTOCOL_ID],
+                        stop_event=stop_event,
+                    ),
+                    "keep-alive",
                 ),
                 "keep-alive",
             ),
@@ -85,12 +118,13 @@ async def launch_responder_bundle(
     )
 
     # Chain-sync server (serve our headers to the peer).
-    # Follower is cleaned up when the server exits to prevent
-    # accumulation — each fork switch notifies ALL followers.
+    # Each run gets its own follower (Haskell's chain-sync server opens a
+    # new follower per run), closed when the run ends, so followers don't
+    # accumulate: each fork switch notifies ALL followers.
     if chain_db is not None:
-        follower = chain_db.new_follower()
 
         async def _chain_sync_with_cleanup() -> None:
+            follower = chain_db.new_follower()
             try:
                 await run_chain_sync_server(
                     channels[CHAIN_SYNC_N2N_ID],
@@ -103,7 +137,7 @@ async def launch_responder_bundle(
 
         tasks.append(
             asyncio.create_task(
-                _safe(_chain_sync_with_cleanup(), "chain-sync"),
+                _safe(_restarting(_chain_sync_with_cleanup, "chain-sync"), "chain-sync"),
                 name=f"cs-server-{peer_info}",
             )
         )
@@ -113,10 +147,13 @@ async def launch_responder_bundle(
         tasks.append(
             asyncio.create_task(
                 _safe(
-                    run_block_fetch_server(
-                        channels[BLOCK_FETCH_N2N_ID],
-                        block_provider=chain_db,
-                        stop_event=stop_event,
+                    _restarting(
+                        lambda: run_block_fetch_server(
+                            channels[BLOCK_FETCH_N2N_ID],
+                            block_provider=chain_db,
+                            stop_event=stop_event,
+                        ),
+                        "block-fetch",
                     ),
                     "block-fetch",
                 ),
@@ -145,11 +182,14 @@ async def launch_responder_bundle(
         tasks.append(
             asyncio.create_task(
                 _safe(
-                    run_tx_submission_server(
-                        channels[TX_SUBMISSION_N2N_ID],
-                        on_tx_ids_received=_on_tx_ids,
-                        on_txs_received=_on_txs,
-                        stop_event=stop_event,
+                    _restarting(
+                        lambda: run_tx_submission_server(
+                            channels[TX_SUBMISSION_N2N_ID],
+                            on_tx_ids_received=_on_tx_ids,
+                            on_txs_received=_on_txs,
+                            stop_event=stop_event,
+                        ),
+                        "tx-submission",
                     ),
                     "tx-submission",
                 ),
@@ -157,22 +197,28 @@ async def launch_responder_bundle(
             )
         )
 
-    # Peer-sharing server (share our known peers when asked).
+    # Peer-sharing server (share our known peers when asked), only when the
+    # handshake agreed PeerSharingEnabled.
     from vibe.cardano.network.peersharing import PEER_SHARING_PROTOCOL_ID
 
-    if PEER_SHARING_PROTOCOL_ID in channels and peer_registry is not None:
+    if peer_sharing and PEER_SHARING_PROTOCOL_ID in channels:
         from vibe.cardano.network.peersharing_protocol import run_peer_sharing_server
 
         async def _peer_provider(amount: int) -> list:
+            if peer_registry is None:
+                return []
             return peer_registry.get_peers(amount)
 
         tasks.append(
             asyncio.create_task(
                 _safe(
-                    run_peer_sharing_server(
-                        channels[PEER_SHARING_PROTOCOL_ID],
-                        peer_provider=_peer_provider,
-                        stop_event=stop_event,
+                    _restarting(
+                        lambda: run_peer_sharing_server(
+                            channels[PEER_SHARING_PROTOCOL_ID],
+                            peer_provider=_peer_provider,
+                            stop_event=stop_event,
+                        ),
+                        "peer-sharing",
                     ),
                     "peer-sharing",
                 ),
@@ -192,7 +238,8 @@ async def launch_initiator_bundle(
 
     Launches keep-alive client and tx-submission client.  Chain-sync client
     and block-fetch client are NOT started here -- those are managed by
-    ``peer_manager`` with specific fetch queues.
+    ``peer_manager`` with specific fetch queues.  No peer-sharing client is
+    started (see the note at the end).
 
     Args:
         channels: ``dict[int, MiniProtocolChannel]`` mapping protocol_id to channel.
@@ -267,30 +314,12 @@ async def launch_initiator_bundle(
         )
     )
 
-    # Peer-sharing client (discover peers from the remote node).
-    from vibe.cardano.network.peersharing import PEER_SHARING_PROTOCOL_ID
-
-    if PEER_SHARING_PROTOCOL_ID in channels:
-        from vibe.cardano.network.peersharing import PeerAddress
-        from vibe.cardano.network.peersharing_protocol import run_peer_sharing_client
-
-        async def _on_peers(peers: list[PeerAddress]) -> None:
-            for peer in peers:
-                logger.info("PeerSharing.Client.Discovered: %s:%d", peer.ip, peer.port)
-
-        tasks.append(
-            asyncio.create_task(
-                _safe(
-                    run_peer_sharing_client(
-                        channels[PEER_SHARING_PROTOCOL_ID],
-                        on_peers_received=_on_peers,
-                        stop_event=stop_event,
-                        peer_info=peer_info,
-                    ),
-                    "peer-sharing",
-                ),
-                name=f"ps-client-{peer_info}",
-            )
-        )
+    # No peer-sharing client: Haskell's PeerSharing initiator sends a request
+    # only when the peer-selection governor asks for peers
+    # (``peerSharingClient``, ouroboros-network lib/Ouroboros/Network/PeerSharing.hs:112-133
+    # at f4bf3dd0), and vibe-node has
+    # no governor yet. The old client polled every peer and only logged the
+    # answers; on a connection that agreed PeerSharingDisabled its requests
+    # made the remote fail with ``UnknownMiniProtocol 10``.
 
     return tasks

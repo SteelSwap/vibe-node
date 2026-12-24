@@ -34,6 +34,7 @@ These tests check that:
 
 from __future__ import annotations
 
+import gc
 import random
 import sqlite3
 import sys
@@ -408,6 +409,10 @@ def _injected_run(
     return inj.fired, (errors[0] if errors else None), reader
 
 
+# CI's per-test ``--timeout=60`` cut the re-arm sweep short on the runner (from 1c80175c
+# on), and the timeout's exception, raised inside the sweep, failed later tests on the same
+# worker; the sweep's own budget below is its runaway guard (follow-up 7)
+@pytest.mark.timeout(600)
 @pytest.mark.parametrize("pinned", [False, True])
 def test_an_asynchronous_exception_at_every_point_of_the_loop_leaves_the_store_consistent(
     tmp_path: Path, pinned: bool
@@ -426,7 +431,9 @@ def test_an_asynchronous_exception_at_every_point_of_the_loop_leaves_the_store_c
     try:
         m = _seed_map(store, rng)
         k, fired_at = 0, 0
-        budget = time.monotonic() + 120
+        # a runaway guard, not a timing bound: the re-arm sweep (about 250 points) took 28-99 s
+        # alone at host load 38-67 and ran out of a 120 s budget at load 90 (follow-up 7)
+        budget = time.monotonic() + 600
         with inj.installed():
             while time.monotonic() < budget:
                 k += 1
@@ -622,3 +629,94 @@ def test_the_s6_recipe_shuts_down_cleanly(tmp_path: Path) -> None:
     with StateStore.open(tmp_path) as reopened:
         assert dict(reopened.anchor_map(INSTANT_STAKE).items()) == expected
         assert reopened._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+# -- 7. a cancel that lands in a finaliser (question 41) ---------------------------------------
+
+
+def test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Question 41 (Elder, 2026-12-23: accepted). The consequence, pinned exactly.
+
+    The cyclic garbage collector runs finalisers on whatever thread it collects on, the
+    maintenance loop's included. CPython swallows an exception raised in a finaliser
+    ("Exception ignored in", ``sys.unraisablehook``), so a registry cancel that lands there
+    is lost: the registry abandons the loop after ``THREAD_CANCEL_GRACE_S`` and releases the
+    store, and the loop returns at its next check, which sees the store closed. The thread
+    ends normally (nothing for ``wait_thread`` to raise), holding no store lock, with no
+    driver left. Here the finaliser is a scan's ``ReaderLease`` (a scan never started, in a
+    reference cycle, collected on the loop thread), slowed so that the cancel lands inside
+    it before it releases the connection. That lease's connection is then never released:
+    it stays leased, in its read transaction, and ``close`` (which closes only idle
+    connections) leaves it so. It pins the WAL past ``close``: a ``TRUNCATE`` checkpoint by
+    another connection is refused as busy, and a reopen of the file in the same process
+    starts with a backlog pending. Only collecting the closed store object (or a fresh
+    load's swap before the close, ``_close_readers``) closes it.
+    """
+    rng = random.Random(263)
+    swallowed: list[Any] = []
+    monkeypatch.setattr(sys, "unraisablehook", lambda u: swallowed.append(u.exc_type))
+    go, entered = threading.Event(), threading.Event()
+    gc_was_enabled = gc.isenabled()
+    gc.disable()  # the cycle is collected only where the test says: on the loop thread
+    leased: list[sqlite3.Connection] = []
+    try:
+        with with_registry() as rr:
+            _key, store = rr.allocate(lambda _rid: StateStore.open(tmp_path), StateStore.close)
+            m = _seed_map(store, rng)
+            real_runs, real_release = store._maintenance_runs, store._release_nowait
+
+            def runs(stop: threading.Event | None) -> bool:
+                if go.is_set():  # on the loop thread, between two wait slices
+                    go.clear()
+                    gc.collect()
+                return real_runs(stop)
+
+            def release_slowly(db: sqlite3.Connection) -> None:
+                entered.set()
+                time.sleep(1.5)  # a C call: the cancel lands at its return, in the finaliser
+                real_release(db)
+
+            store._maintenance_runs = runs  # type: ignore[method-assign]
+            store._release_nowait = release_slowly  # type: ignore[method-assign]
+            th = rr.fork_linked_thread(
+                "ledgerdb-maintenance", lambda: store.run_maintenance(poll=0.05)
+            )
+            _wait_for(lambda: bool(store._maint_drivers), "the driver never attached")
+            cycle: list[Any] = [store.anchor_map(INSTANT_STAKE).ordered_items()]
+            cycle.append(cycle)  # the scan's lease: only the cyclic collector frees it
+            del cycle
+            leased = [db for db in store._open_readers if db not in store._readers]
+            assert len(leased) == 1 and leased[0].in_transaction
+            m = _tip(store, m, rng, b"after-the-scan")  # a frame the reader's snapshot pins
+            expected = dict(m.items())  # read now: the registry closes the store
+            go.set()
+            assert entered.wait(5), "the finaliser never ran on the loop thread"
+            t0 = time.monotonic()
+        # leaving the registry: the cancel (lost in the finaliser), then ``store.close``
+        abandoned_after = time.monotonic() - t0
+        assert th._done.wait(5), "the loop did not end at close"  # type: ignore[attr-defined]
+        th.wait_thread()  # returned: the cancel was swallowed, not delivered
+        assert abandoned_after >= 0.9 * THREAD_CANCEL_GRACE_S  # the registry waited the grace
+        assert swallowed == [AsyncCancelled]
+        assert store._closed and not store._maint_drivers and not store._maint_in_step
+        for lk in (store._lock, store._maint_lock):
+            assert lk.acquire(timeout=2), "a store lock was left held"
+            lk.release()
+        db = leased[0]
+        assert db in store._open_readers and db not in store._released
+        assert db.in_transaction, "the lease's connection was released after all"
+        other = sqlite3.connect(store.path)
+        try:
+            assert other.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 1
+            with StateStore.open(tmp_path) as reopened:  # the same process: still pinned
+                assert reopened.maintenance_pending
+                assert dict(reopened.anchor_map(INSTANT_STAKE).items()) == expected
+        finally:
+            other.close()
+    finally:
+        for db in leased:
+            db.close()
+        if gc_was_enabled:
+            gc.enable()

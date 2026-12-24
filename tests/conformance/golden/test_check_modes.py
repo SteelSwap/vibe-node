@@ -43,6 +43,7 @@ from golden_support import MANIFEST, REPO
 
 from vibe.tools.conformance.golden import (
     BYRON_DECODE_ONLY,
+    DECODE_COMPARED,
     DECODE_GAPS,
     DECODE_ONLY_KINDS,
     UNREAD,
@@ -205,8 +206,11 @@ def test_every_decode_only_kind_is_a_gap_or_matches_haskell() -> None:
     byron_cbor = {describe(c).kind for c in BYRON_DECODE_ONLY}
     assert decode_kinds == set(DECODE_ONLY_KINDS) | byron_cbor
     # A gap exactly where the Haskell test compares the decoded value.
-    assert set(DECODE_GAPS) == set(_DECODE_COMPARES)
-    assert set(DECODE_GAPS) | {"ledger/pparams-json"} == set(DECODE_ONLY_KINDS)
+    assert set(DECODE_GAPS) | set(DECODE_COMPARED) == set(_DECODE_COMPARES)
+    assert not set(DECODE_GAPS) & set(DECODE_COMPARED)
+    assert set(DECODE_GAPS) | set(DECODE_COMPARED) | {"ledger/pparams-json"} == set(
+        DECODE_ONLY_KINDS
+    )
 
 
 @pytest.mark.parametrize("kind", sorted(_DECODE_COMPARES))

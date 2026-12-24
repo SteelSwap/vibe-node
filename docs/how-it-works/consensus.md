@@ -41,6 +41,41 @@ flowchart LR
 
 vibe-node's era history is a port of the Haskell node's `Ouroboros.Consensus.HardFork.History`: the same era summaries, the same boundary rules down to the picosecond, and the same bytes on the wire when a wallet asks for the history (`GetInterpreter`). It is checked against answers computed by the Haskell code itself, for thousands of slots, epochs and times around every era boundary and the horizon. Until module 3.17 wires it in, the running node still uses the older single-era arithmetic.
 
+## Eras and the Hard Fork Combinator
+
+Cardano has changed its rules seven times without restarting the chain: Byron, Shelley, Allegra, Mary, Alonzo, Babbage and Conway. The Haskell node handles this with the **hard fork combinator**, and vibe-node copies its shape. The node's ledger state is not "the Conway state"; it is a **telescope**: one small entry for every era the chain has already left (just where that era started and ended) and the full state of the era it is in now. The length of the telescope tells you the era: seven entries means Conway. The node's protocol state (the nonces and the counters Praos keeps) is a second telescope of the same shape.
+
+```mermaid
+flowchart LR
+    subgraph T["ledger state on preview: a telescope of 7"]
+        direction LR
+        B["Byron<br/>past: epochs 0–0"] --> S["Shelley<br/>past: 0–0"] --> A["Allegra<br/>past: 0–0"] --> M["Mary<br/>past: 0–0"] --> AL["Alonzo<br/>past: 0–3"] --> BA["Babbage<br/>past: 3–646"] --> C["Conway<br/>current: full ledger state<br/>from epoch 646"]
+    end
+    C -.->|"next era voted in<br/>and k blocks deep"| D(["the era it would cross into"])
+```
+
+Two questions the telescope answers are where the era history comes from and when the next hard fork happens. The past entries give the history up to the current era. The current era ends either at a fixed epoch from the node's configuration (test networks start at epoch 0 this way) or when the ledger has *adopted* the next era's protocol version: next epoch's parameters carry the new major version, and at least k blocks were added after that epoch's voting deadline, so the vote cannot be rolled back. Until then the era's end is a safe zone past the ledger tip, which is the horizon described above. When a slot reaches a known boundary, the node closes the current era (it becomes a past entry) and translates its state into the next era.
+
+vibe-node's telescope is a port of `Ouroboros.Consensus.HardFork.Combinator.State` and the Shelley era's `ShelleyHFC`. It reads and writes the ledger snapshots of the Haskell node byte for byte (checked against the Haskell node's own golden files and against snapshots a Haskell node wrote on a devnet). On preview only the past-era bounds are checked so far: cut from a snapshot a Haskell node wrote, they decode to the same era ends Haskell's era parameters give. That older snapshot writes each bound with 3 fields, so vibe's re-encoding is not the same bytes: like Haskell's `Serialise Bound` (`HardFork/History/Summary.hs:573-581`), vibe always writes 4. The era history it implies, the summary a wallet gets from the `GetInterpreter` query, is the same bytes the Haskell node computes for the same devnet snapshot, including with a hard fork to the next era scheduled. The translations from one era's state to the next are module 3.15; a node started from a Mithril snapshot is already in Conway and has no boundary left to cross.
+
+## Checking a Header
+
+A node learns about a new block from its **header** first: a small record with the slot, the block number, the hash of the previous block and the pool's signatures. The node checks the header before it downloads the body, so a bad block costs almost nothing to reject.
+
+For each chain it follows, the node keeps a **header state**: the tip it has accepted so far (its slot, block number and hash) and the protocol's own state (nonces, operational-certificate counters). A new header must fit on that tip. The checks run in a fixed order, and the first one that fails is the answer, because the Haskell node gives the same error names in the same order:
+
+```mermaid
+flowchart LR
+  H[new header] --> A[block number:<br/>tip + 1] --> B[slot:<br/>after the tip] --> C[previous hash:<br/>the tip's] --> D[checkpoint,<br/>if configured] --> E[era checks:<br/>right era, version,<br/>header and body size] --> F[protocol checks:<br/>VRF, KES, OCert]
+  F --> T[new tip]
+```
+
+The first four checks are the same for every era. Across a hard fork they still apply: the first block of a new era must still be the next block number in a later slot. The era checks come next. The header must belong to the era the node expects at that slot, and then that era's limits apply (at Shelley and later, the protocol version the node supports, and the header and body sizes). Last come the protocol checks of Praos.
+
+The node also keeps a short **history** of header states, one per header back to the last k blocks. When a peer rolls back, the node rewinds to the state it had at the rollback point instead of recomputing it.
+
+This is a port of the Haskell node's `Ouroboros.Consensus.HeaderValidation` and `HeaderStateHistory`, together with the hard fork combinator's versions for blocks of any era (module 3.8a). The header states it writes are byte-identical to the ones in the Haskell node's golden files and in a ledger snapshot a Haskell node wrote. It also accepts all 460 headers of three chunks of preview chain that a Haskell node stored. The era-specific checks (module 3.8b) and the Byron "epoch boundary block" rules are still to come, and nothing in the running node calls this code yet.
+
 ## Forks and Chain Selection
 
 Sometimes two pools win the same slot and produce competing blocks. This creates a temporary **fork** — two versions of the chain that diverge at one point. The network resolves forks with a simple rule: **the longest chain wins**. Since each pool builds on the chain it knows about, the fork typically resolves within a few slots as one branch naturally gets more blocks added to it.

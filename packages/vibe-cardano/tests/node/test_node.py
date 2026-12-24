@@ -64,16 +64,16 @@ def _make_pool_keys() -> PoolKeys:
         gen_key_dsign,
     )
     from vibe.cardano.crypto.kes import CARDANO_KES_DEPTH, kes_derive_vk, kes_keygen
-    from vibe.cardano.crypto.ocert import OperationalCert, ocert_signed_payload
+    from vibe.cardano.protocol.praos.header import OCert, ocert_signable
 
     cold_sk = gen_key_dsign(os.urandom(32))
     kes_sk = kes_keygen(CARDANO_KES_DEPTH)
     kes_vk = kes_derive_vk(kes_sk)
-    cold_sig = ed25519_sign(SignKeyDSIGN(cold_sk), ocert_signed_payload(kes_vk, 0, 0))
+    cold_sig = ed25519_sign(SignKeyDSIGN(cold_sk), ocert_signable(kes_vk, 0, 0))
     return PoolKeys(
         cold_vk=ed25519_derive_vk(cold_sk),
         kes_sk=kes_sk,
-        ocert=OperationalCert(kes_vk=kes_vk, cert_count=0, kes_period_start=0, cold_sig=cold_sig),
+        ocert=OCert(vk_hot=kes_vk, n=0, kes_period=0, sigma=cold_sig),
         vrf_sk=b"\x05" * 64,
         vrf_vk=b"\x05" * 32,
     )

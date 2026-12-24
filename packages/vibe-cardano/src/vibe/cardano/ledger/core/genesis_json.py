@@ -38,6 +38,7 @@ from vibe.cardano.ledger.eras.shelley.genesis import (
 )
 
 __all__ = [
+    "base16_decode",
     "parse_hash",
     "parse_hash_key",
     "parse_injection_data",
@@ -47,6 +48,28 @@ __all__ = [
 ]
 
 _HEX = re.compile(r"(?:[0-9a-fA-F]{2})*")
+_HEX_BYTES = frozenset(b"0123456789abcdefABCDEF")
+
+
+def base16_decode(text: str) -> bytes:
+    """``B16.decode (Text.encodeUtf8 text)`` (base16-bytestring 1.0.2.0).
+
+    The ``Left`` texts, measured with GHC on the 11.2.4 dependency set
+    (tests/conformance/vectors/node/genesis/payloads.json): an odd number of
+    UTF-8 *bytes* is ``"invalid bytestring size"`` whatever the characters,
+    checked first; otherwise the first byte that is not a hex digit (either
+    case) is ``"invalid character at offset: <byte offset>"``.
+
+    Raises:
+        JsonParseError: with that text.
+    """
+    raw = text.encode("utf-8")
+    if len(raw) % 2:
+        raise a.JsonParseError("invalid bytestring size")
+    for i, b in enumerate(raw):
+        if b not in _HEX_BYTES:
+            raise a.JsonParseError(f"invalid character at offset: {i}")
+    return bytes.fromhex(raw.decode("ascii"))
 
 
 def parse_hash_key(size: int) -> Callable[[str], bytes]:

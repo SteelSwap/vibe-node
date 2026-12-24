@@ -1,0 +1,15 @@
+-- Build plan of Haskell's gen-header (gen-header/, README.md "Header
+-- generator (gen-header)"): the ledger oracle's own project (repository,
+-- index-state, the 11.2.4 constraints and flags) and its freeze file, plus
+-- a wrapper package that compiles ouroboros-consensus 5.5.0.0's own
+-- `executable gen-header` sources unchanged. Every package the oracle links
+-- resolves to the same version and flags (optparse-applicative 0.19.0.0 and
+-- with-utf8 1.1.0.0, gen-header's two extra dependencies, are in the freeze
+-- file), so gen-header links the same ouroboros-consensus build as
+-- ledger-oracle.
+--
+--   cabal build exe:gen-header --project-file=gen-header.project
+import: cabal.project
+import: cabal.project.freeze
+
+packages: gen-header

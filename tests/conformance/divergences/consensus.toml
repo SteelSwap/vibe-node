@@ -17,79 +17,23 @@
 # with "Failed" (pytest.fail).
 # A test_id may appear in only one file. See docs/reference/testing.md.
 
-# --- m7.0.4 golden corpus (VNODE-447): AnnTip (m7.3.8), the HFC telescope (m7.3.12: LedgerState, ChainDepState), the disk ExtLedgerState (m7.3.14) and their Dijkstra cases (upgrade track).
+# --- m7.0.4 golden corpus (VNODE-447): the disk ExtLedgerState (m7.3.14) and the Dijkstra cases (upgrade track). The HFC telescope (m7.3.12) passes; its Byron and TPraos cases are in byron-deferred.toml.
 # Each entry is one vendored golden file (case id in brackets); see
 # docs/development/test-matrix.md for the per-kind table. The owner deletes the
 # entries its PR turns into XPASS.
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Allegra]"
-finding = "CPH-2"
-owner_branch = "m7.3.8-header-envelope"
-raises = ["MissingCodecError"]
-note = "cardano/disk/AnnTip allegra: encode_ann_tip/decode_ann_tip are stubs (defaultEncodeAnnTip, HeaderValidation.hs:672-693); the cardano file adds the HFC NS (m7.1.7)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Alonzo]"
-finding = "CPH-2"
-owner_branch = "m7.3.8-header-envelope"
-raises = ["MissingCodecError"]
-note = "cardano/disk/AnnTip alonzo: encode_ann_tip/decode_ann_tip are stubs (defaultEncodeAnnTip, HeaderValidation.hs:672-693); the cardano file adds the HFC NS (m7.1.7)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Babbage]"
-finding = "CPH-2"
-owner_branch = "m7.3.8-header-envelope"
-raises = ["MissingCodecError"]
-note = "cardano/disk/AnnTip babbage: encode_ann_tip/decode_ann_tip are stubs (defaultEncodeAnnTip, HeaderValidation.hs:672-693); the cardano file adds the HFC NS (m7.1.7)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Conway]"
-finding = "CPH-2"
-owner_branch = "m7.3.8-header-envelope"
-raises = ["MissingCodecError"]
-note = "cardano/disk/AnnTip conway: encode_ann_tip/decode_ann_tip are stubs (defaultEncodeAnnTip, HeaderValidation.hs:672-693); the cardano file adds the HFC NS (m7.1.7)"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Dijkstra]"
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
-raises = ["MissingCodecError"]
+raises = ["UnsupportedEra"]
 note = "cardano/disk/AnnTip Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Mary]"
-finding = "CPH-2"
-owner_branch = "m7.3.8-header-envelope"
-raises = ["MissingCodecError"]
-note = "cardano/disk/AnnTip mary: encode_ann_tip/decode_ann_tip are stubs (defaultEncodeAnnTip, HeaderValidation.hs:672-693); the cardano file adds the HFC NS (m7.1.7)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/AnnTip_Shelley]"
-finding = "CPH-2"
-owner_branch = "m7.3.8-header-envelope"
-raises = ["MissingCodecError"]
-note = "cardano/disk/AnnTip shelley: encode_ann_tip/decode_ann_tip are stubs (defaultEncodeAnnTip, HeaderValidation.hs:672-693); the cardano file adds the HFC NS (m7.1.7)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ChainDepState_Babbage]"
-finding = "CPH-5"
-owner_branch = "m7.3.12-hfc-telescope"
-raises = ["MissingCodecError"]
-note = "cardano/disk/ChainDepState babbage: needs the HFC telescope codec (encode_telescope stub, m7.3.12) around m7.3.3's PraosState codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ChainDepState_Conway]"
-finding = "CPH-5"
-owner_branch = "m7.3.12-hfc-telescope"
-raises = ["MissingCodecError"]
-note = "cardano/disk/ChainDepState conway: needs the HFC telescope codec (encode_telescope stub, m7.3.12) around m7.3.3's PraosState codec"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ChainDepState_Dijkstra]"
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
-raises = ["MissingCodecError"]
+raises = ["UnsupportedEra"]
 note = "cardano/disk/ChainDepState Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
@@ -114,67 +58,11 @@ raises = ["NotImplementedError"]
 note = "cardano/disk/ExtLedgerState Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Allegra]"
-finding = "CPH-5"
-owner_branch = "m7.3.12-hfc-telescope"
-raises = ["MissingCodecError"]
-note = "cardano/disk/LedgerState allegra: needs the HFC telescope codec (m7.3.12) and the ShelleyLedgerState envelope (m7.3.14); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Alonzo]"
-finding = "CPH-5"
-owner_branch = "m7.3.12-hfc-telescope"
-raises = ["MissingCodecError"]
-note = "cardano/disk/LedgerState alonzo: needs the HFC telescope codec (m7.3.12) and the ShelleyLedgerState envelope (m7.3.14); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Babbage]"
-finding = "CPH-5"
-owner_branch = "m7.3.12-hfc-telescope"
-raises = ["MissingCodecError"]
-note = "cardano/disk/LedgerState babbage: needs the HFC telescope codec (m7.3.12) and the ShelleyLedgerState envelope (m7.3.14); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Conway]"
-finding = "CPH-5"
-owner_branch = "m7.3.12-hfc-telescope"
-raises = ["MissingCodecError"]
-note = "cardano/disk/LedgerState conway: needs the HFC telescope codec (m7.3.12) and the ShelleyLedgerState envelope (m7.3.14); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Dijkstra]"
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
-raises = ["MissingCodecError"]
+raises = ["UnsupportedEra"]
 note = "cardano/disk/LedgerState Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Mary]"
-finding = "CPH-5"
-owner_branch = "m7.3.12-hfc-telescope"
-raises = ["MissingCodecError"]
-note = "cardano/disk/LedgerState mary: needs the HFC telescope codec (m7.3.12) and the ShelleyLedgerState envelope (m7.3.14); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/LedgerState_Shelley]"
-finding = "CPH-5"
-owner_branch = "m7.3.12-hfc-telescope"
-raises = ["MissingCodecError"]
-note = "cardano/disk/LedgerState shelley: needs the HFC telescope codec (m7.3.12) and the ShelleyLedgerState envelope (m7.3.14); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/disk/AnnTip]"
-finding = "CPH-2"
-owner_branch = "m7.3.8-header-envelope"
-raises = ["NotImplementedError"]
-note = "shelley/disk/AnnTip shelley: encode_ann_tip/decode_ann_tip are stubs (defaultEncodeAnnTip, HeaderValidation.hs:672-693)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/disk/LedgerState]"
-finding = "CPH-10"
-owner_branch = "m7.3.14-snapshot-header-state"
-raises = ["MissingCodecError"]
-note = "shelley/disk/LedgerState: no vibe ShelleyLedgerState disk codec ([2, [tip, NES, transition]], Shelley/Ledger/Ledger.hs:829-868); the NewEpochState inside round-trips (m7.4.4)"
 
 # CDDL lane (m7.0.5, VNODE-451): tests/conformance/cddl, run against the
 # infra/cddl sidecar (docs/reference/testing.md, "CDDL lane").
@@ -287,16 +175,16 @@ note = "initialFunds keys are hex-checked only: decodeAddr is m7.1.4's stub, so 
 [[divergence]]
 test_id = "tests/conformance/test_genesis_oracle_goldens.py::test_startup_matches_haskell[env/shelley_initialfunds_neg_coin]"
 finding = "VNODE-510"
-owner_branch = "m7.4.18-genesis-initial-state"
+owner_branch = "m7.3.16-cardano-initial-state"
 raises = ["AssertionError"]
-note = "initialFunds values are not injected yet: Haskell's mkBasicTxOut refuses a negative Coin when the initial state is built ('Illegal value in TxOut'), vibe starts (gap 'Genesis files: initialFunds addresses are not decoded')"
+note = "vibe's start-up does not build the initial ledger state yet (protocol_info_cardano, m7.3.16): Haskell's mkBasicTxOut refuses a negative Coin there ('Illegal value in TxOut'); m7.4.18's register_initial_funds refuses it too, once start-up calls it (gap 'Genesis files: initialFunds addresses are not decoded')"
 
 [[divergence]]
 test_id = "tests/conformance/test_genesis_oracle_goldens.py::test_startup_matches_haskell[leg/shelley_initialfunds_neg_coin]"
 finding = "VNODE-510"
-owner_branch = "m7.4.18-genesis-initial-state"
+owner_branch = "m7.3.16-cardano-initial-state"
 raises = ["AssertionError"]
-note = "initialFunds values are not injected yet: Haskell's mkBasicTxOut refuses a negative Coin when the initial state is built ('Illegal value in TxOut'), vibe starts (gap 'Genesis files: initialFunds addresses are not decoded')"
+note = "vibe's start-up does not build the initial ledger state yet (protocol_info_cardano, m7.3.16): Haskell's mkBasicTxOut refuses a negative Coin there ('Illegal value in TxOut'); m7.4.18's register_initial_funds refuses it too, once start-up calls it (gap 'Genesis files: initialFunds addresses are not decoded')"
 
 [[divergence]]
 test_id = "tests/conformance/test_genesis_oracle_goldens.py::test_startup_matches_haskell[env/byron_avvm_bad]"
@@ -339,3 +227,15 @@ finding = "VNODE-510"
 owner_branch = "m7.4.27-byron-ledger-pbft"
 raises = ["AssertionError"]
 note = "Byron genesis contents are not schema-checked: Haskell refuses malformed heavyDelegation keys (AbstractHash Blake2b_224 VerificationKey) with GenesisDataSchemaError, vibe starts (gap 'Byron genesis: only the fields the node uses are schema-checked')"
+
+# --- m7.0.10c gen-header vectors (VNODE-545): 7,000 Praos headers from Haskell's
+# genSample with Haskell's validate verdicts (tests/conformance/vectors/consensus/gen-header/).
+# vibe's header envelope, view and checks are stubs (the decode landed with m7.1.5); m7.3.9 (VNODE-576) deletes this
+# entry when every verdict matches.
+
+[[divergence]]
+test_id = "tests/conformance/consensus/test_genheader_vectors.py::test_vibe_validates_the_headers_like_haskell"
+finding = "CPH-1"
+owner_branch = "m7.3.9-praos-header-checks"
+raises = ["NotImplementedError"]
+note = "vibe cannot validate a Praos header yet: decode_header (m7.1.5) reads every frozen header (test_vibe_decodes_every_header_like_haskell), but mk_shelley_header (m7.3.8) and validate_view (m7.3.5) are stubs, and so are do_validate_kes_signature and do_validate_vrf_signature (Praos.hs:576-606, :626-671), so no gen-header verdict (Headers.hs:80-112) is compared"

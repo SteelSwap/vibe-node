@@ -10,9 +10,10 @@ Real here: the :class:`Language` enum and its pure tables (``mkLanguageEnum``,
 ``languageToText``/``languageFromText``, ``nonNativeLanguages``,
 ``plutusLanguageTag``, ``guardPlutus``), each checked against the vendored
 Haskell source by ``packages/vibe-cardano/tests/plutus/test_contracts.py``.
-Stubs: script hashing, ``decodePlutusRunnable`` and ``isValidPlutus``
-(module 5.8 ``m7.5.8-ledger-language-costmodels``, on top of 5.7's
-``deserialiseScript``).
+Filled by module 5.8 (``m7.5.8-language-costmodels``): script hashing
+(``hashPlutusScript``), ``toMajorProtocolVersion``, ``decodePlutusRunnable``
+and ``isValidPlutus`` (through the uplc fork's ``deserialiseScript``, reached
+via :mod:`vibe.cardano.core_types`). ``legacyPlutusArgsToData`` is 5.10's.
 
 Haskell indexes ``Plutus``, ``PlutusRunnable`` and ``PlutusArgs`` by the
 language at the type level. Python carries the language as a value instead.
@@ -47,12 +48,14 @@ __all__ = [
     "guard_plutus",
     "hash_plutus_script",
     "is_valid_plutus",
+    "is_valid_plutus_runnable",
     "language_from_text",
     "language_to_text",
     "legacy_plutus_args_to_data",
     "mk_language_enum",
     "non_native_languages",
     "plutus_language_tag",
+    "to_major_protocol_version",
 ]
 
 
@@ -186,33 +189,79 @@ class PlutusRunnable:
 def hash_plutus_script(p: Plutus) -> bytes:
     """Blake2b-224 of the language tag byte followed by the script bytes.
 
-    Haskell: ``hashPlutusScript`` (Language.hs:199-205).
-    Implemented by m7.5.8-ledger-language-costmodels.
+    Haskell: ``hashPlutusScript`` (Language.hs:199-205):
+    ``Hash.hashWith id (BS.singleton (plutusLanguageTag p) <> originalBytes p)``
+    with ``ScriptHash``'s ``Blake2b_224``. Equal to ``hashScript`` of the
+    era's ``PlutusScript``.
     """
-    raise NotImplementedError("m7.5.8-ledger-language-costmodels implements hash_plutus_script")
+    import hashlib
+
+    tag = bytes([plutus_language_tag(p.language)])
+    return hashlib.blake2b(tag + p.binary.original_bytes, digest_size=28).digest()
+
+
+def to_major_protocol_version(pv_major: int) -> int:
+    """``toMajorProtocolVersion = P.MajorProtocolVersion . getVersion`` (Language.hs:167-168).
+
+    The ledger's decoder ``Version`` as plutus-ledger-api's
+    ``MajorProtocolVersion`` (the uplc fork's, through the core-types facade).
+    """
+    from vibe.cardano.core_types import MajorProtocolVersion
+
+    return MajorProtocolVersion(int(pv_major))
+
+
+def _deserialise_ledger_language(lang: Language) -> int:
+    """The plutus-ledger-api language whose ``deserialiseScript`` the instance calls.
+
+    ``PlutusV1``-``PlutusV3`` use their own module; ``PlutusV4`` uses
+    ``PV3.deserialiseScript`` (Language.hs:526-527, :546-547, :566-567, :587-588).
+    """
+    return min(int(lang), int(Language.PlutusV3))
 
 
 def decode_plutus_runnable(pv_major: int, p: Plutus) -> PlutusRunnable:
     """Deserialise ``p`` for evaluation at major protocol version ``pv_major``.
 
     Haskell: ``decodePlutusRunnable`` (class method, Language.hs:474-478; the
-    instances at :526-527, :546-547, :566-567 call
-    ``PlutusLedgerApi.V<n>.deserialiseScript``). Never raises: a decode
-    failure is kept in :attr:`PlutusRunnable.decoded`.
-    Implemented by m7.5.8-ledger-language-costmodels (on 5.7's decoder).
+    instances at :526-527, :546-547, :566-567, :587-588):
+    ``PlutusRunnable p (hashPlutusScript p) (PV<n>.deserialiseScript
+    (toMajorProtocolVersion pv) bs)``. Never raises on bad script bytes: the
+    ``ScriptDecodeError`` (``CBORDeserialiseError``, ``RemainderError``,
+    ``LedgerLanguageNotAvailableError``, ``PlutusCoreLanguageNotAvailableError``,
+    the core-types facade's) is kept in :attr:`PlutusRunnable.decoded`, and the
+    decoded program otherwise. ``deserialiseScript`` is the uplc fork's
+    (``unflatten`` with ``ledger_language``/``protocol_version``, plutus 1.71
+    ``PlutusLedgerApi.Common.SerialisedScript.deserialiseScript``).
     """
-    raise NotImplementedError(
-        "m7.5.8-ledger-language-costmodels implements decode_plutus_runnable"
-    )
+    from vibe.cardano.core_types import ScriptDecodeError, unflatten
+
+    decoded: object
+    try:
+        decoded = unflatten(
+            p.binary.original_bytes,
+            ledger_language=_deserialise_ledger_language(p.language),
+            protocol_version=to_major_protocol_version(pv_major),
+        )
+    except ScriptDecodeError as e:
+        decoded = e
+    return PlutusRunnable(plutus=p, script_hash=hash_plutus_script(p), decoded=decoded)
+
+
+def is_valid_plutus_runnable(pr: PlutusRunnable) -> bool:
+    """``isValidPlutusRunnable = isRight . plutusRunnableResult`` (Language.hs:240-242)."""
+    from vibe.cardano.core_types import ScriptDecodeError
+
+    return not isinstance(pr.decoded, ScriptDecodeError)
 
 
 def is_valid_plutus(pv_major: int, p: Plutus) -> bool:
     """Whether ``p`` deserialises at ``pv_major`` (feeds UTXOW ``MalformedScriptWitnesses``).
 
-    Haskell: ``isValidPlutus`` (Language.hs:237-238).
-    Implemented by m7.5.8-ledger-language-costmodels.
+    Haskell: ``isValidPlutus v = isValidPlutusRunnable . decodePlutusRunnable v``
+    (Language.hs:237-238).
     """
-    raise NotImplementedError("m7.5.8-ledger-language-costmodels implements is_valid_plutus")
+    return is_valid_plutus_runnable(decode_plutus_runnable(pv_major, p))
 
 
 # --- Script arguments -------------------------------------------------------

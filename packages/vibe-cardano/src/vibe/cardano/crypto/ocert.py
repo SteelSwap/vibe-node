@@ -4,12 +4,13 @@ Implements the OCERT transition rule from the Shelley formal spec. An
 operational certificate creates a chain of trust from a cold (offline)
 stake pool key to a hot (online) KES key that signs block headers.
 
-The OCert contains:
-    * ``kes_vk``     — the hot KES verification key (32 bytes)
-    * ``cert_count`` — certificate issue number (monotonically non-decreasing)
+The certificate itself is ``vibe.cardano.protocol.praos.header.OCert`` (the
+single owner of the type, its codec, ``OCertSignable`` and ``kesPeriod``):
+    * ``vk_hot``     — the hot KES verification key (32 bytes)
+    * ``n``          — certificate issue number (monotonically non-decreasing)
     * ``kes_period`` — KES period start (c_0)
-    * ``cold_sig``   — Ed25519 signature by the cold key over
-                        ``serialize(kes_vk || cert_count || kes_period)``
+    * ``sigma``      — Ed25519 signature by the cold key over
+                        ``vk_hot || word64BE n || word64BE c_0``
 
 Spec references:
     * Shelley formal spec, Section "Blockchain layer", Figure 16 (OCERT rule)
@@ -30,9 +31,10 @@ libsodium), as Haskell's ``verifySignedDSIGN`` does. ``maxKESEvo`` and
 
 from __future__ import annotations
 
-import struct
 from dataclasses import dataclass
 from enum import Enum, auto
+
+from vibe.cardano.protocol.praos.header import OCert, ocert_signable
 
 from .dsign import (
     ED25519_SIG_SIZE,
@@ -45,37 +47,6 @@ from .kes import (
     CARDANO_KES_DEPTH,
     kes_verify_block_signature,
 )
-
-# ---------------------------------------------------------------------------
-# OCert Data Structure
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class OperationalCert:
-    """An operational certificate as embedded in a Shelley+ block header.
-
-    Spec ref: Shelley formal spec, OCERT rule —
-        ``(vk_hot, n, c_0, tau) = bocert(bhb)``
-
-    Haskell ref: ``OCert`` in ``Cardano.Protocol.TPraos.OCert``
-
-    Attributes:
-        kes_vk: The hot KES verification key (32 bytes). This is
-            ``vk_hot`` in the spec.
-        cert_count: Certificate issue number ``n``. Must be non-decreasing
-            to prevent replay of old certificates.
-        kes_period_start: KES period start ``c_0``. The certificate is
-            valid from this period until ``c_0 + MaxKESEvo``.
-        cold_sig: Ed25519 signature ``tau`` by the cold key over
-            ``serialize(kes_vk || cert_count || kes_period_start)``.
-    """
-
-    kes_vk: bytes
-    cert_count: int
-    kes_period_start: int
-    cold_sig: bytes
-
 
 # ---------------------------------------------------------------------------
 # OCert Predicate Failures
@@ -102,7 +73,7 @@ class OCertFailure(Enum):
     """m > n — the on-chain counter exceeds the cert counter."""
 
     INVALID_SIGNATURE = auto()
-    """Cold key signature over (kes_vk, n, c_0) is invalid."""
+    """Cold key signature over (vk_hot, n, c_0) is invalid."""
 
     INVALID_KES_SIGNATURE = auto()
     """KES signature over the block header body is invalid."""
@@ -120,36 +91,13 @@ class OCertError:
 
 
 # ---------------------------------------------------------------------------
-# OCert Payload Serialization
-# ---------------------------------------------------------------------------
-
-
-def ocert_signed_payload(kes_vk: bytes, cert_count: int, kes_period_start: int) -> bytes:
-    """The bytes the cold key signs in an OCert: ``vk_hot || word64BE n || word64BE c_0``.
-
-    Haskell ref: ``SignableRepresentation (OCertSignable c)``
-        (Cardano.Protocol.TPraos.OCert, OCert.hs:141-150): ``rawEncodeFixedSized vk``
-        followed by ``word64BE counter`` and ``word64BE period``. Raw bytes, not CBOR.
-
-    Args:
-        kes_vk: 32-byte KES verification key.
-        cert_count: Certificate counter ``n`` (Word64).
-        kes_period_start: KES period start ``c_0`` (Word64).
-
-    Returns:
-        The 48 bytes that the cold key signs.
-    """
-    return kes_vk + struct.pack(">QQ", cert_count, kes_period_start)
-
-
-# ---------------------------------------------------------------------------
 # Cold Key Signature Verification
 # ---------------------------------------------------------------------------
 
 
 def verify_ocert_cold_sig(
     cold_vk: bytes,
-    ocert: OperationalCert,
+    ocert: OCert,
 ) -> bool:
     """Verify the cold key signature on an operational certificate.
 
@@ -170,10 +118,10 @@ def verify_ocert_cold_sig(
     Returns:
         True if the cold signature is valid.
     """
-    if len(cold_vk) != ED25519_VER_KEY_SIZE or len(ocert.cold_sig) != ED25519_SIG_SIZE:
+    if len(cold_vk) != ED25519_VER_KEY_SIZE or len(ocert.sigma) != ED25519_SIG_SIZE:
         return False
-    payload = ocert_signed_payload(ocert.kes_vk, ocert.cert_count, ocert.kes_period_start)
-    return ed25519_verify(VerKeyDSIGN(cold_vk), payload, SigDSIGN(ocert.cold_sig))
+    payload = ocert_signable(ocert.vk_hot, ocert.n, ocert.kes_period)
+    return ed25519_verify(VerKeyDSIGN(cold_vk), payload, SigDSIGN(ocert.sigma))
 
 
 # ---------------------------------------------------------------------------
@@ -182,7 +130,7 @@ def verify_ocert_cold_sig(
 
 
 def validate_ocert(
-    ocert: OperationalCert,
+    ocert: OCert,
     cold_vk: bytes,
     current_kes_period: int,
     current_issue_no: int | None,
@@ -219,7 +167,7 @@ def validate_ocert(
     """
     errors: list[OCertError] = []
 
-    c_0 = ocert.kes_period_start
+    c_0 = ocert.kes_period
 
     # --- Predicate 1a: KES period >= cert start ---
     # c_0 <= kesPeriod(s)
@@ -250,11 +198,11 @@ def validate_ocert(
                 "No counter entry for this cold key hash",
             )
         )
-    elif current_issue_no > ocert.cert_count:
+    elif current_issue_no > ocert.n:
         errors.append(
             OCertError(
                 OCertFailure.COUNTER_TOO_SMALL,
-                f"On-chain counter {current_issue_no} > cert counter {ocert.cert_count}",
+                f"On-chain counter {current_issue_no} > cert counter {ocert.n}",
             )
         )
 
@@ -274,7 +222,7 @@ def validate_ocert(
     t = current_kes_period - c_0
     if t >= 0 and t < (1 << kes_depth):
         if not kes_verify_block_signature(
-            ocert.kes_vk, t, kes_sig, header_body_cbor, depth=kes_depth
+            ocert.vk_hot, t, kes_sig, header_body_cbor, depth=kes_depth
         ):
             errors.append(
                 OCertError(
@@ -285,26 +233,3 @@ def validate_ocert(
     # If t is out of range, we already reported KES_BEFORE_START or KES_AFTER_END
 
     return errors
-
-
-# ---------------------------------------------------------------------------
-# Helper: compute KES period from slot
-# ---------------------------------------------------------------------------
-
-
-def slot_to_kes_period(slot: int, *, slots_per_kes_period: int) -> int:
-    """Convert a slot number to a KES period.
-
-    ``kesPeriod(s) = s / SlotsPerKESPeriod`` (integer division)
-
-    Spec ref: Shelley formal spec — ``kesPeriod`` function.
-    Haskell ref: ``kesPeriod`` in ``Cardano.Protocol.TPraos.BHeader``
-
-    Args:
-        slot: Slot number.
-        slots_per_kes_period: ``slotsPerKESPeriod`` from the Shelley genesis (no default).
-
-    Returns:
-        KES period number.
-    """
-    return slot // slots_per_kes_period

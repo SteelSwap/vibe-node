@@ -233,6 +233,103 @@ unpacks and re-packs to the same bytes and is rebuilt byte for byte by `mk_tx_ou
 One vector per shape is frozen in `packages/vibe-cardano/tests/ledger/golden/tx_out_mempack_preview.json`.
 `test_instant_stake.py` transcribes Haskell's `InstantStakeIncludesRewards` property.
 
+### Ledger state encoding: the snapshot `state` and `tables` files (m7.4.19)
+
+A cardano-node 11.2.4 LedgerDB snapshot, the one a Mithril snapshot ships, holds two
+CBOR files. `vibe.cardano.consensus.shelley.snapshot_codec` decodes both into our types
+and writes the same bytes back. It is the codec and the check only: the snapshot
+directory, its `meta` file, the CRC and the restore order at boot are the LedgerDB's
+(module 6.4, [storage](../../specs/gaps/storage.md)).
+
+```mermaid
+flowchart LR
+    subgraph state["state file"]
+        V["[1, …] encoding v1<br/>(encodeL)"] --> E["ExtLedgerState<br/>[ledger, headerState, perasState]"]
+        E --> T["HFC telescope<br/>past bounds + current era"]
+        T --> S["ShelleyLedgerState<br/>[2, [tip, NewEpochState, transition]]"]
+        S --> N["NewEpochState<br/>(m7.4.4 codec, UTxO empty)"]
+        E --> H["HeaderState<br/>[AnnTip, ChainDepState telescope]"]
+    end
+    subgraph tables["tables file"]
+        M["[map]<br/>BigEndianTxIn → MemPack TxOut"]
+    end
+    N -. "era picks the TxOut codec<br/>(valuesMKDecoder hint)" .-> M
+    M --> U["UTxOTables<br/>(LedgerDB table, A2)"]
+```
+
+| Part | Python | Haskell (ouroboros-consensus 88ae3dbc) |
+|---|---|---|
+| Encoding version: `[1, l]`, the old `[tip, chainLength, l]`, anything else fails | `snapshot_encoding_version`, `UnknownSnapshotEncodingVersion`, `InvalidSnapshotStart` | `encodeL`, `decodeLBackwardsCompatible` (Storage/LedgerDB/Snapshots.hs:461-512); `decodeVersionWithHook` (Util/Versioned.hs:134-162) |
+| `ExtLedgerState`, 2 or 3 fields | `decode_snapshot_state`, `encode_snapshot_state` (a strip until 3.14) | `encodeExtLedgerState`, `decodeExtLedgerState` (Ledger/Extended.hs:411-505); `encodeHeaderState` (HeaderValidation.hs:728-750) |
+| The telescope and `ShelleyLedgerState` | m7.3.12's `serialise_disk`, `consensus.shelley.ledger` | SerialiseDisk.hs; Shelley/Ledger/Ledger.hs:773-868 |
+| `NewEpochState` | m7.4.4's `ledger_state_codec` | `Cardano.Ledger.Shelley.LedgerState.Types` |
+| The `tables` file | `decode_snapshot_tables`, `encode_snapshot_tables` | `valuesMKEncoder`/`valuesMKDecoder` (Ledger/Tables.hs:276-292); Cardano `SerializeTablesWithHint` (Cardano/Ledger.hs:187-255) |
+| Typed Conway `GovState` (`typed_gov=True`) | `with_typed_gov_state`, m7.4.3's `decode_conway_gov_state` | `DecCBOR (ConwayGovState era)` (Conway/Governance.hs:341-373) |
+
+Five behaviours to know:
+
+* **A version other than 1 fails loudly.** cardano-node 11.3 is expected to write
+  snapshot encoding v2 (rework plan, risk R6). 11.2.4 rejects it with `UnknownVersion 2`;
+  so do we, with a typed error, before anything else is read. We never guess at a layout we do not know.
+* **A snapshot written before ledger-core 1.23 cannot be read.** The on-disk ledger
+  state changed shape (among others `SnapShots`: mark, set and go with the Leios
+  committee; cardano-ledger-core CHANGELOG, "requires replay"). The local preview
+  snapshot, written before cardano-node 10.7, is rejected by 11.2.4 and by us at the
+  same byte (m7.3.12's check); seeding needs a snapshot written by an 11.2.4 node, or a
+  replay.
+* **A table key is not the ledger's `MemPack TxIn`.** Consensus keys the table with
+  `BigEndianTxIn` (ouroboros-consensus-cardano Shelley/Ledger/Ledger.hs:329-356): the
+  index is written big-endian (`byteSwap16`) so that the packed keys sort as `Ord TxIn`.
+  The ledger's `MemPack TxIn` (`tx_out.pack_tx_in`) is little-endian. Read with the
+  ledger's layout, index 1 comes out as 256. The devnet tables only hold index 0, so the
+  preview snapshot is what caught it.
+* **The tables decoder is stricter than the state decoder.** Inside `UTxOState` a
+  `TxIn` may be MemPack bytes or CBOR `[txid, ix]`; in the `tables` file only MemPack
+  is accepted (`decodeMemPack`). A Byron tip has an empty map.
+* **The governance state stays undecoded by default.** `typed_gov=True` decodes the
+  Conway `ConwayGovState` into m7.4.3's types and writes it back with its encoder. Three
+  leaves are still stubs (credentials m7.1.4, `DRepState` m7.1.0b, proposal procedures
+  m7.1.9), so on a real snapshot the typed decode is a strict xfail until they land.
+  The devnet tests use stand-ins for them. On preview, which has live proposals, that
+  does not work: `mkProposals` reads each proposal's purpose from its `GovAction`, so
+  the typed preview decode needs m7.1.9 itself.
+
+Until module 3.14 replaces the `ExtLedgerState` strip, three positions accept any
+well-formed CBOR term where 11.2.4 checks the structure: the `WithOrigin AnnTip`, the
+`PerasState`, and (unless `typed_gov=True`) the governance state. A snapshot that is
+malformed in one of those places loads here and fails in Haskell. The codec is not on
+the live path, and the gap is recorded in the
+[storage gaps](../../specs/gaps/storage.md). The AnnTip and PerasState cases are strict
+xfails owned by 3.14.
+
+**Verification** (`packages/vibe-cardano/tests/ledger/test_mithril_nes.py`). The two
+db-analyser 11.2.4 snapshots of the Conway devnet decode and re-encode byte for byte,
+`state` and `tables`, from bytes and from a read-only `mmap`. Against the 11.2.4 ledger
+oracle's frozen `digests` of the first one: the re-encoded `state` has Haskell's
+`ext_ledger_state_sha256`, and the tip, epoch, UTxO size, `nesPd`, Praos state,
+governance-state hash and (typed) current protocol parameters are Haskell's. The other
+tests cover each encoding-version case, both `ExtLedgerState` lengths and the order of
+the length check, trailing bytes, a non-canonical version word, and the table key,
+duplicate (refused from Conway, last value kept before it), definite-byte-string and
+wrapper rules.
+Hypothesis round-trips random UTxO tables of Haskell-written outputs, up to 60
+entries, any index up to 65535, so both map headers and the `Ord TxIn` key order are
+exercised. A pinned two-entry table checks the big-endian index directly.
+
+On preview (run 2026-12-23, with `VIBE_PREVIEW_SNAPSHOT` naming the snapshot directory,
+which is not in the repository), we used the post-10.7 relay snapshot at slot 131397079,
+the one the 11.2.4 ledger oracle loads in m7.3.12's evidence
+([consensus gaps](../../specs/gaps/consensus.md)). Its `state` (50,420,608 bytes) and
+`tables` (673,564,115 bytes, 3,205,496 entries) decode and re-encode byte for byte, in
+about 26 s and 4.5 GB peak memory, with the table read through a read-only `mmap`.
+The files were written by a Haskell node after 10.7, not by 11.2.4 itself, so the
+byte-for-byte result shows that we write what that node wrote. 11.2.4's own re-encoding
+of the preview `state` has not been compared; on the devnet it has (the
+`ext_ledger_state_sha256` above). The `cardano-cli` query
+comparison on preview (`GetCurrentPParams`, `GetStakeSnapshots`,
+`GetStakeDistribution2`, `GetGovState`, `GetChainAccountState`, `GetUTxOWhole`,
+`GetPoolState`) is not run here: the N2C answers for those queries are module 4.20's.
+
 ### Where the state lives (decisions A2 and A3)
 
 **The UTxO is a table, not part of the state (A2).** Haskell's LedgerDB V2 keeps, for
@@ -811,19 +908,19 @@ The in-memory (`dict`/`frozenset`) runs on Linux, for comparison: load peak grow
 * *Cold versus warm:* the epoch scan takes the same time with none of the store cached
   (2.81 s) as with all of it (2.79 s): it is bound by Python decoding, not reads. Block
   application is not: 0.70 ms per block cold against 0.42 ms warm at 1.3 M, 1.06 against
-  0.48 ms at 5.2 M (random point reads). Caveat: "cold" is cold for the Linux VM; the
-  VM's virtual disk is backed by a file on the host, which the host may cache, so a cold
-  read on bare metal can cost more than here. The 5.2 M warm runs also lost part of
-  their cache to reclaim outside the cgroup (the VM's own memory pressure, with
-  `memory.current` well under the limit), so warm 5.2 M figures are not fully warm.
+  0.48 ms at 5.2 M (random point reads). Caveat: "cold" is cold for the container's page cache
+  only; the host file cache was not dropped, so a cold read on an uncached disk can cost
+  more than here. The 5.2 M warm runs also lost part of their cache to reclaim outside
+  the cgroup (memory pressure outside the container, with `memory.current` well under
+  the limit), so warm 5.2 M figures are not fully warm.
 
 **`synchronous=FULL` versus `NORMAL` (Linux).** In WAL mode `FULL` adds one `fsync`
 of the WAL per commit; `NORMAL` syncs only at checkpoints. Measured flush by flush on
 one connection (40 flushes of 100 blocks, alternating): median 109.7 vs 110.8 ms at
 1.3 M accounts, 155.4 vs 156.0 ms at 2.6 M, 242.3 vs 243.7 ms at 5.2 M (an earlier run:
 111.4 vs 110.6, 155.2 vs 157.2, 239.3 vs 235.1): no difference beyond noise (a 4 KiB
-`fsync` on the volume took 0.36 to 1.95 ms). `FULL` stays. These are Docker's Linux VM
-disk; a bare-metal disk's `fsync` may cost more, but one `fsync` per 100 blocks stays a
+`fsync` on the volume took 0.36 to 1.95 ms). `FULL` stays. These figures are for the
+benchmark's Docker volume; a bare-metal disk's `fsync` may cost more, but one `fsync` per 100 blocks stays a
 fraction of a 100 ms flush.
 
 #### Delegator sets: separate tables or partial indexes on the account rows
@@ -2014,7 +2111,7 @@ The setup:
   `pool_delegators` sets back.
 * *Quiet.* Before each run the driver checked for a `pytest -n` process and a host load
   average of at most 4, and recorded every wait. There was one pause, of 541 s, while
-  another session's test suite ran. No other benchmark ran. Host load was 1.6-4.0 and
+  a test suite ran. No other benchmark ran. Host load was 1.6-4.0 and
   container load 0.6-3.0, recorded per row.
 * *Environment.* Python 3.14.11 (CPython), SQLite 3.46.1. Results are in
   `benchmarks/state_store/results/linux_quiet_rerun_*.json`.
@@ -2267,7 +2364,8 @@ A cancel abandoned after the grace still leaves all of that once it lands. Two l
 apply. These guarantees rely on the registry throwing one `AsyncCancelled` per thread
 (`_OSThread.cancel_thread`). And CPython swallows an exception that lands inside a
 garbage-collector finaliser running on the thread ("Exception ignored in"); the loop then
-ends at `close`.
+ends at `close`, and a scan lease finalised there may keep its connection leased past the
+close (follow-up 7, question 41, below).
 
 **Question 36: the bound is a liveness test.** Past `MAINTENANCE_WAL_GROWTH`, a tip flush
 takes the backlog back only from a stale driver. A driver is stale when it passed no
@@ -2292,7 +2390,7 @@ driver's or the tip path's no-wait one.
   (1 s) plus one pass. A pass took 0.3-2.0 s on the 44 M store, and 5.9 s at most in
   follow-up 4's slowed WAL-drop runs. A stale driver bounds the WAL at the hand-over size,
   plus the bound, plus 10 s of flushes. That is about one flush at one flush per block,
-  and more while syncing (question 40).
+  and more while syncing (question 40: Elder kept the time window, follow-up 7 below).
 * *Unchanged.* No driver → the tip path folds, as before. The stuck-driver test keeps its
   assertions, with the window pinned to 0. A long reader with a healthy driver → re-arm,
   not a tip-path fold. The reward flush is still one transaction (splitting it is a
@@ -2327,7 +2425,7 @@ tests in `test_state_store_maintenance.py`):
 
 **Numbers (non-decisive).** These are only `maintenance_probe`'s pin and large cases, re-run with `--before` = dd9d1b6a (follow-up 4 plus the quiet re-run) against `after` = this branch. They ran in the Linux container (6 GB cgroup, CPython 3.14.11, SQLite 3.46.1), interleaved before/after.
 
-The host load was 33-79, from other workloads, so the timings only show that nothing moved by an order of magnitude. Each row's container and host load are recorded in `benchmarks/state_store/results/linux_maintenance_fu5_pin.json` and `linux_maintenance_fu5_large.json`.
+The host load was 33-79, so the timings only show that nothing moved by an order of magnitude. Each row's container and host load are recorded in `benchmarks/state_store/results/linux_maintenance_fu5_pin.json` and `linux_maintenance_fu5_large.json`.
 
 | Case (cold, 2 runs × 2 reps per tree) | 2.6M before | 2.6M after | 5.2M before | 5.2M after |
 |---|---|---|---|---|
@@ -2360,17 +2458,22 @@ Open questions (continuing from 38):
   `_OSThread._run` and `_deliver` use `with self._lock` the same way. This needs a
   registry-wide answer (the #177 lane). One option: deliver to the owner only at points
   it polls, as Haskell's `mask` effectively does.
+  *Decided (2026-12-24): accepted and recorded here for #208; the registry-wide fix,
+  linked-failure delivery masked around lock acquire and release as Haskell's `bracket`
+  and `mask` do, is VNODE-641 (M7.8.16b, the #177 lane).*
 * **40. The stale-driver bound grows with the flush rate.** It is the hand-over size,
   plus 256 MiB, plus 10 s of flushes. That is about one flush at one flush per block, but
   while syncing it could be a hundred or more of about 22 MiB each. A flush-count window
   (for example 10 flushes) would bound it tighter, but a healthy driver blocked behind a
-  long flush could then look stale. Keep 10 s, or bound by flushes too?
+  long flush could then look stale. Keep 10 s, or bound by flushes too? *Decided
+  (follow-up 7): keep the 10 s time window.*
 * **41. A cancel landing in a finaliser is swallowed.** CPython prints it and goes on, so
   the cancel is lost and the registry abandons the loop after the grace; the loop ends at
   `close`, which the registry calls next. A lease finaliser on the loop thread could also
   leave that lease's connection unreleased, pinning the WAL until `close` (it never leaves
   a lock held). Acceptable, or should the store run its own finalisers' releases on the tip
-  path only?
+  path only? *Decided (follow-up 7): accepted. Measured, the pin outlives the `close`; see
+  follow-up 7.*
 
 No other Cardano node implementation was referenced or encountered.
 
@@ -2449,12 +2552,22 @@ Open questions (continuing from 41):
 * **42. Is the sticky stop right for S6?** Nothing in S6's plan restarts the loop on the
   same store (a fresh load swaps the file under a running loop, which reconnects lazily).
   If S6 needs a restart, a `resume_maintenance()` or a per-loop `stop` event (already
-  supported) covers it.
+  supported) covers it. *Decided (follow-up 7): keep it sticky.*
 * **43. A driver parked in a hung checkpoint is live for ever.** A checkpoint call that never
   returns (an I/O hang) keeps `_maint_in_step` set, so the tip path never takes the backlog
   back. It could not fold it anyway (the hung call holds SQLite's checkpoint lock), and the
   tip's own writes would hang on the same disk. Accept, or add a separate long ceiling
-  (for example 10 x the window) for a single section?
+  (for example 10 x the window) for a single section? *Decided (follow-up 7): accept, with
+  a warning; no ceiling.*
+
+**Elder's decisions on questions 22-24 and 39 (2026-12-24).**
+
+| Question | Decision | Where it stands |
+|---|---|---|
+| 22, interning the DRep column (`drep BLOB`, about 30 bytes) like the pool ids | Not now. The pool-id measurements showed the lookups cost about as much time as they save, boundary time is the binding constraint, and the store is on disk, not in memory; revisit only if disk size becomes a problem | No code |
+| 23, orphan instant stake (credentials with instant stake and no account, which mainnet has and the benchmark generator does not) | Add a realistic share of them to the generator at the next store benchmark run (A8); a measurement fix, not a code change | Open, owned by the benchmark lane |
+| 24, `FrozenMap` / `FrozenSet` streams holding one read transaction per stream | Page frozen-snapshot reads by key only when a real long-reading consumer exists: M7.4.14, M7.4.16 or VNODE-597 | No code here |
+| 39, an asynchronous exception landing just after a `with self._lock:` | Accepted and recorded for #208 (above); the registry-wide fix is VNODE-641 (M7.8.16b) | Registry lane |
 
 **Follow-up 6: pool ids in `active` only, and Elder's decisions on the open questions**
 (2026-12-23). Elder Millenial decided PR #208's open questions on 2026-12-23:
@@ -2550,7 +2663,7 @@ equal to the reference's, the anchor's snapshots the same after a restart) and
 results in `benchmarks/state_store/results/pulser_copy_statement_fu6_review.json`). The
 changed statement alone, outside a container, on one warm, mapped synthetic store per
 size (3,000 pools), the two variants interleaved in shuffled order, 5 repetitions, at a
-1-minute load average of 27.8-29.2 from another session's workload:
+1-minute load average of 27.8-29.2:
 
 | Accounts copy | 1.3M: hash / id join | 2.6M: hash / id join |
 |---|---|---|
@@ -2562,6 +2675,169 @@ size (3,000 pools), the two variants interleaved in shuffled order, 5 repetition
 The hash-keyed copy costs 22-26% less time and CPU and writes 20% more pages, which
 agrees with follow-up 6's boundary series (pulser CPU 9-17% lower over all three pulser
 copies, about 18% more WAL) and the follow-up 2 review's statement A/B.
+
+**Follow-up 7: Elder's decisions on questions 40-43** (2026-12-23). Questions 22-24 and 39
+are still with Elder.
+
+| Question | Decision | Where it stands |
+|---|---|---|
+| 40, the stale-driver bound grows with the flush rate | Keep the 10 s time window; no flush-count window | No behaviour change. `store.py` (at `MAINTENANCE_LIVENESS_S`) now records why |
+| 41, a cancel landing in a finaliser is swallowed | Accepted | No behaviour change. The consequence is documented in `run_maintenance` and pinned by a new test |
+| 42, the sticky stop | Keep it sticky, as built in the review of follow-up 5 | No behaviour change. `stop_maintenance` records why; a new test pins it |
+| 43, a driver inside a hung checkpoint is live for ever | Accept, with a warning | Liveness unchanged. New: one warning per stalled section, after `MAINTENANCE_STALL_WARN_S` |
+
+*Question 40.* A stale driver bounds the WAL at the hand-over size, plus
+`MAINTENANCE_WAL_GROWTH` (256 MiB), plus 10 s of flushes. That is about one flush at one
+flush per block, and possibly a hundred or more while syncing. A flush-count window (for
+example 10 flushes) would bound it tighter while syncing. It was rejected because it could
+judge a healthy driver stale while the driver is blocked behind one long flush: that flush
+holds the store lock the step needs to finish, while the flushes queued behind it count up.
+
+*Question 41, the consequence exactly.* The cyclic garbage collector runs finalisers on
+whatever thread it collects on, the loop's included. CPython swallows an exception raised
+in one ("Exception ignored in", `sys.unraisablehook`), so a registry cancel that lands
+there is lost:
+
+* the registry abandons the loop after `THREAD_CANCEL_GRACE_S` (1 s) and then releases the
+  store (`close`);
+* the loop returns at its next check, which sees the store closed. The thread ends
+  normally, so `wait_thread` raises nothing. It holds no store lock and leaves no driver;
+* if the finaliser was a scan lease's (`ReaderLease.__del__`) and the cancel landed before
+  the release, the lease's connection is never released. It stays leased, in its read
+  transaction, and pins the WAL.
+
+`close` closes only idle connections, so that pin outlives the close. Measured in the test:
+after the close a `TRUNCATE` checkpoint by another connection is refused as busy, and a
+reopen of the file in the same process starts with a backlog pending. The connection
+closes when the closed store object is collected, or earlier if a fresh load's swap closes
+it (`_close_readers`). It never leaves a lock held. This is wider than question 41's
+wording ("pinning the WAL until `close`"), which the decision accepted; whether `close`
+should also close leased connections is a new question for Elder (question 44 in PR #208).
+
+*Question 42, why sticky.* S6 never restarts a loop on the same store: the LedgerDB stops
+it only to shut down. A loop that must be replaced takes its own `stop` event, which the
+sticky stop leaves free. A stop that a starting loop cleared would bring back the race the
+review of follow-up 5 fixed (a loop forked just before the call must still see it).
+
+*Question 43, the warning.* A step inside its checkpoint section stays live however long
+the call runs, so a call that never returns (an I/O hang) keeps the backlog with its
+driver. No ceiling takes it away: the hung call holds SQLite's checkpoint lock, so nothing
+could fold around it, and the tip's own writes would wait on the same disk.
+
+* `MAINTENANCE_STALL_WARN_S = 10 * MAINTENANCE_LIVENESS_S` (100 s).
+* `_maint_marks` is a progress mark, bumped when a step enters its checkpoint section and
+  after each pass that was not refused as busy (`_note_progress`). A counter bump is not a
+  point an asynchronous exception can land at, so the injection sweep's points are
+  unchanged (108 on the fold path, before and after). A first version timed the section
+  with a `time.monotonic()` call at its entry, which added one (2e03ef3c; replaced in
+  6789606c).
+* The stall watch (`_watch_for_stalls`) is a daemon thread of the store, started at its
+  first hand-over. It ends within one slice of the store's close, or when the store is
+  collected. Every slice (a tenth of the ceiling, at most 1 s) it reads `_maint_in_step` and
+  `_maint_marks` without a lock. It times a stall from the slice that first saw the current
+  mark, so a stall is never overstated, and the warning comes at most two slices after the
+  stall passes the ceiling (one to see the mark, one to see it past the ceiling: 1 s each
+  at the default ceiling, plus any scheduling delay). Past the ceiling it logs one warning
+  (`logging.getLogger("vibe.cardano.ledger.state_store.store")`, the package's
+  convention) for that mark. A section that progresses and then stalls again warns again.
+* It never runs on the tip path and takes no lock; the hung thread could not run it. It
+  writes nothing that `_tip_fold` reads.
+* A single pass that takes longer than the ceiling and then returns is indistinguishable
+  from a hang while it runs, so it warns once too. At 100 s that is far beyond the passes
+  measured (0.3-2.0 s; 5.9 s at most in follow-up 4's slowed runs).
+
+```mermaid
+flowchart LR
+    S["step enters its checkpoint section: _maint_marks += 1, _maint_in_step = thread"] --> P{"a pass returns, not busy?"}
+    P -- yes --> N["_note_progress: _maint_progress_at = now, _maint_marks += 1"] --> P
+    P -- "no: the call hangs" --> W["stall watch, every slice: in a section, and the same mark for over MAINTENANCE_STALL_WARN_S?"]
+    W -- "yes, first time for this mark" --> L["one warning; nothing else changes"]
+    W -- no --> W
+    T["tip flush past the bound (_tip_fold)"] --> D{"_maint_in_step set?"}
+    D -- yes --> K["live: wake the driver, keep the backlog"]
+```
+
+Tests (failing first, 09b51270; the change in 2e03ef3c):
+
+* `test_a_hung_checkpoint_section_warns_once_per_stall_after_the_ceiling`: the driver's
+  pass blocks (ceiling patched to 0.6 s). No warning at half the ceiling, exactly one
+  after it however long the stall lasts, its reported stall at least the ceiling, the
+  driver still in its section with the backlog. A second, separate stall gives exactly one
+  more.
+* `test_a_long_but_progressing_checkpoint_section_never_warns`: sections of eight 0.2 s
+  passes (longer than the 0.6 s ceiling), each pass progress, give none.
+* `test_the_stall_warning_never_changes_a_liveness_decision[on|off]`: the same hung section
+  with the warning reached or not. Every input `_tip_fold` reads is the same before and after
+  the warning, and three reward-sized plus tip flushes past the bound decide the same in
+  both runs: backlog kept, no tip fold, bound not tripped, checkpoint off, driver woken.
+  Three mutations of the warning path were each caught by the `on` run: clearing
+  `_maint_in_step`, tripping `_maint_overflow`, or resetting `_maint_progress_at`. Setting
+  the wake was not caught, and is not a decision.
+* `test_the_stop_stays_sticky_and_a_restart_takes_per_loop_stop_events` (question 42): two
+  loops in turn on one store, each stopped by its own event and each folding a backlog;
+  then `stop_maintenance()` is final, a later loop returns at once with or without a fresh
+  event, and the tip path folds again.
+* `test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close` (question 41): the
+  consequence above, through the real registry.
+* The injection sweep's runaway budget went from 120 s to 600 s. In the first round of
+  the three loaded runs (host load about 90) the re-arm sweep ran out of it at k = 248,
+  past its last point, with every point's checks passed. Interleaved and run alone at
+  host load 38-67, the sweep took the same time before and after this change
+  (28.1-54.0 s before, 28.4-49.5 s after).
+* CI: `tests.yml` runs every test with `--timeout=60`. On the runner the re-arm sweep has
+  overrun it since 1c80175c (follow-up 6's merge of `origin/main`, before this follow-up).
+  The timeout's exception, raised inside the sweep, then failed later tests on the same
+  worker: a `ROLLBACK` with no transaction, a SIGKILL child that was not killed, and the
+  stale-driver test. The sweep now carries `@pytest.mark.timeout(600)`, as
+  `test_chaindb_sigkill.py` does; the workflow is unchanged.
+* CI at 86219f51 then passed the sweep and failed only
+  `test_sigkill_at_each_phase_of_the_loop_leaves_the_last_commit[drop]` ("not killed", as
+  at 1c80175c). The child left the registry as soon as the pending flag cleared, but the
+  step clears it before its `fold` and `drop` kill points, so the registry's cancel could
+  end the loop first. With the page drop slowed by 0.3 s the old child fails every time
+  and the fixed one passes: for those two points it now waits up to 5 s for the kill.
+* After 6789606c, three more loaded rounds (host load 50-68, run with CI's `--timeout=60`)
+  passed: 31/31 in this branch's two files, and 3/3 in #244's `test_state_store_driver.py`
+  each time.
+
+**Adversarial review of follow-up 7** (2026-12-23). One defect found and fixed; the rest
+held. Questions 22-24 and 39 are untouched.
+
+* *Defect: a stall watch that cannot start failed a hand-over.* The watch was started
+  inside `_begin_maintenance`, on the writer (a boundary release, the open's fold of a
+  crash-left WAL). `Thread.start` raises `RuntimeError` when the process cannot create a
+  thread, so that error left a committed boundary's `bulk_section` as a failure: a
+  diagnostics thread changed a commit path's outcome. `_start_stall_watch` now logs the
+  failure once, keeps the thread object so no later hand-over retries, and the store runs
+  without a watch, liveness unchanged
+  (`test_a_stall_watch_that_cannot_start_never_fails_a_hand_over`, failing first).
+* *Docs corrected.* The warning comes at most two slices after the stall passes the
+  ceiling (one to see the mark, one to see it past the ceiling), not one.
+* *Held: the warning.* Two stalls inside one checkpoint section (a pass hangs, returns,
+  and the next pass of the same section hangs) warn twice, never three times
+  (`test_a_section_that_progresses_then_stalls_again_warns_again`). A stall that ends just
+  at the ceiling can still warn; the section had then made no progress for at least the
+  ceiling, so the warning is true. The watch reads two attributes without a lock and the
+  marks only grow, so a torn read only delays or restarts its timing. Nothing per flush:
+  the tip path adds one attribute check per hand-over, and the thread start once per store.
+* *Held: the decision.* `_tip_fold` is unchanged since follow-up 6. Five mutations were
+  each caught by the follow-up's tests: the decision without its in-section clause, the
+  watch moving `_maint_progress_at`, a warning on every slice, `_note_progress` without
+  its mark, and a warning at a third of the ceiling.
+* *Held: the sticky stop on every path.* Before the fork
+  (`test_a_stop_that_races_the_fork_still_stops_the_loop`), between steps and then a new
+  loop (`test_the_stop_stays_sticky_and_a_restart_takes_per_loop_stop_events`), and during
+  a step: the step finishes its fold, the loop returns right after it, and later loops
+  return at once (`test_a_stop_during_a_step_ends_the_loop_after_it_and_stays`, new).
+* *Held: #244.* Its `test_state_store_driver.py`, run from a scratch merge of its branch
+  with this head (nothing committed there), passes; `run_maintenance`, `stop_maintenance`
+  and `close` are unchanged.
+* *CI flake fixed (test only).* `test_a_stale_driver_past_the_bound_hands_the_backlog_back`
+  recorded the driver's last pass and then built the 30,000 reward rows before its flush.
+  On the loaded CI runner the build outlasted the test's 0.5 s window, so the flush found
+  the driver stale and folded the backlog (CI at d5e81e1b). With the row builder slowed
+  by 25 us per row the old test fails the same way; the rows are now built before the
+  pass, so only the flush's start is judged, as the test intends.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

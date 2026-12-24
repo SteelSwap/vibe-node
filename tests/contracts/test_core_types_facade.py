@@ -62,17 +62,7 @@ OWNED_MODULES = ("uplc.data_codec", "uplc.ledger_api")
 
 #: Known imports of a facade *name* from another package, each with its reason.
 #: Keys are (repo-relative path, module, name).
-ALLOWED: dict[tuple[str, str, str], str] = {
-    (
-        "packages/vibe-cardano/src/vibe/cardano/plutus/evaluate.py",
-        "pycardano.plutus",
-        "PlutusData",
-    ): (
-        "pycardano's PlutusData is pycardano's user-dataclass base, a different type; "
-        "the legacy bridge converts it into the facade type. Module 5.10 "
-        "(VNODE-571) deletes the bridge."
-    ),
-}
+ALLOWED: dict[tuple[str, str, str], str] = {}
 
 
 def _facade_sources() -> dict[str, str]:

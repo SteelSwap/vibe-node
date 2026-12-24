@@ -102,11 +102,25 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:23fb2c03665be3b5b091ff3b1d3343137e6d4f3d23dbafeac342c037aae90dd8",
         config_digest="sha256:d3546dc3f767e5495a4a60a93a1a8d930140d75a3677ce76b80d594c9760981c",
     ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:e3949e62817bb893123dc6d908d567ddceb18f27827cf80e5bf0f7bfe4f5d9ae",
+        config_digest="sha256:3397fc3dfff2388c6901256e7f949d8bfed7afc508f34eeebf99ffd9c897a44e",
+    ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:df7a7c36640bea8bfbce62bd99dfcbe5a438bc6d17900999382a878e7672db20",
+        config_digest="sha256:e5118f0f8faa6f4a578aad0fd3071d90696e30e324c7b43a7f23dda516b3a47c",
+    ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
 m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
-plus the leader endpoints ``leader_value`` and ``check_is_leader``). Each later
-build answers every earlier frozen vector identically, re-checked with it.
+plus the leader endpoints ``leader_value`` and ``check_is_leader``), then m7.3.12
+(m7.3.6 plus the ``summary`` op: ``hardForkSummary`` of a loaded state), then m7.0.10c
+(m7.3.12 plus Haskell's ``gen-header`` and our ``gen-header-seeded``, built as
+``vibe-node/ledger-oracle:11.2.4-m7010c`` and, from uncached ``build``,
+``gen-header-deps``, ``gen-header-build`` and ``runtime`` stages, ``11.2.4-m7010c-b``).
+Each later build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,
 ``config_digest`` under the classic store. The README's "Pinned image" table
@@ -307,8 +321,11 @@ def _unhex(value: object) -> bytes | None:
 class SubprocessLedgerOracle:
     """``LedgerOracle`` backed by one long-running oracle process.
 
-    Requests are serialised: one JSON line out, one JSON line back. Use it as
-    a context manager, or call :meth:`close`.
+    Requests are serialised: one JSON line out, one JSON line back, matched by
+    the request ``id``. After an interrupted request the next one
+    resynchronises: it ends any half-written line and drops every answer (or
+    fragment) that is not its own, so a timeout in one test never hands its
+    answer to the next. Use it as a context manager, or call :meth:`close`.
     """
 
     def __init__(
@@ -343,6 +360,13 @@ class SubprocessLedgerOracle:
         )
         self._lock = threading.Lock()
         self._next_id = 0
+        # Set while a request is between its write and its answer. If it is
+        # still set when the next request starts, that request was interrupted
+        # (pytest-timeout's SIGALRM, KeyboardInterrupt): the oracle may hold
+        # half a request line, and the pipe its answer or half of one.
+        self._dirty = False
+        #: Lines dropped while resynchronising after an interrupted request.
+        self.discarded = 0
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -370,20 +394,46 @@ class SubprocessLedgerOracle:
         """Send one request object and return the response object."""
         with self._lock:
             self._next_id += 1
+            rid = self._next_id
             body = dict(payload)
-            body["id"] = self._next_id
+            body["id"] = rid
             stdin, stdout = self._proc.stdin, self._proc.stdout
             if stdin is None or stdout is None or self._proc.poll() is not None:
                 raise LedgerOracleError(f"oracle is not running: {self._stderr_tail()}")
+            # The process is kept, not restarted: it holds state (load_snapshot
+            # and tick return state ids, LedgerOracle.Ledger's envStates).
+            resync = self._dirty
+            self._dirty = True
+            if resync:
+                # End any half-written request line. The oracle answers it (or
+                # the empty line) with an error whose id is null
+                # (LedgerOracle.Rpc.handleLine), which is dropped below.
+                stdin.write(b"\n")
             stdin.write(json.dumps(body).encode() + b"\n")
             stdin.flush()
-            line = stdout.readline()
-            if not line:
-                raise LedgerOracleError(f"oracle closed its output: {self._stderr_tail()}")
-            answer = json.loads(line)
-            if answer.get("id") != body["id"]:
-                raise LedgerOracleError(f"out-of-order answer {answer!r} for request {body['id']}")
-            return answer
+            while True:
+                line = stdout.readline()
+                if not line:
+                    raise LedgerOracleError(f"oracle closed its output: {self._stderr_tail()}")
+                try:
+                    answer = json.loads(line)
+                except ValueError:
+                    if not resync:
+                        raise
+                    answer = None  # the rest of a line an interrupted read began
+                aid = answer.get("id") if isinstance(answer, dict) else None
+                if aid == rid and not isinstance(aid, bool):
+                    self._dirty = False
+                    return answer
+                stale = aid is None or (
+                    isinstance(aid, int) and not isinstance(aid, bool) and aid < rid
+                )
+                if resync and stale:
+                    # Ids only grow, so a null or smaller id is never this
+                    # request's answer: it belongs to an interrupted request.
+                    self.discarded += 1
+                    continue
+                raise LedgerOracleError(f"out-of-order answer {answer!r} for request {rid}")
 
     def _stderr_tail(self) -> str:
         if self._proc.poll() is None or self._proc.stderr is None:
@@ -521,11 +571,6 @@ class SubprocessLedgerOracle:
             },
             "result",
         )
-
-    def gen_header(self, **_: object) -> bytes:
-        """``gen-header`` endpoint: not built yet (m7.0.10b, oracle-extras)."""
-        answer = self.request({"op": "gen-header"})
-        raise LedgerOracleError(str(answer.get("error_text")))
 
     def decode_primitive(
         self, decoder: str, version: int, cbor: bytes, *, label: str | None = None
@@ -708,6 +753,28 @@ class SubprocessLedgerOracle:
             praos_state_cbor=b("praos_state_cbor"),
             gov_state_sha256=b("gov_state_sha256"),
         )
+
+    def summary(self, state_id: str) -> bytes:
+        """``encode (mkInterpreter (hardForkSummary (configLedger cfg) st))`` of an unticked state.
+
+        The hard fork ``Summary`` of a loaded snapshot, in the ``Serialise``
+        encoding of ``Interpreter`` (HardFork/History/Qry.hs:558-564), which is
+        the bytes a LocalStateQuery ``GetInterpreter`` answer carries
+        (HardFork/Combinator/Ledger/Query.hs:579-581). ``hardForkSummary`` of
+        the hard fork block is ``reconstructSummaryLedger`` of the ledger
+        config and the telescope (HardFork/Combinator/Ledger.hs:326-331).
+
+        These are the node's own answer bytes (ouroboros-consensus 88ae3dbc):
+        the node answers ``GetInterpreter`` in ``interpretQueryHardFork`` with
+        ``History.mkInterpreter $ hardForkSummary cfg st``
+        (HardFork/Combinator/Ledger/Query.hs:540-551, the case at :548-549),
+        and ``encodeBlockQueryResult _ _ (QueryHardFork qry)`` ignores both
+        version arguments
+        (HardFork/Combinator/Serialisation/SerialiseNodeToClient.hs:512), so
+        the bytes do not depend on the N2C version.
+        """
+        answer = self._checked({"op": "summary", "state": int(state_id)}, "interpreter_cbor")
+        return bytes.fromhex(str(answer["interpreter_cbor"]))
 
     def drop_state(self, state_id: str) -> None:
         """Free a state held by the oracle."""

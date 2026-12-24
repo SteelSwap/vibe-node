@@ -77,7 +77,9 @@ the accounting test (`tests/conformance/golden/test_unread_goldens.py`).
 `tests/conformance/golden/test_check_modes.py` re-checks from the Haskell
 sources that they stay unread.
 
-At the 11.2.4 pins: **635 files, 55 pass, 21 skipped (unread), 559 divergent**.
+At the 11.2.4 pins: **<!-- m7:golden-totals -->**. These totals, like the
+table, are generated from the manifest and the registry when the docs are
+built (the `<!-- m7:golden-totals -->` marker); no page keeps them by hand.
 
 Every registered divergence also names the exception it fails with today
 (`raises`, see the [Testing Guide](../reference/testing.md#divergence-registry)).
@@ -124,16 +126,19 @@ which duplicate the files above.
 A `decode` case passes when vibe decodes the file. For five kinds (six files)
 the Haskell test does more: it compares the decoded value with an example,
 or computes the minimum fee from it. Each is recorded as a gap, to deepen
-later (Elder's decision, 2026-12-23). All six are strict xfails today
-(`MissingCodecError`), so nothing passes on the weaker check yet.
+later (Elder's decision, 2026-12-23). The two genesis kinds have been
+deepened (M7.4.18): their adapter compares the decoded value with the ported
+Haskell example (`tests/conformance/genesis_examples.py`), as Haskell does, and
+both pass. The other four files are strict xfails (`MissingCodecError`), so
+nothing passes on the weaker check.
 
 | Kind | Files | Haskell also checks | Gap |
 |------|------:|---------------------|-----|
 | `byron-ledger/json-genesis` | 1 | `== exampleGenesisData0`, the `RequiresMagic` default (`Chain/Genesis/Json.hs:63-71`) | [Byron legacy genesis](../specs/gap-analysis.md#conformance-the-byron-legacy-genesis-golden-is-decoded-but-not-compared-with-the-haskell-example) |
 | `byron-crypto/json` | 2 | `== exampleProtocolMagic3/4`, the legacy `NMMustBe*` mapping (`Crypto/Json.hs:20-33`) | [Byron legacy ProtocolMagic](../specs/gap-analysis.md#conformance-the-byron-legacy-protocolmagic-goldens-are-decoded-but-not-compared-with-the-haskell-examples) |
-| `alonzo-suite/genesis-json` | 1 | `== Right expectedGenesis` (`Alonzo/Golden.hs:222-228`) | [mainnet Alonzo genesis](../specs/gap-analysis.md#conformance-the-mainnet-alonzo-genesis-golden-is-decoded-but-not-compared-with-expectedgenesis) |
+| `alonzo-suite/genesis-json` | 1 | `== Right expectedGenesis` (`Alonzo/Golden.hs:222-228`) | none: compared with the ported `expectedGenesis` (M7.4.18) |
 | `alonzo-suite/min-fee-block` | 1 | `alonzoMinFeeTx` of the first transaction `== 1006053` (`Alonzo/Golden.hs:230-268`) | [node-issue-4228 min fee](../specs/gap-analysis.md#conformance-the-alonzo-node-issue-4228-block-is-decoded-but-its-minimum-fee-is-not-checked) |
-| `shelley-suite/genesis-json` | 1 | decoded file `@?=` the decoded JSON of `exampleShelleyGenesis` (`Serialisation/Golden/Genesis.hs:51-64`) | [Shelley genesis](../specs/gap-analysis.md#conformance-the-shelley-genesis-golden-is-decoded-but-not-compared-with-exampleshelleygenesis) |
+| `shelley-suite/genesis-json` | 1 | decoded file `@?=` the decoded JSON of `exampleShelleyGenesis` (`Serialisation/Golden/Genesis.hs:51-64`) | none: compared with the ported `exampleShelleyGenesis` (M7.4.18) |
 
 The other decode-only checks match Haskell's: `ledger/pparams-json`
 (`goldenJsonPParamsSpec` decodes and forces the value, JSON.hs:70-76) and the
@@ -206,6 +211,27 @@ helpers.
   have eight files, not nine.
 - `Serialised*` examples are opaque placeholders (`Serialised "<BLOCK>"`):
   only the envelope is real.
+
+## Devnet acceptance checks
+
+Some module checks need a running Haskell node rather than a recorded file.
+They live in `tests/integration/devnet` and run on the private devnet (two
+cardano-node 11.2.4 block producers, `infra/devnet`) through
+`infra/devnet/scripts/run_devnet_tests.sh`; elsewhere they skip. Each one
+compares a value vibe computes from the devnet's own genesis files and chain
+with the Haskell node's own answer from the same devnet. The answers are
+haskell-node-1's `cardano-cli` queries, sampled into the dump volume while the
+chain grows (see the [devnet README](https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/README.md#the-live-tests-and-the-dump-volume)).
+
+| Module | Test | vibe side | Haskell side | Profile |
+|---|---|---|---|---|
+| M7.0.6 | `test_handshake_live.py`, `test_chainsync_live.py` (1000-header gate), `test_blockfetch_live.py`, `test_cbor_roundtrip.py` | the N2N clients | haskell-node-1 over N2N | conway |
+| M7.3.3 | `test_praos_state_live.py` | `PraosState` replayed from the genesis state over every header of the chain (`tick_chain_dep_state`, `reupdate_chain_dep_state`, Conway window 4k/f) | `query protocol-state --output-cbor-bin` at each sampled tip, byte for byte; at least three epoch boundaries, and the samples must reject Babbage's 3k/f window | conway |
+| M7.3.4 | `test_hfc_history_live.py` | `summarize` over the `Shape` and transitions built from the genesis and configuration; `slotToEpoch`, `epochToSlot` | `query era-history` (the `Interpreter` CBOR), byte for byte; `query tip` `epoch`, `slotInEpoch`, `slotsToEpochEnd` | conway |
+| M7.3.7 | `test_protocol_version_live.py` | `read_cardano_protocol_params(...).cardano_protocol_version` | `protocolVersion` of every Haskell-forged header over N2N chain-sync (11.6, 12.0) | conway, conway-experimental |
+
+A module whose devnet item has not passed stays `merged` in `docs/status`;
+the run that passes it moves the module to `verified`.
 
 ## Adding or fixing a codec
 
