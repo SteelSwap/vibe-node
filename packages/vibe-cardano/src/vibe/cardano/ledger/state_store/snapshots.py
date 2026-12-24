@@ -387,16 +387,16 @@ def _scan(
     store = g.store
     with store._lock:
         g.check()
-        db = store._reader()
+        lease, db = store._lease()  # masked: the pop and its lease (m7.8.16b part b)
         try:
             db.execute("BEGIN")
             cur = db.execute(sql, params)
             store._track(db, cur)
             first = cur.fetchmany(_FETCH)
         except BaseException:
-            store._release(db)
+            lease.release()
             raise
-    return first, lambda: store._fetch(db, cur, _FETCH), ReaderLease(store, db)
+    return first, lambda: store._fetch(db, cur, _FETCH), lease
 
 
 def _stream(first: list[Any], fetch: Callable[[], list[Any]], lease: ReaderLease) -> Iterator[Any]:
@@ -631,10 +631,13 @@ def _read_parallel(store: StateStore, queries: list[tuple[str, tuple[Any, ...]]]
     counted by ``memory.current`` mapped or not), not anonymous memory; the boundary
     probe reports the anon peak and ``memory.current`` with them on.
     """
-    with store._lock:
-        store._check_open()
-        dbs = [store._reader() for _ in queries]
+    leases: list[tuple[ReaderLease, sqlite3.Connection]] = []
     try:
+        with store._lock:
+            store._check_open()
+            for _ in queries:  # each masked: the pop and its lease (m7.8.16b part b)
+                leases.append(store._lease())
+        dbs = [db for _lease, db in leases]
         for db in dbs:
             db.execute(f"PRAGMA mmap_size={_MMAP_BYTES}")
 
@@ -653,10 +656,10 @@ def _read_parallel(store: StateStore, queries: list[tuple[str, tuple[Any, ...]]]
             futs = [ex.submit(one, db, q, a) for db, (q, a) in zip(dbs, queries, strict=True)]
             return [f.result() for f in futs]
     finally:
-        for db in dbs:
+        for lease, db in leases:
             with suppress(sqlite3.Error):
                 db.execute("PRAGMA mmap_size=0")
-            store._release(db)
+            lease.release()
 
 
 @contextmanager
