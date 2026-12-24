@@ -62,7 +62,7 @@ each one stands now:
 | # | March gap | Now |
 |---|---|---|
 | 1 | V3 flat decoder accepts trailing bytes | Closed. The flat decoder's strict end check is module 5.1 (verified). At the pin, `unflatten` with a ledger language runs the ledger's rules: a remainder after the CBOR bytestring is rejected from PlutusV3 on, and allowed for V1 and V2. |
-| 2 | On-chain cost-model parameters not wired in | Closed on the parameter side: the ledger's `CostModel` (5.8) carries the on-chain parameters with their 1.71 names, and `uplc.ledger_api.machine_parameters_for(..., ledger_params=...)` applies them. 5.7 builds the evaluation context from them. |
+| 2 | On-chain cost-model parameters not wired in | Closed on the parameter side: the ledger's `CostModel` (5.8) carries the on-chain parameters with their 1.71 names, and `uplc.ledger_api.machine_parameters_for(..., ledger_params=...)` applies them. Building the evaluation context from them is 5.7's (uplc #18, still a draft). |
 | 3 | Duplicate `Data` map keys lost | Closed. Fork #11 replaced uplc's `Data` decoder with `uplc.data_codec`; `PlutusMap` keeps order and duplicate keys (module 5.2, verified). |
 | 4 | secp256k1 length checks missing | On fork `master` (#14, module 5.5b), not at the pin. |
 | 5 | BLS12-381 an optional dependency | On fork `master` (#14): the import fails if pyblst is missing. |
