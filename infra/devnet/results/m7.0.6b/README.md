@@ -215,3 +215,22 @@ program `host-run.sh` starts (`sed`, `grep`, `flock`, ...), and the other
 refused forms (`image rm`, every other prune, `compose scale`, `create
 --scale`, `down --rmi`) are covered without Docker by
 `tests/conformance/devnet_lock/`.
+
+### Part 2 review (no live run)
+
+The adversarial review of part 2 found two spellings the wrapper let
+through, both checked against the docker CLI's own help and parser on the
+local machine and fixed with failing tests first:
+
+* `docker image rmi`: docker's third alias of `image rm` (its help lists
+  `docker image rm, docker image remove, docker rmi`) removed an image.
+  It is refused with the other removals.
+* compose's hidden, deprecated `--workdir DIR` (an alias of
+  `--project-directory`) takes a value, and the wrapper read `DIR` as the
+  subcommand. `compose --workdir . up --scale x=2`, `scale` and `down --rmi`
+  went through, and so did `up --build`, `watch` and a `-p` naming another
+  project (the last three since the short slot's first version). Both of the
+  wrapper's lists of compose options that take a value now name it.
+
+No live behaviour was in doubt (both fixes only refuse more), so the review
+made no run on the devnet host.
