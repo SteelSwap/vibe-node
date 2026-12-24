@@ -2616,8 +2616,8 @@ could fold around it, and the tip's own writes would wait on the same disk.
   after each pass that was not refused as busy (`_note_progress`). A counter bump is not a
   point an asynchronous exception can land at, so the injection sweep's points are
   unchanged (108 on the fold path, before and after). A first version timed the section
-  with a `time.monotonic()` call at its entry, which added one (2e03ef3c; replaced in the
-  CI-fix commit below).
+  with a `time.monotonic()` call at its entry, which added one (2e03ef3c; replaced in
+  6789606c).
 * The stall watch (`_watch_for_stalls`) is a daemon thread of the store, started at its
   first hand-over. It ends within one slice of the store's close, or when the store is
   collected. Every slice (a tenth of the ceiling, at most 1 s) it reads `_maint_in_step` and
@@ -2676,6 +2676,9 @@ Tests (failing first, 09b51270; the change in 2e03ef3c):
   worker: a `ROLLBACK` with no transaction, a SIGKILL child that was not killed, and the
   stale-driver test. The sweep now carries `@pytest.mark.timeout(600)`, as
   `test_chaindb_sigkill.py` does; the workflow is unchanged.
+* After 6789606c, three more loaded rounds (host load 50-68, run with CI's `--timeout=60`)
+  passed: 31/31 in this branch's two files, and 3/3 in #244's `test_state_store_driver.py`
+  each time.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
