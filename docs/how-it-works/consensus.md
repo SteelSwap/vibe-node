@@ -41,6 +41,24 @@ flowchart LR
 
 vibe-node's era history is a port of the Haskell node's `Ouroboros.Consensus.HardFork.History`: the same era summaries, the same boundary rules down to the picosecond, and the same bytes on the wire when a wallet asks for the history (`GetInterpreter`). It is checked against answers computed by the Haskell code itself, for thousands of slots, epochs and times around every era boundary and the horizon. Until module 3.17 wires it in, the running node still uses the older single-era arithmetic.
 
+### The node's clock
+
+The node needs one answer over and over: *which slot is it now?* The Haskell node's **blockchain time** answers it from the era history of its ledger tip. Once per slot it reads the wall clock, finds the slot that time falls in and how long is left until the next one, publishes the slot and sleeps until then. If the clock is past the horizon (the node is still syncing and its tip is days behind), the current slot is **unknown**: the node does not forge, waits a minute and asks again. The slot never goes backwards. If the system clock is set back a little (an NTP correction), the node keeps the slot it had and waits; if it is set back by more than 20 seconds, the node stops with an error rather than reuse slots.
+
+### Headers from the future
+
+A peer may send a header for a slot that has not started yet on our clock. Clocks are never perfectly in step, so the node tolerates a **clock skew** of 2 seconds: a header that arrived at most 2 seconds before its slot began is held until the slot begins and then processed. A header that arrived earlier than that is a protocol violation and the peer is disconnected. The judgement uses the time the header *arrived*, not the time the node got round to checking it, so a slow node does not excuse an early peer.
+
+```mermaid
+flowchart LR
+    A["header arrives<br/>at time t"] --> O["onset of its slot<br/>(era history)"]
+    O --> Q{"t earlier than<br/>onset − 2 s?"}
+    Q -->|yes| R["reject: far-future header,<br/>disconnect the peer"]
+    Q -->|no| W["wait until the onset,<br/>then process"]
+```
+
+Both are ports of the Haskell node (`hardForkBlockchainTime` and `realHeaderInFutureCheck`), with exact time: no floating-point rounding, so a 0.1 s devnet slot boundary falls exactly where the Haskell node puts it. They are checked against the same Haskell-computed era-history answers and against real devnet ledger states (module 3.17a). Module 3.17b replaces the running node's old clock with them; the ChainSync client gains the in-future check in the networking work.
+
 ## Eras and the Hard Fork Combinator
 
 Cardano has changed its rules seven times without restarting the chain: Byron, Shelley, Allegra, Mary, Alonzo, Babbage and Conway. The Haskell node handles this with the **hard fork combinator**, and vibe-node copies its shape. The node's ledger state is not "the Conway state"; it is a **telescope**: one small entry for every era the chain has already left (just where that era started and ended) and the full state of the era it is in now. The length of the telescope tells you the era: seven entries means Conway. The node's protocol state (the nonces and the counters Praos keeps) is a second telescope of the same shape.
