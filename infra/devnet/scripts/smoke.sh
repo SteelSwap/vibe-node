@@ -12,6 +12,7 @@
 #     (11.6 for conway, 12.0 for conway-experimental), read over N2N by
 #     scripts/probe_header_pv.py.
 # testnet-default is informational: checks 3 and 4 are reported, not enforced.
+# The result is labelled "run": "haskell-control" (no vibe-node takes part).
 set -euo pipefail
 
 : "${PROJECT:?run through infra/devnet/devnet-run}" "${PROFILE:?}" "${DEVNET_LOG_DIR:?}"
@@ -87,7 +88,10 @@ enforced = ["tip_agreement", "both_pools_forge"]
 if not informational:
     enforced += ["slot_epoch_match_genesis", "era_conway", "header_protocol_version"]
 ok = all(checks[c] for c in enforced)
+# No vibe-node runs here: the result is a Haskell-only control, labelled so
+# that its ok is never read as a verdict on vibe.
 result = {
+    "run": "haskell-control",
     "profile": profile,
     "ok": ok,
     "checks": checks,
