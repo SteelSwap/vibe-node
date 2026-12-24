@@ -204,6 +204,21 @@ class VersionedDecoder(CborReader):
         value = f(self)
         return value, self._data[start : tr.position]
 
+    def from_plain_decoder(self, plain: Callable[[bytes, int], tuple[A, int]]) -> A:
+        """Haskell: ``fromPlainDecoder`` (Decoder.hs:325-329).
+
+        ``plain`` gets the whole input and the current offset and returns the
+        value with the offset just past it. An ``mmap`` input is copied to
+        ``bytes`` first (no plain decoder runs over a mapped snapshot).
+        """
+        tr = self._tr
+        data = self._data
+        value, end = plain(data if type(data) is bytes else bytes(data), tr.position)
+        if not tr.position <= end <= self._end:
+            raise ValueError(f"plain decoder returned offset {end} outside the input")
+        tr.position = end
+        return value
+
     def decode_with_byte_span(self, f: Callable[[Decoder], A]) -> tuple[A, int, int]:
         """Haskell: ``decodeWithByteSpan`` (Decoder.hs:1656-1657)."""
         tr = self._tr

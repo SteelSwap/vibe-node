@@ -98,6 +98,42 @@ Below decoder version 12 the header and its body are `RecD` records: a definite 
       show_source: false
       members_order: source
 
+### Plutus data and datums
+
+`Data`, `BinaryData` and `Datum` of `Cardano.Ledger.Plutus.Data`, module m7.1.6. The value is plutus-core `Data`, decoded and encoded by the uplc fork's codec through `vibe.cardano.core_types`; the ledger wrappers keep the bytes it was decoded from, and `hash_data` / `hash_binary_data` are Blake2b-256 of those bytes.
+
+```mermaid
+flowchart LR
+    W["datum bytes as received"] -->|"dec_data (withSlice)"| D["Data<br/>MemoBytes of PlutusData"]
+    T["#6.24(bytes)"] -->|"decodeNestedCborBytes, then makeBinaryData<br/>(decode_data on the whole payload)"| B["BinaryData<br/>the payload bytes"]
+    D -->|"Blake2b-256 of the original bytes"| H["DataHash"]
+    B -->|"Blake2b-256 of the payload"| H
+    O["output key 2: [0, hash32] / [1, #6.24(bytes)]"] -->|"dec_datum (Summands / decodeRecordSum)"| DT["DatumHash / InlineDatum"]
+```
+
+::: vibe.cardano.ledger.core.plutus.data
+    options:
+      show_source: false
+      members_order: source
+
+### Native scripts (Allegra)
+
+`Timelock` and `ValidityInterval` of `Cardano.Ledger.Allegra.Scripts`, module m7.1.6: the six constructors with their tags and arities, decoded iteratively and memoized over their original bytes (inner scripts carry no bytes, as in Haskell's `decodeNoBytesTimelock`).
+
+::: vibe.cardano.ledger.eras.allegra.scripts
+    options:
+      show_source: false
+      members_order: source
+
+### Scripts (Alonzo to Conway)
+
+`AlonzoScript` of `Cardano.Ledger.Alonzo.Scripts`, module m7.1.6: a native script or a Plutus script of a language the era supports (Alonzo V1, Babbage V1-V2, Conway V1-V3), and `hash_script` = Blake2b-224 of the prefix tag and the original bytes. The 11.2.4 oracle table `packages/vibe-cardano/tests/ledger/golden/plutus_data_scripts.oracle.jsonl` (151 rows) records Haskell's verdicts for datums and scripts in witness sets and outputs.
+
+::: vibe.cardano.ledger.eras.alonzo.scripts
+    options:
+      show_source: false
+      members_order: source
+
 ### Legacy CBOR codec
 
 `legacy_cbor`, the generic CBOR codec of the legacy modules (network codecs, `serialization/block.py` and `transaction.py`, forge, node, storage, sync, legacy ledger and Plutus glue). It keeps, on Elder's cbor2 6.x fork, what those modules saw at runtime from the `cbor2pure` 5.8 codec as patched by pycardano (tag 258 as `CBORTag(258, [...])` in wire order, indefinite-length types with their chunks, `raw_tags`, no nesting limit, `ValueError`/`EOFError` errors); module 1.1c replaced `cbor2pure` with it. Its docstring lists what changed from the deployed node, starting with indefinite arrays, which are now `list` subclasses that re-encode indefinite. New code uses the versioned decoder above instead; each legacy module moves off it in its own rework module.

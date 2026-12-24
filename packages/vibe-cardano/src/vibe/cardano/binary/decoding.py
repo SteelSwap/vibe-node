@@ -335,6 +335,13 @@ class Decoder(Protocol):
         """
         ...
 
+    def decode_byte_array(self) -> bytes:
+        """A ``ShortByteString`` / ``ByteArray``: definite below version 12, either form from 12.
+
+        Haskell: ``decodeByteArray`` (Decoder.hs:1379-1384).
+        """
+        ...
+
     def decode_bytes_indef(self) -> None:
         """The ``0x5f`` start of an indefinite byte string. Haskell: ``decodeBytesIndef`` (Decoder.hs:1395)."""
         ...
@@ -419,6 +426,20 @@ class Decoder(Protocol):
 
         Haskell: ``Cardano.Ledger.Binary.Decoding.Annotated.withSlice``
         (Annotated.hs:227-233).
+        """
+        ...
+
+    def from_plain_decoder(self, plain: Callable[[bytes, int], tuple[T, int]]) -> T:
+        """Run a plain, unversioned decoder at the current offset.
+
+        ``plain(data, offset)`` reads one value of the input starting at
+        ``offset`` and returns it with the offset just past it; the decoder then
+        continues from there. This is how a codec written outside
+        cardano-ledger-binary (plutus-core's ``decodeData``) runs inside a
+        ledger decode.
+
+        Haskell: ``fromPlainDecoder d = Decoder (\\_ _ -> d)``
+        (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Decoder.hs:325-329).
         """
         ...
 
