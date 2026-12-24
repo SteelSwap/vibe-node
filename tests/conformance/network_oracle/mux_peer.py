@@ -227,7 +227,13 @@ SCRIPTS: tuple[Script, ...] = (
     ),
     Script(
         "keep-alive-ingress-flood",
-        ((KEEP_ALIVE, b"\x00" * 4096, True),),
+        # 1,366 valid MsgKeepAlive [0, 7] messages (4,098 bytes) in one SDU. Every
+        # byte decodes, so only an ingress budget can end the connection: Haskell's
+        # keep-alive budget is ingressLimitWithMargin (framedSize 1280) = 1,416 bytes
+        # (cardano-diffusion NodeToNode.hs:497-500). Garbage bytes would also be
+        # torn down by the codec's DecoderFailure and so prove nothing about the
+        # budget.
+        ((KEEP_ALIVE, cbor([0, 7]) * 1366, True),),
         True,
         "IngressQueueOverRun past maximumIngressQueue (Ingress.hs:146-161)",
     ),

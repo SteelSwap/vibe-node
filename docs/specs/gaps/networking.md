@@ -1325,7 +1325,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** a peer that floods a mini-protocol is not disconnected until M7.7.4 sets the budgets. A strict xfail in `tests/conformance/divergences/network.toml` tracks the keep-alive case. A stalled peer is not dropped. A peer that leaves mid-protocol is cleaned up like a normal close, so the connection still ends, but it is not counted as a failure. Valid traffic is unaffected: the bytes on the wire, the SDU order and the teardown on bad SDUs match Haskell.
 
-**Status:** open. M7.7.3 (the protocol runner) owns the job structure, the end-of-run checks and push-back. M7.7.4 owns the ingress budgets. The SDU timeouts and the treatment of a peer close are for the connection-manager work (NET-15). Devnet verification of the M7.7.2 part is pending: the pcap check (`tests/network_oracle/pcap_sdus.py`), a message over 65,535 bytes to a Haskell 11.2.4 node, and the teardown vectors (`tests/network_oracle/capture_mux_teardown.py`).
+**Status:** open. M7.7.3 (the protocol runner) owns the job structure, the end-of-run checks and push-back. M7.7.4 owns the ingress budgets. The SDU timeouts and the treatment of a peer close are for the connection-manager work (NET-15). Devnet verification of the M7.7.2 part is pending: the pcap check (`tests/conformance/network_oracle/pcap_sdus.py`), a message over 65,535 bytes to a Haskell 11.2.4 node, and the teardown vectors (`tests/conformance/network_oracle/capture_mux_teardown.py`).
 
 **Discovered during:** M7.7.2 mux egress and ingress (VNODE-446).
 
