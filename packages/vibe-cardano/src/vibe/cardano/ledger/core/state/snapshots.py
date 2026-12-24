@@ -25,12 +25,16 @@ imported): ``Coin``, ``CompactCoin`` (``CompactForm Coin``; m7.4.0a
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Set
+from collections.abc import Callable, Iterable, Mapping, Set
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from vibe.cardano.ledger.core.state.leios_committee import LeiosCommittee
+from vibe.cardano.ledger.core.state.leios_committee import (
+    LeiosCandidate,
+    LeiosCommittee,
+    select_leios_committee,
+)
 from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
 from vibe.cardano.ledger.core.state.stake import ActiveStake
 from vibe.cardano.ledger.core.state.stake_pool import BlsKeyState
@@ -42,7 +46,7 @@ if TYPE_CHECKING:
 
 __haskell_api__ = "Cardano.Ledger.State.SnapShots"
 
-_OWNER = "m7.4.13-snap-poolreap"
+_WORD64 = 2**64
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,12 +152,40 @@ class SnapShots:
 def sum_stake_per_pool(
     delegs: Mapping[Credential, KeyHash], stake: Stake
 ) -> Mapping[KeyHash, Coin]:
-    """Stake per pool; pools without stake are absent.
+    """Stake per pool; pools without stake are absent (deprecated in Haskell).
+
+    A fold over the stake map, adding each delegated credential's coin to its pool
+    (``Coin`` addition, unbounded); credentials without a delegation are skipped.
 
     Haskell: Cardano.Ledger.State.SnapShots.sumStakePerPool
-    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:126-138).
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:128-139).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.core.coin import Coin
+
+    acc: dict[KeyHash, int] = {}
+    for cred, cc in stake.un_stake.items():
+        kh = delegs.get(cred)
+        if kh is not None:
+            acc[kh] = acc.get(kh, 0) + cc.un_compact_coin
+    return {kh: Coin(acc[kh]) for kh in sorted(acc, key=bytes)}
+
+
+def _sum_credentials_compact_active_stake(active_stake: ActiveStake, creds: Iterable[Any]) -> int:
+    """``sumCredentialsCompactActiveStake``: a ``CompactForm Coin`` (``Word64``) sum.
+
+    Each credential's non-zero stake, or ``mempty`` (0) when it has none; ``<>`` on
+    ``CompactForm Coin`` is ``Word64`` addition, so the sum wraps modulo 2^64.
+
+    Haskell: Cardano.Ledger.State.Stake.sumCredentialsCompactActiveStake
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/Stake.hs:162-166).
+    """
+    m = active_stake.un_active_stake
+    total = 0
+    for cred in creds:
+        swd = m.get(cred)
+        if swd is not None:
+            total += swd.swd_stake.un_non_zero.un_compact_coin
+    return total % _WORD64
 
 
 def mk_stake_pool_snap_shot(
@@ -161,10 +193,35 @@ def mk_stake_pool_snap_shot(
 ) -> StakePoolSnapShot:
     """Project a pool's state onto its snapshot entry.
 
+    The pool's stake is the active stake of its ``spsDelegators``; the ratio is that
+    stake over the snapshot's total active stake (``%.``, an exact ``Rational``); the
+    self-delegated owners are the owners that are also delegators.
+
     Haskell: Cardano.Ledger.State.SnapShots.mkStakePoolSnapShot
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:217-258).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.core.coin import Coin, CompactCoin
+    from vibe.cardano.ledger.core.credential import KeyHashObj
+
+    delegators = state.sps_delegators
+    stake = _sum_credentials_compact_active_stake(active_stake, delegators)
+    owners = frozenset(o for o in state.sps_owners if KeyHashObj(o) in delegators)
+    owners_stake = _sum_credentials_compact_active_stake(
+        active_stake, (KeyHashObj(o) for o in sorted(owners, key=bytes))
+    )
+    return StakePoolSnapShot(
+        spss_stake=CompactCoin(stake),
+        spss_stake_ratio=Fraction(stake, total_active_stake.un_non_zero.un_coin),
+        spss_self_delegated_owners=owners,
+        spss_self_delegated_owners_stake=Coin(owners_stake),
+        spss_vrf=state.sps_vrf,
+        spss_bls_key=state.sps_bls_key,
+        spss_pledge=state.sps_pledge,
+        spss_cost=state.sps_cost,
+        spss_margin=state.sps_margin,
+        spss_num_delegators=len(delegators),
+        spss_account_id=state.sps_account_id,
+    )
 
 
 def mk_snap_shot(
@@ -180,13 +237,44 @@ def mk_snap_shot(
     return impl(active_stake, stake_pools)
 
 
+def leios_candidates(
+    stake_pools: Mapping[KeyHash, StakePoolSnapShot],
+) -> tuple[LeiosCandidate, ...]:
+    """Each pool of a snapshot as a Leios committee candidate, in pool-id order.
+
+    Haskell: Cardano.Ledger.State.SnapShots.leiosCandidates
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:598-606).
+    """
+    return tuple(
+        LeiosCandidate(pid, spss.spss_stake, spss.spss_stake_ratio, spss.spss_bls_key)
+        for pid, spss in sorted(stake_pools.items(), key=lambda kv: bytes(kv[0]))
+    )
+
+
 def mk_set_snap_shot(mark: MarkSnapShot, max_key_age: int) -> SetSnapShot:
     """Rotate a mark snapshot into the set position (pool distribution, Leios committee).
+
+    The committee is selected for the epoch after the mark's (``addEpochInterval
+    msEpochNo (EpochInterval 1)``).
 
     Haskell: Cardano.Ledger.State.SnapShots.mkSetSnapShot
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:496-516).
     """
-    raise NotImplementedError(_OWNER)
+    snap = mark.ms_snap_shot
+    return SetSnapShot(
+        ss_snap_shot=snap,
+        ss_pool_distr=calculate_pool_distr(snap),
+        ss_leios_committee=select_leios_committee(
+            mark.ms_epoch_no + 1,
+            max_key_age,
+            mark.ms_leios_committee_size,
+            # size 0 never inspects the candidates (LeiosCommittee.hs:67), so they are
+            # only projected for a real selection
+            leios_candidates(snap.ss_stake_pools_snap_shot)
+            if mark.ms_leios_committee_size != 0
+            else (),
+        ),
+    )
 
 
 def mk_go_snap_shot(set_snap_shot: SetSnapShot) -> GoSnapShot:
@@ -195,7 +283,19 @@ def mk_go_snap_shot(set_snap_shot: SetSnapShot) -> GoSnapShot:
     Haskell: Cardano.Ledger.State.SnapShots.mkGoSnapShot
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:518-521).
     """
-    raise NotImplementedError(_OWNER)
+    return GoSnapShot(set_snap_shot.ss_snap_shot)
+
+
+def empty_snap_shot() -> SnapShot:
+    """The snapshot with no stake: total active stake 1, no pools.
+
+    Haskell: Cardano.Ledger.State.SnapShots.emptySnapShot
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:578-579).
+    """
+    from vibe.cardano.ledger.core.base_types import unsafe_non_zero
+    from vibe.cardano.ledger.core.coin import Coin
+
+    return SnapShot(ActiveStake({}), unsafe_non_zero(Coin(1)), {})
 
 
 def empty_snap_shots() -> SnapShots:
@@ -204,7 +304,35 @@ def empty_snap_shots() -> SnapShots:
     Haskell: Cardano.Ledger.State.SnapShots.emptySnapShots
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:581-587).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.core.coin import Coin
+
+    empty = empty_snap_shot()
+    empty_mark = MarkSnapShot(empty, 0, 0)
+    empty_set = mk_set_snap_shot(empty_mark, 0)
+    return SnapShots(
+        ss_stake_mark=empty_mark,
+        ss_stake_mark_pool_distr=calculate_pool_distr(empty),
+        ss_stake_set=empty_set,
+        ss_stake_go=mk_go_snap_shot(empty_set),
+        ss_fee=Coin(0),
+    )
+
+
+def reset_stake_pools_snap_shot(
+    stake_pools_state: Mapping[KeyHash, StakePoolState], snap_shot: SnapShot
+) -> SnapShot:
+    """Replace a snapshot's per-pool part with ``mkStakePoolSnapShot`` of every pool.
+
+    Haskell: Cardano.Ledger.State.SnapShots.resetStakePoolsSnapShot
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:607-617).
+    """
+    active = snap_shot.ss_active_stake
+    total = snap_shot.ss_total_active_stake
+    pools = {
+        pid: mk_stake_pool_snap_shot(active, total, stake_pools_state[pid])
+        for pid in sorted(stake_pools_state, key=bytes)
+    }
+    return SnapShot(active, total, pools)
 
 
 def snap_shot_from_instant_stake(
@@ -212,28 +340,63 @@ def snap_shot_from_instant_stake(
 ) -> SnapShot:
     """Resolve the instant stake against registrations and pools into a snapshot.
 
+    ``resetStakePoolsSnapShot psStakePools (mkSnapShot (resolveInstantStake
+    instantStake (dsAccounts dState)) VMap.empty)``. When the accounts are a state
+    store's (M7.4.4c), the store builds the same snapshot as a frozen table group
+    (``state_store.snapshots.snap_shot_from_instant_stake``; equal by
+    ``tests/ledger/test_stake_snapshot_tables.py``).
+
     Haskell: Cardano.Ledger.State.SnapShots.snapShotFromInstantStake
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:619-631).
     """
-    raise NotImplementedError(_OWNER)
+    store = _store_of(dstate.ds_accounts.accounts_map)
+    if store is not None:
+        from vibe.cardano.ledger.state_store.snapshots import (
+            snap_shot_from_instant_stake as stored,
+        )
+
+        return stored(instant_stake, dstate, pstate, store)
+    active = instant_stake.resolve_instant_stake(dstate.ds_accounts)
+    return reset_stake_pools_snap_shot(pstate.ps_stake_pools, mk_snap_shot(active, {}))
+
+
+def _store_of(accounts_map: object) -> Any:
+    """The ``StateStore`` behind a store-backed accounts map, else ``None``."""
+    from vibe.cardano.ledger.state_store.views import SqliteStateMap
+
+    if isinstance(accounts_map, SqliteStateMap):
+        return accounts_map.node.lineage.store
+    return None
 
 
 def calculate_pool_stake(
     include_hash: Callable[[KeyHash], bool], active_stake: ActiveStake
 ) -> Mapping[KeyHash, CompactCoin]:
-    """Stake per pool for the pools ``include_hash`` accepts.
+    """Stake per pool for the pools ``include_hash`` accepts (``Word64`` sums).
 
     Haskell: Cardano.Ledger.State.SnapShots.calculatePoolStake
-    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:635-645).
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:634-645).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.core.coin import CompactCoin
+
+    acc: dict[KeyHash, int] = {}
+    for swd in active_stake.un_active_stake.values():
+        pool = swd.swd_delegation
+        if include_hash(pool):
+            acc[pool] = (acc.get(pool, 0) + swd.swd_stake.un_non_zero.un_compact_coin) % _WORD64
+    return {kh: CompactCoin(acc[kh]) for kh in sorted(acc, key=bytes)}
 
 
 def calculate_pool_distr(snap_shot: SnapShot) -> PoolDistr:
     """The leader-election distribution of a snapshot.
 
+    Every pool of the snapshot with at least one delegator (``spssNumDelegators > 0``),
+    with its exact stake ratio (``spssStakeRatio``, over the snapshot's total active
+    stake), its stake, its VRF key hash and its BLS key; the total is the snapshot's
+    ``ssTotalActiveStake``.
+
     Haskell: Cardano.Ledger.State.SnapShots.calculatePoolDistr
-    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:647-648).
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:647-667).
     """
     from vibe.cardano.ledger.core.state_codec import calculate_pool_distr as impl
 
