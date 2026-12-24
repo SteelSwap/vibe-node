@@ -345,18 +345,19 @@ slot_names() {
     if [ "$1" = short ]; then nofd grep "^$SHORT_PREFIX" || true; else nofd grep "^$LONG_PREFIX" || true; fi
 }
 # sweep SLOT: remove the slot's stale resources (only while holding its lock).
+# One name per line, never split into words (adversarial review of follow-ups
+# part 4: a network called "<prefix>a b" made this remove a network "b").
+# Containers go with their anonymous volumes (-v), whose random names no name
+# sweep would find afterwards.
 sweep() {
-    local slot="$1" sd c v n r
+    local slot="$1" sd r l c=() v=() n=()
     sd="$(slot_dir "$slot")"
-    c="$(dk ps -a --format '{{.Names}}' | slot_names "$slot" || true)"
-    # shellcheck disable=SC2086  # one name per word
-    [ -z "$c" ] || dk rm -f $c >/dev/null
-    v="$(dk volume ls --format '{{.Name}}' | slot_names "$slot" || true)"
-    # shellcheck disable=SC2086
-    [ -z "$v" ] || dk volume rm $v >/dev/null
-    n="$(dk network ls --format '{{.Name}}' | slot_names "$slot" || true)"
-    # shellcheck disable=SC2086
-    [ -z "$n" ] || dk network rm $n >/dev/null
+    while IFS= read -r l; do c+=("$l"); done < <(dk ps -a --format '{{.Names}}' | slot_names "$slot")
+    [ ${#c[@]} -eq 0 ] || dk rm -f -v "${c[@]}" >/dev/null
+    while IFS= read -r l; do v+=("$l"); done < <(dk volume ls --format '{{.Name}}' | slot_names "$slot")
+    [ ${#v[@]} -eq 0 ] || dk volume rm "${v[@]}" >/dev/null
+    while IFS= read -r l; do n+=("$l"); done < <(dk network ls --format '{{.Name}}' | slot_names "$slot")
+    [ ${#n[@]} -eq 0 ] || dk network rm "${n[@]}" >/dev/null
     # Run directories of dead runs: the slot's own, not ours, not queued, older
     # than 10 minutes.
     for r in "$sd"/runs/*; do

@@ -79,8 +79,13 @@
 #   the teardown's sweep removes the object; an unnamed volume is named
 #   "$project-vol-..."; and the label com.docker.compose.project=$project is
 #   stamped as their last label, so it wins. A named volume that docker
-#   run/create would make (-v NAME:PATH, --mount type=volume,source=NAME)
-#   must carry the same prefix unless it already exists;
+#   run/create would make (-v NAME:PATH, --mount type=volume,source=NAME,
+#   the --mount read as docker's CSV) must carry the same prefix unless it
+#   already exists. A new name has only docker's name characters
+#   [A-Za-z0-9_.-], so the sweep reads it as one name; docker compose run
+#   --name keeps "$project-", as docker run --name does; and docker rm (and
+#   container rm/remove) of the run's own container gets -v, so its anonymous
+#   volumes, which no name sweep finds, go with it (adversarial review);
 # * everything else goes to the real docker unchanged, docker image inspect
 #   (and its label read) included.
 # It guards against a check that would build or reach another run by
@@ -130,8 +135,15 @@ same DOCKER_CONFIG "${VIBE_SHORT_SLOT_DOCKER_CONFIG:-}" "${DOCKER_CONFIG+set:$DO
 is_own() { case "$1" in "$project" | "$project"-?*) return 0 ;; *) return 1 ;; esac; }
 # new_name NAME: whether a new volume or network may be called NAME: the
 # run's project and "-" or "_" (compose's <project>_<name>), so the sweep of
-# the slot's prefix removes it.
-new_name() { case "$1" in "$project"-?* | "$project"_?*) return 0 ;; *) return 1 ;; esac; }
+# the slot's prefix removes it, and only the characters docker allows in a
+# volume's name (adversarial review: docker checks a volume's name, not a
+# network's, and a network called "<project>-a b" reached the sweep as two
+# words).
+NAME_CHARS="[A-Za-z0-9_.-]"
+new_name() {
+    case "$1" in "$project"-?* | "$project"_?*) ;; *) return 1 ;; esac
+    case "$1" in *[!A-Za-z0-9_.-]*) return 1 ;; esac
+}
 no() {
     echo "devnet-run (short slot): $*. The short slot uses only images already on the host;" \
          "builds and pulls go through a long-slot run." >&2
@@ -186,7 +198,9 @@ arity() {
 # badopt OPTION WHOSE LIST: refuse OPTION, naming it and what is allowed.
 badopt() {
     local o="$1"
-    case "$o" in --?*=*) o="${o%%=*}" ;; esac
+    # The option only, never its value (a host or a path): --NAME=V, and a
+    # short option's attached value -XV (adversarial review).
+    case "$o" in --?*=*) o="${o%%=*}" ;; -[!-][!\ ]*) o="${o:0:2}" ;; esac
     echo "devnet-run (short slot): option $o is not allowed before the subcommand" \
          "($2's options allowed there: ${3//:[01]/}). The short slot reaches only the run's own" \
          "docker daemon and compose project." >&2
@@ -459,7 +473,7 @@ create_named() {
     for a in ${names[@]+"${names[@]}"}; do new_name "$a" || bad="$bad $a"; done
     if [ -n "$bad" ]; then
         stop "docker $kind create:$bad: a short-slot $kind's name starts with $project- or ${project}_," \
-             "so the teardown's sweep removes it."
+             "and has only the characters $NAME_CHARS, so the teardown's sweep removes it."
     fi
     if [ ${#names[@]} -eq 0 ]; then
         [ "$kind" = volume ] \
@@ -530,10 +544,12 @@ vol_arg() {
         case "$2" in *:*) src="${2%%:*}" ;; esac
     else
         # docker reads --mount as CSV: KEY=VALUE fields, keys and the type
-        # case-insensitive, a field possibly quoted.
-        IFS=, read -r -a fields <<<"$2"
+        # case-insensitive, a field possibly quoted (and then keeping its
+        # commas, adversarial review).
+        csv_fields "$2" || stop "docker run/create --mount $2: docker reads a --mount as one CSV record," \
+            "and this one has a stray quote, so the wrapper cannot tell which volume it names."
+        fields=(${FIELDS[@]+"${FIELDS[@]}"})
         for f in ${fields[@]+"${fields[@]}"}; do
-            f="${f#\"}" f="${f%\"}"
             case "$f" in *=*) ;; *) continue ;; esac
             key="$(printf '%s' "${f%%=*}" | tr '[:upper:]' '[:lower:]')" val="${f#*=}"
             case "$key" in
@@ -547,6 +563,45 @@ vol_arg() {
     new_name "$src" && return 0
     "$real" volume inspect -- "$src" >/dev/null 2>&1 && return 0
     NEWBAD="$NEWBAD, volume $src"
+}
+
+# csv_fields TEXT: the fields of the first CSV record of TEXT in FIELDS, as
+# Go's encoding/csv reads them (docker's --mount parser, adversarial review):
+# a field that starts with a quote ends at the next lone quote, which must be
+# followed by a comma or the record's end, and keeps commas, newlines and
+# doubled quotes (as one); any other field ends at a comma or a newline and
+# holds no quote. Fails where Go's reader would (a stray quote).
+csv_fields() {
+    local t="$1" i=0 n=${#1} f c quoted
+    FIELDS=()
+    while :; do
+        f="" quoted=0
+        if [ "${t:i:1}" = '"' ]; then
+            quoted=1 i=$((i + 1))
+            while :; do
+                [ "$i" -lt "$n" ] || return 1
+                c="${t:i:1}"
+                if [ "$c" = '"' ]; then
+                    if [ "${t:i+1:1}" = '"' ]; then f="$f\"" i=$((i + 2)); continue; fi
+                    i=$((i + 1))
+                    break
+                fi
+                f="$f$c" i=$((i + 1))
+            done
+        fi
+        while [ "$i" -lt "$n" ]; do
+            c="${t:i:1}"
+            case "$c" in
+                , | $'\n') break ;;
+                '"') return 1 ;;
+            esac
+            [ "$quoted" = 0 ] || return 1
+            f="$f$c" i=$((i + 1))
+        done
+        FIELDS+=("$f")
+        [ "$i" -lt "$n" ] && [ "${t:i:1}" = , ] || return 0
+        i=$((i + 1))
+    done
 }
 
 # never_pull ARGS...: refuse a pull policy other than never in docker run/create.
@@ -651,10 +706,16 @@ case "${1:-}" in
         ;;
     image) case "${2:-}" in build | pull | tag | load | import) no "docker image $2 is not allowed" ;; esac ;;
     run | create) head=("$1"); shift; run_create "$@" ;;
+    # docker rm of the run's own container (checked above) takes its
+    # anonymous volumes with it (-v): their names are random, so no name
+    # sweep finds them once the container is gone (adversarial review).
+    # Named volumes are kept, as without -v.
+    rm) shift; real_cmd rm -v "$@" ;;
     volume | network) [ "${2:-}" != create ] || { k="$1"; shift 2; create_named "$k" "$@"; } ;;
     container)
         case "${2:-}" in
             run | create) head=(container "$2"); shift 2; run_create "$@" ;;
+            rm | remove) k="$2"; shift 2; real_cmd container "$k" -v "$@" ;;
             commit) no "docker container commit is not allowed" ;;
         esac
         ;;
@@ -804,6 +865,30 @@ case "$sub" in
                 -w) [ "$sub" != up ] || no "docker compose up -w (--watch) is not allowed (it rebuilds)" ;;
             esac
         done
+        # compose run --name X names its one-off container X: it keeps the
+        # run's prefix, as docker run's --name does, or the sweep would miss
+        # it (and under a sub-project so would the teardown's compose down;
+        # adversarial review). Scanned through every argument, so it errs on
+        # refusing.
+        if [ "$sub" = run ]; then
+            want=0
+            for a; do
+                if [ "$want" = 1 ]; then
+                    want=0
+                    case "$a" in "$project"-?*) continue ;; esac
+                    stop "docker compose run --name $a: a short-slot container's name starts with $project-, so the teardown's sweep removes it"
+                fi
+                case "$a" in
+                    --name) want=1 ;;
+                    --name=*)
+                        case "${a#--name=}" in
+                            "$project"-?*) ;;
+                            *) stop "docker compose run $a: a short-slot container's name starts with $project-, so the teardown's sweep removes it" ;;
+                        esac
+                        ;;
+                esac
+            done
+        fi
         services="$(positionals "$@")"
         [ "$sub" != run ] || services="$(echo "$services" | head -1)"
         # shellcheck disable=SC2086

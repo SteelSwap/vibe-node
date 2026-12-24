@@ -456,3 +456,151 @@ def test_host_run_records_the_settings_and_the_wrapper_holds_the_run_to_them(hos
     assert "DOCKER_CONTEXT is set" in (host.signals / "err1").read_text()
     err2 = (host.signals / "err2").read_text()
     assert "DOCKER_CONFIG is unset" in err2 and "/cfg" not in err2
+
+
+# -- adversarial review of part 4 -----------------------------------------------
+# Holes the review found, each closed by the wrapper or the sweep.
+
+
+@pytest.mark.parametrize("kind", ["volume", "network"])
+@pytest.mark.parametrize("suffix", ["a b", "a\tb", "a\nb", "a/b", "a$b", "a:b", "a,b"])
+def test_a_new_name_uses_only_docker_s_name_characters(host: Host, kind: str, suffix: str):
+    """A new name has only the characters docker allows in a volume's name.
+    A network named ``<project>-a b`` passed the prefix check, and the sweep,
+    which split ``network ls`` into words, then removed ``<project>-a`` (not
+    there) and ``b`` (anyone's).
+    """
+    name = f"{OWN}-{suffix}"
+    r = shim(host, kind, "create", name)
+    refused(r, f"docker {kind} create", "[A-Za-z0-9_.-]")
+    assert reached(host) == []
+    r = shim(host, kind, "create", "--name" if kind == "volume" else "--label", "a=b", name)
+    assert r.returncode == 3, r.stderr
+
+
+def test_the_sweep_removes_a_name_whole_and_nothing_else(host: Host):
+    """A stale short-slot network with a space in its name (made before the
+    wrapper checked names, or by the real docker): the sweep removes it as
+    one name, and leaves a network called by its second word alone.
+    """
+    host.add_object("networks", "vibe-devshort-old-a b")
+    host.add_object("networks", "b")
+    host.add_object("networks", "vibe-devshort-old-a")
+    run = host.start("short", command=["true"])
+    out = run.finish()
+    assert run.rc == 0, out
+    assert host.names("networks") == ["b"], host.names("networks")
+
+
+@pytest.mark.parametrize(
+    "mount",
+    [
+        # docker reads --mount as one CSV record: a quoted field keeps its
+        # commas, so "type=bind" here is inside the target, or a label.
+        'src=fresh,"dst=/x,type=bind"',
+        '"volume-label=a,type=bind",source=fresh,target=/d',
+        'source=fresh,target=/d,"volume-opt=o=x,type=bind"',
+        # A quote docker would reject is refused before docker sees it.
+        'type=volume,src=fr"esh,dst=/x',
+        '"type=volume,src=fresh,dst=/x',
+    ],
+)
+def test_run_reads_a_mount_as_docker_s_csv_does(host: Host, mount: str):
+    r = shim(host, "run", "-d", "--mount", mount, IMAGE, "true")
+    assert r.returncode == 3, (mount, r.stderr)
+    assert "fresh" in r.stderr or "stray quote" in r.stderr, r.stderr
+    assert reached(host) == []
+    assert "fresh" not in host.names("volumes")
+
+
+@pytest.mark.parametrize(
+    "mount",
+    [
+        'type=bind,"source=/srv/a,b",target=/x',
+        '"type=bind","src=/srv/a",dst=/x',
+        f'"type=volume","source={OWN}-q",target=/x',
+        "type=tmpfs,dst=/x",
+    ],
+)
+def test_run_with_a_quoted_mount_docker_reads_as_allowed_passes(host: Host, mount: str):
+    r = shim(host, "run", "-d", "--mount", mount, IMAGE, "true")
+    assert r.returncode == 0, (mount, r.stderr)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--name", "free"],
+        ["--name=free"],
+        ["--name", f"{OWN}x-free"],
+        ["-T", "--name", "vibe-devnet-other-capture"],
+    ],
+)
+def test_compose_run_names_its_container_with_the_run_s_prefix(host: Host, args: list[str]):
+    """A compose run --name X names the one-off container X, which the sweep
+    (by name) would not remove: under a sub-project the teardown's compose
+    down does not see it either, so it outlived the run.
+    """
+    for p in (OWN, f"{OWN}-p"):
+        r = shim(host, "compose", "-p", p, "run", "--rm", *args, "devnet-init", "true")
+        refused(r, "compose run --name", f"{OWN}-")
+    assert [c for c in reached(host) if "run" in c] == []
+
+
+@pytest.mark.parametrize("p", [OWN, f"{OWN}-p"])
+def test_compose_run_with_a_prefixed_name_passes(host: Host, p: str):
+    # As tipmon-capture.sh does: --name "$PROJECT-capture".
+    args = ["-T", "--no-deps", "--name", f"{p}-capture", "--entrypoint", "python3", "devnet-init"]
+    r = shim(host, "compose", "-p", p, "run", *args, "-m", "x")
+    assert r.returncode == 0, r.stderr
+    r = shim(host, "compose", "-p", p, "run", "--rm", "devnet-init", "true")
+    assert r.returncode == 0, r.stderr
+
+
+def test_the_run_s_own_rm_takes_the_container_s_anonymous_volumes_too(host: Host):
+    """An anonymous volume (``-v /path``, a ``--mount`` with no source, an
+    image's VOLUME) has a random name, so no name sweep finds it once its
+    container is gone: the wrapper's docker rm removes it with the container.
+    """
+    for i, mount in enumerate((["-v", "/data"], ["--mount", "type=volume,target=/y"])):
+        name = f"{OWN}-anon-{i}"
+        assert shim(host, "create", "--name", name, *mount, IMAGE, "true").returncode == 0
+        assert len(host.names("volumes")) == 1, host.names("volumes")
+        rm = ["rm", "-f", name] if i == 0 else ["container", "rm", name]
+        r = shim(host, *rm)
+        assert r.returncode == 0, r.stderr
+        assert host.names("volumes") == [], (rm, host.names("volumes"))
+
+
+def test_the_short_teardown_removes_anonymous_volumes_of_the_run_s_containers(host: Host):
+    cmd = (
+        f"docker run -d -v /data {IMAGE} sleep 1; "
+        f"docker create --mount type=volume,target=/y {IMAGE} true; "
+        'docker volume ls --format "{{.Name}}" >"$SIGNALS/made.volumes"'
+    )
+    run = host.start("short", command=["sh", "-c", cmd])
+    out = run.finish()
+    assert run.rc == 0, out
+    assert len((host.signals / "made.volumes").read_text().split()) == 2, out
+    assert host.names("volumes") == [], host.names("volumes")
+    assert host.names("containers") == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["-Hssh://someone@secret-host", "ps"],
+        ["-csecret-host", "ps"],
+        ["--host=ssh://someone@secret-host", "ps"],
+        ["compose", "-Esecret-host", "ps"],
+        ["compose", "--env-file=/opt/secret-host/env", "ps"],
+    ],
+)
+def test_a_refused_option_s_value_is_not_printed(host: Host, args: list[str]):
+    """The value of a refused option may be a host or a path: the message
+    names the option only.
+    """
+    r = shim(host, *args)
+    assert r.returncode == 3, r.stderr
+    assert "secret-host" not in r.stderr, r.stderr
+    assert "not allowed before the subcommand" in r.stderr, r.stderr

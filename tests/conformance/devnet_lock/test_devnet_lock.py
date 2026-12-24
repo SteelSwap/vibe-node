@@ -2213,9 +2213,11 @@ def test_short_slot_docker_still_tears_down_and_reads(host: Host):
         r = shim(host, *args)
         assert r.returncode == 0, (args, r.stderr)
     calls = host.calls()
+    # docker rm takes the container's anonymous volumes too (-v, adversarial
+    # review of follow-ups part 4).
     for args in (
         ["compose", *P, "down", "-v", "--remove-orphans"],
-        ["rm", "-f", "vibe-devshort-x-a"],
+        ["rm", "-v", "-f", "vibe-devshort-x-a"],
     ):
         assert args in calls, calls
-    assert ["container", "rm", "vibe-devshort-x-b"] in calls
+    assert ["container", "rm", "-v", "vibe-devshort-x-b"] in calls

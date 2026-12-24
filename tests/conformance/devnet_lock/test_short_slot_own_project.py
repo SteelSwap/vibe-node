@@ -111,6 +111,21 @@ def expect_refusal(r: subprocess.CompletedProcess[str], ref: str, owner: str) ->
     assert f"only the run's own project {OWN}" in r.stderr, r.stderr
 
 
+def with_rm_v(args: list[str]) -> list[str]:
+    """``args`` as the wrapper passes them on: docker rm (and container rm or
+    remove) of the run's own container gets ``-v``, so the container's
+    anonymous volumes go with it (adversarial review of follow-ups part 4).
+    """
+    for i, a in enumerate(args):
+        if a == "rm" or (a in ("rm", "remove") and i and args[i - 1] == "container"):
+            return [*args[: i + 1], "-v", *args[i + 1 :]]
+        if a == "container" and i + 1 < len(args) and args[i + 1] == "remove":
+            return [*args[: i + 2], "-v", *args[i + 2 :]]
+        if not a.startswith("-") and a not in ("debug", "container"):
+            return args
+    return args
+
+
 @pytest.mark.parametrize("by", ["name", "id"])
 @pytest.mark.parametrize("owner", OWNERS)
 @pytest.mark.parametrize(("i", "case"), list(enumerate(CASES)), ids=lambda v: str(v))
@@ -130,7 +145,7 @@ def test_restricted_commands_reach_only_the_own_project(
     r = shim(host, *args)
     if owner == "own":
         assert r.returncode == 0, (args, r.stderr)
-        assert reached(host) == [args], host.calls()
+        assert reached(host) == [with_rm_v(args)], host.calls()
     else:
         expect_refusal(r, ref, owner)
         assert reached(host) == [], host.calls()
@@ -285,7 +300,9 @@ def test_read_only_commands_are_not_restricted(host: Host):
         (["--tlsverify", "ps"], "--tlsverify"),
         (["--tlscacert", "x", "ps"], "--tlscacert"),
         (["--whatever", "ps"], "--whatever"),
-        (["-Dx", "ps"], "-Dx"),
+        # A short option's attached text is never printed (it may be a
+        # host or a path, adversarial review of follow-ups part 4).
+        (["-Dx", "ps"], "-D"),
         (["--", "ps"], "--"),
         (["-D", "--context", "x", "rmi", "busybox"], "--context"),
         (["--context", "other", "rmi", "busybox"], "--context"),

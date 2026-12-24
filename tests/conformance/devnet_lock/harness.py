@@ -46,7 +46,9 @@ with stubs first on PATH:
   gets a random one, as docker gives it), labelled with the last ``--label
   com.docker.compose.project=P``; ``run``/``create`` make the named volume
   of each ``-v NAME:PATH`` or ``--mount`` (type volume) ``source=NAME`` that
-  does not exist yet, unlabelled, as docker does (follow-ups part 4).
+  does not exist yet, unlabelled, as docker does (follow-ups part 4), and an
+  anonymous volume (a random name) for each ``-v PATH`` or ``--mount`` with
+  no source of a container they keep, which ``rm -v`` removes with it.
   docker's own options before the subcommand (``-D``, ``--debug``, ``-l X``,
   ``--log-level=X``) are recorded and skipped.
 * ``ssh`` records its argv and how many bytes it read (for ``devnet-run``).
@@ -307,7 +309,11 @@ def compose(args):
         label_object("networks", f"{project}_default", project)
     elif sub == "down":
         own = lambda n: n.startswith(project + "-") or n.startswith(project + "_")
-        for kind in ("containers", "volumes", "networks"):
+        # compose removes its own containers (they carry a service label), not
+        # a docker run container that only carries the project label.
+        plain = set(names("plain-containers"))
+        put("containers", [n for n in names("containers") if not own(n) or n in plain])
+        for kind in ("volumes", "networks"):
             put(kind, [n for n in names(kind) if not own(n)])
     elif sub == "logs":
         print("stub logs")
@@ -333,20 +339,43 @@ def auto_volumes(args):
         elif a.startswith("--mount="):
             specs.append(("--mount", a.partition("=")[2]))
         i += 1
+    anonymous = 0
     for flag, spec in specs:
         if flag == "--mount":
             f = dict(p.strip('"').split("=", 1) for p in spec.split(",") if "=" in p)
             if f.get("type", "volume") != "volume":
                 continue
             src = f.get("source") or f.get("src")
+            anonymous += not src
         else:
             parts = spec.split(":")
             src = parts[0] if len(parts) > 1 else None
+            anonymous += src is None
             if src and ("/" in src or src.startswith(".")):
                 src = None
         if src and src not in names("volumes"):
             put("volumes", names("volumes") + [src])
             label_object("volumes", src, None)
+    return anonymous
+
+def add_anonymous(container, count):
+    # An anonymous volume: a random 64-hex name, unlabelled, tied to its
+    # container (docker rm -v, or a --rm container's exit, removes it).
+    if not count:
+        return
+    made = [hashlib.sha256(f"{container} {i} {time.time_ns()}".encode()).hexdigest() for i in range(count)]
+    put("volumes", names("volumes") + made)
+    p = state / "anonymous.json"
+    table = json.loads(p.read_text()) if p.exists() else {}
+    table.setdefault(container, []).extend(made)
+    p.write_text(json.dumps(table))
+
+def remove_anonymous(containers):
+    p = state / "anonymous.json"
+    table = json.loads(p.read_text()) if p.exists() else {}
+    gone = [v for c in containers for v in table.pop(c, [])]
+    p.write_text(json.dumps(table))
+    put("volumes", [v for v in names("volumes") if v not in gone])
 
 # docker's own options before the subcommand (the short slot allows these).
 while argv and argv[0] in ("-D", "--debug", "-l", "--log-level") or (
@@ -360,9 +389,13 @@ if cmd == "ps":
     print("\n".join(names("containers")))
 elif cmd in ("volume", "network") and argv[1] == "ls":
     print("\n".join(names(cmd + "s")))
-elif cmd == "rm":
-    gone = set(a for a in argv[1:] if not a.startswith("-"))
+elif cmd == "rm" or argv[:2] in (["container", "rm"], ["container", "remove"]):
+    rest = argv[1:] if cmd == "rm" else argv[2:]
+    gone = set(a for a in rest if not a.startswith("-"))
     put("containers", [n for n in names("containers") if n not in gone])
+    # -v (--volumes): the containers' anonymous volumes go too.
+    if any(a == "--volumes" or (a.startswith("-") and not a.startswith("--") and "v" in a) for a in rest):
+        remove_anonymous(gone)
 elif cmd in ("volume", "network") and argv[1] == "rm":
     gone = set(argv[2:])
     put(cmd + "s", [n for n in names(cmd + "s") if n not in gone])
@@ -454,12 +487,14 @@ elif cmd in ("volume", "network") and argv[1:2] == ["create"]:
 elif cmd == "compose":
     compose(argv[1:])
 elif cmd in ("run", "create"):
-    auto_volumes(argv[1:])
+    anonymous = auto_volumes(argv[1:])
     if "--name" in argv and ("-d" in argv or cmd == "create"):
         name = argv[argv.index("--name") + 1]
         put("containers", names("containers") + [name])
         marks = [a for a in argv if a.startswith(PROJECT_LABEL + "=")]
         label_object("containers", name, marks[-1].partition("=")[2] if marks else None)
+        add_anonymous(name, anonymous)
+        put("plain-containers", names("plain-containers") + [name])
 """
 
 SSH = r"""
