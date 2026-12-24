@@ -42,7 +42,6 @@ from vibe.cardano.binary.decoding import (
     Version,
     decode_full_decoder,
 )
-from vibe.cardano.binary.term import Term, TermKind
 
 pytestmark = [pytest.mark.serialization, pytest.mark.unit]
 
@@ -197,17 +196,3 @@ def test_map_by_key_orders(v: Version) -> None:
         "a2" + "0205" + "0106",
     )
     assert list(got.items()) == [(1, (1, 6)), (2, (2, 5))]
-
-
-@pytest.mark.parametrize("v", COLLAPSE, ids=str)
-def test_unorderable_term_keys_keep_first_occurrence_order(v: Version) -> None:
-    # Known gap: no port of cborg's ``Ord Term`` yet, so Term keys cannot be
-    # sorted. Duplicates still collapse last-wins; order is first occurrence.
-    got = _decode(
-        v,
-        lambda d: D.decode_map(d, lambda d: d.decode_term(), _int),
-        "a3" + "4100" + "01" + "00" + "02" + "4100" + "03",
-    )
-    one = Term(TermKind.BYTES, b"\x00")
-    zero = Term(TermKind.INT, 0)
-    assert list(got.items()) == [(one, 3), (zero, 2)]

@@ -374,6 +374,17 @@ writes `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.json
 (`--check` compares instead); `test_decoder_oracle.py` checks the corpus and
 vibe's decoder against that frozen table offline.
 
+`map_term` and `set_term` (VNODE-624; in the source, not yet in a pinned
+image) are `decodeMap decodeTerm decodeTerm` and `decodeSet decodeTerm`. Each
+key, value or element is answered as `{"term": …, "cbor": hex}`, the hex being
+cborg's `encodeTerm` of it, so the answer shows the `Ord Term` order and which
+of two equal keys survived, chunks included. They answer
+`packages/vibe-cardano/tests/binary/term_ord_corpus.py`:
+`python -m vibe.tools.oracle.primitive_table --corpus
+packages/vibe-cardano/tests/binary/term_ord_corpus.py --out
+packages/vibe-cardano/tests/binary/golden/term_ord.oracle.jsonl`, checked by
+`test_term_ord.py`.
+
 ## Primitive encoders (`encode_primitive`)
 
 ```json
