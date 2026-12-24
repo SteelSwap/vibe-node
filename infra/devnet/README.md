@@ -235,7 +235,19 @@ check their services' images (dependencies included) and run with
 `docker run`/`create` get `--pull=never`. `docker tag`, `load`, `import` and
 `commit` (and their `image`/`container` forms) are refused too: they make or
 rename an image, such as a per-commit tag or `:local` that another run then
-trusts. docker's global options (`--context`, `-H`, ...) are refused. Compose runs only as the run's own
+trusts. Removals, prunes and scaling are refused as well: `docker rmi`,
+`image rm`/`image remove`/`image rmi` (docker's aliases of one command),
+every prune (`image`, `system`, `container`,
+`volume`, `network`, `builder` and `buildx prune`), `compose scale`,
+`--scale` on `compose up`/`create`, and `compose down --rmi`. The message
+names the subcommand and says the short slot cannot remove, prune or scale:
+images and the build cache are shared by every run, and each service runs
+once. The wrapper finds the subcommand past docker's and compose's own
+options (`docker --context x rmi ...`, `docker compose -f F -p P up --scale
+x=2`, compose's hidden, deprecated `--workdir DIR` included, which also
+counts for the build and project checks). `compose down` (`-v`, `--remove-orphans`) and `docker rm`/`container
+rm` of the run's own containers still work, as do image reads. docker's
+global options (`--context`, `-H`, ...) are refused. Compose runs only as the run's own
 project: a `-p` or `COMPOSE_PROJECT_NAME` naming another is refused, so a
 short run cannot reach the long slot's devnet. A `docker run`/`create`
 container is named `<project>-run-...` (a `--name` must start with
@@ -249,19 +261,24 @@ left under their tags (`vibe-devnet-init:11.2.4`, `vibe-devnet-vibe-node:local`,
 names each image's ID, creation time and revision. A short check of this
 commit's vibe-node or test code needs `--require-image-commit` (next).
 
-**Image tags and `--require-image-commit`.** Two images are built from the
+**Image tags and `--require-image-commit`.** Three images are built from the
 repo's own tree: `vibe-devnet-vibe-node` and `vibe-devnet-tests` (the compose
-services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`).
+services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`,
+tag `:local`), and `vibe-devnet-init` (the service `devnet-init`, Dockerfile.init
+and `scripts/init_env.py`, one tag `:11.2.4`, which `probe`, the tip monitor
+and the ledger-oracle devnet scripts also use).
 
 - *Labels.* `devnet-run` passes the full ID of the commit it ships to the host
-  as `VIBE_DEVNET_REVISION`. The compose file labels every build of those two
-  images `org.opencontainers.image.revision=$VIBE_DEVNET_REVISION` (empty
-  outside `devnet-run`, shown as "unlabelled").
+  as `VIBE_DEVNET_REVISION`. The compose file labels every build of those
+  three images `org.opencontainers.image.revision=$VIBE_DEVNET_REVISION`
+  (empty outside `devnet-run`, shown as "unlabelled").
 - *Per-commit tags.* At the end of a long run (in its teardown, still under
-  the long lock), each `<repo>:local` whose label is the shipped commit is
-  tagged `<repo>:<commit12>` as well (the first 12 digits of the commit). A
-  long run that built nothing leaves the tags as they were. `:local` keeps
-  working as before for every caller and every compose file.
+  the long lock), each `<repo>:local`, and `vibe-devnet-init:11.2.4`, whose
+  label is the shipped commit is tagged `<repo>:<commit12>` as well (the
+  first 12 digits of the commit). A long run that built nothing leaves the
+  tags as they were. `:local` and `vibe-devnet-init:11.2.4` keep working as
+  before for every caller, every compose file and the `host-run.sh` of older
+  refs, which neither label nor tag the init image.
 - *The printed line.* Every run, in both slots, prints after the pinned-image
   line the image ID and revision of each repo-built image it uses, and
   whether that is the shipped commit, or that the image is not on the host.
@@ -281,7 +298,10 @@ services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`).
   the command asks for and however it names the image (`docker.io/library/`,
   a digest after the tag). Without the opt-in a short run is unchanged apart
   from the printed line. An image named only by its ID is not checked: the
-  wrapper is not a sandbox.
+  wrapper is not a sandbox. The init image is not part of the check (it
+  holds the toolbox and the environment generator, not vibe code); the
+  short slot uses `vibe-devnet-init:11.2.4` as it is, and the run log names
+  its image ID.
 - *Why the per-commit tag, not `:local`.* `:local` is rebuilt by whichever
   long run builds next, including runs of branches that predate the labels,
   and the long slot runs beside the short one: a short run that checked
@@ -289,9 +309,10 @@ services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`).
   this code makes `<repo>:<commit12>`, always from an image labelled with
   that commit, so the tag the check reads is the image compose starts.
 - *Retention.* After tagging, a long run keeps the 5 newest `<commit12>`
-  tags of each of the two repositories and untags
-  the older ones with a plain `docker image rm <repo>:<tag>` (the image goes
-  when its last tag does). It never removes `:local` or any tag that is not
+  tags of each of the three repositories (by exact repository name) and
+  untags the older ones with a plain `docker image rm <repo>:<tag>` (the
+  image goes when its last tag does). It never removes `:local`,
+  `:11.2.4` or any tag that is not
   12 hex digits, never touches another repository, never uses `--force` and
   never prunes. It spares the tag it just made and every tag a queued or
   running short run uses: such a run records `image=<commit12>` in its
@@ -313,36 +334,45 @@ services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`).
   because the second build took every layer from the build cache (only the
   label differed), and BuildKit then keeps the cached build's time.
 
-`vibe-devnet-init:11.2.4` (Dockerfile.init and `scripts/init_env.py`) is
-built from the tree too, but keeps its single tag for now.
-
 **Which descriptors a child inherits.** `host-run.sh` holds the long lock on
 fd 9 and the short lock on fd 7, and, while it edits a queue, checks images
 or trims tags, that slot's `QUEUE.lock` on fd 8. A lock lasts as long as any
-process holds a descriptor of it. A child that outlives the run (a process that left
-the command's process group, which the teardown's group kill does not
-reach) would keep the lock held after the run ended. So:
+process holds a descriptor of it. A child that outlives the run (a process
+that left the command's process group, which the teardown's group kill does
+not reach, or a client of a run that was killed) would keep the lock held
+after the run ended. So only `host-run.sh`'s own shell keeps the lock
+descriptors, and no program it starts inherits one:
 
 | Child | fd 7 (short lock) | fd 8 (`QUEUE.lock`) | fd 9 (long lock) |
 |---|---|---|---|
-| a short-slot command (under `timeout`) | closed | not open | not open in a short run |
-| an exclusive run's command | closed | not open | inherited, as by every long-slot command |
-| a plain long run's command | not open | not open | inherited (as in m7.0.6) |
-| the preflight | closed | not open | closed |
-| every `docker` client of `host-run.sh` (sweeps, image reads and tags, retention, teardown, the oracle build) | closed | closed | inherited |
-| the waiting `flock` | the descriptor it waits on | not open | closed while it waits for fd 7 |
-| queue edits, `HOLDER` writes and other short-lived helpers (`sed`, `grep`, `date`, the subshells that hold `QUEUE.lock`) | inherited | inherited inside a queue edit | inherited |
+| a short-slot command (under `timeout`) | closed | closed | closed (not open in a short run) |
+| a long run's command, plain or exclusive | closed | closed | closed |
+| the preflight | closed | closed | closed |
+| every `docker` client of `host-run.sh` (sweeps, image reads and tags, retention, teardown, the oracle build) | closed | closed | closed |
+| every other program it starts (`sed`, `grep`, `cat`, `date`, `tee`, `mv`, `sort`, `cut`, `tr`, `find`, `rm`, `mkdir`, `head`: queue edits, `HOLDER` writes, sweeps, retention, tagging) | closed | closed | closed |
+| a queue edit's subshell (a fork of the shell that takes `QUEUE.lock`) | closed | the `QUEUE.lock` it takes | closed |
+| `flock`, the waiting one included | the descriptor it locks, else closed | the descriptor it locks, else closed | the descriptor it locks, else closed |
 
-Measured with `lsof` against the stub host of `tests/conformance/devnet_lock`
-during an exclusive run: the command and a process it left behind held fd 9
-only; in the teardown, the `docker` clients held fd 9 only, and the shell and
-its subshells held fds 7 and 9 (and 8 during retention) until they exited.
+The script runs each program through `nofd` (fds 7, 8 and 9 closed on that
+program), or closes them itself on the command, the preflight and `flock`.
+The other forks of the shell (a command substitution, a pipeline stage) are
+the shell itself and keep the descriptors only while they wait for the
+program they started.
 
-The helpers in the last row run in the foreground and exit before the run
-does, so they never outlive it. Whether a long-slot command should also lose
-fd 9 is an open question for the lock's owner; until then a long-slot
-command that starts a process in a session of its own (`setsid`, a daemon)
-keeps the long slot locked until that process exits.
+Measured with `lsof` on the two `LOCK` files against the stub host of
+`tests/conformance/devnet_lock`, with a command that left a `sleep` behind
+in a session of its own with every descriptor it had: during the command,
+plain and exclusive, only `host-run.sh`'s shell held the locks (fd 9, and
+fd 7 when exclusive); after the run nothing held either while the `sleep`
+was still alive. The tests check each docker client for every lock file at
+any descriptor number, and every other program for fds 7, 8 and 9.
+
+Until part 2 of the m7.0.6b follow-ups a long-slot command inherited fd 9, as
+in m7.0.6. `devnet-run` ships the `host-run.sh` of the ref it runs, so a run
+of a branch that has not merged main since still passes fd 9 to its command,
+and a process that command leaves in a session of its own (`setsid`, a
+daemon) keeps the long slot locked until that process exits. That window
+closes as each lane merges main; it is accepted.
 
 **`--exclusive`.** A long run that also takes the short slot, so that nothing
 else runs on the devnet host. It takes the long lock first, then the short

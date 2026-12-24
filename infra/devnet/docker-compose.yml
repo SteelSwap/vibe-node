@@ -18,6 +18,9 @@
 # devnet-run). A long run's teardown also tags them <repo>:<commit12>; a short
 # run with --require-image-commit sets VIBE_DEVNET_IMAGE_TAG to that tag
 # (infra/devnet/README.md, "Image tags and --require-image-commit").
+# vibe-devnet-init is built from the tree too and labelled the same way, but
+# keeps its one name vibe-devnet-init:11.2.4 here for every service and
+# script that uses it; a long run's teardown adds vibe-devnet-init:<commit12>.
 
 x-haskell-node: &haskell-node
   image: ${HASKELL_IMAGE:-vibe-node/haskell-oracle:11.2.4}
@@ -34,6 +37,8 @@ services:
       dockerfile: Dockerfile.init
       args:
         HASKELL_IMAGE: ${HASKELL_IMAGE:-vibe-node/haskell-oracle:11.2.4}
+      labels:
+        org.opencontainers.image.revision: ${VIBE_DEVNET_REVISION:-}
     image: vibe-devnet-init:11.2.4
     restart: "no"
     volumes:

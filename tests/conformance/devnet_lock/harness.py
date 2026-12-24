@@ -7,14 +7,18 @@ with stubs first on PATH:
   under ``STUB_DOCKER_STATE`` (one exclusive file lock per call, since two
   runs call it at once) and appends every call's argv to ``calls.jsonl``, and
   to ``fds.jsonl`` whether descriptors 7 and 9 (the two lock descriptors) and
-  8 (a QUEUE.lock) were open in it. ``compose up``/``create`` make the project's container, volume
+  8 (a QUEUE.lock) were open in it, and which of its open descriptors, at any
+  number, is one of the lock files under ``STUB_LOCK_DIR`` (``LOCK`` and
+  ``QUEUE.lock`` of either slot; read from ``/proc/self/fd``, else
+  ``/dev/fd``). ``compose up``/``create`` make the project's container, volume
   and network; ``compose down`` removes every name the project owns; ``run
   -d`` and ``create`` with ``--name`` make that container. ``compose build``
   of a repo-built service (vibe-node, vibe-relay, devnet-tests,
   vibe-uv-standin) makes a new image under ``<repo>:$VIBE_DEVNET_IMAGE_TAG``
   (default ``local``) labelled with ``$VIBE_DEVNET_REVISION``, as the compose
-  file's ``build.labels`` does; other builds and ``buildx`` are only
-  recorded. ``tag``, ``image ls REPO`` and ``image rm`` work on the image
+  file's ``build.labels`` does, and so does ``compose build devnet-init``,
+  under its one tag ``vibe-devnet-init:11.2.4``; other builds and ``buildx``
+  are only recorded. ``tag``, ``image ls REPO`` and ``image rm`` work on the image
   file; ``image inspect -f`` fills in ``{{.Id}}``, ``{{.Created}}``,
   ``{{json .Metadata.LastTagTime}}`` and the revision label
   (``image-meta.json`` holds each image ID's creation time, label and last
@@ -25,6 +29,10 @@ with stubs first on PATH:
   ``STUB_REPO_REF`` (a format with ``{repo}`` and ``{tag}``) is how a compose
   file names the repo-built images (default ``{repo}:{tag}``).
 * ``ssh`` records its argv and how many bytes it read (for ``devnet-run``).
+* fd probes (``Host.probe()``, for the tests that ask): a wrapper in front of
+  each program host-run.sh starts (``PROBED``, docker aside) that appends
+  its name, which of descriptors 7, 8 and 9 are open in it, and its
+  arguments to ``probes.tsv``, then runs the program.
 * ``flock`` and ``timeout``, only where the machine lacks them (CI has the
   util-linux and coreutils programs the devnet host has), with the same
   semantics: ``flock [-n] FD`` locks the inherited descriptor, ``timeout -k G
@@ -70,13 +78,38 @@ def is_open(fd):
     except OSError:
         return False
 
+def lock_fds():
+    # Every open descriptor, at any number, that is one of the lock files.
+    root = os.environ.get("STUB_LOCK_DIR")
+    if not root:
+        return []
+    keys = {}
+    for rel in ("LOCK", "QUEUE.lock", "short/LOCK", "short/QUEUE.lock"):
+        try:
+            st = os.stat(os.path.join(root, rel))
+        except OSError:
+            continue
+        keys[(st.st_dev, st.st_ino)] = rel
+    fd_dir = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
+    held = []
+    for name in os.listdir(fd_dir):
+        try:
+            st = os.fstat(int(name))
+        except (OSError, ValueError):
+            continue
+        rel = keys.get((st.st_dev, st.st_ino))
+        if rel:
+            held.append(f"{name}:{rel}")
+    return sorted(held)
+
 fds = {str(fd): is_open(fd) for fd in (7, 8, 9)}
+locks = lock_fds()
 lock = open(state / ".lock", "a")
 fcntl.flock(lock, fcntl.LOCK_EX)
 with open(state / "calls.jsonl", "a") as fh:
     fh.write(json.dumps(argv) + "\n")
 with open(state / "fds.jsonl", "a") as fh:
-    fh.write(json.dumps({"argv": argv, "fds": fds}) + "\n")
+    fh.write(json.dumps({"argv": argv, "fds": fds, "locks": locks}) + "\n")
 
 def names(kind):
     p = state / kind
@@ -128,18 +161,22 @@ def resolve(name):
 def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
+# The services built from the tree under a fixed tag (labelled as well).
+FIXED_SERVICES = {"devnet-init": "vibe-devnet-init:11.2.4"}
+
 def build(services):
     table, m = images(), meta()
     for svc in services:
         repo = REPO_SERVICES.get(svc)
-        if repo is None:
+        name = FIXED_SERVICES.get(svc) or (repo and f"{repo}:{TAG}")
+        if name is None:
             continue
         revision = os.environ.get("VIBE_DEVNET_REVISION", "")
-        ident = "sha256:" + hashlib.sha256(f"{repo} {revision} {time.time_ns()}".encode()).hexdigest()
+        ident = "sha256:" + hashlib.sha256(f"{name} {revision} {time.time_ns()}".encode()).hexdigest()
         # A build from the cache keeps the cached build's creation time, as
         # BuildKit does; STUB_BUILD_CREATED stands for that.
         created = os.environ.get("STUB_BUILD_CREATED") or now()
-        table[f"{repo}:{TAG}"] = ident
+        table[name] = ident
         m[ident] = {"created": created, "revision": revision, "tagged": now()}
     put_images(table)
     (state / "image-meta.json").write_text(json.dumps(m))
@@ -304,6 +341,35 @@ except subprocess.TimeoutExpired:
 """
 
 
+# The programs host-run.sh starts, docker aside (the docker stub records its
+# own descriptors).
+PROBED = (
+    "cat", "cut", "date", "find", "flock", "grep", "head", "mkdir", "mv", "rm",
+    "sed", "sort", "tee", "timeout", "touch", "tr",
+)  # fmt: skip
+
+PROBE = """#!/bin/bash
+o=""
+for fd in 7 8 9; do
+    if {{ true >&"$fd"; }} 2>/dev/null; then o="$o $fd"; fi
+done
+printf '%s\\t%s\\t%s\\n' {name} "${{o# }}" "$*" >>"$STUB_PROBE_LOG"
+exec {real} "$@"
+"""
+
+
+def install_probes(probe_dir: Path, next_path: str) -> None:
+    """A probe in ``probe_dir`` for each of ``PROBED`` found on ``next_path``."""
+    probe_dir.mkdir(parents=True, exist_ok=True)
+    for name in PROBED:
+        real = shutil.which(name, path=next_path)
+        if real is None:
+            continue
+        path = probe_dir / name
+        path.write_text(PROBE.format(name=name, real=real))
+        path.chmod(0o755)
+
+
 def _write(bin_dir: Path, name: str, body: str) -> None:
     path = bin_dir / name
     path.write_text(f"#!{sys.executable}\n{body}")
@@ -386,6 +452,7 @@ class Host:
     signals: Path = field(init=False)
     counter: int = 0
     runs: list[Run] = field(default_factory=list)
+    probes: Path | None = None
 
     def __post_init__(self) -> None:
         self.bin = self.root / "bin"
@@ -449,6 +516,20 @@ class Host:
         m[ident] = {"created": created, "revision": revision, "tagged": tagged}
         (self.state / "image-meta.json").write_text(json.dumps(m))
 
+    def probe(self) -> None:
+        """Put the fd probes in front of every program host-run.sh starts."""
+        self.probes = self.root / "probe-bin"
+        install_probes(self.probes, f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    def probed(self) -> list[tuple[str, set[int], str]]:
+        """(program, lock descriptors open in it, its arguments), per call."""
+        p = self.root / "probes.tsv"
+        out = []
+        for line in p.read_text().splitlines() if p.exists() else []:
+            name, fds, args = line.split("\t", 2)
+            out.append((name, {int(f) for f in fds.split()}, args))
+        return out
+
     def fds(self) -> list[dict]:
         p = self.state / "fds.jsonl"
         return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
@@ -459,9 +540,14 @@ class Host:
 
     def env(self, **extra: str) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items() if not k.startswith("VIBE_DEVNET_")}
+        path = f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}"
+        if self.probes is not None:
+            path = f"{self.probes}{os.pathsep}{path}"
         env.update(
-            PATH=f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
+            PATH=path,
             STUB_DOCKER_STATE=str(self.state),
+            STUB_LOCK_DIR=str(self.dir),
+            STUB_PROBE_LOG=str(self.root / "probes.tsv"),
             STUB_SSH_LOG=str(self.root / "ssh.jsonl"),
             SIGNALS=str(self.signals),
         )
