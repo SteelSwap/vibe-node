@@ -198,8 +198,11 @@ def pool_reap_transition(r: Rule) -> ShelleyPoolreapState:
         ps_vrf_key_hashes={k: vrfs[k] for k in sorted(vrfs, key=bytes)},
     )
     cs2 = with_cert_state(cs, dstate=dataclasses.replace(ds, ds_accounts=accounts2), pstate=ps2)
+    # ``fromCompact (unclaimed <> refunded)``: ``<>`` on ``CompactForm Coin`` is
+    # ``Sum Word64`` (Coin.hs:148-151), so the sum wraps before the subtraction.
+    pot_drop = Coin((unclaimed + refunded) % _WORD64)
     return ShelleyPoolreapState(
-        dataclasses.replace(us, utxos_deposited=us.utxos_deposited - Coin(unclaimed + refunded)),
+        dataclasses.replace(us, utxos_deposited=us.utxos_deposited - pot_drop),
         dataclasses.replace(a, cas_treasury=a.cas_treasury + Coin(unclaimed)),
         cs2,
     )

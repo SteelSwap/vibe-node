@@ -1913,7 +1913,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** we follow Haskell. vibe's `calculate_pool_distr` produces the share as an exact `Fraction` over the active stake, keeps pools that have delegators, and wraps per-pool sums at 2^64. A spec-shaped distribution would give consensus a different sigma (EPOCH-12).
 
-**Our status:** matches Haskell (m7.4.13). This is checked three ways. Five 11.2.4 ledger-oracle epoch boundaries match exactly (tests/conformance/test_epoch_boundary_matches_haskell.py). All 17 genesis `resetStakeDistribution` cases match, including a per-pool `Word64` wrap (tests/conformance/test_genesis_payload_goldens.py). The Shelley `PoolLifetime` and Conway Imp `SnapSpec` transcriptions pass.
+**Our status:** matches Haskell (m7.4.13). This is checked three ways. Nine 11.2.4 ledger-oracle epoch boundaries match exactly (tests/conformance/test_epoch_boundary_matches_haskell.py): five from devnet chains and four from edited pre-states that make POOLREAP retire, promote and refund and give `calculatePoolDistr` zero-stake and zero-delegator pools. All 17 genesis `resetStakeDistribution` cases match, including a per-pool `Word64` wrap (tests/conformance/test_genesis_payload_goldens.py). The Shelley `PoolLifetime` and Conway Imp `SnapSpec` transcriptions pass.
 
 **Discovered during:** M7.4.13 (VNODE-527)
 

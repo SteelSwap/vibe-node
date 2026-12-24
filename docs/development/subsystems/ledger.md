@@ -2887,7 +2887,7 @@ ring. Its own boundary processing is deleted, along with its tests.
   `SnapSpec` reaped-pool cases (`tests/ledger/eras/conway/test_snap_spec_imp.py`).
 * Genesis: `resetStakeDistribution` gives Haskell's `nesPd` and mark on all 17 succeeding
   genesis cases, including a per-pool Word64 wrap (`test_genesis_payload_goldens.py`).
-* Oracle: five epoch boundaries ticked by the 11.2.4 ledger oracle, three in a row on one
+* Oracle: five devnet epoch boundaries ticked by the 11.2.4 ledger oracle, three in a row on one
   chain forged by `db-synthesizer` from the devnet's `conway` profile
   (`infra/devnet/scripts/epoch_boundary_chain.py`,
   `python -m vibe.tools.oracle.epoch_boundary_vectors`). Snapshots, `nesPd`, the pool
@@ -2895,6 +2895,17 @@ ring. Its own boundary processing is deleted, along with its tests.
   (`tests/conformance/test_epoch_boundary_matches_haskell.py`). Each pre-boundary state is
   taken before its epoch's reward-update window. Boundaries with a reward update need
   `applyRUpd` (M7.4.15/M7.4.23).
+* Oracle, edited states: the devnet chains have no transactions, so at their boundaries
+  POOLREAP changes nothing and every pool has one delegator. Four more cases edit the
+  first boundary's pre-state inside its snapshot file
+  (`vibe.tools.oracle.epoch_boundary_mutations`) and let the 11.2.4 ledger tick it:
+  `reap` (three retirements, one through promoted parameters, two refunds into one
+  account, one deposit into the treasury, a dangling VRF key hash), `promote`
+  (re-registrations, an orphan future registration), `zero` (a pool without delegators
+  and one whose delegator has no stake, in the ledger and in the old mark) and `wrap`
+  (two 2^63 deposits, so the deposit pot drops by their `Word64` sum, 0). The `wrap`
+  case found a real disagreement: vibe subtracted the unbounded sum; it now wraps as
+  `fromCompact (unclaimed <> refunded)` does (PoolReap.hs:219).
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

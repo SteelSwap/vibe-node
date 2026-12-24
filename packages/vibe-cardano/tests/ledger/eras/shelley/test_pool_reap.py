@@ -190,3 +190,28 @@ def test_nothing_retires_outside_its_epoch() -> None:
     assert set(ps.ps_stake_pools) == {kh(1), kh(2), kh(3)} and dict(ps.ps_retiring) == {kh(1): 3}
     assert _ls(n1).ls_utxo_state.utxos_deposited == _ls(nes).ls_utxo_state.utxos_deposited
     assert [e for e in events if isinstance(e, RetiredPools)] == [RetiredPools({}, {}, 2)]
+
+
+def test_the_deposit_pot_drops_by_the_word64_sum_of_unclaimed_and_refunded() -> None:
+    """``utxosDeposited <-> fromCompact (unclaimed <> refunded)`` (PoolReap.hs:219): the
+    two pot shares add as ``CompactForm Coin``, whose ``<>`` is ``Sum Word64``
+    (cardano-ledger-core Coin.hs:148-151), so a sum of 2^64 wraps to 0 before the
+    subtraction. Only the treasury and the account see the shares.
+    """
+    half = 2**63
+    p = {i: params(kh(i), vrf(i), cred(50 if i != 2 else 51)) for i in (1, 2)}
+    nes, _ = _world(
+        pools={
+            kh(1): pool_state(p[1], half, [cred(10), cred(11)]),
+            kh(2): pool_state(p[2], half, [cred(12)]),
+        },
+        retiring={kh(1): 1, kh(2): 1},
+        deposited=1234,
+    )
+    n1, _ = boundary(nes, 1)
+    ls = _ls(n1)
+    assert ls.ls_utxo_state.utxos_deposited == Coin(1234)
+    assert n1.nes_es.es_chain_account_state.cas_treasury == Coin(1000 + half)
+    assert ls.ls_cert_state.dstate.ds_accounts.accounts_map[cred(50)].balance == CompactCoin(
+        9 + half
+    )

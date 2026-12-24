@@ -18,11 +18,16 @@ Sources:
 * ``chain`` (tests/conformance/vectors/ledger/epoch-boundary/chain/): one chain
   forged by infra/devnet/scripts/epoch_boundary_chain.py in the devnet-init
   image, with a snapshot in each of epochs 1, 2 and 3, so three consecutive
-  boundaries (1 -> 2, 2 -> 3, 3 -> 4).
+  boundaries (1 -> 2, 2 -> 3, 3 -> 4);
+* ``chain-e1-<mutation>``: ``chain-e1``'s snapshot with its ledger state edited by
+  ``vibe.tools.oracle.epoch_boundary_mutations`` (retirements, re-registrations,
+  refunds, zero-stake and zero-delegator pools), so POOLREAP and
+  ``calculatePoolDistr`` do real work; the oracle ticks the edited snapshot.
 
 Usage (needs the oracle image, see infra/ledger-oracle/README.md)::
 
     python -m vibe.tools.oracle.epoch_boundary_vectors --run DIR   # adopt DIR as ``chain``, freeze
+    python -m vibe.tools.oracle.epoch_boundary_vectors --freeze    # freeze from the adopted chain
     python -m vibe.tools.oracle.epoch_boundary_vectors --check     # recompute, compare bytes
 """
 
@@ -33,8 +38,10 @@ import hashlib
 import json
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
+from vibe.tools.oracle.epoch_boundary_mutations import MUTATIONS, write_mutated_snapshot
 from vibe.tools.oracle.ledger import SubprocessLedgerOracle, require_freezable
 
 REPO = Path(__file__).resolve().parents[6]
@@ -66,30 +73,42 @@ def _cases() -> list[dict[str, object]]:
     chain = json.loads((CHAIN / "chain.json").read_text())
     for c in chain["cases"]:
         out.append({"name": f"chain-e{c['epoch']}", "fixture": "epoch-boundary/chain", **c})
+    e1 = next(c for c in chain["cases"] if c["epoch"] == 1)
+    for m in MUTATIONS:
+        out.append(
+            {"name": f"chain-e1-{m}", "fixture": "epoch-boundary/chain", **e1, "mutation": m}
+        )
     return out
 
 
 def _compute(cases: list[dict[str, object]]) -> tuple[dict[str, dict[str, bytes]], str, object]:
     fixtures = sorted({str(c["fixture"]) for c in cases})
-    mounts = [str((LEDGER / f).resolve()) for f in fixtures]
+    work = Path(tempfile.mkdtemp(prefix="vibe-epoch-boundary-"))
+    mounts = [str((LEDGER / f).resolve()) for f in fixtures] + [str(work.resolve())]
     got: dict[str, dict[str, bytes]] = {}
-    with SubprocessLedgerOracle(mounts=mounts) as oracle:
-        for c in cases:
-            fx = LEDGER / str(c["fixture"])
-            cfg = str((fx / "env/configuration.yaml").resolve())
-            s = oracle.load_snapshot(str((fx / "snapshot" / str(c["snapshot"])).resolve()), cfg)
-            pre = oracle.digests_detailed(s, nes=True)
-            t = oracle.tick(s, int(c["tick_slot"]))  # type: ignore[call-overload]
-            post = oracle.digests_detailed(t, nes=True)
-            oracle.drop_state(t)
-            oracle.drop_state(s)
-            got[str(c["name"])] = {
-                "pre.nes.cbor": bytes.fromhex(str(pre["nes_cbor"])),
-                "post.nes.cbor": bytes.fromhex(str(post["nes_cbor"])),
-                "post.pd.cbor": bytes.fromhex(str(post["pool_distr_cbor"])),
-            }
-        iid = oracle.image_id
-        target = oracle.version().get("target")
+    try:
+        with SubprocessLedgerOracle(mounts=mounts) as oracle:
+            for c in cases:
+                fx = LEDGER / str(c["fixture"])
+                cfg = str((fx / "env/configuration.yaml").resolve())
+                snap = fx / "snapshot" / str(c["snapshot"])
+                if "mutation" in c:
+                    snap = write_mutated_snapshot(snap, work / str(c["name"]), str(c["mutation"]))
+                s = oracle.load_snapshot(str(snap.resolve()), cfg)
+                pre = oracle.digests_detailed(s, nes=True)
+                t = oracle.tick(s, int(c["tick_slot"]))  # type: ignore[call-overload]
+                post = oracle.digests_detailed(t, nes=True)
+                oracle.drop_state(t)
+                oracle.drop_state(s)
+                got[str(c["name"])] = {
+                    "pre.nes.cbor": bytes.fromhex(str(pre["nes_cbor"])),
+                    "post.nes.cbor": bytes.fromhex(str(post["nes_cbor"])),
+                    "post.pd.cbor": bytes.fromhex(str(post["pool_distr_cbor"])),
+                }
+            iid = oracle.image_id
+            target = oracle.version().get("target")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     return got, require_freezable(iid), target
 
 
@@ -107,6 +126,9 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--run", type=Path, help="adopt this chain directory and freeze every case")
+    g.add_argument(
+        "--freeze", action="store_true", help="freeze every case from the adopted chain"
+    )
     g.add_argument("--check", action="store_true", help="recompute and compare with the vectors")
     args = p.parse_args(argv)
     if args.run:
