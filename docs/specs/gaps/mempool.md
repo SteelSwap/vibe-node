@@ -251,3 +251,83 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
 ---
+
+## Mempool — the hard timeout is checked after validation, not enforced by interruption
+
+**Spec reference:** none (timeouts are a node feature). Haskell: ouroboros-consensus 5.5.0.0 `Ouroboros/Consensus/Mempool/Update.hs:240-297` (`doAddTx` runs `pureTryAddTx` under `timeout (mempoolTimeoutHard toCfg)`).
+
+**Era:** all (the soft rejection needs `mkMempoolApplyTxError`, which only Conway provides)
+
+**Spec says:** nothing.
+
+**Haskell does:** `timeout` interrupts a validation at the hard limit. The measured duration is then the limit itself (plus scheduling noise): `ExnMempoolTimeout` carries it, and a local client's soft rejection text reads `MempoolTxTooSlow (<limit>s) <txid>`.
+
+**Delta:** Python cannot interrupt a running computation. `vibe.cardano.mempool.update` lets the validation finish and treats it as timed out if it took longer than the limit; the duration it reports is the whole validation time. For `testTryAddTx`'s injected duration the simulated delay stops at the limit, as Haskell's `timeout` cuts its `threadDelay`, so the test path reports exactly Haskell's duration (the conformance replay checks it).
+
+**Implications:** the verdict is the same: a remote peer is disconnected, a local client gets the soft rejection, nothing is added. A validation that never returns would hang the add instead of failing it, and the duration in the exception and in the rejection text is longer than Haskell's. A `MempoolTxTooSlow` text is not compared byte for byte by anything downstream (LocalTxSubmission sends the error, whose text a client only prints).
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7.8.7a (generic mempool)
+
+---
+
+## Mempool — the state and FIFO locks have an unmasked window
+
+**Spec reference:** none. Haskell: `Ouroboros/Consensus/Util/STM.hs:236-264` (`withTMVarAnd` is a `generalBracket`); `Mempool/Update.hs:98-110` (`withMVar` on the two FIFOs).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the take and the release run masked, so an asynchronous exception (a cancel, a linked thread's failure) can never leave the state `TMVar` empty or a FIFO held.
+
+**Delta:** `vibe.core.stm.with_tmvar_and` and `vibe.cardano.mempool.update.FifoMVar` restore on any exception raised after the take, but an exception thrown into the thread between the committed take and the start of the `try` (a few bytecodes) would leave the lock taken. A waiter interrupted while it waits leaves the FIFO queue cleanly, which is the common case (a cancelled TxSubmission thread blocked on a full mempool).
+
+**Implications:** only a cancel that lands exactly in that window can deadlock the mempool. `vibe.core.resource_registry` offers a masked lock (`MaskedLock`) built on `threading.Lock`; the mempool's locks are STM-based so that a blocked add can be interrupted, and a masked STM take is not available yet.
+
+**Status:** kept, documented here; to revisit with the node wiring (M7.8.7b) if the registry gains a masked STM section.
+
+**Discovered during:** M7.8.7a (generic mempool)
+
+---
+
+## Mempool — the mempool's forker is synchronous
+
+**Spec reference:** none. Haskell: `Ouroboros/Consensus/Mempool/Impl/Common.hs:235-245` (`MempoolLedgerDBView`), `Storage/LedgerDB/Forker.hs:238-250` (`ReadOnlyForker m`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the mempool reads tables through the LedgerDB's `ReadOnlyForker` in the same monad as everything else.
+
+**Delta:** vibe's LedgerDB contract (`vibe.cardano.storage.ledger_db.api.ReadOnlyForker`) is `async`, while the mempool runs on plain threads (N2N, N2C and forge threads call it). `vibe.cardano.mempool.internal_state.MempoolForker` is a synchronous protocol with the two fields the mempool uses (`roforker_close`, `roforker_read_tables`); `LedgerInterface.get_current_ledger_state` is an STM read like Haskell's.
+
+**Implications:** the node wiring (M7.8.7b) must bridge the async forker onto the mempool's threads (and keep `chainDBLedgerInterface`'s semantics: a forker at the exact tip read, or `GetForkerError`). Until then the library is exercised over the mock LedgerDB only.
+
+**Status:** kept, documented here; the bridge is M7.8.7b.
+
+**Discovered during:** M7.8.7a (generic mempool)
+
+---
+
+## Mempool — durations are seconds as numbers, not picosecond `DiffTime`
+
+**Spec reference:** none. Haskell: `Ouroboros/Consensus/Mempool/API.hs:251-304, 531-562` (`MempoolTimeoutConfig`, `DiffTimeMeasure` over `DiffTime`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** `DiffTime` is an exact count of picoseconds; sums and comparisons against the timeout capacity are exact.
+
+**Delta:** the mempool takes durations as Python numbers. On the wall clock they are `float` seconds (`time.monotonic`), so a cumulative validation time can differ from an exact sum in the last bits; on the simulated clock of the tests (`vibe.cardano.testing.mock_ledger.SimClock`) they are exact `Fraction`s and the replay against Haskell compares them exactly. `show_diff_time` rounds a `float` to the nearest picosecond before printing it as Haskell's `show`.
+
+**Implications:** with wall-clock timings the soft, hard and capacity checks are already non-deterministic in Haskell too; a sub-nanosecond rounding difference at a threshold changes nothing observable. Configuration values should be passed as `Fraction`s or decimal-exact floats.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7.8.7a (generic mempool)
+
+---

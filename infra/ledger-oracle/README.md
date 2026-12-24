@@ -1114,6 +1114,89 @@ the window, `Ord`-less-but-no-switch cases) and the JSON form.
 `tests/conformance/consensus/test_chain_order_vectors.py` (default CI, no
 Docker) replays every case against vibe's code.
 
+## Mempool traces (m7.8.7a)
+
+vibe's generic mempool (`vibe.cardano.mempool.{internal_state,update,query,init}`)
+is checked against Haskell's own mempool, step by step. `mempool-traces/`
+(`exe:mempool-traces`) opens ouroboros-consensus 5.5.0.0's mempool with
+`openMempoolWithoutSyncThread` over the `unstable-mock-block` UTxO ledger
+and a mocked `LedgerInterface`, exactly as consensus-test's
+`withTestMempoolWithTimeoutConfig` does (`Test/Consensus/Mempool.hs:780-817`),
+and runs each input script in `IOSim` (`runSimOrThrow`), so the injected
+durations of `testTryAddTx` are exact and every answer is deterministic.
+
+- **Its own Dockerfile and image.** `mempool-traces/Dockerfile` builds
+  `FROM` the oracle's `deps` stage (a local tag, `DEPS_IMAGE`); the
+  ledger-oracle image and the other exporters are not changed.
+  `mempool-traces.project` imports `cabal.project` and
+  `cabal.project.freeze` and adds the exporter; the extra libraries
+  (`unstable-mock-block`, `unstable-consensus-testlib`, `io-sim`,
+  QuickCheck) come from the same 11.2.4 plan.
+- **Haskell's code, unchanged.** consensus-test's
+  `Test.Consensus.Mempool.Util` (the test block `SimpleBftBlock
+  SimpleMockCrypto BftMockCrypto`, `testInitLedger`, `mkTestLedgerConfig`,
+  `applyTxToLedger`, `bumpTip`) is copied from the `ouroboros-consensus-5.5.0.0`
+  CHaP tarball the library is built from; the build checks its SHA-256
+  (`b91ce9f8…`, the same as `vendor/ouroboros-consensus` at `88ae3dbc`,
+  checked again by the replay test) and those of the library modules under
+  test (`Mempool/{API,Capacity,Init,Query,TxSeq,Update,Impl/Common}.hs`,
+  `Ledger/SupportsMempool.hs`, `Mock/Ledger/{Block,State,UTxO,Address}.hs`).
+  `app/Main.hs` only parses scripts, calls the `Mempool` record's fields and
+  writes JSON.
+
+```bash
+# from the repository root; needs the local deps tag (DEPS_IMAGE)
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  -f infra/ledger-oracle/mempool-traces/Dockerfile \
+  --output type=image,name=vibe-node/mempool-traces:11.2.4-m787a,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/mempool-traces:11.2.4-m787a   # compare with the pin below
+python -m vibe.tools.oracle.mempool_trace_vectors            # write the vectors (pinned image only)
+python -m vibe.tools.oracle.mempool_trace_vectors --check    # regenerate and compare byte for byte
+```
+
+As above, the build ends with the `rewrite-timestamp` / `unpack` error after
+naming the image. Two builds that recompiled the exporter gave the same ID.
+The build used `DEPS_IMAGE=vibe-node/ledger-oracle-deps:11.2.4-m7010`, image ID
+`sha256:3989755b0321da8c9115f2f9ec4d9fa3be1d61b1fe63786b504c568bf392a15a`
+(its `cabal.project` and freeze file are the repository's; its
+`ledger-oracle.cabal` predates later endpoint additions). A deps stage built
+from today's Dockerfile differs in that layer, so the image ID differs too;
+the exporter's answers do not depend on it, and `--check` is the test.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+|------|-----------------------------------------------|------------------------------------------|
+| arm64 | `sha256:c68645a3a051fea2e2969a0e1f0656354041e7f0ce3891549efbcfd0d1f716c5` | `sha256:c1275feea3139ec9acb8a73ef3b923f2bd262ca9429a28ebad7140a93484d425` |
+
+`vibe.tools.oracle.mempool_trace_vectors.PINNED_IMAGES` holds the same
+values; `VIBE_MEMPOOL_TRACES_ALLOW_UNPINNED=1` allows `--check` against a
+development build.
+
+Commands: `run` reads one script per stdin line, `{"name", "max_tx_size",
+"capacity_override", "timeouts_ms": null | [soft, hard, capacity], "steps"}`.
+Steps: `add` (production `addTx`, under a one-hour simulated `timeout`, so a
+tx that does not fit answers `"blocked"`), `try_add` (`testTryAddTx` with
+`dt_ms`), `remove` (`removeTxsEvenIfValid`), `apply_to_ledger`
+(`applyTxToLedger` on the mocked LedgerDB tip), `bump_tip`, `sync`
+(`testSyncWithLedger`), `snapshot` (`getSnapshot`), `snapshot_for`
+(`getSnapshotFor` the tip ticked to the slot after it plus an offset) and
+`capacity` (`getCapacity`). Txs are `{"expiry": null | slot, "ins": [[txid,
+ix]], "outs": [[addr, amount]]}`, built with `mkSimpleGenTx`. Each step
+answers its result, every trace event in order and the LedgerDB tip; a
+snapshot is every `MempoolSnapshot` field (txs with tickets and sizes,
+`snapshotTxsAfter` and `snapshotLookupTx` for every ticket up to two past
+the newest, `snapshotHasTx` for every tx named so far, size, slot, state
+hash, point, `snapshotPartition` at eight block limits). Each script also
+answers the `serialise` bytes of every tx it named. `--version` and
+`version --json` print the library versions.
+
+The vectors are `tests/conformance/vectors/mempool/traces.jsonl` (60
+scripts, 2,365 steps: 12 named scripts for the branches, then 48 seeded
+random walks) with `traces.meta.json` (image ID, versions, seed, SHA-256,
+coverage of every result kind and trace event, the JSON form).
+`tests/conformance/test_mempool_traces.py` (default CI, no Docker) replays
+every step on vibe's mempool over the Python port of the mock ledger.
+
 ## Header generator (gen-header, m7.0.10c)
 
 Module 3.9 (Praos header validation) is checked against headers that

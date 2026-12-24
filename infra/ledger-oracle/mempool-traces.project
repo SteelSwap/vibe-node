@@ -1,0 +1,12 @@
+-- Build plan of the mempool-traces exporter (mempool-traces/, README.md
+-- "Mempool traces", m7.8.7a): the ledger oracle's own project (repository,
+-- index-state, the 11.2.4 constraints and flags) and its freeze file, plus
+-- the exporter package. Every package the oracle links resolves to the same
+-- version and flags, so the exporter links the same ouroboros-consensus
+-- 5.5.0.0 build as ledger-oracle.
+--
+--   cabal build exe:mempool-traces --project-file=mempool-traces.project
+import: cabal.project
+import: cabal.project.freeze
+
+packages: mempool-traces
