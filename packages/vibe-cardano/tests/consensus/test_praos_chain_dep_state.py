@@ -476,19 +476,7 @@ def test_decode_rejects_trailing_bytes() -> None:
         P.decode_praos_state(data + b"\x00")
 
 
-# --- devnet acceptance (needs the devnet host) ----------------------------------
-
-_DEVNET_LOCKED = "devnet host locked until 2026-12-24T03:33Z (m7 devnet-run lock)"
-
-
-@pytest.mark.devnet
-@pytest.mark.skip(reason=_DEVNET_LOCKED)
-def test_devnet_protocol_state_matches_haskell_after_epochs() -> None:
-    """``cardano-cli query protocol-state`` of a Haskell devnet node equals our PraosState.
-
-    Run a devnet of two Haskell nodes for three or more epoch boundaries,
-    take ``query protocol-state --output-cbor`` at a tip, replay the same
-    headers through ``tick_chain_dep_state`` / ``reupdate_chain_dep_state``
-    from the devnet's initial ``PraosState``, and compare the bytes.
-    """
-    raise AssertionError("not reached")
+# The devnet acceptance check (a Haskell node's ``query protocol-state`` against
+# vibe's PraosState replayed from genesis over three or more epoch boundaries)
+# is tests/integration/devnet/test_praos_state_live.py, run on the devnet by
+# infra/devnet/scripts/run_devnet_tests.sh.

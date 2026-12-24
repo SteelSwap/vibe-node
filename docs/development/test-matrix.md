@@ -207,6 +207,27 @@ helpers.
 - `Serialised*` examples are opaque placeholders (`Serialised "<BLOCK>"`):
   only the envelope is real.
 
+## Devnet acceptance checks
+
+Some module checks need a running Haskell node rather than a recorded file.
+They live in `tests/integration/devnet` and run on the private devnet (two
+cardano-node 11.2.4 block producers, `infra/devnet`) through
+`infra/devnet/scripts/run_devnet_tests.sh`; elsewhere they skip. Each one
+compares a value vibe computes from the devnet's own genesis files and chain
+with the Haskell node's own answer from the same devnet. The answers are
+haskell-node-1's `cardano-cli` queries, sampled into the dump volume while the
+chain grows (see the [devnet README](https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/README.md#the-live-tests-and-the-dump-volume)).
+
+| Module | Test | vibe side | Haskell side | Profile |
+|---|---|---|---|---|
+| M7.0.6 | `test_handshake_live.py`, `test_chainsync_live.py` (1000-header gate), `test_blockfetch_live.py`, `test_cbor_roundtrip.py` | the N2N clients | haskell-node-1 over N2N | conway |
+| M7.3.3 | `test_praos_state_live.py` | `PraosState` replayed from the genesis state over every header of the chain (`tick_chain_dep_state`, `reupdate_chain_dep_state`, Conway window 4k/f) | `query protocol-state --output-cbor-bin` at each sampled tip, byte for byte; at least three epoch boundaries, and the samples must reject Babbage's 3k/f window | conway |
+| M7.3.4 | `test_hfc_history_live.py` | `summarize` over the `Shape` and transitions built from the genesis and configuration; `slotToEpoch`, `epochToSlot` | `query era-history` (the `Interpreter` CBOR), byte for byte; `query tip` `epoch`, `slotInEpoch`, `slotsToEpochEnd` | conway |
+| M7.3.7 | `test_protocol_version_live.py` | `read_cardano_protocol_params(...).cardano_protocol_version` | `protocolVersion` of every Haskell-forged header over N2N chain-sync (11.6, 12.0) | conway, conway-experimental |
+
+A module whose devnet item has not passed stays `merged` in `docs/status`;
+the run that passes it moves the module to `verified`.
+
 ## Adding or fixing a codec
 
 1. Wire your codec in your system's module under
