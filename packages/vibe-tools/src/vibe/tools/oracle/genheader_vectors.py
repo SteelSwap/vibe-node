@@ -381,12 +381,13 @@ def meta_for(
     iid: str,
     pinned: bool,
     version: dict[str, Any],
+    image: str = ledger.DEFAULT_IMAGE,
 ) -> dict[str, Any]:
-    """The ``.meta.json`` of one file."""
+    """The ``.meta.json`` of one file; ``image`` is the tag the generator was given."""
     rows = [json.loads(line) for line in data.splitlines()]
     meta: dict[str, Any] = {
         "exporter": {
-            "image": ledger.DEFAULT_IMAGE,
+            "image": image,
             "image_id": iid,
             "pinned": pinned,
             "entrypoint": {"generate": SEEDED_ENTRYPOINT, "validate": "gen-header"},
@@ -650,7 +651,7 @@ def main(argv: list[str] | None = None) -> int:
     files = render(c)
     gen = _generation(c, args.per_mutation, args.batch, args.base_seed)
     metas = {
-        n: _dump(meta_for(n, files[n], gen, client.image_id, client.pinned, version))
+        n: _dump(meta_for(n, files[n], gen, client.image_id, client.pinned, version, args.image))
         for n in FILES
     }
     if args.run:

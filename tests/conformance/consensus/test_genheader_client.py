@@ -456,7 +456,11 @@ def test_vector_run_refuses_an_unpinned_image(
 def test_vector_preview_refuses_the_repository_tests(monkeypatch: pytest.MonkeyPatch) -> None:
     _fake_image(monkeypatch)
     monkeypatch.setenv(ledger.ALLOW_UNPINNED_ENV, "1")
-    target = genheader_vectors.OUT_DIR
+    # The frozen vectors live in OUT_DIR; a preview may not go there or anywhere under tests/.
+    before = {p.name: p.read_bytes() for p in genheader_vectors.OUT_DIR.iterdir()}
+    assert genheader_vectors.main(["--preview", str(genheader_vectors.OUT_DIR)]) == 2
+    assert {p.name: p.read_bytes() for p in genheader_vectors.OUT_DIR.iterdir()} == before
+    target = genheader_vectors.OUT_DIR.parent / "gen-header-preview"
     assert genheader_vectors.main(["--preview", str(target)]) == 2
     assert not target.exists()
 
