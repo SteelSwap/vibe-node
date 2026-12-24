@@ -251,8 +251,10 @@ class ProtocolRunner(Generic[St]):
             raise self._failure
 
     def _check_not_pipelining(self, what: str) -> None:
-        # typed-protocols' Yield, Await and Done require ``Outstanding pl ~ Z``:
-        # a peer leaves pipelined mode only with every reply collected.
+        # typed-protocols' Yield, Await and Done require ``Outstanding pl ~ Z``
+        # (vendor/typed-protocols/typed-protocols/src/Network/TypedProtocol/
+        # Peer.hs:116-122, 149-154, 173-178): a peer leaves pipelined mode only
+        # with every reply collected.
         if self._outstanding:
             raise ProtocolError(
                 f"Cannot {what} with {self._outstanding} pipelined replies outstanding"
@@ -433,6 +435,16 @@ class ProtocolRunner(Generic[St]):
         A receiver awaits in the state its request led to and follows the
         reply's transitions until we have agency again (typed-protocols'
         ``Receiver``). Messages are queued for :meth:`collect` in order.
+
+        Haskell: ``runPipelinedPeerReceiverQueue`` and
+        ``runPipelinedPeerReceiver`` (vendor/typed-protocols/typed-protocols/
+        src/Network/TypedProtocol/Driver.hs:325-372). One receiver thread runs
+        the receivers oldest first and calls the driver's own ``recvMessage``
+        for each message, so each reply gets the per-state limits of a plain
+        ``Await``, its timer starting when the receiver begins to wait for it;
+        the thread goes on to the next receiver without waiting for
+        ``Collect``. Here the receiver task does the same through
+        :meth:`_recv_in`.
         """
         try:
             while self._unread:
