@@ -36,7 +36,7 @@ from typing import Final
 
 from vibe.cardano.binary.coders import invalid_key
 from vibe.cardano.binary.decoder import decode_record_sum
-from vibe.cardano.binary.decoding import Decoder, Version
+from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.ledger.core.keys import ScriptHash
 from vibe.cardano.ledger.core.plutus.language import (
@@ -66,7 +66,6 @@ __all__ = [
     "original_bytes",
 ]
 
-_V12: Final = Version(12)
 
 NATIVE_MULTI_SIG_TAG: Final = b"\x00"
 """``nativeMultiSigTag = "\\00"``: the native-script prefix of ``hashScript``
@@ -209,7 +208,7 @@ def dec_plutus_binary(d: Decoder) -> PlutusBinary:
     ``decodeByteArray`` (cardano-ledger-binary DecCBOR.hs:428-431): a definite
     byte string below version 12, definite or indefinite from 12.
     """
-    return PlutusBinary(d.decode_byte_array())  # type: ignore[attr-defined]
+    return PlutusBinary(d.decode_byte_array())
 
 
 def dec_plutus_script(d: Decoder, era: str, language: Language) -> PlutusScript:
@@ -244,7 +243,9 @@ def dec_alonzo_script(d: Decoder, era: str) -> AlonzoScript:
             return 2, TimelockScript(dec_timelock(d))
         if 1 <= tag <= 4:
             return 2, dec_plutus_script(d, era, Language(tag - 1))
-        invalid_key(tag, name if d.version >= _V12 else f"(Int,{name})")
+        # Both paths fail with ``invalidKey @(Int, Annotator (AlonzoScript era))``
+        # (Scripts.hs:743, 757): the case returns ``(Int, a)`` either way.
+        invalid_key(tag, f"(Int,{name})")
 
     return decode_record_sum(d, name, case)
 

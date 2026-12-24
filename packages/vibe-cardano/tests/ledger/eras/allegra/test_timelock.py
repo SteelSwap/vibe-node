@@ -146,7 +146,11 @@ def test_inner_scripts_carry_no_bytes() -> None:
     assert isinstance(t.raw, TimelockMOf) and t.raw.m == 1
     inner = t.raw.scripts
     assert [s.original_bytes for s in inner] == [b"", b""]
-    assert inner[0] == inner[1]  # both hash the empty string, as in Haskell
+    # Both memoize ``def`` (32 zero bytes, Orphans.hs:62-66) as their hash, so
+    # they compare equal, and below the outer script (Ord compares hashes).
+    assert inner[0] == inner[1]
+    assert inner[0]._hash == bytes(32)
+    assert inner[0] < t and inner[1] < t
     assert not eq_timelock_raw(inner[0], inner[1])
     assert isinstance(Timelock, type) and not isinstance(t.raw, TimelockAllOf)
 

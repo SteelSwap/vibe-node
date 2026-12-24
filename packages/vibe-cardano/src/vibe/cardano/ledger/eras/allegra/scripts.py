@@ -70,6 +70,7 @@ __all__ = [
 _HASH28: Final = 28
 _V12: Final = Version(12)
 _NAME: Final = "TimelockRaw"
+_NO_BYTES_HASH: Final = SafeHash(bytes(32))  # ``def :: SafeHash i`` (Hashes.hs:324-325)
 
 
 # ---------------------------------------------------------------------------
@@ -239,16 +240,23 @@ class Timelock:
 
     A script nested inside another is decoded with empty bytes
     (``decodeNoBytesTimelock``, Scripts.hs:289-291): only the outermost script
-    is hashed or re-encoded, so Haskell keeps no copy of the inner bytes. As in
-    Haskell, all such inner scripts compare equal; compare structures with
-    :func:`eq_timelock_raw`.
+    is hashed or re-encoded, so Haskell keeps no copy of the inner bytes. Their
+    memoized hash is ``def`` (32 zero bytes), so, as in Haskell, all such inner
+    scripts compare equal and below any script that has its bytes; compare
+    structures with :func:`eq_timelock_raw`.
     """
 
     memo: MemoBytes[TimelockRaw]
     _hash: SafeHash = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "_hash", self.memo.safe_hash())
+        # ``decodeNoBytesTimelock`` builds ``MemoBytes t mempty def``: the hash of
+        # an inner script is ``def``, 32 zero bytes (``Default (Hash h b)``,
+        # vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Orphans.hs:62-66),
+        # not the hash of the empty string. Every other Timelock has its bytes.
+        memo = self.memo
+        h = memo.safe_hash() if memo.original_bytes else _NO_BYTES_HASH
+        object.__setattr__(self, "_hash", h)
 
     @property
     def raw(self) -> TimelockRaw:

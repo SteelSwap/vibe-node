@@ -33,7 +33,6 @@ from vibe.cardano.binary.decoder import decode_record_sum
 from vibe.cardano.binary.decoding import (
     Decoder,
     DecoderErrorDeserialiseFailure,
-    Version,
     decode_nested_cbor_bytes,
 )
 from vibe.cardano.binary.encoder import Encoder, encode_nested_cbor_bytes
@@ -76,7 +75,6 @@ __all__ = [
 ]
 
 _HASH32: Final = 32
-_V12: Final = Version(12)
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +336,9 @@ def dec_datum(d: Decoder) -> DatumHash | InlineDatum:
             return 2, DatumHash(_dec_data_hash(d))
         if tag == 1:
             return 2, InlineDatum(dec_binary_data(d))
-        invalid_key(tag, name if d.version >= _V12 else f"(Int,{name})")
+        # Both paths fail with ``invalidKey @(Int, Datum era)``: the case
+        # function returns ``(Int, a)`` under Summands and decodeRecordSum alike.
+        invalid_key(tag, f"(Int,{name})")
 
     return decode_record_sum(d, name, case)
 

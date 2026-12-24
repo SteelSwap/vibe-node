@@ -335,6 +335,13 @@ class Decoder(Protocol):
         """
         ...
 
+    def decode_byte_array(self) -> bytes:
+        """A ``ShortByteString`` / ``ByteArray``: definite below version 12, either form from 12.
+
+        Haskell: ``decodeByteArray`` (Decoder.hs:1379-1384).
+        """
+        ...
+
     def decode_bytes_indef(self) -> None:
         """The ``0x5f`` start of an indefinite byte string. Haskell: ``decodeBytesIndef`` (Decoder.hs:1395)."""
         ...
