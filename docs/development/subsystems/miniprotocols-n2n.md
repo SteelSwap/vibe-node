@@ -197,6 +197,83 @@ The gap entries "peer-sharing IPv4 addresses were byte-reversed" and
 [the networking gaps](../../specs/gaps/networking.md) record what is fixed and
 what is still open.
 
+## Chain-sync client (m7.7.8, VNODE-496)
+
+The consensus side of chain-sync, one client per upstream peer, is a port of
+ouroboros-consensus `Ouroboros.Consensus.MiniProtocol.ChainSync.Client` and
+`Client.State` (pin 88ae3dbc), with the pipelining decision of
+ouroboros-network `Protocol.ChainSync.PipelineDecision`:
+
+| vibe module | Haskell |
+|---|---|
+| `network/chainsync_client.py` | `chainSyncClient`, `bracketChainSyncClient`, `mkOffsets`, `ChainSyncClientResult`, `ChainSyncClientException`, `TraceChainSyncClientEvent` |
+| `network/chainsync_client_state.py` | `ChainSyncState`, `ChainSyncClientHandle`, `ChainSyncClientHandleCollection` |
+| `network/pipeline_decision.py` | `pipelineDecisionLowHighMark`, `pipelineDecisionMax`/`Min`, `constantPipelineDecision` |
+
+```mermaid
+stateDiagram-v2
+    [*] --> FindIntersection: connect
+    FindIntersection --> Known: MsgIntersectFound (candidate = our fragment rolled back to it)
+    FindIntersection --> Done: MsgIntersectNotFound / ForkTooDeep
+    Known --> Known: MsgRollForward (append, setCandidate)
+    Known --> Known: MsgRollBackward within the candidate
+    Known --> Drain: MsgRollBackward past the anchor
+    Known --> Drain: control message Terminate
+    Known --> FindIntersection: our chain no longer intersects (after draining)
+    Drain --> Done: RolledBackPastIntersection / AskedToTerminate
+    Done --> [*]: MsgDone
+```
+
+- **Points at every connect.** `findIntersection` reads `getCurrentChain` and
+  `getHeaderStateHistory` each time it runs and sends
+  `AF.selectPoints (mkOffsets k (AF.length ourFrag))`. For k = 2160 the
+  offsets are `[0,1,2,3,5,…,1597,2160]`. An empty chain gives `[0,0]`, so it
+  sends Origin twice. Nothing is cached between connections, which is the fix
+  for the frozen points of LIVE-11/NET-14.
+- **Wire bytes.** `MsgFindIntersect` carries its points as Haskell's
+  `encodeList` writes them: `80` when empty, otherwise `9f … ff`
+  (ChainSync/Codec.hs:124-125, 204-207). The shared encoder
+  `chainsync.encode_find_intersect` changed for every caller, the server
+  tests included.
+- **Headers.** `ChainSyncClientCodec` decodes `MsgRollForward` with the strict
+  `NS` header codec (`cardano_block.decode_n2n_header_strict`). The header
+  keeps its original bytes, and its hash is the hash of those bytes (SER-M1).
+  A header that does not decode is a `DecoderFailure`, which closes the
+  connection.
+- **Pipelining.** `pipelineDecisionLowHighMark 200 300` is the node's default
+  (cardano-diffusion `NodeToNode.hs:218-221`). At most 300 `MsgRequestNext`
+  are in flight. Once 300 are out, the client collects back down to 200
+  before it pipelines again (NET-13). `CollectOrPipeline` polls with the
+  runner's new `try_collect()`, Haskell's `Collect (Just k')`
+  (typed-protocols `Driver.hs:315-322`).
+- **Ends.** As in Haskell, an unknown intersection, a rollback past the
+  candidate's anchor, losing the intersection with our own chain, and a
+  `Terminate` control message all end the client cleanly, with `MsgDone`
+  and a `ChainSyncClientResult`. An invalid intersection or an invalid header
+  raises a `ChainSyncClientException` and disconnects.
+- **Not ported yet.** Header validation (`checkTime`, `checkKnownInvalid`,
+  `validateHeader`) sits behind the `HeaderChecks` hooks and comes with
+  m7.7.13. Chain-sync jumping, the limit-on-patience bucket and the
+  historicity check run as Haskell runs them in Praos mode: disabled, and
+  `noCheck` (Genesis.hs:116-119, Node.hs:576-579). The invalid-block watcher
+  is not ported. See [the networking gaps](../../specs/gaps/networking.md).
+- **Not wired yet.** The node still syncs with the legacy
+  `chainsync_protocol.run_chain_sync`. The peer manager starts it with the
+  points it computed at startup and a fixed `250 × peers` depth. Moving the
+  node onto `chain_sync_client` and `bracket_chain_sync_client`, and deleting
+  the legacy loop, is m7.7.12. It also needs the strict Shelley-era header
+  decoders registered in production, which so far only the golden adapter
+  does.
+
+Tests: `packages/vibe-cardano/tests/network/test_chainsync_client.py` (the
+client against an in-memory server with Haskell's replies, `prop_chainSync`'s
+outcome checks, and the vendored `Header_*` goldens through the codec),
+`test_pipeline_decision.py` (every branch, the haddock example of
+`pipelineDecisionMax`) and `test_chainsync_find_intersect_encoding.py`. The
+devnet checks are `tests/conformance/test_chainsync_client_devnet_vectors.py`,
+fed by `tests/conformance/network_oracle/capture_chainsync_client.py`. They
+skip until a run captures their vectors.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

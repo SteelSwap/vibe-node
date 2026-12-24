@@ -1389,6 +1389,106 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## Networking — the chain-sync client finds its intersection with Fibonacci offsets in one message, not a binary search
+
+**Spec reference:** Ouroboros network specification, Chain-Sync mini-protocol, "Consumer starts with an arbitrary fork" (ouroboros-network f4bf3dd0, `docs/network-spec/miniprotocols.tex:1060-1083`); Haskell: `findIntersection` and `mkOffsets` (ouroboros-consensus 88ae3dbc, `Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1050-1081`, `2025-2049`).
+
+**Era:** all
+
+**Spec says:** the consumer should use a binary search, and can start with the points ⟨b, b-1, b-2, b-4, b-8, …⟩.
+
+**Haskell does:** it sends one `MsgFindIntersect` per connection with `AF.selectPoints (mkOffsets k (AF.length ourFrag))` over the current chain: offsets 0, then the Fibonacci numbers below l = min k (length of the fragment), then l itself. For k = 2160 that is `[0,1,2,3,5,8,…,1597,2160]`, and an empty fragment gives `[0,0]`. With no common point it stops following the peer (`ForkTooDeep`) and does not search further.
+
+**Delta:** the offsets are Fibonacci numbers, not powers of two. There is no second, narrowing `MsgFindIntersect`. The search is bounded at k, because a fork deeper than k can never be adopted.
+
+**Implications:** the points a client offers are visible on the wire, so a byte differential against a Haskell node only matches if the offsets are Haskell's. vibe-node's `chainsync_client.mk_offsets` follows Haskell (test: the haddock table at `Client.hs:2034-2044`). The legacy `run_chain_sync` loop sends points computed once at startup (NET-14, LIVE-11) until m7.7.12 retires it.
+
+**Status:** fixed in m7.7.8 (VNODE-496) for the new client. Devnet verification is pending: `tests/conformance/test_chainsync_client_devnet_vectors.py`.
+
+**Discovered during:** m7.7.8 (VNODE-496)
+
+---
+
+## Networking — the chain-sync client pipelines its requests
+
+**Spec reference:** Ouroboros network specification, "Pipelining of Mini Protocols" (ouroboros-network f4bf3dd0, `docs/network-spec/miniprotocols.tex:2143-2150`); Haskell: `requestNext` (ouroboros-consensus 88ae3dbc, `Client.hs:1386-1443`), `pipelineDecisionLowHighMark` (ouroboros-network `protocols/lib/Ouroboros/Network/Protocol/ChainSync/PipelineDecision.hs:171-227`), with the marks set in cardano-diffusion `lib/Cardano/Network/NodeToNode.hs:218-221`.
+
+**Era:** all
+
+**Spec says:** "pipelining is used by the clients of all mini-protocols except Chain-Sync".
+
+**Haskell does:** the consensus chain-sync client is a `ChainSyncClientPipelined`. It sends `MsgRequestNext` pipelined under `pipelineDecisionLowHighMark 200 300`: at most 300 in flight, and after reaching 300 it collects down to 200 before pipelining again. Once its candidate has caught up with the peer's tip it asks one at a time.
+
+**Delta:** the spec sentence is out of date. The node-to-node chain-sync client has pipelined since the low/high-mark decision was added.
+
+**Implications:** a peer sees bursts of up to 300 requests. vibe-node's `pipeline_decision.py` ports the decision with every branch tested. The new client applies it, and the devnet check counts the requests in flight in a pcap. The legacy loop uses a fixed `250 × peers` depth (NET-13) until m7.7.12.
+
+**Status:** fixed in m7.7.8 (VNODE-496) for the new client. Devnet verification is pending.
+
+**Discovered during:** m7.7.8 (VNODE-496)
+
+---
+
+## Networking — `MsgFindIntersect` wrote its point list definite-length
+
+**Spec reference:** chain-sync CDDL (`cardano-diffusion/protocols/cddl/specs/chain-sync.cddl`, `points = [ *point ]`); Haskell: `encodeChainSync`, `encodeList` (ouroboros-network f4bf3dd0, `protocols/lib/Ouroboros/Network/Protocol/ChainSync/Codec.hs:124-125, 204-207`).
+
+**Era:** all
+
+**Spec says:** a CBOR array of points. Either length encoding satisfies the CDDL.
+
+**Haskell does:** `encodeList` writes `encodeListLen 0` for an empty list and otherwise `encodeListLenIndef`, the points and `encodeBreak`. So `[Origin]` is `82 04 9f 80 ff`. Its decoder accepts both forms.
+
+**Delta:** `chainsync.encode_find_intersect` wrote every list definite (`82 04 81 80`).
+
+**Implications:** a Haskell server decodes either form, so nothing broke. But the bytes differ from a Haskell client's, and the byte differential of the devnet check could never match. Elder's roll-in on VNODE-496 asked for Haskell's form.
+
+**Status:** fixed in m7.7.8 (VNODE-496). Checked by `packages/vibe-cardano/tests/network/test_chainsync_find_intersect_encoding.py` (3 of its 5 tests failed on the old encoder) and by the CDDL sidecar (`tests/conformance/cddl/test_encode_network.py`). The live byte differential is pending.
+
+**Discovered during:** m7.7.8 (VNODE-496)
+
+---
+
+## Networking — the chain-sync client ends quietly on a fork it can never adopt
+
+**Spec reference:** Ouroboros network specification, "Implementation of the Chain Consumer" (ouroboros-network f4bf3dd0, `docs/network-spec/miniprotocols.tex:1089-1110`); Haskell: `ChainSyncClientResult` and `ChainSyncClientException` (ouroboros-consensus 88ae3dbc, `Client.hs:2191-2232`, `2270-2327`), `intersectFound` (`Client.hs:1086-1158`), `rollBackward` (`Client.hs:1529-1625`).
+
+**Era:** all
+
+**Spec says:** the consumer can detect inconsistent behaviour during the intersection phase. It does not say what the client then does. The m7.7.8 work item said the client "disconnects" on an unknown intersection or a rollback past its anchor.
+
+**Haskell does:** four cases end the client gracefully. It drains the pipe, sends `MsgDone` and returns a result: `ForkTooDeep` (no common point), `RolledBackPastIntersection` (a rollback before the candidate's anchor), `NoMoreIntersection` (our own chain moved off the candidate) and `AskedToTerminate`. The connection and its other mini-protocols stay up (the haddock at `Client.hs:2191-2201`). An intersection that is not on our fragment (`InvalidIntersection`), an invalid or known-invalid header, a header from the far future, and the Genesis-only cases raise a `ChainSyncClientException`, and that disconnects.
+
+**Delta:** the work item's wording was wrong. vibe-node follows Haskell.
+
+**Implications:** a peer on an old fork keeps its block-fetch and tx-submission with us, as with a Haskell node. Tearing the connection down instead would show up as different connection behaviour on the devnet.
+
+**Status:** done in m7.7.8 (VNODE-496) as Haskell does it. The adversarial devnet check (an unknown intersection, and a rollback beyond k against both clients) is pending.
+
+**Discovered during:** m7.7.8 (VNODE-496)
+
+---
+
+## Networking — the m7.7.8 chain-sync client is not yet the node's client, and validates no header
+
+**Spec reference:** Haskell: `chainSyncClient` and `bracketChainSyncClient` (ouroboros-consensus 88ae3dbc, `Client.hs:342-497`, `856-993`), `checkKnownInvalid`, `checkTime` and `checkValid` (`Client.hs:1646-1962`), `invalidBlockRejector` (`Client.hs:2103-2163`); Praos mode with Genesis off: `Ouroboros/Consensus/Node/Genesis.hs:116-119` and `Ouroboros/Consensus/Node.hs:576-579` (no chain-sync jumping, no limit-on-patience bucket, `HistoricityCheck.noCheck`).
+
+**Era:** all
+
+**Spec says:** the consumer verifies each header with the ledger layer.
+
+**Haskell does:** each `MsgRollForward` is checked against the invalid-block set and the clock, then validated against the forecast ledger view (`validateHeader`). A watcher thread also disconnects a peer whose candidate holds a block the ChainDB has since found invalid.
+
+**Delta:** the new client calls these checks through a `HeaderChecks` interface. Its stand-in (`UnvalidatedHeaderChecks`) rejects nothing. It appends each header's tip to the header-state history and carries the chain-dependent state forward unvalidated. The invalid-block watcher is not ported. Chain-sync jumping and the limit-on-patience bucket are present only as Haskell's disabled stubs (`noJumping`, `noLoPBucket`), as a Praos-mode Haskell node runs them. The node does not run this client yet. `node/peer_manager.py` still starts the legacy `chainsync_protocol.run_chain_sync`, with startup-time points (NET-14) and a fixed depth (NET-13). The strict Shelley-era header decoders the client's codec needs are registered only by the golden adapter so far.
+
+**Implications:** nothing changes on a running node until m7.7.12 wires the client in. Before then, m7.7.13 must supply the real `HeaderChecks`, and the header decoders must be registered in production.
+
+**Status:** open, assigned: m7.7.12 (wiring, retiring the legacy loop and the peer-manager callbacks) and m7.7.13 (header validation, the invalid-block checks).
+
+**Discovered during:** m7.7.8 (VNODE-496)
+
+---
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). The thread and event-loop model is recorded in the [gap analysis](../gap-analysis.md#runtime-os-threads-with-asyncio-event-loops-instead-of-ghc-lightweight-threads).

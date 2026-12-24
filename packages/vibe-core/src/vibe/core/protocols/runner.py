@@ -414,6 +414,30 @@ class ProtocolRunner(Generic[St]):
             self._outstanding -= 1
         return message
 
+    def try_collect(self) -> Message[St] | None:
+        """Like :meth:`collect`, without waiting: the next queued message, or ``None``.
+
+        typed-protocols ``Collect (Just k') k``: the sender polls the collect
+        queue with ``tryReadTQueue`` and runs ``k'`` (typically one more
+        pipelined request) when nothing is there
+        (vendor/typed-protocols/typed-protocols/src/Network/TypedProtocol/Driver.hs:315-322).
+        Chain-sync's ``CollectOrPipeline`` decision uses it.
+
+        Raises:
+            ProtocolError: Nothing is outstanding.
+            ProtocolLimitFailure, DecoderFailure: The background receive failed
+                and nothing is queued.
+        """
+        if not self._outstanding:
+            raise ProtocolError("Cannot collect: nothing outstanding")
+        if not self._results:
+            self._raise_failure()
+            return None
+        message = self._results.popleft()
+        if self._reply_complete(message.to_state):
+            self._outstanding -= 1
+        return message
+
     async def aclose(self) -> None:
         """Stop the background receiver, if any.
 
