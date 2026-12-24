@@ -112,7 +112,7 @@ exclude = ["vendor/", ".venv/", "build/", "dist/", "*.egg-info"]
 # The memory sampler, the tip monitor and what they import run on the Docker host's own
 # python3 or the toolbox image's (3.10 or later; m7.0.13, m7.0.7), and so does the
 # kill-cycle helper (m7.2.6).
-per-file-target-version = { "infra/devnet/scripts/*.py" = "py313", "packages/vibe-tools/src/vibe/tools/oracle/memsampler.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/toolbox.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/types.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/__init__.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/killcycle.py" = "py310" }
+per-file-target-version = { "infra/ledger-oracle/scripts/n2n_limits_probe.py" = "py311", "infra/devnet/scripts/*.py" = "py313", "packages/vibe-tools/src/vibe/tools/oracle/memsampler.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/toolbox.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/types.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/__init__.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/killcycle.py" = "py310" }
 
 [tool.ruff.lint]
 select = ["D", "E", "F", "I", "UP", "W"]

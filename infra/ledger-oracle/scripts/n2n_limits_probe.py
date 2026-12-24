@@ -183,7 +183,7 @@ def reader(c: Conn) -> None:
             proto, payload = c.recv_sdu(1.0)
         except TimeoutError:
             continue
-        except Closed, OSError:
+        except (Closed, OSError):
             if c.closed_at is None:
                 c.closed_at = time.monotonic()
             return
