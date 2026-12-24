@@ -1,0 +1,24 @@
+$ devnet-run --slot short --no-wait --purpose "..." --duration 5m -- bash -c "<read-only probe: image ls/inspect of both repos, docker tag, compose config --images>"
+devnet-run: project vibe-devshort-<session>-20261224t071758-623f, short slot, profile conway, commit ddb76602e411
+devnet short-slot lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@ddb76602e411 purpose="m7.0.6b follow-ups review: read-only image check" start=2026-12-24T07:18:04Z duration=5m slot=short project=vibe-devshort-<session>-20261224t071758-623f
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:40b41c591dd3 revision b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d (not the shipped commit ddb76602e411)
+devnet-run: vibe-devnet-tests:local = sha256:23f97735605c revision b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d (not the shipped commit ddb76602e411)
+devnet-run: short slot: limit 900s (KILL 30s after TERM); images already on the host only
+vibe-devnet-vibe-node:66354fcc3add sha256:b9c0a7af6bb9a92cae243c6186f5c775c4e427f1ff0798035f93cd16ab8ae0ca lasttag=<time> created=<time> rev=66354fcc3addd941a87fc42d0abe077dd8647269
+vibe-devnet-vibe-node:b25f11f9a7bc sha256:40b41c591dd344e641a5da4d49b3912921b10da2c107e5ba36b450a1d8595fcf lasttag=<time> created=<time> rev=b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d
+vibe-devnet-vibe-node:local sha256:40b41c591dd344e641a5da4d49b3912921b10da2c107e5ba36b450a1d8595fcf lasttag=<time> created=<time> rev=b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d
+vibe-devnet-vibe-node:d08258f36fd4 sha256:682e34caa0b8227a0bcd4b0264b8ce4599061f5e4f09c870d2034e67be99b926 lasttag=<time> created=<time> rev=d08258f36fd4ff1d935c6fccab130df64fa71f17
+vibe-devnet-tests:b25f11f9a7bc sha256:23f97735605c085bb49073e94528f20062affa2b298724edea24a78771c0a9ff lasttag=<time> created=<time> rev=b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d
+vibe-devnet-tests:local sha256:23f97735605c085bb49073e94528f20062affa2b298724edea24a78771c0a9ff lasttag=<time> created=<time> rev=b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d
+vibe-devnet-tests:d08258f36fd4 sha256:6bde03ebd94109045fadc54f0d63e9b06c86449420b0d1a578c58a3bc4ef5ad8 lasttag=<time> created=<time> rev=d08258f36fd4ff1d935c6fccab130df64fa71f17
+vibe-devnet-tests:66354fcc3add sha256:69b085613aed8f28b6b2301066bc171744abff161c594fffb5df3a3fd21d66da lasttag=<time> created=<time> rev=66354fcc3addd941a87fc42d0abe077dd8647269
+listing of a prefix-sharing name: []
+devnet-run (short slot): docker tag is not allowed. The short slot uses only images already on the host; builds and pulls go through a long-slot run.
+docker tag exit 3
+no probe tag on the host
+vibe-devnet-tests:local
+vibe-devnet-vibe-node:local
+vibe-devnet-init:11.2.4
+devnet-run: tearing down vibe-devshort-<session>-20261224t071758-623f (exit 0)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/short/logs/vibe-devshort-<session>-20261224t071758-623f.log

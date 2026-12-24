@@ -123,3 +123,30 @@ Retention's removals (7 tags to the 5 newest, in-use tags spared, no other
 repository, no `--force`, no prune), the exclusive run's descriptors and
 the wrapper's label check are covered without Docker by
 `tests/conformance/devnet_lock/`; none of them was exercised live here.
+
+### Review re-check (read-only)
+
+The adversarial review of the follow-ups (commit `ddb76602e411`, which also
+makes the short-slot docker refuse `tag`, `load`, `import` and `commit`) ran
+one more short run on 2026-12-24 at 07:17:58 to 07:18:05 UTC, with both
+locks free at the start (`run-review-readonly.log`). It built, pulled and
+started nothing, and changed no tag:
+
+- **Last tag times are recorded per image on the host.** Each per-commit
+  image had a last tag time of its own, in the order the three long runs
+  tagged them, while all three `vibe-devnet-vibe-node` images had the same
+  creation time. This is what retention's ordering relies on. (The times
+  carry the host's offset and are left out of the log.) The time belongs to
+  the image, not the tag: `:local` and `:b25f11f9a7bc` name one image and
+  show one time.
+- **Labels are read back intact.** Every per-commit tag's image carried the
+  full commit it is named after.
+- **The short slot cannot tag.** `docker tag vibe-devnet-tests:local
+  vibe-devnet-tests:reviewprobe` was refused by the wrapper (exit 3), and no
+  such tag was on the host afterwards.
+- **Compose names the repo-built images plainly** (`vibe-devnet-tests:local`,
+  not `docker.io/library/...`). The wrapper's new name normalisation is a
+  safeguard for other spellings and changes nothing here.
+
+The image list matched the one left after run 5 (above). The run created
+no container, volume or network, and its teardown swept the short slot's.
