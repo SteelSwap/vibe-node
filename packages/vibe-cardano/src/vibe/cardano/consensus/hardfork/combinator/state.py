@@ -8,12 +8,15 @@ Haskell (paths relative to
   ``TransitionInfo`` (:223-244);
 * ``HardFork/Combinator/State.hs`` — ``getTip`` (:62-68),
   ``mostRecentTransitionInfo`` (:119-144), ``reconstructSummaryLedger``
-  (:146-155), ``epochInfoLedger`` (:161-168), ``extendToSlot`` (:187-337);
+  (:146-155), ``epochInfoLedger`` (:161-168),
+  ``epochInfoPrecomputedTransitionInfo`` (:174-181), ``extendToSlot`` (:187-337);
 * ``HardFork/Combinator/State/Infra.hs`` — ``reconstructSummary`` (:194-302);
 * ``HardFork/Combinator/State/Instances.hs`` — ``encodeCurrent``/``decodeCurrent``
   and ``encodePast``/``decodePast`` (:126-154);
 * ``HardFork/Combinator/Serialisation/Common.hs`` — ``encodeTelescope``
-  (:375-395) and ``decodeTelescope`` (:397-411);
+  (:375-395), ``decodeTelescope`` (:397-411) and the N2C ``WrongEra``
+  envelope ``encodeEitherMismatch``/``decodeEitherMismatch`` (:534-584,
+  plan module 3.13a);
 * ``HardFork/Combinator/AcrossEras.hs`` — ``MismatchEraInfo`` (``WrongEra``),
   built from ``Data.SOP.Match.matchNS``.
 
@@ -94,7 +97,12 @@ __all__ = [
     "decode_telescope_from",
     "encode_telescope",
     "encode_telescope_into",
+    "decode_either_mismatch",
+    "decode_either_mismatch_from",
+    "encode_either_mismatch",
+    "encode_either_mismatch_into",
     "epoch_info_ledger",
+    "epoch_info_precomputed_transition_info",
     "extend_to_slot",
     "ledger_translations",
     "match_era",
@@ -374,6 +382,22 @@ def epoch_info_ledger(cfg: HardForkLedgerConfig, st: HardForkLedgerState) -> Epo
     return summary_to_epoch_info(reconstruct_summary_ledger(cfg, st))
 
 
+def epoch_info_precomputed_transition_info[T](
+    shape: Shape, transition: TransitionInfo, st: HardForkState[T]
+) -> EpochInfo:
+    """``epochInfoPrecomputedTransitionInfo``: the ``EpochInfo`` of a ticked telescope.
+
+    ``summaryToEpochInfo`` of :func:`reconstruct_summary` with the
+    ``TransitionInfo`` the tick already computed (the HFC's apply, update and
+    mempool paths complete each era's partial config with it).
+
+    Haskell: ``epochInfoPrecomputedTransitionInfo`` (State.hs:174-181).
+    """
+    from vibe.cardano.consensus.hardfork.history.epoch_info import summary_to_epoch_info
+
+    return summary_to_epoch_info(reconstruct_summary(shape, transition, st))
+
+
 def extend_to_slot(
     cfg: HardForkLedgerConfig,
     slot: int,
@@ -544,3 +568,100 @@ def decode_telescope[T](
         return decode_current(era, bytes(raw))
 
     return decode_full(2, "HardForkState", lambda d: decode_telescope_from(d, current), data)
+
+
+# ---------------------------------------------------------------------------
+# MismatchEraInfo on the node-to-client wire (Serialisation/Common.hs:534-584)
+# ---------------------------------------------------------------------------
+
+
+def encode_either_mismatch_into[A](
+    buf: bytearray,
+    encode_a: Callable[[bytearray, A], None],
+    ma: MismatchEraInfo | A,
+) -> None:
+    """``encodeEitherMismatch`` for an HFC-enabled N2C version, into ``buf``.
+
+    ``Right a`` is ``[a]``; ``Left (MismatchEraInfo err)`` is ``[NS era1,
+    NS era2]`` where ``(era1, era2) = Match.mismatchToNS err``: the other side
+    (block, header, tx or query) first, then the ledger's, each its
+    ``singleEraName`` as CBOR text in an ``NS`` ``[index, name]``. A
+    :class:`MismatchEraInfo` value is the ``Left``.
+
+    Every Cardano N2C version vibe speaks is ``HardForkNodeToClientEnabled``
+    (11.2.4 has only ``CardanoNodeToClientVersion19``,
+    ouroboros-consensus-cardano Cardano/Node.hs:303-317), so the
+    ``HardForkNodeToClientDisabled`` branches are not ported.
+
+    Haskell: ``encodeEitherMismatch`` (Serialisation/Common.hs:534-560).
+    """
+    from vibe.cardano.ledger.core._cbor import enc_list_len, enc_text
+    from vibe.cardano.serialization.ns import encode_ns
+
+    if isinstance(ma, MismatchEraInfo):
+        buf += enc_list_len(2)
+        buf += encode_ns(ma.other_era_index, enc_text(ma.other_era.single_era_name))
+        buf += encode_ns(ma.ledger_era_index, enc_text(ma.ledger_era.single_era_name))
+        return
+    buf += enc_list_len(1)
+    encode_a(buf, ma)
+
+
+def encode_either_mismatch[A](encode_a: Callable[[A], bytes], ma: MismatchEraInfo | A) -> bytes:
+    """``encodeEitherMismatch`` (HFC-enabled): ``[a]`` or ``[NS other, NS ledger]``.
+
+    Haskell: ``encodeEitherMismatch`` (Serialisation/Common.hs:534-560).
+    """
+    buf = bytearray()
+
+    def enc(b: bytearray, a: A) -> None:
+        b += encode_a(a)
+
+    encode_either_mismatch_into(buf, enc, ma)
+    return bytes(buf)
+
+
+def decode_either_mismatch_from[A](
+    d: Decoder, decode_a: Callable[[Decoder], A]
+) -> MismatchEraInfo | A:
+    """``decodeEitherMismatch`` for an HFC-enabled N2C version, from ``d``.
+
+    ``decodeListLen``: 1 is ``Right`` (``decode_a``); 2 is two ``NS`` era names
+    (``decodeNS``, each name ``Serialise.decode`` text, kept as sent), which
+    ``Match.matchNS`` turns into the mismatch; the same index twice fails with
+    ``dispatchDecoderErr: unexpected match``; any other length with
+    ``dispatchDecoderErr: invalid tag <n>``.
+
+    Haskell: ``decodeEitherMismatch`` (Serialisation/Common.hs:562-584).
+    """
+    from vibe.cardano.serialization.ns import decode_ns
+
+    tag = d.decode_list_len()
+    if tag == 1:
+        return decode_a(d)
+    if tag != 2:
+        d.fail(f"dispatchDecoderErr: invalid tag {tag}")
+    i1, name1 = decode_ns(d, lambda _i, d_: d_.decode_string())
+    i2, name2 = decode_ns(d, lambda _i, d_: d_.decode_string())
+    if i1 == i2:
+        d.fail("dispatchDecoderErr: unexpected match")
+    return MismatchEraInfo(
+        other_era_index=i1,
+        other_era=SingleEraInfo(name1),
+        ledger_era_index=i2,
+        ledger_era=SingleEraInfo(name2),
+    )
+
+
+def decode_either_mismatch[A](
+    decode_a: Callable[[Decoder], A], data: bytes
+) -> MismatchEraInfo | A:
+    """``decodeEitherMismatch`` (HFC-enabled) over all of ``data``.
+
+    Haskell: ``decodeEitherMismatch`` (Serialisation/Common.hs:562-584).
+    """
+    from vibe.cardano.binary.decoder import decode_full
+
+    return decode_full(
+        2, "EitherMismatch", lambda d: decode_either_mismatch_from(d, decode_a), data
+    )

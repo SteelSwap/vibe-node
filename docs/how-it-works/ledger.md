@@ -57,6 +57,16 @@ about 1 GiB out of RAM, and the epoch-boundary stake calculation takes under a s
 longer. The ledger state itself keeps exactly the Haskell node's shape and bytes. Only
 where its big maps are stored differs.
 
+## Rules Belong to an Era
+
+The rules above are Conway's; every earlier era had its own. A block or transaction is
+always judged by the rules of its own era, and only against a ledger state of that same
+era. When a transaction from another era arrives (say a Shelley-era transaction while the
+chain is still in Byron), the node does not try to apply it: the answer is **WrongEra**,
+naming both eras, exactly as the Haskell node reports it. The same holds for blocks. See
+[wrong-era blocks, headers and transactions](consensus.md#blocks-headers-and-transactions-from-the-wrong-era)
+for how the hard fork combinator decides it.
+
 ## How It Connects
 
 - The ledger validates transactions arriving from the [**mempool**](mempool.md) and blocks arriving from [**consensus**](consensus.md).

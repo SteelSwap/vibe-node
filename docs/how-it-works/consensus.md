@@ -58,6 +58,21 @@ Two questions the telescope answers are where the era history comes from and whe
 
 vibe-node's telescope is a port of `Ouroboros.Consensus.HardFork.Combinator.State` and the Shelley era's `ShelleyHFC`. It reads and writes the ledger snapshots of the Haskell node byte for byte (checked against the Haskell node's own golden files and against snapshots a Haskell node wrote on a devnet). On preview only the past-era bounds are checked so far: cut from a snapshot a Haskell node wrote, they decode to the same era ends Haskell's era parameters give. That older snapshot writes each bound with 3 fields, so vibe's re-encoding is not the same bytes: like Haskell's `Serialise Bound` (`HardFork/History/Summary.hs:573-581`), vibe always writes 4. The era history it implies, the summary a wallet gets from the `GetInterpreter` query, is the same bytes the Haskell node computes for the same devnet snapshot, including with a hard fork to the next era scheduled. The translations from one era's state to the next are module 3.15; a node started from a Mithril snapshot is already in Conway and has no boundary left to cross.
 
+### Blocks, headers and transactions from the wrong era
+
+Every block, header and transaction carries the index of its era. Before any of the era's own rules run, the combinator compares that index with the era of the state it is applied to (after ticking to the block's slot, so a block in the first slot of a new era meets a state that has already crossed into that era). If they differ, the answer is **WrongEra**, naming both eras: a Babbage-tagged block on a Conway ledger is `HardForkLedgerErrorWrongEra`, a Babbage header on a Conway protocol state is `HardForkValidationErrWrongEra`, and a Shelley transaction submitted to a Byron ledger is `HardForkApplyTxErrWrongEra`. A wallet sees the last one in its LocalTxSubmission rejection, encoded as the two era names: `[[1, "Shelley"], [0, "Byron"]]`.
+
+```mermaid
+flowchart LR
+  X["block / header / tx<br/>era index i"] --> M{"i = era of the<br/>ticked state?"}
+  M -->|no| W["WrongEra (era i, ledger era)"]
+  M -->|yes| R["that era's own rules<br/>(errors wrapped as FromEra)"]
+```
+
+Re-applying a block or header that was already validated cannot meet the wrong era, so there it is a bug, not a verdict (Haskell calls `error`). This is a port of `Ouroboros.Consensus.HardFork.Combinator.{Ledger,Protocol,Mempool}` (module 3.13a). The two rejection messages of the Haskell node's golden files (`ApplyTxErr_WrongEraByron`, `ApplyTxErr_WrongEraShelley`) come out byte for byte, and wrong-era blocks and headers built from the Haskell golden blocks and states give the same era pair as Haskell's `EraMismatch` goldens. The era's own rules behind the match are still to come: Conway's block rules (module 4.25), its mempool rules (module 8.9) and the Praos header checks (module 3.9). Re-applying headers already works: the combinator replays real preview headers to the Praos state a Haskell node wrote. Nothing in the running node calls this code yet.
+
+The extended ledger state also has a third, **Peras** part, for a future protocol extension that no Cardano era enables in node 11.2.4. Only its placeholder and its bytes exist: vibe decodes and re-encodes it from every Haskell `ExtLedgerState` golden.
+
 ## Checking a Header
 
 A node learns about a new block from its **header** first: a small record with the slot, the block number, the hash of the previous block and the pool's signatures. The node checks the header before it downloads the body, so a bad block costs almost nothing to reject.

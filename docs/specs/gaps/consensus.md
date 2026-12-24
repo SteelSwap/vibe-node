@@ -1499,3 +1499,23 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 **Status:** kept (DEFER-LOW).
 
 **Discovered during:** M7.3.12 (VNODE-512)
+
+---
+
+## Consensus — the hard fork era match (`WrongEra`) is ported, the matched eras' own steps are not yet
+
+**Spec reference:** none (the hard fork combinator is a consensus construction). Haskell: `applyBlockLedgerResultWithValidation`, `apply` and `reapplyBlockLedgerResult` (`HardFork/Combinator/Ledger.hs:251-314`), `update`/`updateEra` and `reupdate`/`reupdateEra` (`HardFork/Combinator/Protocol.hs:319-413`), `applyTx = applyHelper`, `reapplyTx` and `reapplyTxs` (`HardFork/Combinator/Mempool.hs:127-225, 477-557`), `encodeEitherMismatch`/`decodeEitherMismatch` (`HardFork/Combinator/Serialisation/Common.hs:534-584`), `encodePerasState`/`decodePerasState` (`Ledger/Peras.hs:76-101`) and the `PerasEpochContextResolver` CBOR (`Peras/Context.hs:264-301`).
+
+**Era:** all (Byron … Conway; Dijkstra only as the other side of a mismatch)
+
+**Spec says:** nothing.
+
+**Haskell does:** matches the era of a block, header or transaction against the era of the ticked state and fails with `WrongEra` (both eras' `singleEraInfo`) on a mismatch; otherwise runs the era's own `applyBlockLedgerResultWithValidation`, `updateChainDepState`/`reupdateChainDepState` or `applyTx` with the era's config completed by `epochInfoPrecomputedTransitionInfo`, and injects the era's error as `FromEra`. `reapplyBlockLedgerResult` and `reupdate` call `error` on any failure; the hard fork `reapplyTx` is `error "This method is unreachable"` and `reapplyTxs` rematches each validated tx. On the N2C wire a `WrongEra` is `encodeEitherMismatch`'s `[NS other, NS ledger]` of the two era names. `PerasState` is `[resolver, StrictMaybe round]`.
+
+**Delta:** `consensus.hardfork.combinator.{ledger,protocol,mempool}` port the match, the `WrongEra`/`FromEra` wrapping, `error` as `RuntimeError`, and the Praos eras' `reupdate` (checked by replaying real preview headers through the HFC to the `PraosState` a Haskell node wrote). Not yet there: the Shelley-based ledger step (`ApplyBlock (ShelleyBlock …)`, m7.4.25), the Shelley-based `applyTx` (m7.8.9), the Praos header checks behind `update` (m7.3.9), the TPraos eras (m7.3.18) and Byron (DEFER-LOW): each raises `NotImplementedError` or `ByronBlockNotSupported` naming its owner, never a verdict. No `ReapplyOnlyEraLedger` placeholder was added: the plan allows one for tests only, and the tests drive the dispatch through the era step directly. The hard fork `reapplyTx` (Haskell's `error`) is not ported, and `reapplyTxs` belongs with the mempool (m7.8.9). `state.encode_either_mismatch` ports only the `HardForkNodeToClientEnabled` branches, because the only Cardano N2C version of node 11.2.4 is `CardanoNodeToClientVersion19` (ouroboros-consensus-cardano `Cardano/Node.hs:303-317`). The whole N2C `ApplyTxErr` codec (`dispatchEncoderErr`, with each era's `ApplyTxErr` for `FromEra`) is m7.8.10's; until it lands the `ApplyTxErr_*` golden-harness rows stay registered to m7.8.10 (LTX-13), and the `ApplyTxErr_WrongEraByron`/`Shelley` bytes are checked in `packages/vibe-cardano/tests/consensus/test_hfc_wrong_era.py` instead. A `PerasEnabled` epoch context raises `PerasEnabledNotSupported` (Peras is NEW; every 11.2.4 `ExtLedgerState` golden holds `NoPerasEnabled`). Two Python conventions differ from the Haskell types: the era ledger step returns its `Except` as a value (a `LedgerResult` is the `Right`), as the ledger's `apply_block_either` does, and HFC `apply_tx` raises the `HardForkApplyTxErr` subclasses themselves, as its contract says, while the generic `LedgerSupportsMempool` contract expects `ApplyTxErrException` around the error.
+
+**Implications:** a wrong-era block, header or transaction gets Haskell's verdict and error value now; a matched one gets a verdict only when its era's step lands. m7.8.9 must reconcile the two `Except` conventions when it wires the HFC instance into the mempool. Nothing in the running node calls this code before the ChainDB cutover (6.9), chain-sync header validation (7.13) and the mempool cutover (8.9).
+
+**Status:** open; closes with the rest of M7.3.13 (3.13b) and the era steps' owners.
+
+**Discovered during:** M7.3.13a (VNODE-649)
