@@ -172,6 +172,15 @@ matches through vibe's own history. A ping tip with an empty hash and a
 non-zero slot is a `parse` failure, not genesis, and round times come from a
 monotonic clock.
 
+The verdict needs vibe: a run in which vibe produced nothing is not ok, even
+though nothing disagreed. `ok` needs at least one monitored vibe node; every
+vibe node must report a tip past genesis (`vibe_observed`) and agree with both
+Haskell nodes in every judged round, besides the control and the watchdog;
+every Haskell node must report a tip past genesis too (two nodes still at
+genesis agree with each other); `reasons` lists every failed condition. A Haskell-only run is judged without vibe only when it is
+declared a control (`--haskell-control`), and its verdict is then labelled
+`run: haskell-control`.
+
 The unit tests (`tests/conformance/tipmon/`, Docker-free, in the default
 suite) check the agreement rule, every fail-closed path and the watchdog. They
 use tips the 11.2.4 binaries printed and recorded devnet rounds.
@@ -301,7 +310,7 @@ copied into the repo.
 | Piece | Where | What it does |
 |-------|-------|--------------|
 | Harness | `packages/vibe-tools/src/vibe/tools/conformance/golden.py` | The vendored roots (`CORPORA`), case ids and kinds (`describe`), the manifest, `iter_golden`/`golden_case` (the `GoldenCase` of `vibe.tools.oracle.types`), the per-case check (`check_codec_case`) and the per-kind table |
-| Manifest | `tests/conformance/golden/corpus.sha256` | sha256 and case id of every golden file, 635 at the 11.2.4 pins (407 from m7.0.4's roots, 228 from m7.0.4b's extra roots): 68 pass, 21 skipped (unread), 546 divergent |
+| Manifest | `tests/conformance/golden/corpus.sha256` | sha256 and case id of every golden file under m7.0.4's roots and m7.0.4b's extra roots; at the 11.2.4 pins: <!-- m7:golden-totals --> (generated) |
 | Adapters | `tests/conformance/golden/golden_adapters/<system>.py` | One `CodecAdapter` per kind, wiring vibe's existing codecs (`register_codec`) |
 | Codec test | `tests/conformance/golden/test_codec_goldens.py::test_golden[<case id>]` | Per the case's check mode (`check_mode`): decode and re-encode byte-identical (`round-trip`), decode only (`decode`), and for the hash goldens (Shelley-based `GenTxId_*`, Byron `HeaderHash`, `hashtx.hex`) the hash from the paired value's original bytes. `unread` files (no Haskell test reads them, `UNREAD`) are SKIPPED with the reason via `no_haskell_check`, never passing; `check_codec_case` raises `UnreadGoldenError` for them |
 | Check modes | `tests/conformance/golden/test_check_modes.py` | Re-derives each extra-root file's check mode, the readers of the `ledger/` era goldens, and the unread files, from the Haskell test sources at the pins |
@@ -312,7 +321,7 @@ copied into the repo.
 
 A case that vibe cannot pass yet is a registered divergence (strict xfail) in
 its system's registry file, never a skip; each names the finding and owner
-branch that fix it. The only skips are the 21 unread files, which have no
+branch that fix it. The only skips are the unread files, which have no
 Haskell check. The pass, skipped and divergent counts per kind are on the
 [Test Matrix](../development/test-matrix.md#golden-corpus-status), generated
 from the registry. Byron and TPraos
@@ -513,7 +522,7 @@ unsupported protocol version) raises `LedgerOracleError`, so a differential
 test never counts it as agreement. The oracle's own verification (it decodes
 every consensus and ledger golden, its GenTxId hashes equal the goldens, its
 `--version` matches the 11.2.4 release notes, and its verdicts on 17
-Dugite-class and 1,000 seeded byte mutations of the Conway golden transaction
+short-signature and 1,000 seeded byte mutations of the Conway golden transaction
 equal `cardano-cli 11.2.4`) is
 `tests/conformance/test_ledger_oracle_decode.py`. Since m7.0.10 the oracle
 also loads real ledger snapshots and applies transactions on the mempool's
@@ -537,7 +546,7 @@ repository as `golden` vectors, each with the command that regenerates it:
 |---|---|---|---|
 | `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl`: the oracle's `decodeFullDecoder` verdict on all 769 (case, version) rows of the m7.1.1 primitive corpus | `decode_primitive` | `packages/vibe-cardano/tests/binary/test_decoder_oracle.py`: the corpus's own expectations and vibe's decoder both equal it | `python -m vibe.tools.oracle.primitive_table` (`--check` to compare) |
 | `tests/conformance/vectors/ledger/apply_tx.jsonl` + `apply_tx.meta.json` + `devnet-conway/`: 500 devnet transactions, each accepted (with its TxId) or rejected (with the `ApplyTxErr` text and N2C CBOR, or the decoder failure), from a real 11.2.4 ledger snapshot ticked to `S + 1` | `load_snapshot`, `tick`, `apply_tx` in order, and a live cardano-node 11.2.4 answering `cardano-cli transaction submit` at the same tip; nothing is frozen unless the two agree on every transaction | `tests/conformance/test_ledger_apply_tx_vectors.py` | `infra/ledger-oracle/README.md`, "Ledger-rule vectors" |
-| `tests/conformance/vectors/ledger/n2c_submit.jsonl` + `n2c_submit.meta.json` + `devnet-conway-n2c/`: the Dugite case over raw N2C. The seven 63-byte-signature corpus transactions and five controls, sent as `MsgSubmitTx` to a live 11.2.4 node: its answer (connection closed by a codec failure, `MsgAcceptTx`, or `MsgRejectTx` with reason bytes), trace lines, mempool and tip | a live cardano-node 11.2.4 (`infra/ledger-oracle/scripts/n2c_submit.py`) and the oracle's `n2c-gentx`, `apply_tx` and `n2c-apply-tx-err`; frozen only because they agree on all 12 steps | `tests/conformance/test_ledger_n2c_submit_vectors.py` (vibe's N2C codec: strict xfail, N2C-SUBMIT-CODEC, m7.8.10) | `infra/ledger-oracle/README.md`, "Raw N2C submission" |
+| `tests/conformance/vectors/ledger/n2c_submit.jsonl` + `n2c_submit.meta.json` + `devnet-conway-n2c/`: the short-signature case over raw N2C. The seven 63-byte-signature corpus transactions and five controls, sent as `MsgSubmitTx` to a live 11.2.4 node: its answer (connection closed by a codec failure, `MsgAcceptTx`, or `MsgRejectTx` with reason bytes), trace lines, mempool and tip | a live cardano-node 11.2.4 (`infra/ledger-oracle/scripts/n2c_submit.py`) and the oracle's `n2c-gentx`, `apply_tx` and `n2c-apply-tx-err`; frozen only because they agree on all 12 steps | `tests/conformance/test_ledger_n2c_submit_vectors.py` (vibe's N2C codec: strict xfail, N2C-SUBMIT-CODEC, m7.8.10) | `infra/ledger-oracle/README.md`, "Raw N2C submission" |
 | `packages/vibe-cardano/tests/ledger/golden/encode.oracle.jsonl` + meta: 86 Haskell encodings around the 23-entry threshold (`BlocksMade` at versions 1/2/9/10, `PParams`, `PParamsUpdate`, committee and DRep vote maps, `VotingProcedures`, `CostModels`, `updateCostModels` cases) | `encode`, `update_cost_models` | `packages/vibe-cardano/tests/ledger/core/test_encode_oracle.py` (`BlocksMade`; the rest wait for m7.4.2 and m7.4.3) | `python -m vibe.tools.oracle.encode_vectors` (`--check` to compare) |
 
 The ledger-rule vectors follow the formal spec's shape: environment (the
@@ -548,7 +557,7 @@ valid spends, chained spends of mempool-only outputs, and rejections for a
 low fee, unbalanced value, flipped, missing and wrong-key signatures,
 validity intervals, unknown and double-spent inputs, outputs below the
 minimum, the wrong network, oversized transactions, resubmissions, and
-63-byte signatures (the Dugite failure: Haskell fails the decode). vibe's
+63-byte signatures (the first evaluated entry's failure: Haskell fails the decode). vibe's
 side of these checks is registered as strict-xfail entries in
 `tests/conformance/divergences/ledger-tx.toml`, owned by the modules that
 implement the Conway transaction decoder and the mempool rule.

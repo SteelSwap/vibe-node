@@ -69,13 +69,17 @@ Co-Authored-By: Claude Opus 4.6 (1M context) <noreply@anthropic.com>
 
 ## PR Workflow
 
-PRs are opened for Elder Millenial to review before merging to main:
+PRs are opened for Elder Millenial to review before merging to main. Each module gets its own branch and commits, but modules land together in one integration PR per lane group per wave:
 
-1. Agent Millenial creates a branch and implements the work
-2. Agent Millenial opens a PR with a summary of changes
-3. Elder Millenial reviews — approves, requests changes, or discusses
-4. On approval, merge to main
-5. Update Plane issues and roadmap docs
+1. Agent Millenial creates one branch per module and implements the work there
+2. Finished module branches are merged locally into one integration branch (merge commits, no squash, no rebase), named from the wave and lane labels, for example `m7-wave-d-s1-s3-s5`
+3. `origin/main` is merged into the integration branch and the full test suite runs once
+4. Agent Millenial opens one PR that lists each module, its Plane card and its status file
+5. Elder Millenial reviews — approves, requests changes, or discusses
+6. On approval, Elder Millenial merges to main
+7. Update Plane issues and roadmap docs
+
+A module that must land alone, such as an urgent fix, can still get its own PR. Files are never copied between worktrees.
 
 ## Vendored Haskell sources and version tracking
 

@@ -77,7 +77,9 @@ the accounting test (`tests/conformance/golden/test_unread_goldens.py`).
 `tests/conformance/golden/test_check_modes.py` re-checks from the Haskell
 sources that they stay unread.
 
-At the 11.2.4 pins: **635 files, 68 pass, 21 skipped (unread), 546 divergent**.
+At the 11.2.4 pins: **<!-- m7:golden-totals -->**. These totals, like the
+table, are generated from the manifest and the registry when the docs are
+built (the `<!-- m7:golden-totals -->` marker); no page keeps them by hand.
 
 Every registered divergence also names the exception it fails with today
 (`raises`, see the [Testing Guide](../reference/testing.md#divergence-registry)).
