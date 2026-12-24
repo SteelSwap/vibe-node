@@ -852,3 +852,248 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Discovered during:** M7 rework, module 5.2b (core-types facade and Plutus Data dedup)
 
 ---
+
+## Evaluation layer (M7.5.7, uplc.ledger_api)
+
+Module M7.5.7 (Plane VNODE-489) ports plutus-ledger-api 1.71.0.0's
+evaluation entry points into the uplc fork
+([theeldermillenial/uplc#18](https://github.com/theeldermillenial/uplc/pull/18)).
+The fork's own page, `docs/divergences.md`, lists all 14 known behaviours of
+the fork that differ from plutus 1.71.0.0, including those of its general
+tooling. The entries below are the ones that matter to the node. Elder
+Millenial's decision of 2026-12-23 applies: the fork's general tooling may
+stay stricter or looser than Haskell, and the ledger path must be exact,
+because "if something for some reason diverges from Haskell it could create
+a chain fork."
+
+**The ledger path** is `uplc.ledger_api.serialised_script.deserialise_script`
+(`deserialiseScript`), `uplc.ledger_api.evaluation_context.mk_evaluation_context`
+(`mkEvaluationContext`) and `uplc.ledger_api.eval.evaluate_script_restricting`
+/ `evaluate_script_counting` (`evaluateScriptRestricting` / `Counting`), with
+`show` of `EvaluationError`. vibe-node reaches them through the facade
+`vibe.cardano.core_types`. A divergence that a node path can reach is a
+defect, not a gap. `packages/vibe-cardano/tests/plutus/test_ledger_path_guard.py`
+fails if a module under `packages/*/src` or the root `src/vibe_node` reaches the
+tooling: `uplc.tools.eval`, `unflatten` or `compile`, `uplc.machine` (`Machine`,
+`compile_term`), `uplc.flat_decoder` (also through its re-export
+`uplc.ledger_api.serialised_script.decode_program`), `uplc.optimizer` or
+`uplc.__main__`. A star import from any uplc module also fails it. The guard is
+a static scan: it follows imports, aliases, local re-bindings, attribute access,
+`importlib.import_module` and `getattr` with a constant name, not arbitrary
+dynamic code. One use is allowed until module 5.10: the facade re-exports
+`uplc.tools.unflatten` as the pinned uplc's `deserialiseScript`, and the guard
+checks that every node use of it passes `ledger_language=` and
+`protocol_version=` (`test_facade_unflatten_is_called_as_deserialise_script`).
+At the pin that form still accepts an indefinite-length outer bytestring (the
+entry "the pinned uplc accepts an indefinite-length outer script bytestring"
+below). Module 5.10 (VNODE-571) moves the facade to
+`uplc.ledger_api.deserialise_script`, drops the allowance, and must keep the
+rest of this guard when it bumps the uplc pin.
+
+## Plutus — the fork's general scope check is stricter than the ledger's `checkScope`
+
+**Spec reference:** Plutus Core specification: a program is a closed term. The specification does not define the ledger's scope check. Haskell: `UntypedPlutusCore.Check.Scope.checkScope` (untyped-plutus-core/src/UntypedPlutusCore/Check/Scope.hs), called by `mkTermToEvaluate` (plutus-ledger-api src/PlutusLedgerApi/Common/Eval.hs:131); `OpenTermEvaluatedMachineError` (untyped-plutus-core Cek/Internal.hs:1085).
+
+**Era:** Alonzo onwards (all Plutus ledger languages)
+
+**Spec says:** an open term has no meaning. The specification does not say when the check happens.
+
+**Haskell does:** `checkScope` descends only into `Var`, `LamAbs`, `Apply`, `Force` and `Delay` (`_ -> pure ()` otherwise). A free variable it sees is `DeBruijnError (FreeIndex i)`, before the machine starts, with no logs. A free variable inside a `constr` field or a `case` branch passes the check. The machine fails on it only if evaluation reaches it, with `CekError` (`OpenTermEvaluatedMachineError`), so an untaken branch with a free variable evaluates successfully.
+
+**Delta:** `uplc.tools.eval`, `Machine.eval` and `compile_term`, with their default `free_names="error"`, reject a free variable anywhere in the term before evaluation, with zero cost. That is `deBruijnTerm`'s behaviour for a named program in the `uplc` executable, not the ledger's. The fork's ledger path is exact: `mk_term_to_evaluate` ports `checkScope` constructor for constructor, then evaluates with `free_names="keep"`.
+
+**Node-path reachability:** none. No module under `packages/*/src` imports `uplc.tools.eval`, `uplc.machine` or `compile_term` (the pre-rework bridge `vibe/cardano/plutus/evaluate.py` that did was deleted by #237), and the guard keeps it so. The fork's `tests/test_ledger_path_divergences.py` pins both sides: an untaken free branch evaluates, a free `constr` field is `OpenTermEvaluatedMachineError` after the machine's startup cost, and a free variable under `delay` is `DeBruijnError (FreeIndex 1)` before it. During the #18 review, the Haskell side of these cases was run against plutus-ledger-api 1.71.0.0 itself, with no mismatch.
+
+**Implications:** a node that evaluated through the tooling would fail, with zero cost, scripts that Haskell runs successfully. That would be a block-validity disagreement. The guard exists to make this unreachable.
+
+**Status:** tooling kept by decision (Elder, 2026-12-23); ledger path exact.
+
+**Discovered during:** M7.5.7 review (uplc#18)
+
+---
+
+## Plutus — the fork's `unflatten` without a ledger language decodes differently from `deserialiseScript`
+
+**Spec reference:** conway.cddl (cardano-ledger eras/conway/impl/cddl/data/conway.cddl:420-427): `plutus_v1_script = bytes`, and the same for V2 and V3. The CDDL does not describe the CBOR layer inside the script bytes, and RFC 8949 allows indefinite-length byte strings. Haskell: `PlutusLedgerApi.Common.SerialisedScript.deserialiseScript` (:254) and `scriptCBORDecoder` (:199), which use cborg's `decodeBytes`.
+
+**Era:** Alonzo onwards
+
+**Spec says:** a script is an opaque bytestring.
+
+**Haskell does:** the CBOR layer accepts only one definite-length bytestring. An indefinite-length one (`5f ... ff`) is `CBORDeserialiseError (DeserialiseFailureInfo {dfOffset = 0, dfReason = ExpectedBytes})` in every language. The flat layer checks builtins, constant type sizes and `constr` arity by (language, protocol version). Bytes after the CBOR bytestring are a `RemainderError` from PlutusV3 on, and PlutusV1 and PlutusV2 allow them. An unbound de Bruijn index decodes; it fails later, in `checkScope` (phase 2).
+
+**Delta:**
+
+* `uplc.tools.unflatten(x)` (non-strict) unwraps with `cbor2.loads`. It accepts `5f ... ff`, ignores remainders after the CBOR item and after the flat filler, fails on unbound indices at decode time, checks no (language, protocol version) availability, and reports offset 0 with cbor2's message.
+* `unflatten(x, strict=True)` shares the ledger's CBOR layer, but it rejects the PlutusV1/V2 remainders the ledger allows, fails on unbound indices at decode time, and checks builtins by program version only.
+* `unflatten(x, ledger_language=..., protocol_version=...)` calls `deserialise_script` and is exact.
+
+**Node-path reachability:** none on main for the two tooling forms. The pre-rework bridge `vibe/cardano/plutus/evaluate.py` that used the strict form was deleted by #237. The only remaining import is the core-types facade's re-export, which the guard allows only in the `ledger_language=`/`protocol_version=` form; the non-strict and strict forms fail it. At the pinned uplc that form is not yet exact either (next entry). The fork's tests pin the ledger side: `test_ledger_api_eval.py::test_cbor_layer_matches_haskell` (31 rows, taken from plutus-ledger-api 1.71.0.0) and `test_ledger_path_divergences.py::test_indefinite_outer_bytestring_*`.
+
+**Implications:** through the tooling, a node would accept a script with an indefinite-length wrapper that Haskell rejects in phase 1, and it would reject in phase 1 a script with a free index that Haskell fails in phase 2. Both change transaction and block validity (`is_valid` and collateral).
+
+**Status:** tooling kept by decision (Elder, 2026-12-23); ledger path exact (the accept/reject split was fixed in uplc#18 review round 1).
+
+**Discovered during:** M7.5.7 review (uplc#18)
+
+---
+
+## Plutus — the pinned uplc accepts an indefinite-length outer script bytestring
+
+**Spec reference:** conway.cddl (cardano-ledger eras/conway/impl/cddl/data/conway.cddl:420-427): `plutus_v1_script = bytes` (and V2, V3); RFC 8949 allows indefinite-length byte strings. Haskell: `PlutusLedgerApi.Common.SerialisedScript.deserialiseScript` (plutus-ledger-api 1.71.0.0, SerialisedScript.hs:244-278) through `scriptCBORDecoder` (:195-239) and `decodeViaFlatWith` (plutus-core Codec/Extras/SerialiseViaFlat.hs:28-32), which reads the script with cborg's `decodeBytes`, not `decodeBytesIndef`; cardano-ledger-core `decodePlutusRunnable` / `isValidPlutus` (Plutus/Language.hs:237-242, :474-478) and Babbage `validateScriptsWellFormed` (Babbage/Rules/Utxow.hs:249).
+
+**Era:** Alonzo onwards (all Plutus ledger languages)
+
+**Spec says:** a script is an opaque bytestring; the CDDL does not say whether its CBOR may be indefinite-length.
+
+**Haskell does:** cborg's `decodeBytes` fails on the indefinite-length header `0x5f`, so every `5f ... ff` script is `CBORDeserialiseError (DeserialiseFailureInfo {dfOffset = 0, dfReason = ExpectedBytes})` in PlutusV1, V2 and V3, whatever its chunks hold. Measured against plutus-ledger-api 1.71.0.0: `5f450101004981ff` (one chunk holding the flat program `(program 1.1.0 (con unit ()))`), `5f41014401004981ff` (the same program in two chunks) and `5fff` are all rejected at offset 0 with `ExpectedBytes`; the definite form `450101004981` is accepted. This is the CBOR layer inside the script bytes (the `SerialisedScript`). The witness-set layer around them, `plutus_v1_script = bytes`, is a different decoder: `PlutusBinary`'s `DecCBOR` (cardano-ledger-core Plutus/Language.hs:251-256) is `ShortByteString`'s (cardano-ledger-binary Decoding/DecCBOR.hs:428-431), whose `decodeByteArray` (Decoding/Decoder.hs:1379-1384) takes only a definite-length bytestring below protocol version 12 and either form from 12 on. That layer belongs to the ledger codecs; this entry is only the inner one, which stays definite-only at every protocol version.
+
+**Delta:** the pinned uplc (f334fd9) reads the outer item in `tools._unwrap_script_bytes` with `cbor2.CBORTokenReader(allow_indefinite=True)` and joins the chunks, so `unflatten(x, ledger_language=..., protocol_version=...)`, which the core-types facade exports as `deserialiseScript`, ACCEPTS the first two scripts above (PlutusV1, V2 and V3), and rejects `5fff` with a flat error instead of `ExpectedBytes`. The fork fixed this in uplc#18 review round 1 (`uplc.ledger_api.serialised_script.deserialise_script`, and `unflatten` with a ledger language now calls it); the fix reaches vibe-node only with module 5.10's pin bump.
+
+**Node-path reachability:** latent. `vibe.cardano.ledger.core.plutus.language.decode_plutus_runnable` / `is_valid_plutus` (module 5.8) call the facade's form, but no node path calls them yet. Once UTXOW's `MalformedScriptWitnesses` / `MalformedReferenceScripts` checks (4.9b, C2 gate) go live, a transaction carrying such a script would be valid for vibe-node and invalid for Haskell. `packages/vibe-cardano/tests/plutus/test_script_cbor_layer_haskell.py` pins Haskell's verdicts; the rows the pin gets wrong are strict xfails in `tests/conformance/divergences/plutus.toml` (PLU-6, owner `m7.5.10-ledger-evaluate`), so the pin bump that fixes them must delete those entries. The uplc fork's `ledger_api_1.71.0.0.golden.json` (`cbor_indefinite_*` cases) pins the fixed decoder against the Haskell oracle.
+
+**Implications:** an accept/reject split on transaction and block validity (phase 1), so a chain fork. Module 5.10's uplc pin bump must land before 4.9b wires `is_valid_plutus` into UTXOW.
+
+**Status:** open (fixed in the fork, uplc#18; reaches vibe-node with 5.10).
+
+**Discovered during:** M7.5.7 (wave E survey of #241; verified against the 11.2.4 ledger oracle)
+
+---
+
+## Plutus — flat failure text inside `CBORDeserialiseError` is not reproducible
+
+**Spec reference:** none. Haskell: `Codec.Extras.SerialiseViaFlat.decodeViaFlatWith` (plutus-core src/Codec/Extras/SerialiseViaFlat.hs:28-32), `fromRightM (fail . show)`.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** it embeds `show` of the flat `DecodeException` as cborg's failure message (`OtherReason`). That `show` includes the `Env`, which holds raw `Ptr Word8` addresses.
+
+**Delta:** uplc's `OtherReason` carries only the decoder's message. The constructor, the offset and the message are exact, including the `BadEncoding` messages and dWord64's `wordErr`. Haskell's own text differs from one run of the node to the next.
+
+**Node-path reachability:** the verdict and offset are exact. The text could reach a client only inside a `PlutusFailure`, through `CodecError` (`withRunnablePlutusWithContext`, cardano-ledger-core Plutus/Evaluate.hs:169-172). From Babbage on, a malformed script fails in phase 1 first, with `MalformedScriptWitnesses` or `MalformedReferenceScripts` (`validateScriptsWellFormed`, Babbage/Rules/Utxow.hs:249), which carry script hashes and no text.
+
+**Implications:** none for consensus. Byte agreement on this text is impossible even between two Haskell nodes. The golden test compares Haskell's `show` with the `Env` normalised.
+
+**Status:** accepted (text only).
+
+**Discovered during:** M7.5.7 (uplc#18)
+
+---
+
+## Plutus — `Pretty EvaluationError` for `CekError` uses the readable view, not `prettyClassic`
+
+**Spec reference:** none. Haskell: `instance Pretty EvaluationError` (plutus-ledger-api src/PlutusLedgerApi/Common/Eval.hs:78-79).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** `pretty (CekError e) = prettyClassic e`.
+
+**Delta:** uplc's `EvaluationError.pretty()` renders the readable view. `show`, which the ledger uses, matches Haskell character for character on the 82 programs of the fork's `cek_error_show_1.71.0.0.golden.json`. That golden was recorded from textual programs (`uplc evaluate -i`), so its variables print as `Name`s with uniques (`f-0`); the ledger path's `NamedDeBruijn` form (`i!<index>`) is pinned by the fork's `ledger_api_1.71.0.0.golden.json` on three cases (see the printer entry below).
+
+**Node-path reachability:** none. cardano-ledger quotes `show e` (`explainPlutusEvaluationError`, cardano-ledger-core Plutus/Evaluate.hs:406-419). Module 5.10's `PlutusFailure` must use `str()` / `.show()`, never `.pretty()`.
+
+**Implications:** none.
+
+**Status:** accepted.
+
+**Discovered during:** M7.5.7 (uplc#18)
+
+---
+
+## Plutus — builtin failure logs are not emitted in `Verbose` mode
+
+**Spec reference:** none. Haskell: untyped-plutus-core Cek/Internal.hs:1068-1072 (`BuiltinSuccessWithLogs logs y` and `BuiltinFailure logs err`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** before failing, it emits the logs that a failing builtin carries (its `fail` messages) through the emitter. It also emits the logs of a `BuiltinSuccessWithLogs` result, but no plutus-core 1.71.0.0 builtin returns one (only Ck.hs and the transforms construct it), so that half has no observable effect.
+
+**Delta:** uplc's machine collects `trace` output only.
+
+**Node-path reachability:** log output only. cardano-ledger validates with `P.Quiet` (`runPlutusScriptWithLogs`, cardano-ledger-core Plutus/Evaluate.hs:376-381), and uses `P.Verbose` only in its debugging entry points (:361, :369), which no ledger rule calls.
+
+**Implications:** none for verdicts or budgets. A follow-up card is proposed to emit these logs.
+
+**Status:** open (log output only).
+
+**Discovered during:** M7.5.7 (uplc#18)
+
+---
+
+## Plutus — a Python exception propagates where Haskell would report `PanicMachineError`
+
+**Spec reference:** none. Haskell: the `catchError` of `CekM` (untyped-plutus-core Cek/Internal.hs:575-607).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** it turns an `IOError`, `ErrorCall`, `ArithException` or `ArrayException` raised inside the guarded computation into `StructuralError (PanicMachineError ...)`. Its comment calls this a debugging aid for bugs, not a safety measure.
+
+**Delta:** in uplc only a `CekEvaluationException` becomes a failed result. Builtins signal failure with `BuiltinEvaluationFailure`, `ArithmeticError`, `ValueError` or `IndexError`, and those are mapped to `CekEvaluationFailure`. Any other Python exception is a uplc bug, and it propagates out of `evaluate_script_*`.
+
+**Node-path reachability:** only through a bug, on either side. Module 5.10 (and 4.9b's UTXOS wiring) must treat such an exception as an internal error of the node, never as a failed script: no `is_valid = false` and no collateral taken.
+
+**Implications:** catching it as a script failure would turn a uplc bug into a consensus disagreement.
+
+**Status:** accepted (PLU-13 design).
+
+**Discovered during:** M7.5.6 / M7.5.7
+
+---
+
+## Plutus — `PlutusFailure` text grows quadratically with the cause's depth, and must be rendered lazily
+
+**Spec reference:** none. Haskell: `show` of `CekEvaluationException` (`render . prettyPlcReadable`, plutus-core PlutusCore/Evaluation/ErrorWithCause.hs). `ScriptFailure`'s `scriptFailureMessage` is a lazy `Text` field (cardano-ledger-core Plutus/Evaluate.hs:146-149).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** prettyprinter indents each nesting level, so the text of a deeply nested cause grows quadratically. The text is built only when something consumes it, such as the encoder of a rejected transaction's N2C `ApplyTxErr`. Block validation never forces it. The N2N transaction path forces it only at detailed tracing: `TraceMempoolRejectedTx` adds `err` at `DDetailed` and above (ouroboros-consensus tracing/Ouroboros/Consensus/Tracing/Consensus.hs:1197-1201); at the default detail it is never built.
+
+**Delta:** the text is the same (the fork's `deep_*` goldens pin the layout of deep nesting). uplc computes it only when `show()` is called. Measured on the local machine for a PlutusV3 `force (\_ -> delay^n 1)`:
+
+| depth n | script bytes | evaluate | `show()` | text length |
+|---|---|---|---|---|
+| 1,000 | 510 | 0.0005 s | 0.007 s | 1.5 M characters |
+| 5,000 | 2,510 | 0.0022 s | 0.037 s | 37.6 M characters |
+| 20,000 | 10,010 | 0.0075 s | 0.44 s | 600 M characters |
+
+**Node-path reachability:** yes, once module 5.10 builds `PlutusFailure`. The text is the same as Haskell's, but the cost falls on the node.
+
+**Implications:** 5.10's `ScriptFailure` must hold the `EvaluationError` and render it only when the N2C `ApplyTxErr` encoder (M7.8.10) needs it. It must never render on block validation, chain replay or N2N transaction submission (unless a detailed mempool trace is added, as in Haskell at `DDetailed`). Rendering it eagerly would cost the node memory and time that Haskell never spends, a risk for the memory criterion and for keeping up with the chain. How the Haskell node bounds the same text in an N2C reply is not measured yet; a card is proposed.
+
+**Status:** open (design requirement for 5.10 and M7.8.10).
+
+**Discovered during:** M7.5.7 review (uplc#18)
+
+---
+
+## Plutus — the ported printer is verified on a finite set of layouts
+
+**Spec reference:** none. Haskell: prettyprinter 1.7.2 `Prettyprinter.Internal` (`layoutSmart`), prettyprinter-configurable 1.36.0.0, `PlutusCore.Pretty.Readable`.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** it renders `CekError` causes with `layoutSmart` at page width 80.
+
+**Delta:** the fork's `uplc.pretty` ports the parts that Plutus error texts use. Annotations and `WithPageWidth` are not ported, because no Plutus error text uses them. The layout matches Haskell on 82 golden programs (every machine and user error, every constant type, escapes, Unicode, lines past 80 columns, deep nesting, `case` on builtins), on the 47 batch-6 builtin texts and on deep results up to depth 5,000. No difference is known. All of those goldens were recorded from textual programs, so their variables print as `Name`s with uniques (`f-0`). The ledger path decodes flat scripts, and its causes print variables as `NamedDeBruijn`s, `i!<index>`. That form follows Haskell's `PrettyBy config NamedDeBruijn` (plutus-core PlutusCore/DeBruijn/Internal.hs:162-165, `toPrintedName txt <> "!" <> ix`, with `fakeNameDeBruijn`'s name `i`), and the fork's `ledger_api_1.71.0.0.golden.json`, recorded from the 11.2.4 ledger oracle's `plutus.evaluate_script` (module 5.7), pins it on three evaluate cases (`v3_closure_cause`, `v3_force_lambda`, `v3_free_in_constr_reached`). Deeper `NamedDeBruijn` layouts are covered only through the `Name` goldens.
+
+**Node-path reachability:** text only, through `PlutusFailure` in an N2C `ApplyTxErr`. It never affects a verdict or a budget.
+
+**Implications:** a layout case outside the goldens could make our reject text differ from Haskell's for the same transaction (text only, M7.8.10). The 5.10 live battery extends the coverage.
+
+**Status:** open (verification coverage).
+
+**Discovered during:** M7.5.7 (uplc#18)
+
+---

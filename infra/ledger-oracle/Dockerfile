@@ -41,6 +41,9 @@
 #                    "ghc967", the compiler of the release binaries) and
 #                    .github/workflows/haskell.yml:44 (ghc-stable "9.6.7")
 #   cabal 3.16.1.0   vendor/cardano-node/.github/workflows/haskell.yml:45
+#   ghcup 0.2.7.1    the installer only (not a node pin): the release the
+#                    unversioned download served for the earlier builds,
+#                    pinned by URL and SHA-256 since m7.5.7
 #   libsodium        IOG fork, rev dbb48cce: vendor/cardano-node/flake.lock
 #                    node "sodium_2" (input of the root iohkNix pin)
 #   secp256k1        v0.3.2, rev acf5c55a: flake.lock node "secp256k1_2"
@@ -62,6 +65,9 @@ ARG DEBIAN_SNAPSHOT
 
 ARG GHC_VERSION=9.6.7
 ARG CABAL_VERSION=3.16.1.0
+ARG GHCUP_VERSION=0.2.7.1
+ARG GHCUP_SHA256_AARCH64=0b0645c5b5008e1ee86b1f4cf416b4439521694ab79dd80e871b7fc7affd9c76
+ARG GHCUP_SHA256_X86_64=d083ff040b5113d65189f2ee1e86d71ce6561c12d270cddb225a4d788a79d0cc
 ARG LIBSODIUM_REV=dbb48cce5429cb6585c9034f002568964f1ce567
 ARG SECP256K1_REV=acf5c55ae6a94e5ca847e07def40427547876101
 ARG BLST_REV=6d960cd05d6fe2b5bc9ba161edf0c1a131b87c4c
@@ -128,10 +134,18 @@ RUN git clone https://github.com/supranational/blst /src/blst \
     && rm -rf /src/blst && ldconfig
 
 # GHC and cabal-install through ghcup (native aarch64 or x86_64 bindists).
+# ghcup itself is pinned: the versioned download and its SHA-256, from
+# https://downloads.haskell.org/~ghcup/${GHCUP_VERSION}/SHA256SUMS.
 RUN arch="$(uname -m)" \
+    && case "${arch}" in \
+         aarch64) ghcup_sha256="${GHCUP_SHA256_AARCH64}" ;; \
+         x86_64) ghcup_sha256="${GHCUP_SHA256_X86_64}" ;; \
+         *) echo "no pinned ghcup for ${arch}" >&2; exit 1 ;; \
+       esac \
     && curl --proto '=https' --tlsv1.2 -fsSL \
-         "https://downloads.haskell.org/~ghcup/${arch}-linux-ghcup" \
+         "https://downloads.haskell.org/~ghcup/${GHCUP_VERSION}/${arch}-linux-ghcup-${GHCUP_VERSION}" \
          -o /usr/local/bin/ghcup \
+    && echo "${ghcup_sha256}  /usr/local/bin/ghcup" | sha256sum -c - \
     && chmod +x /usr/local/bin/ghcup \
     && ghcup install ghc ${GHC_VERSION} --set \
     && ghcup install cabal ${CABAL_VERSION} --set \
