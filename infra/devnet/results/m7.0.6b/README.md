@@ -234,3 +234,59 @@ local machine and fixed with failing tests first:
 
 No live behaviour was in doubt (both fixes only refuse more), so the review
 made no run on the devnet host.
+
+## Follow-ups part 3: only the run's own project, an option allowlist, the dangling count
+
+Plane VNODE-642 (follow-ups part 3 on branch `m7.0.6b-short-slot-followups`).
+Run on the devnet host on 2026-12-24 (UTC), through `infra/devnet/devnet-run`
+only, from commit `cf61405673c4`, with both locks free and no `vibe-dev*`
+container, volume or network on the host at the start. Both runs were
+keyless and started no node; the only containers were `sleep`s on the init
+image. In the excerpts the session label is written `<session>` and the lock
+directory `$VIBE_DEVNET_DIR`; each run's script is summarised on its first
+line.
+
+| # | Time (UTC) | Run | Slot | File | Result |
+|---|---|---|---|---|---|
+| 1 | 18:07:36 to 18:08:06 | `compose run -d` of the `probe` service, so its project has a container, a volume (`_env`) and a network (`_default`), all three labelled with the project; then it waits until a short run's container has come and gone | long | `run-fu3-long.log` | its container stayed `running` from 18:07:45 with 0 restarts, and its volume and network stayed, through run 2; the teardown printed `79 untagged vibe-devnet-* images on the host (not pruned): vibe-devnet-vibe-node 12, vibe-devnet-tests 23, vibe-devnet-init 44`; exit 0 |
+| 2 | 18:07:52 to 18:08:05 | while run 1 held its objects: `rm -f`, `stop`, `kill`, `-D container kill <ID prefix>`, `--log-level=info container rm -f <8-digit ID prefix>`, `volume rm`, `network rm` and `network disconnect` of run 1's objects, `stop` of a missing container, `--context default ps`, `compose --env-file /dev/null ps`; then `stop`, `rm`, `kill`, `container rm -f <ID prefix>`, `volume rm` and `network rm` of its own objects | short | `run-fu3-short.log` | each of the first eleven refused with exit 3, naming the object and its project (or that it does not exist), or the option; the digest of every container (ID and state), volume and network not of the short project was `2a10d25e6dfe73fc` before and after; each of its own six passed (exit 0) and left none of its objects; exit 0 |
+
+What it shows:
+
+1. **A short run cannot touch another run's objects.** Every removal or
+   control of the long run's container, volume and network was refused by
+   the wrapper before docker saw it, by name and by ID prefix, with docker's
+   allowlisted options in front. The wrapper read the owner from docker's
+   own label (`com.docker.compose.project`) through `inspect`, which is why
+   the ID prefixes resolved to the long run's project. The long run saw its
+   container still running, unrestarted, with its volume and network in
+   place; nothing outside the short project changed (the digest).
+2. **The run's own objects still go.** The container from `compose run`
+   (labelled by compose), the container from a plain `docker run` (named
+   and now labelled by the wrapper), the project's volume and its network
+   were stopped, killed and removed, by name and by ID prefix.
+3. **Options off the allowlist are refused**, docker's (`--context`) and
+   compose's (`--env-file`), naming the option.
+4. **The dangling count is read-only.** 80 untagged images were on the host
+   before and after the runs. 79 are counted: they carry a `vibe-devnet-*`
+   compose project and one of the five services that build the three
+   repositories. The 80th has no compose labels, only a revision label with
+   the cardano-node commit (the one the toolbox image carries), so nothing
+   on it says it was one of the tree's builds, and it is not counted. Nothing was
+   pruned or removed. Before the runs a read-only listing had shown the
+   same split (12, 23 and 44 per repository), and that the revision label
+   alone cannot tell the tree's builds apart: the init images inherit the
+   toolbox image's.
+5. **Nothing was left behind.** After both runs no `vibe-dev*` container,
+   volume or network was on the host, and both `HOLDER` files were empty.
+
+The other restricted commands (`restart`, `pause`, `unpause`, `start`,
+`update`, `rename`, `exec`, `attach`, `cp`, `network connect`), unlabelled
+objects, every allowlisted option form, every docker call of the documented
+short-run examples, and the absence of the count in a short teardown are
+covered without Docker by
+`tests/conformance/devnet_lock/test_short_slot_own_project.py`. So is the
+one rule added after these runs, in the self-review: a `rename` of the run's
+own container must keep the `<project>-` prefix, or the container would
+leave the teardown's sweep (which goes by name). It only refuses more, so it
+made no new live run.
