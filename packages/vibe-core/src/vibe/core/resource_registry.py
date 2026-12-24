@@ -85,8 +85,13 @@ is the registry's own locked sections and the acquire and release of a
 do. So a linked failure can no longer leave such a lock held (#208's open
 question 39). Under ``mask`` a *blocking* Haskell operation is still
 interruptible; here only a :class:`MaskedLock` acquire that has to wait is,
-polling every :data:`_ACQUIRE_POLL_S`. Everything else is unmasked, as
-before: allocation (Haskell's ``allocate`` runs masked), STM commits (an
+polling every :data:`_ACQUIRE_POLL_S`. :meth:`ResourceRegistry.allocate`
+runs ``alloc`` and the registration masked, as ``allocateEither`` does
+(``mask_``, RR:1118-1153), so a throw lands either before the resource is made
+or after it is registered, never in between, where nothing would free it
+(m7.8.16b part c); like Haskell's, ``alloc`` must therefore be fast or block
+only in an interruptible wait. Everything else is unmasked, as before: STM
+commits (an
 exception can land between two TVar writes of ``vibe.core.stm.atomically``,
 so state left by an interrupted owner must not be persisted on the way out)
 and signal handlers (a handler that raises, such as SIGINT's default, can
@@ -987,7 +992,9 @@ class ResourceRegistry(Protocol):
         ouroboros-consensus ignores it, e.g. ``allocate registry (const
         allocater) finalizer`` at STM.hs:185). If the registry closed while
         ``alloc`` ran, ``free`` runs at once and :class:`RegistryClosedException`
-        is raised (RR:1096-1153).
+        is raised (RR:1096-1153). ``alloc`` runs with ``throwTo`` to this
+        thread masked, as in Haskell: it must be fast, or wait only in an
+        interruptible operation such as a :class:`MaskedLock` acquire.
         """
         ...
 
@@ -1118,21 +1125,27 @@ class _Registry:
     def _allocate_with[R](
         self, context: Context, alloc: Callable[[int], R], free: Callable[[R], object]
     ) -> tuple[ResourceKey, R]:
-        """``allocateEither`` (RR:1109-1153)."""
+        """``allocateEither`` (RR:1109-1153).
+
+        ``alloc``, the registration and the free after a close run under
+        ``mask_`` (RR:1127): a throw to this thread waits until the resource
+        is registered (or freed), then lands as the mask ends.
+        """
         self._ensure_known_thread(context)
         with self._lock.masked():
             if self._closed is not None:
                 self._throw_registry_closed(context)
             key = self._next_key
             self._next_key += 1
-        a = alloc(key)
-        with self._lock.masked():
-            inserted = self._closed is None
-            if inserted:
-                self._resources[key] = _Resource(context, lambda: free(a))
-        if not inserted:
-            free(a)
-            self._throw_registry_closed(context)
+        with _MASK:
+            a = alloc(key)
+            with self._lock.masked():
+                inserted = self._closed is None
+                if inserted:
+                    self._resources[key] = _Resource(context, lambda: free(a))
+            if not inserted:
+                free(a)
+                self._throw_registry_closed(context)
         return ResourceKey(key), a
 
     def allocate[R](

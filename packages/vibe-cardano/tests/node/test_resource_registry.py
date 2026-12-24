@@ -653,6 +653,115 @@ def test_registry_lock_survives_a_linked_failure_at_any_point(seed: int) -> None
     assert worst < EXIT_BOUND_S
 
 
+_ALLOCATE_LEAK_PROGRAM = """
+    import os, random, sys, threading, time
+    from vibe.core.resource_registry import ExceptionInLinkedThread, with_registry
+
+    rng = random.Random({seed})
+    live = set()  # resources made and not yet freed
+    serial = [0]
+
+    def watchdog(deadline):
+        while time.monotonic() < deadline[0]:
+            time.sleep(0.05)
+        print("HUNG", file=sys.stderr, flush=True)
+        os._exit(3)
+
+    deadline = [time.monotonic() + 60]
+    threading.Thread(target=watchdog, args=(deadline,), daemon=True).start()
+
+    def crash(delay):
+        time.sleep(delay)
+        raise ZeroDivisionError("boom")
+
+    def make(_rid):
+        serial[0] += 1
+        r = serial[0]
+        live.add(r)  # made: from here on only its free may drop it
+        for _ in range(200):  # bytecodes: a throw can land in here, unmasked
+            pass
+        return r
+
+    leaked = 0
+    for run in range({runs}):
+        deadline[0] = time.monotonic() + 5
+        try:
+            with with_registry() as registry:
+                registry.fork_linked_thread("crasher", lambda d=rng.uniform(0, 0.004): crash(d))
+                while True:
+                    registry.allocate(make, live.discard)
+        except ExceptionInLinkedThread:
+            pass
+        leaked += len(live)
+        live.clear()
+    deadline[0] = time.monotonic() + 5
+    print(f"LEAKED {{leaked}}", flush=True)
+"""
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_allocate_never_leaks_a_resource_under_a_linked_failure(seed: int) -> None:
+    """``allocateEither`` runs ``alloc`` and the registration under ``mask_`` (RR:1109-1153).
+
+    The owner allocates in a tight loop while a linked thread fails at a
+    random moment; 150 runs per seed. A throw cannot land inside ``alloc`` or
+    between ``alloc`` and the registration, so every resource made is
+    registered and freed when the registry closes: none leaks. Unmasked
+    (before m7.8.16b part c), the failure could land after the resource was
+    made and before it was registered, and nothing would ever free it.
+    """
+    result = _run(_ALLOCATE_LEAK_PROGRAM.format(seed=seed, runs=150))
+    assert "HUNG" not in result.stderr, result.stderr
+    assert result.stdout.strip() == "LEAKED 0", (result.stdout, result.stderr)
+
+
+_THROW_DURING_ALLOC_PROGRAM = """
+    import threading, time
+    from vibe.core.resource_registry import _throw_to, with_registry
+
+    class Stop(BaseException):
+        pass
+
+    me = threading.get_ident()
+    inside, thrown = threading.Event(), threading.Event()
+    freed = []
+
+    def alloc(_rid):
+        inside.set()
+        assert thrown.wait(5)  # the throw is pending while alloc runs
+        time.sleep(0.05)
+        return "res"
+
+    def thrower():
+        inside.wait()
+        _throw_to(me, Stop())
+        thrown.set()
+
+    threading.Thread(target=thrower, daemon=True).start()
+    with with_registry() as registry:
+        try:
+            registry.allocate(alloc, freed.append)
+            print("NOT-DELIVERED", flush=True)
+        except Stop:
+            print("DELIVERED", len(registry._resources), flush=True)
+    print("FREED", freed, flush=True)
+"""
+
+
+def test_a_throw_during_alloc_lands_once_the_resource_is_registered() -> None:
+    """``mask_`` around ``alloc`` and the registration (RR:1127): the throw waits for both.
+
+    The throw arrives while ``alloc`` runs. It lands as ``allocate``
+    returns, with the resource already registered, so closing the registry
+    frees it; nothing is made and lost.
+    """
+    result = _run(_THROW_DURING_ALLOC_PROGRAM)
+    assert result.stdout.split("\n")[:2] == ["DELIVERED 1", "FREED ['res']"], (
+        result.stdout,
+        result.stderr,
+    )
+
+
 _SWALLOWED_THROW_PROGRAM = """
     import sys, threading, time, weakref
     from vibe.core.resource_registry import ExceptionInLinkedThread, _throw_to
