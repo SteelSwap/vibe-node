@@ -248,8 +248,9 @@ options (`docker -D rmi ...`, `docker compose -f F -p P up --scale
 x=2`, compose's hidden, deprecated `--workdir DIR` included, which also
 counts for the build and project checks). `compose down` (`-v`, `--remove-orphans`) and `docker rm`/`container
 rm` of the run's own containers still work, as do image reads. Compose runs only as the run's own
-project: a `-p` or `COMPOSE_PROJECT_NAME` naming another is refused, so a
-short run cannot reach the long slot's devnet. A `docker run`/`create`
+project (or a sub-project of it, below): a `-p` or `COMPOSE_PROJECT_NAME`
+naming another is refused, so a short run cannot reach the long slot's
+devnet. A `docker run`/`create`
 container is named `<project>-run-...` (a `--name` must start with
 `<project>-`) and labelled `com.docker.compose.project=<project>`, so even a
 detached one is removed by the teardown's sweep instead of outliving the
@@ -296,7 +297,8 @@ the wrapper and expect each to pass.
 controls only its own compose project's containers, volumes and networks.
 These commands pass only when every object they name carries docker
 compose's own label `com.docker.compose.project=<the run's project>`
-(`$PROJECT`, which `host-run.sh` gives the command, `vibe-devshort-...`):
+(`VIBE_SHORT_SLOT_PROJECT`, which `host-run.sh` gives the command,
+`vibe-devshort-...`, or a sub-project of it; see "The run's project" below):
 
 | Kind | Commands (and their `docker container ...` forms) | Why |
 |---|---|---|
@@ -320,8 +322,8 @@ down`/`rm`/`stop`/`kill` of the run's own project work as before, and
 compose with another project's `-p` stays refused. Read-only commands
 (`ps`, `logs`, `inspect`, `volume ls`, `network ls`) are not restricted.
 Because `docker rm -f` of a container that is already gone is now refused
-instead of a silent success, a short script should remove only what it
-knows exists.
+(exit 3) instead of a silent success, a short script should remove only what
+it knows exists. Elder, 2026-12-24: accepted as it is, failing closed.
 
 The wrapper finds the objects as docker's own flag parser does: `--opt=V`
 carries its value, and in a cluster of short options such as `-itu V` the
@@ -352,23 +354,100 @@ Two more rules came from the adversarial review:
   `--context` made lasting. `context ls`, `inspect`, `show` and `export`
   pass.
 
+**What a short run creates** (follow-ups part 4). The teardown's sweep
+removes the slot's containers, volumes and networks by name (`^vibe-devshort-`),
+so every object a short run creates must carry the run's prefix, or it
+outlives the run. Containers already did (`<project>-run-...`, above);
+compose names its own objects `<project>_<name>` and `<project>-<service>-N`.
+The wrapper now holds the other ways to create one to the same rule:
+
+| Command | Rule |
+|---|---|
+| `docker volume create NAME`, `network create NAME` | `NAME` (or a volume's hidden `--name`) starts with `<project>-` or `<project>_`; another is refused, naming it |
+| `docker volume create` with no name | named `<project>-vol-<pid>-<n>` by the wrapper |
+| `docker network create` with no name | refused (docker needs one too) |
+| both | `--label com.docker.compose.project=<project>` stamped as the last option (before a `--` that ends them), so it wins over a `--label` of the command; a `--label` naming another project is refused |
+| `docker run`/`create` `-v NAME:PATH`, `--volume`, `--mount type=volume,source=NAME` (type volume is docker's default) | if no volume `NAME` exists, docker would make it: `NAME` must start with `<project>-` or `<project>_`; an existing volume, a bind mount (a source with a `/`, or starting with `.`) and an anonymous volume (no source) pass |
+
+An unnamed volume is named rather than refused: docker gives it a random
+64-hex name, which no name sweep can tell from another run's, while
+`<project>-vol-...` is swept like every other object of the run, and a
+script that reads the name `volume create` prints keeps working. The label
+lets the run remove its volume or network again (the own-project rule
+above). A volume that `docker
+run` creates has no label (docker makes it), so the run cannot `volume rm`
+it, but the sweep still removes it. `volume create` and `network create`
+take docker 28's options; one positional is the name, so an unknown option
+is refused (it might take the name as its value). The `-v` and `--mount`
+check scans every argument, the container's own command included (as the
+`--name` and `--label` checks do), so it errs on refusing: a command
+argument after a `-v` that looks like `NAME:PATH` is checked too. The
+Docker-free tests run a short run that creates one of each and check that
+its teardown leaves no object behind.
+
+**The run's project and the docker client settings** (follow-ups part 4).
+The wrapper takes the run's project from `VIBE_SHORT_SLOT_PROJECT`, a
+variable of its own that `host-run.sh` sets read-only and exports for the
+short slot only, and that no script sets. It no longer reads `PROJECT` at
+all: scripts change it (`tipmon-check.sh` with `TIPMON_SUFFIX` sets
+`PROJECT=$PROJECT-<suffix>`), and a script that set it to another run's
+project by mistake would have moved every check there. `COMPOSE_PROJECT_NAME`
+is read only as compose reads it, as the project of a compose command with
+no `-p`, and checked like a `-p`. A **sub-project**, `<project>-<suffix>`,
+is the run's own: its names start with `<project>-`, so the sweep removes
+them, and no other run's project starts so (one short run at a time; long
+runs are `vibe-devnet-*`). That keeps `tipmon-check.sh`'s suffix working in
+the short slot: compose runs as `<project>-p`, and the run can stop, pause
+and disconnect that project's containers. Bash does not pass the read-only
+mark to child processes, so a script could still assign the variable; none
+does.
+
+`host-run.sh` also records, as the slot starts, `DOCKER_HOST`,
+`DOCKER_CONTEXT` and `DOCKER_CONFIG`, each as `set:<value>` or `unset`, in
+`VIBE_SHORT_SLOT_DOCKER_HOST`, `..._CONTEXT` and `..._CONFIG`. These are the
+environment forms of the refused `--host`, `--context` and `--config`.
+Every wrapper call compares the three with the record and refuses (exit 3)
+if any differs: set where it was unset, unset where it was set (an empty
+value counts as set), or another value. The message names the variable and
+says "is set, and was unset when the slot started", "is unset, and was set
+when the slot started" or "differs from the slot's", never a value, which
+could carry a host or a path. A missing record is refused too (the wrapper
+runs only under `devnet-run`). Other variables docker and compose read
+(`DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH`, `DOCKER_API_VERSION`,
+`COMPOSE_FILE`, `COMPOSE_PROFILES` and the like) are not recorded.
+
 **What the wrapper keeps, and its limits.** `compose down --rmi` stays
 refused; scaling through a compose file's own `scale:`/`replicas:` is
 accepted (only `compose scale` and `--scale` are refused). The wrapper stops
-accidental builds and escapes; it is not a sandbox. Out of its scope: a
-direct path to the real docker (`VIBE_DEVNET_REAL_DOCKER`, or an absolute
-path); the environment it trusts, which a command could change (`PROJECT`,
-`COMPOSE_PROJECT_NAME`, `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`:
-the environment forms of the refused options); another run's object named
-only inside a `docker run` option (`-v VOLUME:...`, `--network`,
-`--volumes-from`, `--pid container:...`) or a compose file that `compose up`
-uses (a volume or network whose `name:` is another run's can be mounted or
-joined, though no longer removed); a `com.docker.compose.project`
-label that `docker volume create` or `network create` sets; and between the
-wrapper's `inspect` and the command, an object of the same name or ID
-prefix replacing the one it checked. A `docker run`/`create` cannot claim
-another project: the wrapper's own `--label` comes last in docker's
-reading, after any `--label-file`.
+accidental builds and escapes; it is not a sandbox. Out of its scope:
+
+- a direct path to the real docker (`VIBE_DEVNET_REAL_DOCKER`, or an
+  absolute path), and a script that assigns `VIBE_SHORT_SLOT_*` itself;
+- *another run's objects reached through options* (Elder, 2026-12-24:
+  stays a documented limit): a `docker run`/`create` option that names an
+  existing object of another run (`-v OTHER:...`, `--mount source=OTHER`,
+  `--network OTHER`, `--pid`/`--ipc`/`--network container:X`,
+  `--volumes-from X`), `network create --config-from X`, and a compose file
+  whose `up` names another run's object (a volume or network whose `name:`
+  is another run's can be mounted or joined, though not removed);
+- *objects a compose file names itself*: a top-level volume or network with
+  a `name:` outside `<project>_` is created under that name, which the sweep
+  does not match (the repo's compose file names none, so all of its objects
+  are `<project>_...`), and a named volume that `compose run -v NAME:PATH`
+  would create is not checked;
+- *daemon-wide commands* (Elder, 2026-12-24: stay limits): plugin writes
+  (`plugin install`, `enable`, `disable`, `rm`, `set`, `upgrade`, `push`),
+  swarm, `service`, `node`, `secret`, `config` and `stack`, `system
+  dial-stdio`, `checkpoint create`, and CLI plugins run as `docker <name>`;
+- *exec's options* (Elder, 2026-12-24: accepted): the list of `exec`'s
+  options is docker 28's, and an option not on it is refused (fail closed),
+  so a newer docker's new `exec` option needs adding first;
+- between the wrapper's `inspect` and the command, an object of the same
+  name or ID prefix replacing the one it checked.
+
+A `docker run`/`create` cannot claim another project: the wrapper's own
+`--label` comes last in docker's reading, after any `--label-file`, and a
+`--label` naming another project is refused.
 
 **Image tags and `--require-image-commit`.** Three images are built from the
 repo's own tree: `vibe-devnet-vibe-node` and `vibe-devnet-tests` (the compose

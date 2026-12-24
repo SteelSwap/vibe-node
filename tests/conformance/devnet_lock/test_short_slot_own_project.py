@@ -32,12 +32,7 @@ P = ["-p", OWN]
 
 
 def shim(host: Host, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-    e = host.env(
-        VIBE_DEVNET_REAL_DOCKER=str(host.bin / "docker"),
-        PROJECT=OWN,
-        COMPOSE_PROJECT_NAME=OWN,
-    )
-    e.update(env)
+    e = host.short_env(OWN, **env)
     return subprocess.run(["bash", str(SHIM), *args], env=e, capture_output=True, text=True)
 
 

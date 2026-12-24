@@ -367,11 +367,7 @@ def test_short_slot_fails_fast_without_the_pinned_image(host: Host):
 
 
 def shim(host: Host, *args: str) -> subprocess.CompletedProcess[str]:
-    env = host.env(
-        VIBE_DEVNET_REAL_DOCKER=str(host.bin / "docker"),
-        PROJECT="vibe-devshort-x",
-        COMPOSE_PROJECT_NAME="vibe-devshort-x",
-    )
+    env = host.short_env("vibe-devshort-x")
     return subprocess.run(["bash", str(SHIM), *args], env=env, capture_output=True, text=True)
 
 
@@ -901,12 +897,7 @@ def test_devnet_run_preflight_needs_a_tree_that_has_it(tmp_path: Path):
 
 
 def project_shim(host: Host, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-    e = host.env(
-        VIBE_DEVNET_REAL_DOCKER=str(host.bin / "docker"),
-        PROJECT="vibe-devshort-x",
-        COMPOSE_PROJECT_NAME="vibe-devshort-x",
-    )
-    e.update(env)
+    e = host.short_env("vibe-devshort-x", **env)
     return subprocess.run(["bash", str(SHIM), *args], env=e, capture_output=True, text=True)
 
 

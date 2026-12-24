@@ -41,7 +41,12 @@ with stubs first on PATH:
   top-level volumes from ``compose-volumes.json`` ([key, name, external]
   each, a null name printed without one; by default the project's own
   ``<project>_env``), as compose prints them, with a decoy ``name:`` label
-  under each, and ``compose config --volumes`` their keys.
+  under each, and ``compose config --volumes`` their keys. ``volume create``
+  and ``network create`` make the object under its name (a volume with none
+  gets a random one, as docker gives it), labelled with the last ``--label
+  com.docker.compose.project=P``; ``run``/``create`` make the named volume
+  of each ``-v NAME:PATH`` or ``--mount`` (type volume) ``source=NAME`` that
+  does not exist yet, unlabelled, as docker does (follow-ups part 4).
   docker's own options before the subcommand (``-D``, ``--debug``, ``-l X``,
   ``--log-level=X``) are recorded and skipped.
 * ``ssh`` records its argv and how many bytes it read (for ``devnet-run``).
@@ -80,6 +85,8 @@ LEGACY_HOST_RUN = RECORDED / "host-run.m7.0.6.sh"
 LEGACY_DEVNET_RUN = RECORDED / "devnet-run.m7.0.6"
 ORACLE_ID = "sha256:" + "ab" * 32
 ORACLE_IMAGE = "vibe-node/haskell-oracle:11.2.4"
+# The docker client settings host-run.sh records for the short slot.
+DOCKER_VARS = ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG")
 
 DOCKER = r"""
 import datetime, fcntl, hashlib, json, os, re, sys, time
@@ -305,6 +312,42 @@ def compose(args):
     elif sub == "logs":
         print("stub logs")
 
+# The options of volume and network create that take a value.
+CREATE_VALUED = {
+    "-d", "--driver", "--label", "-o", "--opt", "--name", "--scope", "--subnet", "--gateway",
+    "--ip-range", "--ipam-driver", "--ipam-opt", "--aux-address", "--config-from",
+}
+
+def auto_volumes(args):
+    # docker run/create makes a named volume of -v NAME:PATH or --mount
+    # (type volume, the default) source=NAME that does not exist, unlabelled.
+    specs, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-v", "--volume", "--mount") and i + 1 < len(args):
+            specs.append((a, args[i + 1]))
+            i += 2
+            continue
+        if a.startswith("--volume="):
+            specs.append(("-v", a.partition("=")[2]))
+        elif a.startswith("--mount="):
+            specs.append(("--mount", a.partition("=")[2]))
+        i += 1
+    for flag, spec in specs:
+        if flag == "--mount":
+            f = dict(p.strip('"').split("=", 1) for p in spec.split(",") if "=" in p)
+            if f.get("type", "volume") != "volume":
+                continue
+            src = f.get("source") or f.get("src")
+        else:
+            parts = spec.split(":")
+            src = parts[0] if len(parts) > 1 else None
+            if src and ("/" in src or src.startswith(".")):
+                src = None
+        if src and src not in names("volumes"):
+            put("volumes", names("volumes") + [src])
+            label_object("volumes", src, None)
+
 # docker's own options before the subcommand (the short slot allows these).
 while argv and argv[0] in ("-D", "--debug", "-l", "--log-level") or (
     argv and argv[0].startswith(("--log-level=", "-l"))
@@ -379,13 +422,44 @@ elif cmd == "image" and argv[1] == "rm":
     if missing:
         print(f"Error: No such image: {missing[0]}", file=sys.stderr)
         sys.exit(1)
+elif cmd in ("volume", "network") and argv[1:2] == ["create"]:
+    # A name (positional or the volume's hidden --name), else a random one as
+    # docker gives an unnamed volume; the last project label wins.
+    kind, rest, pos, name, labels, i, end = cmd + "s", argv[2:], [], None, [], 0, False
+    while i < len(rest):
+        a = rest[i]
+        if not end and a == "--":
+            end = True
+        elif not end and a.startswith("-"):
+            key, eq, val = a.partition("=")
+            if key in CREATE_VALUED and not eq:
+                i += 1
+                val = rest[i]
+            if key == "--name":
+                name = val
+            elif key == "--label":
+                labels.append(val)
+        else:
+            pos.append(a)
+        i += 1
+    name = name or (pos[-1] if pos else hashlib.sha256(str(time.time_ns()).encode()).hexdigest())
+    if cmd == "network" and name in names(kind):
+        print(f"Error response from daemon: network with name {name} already exists", file=sys.stderr)
+        sys.exit(1)
+    if name not in names(kind):
+        put(kind, names(kind) + [name])
+        marks = [v for v in labels if v.startswith(PROJECT_LABEL + "=")]
+        label_object(kind, name, marks[-1].partition("=")[2] if marks else None)
+    print(name)
 elif cmd == "compose":
     compose(argv[1:])
-elif cmd in ("run", "create") and "--name" in argv and ("-d" in argv or cmd == "create"):
-    name = argv[argv.index("--name") + 1]
-    put("containers", names("containers") + [name])
-    marks = [a for a in argv if a.startswith(PROJECT_LABEL + "=")]
-    label_object("containers", name, marks[-1].partition("=")[2] if marks else None)
+elif cmd in ("run", "create"):
+    auto_volumes(argv[1:])
+    if "--name" in argv and ("-d" in argv or cmd == "create"):
+        name = argv[argv.index("--name") + 1]
+        put("containers", names("containers") + [name])
+        marks = [a for a in argv if a.startswith(PROJECT_LABEL + "=")]
+        label_object("containers", name, marks[-1].partition("=")[2] if marks else None)
 """
 
 SSH = r"""
@@ -655,7 +729,11 @@ class Host:
         return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
 
     def env(self, **extra: str) -> dict[str, str]:
-        env = {k: v for k, v in os.environ.items() if not k.startswith("VIBE_DEVNET_")}
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("VIBE_DEVNET_", "VIBE_SHORT_SLOT_")) and k not in DOCKER_VARS
+        }
         path = f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}"
         if self.probes is not None:
             path = f"{self.probes}{os.pathsep}{path}"
@@ -669,6 +747,29 @@ class Host:
         )
         env.update(extra)
         return env
+
+    def short_env(self, project: str, **extra: str | None) -> dict[str, str]:
+        """The environment host-run.sh gives a short-slot command, for calling
+        the wrapper directly: the real docker, ``PROJECT`` and
+        ``COMPOSE_PROJECT_NAME``, the wrapper's own ``VIBE_SHORT_SLOT_PROJECT``
+        and the record of ``DOCKER_HOST``, ``DOCKER_CONTEXT`` and
+        ``DOCKER_CONFIG`` (``set:VALUE`` or ``unset``) as they are here. Then
+        ``extra``, applied after the record (None: unset the variable).
+        """
+        e = self.env(
+            VIBE_DEVNET_REAL_DOCKER=str(self.bin / "docker"),
+            PROJECT=project,
+            COMPOSE_PROJECT_NAME=project,
+            VIBE_SHORT_SLOT_PROJECT=project,
+        )
+        for v in DOCKER_VARS:
+            e[f"VIBE_SHORT_SLOT_{v}"] = f"set:{e[v]}" if v in e else "unset"
+        for k, v in extra.items():
+            if v is None:
+                e.pop(k, None)
+            else:
+                e[k] = v
+        return e
 
     # -- runs --------------------------------------------------------------
     def slot_dir(self, slot: str) -> Path:

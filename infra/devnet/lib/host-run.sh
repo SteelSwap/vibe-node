@@ -44,6 +44,11 @@
 # exclusive run takes the long lock, then the short lock, always in that
 # order, and sweeps both. The short slot runs its command under a hard
 # timeout and never builds or pulls an image (lib/short-slot-bin/docker).
+# For that docker it exports the run's project as VIBE_SHORT_SLOT_PROJECT
+# and the slot's DOCKER_HOST, DOCKER_CONTEXT and DOCKER_CONFIG, as they are
+# when the slot starts, as VIBE_SHORT_SLOT_DOCKER_* ("set:VALUE" or "unset");
+# a volume or network a short run creates carries the run's prefix, so the
+# sweep below removes it (follow-ups part 4).
 #
 # Lock descriptors (m7.0.6b follow-ups): fd 9 holds the long lock, fd 7 the
 # short lock, and fd 8 a slot's QUEUE.lock while a queue edit runs. Only this
@@ -207,6 +212,17 @@ if [ "$SLOT" = short ]; then
     [ "$want" -le "$SHORT_MAX" ] \
         || refuse "--duration $DURATION is over the short slot's limit of ${SHORT_MAX}s; use the long slot"
     command -v timeout >/dev/null || refuse "timeout(1) is not installed on this host; the short slot needs it"
+    # The short-slot docker's own variables (follow-ups part 4): the run's
+    # project, which it never takes from PROJECT or COMPOSE_PROJECT_NAME (a
+    # script may change those, as tipmon-check.sh does), and the docker
+    # client settings as the slot starts, "set:VALUE" or "unset", which it
+    # holds every docker call of the command to. Read-only here; bash cannot
+    # pass that on, so no script in the repo sets a VIBE_SHORT_SLOT_* name.
+    recorded() { if [ -n "$1" ]; then echo "$1"; else echo unset; fi; }
+    readonly VIBE_SHORT_SLOT_PROJECT="$PROJECT"
+    readonly VIBE_SHORT_SLOT_DOCKER_HOST="$(recorded "${DOCKER_HOST+set:$DOCKER_HOST}")"
+    readonly VIBE_SHORT_SLOT_DOCKER_CONTEXT="$(recorded "${DOCKER_CONTEXT+set:$DOCKER_CONTEXT}")"
+    readonly VIBE_SHORT_SLOT_DOCKER_CONFIG="$(recorded "${DOCKER_CONFIG+set:$DOCKER_CONFIG}")"
 else
     case "$PROJECT" in "$LONG_PREFIX"*) ;; *) refuse "project $PROJECT must start with $LONG_PREFIX" ;; esac
 fi
@@ -633,6 +649,7 @@ fi
 VIBE_DEVNET_REAL_DOCKER="$(command -v docker)"
 VIBE_DEVNET_REPO_IMAGES="$REPO_IMAGES"
 export VIBE_DEVNET_SLOT="$SLOT" VIBE_DEVNET_REAL_DOCKER VIBE_DEVNET_REQUIRE_IMAGE_COMMIT="$REQUIRE" VIBE_DEVNET_REPO_IMAGES
+export VIBE_SHORT_SLOT_PROJECT VIBE_SHORT_SLOT_DOCKER_HOST VIBE_SHORT_SLOT_DOCKER_CONTEXT VIBE_SHORT_SLOT_DOCKER_CONFIG
 echo "devnet-run: short slot: limit ${SHORT_MAX}s (KILL ${SHORT_GRACE}s after TERM); images already on the host only"
 started=$SECONDS
 set -m
