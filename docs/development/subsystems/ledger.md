@@ -2447,7 +2447,15 @@ The one large-case flush-in-flight run per tree spreads 5.8-18 s in both trees, 
 
 Open questions (continuing from 38):
 
-* **39. The same `with` hazard exists wherever an asynchronous exception can land.** The
+* **39. The same `with` hazard exists wherever an asynchronous exception can land.**
+  **Superseded (m7.8.16b part b, VNODE-660, 2026-12-24):** the store's `_lock`,
+  `_maint_lock` and scan locks are now `MaskedLock` locks (part a, VNODE-641: the
+  registry's mask). Their acquire and release are masked and their body is not, as
+  `withMVar` and `RAWLock.withWriteAccess` are, so a linked failure or a cancel can no
+  longer leave one held, on the owner's tip path or on a worker. See the record below the
+  original text.
+
+  *The original record:* the
   registry owner receives `ExceptionInLinkedThread` there: the node's main thread, which
   flushes. A landing just after any `with self._lock:` in the store's tip path leaves the
   lock held by the owner. `_lock` is re-entrant, so the owner's own `close` still works,
@@ -2458,6 +2466,96 @@ Open questions (continuing from 38):
   *Decided (2026-12-24): accepted and recorded here for #208; the registry-wide fix,
   linked-failure delivery masked around lock acquire and release as Haskell's `bracket`
   and `mask` do, is VNODE-641 (M7.8.16b, the #177 lane).*
+
+  *The part b record (VNODE-660).* Haskell's choice is the default. ouroboros-consensus
+  guards LedgerDB and ChainDB state with `RAWLock.withReadAccess` and `withWriteAccess`:
+  a `bracket` and a `generalBracket`, so the acquire and the release are masked and the
+  body runs unmasked (RAWLock.hs:161-165, 189-198 at the parent of 9913ef54b;
+  `implGarbageCollect`, LedgerDB/V2.hs:353, `openStateRef`, V2.hs:614-619,
+  `implForkerCommit`, V2/Forker.hs:161, and `copyToImmutableDB`,
+  ChainDB/Impl/Background.hs:171, at 88ae3dbc). Only `atomically` cannot be cut. So:
+
+  | Section | Kind | Why |
+  |---|---|---|
+  | Point reads, a scan's statements, loads, builds, the flush's writes, the maintenance step's checkpoints | `with lock:` (body unmasked) | Haskell's bodies are ordinary IO; each already undoes itself on an exception (`ROLLBACK`, the redo pattern) |
+  | The flush's `COMMIT` and its move of the anchors | `with lock.masked():` | the in-memory switch is `atomically` in Haskell (the changelog's in `flushLedgerDB`, V1.hs:481-494 at 48e3c4c0d4^; the forker's in `implForkerCommit`). The store commits first, so the commit joins it |
+  | A scan connection's lease-out (the pool's pop and its `ReaderLease`, `_lease`) and its hand-back (`_release`) | `with lock.masked():` | `bracket`'s acquire and release run masked (`withStateRef`, V2.hs:623-633) |
+  | The maintenance step's re-arm and completion; one connection's close in `_close_readers` | `with lock.masked():` | several fields (and the automatic checkpoint) that must change together, as a `TVar` update does |
+
+  A masked body holds only attribute and dict updates and C calls that cannot be
+  interrupted anyway, so it adds only its few bytecodes to an exit. The longest is the
+  anchors' move after a large flush: 0.006 ms after 20 keys, 22 ms after 200,000.
+
+  *Re-entrancy.* `_lock` is re-entered throughout (a view's read takes it, then the
+  lineage's lookup and the anchor read take it again), so it is `MaskedLock(reentrant=True)`
+  (the store's `_StoreLock`). Scan locks too: a lease finalised on the thread that steps its
+  scan releases at once. `_maint_lock` is never re-entered; it is a `_StoreLock` only for
+  `run_maintenance`'s refusal to start under a store lock, which needs an owner probe.
+
+  *Lock order, unchanged:* `_lock` -> `_maint_lock` (`_stop_maintenance`, from `close`
+  and a fresh load's swap); `_lock` -> a scan lock (`_drain_released`, a scan's error path,
+  `_close_readers`). `maintain` takes `_maint_lock` and `_lock` one at a time. `_fetch` and
+  `_read_parallel`'s statements take a scan lock alone. A lease finaliser only tries a scan
+  lock and then `_lock`, never waiting (`_release_nowait`). These are the store's only bare
+  acquires: `MaskedLock` has no no-wait acquire, so they keep follow-up 5's count
+  restoration. Masked sections nest only `_lock` inside `_lock`. `_Wake` keeps its bare
+  `threading.Lock`: it is a flag with no body, released by any thread.
+
+  *Interruptible waits.* A `MaskedLock` acquire that has to wait ends with the failure and
+  without the lock. Three callers wait inside cleanup and were changed to cope. A scan's
+  hand-back that is interrupted queues the connection in `_released`, and the next holder
+  of `_lock` gives it back. A `close` interrupted while it waits for a step is finished by
+  the next `close` (the registry's release of the store); before, the second returned at
+  once and left the writer open. And `_close_readers` closes one connection per masked
+  step. `_release_held` (follow-up 5's undo of a lock left held) is gone from the loop's
+  exit and the step's unwind: nothing can leave one held now.
+
+  *Tests* (`test_state_store_masked_locks.py`, failing first on bfd6004f):
+
+  * The acceptance, `test_a_linked_failure_at_any_point_of_a_store_lock_never_strands_it`
+    (seeds 1-3, 150 runs each, in a subprocess, `_store_lock_stress.py`). Each run is S6's
+    recipe with a backlog pending behind a pinned scan, so the loop steps every few ms. A
+    linked reader loops too, and the owner (main thread or worker) loops over tip-path
+    work. Then a linked thread fails: at random points of every lock (`loop`), while the
+    owner waits for a held `_lock` (`wait-lock`) or scan lock (`wait-scan`), while the loop
+    waits for a held `_maint_lock` (`wait-maint`), and while the owner's `close` waits for
+    a step (`close-waits`). Every run must end with `ExceptionInLinkedThread` within 2 s,
+    with every lock free, no driver and the store closed; the last exits 1. Before, every
+    seed and every phase run alone failed within its first two runs. The failures were
+    hangs, a lock or a maintenance driver left behind (a worker stuck in a wait that
+    could not be interrupted), the writer left open, or
+    `OperationalError('cannot rollback - no transaction is active')` in place of the
+    linked failure. After: 450 of 450, worst 0.004-0.064 s (`loop`), 0.05-0.11 s (waits
+    on `_lock`, `_maint_lock`, `close`), 0.28 s (`wait-scan`, whose release waits out a
+    0.3 s holder).
+  * `test_a_linked_failure_during_a_flush_commit_arrives_after_the_anchors_move`: the
+    failure is deferred, the anchors move, the new version reads. Before, it landed inside.
+  * `test_a_scan_whose_hand_back_is_interrupted_queues_its_connection`: the owner exits in
+    under 1 s, the connection is queued and then drained by `checkpoint`. Before, it stayed
+    blocked for the holder's 5 s.
+  * `test_a_close_interrupted_while_it_waits_for_a_step_is_finished_by_the_next`: before,
+    5 s blocked.
+  * `test_every_store_lock_is_a_reentrant_masked_lock` and
+    `test_run_maintenance_refuses_to_start_under_a_store_lock` (both locks).
+  * The cancellation suite's lock checks now take each lock from another thread (a
+    `MaskedLock` has no `acquire`). It passes unchanged otherwise, including the
+    injection sweeps and question 41's test (both parameters).
+
+  *Overhead* (uncontended, one thread, a 10,000-key store, median of 7 at host load
+  17-30). The table compares the bare `RLock` before with `MaskedLock` after:
+
+  | Operation | Before | After |
+  |---|---|---|
+  | A `with` pair | 0.045 us | 0.42 us |
+  | `next_serial` (one pair) | 0.11 us | 0.48 us |
+  | Point read of the anchor (three nested pairs) | 2.95 us | 4.37 us |
+  | Point read the diff answers (two pairs) | 0.51 us | 1.30 us |
+  | Tip flush, 20 new keys | 250 us | 335 us |
+  | Scan, 10,000 rows | 10.9 ms | 10.9 ms |
+
+  Per pair, it costs 0.38 us more, under the few microseconds the card set as the limit.
+  Nested pairs on the read path add up: the anchor read is 48% slower. Cutting the
+  nesting (one hold per read) is open for Elder.
 * **40. The stale-driver bound grows with the flush rate.** It is the hand-over size,
   plus 256 MiB, plus 10 s of flushes. That is about one flush at one flush per block, but
   while syncing it could be a hundred or more of about 22 MiB each. A flush-count window
@@ -2564,7 +2662,7 @@ Open questions (continuing from 41):
 | 22, interning the DRep column (`drep BLOB`, about 30 bytes) like the pool ids | Not now. The pool-id measurements showed the lookups cost about as much time as they save, boundary time is the binding constraint, and the store is on disk, not in memory; revisit only if disk size becomes a problem | No code |
 | 23, orphan instant stake (credentials with instant stake and no account, which mainnet has and the benchmark generator does not) | Add a realistic share of them to the generator at the next store benchmark run (A8); a measurement fix, not a code change | Open, owned by the benchmark lane |
 | 24, `FrozenMap` / `FrozenSet` streams holding one read transaction per stream | Page frozen-snapshot reads by key only when a real long-reading consumer exists: M7.4.14, M7.4.16 or VNODE-597 | No code here |
-| 39, an asynchronous exception landing just after a `with self._lock:` | Accepted and recorded for #208 (above); the registry-wide fix is VNODE-641 (M7.8.16b) | Registry lane |
+| 39, an asynchronous exception landing just after a `with self._lock:` | Accepted and recorded for #208 (above); the registry-wide fix is VNODE-641 (M7.8.16b) | Superseded: the registry's mask (VNODE-641) and the store's locks on it (VNODE-660), question 39 above |
 
 **Follow-up 6: pool ids in `active` only, and Elder's decisions on the open questions**
 (2026-12-23). Elder Millenial decided PR #208's open questions on 2026-12-23:
