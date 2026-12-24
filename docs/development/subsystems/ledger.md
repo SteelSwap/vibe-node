@@ -2556,6 +2556,30 @@ Open questions (continuing from 38):
   Per pair, it costs 0.38 us more, under the few microseconds the card set as the limit.
   Nested pairs on the read path add up: the anchor read is 48% slower. Cutting the
   nesting (one hold per read) is open for Elder.
+
+  *Review of part b (2026-12-24).* A masked section entered from unmasked code
+  is not entered at once: a throw can land at the start of `masked()`, before the mask.
+  Whatever must be undone if the section never runs therefore has to stay inside a `try`
+  that undoes it. A new sweep, `_ThrowInjector`, throws at every eval-breaker point in
+  turn, as `_throw_to` delivers it: deferred where the thread is masked, raised where it is
+  not, with the registry's own points counted. It covers a tip flush, a scan, a group
+  build, an in-place load and the maintenance loop. On 0baa3b39 it found four holes:
+
+  | Where | What the throw left | Fix |
+  |---|---|---|
+  | Between the flush's `try` and its masked commit (`masked()`'s start); this hole is new in part b | The write transaction open. It holds SQLite's write lock, and every later `BEGIN IMMEDIATE` fails | The masked section moves into the `try`; the handler rolls back unless `committed` |
+  | At the return of the flush's and a build's `BEGIN IMMEDIATE`, before the `try` (older than part b) | The same | `BEGIN` moves inside the `try`; the rollback runs only `if in_transaction` |
+  | At the return of an in-place load's `BEGIN` (older than part b) | The same, and `_in_load` set, so every later flush raised "flush during a load" | The same |
+  | At the start of `_release`, after `ReaderLease.release` had cleared the lease, and after `_drain_released` had popped the queue (older than part b) | The connection lost: leased, in its read transaction, pinning the WAL until close | The lease keeps the connection until the masked hand-back (or the queueing) clears it, so its finaliser is the backstop. A drained connection stays queued until the hand-back takes it out; every queued release runs under `_lock` |
+
+  A group build's `COMMIT` raised "cannot rollback" from its handler when the throw landed
+  at the commit's return, as the flush's did. It is now masked together with the group's
+  registration. The finaliser's own start is still a landing point that loses the
+  connection. That is question 41's accepted outcome, pinned by its test, and unchanged.
+  The loop sweep passes on bfd6004f too, whose loop undid a lock left held on its way out;
+  it guards part b's removal of that undo. The micro-benchmark reproduces (load 17-21): a
+  `with` pair 0.068 us (`RLock`) against 0.43 us (`_StoreLock`); three nested pairs 0.15
+  against 1.24 us.
 * **40. The stale-driver bound grows with the flush rate.** It is the hand-over size,
   plus 256 MiB, plus 10 s of flushes. That is about one flush at one flush per block, but
   while syncing it could be a hundred or more of about 22 MiB each. A flush-count window
