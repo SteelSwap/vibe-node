@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# docker, as a short-slot devnet command sees it (m7.0.6b). host-run.sh puts
+# this directory first on the command's PATH and the real docker in
+# VIBE_DEVNET_REAL_DOCKER. The short slot never builds or pulls an image:
+# builds go through the long slot. So:
+# * docker build, buildx, builder and pull, and docker image build/pull, are
+#   refused (exit 3);
+# * docker run/create (and docker container run/create) get --pull=never, so
+#   a missing image fails instead of being pulled;
+# * docker compose build SERVICE... checks that each service's image is
+#   already on the host and builds nothing;
+# * docker compose up/create/run refuse --build and pull, check the images of
+#   the services they name, and get --pull never (up/create also --no-build);
+# * everything else goes to the real docker unchanged.
+set -euo pipefail
+
+real="${VIBE_DEVNET_REAL_DOCKER:?the short-slot docker runs only under infra/devnet/devnet-run}"
+no() {
+    echo "devnet-run (short slot): $*. The short slot uses only images already on the host;" \
+         "builds and pulls go through a long-slot run." >&2
+    exit 3
+}
+
+# never_pull ARGS...: refuse a pull policy other than never in docker run/create.
+never_pull() {
+    local a
+    for a; do
+        case "$a" in
+            --pull=never) ;;
+            --pull | --pull=*) no "docker run/create --pull is not allowed" ;;
+        esac
+    done
+}
+
+case "${1:-}" in
+    build | buildx | builder | pull) no "docker $1 is not allowed" ;;
+    image) case "${2:-}" in build | pull) no "docker image $2 is not allowed" ;; esac ;;
+    run | create) never_pull "$@"; sub="$1"; shift; exec "$real" "$sub" --pull=never "$@" ;;
+    container)
+        case "${2:-}" in
+            run | create) never_pull "$@"; sub="$2"; shift 2; exec "$real" container "$sub" --pull=never "$@" ;;
+        esac
+        ;;
+    compose) ;;
+esac
+[ "${1:-}" = compose ] || exec "$real" "$@"
+shift
+
+# Compose's own options, before the subcommand.
+g=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -f | --file | -p | --project-name | --profile | --env-file | --project-directory \
+            | --ansi | --progress | --parallel)
+            g+=("$1" "$2"); shift 2 ;;
+        -*) g+=("$1"); shift ;;
+        *) break ;;
+    esac
+done
+[ $# -gt 0 ] || exec "$real" compose ${g[@]+"${g[@]}"}
+sub="$1"
+shift
+
+# present SERVICE...: each image the services use must already be on the host.
+present() {
+    local imgs img id missing=""
+    imgs="$("$real" compose ${g[@]+"${g[@]}"} config --images "$@")" \
+        || no "cannot resolve the images of: ${*:-the active services}"
+    for img in $imgs; do
+        if id="$("$real" image inspect -f '{{.Id}} created {{.Created}}' "$img" 2>/dev/null)"; then
+            echo "devnet-run (short slot): $img = $id (on the host; not rebuilt)" >&2
+        else
+            missing="$missing $img"
+        fi
+    done
+    [ -z "$missing" ] || no "image(s) not on the host:$missing"
+}
+
+# Positional arguments of compose up/create (services) or run (the service
+# first), skipping the values of options that take one.
+positionals() {
+    local skip=0 a
+    for a; do
+        if [ "$skip" = 1 ]; then skip=0; continue; fi
+        case "$a" in
+            -e | --env | --entrypoint | --name | -l | --label | -p | --publish | -u | --user \
+                | -v | --volume | -w | --workdir | --env-from-file | --cap-add | --cap-drop \
+                | --scale | -t | --timeout | --wait-timeout | --exit-code-from | --attach \
+                | --no-attach | --pull)
+                skip=1 ;;
+            -*) ;;
+            *) echo "$a" ;;
+        esac
+    done
+}
+
+case "$sub" in
+    build)
+        services="$(positionals "$@")"
+        # shellcheck disable=SC2086  # service names are single words
+        present $services
+        exit 0
+        ;;
+    pull) no "docker compose pull is not allowed" ;;
+    up | create | run)
+        for a; do
+            case "$a" in
+                --build) no "docker compose $sub --build is not allowed" ;;
+                --pull | --pull=*) no "docker compose $sub --pull is not allowed" ;;
+            esac
+        done
+        services="$(positionals "$@")"
+        [ "$sub" != run ] || services="$(echo "$services" | head -1)"
+        # shellcheck disable=SC2086
+        present $services
+        # No pull for anything, dependencies included; no build for up/create
+        # (run has no --no-build: its service's image was checked above).
+        if [ "$sub" = run ]; then set -- --pull never "$@"; else set -- --no-build --pull never "$@"; fi
+        exec "$real" compose ${g[@]+"${g[@]}"} "$sub" "$@"
+        ;;
+    *) exec "$real" compose ${g[@]+"${g[@]}"} "$sub" "$@" ;;
+esac

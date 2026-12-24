@@ -117,20 +117,34 @@ for example `uv run pytest -n auto packages/vibe-cardano/tests/consensus/`.
 ## Devnet lane
 
 Tests that need running Haskell nodes run on the private devnet
-(`infra/devnet/`), on the devnet host, one run at a time under the devnet lock.
+(`infra/devnet/`), on the devnet host, under the devnet lock.
 `infra/devnet/devnet-run` ships the committed tree of a git ref to the host,
-takes the lock and runs a command there:
+takes the lock and runs a command there. The lock has two slots (m7.0.6b):
+the long slot (the default) runs one devnet at a time with no time limit; the
+short slot (`--slot short`) runs one more next to it, for checks of at most
+15 minutes that use only images already on the host (a larger `--duration`
+is refused and the command is stopped at the limit). `--exclusive` takes
+both slots, long first, for runs whose numbers must be quiet, such as memory
+soaks and benchmarks. Each slot sweeps and tears down only its own resources
+(`vibe-devnet-*` for the long slot, `vibe-devshort-*` for the short one); the
+details, and which run uses which slot, are in `infra/devnet/README.md`,
+"Project runs". The Docker-free tests of the lock are in
+`tests/conformance/devnet_lock/`.
 
 ```bash
 # Acceptance smoke check: both Haskell nodes forge and agree, header PV per profile
 infra/devnet/devnet-run --purpose "smoke" --duration 25m --profile conway
+
+# The same in the short slot, next to a long run
+infra/devnet/devnet-run --slot short --purpose "quick smoke" --duration 10m \
+    -- env TIMEOUT=420 infra/devnet/scripts/smoke.sh
 
 # tests/integration/devnet (live handshake, chain-sync, block-fetch), --require-oracles
 infra/devnet/devnet-run --purpose "devnet tests" --duration 45m \
     -- infra/devnet/scripts/run_devnet_tests.sh
 
 # Memory soak: the m7.0.13 sampler on the real node processes (current RSS, cgroup, docker stats)
-infra/devnet/devnet-run --purpose "memory soak" --duration 1h \
+infra/devnet/devnet-run --exclusive --purpose "memory soak" --duration 1h \
     -- env SOAK_SECONDS=2700 infra/devnet/scripts/memsoak.sh
 
 # Tip monitor (criterion 7): a partition on a fresh devnet, then on a second

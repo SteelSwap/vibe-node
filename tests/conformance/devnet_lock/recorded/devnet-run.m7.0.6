@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# devnet-run: run one devnet on the devnet host, under the devnet lock.
+#
+# Every devnet in this project goes through this wrapper (rework plan §1,
+# "Devnet host and lock"). It ships the committed tree of a git ref to the
+# devnet host, then runs infra/devnet/lib/host-run.sh there. That script takes
+# an exclusive flock on $VIBE_DEVNET_DIR/LOCK, records the holder, runs the
+# command, and always tears down its own compose project.
+#
+# Configuration (environment, or the gitignored file infra/devnet/devnet.local.env;
+# see devnet.local.env.example):
+#   VIBE_DEVNET_HOST     SSH target of the devnet host (required)
+#   VIBE_DEVNET_DIR      lock directory on that host (default $HOME/.vibe-devnet on the host)
+#   VIBE_DEVNET_SESSION  short label for HOLDER and the project name (default: manual)
+#
+# Usage:
+#   infra/devnet/devnet-run --purpose TEXT --duration DUR [--profile P] [--ref REF]
+#                           [--no-wait] [-- COMMAND [ARG...]]
+#
+#   --profile   conway (default), conway-experimental or testnet-default
+#   --ref       git ref whose committed tree is shipped (default HEAD)
+#   --no-wait   give up (exit 75) instead of queueing when the lock is held
+#   COMMAND     run on the host from the shipped tree's root, with PROJECT,
+#               PROFILE and DEVNET_LOG_DIR exported. Default:
+#               infra/devnet/scripts/smoke.sh
+#
+# Only committed content is shipped: commit (on your branch) before you run.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+CONFIG="${VIBE_DEVNET_CONFIG:-$HERE/devnet.local.env}"
+# The environment wins over the config file.
+if [ -f "$CONFIG" ]; then
+    _h="${VIBE_DEVNET_HOST:-}" _d="${VIBE_DEVNET_DIR:-}" _s="${VIBE_DEVNET_SESSION:-}"
+    # shellcheck disable=SC1090
+    . "$CONFIG"
+    VIBE_DEVNET_HOST="${_h:-${VIBE_DEVNET_HOST:-}}"
+    VIBE_DEVNET_DIR="${_d:-${VIBE_DEVNET_DIR:-}}"
+    VIBE_DEVNET_SESSION="${_s:-${VIBE_DEVNET_SESSION:-}}"
+fi
+
+die() { echo "devnet-run: $*" >&2; exit 2; }
+
+purpose="" duration="" profile="conway" ref="HEAD" nowait=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --purpose) purpose="$2"; shift 2 ;;
+        --duration) duration="$2"; shift 2 ;;
+        --profile) profile="$2"; shift 2 ;;
+        --ref) ref="$2"; shift 2 ;;
+        --no-wait) nowait=1; shift ;;
+        --) shift; break ;;
+        -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        *) die "unknown option $1 (see --help)" ;;
+    esac
+done
+[ $# -gt 0 ] || set -- infra/devnet/scripts/smoke.sh
+
+[ -n "${VIBE_DEVNET_HOST:-}" ] || die "VIBE_DEVNET_HOST is not set (environment or $CONFIG)"
+[ -n "$purpose" ] || die "--purpose is required"
+[ -n "$duration" ] || die "--duration is required (e.g. 30m, 6h)"
+case "$profile" in conway|conway-experimental|testnet-default) ;; *) die "bad --profile $profile" ;; esac
+
+host="$VIBE_DEVNET_HOST"
+dir="${VIBE_DEVNET_DIR:-\$HOME/.vibe-devnet}"  # expanded on the host
+session="$(printf '%s' "${VIBE_DEVNET_SESSION:-manual}" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-' | cut -c1-16)"
+commit="$(git -C "$ROOT" rev-parse --verify "$ref^{commit}")"
+branch="$(git -C "$ROOT" rev-parse --abbrev-ref HEAD)"
+run_id="$(date -u +%Y%m%dt%H%M%S)-$(printf '%04x' $((RANDOM)))"
+project="vibe-devnet-${session}-${run_id}"
+
+echo "devnet-run: project $project, profile $profile, commit ${commit:0:12}"
+
+# Ship the committed tree into a run directory of its own (safe while another
+# run holds the lock: nothing else touches this directory). git archive leaves
+# submodules empty, so the ones the vibe-node image builds from are appended,
+# each at the commit the shipped tree records.
+ship() {
+    git -C "$ROOT" archive --format=tar "$commit"
+    local sub sha
+    for sub in vendor/libsodium-iog vendor/uplc; do
+        sha="$(git -C "$ROOT" rev-parse "$commit:$sub")"
+        git -C "$ROOT/$sub" cat-file -e "$sha^{commit}" 2>/dev/null \
+            || die "$sub is not checked out at $sha (git submodule update --init $sub)"
+        git -C "$ROOT/$sub" archive --format=tar --prefix="$sub/" "$sha"
+    done
+}
+ship | ssh -o BatchMode=yes "$host" \
+    "set -e; d=$dir; mkdir -p \"\$d/runs/$project\"; tar -x -i -C \"\$d/runs/$project\""
+
+q() { printf '%q ' "$@"; }
+# -tt: a local Ctrl-C or a dropped connection reaches the host-side trap.
+exec ssh -tt -o BatchMode=yes "$host" \
+    "d=$dir; exec bash \"\$d/runs/$project/infra/devnet/lib/host-run.sh\" \"\$d\" $(q "$project" "$profile" "$session" "$branch@${commit:0:12}" "$purpose" "$duration" "$nowait" "$@")"

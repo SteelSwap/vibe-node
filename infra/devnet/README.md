@@ -100,9 +100,12 @@ other two compose services on port 3001.
 
 ## Project runs: `devnet-run` and the devnet lock
 
-Inside the project, every devnet runs on one shared devnet host, one at a time,
-through `infra/devnet/devnet-run`. It ships the committed tree of a git ref to
-the host and runs a command there under an exclusive lock.
+Inside the project, every devnet runs on one shared devnet host through
+`infra/devnet/devnet-run`. It ships the committed tree of a git ref to the host
+and runs a command there under a lock. The host has two lock slots (m7.0.6b):
+the **long slot**, one devnet at a time with no time limit (the m7.0.6 lock,
+and the default), and the **short slot**, one more devnet next to it for
+checks of at most 15 minutes.
 
 ```bash
 cp infra/devnet/devnet.local.env.example infra/devnet/devnet.local.env   # gitignored
@@ -111,12 +114,16 @@ $EDITOR infra/devnet/devnet.local.env        # VIBE_DEVNET_HOST, VIBE_DEVNET_SES
 # The acceptance smoke check (the default command), on one profile:
 infra/devnet/devnet-run --purpose "smoke after #NNN" --duration 25m --profile conway
 
+# The same check in the short slot, next to a long run (images already on the host):
+infra/devnet/devnet-run --slot short --purpose "quick smoke" --duration 10m \
+    -- env TIMEOUT=420 infra/devnet/scripts/smoke.sh
+
 # The live N2N tests (tests/integration/devnet):
 infra/devnet/devnet-run --purpose "devnet tests" --duration 45m \
     -- infra/devnet/scripts/run_devnet_tests.sh
 
-# A memory soak with the m7.0.13 sampler (current RSS, cgroup, docker stats):
-infra/devnet/devnet-run --purpose "memory soak" --duration 1h \
+# A memory soak with the m7.0.13 sampler, alone on the host (both slots):
+infra/devnet/devnet-run --exclusive --purpose "memory soak" --duration 1h \
     -- env SOAK_SECONDS=2700 infra/devnet/scripts/memsoak.sh
 
 # The M7.2.6 kill cycles (100 SIGKILLs of a keyless vibe-node relay):
@@ -129,35 +136,127 @@ sequenceDiagram
     participant L as devnet-run (local)
     participant H as host-run.sh (devnet host)
     participant D as Docker
-    L->>H: git archive REF | ssh (runs/<project>/)
+    L->>H: git archive REF | ssh (SD/runs/<project>/)
     L->>H: ssh -tt host-run.sh
-    H->>H: flock LOCK (busy: print HOLDER, join QUEUE, wait)
+    H->>H: short slot: refuse --duration over the limit
+    H->>H: flock SD/LOCK (busy: print HOLDER, join QUEUE, wait); exclusive: DIR/LOCK, then DIR/short/LOCK
     H->>H: write HOLDER
-    H->>D: remove stale vibe-devnet-* containers, volumes, networks
-    H->>D: build vibe-node/haskell-oracle:11.2.4 (reproducible, cached); refuse unless the image ID is pinned
-    H->>D: COMMAND (compose project vibe-devnet-<session>-<run-id>)
+    H->>D: remove the slot's stale containers, volumes, networks
+    H->>H: VIBE_DEVNET_PREFLIGHT, if set (non-zero: refuse)
+    H->>D: long: build vibe-node/haskell-oracle:11.2.4 if needed; short: never build. Refuse unless the image ID is pinned
+    H->>D: COMMAND (long: vibe-devnet-<session>-<run-id>; short: vibe-devshort-<session>-<run-id>, under timeout)
     H->>D: trap EXIT/INT/TERM/HUP: save logs, compose down -v
-    H->>H: clear HOLDER, release LOCK
+    H->>H: clear HOLDER, release the lock(s)
 ```
 
-The lock follows the rework plan §1, "Devnet host and lock":
+`SD` is the slot's lock directory: `$VIBE_DEVNET_DIR` itself for the long slot
+(as before the short slot existed) and `$VIBE_DEVNET_DIR/short` for the short
+slot.
 
-- The run holds `$VIBE_DEVNET_DIR/LOCK` with `flock` on its own file
-  descriptor, so a run that crashes releases it.
-- `HOLDER` names the current run: session, branch and commit, purpose, start
-  time (UTC), expected duration and compose project.
-- A run that finds the lock held prints `HOLDER`, appends itself to `QUEUE`
-  and waits. `--no-wait` gives up instead (exit 75).
-- On acquiring the lock, the run removes leftover `vibe-devnet-*` containers,
-  volumes and networks. On exit, whatever the cause, it saves the compose logs
-  to `$VIBE_DEVNET_DIR/logs/<project>.log`, tears down its compose project and
-  removes any remaining `vibe-devnet-*` resources.
+| | Long slot (default) | Short slot (`--slot short`) |
+|---|---|---|
+| Lock, `HOLDER`, `QUEUE` | `DIR/LOCK`, `DIR/HOLDER`, `DIR/QUEUE` | `DIR/short/LOCK`, `DIR/short/HOLDER`, `DIR/short/QUEUE` |
+| Run directories, logs | `DIR/runs/`, `DIR/logs/` | `DIR/short/runs/`, `DIR/short/logs/` |
+| Compose project | `vibe-devnet-<session>-<run-id>` | `vibe-devshort-<session>-<run-id>` |
+| Time limit | none (`--duration` is informational) | `VIBE_DEVNET_SHORT_MAX`, default and ceiling 900 s: a larger `--duration` is refused, and the command is stopped at the limit |
+| Images | builds what it needs (the pinned oracle image, the compose images) | only images already on the host; any build or pull fails fast |
+
+The lock follows the rework plan §1, "Devnet host and lock", in each slot:
+
+- The run holds `SD/LOCK` with `flock` on its own file descriptor, so a run
+  that crashes releases it.
+- `SD/HOLDER` names the current run: session, branch and commit, purpose,
+  start time (UTC), expected duration and compose project (short and
+  exclusive runs also show `slot=short` or `slot=exclusive`).
+- A run that finds the lock held prints `HOLDER`, appends itself to
+  `SD/QUEUE` and waits. `--no-wait` gives up instead (exit 75).
+- On acquiring the lock, the run removes the slot's leftover containers,
+  volumes and networks (names starting with the slot's project prefix) and
+  the slot's run directories of dead runs. On exit, whatever the cause, it
+  saves the compose logs to `SD/logs/<project>.log`, tears down its compose
+  project and removes the slot's remaining resources.
 - It touches nothing else on the host: no prune, no sudo.
 
+**Slot-scoped sweeps, safe against older trees.** `devnet-run` ships the tree
+of the caller's ref, so a branch made before the short slot still runs the
+m7.0.6 `host-run.sh`. That script removes every container, volume and network
+whose name matches `^vibe-devnet-` and every `DIR/runs/vibe-devnet-*` run
+directory, and knows nothing of `DIR/short`. The short slot is built so that
+none of that reaches it: its prefix `vibe-devshort-` does not match
+`^vibe-devnet-` (neither prefix is a prefix of the other), and its lock,
+`HOLDER`, `QUEUE`, run directories and logs are all under `DIR/short/`. The
+long slot's sweep matches only `^vibe-devnet-` and `DIR/runs/`; the short
+slot's only `^vibe-devshort-` and `DIR/short/runs/`. The Docker-free tests run
+the m7.0.6 script (`tests/conformance/devnet_lock/recorded/`) against a short
+devnet in progress to keep that true.
+
+**The short slot's limit.** `--duration` must be at most
+`VIBE_DEVNET_SHORT_MAX` seconds (default 900; a setting can only lower it,
+which the tests use). The command runs under `timeout -k
+VIBE_DEVNET_SHORT_GRACE VIBE_DEVNET_SHORT_MAX` (grace default 30 s): at the
+limit its whole process group gets `TERM`, and `KILL` after the grace. The
+normal teardown then runs. The limit counts from the start of the command,
+so queueing does not use it up. Scripts with a wait of their own should keep
+it inside the limit (`smoke.sh`'s `TIMEOUT` defaults to 900 s, hence
+`TIMEOUT=420` above).
+
+**No builds in the short slot.** The command sees `docker` through
+`lib/short-slot-bin/docker`: `docker build`, `buildx`, `pull` and `compose
+pull` are refused; `docker compose build SERVICE` only checks that the image
+is on the host; `compose up`/`create`/`run` refuse `--build` and `--pull`,
+check their services' images and run with `--no-build --pull never`; `docker
+run`/`create` get `--pull=never`. If the pinned oracle image is not on the
+host, a short run stops at once with a message instead of building it. The
+images the short slot uses are whatever the last long-slot build left under
+their tags (`vibe-devnet-init:11.2.4`, `vibe-devnet-vibe-node:local`,
+`vibe-devnet-tests:local`), possibly from another branch, and the run log
+names each image's ID and creation time. A check of this branch's vibe-node
+or test code therefore belongs in the long slot, unless a long run of the
+same commit has just built those images.
+
+**`--exclusive`.** A long run that also takes the short slot, so that nothing
+else runs on the devnet host. It takes the long lock first, then the short
+lock, always in that order, and holds both until its teardown. A short run
+never waits for the long lock, so two runs never wait on each other. While an
+exclusive run waits for a short run to finish, it already holds the long lock
+(its `HOLDER` says `slot=exclusive`); short runs that arrive meanwhile queue
+behind it. Use it for every run whose numbers must be quiet: memory soaks
+(`memsoak.sh`, the 10-day criterion 6 runs), timing and throughput
+benchmarks, and the tip-monitor control runs whose agreement ratio is
+reported. Use the plain long slot for everything else over 15 minutes or
+that needs a build: the kill cycles, `run_devnet_tests.sh`, `run_f_one.sh`
+and the tip-monitor partition phases.
+
+**Which slot.** Short: quick checks of at most 15 minutes on existing images,
+such as a smoke on one profile, or `run_devnet_tests.sh -k ...` with a small
+`MIN_BLOCKS` once a long run of the same commit has built `devnet-tests`.
+Long: everything else, including the ledger-oracle devnet runs
+(`infra/ledger-oracle/scripts/*_devnet.sh`, 20 minutes). Exclusive: the quiet
+runs above.
+
+**The preflight hook.** `VIBE_DEVNET_PREFLIGHT` (unset by default) names a
+command that `host-run.sh` runs on the host with `bash -c`, from the run
+directory, once the lock is held and before the run starts
+(`VIBE_DEVNET_SLOT` tells it the slot). A non-zero exit refuses the run: its
+output is printed, the teardown runs and the lock is released. The repo ships
+no preflight; any real check is set only in the gitignored
+`devnet.local.env`.
+
+Two devnets at once do not collide: the compose file publishes no host ports,
+names no containers, sets no fixed subnet (each project gets its own default
+network from Docker's address pool), and every volume, socket and container
+name is under the compose project. Log files are named after the project and
+kept under the slot's lock directory.
+
 `VIBE_DEVNET_HOST` is the host's SSH target, and `VIBE_DEVNET_DIR` is the lock
-directory there (default `$HOME/.vibe-devnet`). Both are read from the
-environment or from `infra/devnet/devnet.local.env`, and neither is ever
-committed.
+directory there (default `$HOME/.vibe-devnet`). They, `VIBE_DEVNET_PREFLIGHT`
+and the short-slot settings are read from the environment or from
+`infra/devnet/devnet.local.env`, and the real values are never committed.
+
+The Docker-free tests of both slots (`tests/conformance/devnet_lock/`, in the
+default suite) run `host-run.sh` against a temporary lock directory with a
+stub `docker` (and `flock` and `timeout` where the machine has none). The
+live check on the devnet host is in `results/m7.0.6b/`.
 
 ## The live tests and the dump volume
 
