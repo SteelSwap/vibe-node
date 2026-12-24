@@ -188,6 +188,57 @@ def _sum_credentials_compact_active_stake(active_stake: ActiveStake, creds: Iter
     return total % _WORD64
 
 
+def max_pool_(
+    a0: NonNegativeInterval,
+    n_opt: NonZero[int],
+    r: Coin,
+    sigma: Fraction,
+    p_r: Fraction,
+    max_pledge_leverage: NonNegativeInterval | None,
+) -> Coin:
+    """The most a pool can earn: ``maxPool'`` (m7.4.14), exact, floored once at the end.
+
+    ``floor (r / (1 + a0) * (sigma' + p' * a0 * (sigma' - p' * (z0 - sigma') / z0) / z0))``
+    with ``z0 = 1 / nOpt``, ``sigma' = min sigma z0`` (and, with CIP-50's
+    ``maxPledgeLeverage = SJust l``, also at most ``l * pR``) and ``p' = min pR z0``.
+
+    Haskell: Cardano.Ledger.State.SnapShots.maxPool'
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:140-165).
+    """
+    import math
+
+    from vibe.cardano.ledger.core.coin import Coin as _Coin
+
+    z0 = 1 / Fraction(n_opt.un_non_zero)  # recipNonZero . toRatioNonZero
+    sigma_ = min(sigma, z0)
+    if max_pledge_leverage is not None:
+        sigma_ = min(max_pledge_leverage.unbound_rational() * p_r, sigma_)
+    p_ = min(p_r, z0)
+    a = a0.unbound_rational()
+    factor1 = Fraction(r.un_coin) / (1 + a)
+    factor4 = (z0 - sigma_) / z0
+    factor3 = (sigma_ - p_ * factor4) / z0
+    factor2 = sigma_ + p_ * a * factor3
+    return _Coin(math.floor(factor1 * factor2))
+
+
+def max_pool(pp: object, r: Coin, sigma: Fraction, p_r: Fraction) -> Coin:
+    """``maxPool``: :func:`max_pool_` with ``ppA0L``, ``ppNOptL`` (0 read as 1) and
+    ``ppMaxPledgeLeverageG`` of ``pp`` (m7.4.14).
+
+    ``pp`` is a ``vibe.cardano.ledger.eras.shelley.rewards.RewardPParams`` (its fields
+    are the getters; Python has no era-polymorphic ``PParams``).
+
+    Haskell: Cardano.Ledger.State.SnapShots.maxPool
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:167-179).
+    """
+    from vibe.cardano.ledger.core.base_types import NonZero as _NonZero
+
+    n_opt = pp.pp_n_opt  # type: ignore[attr-defined]
+    nz = _NonZero(n_opt if n_opt != 0 else 1)  # nonZeroOr knownNonZeroBounded @1
+    return max_pool_(pp.pp_a0, nz, r, sigma, p_r, pp.pp_max_pledge_leverage)  # type: ignore[attr-defined]
+
+
 def mk_stake_pool_snap_shot(
     active_stake: ActiveStake, total_active_stake: NonZero[Coin], state: StakePoolState
 ) -> StakePoolSnapShot:

@@ -1,0 +1,17 @@
+module = "m7.4.14"
+vnode = "VNODE-533"
+state = "merged"
+closes = []
+summary = "Reward formulas of Cardano.Ledger.Shelley.Rewards in exact rationals with Haskell's floor placement (ledger/eras/shelley/rewards.py, cardano-ledger 8af7a3a9): mkApparentPerformance, calcStakePoolOperatorReward and calcStakePoolMemberReward (leaderRew/memberRew), filterRewards/aggregateRewards/sumRewards and their compact forms, LeaderOnlyReward, PoolRewardInfo with its CBOR, notPoolOwner, rewardOnePoolMember and mkPoolRewardInfo, one pool or one member at a time so M7.4.15 can stream the go snapshot (Q38); maxPool'/maxPool in the SnapShots contract; Cardano.Ledger.Rewards' Reward with its non-structural Ord and Set semantics (ledger/core/rewards.py). Haskell's laziness is kept: a zero denominator raises only where Haskell forces it. PoolRank's likelihoods (leaderProbability, likelihood, applyDecay, the Likelihood Semigroup/Monoid/Eq) in Haskell's Double/Float with exact single-precision rounding. No float in the reward modules (AST guard). PoolLifetime's epoch-3 rewards reproduced exactly; the PoolRewardInfo of all 6 block-producing pools of two 11.2.4 devnet epochs equal the ledger oracle's byte for byte, and all 600 likelihood weights bit for bit. Haskell's own maxPool' spec (SnapShotsSpec.hs: the pre-Dijkstra frozen formula, the CIP-50 cap properties and the cap golden) is ported with its generators. Limits of the Haskell number checks: the card asked for a preview epoch and this used two devnet epochs; PoolLifetime and both devnets have a0 = 0, and the devnet pools have pledge, cost and margin 0, so the pledge-influence term of maxPool' (a0 > 0 with pledge > 0) is checked only against Haskell's formula and spec, not against Haskell-computed numbers. About 2.6 us per member reward. Not here: the query-side ranking (percentile, desirability, getTopRankedPools, calcNonMyopicMemberReward; proposed part b); the old consensus/rewards.py stays until M7.4.13 removes epoch_boundary.process_epoch_boundary, its last importer."
+
+[[evidence]]
+label = "PoolLifetime example rewards, unit, laziness and Hypothesis properties"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/shelley/test_rewards.py"
+
+[[evidence]]
+label = "PoolRewardInfo and likelihoods of two devnet epochs equal the 11.2.4 ledger oracle's, byte for byte"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/shelley/test_reward_info_devnet.py"
+
+[[evidence]]
+label = "Frozen oracle vectors (ticked NewEpochStates with Haskell's Pulsing reward update) and their oracle re-check"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/reward_info"
