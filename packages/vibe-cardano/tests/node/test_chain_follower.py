@@ -162,12 +162,55 @@ class TestFollowerFindIntersect:
         assert f.client_point == Point(slot=2, hash=_hash(2))
 
     @pytest.mark.asyncio
-    async def test_intersect_falls_back_to_origin(self, chain_db):
+    async def test_no_offered_point_on_our_chain_is_not_found(self, chain_db):
+        """NET-9: ``forward`` is ``findM checkIfPointOnChain`` over the
+        client's points (ChainDB/Impl/Follower.hs:444-489), so an unmatched
+        list is ``Nothing`` (MsgIntersectNotFound) and the follower stays
+        where it was. It used to answer Origin, which the client had not
+        offered, and Haskell's client rejected it as InvalidIntersection.
+        """
         f = chain_db.new_follower()
         _add(chain_db, n=1, slot=1, block_no=1, parent=0)
-        point, tip = await f.find_intersect(
+        _add(chain_db, n=2, slot=2, block_no=2, parent=1)
+        point, _ = await f.find_intersect([Point(slot=1, hash=_hash(1))])
+        assert point == Point(slot=1, hash=_hash(1))
+
+        point, tip = await f.find_intersect([Point(slot=99, hash=(99).to_bytes(32, "big"))])
+
+        assert point is None
+        assert tip.point == Point(slot=2, hash=_hash(2))
+        assert f.client_point == Point(slot=1, hash=_hash(1))
+
+    @pytest.mark.asyncio
+    async def test_a_known_hash_at_another_slot_is_not_on_our_chain(self, chain_db):
+        """A point is a (slot, hash) pair: a matching hash with the wrong slot
+        names no block of ours.
+        """
+        f = chain_db.new_follower()
+        _add(chain_db, n=1, slot=1, block_no=1, parent=0)
+        point, _ = await f.find_intersect([Point(slot=7, hash=_hash(1))])
+        assert point is None
+
+    @pytest.mark.asyncio
+    async def test_offered_origin_is_found_after_unknown_points(self, chain_db):
+        """Genesis is on every chain, so an offered Origin is found when no
+        earlier offered point is.
+        """
+        f = chain_db.new_follower()
+        _add(chain_db, n=1, slot=1, block_no=1, parent=0)
+        point, _ = await f.find_intersect([Point(slot=99, hash=(99).to_bytes(32, "big")), ORIGIN])
+        assert point is ORIGIN or point == ORIGIN
+
+    @pytest.mark.asyncio
+    async def test_the_first_offered_point_on_our_chain_wins(self, chain_db):
+        f = chain_db.new_follower()
+        _add(chain_db, n=1, slot=1, block_no=1, parent=0)
+        _add(chain_db, n=2, slot=2, block_no=2, parent=1)
+        point, _ = await f.find_intersect(
             [
-                Point(slot=99, hash=(99).to_bytes(32, "big")),  # an unknown block
+                Point(slot=99, hash=(99).to_bytes(32, "big")),
+                Point(slot=1, hash=_hash(1)),
+                Point(slot=2, hash=_hash(2)),
             ]
         )
-        assert point is ORIGIN or point == ORIGIN
+        assert point == Point(slot=1, hash=_hash(1))

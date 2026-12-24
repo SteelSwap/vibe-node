@@ -1298,6 +1298,7 @@ def _run_serve_thread(
                     mempool,
                     async_shutdown,
                     chain_db=chain_db,
+                    peer_sharing=config.peer_sharing,
                 ),
                 name="n2n-server",
             )
@@ -1650,7 +1651,8 @@ def _start_node_threads(config: NodeConfig, components: dict, threads: NodeThrea
     shutdown = threads.shutdown
 
     # Shared TVar: best known peer tip block number.
-    # Written by peer_manager (receive thread), read by forge_loop.
+    # Written by peer_manager (receive thread); the forge loop reads it only
+    # for its initial peer-sync wait (FORGE-6 gate 1, interim).
     from vibe.core.stm import TVar
 
     peer_tip_tvar = TVar(0)

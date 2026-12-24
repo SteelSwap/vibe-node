@@ -296,9 +296,11 @@ def forge_block(
         slot: The slot the block is forged in (``curSlot``).
         is_leader: The certified VRF that proves leadership in ``slot``
             (``PraosIsLeader``, Ouroboros.Consensus.Protocol.Praos).
-        prev_block_number: Block number of the previous block.
+        prev_block_number: Block number of the previous block (ignored when
+            ``prev_header_hash`` is None).
         prev_header_hash: Blake2b-256 hash of the previous block header,
-            or None if this is the first block after genesis.
+            or None if this is the first block after genesis, which gets
+            block number 0.
         mempool_txs: List of CBOR-encoded transactions from the mempool.
         kes_sk: KES secret key for signing.
         kes_period: Current KES period (relative to OCert start).
@@ -315,7 +317,12 @@ def forge_block(
     Raises:
         ValueError: If KES period is out of range.
     """
-    block_number = prev_block_number + 1
+    # mkCurrentBlockContext (ouroboros-consensus-diffusion
+    # Ouroboros/Consensus/NodeKernel/Forge.hs:212-215 at 88ae3dbc): on an empty
+    # chain anchored at genesis the block number is expectedFirstBlockNo, which
+    # is BlockNo 0 (HeaderValidation.hs:312-313); otherwise it is the
+    # predecessor's block number plus one (blockContextFromPrevHeader).
+    block_number = 0 if prev_header_hash is None else prev_block_number + 1
 
     # Step 1: Build block body (4 separate CBOR-encoded parts)
     body_cbor, num_txs, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = _build_block_body(
