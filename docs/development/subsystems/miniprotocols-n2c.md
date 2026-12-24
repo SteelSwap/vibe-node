@@ -197,6 +197,52 @@ Haskell's `fail` text. Still registered as strict xfails: the 7 `GetNonMyopicMem
 the 9 Dijkstra goldens (`UnsupportedEra`, upgrade track) and `Query_Byron` (DEFER-LOW). No live-socket check
 is needed: the codec is pure, and the goldens are the Haskell encoder's own output.
 
+## LocalStateQuery `Result` codecs (m7.8.12a)
+
+A result has no tag of its own: its codec is chosen by the query it answers (`encodeResult query result`), so
+every result function takes the query. Part a (VNODE-670) ports the top-level and hard-fork layers. The era results
+inside a `QueryIfCurrent` reach a hook that raises `NotImplementedError` until m7.8.13 ports
+`encodeShelleyResult`. Byron's raises `ByronBlockNotSupported` (DEFER-LOW) and Dijkstra's `UnsupportedEra`.
+Part b is the LSQ server over a read-only forker and the `DebugLedgerConfig` result, which still raises
+`NotImplementedError` naming m7.8.12b.
+
+```mermaid
+flowchart TB
+  R["Result of a top-level Query<br/>GetSystemStart: [year, dayOfYear, picoseconds] (UTCTime)<br/>GetChainBlockNo: [0] · [1, blockNo] · GetChainPoint: [] · [slot, hash]<br/><i>Ledger/Query.hs:511-538</i>"]
+  H["Result of a hard fork BlockQuery<br/><i>SerialiseNodeToClient.hs:494-560</i>"]
+  E["QueryIfCurrent: encodeEitherMismatch<br/>[result] · [[era, name] query side, [era, name] ledger side]<br/><i>Serialisation/Common.hs:534-584</i>"]
+  A["QueryAnytime GetEraStart: Maybe Bound<br/>[] · [[time, slot, epoch, perasRound]]"]
+  F["QueryHardFork: GetInterpreter → Summary list<br/>GetCurrentEra → EraIndex (Word8)<br/><i>HardFork/Combinator/Ledger/Query.hs:571-590</i>"]
+  S["era result hook<br/>Shelley-Conway: m7.8.13 · Byron: DEFER-LOW · Dijkstra: UnsupportedEra"]
+  R -->|"BlockQuery"| H
+  H --> E --> S
+  H --> A
+  H --> F
+```
+
+| Module (`packages/vibe-cardano/src/vibe/cardano/…`) | Haskell counterpart (11.2.4 pins) |
+|---|---|
+| `consensus/ledger/query_result.py`: `encode_result`, `decode_result`, `UTCTime`, `from_ordinal_date`, `utc_time_of_system_start`/`system_start_of_utc_time`, the `WithOrigin BlockNo` codec | `SerialiseResult blk Query` (`Query.hs:511-538`); cardano-binary `ToCBOR`/`FromCBOR UTCTime` (`ToCBOR.hs:831-839`, `FromCBOR.hs:622-632`); `SystemStart` (`Cardano/Slotting/Time.hs:61-66`); generic `Serialise (WithOrigin t)` (`Cardano/Slotting/Slot.hs:53-71`); `encodePoint`/`decodePoint` (`Ouroboros/Network/Block.hs:408-427`) |
+| `consensus/hardfork/combinator/serialise_query_result.py`: `encode_block_query_result`, `decode_block_query_result`, the `QueryAnytime`/`QueryHardFork` result codecs, `mismatch_future_era`, the era result hook | `SerialiseBlockQueryResult (HardForkBlock xs) BlockQuery` and `encode`/`decodeQueryIfCurrentResult` (`SerialiseNodeToClient.hs:494-560`), `encodeEitherMismatch`/`decodeEitherMismatch` (`Serialisation/Common.hs:534-584`), `encodeQueryAnytimeResult`/`encodeQueryHardForkResult` (`HardFork/Combinator/Ledger/Query.hs:571-590`), `mismatchFutureEra` (`AcrossEras.hs:480-487`) |
+
+Every version branch is ported. With the HFC enabled, an era disabled at the version throws
+`HardForkEncoderDisabledEra` on encode and fails with its `show` on decode, while a `Left` mismatch is still
+written, because Haskell never runs the era encoder for it. With the HFC disabled, the first era's result goes
+unwrapped. A later era's query throws `HardForkEncoderFutureEra`, and so does a mismatch, for the later of its two
+eras (`mismatchFutureEra`). `GetSystemStart` decodes to an exact `UTCTime`, not a `datetime`, because a
+`DiffTime` holds picoseconds and the decoder clips the day of the year as `fromOrdinalDate` does. Converting it
+to a `SystemStart` refuses any value a `datetime` cannot hold, and never rounds.
+
+**Evidence.** The five hard-fork-level goldens (`Result_EraMismatchByron`, `Result_EraMismatchShelley`,
+`Result_AnytimeByron`, `Result_AnytimeShelley`, `Result_HardFork`) decode to the `Cardano/Examples.hs:280-500`
+values and re-encode byte for byte, through the golden harness and through
+`packages/vibe-cardano/tests/network/n2c/test_lsq_result_codec.py`. The test rebuilds those values from the
+example era parameters (the dummy Byron genesis and `testShelleyGenesis`), never from the goldens. The two
+`MsgResult` payloads of the live 11.2.4 capture, `GetSystemStart` (step 1) and `GetChainPoint` (step 2), decode
+and re-encode exactly, alone and through the LocalStateQuery codec. The per-era `Result_<Era>_*` goldens stay
+strict xfails: `NotImplementedError` for Shelley to Conway (m7.8.13), `UnsupportedEra` for Dijkstra, and a missing
+codec for `Result_Byron` (DEFER-LOW).
+
 ## Module Decomposition
 - Handshake (shared framework with N2N) and the N2C version
 - Local chain-sync
