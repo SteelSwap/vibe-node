@@ -892,3 +892,23 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept, documented here.
 
 **Discovered during:** M7.6.2 (VNODE-520), fragment diff and paths
+
+---
+
+## Storage — ChainDB iterators: one shared `IteratorEnv` with a lock instead of `StrictTVar`s, and no `ResourceRegistry`
+
+**Spec reference:** none. Haskell: `vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Iterator.hs:192-839` (`stream`, `IteratorEnv`, `fromChainDbEnv`, `newIterator`, `computePathVolatileDB`, `implIteratorClose`, `IteratorState`, `implIteratorNext`, `closeAllIterators`), `.../ChainDB/Impl/Types.hs:436-447, 1090-1122` (`IteratorKey`, `TraceIteratorEvent`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** `IteratorEnv` is a record of the two DBs, two `StrictTVar`s shared with the `ChainDbEnv` (`cdbIterators`, the closers of the open iterators by `IteratorKey`; `cdbNextIteratorKey`) and a tracer; `fromChainDbEnv` builds a new record around the same `TVar`s on every call, and `getItEnv` is a continuation that throws `ClosedDBError` once the ChainDB is closed. Each iterator keeps its `IteratorState` in a `StrictTVar`. `ImmutableDB.stream` takes the caller's `ResourceRegistry`, which closes the iterator's handles if the caller dies. `newIterator` runs in `ExceptT (UnknownRange blk)`; the `InImmutableDBEnd` constructor holding an upper bound is called `StreamTo`, like the bound's type.
+
+**Delta:** `vibe.cardano.storage.chain_db.iterator_impl.IteratorEnv` holds the map and the next key itself and carries a `threading.Lock` for the `atomically` sections over them, so plan module 6.7 builds one environment when the ChainDB opens and shares it instead of rebuilding it; `get_it_env` is a function that returns it (or raises). An iterator's state is an attribute holding an immutable state value, written whole. The `registry` argument is accepted and unused, because the M7.2 ImmutableDB `stream` takes none (its iterators release their handle when closed, exhausted or garbage-collected; see the entry "API shape of the Python storage contracts"). `UnknownRange` is a returned value (`MissingBlock | ForkTooOld`), not an `ExceptT` error. `close_all_iterators` takes the `IteratorEnv`, not the `ChainDbEnv`. The `StreamTo` end constructor is `StreamToBound`. The ImmutableDB and VolatileDB calls are synchronous, so `iterator_next` reads in the coroutine that calls it. The implementation is `chain_db/iterator_impl.py`, not `chain_db/impl/`, so it never clashes with 6.7's `chain_db/impl.py`.
+
+**Implications:** none observable in what a stream yields: the same plan for each range, the same `UnknownRange`, the same switches between the DBs and the same trace events, checked on Haskell's eight iterator unit cases over the real DBs and on Haskell-written preview blocks (`packages/vibe-cardano/tests/storage/chain_db/test_iterator.py`). As in Haskell, a `next` racing a `close` of the same iterator is not serialised. A coroutine that reads a block blocks its event loop for the read; whether 6.7 moves reads to a thread is its call. The copy and garbage-collection branches (`InImmutableDBRetry`, `IteratorBlockGCed`) have no Haskell unit case: their tests take their expected results from the code and comments of `Impl/Iterator.hs`, and the ChainDB model traces that would check them against Haskell are deferred with the follower half.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7.6.5a (VNODE-652), ChainDB iterator port

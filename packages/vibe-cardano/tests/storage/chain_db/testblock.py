@@ -2,11 +2,14 @@
 
 Haskell: ``Test.Ouroboros.Storage.TestBlock``
 (vendor/ouroboros-consensus/ouroboros-consensus/src/unstable-consensus-testlib/Test/Ouroboros/Storage/TestBlock.hs).
-Only what ``Test.Ouroboros.Storage.ChainDB.Paths`` and the ChainDB model use
-is ported: the header and body records (:161-230), ``hashBody`` and
-``hashHeader`` (:295-299), ``ChainLength`` (:384-386), ``mkBlock``,
-``firstBlock``, ``mkNextBlock'``, ``firstEBB`` and ``mkNextEBB'``
-(:392-481). ``tbPerasCert`` is always ``Nothing`` here (Peras is NEW).
+Only what ``Test.Ouroboros.Storage.ChainDB.Paths``, ``...ChainDB.Iterator`` and
+the ChainDB model use is ported: the header and body records (:161-230),
+``headerIsEBB`` (:241-243), ``hashBody`` and ``hashHeader`` (:295-299),
+``ChainLength`` (:384-386), ``mkBlock``, ``firstBlock``, ``mkNextBlock'``,
+``firstEBB``, ``mkNextEBB'`` and ``mkNextBlock`` (:392-491), and the disk
+codec the real ImmutableDB and VolatileDB need to store it
+(:317-333, :847-880; see :class:`ImmTestBlockCodec`). ``tbPerasCert`` is always
+``Nothing`` here (Peras is NEW).
 Haskell's ``hash`` (``hashable``) becomes BLAKE2b-256 over the same fields,
 so header hashes are 32-byte ``bytes`` like Cardano's.
 
@@ -21,11 +24,16 @@ which the Paths tests use as oracles.
 from __future__ import annotations
 
 import hashlib
+import io
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 
+import cbor2
 from hypothesis import strategies as st
 
+from vibe.cardano.binary.decoding import DecoderErrorCustom, DecoderErrorLeftover
+from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.network.anchored_fragment import (
     ANCHOR_GENESIS,
     Anchor,
@@ -41,6 +49,7 @@ from vibe.cardano.network.block import (
     HeaderFields,
     HeaderHash,
 )
+from vibe.cardano.storage.immutable_db.api import BinaryBlockInfo
 from vibe.cardano.storage.volatile_db.api import BlockInfo
 
 
@@ -76,6 +85,10 @@ class TestHeader:
     def is_ebb(self) -> bool:
         """``headerToIsEBB`` via ``headerIsEBB`` (TestBlock.hs:241-243)."""
         return self.ebb_epoch is not None
+
+    def header_is_ebb(self) -> int | None:
+        """``headerIsEBB`` (TestBlock.hs:241-243): the EBB's epoch, or ``None``."""
+        return self.ebb_epoch
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +158,168 @@ def mk_next_ebb_(
 ) -> TestBlock:
     """``mkNextEBB' (const True)`` (TestBlock.hs:464-480): the EBB shares its predecessor's number."""
     return mk_block(body, BlockHash(prev.hash), slot, prev.block_no, prev_length + 1, epoch)
+
+
+def mk_next_block(prev: TestBlock, slot: int, body: TestBody) -> TestBlock:
+    """``mkNextBlock`` (TestBlock.hs:484-491): ``mkNextBlock'`` from the whole previous block."""
+    return mk_next_block_(prev.get_header_fields(), prev.header.chain_length, slot, body)
+
+
+def block_real_point(blk: TestBlock) -> RealPoint:
+    """``blockRealPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Block/RealPoint.hs:105-108)."""
+    return RealPoint(blk.header.slot, blk.header.hash)
+
+
+# ---------------------------------------------------------------------------
+# Disk codec (TestBlock.hs:317-333, :847-880)
+# ---------------------------------------------------------------------------
+#
+# Haskell stores a ``TestBlock`` as its generic ``Serialise`` encoding: a
+# 3-item list, the constructor index ``0``, then the header and the body, so
+# the header starts at offset 2 (``testBlockHeaderOffset``) and is as long as
+# its own encoding (``testBlockHeaderSize``). The codec below keeps that
+# layout with cbor2 terms of its own. These bytes are never seen by a Haskell
+# node: the iterator tests compare blocks, and the Haskell-format checks use
+# the Haskell-written preview blocks instead.
+
+
+def _header_term(h: TestHeader) -> list[Any]:
+    prev = None if isinstance(h.prev_hash, GenesisHash) else h.prev_hash.hash
+    ebb = -1 if h.ebb_epoch is None else h.ebb_epoch
+    return [h.hash, prev, h.body_hash, h.slot, h.block_no, h.chain_length, ebb]
+
+
+def _header_from_term(t: Any) -> TestHeader:
+    if not (isinstance(t, list) and len(t) == 7):
+        raise DecoderErrorCustom("TestHeader", "not a 7-item list")
+    h, prev, body_hash, slot, block_no, length, ebb = t
+    prev_hash: ChainHash = GENESIS_HASH if prev is None else BlockHash(prev)
+    return TestHeader(h, prev_hash, body_hash, slot, block_no, length, None if ebb < 0 else ebb)
+
+
+def encode_test_header(h: TestHeader) -> bytes:
+    """The header's bytes in a stored block (``serialise . testHeader``, TestBlock.hs:320-321)."""
+    return cbor2.dumps(_header_term(h))
+
+
+def encode_test_block(blk: TestBlock) -> bytes:
+    """``testBlockToLazyByteString`` (TestBlock.hs:323-324): ``[0, header, body]``."""
+    body = [blk.body.fork_no, blk.body.is_valid]
+    return b"\x83\x00" + encode_test_header(blk.header) + cbor2.dumps(body)
+
+
+def _decode_term(raw: Any, pos: int) -> tuple[Any, int]:
+    """One CBOR term of ``raw`` at ``pos`` and the offset after it."""
+    fp = io.BytesIO(raw)
+    fp.seek(pos)
+    try:
+        term = cbor2.CBORDecoder(fp).decode()
+    except (ValueError, EOFError, cbor2.CBORDecodeError) as e:
+        raise DecoderErrorCustom("TestBlock", str(e)) from e
+    return term, fp.tell()
+
+
+def decode_test_block(raw: bytes) -> TestBlock:
+    """``testBlockFromLazyByteString`` (TestBlock.hs:326-333), leftovers rejected."""
+    if raw[:2] != b"\x83\x00":
+        raise DecoderErrorCustom("TestBlock", "not [0, header, body]")
+    hdr_term, end = _decode_term(raw, 2)
+    body_term, body_end = _decode_term(raw, end)
+    if body_end != len(raw):
+        raise DecoderErrorLeftover("TestBlock", raw[body_end:])
+    if not (isinstance(body_term, list) and len(body_term) == 2):
+        raise DecoderErrorCustom("TestBody", "not a 2-item list")
+    return TestBlock(_header_from_term(hdr_term), TestBody(*body_term))
+
+
+def test_block_is_valid(blk: TestBlock) -> bool:
+    """``testBlockIsValid`` (TestBlock.hs:309-313): both hashes match their contents."""
+    h = blk.header
+    return h.body_hash == hash_body(blk.body) and h.hash == hash_header(
+        h.prev_hash, h.body_hash, h.slot, h.block_no, h.chain_length, h.ebb_epoch
+    )
+
+
+test_block_is_valid.__test__ = False  # type: ignore[attr-defined]
+
+
+class ImmTestBlockCodec:
+    """The :class:`~vibe.cardano.storage.immutable_db.impl.ImmutableDbCodec` of :class:`TestBlock`.
+
+    Haskell: ``EncodeDisk``/``DecodeDisk``/``HasBinaryBlockInfo``/
+    ``ReconstructNestedCtxt`` of ``TestBlock`` (TestBlock.hs:847-880): the
+    nested context is trivial (``CtxtTestBlock``).
+    """
+
+    def encode_disk(self, blk: TestBlock) -> bytes:
+        return encode_test_block(blk)
+
+    def get_binary_block_info(self, blk: TestBlock) -> BinaryBlockInfo:
+        return BinaryBlockInfo(2, len(encode_test_header(blk.header)))
+
+    def decode_disk(self, raw: bytes) -> TestBlock:
+        return decode_test_block(raw)
+
+    def reconstruct_prefix_len(self) -> int:
+        return 0
+
+    def reconstruct_nested_ctxt(self, prefix: bytes, block_size: int) -> object:
+        return "CtxtTestBlock"
+
+    def decode_disk_dep(self, ctxt: object, raw_header: bytes) -> TestHeader:
+        term, end = _decode_term(raw_header, 0)
+        if end != len(raw_header):
+            raise DecoderErrorLeftover("TestHeader", raw_header[end:])
+        return _header_from_term(term)
+
+    def disk_block_size(self, buf: Any, offset: int) -> int:
+        """The extent of ``[0, header, body]`` at ``offset``: the prefix and two terms."""
+        if bytes(buf[offset : offset + 2]) != b"\x83\x00":
+            raise DecoderErrorCustom("TestBlock", "not [0, header, body]")
+        data = bytes(buf)
+        _hdr, end = _decode_term(data, offset + 2)
+        _body, body_end = _decode_term(data, end)
+        return body_end - offset
+
+    def block_prev_hash(self, blk: TestBlock) -> ChainHash:
+        return blk.header.prev_hash
+
+
+class VolTestBlockCodec:
+    """The :class:`~vibe.cardano.storage.volatile_db.types.VolatileDbCodec` of :class:`TestBlock`."""
+
+    _imm = ImmTestBlockCodec()
+
+    def encode_disk(self, blk: TestBlock) -> bytes:
+        return encode_test_block(blk)
+
+    def decode_disk(self, raw: bytes) -> TestBlock:
+        return decode_test_block(raw)
+
+    def decode_disk_dep(self, ctxt: object, raw_header: bytes) -> TestHeader:
+        return self._imm.decode_disk_dep(ctxt, raw_header)
+
+    def get_nested_ctxt(self, blk: TestBlock) -> object:
+        return "CtxtTestBlock"
+
+    def get_binary_block_info(self, blk: TestBlock) -> tuple[int, int]:
+        info = self._imm.get_binary_block_info(blk)
+        return info.header_offset, info.header_size
+
+    def block_hash(self, blk: TestBlock) -> bytes:
+        return blk.header.hash
+
+    def block_slot(self, blk: TestBlock) -> int:
+        return blk.header.slot
+
+    def block_no(self, blk: TestBlock) -> int:
+        return blk.header.block_no
+
+    def block_prev_hash(self, blk: TestBlock) -> ChainHash:
+        return blk.header.prev_hash
+
+    def block_to_is_ebb(self, blk: TestBlock) -> bool:
+        return blk.header.is_ebb
 
 
 #: ``(HeaderFields, IsEBB, ChainLength)`` of the previous block.
