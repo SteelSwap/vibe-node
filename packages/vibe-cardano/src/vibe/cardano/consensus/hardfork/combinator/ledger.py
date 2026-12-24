@@ -8,7 +8,7 @@ instance whose ``applyChainTickLedgerResult`` extends the telescope and ticks
 the current era (:165-209, ``tickOne`` :216-238), the ``ApplyBlock``
 instance that matches the block's era against the ledger's and raises
 ``HardForkLedgerErrorWrongEra`` on a mismatch (:244-284, ``apply`` :298-314),
-``hardForkSummary`` (:325-331), ``HardForkEnvelopeErr`` (:385-390) and the
+``hardForkSummary`` (:326-331), ``HardForkEnvelopeErr`` (:385-390) and the
 ``ValidateEnvelope`` instance's ``additionalEnvelopeChecks`` (:392-440).
 
 Errors carry the era they came from. ``MismatchEraInfo`` (the two eras of a
@@ -148,7 +148,7 @@ class TickedHardForkLedgerState:
 def hard_fork_summary(cfg: HardForkLedgerConfig, st: HardForkLedgerState) -> Summary:
     """``hardForkSummary`` for the hard fork block: ``reconstructSummaryLedger``.
 
-    Haskell: ``HasHardForkHistory (HardForkBlock xs)`` (Ledger.hs:325-331).
+    Haskell: ``HasHardForkHistory (HardForkBlock xs)`` (Ledger.hs:326-331).
     Implemented by plan module 3.12 (m7.3.12-hfc-telescope).
     """
     from vibe.cardano.consensus.hardfork.combinator.state import reconstruct_summary_ledger

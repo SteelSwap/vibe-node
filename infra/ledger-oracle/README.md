@@ -958,6 +958,83 @@ selects another tag of the `deps` stage. Two runs gave the same file.
 replays every step against vibe's hot key and requires the same result, error
 message and state.
 
+## Consensus traces: Praos chain order (m7.3.5)
+
+vibe's Praos chain order (`comparePraos`, `preferCandidate` on `SelectView`,
+the per-era `VRFTiebreakerFlavor`) is checked against what Haskell's library
+answers. A third program, `consensus-traces/` (`exe:consensus-traces`), links
+ouroboros-consensus 5.5.0.0's `protocol` and `cardano` sublibraries and
+compiles protocol-test's `Test.Consensus.Protocol.Praos.SelectView`
+unchanged, for its `Arbitrary (SelectView (Praos c))` generator and its two
+tasty properties.
+
+- **Same build plan.** `consensus-traces.project` imports `cabal.project`
+  and `cabal.project.freeze`; it adds only test libraries the 11.2.4 plan
+  already pins. `app/Test/Cardano/Ledger/Core/Arbitrary.hs` is a shim with no
+  instances of its own: SelectView.hs imports that ledger testlib module only
+  for the `Arbitrary` instances it re-exports from cardano-slotting's and
+  cardano-crypto-class's testlibs, which the shim imports, so the plutus and
+  Byron testlibs are not built.
+- **A separate image.** Three stages (`consensus-traces-deps`,
+  `consensus-traces-build`, `consensus-traces`) come before `runtime`, so the
+  ledger-oracle and storage-traces pins are unchanged.
+- **Haskell's code, unchanged.** SelectView.hs comes from the
+  `ouroboros-consensus-5.5.0.0` CHaP tarball; the build checks its SHA-256
+  (`c0ca2a93…`), the same as `vendor/ouroboros-consensus` at `88ae3dbc`
+  (checked again by the test). The build runs its tasty tests ("Eq & Ord",
+  "Consistency with Ord"; 1,000 tests each, replay seed 20261222).
+  `comparePraos` itself is not exported; the exporter calls
+  `preferCandidate` on `PraosTiebreakerView`, which is `comparePraos`
+  (Common.hs:267-270).
+
+```bash
+# from the repository root; reuses the oracle's toolchain/deps layers
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --target consensus-traces \
+  --output type=image,name=vibe-node/consensus-traces:11.2.4,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/consensus-traces:11.2.4   # compare with the pin below
+python -m vibe.tools.oracle.consensus_traces            # write the vectors (pinned image only)
+python -m vibe.tools.oracle.consensus_traces --check    # regenerate and compare byte for byte
+```
+
+As above, the build ends with the `rewrite-timestamp` / `unpack` error after
+naming the image. Two builds with
+`--no-cache-filter consensus-traces-build,consensus-traces` gave the same ID.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+|------|-----------------------------------------------|------------------------------------------|
+| arm64 | `sha256:fb435e885ac95a5436ed4aca50897f1a9cff30e6469060b7454a1b928889e6f9` | `sha256:30705c0b2fdd444080a63076f502963749bdb0a561b6053a1e13a3bb62db5c94` |
+
+`vibe.tools.oracle.consensus_traces.PINNED_IMAGES` holds the same values;
+`VIBE_CONSENSUS_TRACES_ALLOW_UNPINNED=1` allows `--check` against a
+development build.
+
+Commands: `chain-order MODE SEED0 COUNT SIZES` prints case `i` from
+`unGen gen (mkQCGen (SEED0 + i)) (1 + i mod SIZES)`, where ours, the
+candidate and the flavor are Haskell's `arbitrary`; for modes other than
+`any` the candidate is redrawn at the same size until it has ours's block
+number (`equal-block-no`), also its slot (`equal-slot`), also its issuer
+(`equal-issuer-and-slot`). `chain-order-named` prints 36 fixed cases under
+`Unrestricted`, `Restricted 5` and `Restricted 0`: the Common.hs:213-228
+transitivity triple in every order, forks 2 and 10 slots apart, slot
+distances 5 and 6, the same issuer and slot with issue number ±1 or equal,
+longer and shorter candidates, identical tips and VRF byte order.
+`era-flavors` reads a Shelley genesis on stdin and prints
+`shelleyVRFTiebreakerFlavor (mkShelleyBlockConfig …)` for Shelley to
+Dijkstra. Each case records `prefer_candidate` (on `SelectView`),
+`compare_praos`, and the two total `Ord`s (`compare`, `compare_tiebreaker`).
+
+The vectors, in `tests/conformance/vectors/consensus/chain-order/`:
+`select_view_any` (400), `select_view_equal_block_no` (800),
+`select_view_equal_slot` (500), `select_view_equal_issuer_and_slot` (300),
+`named` (108) and `era_flavors` (7). Each `.meta.json` records the image ID,
+versions, seeds, counts, the file's SHA-256, a coverage summary (every
+`ShouldSwitch` reason and `ShouldNotSwitch` ordering, restricted ties out of
+the window, `Ord`-less-but-no-switch cases) and the JSON form.
+`tests/conformance/consensus/test_chain_order_vectors.py` (default CI, no
+Docker) replays every case against vibe's code.
+
 ## Header generator (gen-header, m7.0.10c)
 
 Module 3.9 (Praos header validation) is checked against headers that

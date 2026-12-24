@@ -1,0 +1,22 @@
+module = "m7.3.5"
+vnode = "VNODE-554"
+pr = 227
+state = "verified"
+closes = ["CDB-05", "CPH-3"]
+summary = "Praos chain order as Haskell has it: PraosTiebreakerView, VRFTiebreakerFlavor (Unrestricted before Conway, Restricted 5 from Conway, per era from shelleyVRFTiebreakerFlavor), comparePraos (issueNo only for the same issuer and slot, then the lower VRF, restricted to 5 slots), PraosReasonForSwitch, SelectView's ChainOrder (longer first) and its separate total Ord, with Haskell's non-transitivity kept. The tiebreak VRF is pTieBreakVRFValue: the leader VRF for TPraos (Shelley to Alonzo), not the nonce VRF. ChainDB's two inline 'lower VRF wins' tiebreaks now call preferCandidate, and the candidate walk filters by preference before sorting, as ChainSel does. Evidence is computed by Haskell: a pinned, reproducible consensus-traces image built from ouroboros-consensus 5.5.0.0 runs protocol-test's own SelectView generator (and its tasty tests) and answers 2,108 comparisons plus the per-era flavor; vibe agrees on every one, the Common.hs:213-228 counterexample included. Selection only: no new rejection."
+
+[[evidence]]
+label = "Haskell-computed chain-order vectors (2,108 comparisons, 7 era flavors), pinned consensus-traces image"
+url = "https://github.com/SteelSwap/vibe-node/tree/m7.3.5-praos-chain-order/tests/conformance/vectors/consensus/chain-order"
+
+[[evidence]]
+label = "replay of every vector against vibe's chain order, and the transitivity counterexample"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.3.5-praos-chain-order/tests/conformance/consensus/test_chain_order_vectors.py"
+
+[[evidence]]
+label = "ChainDB tiebreak sites and the header-view bridge (leader VRF, era flavor, filter-then-sort)"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.3.5-praos-chain-order/packages/vibe-cardano/tests/consensus/test_select_view_bridge.py"
+
+[[evidence]]
+label = "consensus-traces exporter and its pin (README.md, Consensus traces)"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.3.5-praos-chain-order/infra/ledger-oracle/README.md"
