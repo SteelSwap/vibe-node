@@ -1,5 +1,6 @@
 module = "m7.5.1"
 vnode = "VNODE-443"
+pr = 248
 state = "verified"
 closes = ["PLU-6"]
 summary = "Untyped Plutus Core AST, DefaultUni and the strict, iterative flat decoder and encoder (UntypedPlutusCore.Core.Type, UntypedPlutusCore.Core.Instance.Flat decodeProgram with its constant/builtin/constr check hooks, PlutusCore.Default.Universe, PlutusCore.Flat.Decoder, PlutusCore.FlatInstances, PlutusCore.Default.Builtins 7-bit builtin tags, PlutusCore.Flat.Filler and the strictDecoder end check of PlutusCore.Flat.Decoder.Run) live in the uplc fork (uplc.flat_decoder, uplc.flat_encoder, uplc.universe, uplc.value, uplc.ast), ported from vibe #183 under Elder's MIT grant and pinned at f334fd9. Vibe reaches them only through vibe.cardano.core_types (unflatten, ScriptDecodeError). No trailing bits or bytes after the final padding, constr tags above 2^64-1 rejected, no Python recursion at any depth. Module 5.7 re-verifies the CBOR wrapping layer."
