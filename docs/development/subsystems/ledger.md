@@ -2569,7 +2569,8 @@ Open questions (continuing from 38):
 
   Per pair, it costs 0.38 us more, under the few microseconds the card set as the limit.
   Nested pairs on the read path add up: the anchor read is 48% slower. Cutting the
-  nesting (one hold per read) is open for Elder.
+  nesting (one hold per read) was open for Elder; *decided (2026-12-24): not now*, see
+  the follow-ups below.
 
   *Review of part b (2026-12-24).* A masked section entered from unmasked code
   is not entered at once: a throw can land at the start of `masked()`, before the mask.
@@ -2594,6 +2595,58 @@ Open questions (continuing from 38):
   it guards part b's removal of that undo. The micro-benchmark reproduces (load 17-21): a
   `with` pair 0.068 us (`RLock`) against 0.43 us (`_StoreLock`); three nested pairs 0.15
   against 1.24 us.
+
+  *Follow-ups to the review (Elder's decisions, 2026-12-24, inside VNODE-660).*
+
+  1. *Fixed: a throw inside a rollback handler's own cleanup.* While an ordinary error was
+     being handled, a throw landing in the handler (at the start of `_abort_flush` or
+     `_forget_pool_names`, say) skipped the `ROLLBACK` and left the write transaction
+     open. Haskell runs such cleanup as a `bracket`'s release: masked, so a `throwTo`
+     during it is delivered when it ends, in place of the exception being handled
+     (`withStateRef`, LedgerDB/V2.hs:629-633, and `withForkerByRollback`, V2.hs:693-697,
+     at 88ae3dbc; `RAWLock.withWriteAccess`'s `generalBracket`, RAWLock.hs:189-198 at the
+     parent of 9913ef54b). The store gets the same outcome with the module's redo pattern
+     and no lock operation: the cleanup is redone if a throw lands in it, then the throw is
+     raised (the ordinary error if none was delivered). It is used in the flush's,
+     the build's and the in-place load's handlers, and in one handler that now covers a
+     fresh load and its swap. The new sweeps (`_ErrorThenThrow`) fail each SQLite or
+     file-system step in turn and, for each, throw at every point after it. On the merged
+     head before the fix (3f635c2e) they found:
+
+     | Where | What it left | Fix |
+     |---|---|---|
+     | Flush, any statement failing, then a throw at `_abort_flush`'s or `_forget_pool_names`'s start | The write transaction open | The rollback in the redo pattern |
+     | Flush, a throw at the `ROLLBACK`'s return | The owner cache (`_owners`) kept the rolled-back owners | The same (the cache is cleared in the redone cleanup) |
+     | Build and in-place load, any statement failing, then a throw at `_forget_pool_names`'s start | The write transaction open | The same |
+     | In-place load, its `COMMIT` failing (no throw needed) | The transaction open: the `COMMIT` was in the `try`'s `else` | The `COMMIT` moves into the `try` |
+     | Fresh load, the staging connect or `_init_schema` failing, with or without a throw in the handler | The staging file left behind (and the connection open) | The connect moves into the `try`; the cleanup in the redo pattern |
+     | Fresh load whose swap fails before the rename ("WAL busy", or any error or throw there) | The new file generation on the old file, so the old file's groups raised `StaleVersionError` (older than part b) | The generation goes back to the old file before the swap and moves to the new one in the same masked section as the rename |
+     | The swap, a throw at the writer's close or the rename's return | The handler cleaned up a store that had been swapped, or left the closed writer in place | The close with its flag, and the rename with the generation, are masked sections; the writer's reopen is redone |
+
+     Each must also raise the throw when it was delivered, and leave no transaction, no
+     load in progress, no staging file, the caches equal to the rows, and the next flush
+     working. `test_a_wal_pinned_outside_the_store_keeps_the_old_store` now also checks the
+     old file's generation and group (it failed before the fix: generation 1, not 0).
+  2. *Fixed: `_read_parallel`'s readers came back mapped.* If one `lease.release()` in its
+     `finally` was interrupted, the other leases went back through their finalisers
+     without `PRAGMA mmap_size=0`. Now the hand-back itself unmaps a connection
+     `_read_parallel` mapped (`StateStore._release`, the finaliser's and a queued one's
+     path included; it stays in `_mapped` until the reset has run), and the `finally`
+     releases every lease in the redo pattern. Question 41's finaliser outcome and its
+     test are unchanged. The new sweep throws at every point of the `finally`; before the
+     fix its first point left all three readers in the pool at `mmap_size` 2147418112.
+  3. *Not now: one lock hold per read.* Cutting the read path's nested holds is not done and
+     gets no card. Measured: 0.38 us more per pair, the anchor point read 2.95 -> 4.37 us.
+     Revisit only if a store or sync benchmark shows lock overhead (Rigor Before Opinions).
+  4. *Accepted: a delivered failure still waits for one fetch step.* A scan whose failure
+     was already delivered waits for its scan lock's holder (one fetch step) before it
+     releases, as a Haskell `bracket` release would.
+
+  Overhead of 1 and 2: no lock operation on any normal path (the redo runs only in
+  handlers). A fresh load's swap takes two short masked sections more, once per load. A
+  scan's hand-back adds one set lookup (0.016 us); a 20-key scan measured 19.2 us before
+  and 19.5-19.7 us after (noise level), `_read_parallel` with one reader 6.4-6.5 us
+  either way.
 * **40. The stale-driver bound grows with the flush rate.** It is the hand-over size,
   plus 256 MiB, plus 10 s of flushes. That is about one flush at one flush per block, but
   while syncing it could be a hundred or more of about 22 MiB each. A flush-count window

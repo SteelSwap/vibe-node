@@ -102,7 +102,7 @@ import os
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping, Set
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
@@ -640,6 +640,7 @@ def _read_parallel(store: StateStore, queries: list[tuple[str, tuple[Any, ...]]]
                 leases.append(store._lease())
         dbs = [db for _lease, db in leases]
         for db in dbs:
+            store._mapped.add(db)  # first: its hand-back unmaps it (``StateStore._release``)
             db.execute(f"PRAGMA mmap_size={_MMAP_BYTES}")
 
         def one(db: sqlite3.Connection, q: str, args: tuple[Any, ...]) -> list[Any]:
@@ -657,10 +658,27 @@ def _read_parallel(store: StateStore, queries: list[tuple[str, tuple[Any, ...]]]
             futs = [ex.submit(one, db, q, a) for db, (q, a) in zip(dbs, queries, strict=True)]
             return [f.result() for f in futs]
     finally:
-        for lease, db in leases:
-            with suppress(sqlite3.Error):
-                db.execute("PRAGMA mmap_size=0")
-            lease.release()
+        # Follow-up 2 (Elder, 2026-12-24): every lease handed back, whatever lands where. Each
+        # hand-back unmaps its connection (``StateStore._release``, the finaliser's path too),
+        # and the loop is the store's redo pattern (``state_store.store``, top of the module):
+        # a throw in one ``release`` is raised after the others, which before were left to
+        # their finalisers, still mapped. ``release`` is idempotent (a lease gives its
+        # connection back once).
+        landed: BaseException | None = None
+        while True:
+            try:
+                while leases:
+                    leases[-1][0].release()
+                    leases.pop()
+            except Exception:
+                if landed is None:
+                    raise
+            except BaseException as e:
+                landed = e
+                continue
+            break
+        if landed is not None:
+            raise landed
 
 
 @contextmanager

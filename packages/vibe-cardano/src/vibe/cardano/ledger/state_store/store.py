@@ -130,6 +130,19 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   the queueing) clears it, and ``_drain_released`` leaves it queued until the hand-back
   takes it out (``_release``). The finaliser's path is question 41's, unchanged.
 
+  Follow-ups to the review (Elder, 2026-12-24): a rollback handler's own cleanup runs in
+  the redo pattern (below), so a throw landing in it while an ordinary error is handled is
+  raised after the ``ROLLBACK``, not in place of it: the outcome of a Haskell ``bracket``
+  release, which runs masked (``withStateRef``, LedgerDB/V2.hs:629-633, and
+  ``withForkerByRollback``, V2.hs:693-697, at 88ae3dbc). That covers the flush, a build,
+  an in-place load, and a fresh load with its swap, whose file generation moves with the
+  rename (``_staged_load``). Two masked sections more, in the swap (``_swap_in``): the
+  writer's close with the flag that records it, and the rename with the move of the file
+  generation, each a C call and an attribute store, masked as the flush's commit is. They
+  have no Haskell counterpart (the LedgerDB opens from a snapshot only at startup). A scan
+  connection ``snapshots._read_parallel`` mapped is unmapped by its hand-back, whichever
+  path gives it back (``_mapped``).
+
   Lock order, unchanged: ``_lock`` -> ``_maint_lock`` (``_stop_maintenance``, from
   ``close`` and a fresh load's swap); ``_lock`` -> a scan lock (``_drain_released`` and a
   scan's error path into ``_release``, ``_close_readers``); ``maintain`` takes
@@ -639,6 +652,10 @@ class StateStore:
         # its release needs was held elsewhere (``_release_nowait``); the next holder of
         # ``_lock`` releases them (``_drain_released``). A deque: appends need no lock.
         self._released: deque[sqlite3.Connection] = deque()
+        # follow-up 2 (Elder, 2026-12-24): scan connections ``snapshots._read_parallel`` maps
+        # (``mmap_size``); their hand-back unmaps them (``_release``). Set operations are one
+        # C call each: added by the lease's holder, discarded under the scan lock.
+        self._mapped: set[sqlite3.Connection] = set()
         self._staging = False  # a fresh load is writing the staging file
         self._staged_rows = 0  # rows since the staging file's last commit
         # a fresh load's input progress: where the decoder is (set by the streaming
@@ -985,6 +1002,13 @@ class StateStore:
             with self._scan_locks.get(db) or nullcontext():
                 if db.in_transaction:
                     db.execute("COMMIT")
+                # follow-up 2 (Elder, 2026-12-24): a mapped connection (``_read_parallel``) is
+                # unmapped by its hand-back, the finaliser's and a queued one's included, so
+                # none goes back to the pool mapped whatever interrupted the reads; redone
+                # if this release is (it stays in ``_mapped`` until the reset has run)
+                if db in self._mapped:
+                    db.execute("PRAGMA mmap_size=0")
+                    self._mapped.discard(db)
         except sqlite3.Error:  # closed under the scan (a fresh load swapped the file)
             broken = True
         except BaseException:
@@ -1003,6 +1027,7 @@ class StateStore:
                 if broken or self._closed or db not in self._open_readers:
                     self._open_readers.pop(db, None)
                     self._scan_locks.pop(db, None)
+                    self._mapped.discard(db)
                     db.close()
                 else:
                     self._open_readers[db] = None
@@ -1120,10 +1145,12 @@ class StateStore:
                     db.close()
                 self._open_readers.pop(db, None)
                 self._scan_locks.pop(db, None)
+                self._mapped.discard(db)
                 if db in self._readers:
                     self._readers.remove(db)
         self._open_readers.clear()
         self._scan_locks.clear()
+        self._mapped.clear()
         self._readers.clear()
 
     # -- loading (snapshot decode) -------------------------------------------------------
@@ -1178,7 +1205,13 @@ class StateStore:
 
     @contextmanager
     def _in_place_load(self) -> Iterator[None]:
-        """One table or one owner's set replaced in one transaction on the store."""
+        """One table or one owner's set replaced in one transaction on the store.
+
+        Follow-up 1 (Elder, 2026-12-24): the ``COMMIT`` is inside the ``try`` too (in the
+        ``else`` a failed one left the transaction open), and the rollback is redone if an
+        asynchronous exception lands in it. After a throw at the ``COMMIT``'s return the
+        load is durable and only the caches are dropped: nothing else moves at the commit.
+        """
         self._in_load = 1
         try:
             # review of m7.8.16b part b: ``BEGIN`` inside the ``try``; before it, a throw
@@ -1187,29 +1220,55 @@ class StateStore:
             self._db.execute("BEGIN IMMEDIATE")
             self._invalidate()
             yield
-        except BaseException:
-            self._forget_pool_names()
-            if self._db.in_transaction:
-                self._db.execute("ROLLBACK")
-            self._invalidate()
-            raise
-        else:
             self._db.execute("COMMIT")
+        except BaseException:
+            landed: BaseException | None = None  # the redo pattern (top of the module)
+            while True:
+                try:
+                    self._forget_pool_names()
+                    if self._db.in_transaction:
+                        self._db.execute("ROLLBACK")
+                    self._invalidate()
+                except Exception:
+                    if landed is None:
+                        raise
+                except BaseException as e:
+                    landed = e
+                    continue
+                break
+            if landed is not None:
+                raise landed
+            raise
         finally:
             self._in_load = 0
 
     @contextmanager
     def _staged_load(self) -> Iterator[None]:
-        """A fresh load into the staging file, swapped in only if the block completes."""
+        """A fresh load into the staging file, swapped in only if the block completes.
+
+        Follow-up 1 (Elder, 2026-12-24): one handler covers the load and the swap, redone if
+        an asynchronous exception lands in it (the redo pattern). Unless the file was
+        renamed, the old store stays as it was: its writer, its file generation (so its
+        groups still read; before, a swap that failed, as on "WAL busy", left the new
+        generation on the old file), no staging file, every view of the load invalidated.
+        The swap moves the generation to the new file in the same masked section as the
+        rename (``_swap_in``), so "renamed" is exactly ``self._file_gen == new_gen`` once the
+        generation is back on the old file (``swapping``).
+        """
         stage = self._staging_path
         _remove_db_files(stage)
-        sdb = _connect_staging(stage)
         live, live_gen = self._db, self._file_gen
+        new_gen = self._next_file_gen
+        sdb: sqlite3.Connection | None = None
+        swapping = False
         try:
+            # inside the ``try`` (follow-up 1): a connect that failed part way left the
+            # staging file behind
+            sdb = _connect_staging(stage)
             _init_schema(sdb, stage)
             sdb.execute("BEGIN")
             self._db, self._staging, self._staged_rows = sdb, True, 0
-            self._file_gen, self._next_file_gen = self._next_file_gen, self._next_file_gen + 1
+            self._file_gen, self._next_file_gen = new_gen, new_gen + 1
             self._in_load = 1
             self._invalidate()
             yield
@@ -1217,64 +1276,84 @@ class StateStore:
             gids = [r[0] for r in sdb.execute("SELECT gid FROM frozen_groups ORDER BY gid")]
             self._set_anchor_groups(gids)
             sdb.execute("COMMIT")
+            # the old store again until the rename (attribute stores: nothing lands between)
+            self._db, self._file_gen, self._staging, self._in_load = live, live_gen, False, 0
+            swapping = True
+            self._swap_in(sdb, stage, new_gen)
         except BaseException:
-            self._db, self._file_gen = live, live_gen
-            self._forget_pool_names()
-            sdb.close()
-            _remove_db_files(stage)
-            self._invalidate()
+            if not (swapping and self._file_gen == new_gen):  # not renamed: the old store
+                landed: BaseException | None = None  # the redo pattern (top of the module)
+                while True:
+                    try:
+                        if not swapping:  # once swapping, ``_swap_in`` keeps the writer
+                            self._db, self._file_gen = live, live_gen
+                        self._forget_pool_names()
+                        if sdb is not None:
+                            sdb.close()
+                        _remove_db_files(stage)
+                        self._invalidate()
+                    except Exception:
+                        if landed is None:
+                            raise
+                    except BaseException as e:
+                        landed = e
+                        continue
+                    break
+                if landed is not None:
+                    raise landed
             raise
         finally:
             self._in_load = 0
             self._staging = False
-        self._db = live
-        self._swap_in(sdb, stage)
 
-    def _swap_in(self, sdb: sqlite3.Connection, stage: Path) -> None:
+    def _swap_in(self, sdb: sqlite3.Connection, stage: Path, new_gen: int) -> None:
         """Make the complete staging file the store: fsync, rename, fsync the directory.
 
         Before the rename the old store's WAL is folded back and every connection to it
         closed, so no WAL or shared-memory file of the old database is left beside the
         new one (SQLite would replay a leftover WAL into the new file).
 
-        An ``OSError`` before the rename deletes the staging file and keeps the old
-        store; one after it (the directory fsync) leaves the new store open and raises
-        ``FsError`` (``_fs_error``), chained from the ``OSError``.
+        An ``OSError`` before the rename keeps the old store (the caller, ``_staged_load``,
+        deletes the staging file); one after it (the directory fsync) leaves the new store
+        open and raises ``FsError`` (``_fs_error``), chained from the ``OSError``.
+
+        Follow-up 1 (Elder, 2026-12-24): the rename and the move of the file generation
+        (``new_gen``) are one masked section, as are the writer's close and its flag: each
+        is one C call and an attribute store, and a throw landing between them (at the C
+        call's return) made the caller clean up a store that had been swapped, or left the
+        closed writer in place. The writer's reopen is redone if a throw lands in it (the
+        redo pattern): skipped, every later call failed on a closed connection.
         """
-        try:
-            sdb.execute("PRAGMA journal_mode=WAL")  # the store's mode, kept in the header
-            sdb.close()
-            for suffix in _SIDE_FILES:
-                Path(f"{stage}{suffix}").unlink(missing_ok=True)
-            _fsync_path(stage)
-            _drop_cached(stage)
-        except BaseException:
-            sdb.close()
-            _remove_db_files(stage)
-            raise
+        sdb.execute("PRAGMA journal_mode=WAL")  # the store's mode, kept in the header
+        sdb.close()
+        for suffix in _SIDE_FILES:
+            Path(f"{stage}{suffix}").unlink(missing_ok=True)
+        _fsync_path(stage)
+        _drop_cached(stage)
         # the old file's pending maintenance goes with it: its WAL is folded back below
         pending = self._stop_maintenance()
         self._close_readers()
-        live, closed, renamed = self._db, False, False
+        live, closed = self._db, False
         try:
             busy = live.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
             if busy:  # a reader outside this store pins the WAL: keep the old store
                 if pending:
                     self._begin_maintenance()
                 raise RuntimeError(f"{self._path}: WAL busy, the load was not swapped in")
-            live.close()
-            closed = True
+            with self._lock.masked():
+                live.close()
+                closed = True
             for suffix in _SIDE_FILES:  # empty after the checkpoint and the last close
                 Path(f"{self._path}{suffix}").unlink(missing_ok=True)
             # the removals are durable before the rename can be: after a power loss the
             # new file must never come back beside the old WAL (SQLite would replay it)
             _fsync_path(self._path.parent, directory=True)
-            os.replace(stage, self._path)
-            renamed = True
+            with self._lock.masked():
+                os.replace(stage, self._path)
+                self._file_gen = new_gen
             _fsync_path(self._path.parent, directory=True)
         except OSError as e:
-            if not renamed:  # the old store is intact: the error goes up as it is
-                _remove_db_files(stage)
+            if self._file_gen != new_gen:  # the old store is intact: the error goes up as it is
                 raise
             # The new store is in place but the rename may not be durable, so after a
             # power loss the old file can come back. An ``FsError``, as any fs-api
@@ -1283,13 +1362,21 @@ class StateStore:
             # withheld for DatabaseCorruption (``Recovery.hs:66-74``), so the label is
             # checked against the snapshot on every open, not only an unclean one.
             raise _fs_error(e, self._path) from e
-        except BaseException:
-            if not renamed:
-                _remove_db_files(stage)
-            raise
         finally:  # the new store, or the old one if the rename did not happen
-            if closed:
-                self._db = _connect(self._path, _PAGE_CACHE_KIB)
+            landed: BaseException | None = None  # the redo pattern (top of the module)
+            while True:
+                try:
+                    if closed and self._db is live:
+                        self._db = _connect(self._path, _PAGE_CACHE_KIB)
+                except Exception:
+                    if landed is None:
+                        raise
+                except BaseException as e:
+                    landed = e
+                    continue
+                break
+            if landed is not None:
+                raise landed
 
     def _invalidate(self) -> None:
         self._epoch += 1
@@ -1435,7 +1522,22 @@ class StateStore:
                 # the ``COMMIT`` itself; committed: the deferred throw, raised as the masked
                 # section ends, after the anchors' move
                 if not committed:
-                    self._abort_flush()
+                    # follow-up 1 (Elder, 2026-12-24): the rollback in the redo pattern, so a
+                    # throw landing in it (at ``_abort_flush``'s start, say) while an ordinary
+                    # error is handled is raised after the rollback, not in place of it
+                    landed: BaseException | None = None  # the redo pattern (top of the module)
+                    while True:
+                        try:
+                            self._abort_flush()
+                        except Exception:
+                            if landed is None:
+                                raise
+                        except BaseException as e:
+                            landed = e
+                            continue
+                        break
+                    if landed is not None:
+                        raise landed
                 raise
             # The boundary's WAL backlog is folded here only when no maintenance driver will
             # (none attached, or the WAL grew past ``MAINTENANCE_WAL_GROWTH``: ``_tip_fold``);
@@ -1449,7 +1551,10 @@ class StateStore:
             _drop_cached(self._path)  # the boundary's page drop, once, outside the lock
 
     def _abort_flush(self) -> None:
-        """A flush that did not commit: roll its transaction back (under ``_lock``)."""
+        """A flush that did not commit: roll its transaction back (under ``_lock``).
+
+        Idempotent: the flush's handler redoes it if an asynchronous exception lands in it.
+        """
         self._forget_pool_names()
         if self._db.in_transaction:
             self._db.execute("ROLLBACK")
@@ -1727,9 +1832,23 @@ class StateStore:
                     self._groups[(self._file_gen, gid)] = g
             except BaseException:
                 if own and not committed:
-                    self._forget_pool_names()
-                    if self._db.in_transaction:
-                        self._db.execute("ROLLBACK")
+                    # follow-up 1 (Elder, 2026-12-24): redone if a throw lands in it, as the
+                    # flush's
+                    landed: BaseException | None = None  # the redo pattern (top of the module)
+                    while True:
+                        try:
+                            self._forget_pool_names()
+                            if self._db.in_transaction:
+                                self._db.execute("ROLLBACK")
+                        except Exception:
+                            if landed is None:
+                                raise
+                        except BaseException as e:
+                            landed = e
+                            continue
+                        break
+                    if landed is not None:
+                        raise landed
                 raise
             if own and release:
                 self._release_bulk_pages()
