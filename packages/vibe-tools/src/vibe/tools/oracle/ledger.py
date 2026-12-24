@@ -7,7 +7,8 @@ on stdin/stdout; this module runs it (by default with ``docker run -i``) and
 implements the ``LedgerOracle`` contract (:mod:`vibe.tools.oracle.types`,
 module m7.0.2): decode (m7.0.8), the ledger-binary primitive decoders and the
 ledger-state endpoints ``load_snapshot``/``tick``/``apply_tx``/``digests``
-(m7.0.10), and the encoders ``encode``/``update_cost_models`` (m7.0.10b).
+(m7.0.10), the encoders ``encode``/``update_cost_models`` (m7.0.10b), and
+the plutus-ledger-api ``plutus.*`` endpoints (m7.5.7).
 ``apply_block`` arrives with m7.0.11.
 
 The image is pinned by image ID, like the toolbox (:data:`PINNED_IMAGES`,
@@ -112,6 +113,11 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:df7a7c36640bea8bfbce62bd99dfcbe5a438bc6d17900999382a878e7672db20",
         config_digest="sha256:e5118f0f8faa6f4a578aad0fd3071d90696e30e324c7b43a7f23dda516b3a47c",
     ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:a947ed9ac6f94febf87e5112101471aada818a669c4d319fedb395c2363433ee",
+        config_digest="sha256:24a6d0ce15e973d316d8ab155fb47617e7786615c1fd4603664d3e33b58504ba",
+    ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
 m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
@@ -119,7 +125,9 @@ plus the leader endpoints ``leader_value`` and ``check_is_leader``), then m7.3.1
 (m7.3.6 plus the ``summary`` op: ``hardForkSummary`` of a loaded state), then m7.0.10c
 (m7.3.12 plus Haskell's ``gen-header`` and our ``gen-header-seeded``, built as
 ``vibe-node/ledger-oracle:11.2.4-m7010c`` and, from uncached ``build``,
-``gen-header-deps``, ``gen-header-build`` and ``runtime`` stages, ``11.2.4-m7010c-b``).
+``gen-header-deps``, ``gen-header-build`` and ``runtime`` stages, ``11.2.4-m7010c-b``),
+then m7.5.7 (m7.0.10c plus the ``plutus.*`` ledger-API endpoints, with ghcup pinned by
+URL and SHA-256 in the toolchain stage; ``vibe-node/ledger-oracle:11.2.4-m757``).
 Each later build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,
@@ -724,7 +732,7 @@ class SubprocessLedgerOracle:
         The hard fork ``Summary`` of a loaded snapshot, in the ``Serialise``
         encoding of ``Interpreter`` (HardFork/History/Qry.hs:558-564), which is
         the bytes a LocalStateQuery ``GetInterpreter`` answer carries
-        (HardFork/Combinator/Ledger/Query.hs:579-581). ``hardForkSummary`` of
+        (HardFork/Combinator/Ledger/Query.hs:577-581). ``hardForkSummary`` of
         the hard fork block is ``reconstructSummaryLedger`` of the ledger
         config and the telescope (HardFork/Combinator/Ledger.hs:326-331).
 
@@ -743,6 +751,72 @@ class SubprocessLedgerOracle:
     def drop_state(self, state_id: str) -> None:
         """Free a state held by the oracle."""
         self._checked({"op": "drop_state", "state": int(state_id)}, "ok")
+
+    # -- plutus-ledger-api (m7.5.7) ------------------------------------------
+
+    def plutus_deserialise_script(self, ll: str, pv: int, script: bytes) -> dict[str, object]:
+        """``deserialiseScript ll (MajorProtocolVersion pv) script`` (plutus-ledger-api 1.71.0.0).
+
+        ``ll`` is ``"PlutusV1"`` to ``"PlutusV4"``. The answer is ``{ok: true,
+        plc_version: [a, b, c]}`` or ``{ok: false, show, pretty}`` of the
+        ``ScriptDecodeError`` (Haskell's verdict). An answer with neither is
+        the oracle's error object and raises :class:`LedgerOracleError`.
+        """
+        return self._checked(
+            {"op": "plutus.deserialise_script", "ll": ll, "pv": pv, "hex": script.hex()},
+            "plc_version",
+            "show",
+        )
+
+    def plutus_mk_evaluation_context(self, ll: str, params: Sequence[int]) -> dict[str, object]:
+        """``V<n>.mkEvaluationContext params``: ``{ok: true, warnings}`` or ``{ok: false, show, pretty}``."""
+        return self._checked(
+            {"op": "plutus.mk_evaluation_context", "ll": ll, "params": list(params)},
+            "warnings",
+            "show",
+        )
+
+    def plutus_evaluate_script(
+        self,
+        ll: str,
+        pv: int,
+        script: bytes,
+        args: Sequence[bytes],
+        params: Sequence[int],
+        *,
+        budget: tuple[int, int] | None = None,
+        verbose: bool = False,
+    ) -> dict[str, object]:
+        """``evaluateScriptRestricting`` (``evaluateScriptCounting`` when ``budget`` is None).
+
+        ``args`` are ``Data`` CBOR. The answer is ``{decoded, decode_show, logs,
+        ok, budget, show}``. Cost-model parameters that ``mkEvaluationContext``
+        rejects are an oracle-level failure and raise :class:`LedgerOracleError`.
+        """
+        return self._checked(
+            {
+                "op": "plutus.evaluate_script",
+                "ll": ll,
+                "pv": pv,
+                "hex": script.hex(),
+                "args": [a.hex() for a in args],
+                "budget": None if budget is None else list(budget),
+                "verbose": verbose,
+                "params": list(params),
+            },
+            "decoded",
+        )
+
+    def plutus_tx_info_to_data(self, ti_result: bytes) -> dict[str, object]:
+        """``serialise (toData txInfo)`` of one ``translations.cbor`` instance's ``tiResult``.
+
+        ``ti_result`` is the instance's sixth field, the ``VersionedTxInfo``
+        in its generic ``Serialise`` encoding. The answer is ``{ok: true, ll,
+        data}`` (``data`` the ``serialiseData`` bytes, hex) or ``{ok: false, show}``.
+        """
+        return self._checked(
+            {"op": "plutus.tx_info_to_data", "cbor": ti_result.hex()}, "data", "show"
+        )
 
     def _checked(self, payload: Mapping[str, object], *keys: str) -> dict[str, object]:
         """Send ``payload``; raise unless the answer carries one of ``keys``.
