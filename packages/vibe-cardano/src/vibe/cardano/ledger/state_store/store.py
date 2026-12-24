@@ -242,12 +242,16 @@ def _watch_for_stalls(ref: weakref.ReferenceType[StateStore]) -> None:
 
     Follow-up 7. Started at the store's first hand-over (``_begin_maintenance``), as a daemon
     thread; it ends within one slice of the store's close, or once the store is collected.
+    If the thread cannot start, the store logs that once and runs without it
+    (``_start_stall_watch``; review of follow-up 7).
     Every slice (a tenth of ``MAINTENANCE_STALL_WARN_S``, at most ``_MAINTENANCE_POLL_S``) it
     reads, without a lock, whether a step is inside its checkpoint section
     (``_maint_in_step``) and the section's progress mark (``_maint_marks``: bumped when a
     section starts and after each pass that was not refused as busy). The stall is timed
     from the slice that first saw the current mark, so it is never overstated, and the
-    warning comes at most one slice after the ceiling. Past the ceiling it logs a warning,
+    warning comes at most two slices after the stall passes the ceiling (one slice to see
+    the mark, one to see it past the ceiling; 1 s each at the default ceiling, plus any
+    scheduling delay). Past the ceiling it logs a warning,
     once for that mark: a section that progresses and stalls again warns again. The step
     makes no extra call for this (a counter bump is not a point an asynchronous exception
     can land at; the injection sweep's points are unchanged). Store-internal, no Haskell
@@ -1705,13 +1709,34 @@ class StateStore:
         self._sync_autocheckpoint()
         self._maint_wake.set()
         if self._maint_watch is None:  # follow-up 7: one stall watch per store, from now on
-            self._maint_watch = threading.Thread(
-                target=_watch_for_stalls,
-                args=(weakref.ref(self),),
-                name="state-store-stall-watch",
-                daemon=True,
-            )
+            self._start_stall_watch()
+
+    def _start_stall_watch(self) -> None:
+        """Start the store's stall watch (``_watch_for_stalls``; under ``_lock``, once per store).
+
+        Review of follow-up 7: the watch is diagnostics only, so it must never change an
+        outcome. This runs on the writer (a boundary release, the open's fold of a
+        crash-left WAL), and ``Thread.start`` raises when the process cannot create a
+        thread; that error left a committed boundary's ``bulk_section`` as a failure. A start
+        that fails is logged once and not retried (the thread object stays, so later
+        hand-overs skip it); the store then runs without a stall watch, liveness unchanged.
+        ``test_a_stall_watch_that_cannot_start_never_fails_a_hand_over``.
+        """
+        self._maint_watch = threading.Thread(
+            target=_watch_for_stalls,
+            args=(weakref.ref(self),),
+            name="state-store-stall-watch",
+            daemon=True,
+        )
+        try:
             self._maint_watch.start()
+        except Exception as e:  # diagnostics never fail the hand-over
+            logger.warning(
+                "%r: the maintenance stall watch could not start (%s); hung checkpoint "
+                "sections will not be reported, liveness is unchanged",
+                self,
+                e,
+            )
 
     def _end_maintenance(self) -> None:
         """The backlog is in the file: SQLite's automatic checkpoint back on (under ``_lock``)."""

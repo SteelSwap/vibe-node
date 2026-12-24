@@ -2622,8 +2622,9 @@ could fold around it, and the tip's own writes would wait on the same disk.
   first hand-over. It ends within one slice of the store's close, or when the store is
   collected. Every slice (a tenth of the ceiling, at most 1 s) it reads `_maint_in_step` and
   `_maint_marks` without a lock. It times a stall from the slice that first saw the current
-  mark, so a stall is never overstated and the warning comes at most one slice after the
-  ceiling. Past the ceiling it logs one warning
+  mark, so a stall is never overstated, and the warning comes at most two slices after the
+  stall passes the ceiling (one to see the mark, one to see it past the ceiling: 1 s each
+  at the default ceiling, plus any scheduling delay). Past the ceiling it logs one warning
   (`logging.getLogger("vibe.cardano.ledger.state_store.store")`, the package's
   convention) for that mark. A section that progresses and then stalls again warns again.
 * It never runs on the tip path and takes no lock; the hung thread could not run it. It
