@@ -1,0 +1,36 @@
+#!/bin/sh
+# lazyfs-ctl: send one command to LazyFS's fault FIFO (m7.0.14).
+#
+#   lazyfs-ctl crash OP REGEX   arm a crash: LazyFS logs the un-fsynced data
+#                               report, then SIGKILLs itself before the next
+#                               OP (write, fsync, rename, ...) on a path that
+#                               matches REGEX (lazyfs::crash::timing=before)
+#   lazyfs-ctl clear-cache      drop every un-fsynced page now
+#   lazyfs-ctl checkpoint       write every un-fsynced page to the backing
+#                               directory (no fsync)
+#   lazyfs-ctl report           log the un-fsynced data report
+#   lazyfs-ctl usage            log the cache usage
+#
+# Commands are documented in LazyFS's README at the pinned commit
+# (infra/devnet/chaos/Dockerfile). The FIFO write is bounded (5 s): with
+# LazyFS gone there is no reader and the open would block forever.
+set -eu
+FIFO="${LAZYFS_FIFO:-/run/lazyfs/faults.fifo}"
+
+case "${1:-}" in
+    crash)
+        [ $# -eq 3 ] || { echo "usage: lazyfs-ctl crash OP REGEX" >&2; exit 2; }
+        case "$3" in *::*) echo "lazyfs-ctl: REGEX may not contain '::'" >&2; exit 2 ;; esac
+        cmd="lazyfs::crash::timing=before::op=$2::from_rgx=$3"
+        ;;
+    clear-cache) cmd="lazyfs::clear-cache" ;;
+    checkpoint) cmd="lazyfs::cache-checkpoint" ;;
+    report) cmd="lazyfs::unsynced-data-report" ;;
+    usage) cmd="lazyfs::display-cache-usage" ;;
+    *)
+        echo "usage: lazyfs-ctl crash OP REGEX | clear-cache | checkpoint | report | usage" >&2
+        exit 2
+        ;;
+esac
+[ -p "$FIFO" ] || { echo "lazyfs-ctl: no FIFO at $FIFO" >&2; exit 1; }
+exec timeout 5 sh -c 'printf "%s\n" "$1" >"$2"' lazyfs-ctl "$cmd" "$FIFO"
