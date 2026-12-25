@@ -37,6 +37,7 @@ from vibe.cardano.consensus.hardfork.combinator import serialise_disk as sd
 from vibe.cardano.consensus.hardfork.combinator.block import OneEraTipInfo
 from vibe.cardano.consensus.ledger.extended import TopLevelConfig
 from vibe.cardano.consensus.protocol.praos import PraosState
+from vibe.cardano.consensus.protocol.tpraos_state import TPraosState
 from vibe.cardano.consensus.shelley.block import (
     ShelleyHeader,
     header_block_no,
@@ -45,7 +46,6 @@ from vibe.cardano.consensus.shelley.block import (
     header_slot,
     mk_shelley_header,
 )
-from vibe.cardano.ledger.core.state_codec import UndecodedTerm
 from vibe.cardano.network.block import (
     GENESIS_HASH,
     ORIGIN,
@@ -124,8 +124,8 @@ def test_header_state_of_ext_ledger_state_golden(era: str) -> None:
     assert chain_dep.era.value == _ERAS[era]
     if era in ("Babbage", "Conway"):
         assert isinstance(chain_dep.current.current_state, PraosState)
-    else:  # TPraosState: DEFER-LOW (m7.3.18), kept as its bytes
-        assert isinstance(chain_dep.current.current_state, UndecodedTerm)
+    else:  # TPraos eras (decoded since m7.3.15)
+        assert isinstance(chain_dep.current.current_state, TPraosState)
 
 
 @pytest.mark.golden
@@ -178,8 +178,9 @@ def test_header_state_decoder_rejects_bad_lengths(bad: str) -> None:
 
 @dataclass(frozen=True, slots=True)
 class _EnvelopeOnly(ShelleyHeader):
-    """A Shelley header whose block-specific checks (plan module 3.8b) are skipped,
-    so the generic ``validateEnvelope`` checks can run alone.
+    """A Shelley header whose block-specific checks (the Praos ``envelopeChecks``,
+    plan module 3.8b, ``test_envelope_checks.py``) are skipped, so the generic
+    ``validateEnvelope`` checks can run alone.
     """
 
     def additional_envelope_checks(self, cfg: object, ledger_view: object) -> None:
@@ -231,14 +232,6 @@ def test_generic_envelope_accepts_the_haskell_chain(chain: list[ShelleyHeader]) 
     for prev, hdr in zip(chain, chain[1:], strict=False):
         assert header_prev_hash(hdr) == BlockHash(header_hash(prev))
         hv.validate_envelope(NO_CHECKPOINTS, None, hv.get_ann_tip(prev), _envelope_only(hdr))
-
-
-def test_shelley_additional_envelope_checks_are_module_3_8b(chain: list[ShelleyHeader]) -> None:
-    """The Praos ``envelopeChecks`` hook is a stub until plan module 3.8b, and its
-    ``NotImplementedError`` is not wrapped as an envelope verdict.
-    """
-    with pytest.raises(NotImplementedError):
-        hv.validate_envelope(NO_CHECKPOINTS, None, hv.get_ann_tip(chain[0]), chain[1])
 
 
 # ---------------------------------------------------------------------------

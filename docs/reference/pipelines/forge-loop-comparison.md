@@ -29,7 +29,12 @@ if tip is not None:
     prev_block_number = tip_slot  # ← BUG: uses slot as block number
 ```
 
-### **BUG 1: `prev_block_number = tip_slot`**
+### Status (M7.8.5a, M7.8.5b): `mkCurrentBlockContext` is ported and the forge loop calls it
+`vibe.cardano.forge.block_context.mk_current_block_context` is now a pure port of all five branches of `mkCurrentBlockContext` (`Ouroboros/Consensus/NodeKernel/Forge.hs:193-261`): genesis gives `expectedFirstBlockNo` (0 for Cardano), an empty fragment builds on its anchor or reports `TraceSlotIsImmutable`, a tip before the slot builds on the tip, a tip after it reports `TraceBlockFromFuture`, and a tip in the same slot gives a **sibling** (same block number, same predecessor) unless the tip is an EBB. It is checked against the 460 Haskell-forged preview blocks of the ImmutableDB fixtures and the `Header_Conway` golden.
+
+Since M7.8.5b the forge loop calls it once per slot through `get_block_context(chain_db, slot)` (`getBlockContext`, `Forge.hs:166-182`) on an adapter of the ChainDB's fragment (`current_chain`, `AF.anchorNewest 1` of the current chain), and passes the `BlockContext` to `forge_block`, which writes `bcBlockNo` and `bcPrevPoint`'s hash into the header. `TraceSlotIsImmutable` and `TraceBlockFromFuture` skip the slot. The old `prev_block_number` / `prev_header_hash` bookkeeping, which forged `blockNo + 1` on a tip in the forge slot (finding FORGE-3, rejected by Haskell's envelope check), is deleted. The devnet same-slot check is M7.8.15's.
+
+### **BUG 1 (historical): `prev_block_number = tip_slot`**
 We use the **slot number** as the block number. The Haskell node uses `succ (blockNo tipHeader)` — the actual block number from the header, which is different from the slot number. Slots can be empty (no block produced), so slot numbers grow faster than block numbers. On a chain with 10% active slots, slot 100 might have block number 10.
 
 **Impact:** Our forged blocks have wrong `block_number` in the header. The receiving Haskell node checks `blockNo == prev_blockNo + 1` and this will fail.

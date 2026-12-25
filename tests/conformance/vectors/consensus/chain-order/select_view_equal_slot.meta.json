@@ -1,0 +1,87 @@
+{
+  "cases": 500,
+  "coverage": {
+    "cases": 500,
+    "equal_block_no": 500,
+    "equal_block_no_restricted_out_of_window": 0,
+    "flavor": {
+      "restricted": 272,
+      "unrestricted": 228
+    },
+    "ord_less_but_no_switch": 0,
+    "prefer_candidate": {
+      "ShouldNotSwitch 0": 8,
+      "ShouldNotSwitch 1": 234,
+      "ShouldSwitch HigherOCert": 22,
+      "ShouldSwitch VRFTiebreak": 236
+    },
+    "same_issuer_and_slot": 56
+  },
+  "exporter": {
+    "command": [
+      "chain-order",
+      "equal-slot",
+      "355200000",
+      "500",
+      "10"
+    ],
+    "compiler": "ghc 9.6.7",
+    "dockerfile": "infra/ledger-oracle/Dockerfile (--target consensus-traces)",
+    "freeze": "infra/ledger-oracle/cabal.project.freeze (cardano-node 11.2.4)",
+    "image": "vibe-node/consensus-traces:11.2.4",
+    "image_id": "sha256:fb435e885ac95a5436ed4aca50897f1a9cff30e6469060b7454a1b928889e6f9",
+    "packages": {
+      "QuickCheck": "2.18.0.0",
+      "aeson": "2.2.5.1",
+      "base": "4.18.3.0",
+      "cardano-crypto-class": "2.6.0.1",
+      "cardano-ledger-core": "1.23.0.0",
+      "cardano-ledger-shelley": "1.20.0.1",
+      "cardano-protocol": "0.2.0.3",
+      "cardano-slotting": "0.2.2.0",
+      "ouroboros-consensus": "5.5.0.0",
+      "serialise": "0.2.6.1",
+      "splitmix": "0.1.3.2",
+      "tasty": "1.5.4",
+      "tasty-quickcheck": "0.11.1"
+    }
+  },
+  "fields": {
+    "cand": "select_view: the candidate's tip",
+    "compare": "ordering: compare ours cand (Ord SelectView, unrestricted)",
+    "compare_praos": "switch of praos_reason: preferCandidate flavor on the two tiebreaker views (= comparePraos flavor)",
+    "compare_tiebreaker": "ordering: compare on the two tiebreaker views",
+    "flavor": "flavor: the ChainOrderConfig",
+    "mode": "the exporter's mode (which filter cand was redrawn against)",
+    "ours": "select_view: our tip",
+    "prefer_candidate": "switch of select_view_reason: preferCandidate flavor ours cand",
+    "seed": "int: mkQCGen seed of this case (seed0 + line index)",
+    "size": "int: QuickCheck size (1 + line index mod sizes)"
+  },
+  "generation": {
+    "count": 500,
+    "rule": "case i (line i, from 0): seed = seed0 + i, size = 1 + i mod sizes, case = unGen (genCase mode) (mkQCGen seed) size",
+    "seed0": 355200000,
+    "sizes": 10
+  },
+  "haskell": {
+    "function": "preferCandidate of ChainOrder (SelectView p) (ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Protocol/Abstract.hs:376-385) over ChainOrder (PraosTiebreakerView c) = comparePraos (ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:125-168, 267-270); compare of Ord (SelectView p) (ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Protocol/Abstract.hs:358-363) and Ord (PraosTiebreakerView c) (ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:181-185)",
+    "generator": "(cfg, ours, cand) with cfg, ours from instance Arbitrary VRFTiebreakerFlavor / instance Arbitrary (SelectView (Praos c)) (ouroboros-consensus-protocol/test/protocol-test/Test/Consensus/Protocol/Praos/SelectView.hs:42-102); cand = arbitrary, redrawn at the same size until it has ours's svBlockNo and ptvSlotNo",
+    "ouroboros_consensus_commit": "88ae3dbc203891130b77247d9efd0f5606da1533",
+    "package": "ouroboros-consensus-5.5.0.0",
+    "target": "cardano-node 11.2.4",
+    "test_module": "ouroboros-consensus-protocol/test/protocol-test/Test/Consensus/Protocol/Praos/SelectView.hs",
+    "test_module_sha256": "c0ca2a939198f556eb813e874155f74f4d20d3e46f837e17d2ccf49af75f235f"
+  },
+  "json_form": {
+    "flavor": "{\"tag\": \"UnrestrictedVRFTiebreaker\"} or {\"tag\": \"RestrictedVRFTiebreaker\", \"max_dist\": int}: VRFTiebreakerFlavor",
+    "keys": "every object's keys are sorted (aeson); one case per line",
+    "ordering": "-1 (LT), 0 (EQ), 1 (GT)",
+    "praos_reason": "{\"tag\": \"HigherOCert\", \"ours\": int, \"cand\": int} or {\"tag\": \"VRFTiebreak\", \"ours\": hex, \"cand\": hex}: PraosReasonForSwitch",
+    "select_view": "{\"block_no\", \"tiebreaker\"}: SelectView (Praos StandardCrypto)",
+    "select_view_reason": "{\"tag\": \"Longer\", \"ours\": block_no, \"cand\": block_no} or {\"tag\": \"SelectViewTiebreak\", \"reason\": praos_reason}: SelectViewReasonForSwitch",
+    "switch": "{\"switch\": false, \"ordering\": ordering} (ShouldNotSwitch) or {\"switch\": true, \"reason\": reason} (ShouldSwitch)",
+    "tiebreaker": "{\"slot\", \"issuer\": hex of the 32-byte Ed25519 key, \"issue_no\", \"vrf\": hex of the 64-byte OutputVRF}: PraosTiebreakerView"
+  },
+  "sha256": "b1f87d1f5c9d97a4950e150447e7271fab57475368da606dba81d9c512795142"
+}

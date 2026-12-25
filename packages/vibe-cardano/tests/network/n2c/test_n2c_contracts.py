@@ -268,12 +268,11 @@ def test_ledger_query_matches_haskell():
     klass = _block(query_hs, r"class$").split("where", 1)[1]
     methods = [_snake(m) for m in re.findall(r"^\s+(\w+) ::", klass, flags=re.M)]
     assert [m for m in vars(q.BlockSupportsLedgerQuery) if not m.startswith("_")] == methods
-    # The exported functions (codecs aside, which are m7.8.6's) exist.
+    # The exported functions exist (the codecs since m7.8.6a).
     src = _read(query_hs)
     exports = src.split(") where", 1)[0]
     for fn in re.findall(r"^\s*[(,]\s*([a-z]\w*)\s*$", exports, flags=re.M):
-        if fn not in {"queryDecodeNodeToClient", "queryEncodeNodeToClient"}:
-            assert callable(getattr(q, _snake(fn))), fn
+        assert callable(getattr(q, _snake(fn))), fn
     # QueryEncoderUnsupportedQuery carries (query, QueryVersion, block version).
     assert adt(query_hs, r"data QueryEncoderException blk$") == {"QueryEncoderUnsupportedQuery": 3}
     # queryName returns each constructor's name.

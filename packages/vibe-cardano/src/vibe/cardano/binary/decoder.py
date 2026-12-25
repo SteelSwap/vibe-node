@@ -873,21 +873,16 @@ def _map_from_list(items: list[tuple[K, V]], key: Callable[[K], Any] | None = No
     Equality and ordering use ``key(k)`` when given (the caller's Haskell
     ``Ord``), else the decoded key itself. Python's ``<`` on ``int``,
     ``bytes`` (lexicographic, as ``ByteString``), ``str`` (code points, as
-    ``Text``) and tuples of those matches Haskell's derived ``Ord``. Keys with
-    no Python ordering (e.g. ``Term``, which has no port of cborg's ``Ord
-    Term`` yet) cannot be sorted: the result then keeps first-occurrence
-    order, still with last-wins entries. That fallback is a known gap; no
-    ledger decoder uses ``Term`` map keys.
+    ``Text``) and tuples of those matches Haskell's derived ``Ord``, and
+    ``Term`` carries cborg's derived ``Eq`` and ``Ord`` (``binary/term.py``).
+    A key type with no Python ordering is a caller bug and raises
+    ``TypeError``.
     """
     ordering: Callable[[K], Any] = _identity if key is None else key
     last: dict[Any, tuple[K, V]] = {}
     for k, v in items:
         last[ordering(k)] = (k, v)
-    try:
-        ordered = sorted(last.items(), key=_first)
-    except TypeError:
-        ordered = list(last.items())
-    return {k: v for _o, (k, v) in ordered}
+    return {k: v for _o, (k, v) in sorted(last.items(), key=_first)}
 
 
 def _finalize_dict_by(

@@ -27,12 +27,25 @@ and reject indefinite-length lists and byte strings. The Python decoder runs
 on the shared token reader (``vibe.cardano.binary.decoder.VersionedDecoder``);
 none of its primitives is version-gated, so the decode tests run at the lowest
 and the highest supported version.
+
+The hand-derived goldens are supporting tests. The Haskell artifact is the
+frozen oracle table ``golden/real_point.oracle.jsonl`` (VNODE-637), written by
+``python -m vibe.tools.oracle.real_point_vectors`` from the ledger oracle's
+``encode_real_point``, ``decode_real_point`` and ``decode_snapshot_envelope``
+ops (``infra/ledger-oracle/src/LedgerOracle/RealPoint.hs``): Haskell's bytes
+for ``encodeRealPoint`` and ``encodeWithOrigin`` of it, its verdict and the
+bytes it read for ``decodeRealPoint``, and for the LedgerDB snapshot envelope
+(``decodeLBackwardsCompatible``, whose old format reads the tip with
+``decodeWithOrigin (decodeRealPoint decodeHash)``). No pinned image carries
+those ops yet, so those tests skip until the oracle is re-pinned.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 from hypothesis import given
@@ -42,12 +55,14 @@ from vibe.cardano.binary.decoder import VersionedDecoder
 from vibe.cardano.binary.decoding import (
     MAX_VERSION,
     MIN_VERSION,
+    DecoderError,
     DecoderErrorDeserialiseFailure,
     DecoderErrorLeftover,
     DecoderErrorSizeMismatch,
     Version,
     decode_full_decoder,
 )
+from vibe.cardano.binary.encoder import Encoder, encode_with_origin
 from vibe.cardano.consensus.block import real_point as rp_mod
 from vibe.cardano.consensus.block.real_point import (
     RealPoint,
@@ -61,6 +76,7 @@ from vibe.cardano.consensus.block.real_point import (
     real_point_to_point,
     with_origin_real_point_to_point,
 )
+from vibe.cardano.consensus.shelley import snapshot_codec
 from vibe.cardano.network.block import GENESIS_POINT, ORIGIN, HeaderFields, Point
 
 VERSIONS = [
@@ -355,6 +371,92 @@ def test_cbor_round_trip(slot, h):
     p = RealPoint(slot, h)
     data = encode_real_point(p)
     assert _decode(data) == (p, len(data))
+
+
+# ---------------------------------------------------------------------------
+# Haskell-produced vectors (VNODE-637): the 11.2.4 ledger oracle's answers
+# ---------------------------------------------------------------------------
+
+ORACLE_VECTORS = Path(__file__).parent / "golden/real_point.oracle.jsonl"
+ORACLE_PENDING = (
+    "VNODE-637: RealPoint oracle vectors not frozen: the ledger oracle's encode_real_point, "
+    "decode_real_point and decode_snapshot_envelope ops (LedgerOracle.RealPoint) need a new "
+    "pinned image; then run python -m vibe.tools.oracle.real_point_vectors"
+)
+ORACLE_ROWS: list[dict[str, Any]] = (
+    [json.loads(line) for line in ORACLE_VECTORS.read_text().splitlines()]
+    if ORACLE_VECTORS.exists()
+    else []
+)
+
+
+def _oracle_rows(op: str) -> list[Any]:
+    rows = [pytest.param(r, id=r["id"]) for r in ORACLE_ROWS if r["op"] == op]
+    return rows or [
+        pytest.param(None, id="pending", marks=pytest.mark.skip(reason=ORACLE_PENDING))
+    ]
+
+
+def _point(p: dict[str, Any]) -> RealPoint:
+    return RealPoint(slot=p["slot"], hash=bytes.fromhex(p["hash"]))
+
+
+@pytest.mark.conformance
+@pytest.mark.golden
+@pytest.mark.parametrize("row", _oracle_rows("encode_real_point"))
+def test_encode_matches_haskell(row):
+    """``encodeRealPoint encode``, or ``encodeWithOrigin`` of it, writes Haskell's bytes.
+
+    ``encodeWithOrigin f = encodeMaybe f . withOriginToMaybe``
+    (Util/CBOR.hs:344-345) is ``binary.encoder.encode_with_origin`` around
+    :func:`encode_real_point`, as Haskell composes them.
+    """
+    point = None if row["point"] is None else _point(row["point"])
+    if row["with_origin"]:
+        e = Encoder(MAX_VERSION)
+        encode_with_origin(e, lambda e, p: e.encode_pre_encoded(encode_real_point(p)), point)
+        got = e.result()
+    else:
+        assert point is not None
+        got = encode_real_point(point)
+    assert got.hex() == row["answer"]["cbor"]
+
+
+@pytest.mark.conformance
+@pytest.mark.golden
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("row", _oracle_rows("decode_real_point"))
+def test_decode_matches_haskell(row, version):
+    """``decodeRealPoint decode``: Haskell's verdict, point and bytes read (cborg leaves the rest)."""
+    data = bytes.fromhex(row["cbor"])
+    answer = row["answer"]
+    if not answer["accepted"]:
+        with pytest.raises(DecoderError):
+            _decode(data, version)
+        return
+    assert _decode(data, version) == (_point(answer["point"]), answer["consumed"])
+
+
+@pytest.mark.conformance
+@pytest.mark.golden
+@pytest.mark.parametrize("row", _oracle_rows("decode_snapshot_envelope"))
+def test_snapshot_envelope_matches_haskell(row):
+    """The LedgerDB ``state`` envelope, up to the ledger state, as Haskell reads it.
+
+    vibe's reader is the Cardano snapshot codec's envelope
+    (``consensus.shelley.snapshot_codec._envelope``, at the disk version),
+    which runs ``storage.ledger_db.snapshots.decode_l_envelope`` with the
+    Cardano header hash decoder; the old format's tip is ``WithOrigin
+    RealPoint`` (Snapshots.hs:486-511).
+    """
+    data = bytes.fromhex(row["cbor"])
+    d = VersionedDecoder(data, snapshot_codec._DISK_VERSION)
+    if not row["answer"]["accepted"]:
+        with pytest.raises(DecoderError):
+            snapshot_codec._envelope(d)
+        return
+    snapshot_codec._envelope(d)
+    assert d.offset() == row["answer"]["consumed"]
 
 
 # ---------------------------------------------------------------------------

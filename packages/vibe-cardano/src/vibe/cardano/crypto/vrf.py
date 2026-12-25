@@ -228,6 +228,24 @@ def vrf_verify(pk: bytes, proof: bytes, alpha: bytes) -> bytes | None:
     return _native().vrf_verify(bytes(pk), bytes(proof), bytes(alpha))
 
 
+def verify_certified(vk: bytes, alpha: bytes, cert: CertifiedVRF) -> bool:
+    """Does ``cert``'s proof verify for ``alpha``, giving exactly ``cert``'s output?
+
+    ``verifyVRF`` on the proof, then the output it yields must equal
+    ``certifiedOutput`` (an output of another length, which a pre-version-12
+    header may carry, never equals it). ``alpha`` is the signable
+    representation (for Praos, the 32-byte ``InputVRF`` hash).
+
+    Haskell: ``verifyCertified``
+    (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/VRF/Class.hs:359-369).
+
+    Raises:
+        ValueError: as :func:`vrf_verify` for a key or proof of the wrong size.
+    """
+    output = vrf_verify(vk, cert.proof, alpha)
+    return output is not None and output == cert.output
+
+
 def vrf_proof_to_hash(proof: bytes) -> bytes:
     """The 64-byte VRF output of a proof, without verifying it.
 

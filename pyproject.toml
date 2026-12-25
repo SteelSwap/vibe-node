@@ -35,13 +35,15 @@ vibe-tools = { workspace = true }
 # forks name the same index URL; uv refuses two different cbor2 sources in one
 # resolution, so a new fork release bumps all three together.
 cbor2 = { index = "cbor2-fork" }
-# pycardano fork on cbor2 6 (theeldermillenial/pycardano#12, stacked on #11).
-# TEMPORARY git pin until those PRs are merged and released.
+# pycardano fork on cbor2 6 (theeldermillenial/pycardano#11) with the Conway strict
+# decode (#12, brought onto main by #13), pinned at the fork's main: the merge of #14.
+# vendor/pycardano is the same commit. Only vibe.cardano.core_types may import it;
+# tests/contracts/test_core_types_facade.py lists the legacy importers.
 pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "a3a181e189cbebdd1c4a4d7c39b1413f3a72c644" }
 # uplc fork: the vendor/uplc submodule, pinned at the fork's master (the
-# theeldermillenial/uplc#13 merge: plutus 1.71 core, PlutusCore.Data codec,
-# plutus-ledger-api versions and param names, all on cbor2 6). vibe reaches its
-# types only through vibe.cardano.core_types.
+# theeldermillenial/uplc#18 merge: plutus 1.71 core, PlutusCore.Data codec,
+# costing, CEK machine and the plutus-ledger-api entry points, all on cbor2 6).
+# vibe reaches its types only through vibe.cardano.core_types.
 uplc = { path = "vendor/uplc", editable = true }
 
 # Explicit: only cbor2 comes from here. Without explicit = true uv would also look
@@ -111,8 +113,11 @@ exclude = ["vendor/", ".venv/", "build/", "dist/", "*.egg-info"]
 # Devnet container scripts run on Debian's python3 (3.13), not the project's 3.14.
 # The memory sampler, the tip monitor and what they import run on the Docker host's own
 # python3 or the toolbox image's (3.10 or later; m7.0.13, m7.0.7), and so does the
-# kill-cycle helper (m7.2.6).
-per-file-target-version = { "infra/devnet/scripts/*.py" = "py313", "packages/vibe-tools/src/vibe/tools/oracle/memsampler.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/toolbox.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/types.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/__init__.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/killcycle.py" = "py310" }
+# kill-cycle helper (m7.2.6). The adversarial-peer harness runs on the devnet host's own
+# python3 (3.11 or later; m7.7.2), and the oracle capture scripts in
+# infra/ledger-oracle/scripts run inside the oracle and devnet images (3.11 or later).
+# tests/conformance/test_script_target_versions.py parses each file at its pinned grammar.
+per-file-target-version = { "infra/ledger-oracle/scripts/*.py" = "py311", "tests/conformance/network_oracle/mux_peer.py" = "py311", "tests/conformance/network_oracle/capture_mux_teardown.py" = "py311", "tests/conformance/network_oracle/pcap_sdus.py" = "py311", "infra/devnet/scripts/*.py" = "py313", "packages/vibe-tools/src/vibe/tools/oracle/memsampler.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon_cbor.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon_follow.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/toolbox.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/types.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/__init__.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/killcycle.py" = "py310" }
 
 [tool.ruff.lint]
 select = ["D", "E", "F", "I", "UP", "W"]

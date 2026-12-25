@@ -24,7 +24,10 @@ gov state's completed DRep pulser ``psDRepState`` is the exception: it goes to t
 store, the rest of the record stays bytes, ``state_store.snapshots``):
 
 * the governance state (``ConwayGovState`` / ``ShelleyGovState``): m7.4.3 owns the
-  Conway proposals/committee/constitution types and m7.4.2 the protocol parameters;
+  Conway proposals/committee/constitution types and m7.4.2 the protocol parameters.
+  A typed state (what an era translation builds, m7.3.15) is written with its own
+  codec: ``ShelleyGovState.to_cbor`` (``ledger.eras.shelley.governance``) or
+  ``encode_conway_gov_state``;
 * ``nesRu``'s ``PulsingRewUpdate``: m7.4.15 owns the reward pulser.
 
 Haskell: vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs
@@ -314,7 +317,21 @@ def _enc_gov_state(e: Enc, g: Any) -> None:
     if isinstance(g, StoredPulserGovState):
         enc_stored_gov_state(e, g)
         return
-    raise NotImplementedError(f"{_GOV_OWNER}: typed GovState encoding")
+    from vibe.cardano.ledger.eras.conway.governance.state import (
+        ConwayGovState,
+        encode_conway_gov_state,
+    )
+    from vibe.cardano.ledger.eras.shelley.governance import ShelleyGovState
+
+    if isinstance(g, ShelleyGovState):
+        # A pre-Conway state an era translation built (m7.3.15).
+        e.raw(g.to_cbor(e.version))
+        return
+    if isinstance(g, ConwayGovState):
+        # The Babbage -> Conway translation's ``translateGovState`` result (m7.3.15).
+        e.raw(encode_conway_gov_state(g))
+        return
+    raise NotImplementedError(f"{_GOV_OWNER}: GovState encoding of {type(g).__name__}")
 
 
 def _dec_ledger_state(d: D, ix: Interns, era: EraCodec) -> LedgerState:
@@ -407,6 +424,12 @@ def enc_new_epoch_state(
     enc_pool_distr(e, nes.nes_pd)
     if era.stashed_avvm == "null":
         e.null()
+    elif isinstance(nes.stashed_avvm_addresses, UTxO):
+        # The Byron/Shelley translation's (m7.3.15): ``encCBOR (UTxO ShelleyEra)``,
+        # whose ``TxOut`` CBOR is m7.1.8's; only the empty map is written here.
+        if nes.stashed_avvm_addresses.un_utxo:
+            raise NotImplementedError("m7.1.8-value-txout: CBOR of stashed AVVM TxOuts")
+        e.map_len(0)
     else:
         enc_undecoded(e, nes.stashed_avvm_addresses)  # type: ignore[arg-type]
 

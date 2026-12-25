@@ -449,9 +449,10 @@ class TestProtocolRunnerCodecErrors:
         codec = PingPongCodec()
 
         ch = MockChannel()
-        # Garbage: a lone break code. cbor2pure (before m7.1.1c) returned its
-        # internal break marker for it and the codec failed ("Unknown tag");
-        # the cbor2 6.x fork rejects it while the runner frames the message.
+        # Garbage: a lone break code. It is not well-formed CBOR (RFC 8949
+        # Appendix F), so framing fails: Haskell's decoder returns DecodeFail
+        # and the driver throws DecoderFailure (Driver/Limits.hs:139, :330-331),
+        # a CodecError here.
         ch._queue.put_nowait(b"\xff\xfe")
 
         runner = ProtocolRunner(
@@ -461,7 +462,7 @@ class TestProtocolRunnerCodecErrors:
             channel=ch,  # type: ignore[arg-type]
         )
 
-        with pytest.raises(CodecError, match="break code"):
+        with pytest.raises(CodecError, match="DecoderFailure .* unexpected break"):
             await runner.recv_message()
 
     @pytest.mark.asyncio

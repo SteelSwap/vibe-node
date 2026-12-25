@@ -892,3 +892,43 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept, documented here.
 
 **Discovered during:** M7.6.2 (VNODE-520), fragment diff and paths
+
+---
+
+## Storage — ChainDB iterators: one shared `IteratorEnv` with a lock instead of `StrictTVar`s, and no `ResourceRegistry`
+
+**Spec reference:** none. Haskell: `vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Iterator.hs:192-839` (`stream`, `IteratorEnv`, `fromChainDbEnv`, `newIterator`, `computePathVolatileDB`, `implIteratorClose`, `IteratorState`, `implIteratorNext`, `closeAllIterators`), `.../ChainDB/Impl/Types.hs:436-447, 1090-1122` (`IteratorKey`, `TraceIteratorEvent`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** `IteratorEnv` is a record of the two DBs, two `StrictTVar`s shared with the `ChainDbEnv` (`cdbIterators`, the closers of the open iterators by `IteratorKey`; `cdbNextIteratorKey`) and a tracer; `fromChainDbEnv` builds a new record around the same `TVar`s on every call, and `getItEnv` is a continuation that throws `ClosedDBError` once the ChainDB is closed. Each iterator keeps its `IteratorState` in a `StrictTVar`. `ImmutableDB.stream` takes the caller's `ResourceRegistry`, which closes the iterator's handles if the caller dies. `newIterator` runs in `ExceptT (UnknownRange blk)`; the `InImmutableDBEnd` constructor holding an upper bound is called `StreamTo`, like the bound's type.
+
+**Delta:** `vibe.cardano.storage.chain_db.iterator_impl.IteratorEnv` holds the map and the next key itself and carries a `threading.Lock` for the `atomically` sections over them, so plan module 6.7 builds one environment when the ChainDB opens and shares it instead of rebuilding it; `get_it_env` is a function that returns it (or raises). An iterator's state is an attribute holding an immutable state value, written whole. The `registry` argument is accepted and unused, because the M7.2 ImmutableDB `stream` takes none (its iterators release their handle when closed, exhausted or garbage-collected; see the entry "API shape of the Python storage contracts"). `UnknownRange` is a returned value (`MissingBlock | ForkTooOld`), not an `ExceptT` error. `close_all_iterators` takes the `IteratorEnv`, not the `ChainDbEnv`. The `StreamTo` end constructor is `StreamToBound`. The ImmutableDB and VolatileDB calls are synchronous, so `iterator_next` reads in the coroutine that calls it. The implementation is `chain_db/iterator_impl.py`, not `chain_db/impl/`, so it never clashes with 6.7's `chain_db/impl.py`.
+
+**Implications:** none observable in what a stream yields: the same plan for each range, the same `UnknownRange`, the same switches between the DBs and the same trace events, checked on Haskell's eight iterator unit cases over the real DBs and on Haskell-written preview blocks (`packages/vibe-cardano/tests/storage/chain_db/test_iterator.py`). As in Haskell, a `next` racing a `close` of the same iterator is not serialised. A coroutine that reads a block blocks its event loop for the read; whether 6.7 moves reads to a thread is its call. The copy and garbage-collection branches (`InImmutableDBRetry`, `IteratorBlockGCed`) have no Haskell unit case: their tests take their expected results from the code and comments of `Impl/Iterator.hs`, and the ChainDB model traces that would check them against Haskell are deferred with the follower half.
+
+**Status:** kept, documented here. Checking the copy and garbage-collection branches against Haskell's ChainDB model traces is M7.6.5c (VNODE-676).
+
+**Discovered during:** M7.6.5a (VNODE-652), ChainDB iterator port
+
+---
+
+## Storage — ChainDB followers: one shared `FollowerEnv` with a lock instead of `StrictTVar`s, no `ResourceRegistry`, and Peras-free model traces
+
+**Spec reference:** none. Haskell: `vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Follower.hs:58-576` (`getFollower`, `newFollower`, `makeNewFollower`, `close`, `closeFollowerState`, `instructionHelper`, `rollForwardImmutableDB`, `instructionSTM`, `forward`, `switchFork`, `closeAllFollowers`), `.../ChainDB/Impl/Types.hs:465-537, 1051-1073` (`FollowerKey`, `FollowerHandle`, `FollowerState`, `FollowerRollState`, `TraceFollowerEvent`), `.../ChainDB/Impl/Query.hs:555-626` (`getAnyKnownBlockComponent`, `getAnyBlockComponent`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** a follower's state is a `StrictTVar (FollowerState m blk b)`; `cdbChain`, `cdbTentativeHeader`, `cdbFollowers` and `cdbNextFollowerKey` are `StrictTVar`s of the `ChainDbEnv`, read and written in `atomically` blocks. `followerInstructionBlocking` is `blockUntilJust` (an STM `retry` until `cdbChain` or the tentative header changes). `ImmutableDB.streamAfterKnownPoint` and `streamAfterPoint` take the caller's `ResourceRegistry`. `fhSwitchFork` runs inside `switchTo`'s transaction. Haskell's own ChainDB q-s-m test (`Test.Ouroboros.Storage.ChainDB.StateMachine`) generates Peras commands (`AddPerasCert`, `AddPerasVote`) and can run with LoE enabled.
+
+**Delta:** `vibe.cardano.storage.chain_db.follower_impl.FollowerEnv` holds `cdbChain` (only `icWithoutTime`: followers never read the fragment with times), the tentative header, the follower map, the next key, the two DBs, the tracer and `unnest` (`unnest` followed by `encodeDiskDep`) itself, with a re-entrant `threading.RLock` for the `atomically` sections; plan module 6.7 builds one when the ChainDB opens. A follower's state is an attribute holding an immutable state value, written whole. `follower_instruction_blocking` registers an `asyncio.Event` under the lock and waits; `FollowerEnv.write_chain` and `write_tentative_header`, the only writers of what it reads, set the events (through `call_soon_threadsafe`). The `registry` argument is accepted and unused, as for the iterators (the M7.2 ImmutableDB `stream` takes none). `switchTo`'s follower update is `notify_switch_fork(env, old_suffix)`, called under the same lock as `write_chain`. Haskell's `error "follower streamed beyond tip of the ImmutableDB"` is `RuntimeError` with that text. `getAnyBlockComponent` is ported next to the followers (6.7 can move it to its `Query` module). The pass-3 model traces that check the port run Haskell's generator with LoE disabled and with the Peras commands removed by `suchThat` (block bodies can still carry a mock Peras certificate), because 11.2.4 runs neither.
+
+**Implications:** none observable in what a follower answers. Checked against Haskell: Haskell's follower unit cases (`followerInstructionOnEmptyChain`, `followerSwitchesToNewChain`, issue 4183; every tie-break outcome) and issue 3999 over the real DBs (`packages/vibe-cardano/tests/storage/chain_db/test_follower.py`, which also reaches every branch of `follower_impl.py`), and 718 cases of Haskell's ChainDB q-s-m model whose every follower answer, components and raw header bytes included, vibe gives (`tests/conformance/storage/test_chaindb_follower_traces.py`, vectors in `tests/conformance/vectors/storage/chaindb-sm/`, image `vibe-node/chaindb-sm-traces:11.2.4-m765b`). The traces do not cover Peras weight in chain selection or LoE; both are off in 11.2.4 and need new traces when Peras ships. As in Haskell, a follower used from two threads at once is not serialised beyond the lock's sections.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7.6.5b (VNODE-667), ChainDB follower port

@@ -1,0 +1,26 @@
+module = "m7.5.7"
+vnode = "VNODE-489"
+pr = [252, 256]
+state = "verified"
+closes = ["PLU-8"]
+summary = "plutus-ledger-api 1.71.0.0's evaluation entry points are ported in the uplc fork (theeldermillenial/uplc#18, merged; fork master b683ab15): uplc.ledger_api.serialised_script (ScriptDecodeError, scriptCBORDecoder with its checkConstant/checkBuiltin/checkConstr hooks, deserialiseScript, SerialisedScript.hs:60-278), uplc.ledger_api.evaluation_context (EvaluationContext, mkDynEvaluationContext, mkEvaluationContext of V1-V4 with their semantics-variant caches) and uplc.ledger_api.eval (EvaluationError with Haskell's derived Show, mkTermToEvaluate with checkScope, evaluateScriptRestricting/Counting, processLogsAndErrors: from PlutusV3 a script must return unit, else InvalidReturnValue, Eval.hs:306-323, which closes PLU-8). vibe-node's side landed in two parts: PR #252 added the ledger oracle's plutus.* operations (image m7.5.7r) and the gap entries, and PR #256 moved vendor/uplc to b683ab15 and wired the ledger to the entry points through vibe.cardano.core_types: decode_plutus_runnable calls deserialise_script, the ledger's CostModel builds its evaluation context with mk_evaluation_context (lazily, as Haskell's cmEvaluationContext field is; warnings dropped as fst <$> runWriterT does), CostModelApplyError has one owner (the fork's) and PendingEvaluationContext is gone. The pin move also brings in fork #14 (crypto libraries load at import), #15 (costing), #16 (CEK machine) and #17 (plutus-core syntax only). Haskell evidence: the fork ports plutus-ledger-api's Spec/Eval.hs, Spec/ScriptDecodeError.hs and the mkEvaluationContext half of Spec/CostModelParams.hs, and its ledger_api_1.71.0.0.golden.json, recorded from the pinned m7.5.7 ledger-oracle image, holds 51 decode cases, every plutus-conformance .flat file as a PlutusV1-V3 script at protocol versions 9-11 (8163 cases), 14 cost-model cases and 39 evaluations; the fork's suite and vibe's test_ledger_api_eval_haskell.py (which runs vibe's ledger path on the PlutusV1-V3 rows: 49, 8163, 11 and 37) agree with all of them, and so does the live m7.5.7r oracle on the same cases plus the V2-accepts/V3-rejects pair of a script returning (con integer 1). The five PLU-6 strict xfails for an indefinite-length outer script bytestring pass at the new pin and are deleted. Moved out of this module: the live devnet transaction (a V3 script returning an integer rejected, the same script as V2 accepted) needs the ledger's UTXOS evaluation and is checked by m7.5.10, and the Verbose-mode builtin-failure logs stay a gap entry (log output only; the ledger evaluates Quiet)."
+
+[[evidence]]
+label = "vibe's ledger path (decode_plutus_runnable, mk_cost_model_lazy + get_cost_model_evaluation_context, evaluate_script_restricting/counting) vs plutus-ledger-api 1.71.0.0: 49 decode cases, 8163 corpus decodes, 11 cost-model cases, 37 evaluations from the oracle golden, and the same on the live 11.2.4 ledger oracle with the V2/V3 integer-return pair"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/test_ledger_api_eval_haskell.py"
+
+[[evidence]]
+label = "ledger_api_1.71.0.0.golden.json: deserialiseScript, mkEvaluationContext and evaluateScriptRestricting/Counting answers recorded from the pinned m7.5.7 ledger-oracle image (cardano-node 11.2.4 libraries)"
+url = "https://github.com/theeldermillenial/uplc/blob/b683ab15d7b7c5d1dd07677f13d4904dc2bd5d8a/tests/golden/ledger_api_1.71.0.0.golden.json"
+
+[[evidence]]
+label = "fork tests against that golden: show/pretty of every ScriptDecodeError, the corpus verdicts, the cost-model warnings, and logs, budgets and show of every EvaluationError"
+url = "https://github.com/theeldermillenial/uplc/blob/b683ab15d7b7c5d1dd07677f13d4904dc2bd5d8a/tests/test_ledger_api_golden.py"
+
+[[evidence]]
+label = "ports of plutus-ledger-api Spec/Eval.hs, Spec/ScriptDecodeError.hs and the mkEvaluationContext half of Spec/CostModelParams.hs"
+url = "https://github.com/theeldermillenial/uplc/blob/b683ab15d7b7c5d1dd07677f13d4904dc2bd5d8a/tests/test_ledger_api_eval.py"
+
+[[evidence]]
+label = "the outer CBOR layer of is_valid_plutus (indefinite-length bytestrings rejected with ExpectedBytes at offset 0) vs the ledger oracle's plutus.deserialise_script"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/test_script_cbor_layer_haskell.py"

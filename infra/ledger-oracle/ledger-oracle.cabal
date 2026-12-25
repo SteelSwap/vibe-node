@@ -29,10 +29,14 @@ library
     LedgerOracle.Coders
     LedgerOracle.Decode
     LedgerOracle.Encode
+    LedgerOracle.Envelope
     LedgerOracle.Leader
     LedgerOracle.Ledger
+    LedgerOracle.Plutus
     LedgerOracle.Primitive
+    LedgerOracle.RealPoint
     LedgerOracle.Rpc
+    LedgerOracle.Translate
     LedgerOracle.Version
 
   -- Every package whose version --version prints is listed here, so that
@@ -75,6 +79,7 @@ library
     ouroboros-network:api,
     plutus-core,
     plutus-ledger-api,
+    prettyprinter,
     serialise,
     sop-core,
     sop-extras,

@@ -25,12 +25,20 @@
 --   'decodeFixedSized' is cardano-binary 1.9.1.0
 --   @Cardano.Binary.FixedSizeCodec@ through ledger-binary @Decoder.hs:365-366@.
 -- * The Coders decoders of module m7.1.3 (@coders_*@, 'LedgerOracle.Coders').
+-- * @map_term@ and @set_term@ (VNODE-624): 'decodeMap' and 'decodeSet' over
+--   cborg 'C.Term' keys, so the answer shows the derived @Ord Term@ order and
+--   which of two equal keys @Map.fromList@ / @Set.fromList@ keep. They answer
+--   the Term-ordering corpus
+--   (@packages/vibe-cardano/tests/binary/term_ord_corpus.py@).
 --
 -- The JSON form of a decoded value is the corpus's @_json_value@: bytes as
 -- @{"bytes": hex}@, sets as @{"set": [...]}@ (ascending), maps as
 -- @{"map": [[k, v], ...]}@ (ascending keys, the 'Map' order), rationals as
 -- @{"rational": [n, d]}@, infinities as @{"float": "inf"}@, NaN as
--- @"nan"@, cborg terms as @{"term": constructor, "value": ...}@.
+-- @"nan"@, cborg terms as @{"term": constructor, "value": ...}@. A key or
+-- element of @map_term@ / @set_term@ is @{"term": termJson, "cbor": hex}@,
+-- the hex being cborg's 'C.encodeTerm' of it, which shows the chunks of an
+-- indefinite string that 'termJson' joins.
 module LedgerOracle.Primitive (
   PrimitiveRequest (..),
   decodePrimitive,
@@ -81,6 +89,7 @@ import Cardano.Ledger.Binary (
   mkVersion64,
  )
 import qualified Codec.CBOR.Term as C
+import Codec.CBOR.Write (toStrictByteString)
 import LedgerOracle.Coders (CoderDecoder (..), codersDecoders)
 import Data.Aeson ((.=))
 import qualified Data.Aeson as A
@@ -161,6 +170,8 @@ primitives =
   , ("sparse", Prim (decodeSparseKeyed "R" [(0, "a")] Map.empty sparseKey) wordMap)
   , ("nested_int", Prim (decodeNestedCbor @Int) int)
   , ("term", Prim decodeTerm termJson)
+  , ("map_term", Prim (decodeMap decodeTerm decodeTerm) termMap)
+  , ("set_term", Prim (decodeSet decodeTerm) (\s -> A.object ["set" .= map termOut (Set.toAscList s)]))
   ]
     <> map (\(n, c) -> (n, case c of CoderDecoder d j -> Prim d j)) codersDecoders
  where
@@ -170,6 +181,8 @@ primitives =
   eitherJson = \case
     Left x -> A.toJSON [A.Bool False, A.toJSON (x :: Int)]
     Right x -> A.toJSON [A.Bool True, A.toJSON (x :: Int)]
+  termMap :: Map.Map C.Term C.Term -> A.Value
+  termMap m = A.object ["map" .= [[termOut k, termOut v] | (k, v) <- Map.toAscList m]]
   intMap :: Map.Map Int Int -> A.Value
   intMap m = A.object ["map" .= [[k, v] | (k, v) <- Map.toAscList m]]
   wordMap :: Map.Map Word Int -> A.Value
@@ -195,6 +208,10 @@ double d
   | isNaN d = A.String "nan"
   | isInfinite d = A.object ["float" .= (if d > 0 then "inf" else "-inf" :: Text)]
   | otherwise = A.toJSON d
+
+-- | A 'C.Term' with its cborg encoding: @{"term": termJson, "cbor": hex}@.
+termOut :: C.Term -> A.Value
+termOut t = A.object ["term" .= termJson t, "cbor" .= TE.decodeUtf8 (B16.encode (toStrictByteString (C.encodeTerm t)))]
 
 -- | cborg's 'C.Term', constructor by constructor (the corpus's @TermKind@).
 termJson :: C.Term -> A.Value

@@ -65,8 +65,19 @@ def _channels() -> dict[int, MiniProtocolChannel]:
     }
 
 
+def _feed(ch: MiniProtocolChannel, data: bytes) -> None:
+    """Queue bytes on the channel's ingress as the demuxer does, one SDU."""
+    ch.ingress.queue(data, ch.ingress.length + 8 + len(data))
+
+
 async def _reply(ch: MiniProtocolChannel) -> bytes:
-    return await asyncio.wait_for(ch._outbound.get(), timeout=2)
+    """Take what the channel sent, as the muxer would (its egress demand)."""
+
+    async def _take() -> bytes:
+        demand = await ch.egress_queue.get()
+        return demand.wanton.take(len(demand.wanton))
+
+    return await asyncio.wait_for(_take(), timeout=2)
 
 
 async def _start(chain_db: Any) -> tuple[dict[int, MiniProtocolChannel], asyncio.Event, list]:
@@ -89,10 +100,10 @@ async def test_chain_sync_answers_a_new_find_intersect_after_msg_done() -> None:
     cs = channels[CHAIN_SYNC_N2N_ID]
     try:
         for _ in range(2):
-            cs._inbound.put_nowait(encode_find_intersect([ORIGIN]))
+            _feed(cs, encode_find_intersect([ORIGIN]))
             assert isinstance(decode_server_message(await _reply(cs)), MsgIntersectNotFound)
-            cs._inbound.put_nowait(encode_done())
-        cs._inbound.put_nowait(encode_find_intersect([ORIGIN]))
+            _feed(cs, encode_done())
+        _feed(cs, encode_find_intersect([ORIGIN]))
         assert isinstance(decode_server_message(await _reply(cs)), MsgIntersectNotFound)
         # A follower per run; every finished run closed its own.
         assert chain_db.opened == [0, 1, 2]
@@ -106,10 +117,10 @@ async def test_keep_alive_answers_after_msg_done() -> None:
     channels, stop, tasks = await _start(None)
     ka = channels[KEEP_ALIVE_PROTOCOL_ID]
     try:
-        ka._inbound.put_nowait(cbor2.dumps([0, 7]))
+        _feed(ka, cbor2.dumps([0, 7]))
         assert cbor2.loads(await _reply(ka)) == [1, 7]
-        ka._inbound.put_nowait(cbor2.dumps([2]))
-        ka._inbound.put_nowait(cbor2.dumps([0, 8]))
+        _feed(ka, cbor2.dumps([2]))
+        _feed(ka, cbor2.dumps([0, 8]))
         assert cbor2.loads(await _reply(ka)) == [1, 8]
     finally:
         await _stop(stop, tasks)

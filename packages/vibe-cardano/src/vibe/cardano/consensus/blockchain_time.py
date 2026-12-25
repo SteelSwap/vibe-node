@@ -22,8 +22,10 @@ snapshot; ``m a`` actions become ``async`` methods (the same mapping as the
 ChainDB/LedgerDB contracts).
 
 Contract module (rework plan §2.2, S3b row): imports only the standard library
-and other contract modules. Implementation: plan module 3.17
-(m7.3.17-hardfork-time-wiring), which replaces ``slot_arithmetic.SlotClock``.
+and other contract modules at import time; the implementation imports the rest
+lazily. Implementation: plan module 3.17, part 3.17a
+(m7.3.17a-hardfork-time-library: ``hard_fork_blockchain_time`` and its loop);
+part 3.17b wires it into the node in place of ``slot_arithmetic.SlotClock``.
 """
 
 from __future__ import annotations
@@ -32,14 +34,20 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    # Type-only: consensus.hardfork.history imports this module at import time.
+    from vibe.cardano.consensus.hardfork.combinator.state import HardForkLedgerConfig
+    from vibe.core.resource_registry import ResourceRegistry
 
 __haskell_api__ = "Ouroboros.Consensus.BlockchainTime"
 
 # --- Consumed contract types -------------------------------------------------
-# Defined once by their owners (plan §2.2); typing.Any until those merge.
-type ResourceRegistry = Any  # vibe.core.resource_registry (m7.8.0b)
-type LedgerConfig = Any  # HardForkLedgerConfig (consensus.hardfork.combinator.state)
+# Defined once by their owners (plan §2.2): ``ResourceRegistry`` is
+# vibe.core.resource_registry's (m7.8.0b); ``LedgerConfig blk`` is the hard fork
+# block's (m7.3.12).
+type LedgerConfig = HardForkLedgerConfig
 type Tracer = Callable[[Any], None]  # trace sink; trace namespaces are NEW (EVID-14)
 
 __all__ = [
@@ -54,10 +62,16 @@ __all__ = [
     "SystemClockMovedBackException",
     "SystemStart",
     "SystemTime",
+    "TraceBlockchainTimeEvent",
+    "TraceCurrentSlotUnknown",
+    "TraceStartTimeInTheFuture",
+    "TraceSystemClockMovedBack",
     "WithArrivalTime",
     "add_rel_time",
+    "check_valid_clock_change",
     "diff_rel_time",
     "from_relative_time",
+    "get_current_slot_",
     "hard_fork_blockchain_time",
     "slot_length_from_millisec",
     "slot_length_from_sec",
@@ -285,18 +299,194 @@ class SystemClockMovedBackException(Exception):
         self.new_slot = new_slot
 
 
+@dataclass(frozen=True, slots=True)
+class TraceStartTimeInTheFuture:
+    """The system start is in the future; the clock waits ``delay`` seconds for it.
+
+    Haskell: ``TraceStartTimeInTheFuture SystemStart NominalDiffTime``
+    (.../BlockchainTime/WallClock/Util.hs:30-34). Emitted by the
+    :class:`SystemTime` implementation's ``system_time_wait``
+    (``defaultSystemTime``), not by :func:`hard_fork_blockchain_time`.
+    """
+
+    system_start: SystemStart
+    delay: Fraction
+
+
+@dataclass(frozen=True, slots=True)
+class TraceCurrentSlotUnknown:
+    """The wall clock is past the horizon of the tip's ``Summary`` (normal while syncing).
+
+    Haskell: ``TraceCurrentSlotUnknown t PastHorizonException``
+    (.../BlockchainTime/WallClock/Util.hs:35-48), traced by ``getCurrentSlot'``
+    (HardFork.hs:170-172). ``past_horizon`` is the
+    ``hardfork.history.PastHorizonException``.
+    """
+
+    time: RelativeTime
+    past_horizon: Exception
+
+
+@dataclass(frozen=True, slots=True)
+class TraceSystemClockMovedBack:
+    """The clock moved back within ``max_clock_rewind``; the slot is kept, not decreased.
+
+    Haskell: ``TraceSystemClockMovedBack t t`` (.../BlockchainTime/WallClock/Util.hs:49-60),
+    traced by ``checkValidClockChange`` (HardFork.hs:143-148).
+    """
+
+    previous_time: RelativeTime
+    new_time: RelativeTime
+
+
+type TraceBlockchainTimeEvent = (
+    TraceStartTimeInTheFuture | TraceCurrentSlotUnknown | TraceSystemClockMovedBack
+)
+"""Haskell ``TraceBlockchainTimeEvent RelativeTime`` (.../BlockchainTime/WallClock/Util.hs:25-61)."""
+
+
+async def get_current_slot_(
+    tracer: Tracer,
+    system_time: SystemTime,
+    run: Any,
+    get_backoff_delay: Callable[[], Awaitable[BackoffDelay]],
+) -> tuple[CurrentSlot, RelativeTime, Fraction]:
+    """``getCurrentSlot'``: the current slot, the current time and the delay until the next slot.
+
+    ``run`` is a ``hardfork.history.RunWithCachedSummary``. When
+    ``wallclockToSlot now`` is past the horizon even after refreshing the
+    summary, the slot is :data:`CURRENT_SLOT_UNKNOWN` (traced as
+    :class:`TraceCurrentSlotUnknown`) and the delay is the backoff delay;
+    otherwise the delay is the time left in the slot.
+
+    Haskell: ``getCurrentSlot'`` (.../BlockchainTime/WallClock/HardFork.hs:158-176).
+    """
+    from vibe.cardano.consensus.hardfork.history.qry import PastHorizonException, wallclock_to_slot
+
+    now = await system_time.system_time_current()
+    try:
+        slot, _in_slot, time_left = run.cached_run_query(wallclock_to_slot(now))
+    except PastHorizonException as ex:
+        # give up for now and back off; see BackoffDelay
+        tracer(TraceCurrentSlotUnknown(now, ex))
+        delay = await get_backoff_delay()
+        return CURRENT_SLOT_UNKNOWN, now, delay.seconds
+    return slot, now, time_left
+
+
+def check_valid_clock_change(
+    tracer: Tracer,
+    max_clock_rewind: Fraction,
+    prev: tuple[CurrentSlot, RelativeTime],
+    new: tuple[CurrentSlot, RelativeTime],
+) -> CurrentSlot:
+    """``checkValidClockChange``: the slot to publish after a tick; the slot never decreases.
+
+    * unknown → known, known → unknown, unknown → unknown: the new value;
+    * known ``m`` → known ``n`` with ``m < n``: ``n`` (a skipped slot under load
+      is fine);
+    * ``m >= n`` and ``prev_time - new_time <= max_clock_rewind``: trace
+      :class:`TraceSystemClockMovedBack` and keep ``m``;
+    * otherwise raise :class:`SystemClockMovedBackException` (fatal).
+
+    Haskell: the ``where``-bound ``checkValidClockChange`` of
+    ``hardForkBlockchainTime`` (.../BlockchainTime/WallClock/HardFork.hs:121-151),
+    top level here so that it can be tested on its own.
+    """
+    prev_slot, prev_time = prev
+    new_slot, new_time = new
+    if isinstance(prev_slot, CurrentSlotUnknown) or isinstance(new_slot, CurrentSlotUnknown):
+        return new_slot
+    if prev_slot < new_slot:
+        return new_slot
+    if diff_rel_time(prev_time, new_time) <= max_clock_rewind:
+        tracer(TraceSystemClockMovedBack(prev_time, new_time))
+        return prev_slot
+    raise SystemClockMovedBackException(prev_slot, new_slot)
+
+
+def _nominal_delay_seconds(delay: Fraction) -> float:
+    """``threadDelay . nominalDelay``: the delay as seconds for ``asyncio.sleep``.
+
+    Only the length of a sleep becomes a float; every slot and time
+    computation stays exact. A negative delay sleeps 0, as ``threadDelay``
+    of a negative duration returns at once.
+    """
+    return float(delay) if delay > 0 else 0.0
+
+
+class _HardForkBlockchainTime:
+    """The :class:`BlockchainTime` returned by :func:`hard_fork_blockchain_time`.
+
+    Haskell: ``BlockchainTime { getCurrentSlot = readTVar slotVar }``
+    (.../BlockchainTime/WallClock/HardFork.hs:89-92). ``slot_var`` is a
+    ``vibe.core.stm.TVar``, so a consumer may read it inside its own STM
+    transaction.
+    """
+
+    __slots__ = ("slot_var",)
+
+    def __init__(self, slot_var: Any) -> None:
+        self.slot_var = slot_var
+
+    def get_current_slot(self) -> CurrentSlot:
+        from vibe.core.stm import atomically
+
+        return atomically(lambda tx: tx.read(self.slot_var))
+
+
 async def hard_fork_blockchain_time(args: HardForkBlockchainTimeArgs) -> BlockchainTime:
     """Start the hard-fork-aware clock and return its :class:`BlockchainTime`.
 
-    Waits for the system start, computes the first slot with
-    ``wallclockToSlot`` against the tip's ``Summary``, and forks a linked
-    thread that wakes at each slot onset, recomputes the slot and publishes
-    it. Past the safe zone the slot becomes :data:`CURRENT_SLOT_UNKNOWN` and
-    the thread backs off; the slot never decreases (a small clock rewind keeps
-    the previous slot; a larger one raises
-    :class:`SystemClockMovedBackException`).
+    In Haskell's order: build a ``RunWithCachedSummary`` over
+    ``hardForkSummary cfg <$> getLedgerState``, wait for the system start,
+    compute the first slot with :func:`get_current_slot_`, then fork a linked
+    task that sleeps until the next slot onset (or the backoff delay),
+    recomputes the slot, passes it through :func:`check_valid_clock_change`
+    and publishes it. Past the safe zone the slot becomes
+    :data:`CURRENT_SLOT_UNKNOWN` and the task backs off; the slot never
+    decreases (a rewind within ``max_clock_rewind`` keeps the previous slot;
+    a larger one raises :class:`SystemClockMovedBackException`, which the
+    registry re-raises in its owner).
 
-    Haskell: ``hardForkBlockchainTime`` and ``getCurrentSlot'``
-    (.../BlockchainTime/WallClock/HardFork.hs:68-176).
+    ``hardForkSummary`` is the hard fork block's
+    (``vibe.cardano.consensus.hardfork.combinator.ledger.hard_fork_summary``),
+    the one ``HasHardForkHistory`` instance vibe has (Cardano blocks).
+    Haskell's ``forkLinkedThread`` becomes the registry's
+    ``fork_linked_task`` on the running event loop, because
+    :class:`SystemTime` is asynchronous here.
+
+    Haskell: ``hardForkBlockchainTime``
+    (.../BlockchainTime/WallClock/HardFork.hs:68-151).
     """
-    raise NotImplementedError("hard_fork_blockchain_time lands in m7.3.17-hardfork-time-wiring")
+    import asyncio
+
+    from vibe.cardano.consensus.hardfork.combinator.ledger import hard_fork_summary
+    from vibe.cardano.consensus.hardfork.history.caching import run_with_cached_summary
+    from vibe.core.stm import TVar, atomically
+
+    cfg = args.ledger_config
+    run = run_with_cached_summary(lambda: hard_fork_summary(cfg, args.get_ledger_state()))
+    await args.system_time.system_time_wait()
+
+    first_slot, now, first_delay = await get_current_slot_(
+        args.tracer, args.system_time, run, args.backoff_delay
+    )
+    slot_var = TVar(first_slot)
+
+    async def loop(prev_slot: CurrentSlot, prev_time: RelativeTime, delay: Fraction) -> None:
+        while True:
+            await asyncio.sleep(_nominal_delay_seconds(delay))
+            new_slot, new_time, new_delay = await get_current_slot_(
+                args.tracer, args.system_time, run, args.backoff_delay
+            )
+            published = check_valid_clock_change(
+                args.tracer, args.max_clock_rewind, (prev_slot, prev_time), (new_slot, new_time)
+            )
+            atomically(lambda tx, s=published: tx.write(slot_var, s))
+            prev_slot, prev_time, delay = published, new_time, new_delay
+
+    args.registry.fork_linked_task(
+        asyncio.get_running_loop(), "hardForkBlockchainTime", loop(first_slot, now, first_delay)
+    )
+    return _HardForkBlockchainTime(slot_var)

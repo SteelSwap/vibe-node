@@ -17,12 +17,18 @@ Wire format references:
 Version data encoding (N2N V14+):
     ``[networkMagic :: uint32, initiatorOnly :: bool, peerSharing :: uint8, query :: bool]``
 
-This is the pre-M7 codec, moved here unchanged from ``network/handshake.py``
-when the handshake contract package (:mod:`.api`) was created. The N2C
-version data type is the contract's
-:class:`~vibe.cardano.network.node_to_client.version.NodeToClientVersionData`.
-m7.8.1 (N2C) and m7.7.4 (N2N) replace the remaining message types and
-encoders with ports of ``codecHandshake`` over the :mod:`.api` types.
+The message types and encoders before the port are the pre-M7 N2N codec,
+moved here unchanged from ``network/handshake.py`` when the handshake
+contract package (:mod:`.api`) was created; m7.7.4 (N2N) replaces them with
+the port. The pre-M7 N2C helpers (the V16-V20 table and its encoders) were
+deleted in the N2C cut-over (m7.8.1 part b).
+
+The port is at the end of this module (m7.8.1a):
+:func:`encode_handshake_message` and :func:`decode_handshake_message`, generic
+over the version-number codec. The N2C server
+(:mod:`vibe.cardano.network.handshake.server`) uses it, and the running N2C
+listener (:func:`vibe.cardano.node.inbound_server.run_n2c_server`) runs that
+server.
 """
 
 from __future__ import annotations
@@ -31,7 +37,11 @@ import enum
 from dataclasses import dataclass
 from typing import Union
 
-from vibe.cardano.network.node_to_client.version import NodeToClientVersionData
+from vibe.cardano.binary.decoding import MIN_VERSION, DecoderErrorDeserialiseFailure
+from vibe.cardano.binary.encoder import Encoder, encode_term
+from vibe.cardano.binary.reader import CborReader
+from vibe.cardano.binary.term import decode_term
+from vibe.cardano.network.handshake import api
 from vibe.cardano.serialization import legacy_cbor
 
 # ---------------------------------------------------------------------------
@@ -55,16 +65,6 @@ PREVIEW_NETWORK_MAGIC: int = 2
 # As of ouroboros-network-0.22, only V14 and V15 are active.
 N2N_V14: int = 14
 N2N_V15: int = 15
-
-# Current node-to-client protocol versions supported by the Haskell node.
-# Reference: ``NodeToClientVersion`` data type in
-# ``ouroboros-network-api/src/Ouroboros/Network/NodeToClient/Version.hs``
-# N2C versions use a 2-element version data: [networkMagic, query].
-N2C_V16: int = 16
-N2C_V17: int = 17
-N2C_V18: int = 18
-N2C_V19: int = 19
-N2C_V20: int = 20
 
 # CBOR message tags (first element of the outer list).
 _MSG_PROPOSE_VERSIONS: int = 0
@@ -278,97 +278,6 @@ def build_version_table(
     return {N2N_V14: vd, N2N_V15: vd}
 
 
-def build_n2c_version_table(
-    network_magic: int,
-    *,
-    query: bool = False,
-) -> dict[int, NodeToClientVersionData]:
-    """Build a version table with current N2C versions (V16--V20).
-
-    This is the table a server advertises for node-to-client handshake.
-
-    Reference: ``nodeToClientVersions`` in
-    ``Ouroboros.Network.NodeToClient.Version``
-
-    Args:
-        network_magic: The network discriminator (e.g. ``MAINNET_NETWORK_MAGIC``).
-        query: Whether this is a query-only connection.
-
-    Returns:
-        A dict mapping version numbers to ``NodeToClientVersionData``.
-    """
-    vd = NodeToClientVersionData(
-        network_magic=network_magic,
-        query=query,
-    )
-    return {
-        N2C_V16: vd,
-        N2C_V17: vd,
-        N2C_V18: vd,
-        N2C_V19: vd,
-        N2C_V20: vd,
-    }
-
-
-def _encode_n2c_version_data(vd: NodeToClientVersionData) -> list:
-    """Encode ``NodeToClientVersionData`` to a CBOR-serialisable list.
-
-    Reference: ``encodeTerm`` inside ``nodeToClientCodecCBORTerm``.
-    """
-    return [vd.network_magic, vd.query]
-
-
-def _decode_n2c_version_data(term: list) -> NodeToClientVersionData:
-    """Decode a CBOR list back to ``NodeToClientVersionData``.
-
-    Reference: ``decodeTerm`` inside ``nodeToClientCodecCBORTerm``.
-
-    Raises:
-        ValueError: If the term structure is invalid.
-    """
-    if not isinstance(term, list) or len(term) != 2:
-        raise ValueError(f"Expected list of 2 elements for N2C version data, got: {term!r}")
-
-    network_magic = term[0]
-    if not isinstance(network_magic, int) or network_magic < 0 or network_magic > 0xFFFFFFFF:
-        raise ValueError(f"networkMagic out of bound: {network_magic}")
-
-    query = term[1]
-    if not isinstance(query, bool):
-        raise ValueError(f"Expected bool for query, got: {query!r}")
-
-    return NodeToClientVersionData(
-        network_magic=network_magic,
-        query=query,
-    )
-
-
-def encode_n2c_propose_versions(versions: dict[int, NodeToClientVersionData]) -> bytes:
-    """Encode a ``MsgProposeVersions`` message for N2C to CBOR bytes.
-
-    Wire format: ``[0, {versionNumber: versionData, ...}]``
-
-    Args:
-        versions: Mapping from version number to N2C version data.
-
-    Returns:
-        CBOR-encoded bytes ready for multiplexer framing.
-    """
-    version_map = {k: _encode_n2c_version_data(v) for k, v in sorted(versions.items())}
-    msg = [_MSG_PROPOSE_VERSIONS, version_map]
-    return legacy_cbor.dumps(msg)
-
-
-def encode_n2c_accept_version(version_number: int, version_data: NodeToClientVersionData) -> bytes:
-    """Encode a ``MsgAcceptVersion`` message for N2C to CBOR bytes.
-
-    Wire format: ``[1, versionNumber, versionData]``
-    """
-    ver_data = _encode_n2c_version_data(version_data)
-    msg = [_MSG_ACCEPT_VERSION, version_number, ver_data]
-    return legacy_cbor.dumps(msg)
-
-
 # ---------------------------------------------------------------------------
 # Public API — CBOR encoding
 # ---------------------------------------------------------------------------
@@ -415,10 +324,10 @@ def encode_refuse(refuse: MsgRefuse) -> bytes:
     reason = refuse.reason
     if isinstance(reason, RefuseReasonVersionMismatch):
         reason_term = [_REFUSE_VERSION_MISMATCH, reason.versions]
-    elif isinstance(reason, RefuseReasonDecodeError):  # noqa: F821
-        reason_term = [_REFUSE_DECODE_ERROR, reason.version, reason.message]
+    elif isinstance(reason, RefuseReasonHandshakeDecodeError):
+        reason_term = [_REFUSE_DECODE_ERROR, reason.version_number, reason.message]
     elif isinstance(reason, RefuseReasonRefused):
-        reason_term = [_REFUSE_REFUSED, reason.version, reason.message]
+        reason_term = [_REFUSE_REFUSED, reason.version_number, reason.message]
     else:
         raise ValueError(f"Unknown refuse reason: {reason!r}")
     msg = [_MSG_REFUSE, reason_term]
@@ -518,3 +427,208 @@ def decode_handshake_response(cbor_bytes: bytes) -> HandshakeResponse:
 
     else:
         raise ValueError(f"Expected MsgAcceptVersion (tag=1) or MsgRefuse (tag=2), got tag={tag}")
+
+
+# ---------------------------------------------------------------------------
+# codecHandshake over the contract types (m7.8.1a)
+# ---------------------------------------------------------------------------
+#
+# A port of ``Ouroboros.Network.Protocol.Handshake.Codec.codecHandshake``
+# (vendor/ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/
+# Protocol/Handshake/Codec.hs:108-288), generic over the version-number codec
+# (a ``CodecCBORTerm (failure, Maybe Int) vNumber``, here any object with
+# ``encode_term``/``decode_term`` whose failure is a ``(message, raw tag)``
+# tuple). Version parameters are cborg terms
+# (:class:`vibe.cardano.binary.term.Term`). The N2C instantiation is
+# ``nodeToClientHandshakeCodec = codecHandshake nodeToClientVersionCodec``
+# (cardano-diffusion/lib/Cardano/Network/NodeToClient.hs).
+
+
+def _show_version_failure(failure: object) -> str:
+    """Haskell ``show`` of a version codec failure ``(Text, Maybe Int)``.
+
+    Only used in decoder failure messages (``fail``), never on the wire.
+    """
+    from vibe.cardano.binary.term_show import show_string
+
+    if isinstance(failure, tuple) and len(failure) == 2 and isinstance(failure[0], str):
+        msg, tag = failure
+        if tag is None:
+            shown = "Nothing"
+        else:
+            shown = f"Just ({tag})" if tag < 0 else f"Just {tag}"
+        return f"({show_string(msg)},{shown})"
+    return repr(failure)
+
+
+def _is_failure(value: object) -> bool:
+    """A version codec ``Left``: the ``(message, raw tag)`` tuple."""
+    return isinstance(value, tuple)
+
+
+def _write_versions(e: Encoder, codec: object, vs: object) -> None:
+    """``encodeVersions``: a definite map in ascending key order (Codec.hs:197-207)."""
+    items = sorted(vs.items())  # type: ignore[attr-defined]
+    e.encode_map_len(len(items))
+    for number, params in items:
+        encode_term(e, codec.encode_term(number))  # type: ignore[attr-defined]
+        encode_term(e, params)
+
+
+def _write_refuse_reason(e: Encoder, codec: object, reason: api.RefuseReason) -> None:
+    """``encodeRefuseReason`` (Codec.hs:244-261); unknown tags are not written."""
+    if isinstance(reason, api.VersionMismatch):
+        e.encode_list_len(2)
+        e.encode_word(0)
+        e.encode_list_len(len(reason.versions))
+        for number in reason.versions:
+            encode_term(e, codec.encode_term(number))  # type: ignore[attr-defined]
+    elif isinstance(reason, api.HandshakeDecodeError):
+        e.encode_list_len(3)
+        e.encode_word(1)
+        encode_term(e, codec.encode_term(reason.version_number))  # type: ignore[attr-defined]
+        e.encode_string(reason.message)
+    elif isinstance(reason, api.Refused):
+        e.encode_list_len(3)
+        e.encode_word(2)
+        encode_term(e, codec.encode_term(reason.version_number))  # type: ignore[attr-defined]
+        e.encode_string(reason.message)
+    else:
+        raise TypeError(f"not a RefuseReason: {reason!r}")
+
+
+def encode_handshake_message(version_number_codec: object, msg: api.HandshakeMessage) -> bytes:
+    """``encodeMsg`` of ``codecHandshake`` (Codec.hs:119-150).
+
+    * ``MsgProposeVersions`` / ``MsgReplyVersions``: ``[0, versionTable]``;
+    * ``MsgAcceptVersion``: ``[1, versionNumber, versionParams]``;
+    * ``MsgRefuse``: ``[2, refuseReason]``;
+    * ``MsgQueryReply``: ``[3, versionTable]``.
+    """
+    e = Encoder(MIN_VERSION)
+    if isinstance(msg, (api.MsgProposeVersions, api.MsgReplyVersions)):
+        e.encode_list_len(2)
+        e.encode_word(0)
+        _write_versions(e, version_number_codec, msg.versions)
+    elif isinstance(msg, api.MsgAcceptVersion):
+        e.encode_list_len(3)
+        e.encode_word(1)
+        encode_term(e, version_number_codec.encode_term(msg.version_number))  # type: ignore[attr-defined]
+        encode_term(e, msg.version_params)
+    elif isinstance(msg, api.MsgRefuse):
+        e.encode_list_len(2)
+        e.encode_word(2)
+        _write_refuse_reason(e, version_number_codec, msg.reason)
+    elif isinstance(msg, api.MsgQueryReply):
+        e.encode_list_len(2)
+        e.encode_word(3)
+        _write_versions(e, version_number_codec, msg.versions)
+    else:
+        raise TypeError(f"not a handshake message: {msg!r}")
+    return e.result()
+
+
+def _read_versions(r: CborReader, codec: object, size: int) -> dict:
+    """``decodeVersions`` (Codec.hs:210-241).
+
+    Reads ``size`` key/value terms. A key the version codec cannot decode is
+    dropped (with its value); the others must be strictly ascending, or the
+    decoder fails with ``codecHandshake.Propose: unordered version``.
+    """
+    out: dict = {}
+    prev = None
+    for _ in range(size):
+        key_term = decode_term(r)
+        params = decode_term(r)
+        number = codec.decode_term(key_term)  # type: ignore[attr-defined]
+        if _is_failure(number):
+            continue
+        # next > prev with Maybe's order: Nothing is below every Just.
+        if prev is not None and not number > prev:
+            r.fail("codecHandshake.Propose: unordered version")
+        prev = number
+        out[number] = params
+    return out
+
+
+def _read_refuse_reason(r: CborReader, codec: object) -> api.RefuseReason:
+    """``decodeRefuseReason`` (Codec.hs:264-288). The outer list length is not checked."""
+    r.decode_list_len()
+    tag = r.decode_word()
+    if tag == 0:
+        n = r.decode_list_len()
+        numbers = []
+        unknown = []
+        for _ in range(n):
+            v = codec.decode_term(decode_term(r))  # type: ignore[attr-defined]
+            if _is_failure(v):
+                if v[1] is not None:
+                    unknown.append(v[1])
+            else:
+                numbers.append(v)
+        return api.VersionMismatch(tuple(numbers), tuple(unknown))
+    if tag in (1, 2):
+        v = codec.decode_term(decode_term(r))  # type: ignore[attr-defined]
+        if _is_failure(v):
+            what = "decode HandshakeDecodeError: unknow version: "
+            if tag == 2:
+                what = "decode Refused: unknonwn version: "
+            r.fail(what + _show_version_failure(v))
+        text = r.decode_string()
+        return api.HandshakeDecodeError(v, text) if tag == 1 else api.Refused(v, text)
+    r.fail(f"decode RefuseReason: unknown tag {tag}")
+
+
+_SING = {api.HandshakeState.StPropose: "SingPropose", api.HandshakeState.StConfirm: "SingConfirm"}
+
+
+def decode_handshake_message(
+    version_number_codec: object, state: api.HandshakeState, data: bytes
+) -> tuple[api.HandshakeMessage, int]:
+    """``decodeMsg`` of ``codecHandshake`` in ``state`` (Codec.hs:152-192).
+
+    Returns the message and the number of bytes it took; whatever follows is
+    left to the caller (the driver keeps it as trailing input). A failure
+    raises ``DecoderErrorDeserialiseFailure`` labelled ``codecHandshake``.
+
+    * ``StPropose``: only ``[0, versionTable]`` (``MsgProposeVersions``);
+    * ``StConfirm``: ``[0, versionTable]`` (``MsgReplyVersions``),
+      ``[1, v, params]`` (``MsgAcceptVersion``; a version the codec cannot
+      decode fails), ``[2, reason]`` (``MsgRefuse``) and ``[3, versionTable]``
+      (``MsgQueryReply``);
+    * any other ``(key, length)``: ``codecHandshake (Sing..) unexpected key (k, n)``.
+
+    The message is a definite list and the version table a definite map
+    (``decodeListLen``/``decodeMapLen``); the key may use any integer width
+    (``decodeWord``).
+    """
+    if state is api.HandshakeState.StDone:
+        raise ValueError("decodeMsg: StDone is not an active state (notActiveState)")
+    r = CborReader(data)
+    try:
+        n = r.decode_list_len()
+        key = r.decode_word()
+        msg: api.HandshakeMessage
+        if state is api.HandshakeState.StPropose and (key, n) == (0, 2):
+            msg = api.MsgProposeVersions(
+                _read_versions(r, version_number_codec, r.decode_map_len())
+            )
+        elif state is api.HandshakeState.StConfirm and (key, n) == (0, 2):
+            msg = api.MsgReplyVersions(_read_versions(r, version_number_codec, r.decode_map_len()))
+        elif state is api.HandshakeState.StConfirm and (key, n) == (1, 3):
+            v = version_number_codec.decode_term(decode_term(r))  # type: ignore[attr-defined]
+            if _is_failure(v):
+                r.fail(
+                    "codecHandshake.MsgAcceptVersion: not recognized version: "
+                    + _show_version_failure(v)
+                )
+            msg = api.MsgAcceptVersion(v, decode_term(r))
+        elif state is api.HandshakeState.StConfirm and (key, n) == (2, 2):
+            msg = api.MsgRefuse(_read_refuse_reason(r, version_number_codec))
+        elif state is api.HandshakeState.StConfirm and (key, n) == (3, 2):
+            msg = api.MsgQueryReply(_read_versions(r, version_number_codec, r.decode_map_len()))
+        else:
+            r.fail(f"codecHandshake ({_SING[state]}) unexpected key ({key}, {n})")
+    except DecoderErrorDeserialiseFailure as e:
+        raise DecoderErrorDeserialiseFailure("codecHandshake", e.offset, e.message) from e
+    return msg, r.offset()

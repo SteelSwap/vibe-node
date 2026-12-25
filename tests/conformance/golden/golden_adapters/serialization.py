@@ -15,8 +15,14 @@ their modules land (their ``NotImplementedError`` names the module):
   SerialiseNodeToNode.hs), which runs the era header's decoder inside
   ``fromSerialised``, as Haskell does. The Praos header of m7.1.5
   (``vibe.cardano.protocol.praos.header.decode_header``) is registered here
-  for Babbage and Conway (:func:`_register_praos_headers`); the TPraos eras
-  (m7.1.5b) and Byron (m7.2.13) still fail with their owner's name;
+  for Babbage and Conway and the TPraos header of m7.1.5b
+  (``vibe.cardano.protocol.tpraos.header.decode_bheader``) for Shelley,
+  Allegra, Mary and Alonzo (:func:`_register_shelley_headers`), and Byron's
+  ``decodeDiskDep`` (m7.2.13a, :func:`_register_byron`);
+* ``shelley/n2n/Header``: the Shelley-only block's header codec,
+  ``wrapCBORinCBOR encodeShelleyHeader`` / ``unwrapCBORinCBOR
+  decodeShelleyHeader`` (SS:206-212): the TPraos header inside tag 24,
+  decoded at Shelley's ``eraProtVerLow`` (2);
 * ``{cardano,shelley}/{n2n,n2c}/SerialisedBlock`` and
   ``shelley/n2n/SerialisedHeader``: ``Serialised``, the bytes inside tag 24
   and nothing more (``instance Serialise (Serialised a)``,
@@ -32,6 +38,15 @@ their modules land (their ``NotImplementedError`` names the module):
   ``eraProtVerLow`` = 9). Its hash is the one ``hashtx.hex`` holds: Dijkstra's
   ``hashTx`` (:func:`_hash_tx`), not ``txId``.
 
+* ``byron/{disk,n2n,n2c}/Block``, ``byron/n2n/Header`` and
+  ``byron/n2n/SerialisedHeader``: Byron's own codecs
+  (``vibe.cardano.consensus.byron.serialisation``; Byron/Node/Serialisation.hs:50-140)
+  with the goldens' epoch size, 100 (``codecConfig = mkByronCodecConfig
+  CC.dummyConfig``, Byron/Examples.hs:110-111; ``dummyK = 10``); a Byron
+  block's hash is ``byronBlockHash``, which ``HeaderHash`` holds
+  (Byron/Examples.hs:259-260). The Byron ledger goldens (``byron-ledger/*``)
+  stay unwired (``byron-deferred.toml``).
+
 "Decode" means the full strict decode, payload included: an envelope that
 passes the era's payload through as opaque bytes would make the re-encoding
 check trivial. The ``Serialised`` kinds are the exception, because Haskell's
@@ -42,10 +57,13 @@ from __future__ import annotations
 
 from golden_adapters._base import Adapter
 from vibe.cardano.binary.decoder import decode_full
+from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW
+from vibe.cardano.consensus.byron import serialisation as bs
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_name
 from vibe.cardano.ledger.eras.conway.tx import decode_conway_tx
 from vibe.cardano.network.block import block_hash
 from vibe.cardano.protocol.praos.header import decode_header
+from vibe.cardano.protocol.tpraos.header import decode_bheader
 from vibe.cardano.serialization import cardano_block as cb
 from vibe.cardano.serialization import gentx as gt
 from vibe.tools.oracle.types import GoldenCase, register_codec
@@ -94,21 +112,106 @@ def _praos_header(d, _ctxt):  # type: ignore[no-untyped-def]
     return decode_header(d)
 
 
-def _register_praos_headers() -> None:
-    """Install the Praos header decoder for the Praos eras, once per process.
+def _tpraos_header(d, _ctxt):  # type: ignore[no-untyped-def]
+    return decode_bheader(d)
+
+
+def _register_shelley_headers() -> None:
+    """Install the header decoder of every Shelley-based era, once per process.
 
     Haskell: ``decodeShelleyHeader`` (Shelley/Ledger/Block.hs), ``eraDecoder
-    @era`` over ``DecCBOR (Annotator (Header crypto))``; the registry runs it
-    at the era's ``eraProtVerLow`` (Babbage 7, Conway 9). The node's own
-    wiring of the strict codecs (m7.1.12, m7.3.9) takes this registration
-    over when it lands; until then only this adapter uses them.
+    @era`` over ``DecCBOR (Annotator (ShelleyProtocolHeader proto))``: the
+    TPraos ``BHeader`` for Shelley to Alonzo and the Praos ``Header`` for
+    Babbage and Conway (``ProtocolHeader``, Shelley/Protocol/{TPraos,Praos}.hs).
+    The registry runs it at the era's ``eraProtVerLow`` (Shelley 2, Allegra
+    3, Mary 4, Alonzo 5, Babbage 7, Conway 9). The node's own wiring of the
+    strict codecs (m7.1.12, m7.3.9) takes this registration over when it
+    lands; until then only this adapter uses them.
     """
-    for era in (CardanoEra.BABBAGE, CardanoEra.CONWAY):
+    eras = {
+        CardanoEra.SHELLEY: _tpraos_header,
+        CardanoEra.ALLEGRA: _tpraos_header,
+        CardanoEra.MARY: _tpraos_header,
+        CardanoEra.ALONZO: _tpraos_header,
+        CardanoEra.BABBAGE: _praos_header,
+        CardanoEra.CONWAY: _praos_header,
+    }
+    for era, dec in eras.items():
         if cb._HEADER_DECODERS[era] is cb._DEFAULT_HEADER_DECODERS[era]:
-            cb.register_header_decoder(era, _praos_header)
+            cb.register_header_decoder(era, dec)
 
 
-_register_praos_headers()
+_register_shelley_headers()
+
+#: The Byron goldens' ``CodecConfig``: ``kEpochSlots dummyK`` = 10 * 10
+#: (cardano-ledger eras/byron/ledger/impl/testlib/Test/Cardano/Chain/Genesis/Dummy.hs:67-71).
+_BYRON_CFG = bs.ByronCodecConfig(100)
+
+
+def _register_byron() -> None:
+    """Install Byron's block and header decoders in the HFC registry, once per process.
+
+    Haskell: the Byron entry of ``CardanoCodecConfig`` (``Byron.codecConfig``,
+    Test/Consensus/Cardano/Examples.hs:380-383). The node's own registration
+    (with the epoch size of its Byron genesis) is part b of m7.2.13.
+    """
+    tags = (0, 1)
+    if all(cb._BLOCK_DECODERS[t] is cb._DEFAULT_BLOCK_DECODERS[t] for t in tags) and (
+        cb._HEADER_DECODERS[CardanoEra.BYRON] is cb._DEFAULT_HEADER_DECODERS[CardanoEra.BYRON]
+    ):
+        bs.register_byron_codecs(_BYRON_CFG)
+
+
+_register_byron()
+
+
+def _byron(label: str, dec, case: GoldenCase) -> object:  # type: ignore[no-untyped-def]
+    return _full(label, lambda d: dec(_BYRON_CFG, d), case)
+
+
+_BYRON_BLOCK = {
+    "byron/disk/Block": (bs.decode_byron_block, bs.encode_byron_block),
+    "byron/n2n/Block": (bs.decode_byron_n2n_block, bs.encode_byron_n2n_block),
+    "byron/n2c/Block": (bs.decode_byron_n2n_block, bs.encode_byron_n2n_block),
+}
+for _kind, (_dec, _enc) in _BYRON_BLOCK.items():
+    register_codec(
+        Adapter(
+            kinds=frozenset({_kind}),
+            dec=lambda case, _d=_dec: _byron("ByronBlock", _d, case),
+            enc=lambda value, _case, _e=_enc: _e(value),
+            hsh=lambda value: bytes(block_hash(value)),  # type: ignore[arg-type]
+        )
+    )
+
+register_codec(
+    Adapter(
+        kinds=frozenset({"byron/n2n/Header"}),
+        dec=lambda case: _byron("Header", bs.decode_byron_n2n_header, case),
+        enc=lambda value, _case: bs.encode_byron_n2n_header(value),  # type: ignore[arg-type]
+    )
+)
+register_codec(
+    Adapter(
+        kinds=frozenset({"byron/n2n/SerialisedHeader"}),
+        dec=lambda case: _full("SerialisedHeader", bs.decode_gen_dep_pair, case),
+        enc=lambda value, _case: bs.encode_gen_dep_pair(*value),  # type: ignore[misc]
+    )
+)
+
+
+def _shelley_n2n_header(case: GoldenCase) -> object:
+    inner = _full("Header", cb.decode_serialised, case)
+    return decode_full(ERA_PROT_VER_LOW["Shelley"], "BHeader", decode_bheader, inner)  # type: ignore[arg-type]
+
+
+register_codec(
+    Adapter(
+        kinds=frozenset({"shelley/n2n/Header"}),
+        dec=_shelley_n2n_header,
+        enc=lambda value, _case: cb.encode_serialised(value.memo.original_bytes),  # type: ignore[attr-defined]
+    )
+)
 
 register_codec(
     Adapter(
@@ -127,6 +230,8 @@ register_codec(
                 "shelley/n2n/SerialisedBlock",
                 "shelley/n2c/SerialisedBlock",
                 "shelley/n2n/SerialisedHeader",
+                "byron/n2n/SerialisedBlock",
+                "byron/n2c/SerialisedBlock",
             }
         ),
         dec=lambda case: _full("Serialised", cb.decode_serialised, case),

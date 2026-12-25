@@ -181,7 +181,11 @@ TIP_SLOT = Gauge("vibe_node_tip_slot", "Current chain tip slot number")
 BLOCKS_SYNCED = Counter("vibe_node_blocks_synced_total", "Total blocks synced from peers")
 BLOCKS_FORGED = Counter("vibe_node_blocks_forged_total", "Total blocks forged by this node")
 PEERS_CONNECTED = Gauge("vibe_node_peers_connected", "Number of currently connected peers")
-MEMORY_RSS = Gauge("vibe_node_memory_rss_bytes", "Resident set size in bytes")
+# Haskell's Mem.resident: the current kernel RSS, set by the resource tracer
+# (vibe.cardano.node.resources, startResourceTracer) and only by it. The help
+# text is trace-resources' (Types.hs:155). The exposed name is the run-wiring
+# part's (m7.2.11b).
+MEMORY_RSS = Gauge("vibe_node_memory_rss_bytes", "Kernel-reported RSS (resident set size)")
 FORGE_DURATION = Histogram(
     "vibe_node_forge_duration_seconds",
     "Time spent forging a block",
@@ -210,22 +214,6 @@ def _render_metrics() -> str:
 # ---------------------------------------------------------------------------
 # Asyncio HTTP server
 # ---------------------------------------------------------------------------
-
-
-def _try_read_rss() -> int | None:
-    """Best-effort RSS read via /proc/self/status or resource module."""
-    try:
-        import resource  # Unix only
-
-        # ru_maxrss is in KB on Linux, bytes on macOS
-        ru = resource.getrusage(resource.RUSAGE_SELF)
-        import sys
-
-        if sys.platform == "darwin":
-            return ru.ru_maxrss  # already bytes on macOS
-        return ru.ru_maxrss * 1024  # KB -> bytes on Linux
-    except Exception:
-        return None
 
 
 class MetricsServer:
@@ -315,10 +303,8 @@ class MetricsServer:
         writer.write(encoded)
 
     def _handle_metrics(self, writer: asyncio.StreamWriter) -> None:
-        # Update RSS before serving
-        rss = _try_read_rss()
-        if rss is not None:
-            MEMORY_RSS.set(rss)
+        # Serve the stored values. MEMORY_RSS is set by the resource tracer
+        # (vibe.cardano.node.resources.metrics_tracer), never read here.
         body = _render_metrics()
         self._send_response(
             writer,

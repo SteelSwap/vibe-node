@@ -197,11 +197,11 @@ def _decode_hash(d: Decoder) -> bytes:
 
 
 def _decode_prev_hash(d: Decoder) -> bytes | None:
-    # DecCBOR PrevHash: CBOR null is GenesisHash, else a HashHeader
-    # (TPraos/BlockHeader.hs:136-142).
-    from vibe.cardano.binary.decoder import decode_null_maybe
+    # PrevHash is TPraos's type (TPraos/BlockHeader.hs:126-142), imported by
+    # the Praos header as in Haskell.
+    from vibe.cardano.protocol.tpraos.header import decode_prev_hash
 
-    return decode_null_maybe(d, _decode_hash)
+    return decode_prev_hash(d)
 
 
 def _decode_vkey(d: Decoder) -> VKey:
@@ -272,10 +272,9 @@ class HeaderBody:
         e.encode_list_len(10)
         e.encode_word64(self.block_no)  # Serialise BlockNo = encodeWord64
         e.encode_word64(self.slot_no)  # Serialise SlotNo = encodeWord64
-        if self.prev_hash is None:  # EncCBOR PrevHash
-            e.encode_null()
-        else:
-            e.encode_bytes(self.prev_hash)
+        from vibe.cardano.protocol.tpraos.header import encode_prev_hash
+
+        encode_prev_hash(e, self.prev_hash)
         e.encode_bytes(self.issuer_vk)  # encodeFixedSized
         e.encode_bytes(self.vrf_vk)  # encodeFixedSized
         self.vrf_res.enc_cbor(e)

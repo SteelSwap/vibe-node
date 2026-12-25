@@ -581,23 +581,33 @@ if slot - tip_val.slot > 10:
 **Discovered during:** M7.8.16 adversarial review (VNODE-582)
 **Status:** kept by decision (C1, 2026-12-22).
 
-## Kernel — cancellation exceptions derive from `SystemExit`, and nothing is masked
+## Kernel — cancellation exceptions derive from `SystemExit`, and only the registry's locks are masked
 
-**Spec reference:** none. Haskell: io-classes `AsyncCancelled` and `ExceptionInLinkedThread` (asynchronous exceptions that ordinary handlers do not catch); resource-registry 0.4.0.0 runs allocation and `closeRegistry` with asynchronous exceptions masked.
+**Spec reference:** none. Haskell: io-classes `AsyncCancelled` and `ExceptionInLinkedThread` (asynchronous exceptions that ordinary handlers do not catch); resource-registry 0.4.0.0 runs allocation and `closeRegistry` with asynchronous exceptions masked; GHC base `mask`, `bracket`, `withMVar` and `withMVarMasked` (not vendored), and `RAWLock.withWriteAccess` (a `generalBracket`; in-tree `Ouroboros/Consensus/Util/MonadSTM/RAWLock.hs:185-198` at the parent of vendored ouroboros-consensus commit `9913ef54b`), used for example by `copyToImmutableDB` (`Storage/ChainDB/Impl/Background.hs:171`) and `implGarbageCollect` (`Storage/LedgerDB/V2.hs:353`).
 
 **Era:** all
 
 **Spec says:** nothing.
 
-**Haskell does:** delivers cancellation as an asynchronous exception, and masks it while the registry allocates or closes resources.
+**Haskell does:** delivers cancellation as an asynchronous exception. While the registry allocates or closes resources, and while a `bracket` (`withMVar`, `withWriteAccess`) acquires or releases its lock, the exception is masked. GHC delivers a `throwTo` to a masked thread once it unmasks, or while it blocks in an interruptible operation, such as a `takeMVar` or STM `retry` that has to wait.
 
-**Delta:** `vibe.core.resource_registry` injects the exception with `PyThreadState_SetAsyncExc`. `AsyncCancelled` and `ExceptionInLinkedThread` subclass `SystemExit`, the only Python exception family that `except Exception` does not catch. CPython cannot mask, so the registry defers instead: once its owner starts closing it, failures of its linked threads are recorded, not thrown, and `with_registry` raises the first one after closing (see the two entries above for the 1 s cancel limit and the re-raise on close).
+**Delta:** `vibe.core.resource_registry` injects the exception with `PyThreadState_SetAsyncExc`. `AsyncCancelled` and `ExceptionInLinkedThread` subclass `SystemExit`, the only Python exception family that `except Exception` does not catch. Since m7.8.16b (VNODE-641), the module keeps a per-thread mask depth that its own `throwTo` honours. A throw to a masked thread is deferred, and the thread raises the exception itself at its next unmasked point. `MaskedLock` gives `withMVar` semantics (`with lock:`) and `withMVarMasked` semantics (`with lock.masked():`), and the registry's own locks use the masked form. Several things are still not masked as in Haskell:
 
-**Implications:** affects shutdown only. An exception can still land in the middle of Python code that Haskell would run masked, for example between two `TVar` writes of an `atomically` commit, so state left by an interrupted owner must not be persisted on the way out. Power-loss recovery depends on the ChainDB reopening correctly, not on clean cancellation.
+- STM commits (`vibe.core.stm.atomically`);
+- code that raises from a signal handler;
+- any lock that is not a `MaskedLock`. The ledger store's locks move over in a follow-up to #208.
 
-**Status:** kept by decision (C1: keep #177 as it is).
+Closing defers instead of masking: once its owner starts closing a registry, failures of its linked threads are recorded, not thrown, and `with_registry` raises the first one after closing (see the two entries above for the 1 s cancel limit and the re-raise on close). Inside a masked section only a `MaskedLock` acquire that has to wait is interruptible. It waits in 50 ms slices (`_ACQUIRE_POLL_S`), so the failure arrives up to 50 ms later than in GHC. The bookkeeping relies on the GIL, so it needs a GIL build of CPython.
 
-**Discovered during:** M7 kept-divergence review (2026-12-21)
+A throw that lands in a callback is not lost. CPython does not propagate an exception raised in a weakref callback (`threading` runs them as its Thread objects are freed), a `__del__` or a garbage-collector finaliser: it hands it to `sys.unraisablehook` ("Exception ignored in") and carries on, so an injected exception landing there was dropped; GHC never loses a `throwTo`. `_throw_to` marks each exception with its target, and a chained `sys.unraisablehook` throws a marked exception swallowed in its own target thread to that thread again from a short-lived helper thread, about 1 ms later, after the callback (a throw from the target itself would land inside the hook: CPython checks for a pending exception as soon as a C call returns). If it lands in another callback it is thrown again. A linked thread whose body returns before it lands again still ends with it, since it did arrive; `with_registry`'s exit drops a pending rethrow to the owner, which it raises itself. Found when the wave E full suite hung in `WeakSet._remove`; it supersedes the lost cancel of PR #208's question 41.
+
+Since m7.8.16b part c (VNODE-663), `allocate` runs `alloc` and the registration under the mask, as resource-registry's `allocateEither` does (`mask_`, `src/Control/ResourceRegistry.hs:1127`), so a throw can no longer land after a resource is made and before it is registered.
+
+**Implications:** a linked failure or a cancel can no longer leave a `MaskedLock` held, or the registry's own lock. Nor can it leak a resource that `allocate` made: unmasked, a tight allocate loop leaked 27 resources in 150 runs. Before this change, a failure landing just after the registry lock's acquire left that lock held and hung the close (two of three 150-run stress seeds on the old code). With a bare lock, the owner's lock was left held in 8 of 200 tight-loop runs. Outside these locks an exception can still land in Python code that Haskell would run masked, for example between two `TVar` writes of an `atomically` commit, so state left by an interrupted owner must not be persisted on the way out. Power-loss recovery depends on the ChainDB reopening correctly, not on clean cancellation.
+
+**Status:** kept by decision (C1: keep #177 as it is); narrowed by m7.8.16b (VNODE-641) and its part c (VNODE-663).
+
+**Discovered during:** M7 kept-divergence review (2026-12-21); narrowed during M7.8.16b (VNODE-641)
 
 ## Forging — KES secret keys live in ordinary Python memory, with no kes-agent
 
@@ -659,7 +669,25 @@ if slot - tip_val.slot > 10:
 
 - Gate 5 is deleted: the loop no longer reads a peer's tip to skip a slot.
 - Gate 1 stays for now, as a recorded interim deviation (Elder's call, 2026-12-24). With it deleted, the f = 1 devnet run `20261224t023229-0a43` (2026-12-24, k = 5) forged alone from slot 1. The Haskell nodes had connected inbound at the start, but vibe-node syncs only over its own outbound connections, and its reconnect backoff delayed those by 6 s. By then its own fork was 6 blocks deep, more than k, so neither side could switch, and Haskell adopted none of vibe-node's 184 blocks. Haskell does not fork here because its connection manager reuses a peer's inbound duplex connection for the outbound peer (`OutboundDupSt`), so it syncs as soon as a peer connects. The gate goes once vibe-node does the same: NET-15a, VNODE-644, whose acceptance includes removing gate 1 and re-running the f = 1 devnet check.
-- Gate 2 is now exactly Shelley's forecast bound, and that includes a chain at Origin, which used to skip every slot above 10. A slot is skipped only when `slot >= swindow + succWithOrigin(tip slot)` (`ouroboros-consensus-cardano` `Shelley/Ledger/SupportsProtocol.hs:76-77`), with `swindow = ceiling(3k/f)` (`computeStabilityWindow`, cardano-ledger `Shelley/StabilityWindow.hs:18-21`).
+- Gate 2 is now exactly Shelley's forecast bound, and that includes a chain at Origin, which used to skip every slot above 10. A slot is skipped only when `slot >= swindow + succWithOrigin(tip slot)` (`ouroboros-consensus-cardano` `Shelley/Ledger/SupportsProtocol.hs:76-77`), with `swindow = ceiling(3k/f)` (`computeStabilityWindow`, cardano-ledger `Shelley/StabilityWindow.hs:18-21`). Since M7.8.5b the tip slot is that of `bcPrevPoint`, the tip of the ledger state Haskell forecasts from (`getLedgerView` on the forker at `bcPrevPoint`, `NodeKernel/Forge.hs:91-100`); it differs from the selected tip's only when the forge builds a sibling.
 - Gates 3 and 4 remain, as a deliberate interim deviation. Past an epoch boundary the loop has no forecast of the next epoch's ledger view. Its stake snapshot is still the tip epoch's, and its next-epoch nonce is the candidate nonce alone rather than Haskell's tick. Forging there could produce a block that Haskell rejects. The rest of M7.8.15 (VNODE-579) replaces the loop with a port of `forge`, which uses `tickChainDepState` and `ledgerViewForecastAt` at the predecessor. One of that card's acceptance items is removing gates 3 and 4 once the loop uses the ticked next-epoch nonce and stake.
 
 **Discovered during:** M7.3.6 devnet run R2a (2026-12-23), review of the run's forge-loop log
+
+## Forging — the block context comes from `mkCurrentBlockContext` over an adapter of the pre-port ChainDB fragment
+
+**Spec reference:** none (node behaviour). Haskell: `getBlockContext`, `blockContextFromPrevHeader` and `mkCurrentBlockContext` (ouroboros-consensus 5.5.0.0, diffusion library, `Ouroboros/Consensus/NodeKernel/Forge.hs:162-261`); `expectedFirstBlockNo` (`HeaderValidation.hs:311-313`; for Cardano the first era's, `HardFork/Combinator/Block.hs:237-240`, Byron's `BlockNo 0`); `headerIsEBB` (`Block/Abstract.hs:173`); `ChainDB.getCurrentChain` (`Storage/ChainDB/API.hs:207-240`); `forgeShelleyBlock`'s `prevHash` (ouroboros-consensus-cardano `Shelley/Ledger/Forge.hs:81-86`).
+
+**Era:** all
+
+**Spec says:** a slot leader extends its selected chain; when another leader's block is already in the slot, the new block competes with it.
+
+**Haskell does:** reads `ChainDB.getCurrentChain` and, by the five branches of `mkCurrentBlockContext`, forges `expectedFirstBlockNo` on genesis, builds on the anchor of an empty fragment unless the anchor's slot is not before the current slot (`TraceSlotIsImmutable`), builds on a tip before the slot, refuses a tip after the slot (`TraceBlockFromFuture`), and for a tip in the current slot forges a sibling: the tip's own block number on the tip's predecessor (or the successor of the tip, if it is an EBB). The forged header takes `bcBlockNo` and the tip hash of the ledger state at `bcPrevPoint`.
+
+**Delta:** M7.8.5a ported all five branches as `vibe.cardano.forge.block_context.mk_current_block_context`; M7.8.5b wires them in. `node/forge_loop.py` calls `get_block_context` once per slot before the leadership check, skips the slot on either trace, and passes the `BlockContext` to `forge/block.py`, which writes `bcBlockNo` and `bcPrevPoint`'s hash (null for `GenesisPoint`) into the header; the loop's own `prev_block_number + 1` bookkeeping is deleted. Two narrower points remain. (1) The node's ChainDB is still the pre-port one: its fragment is a list of entries with no anchor, which keeps the ImmutableDB tip as an entry. `current_chain` adapts it to `AF.anchorNewest 1` of the current chain (the newest entry anchored at the one before it, the ImmutableDB tip entry as an anchor, a lone entry anchored at its predecessor from the ImmutableDB tip or the VolatileDB). `mkCurrentBlockContext` reads only the head and the point before it, so the answer is Haskell's, except when a lone entry's predecessor is in neither store, where Haskell always has the anchor; the adapter then takes the entry as the anchor and forges nothing in its slot. (2) `headerIsEBB` of a Byron-era header raises `ByronBlockNotSupported` instead of answering, as every Byron header does in vibe-node (DEFER-LOW; see the consensus gap on `TipInfoIsEBB`).
+
+**Implications:** a same-slot election after another leader's block now gives a sibling, as Haskell's does, instead of a child in its parent's slot that Haskell's `validateEnvelope` rejects as `UnexpectedSlotNo` (`minimumNextSlotNo` is `succ`, `HeaderValidation.hs:333-342`). Point (1) can only cost a slot on a ChainDB whose selected chain has lost its predecessor; point (2) matters only when the tip is a Byron header in the current slot, which no target network has.
+
+**Status:** closed for FORGE-3 by M7.8.5b (offline: the 460 Haskell-forged preview blocks replayed through the node's ChainDB, `packages/vibe-cardano/tests/node/test_forge_loop_block_context.py`); residual (1) goes with the ChainDB cutover, M7.6.9 (VNODE-566), when the node's current chain becomes Haskell's `AnchoredFragment`; residual (2) with Byron, M7.4.27 (VNODE-584, DEFER-LOW). The devnet same-slot check (no `UnexpectedBlockNo` or `UnexpectedSlotNo` in the Haskell logs) is M7.8.15's.
+
+**Discovered during:** M7.8.5a (block context port, 2026-12-24); updated by M7.8.5b (call sites, 2026-12-24)

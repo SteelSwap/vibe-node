@@ -1,6 +1,6 @@
 # Ledger — Critical Gap Analysis
 
-**105 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**107 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -73,7 +73,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must decide which interface to follow. Key considerations: (1) If following the Haskell approach, σ and σa must be pre-computed by the caller. (2) The addrs_rew filtering may need to happen at a higher level if following Haskell. (3) The ∪⁺ behavior is important: if a pool operator is also a delegator in the same pool, their member reward and leader reward should be summed, not have one overwrite the other. (4) The clamp on pledge ratio should be replicated to ensure it sta
 
-**Our status:** TODO
+**Our status:** matched (M7.4.14, `ledger/eras/shelley/rewards.py`). At cardano-ledger 8af7a3a9 the per-pool part is `mkPoolRewardInfo` (Rewards.hs:331-394) and the per-member part `rewardOnePoolMember` (:291-321), which the reward pulser calls one delegator at a time; the `addrs_rew` prefilter is applied there before Babbage (`hardforkBabbageForgoRewardPrefilter`) and dropped from Babbage on. The pledge ratio is the raw `pledge % totalStake` (no clamp at this pin) and is forced only when the owners cover the pledge. Verified: PoolLifetime's epoch-3 rewards (the Haskell example's literal numbers), and the `PoolRewardInfo` of 6 devnet pools, byte for byte, against the 11.2.4 ledger oracle (`test_reward_info_devnet.py`); `maxPool'` also passes Haskell's own `SnapShotsSpec` properties. Not yet checked against Haskell-computed numbers: the pledge-influence term (`a0 > 0` with a non-zero pledge), because PoolLifetime and both devnets have `a0 = 0` and the devnet pools have pledge, cost and margin 0. A preview epoch through the oracle, or M7.4.15's final balances, closes that.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -127,7 +127,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must: (1) pre-compute sigma/total and sigma/active with clamping before calling rewardOnePool; (2) use additive aggregation (sum) when combining reward maps from multiple pools for post-Allegra eras; (3) handle the case where a credential delegates to one pool but also appears as reward address for another pool's operator — rewards should be summed, not overwritten; (4) the `active` variable (sum of stake in the stake map) may differ from `total` parameter, and both are use
 
-**Our status:** TODO
+**Our status:** partly matched (M7.4.14): `filterRewards`/`aggregateRewards`/`sumRewards` and the `Set Reward` with Haskell's non-structural `Ord` (`ledger/core/rewards.py`) are ported; the union of leader and member rewards (`completeRupd`, `Map.unionWith Set.union`) is M7.4.15's.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -199,7 +199,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must: (1) Use σa (apparent/active stake) rather than σ (relative stake) in the apparent performance calculation — this is a critical distinction. (2) Apply posPart (clamp to non-negative) after floor, since apparentPerformance * maxP could theoretically be negative if intermediate computations go awry. (3) The standalone poolReward function from the spec is used as a sub-computation within a larger reward distribution function. (4) Need to verify what mkApparentPerformance 
 
-**Our status:** TODO
+**Our status:** matched (M7.4.14). At 8af7a3a9 the pot is `rationalToCoinViaFloor (appPerf * fromIntegral maxP)` with no `posPart` (both factors are non-negative), and `mkApparentPerformance` takes `sigmaA`, the pool's share of the *active* stake, while `maxPool'` takes `sigma`, its share of the circulation (Rewards.hs:363-364, 393-394).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1899,6 +1899,48 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## 106. Epoch boundary: SNAP, POOLREAP and the pool distribution
+
+**Spec reference:** formal-ledger-specs 15b60af6: `Ledger.Conway.Specification.Rewards` (src/Ledger/Conway/Specification/Rewards.lagda.md: `stakeDistr` :635-650, SNAP :836-839), `Ledger.Conway.Specification.Epoch` (src/Ledger/Conway/Specification/Epoch.lagda.md: `calculatePoolDelegatedStake` :423-437, `Pre-POOLREAP-Update` :662-701, EPOCH :784-802, NEWEPOCH :812-840) and `Ledger.Conway.Specification.PoolReap` (src/Ledger/Conway/Specification/PoolReap.lagda.md:63-111)
+
+**Era:** shelley onwards (Conway uses the Shelley SNAP and POOLREAP, Conway/Era.hs:245, 249)
+
+**Spec says:** SNAP's snapshot (`stakeDistr`) is the stake of the registered credentials that delegate to a *registered* pool, with the delegation map and the pool parameters. The pool distribution is `calculatePoolDelegatedStake`: absolute delegated stake per registered pool. EPOCH promotes future pool parameters *before* POOLREAP with a left-biased union (`fPools ∪ˡ pools`). POOLREAP refunds the deposits recorded in `deposits` to registered reward accounts, sends the rest to the treasury, and drops the retired pools and their delegations. NEWEPOCH sets the pool distribution to `calculatePoolDelegatedStake` of the new *set* snapshot.
+
+**Haskell does:** `snapShotFromInstantStake` keeps *active* stake: registered, delegated and non-zero, whether or not the pool is registered (`resolveActiveInstantStakeCredentials`, Stake.hs:220-249; under the ledger's invariants a delegation always names a registered pool, so the sets agree), with a per-pool `StakePoolSnapShot` (`mkStakePoolSnapShot`, SnapShots.hs:217-258). `calculatePoolDistr'` (SnapShots.hs:650-667) gives each pool a `Rational` share over `ssTotalActiveStake` (1 when there is no stake, Stake.hs:157-160), its stake and its VRF key hash, and keeps a pool only if it has delegators (`spssNumDelegators > 0`), even with zero stake. Per-pool sums are `Word64` (`CompactForm Coin`); the total is an `Integer`. The promotion happens inside POOLREAP (PoolReap.hs:151-166). It merges matched pools with `mkStakePoolState` (deposit and delegators kept), drops future parameters of an unregistered pool, and removes the VRF key hashes it replaced. Refunds come from each pool's own `spsDeposit`, and each retired pool's VRF count drops by one (PoolReap.hs:168-229). Conway NEWEPOCH sets `nesPd` to `ssStakeMarkPoolDistr` of the state before EPOCH, computed by SNAP one boundary earlier (NewEpoch.hs:178). Shelley NewEpoch.hs:169-185 records that this equals the spec's `calculatePoolDistr` of the new set.
+
+**Delta:** the pool distribution's type and denominator (a share of the active stake against absolute stake), the active-stake filter, and the `Word64` per-pool sums. The promotion is ordered the same relative to SNAP but sits in POOLREAP, and Haskell also drops orphan future parameters and dangling VRF hashes. The deposit source differs too (the pool's state against the deposits map). `nesPd` is the same value.
+
+**Implications:** we follow Haskell. vibe's `calculate_pool_distr` produces the share as an exact `Fraction` over the active stake, keeps pools that have delegators, and wraps per-pool sums at 2^64. A spec-shaped distribution would give consensus a different sigma (EPOCH-12).
+
+**Our status:** matches Haskell (m7.4.13). This is checked three ways. Nine 11.2.4 ledger-oracle epoch boundaries match exactly (tests/conformance/test_epoch_boundary_matches_haskell.py): five from devnet chains and four from edited pre-states that make POOLREAP retire, promote and refund and give `calculatePoolDistr` zero-stake and zero-delegator pools. All 17 genesis `resetStakeDistribution` cases match, including a per-pool `Word64` wrap (tests/conformance/test_genesis_payload_goldens.py). The Shelley `PoolLifetime` and Conway Imp `SnapSpec` transcriptions pass.
+
+**Note:** Haskell writes a `Coin` with its `Integer` encoder but reads it back with `decodeWord64` (libs/cardano-ledger-core/src/Cardano/Ledger/Coin.hs:109-110). So a deposit pot above 2^64, which only an edited state can hold, is written as a CBOR bignum that Haskell's own decoder rejects. Recorded only (Elder, 2026-12-24): a valid chain cannot hold such a pot, since the whole supply (45 × 10^15 lovelace) is below 2^64.
+
+**Discovered during:** M7.4.13 (VNODE-527)
+
+---
+
+## 107. Conway DRep stake distribution: one boundary computation vs the DRep pulser
+
+**Spec reference:** formal-ledger-specs, `Ledger.Epoch` (`mkStakeDistrs`, `gaDepositStake`, and the EPOCH rule that passes `mkStakeDistrs (Snapshots.mark ss') govSt' (deposits utxoSt') (voteDelegs dState)` to RATIFIES; src/Ledger/Epoch.lagda)
+
+**Era:** conway
+
+**Spec says:** at the epoch boundary the vote stake distribution is computed in one step: the mark snapshot's stake, plus each proposal's deposit credited to its return address (`gaDepositStake`), aggregated over *every* vote delegation (`aggregateBy ∣ delegations ∣`), whoever the delegatee is; RATIFY then runs over it in the same EPOCH step.
+
+**Haskell does:** EPOCH ends with `setFreshDRepPulsingState` (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Epoch.hs:376; Governance.hs:462-520), which only *starts* a `DRepPulser` over the boundary's accounts, instant stake, DReps, mark `PoolDistr` and proposals. Each later tick runs one pulse (NewEpoch.hs:161-166) of `computeDRepDistr` over `floor (max 1 (numAccounts / 4k))` accounts in key order (DRepPulser.hs:175-242, 293-316); the next boundary (or the encoder, or a query) finishes it and runs RATIFY (`finishDRepPulser`, DRepPulser.hs:388-430; `extractDRepPulsingState`, Epoch.hs:298-301). The timing of enactment is the same as the spec's: the spec stores RATIFIES' result as `fut'` and applies it at the next boundary (`Ledger.Epoch`, the EPOCH rule's `fut`/`fut'`), and Haskell applies the pulser started at one boundary at the next. The stake is the account's reward balance plus its instant stake (no snapshot), plus proposal deposits returned to it; a delegation to a DRep credential that is not registered counts for nothing (DRepPulser.hs:229-242; the comment cites ledger issue 4772); `AlwaysAbstain`/`AlwaysNoConfidence` are accumulated like DReps; the same pass adds proposal deposits to the delegatee pool's stake in `psPoolDistr` (only if the pool is in the mark distribution) and to its `vspdTotalVotingStake` (DRepPulser.hs:221-228). Sums are `CompactCoin` (`Sum Word64`, wrapping); the pool total is a `Coin`.
+
+**Delta:** where the distribution and RATIFY are computed (pulsed over the epoch and finished at the next boundary vs once at the boundary; either way the result is enacted at the next boundary), the stake source (balance + instant stake vs the mark snapshot), the unregistered-DRep rule, the deposit credit in the SPO distribution, and the `Word64` wrap.
+
+**Implications:** we follow Haskell: `vibe.cardano.ledger.eras.conway.governance.drep_pulser` ports the pulser record, `computeDRepDistr`, the pulse size, `pulseM`/`done`/`completeM`, `finishDRepPulser`'s snapshot and RATIFY inputs, and `setFreshDRepPulsingState`'s inputs; the answers of `GetDRepStakeDistr`, `GetRegisteredDRepStakeDistr` and `GetSPOStakeDistr` read the finished snapshot (Query.hs:246-299, 444-448). A spec-only implementation would disagree with the Haskell node on every vote tally, on `psPoolDistr`, on the `NewEpochState` bytes and on the query answers.
+
+**Our status:** Matches Haskell for the distributions (m7.4.16; Haskell's `DRComplete` after a tick across a boundary reproduced byte for byte by vibe's pulser at every pulse count, `tests/conformance/test_ledger_drep_pulser_vectors.py`; ledger-api goldens `queryDRepStakeDistr`/`queryRegisteredDRepStakeDistr` byte for byte). RATIFY inside `finishDRepPulser` waits on m7.4.17.
+
+**Discovered during:** M7.4.16 (VNODE-544)
+
+---
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review).
@@ -1963,6 +2005,51 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ---
 
+## Ledger — pool-ranking likelihoods use the platform's `double` `log` and `pow`, as Haskell's do
+
+**Spec reference:** Shelley delegation design spec §5.6 (performance likelihoods, non-myopic ranking); Shelley ledger spec, the reward update's `nonMyopic` (the spec leaves the likelihood out of the formal rules). Haskell (cardano-ledger 8af7a3a9): `eras/shelley/impl/src/Cardano/Ledger/Shelley/PoolRank.hs` (`LogWeight` is `Float` :88-89, `leaderProbability` :126-132 and `likelihood` :137-172 in `Double`, `applyDecay` :174-178), stored in `NonMyopic` and in the reward update's `rewLikelihoods`.
+
+**Era:** Shelley onwards
+
+**Spec says:** real-valued likelihoods; no representation.
+
+**Haskell does:** computes them in IEEE `Double` with GHC's `log` and `**` (the C library's `log` and `pow`) and stores single-precision `Float`s (`realToFrac`, `double2Float` under `-O`) in the ledger state, so the encoded ledger state (and `DebugNewEpochState`) depends on the C library's last-bit rounding.
+
+**Delta:** `ledger/eras/shelley/pool_rank.py` (M7.4.14) does the same in Python `float`, rounding every `Float` result to single precision; `+`, `-` and `*` of singles are exact under that emulation. `log` and `**` are the platform's. The ranking only the `GetNonMyopicMemberRewards` query reads (`percentile`, `calcStakePoolDesirability`, `getTopRankedPools`, `nonMyopicStake`, `calcNonMyopicMemberReward`) is not ported yet.
+
+**Implications:** no block, transaction or tip decision reads these values. They appear in the ledger state's bytes and in one query. The 6 devnet pools of `tests/conformance/vectors/ledger/reward_info/` agree with the 11.2.4 oracle bit for bit on all 600 weights, computed with the local C library; a C library that rounds `log` or `pow` differently could change a weight's last bit, which would also be true of the Haskell node built against it.
+
+**Status:** kept (Haskell's own semantics); the query-side ranking is open and goes with M7.4.20 (Elder, 2026-12-24).
+
+**Discovered during:** M7.4.14 reward calc (VNODE-533)
+
+---
+
+## Ledger — the Shelley genesis keeps its own parameter record, and the pre-Conway gov state is typed only by the era translations
+
+**Spec reference:** Shelley ledger spec, protocol parameters (Fig. "Protocol parameter definitions"). Haskell: `sgProtocolParams :: PParams ShelleyEra` (cardano-ledger `Shelley/Genesis.hs`), `ShelleyGovState` (`Shelley/Governance.hs`), the `TranslateEra` instances of `Allegra/Translation.hs` … `Conway/Translation.hs`, `upgradeAlonzoPParams`, `upgradeBabbagePParams`, `upgradeConwayPParams`.
+
+**Era:** Shelley … Babbage (parameters and gov state), Babbage → Conway (upgrade)
+
+**Spec says:** one parameter record per era.
+
+**Haskell does:** the Shelley genesis holds the era's own `PParams ShelleyEra`. Every pre-Conway `NewEpochState` holds a typed `ShelleyGovState` with that era's `PParams`. `translateEra` upgrades them era by era.
+
+**Delta:** M7.3.15 ports the typed pre-Conway records: `ShelleyPParams` (Shelley, Allegra, Mary), `AlonzoPParams` and `BabbagePParams` with their update records, their CBOR codecs (`encodeListLen n` and the fields; the update as a tag-keyed map), and the three upgrade functions (`ledger.eras.{shelley,alonzo,babbage}.pparams`, Conway's in `ledger.eras.conway.translation`). There are two differences from Haskell:
+
+1. The genesis still holds its own `ShelleyGenesisPParams` record (`ledger.eras.shelley.genesis`, a contract module). `shelley_pparams_from_genesis` converts it field by field where Haskell has one type.
+2. The `NewEpochState` codec still keeps the gov state as one undecoded term (route (b) of 2026-12-23; m7.4.3 owns the typed hook). The era translations decode it with `decode_shelley_gov_state`, and the translated state holds a typed `ShelleyGovState`/`ConwayGovState`. The codec now also writes a typed gov state.
+
+The codec is byte-exact on the gov state of the five pre-Conway golden ledger states. Those goldens carry no proposed update, so the `PParamsUpdate` codec is checked only on the empty map.
+
+**Implications:** none for the values: the conversion is field for field and the codec round-trips Haskell's bytes. The genesis record and the undecoded term go when the genesis contract and the codec take the typed records.
+
+**Status:** kept until m7.4.3 (gov state codec) and a genesis-contract change (owned by the conformance harness session) adopt the records.
+
+**Discovered during:** M7.3.15 (VNODE-530)
+
+---
+
 ## Ledger — eager evaluation where Haskell relies on lazy fields
 
 **Spec reference:** none. Haskell: lazy `NewEpochState` fields such as `PotentialPParamsUpdate` (forced by `solidifyNextEpochPParams`) and `ssStakeMarkPoolDistr`, plus the reward and DRep pulsers.
@@ -2005,3 +2092,29 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Delta:** decision 1 (Elder Millenial, 2026-12-22), built in M7.4.4c (VNODE-596), `vibe.cardano.ledger.state_store.snapshots`. Each snapshot's active stake is a *frozen table group* in the node's single SQLite store. The group is built once, by an `INSERT ... SELECT` over the anchor's account and instant-stake rows plus the version's diffs, with per-pool sums over the stored `spsDelegators` (exactly `mkStakePoolSnapShot`, `SnapShots.hs:217-258`). That SQL is Conway's `resolveConwayInstantStake`; from Shelley to Babbage the active stake is resolved in memory with the pointer stake (`resolveShelleyInstantStake`, vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/State/Stake.hs:147-172) and then written into the group. The group is read through a read-only `FrozenMap` in the `ActiveStake` field. `PoolDistr`, `ssTotalActiveStake` and the `StakePoolSnapShot`s stay in RAM. Rotation is each version's mark/set/go → group mapping, not `ALTER TABLE ... RENAME`: a rollback across an epoch boundary still sees the previous mapping. A flush drops a group only when neither the new anchor nor a live version refers to it. The DRep pulser's accounts, instant stake and DReps (with their delegator sets) are copied into a group at the boundary rather than referenced: a store version kept readable for an epoch would cost an epoch of diffs in RAM, or a read transaction pinning the WAL. A completed pulser's `psDRepState` inside the Conway gov state is decoded into a group; the rest of the record stays bytes. The records, their field order and every CBOR byte are Haskell's: every consensus golden and both real 11.2.4 devnet states round-trip byte for byte through the store, and the rotation matches an in-memory transcription of `snapShotFromInstantStake` / `calculatePoolDistr` over epochs, rollbacks across boundaries and flushes.
 **Implications:** criterion 6 (memory) and criterion 8 (crash safety). On the Linux benchmark (6 GB cgroup, no swap; `benchmarks/state_store/results/linux_stake_snapshots.json`), a restarted node holds mark, set and go with their `PoolDistr` in 33 / 36 / 37 MiB of `memory.current` at 1.3 M / 2.6 M / 5.2 M accounts, from a fresh copy of the store file with nothing dropped (the memory/crash review's probe, `benchmarks/state_store/results/linux_boundary_probe.json`; each stake group's total and size are recorded with it, so reattaching reads no row). In RAM, the same three `ActiveStake` maps cost 807 / 1,575 MiB of heap. The epoch boundary is the price. SNAP (the mark built and `PoolDistr`) takes a median 2.7-2.9 s at 1.3 M, 4.7-5.0 s at 2.6 M and about 9.7 s at 5.2 M. The DRep pulser's copies add 2.3-2.7 / 4.3-5.0 / 7.5-21 s. While the groups are written, the page cache peaks `memory.current` at 1.9 / 3.3 / 4.5 GB, with anonymous memory near 300 MiB; after the boundary it is back to about 250-320 MiB. Retired groups are reaped 250,000 rows per flush, because a whole-table drop took up to 24 s at 5.2 M. The boundary target (under 5 s at 2.6 M and 5.2 M) is met for SNAP at 2.6 M only; the review's independent probe measured the whole boundary at 4.7-5.3 / 8.7-10.0 / 18.5-24.5 s and SNAP at 2.4-2.8 / 4.4-5.5 / 9.6-12.2 s. The remaining cost is single-writer row copying. SNAP holds the store's lock from the mark's build to its per-pool snapshots, so a flush on another thread cannot move the anchor under the per-pool sums (Haskell's tick is a pure function of one ledger state); a flush or a point read waits for it. Haskell's three snapshots share credential objects in its heap, a property that rows cannot have; the bytes are unaffected. The boundary does SQL and Python work that Haskell does with lazy evaluation and pulsing, so the boundary time is measured and reported (target under 5 s at 2.6 M and 5.2 M accounts). A crash between a group's build and the flush that records it leaves an orphan, which the next open drops. A crash inside a flush leaves the previous anchor with exactly its groups (`test_sigkill_around_a_rotation_leaves_the_old_or_the_new_anchor`). A non-canonical (non-Haskell-written) `psDRepState` encoding would be re-encoded canonically on the store path, where the bytes path keeps it as read. Haskell writes only canonical encodings, so a Haskell snapshot round-trips. Follow-up 2 (decided by Elder Millenial, 2026-12-22; the group kinds and tables unchanged): the pool column of the mark's `active` table and of the pulser's `accounts` copy became a small id from a store-wide, append-only `pool_ids` dictionary, with the 28-byte hash kept for a pool the dictionary lacks; the pulser's `accounts` copy keeps only what the pulser reads (balance, stake-pool delegation, DRep delegation: `computeDRepDistr`, DRepPulser.hs:200-242, and `defaultStakePoolVote`, Governance.hs:564-581; the deposit is never read). Follow-up 6 (decided by Elder Millenial, 2026-12-23): the small ids stay in the `stake` groups' `active` tables only (the mark, and so set and go, and a decoded snapshot's); the pulser's `accounts` copy stores the 28-byte pool key hash again, without the `pool_ids` join (store schema 4). Haskell holds a pointer to one shared `KeyHash` per pool and the full `ConwayAccountState`; the bytes and every observable value are the same. Re-measured with the same probe, before and after side by side (`benchmarks/state_store/results/linux_boundary_probe_pool_ids.json`): the mark's rows shrank by 38%, the pulser's accounts rows by 32%, the WAL peak by 17-19%, but the boundary did not get faster: medians 6.9 → 5.5-6.1 s at 1.3 M, 10.3-10.7 → 10.6-15.8 s at 2.6 M, 22.3 → 31.2 s at 5.2 M (cold), on a busy machine. The `LEFT JOIN pool_ids` costs about what the smaller rows save. The 5 s target is still missed at 2.6 M and 5.2 M; per the decision, option (e) (one shared boundary table with views) was not started, and Elder chose option (d) on 2026-12-23: the pause is accepted for now, and spreading the boundary's work across the epoch, as Haskell's pulsers do, is revisited inside M7.4.15 (RUPD) and M7.4.16 (the DRep pulser). The existing once-per-boundary page drop stays the default (decision 3; no other drop), now behind a store-internal switch: without it `memory.current` stays 0.6-1.7 GB higher after the boundary, and with it the next 100 blocks read 3-4 MiB from storage (about 0.1 s). `PRAGMA mmap_size` and the parallel aggregation readers are approved (Elder, 2026-12-22), store-internal and bounded; anon peaked at 311 MiB with them on. `StateStore.scan()` holds one read transaction per scan and is not exempt from #209's rule (view iteration and the ledger CBOR encoder go through it; VNODE-597's pinned, paged reads convert them); only the boundary's active-stake pass and SNAP's bounded parallel readers keep one transaction. Assigned elsewhere by the ops review: the boundary-tick memoization (the state at the first slot of the new epoch, keyed on (version, target epoch); the rest of the tick per call) to M7.6.6 ChainSel, M7.8.9 mempool and the forge module; S6's account reads during a boundary tick go through VNODE-597's pins.
 **Discovered during:** M7.4.4c stake snapshot tables (VNODE-596)
+
+---
+
+## Ledger — `selectLeiosCommittee` with a non-zero committee size is not ported
+
+**Spec reference:** none (CIP-0164, Dijkstra). Haskell: `selectLeiosCommittee` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/LeiosCommittee.hs:58-94), called by `mkSetSnapShot` (.../State/SnapShots.hs:496-516) with the mark's `msLeiosCommitteeSize`.
+**Era:** Dijkstra (the size is 0 from Shelley to Conway)
+**Spec says:** nothing (no Leios in the Conway spec).
+**Haskell does:** size 0 gives `emptyLeiosCommittee` (:67). A non-zero size picks the committee from the mark's pools, keyed on their BLS keys, through `mkLeiosCommittee`, which checks each key's proof of possession.
+**Delta:** `vibe.cardano.ledger.core.state.leios_committee.select_leios_committee` returns the empty committee for size 0 and raises `NotImplementedError` otherwise. SNAP always stamps a new mark with size 0, as `snapTransition` does (Snap.hs:93-104), so the only way to reach a non-zero size is a decoded Dijkstra snapshot.
+**Implications:** none for Conway chains (the repair target). A Dijkstra state cannot be rotated until this is ported. That needs BLS proof-of-possession checks, so it is proposed as its own module.
+**Status:** open, deferred outside the repair target.
+**Discovered during:** M7.4.13 (VNODE-527)
+
+---
+
+## Ledger — the DRep pulser reads its boundary copy by key, and RATIFY is a parameter
+
+**Spec reference:** none (Haskell structure). Haskell: `DRepPulser` (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/DRepPulser.hs:250-316): `dpAccounts`, `dpInstantStake` and `dpDRepState` are persistent maps shared with the live state; `pulseM` takes `Map.take dpPulseSize (Map.drop dpIndex accounts)`; `finishDRepPulser` returns a lazy pair, so the `PulsingSnapshot` half never forces RATIFY; the RATIFY rule is reached through the era's `STS` instance.
+**Era:** Conway
+**Spec says:** nothing (the spec has no pulser, see entry 107).
+**Haskell does:** as above; the pulser's account map is the full `Accounts` map and `Eq`/the encoder finish the pulser.
+**Delta:** in vibe-node (`governance/drep_pulser.py`): (1) when the state's accounts are in the store, `fresh_drep_pulser` freezes the boundary accounts, instant stake and DReps into the store's `drep_pulser` group (M7.4.4c) and each pulse reads its chunk with `WHERE key > cursor ORDER BY key LIMIT n` (`snapshots.drep_pulser_page`, Elder Millenial Q24, 2026-12-24), keeping the last key read beside `dp_index`; the group's keys are in Haskell `Ord`, the group never changes, so the chunk is Haskell's `Map.take n (Map.drop i)`; an in-memory state is copied once into a key-sorted `OrderedAccounts`. A running pulser's group is added to the flush anchors (`ledger_state_groups`). (2) The accounts are the narrow `DRepPulserAccount` projection (balance, pool, DRep), the fields `computeDRepDistr` and RATIFY's `defaultStakePoolVote` read (Q26). (3) The RATIFY rule is a field (`dp_ratify`, default raises until m7.4.17) instead of an `STS` dictionary, and the snapshot half (`finish_pulsing_snapshot`) is a separate function instead of a lazy pair component. (4) Each pulse copies the accumulated `dp_drep_distr` dict (and the pool distribution, only when a deposit touches it), where Haskell path-copies.
+**Implications:** every exposed value is Haskell's: the snapshot after any number of pulses, the completed snapshot and the RATIFY inputs (tested against the 11.2.4 oracle at every pulse count, in memory and over the store). The boundary copy into the store is still one boundary step (the computation, not the copy, is spread over the epoch as Haskell does, Q20). The per-pulse dict copy is O(number of DReps) per tick and kept by k versions, the same order as Haskell's structurally shared maps.
+**Status:** kept (Q20, Q24, Q26). New in M7.4.16.
+**Discovered during:** M7.4.16 DRep pulser (VNODE-544)

@@ -29,35 +29,50 @@ Python representation: only the Praos protocol header is modelled (TPraos
 headers, Shelley to Alonzo, are DEFER-LOW; plan module 3.18). ``era`` is not a
 type parameter: the raw block is the era's ledger block value.
 
-Forward references (contracts not on this PR's base; named in annotations only,
-never imported until the branch is rebased onto them): ``Header`` (the Praos protocol header, m7.1.0
-``protocol.praos.header``); ``ChainHash`` (m7.7.0 ``network.block``);
-``ChainChecksPParams`` (m7.4.0a ``ledger.eras.shelley.api.validation``).
+Types named only in annotations are imported under ``TYPE_CHECKING``:
+``Header`` (the Praos protocol header, ``protocol.praos.header``),
+``ChainHash``/``HeaderFields`` (``network.block``), ``ChainChecksPParams``
+(``ledger.eras.shelley.api.validation``) and ``TopLevelConfig``
+(``consensus.ledger.extended``).
 
-Filled in by plan modules 3.5 (``m7.3.5-praos-chain-order``: views) and 3.8
-(``m7.3.8-header-envelope``: block/header wrappers, envelope checks and
-``blockMatchesHeader``; rework plan §2.3 #9 gives 3.8 ``block_matches_header``,
-which storage 2.2/2.7 wait on).
+The Praos views are implemented by plan module 3.5
+(``m7.3.5-praos-chain-order``). Plan module 3.8 fills the rest; Elder split it
+into three parts (2026-12-24):
+
+* 3.8a (``m7.3.8a-header-validation``): the header accessors and the
+  ``HasHeader``/``GetPrevHash``/``HasAnnTip`` fields;
+* 3.8b (``m7.3.8b-envelope-checks``): ``EnvelopeError``, ``envelopeCheck``,
+  the Praos ``envelopeChecks`` and the ``ValidateEnvelope`` instance's
+  ``additionalEnvelopeChecks``;
+* 3.8c (``m7.3.8c-block-integrity``, after the body hash of plan module 1.12):
+  ``mkShelleyBlock``, ``getHeader`` and ``blockMatchesHeader``, which storage
+  2.2/2.7 wait on (rework plan §2.3 #9).
 """
-
-# ruff: noqa: F821
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from vibe.cardano.consensus.header_validation import BasicEnvelopeValidationDefaults
 from vibe.cardano.consensus.protocol.abstract import SelectView
 from vibe.cardano.consensus.protocol.praos import HeaderView, PraosConfig, PraosLedgerView
 from vibe.cardano.consensus.protocol.praos_common import (
+    UNRESTRICTED_VRF_TIEBREAKER,
     PraosTiebreakerView,
+    RestrictedVRFTiebreaker,
     VRFTiebreakerFlavor,
 )
 
+if TYPE_CHECKING:
+    from vibe.cardano.consensus.ledger.extended import TopLevelConfig
+    from vibe.cardano.ledger.eras.shelley.api.validation import ChainChecksPParams
+    from vibe.cardano.network.block import ChainHash, HeaderFields
+    from vibe.cardano.protocol.praos.header import Header
+
 __haskell_api__ = "Ouroboros.Consensus.Shelley.Ledger.Block"
 
-_VIEWS = "m7.3.5-praos-chain-order"
-_ENVELOPE = "m7.3.8-header-envelope"
+_BLOCK = "m7.3.8c-block-integrity"
 
 __all__ = [
     "BlockSizeTooLarge",
@@ -110,7 +125,7 @@ class ShelleyBlock:
 
 def mk_shelley_block(raw: object) -> ShelleyBlock:
     """Haskell: ``mkShelleyBlock`` (B:172-180)."""
-    raise NotImplementedError(_ENVELOPE)
+    raise NotImplementedError(_BLOCK)
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,13 +177,21 @@ class ShelleyHeader(BasicEnvelopeValidationDefaults):
         """
         return EnvelopeError
 
-    def additional_envelope_checks(self, cfg: object, ledger_view: object) -> None:
-        """``envelopeChecks (configConsensus cfg) lv (shelleyHeaderRaw hdr)``: plan module 3.8b.
+    def additional_envelope_checks(
+        self, cfg: TopLevelConfig, ledger_view: PraosLedgerView
+    ) -> None:
+        """``envelopeChecks (configConsensus cfg) lv (shelleyHeaderRaw hdr)``.
+
+        ``cfg`` is the era's ``TopLevelConfig``, whose ``protocol`` is the
+        complete ``PraosConfig`` (``configConsensus``).
 
         Haskell: ``additionalEnvelopeChecks`` of ``instance ValidateEnvelope
         (ShelleyBlock proto era)`` (LL:746-752).
+
+        Raises:
+            EnvelopeError: from :func:`envelope_checks`.
         """
-        raise NotImplementedError(_ENVELOPE)
+        envelope_checks(cfg.protocol, ledger_view, self.shelley_header_raw)
 
     @classmethod
     def block_protocol(cls) -> object:
@@ -210,7 +233,7 @@ def mk_shelley_header(raw: Header) -> ShelleyHeader:
 
 def get_header(block: ShelleyBlock) -> ShelleyHeader:
     """Haskell: ``getHeader`` of ``instance GetHeader (ShelleyBlock proto era)`` (B:211-216)."""
-    raise NotImplementedError(_ENVELOPE)
+    raise NotImplementedError(_BLOCK)
 
 
 def block_matches_header(hdr: ShelleyHeader, block: ShelleyBlock) -> bool:
@@ -220,7 +243,7 @@ def block_matches_header(hdr: ShelleyHeader, block: ShelleyBlock) -> bool:
     (B:218-223); class method at
     vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Block/Abstract.hs:162-169.
     """
-    raise NotImplementedError(_ENVELOPE)
+    raise NotImplementedError(_BLOCK)
 
 
 def header_hash(hdr: ShelleyHeader) -> bytes:
@@ -268,7 +291,18 @@ def header_prev_hash(hdr: ShelleyHeader) -> ChainHash:
 
 def protocol_header_view(raw: Header) -> HeaderView:
     """Haskell: ``protocolHeaderView`` of ``instance ProtocolHeaderSupportsProtocol (Praos c)`` (PP:123-133)."""
-    raise NotImplementedError(_VIEWS)
+    raw_header = raw.memo.raw_type
+    body = raw_header.body
+    return HeaderView(
+        hv_prev_hash=body.prev_hash,
+        hv_vk=body.issuer_vk,
+        hv_vrf_vk=body.vrf_vk,
+        hv_vrf_res=body.vrf_res,
+        hv_ocert=body.ocert,
+        hv_slot_no=body.slot_no,
+        hv_signed=body,
+        hv_signature=raw_header.sig,
+    )
 
 
 def p_tie_break_vrf_value(raw: Header) -> bytes:
@@ -276,20 +310,31 @@ def p_tie_break_vrf_value(raw: Header) -> bytes:
 
     Haskell: ``pTieBreakVRFValue`` (PP:137-142).
     """
-    raise NotImplementedError(_VIEWS)
+    return raw.memo.raw_type.body.vrf_res.output
 
 
 def validate_view(hdr: ShelleyHeader) -> HeaderView:
     """Haskell: ``validateView`` of ``instance BlockSupportsProtocol (ShelleyBlock proto era)`` (LP:29-30)."""
-    raise NotImplementedError(_VIEWS)
+    return protocol_header_view(hdr.shelley_header_raw)
 
 
 def tiebreaker_view(hdr: ShelleyHeader) -> PraosTiebreakerView:
     """Slot, issuer, opcert issue number and tiebreak VRF of the header.
 
+    ``ptvSlotNo = blockSlot hdr`` (``hbSlotNo``), ``ptvIssuer = pHeaderIssuer``
+    (``hbVk``, PP:134), ``ptvIssueNo = pHeaderIssueNo`` (``ocertN . hbOCert``,
+    PP:135), ``ptvTieBreakVRF = pTieBreakVRFValue`` (PP:142).
+
     Haskell: ``tiebreakerView`` of ``instance BlockSupportsProtocol (ShelleyBlock proto era)`` (LP:32-41).
     """
-    raise NotImplementedError(_VIEWS)
+    raw = hdr.shelley_header_raw
+    body = raw.memo.raw_type.body
+    return PraosTiebreakerView(
+        ptv_slot_no=body.slot_no,
+        ptv_issuer=body.issuer_vk,
+        ptv_issue_no=body.ocert.n,
+        ptv_tie_break_vrf=p_tie_break_vrf_value(raw),
+    )
 
 
 def select_view(hdr: ShelleyHeader) -> SelectView[PraosTiebreakerView]:
@@ -297,16 +342,24 @@ def select_view(hdr: ShelleyHeader) -> SelectView[PraosTiebreakerView]:
 
     Haskell: ``selectView`` (SP:53-62).
     """
-    raise NotImplementedError(_VIEWS)
+    return SelectView(
+        sv_block_no=hdr.shelley_header_raw.memo.raw_type.body.block_no,
+        sv_tiebreaker_view=tiebreaker_view(hdr),
+    )
 
 
 def shelley_vrf_tiebreaker_flavor(is_before_conway: bool) -> VRFTiebreakerFlavor:
     """``UnrestrictedVRFTiebreaker`` before Conway, ``RestrictedVRFTiebreaker 5`` from Conway.
 
     Haskell: ``projectChainOrderConfig = shelleyVRFTiebreakerFlavor`` (LP:43);
-    ``shelleyVRFTiebreakerFlavor`` (LC:86-93).
+    ``shelleyVRFTiebreakerFlavor`` (LC:86-93). ``is_before_conway`` is
+    ``isBeforeConway (Proxy @era)``: the era's lowest protocol version is
+    below Conway's
+    (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Eras.hs:150-152).
     """
-    raise NotImplementedError(_VIEWS)
+    if is_before_conway:
+        return UNRESTRICTED_VRF_TIEBREAKER
+    return RestrictedVRFTiebreaker(max_dist=5)
 
 
 # ---------------------------------------------------------------------------
@@ -363,15 +416,57 @@ class EnvelopeHeaderView:
 def envelope_check(max_pv: int, ccd: ChainChecksPParams, view: EnvelopeHeaderView) -> None:
     """Protocol version, then header size, then body size; raises :class:`EnvelopeError`.
 
+    The shared check of Praos and TPraos. ``max_pv`` is the node's
+    ``MaxMajorProtVer`` (a major version); only ``ccMaxBHSize`` and
+    ``ccMaxBBSize`` of ``ccd`` are read.
+
     Haskell: ``envelopeCheck`` (EC:77-91).
+
+    Raises:
+        ObsoleteNode: ``ehvProtVer > maxpv``.
+        HeaderSizeTooLarge: ``ehvHeaderSize > ccMaxBHSize``.
+        BlockSizeTooLarge: ``ehvBodySize > ccMaxBBSize``.
     """
-    raise NotImplementedError(_ENVELOPE)
+    if not view.ehv_prot_ver <= max_pv:
+        raise ObsoleteNode(view.ehv_prot_ver, max_pv)
+    if not view.ehv_header_size <= ccd.cc_max_b_h_size:
+        raise HeaderSizeTooLarge(view.ehv_header_size, ccd.cc_max_b_h_size)
+    if not view.ehv_body_size <= ccd.cc_max_b_b_size:
+        raise BlockSizeTooLarge(view.ehv_body_size, ccd.cc_max_b_b_size)
 
 
 def envelope_checks(cfg: PraosConfig, ledger_view: PraosLedgerView, raw: Header) -> None:
     """``envelopeCheck`` with the ledger view's protocol-version major and size limits.
 
+    The protocol version compared with ``praosMaxMajorPV`` is the **ledger
+    view's** (``plvProtocolVersion``), not the header's ``hbProtVer``: a
+    header announcing a higher version than the node supports is accepted
+    while the ledger itself is still within it. The header size is the length
+    of the header's original bytes (``headerSize = originalBytesSize``); the
+    body size is the one the header claims (``hbBodySize``).
+
     Haskell: ``envelopeChecks`` of ``instance ProtocolHeaderSupportsEnvelope (Praos c)``
     (PP:58-75); wired as ``additionalEnvelopeChecks`` (LL:747-752).
+
+    Raises:
+        EnvelopeError: from :func:`envelope_check`.
     """
-    raise NotImplementedError(_ENVELOPE)
+    from vibe.cardano.ledger.eras.shelley.api.validation import ChainChecksPParams
+    from vibe.cardano.protocol.praos.header import header_size
+
+    max_pv = int(cfg.praos_params.praos_max_major_pv.get_max_major_prot_ver)
+    pv = ledger_view.plv_protocol_version
+    ccd = ChainChecksPParams(
+        cc_max_b_h_size=ledger_view.plv_max_header_size,
+        cc_max_b_b_size=ledger_view.plv_max_body_size,
+        cc_protocol_version=pv,
+    )
+    envelope_check(
+        max_pv,
+        ccd,
+        EnvelopeHeaderView(
+            ehv_prot_ver=int(pv.major),
+            ehv_header_size=header_size(raw),
+            ehv_body_size=raw.body.body_size,
+        ),
+    )

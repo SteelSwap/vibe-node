@@ -570,28 +570,21 @@ def check_ratification(
         # Calculate total active DRep stake
         if gov_state.drep_stake:
             # Stake-weighted mode: use delegated stake per DRep
+            # (DRep expiry is RATIFY's, m7.4.17; the stake is the pulser's, m7.4.16)
             for drep_cred in gov_state.dreps:
-                stake = gov_state.drep_stake.get(drep_cred, 0)
-                # Exclude inactive DReps from the total
-                if _is_drep_active(drep_cred, gov_state, params):
-                    drep_total_stake += stake
+                drep_total_stake += gov_state.drep_stake.get(drep_cred, 0)
 
             for voter, procedure in action_votes.items():
                 if voter.role == VoterRole.DREP:
-                    if _is_drep_active(voter.credential, gov_state, params):
-                        stake = gov_state.drep_stake.get(voter.credential, 0)
-                        if procedure.vote == Vote.YES:
-                            drep_yes_stake += stake
+                    stake = gov_state.drep_stake.get(voter.credential, 0)
+                    if procedure.vote == Vote.YES:
+                        drep_yes_stake += stake
         else:
             # Fallback: count-based (backwards compatible for tests without stake)
-            for drep_cred in gov_state.dreps:
-                if _is_drep_active(drep_cred, gov_state, params):
-                    drep_total_stake += 1
+            drep_total_stake += len(gov_state.dreps)
             for voter, procedure in action_votes.items():
-                if voter.role == VoterRole.DREP:
-                    if _is_drep_active(voter.credential, gov_state, params):
-                        if procedure.vote == Vote.YES:
-                            drep_yes_stake += 1
+                if voter.role == VoterRole.DREP and procedure.vote == Vote.YES:
+                    drep_yes_stake += 1
 
         if not _threshold_met(drep_yes_stake, drep_total_stake, thresholds.drep_threshold):
             return False
@@ -674,68 +667,6 @@ def check_ratification(
             return False
 
     return True
-
-
-# ---------------------------------------------------------------------------
-# DRep activity tracking
-# ---------------------------------------------------------------------------
-
-
-def _is_drep_active(
-    drep_credential: bytes,
-    gov_state: GovernanceState,
-    params: ConwayProtocolParams,
-    current_epoch: int | None = None,
-) -> bool:
-    """Check if a DRep is considered active (not expired).
-
-    A DRep is inactive if they haven't voted within drep_activity epochs.
-    If no activity tracking data exists, the DRep is assumed active.
-
-    Spec ref: Conway formal spec, ``drepActivity`` parameter.
-    Haskell ref: ``isDRepExpiry`` in ``Cardano.Ledger.Conway.Rules.Ratify``
-
-    Args:
-        drep_credential: 28-byte DRep credential hash.
-        gov_state: Current governance state.
-        params: Conway protocol parameters.
-        current_epoch: Current epoch (if None, DRep is assumed active).
-
-    Returns:
-        True if the DRep is active.
-    """
-    if not gov_state.drep_activity_epoch:
-        return True  # No tracking data — assume active
-    if current_epoch is None:
-        return True
-    last_active = gov_state.drep_activity_epoch.get(drep_credential)
-    if last_active is None:
-        return True  # Not tracked — assume active
-    return (current_epoch - last_active) <= params.drep_activity
-
-
-def get_active_dreps(
-    gov_state: GovernanceState,
-    params: ConwayProtocolParams,
-    current_epoch: int,
-) -> set[bytes]:
-    """Get the set of active DRep credentials.
-
-    Active DReps are those who have voted within the last drep_activity epochs.
-
-    Args:
-        gov_state: Current governance state.
-        params: Conway protocol parameters.
-        current_epoch: Current epoch.
-
-    Returns:
-        Set of active DRep credential hashes.
-    """
-    active = set()
-    for cred in gov_state.dreps:
-        if _is_drep_active(cred, gov_state, params, current_epoch):
-            active.add(cred)
-    return active
 
 
 # ---------------------------------------------------------------------------

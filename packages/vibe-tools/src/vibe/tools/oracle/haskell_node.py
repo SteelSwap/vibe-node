@@ -23,8 +23,9 @@ been removed (``runWith``, ouroboros-consensus-diffusion
 ``continueWithCleanChainDB``, then diffusion), so :meth:`HaskellNodeOnDb.wait_ready`
 waits for it.
 
-Only a Linux host shares one file system, and so one set of ``flock`` locks,
-with its containers; Docker Desktop shares host directories through a VM.
+The node container and this process must share one file system, and so one set
+of ``flock`` locks; that holds only where the containers run on the same Linux
+kernel as the test process.
 :func:`haskell_node_skip_reason` says why these checks cannot run here.
 Nothing here runs in CI.
 """
@@ -64,8 +65,8 @@ def haskell_node_skip_reason(toolbox: DockerOracleToolbox | None = None) -> str 
     if sys.platform != "linux":
         return (
             "needs a Linux host: the cardano-node container and this process must share "
-            "one file system for <db>/lock (flock) and the marker files; Docker Desktop "
-            "shares host directories through a VM"
+            "one file system for <db>/lock (flock) and the marker files, and bind-mounted "
+            "files are not visible to the container as the same file system here"
         )
     tb = toolbox or DockerOracleToolbox()
     if not tb.available():

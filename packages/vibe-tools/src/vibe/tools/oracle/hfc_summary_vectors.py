@@ -8,7 +8,7 @@ The ledger oracle's ``summary`` op answers ``encode (mkInterpreter
 and the ``Serialise`` encoding of ``Interpreter`` is the CBOR list of era
 summaries (HardFork/History/Qry.hs:558-564, History/Summary.hs:573-632), the
 bytes a LocalStateQuery ``GetInterpreter`` answer carries
-(HardFork/Combinator/Ledger/Query.hs:579-581).
+(HardFork/Combinator/Ledger/Query.hs:577-581).
 
 Cases:
 
@@ -52,6 +52,7 @@ import tempfile
 import zlib
 from pathlib import Path
 
+from vibe.cardano.storage.ledger_db.snapshots import crc_of_concat
 from vibe.tools.oracle.ledger import (
     DEFAULT_IMAGE,
     LedgerOracleError,
@@ -130,7 +131,7 @@ def offered_snapshot(state: Path, work: Path) -> Path:
     tables = bytes([0x81, 0xA0])
     (d / "state").write_bytes(data)
     (d / "tables").write_bytes(tables)
-    crc = zlib.crc32(f"{zlib.crc32(data)}{zlib.crc32(tables)}".encode())
+    crc = crc_of_concat(zlib.crc32(data), zlib.crc32(tables))
     (d / "meta").write_text(
         json.dumps({"backend": "utxohd-mem", "checksum": crc, "tablesCodecVersion": 1})
     )

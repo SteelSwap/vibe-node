@@ -103,7 +103,8 @@ class TestRangeRecovery:
         tracker = _RangeTracker(range_queue)
 
         r = (Point(slot=1, hash=b"\x01" * 32), Point(slot=100, hash=b"\x02" * 32))
-        tracker.on_no_blocks(r)
+        tracker.on_range_sent("peer1", r)
+        tracker.on_no_blocks("peer1", r)
 
         assert not range_queue.empty()
         recovered = range_queue.get_nowait()

@@ -58,6 +58,373 @@ flowchart LR
 `ORIGIN` its `GenesisPoint`. The codecs for block-fetch and tx-submission live
 in `network/blockfetch/codec.py` and `network/txsubmission/codec.py`.
 
+## Driver limits (m7.7.3)
+
+Every N2N mini-protocol runs under per-state byte and time limits, as consensus
+runs them with `runPeerWithLimits` and its pipelined and `Rnd` variants
+(ouroboros-consensus `Network/NodeToNode.hs:835-971`). A peer that grows a
+message past its state's byte limit, or stays silent past its time limit, is
+disconnected with `ExceededSizeLimit` or `ExceededTimeLimit`. Malformed CBOR, and
+any token the state's Haskell decoder rejects (a wrong key, a wrong field type),
+is a `DecoderFailure` as soon as that token arrives, as `cborg`'s incremental
+decoder fails it: the codecs' prefix checks follow the `case (key, len, stok)` of
+each `Codec.hs`. Any of these failures ends the whole connection, not just the
+mini-protocol, as Haskell's mux does (network-mux `Network/Mux.hs:614-621`), and
+the peer manager reconnects. The driver itself (framing, prefix checks,
+accounting, pipelining and teardown) is described in
+[Protocols](../../node-reference/core/protocols.md).
+
+```mermaid
+sequenceDiagram
+    participant P as peer
+    participant R as ChannelReader
+    participant C as prefix check (Codec.hs decode)
+    participant M as connection
+    P->>R: 82 05 (then silence)
+    R->>C: head: array, length 2
+    R->>C: head: uint 5
+    C-->>R: fail: unexpected key (5, 2)
+    R-->>M: DecoderFailure (state token)
+    M->>M: failure event: tear down bearer, mux, every mini-protocol
+```
+
+| Protocol | State token | Byte limit | Time limit | Haskell |
+|---|---|---|---|---|
+| chain-sync | `StIdle` | 65535 | idle timeout (3373 s; none if configured 0) | ChainSync/Codec.hs:39-51, TimeLimits.hs:43-87 |
+| | `StIntersect` | 65535 | 10 s | |
+| | `StNext StCanAwait` | 65535 | 10 s | |
+| | `StNext StMustReply` | 65535 | untrusted: uniform 601-911 s; trusted: none | |
+| block-fetch | `BFIdle` | 65535 | none | BlockFetch/Codec.hs:34-68 |
+| | `BFBusy` | 65535 | 60 s | |
+| | `BFStreaming` | 2500000 | 60 s | |
+| tx-submission | `StInit` | 65535 | none | TxSubmission2/Codec.hs:46-88 |
+| | `StIdle` | 65535 | none | |
+| | `StTxIds StBlocking` | 2500000 | none | |
+| | `StTxIds StNonBlocking` | 2500000 | 10 s | |
+| | `StTxs` | 2500000 | 10 s | |
+
+Messages of the 65535-byte states that cannot grow (block-fetch `BFBusy`'s
+`[2]` and `[3]`, tx-submission `StInit`'s `[6]`) can never reach the size limit:
+anything longer fails to decode first, in Haskell and in vibe.
+
+The tx-submission encoders write the lists of `MsgReplyTxIds`, `MsgRequestTxs`
+and `MsgReplyTxs` with indefinite length, as Haskell's `encodeTxSubmission2` does
+(`TxSubmission2/Codec.hs:329-356`). They used to write definite-length lists,
+which Haskell's `decodeListLenIndef` rejects.
+
+Keep-alive and peer sharing have their own tables (m7.7.5a, below) and still
+enforce their time limits in their runners, not through this driver; moving
+them onto it is the rest of m7.7.5. Node-to-client protocols
+run without limits, as Haskell runs them with `runPeer`
+(ouroboros-consensus `Network/NodeToClient.hs:448-487`).
+
+The chain-sync server always treats its peer as untrusted (`IsNotTrustable`,
+NodeToNode.hs:875-880). The client takes `peer_trustable` from its caller. The
+topology plumbing that sets it is not wired yet, so every peer is untrusted for
+now. The tables are checked against the vendored Haskell sources line by line in
+`packages/vibe-cardano/tests/network/test_n2n_driver_limits.py`, which also ports
+the five chain-sync time-limit properties of
+`Cardano.Network.Protocol.ChainSync.Codec.TimeLimits.Test`.
+
+## The protocol set of a connection (M7.7.4a, VNODE-671)
+
+`network/node_to_node.py` ports `Cardano.Network.NodeToNode` (cardano-diffusion,
+ouroboros-network f4bf3dd0): `MiniProtocolParameters` with Haskell's defaults,
+`nodeToNodeProtocols`, and every `*ProtocolLimits` budget with `framedSize` and
+`ingressLimitWithMargin`. `register_node_to_node_protocols` puts the set on a
+connection's mux the way `mkMiniProtocolInfo` does (framework `Mux.hs:288-327`).
+Both N2N entry points use it: `run_n2n_server` (inbound) and
+`PeerManager._connect_peer` (outbound).
+
+```mermaid
+sequenceDiagram
+    participant R as remote node
+    participant M as vibe mux
+    participant T as node_to_node
+    Note over M: only the handshake (0) is registered
+    R->>M: MsgProposeVersions
+    M->>R: MsgAcceptVersion (agreed version data)
+    M->>T: node_to_node_protocols(agreed peerSharing, perasSupport)
+    T->>M: register each protocol and direction with its budget
+    Note over M: 2, 3, 4, 8 (+ 10 only if PeerSharingEnabled)
+    R->>M: SDU for an unregistered number
+    M-->>R: UnknownMiniProtocol, connection torn down
+```
+
+The table is checked value by value against Haskell's own unit tests
+(`cardano-diffusion/tests/sim/Test/Cardano/Network/NodeToNode.hs`) in
+`packages/vibe-cardano/tests/network/test_node_to_node_limits.py`:
+
+| Protocol | Num | Initiator budget (bytes) | Responder budget (bytes) | Responder start |
+|---|---|---|---|---|
+| chain-sync | 2 | 464,640 | 72,141 | on demand |
+| block-fetch | 3 | 23,083,962 | 78,586 | on demand |
+| tx-submission | 4 | 101,926 | 722,084 | on demand |
+| keep-alive | 8 | 1,416 | 1,416 | on demand (any) |
+| peer sharing | 10, only when agreed | 5,760 | 1,584 | on demand |
+| Peras cert / vote | 16 / 17, only when `PerasSupported` | 220,451 / 57,035 | same | on demand |
+
+What changes on the wire:
+
+- The protocols are registered after the handshake, from what it agreed. An SDU on
+  protocol 10 when peer sharing was not agreed is now `UnknownMiniProtocol`, and on an
+  initiator-only connection the inbound side registers only responder directions, so a
+  responder-direction SDU from the peer is `InitiatorOnly`. Both used to be queued.
+- Each direction has its own `maximumIngressQueue`, so a flood past the budget is
+  `IngressQueueOverRun` and tears the connection down, as in Haskell. The keep-alive
+  flood of the adversarial harness now fails the mux, like a Haskell node's.
+- The outbound chain-sync client pipelines at most `chainSyncPipeliningHighMark` (300)
+  requests, the depth the chain-sync initiator budget is sized for. It used to scale
+  with the number of peers (250 per peer).
+- One deviation: the outbound block-fetch initiator queue stays unlimited, because
+  vibe's interim fetch client has no in-flight byte watermark yet (gap entry "the
+  block-fetch client runs without Haskell's initiator budget").
+
+Two interim repairs of the live sync ride on the same branch, in `node/peer_manager.py`.
+The fetch decision of M7.7.10 replaces both:
+
+- **LIVE-1.** A `MsgNoBlocks` used to leave the range in flight for that peer with
+  nothing on the wire, and the tip froze. Now `_RangeTracker.on_no_blocks` takes it
+  out of the peer's in-flight list and puts it back on the shared range queue. This
+  copies Haskell's `rejectedFetchBatch` (`BlockFetch/ClientState.hs:658-694`).
+- **LIVE-10.** Each block is decoded on the connection that fetched it
+  (`_DecodingBlockSink`), as Haskell's codec decodes `MsgBlock` in `BFStreaming`.
+  A block that does not decode is a `DecoderFailure` of that peer. It fails the
+  connection, and the peer's in-flight ranges go back on the queue for another fetch.
+  Before, the shared processor logged the block and dropped it. A Byron or Dijkstra
+  block is not a peer error: vibe cannot decode it yet, though Haskell can. It is
+  logged and dropped, as before.
+
+## Keep-alive and peer sharing (M7.7.5a, VNODE-653)
+
+Each protocol is one type-and-codec module plus a runners module, so the
+import paths stay as they were:
+
+| vibe module | Haskell |
+|---|---|
+| `network/keepalive.py` | `Protocol.KeepAlive.Type`, `Protocol.KeepAlive.Codec` (`codecKeepAlive_v2`, `byteLimitsKeepAlive`, `timeLimitsKeepAlive`) |
+| `network/keepalive_protocol.py` | `Protocol.KeepAlive.Client` (`keepAliveClientPeer`), `Network.KeepAlive` (`keepAliveClient`, `keepAliveServer`) |
+| `network/peersharing.py` | `Protocol.PeerSharing.Type`, `Protocol.PeerSharing.Codec` (`codecPeerSharing`, limits), `PeerSelection.PeerSharing.Codec` (`encodeRemoteAddress`, `decodeRemoteAddress`) |
+| `network/peersharing_protocol.py` | `Network.PeerSharing` (`peerSharingClient`, `peerSharingServer`, `PeerSharingProtocolViolation`) |
+| `network/peer_gsv.py` | `Network.DeltaQ` (`GSV`, `PeerGSV`, `defaultGSV`, `fromSample`, `gsvRequestResponseDuration`), `Network.KeepAlive.Registry` (`dqRegistry` half) |
+
+What the build changed:
+
+- **Bytes.** Both codecs write and read cborg tokens (`binary.Encoder`,
+  `binary.CborReader`), not `cbor2` objects. An IPv4 peer is the
+  `HostAddress` word as the Haskell node holds it: 127.0.0.1 goes on the wire
+  as `0x0100007f`. A non-empty peer list is indefinite-length (`encodeListWith`),
+  the empty one `80`. The decoders follow Haskell case by case: keep-alive
+  checks the list length and reads the cookie with `decodeWord16`, peer sharing
+  ignores the declared lengths. So a bignum cookie, an indefinite address
+  list or a port above 65535 now fail, as they do in Haskell. The encoder takes IP
+  literals only: the old `inet_aton` path also accepted forms such as `127.1`.
+  The server leaves out a peer that is not an IP literal, such as a topology
+  hostname, so a hostname can no longer stop the responder (NET-16).
+- **Limits.** `KEEP_ALIVE_TIME_LIMITS` (StClient 97 s, StServer 60 s),
+  `KEEP_ALIVE_BYTE_LIMITS` (65535), `PEER_SHARING_TIME_LIMITS` (StIdle
+  forever, StBusy 60 s) and `PEER_SHARING_BYTE_LIMITS` (5752) satisfy the
+  `mux.api` `ProtocolTimeLimits`/`ProtocolSizeLimits` protocols. The runners
+  enforce the receive time limit themselves and raise `ExceededTimeLimit`;
+  moving them onto the m7.7.3 driver, which also brings the byte limits, is
+  the rest of m7.7.5. The keep-alive server's first wait in each run has no limit: Haskell
+  starts the responder `StartOnDemandAny` (cardano-diffusion
+  `NodeToNode.hs:318-321`), so its thread and `runPeerWithLimits` timer exist
+  only once ingress data arrives (network-mux `Mux.hs:592-605, 750-770`), and
+  the inbound governor restarts it the same way after `MsgDone`. An idle or
+  restarted responder therefore never times out. The unlimited first wait stands
+  in for the mux's on-demand start (m7.7.2); it waits for keep-alive's own data,
+  where Haskell also starts it on data for any other on-demand responder. A
+  timeout fails the whole connection, as any mini-protocol failure does
+  (`run_miniprotocol`, m7.7.3; network-mux `Mux.hs:607-621`).
+- **Client.** The keep-alive interval defaults to Haskell's 10 s and the pong
+  wait to 60 s. The first ping goes out even when the stop event is already
+  set, as `keepAliveClient` opens with `SendMsgKeepAlive` and reads
+  `Terminate` only after a pong (`KeepAlive.hs:55-59, 94-103`). A peer-sharing reply with more peers than requested is
+  `PeerSharingProtocolViolation`, where it used to be truncated silently.
+- **PeerGSV.** Each keep-alive round trip can feed a `PeerGSVRegistry`
+  (`gsv_registry=`, `gsv_peer=`). The arithmetic is Haskell's `Pico` arithmetic
+  in whole picoseconds, with the 1000 s EWMA. Nothing in the node passes a
+  registry yet; the block-fetch decision logic is its consumer.
+
+```mermaid
+sequenceDiagram
+    participant C as keep-alive client
+    participant S as keep-alive server
+    participant R as PeerGSVRegistry
+    C->>S: MsgKeepAlive cookie (StClient to StServer)
+    Note over C: waits at most 60 s (StServer)
+    S->>C: MsgKeepAliveResponse cookie
+    C->>R: add_sample(start, end): G = rtt / 2, EWMA over 1000 s
+    Note over C: sleeps 10 s (KeepAliveInterval)
+    Note over S: no timer before the first ping (StartOnDemandAny), then at most 97 s for the next (StClient)
+    C->>S: MsgDone on stop
+```
+
+The gap entries "peer-sharing IPv4 addresses were byte-reversed" and
+"peer-sharing decoders and leftover bytes" in
+[the networking gaps](../../specs/gaps/networking.md) record what is fixed and
+what is still open.
+
+## Tx-submission inbound and codec (M7.7.6a, VNODE-672)
+
+Tx-submission is pull-based: the side with transactions (the outbound,
+the protocol's client) only answers, and the inbound (the server) asks.
+The inbound keeps a window of txids the peer has announced and it has not
+acknowledged. Haskell's outbound side checks every request against that
+window and throws at an inbound that breaks the rules
+(`TxSubmission/Outbound.hs:112-194`). Any such error tears down the whole
+connection, chain-sync and block-fetch included. vibe's old server always
+sent `ack = 0` and asked for 10 more txids. So its second request already
+broke the window (`ProtocolErrorRequestedTooManyTxids 10 10 10` against a
+port of the outbound checks), and any tx load would have cost the
+connection to a Haskell peer (findings NET-3, TXSUB-ACK).
+
+| vibe module | Haskell |
+|---|---|
+| `network/txsubmission/codec.py` | `Protocol.TxSubmission2.Type` and `.Codec`: states, state tokens, messages, `byteLimitsTxSubmission2`, `timeLimitsTxSubmission2`, `codecTxSubmission2` (`encodeTxSubmission2`, `decodeTxSubmission2`) and the prefix check |
+| `network/txsubmission/cardano_codec.py` | the hard-fork `GenTxId`/`GenTx` `encodeNodeToNode`/`decodeNodeToNode` at `CardanoNodeToNodeVersion2` (interim, until m7.1.13) |
+| `network/txsubmission/inbound_v1.py` | `TxSubmission.Inbound.V1.txSubmissionInbound` under `txSubmissionServerPeerPipelined` |
+| `network/txsubmission/null_mempool.py` | stand-ins for `getMempoolReader`/`getMempoolWriter` until M7.8.7/M7.8.9 |
+| `network/txsubmission_protocol.py` | the client loop the peer manager runs (not yet `txSubmissionOutbound`) |
+
+What the build changed:
+
+- **One codec, Haskell's bytes.** The old `MsgX` dataclasses, the `TsMsgX`
+  wrappers and the server-then-client guessing decoder are gone. The codec
+  is generic in `txid` and `tx` like `codecTxSubmission2`. It decodes by
+  state token, case by case as in `decodeTxSubmission2`. The empty blocking
+  reply, a definite list, an indefinite message array and a count that is
+  not a `Word16` all fail, and so does every other `(state, len, key)`. A
+  message that fails to decode is logged in hex (NET-18).
+- **Era-wrapped ids and transactions.** A txid is the hard-fork `GenTxId`
+  `[era, hash]` (Byron `[0, [tag, hash]]`) and a transaction is `GenTx`
+  `[era, #6.24(tx)]`, through the NS envelope of `serialization/ns.py`. The
+  old codec carried bare 32-byte hashes and wrapped a transaction in a byte
+  string. Every `GenTxId_*`/`GenTx_*` golden of the consensus suite
+  decodes and re-encodes byte for byte, alone and inside the messages. Ids
+  compare by hash only, ignoring the era, as `OneEraGenTxId` does.
+- **Inbound V1.** This is the 11.2.4 default (`TxSubmissionLogicV1`). After
+  `MsgInit` the inbound waits `TxSubmissionInitDelay` (60 s, NET-19). It
+  then runs `serverIdle`/`handleReply`/`acknowledgeTxIds`/`serverReqTxs`/
+  `serverReqTxIds` with `maxUnacknowledgedTxIds = 10`, at most 3 txids and
+  2 transactions per request. It blocks only when nothing is outstanding and
+  nothing can be requested. Otherwise it pipelines non-blocking requests,
+  each carrying the acknowledgements it owes. `ProtocolRunner.try_collect`
+  is typed-protocols' `Collect (Just k)`: it collects a reply if one is
+  there, and otherwise requests more.
+- **No more `mempool.add_tx` of raw bytes.** The responder bundle runs the
+  inbound with a reader whose snapshot is always empty and a writer that
+  keeps nothing. So transactions received over N2N are pulled and
+  acknowledged, but they do not enter vibe's mempool until the validating
+  mempool and its writer land. N2C local tx-submission is unaffected (LTX-MISS-2).
+
+```mermaid
+sequenceDiagram
+    participant O as outbound (peer, has txs)
+    participant I as inbound V1 (vibe)
+    O->>I: MsgInit
+    Note over I: threadDelay 60 s (TxSubmissionInitDelay)
+    I->>O: MsgRequestTxIds blocking ack 0 req 3
+    O->>I: MsgReplyTxIds [a, b, c]
+    I-->>O: MsgRequestTxs [a, b] (pipelined)
+    I-->>O: MsgRequestTxIds non-blocking ack 0 req 3 (pipelined)
+    I-->>O: MsgRequestTxs [c] (pipelined)
+    I-->>O: MsgRequestTxIds non-blocking ack 0 req 3 (pipelined)
+    O->>I: MsgReplyTxs [a, b]
+    O->>I: MsgReplyTxIds []
+    O->>I: MsgReplyTxs [c]
+    O->>I: MsgReplyTxIds []
+    Note over I: a, b, c acknowledged, window empty
+    I->>O: MsgRequestTxIds blocking ack 3 req 3
+```
+
+The tests are `packages/vibe-cardano/tests/network/test_txsubmission.py`
+(goldens, the decode table, `encodeTxSubmission2` bytes, the 44- and
+84-byte NET-18 shapes) and `test_txsubmission_inbound.py`. The second runs
+the inbound against a port of Haskell's `txSubmissionOutbound` and Haskell's
+`prop_txSubmission` (`AppV1.hs:146-205`), and walks the V1 scenarios above.
+The CDDL lanes validate the messages against `tx-submission2.cddl`. The
+gaps still open are in
+[the N2N mini-protocol gaps](../../specs/gaps/miniprotocols_n2n.md).
+
+## Chain-sync client (m7.7.8, VNODE-496)
+
+The consensus side of chain-sync, one client per upstream peer, is a port of
+ouroboros-consensus `Ouroboros.Consensus.MiniProtocol.ChainSync.Client` and
+`Client.State` (pin 88ae3dbc), with the pipelining decision of
+ouroboros-network `Protocol.ChainSync.PipelineDecision`:
+
+| vibe module | Haskell |
+|---|---|
+| `network/chainsync_client.py` | `chainSyncClient`, `bracketChainSyncClient`, `mkOffsets`, `ChainSyncClientResult`, `ChainSyncClientException`, `TraceChainSyncClientEvent` |
+| `network/chainsync_client_state.py` | `ChainSyncState`, `ChainSyncClientHandle`, `ChainSyncClientHandleCollection` |
+| `network/pipeline_decision.py` | `pipelineDecisionLowHighMark`, `pipelineDecisionMax`/`Min`, `constantPipelineDecision` |
+
+```mermaid
+stateDiagram-v2
+    [*] --> FindIntersection: connect
+    FindIntersection --> Known: MsgIntersectFound (candidate = our fragment rolled back to it)
+    FindIntersection --> Done: MsgIntersectNotFound / ForkTooDeep
+    Known --> Known: MsgRollForward (append, setCandidate)
+    Known --> Known: MsgRollBackward within the candidate
+    Known --> Drain: MsgRollBackward past the anchor
+    Known --> Drain: control message Terminate
+    Known --> FindIntersection: our chain no longer intersects (after draining)
+    Drain --> Done: RolledBackPastIntersection / AskedToTerminate
+    Done --> [*]: MsgDone
+```
+
+- **Points at every connect.** `findIntersection` reads `getCurrentChain` and
+  `getHeaderStateHistory` each time it runs and sends
+  `AF.selectPoints (mkOffsets k (AF.length ourFrag))`. For k = 2160 the
+  offsets are `[0,1,2,3,5,…,1597,2160]`. An empty chain gives `[0,0]`, so it
+  sends Origin twice. Nothing is cached between connections, which is the fix
+  for the frozen points of LIVE-11/NET-14.
+- **Wire bytes.** `MsgFindIntersect` carries its points as Haskell's
+  `encodeList` writes them: `80` when empty, otherwise `9f … ff`
+  (ChainSync/Codec.hs:124-125, 204-207). The shared encoder
+  `chainsync.encode_find_intersect` changed for every caller, the server
+  tests included.
+- **Headers.** `ChainSyncClientCodec` decodes `MsgRollForward` with the strict
+  `NS` header codec (`cardano_block.decode_n2n_header_strict`). The header
+  keeps its original bytes, and its hash is the hash of those bytes (SER-M1).
+  A header that does not decode is a `DecoderFailure`, which closes the
+  connection.
+- **Pipelining.** `pipelineDecisionLowHighMark 200 300` is the node's default
+  (cardano-diffusion `NodeToNode.hs:218-221`). At most 300 `MsgRequestNext`
+  are in flight. Once 300 are out, the client collects back down to 200
+  before it pipelines again (NET-13). `CollectOrPipeline` polls with the
+  runner's new `try_collect()`, Haskell's `Collect (Just k')`
+  (typed-protocols `Driver.hs:315-322`).
+- **Ends.** As in Haskell, an unknown intersection, a rollback past the
+  candidate's anchor, losing the intersection with our own chain, and a
+  `Terminate` control message all end the client cleanly, with `MsgDone`
+  and a `ChainSyncClientResult`. An invalid intersection or an invalid header
+  raises a `ChainSyncClientException` and disconnects.
+- **Not ported yet.** Header validation (`checkTime`, `checkKnownInvalid`,
+  `validateHeader`) sits behind the `HeaderChecks` hooks and comes with
+  m7.7.13. Chain-sync jumping, the limit-on-patience bucket and the
+  historicity check run as Haskell runs them in Praos mode: disabled, and
+  `noCheck` (Genesis.hs:116-119, Node.hs:576-579). The invalid-block watcher
+  is not ported. See [the networking gaps](../../specs/gaps/networking.md).
+- **Not wired yet.** The node still syncs with the legacy
+  `chainsync_protocol.run_chain_sync`. The peer manager starts it with the
+  points it computed at startup and a fixed `250 × peers` depth. Moving the
+  node onto `chain_sync_client` and `bracket_chain_sync_client`, and deleting
+  the legacy loop, is m7.7.12. It also needs the strict Shelley-era header
+  decoders registered in production, which so far only the golden adapter
+  does.
+
+Tests: `packages/vibe-cardano/tests/network/test_chainsync_client.py` (the
+client against an in-memory server with Haskell's replies, `prop_chainSync`'s
+outcome checks, and the vendored `Header_*` goldens through the codec),
+`test_pipeline_decision.py` (every branch, the haddock example of
+`pipelineDecisionMax`) and `test_chainsync_find_intersect_encoding.py`. The
+devnet checks are `tests/conformance/test_chainsync_client_devnet_vectors.py`,
+fed by `tests/conformance/network_oracle/capture_chainsync_client.py`. They
+skip until a run captures their vectors.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

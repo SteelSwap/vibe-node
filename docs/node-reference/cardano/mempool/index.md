@@ -22,9 +22,36 @@ The `Mempool` record, its results, snapshot, measures and timeouts, copied field
       show_source: false
       members_order: source
 
+### TxSeq
+
+The mempool's sequence of ticketed transactions, ported from `Ouroboros.Consensus.Mempool.TxSeq` (M7.8.3).
+
+::: vibe.cardano.mempool.txseq
+    options:
+      show_source: false
+      members_order: source
+
+### Capacity
+
+`computeMempoolCapacity` from `Ouroboros.Consensus.Mempool.Capacity` (M7.8.3): the capacity in whole block units, from the ticked ledger and the `MempoolCapacityBytesOverride`.
+
+::: vibe.cardano.mempool.capacity
+    options:
+      show_source: false
+      members_order: source
+
+### The Conway tx measure
+
+The Conway `TxMeasure` and block capacity from `Ouroboros.Consensus.Shelley.Ledger.Mempool` (M7.8.3).
+
+::: vibe.cardano.consensus.shelley.mempool
+    options:
+      show_source: false
+      members_order: source
+
 ### Mempool (current implementation)
 
-The pre-M7 mempool. M7.8.3 (TxSeq and capacity) and M7.8.7 (Haskell's `InternalState` design) replace it behind the contract above.
+The pre-M7 mempool. M7.8.7 (Haskell's `InternalState` design) replaces it behind the contract above, on the TxSeq and capacity of M7.8.3.
 
 ::: vibe.cardano.mempool.mempool
     options:

@@ -40,6 +40,10 @@ graph TB
 
 Offline tiers come first. Goldens (m7.0.4), CDDL checks (m7.0.5) and frozen
 Haskell vectors (m7.0.10) are ordinary tests marked `golden` in the one CI job.
+The plutus 1.71.0.0 conformance corpus is tier 1 for Plutus: every `.uplc` and
+`.flat` case, its result and its budget at semantics variant G with cost model
+E, with no skips and no expected failures, as in plutus-conformance's own
+Haskell runner (see the [Test Matrix](test-matrix.md#plutus-conformance-corpus)).
 Tiers that need a running Haskell node (fresh oracle runs, devnets, soaks)
 run only on the devnet host, where `--require-oracles` makes a missing oracle
 fail instead of skip.

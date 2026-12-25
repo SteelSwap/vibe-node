@@ -12,16 +12,21 @@ Haskell (ouroboros-consensus-cardano 11.2.4, paths relative to
   (:269-273).
 
 The Byron ledger state and PBFT are DEFER-LOW (plan §7.3, m7.4.27): a Byron
-ledger state is held as one undecoded term, so a protocol-version trigger out of
-Byron (real Byron history, which the repair does not sync) raises
-:class:`ByronLedgerNotDecoded` instead of reading the update proposals.
+ledger state decoded from disk is held as one undecoded term, so a
+protocol-version trigger out of Byron (real Byron history, which the repair
+does not sync) raises :class:`ByronLedgerNotDecoded` instead of reading the
+update proposals. :class:`ByronLedgerState` holds only what the Byron/Shelley
+translation reads (the tip and the UTxO; plan module 3.15): the state a node
+builds from a Byron genesis, ``Ledger/Ledger.hs`` ``ByronLedgerState``
+(:103-108) and ``getByronTip`` (:160-175).
 
 Created by plan module 3.12 (m7.3.12-hfc-telescope).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 from vibe.cardano.consensus.blockchain_time import slot_length_from_millisec
@@ -36,6 +41,7 @@ from vibe.cardano.consensus.hardfork.history.summary import Bound
 
 __all__ = [
     "ByronLedgerNotDecoded",
+    "ByronLedgerState",
     "ByronPartialLedgerConfig",
     "byron_era_params",
 ]
@@ -62,6 +68,38 @@ def byron_era_params(genesis: Any) -> EraParams:
         era_genesis_win=2 * k,
         era_peras_round_length=None,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ByronLedgerState:
+    """``LedgerState ByronBlock``, reduced to what the Byron/Shelley translation reads.
+
+    ``byron_ledger_tip_block_no`` is ``byronLedgerTipBlockNo`` (``None`` for
+    ``Origin``); ``cvs_last_slot``, ``cvs_previous_hash`` (``None`` for
+    ``Left genesisHash``) and ``cvs_utxo`` are the ``ChainValidationState``
+    fields ``cvsLastSlot``, ``cvsPreviousHash`` and ``cvsUtxo``. Only an empty
+    UTxO is translated (``ByronUTxONotTranslated``). The update and delegation
+    state and ``byronLedgerTransition`` are not held (DEFER-LOW, m7.4.27).
+
+    Haskell: ``data instance LedgerState ByronBlock mk = ByronLedgerState
+    { byronLedgerTipBlockNo, byronLedgerState, byronLedgerTransition }``.
+    """
+
+    byron_ledger_tip_block_no: int | None = None
+    cvs_last_slot: int = 0
+    cvs_previous_hash: bytes | None = None
+    cvs_utxo: Mapping[Any, Any] = field(default_factory=dict)
+
+    def ledger_tip_point(self) -> tuple[int, bytes] | None:
+        """``getByronTip``: ``GenesisPoint`` (``None``) on ``Left``, else the last slot and hash."""
+        if self.cvs_previous_hash is None:
+            return None
+        return (self.cvs_last_slot, self.cvs_previous_hash)
+
+    def ledger_tip_slot(self) -> int | None:
+        """``ledgerTipSlot = pointSlot . ledgerTipPoint``."""
+        point = self.ledger_tip_point()
+        return None if point is None else point[0]
 
 
 class ByronLedgerNotDecoded(NotImplementedError):

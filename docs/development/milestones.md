@@ -295,19 +295,19 @@ The repair target is **cardano-node 11.2.4**, the latest stable release; the ora
 
 ### Snapshot, 2026-12-22
 
-From the kickoff (#155) to #219 (00:41 UTC on 2026-12-23), 60 PRs merged. Following `docs/status/` on `main`, 43 of the 148 repair modules are merged, 7 of them marked verified against Haskell. The denominators below are recounted from `docs/status/registry.toml` (its `kind = "repair"` entries per system), so they include m7.0.10c (gen-header), m7.0.6b (devnet short slot) and m7.4.1b (binary-reader cutover), registered after the snapshot: 151 repair modules, 19 of them in m7.0 and 30 in m7.4. The generated tables below stay current; this snapshot is the state at the [2026-12-22 devlog entry](devlog/2026-12-22-m7-rework-day-two.md).
+From the kickoff (#155) to #219 (00:41 UTC on 2026-12-23), 60 PRs merged. Following `docs/status/` on `main`, 43 of the 148 repair modules are merged, 7 of them marked verified against Haskell. The denominators below are recounted from `docs/status/registry.toml` (its `kind = "repair"` entries per system), so they include m7.0.10c (gen-header), m7.0.6b (devnet short slot), m7.4.1b (binary-reader cutover), m7.1.5b (TPraos headers), m7.8.16b (registry masked locks) and m7.0.7b (tip-monitor chain-sync follower), registered after the snapshot: 154 repair modules, 20 of them in m7.0, 16 in m7.1, 30 in m7.4 and 20 in m7.8. The generated tables below stay current; this snapshot is the state at the [2026-12-22 devlog entry](devlog/2026-12-22-m7-rework-day-two.md).
 
 | System | Merged / repair modules | Merged modules |
 |---|---|---|
-| m7.0 Conformance | 11 / 19 | 0 kickoff, 1 vendor bump 11.2.4, 2 oracle toolbox, 3 test layout, 4 golden corpus, 5 CDDL sidecar, 6 devnet 11.2.4 (verified), 8 ledger oracle decode, 10 ledger oracle apply-tx, 10b oracle extras, 13 soak memory |
-| m7.1 Serialization & Crypto | 3 / 15 | 0 contracts, 1 binary decoder (on the cbor2 fork), 2 DSIGN libsodium (verified) |
+| m7.0 Conformance | 11 / 20 | 0 kickoff, 1 vendor bump 11.2.4, 2 oracle toolbox, 3 test layout, 4 golden corpus, 5 CDDL sidecar, 6 devnet 11.2.4 (verified), 8 ledger oracle decode, 10 ledger oracle apply-tx, 10b oracle extras, 13 soak memory |
+| m7.1 Serialization & Crypto | 3 / 16 | 0 contracts, 1 binary decoder (on the cbor2 fork), 2 DSIGN libsodium (verified) |
 | m7.2 Storage & Node Runtime | 8 / 13 | 0 contracts, 1 ImmutableDB chunks and index, 2 validate on open, 3 append and cache, 4 iterator, 5 VolatileDB port, 8 checked DB, 9 node config |
 | m7.3 Consensus & HFC | 5 / 19 | 0a/0b contracts, 1 dead-code removal, 2 CardanoEra index (verified), 3 PraosState (verified) |
 | m7.4 Ledger | 6 / 30 | 0a/0b contracts, 1 STS base types, 2 Conway pparams, 3 Conway governance types, 4 ledger state (with the sqlite StateMap, #200) |
 | m7.5 Plutus | 3 / 14 | 0 contracts and oracle sidecar, 2 Plutus Data, 3 versions and param names (all verified) |
 | m7.6 ChainDB & LedgerDB | 2 / 8 | 1 contracts, 2 fragment diff and Paths |
 | m7.7 Network (N2N) | 2 / 14 | 0 contracts, 1 network API types |
-| m7.8 N2C, Mempool, Forge & Kernel | 3 / 19 | 0a/0b contracts, 16 thread supervisor |
+| m7.8 N2C, Mempool, Forge & Kernel | 3 / 20 | 0a/0b contracts, 16 thread supervisor |
 
 **In flight (open PRs, 00:41 UTC on 2026-12-23):** LedgerDB V2 core (#209), LedgerDB V2 storage-model traces (#220), stake snapshots and DRep pulser state in the sqlite store (#208), MemoBytes and coders (#213), VolatileDB cutover (#218), the KES hot key and forge fields (#222), and crypto builtins in the uplc fork (uplc #14).
 
@@ -320,6 +320,47 @@ The tables below are generated at build time from `docs/status/` (one file per m
 ??? note "Every M7 module (generated)"
 
     <!-- m7:modules-table -->
+
+### Held off, with owner and tracking
+
+Everything M7 holds off is listed here, with the module and lane that owns it, its Plane work item, the gap entry or
+doc line that records it, and what it waits for. Each lane keeps its own subsection.
+
+#### S2/S6/S7/S8
+
+Wave F (PR #259). Gap entries are under [Specifications → Gaps](../specs/gap-analysis.md).
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| Byron decoders at the node's call sites (epoch size from the Byron genesis) | M7.2.13 part b, S2 | VNODE-590 | [serialization gaps](../specs/gaps/serialization.md): "Byron block decoders need the epoch size" | can start now |
+| Byron failure texts from cardano-crypto and cborg, confirmed with the ledger oracle | M7.2.13, S2 | VNODE-590 | [serialization gaps](../specs/gaps/serialization.md): "Byron failure texts … are not verified" | with part b or a follow-up |
+| The node reads `topology.json` instead of `VIBE_PEERS`; devnet dial check | M7.2.10 part b, S2 | VNODE-588 | [networking subsystem](subsystems/networking.md#topology-file-m7210a-vnode-665) | can start now |
+| aeson's JSON syntax-error texts, for topology and genesis files (S4 consumes) | M7.2.10c, S2 | VNODE-677 | [networking gaps](../specs/gaps/networking.md): "topology file: aeson's JSON syntax error texts"; [genesis entry](../specs/gap-analysis.md) | can start now |
+| Resource tracer started by the run shell; `resource_limits.py` deleted | M7.2.11 part b, S2 | VNODE-589 | [preview sync benchmark](preview-sync-benchmark.md) | can start now |
+| RSS reported only on Linux, and none of Haskell's other fourteen resource fields | M7.2.11, S2 (kept) | VNODE-589 | [gap analysis](../specs/gap-analysis.md): "the Resources tracer reports RSS only, and nothing off Linux" | kept by decision (2026-12-24) |
+| ChainDB iterator's copy and GC branches replayed against Haskell's ChainDB model traces | M7.6.5c, S6 | VNODE-676 | [storage gaps](../specs/gaps/storage.md): "ChainDB iterators: one shared `IteratorEnv`" | can start now (6.5a, 6.5b merged) |
+| Forge block context over the pre-port ChainDB fragment (residual 1) | M7.6.9, S6 | VNODE-566 | [block production gaps](../specs/gaps/block_production.md): "the block context comes from `mkCurrentBlockContext`" | ChainDB cutover |
+| Block-fetch initiator queue without Haskell's byte budget | M7.7.10, M7.7.12, S7 | VNODE-547, VNODE-567 | [networking gaps](../specs/gaps/networking.md): "the block-fetch client runs without Haskell's initiator budget" | the fetch decision bounds bytes in flight |
+| Handshake channel left registered after the handshake | M7.7.4 part b, S7 | VNODE-460 | [networking gaps](../specs/gaps/networking.md): "the handshake channel stays registered" | M7.8.1 framework (merged) |
+| N2N V14-V16 version codec (two strict xfails in `network.toml`) | M7.7.4 part b, S7 | VNODE-460 | `tests/conformance/divergences/network.toml` | can start now |
+| Initiators start on demand, not eagerly | M7.7.3, S7 | VNODE-452 | [networking gaps](../specs/gaps/networking.md): same entry | the protocol runner |
+| Shared range queue replaced by a fetch decision | M7.7.10, M7.7.12, S7 | VNODE-547, VNODE-567 | [networking gaps](../specs/gaps/networking.md): "the block-fetch client drops a `MsgNoBlocks` range" | C2 wiring |
+| Transactions pulled over N2N tx-submission are dropped | M7.8.7b, M7.8.9, S8b | VNODE-551, VNODE-573 | [N2N gaps](../specs/gaps/miniprotocols_n2n.md): "transactions pulled over tx-submission do not reach the mempool yet" | the real writer and the `applyTx` mempool |
+| Tx-submission responder on duplex outbound connections; `TxSubmissionInitDelay` and `TxSubmissionLogicVersion` threaded through | M7.7.12, S7 | VNODE-567 | [N2N gaps](../specs/gaps/miniprotocols_n2n.md): "the tx-submission inbound waits 60 s after MsgInit" | C2 wiring |
+| `TxSubmissionLogicV2` (a V2 config runs V1) | M7.7.11, S7 | VNODE-557 | [N2N gaps](../specs/gaps/miniprotocols_n2n.md): same entry | after M7.7.12 |
+| Interim `WireGenTx`/`WireGenTxId` (envelope and TxId only) | M7.1.13, S1 | VNODE-543 | [N2N gaps](../specs/gaps/miniprotocols_n2n.md): "decoded only as far as their envelope and TxId" | the GenTx codecs |
+| NET-18 packet capture, NET-19 `vibe.json` recapture | M7.7.6, S7 | VNODE-474 | [N2N gaps](../specs/gaps/miniprotocols_n2n.md) | a devnet run under the lock |
+| New chain-sync client wired in; strict Shelley-era header decoders registered in production | M7.7.12, S7 | VNODE-567 | [networking gaps](../specs/gaps/networking.md): "the m7.7.8 chain-sync client is not yet the node's client" | C2 wiring |
+| Chain-sync header validation and invalid-block checks | M7.7.13, S7 | VNODE-574 | [networking gaps](../specs/gaps/networking.md): same entry | before M7.7.12 |
+| Devnet checks: chain-sync client (m7.7.8), block-fetch drops (7.4a), tx-submission (7.6a), N2C listener (8.1b), forge block context (8.5b) | lanes S7, S8a, S8b | VNODE-496, VNODE-671, VNODE-672, VNODE-668, VNODE-579 | the gap entries above; `docs/status/m7.7.8.toml` | a devnet run under the lock |
+| LSQ tags 25, 26, 27, 31, 39 (M7.1.9 arguments) | M7.8.6c, S8a | VNODE-675 | [N2C gaps](../specs/gaps/miniprotocols_n2c.md), [N2C subsystem](subsystems/miniprotocols-n2c.md) | M7.1.9 (VNODE-514) |
+| LSQ tags 6 and 15 (`Addr`, `TxIn` elements; two strict xfails in `n2c.toml`) | M7.1.4b, S1 | VNODE-492 | [N2C subsystem](subsystems/miniprotocols-n2c.md) | m7.1.4b |
+| LSQ server over a read-only forker, and the `DebugLedgerConfig` result | M7.8.12 part b, S8a | VNODE-546 | [N2C subsystem](subsystems/miniprotocols-n2c.md#localstatequery-result-codecs-m7812a) | the ChainDB forker |
+| `Result_Byron` and the minimal `ByronGetUpdateInterfaceState` | M7.4.27, S4 (DEFER-LOW) | VNODE-584 | [N2C subsystem](subsystems/miniprotocols-n2c.md#localstatequery-result-codecs-m7812a) | Byron ledger |
+| `serialise` and sop-extras vendored read-only, so the transcribed texts are checked | M7.0.1 follow-up, S0 | VNODE-437 | [N2C gaps](../specs/gaps/miniprotocols_n2c.md): "the LocalStateQuery `result` is `any`" | can start now |
+| Mempool hard timeout judged after validation | M7.8.7, S8b (kept) | VNODE-551 | [mempool gaps](../specs/gaps/mempool.md): "the hard timeout is checked after validation" | kept by decision (2026-12-24) |
+| Mempool state and FIFO locks have an unmasked window; the forker is synchronous | M7.8.7b, S8b | VNODE-551 | [mempool gaps](../specs/gaps/mempool.md) | the node wiring |
+| Forge at a Byron tip in the forge slot (residual 2) | M7.4.27, S4 (DEFER-LOW) | VNODE-584 | [block production gaps](../specs/gaps/block_production.md) | Byron ledger |
 
 ---
 
