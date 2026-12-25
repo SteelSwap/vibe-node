@@ -527,6 +527,72 @@ trace edges, the follower's lifetime, the disk-tag contexts),
 `tests/conformance/network/test_chainsync_server_vectors.py`, and the CDDL
 lane's `test_chain_sync_codec_encoding_validates`.
 
+## Block-fetch server (M7.7.7c, VNODE-704)
+
+The node-to-node block-fetch server is a port of consensus's
+`Ouroboros.Consensus.MiniProtocol.BlockFetch.Server` (pin 88ae3dbc), run on
+the wire as ouroboros-network's `blockFetchServerPeer`, with a
+state-directed port of `codecBlockFetch`:
+
+| vibe | Haskell |
+|---|---|
+| `network/blockfetch/server_codec.py` `codec_block_fetch_serialised` | `codecBlockFetch` (`BlockFetch/Codec.hs:74-145`), `cBlockFetchCodecSerialised` (`NodeToNode.hs:482-487`) |
+| `network/blockfetch_server.py` `block_fetch_server` | `blockFetchServer'` (`BlockFetch/Server.hs:87-146`) under `blockFetchServerPeer` (`Server.hs:52-89`) |
+| `block_fetch_server_for_chain_db` | `blockFetchServer` over `ChainDB.stream` (`BlockFetch/Server.hs:72-85`) |
+| `run_block_fetch_server` | `aBlockFetchServer` (`NodeToNode.hs:918-933`) |
+| `BlockGCed`, `NoGenesisBlock` | `BlockFetchServerException` (`BlockFetch/Server.hs:42-67`) |
+| `serialised_block_with_point` | `getSerialisedBlockWithPoint` (`ChainDB/API.hs:768-771`) |
+
+```mermaid
+stateDiagram-v2
+    [*] --> BFIdle
+    BFIdle --> [*]: MsgClientDone
+    BFIdle --> Failed: a bound is Origin (NoGenesisBlock)
+    BFIdle --> Failed: start after end (InvalidIteratorRange)
+    BFIdle --> BFBusy: MsgRequestRange start end
+    BFBusy --> BFIdle: unknown range, MsgNoBlocks
+    BFBusy --> BFStreaming: an iterator, MsgStartBatch
+    BFStreaming --> BFStreaming: MsgBlock tag24(raw block)
+    BFStreaming --> BFIdle: exhausted, iteratorClose, MsgBatchDone
+    BFStreaming --> Failed: IteratorBlockGCed (BlockGCed)
+```
+
+- **The ChainDB does the work.** `ChainDB.stream` (M7.6.5,
+  `ChainDB.Impl.Iterator`) opens the inclusive range across the
+  ImmutableDB and the VolatileDB and checks both ends, hashes included. An
+  unknown end or a wrong hash is `MissingBlock`, so `MsgNoBlocks`, never a
+  truncated batch (NET-10). Each `MsgBlock` carries the stored block bytes
+  inside `tag24`.
+- **Exceptions end the connection.** `NoGenesisBlock`, `BlockGCed` and
+  `InvalidIteratorRange` propagate out of the server, as in Haskell. The
+  iterator is closed on every path (`withRegistry`).
+- **The codec decodes by state.** `decode stok` case by case, with
+  Haskell's `fmterr` text (`codecBlockFetch (ClientHasAgency, SingBFIdle)
+  unexpected key (2, 1)`), 32-byte hashes, and the M7.7.3 prefix check.
+- **Limits.** `byteLimitsBlockFetch` and `timeLimitsBlockFetch` (idle
+  forever, 60 s busy and streaming), as `aBlockFetchServer` runs it.
+- **Not wired yet.** The live node still serves block-fetch from the legacy
+  `blockfetch_protocol` server and `BlockProvider`. The C2 cutover (M7.6.9,
+  M7.7.12) moves the bundle to `run_block_fetch_server`.
+
+Haskell's own bytes come from the same `immdb-server` capture as the
+chain-sync server (above): 16 block-fetch scripts over the fixture (one
+block, many, across the chunk boundary, two requests, unknown and wrong-hash
+starts and ends, Origin bounds, start after end, `MsgClientDone`, four
+malformed messages). `test_blockfetch_server_vectors.py` replays them on
+vibe's server over `ChainDB.stream` and checks the bytes, the outcome and
+cborg's failure offsets. On start after end, Haskell's ImmutableDB raises
+`ApiMisuse InvalidIteratorRangeError`; vibe's ChainDB raises
+`InvalidIteratorRange`, the same check one layer up, as a node's ChainDB
+does.
+
+Tests: `packages/vibe-cardano/tests/network/test_blockfetch_server_codec.py`
+(encodings, the decode table in every state with Haskell's messages, the
+`SerialisedBlock_*` goldens, the codec properties through the driver),
+`test_blockfetch_server.py` (each arm of `blockFetchServer'`, the iterator's
+lifetime, the limits), `tests/conformance/network/test_blockfetch_server_vectors.py`
+and the CDDL lane's `test_block_fetch_codec_encoding_validates`.
+
 ## Chain-sync client (m7.7.8, VNODE-496)
 
 The consensus side of chain-sync, one client per upstream peer, is a port of

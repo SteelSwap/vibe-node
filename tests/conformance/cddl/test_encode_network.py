@@ -614,3 +614,54 @@ def test_chain_sync_codec_encoding_validates(
     data = encode()
     v = cddl.check(CS, data, rule, cardano_overrides(cddl.spec_text(CS)))
     assert v.valid, f"{data.hex()} is not {rule}: {v.message[:1500]}"
+
+
+# ---------------------------------------------------------------------------
+# The state-directed block-fetch codec (m7.7.7c): cBlockFetchCodecSerialised
+# ---------------------------------------------------------------------------
+
+
+def _block_fetch_server_cases() -> dict[str, tuple[str, Callable[[], bytes]]]:
+    """Every message of :mod:`vibe.cardano.network.blockfetch.server_codec`, Conway golden block."""
+    from pathlib import Path
+
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.network import blockfetch_protocol as bfp
+    from vibe.cardano.network.blockfetch.server_codec import codec_block_fetch_serialised
+    from vibe.cardano.serialization.cardano_block import decode_serialised
+    from vibe.core.protocols.agency import PeerRole
+
+    golden = (
+        Path(__file__).resolve().parents[3]
+        / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano"
+        / "CardanoNodeToNodeVersion2/SerialisedBlock_Conway"
+    )
+    codec = codec_block_fetch_serialised(PeerRole.Responder)
+
+    def raw() -> bytes:
+        return decode_serialised(VersionedDecoder(golden.read_bytes(), MIN_VERSION))
+
+    return {
+        "request-range": (
+            "msgRequestRange",
+            lambda: codec.encode(bfp.BfMsgRequestRange(POINT, POINT)),
+        ),
+        "client-done": ("msgClientDone", lambda: codec.encode(bfp.BfMsgClientDone())),
+        "start-batch": ("msgStartBatch", lambda: codec.encode(bfp.BfMsgStartBatch())),
+        "no-blocks": ("msgNoBlocks", lambda: codec.encode(bfp.BfMsgNoBlocks())),
+        "block": ("msgBlock", lambda: codec.encode(bfp.BfMsgBlock(raw()))),
+        "batch-done": ("msgBatchDone", lambda: codec.encode(bfp.BfMsgBatchDone())),
+    }
+
+
+_BF_SERVER = _block_fetch_server_cases()
+
+
+@pytest.mark.parametrize(("rule", "encode"), list(_BF_SERVER.values()), ids=list(_BF_SERVER))
+def test_block_fetch_codec_encoding_validates(
+    cddl: CddlOracle, rule: str, encode: Callable[[], bytes]
+) -> None:
+    """block-fetch.cddl accepts each message the m7.7.7c codec writes (Main.hs:166-204)."""
+    data = encode()
+    v = cddl.check(BF, data, rule, cardano_overrides(cddl.spec_text(BF)))
+    assert v.valid, f"{data.hex()} is not {rule}: {v.message[:1500]}"
