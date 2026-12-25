@@ -94,6 +94,7 @@ flowchart TD
 | `ledger/eras/conway/tx_out.py` | `Cardano.Ledger.Babbage.TxOut` | 1.8 value-txout (done: the wire `TxOut` is the pycardano fork's, below) |
 | `ledger/eras/conway/{tx_cert,governance/procedures}.py` | `Cardano.Ledger.Conway.{TxCert,Governance.Procedures}` | 1.9 certs-governance |
 | `ledger/eras/conway/tx_wits.py` | `Cardano.Ledger.Alonzo.TxWits` | 1.10 txwits-script-integrity |
+| `ledger/eras/alonzo/script_integrity.py` | `Cardano.Ledger.Alonzo.Tx` (`ScriptIntegrity`, `hashScriptIntegrity`, `mkScriptIntegrity`) | 1.10a (done: the hash over the witness set's original redeemer and datum bytes, SER-11; [gap](../../specs/gaps/serialization.md#serialization-the-script-integrity-hash-is-over-the-witness-sets-original-redeemer-and-datum-bytes)) |
 | `ledger/eras/conway/{tx_body,tx}.py` | `Cardano.Ledger.Conway.TxBody`, `Cardano.Ledger.Alonzo.Tx` | 1.11 conway-tx |
 | `serialization/gentx.py` | `O.C.Shelley.Ledger.Mempool` (`GenTx`) | 1.13 gentx-codecs |
 

@@ -529,6 +529,19 @@ Wave I, M7.1.9 certs-governance (VNODE-514). The decoders it adds give Haskell's
 | The Conway body decoder on keys 4, 19 and 20: the non-empty `fieldGuarded` checks and the `OSet` for certificates and proposals, calling these decoders (the test models both, `decode_field`) | M7.1.11 conway-tx (S1) | VNODE-526 | `GUARDS`/`decode_field` in `test_certs_governance.py` | M7.1.9 merges; then M7.1.11 wires them |
 | Verdict, outside this module: an empty or ill-formed `PParamsUpdate` in a `ParameterChange` decodes (as in Haskell), and Haskell's GOV `actionWellFormed` then refuses the transaction (`MalformedProposal`, `Rules/Gov.hs:393-398`). `pparams.ppu_well_formed` (M7.4.2) is ported but nothing calls it: the legacy `ledger/conway.py` `validate_proposal` has no such check, so vibe would accept the proposal | Conway GOV rule (S4) | VNODE-514 comment (Elder to decide card or comment) | `gaps/serialization.md` "an empty `PParamsUpdate` in a `ParameterChange` decodes" | the GOV rule's differential covers the row |
 
+
+
+Wave I (M7.1.10a, the script integrity hash over the original redeemer and datum bytes; VNODE-682).
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| 1.10b: `WitVKey`, bootstrap witnesses and the witness-set differential, with the LTX-3 and CRYPTO-14 accounting (the pycardano fork already refuses the 63-byte signature, so 1.10b shrinks to the differential and the finding accounting, D-I3); the real-chain `script_data_hash` sweep over the full witness set; `docs/status/m7.1.10.toml` | M7.1.10b (S1) | VNODE-519 (no part card) | `gaps/serialization.md` "the script integrity hash is over the witness set's original redeemer and datum bytes"; serialization subsystem "Held for later (S1)" | 1.10a merges |
+| Devnet check: a Plutus tx accepted by the devnet's Haskell nodes has the `script_data_hash` vibe recomputes | M7.5.10 ledger-evaluate (S5) | VNODE-571 | strict xfail `test_devnet_script_data_hash_agrees_with_haskell` in `tests/plutus/test_cost_models_haskell.py` | Plutus transactions run on the devnet |
+| UTXOW calls `mk_script_integrity` (`ppViewHashesMatch`, with `plutusLanguagesUsed`); today only the legacy validators check the hash | M7.4.8 conway-utxow (S4a) | M7.4.8 card | `ledger/eras/alonzo/script_integrity.py` docstring | M7.4.8 ports UTXOW |
+| Dead duplicate: `compute_script_integrity_hash` in `ledger/alonzo_types.py` (no importer left; the forbidden-imports guard refuses new ones) | S4a (legacy validators) | none, cleanup with the legacy module | `RETIRED_NAMES` in `tests/binary/test_forbidden_imports.py` | S4a deletes it (or `alonzo_types.py`) |
+| `legacy_cbor`'s deep-encode comments and test docstring still give `compute_script_integrity_hash` as a reason for the deep stacks | M7.1.14 legacy-serialization-removal (S1) | VNODE-553 | `serialization/legacy_cbor.py` comment; `tests/serialization/test_legacy_cbor_deep_encode.py` docstring | 1.14 removes `legacy_cbor` |
+| Exception type only: the pycardano fork refuses a tag-258 list of redeemers with a `TypeError`, not `DeserializeException` (Haskell: "expected list len or indef"; the verdict agrees) | pycardano fork lane | none yet (nearest: VNODE-686) | `_vibe_accepts` in `tests/ledger/eras/alonzo/test_script_integrity.py`; row `tagged_list_form` | the fork's redeemer decoder raises `DeserializeException` |
+| The hash in an Alonzo or Babbage ledger (the empty redeemers `80`, an empty datum list left out) is checked against the Haskell source only; the oracle has no pre-Conway snapshot | ledger-oracle snapshots (S0a) | none | `gaps/serialization.md` entry above; `test_empty_redeemers_follow_the_era`, `test_empty_datum_list_is_omitted` | a pre-Conway snapshot for the oracle's `apply_tx` |
 ---
 
 ## Acceptance Criteria

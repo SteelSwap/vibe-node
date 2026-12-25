@@ -1,0 +1,8 @@
+{
+  "oracle": {
+    "image_id": "sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85",
+    "target": "cardano-node 11.2.4"
+  },
+  "regenerate": "python -m vibe.tools.oracle.script_integrity_vectors",
+  "rows": 52
+}
