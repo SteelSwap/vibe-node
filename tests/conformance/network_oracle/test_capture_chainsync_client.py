@@ -101,7 +101,7 @@ def test_extract_by_address_when_both_ends_use_the_n2n_port() -> None:
     node's chain-sync instance (direction bit 0x8000 on the client's side,
     clear on the server's), which the extract drops.
     """
-    a, b = b"\x0a\0\0\x02", b"\x0a\0\0\x03"  # 10.0.0.2 is the client
+    a, b = b"\xc0\0\x02\x02", b"\xc0\0\x02\x03"  # 192.0.2.2 (RFC 5737) is the client
     find = b"\x82\x04\x9f\x80\xff"
     found = b"\x83\x05\x80\x82\x80\x00"
     req = b"\x81\x00"
@@ -116,7 +116,7 @@ def test_extract_by_address_when_both_ends_use_the_n2n_port() -> None:
         _tcp_ipv4(SERVER_PORT, SERVER_PORT, 900, s1, src=b, dst=a),
         _tcp_ipv4(SERVER_PORT, SERVER_PORT, 500 + len(c1), c2, src=a, dst=b),
     ]
-    rows = cap.extract(_pcap(pk), SERVER_PORT, client_addr="10.0.0.2")
+    rows = cap.extract(_pcap(pk), SERVER_PORT, client_addr="192.0.2.2")
     assert rows == [
         {"kind": "chain-sync", "dir": "client", "hex": find.hex()},
         {"kind": "chain-sync", "dir": "server", "hex": found.hex()},
