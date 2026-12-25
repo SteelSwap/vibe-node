@@ -8,7 +8,7 @@ vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/TxBody.hs).
 
 Placeholders until the owning modules land a contract (each switches in the
 PR that lands the type): ``Coin`` and ``SlotNo`` are ``int`` and ``Network`` is
-the ``int`` network id (m7.4.1); ``MultiAsset`` (m7.1.8) is ``object``.
+the ``int`` network id (m7.4.1).
 ``StrictMaybe X`` is ``X | None``; ``OSet`` is a ``tuple`` in wire order.
 """
 
@@ -19,7 +19,14 @@ from dataclasses import dataclass
 
 from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.binary.memo_bytes import MemoBytes
-from vibe.cardano.core_types import KeyHash, ScriptIntegrityHash, TxAuxDataHash, TxId, TxIn
+from vibe.cardano.core_types import (
+    KeyHash,
+    MultiAsset,
+    ScriptIntegrityHash,
+    TxAuxDataHash,
+    TxId,
+    TxIn,
+)
 from vibe.cardano.ledger.core.address import AccountAddress
 from vibe.cardano.ledger.eras.conway.governance.procedures import (
     ProposalProcedure,
@@ -53,7 +60,7 @@ class ConwayTxBodyRaw:
         invalid_before: Key 8, ``invalidBefore`` of ``ctbrVldt``.
         invalid_hereafter: Key 3, ``invalidHereafter`` of ``ctbrVldt``.
         req_signer_hashes: Key 14, ``ctbrReqSignerHashes``.
-        mint: Key 9, ``ctbrMint`` (``MultiAsset``, placeholder).
+        mint: Key 9, ``ctbrMint`` (``MultiAsset``, the facade's).
         script_integrity_hash: Key 11, ``ctbrScriptIntegrityHash``.
         aux_data_hash: Key 7, ``ctbrAuxDataHash``.
         network_id: Key 15, ``ctbrNetworkId``.
@@ -75,7 +82,7 @@ class ConwayTxBodyRaw:
     invalid_before: int | None
     invalid_hereafter: int | None
     req_signer_hashes: frozenset[KeyHash]
-    mint: object
+    mint: MultiAsset
     script_integrity_hash: ScriptIntegrityHash | None
     aux_data_hash: TxAuxDataHash | None
     network_id: int | None

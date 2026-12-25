@@ -12,6 +12,9 @@ It starts in your wallet. You specify the recipient, the amount, and any other d
 
 At this point, the transaction exists only on your device. Nobody else knows about it yet.
 
+!!! note "What an output looks like on the wire"
+    Each output is an address, a value (ada plus any native tokens), and optionally a datum and a reference script. It is written in one of two CBOR shapes: the older array `[address, value, datum hash?]`, or the map `{0: address, 1: value, 2: datum, 3: script}` used since Babbage. The node decodes each output exactly as the Haskell node does, and that decode is already part of validity. In Conway, a token quantity of zero or an empty token map makes the whole transaction undecodable. In every era, so does a 33-byte token name or a token map too large for the ledger's compact form (more than 1488 tokens under a single policy). Such a transaction is rejected before any ledger rule runs. vibe-node's check for the size limit arrives with its next pycardano fork pin. vibe-node keeps the output's original bytes, so its size and hash are those of the bytes you signed. In the UTxO set the output is stored in Haskell's compact form instead (see [the ledger](ledger.md)).
+
 ### 2. Submit to Your Node
 
 Your wallet sends the signed transaction to your local Cardano node using the **local tx-submission** [miniprotocol](miniprotocols.md). This is a local connection — it doesn't go over the internet. If you use a light wallet, the wallet service submits on your behalf.

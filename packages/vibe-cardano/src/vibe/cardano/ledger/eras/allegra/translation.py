@@ -24,7 +24,6 @@ from dataclasses import replace
 from typing import Any
 
 from vibe.cardano.ledger.core.state.utxo import UTxO
-from vibe.cardano.ledger.core.state_codec import UndecodedTerm
 from vibe.cardano.ledger.eras.shelley._translation import translate_pre_conway_new_epoch_state
 from vibe.cardano.ledger.eras.shelley.api.byron_translation import ByronUTxONotTranslated
 from vibe.cardano.ledger.eras.shelley.ledger_state import EpochState, NewEpochState
@@ -35,23 +34,16 @@ __all__ = [
     "translate_new_epoch_state",
 ]
 
-_EMPTY_MAP = b"\xa0"
-
 
 def shelley_to_allegra_avvms_to_delete(nes: NewEpochState) -> UTxO:
     """``shelleyToAllegraAVVMsToDelete = stashedAVVMAddresses``.
 
-    The stash is a ``UTxO`` (the Byron/Shelley translation's) or, decoded from
-    disk, the undecoded ``UTxO ShelleyEra`` term (its ``TxOut`` CBOR is
-    m7.1.8's); only the empty one is read.
+    The stash is a ``UTxO`` (the Byron/Shelley translation's, or decoded from disk
+    by ``ledger_state_codec``); only the empty one is read.
     """
     stash = nes.stashed_avvm_addresses
-    if isinstance(stash, UTxO):
-        if stash.un_utxo:
-            raise ByronUTxONotTranslated("the stashed AVVM addresses are not empty")
+    if isinstance(stash, UTxO) and not stash.un_utxo:
         return stash
-    if isinstance(stash, UndecodedTerm) and bytes(stash.raw) == _EMPTY_MAP:
-        return UTxO({})
     raise ByronUTxONotTranslated("the stashed AVVM addresses are not empty")
 
 
