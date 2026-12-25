@@ -19,7 +19,7 @@ When a transaction arrives, the ledger runs it through a gauntlet of checks:
 - **Do the inputs exist?** Every UTxO being consumed must actually exist and not have been spent already.
 - **Are the signatures valid?** The owner of each input must have signed the transaction.
 - **Does the balance add up?** Total inputs must equal total outputs plus the fee. No ADA can appear or vanish.
-- **Is the fee sufficient?** The fee must meet the minimum required by the current protocol parameters.
+- **Is the fee sufficient?** The fee must meet the minimum required by the current protocol parameters: a fixed part, a price per byte of the transaction, the price of the script execution budgets it declares, and, since Conway, a fee for the reference scripts it uses. That last fee gets dearer by tiers: every 25,600 bytes of reference script the price per byte goes up by a factor of 1.2, and the total is rounded down only once, at the end. The size that counts is the size of the bytes the transaction arrived with (without its is-valid flag), never a re-encoding. Every output must also hold a minimum amount of ADA: 160 bytes of overhead plus the output's own size, times the per-byte price. vibe-node's fee, size and minimum-ADA arithmetic is checked against the numbers the Haskell node reported for 500 test transactions.
 - **Are native tokens balanced?** If the transaction involves tokens (NFTs, fungible tokens), those must balance too.
 - **Do scripts pass?** If any input is locked by a smart contract, that contract must approve the spend (see [Script Evaluation](plutus.md)).
 
