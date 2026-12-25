@@ -17,18 +17,33 @@ Errors carry the era they came from. ``MismatchEraInfo`` (the two eras of a
 
 Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.13
 in parts: the block-era match and ``WrongEra`` of ``apply``/``reapply`` by
-3.13a (m7.3.13a-hfc-wrong-era), the tick by 3.13b; ``hard_fork_summary`` by 3.12;
-``additional_envelope_checks`` by 3.8a (m7.3.8a-header-validation), whose
-per-era step (``distribTopLevelConfig`` and the Shelley ``envelopeChecks``) is
-plan module 3.8b. Per-era ledger rules come from the ledger
-systems; an era without ported rules is the reapply-only placeholder, which
-never reaches a live path on ``main`` (plan §2.4).
+3.13a (m7.3.13a-hfc-wrong-era); the tick (``applyChainTickLedgerResult``,
+``tickOne``), the HFC ``protocolLedgerView`` (Ledger.hs:448-473) and the
+per-era dispatch by 3.13b (m7.3.13b-ext-ledger-tick-apply);
+``hard_fork_summary`` by 3.12; ``additional_envelope_checks`` by 3.8a
+(m7.3.8a-header-validation), whose per-era step (``distribTopLevelConfig`` and
+the Shelley ``envelopeChecks``) is plan module 3.8b.
+
+**Per-era dispatch.** Haskell picks each era's ``IsLedger``/``ApplyBlock``
+instance by type. Here :func:`era_ledger` returns the :class:`EraLedger` of an
+era: the era's real ledger, registered by its owner (plan module 4.25 for the
+Shelley-based eras; none is registered yet, so the default raises
+``NotImplementedError`` naming 4.25; Byron is DEFER-LOW). Tests may install
+other era ledgers for the duration of a ``with`` block
+(:func:`with_era_ledgers`); the reapply-only placeholder
+(:class:`~vibe.cardano.consensus.hardfork.combinator.reapply_only.ReapplyOnlyEraLedger`)
+is reached only that way and never on a live path on ``main`` (plan §2.4).
+The ledger view of the Praos eras is :func:`vibe.cardano.consensus.forecast.protocol_ledger_view`
+(plan module 3.11a); the TPraos eras' is plan module 3.18 (DEFER-LOW).
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from vibe.cardano.consensus.hardfork.cardano.eras import (
     ByronBlockNotSupported,
@@ -41,8 +56,11 @@ from vibe.cardano.consensus.hardfork.combinator.state import (
     HardForkLedgerState,
     HardForkState,
     TransitionInfo,
+    epoch_info_ledger,
     epoch_info_precomputed_transition_info,
+    extend_to_slot,
     match_era,
+    most_recent_transition_info,
 )
 from vibe.cardano.consensus.hardfork.history.epoch_info import EpochInfo
 from vibe.cardano.consensus.hardfork.history.summary import Summary
@@ -60,19 +78,24 @@ __haskell_api__ = "Ouroboros.Consensus.HardFork.Combinator.Ledger"
 type TickedShelleyLedgerState = Any
 
 __all__ = [
+    "EraLedger",
     "HardForkEnvelopeErr",
     "HardForkEnvelopeErrFromEra",
     "HardForkEnvelopeErrWrongEra",
     "HardForkLedgerError",
     "HardForkLedgerErrorFromEra",
     "HardForkLedgerErrorWrongEra",
+    "OneEraLedgerEvent",
     "TickedHardForkLedgerState",
     "additional_envelope_checks",
     "apply_block_ledger_result",
     "apply_block_ledger_result_with_validation",
     "apply_chain_tick",
+    "era_ledger",
     "hard_fork_summary",
+    "protocol_ledger_view",
     "reapply_block_ledger_result",
+    "with_era_ledgers",
 ]
 
 
@@ -167,16 +190,194 @@ def hard_fork_summary(cfg: HardForkLedgerConfig, st: HardForkLedgerState) -> Sum
     return reconstruct_summary_ledger(cfg, st)
 
 
+@dataclass(frozen=True, slots=True)
+class OneEraLedgerEvent:
+    """A ledger event of one era: ``AuxLedgerEvent (HardForkBlock xs) = OneEraLedgerEvent xs``.
+
+    Haskell: ``newtype OneEraLedgerEvent xs = OneEraLedgerEvent (NS WrapLedgerEvent xs)``
+    (AcrossEras.hs:206), built by ``injectLedgerEvent`` (Ledger.hs:919-924).
+    """
+
+    era: CardanoEra
+    event: Any
+
+
+def _inject_events(era: CardanoEra, res: LedgerResult[Any]) -> Sequence[OneEraLedgerEvent]:
+    """``embedLedgerResult (injectLedgerEvent index)``: tag each event with its era."""
+    return tuple(OneEraLedgerEvent(era, ev) for ev in res.lr_events)
+
+
+class EraLedger(Protocol):
+    """One era's ``IsLedger LedgerState blk`` and ``ApplyBlock LedgerState blk`` instance.
+
+    ``cfg`` is the era's *complete* ledger config (``completeLedgerConfig' ei``
+    of its partial one). ``apply_block_ledger_result_with_validation`` returns
+    a :class:`LedgerResult` (the ``Right``) or the era's ``LedgerErr`` value
+    (the ``Left``), as the ledger's ``apply_block_either`` does.
+
+    Haskell: ``applyChainTickLedgerResult`` (Ledger/Basics.hs ``IsLedger``) and
+    ``applyBlockLedgerResultWithValidation`` (Ledger/Abstract.hs ``ApplyBlock``);
+    the Shelley-based instances are ouroboros-consensus-cardano
+    Shelley/Ledger/Ledger.hs:538-628 (plan module 4.25).
+    """
+
+    def apply_chain_tick_ledger_result(
+        self, evs: ComputeLedgerEvents, cfg: Any, slot: int, st: Any
+    ) -> LedgerResult[Any]: ...
+
+    def apply_block_ledger_result_with_validation(
+        self,
+        policy: ValidationPolicy,
+        evs: ComputeLedgerEvents,
+        cfg: Any,
+        blk: CardanoBlock,
+        st: Any,
+    ) -> LedgerResult[Any] | object: ...
+
+
+_ERA_LEDGER_OVERRIDES: ContextVar[Mapping[CardanoEra, EraLedger]] = ContextVar(
+    "_ERA_LEDGER_OVERRIDES", default={}
+)
+"""Era ledgers installed by :func:`with_era_ledgers` (tests only), per context."""
+
+_REAL_ERA_LEDGERS: dict[CardanoEra, EraLedger] = {}
+"""The era ledgers of ``main``. Empty until plan module 4.25 registers the
+Shelley-based eras' ``ShelleyBlock`` instances (Conway first)."""
+
+
+@contextmanager
+def with_era_ledgers(ledgers: Mapping[CardanoEra, EraLedger]) -> Iterator[None]:
+    """Use ``ledgers`` for their eras inside the ``with`` block (this context only).
+
+    For tests: the reapply-only placeholder reaches the HFC only through
+    here, never through a live path (plan §2.4). A ``ContextVar``, so a
+    concurrent task or thread keeps its own dispatch.
+    """
+    token = _ERA_LEDGER_OVERRIDES.set({**_ERA_LEDGER_OVERRIDES.get(), **ledgers})
+    try:
+        yield
+    finally:
+        _ERA_LEDGER_OVERRIDES.reset(token)
+
+
+def era_ledger(era: CardanoEra) -> EraLedger:
+    """The :class:`EraLedger` of ``era``: an installed one, else the real one.
+
+    Byron's ledger is DEFER-LOW (``ByronBlockNotSupported``); a Shelley-based
+    era without registered rules raises ``NotImplementedError`` naming plan
+    module 4.25, the owner of the ``ShelleyBlock`` ledger glue.
+    """
+    found = _ERA_LEDGER_OVERRIDES.get().get(era) or _REAL_ERA_LEDGERS.get(era)
+    if found is not None:
+        return found
+    if era == CardanoEra.BYRON:
+        raise ByronBlockNotSupported("ledger (Byron applyChainTick/applyBlockLedgerResult)")
+    raise NotImplementedError(
+        f"the {era.name} ledger (IsLedger/ApplyBlock of ShelleyBlock) lands in "
+        "m7.4.25-shelley-ledger-glue"
+    )
+
+
+def _complete_ledger_config(partial_cfg: Any, ei: EpochInfo) -> Any:
+    from vibe.cardano.consensus.hardfork.combinator.basics import complete_ledger_config
+
+    return complete_ledger_config(partial_cfg, ei)
+
+
+def _tick_one(
+    ei: EpochInfo,
+    slot: int,
+    evs: ComputeLedgerEvents,
+    era: CardanoEra,
+    partial_cfg: Any,
+    st: Any,
+) -> LedgerResult[Any]:
+    """``tickOne``: the era's ``applyChainTickLedgerResult`` with its completed config.
+
+    Ledger-table diffs (``prependDiffs``, ``forgetLedgerTables``) are the
+    LedgerDB's concern (plan module 6.3).
+
+    Haskell: ``tickOne`` (Ledger.hs:216-238).
+    """
+    res = era_ledger(era).apply_chain_tick_ledger_result(
+        evs, _complete_ledger_config(partial_cfg, ei), slot, st
+    )
+    return LedgerResult(_inject_events(era, res), res.lr_result)
+
+
 def apply_chain_tick(
     evs: ComputeLedgerEvents, cfg: HardForkLedgerConfig, slot: int, st: HardForkLedgerState
-) -> TickedHardForkLedgerState:
+) -> LedgerResult[TickedHardForkLedgerState]:
     """``applyChainTickLedgerResult``: ``extendToSlot``, then tick the current era.
+
+    The telescope first crosses every boundary at or before ``slot``
+    (:func:`~vibe.cardano.consensus.hardfork.combinator.state.extend_to_slot`),
+    then the (new) current era is ticked with its config completed by the
+    ``EpochInfo`` of the **unextended** state (``epochInfoLedger cfg st``),
+    exactly as Haskell binds ``ei``. The ``TransitionInfo`` bundled with the
+    ticked state is ``mostRecentTransitionInfo`` of the **extended** state
+    (Ledger.hs:177-205 explains why). Events are tagged with the era.
 
     Haskell: ``IsLedger LedgerState (HardForkBlock xs)``
     ``applyChainTickLedgerResult`` (Ledger.hs:168-209) and ``tickOne``
     (Ledger.hs:216-238).
     """
-    raise NotImplementedError("apply_chain_tick lands in m7.3.13-hfc-apply-ext-ledger")
+    ei = epoch_info_ledger(cfg, st)
+    extended = extend_to_slot(cfg, slot, st)
+    era = era_of_index(len(extended.past))
+    cur = extended.current
+    res = _tick_one(ei, slot, evs, era, cfg.per_era[era], cur.current_state)
+    return LedgerResult(
+        res.lr_events,
+        TickedHardForkLedgerState(
+            transition=most_recent_transition_info(cfg, extended),
+            per_era=HardForkState(extended.past, Current(cur.current_start, res.lr_result)),
+        ),
+    )
+
+
+_PRAOS_ERAS = frozenset({CardanoEra.BABBAGE, CardanoEra.CONWAY})
+
+
+def _era_protocol_ledger_view(era: CardanoEra, cfg: Any, st: Any) -> Any:
+    """The era's ``protocolLedgerView``; ``cfg`` is its completed ledger config.
+
+    Babbage and Conway: the Praos instance (plan module 3.11a). Shelley to
+    Alonzo: the TPraos instance (plan module 3.18, DEFER-LOW). Byron: DEFER-LOW.
+    """
+    if era in _PRAOS_ERAS:
+        from vibe.cardano.consensus.forecast import protocol_ledger_view as praos_view
+
+        return praos_view(cfg, st)
+    if era == CardanoEra.BYRON:
+        raise ByronBlockNotSupported("ledger view (Byron protocolLedgerView)")
+    raise NotImplementedError(
+        f"TPraos protocolLedgerView of {era.name} lands in m7.3.18-tpraos-validation"
+    )
+
+
+def protocol_ledger_view(cfg: HardForkLedgerConfig, st: TickedHardForkLedgerState) -> Any:
+    """The hard fork ``protocolLedgerView``: the current era's view, with the transition.
+
+    A ``HardForkLedgerView`` whose telescope has the ticked state's past
+    bounds and, as its current state, the era's ``protocolLedgerView`` under
+    the era config completed with ``epochInfoPrecomputedTransitionInfo`` of
+    the ticked telescope and its transition.
+
+    Haskell: ``LedgerSupportsProtocol (HardForkBlock xs)``, ``protocolLedgerView``
+    (Ledger.hs:448-473).
+    """
+    from vibe.cardano.consensus.hardfork.combinator.protocol import HardForkLedgerView
+
+    per_era = st.per_era
+    era = era_of_index(len(per_era.past))
+    ei = epoch_info_precomputed_transition_info(cfg.shape, st.transition, per_era)
+    view = _era_protocol_ledger_view(
+        era, _complete_ledger_config(cfg.per_era[era], ei), per_era.current.current_state
+    )
+    return HardForkLedgerView(
+        st.transition, HardForkState(per_era.past, Current(per_era.current.current_start, view))
+    )
 
 
 def _era_apply_block_ledger_result_with_validation(
@@ -193,16 +394,18 @@ def _era_apply_block_ledger_result_with_validation(
     ``cfg`` is ``completeLedgerConfig'' ei`` of the era's partial config
     (``distribLedgerConfig``). ``Except`` is a return value here, as in the
     ledger's ``apply_block_either``: a :class:`LedgerResult` is the ``Right``
-    (the era's new ledger state), anything else is the era's ``LedgerErr``.
-    Shelley-based eras: ``ApplyBlock LedgerState (ShelleyBlock proto era)``
-    (ouroboros-consensus-cardano Shelley/Ledger/Ledger.hs:586-628), plan module
-    4.25. Byron: DEFER-LOW.
+    (the era's new ledger state, its events tagged with the era), anything
+    else is the era's ``LedgerErr``. The era's instance is :func:`era_ledger`'s
+    (Shelley-based eras: plan module 4.25; Byron: DEFER-LOW).
+
+    Haskell: ``apply`` (Ledger.hs:298-314).
     """
-    if era == CardanoEra.BYRON:
-        raise ByronBlockNotSupported("block (Byron applyBlockLedgerResult)")
-    raise NotImplementedError(
-        "ApplyBlock of the Shelley-based era lands in m7.4.25-shelley-ledger-glue"
+    res = era_ledger(era).apply_block_ledger_result_with_validation(
+        policy, evs, _complete_ledger_config(partial_cfg, ei), blk, st
     )
+    if not isinstance(res, LedgerResult):
+        return res
+    return LedgerResult(_inject_events(era, res), res.lr_result)
 
 
 def apply_block_ledger_result_with_validation(

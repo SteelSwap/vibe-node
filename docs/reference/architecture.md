@@ -42,6 +42,30 @@ graph TD
 
 The registry is implemented (plan module 8.16). The node's start-up in `vibe.cardano.node.run` still starts its receive, serve and ChainSel threads directly as daemon threads; they move onto the registry in the runtime's thread section once plan module 2.8 has created it, and the NodeKernel record that holds the registry is plan module 8.18.
 
+## The Extended Ledger State and Block Application
+
+Haskell's LedgerDB stores, snapshots and rolls back one value per block, the
+`ExtLedgerState`: the hard fork ledger telescope, the `HeaderState` (tip plus
+the protocol telescope) and the `PerasState`. ChainSel applies a block to it
+with `tickThenApply` (`Ouroboros.Consensus.Ledger.Extended`), whose order is
+tick, ledger rules, header. vibe has the same value and the same functions
+(`vibe.cardano.consensus.ledger.extended`, module 3.13b):
+
+```mermaid
+graph LR
+    EXT["ExtLedgerState<br/>(ledger telescope, HeaderState, PerasState)"] --> TICK["apply_chain_tick<br/>HFC ledger tick, protocol_ledger_view,<br/>HFC protocol tick"]
+    TICK --> LED["HFC ledger: era match,<br/>era_ledger(era) rules"]
+    LED --> HDR["validate_header<br/>(envelope, HFC update)"]
+    HDR --> NEW["new ExtLedgerState"]
+    REG["era_ledger registry<br/>(empty until m7.4.25)"] -.-> LED
+```
+
+Haskell picks each era's ledger instance by type; vibe looks it up in the
+`era_ledger` registry of `consensus.hardfork.combinator.ledger`, which the
+ledger glue (module 4.25) fills. Until then the library runs only in tests,
+over a reapply-only placeholder, and nothing on a live path calls it before the
+ChainDB cutover (module 6.9).
+
 ## Design Principles
 
 - **Correctness first.** The Haskell node is the oracle. If we disagree, we're wrong.

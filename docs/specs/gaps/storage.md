@@ -744,11 +744,11 @@ A later way to close the reopen window, not done now: open the writer with `busy
 
 **Haskell does:** when a block's CRC does not match its secondary entry, or the entry is missing (the secondary index was lost, cut or corrupted, or the node crashed after writing the block and before writing its entry), `parseChunkFile` calls the block's integrity check (body hash and KES signature). A block that passes is kept and its entry rewritten; one that fails truncates the chunk. `GET_VERIFIED_BLOCK` runs the same check.
 
-**Delta:** the integrity check belongs to the ledger port (M7.3.8). Until it lands, `ImmutableDbArgs.check_integrity` defaults to `integrity_unavailable`, which rejects every block. A block whose CRC matches its entry is kept as in Haskell; a block without a matching entry is dropped with everything after it in the chunk, and `GET_VERIFIED_BLOCK` raises `CorruptBlockError`. The callable is injected, so M7.3.8 replaces the default without touching the ImmutableDB.
+**Delta:** the integrity check is `consensus.shelley.integrity.verify_block_integrity` (ported by M7.3.8c, checked on all 892 Shelley-based blocks of the preview fixture), but nothing passes it to the ImmutableDB yet: `ImmutableDbArgs.check_integrity` still defaults to `integrity_unavailable`, which rejects every block, until the ImmutableDB open (M7.2.2) wires the Cardano check. A block whose CRC matches its entry is kept as in Haskell; a block without a matching entry is dropped with everything after it in the chunk, and `GET_VERIFIED_BLOCK` raises `CorruptBlockError`. The callable is injected, so M7.3.8 replaces the default without touching the ImmutableDB.
 
 **Implications:** never keeps a block Haskell would reject, but after a power loss it can destroy on disk blocks Haskell keeps. A crash before the indices of block `i` leaves `i` blocks in the chunk where Haskell leaves `i + 1`. A crash during a `.secondary` append is worse: the torn last entry makes `readAllEntries` fail with `InvalidFileError`, validation treats the chunk as having no entries (`InvalidSecondaryIndex`), no block has a CRC to match, and the fail-closed check truncates the whole most recent chunk file to 0 bytes (the corpus's `drop-1-byte-secondary` case keeps 0 blocks); a deleted secondary index does the same, and a corrupted CRC field truncates the chunk at that entry's block. Under `VALIDATE_ALL_CHUNKS`, which the node uses after an unclean shutdown, losing or tearing chunk `k`'s secondary index empties chunk `k`, and validation then removes chunk `k` and every later chunk, because chunk `k + 1`'s first block does not follow the last block of chunk `k - 1` (`ChunkFileDoesntFit`, `Validation.hs:214-224, 420-431`). Haskell's real integrity check would have kept all of these blocks. The lost blocks are fetched again from peers, so the chain tip, not the block validity, is what differs, and only until resync, which after a `VALIDATE_ALL_CHUNKS` open can mean re-fetching everything after chunk `k`. The corpus checks the Haskell outcome with an oracle integrity check and the fail-closed outcome with the default.
 
-**Status:** temporary; removed by M7.3.8.
+**Status:** temporary; the check exists (M7.3.8c), removed when M7.2.2 (imm-validate-open) wires it.
 
 **Discovered during:** M7.2.2 (VNODE-449), ImmutableDB validate on open
 
@@ -917,11 +917,11 @@ A later way to close the reopen window, not done now: open the writer with `busy
 
 **Haskell does:** under `ValidateAll` (the policy after an unclean shutdown) every block's KES signature and body hash are checked while opening, and a failing block truncates its file (`BlockCorruptedErr`).
 
-**Delta:** `verify_block_integrity` belongs to consensus module M7.3.8 and is still a stub. `cardano_codec.cardano_check_integrity` raises `NotImplementedError` instead of accepting blocks it cannot check, so opening with `ValidateAll` or reading `GET_VERIFIED_BLOCK` stops with that error. The parser's `ValidateAll` path itself is ported and tested with a test integrity predicate.
+**Delta:** `verify_block_integrity` is ported (M7.3.8c), but `cardano_codec.cardano_check_integrity` does not call it yet: it raises `NotImplementedError` instead of accepting blocks it cannot check, so opening with `ValidateAll` or reading `GET_VERIFIED_BLOCK` stops with that error. The parser's `ValidateAll` path itself is ported and tested with a test integrity predicate.
 
 **Implications:** the node opens its VolatileDB with `NoValidation` and logs the `ValidateAll` policy after an unclean shutdown instead of applying it (`node/run.py` `_open_volatile_db`), so the check is skipped where Haskell runs it; torn and undecodable blocks are still truncated on every open. Failing closed means a missing check can never silently keep a corrupt block.
 
-**Status:** temporary; removed by M7.3.8.
+**Status:** temporary; the check exists (M7.3.8c), removed when the storage cutover (M7.2.7) wires `cardano_check_integrity` to it.
 
 **Discovered during:** M7.2.5 (VNODE-464), VolatileDB port
 
