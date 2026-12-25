@@ -15,7 +15,7 @@ Three kinds of evidence, at the cardano-node 11.2.4 pins:
    run through vibe's server loop and codec over a channel.
 3. The frozen LocalStateQuery session of a live 11.2.4 node
    (``tests/conformance/vectors/network/n2c_sessions.jsonl``, rows 0-10, tip
-   slot 1406, magic 42): the same bytes sent to vibe's server give
+   slot 1326, magic 42): the same bytes sent to vibe's server give
    Haskell's reply bytes.
 
 Hypothesis runs derandomized (deterministic for a seed, as Antithesis needs).
@@ -648,7 +648,7 @@ def test_live_session_replays_byte_for_byte() -> None:
     """Rows 0-10 sent to vibe's server give the 11.2.4 node's replies, byte for byte.
 
     The fixture's volatile tip is the capture's tip (``n2c_sessions.meta.json``:
-    slot 1406, block 75, hash ``159edd32…``) with the devnet's ``k = 5``, so
+    slot 1326, block 70, hash ``bc4ac93e…``) with the devnet's ``k = 5``, so
     the LedgerDB's anchor is five blocks back. Its Byron block config holds
     the capture devnet's start, which every Shelley era's config contradicts:
     the Cardano block answers ``GetSystemStart`` with the first era's value
@@ -658,7 +658,7 @@ def test_live_session_replays_byte_for_byte() -> None:
     assert [r["step"] for r in rows] == list(range(11))
     meta = json.loads(SESSIONS_META.read_text())["tip"]
     tip_hash = bytes.fromhex(meta["hash"])
-    assert (meta["slot"], meta["block"]) == (1406, 75)
+    assert (meta["slot"], meta["block"]) == (1326, 70)
 
     blocks: list[_Blk] = []
     prev: bytes | None = None
@@ -675,7 +675,7 @@ def test_live_session_replays_byte_for_byte() -> None:
     assert isinstance(db.validate(0, blocks), ValidateSuccessful)
     cdb = FakeChainDB([], codec=None, ledger_db=db.ldb)
 
-    start = SystemStart(datetime(2026, 12, 24, 9, 15, 7, tzinfo=UTC))
+    start = SystemStart(datetime(2026, 12, 25, 22, 44, 45, tzinfo=UTC))
     wrong = SystemStart(datetime(2026, 12, 22, 1, 4, 47, tzinfo=UTC))
     block_cfgs = (
         ByronBlockConfig(start, 42),

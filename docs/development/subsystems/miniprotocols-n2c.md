@@ -459,7 +459,8 @@ switch gives one rollback and then the new blocks.
 the `local-chain-sync` and `local-chain-sync-await` sessions (mini-protocol 5).
 `tests/conformance/test_n2c_session_vectors.py` replays them. It checks that every reply decodes with the N2C
 codec arguments and re-encodes exactly, that Haskell answers as above, and that the capture plan's bytes are what
-a Haskell client writes. The replay skips until the sessions are captured. m7.8.14b adds the byte differential of
+a Haskell client writes. The sessions were captured on the devnet on 2026-12-25 (11.2.4, `NodeToClientV_23`, tip
+slot 1326, block 70) and all nine tests pass on them. m7.8.14b adds the byte differential of
 vibe's server against the same chain. See the [gap entry](../../specs/gaps/miniprotocols_n2c.md).
 
 ## LocalStateQuery server (m7.8.12b)
@@ -528,7 +529,7 @@ The node still runs the pre-M7 server. The ChainDB cutover wires this one into t
   a permutation of `VolatileTip`, `ImmutableTip` and every block's `SpecificPoint`, and `checkOutcome` is applied
   verbatim. The ouroboros-network `prop_connect` (`LocalStateQuery/Test.hs:193-224`) runs the Examples client and
   server through vibe's loop and codec.
-- The same file replays rows 0-10 of the live 11.2.4 session (`n2c_sessions.jsonl`: tip slot 1406, block 75,
+- The same file replays rows 0-10 of the live 11.2.4 session (`n2c_sessions.jsonl`: tip slot 1326, block 70,
   `k = 5`), and every reply is the Haskell node's byte for byte: `8101` for each acquire, the `GetSystemStart` and
   `GetChainPoint` results, `820201` for the bogus point and `820200` for Origin. It also checks that every forker
   is closed after a re-acquire, a release, or a failed query.
