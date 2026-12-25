@@ -654,9 +654,23 @@ def get_point() -> BlockComponent[Point]:
 def get_serialised_block_with_point() -> BlockComponent[WithPoint[Any]]:
     """The raw block bytes with the block's point (BlockFetch and local chain-sync servers).
 
-    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getSerialisedBlockWithPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:768-771).
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getSerialisedBlockWithPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:768-771):
+    ``WithPoint <$> (Serialised <$> GetRawBlock) <*> getPoint``, with
+    ``getPoint = BlockPoint <$> GetSlot <*> GetHash`` (API.hs:765-766).
+    ``Serialised blk`` is the raw bytes themselves (m7.8.14a).
     """
-    raise NotImplementedError("needs the m7.2.0 BlockComponent contract (plan module 6.5)")
+    from vibe.cardano.network.block import Point as _Point
+    from vibe.cardano.storage.immutable_db.api import BlockComponent as _Component
+    from vibe.cardano.storage.immutable_db.api import GetApply, GetPure
+
+    block_point = GetApply(
+        GetApply(GetPure(lambda s: lambda h: _Point(slot=s, hash=h)), _Component.GET_SLOT),
+        _Component.GET_HASH,
+    )
+    return GetApply(
+        GetApply(GetPure(lambda raw: lambda p: WithPoint(raw, p)), _Component.GET_RAW_BLOCK),
+        block_point,
+    )
 
 
 def get_serialised_header_with_point() -> BlockComponent[WithPoint[Any]]:

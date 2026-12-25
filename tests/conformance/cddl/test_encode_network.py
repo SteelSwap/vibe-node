@@ -19,6 +19,7 @@ breadth from the other side.
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 import cbor2
 import pytest
@@ -32,7 +33,7 @@ from vibe.cardano.network import (
     local_chainsync,
     peersharing,
 )
-from vibe.cardano.network.block import ORIGIN, Point, Tip, encode_point, read_point
+from vibe.cardano.network.block import ORIGIN, TIP_GENESIS, Point, Tip, encode_point, read_point
 from vibe.cardano.network.blockfetch import codec as blockfetch
 from vibe.cardano.network.handshake import api as handshake_api
 from vibe.cardano.network.handshake import codec as handshake
@@ -48,6 +49,7 @@ from vibe.cardano.network.handshake.node_to_node_version import (
 )
 from vibe.cardano.network.handshake.node_to_node_versions import node_to_node_versions
 from vibe.cardano.network.node_to_client import versions as n2c_versions
+from vibe.cardano.network.node_to_client.local_chain_sync import server as lcs_server
 from vibe.cardano.network.node_to_client.local_state_query import codec as lsq_codec
 from vibe.cardano.network.node_to_client.local_state_query import type as lsq
 from vibe.cardano.network.node_to_client.local_tx_monitor import codec as ltm_codec
@@ -664,4 +666,73 @@ def test_block_fetch_codec_encoding_validates(
     """block-fetch.cddl accepts each message the m7.7.7c codec writes (Main.hs:166-204)."""
     data = encode()
     v = cddl.check(BF, data, rule, cardano_overrides(cddl.spec_text(BF)))
+    assert v.valid, f"{data.hex()} is not {rule}: {v.message[:1500]}"
+
+
+# ---------------------------------------------------------------------------
+# Local chain-sync server messages (m7.8.14a)
+# ---------------------------------------------------------------------------
+
+_N2C_GOLDEN = (
+    Path(__file__).resolve().parents[3]
+    / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano"
+)
+
+
+def _lcs_message(key: int, *fields: bytes) -> bytes:
+    """``encodeListLen (1 + n) <> encodeWord key <> fields`` (ChainSync/Codec.hs:106-139); the
+    fields are the N2C codec arguments' bytes.
+    """
+    e = Encoder(MIN_VERSION)
+    e.encode_list_len(1 + len(fields))
+    e.encode_word(key)
+    for f in fields:
+        e.encode_pre_encoded(f)
+    return e.result()
+
+
+def _lcs_cases() -> dict[str, tuple[str, Callable[[], bytes]]]:
+    args = lcs_server.N2C_CHAIN_SYNC_CODEC_ARGS
+    disk = _N2C_GOLDEN / "disk"
+    cases: dict[str, tuple[str, Callable[[], bytes]]] = {}
+    for era in ("Byron_regular", "Shelley", "Conway"):
+        block = (disk / f"Block_{era}").read_bytes()
+        cases[f"roll-forward-{era}"] = (
+            "msgRollForward",
+            lambda block=block: _lcs_message(2, args.encode_header(block), args.encode_tip(TIP)),
+        )
+    cases["roll-backward-origin"] = (
+        "msgRollBackward",
+        lambda: _lcs_message(3, args.encode_point(ORIGIN), args.encode_tip(TIP)),
+    )
+    cases["roll-backward-point"] = (
+        "msgRollBackward",
+        lambda: _lcs_message(3, args.encode_point(POINT), args.encode_tip(TIP)),
+    )
+    cases["intersect-found"] = (
+        "msgIntersectFound",
+        lambda: _lcs_message(5, args.encode_point(POINT), args.encode_tip(TIP)),
+    )
+    cases["intersect-not-found-genesis"] = (
+        "msgIntersectNotFound",
+        lambda: _lcs_message(6, args.encode_tip(TIP_GENESIS)),
+    )
+    cases["await-reply"] = ("msgAwaitReply", lambda: _lcs_message(1))
+    return cases
+
+
+_LCS_CASES = _lcs_cases()
+
+
+@pytest.mark.parametrize(("rule", "encode"), list(_LCS_CASES.values()), ids=list(_LCS_CASES))
+def test_local_chain_sync_server_messages_validate(
+    cddl: CddlOracle, rule: str, encode: Callable[[], bytes]
+) -> None:
+    """Every message the local chain-sync server sends, with the N2C codec arguments
+    (``tag 24`` of Haskell's disk ``Block_*`` goldens, the raw-hash point and tip;
+    NodeToClient.hs:201-208), is valid against its rule of chain-sync.cddl.
+    """
+    data = encode()
+    overrides = cardano_overrides(cddl.spec_text(CS))
+    v = cddl.check(CS, data, rule, overrides)
     assert v.valid, f"{data.hex()} is not {rule}: {v.message[:1500]}"

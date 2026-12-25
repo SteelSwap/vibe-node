@@ -319,6 +319,74 @@ and re-encode exactly, alone and through the LocalStateQuery codec. The per-era 
 strict xfails: `NotImplementedError` for Shelley to Conway (m7.8.13), `UnsupportedEra` for Dijkstra, and a missing
 codec for `Result_Byron` (DEFER-LOW, M7.4.27, VNODE-584).
 
+## Local chain-sync server (m7.8.14a)
+
+N2C chain-sync is the node-to-node protocol with whole blocks instead of headers. Haskell has one chain-sync
+server, `chainSyncServerForFollower`, over a ChainDB follower; the N2C side only chooses the follower, the codec
+arguments and the per-connection bracket. Part a ports that N2C side as a library in
+`packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_chain_sync/server.py`. It is not wired into the
+N2C mux yet. The generic server, `chainSyncServerPeer` and the state-directed `codecChainSync` belong to m7.7.7, and
+this module does not copy them. Part b (m7.8.14b) builds `chainSyncBlocksServer` from them, registers it as
+mini-protocol 5 in place of the pre-M7 `network/local_chainsync.py` and `local_chainsync_protocol.py`, and deletes those.
+
+```mermaid
+sequenceDiagram
+  participant C as N2C client
+  participant S as chain-sync server (m7.7.7)
+  participant F as follower (m7.6.5)
+  participant DB as ImmutableDB / VolatileDB
+  Note over S,F: aChainSyncServer: private registry,<br/>SelectedChain follower of getSerialisedBlockWithPoint
+  C->>S: MsgRequestNext
+  S->>F: followerInstruction
+  F-->>S: RollBack Origin (FollowerInit)
+  S-->>C: MsgRollBackward Origin tip
+  C->>S: MsgFindIntersect [p, q, ...]
+  S->>F: followerForward
+  F-->>S: first point on the chain, or Nothing
+  S-->>C: MsgIntersectFound p tip / MsgIntersectNotFound tip
+  C->>S: MsgRequestNext
+  S->>F: followerInstruction
+  F->>DB: GetRawBlock
+  F-->>S: AddBlock (WithPoint bytes point)
+  S-->>C: MsgRollForward #6.24(bytes) tip
+  Note over S,F: at the tip: Nothing, MsgAwaitReply,<br/>then followerInstructionBlocking
+  Note over S,F: connection ends (any way): followerClose
+```
+
+| Piece (`network/node_to_client/local_chain_sync/server.py`) | Haskell counterpart (11.2.4 pins) |
+|---|---|
+| `chain_sync_block_server_follower(chain_db, registry)` | `chainSyncBlockServerFollower` (`MiniProtocol/ChainSync/Server.hs:54-59`): `newFollower chainDB registry SelectedChain getSerialisedBlockWithPoint` |
+| `encode_serialised_block`, `decode_serialised_block` | `encodeNodeToClient`/`decodeNodeToClient` at `Serialised (HardForkBlock xs)` = `Serialise.encode`/`decode` (`SerialiseNodeToClient.hs:351-356`; `Ouroboros/Network/Block.hs:495-504`) |
+| `N2C_CHAIN_SYNC_CODEC_ARGS` (`ChainSyncCodecArgs`, in `codecChainSync`'s argument order) | `cChainSyncCodec` of `defaultCodecs` (`Network/NodeToClient.hs:199-208`): the block, then `encodePoint`/`decodePoint` and `encodeTip`/`decodeTip` over the raw hash |
+| `a_chain_sync_server(chain_db, run_peer)` | `aChainSyncServer` (`Network/NodeToClient.hs:438-453`): `bracketWithPrivateRegistry` around the follower, `followerClose` on every exit |
+| `storage/chain_db/api.py` `get_serialised_block_with_point` (stub filled here) | `getSerialisedBlockWithPoint = WithPoint <$> (Serialised <$> GetRawBlock) <*> getPoint` (`ChainDB/API.hs:765-771`) |
+
+The block is never decoded: the payload is `tag 24` of the bytes the ChainDB holds, Byron blocks included (the note at
+`NodeToClient.hs:178-181`). These are the follower answers a session gets, as Haskell's server maps them to
+messages (`Server.hs:99-166`): the first `MsgRequestNext` of a connection is `MsgRollBackward Origin`, because a new
+follower is `FollowerInit`. An unknown intersection leaves the follower where it was. A known one makes the
+rollback to it the next instruction. At the tip, `MsgAwaitReply` is followed by the blocking update, and a fork
+switch gives one rollback and then the new blocks.
+
+**Evidence.** `packages/vibe-cardano/tests/network/node_to_client/test_local_chain_sync_server.py`:
+
+- The follower runs over the Haskell-written preview ImmutableDB chunks and a VolatileDB and in-memory chain made
+  of the next Haskell-written blocks. Every block arrives as exactly the bytes the 11.2.4 node wrote, read
+  independently from the secondary indexes.
+- A real fork of the Haskell-written VolatileDB file `blocks-6.dat` gives one rollback to the fork block, and then
+  the other branch.
+- The `SerialisedBlock_*` goldens (9 eras) are the payload for the example bytes. The N2C `Block_*` goldens
+  (8 eras) are the payload of the disk `Block_*` goldens.
+- The follower is closed when the peer returns, raises or is cancelled, and none is left after many connections.
+
+`tests/conformance/cddl/test_encode_network.py` validates each server message against `chain-sync.cddl`, with the
+`tag 24` disk-golden payloads. The live session runs on the devnet: `n2c_session_capture.py` now also records
+the `local-chain-sync` and `local-chain-sync-await` sessions (mini-protocol 5).
+`tests/conformance/test_n2c_session_vectors.py` replays them. It checks that every reply decodes with the N2C
+codec arguments and re-encodes exactly, that Haskell answers as above, and that the capture plan's bytes are what
+a Haskell client writes. The replay skips until the sessions are captured. m7.8.14b adds the byte differential of
+vibe's server against the same chain. See the [gap entry](../../specs/gaps/miniprotocols_n2c.md).
+
 ## Module Decomposition
 - Handshake (shared framework with N2N) and the N2C version
 - Local chain-sync
