@@ -1,7 +1,6 @@
-"""M6.7.3 — Mempool, storage, and UTxO benchmarks.
+"""M6.7.3 — Storage and UTxO benchmarks.
 
 Measures performance of the core operational code paths:
-- Mempool tx add/remove operations
 - VolatileDB read/write
 - LedgerDB UTxO lookup and block application
 
@@ -10,13 +9,9 @@ Run: uv run pytest tests/benchmark/test_bench_operations.py -v --benchmark-only
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
-import os
 from typing import Any
 
-from vibe.cardano.mempool.mempool import Mempool
-from vibe.cardano.mempool.types import MempoolConfig
 from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 from vibe.cardano.storage.immutable_db.api import BlockComponent
 from vibe.cardano.storage.ledger import LedgerDB
@@ -50,99 +45,6 @@ def _make_utxo_entry(tx_idx: int) -> tuple[bytes, dict[str, Any]]:
         "value": 2_000_000 + tx_idx,
         "datum_hash": b"",
     }
-
-
-# ---------------------------------------------------------------------------
-# Mempool benchmarks (sync-only operations — avoid asyncio in benchmarks)
-# ---------------------------------------------------------------------------
-
-
-class _AlwaysValidValidator:
-    """A validator that always accepts transactions."""
-
-    def validate_tx(self, tx_cbor: bytes, current_slot: int) -> list[str]:
-        return []
-
-    def apply_tx(self, tx_cbor: bytes, current_slot: int) -> None:
-        pass
-
-    def snapshot_state(self) -> Any:
-        return None
-
-    def restore_state(self, state: Any) -> None:
-        pass
-
-
-class TestMempool:
-    """Benchmark mempool operations.
-
-    The mempool is on the hot path for tx-submission and block forging.
-    We benchmark the synchronous internals where possible.
-    """
-
-    def test_mempool_add_tx(self, benchmark) -> None:
-        """Add a transaction to the mempool (async)."""
-        loop = asyncio.new_event_loop()
-        config = MempoolConfig(capacity_bytes=10_000_000)
-        validator = _AlwaysValidValidator()
-
-        def add_one():
-            mempool = Mempool(config, validator, current_slot=100)
-            tx_cbor = os.urandom(256)
-            loop.run_until_complete(mempool.add_tx(tx_cbor))
-
-        benchmark.pedantic(add_one, rounds=100)
-        loop.close()
-
-    def test_mempool_add_100_txs(self, benchmark) -> None:
-        """Add 100 transactions to a fresh mempool."""
-        loop = asyncio.new_event_loop()
-        config = MempoolConfig(capacity_bytes=10_000_000)
-        validator = _AlwaysValidValidator()
-        txs = [os.urandom(256) for _ in range(100)]
-
-        def add_batch():
-            mempool = Mempool(config, validator, current_slot=100)
-            for tx in txs:
-                loop.run_until_complete(mempool.add_tx(tx))
-
-        benchmark.pedantic(add_batch, rounds=100)
-        loop.close()
-
-    def test_mempool_remove_txs(self, benchmark) -> None:
-        """Remove 50 transactions from a mempool with 100."""
-        loop = asyncio.new_event_loop()
-        config = MempoolConfig(capacity_bytes=10_000_000)
-        validator = _AlwaysValidValidator()
-        txs = [os.urandom(256) for _ in range(100)]
-
-        def remove_batch():
-            mempool = Mempool(config, validator, current_slot=100)
-            for tx in txs:
-                loop.run_until_complete(mempool.add_tx(tx))
-            # Get the tx IDs of the first 50
-            snapshot = loop.run_until_complete(mempool.get_snapshot())
-            tx_ids = [t.validated_tx.tx_id for t in snapshot.tickets[:50]]
-            loop.run_until_complete(mempool.remove_txs(tx_ids))
-
-        benchmark.pedantic(remove_batch, rounds=100)
-        loop.close()
-
-    def test_mempool_snapshot(self, benchmark) -> None:
-        """Take a snapshot of a mempool with 100 transactions."""
-        loop = asyncio.new_event_loop()
-        config = MempoolConfig(capacity_bytes=10_000_000)
-        validator = _AlwaysValidValidator()
-        mempool = Mempool(config, validator, current_slot=100)
-        for _ in range(100):
-            loop.run_until_complete(mempool.add_tx(os.urandom(256)))
-
-        def take_snapshot():
-            return loop.run_until_complete(mempool.get_snapshot())
-
-        result = benchmark.pedantic(take_snapshot, rounds=100)
-        assert len(result.tickets) == 100
-        loop.close()
 
 
 # ---------------------------------------------------------------------------

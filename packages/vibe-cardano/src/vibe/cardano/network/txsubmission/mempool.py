@@ -17,7 +17,10 @@ Haskell:
   ``Ouroboros.Network.TxSubmission.Inbound.V1`` (the 11.2.4 default inbound)
   (vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/TxSubmission/Inbound/V2/Types.hs).
 
-``STM m x`` reads are synchronous methods; ``m x`` actions are coroutines.
+``m x`` actions are coroutines. ``mempoolGetSnapshot`` is an ``STM`` read
+that the inbound runs in its own ``atomically``, and that read waits while a
+mempool writer holds the state, so it is a coroutine too (m7.8.7c): an
+implementation waits off the event loop. The snapshot's own methods are pure.
 """
 
 from __future__ import annotations
@@ -73,8 +76,12 @@ class TxSubmissionMempoolReader(Protocol[TxId, Tx, Idx]):
     Haskell: ``TxSubmissionMempoolReader txid tx idx m`` record (Reader.hs:11-27).
     """
 
-    def mempool_get_snapshot(self) -> MempoolSnapshot[TxId, Tx, Idx]:
-        """``mempoolGetSnapshot``: an atomic snapshot of the contents."""
+    async def mempool_get_snapshot(self) -> MempoolSnapshot[TxId, Tx, Idx]:
+        """``atomically mempoolGetSnapshot``: an atomic snapshot of the contents.
+
+        May wait (while the mempool's state is held), without blocking the
+        event loop.
+        """
         ...
 
     @property
@@ -119,8 +126,8 @@ class _MappedMempoolReader(Generic[TxId, Tx, Tx2, Idx]):
     f: Callable[[Tx], Tx2]
     rdr: TxSubmissionMempoolReader[TxId, Tx, Idx]
 
-    def mempool_get_snapshot(self) -> MempoolSnapshot[TxId, Tx2, Idx]:
-        return map_mempool_snapshot(self.f, self.rdr.mempool_get_snapshot())
+    async def mempool_get_snapshot(self) -> MempoolSnapshot[TxId, Tx2, Idx]:
+        return map_mempool_snapshot(self.f, await self.rdr.mempool_get_snapshot())
 
     @property
     def mempool_zero_idx(self) -> Idx:

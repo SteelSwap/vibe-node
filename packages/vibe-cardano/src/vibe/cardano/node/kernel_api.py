@@ -232,7 +232,7 @@ def to_consensus_mode(loe_and_gdd_config: Any) -> Any:
     raise NotImplementedError("to_consensus_mode: Genesis mode is NEW (plan §7.2)")
 
 
-def get_mempool_reader(mempool: Mempool, inst: Any) -> Any:
+def get_mempool_reader(mempool: Mempool, inst: Any, registry: Any) -> Any:
     """``getMempoolReader``: the mempool as TxSubmission's ``TxSubmissionMempoolReader``.
 
     ``mempoolZeroIdx = zeroTicketNo``; ``mempoolGetSnapshot`` maps
@@ -242,13 +242,17 @@ def get_mempool_reader(mempool: Mempool, inst: Any) -> Any:
     block's ``txForgetValidated``, ``txId`` and ``txWireSize``, the class
     constraints of the Haskell signature
     (``vibe.cardano.mempool.tx_submission.TxSubmissionInstances``).
+    ``registry`` (vibe-only, m7.8.7c) is the
+    ``vibe.core.resource_registry.ResourceRegistry`` a snapshot read that
+    has to wait (an add or a sync holds the state) waits in, off the event
+    loop, as for :func:`get_mempool_writer`.
 
-    Haskell: NodeKernel.hs:576-609. Implemented by m7.8.7b in
+    Haskell: NodeKernel.hs:576-609. Implemented by m7.8.7b and m7.8.7c in
     ``vibe.cardano.mempool.tx_submission.MempoolReader``.
     """
     from vibe.cardano.mempool.tx_submission import MempoolReader
 
-    return MempoolReader(mempool, inst)
+    return MempoolReader(mempool, inst, registry)
 
 
 def get_mempool_writer(mempool: Mempool, inst: Any, registry: Any) -> Any:

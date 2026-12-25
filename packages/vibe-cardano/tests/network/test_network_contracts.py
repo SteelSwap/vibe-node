@@ -26,6 +26,7 @@ A missing ``vendor/ouroboros-network`` checkout is an error, not a skip
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import re
 from pathlib import Path
@@ -505,12 +506,12 @@ def test_map_mempool_snapshot_replaces_only_lookup_tx():
     class Reader:
         mempool_zero_idx = 0
 
-        def mempool_get_snapshot(self) -> Snap:
+        async def mempool_get_snapshot(self) -> Snap:
             return Snap()
 
     rdr = mempool.map_tx_submission_mempool_reader(len, Reader())
     assert rdr.mempool_zero_idx == 0
-    snap = rdr.mempool_get_snapshot()
+    snap = asyncio.run(rdr.mempool_get_snapshot())
     assert snap.mempool_tx_ids_after(0) == [("t1", 1, 10)]
     assert snap.mempool_lookup_tx(1) == 3 and snap.mempool_lookup_tx(2) is None
     assert snap.mempool_has_tx("t1") and not snap.mempool_has_tx("t2")
