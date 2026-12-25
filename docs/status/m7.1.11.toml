@@ -1,0 +1,17 @@
+module = "m7.1.11"
+vnode = "VNODE-526"
+state = "verified"
+closes = ["SER-10", "PLU-M3"]
+summary = "Conway transactions decoded as the 11.2.4 node decodes them. Design D-I1: the decoder is the pycardano fork's Tx.from_cbor at the decoder's version, and ledger/eras/conway/tx.py and tx_body.py are Haskell-named views over the facade value. They add what the fork lacks, all over the original bytes (SER-10): tx_id (txIdTx), size (sizeAlonzoTxF: three items, no flag), aux_data_hash (hashTxAuxData), to_cbor (toCBORForMempoolSubmission, the flag always written), is_valid. The typed body ConwayTxBodyRaw takes keys 4, 19 and 20 from M7.1.9's decoders with the fieldGuarded non-empty checks and the OSet rule, and outputs as M7.1.8's SizedTxOut. Failures are DecoderErrorDeserialiseFailure inside the input. The Conway GenTx/GenTxId payload decoders are exported for M7.1.13. PLU-M3: the fork's check_plutus_data agrees with the oracle on every Data probe in all four places a transaction holds data. Checked against Haskell: 1738 rows the pinned 11.2.4 ledger oracle answered (320 probes, 8 of them from the wave I review, 1000 seeded Hypothesis mutations of 51 Haskell-written transactions, the 418 preview transactions of chunks 30380-30382), with the same verdict, TxId, re-encoding, size and auxiliary-data hash. At the current fork pin 53 rows are strict xfails, each a fork defect: a null under an optional map key (8, the wave I review; fixed on fork branch m7.1.8-multiasset-compact-bound), deep Plutus data and cbor2's reference tags (fixed on fork branch m7.1.11-data-nesting-depth), tag 55799 and indefinite bytes (fork main), and 6 native-script rows held off to M7.1.10b. With the fork branch all 1730 build rows agree; the review's 8 null-key rows also need fork branch m7.1.8-multiasset-compact-bound (c277475). Also checked: the fork's 1500 frozen verdicts (400 accepted and 923 refused Conway rows agree, with TxIds), M7.1.6's 127 Conway rows wrapped in a transaction, the Conway tx.cbor golden and the CDDL check (their strict xfails removed), the apply-tx vector TxIds (SER-10 and LTX-3 xfails removed), the GenTx_Conway golden's TxId equal to GenTxId_Conway, and six mutants of the original-bytes rules. Live call sites (M7.6, M7.8.7, M7.8.9, M7.8.10) switch later. Devnet verification pending."
+
+[[evidence]]
+label = "oracle differential (1738 rows: probes, mutations, preview txs), the fork's 1500 verdicts, M7.1.6 rows in a transaction, the GenTx golden, the typed body and the mutants"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py"
+
+[[evidence]]
+label = "the frozen 11.2.4 ledger oracle answers (image sha256:04ad95cf), regenerated with python -m vibe.tools.oracle.conway_tx_vectors"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/golden/conway_tx.oracle.jsonl"
+
+[[evidence]]
+label = "the fork fixes for deep Plutus data and cbor2's reference tags (branch m7.1.11-data-nesting-depth)"
+url = "https://github.com/theeldermillenial/pycardano/tree/m7.1.11-data-nesting-depth"

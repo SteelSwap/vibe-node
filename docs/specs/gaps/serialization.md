@@ -1141,6 +1141,92 @@ Held for later, each with its owner:
 
 ---
 
+## Serialization — the pycardano fork refuses deep Plutus data and takes tags cbor2 resolves itself
+
+**Spec reference:** plutus-core `decodeData` (`PlutusCore/Data.hs`), reached from cardano-ledger-core `makeBinaryData` and the `Data` decoder (`vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Plutus/Data.hs:99-103, 220-239`); cardano-ledger-binary `decodeSetLikeEnforceNoDuplicates` and `allowTag setTag` (`Decoding/Decoder.hs`); RFC 8949 section 3.4 (tags 25, 28, 29, 256 and 55799 are registered extensions, not core CBOR).
+
+**Era:** Alonzo to Conway (data); every era (tags)
+
+**Spec says:** the CDDL `plutus_data` has no depth bound. A tag is part of the value it wraps: a field that expects a set takes `258(...)` or a plain array.
+
+**Haskell does:**
+
+- Decodes Plutus data at any depth. cborg has no nesting limit. The 11.2.4 oracle accepts a Conway transaction whose inline datum, witness datum or redeemer (list or map form) is a list, a constructor, a map or an extended constructor nested 1000 deep, and a list nested 15,000 deep.
+- Knows no meaning for tags 25, 28, 29, 256 or 55799. No ledger decoder skips a tag, so each one is refused where a ledger value starts. For example, `256(258([...]))` as the inputs gives `Expecteg tag 258 but got tag 256`, and `28(1)` as the fee gives `expected word`. The oracle refuses all 30 probe rows: five tags around the inputs, fee, body, witnesses, auxiliary data and the whole transaction.
+
+**Delta:**
+
+- The pinned fork (and fork main at 049db84) stops at cbor2's default `max_depth` of 400. Past that, `check_plutus_data` and `RawPlutusData.from_primitive` recurse past Python's limit.
+- cbor2 resolves 28/29 (shared values) and 256/25 (string references) itself and hands back the value without its tag, so the fork takes `256(258([...]))` for a set. The pinned fork also drops 55799; fork main (PR #19) already refuses it.
+
+**Implications:** both are validity disagreements. With the deep datum, vibe would refuse a transaction Haskell accepts, and so would refuse a block the Haskell node adopts. With the tags, vibe would accept a transaction Haskell refuses at decode. Fork branch `m7.1.11-data-nesting-depth` (3bc13de) bounds `max_depth` by the input length (every level takes a byte). It makes `check_plutus_data` and `_normalize` iterative: the verdicts, offsets and texts are unchanged on 14,591 generated items checked against the recursive version. It keeps the four reference tags as plain `CBORTag` values on both decode routes. With that branch all 1730 rows of `conway_tx.oracle.jsonl` agree. Until the repin, 39 rows of `test_conway_tx.py` are strict xfails in `tests/conformance/divergences/serialization.toml`. The branch fixes 29 of them: 21 deep-data rows and 8 reference-tag rows. Fork main (PR #19) already fixes the other 10: 4 tag-55799 rows and 6 indefinite-bytes rows. Re-encoding very deep data still recurses (cbor2's encoder). vibe never re-encodes: it hashes and sends the original bytes.
+
+**Status:** open. Fork branch pushed, PR not opened. The repin is owned by VNODE-686 (M7.1.4d).
+
+**Discovered during:** M7.1.11 conway-tx (VNODE-526), the PLU-M3 check of the fork's `check_plutus_data` against the 11.2.4 oracle, and its seeded mutation corpus.
+
+---
+
+## Serialization — the pycardano fork's `NativeScript` takes out-of-range integers and stops at deep nesting
+
+**Spec reference:** Allegra CDDL `native_script` (`int` for `script_n_of_k`, `slot_no = uint .size 8`); Haskell: `Timelock` `DecCBOR` (`vendor/cardano-ledger/eras/allegra/impl/src/Cardano/Ledger/Allegra/Scripts.hs`), with `decodeInt` and `SlotNo`'s `decodeWord64`.
+
+**Era:** Allegra to Conway
+
+**Spec says:** the `n` of `RequireMOf` is an `int`, and a validity-interval slot is a 64-bit unsigned integer.
+
+**Haskell does:** refuses an `n` outside the `Int` range (2^63, -2^63-1 or any bignum: `expected int`) and a slot that is negative or a bignum (`expected word`). It decodes a script nested 2000 deep. This holds wherever a native script appears: in the witness set (key 1), in auxiliary data and in a reference script (`script_ref`, wrapped as `Script: DecoderErrorDeserialiseFailure ...`).
+
+**Delta:** `decode_conway_tx` takes the witness set, the auxiliary data and the outputs from the pycardano fork (design D-I1). The fork's `NativeScript` accepts the five out-of-range rows of m7.1.6's oracle file, in all three places (probed against the oracle). It also recurses past Python's limit on the 2000-deep script. vibe's own `dec_timelock` (m7.1.6) gives Haskell's verdict on all of them, but nothing in the transaction decoder calls it yet.
+
+**Implications:** validity disagreements, outside m7.1.11: vibe would accept a transaction Haskell refuses, and refuse one it accepts. The 6 rows are strict xfails owned by `m7.1.10-txwits-script-integrity`.
+
+**Status:** open. Held off to M7.1.10b (the witness-set decoder, VNODE-519): it either wires `dec_timelock` in or has the fork lane fix `NativeScript`. The auxiliary-data and reference-script cases come with it. See the S1/S3/S5 held-off table.
+
+**Discovered during:** M7.1.11 conway-tx (VNODE-526), m7.1.6's rows wrapped in a transaction.
+
+---
+
+## Serialization — Conway transaction decode failures: same verdict, the offset and text are the fork's
+
+**Spec reference:** none (failure offsets and texts are not specified). Haskell: `DecoderErrorDeserialiseFailure "Tx" (DeserialiseFailure offset text)` from `decodeFullAnnotator`.
+
+**Era:** Conway
+
+**Spec says:** nothing.
+
+**Haskell does:** reports the offset at which cborg stopped inside the transaction, with the failing decoder's text (`Size mismatch when decoding Record AlonzoTx.`, `field outputs with key 1, not decoded.`, ...).
+
+**Delta:** `decode_conway_tx` decodes with the pycardano fork (D-I1), which tracks no offsets. A fork refusal is a `DecoderErrorDeserialiseFailure` at the transaction's start, with the fork's text. Failures in vibe's own body decoders (keys 4, 19 and 20, from m7.1.9) carry their absolute offsets.
+
+**Implications:** text only. The verdict agrees on every row the fork decodes as Haskell does: 1730 oracle rows and the fork's 1323 Conway verdicts. A decode failure on N2C local tx-submission closes the connection with no `MsgRejectTx`, so the offset reaches traces only.
+
+**Status:** kept, documented here. Held for the pycardano fork lane (VNODE-686 comment), as for the TxOut entry above.
+
+**Discovered during:** M7.1.11 conway-tx (VNODE-526)
+
+---
+
+## Serialization — a Conway transaction with no inputs or no outputs decodes
+
+**Spec reference:** Conway CDDL `transaction_body` (`0 : set<transaction_input>`, `1 : [* transaction_output]`); Haskell `ConwayTxBodyRaw` `DecCBOR` (`vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/TxBody.hs:182-291`).
+
+**Era:** Conway
+
+**Spec says:** the body has inputs and outputs (`set` may be empty in the CDDL).
+
+**Haskell does:** decodes an empty input set and an empty output list (keys 0 and 1 are required, not `fieldGuarded`). The UTXO rule refuses the transaction later (`InputSetEmptyUTxO`). The 11.2.4 oracle accepts both probes at decode.
+
+**Delta:** none. vibe decodes them too, and the rules (not the decoder) must refuse them.
+
+**Implications:** no verdict change. The empty-input refusal is the UTXO rule's.
+
+**Status:** matches Haskell, recorded because the M7.1.11 brief's probe list expected a decode refusal.
+
+**Discovered during:** M7.1.11 conway-tx (VNODE-526)
+
+---
+
 ## Serialization — the script integrity hash is over the witness set's original redeemer and datum bytes
 
 **Spec reference:** Alonzo ledger specification, `hashScriptIntegrity` (the hash of the redeemers, the datums and the language views); Conway CDDL, the comment on `script_data_hash` (`vendor/cardano-ledger/eras/conway/impl/cddl/data/conway.cddl:550-613`).

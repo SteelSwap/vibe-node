@@ -277,7 +277,7 @@ The leaves are shared with the governance state codecs: `_wire.py`'s anchor, vot
 m7.4.1's `UnitInterval`, `Url` and `ProtVer` codecs, m7.1.4's credential and account
 address decoders. Set and map order, and the duplicate rules, are
 `decodeSetLikeEnforceNoDuplicates`/`decodeMapLikeEnforceNoDuplicates` at version 9 and
-later. The body's non-empty guards and the `OSet` for keys 4 and 20 belong to m7.1.11.
+later. The body's non-empty guards and the `OSet` for keys 4 and 20 are m7.1.11's `decode_body_field`.
 
 Checked by `packages/vibe-cardano/tests/ledger/eras/conway/test_certs_governance.py`
 against `packages/vibe-cardano/tests/ledger/golden/certs_governance.oracle.jsonl`, which
@@ -300,6 +300,54 @@ the pinned 11.2.4 ledger oracle wrote (`python -m vibe.tools.oracle.certs_govern
   check, the 128-byte `Url` bound, a 32-byte pool metadata hash, duplicate map keys,
   `DRep` tag 4, the voter tag 5 refusal, the empty inner vote map, the hard-fork
   version bound) each fail the rows they must fail.
+
+### Conway transactions (m7.1.11)
+
+A Conway transaction is decoded by the pycardano fork's `Tx.from_cbor` at the decoder's
+version (design D-I1). `ledger/eras/conway/tx.py` and `tx_body.py` are views over that
+facade value, named as Haskell names them. They add what the fork lacks.
+
+| vibe | Haskell counterpart (cardano-ledger at the 11.2.4 pin) |
+|---|---|
+| `decode_conway_tx`, `ConwayTx` | `DecCBOR (AlonzoTx era)`, 3 or 4 items, the flag optional (`Alonzo/Tx.hs:577-604`); `MkConwayTx` (`Conway/Tx.hs:64-67, 152-153`) |
+| `ConwayTx.tx_id`, `ConwayTxBody.tx_id` | `txIdTx`/`txIdTxBody`: Blake2b-256 of the body's `originalBytes` (`Core.hs:671-675`) |
+| `ConwayTx.size` | `sizeAlonzoTxF`, the size of `toCBORForSizeComputation`: a 3-item list without the flag (`Alonzo/Tx.hs:377-385, 485-496`; `Conway/Tx.hs:88`) |
+| `ConwayTx.aux_data_hash` | `hashTxAuxData` over the original bytes (`Core.hs:506-507`) |
+| `ConwayTx.to_cbor` | `toCBORForMempoolSubmission`: always 4 items, the flag included (`Alonzo/Tx.hs:530-566`) |
+| `conway_tx_body_view`, `ConwayTxBodyRaw` | `DecCBOR ConwayTxBodyRaw` (`Conway/TxBody.hs:182-291`): keys 4, 19 and 20 through m7.1.9's decoders with the `fieldGuarded` non-empty checks and the `OSet` keep-first rule; outputs as m7.1.8's `SizedTxOut`; absent fields as `basicConwayTxBodyRaw` |
+| `decode_conway_gen_tx_payload`, `decode_conway_gen_tx_id_payload` | the Conway `GenTx`/`GenTxId` payloads (`mkShelleyTx`: the tag-24 bytes decoded in full at `eraProtVerLow`); m7.1.13 registers them in its `GenTx` codecs |
+
+The bytes handed to the fork are found with `CborReader.skip_well_formed` (RFC 8949
+well-formedness only, folded into m7.1.1's reader). `skip_term` follows cborg's
+`decodeTerm`. That rule set refuses a bignum over indefinite byte chunks, which
+plutus-core's `decodeData` accepts, so the oracle rows with such a datum showed the
+difference.
+
+Checked by `packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py` against
+`packages/vibe-cardano/tests/ledger/golden/conway_tx.oracle.jsonl`, which the pinned
+11.2.4 ledger oracle wrote (`python -m vibe.tools.oracle.conway_tx_vectors`; `--check`
+regenerates identically):
+
+- **Probes:** 320 encodings, all at version 9. They cover the review's probe list, the
+  transaction forms, `PlutusCore.Data` rules in the four places a transaction holds
+  data (inline datum, witness datum, redeemer list and map; PLU-M3), the witness set and
+  auxiliary data, and five tags around six ledger values. The wave I review added 8: a
+  null under an optional body, collateral-return or auxiliary-data key.
+- **Mutations:** 1000 distinct mutations of 51 Haskell-written transactions, drawn by
+  Hypothesis from a fixed seed. Byte edits, tx-level edits and body-key edits.
+- **Preview:** the 418 Conway transactions of the preview chunks 30380-30382.
+
+Every accepted row has Haskell's TxId, re-encoding, `sizeTxF` and auxiliary-data hash,
+and every refused row is refused. At the fork pin 53 rows are strict xfails, each one a
+fork defect ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-refuses-deep-plutus-data-and-takes-tags-cbor2-resolves-itself);
+the review's 8 null-key rows: [gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-read-a-null-under-an-optional-map-key-as-an-absent-field)).
+On fork branch `m7.1.11-data-nesting-depth` all 1730 build rows agree; the 8 review
+rows need `m7.1.8-multiasset-compact-bound` (c277475). Also checked: the
+fork's 1500 frozen verdicts (400 accepted and 923 refused Conway rows agree, with
+TxIds; 177 pre-Conway rows are M7.1.15's), m7.1.6's 127 Conway rows (of its 151) wrapped in a transaction,
+the Conway `GenTx` golden whose TxId is `GenTxId_Conway`, the typed body of the
+`tx.cbor` golden (19 certificates, 3 voters, 7 proposals), and six mutants of the
+original-bytes rules.
 
 ### The legacy codec
 
@@ -340,9 +388,11 @@ Work in this lane that is known but held, as of 2026-12-24. Every row names the 
 | `Term`-keyed maps with a NaN key ([gap](../../specs/gaps/serialization.md#serialization-a-term-keyed-map-with-a-nan-key-order-and-duplicates-differ-from-datamaps-tree)) | no ledger decoder uses `Term` keys | VNODE-685, Todo (low) | a codec folds over or re-encodes a `Term`-keyed map |
 | The oracle half of `test_term_ord.py` (`map_term`, `set_term`) | the oracle op is written but not in a pinned image | no card for the image rebuild (see the [milestones](../milestones.md#split-parts-and-held-work-2026-12-24)) | a rebuilt, pinned ledger-oracle image |
 | `legacy_cbor`'s 64 MiB thread stacks and 256 MiB retry | the `Indefinite*` encoder hooks still recurse on the C stack | VNODE-553 (M7.1.14), comment on the card | 1.14 removes `legacy_cbor` |
-| 1.10b: `WitVKey`, bootstrap witnesses and the full witness-set decoder, with the LTX-3 strict xfail (`test_vibe_rejects_what_haskell_cannot_decode`: a 63-byte vkey signature must fail `WitVKey`'s fixed 64-byte decode, the shortened-signature class of the challenge) | needs the M7.1.4 core types | no card yet (on VNODE-519) | M7.1.4 merges; 1.10a (VNODE-682) goes first |
+| 1.10b: `WitVKey`, bootstrap witnesses and the full witness-set decoder. m7.1.11 deleted the LTX-3 strict xfail (`test_vibe_rejects_what_haskell_cannot_decode`): `decode_conway_tx` refuses the 63-byte signature through the fork's `WitVKey`. 1.10b also takes the native-script rows: the fork's `NativeScript` takes an out-of-range `RequireMOf` count or slot and stops at a 2000-deep script, in witnesses, auxiliary data and reference scripts, 6 strict xfails in `test_conway_tx.py` ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-forks-nativescript-takes-out-of-range-integers-and-stops-at-deep-nesting)) | needs the M7.1.4 core types | no card yet (on VNODE-519) | M7.1.4 merges; 1.10a (VNODE-682) goes first |
 | 1.12b: the Conway tx decode inside block bodies, the TxId gate, the full-preview-history header check (`test_full_preview_history`, skipped) and the three `Block_Conway` golden xfails | needs M7.1.11 and a preview ImmutableDB on the devnet host | no card yet (on VNODE-534) | M7.1.11 (VNODE-526) merges, and the preview data is there |
-| Conway tx (3 strict xfails: the `tx.cbor` golden, the CDDL check and the apply-tx vector TxIds) and GenTx codecs (20 golden xfails) | need M7.1.8 to M7.1.10, then 1.11 | VNODE-526 (M7.1.11), VNODE-543 (M7.1.13), Todo | their dependencies merge |
+| GenTx codecs (20 golden xfails). m7.1.11 cleared the three Conway tx xfails (the `tx.cbor` golden, the CDDL check, the apply-tx vector TxIds) and exports the Conway payload decoders for 1.13 to register | needs 1.11 | VNODE-543 (M7.1.13), Todo | 1.11 merges |
+| 1.11: tx verdicts the pinned fork gets wrong, 39 strict xfails in `serialization.toml`: Plutus data nested past 400 levels (21), tags 28 and 256 that cbor2 resolves itself (8), tag 55799 (4), indefinite-length bytes (6) ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-refuses-deep-plutus-data-and-takes-tags-cbor2-resolves-itself)) | the fixes are in the fork: 55799 and indefinite bytes on fork main (PR #19); depth and reference tags on fork branch `m7.1.11-data-nesting-depth` (3bc13de), PR not opened | VNODE-686 (M7.1.4d repin) | the fork PR merges and vibe repins; the entries then XPASS and are deleted |
+| 1.11: a Conway tx decode failure is reported at the tx's start with the fork's text ([gap](../../specs/gaps/serialization.md#serialization-conway-transaction-decode-failures-same-verdict-the-offset-and-text-are-the-forks)) | text only, the verdicts agree | pycardano fork lane (VNODE-686 comment) | the fork's decoders carry offsets |
 | The other strict xfails that wait for S1 modules: m7.1.0b (2: the two Mithril `NewEpochState` typed gov-state checks). The m7.1.4 repin cleared the two genesis `initialFunds` bad-address start-ups and the `queryGovState` golden; m7.1.9 cleared the `queryProposals` and `queryRatifyState` goldens (its proposal decoders), so the two Mithril rows now wait on m7.1.0b alone; m7.1.8 deleted its CDB-16 row (the CBOR `TxOut` in a `UTxOState`) | their decoder is a stub on main (`DRepState`) | m7.1.0b has no `registry.toml` row yet | each module merges and deletes its rows in `tests/conformance/divergences/` |
 | 1.8: five output verdicts the pinned fork gets wrong, 21 oracle rows and 40 strict xfails in `serialization.toml` (16 from the build, 24 from the wave I review: (d) a null under output key 2 or 3, fixed on the fork branch at c277475 ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-read-a-null-under-an-optional-map-key-as-an-absent-field)); (e) tag 24 over indefinite bytes in an inline datum or reference script, fixed by fork PR #19). (a) An asset name given as indefinite-length bytes. (b) A multi-asset map over `isMultiAssetSmallEnough` (`44*assets + 28*policies > 65535`, Mary `Value.hs:331-341, 743-745`), in an output or in the mint; 1489 assets under one policy fit in a 16 KiB tx. (c) A PlutusV3 reference script in a Babbage output ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-has-no-multiasset-size-bound-and-takes-plutusv3-reference-scripts-in-babbage)) | the fixes are in the fork: (a) fork PR #19, merged; (b) and (c) fork branch `m7.1.8-multiasset-compact-bound`, whose PR is not opened yet | VNODE-686 (M7.1.4d repin) | the fork PR merges and vibe repins; the 40 entries then XPASS and are deleted |
 | 1.8: failure offsets inside an output. vibe reports the output's start and the fork's text; Haskell reports the offset where cborg stopped ([gap](../../specs/gaps/serialization.md#serialization-a-txout-decode-failure-is-reported-at-the-outputs-start-not-where-haskell-stopped)) | text only, the verdicts agree; the fork tracks no offsets | pycardano fork lane (VNODE-686 comment) | the fork's decoders carry offsets |
