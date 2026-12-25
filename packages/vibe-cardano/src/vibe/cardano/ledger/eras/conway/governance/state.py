@@ -23,6 +23,7 @@ Forward references (named in annotations only, never imported): ``ConwayPParams`
 
 from __future__ import annotations
 
+import dataclasses
 import enum
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -33,21 +34,30 @@ from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.credential import Credential
 from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.core.state.governance import (
+    DefinitePParamsUpdate,
     FuturePParams,
+    NoPParamsUpdate,
+    PotentialPParamsUpdate,
     decode_future_pparams,
     encode_future_pparams,
 )
 from vibe.cardano.ledger.eras.conway.governance.enact import EnactState
-from vibe.cardano.ledger.eras.conway.governance.procedures import Constitution
+from vibe.cardano.ledger.eras.conway.governance.procedures import (
+    Constitution,
+    HardForkInitiation,
+    ParameterChange,
+)
 from vibe.cardano.ledger.eras.conway.governance.proposals import (
     Proposals,
     decode_proposals_share,
     encode_proposals,
+    proposals_actions,
     to_prev_gov_action_ids,
 )
 
 if TYPE_CHECKING:
     from vibe.cardano.ledger.core.coin import CompactCoin
+    from vibe.cardano.ledger.core.state.cert_state import Obligations
     from vibe.cardano.ledger.core.state.stake_pool import StakePoolState
     from vibe.cardano.ledger.eras.conway.governance.enact import RatifyState
     from vibe.cardano.ledger.eras.conway.tx_cert import DRep
@@ -88,6 +98,10 @@ class ConwayGovState:
     ``cgs_drep_pulsing_state`` is serialized in its completed form (Haskell forces the
     pulser before encoding).
 
+    It is the ``EraGov ConwayEra`` instance (Governance.hs:409-424): the three pparams
+    lenses are the properties below, and :meth:`obligation_gov_state` holds the proposal
+    deposits, so ``next_epoch_pparams`` and ``total_obligation`` take it.
+
     Haskell: Cardano.Ledger.Conway.Governance.ConwayGovState
     (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:246-263,
     codec :341-373).
@@ -100,6 +114,41 @@ class ConwayGovState:
     cgs_prev_pparams: ConwayPParams
     cgs_future_pparams: FuturePParams
     cgs_drep_pulsing_state: DRepPulsingState
+
+    @property
+    def cur_pparams(self) -> ConwayPParams:
+        """``curPParamsGovStateL = cgsCurPParamsL`` (Governance.hs:412)."""
+        return self.cgs_cur_pparams
+
+    @property
+    def prev_pparams(self) -> ConwayPParams:
+        """``prevPParamsGovStateL = cgsPrevPParamsL`` (Governance.hs:414)."""
+        return self.cgs_prev_pparams
+
+    @property
+    def future_pparams(self) -> FuturePParams:
+        """``futurePParamsGovStateL = cgsFuturePParamsL`` (Governance.hs:416)."""
+        return self.cgs_future_pparams
+
+    def obligation_gov_state(self) -> Obligations:
+        """The proposal deposits; the other three obligations are 0 (Governance.hs:418-424).
+
+        ``oblProposal = foldMap' gasDeposit (proposalsActions (st ^. cgsProposalsL))``:
+        an ``Integer`` ``Coin`` sum of every active action's ``pProcDeposit``.
+        """
+        from vibe.cardano.ledger.core.state.cert_state import Obligations
+
+        total = sum(
+            _coin_int(gas.gas_proposal_procedure.deposit)
+            for gas in proposals_actions(self.cgs_proposals)
+        )
+        z = Coin(0)
+        return Obligations(obl_stake=z, obl_pool=z, obl_drep=z, obl_proposal=Coin(total))
+
+
+def _coin_int(c: Coin | int) -> int:
+    # ``pProcDeposit`` is a Coin; the procedure wire type stores it as a plain int or Coin.
+    return c.un_coin if isinstance(c, Coin) else int(c)
 
 
 class DefaultVote(enum.IntEnum):
@@ -135,6 +184,50 @@ def conway_gov_state_drep_distr_g(gov_state: ConwayGovState) -> Mapping[DRep, Co
     from vibe.cardano.ledger.eras.conway.governance.drep_pulser import ps_drep_distr_g
 
     return ps_drep_distr_g(gov_state.cgs_drep_pulsing_state)
+
+
+def predict_future_pparams(gov_state: ConwayGovState) -> ConwayGovState:
+    """Re-predict next epoch's parameters from the DRep pulser, lazily.
+
+    A ``NoPParamsUpdate`` or ``DefinitePParamsUpdate`` (already solidified) is kept: the
+    state is returned as it is. Any ``PotentialPParamsUpdate`` is replaced by a lazy one
+    (:meth:`PotentialPParamsUpdate.lazy`) whose thunk is Haskell's ``newFuturePParams``:
+    ``rs = extractDRepPulsingState`` of this state's pulser, then
+    ``ensCurPParams (rsEnactState rs)`` if any of ``rsEnacted`` is a ``ParameterChange``
+    or a ``HardForkInitiation``, else ``Nothing``. Nothing is computed here: the thunk
+    runs when ``solidifyFuturePParams`` (TICK, two stability windows before the epoch
+    end) or the encoder reads it, so a pulser that is still running (``DRPulsing``) is
+    not finished, and RATIFY not run, on every tick.
+
+    Called by NEWEPOCH outside the boundary (NewEpoch.hs:166) and by
+    ``setFreshDRepPulsingState`` (Governance.hs:496-497).
+
+    Haskell: Cardano.Ledger.Conway.Governance.predictFuturePParams
+    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:300-327).
+    """
+    future = gov_state.cgs_future_pparams
+    if isinstance(future, (NoPParamsUpdate, DefinitePParamsUpdate)):
+        return gov_state
+    pulsing = gov_state.cgs_drep_pulsing_state
+
+    def new_future_pparams() -> ConwayPParams | None:
+        from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
+            extract_drep_pulsing_state,
+        )
+
+        ratify_state = extract_drep_pulsing_state(pulsing)
+        if any(_has_changes_to_pparams(gas) for gas in ratify_state.rs_enacted):
+            return ratify_state.rs_enact_state.ens_cur_pparams
+        return None
+
+    return dataclasses.replace(
+        gov_state, cgs_future_pparams=PotentialPParamsUpdate.lazy(new_future_pparams)
+    )
+
+
+def _has_changes_to_pparams(gas: Any) -> bool:
+    """``hasChangesToPParams`` (Governance.hs:323-327)."""
+    return isinstance(gas.gas_proposal_procedure.gov_action, (ParameterChange, HardForkInitiation))
 
 
 def mk_enact_state(gov_state: ConwayGovState) -> EnactState:

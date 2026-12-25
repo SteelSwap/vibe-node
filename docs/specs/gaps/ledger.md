@@ -2060,7 +2060,7 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 
 **Haskell does:** leaves some values unevaluated until they are needed, and spreads reward and DRep work over the epoch.
 
-**Delta:** vibe-node computes these values when they are needed or solidified (`ledger/core/state/governance.py`, `snapshots.py`). The pulsers are explicit, chunked state machines (modules 4.15 and 4.16; C5 approved chunked pulsing).
+**Delta:** vibe-node computes these values when they are needed or solidified (`snapshots.py`). `PotentialPParamsUpdate` is the exception: since M7.4.23a it is a memoised thunk as in Haskell (`ledger/core/state/governance.py`, `PotentialPParamsUpdate.lazy`), so `predict_future_pparams` (`eras/conway/governance/state.py`) does not finish the DRep pulser until the prediction is solidified or encoded. The pulsers are explicit, chunked state machines (modules 4.15 and 4.16; C5 approved chunked pulsing).
 
 **Implications:** the values are the same. The risk is eager code forcing something Haskell never forces (a crash on a value Haskell leaves unevaluated) or CPU spikes at the epoch boundary.
 

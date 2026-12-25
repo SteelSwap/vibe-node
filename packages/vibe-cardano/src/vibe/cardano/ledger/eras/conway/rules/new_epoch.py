@@ -10,13 +10,18 @@ into the set position, RUPD and MIR do not touch the snapshots, and
 previous boundary (ADR-7). Consensus reads ``nesPd`` as the ledger view's
 ``plvPoolDistr`` (M7.3.11b); forecasting beyond the tip is M7.4.24's.
 
-The rest of NEWEPOCH (``updateRewards``, the EPOCH rule, the DRep pulser outside the
-boundary) is M7.4.23's; it composes these two functions. Nothing on the live node's
-accept/reject path calls them before checkpoint C2.
+The rest of NEWEPOCH is M7.4.23a's: :func:`update_rewards` (the reward update ``es1``)
+and :func:`new_epoch_transition` (the rule itself: the DRep pulse and
+``predictFuturePParams`` outside the boundary; ``updateRewards``, EPOCH
+(``rules.epoch.epoch_transition``) and these two functions at it). **Status: those two
+are signatures only (step 0)** and raise ``NotImplementedError("m7.4.23a unit A/B")``
+until unit A fills them in. Nothing on the live node's accept/reject path calls this
+module before checkpoint C2.
 
 Haskell (cardano-ledger 8af7a3a9): ``Cardano.Ledger.Conway.Rules.NewEpoch.newEpochTransition``
-(vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/NewEpoch.hs:154-188;
-the ``pd'`` binding :178, the result record :180-188), and Shelley's
+(vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/NewEpoch.hs:133-188;
+the branch on ``eNo /= succ eL`` :161, the ``pd'`` binding :178, the result record
+:180-188), ``updateRewards`` (NewEpoch.hs:198-212), and Shelley's
 (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/NewEpoch.hs:169-194,
 the equivalence comment :170-185).
 """
@@ -24,12 +29,24 @@ the equivalence comment :170-185).
 from __future__ import annotations
 
 import dataclasses
+from typing import TYPE_CHECKING
 
 from vibe.cardano.ledger.core.base_types import BlocksMade
 from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
 from vibe.cardano.ledger.eras.shelley.ledger_state import EpochState, NewEpochState
 
-__all__ = ["new_epoch_boundary_state", "new_epoch_pool_distr"]
+if TYPE_CHECKING:
+    from vibe.cardano.ledger.core.base_types import Globals
+    from vibe.cardano.ledger.eras.shelley.reward_update import RewardUpdate
+
+__all__ = [
+    "new_epoch_boundary_state",
+    "new_epoch_pool_distr",
+    "new_epoch_transition",
+    "update_rewards",
+]
+
+_PENDING = "m7.4.23a unit A/B"
 
 
 def new_epoch_pool_distr(es0: EpochState) -> PoolDistr:
@@ -60,3 +77,33 @@ def new_epoch_boundary_state(
         nes_ru=None,
         nes_pd=new_epoch_pool_distr(es0),
     )
+
+
+def update_rewards(es: EpochState, e_no: int, ru: RewardUpdate) -> EpochState:
+    """Apply a complete reward update at the boundary into epoch ``e_no``.
+
+    ``fst (applyRUpdFiltered ru es)`` (``eras.shelley.incremental_stake``); the
+    ``assert`` that ``dt + dr + sumRewards + df`` is zero is compiled out of release
+    builds (the oracle is built with ``-asserts``) and is skipped. ``e_no`` only tags
+    Haskell's ``RestrainedRewards``/``TotalRewardEvent`` events, which are not state.
+
+    Haskell: Cardano.Ledger.Conway.Rules.NewEpoch.updateRewards (NewEpoch.hs:198-212).
+    """
+    raise NotImplementedError(_PENDING)
+
+
+def new_epoch_transition(globals_: Globals, nes: NewEpochState, e_no: int) -> NewEpochState:
+    """NEWEPOCH on ``nes`` with signal ``e_no`` (``epochInfoEpoch`` of the tick's slot).
+
+    If ``e_no != nes.nes_el + 1`` (any epoch other than the next, so a jump of two or
+    more takes this branch too): one ``pulseDRepPulsingState`` and
+    ``predictFuturePParams``, nothing else. Otherwise: ``es1`` is ``nesEs`` (``nesRu``
+    ``None``), :func:`update_rewards` of a ``Complete`` update, or, for ``Pulsing``,
+    ``NotImplementedError("m7.4.15b-rupd-pulser")`` before any state is touched; then
+    ``es2 = epoch_transition(globals_, es1, e_no)`` and
+    :func:`new_epoch_boundary_state` ``(nes, e_no, es0, es2)``. The input is not
+    modified.
+
+    Haskell: Cardano.Ledger.Conway.Rules.NewEpoch.newEpochTransition (NewEpoch.hs:133-188).
+    """
+    raise NotImplementedError(_PENDING)
