@@ -26,7 +26,8 @@
 #    keyless one (the forge guard of scripts/killcycle.sh); vibe dialled both
 #    Haskell nodes and both dialled vibe; no handshake failure on either side
 #    (vibe: "handshake outcome", "N2N handshake refused", "N2N handshake
-#    failed"; Haskell: a Handshake trace naming an error or a refusal); no
+#    failed"; Haskell: a Handshake trace naming an error or a refusal, from
+#    vibe's start on, since the captures' bad proposals come first); no
 #    Python traceback. Reconnects per peer are reported, not enforced.
 # 3. Reported, not enforced (M7.8.1b, VNODE-668, the optional C1 check):
 #    cardano-cli conway query tip on vibe-relay's N2C socket, and vibe's
@@ -91,6 +92,9 @@ T=("${C[@]}" --profile tests run --rm -T --no-deps --user "$(id -u):$(id -g)" -v
     tests/conformance/network_oracle/test_mux_teardown.py -p no:cacheprovider -raP \
     | tee "$OUT/test_mux_teardown.txt" || status=1
 
+# Haskell trace lines from here on are vibe's: the captures above send
+# deliberately bad proposals, which Haskell rightly refuses.
+VIBE_START="$(date -u +%Y-%m-%dT%H:%M:%S)"
 "${C[@]}" --profile vibe-relay up -d vibe-relay
 echo "running both ways for ${DURATION}s"
 deadline=$((SECONDS + DURATION))
@@ -117,13 +121,14 @@ for s in haskell-node-1 haskell-node-2; do
         "$("${C[@]}" ps -q "$s")" 2>/dev/null | tr -s ' ' ',')")
 done
 
-python3 - "$VLOG" "$HLOG" "$running" "${ips[@]}" <<'EOF' | tee "$OUT/summary.txt" || status=1
+python3 - "$VLOG" "$HLOG" "$running" "$VIBE_START" "${ips[@]}" <<'EOF' | tee "$OUT/summary.txt" || status=1
 import re, sys
 vlog = open(sys.argv[1], errors="replace").read()
 hlines = open(sys.argv[2], errors="replace").read().splitlines()
 running = sys.argv[3] == "true"
+vibe_start = sys.argv[4]
 hosts = {}
-for item in sys.argv[4:]:
+for item in sys.argv[5:]:
     name, _, addrs = item.partition("=")
     hosts[name] = [a for a in addrs.split(",") if a]
 outbound = {n: len(re.findall(rf"Peer {re.escape(n)}:3001 connecting", vlog)) for n in hosts}
@@ -132,10 +137,16 @@ inbound = {
     for n, addrs in hosts.items()
 }
 vibe_hs_fail = sum(vlog.count(x) for x in ("handshake outcome", "N2N handshake refused", "N2N handshake failed"))
+def _at(line):
+    m = re.search(r'"at":"([0-9T:-]{19})', line)
+    return m.group(1) if m else ""
 haskell_hs_fail = sum(
     1 for line in hlines
-    if "Handshake" in line and re.search(r"Error|Refuse|VersionMismatch|DecodeError", line)
+    if _at(line) >= vibe_start
+    and "Handshake" in line and re.search(r"Error|Refuse|VersionMismatch|DecodeError", line)
 )
+# Reported only: why vibe closed a connection it had dialled.
+closes = re.findall(r"Responder [^:]+:\d+: ([a-z-]+) error, closing the connection: (\w+)", vlog)
 forged_start = "Node started: receive, serve, forge and chainsel threads" in vlog
 keyless_start = "Node started: receive, serve and chainsel threads" in vlog
 tracebacks = vlog.count("Traceback (most recent call last)")
@@ -143,7 +154,8 @@ print(f"vibe-relay running at the end: {running}")
 print(f"startup line: keyless={keyless_start} forge={forged_start}")
 print(f"outbound dials per Haskell node (1 = no reconnect): {outbound}")
 print(f"inbound connections per Haskell node: {inbound}")
-print(f"handshake failures: vibe={vibe_hs_fail} haskell={haskell_hs_fail}")
+print(f"handshake failures: vibe={vibe_hs_fail} haskell={haskell_hs_fail} (Haskell counted from {vibe_start})")
+print(f"responder closes (reported only): {closes}")
 print(f"tracebacks: {tracebacks}")
 n2c = re.findall(r"N2C handshake accepted[^\n]*", vlog)
 print(f"N2C handshake accepted lines (reported only): {len(n2c)} {n2c[:1]}")

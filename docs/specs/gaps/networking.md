@@ -1383,7 +1383,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** an unexpected reply to an idle initiator is queued, not `UnexpectedIngress`.
 
-**Status:** the handshake half is repaired in M7.7.4b (VNODE-691); devnet verification pending. Both N2N entry points (`run_n2n_server` and `PeerManager._connect_peer`) run the handshake on the bearer (`network/handshake/server.py` `run_n2n_handshake_server`, `network/handshake/client.py` `run_n2n_handshake_client_on_bearer`) and build the mux only after an agreed version, so an SDU on protocol 0 is `UnknownMiniProtocol 0` (`handshake-after-handshake` in `tests/conformance/network_oracle/mux_peer.py`; `packages/vibe-cardano/tests/network/n2n/test_n2n_handshake_on_bearer.py`). The start modes are still open; they come with the protocol runner, M7.7.3 (VNODE-452).
+**Status:** the handshake half is repaired in M7.7.4b (VNODE-691) and verified on the devnet (2026-12-25: the 31 raw proposals match a live 11.2.4 node byte for byte, `tests/conformance/vectors/network/n2n_handshake.json`; both N2N directions with two 11.2.4 nodes for an hour with no handshake error; the mux-teardown recapture, `tests/conformance/network_oracle/vectors/mux_teardown.json`). Both N2N entry points (`run_n2n_server` and `PeerManager._connect_peer`) run the handshake on the bearer (`network/handshake/server.py` `run_n2n_handshake_server`, `network/handshake/client.py` `run_n2n_handshake_client_on_bearer`) and build the mux only after an agreed version, so an SDU on protocol 0 is `UnknownMiniProtocol 0` (`handshake-after-handshake` in `tests/conformance/network_oracle/mux_peer.py`; `packages/vibe-cardano/tests/network/n2n/test_n2n_handshake_on_bearer.py`). The start modes are still open; they come with the protocol runner, M7.7.3 (VNODE-452).
 
 **Discovered during:** M7.7.4a (VNODE-671).
 
@@ -1712,3 +1712,13 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Discovered during:** m7.7.10 (VNODE-547)
 
 ---
+
+## Networking — vibe starts N2N responders eagerly, so an idle duplex connection hits the chain-sync idle limit
+
+**Spec reference:** The network spec's inbound governor chapter (responders restart with the `StartOnDemand` strategy); ouroboros-network f4bf3dd0 `cardano-diffusion/lib/Cardano/Network/NodeToNode.hs:274-328` (every N2N responder is `StartOnDemand`, keep-alive `StartOnDemandAny`), `InboundGovernor.hs:882`.
+**Era:** All (network layer).
+**Spec says:** A responder mini-protocol starts when the multiplexer first sees ingress on it.
+**Haskell does:** The same. The responder's driver, and so its `timeLimitsChainSync` clock (`defaultChainSyncIdleTimeout = 3373 s`, `Configuration.hs:81`), starts only with the peer's first message. A duplex connection whose far side never starts its chain-sync client never times out on it.
+**Delta:** vibe starts its chain-sync responder when the connection comes up, so it waits in `StIdle` from the start. On the M7.7.4b devnet run (2026-12-25) both Haskell 11.2.4 nodes kept their own outbound connections to vibe for chain-sync and never ran a client on vibe's outbound connections. After 3373 s vibe closed both with `ExceededTimeLimit (StIdle)` and redialled one second later.
+**Implications:** No verdict changes (vibe redials at once, and the Haskell side never used that direction), but vibe churns every outbound connection about once an hour. Held off to the per-connection runner (M7.7.4c, VNODE-460): start every N2N responder on demand as Haskell does.
+**Discovered during:** M7.7.4b devnet verification (wave G captures), `infra/devnet/scripts/n2n_both_ways.sh`.

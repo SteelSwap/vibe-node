@@ -270,9 +270,14 @@ are frozen in `tests/conformance/vectors/network/n2n_ping.json` by
 a 5-field V16 entry included. The printed tables and errors show that Haskell
 decodes vibe's query reply, accept and refusal. `tests/conformance/test_n2n_ping_vectors.py`
 checks the file. What a Haskell server answers to the same and to malformed
-proposals is the devnet capture `capture_n2n_handshake.py`, which
-`tests/conformance/test_n2n_handshake_vectors.py` compares byte for byte once
-it has run.
+proposals is the devnet capture `capture_n2n_handshake.py`, frozen as
+`tests/conformance/vectors/network/n2n_handshake.json` (31 proposals, a live
+cardano-node 11.2.4, 2026-12-25). `tests/conformance/test_n2n_handshake_vectors.py`
+compares vibe's pure N2N server with it byte for byte, and every proposal
+matches: wrong magic, V16-only, malformed version data, the size limit and the
+10 s time limit included. On the same devnet run (`infra/devnet/scripts/n2n_both_ways.sh`)
+a keyless vibe-node dialled both Haskell nodes and was dialled by both, and both
+directions agreed V15 with no handshake error on either side over the hour.
 
 Not in this part, and still on VNODE-460: the port of `mkApps` (`n2n_apps.py`)
 and the per-connection `TaskGroup` runner, held off to 7.7.4c or M7.7.12.
