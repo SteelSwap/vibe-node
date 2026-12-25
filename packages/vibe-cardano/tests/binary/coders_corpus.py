@@ -187,6 +187,14 @@ def _encode_cases() -> list[EncodeCase]:
             "f820",
             "83010203",
             "9f9f01ff8202039fffff",
+            # VNODE-624: indefinite strings keep their chunks, empty ones dropped
+            # (LBS.fromChunks / LT.fromChunks in decodeTerm, Term.hs:203-217).
+            "5f410140ff",
+            "5f40ff",
+            "5fff",
+            "7f616160626262ff",
+            "7f60ff",
+            "825f41014102ff7f61616162ff",
         ]
     ):
         cs.append(EncodeCase(f"term-{i}-{t[:12]}", "term", t, (2, 9)))

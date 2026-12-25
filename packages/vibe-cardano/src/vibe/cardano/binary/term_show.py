@@ -269,10 +269,15 @@ def show_term(term: Term, prec: int = 0) -> str:
         out.append(con + " ")
         if k is TermKind.INT or k is TermKind.INTEGER:
             out.append(_show_signed_int(v, 11))
-        elif k is TermKind.BYTES or k is TermKind.BYTES_I:
+        elif k is TermKind.BYTES:
             out.append(show_string(v.decode("latin-1")))
-        elif k is TermKind.STRING or k is TermKind.STRING_I:
+        elif k is TermKind.BYTES_I:
+            # A lazy ByteString shows its content, not its chunks.
+            out.append(show_string(b"".join(v).decode("latin-1")))
+        elif k is TermKind.STRING:
             out.append(show_string(v))
+        elif k is TermKind.STRING_I:
+            out.append(show_string("".join(v)))
         elif k is TermKind.BOOL:
             out.append("True" if v else "False")
         elif k is TermKind.SIMPLE:

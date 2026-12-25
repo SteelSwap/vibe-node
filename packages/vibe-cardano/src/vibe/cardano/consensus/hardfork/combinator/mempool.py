@@ -60,15 +60,20 @@ from vibe.cardano.consensus.hardfork.combinator.state import (
 )
 from vibe.cardano.consensus.hardfork.history.epoch_info import EpochInfo
 from vibe.cardano.consensus.ledger.query import MismatchEraInfo
-from vibe.cardano.consensus.ledger.supports_mempool import ApplyTxErrException
+from vibe.cardano.consensus.ledger.supports_mempool import (
+    ApplyTxErrException,
+    WhetherToIntervene,
+)
 from vibe.cardano.serialization.gentx import GenTx
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.Combinator.Mempool"
 
 # --- Consumed contract types -------------------------------------------------
-# Defined once by their owners (plan §2.2); typing.Any until those merge.
-type ValidatedGenTx = Any  # Validated (GenTx blk) (m7.8.0b supports_mempool)
-type WhetherToIntervene = Any  # vibe.cardano.consensus.ledger.supports_mempool (m7.8.0b)
+# ``Validated (GenTx (HardForkBlock xs))`` is ``HardForkValidatedGenTx
+# (OneEraValidatedGenTx xs)`` (HardFork/Combinator/Mempool.hs); vibe has no
+# type for it until plan module 8.9 (m7.8.9-ledger-supports-mempool) defines
+# the per-era validated transaction, so it is ``Any`` here.
+type ValidatedGenTx = Any
 
 __all__ = [
     "HardForkApplyTxErr",
