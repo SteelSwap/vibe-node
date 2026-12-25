@@ -78,6 +78,18 @@ Consumers unit-test against `FakeHeaderValidator`
 from golden headers and refuses any header it has no verdict for. A test that
 uses it never counts as verified against Haskell.
 
+`consensus/block/real_point.py` holds `RealPoint` (`Ouroboros.Consensus.Block.RealPoint`,
+m7.3.0a): the point of a real block, never genesis, with its CBOR codec. Its
+goldens in `packages/vibe-cardano/tests/consensus/test_real_point.py` are derived
+by hand from the Haskell encoder, so they are supporting tests only. The
+Haskell artifact is VNODE-637's oracle table: the `encode_real_point`,
+`decode_real_point` and `decode_snapshot_envelope` ledger-oracle ops
+(`infra/ledger-oracle/src/LedgerOracle/RealPoint.hs`) answer `encodeRealPoint`,
+`decodeRealPoint`, `encodeWithOrigin` of it, and the LedgerDB snapshot
+envelope whose old format reads the tip with `decodeWithOrigin
+(decodeRealPoint decodeHash)`. The ops are written but not built, so the
+tests that read the table skip until the oracle is re-pinned.
+
 `block_matches_header`, `verify_block_integrity` and `verify_header_integrity`
 belong to plan module 3.8 (rework plan §2.3 #9), because the storage modules
 that check block integrity on open wait on them. Elder split 3.8 into three

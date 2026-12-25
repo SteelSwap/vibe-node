@@ -21,6 +21,11 @@ Usage (needs the oracle image, see infra/ledger-oracle/README.md)::
 
     python -m vibe.tools.oracle.primitive_table            # rewrite the golden table
     python -m vibe.tools.oracle.primitive_table --check    # compare, write nothing
+
+``--corpus`` and ``--out`` run another corpus of the same row shape, e.g. the
+Term-keyed map corpus (``term_ord_corpus.py`` into
+``golden/term_ord.oracle.jsonl``, VNODE-624). A corpus whose ``expect`` is a
+projection of the oracle's value defines ``project_value(value)``.
 """
 
 from __future__ import annotations
@@ -114,19 +119,22 @@ def main(argv: list[str] | None = None) -> int:
     """Rewrite (or ``--check``) the golden table from a live oracle run."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--image", default=DEFAULT_IMAGE)
+    p.add_argument("--corpus", type=Path, default=CORPUS)
     p.add_argument("--out", type=Path, default=GOLDEN)
     p.add_argument("--check", action="store_true", help="compare with --out, write nothing")
     args = p.parse_args(argv)
 
-    rows = corpus_rows(load_corpus())
+    corpus = load_corpus(args.corpus)
+    project = getattr(corpus, "project_value", lambda v: v)
+    rows = corpus_rows(corpus)
     with SubprocessLedgerOracle(image=args.image) as oracle:
         version = oracle.version()
         answers = list(run_oracle(rows, oracle))
         iid = oracle.image_id
     mismatched = [
-        (r["id"], r["version"], r["expect"], expectation(a["verdict"]))  # type: ignore[arg-type]
+        (r["id"], r["version"], r["expect"], project(expectation(a["verdict"])))  # type: ignore[arg-type]
         for r, a in zip(rows, answers, strict=True)
-        if not same(r["expect"], expectation(a["verdict"]))  # type: ignore[arg-type]
+        if not same(r["expect"], project(expectation(a["verdict"])))  # type: ignore[arg-type]
     ]
     for case_id, v, want, got in mismatched:
         print(f"corpus disagrees with the oracle: {case_id} v{v}: expect {want!r}, oracle {got!r}")
