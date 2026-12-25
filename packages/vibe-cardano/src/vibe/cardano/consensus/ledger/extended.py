@@ -39,10 +39,21 @@ because ``ExtLedgerCfg`` *is* a ``TopLevelConfig`` and the plan has no
 separate contract path for those Haskell modules.
 
 Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.13,
-in parts: 3.13a (m7.3.13a-hfc-wrong-era) the ``PerasState`` codec, 3.13b
-(m7.3.13-hfc-apply-ext-ledger) tick, apply and the ``ExtLedgerState`` codec;
-and 3.14 (disk codec; m7.3.14-snapshot-header-state). 3.13 makes no call-site edits; the block path
-goes live only through plan module 6.9 at checkpoint C2 (§2.4, §4.4).
+in parts: 3.13a (m7.3.13a-hfc-wrong-era) the ``PerasState`` codec; 3.13b
+(m7.3.13b-ext-ledger-tick-apply) the tick, apply and reapply, ``tickThenApply``
+/ ``tickThenReapply`` and the generic ``ExtLedgerState`` codec; and 3.14a
+(m7.3.14a-decode-ext-ledger-state) the disk codec, in
+:mod:`vibe.cardano.consensus.ledger.snapshot`. 3.13 makes no call-site edits;
+the block path goes live only through plan module 6.9 at checkpoint C2 (§2.4,
+§4.4).
+
+**Order of a block's checks** (``applyHelper``): tick (ledger, then the ledger
+view, then the header state), then the **ledger rules**, then
+``validateHeader`` (envelope, then the protocol's ``updateChainDepState``),
+then the Peras step (a no-op in 11.2.4). A block both the ledger and the
+header reject is :class:`ExtValidationErrorLedger`. A ``getHeader`` of a raw
+:class:`CardanoBlock` is plan module 3.8c's; the functions take any block
+object with ``era_index`` and ``get_header()``.
 """
 
 from __future__ import annotations
@@ -104,8 +115,11 @@ __all__ = [
     "encode_peras_state",
     "encode_peras_state_into",
     "reapply_block",
+    "read_ext_ledger_state",
     "tick_then_apply",
+    "tick_then_apply_ledger_result",
     "tick_then_reapply",
+    "tick_then_reapply_ledger_result",
 ]
 
 
@@ -365,15 +379,101 @@ class ExtValidationErrorPerasCertInBlock(ExtValidationError):
 # ---------------------------------------------------------------------------
 
 
+def _get_header(blk: Any) -> Any:
+    """``getHeader blk``: the block's ``HardForkHeader``.
+
+    A block object provides ``get_header()``. ``getHeader`` of a raw
+    :class:`CardanoBlock` needs the era block decoders of plan module 3.8c
+    (``mkShelleyBlock``, ``getHeader``), so it raises naming that module.
+    """
+    get = getattr(blk, "get_header", None)
+    if get is None:
+        raise NotImplementedError("getHeader of a CardanoBlock lands in m7.3.8c-block-integrity")
+    return get()
+
+
+def _hard_fork_protocol() -> Any:
+    from vibe.cardano.consensus.hardfork.combinator.block import HardForkHeader
+
+    return HardForkHeader.block_protocol()
+
+
 def apply_chain_tick[L](
     evs: ComputeLedgerEvents, cfg: ExtLedgerCfg, slot: int, st: ExtLedgerState[L]
 ) -> LedgerResult[TickedExtLedgerState[Any]]:
     """Tick the ledger, derive the ledger view, tick the header state; Peras unchanged.
 
+    The hard fork ledger is ticked first
+    (:func:`vibe.cardano.consensus.hardfork.combinator.ledger.apply_chain_tick`);
+    the ledger view is ``protocolLedgerView`` of the **ticked** ledger state;
+    the header state is ticked with the consensus config and that view
+    (``tickHeaderState``, the HFC ``tick``). The Peras state is carried over
+    unchanged: 11.2.4 has the resolver tick disabled ("HOTFIX: disabled for
+    now", Extended.hs:248-257). The events are the ledger tick's.
+
     Haskell: ``IsLedger ExtLedgerState blk``, ``applyChainTickLedgerResult``
     (Extended.hs:216-264).
     """
-    raise NotImplementedError("apply_chain_tick lands in m7.3.13-hfc-apply-ext-ledger")
+    from vibe.cardano.consensus.hardfork.combinator import ledger as hfl
+    from vibe.cardano.consensus.header_validation import tick_header_state
+
+    tlc = cfg.top_level_config
+    lr = hfl.apply_chain_tick(evs, tlc.ledger, slot, st.ledger_state)  # type: ignore[arg-type]
+    ticked_ledger = lr.lr_result
+    view = hfl.protocol_ledger_view(tlc.ledger, ticked_ledger)
+    ticked_header = tick_header_state(
+        _hard_fork_protocol(), tlc.protocol, view, slot, st.header_state
+    )
+    return LedgerResult(
+        lr.lr_events,
+        TickedExtLedgerState(
+            ticked_ledger_state=ticked_ledger,
+            ledger_view=view,
+            ticked_header_state=ticked_header,
+            ticked_peras_state=st.peras_state,
+        ),
+    )
+
+
+def _apply_helper(
+    f: Callable[[ComputeLedgerEvents, Any, CardanoBlock, Any], LedgerResult[Any]],
+    evs: ComputeLedgerEvents,
+    cfg: ExtLedgerCfg,
+    blk: CardanoBlock,
+    st: TickedExtLedgerState[Any],
+) -> LedgerResult[ExtLedgerState[Any]]:
+    """``applyHelper``: the **ledger rules first**, then ``validateHeader``, then Peras.
+
+    A ledger failure (any ``HardForkLedgerError``) is
+    :class:`ExtValidationErrorLedger` and the header is never looked at; only
+    a block the ledger accepts has its header validated, a failure there
+    (``HeaderError``) being :class:`ExtValidationErrorHeader`. No block of any
+    11.2.4 era carries a Peras certificate (``getPerasCertInBlock _ = Right
+    Nothing`` for Byron and for Shelley through Dijkstra,
+    ouroboros-consensus-cardano byron/.../Byron/Node/Peras.hs:39 and
+    shelley/.../Shelley/Node/Peras.hs:164-239), so the Peras step keeps the
+    ticked ``PerasState``: its resolver as ticked and its latest certificate
+    round unchanged.
+
+    Haskell: ``applyHelper`` (Extended.hs:266-333) and
+    ``extractAndValidatePerasCertFromBlock`` (Extended.hs:341-369).
+    """
+    from vibe.cardano.consensus.hardfork.combinator.ledger import HardForkLedgerError
+    from vibe.cardano.consensus.header_validation import validate_header
+
+    tlc = cfg.top_level_config
+    try:
+        ledger_result = f(evs, tlc.ledger, blk, st.ticked_ledger_state)
+    except HardForkLedgerError as e:
+        raise ExtValidationErrorLedger(e) from e
+    try:
+        hdr = validate_header(tlc, st.ledger_view, _get_header(blk), st.ticked_header_state)
+    except HeaderError as e:
+        raise ExtValidationErrorHeader(e) from e
+    peras = st.ticked_peras_state
+    return LedgerResult(
+        ledger_result.lr_events, ExtLedgerState(ledger_result.lr_result, hdr, peras)
+    )
 
 
 def apply_block(
@@ -389,7 +489,9 @@ def apply_block(
     Haskell: ``applyBlockLedgerResult = applyHelper applyBlockLedgerResult``
     (Extended.hs:266-333, 383-384).
     """
-    raise NotImplementedError("apply_block lands in m7.3.13-hfc-apply-ext-ledger")
+    from vibe.cardano.consensus.hardfork.combinator.ledger import apply_block_ledger_result
+
+    return _apply_helper(apply_block_ledger_result, evs, cfg, blk, st)
 
 
 def reapply_block(
@@ -398,11 +500,55 @@ def reapply_block(
     blk: CardanoBlock,
     st: TickedExtLedgerState[Any],
 ) -> LedgerResult[ExtLedgerState[Any]]:
-    """Re-apply a block known valid: ledger reapply and ``revalidateHeader``; never raises.
+    """Re-apply a block known valid: ledger reapply and ``revalidateHeader``; never a verdict.
+
+    The ledger's ``reapplyBlockLedgerResult`` (a ``Left`` there is a bug,
+    raised as ``RuntimeError``) and ``revalidateHeader`` (no checks). The
+    Peras state is the ticked one.
 
     Haskell: ``reapplyBlockLedgerResult`` (Extended.hs:386-405).
     """
-    raise NotImplementedError("reapply_block lands in m7.3.13-hfc-apply-ext-ledger")
+    from vibe.cardano.consensus.hardfork.combinator.ledger import reapply_block_ledger_result
+    from vibe.cardano.consensus.header_validation import revalidate_header
+
+    tlc = cfg.top_level_config
+    ledger_result = reapply_block_ledger_result(evs, tlc.ledger, blk, st.ticked_ledger_state)
+    hdr = revalidate_header(tlc, st.ledger_view, _get_header(blk), st.ticked_header_state)
+    return LedgerResult(
+        ledger_result.lr_events,
+        ExtLedgerState(ledger_result.lr_result, hdr, st.ticked_peras_state),
+    )
+
+
+def _block_slot(blk: CardanoBlock) -> int:
+    """``blockSlot blk``, through the block's header."""
+    return _get_header(blk).get_header_fields().slot  # type: ignore[no-any-return]
+
+
+def tick_then_apply_ledger_result[L](
+    evs: ComputeLedgerEvents, cfg: ExtLedgerCfg, blk: CardanoBlock, st: ExtLedgerState[L]
+) -> LedgerResult[ExtLedgerState[L]]:
+    """``tickThenApplyLedgerResult``: tick to ``blockSlot blk``, apply; the tick's events first.
+
+    Raises :class:`ExtValidationError`.
+
+    Haskell: ``tickThenApplyLedgerResult`` (Ledger/Abstract.hs:202-221).
+    """
+    lr_tick = apply_chain_tick(evs, cfg, _block_slot(blk), st)
+    lr_block = apply_block(evs, cfg, blk, lr_tick.lr_result)
+    return LedgerResult((*lr_tick.lr_events, *lr_block.lr_events), lr_block.lr_result)
+
+
+def tick_then_reapply_ledger_result[L](
+    evs: ComputeLedgerEvents, cfg: ExtLedgerCfg, blk: CardanoBlock, st: ExtLedgerState[L]
+) -> LedgerResult[ExtLedgerState[L]]:
+    """``tickThenReapplyLedgerResult``: tick to ``blockSlot blk``, reapply; the tick's events first.
+
+    Haskell: ``tickThenReapplyLedgerResult`` (Ledger/Abstract.hs:223-242).
+    """
+    lr_tick = apply_chain_tick(evs, cfg, _block_slot(blk), st)
+    lr_block = reapply_block(evs, cfg, blk, lr_tick.lr_result)
+    return LedgerResult((*lr_tick.lr_events, *lr_block.lr_events), lr_block.lr_result)
 
 
 def tick_then_apply[L](
@@ -411,12 +557,11 @@ def tick_then_apply[L](
     """``tickThenApply``: tick to the block's slot, then :func:`apply_block`.
 
     Raises :class:`ExtValidationError`. Ledger-table diffs are the LedgerDB's
-    concern (plan module 6.3); this contract returns the new state.
+    concern (plan module 6.3); this returns the new state.
 
-    Haskell: ``tickThenApply`` / ``tickThenApplyLedgerResult``
-    (Ledger/Abstract.hs:202-221, 244-252).
+    Haskell: ``tickThenApply`` (Ledger/Abstract.hs:244-252).
     """
-    raise NotImplementedError("tick_then_apply lands in m7.3.13-hfc-apply-ext-ledger")
+    return tick_then_apply_ledger_result(evs, cfg, blk, st).lr_result
 
 
 def tick_then_reapply[L](
@@ -424,10 +569,9 @@ def tick_then_reapply[L](
 ) -> ExtLedgerState[L]:
     """``tickThenReapply``: tick to the block's slot, then :func:`reapply_block`.
 
-    Haskell: ``tickThenReapply`` / ``tickThenReapplyLedgerResult``
-    (Ledger/Abstract.hs:223-242, 254-262).
+    Haskell: ``tickThenReapply`` (Ledger/Abstract.hs:254-262).
     """
-    raise NotImplementedError("tick_then_reapply lands in m7.3.13-hfc-apply-ext-ledger")
+    return tick_then_reapply_ledger_result(evs, cfg, blk, st).lr_result
 
 
 # ---------------------------------------------------------------------------
@@ -595,9 +739,65 @@ def encode_ext_ledger_state[L](
 
     ``[ledgerState, headerState, perasState]`` where ``headerState`` is
     ``encodeHeaderState`` = ``[WithOrigin annTip, chainDepState]``
-    (HeaderValidation.hs, m7.3.0a).
+    (HeaderValidation.hs:728-740). A state decoded from a 2-element list is
+    written back with its (default) ``PerasState``, as Haskell does.
     """
-    raise NotImplementedError("encode_ext_ledger_state lands in m7.3.13-hfc-apply-ext-ledger")
+    from vibe.cardano.consensus.header_validation import encode_header_state
+
+    return b"".join(
+        (
+            b"\x83",  # encodeListLen 3
+            encode_ledger_state(st.ledger_state),
+            encode_header_state(
+                encode_chain_dep_state, st.header_state, encode_ann_tip=encode_ann_tip
+            ),
+            encode_peras_state(st.peras_state),
+        )
+    )
+
+
+def read_ext_ledger_state[L](
+    d: Decoder,
+    read_ledger_state: Callable[[Decoder], L],
+    read_chain_dep_state: Callable[[Decoder], ChainDepState],
+    read_ann_tip: Callable[[Decoder], AnnTip],
+    read_peras_state: Callable[[Decoder], PerasState] = decode_peras_state_from,
+) -> ExtLedgerState[L]:
+    """``decodeExtLedgerState`` from an open decoder, streaming each part.
+
+    ``decodeListLen`` (definite or not is cborg's ``decodeListLen``: a definite
+    list header only), then the ledger state and the header state
+    (``decodeHeaderState``, HeaderValidation.hs:742-750) are read **before**
+    the length is checked, as Haskell orders it: a length of 2 gives
+    :data:`DEFAULT_PERAS_STATE`, 3 reads the ``PerasState``, anything else
+    fails with ``DecoderErrorCustom "ExtLedgerState" "unexpected list length:
+    n"`` (``cborError``).
+
+    Haskell: ``decodeExtLedgerState`` (Extended.hs:455-505).
+    """
+    from vibe.cardano.binary.decoding import DecoderErrorCustom
+    from vibe.cardano.consensus.header_validation import read_header_state
+
+    n = d.decode_list_len()
+    ledger_state = read_ledger_state(d)
+    header_state = read_header_state(d, read_chain_dep_state, read_ann_tip)
+    if n == 2:
+        peras_state = DEFAULT_PERAS_STATE
+    elif n == 3:
+        peras_state = read_peras_state(d)
+    else:
+        raise DecoderErrorCustom("ExtLedgerState", f"unexpected list length: {n}")
+    return ExtLedgerState(ledger_state, header_state, peras_state)
+
+
+def _whole_term[A](dec: Callable[[bytes], A]) -> Callable[[Decoder], A]:
+    """A reader that hands ``dec`` the exact bytes of the next CBOR term."""
+
+    def read(d: Decoder) -> A:
+        _, raw = d.with_slice(lambda d_: d_.skip_term())  # type: ignore[attr-defined]
+        return dec(bytes(raw))
+
+    return read
 
 
 def decode_ext_ledger_state[L](
@@ -609,10 +809,29 @@ def decode_ext_ledger_state[L](
 ) -> ExtLedgerState[L]:
     """``decodeExtLedgerState``: a list of 2 (``DEFAULT_PERAS_STATE``) or 3; else an error.
 
-    Any other length fails with ``DecoderErrorCustom "ExtLedgerState"
-    "unexpected list length: n"``, as Haskell (Extended.hs:455-505).
+    :func:`read_ext_ledger_state` over all of ``data``, each callback given
+    the bytes of its own term. Any other length fails with
+    ``DecoderErrorCustom "ExtLedgerState" "unexpected list length: n"``, as
+    Haskell (Extended.hs:455-505), after the ledger and header state are
+    read; as with every ``decode_full`` failure it surfaces as
+    ``DecoderErrorDeserialiseFailure "ExtLedgerState"``, and trailing bytes as
+    ``DecoderErrorLeftover``.
     """
-    raise NotImplementedError("decode_ext_ledger_state lands in m7.3.13-hfc-apply-ext-ledger")
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.binary.decoding import Version
+
+    return decode_full(
+        Version(2),
+        "ExtLedgerState",
+        lambda d: read_ext_ledger_state(
+            d,
+            _whole_term(decode_ledger_state),
+            _whole_term(decode_chain_dep_state),
+            _whole_term(decode_ann_tip),
+            _whole_term(decode_peras_state),
+        ),
+        data,
+    )
 
 
 def encode_disk_ext_ledger_state(codec_cfg: Any, st: ExtLedgerState[Any]) -> bytes:
@@ -625,7 +844,7 @@ def encode_disk_ext_ledger_state(codec_cfg: Any, st: ExtLedgerState[Any]) -> byt
     Haskell: ``encodeDiskExtLedgerState`` (Extended.hs:440-453).
     """
     raise NotImplementedError(
-        "encode_disk_ext_ledger_state lands in m7.3.14-snapshot-header-state"
+        "encode_disk_ext_ledger_state lands in m7.3.14a-decode-ext-ledger-state"
     )
 
 
@@ -639,5 +858,5 @@ def decode_disk_ext_ledger_state(codec_cfg: Any, data: bytes) -> ExtLedgerState[
     Haskell: ``decodeDiskExtLedgerState`` (Extended.hs:507-520).
     """
     raise NotImplementedError(
-        "decode_disk_ext_ledger_state lands in m7.3.14-snapshot-header-state"
+        "decode_disk_ext_ledger_state lands in m7.3.14a-decode-ext-ledger-state"
     )
