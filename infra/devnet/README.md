@@ -51,8 +51,8 @@ To select another profile (see below), run `PROFILE=conway-experimental docker c
 vibe-node joins as pool 3 with `--profile vibe`. It starts with the same
 `run` flags, `configuration.yaml`, `topology.json` and pool keys as the Haskell
 nodes (`init_env.py` makes every key file 0600, which the node checks for its
-VRF key as cardano-node does). Until m7.2.10 reads peers from `topology.json`,
-the `VIBE_PEERS` variable in the compose file lists its outbound peers.
+VRF key as cardano-node does). It dials the local roots of its `--topology`
+file (node 3's: `haskell-node-1` and `haskell-node-2`), as do the two relays below.
 The `vibe-uv-standin` relay (profile `standin`) uses the same `run` flags
 without keys, on its own `standin` volume. The `vibe-relay` service (profile
 `vibe-relay`) is the keyless vibe-node for the kill cycles below: the vibe-node

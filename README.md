@@ -120,10 +120,9 @@ mkdir -p preview && for f in config.json topology.json checkpoints.json byron-ge
 sed 's/"ConsensusMode": *"GenesisMode"/"ConsensusMode": "PraosMode"/' preview/config.json > preview/config-praos.json
 
 # Start the node: the `cardano-node run` command line, with the official config.json,
-# topology.json and genesis files (docs/reference/cli-reference.md). Outbound peers
-# come from VIBE_PEERS until --topology is read.
-VIBE_PEERS=preview-node.play.dev.cardano.org:3001 \
-  .venv/bin/python -m vibe.cardano.node run --config preview/config-praos.json \
+# topology.json and genesis files (docs/reference/cli-reference.md). The node dials
+# the topology's local and public roots and its bootstrapPeers.
+.venv/bin/python -m vibe.cardano.node run --config preview/config-praos.json \
   --topology preview/topology.json --database-path preview/db --socket-path preview/node.socket
 
 # Start the private devnet (2 Haskell 11.2.4 nodes; see infra/devnet/README.md)

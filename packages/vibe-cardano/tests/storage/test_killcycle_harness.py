@@ -567,11 +567,27 @@ def test_vibe_relay_is_the_keyless_vibe_node() -> None:
     assert relay["build"] == node["build"] and "target" not in relay["build"]
     assert "entrypoint" not in relay  # the image's: the venv's python -m vibe.cardano.node
     assert relay["restart"] == "no"
-    assert relay["environment"]["VIBE_PEERS"] == "haskell-node-1:3001,haskell-node-2:3001"
     assert relay["environment"]["VIBE_TRACE_ADD_BLOCK"] == "1"
     assert "--socket-path" in relay["command"]
     assert relay["command"][relay["command"].index("--socket-path") + 1] == "/data/node.socket"
     assert "relay" in _compose()["volumes"]
+
+
+def test_vibe_services_dial_the_topology_roots() -> None:
+    """m7.2.10b: every vibe-node service reads its peers from ``--topology``
+    (node 3's topology.json, whose local roots init_env.rewrite_topologies
+    sets to haskell-node-1 and haskell-node-2), as runNode does (cardano-node
+    Run.hs:366-371). No service sets the old ``VIBE_PEERS`` variable.
+    """
+    services = _compose()["services"]
+    for name in ("vibe-node", "vibe-uv-standin", "vibe-relay"):
+        command = [str(a) for a in services[name]["command"]]
+        assert command[command.index("--topology") + 1] == "/env/node-data/node3/topology.json"
+    for name, service in services.items():
+        env = service.get("environment") or {}
+        assert "VIBE_PEERS" not in env, name
+    assert "VIBE_PEERS" not in (DEVNET / "docker-compose.yml").read_text()
+    assert "VIBE_PEERS" not in (DEVNET / "README.md").read_text()
 
 
 def test_vibe_uv_standin_is_untouched() -> None:

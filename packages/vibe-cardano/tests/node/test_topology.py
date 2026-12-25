@@ -25,6 +25,7 @@ from __future__ import annotations
 import dataclasses
 import ipaddress
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -506,3 +507,296 @@ def test_peer_snapshot_path_is_relative_to_the_topology(
     rows are measured (``snapshot-*`` goldens).
     """
     assert t.relative_to_topology(directory, path) == want
+
+
+# ---------------------------------------------------------------------------
+# M7.2.10b: the node reads --topology and dials its roots
+# ---------------------------------------------------------------------------
+#
+# cardano-node's runNode reads the topology with readTopologyFileOrError
+# (cardano-node/src/Cardano/Node/Run.hs:366-370) after the genesis files and
+# the credentials (mkConsensusProtocol, :208-214) and before Node.run opens the
+# database (:496). The peers vibe dials are the access points of
+# producerAddresses (Run.hs:371), which the golden records as the
+# NetworkConfig trace, plus the bootstrap peers when UseBootstrapPeers (the
+# static-peers gap, docs/specs/gaps/networking.md).
+
+DEVNET_ENV = ROOT / "tests/conformance/vectors/ledger/devnet-conway/env"
+_PRAOS_ACCEPTED = [
+    n for n, c in CASES.items() if c["traces"] and c["exit"] == "running" and
+    oracle.CASES[n].mode == "PraosMode"
+]  # fmt: skip
+_REFUSED = [n for n, c in CASES.items() if not c["traces"]]
+
+
+def _dial_key(ap: dict[str, Any]) -> tuple[Any, ...]:
+    """``Eq RelayAccessPoint`` on a traced access point. A domain always ends in
+    ``.`` (``fullyQualified``, RelayAccessPoint.hs:85-87) and ``show ip`` never
+    does; iproute's ``Eq IP`` makes an IPv4 address equal to its IPv4-mapped
+    IPv6 spelling, so the two are one peer.
+    """
+    if ap["address"].endswith("."):
+        return ("domain", ap["address"], ap["port"])
+    ip = ipaddress.ip_address(ap["address"])
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ("ip", int(ip), ip.version, ap["port"])
+
+
+def _expected_peers(name: str, mode: str) -> list[tuple[str, int]]:
+    """The peers vibe must dial for case ``name``, from Haskell's recorded
+    ``NetworkConfig`` trace: every local-root group's access points in order,
+    then the public roots, as ``ToJSON RelayAccessPoint`` printed them
+    (RelayAccessPoint.hs:108-122: ``show ip`` for an address, the fully
+    qualified domain for a name); then, outside Genesis mode, the file's
+    ``bootstrapPeers``. SRV access points (no ``port``) cannot be dialled.
+    Each peer once, first occurrence kept. A domain is dialled without aeson's
+    trailing ``.`` (the OS resolver misses ``/etc/hosts`` names that end in one).
+    """
+    data = CASES[name]["traces"][-1]["data"]
+    aps = [ap for _, _, group in data["localRoots"] for ap, _ in group]
+    aps += [ap for ap, _ in data["publicRoots"]]
+    raw = oracle.case_bytes(oracle.CASES[name])
+    bootstrap = json.loads(raw).get("bootstrapPeers") if raw else None
+    if mode == "PraosMode" and bootstrap:
+        for bp in bootstrap:
+            if "port" not in bp:
+                aps.append({"address": bp["address"]})
+                continue
+            try:
+                addr = t.show_ip(ipaddress.ip_address(bp["address"]))
+            except ValueError:
+                addr = bp["address"] if bp["address"].endswith(".") else bp["address"] + "."
+            aps.append({"address": addr, "port": bp["port"]})
+    out: list[tuple[str, int]] = []
+    seen: set[tuple[Any, ...]] = set()
+    for ap in aps:
+        if "port" not in ap:
+            continue
+        key = _dial_key(ap)
+        if key not in seen:
+            seen.add(key)
+            out.append((ap["address"].removesuffix("."), ap["port"]))
+    return out
+
+
+@pytest.mark.parametrize("name", [n for n, c in CASES.items() if c["traces"]])
+def test_outbound_peers_are_the_recorded_roots(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """For every topology 11.2.4 accepted, the peers vibe dials are the access
+    points of its recorded ``NetworkConfig`` trace, in order, once each, plus
+    the bootstrap peers (none in Genesis mode, where readTopologyFile drops them).
+    """
+    from vibe.cardano.node.__main__ import topology_peers
+
+    result, _, _ = _run_vibe(name, tmp_path, monkeypatch)
+    assert not isinstance(result, str), result
+    peers = [(p.host, p.port) for p in topology_peers(result)]
+    assert peers == _expected_peers(name, oracle.CASES[name].mode)
+
+
+def test_devnet_node3_dials_both_haskell_nodes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The devnet's vibe-node (pool 3) topology, as init_env.rewrite_topologies
+    writes it: 11.2.4 reads two local roots, so vibe dials exactly those two.
+    """
+    from vibe.cardano.node.__main__ import topology_peers
+
+    result, _, _ = _run_vibe("devnet-node3", tmp_path, monkeypatch)
+    assert not isinstance(result, str)
+    assert [(p.host, p.port) for p in topology_peers(result)] == [
+        ("haskell-node-1", 3001),
+        ("haskell-node-2", 3001),
+    ]
+
+
+def _main_argv(tmp_path: Path, topology: Path | str) -> list[str]:
+    return [
+        "run",
+        "--config",
+        str(DEVNET_ENV / "configuration.yaml"),
+        "--database-path",
+        str(tmp_path / "db"),
+        "--socket-path",
+        str(tmp_path / "node.socket"),
+        "--topology",
+        str(topology),
+    ]
+
+
+class _Records(list[Any]):
+    """Collects the records of the ``vibe.cardano.node`` logger (``configure_logging``
+    replaces the root handlers, so caplog's would be dropped).
+    """
+
+
+@pytest.fixture
+def startup(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[list[Any], _Records]]:
+    import logging
+
+    import vibe.cardano.node.run as run_module
+
+    if not (DEVNET_ENV / "configuration.yaml").exists():
+        pytest.skip("devnet vectors not present")
+    calls: list[Any] = []
+    monkeypatch.setattr(run_module, "run_node", calls.append)
+    monkeypatch.delenv("VIBE_MITHRIL_SNAPSHOT_PATH", raising=False)
+    records = _Records()
+    handler = logging.Handler()
+    handler.emit = records.append  # type: ignore[method-assign]
+    log = logging.getLogger("vibe.cardano.node")
+    log.addHandler(handler)
+    yield calls, records
+    log.removeHandler(handler)
+
+
+@pytest.mark.parametrize("name", _PRAOS_ACCEPTED)
+def test_main_dials_the_recorded_roots(
+    name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    startup: tuple[list[Any], _Records],
+) -> None:
+    """``main`` reads ``--topology`` as runNode does (Run.hs:366-376): the node
+    starts, traces what 11.2.4 traced (``NetworkConfigUpdate*`` from
+    readTopologyFile, then ``NetworkConfig``), dials the recorded roots and keeps
+    the topology on its ``NodeConfig``.
+    """
+    from vibe.cardano.node import __main__ as entry
+
+    calls, records = startup
+    case = oracle.CASES[name]
+    case_dir = tmp_path / name
+    case_dir.mkdir()
+    arg = oracle.write_case(case, case_dir)
+    if case.relative:
+        monkeypatch.chdir(case_dir)
+    assert entry.main(_main_argv(tmp_path, arg)) == 0
+    (config,) = calls
+    assert [(p.host, p.port) for p in config.peers] == _expected_peers(name, case.mode)
+    assert isinstance(config.topology, t.NetworkTopology)
+    traced = [r.startup_trace for r in records if hasattr(r, "startup_trace")]
+    for tr in traced:
+        if tr.get("peerSnapshotFile"):
+            tr["peerSnapshotFile"] = tr["peerSnapshotFile"].replace(str(case_dir), "<cfg>")
+    assert traced == [tr["data"] for tr in CASES[name]["traces"]]
+
+
+@pytest.mark.parametrize("name", _REFUSED)
+def test_main_refuses_the_recorded_refusals(
+    name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    startup: tuple[list[Any], _Records],
+) -> None:
+    """A topology 11.2.4 refused stops ``main`` with exit status 1 and
+    readTopologyFileOrError's line (TopologyP2P.hs:145-150, Haskell's ``error``
+    after the program name), ``cardano-node: `` read as ``vibe-node: ``. GHC's
+    CallStack lines are not compared. The database is never touched: Run.hs:370
+    reads the topology before Node.run opens it (:496).
+    """
+    from vibe.cardano.node import __main__ as entry
+
+    calls, _ = startup
+    case = oracle.CASES[name]
+    case_dir = tmp_path / name
+    case_dir.mkdir()
+    arg = oracle.write_case(case, case_dir)
+    if case.relative:
+        monkeypatch.chdir(case_dir)
+    assert entry.main(_main_argv(tmp_path, arg)) == 1
+    assert calls == []
+    assert not (tmp_path / "db").exists()
+    err = capsys.readouterr().err.replace(str(case_dir), "<cfg>")
+    ours = err.splitlines()[0]
+    want = CASES[name]["lines"][0].replace("cardano-node: ", "vibe-node: ", 1)
+    assert ours == want
+
+
+def test_srv_access_points_are_skipped_not_refused(
+    tmp_path: Path, startup: tuple[list[Any], _Records]
+) -> None:
+    """A port-less access point is an SRV domain that 11.2.4 accepts
+    (RelayAccessPoint.hs:69-73; the ``ports`` golden). vibe has no SRV lookup,
+    so it warns and dials the rest.
+    """
+    from vibe.cardano.node import __main__ as entry
+
+    calls, records = startup
+    topo = _write(tmp_path, {"localRoots": [{"accessPoints": [
+        {"address": "_cardano._tcp.example.org"}, {"address": "192.0.2.7", "port": 3001}],
+        "advertise": False, "valency": 2}], "publicRoots": []})  # fmt: skip
+    assert entry.main(_main_argv(tmp_path, topo)) == 0
+    (config,) = calls
+    assert [(p.host, p.port) for p in config.peers] == [("192.0.2.7", 3001)]
+    assert any(
+        r.levelname == "WARNING" and "_cardano._tcp.example.org." in r.getMessage()
+        for r in records
+    )
+
+
+@pytest.mark.parametrize(
+    ("peer_sharing", "producer", "warned"),
+    [(True, True, True), (True, False, False), (False, True, False), (False, False, False)],
+)
+def test_peer_sharing_block_producer_warning(
+    tmp_path: Path, peer_sharing: bool, producer: bool, warned: bool
+) -> None:
+    """Run.hs:377-382: ``PeerSharingEnabled`` on a node with a protocol file
+    traces this ``NetworkConfigUpdateWarning`` (severity Warning,
+    Tracers/Startup.hs:398) after ``NetworkConfig``; nothing otherwise.
+    """
+    import logging
+
+    from vibe.cardano.node import __main__ as entry
+
+    nc = dataclasses.replace(
+        _nc(_write(tmp_path, {"localRoots": [], "publicRoots": []}), ConsensusMode.PRAOS_MODE,
+            producer=producer),
+        peer_sharing=peer_sharing,
+    )  # fmt: skip
+    records: list[Any] = []
+    handler = logging.Handler()
+    handler.emit = records.append  # type: ignore[method-assign]
+    log = logging.getLogger("vibe.cardano.node")
+    log.addHandler(handler)
+    old = log.level
+    log.setLevel(logging.INFO)
+    try:
+        entry.read_network_topology(nc)
+    finally:
+        log.removeHandler(handler)
+        log.setLevel(old)
+    traced = [r.startup_trace for r in records if hasattr(r, "startup_trace")]
+    warning = {
+        "kind": "NetworkConfigUpdateWarning",
+        "message": "Mainnet block producers may not meet the Praos performance guarantees "
+        "and host IP address will be leaked since peer sharing is enabled.",
+    }
+    assert [tr["kind"] for tr in traced][-1] == (
+        "NetworkConfigUpdateWarning" if warned else "NetworkConfig"
+    )
+    assert (warning in traced) is warned
+    if warned:
+        assert [r.levelname for r in records if hasattr(r, "startup_trace")][-1] == "WARNING"
+
+
+def test_read_topology_file_or_error_prefix(tmp_path: Path) -> None:
+    """The ``readTopologyFileOrError`` prefix (TopologyP2P.hs:145-150): a ``Left`` becomes an
+    ``error`` with the ``...TopologyP2P.readTopologyFile: `` prefix; a ``Right``
+    is the topology itself.
+    """
+    missing = str(tmp_path / "missing.json")
+    with pytest.raises(t.TopologyFileError) as exc:
+        t.read_topology_file_or_error(_nc(missing, ConsensusMode.PRAOS_MODE))
+    assert str(exc.value) == (
+        "Cardano.Node.Configuration.TopologyP2P.readTopologyFile: "
+        "Cardano.Node.Configuration.Topology.readTopologyFile: "
+        f"{missing}: withBinaryFile: does not exist (No such file or directory)"
+    )
+    ok = _write(tmp_path, {"localRoots": [], "publicRoots": []})
+    nt = t.read_topology_file_or_error(_nc(ok, ConsensusMode.PRAOS_MODE))
+    assert isinstance(nt, t.NetworkTopology)
