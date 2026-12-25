@@ -440,7 +440,8 @@ class _StoreLock(MaskedLock):
 # it can wait in SQLite's busy handler. Both are accepted and recorded (the gap entry
 # "the ledger store's rollback cleanup cannot run masked from the moment a throw lands",
 # docs/specs/gaps/storage.md): Python cannot run a handler masked, as GHC runs ``catch``
-# handlers, and the worst they leave is what a crash at that point leaves.
+# handlers, and the worst they leave is what a crash at that point leaves, as long as
+# nothing uses the store again in that process (the thread is ending).
 
 
 class _Wake:

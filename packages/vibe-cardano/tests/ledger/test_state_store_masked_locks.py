@@ -1211,16 +1211,36 @@ class _TwoThrows(_ErrorThenThrow):
 
 
 def _repair(store: StateStore) -> None:
-    """Undo what the residual left (an open transaction, a staging file, the writer closed)."""
+    """Undo what the residual left, as the next open would.
+
+    An open transaction, a staging file, the writer closed, or the writer left on the
+    staging file under the new generation (a fresh load whose cleanup never put the old
+    writer back): the next open has the file at the store's path open, under a generation
+    of its own.
+    """
     try:
-        store._db.execute("SELECT 1")
+        writer_file = Path(store._db.execute("PRAGMA database_list").fetchone()[2])
     except sqlite3.ProgrammingError:  # the reopen after a swap was skipped
         store._db = _store_mod._connect(store._path, _store_mod._PAGE_CACHE_KIB)
+    else:
+        if writer_file.name != store._path.name:  # left on the staging file
+            store._db.close()  # its transaction, if open, is rolled back
+            store._db = _store_mod._connect(store._path, _store_mod._PAGE_CACHE_KIB)
+            store._file_gen, store._next_file_gen = store._next_file_gen, store._next_file_gen + 1
     if store._db.in_transaction:
         store._db.execute("ROLLBACK")
     _store_mod._remove_db_files(store._staging_path)
     store._forget_pool_names()
     store._invalidate()
+
+
+def _assert_on_the_store_file(store: StateStore) -> None:
+    """The writer has the file at the store's path open, and a reader reads what it reads."""
+    writer_file = Path(store._db.execute("PRAGMA database_list").fetchone()[2])
+    assert writer_file.name == store._path.name, f"the writer is on {writer_file.name}"
+    sql = f"SELECT key, coin FROM {INSTANT_STAKE.name}"
+    (read,) = _snapshots_mod._read_parallel(store, [(sql, ())])
+    assert dict(read) == _rows_of(store), "a reader reads another file than the writer"
 
 
 @pytest.mark.timeout(900)
@@ -1257,8 +1277,13 @@ def test_an_error_then_two_throws_never_leave_a_rollback_half_done(
     bytecodes, so it is counted here, not failed: accepted and recorded (Elder, 2026-12-24;
     the gap entry "the ledger store's rollback cleanup cannot run masked from the moment a
     throw lands", docs/specs/gaps/storage.md), since what it leaves is what a crash there
-    leaves, and ``_repair`` undoes it as the next open would. Every other pair must leave
-    the writer consistent and surface a throw.
+    leaves, and ``_repair`` undoes it as the next open would. After a repair the writer must
+    be on the store's file and a reader must read what it reads: before the review of these
+    follow-ups (2026-12-24), ``_repair`` left a writer that the residual had left on the
+    staging connection where it was. The rest of the sweep then ran on a staging file
+    ``_repair`` had just unlinked, and what the residuals left was miscounted (105 writers
+    on the staging file, 40 of them committed; repaired, 65, none committed). Every other
+    pair must leave the writer consistent and surface a throw.
 
     Each run ends with a collection (the tracebacks hold cursors), so the sweep runs in a
     subprocess, as the lock stress does. A collection costs as much as the heap, and an
@@ -1342,6 +1367,10 @@ def _two_throw_sweep(tmp_path: Path, what: str) -> tuple[int, int]:
                         if inj.second and first_in_entry and inj.where2.startswith("JUMP"):
                             residual += 1
                             _repair(store)
+                            try:
+                                _assert_on_the_store_file(store)
+                            except AssertionError as e:
+                                raise AssertionError(f"{at}: repaired: {e}") from e
                         else:
                             try:
                                 _assert_writer_consistent(store)

@@ -2686,13 +2686,13 @@ Open questions (continuing from 38):
   few bytecodes before its exit pushes the mask again. A mask pushed as the throw is
   delivered would have no owner to pop it, could leave the thread masked for good, and
   the registry's close would then hang. The worst case is no worse than a crash at that
-  point, as long as nothing writes to the store again in that process (the thread is
-  ending, and its registry closes the store next):
+  point, as long as nothing uses the store again in that process, to read or to write
+  (the thread is ending, and its registry closes the store next):
 
   | Residual | What it leaves | Why that is safe |
   |---|---|---|
-  | A flush, a build, an in-place load | The write transaction open, the caches possibly ahead of the rows | Every later `BEGIN IMMEDIATE` fails; SQLite rolls the transaction back on close or on the next open |
-  | A fresh load before the rename | The staging file, and in 105 of the 250 the writer left on the staging connection under the new generation | The next open removes the staging file (`store.py:660`), as does the next fresh load (`store.py:1280`); the old store's file is untouched |
+  | A flush, a build, an in-place load | The write transaction open, the caches possibly ahead of the rows | Every later `BEGIN IMMEDIATE` fails (reads through the writer still see the failed rows, the readers do not); SQLite rolls the transaction back on close or on the next open |
+  | A fresh load before the rename | The staging file, and in 65 of the 250 the writer left on the staging connection, its transaction open, under the new generation (its reads see the half-loaded staging file, the readers the old store) | The next open removes the staging file (`store.py:660`), as does the next fresh load (`store.py:1280`); the old store's file is untouched |
   | The writer's reopen after the rename | The writer closed | Every later call raises `sqlite3.ProgrammingError`: the node fails stop, nothing is corrupt |
 
   A later way to close the reopen case, not done now: open the writer with

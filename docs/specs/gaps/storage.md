@@ -641,20 +641,20 @@ One registry throws at most once to a thread: one `AsyncCancelled` to a worker (
 
 Porting Haskell's shape does not close the windows. `mask $ \restore -> ...` only moves them: in Python `restore` is a call with the same few bytecodes before its exit pushes the mask again. A mask pushed as the throw is delivered (by `_throw_to`, or as the exception is raised) would have no owner to pop it. If the exception's handler never reached the matching pop, the thread would stay masked for good, every later throw to it would be deferred, and the registry's close would hang.
 
-**Implications:** the worst case is no worse than a crash at that point, provided nothing writes to the store again in that process. A thread that took two throws is ending, and its registry closes the store next.
+**Implications:** the worst case is no worse than a crash at that point, provided nothing uses the store again in that process, to read or to write. A thread that took two throws is ending, and its registry closes the store next.
 
-- A flush, a build or an in-place load: the write transaction is left open on the writer, and the owner and pool-name caches may be ahead of the rows. Every later `BEGIN IMMEDIATE` on the writer fails, so nothing is written on top of it. SQLite rolls the transaction back when the writer is closed, or when the file is next opened after a crash.
-- A fresh load before the rename: the staging file is left behind. The next open removes it (`StateStore.__init__`, `store.py:660`), and so does the next fresh load (`store.py:1280`). In some of these cases the writer is also left on the staging connection, under the new file generation, because the cleanup that puts the old writer back never ran. If its transaction is open, a later write fails. If it is committed, a later flush would go into the staging file, which the next open removes. Either way the old store's file is untouched.
+- A flush, a build or an in-place load: the write transaction is left open on the writer, and the owner and pool-name caches may be ahead of the rows. Every later `BEGIN IMMEDIATE` on the writer fails, so nothing is written on top of it, but reads through the writer still see the failed operation's rows, which the readers do not. SQLite rolls the transaction back when the writer is closed, or when the file is next opened after a crash.
+- A fresh load before the rename: the staging file is left behind. The next open removes it (`StateStore.__init__`, `store.py:660`), and so does the next fresh load (`store.py:1280`). In some of these cases the writer is also left on the staging connection, under the new file generation, because the cleanup that puts the old writer back never ran. Its transaction is still open, so every later write fails, but reads through the writer see the half-loaded staging file while the readers, open on the store's file, see the old store: the two disagree in that process (measured: in every such case a reader's rows differed from the writer's). A committed staging transaction would need a third throw (one at the `COMMIT`'s return before the two), which the sweep does not count. The old store's file is untouched, and the next open reads it.
 - After the rename: the writer is left closed. Every later call raises `sqlite3.ProgrammingError`, so the node fails stop. The new file is in place and nothing is corrupt.
 
-`test_an_error_then_two_throws_never_leave_a_rollback_half_done` counts these cases without failing on them (`_RESIDUAL`; `_repair` undoes what they leave, as the next open would). Measured on the VNODE-660 branch:
+`test_an_error_then_two_throws_never_leave_a_rollback_half_done` counts these cases without failing on them (`_RESIDUAL`). `_repair` undoes what they leave, as the next open would: it reopens the store's file, under a generation of its own if the writer was left on the staging file, and the sweep then checks that the writer is on the store's file and a reader reads what it reads. Measured on the VNODE-660 branch:
 
 | Operation | Two-throw pairs checked | Residual | What the residual left |
 |---|---|---|---|
 | Flush | 4,777 | 95 | 90 the transaction open, 5 only the caches |
 | Group build | 1,645 | 35 | 30 the transaction open, 5 only the caches |
 | In-place load | 1,801 | 35 | 30 the transaction open, 5 only the caches |
-| Fresh load | 16,491 | 250 | 110 the staging file only; 65 the writer on the staging connection with its transaction open, 40 with it committed; 35 the writer closed after the rename |
+| Fresh load | 16,491 | 250 | 150 the staging file only; 65 the staging file and the writer on the staging connection with its transaction open; 35 the writer closed after the rename |
 
 A later way to close the reopen window, not done now: open the writer with `busy_timeout=0` and retry in short slices under the mask, checking for a deferred throw between slices, as `_acquire_interruptibly` waits for a lock (`resource_registry.py:633-650`).
 
