@@ -208,11 +208,13 @@ else
     OUT="$DEVNET_LOG_DIR/$PROJECT.killcycle"
 fi
 NODES=(haskell-node-1:3001 haskell-node-2:3001 "$SERVICE:3001")
+DEFAULT_CHECK=killcheck
+[ "$IS_VIBE" = 1 ] || DEFAULT_CHECK=census
 REPORT_PARAMS=(--param "seed=$SEED" --param "cycles=$CYCLES" --param "min_s=$MIN_S"
     --param "max_s=$MAX_S" --param "signal=$SIGNAL" --param "mode=$MODE"
     --param "service=$SERVICE" --param "restart_timeout_s=$RESTART_TIMEOUT_S"
     --param "final_timeout_s=$FINAL_TIMEOUT_S" --param "warmup_blocks=$WARMUP_BLOCKS"
-    --param "profile=$PROFILE" --param "project=$PROJECT" --param "check=${CHECK:-killcheck}")
+    --param "profile=$PROFILE" --param "project=$PROJECT" --param "check=${CHECK:-$DEFAULT_CHECK}")
 [ "$MODE" != power-loss ] || REPORT_PARAMS+=(--param "weights=${WEIGHTS:-default}"
     --param "arm_timeout_s=$ARM_TIMEOUT_S" --param "lazyfs_writeback_s=$LAZYFS_WRITEBACK_S")
 
