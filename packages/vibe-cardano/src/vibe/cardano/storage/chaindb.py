@@ -63,6 +63,12 @@ from vibe.cardano.consensus.hardfork.cardano.eras import (
     UnsupportedEra,
     era_of_block_tag,
 )
+from vibe.cardano.consensus.shelley.select_view_bridge import (
+    BlockChainOrderView,
+    chain_order_view_of_raw_header,
+    compare_block_views,
+    prefer_block_view,
+)
 from vibe.cardano.network.block import GENESIS_HASH, NO_MAX_SLOT_NO, BlockHash, ChainHash, Origin
 from vibe.cardano.serialization.block import decode_block_header_raw
 
@@ -83,6 +89,7 @@ __all__ = [
     "SwitchedToAFork",
     "TraceAddBlockEvent",
     "TracePoint",
+    "header_chain_order_view",
     "header_vrf_output",
     "log_add_block_event",
     "render_add_block_event",
@@ -116,8 +123,21 @@ def _immutable_tip(immutable_db: Any) -> Any:
     return None if isinstance(tip, Origin) else tip
 
 
+def _stored_header_era(ctxt: object) -> CardanoEra | None:
+    """The Shelley-based era of a stored header's nested context; ``None`` for
+    Byron, an unknown or unsupported tag, or a context that is not Cardano's.
+    """
+    if not isinstance(ctxt, CardanoNestedCtxt):
+        return None
+    try:
+        era, _is_ebb = era_of_block_tag(ctxt.disk_tag)
+    except UnknownBlockTag, UnsupportedEra:
+        return None
+    return None if era is CardanoEra.BYRON else era
+
+
 def header_vrf_output(ctxt: object, raw_header: bytes) -> bytes | None:
-    """The VRF output chain selection and the nonce use, from a stored header.
+    """The VRF output the nonce path uses, from a stored header.
 
     It is the value the block-fetch path passes to ``add_block`` as
     ``vrf_output``: the first element of the header body's ``vrf_result``
@@ -127,19 +147,11 @@ def header_vrf_output(ctxt: object, raw_header: bytes) -> bytes | None:
     ``None`` for a Byron header, a context that is not Cardano's, or a header
     that does not decode.
 
-    Haskell: the tiebreaker view is a function of the header,
-    ``tiebreakerView`` (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Protocol.hs:34-41,
-    ``ptvTieBreakVRF = pTieBreakVRFValue shdr``), so ChainSel reads it from the
-    headers it gets from the VolatileDB rather than from ``BlockInfo``.
-    M7.3.5's ``PraosTiebreakerView`` replaces this with the Haskell view.
+    Chain selection does not compare these bytes: its tiebreak reads the
+    ``SelectView`` of the header (:func:`header_chain_order_view`).
     """
-    if not isinstance(ctxt, CardanoNestedCtxt):
-        return None
-    try:
-        era, _is_ebb = era_of_block_tag(ctxt.disk_tag)
-    except UnknownBlockTag, UnsupportedEra:
-        return None
-    if era is CardanoEra.BYRON:
+    era = _stored_header_era(ctxt)
+    if era is None:
         return None
     try:
         return decode_block_header_raw(raw_header, era).vrf_output
@@ -147,9 +159,26 @@ def header_vrf_output(ctxt: object, raw_header: bytes) -> bytes | None:
         return None
 
 
+def header_chain_order_view(ctxt: object, raw_header: bytes) -> BlockChainOrderView | None:
+    """The chain-order view (``SelectView`` and era) of a stored header.
+
+    Haskell: ChainSel reads ``selectView`` from the headers it gets from the
+    VolatileDB, and the tiebreaker view is a function of the header,
+    ``tiebreakerView``
+    (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Protocol.hs:32-41,
+    ``ptvTieBreakVRF = pTieBreakVRFValue shdr``), not from ``BlockInfo``.
+    ``None`` where :func:`header_vrf_output` is ``None`` (Byron has no Praos
+    tiebreaker, so a tie with it keeps the current chain).
+    """
+    era = _stored_header_era(ctxt)
+    if era is None:
+        return None
+    return chain_order_view_of_raw_header(raw_header, era)
+
+
 _GET_VRF_VIEW = tuple_component(BlockComponent.GET_NESTED_CTXT, BlockComponent.GET_RAW_HEADER)
-"""``(,) <$> GetNestedCtxt <*> GetRawHeader``: what :func:`header_vrf_output` needs,
-in one VolatileDB lookup."""
+"""``(,) <$> GetNestedCtxt <*> GetRawHeader``: what :func:`header_vrf_output` and
+:func:`header_chain_order_view` need, in one VolatileDB lookup."""
 
 
 class ChainSelectionError(Exception):
@@ -163,7 +192,7 @@ class _ChainTip:
     slot: int
     block_hash: bytes
     block_number: int
-    vrf_output: bytes = b""  # Raw 64-byte VRF output for tiebreaking
+    vrf_output: bytes = b""  # The header's VRF output (nonce path); not the tiebreak
 
 
 @dataclass(frozen=True, slots=True)
@@ -517,11 +546,10 @@ class ChainDB:
         blocks.reverse()
         return blocks
 
-    # M7.3.5: tiebreak call site; replace this header-bytes VRF read with PraosTiebreakerView
     def _header_vrf_output(self, block_hash: bytes) -> bytes:
         """The VRF output of a stored block, from its header on disk
         (:func:`header_vrf_output`); ``b""`` if the block is not stored or has
-        none (the empty value the comparisons below treat as missing).
+        none. The nonce path's value; the tiebreak reads :meth:`_chain_order_view`.
         """
         got = self.volatile_db.get_block_component(_GET_VRF_VIEW, block_hash)
         if got is None:
@@ -915,32 +943,23 @@ class ChainDB:
             return ChainSelectionResult(adopted=False, new_tip=tip_tuple)
 
         # Walk successors forward from this block's predecessor's ALL successors
-        candidate_bn, candidate_hash = self._best_candidate_from(block_hash)
+        candidate_bn, candidate_hash = self._best_candidate_from(block_hash, old_tip)
 
         # Determine if the candidate chain is better than current tip
-        should_switch = False
         new_vrf = vrf_output or b""
-        if old_tip is None:
-            should_switch = True
-        elif candidate_bn > old_tip.block_number:
-            should_switch = True
-        elif candidate_bn == old_tip.block_number:
-            # VRF tiebreaker: lower VRF output wins (Haskell comparePraos).
-            # Use the candidate's VRF from its stored header.
-            cand_info = self.volatile_db.get_block_info()(candidate_hash)
-            # M7.3.5: tiebreak call site; replace this header-bytes VRF read with PraosTiebreakerView
-            cand_vrf = (self._header_vrf_output(candidate_hash) if cand_info else b"") or new_vrf
-            if cand_vrf and old_tip.vrf_output:
-                if cand_vrf < old_tip.vrf_output:
-                    should_switch = True
-                    logger.info(
-                        "ChainDB: VRF tiebreak — switching to block %s at slot %d "
-                        "(cand_vrf=%s < tip_vrf=%s)",
-                        candidate_hash.hex()[:16],
-                        slot,
-                        cand_vrf.hex()[:16],
-                        old_tip.vrf_output.hex()[:16],
-                    )
+        # M7.3.5: preferCandidate (longer, then comparePraos with the era's flavor).
+        should_switch = old_tip is None or prefer_block_view(
+            old_tip.block_number,
+            lambda: self._chain_order_view(old_tip.block_hash),
+            candidate_bn,
+            lambda: self._chain_order_view(candidate_hash),
+        )
+        if should_switch and old_tip is not None and candidate_bn == old_tip.block_number:
+            logger.info(
+                "ChainDB: Praos tiebreak — switching to block %s at blockNo %d",
+                candidate_hash.hex()[:16],
+                candidate_bn,
+            )
 
         if not should_switch:
             await self._maybe_advance_immutable()
@@ -954,9 +973,9 @@ class ChainDB:
         ct_info = info_of(candidate_hash)
         if ct_info is None:
             raise KeyError(candidate_hash)
-        # Always use the VRF output from the stored header so tiebreak works
-        # even when the tip was set via DFS (not the current block).
-        # M7.3.5: tiebreak call site; replace this header-bytes VRF read with PraosTiebreakerView
+        # The tip's VRF output, from the stored header (the tip may have been
+        # found by the DFS rather than be this block). Chain selection does
+        # not compare it: the tiebreak reads the SelectView (M7.3.5).
         candidate_vrf = self._header_vrf_output(candidate_hash) or (
             new_vrf if candidate_hash == block_hash else b""
         )
@@ -1567,7 +1586,23 @@ class ChainDB:
     # Chain selection helpers (out-of-order safe)
     # ------------------------------------------------------------------
 
-    def _best_candidate_from(self, start_hash: bytes) -> tuple[int, bytes]:
+    # M7.3.5: the chain-order view of a stored block, for the two tiebreak sites.
+    def _chain_order_view(self, block_hash: bytes) -> BlockChainOrderView | None:
+        """The ``SelectView`` (and era) of a VolatileDB block's header, or ``None``.
+
+        Only needed when two tips have the same block number. A tip that is
+        only in the ImmutableDB never ties with a candidate: blocks at or
+        below the immutable tip's block number are ignored.
+        """
+        got = self.volatile_db.get_block_component(_GET_VRF_VIEW, block_hash)
+        if got is None:
+            return None
+        ctxt, raw_header = got
+        return header_chain_order_view(ctxt, raw_header)
+
+    def _best_candidate_from(
+        self, start_hash: bytes, old_tip: _ChainTip | None = None
+    ) -> tuple[int, bytes]:
         """Walk successor map forward to find the best reachable chain tip.
 
         Starts from start_hash's predecessor and evaluates ALL successor
@@ -1576,12 +1611,20 @@ class ChainDB:
 
         Returns (block_number, tip_hash) of the best candidate.
 
+        As Haskell's ChainSel does, the candidates preferred over our tip
+        (``preferCandidate``) are tried first, and among them the greatest in
+        the total ``Ord`` of ``SelectView`` wins; ``preferCandidate`` is not
+        transitive, so the ``Ord`` maximum alone could pick a candidate that is
+        not preferred while another one is.
+
         Haskell ref: Paths.maximalCandidates — evaluates all forward
-        paths from the new block's predecessor's successors.
+        paths from the new block's predecessor's successors; ChainSel's
+        chainSelectionForBlock filters them with preferAnchoredCandidate and
+        sorts them with sortCandidates.
 
         Successors are visited in ascending hash order (Haskell's ``Set``).
-        A block's VRF output is read from its stored header only when a
-        tiebreak needs it, once per call.
+        A block's chain-order view is read from its stored header only when
+        a tiebreak needs it, once per call.
         """
         info_of = self.volatile_db.get_block_info()
         succ_of = self.volatile_db.filter_by_predecessor()
@@ -1589,19 +1632,22 @@ class ChainDB:
         if info is None:
             return (0, start_hash)
 
-        vrf_memo: dict[bytes, bytes] = {}
-
-        def vrf_of(h: bytes) -> bytes:
-            if h not in vrf_memo:
-                vrf_memo[h] = self._header_vrf_output(h)
-            return vrf_memo[h]
-
         # Start from the predecessor's successors (all of them)
         pred_hash = _prev_bytes(info)
         roots = sorted(succ_of(_chain_hash(pred_hash))) or [start_hash]
 
         best_bn = 0
         best_hash = start_hash
+        best_preferred: bool | None = None
+        views: dict[bytes, BlockChainOrderView | None] = {}
+
+        def view_of(h: bytes) -> Callable[[], BlockChainOrderView | None]:
+            def get() -> BlockChainOrderView | None:
+                if h not in views:
+                    views[h] = self._chain_order_view(h)
+                return views[h]
+
+            return get
 
         # DFS from each root to find the longest path
         for root in roots:
@@ -1615,14 +1661,26 @@ class ChainDB:
                 bi = info_of(h)
                 if bi is None:
                     continue
-                if bi.block_no > best_bn:
-                    best_bn = bi.block_no
-                    best_hash = bi.hash
-                # M7.3.5: tiebreak call site; replace this header-bytes VRF read with PraosTiebreakerView
-                elif bi.block_no == best_bn and vrf_of(bi.hash) and vrf_of(best_hash):
-                    # VRF tiebreak: lower VRF output wins (Haskell comparePraos)
-                    if vrf_of(bi.hash) < vrf_of(best_hash):
-                        best_hash = bi.hash
+                # M7.3.5: preferred over our tip first, then the SelectView Ord.
+                preferred = old_tip is None or prefer_block_view(
+                    old_tip.block_number,
+                    view_of(old_tip.block_hash),
+                    bi.block_no,
+                    view_of(h),
+                )
+                if (
+                    best_preferred is None
+                    or (preferred and not best_preferred)
+                    or (
+                        preferred == best_preferred
+                        and compare_block_views(
+                            bi.block_no, view_of(h), best_bn, view_of(best_hash)
+                        )
+                        > 0
+                    )
+                ):
+                    best_preferred = preferred
+                    best_bn, best_hash = bi.block_no, bi.hash
                 for succ in sorted(succ_of(BlockHash(h))):
                     stack.append(succ)
 

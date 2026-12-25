@@ -40,6 +40,57 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   the writer). A scan of the DReps checks, row by row, that the delegator rows its
   ``DRepState`` views will read were not rewritten since the scan began; if they were,
   it raises ``StaleVersionError`` instead of yielding a newer version's set.
+  ``scan`` holds ONE read transaction for the whole scan, until it is exhausted or
+  dropped. That is not exempt from #209's rule that no read transaction outlives one
+  call: every full iteration of a map or set view goes through it (``views``:
+  ``ordered_items``, ``ordered`` and the iterators built on them), and so does the
+  ledger CBOR encoder (``Enc.map_`` and the set encoder, ``core/_encoder.py``, stream a
+  ``StateMap``/``StateSet`` in ``Ord`` through those methods). VNODE-597 (pinned, paged
+  reads: one short read transaction per batch, with pre-images) converts them. The
+  frozen groups' streams (``snapshots._scan``) also hold one transaction per stream;
+  their tables never change, so they can page by key. Only two readers keep one
+  transaction by design, each bounded by one epoch-boundary computation: the
+  active-stake pass (``ledger._active_stake``) and the SNAP aggregation's parallel
+  readers (``snapshots._read_parallel``).
+
+* **Frozen table groups (M7.4.4c).** A stake snapshot (mark/set/go) or a DRep pulser
+  input is immutable once built, so it is not a diff over the anchor: it is a *group* of
+  physical tables (``g<gid>_<name>``) written once, in one transaction, and registered in
+  ``frozen_groups``. A ledger-state version refers to its groups through
+  ``snapshots.FrozenGroup`` handles; "rotating" mark → set → go is the next version
+  pointing at the same groups in other positions (the rename lives in the version's
+  mapping, not in the schema), so a rollback across an epoch boundary still finds the
+  previous mark, set and go. A flush records the anchor's groups (``meta`` ``groups``)
+  in the same transaction as its rows and retires every registered group that neither
+  the new anchor nor any live handle refers to: its registry row goes, its tables join
+  ``dead_tables``, and each flush then deletes up to ``REAP_ROWS`` of their rows (a
+  ``DROP TABLE`` reads every page of the table, seconds for millions of rows, so it is
+  spread over flushes instead of stalling one). On open, groups the anchor does not
+  refer to (built by versions a crash discarded) are retired the same way. See
+  ``snapshots``.
+* **Maintenance (follow-up 3, PR #208 question 17).** A scan open across the boundary's
+  builds leaves the builds in the WAL (about 0.9 GB at 5.2 M accounts). While a
+  ``run_maintenance`` loop is attached (a linked thread runs it), no tip flush checkpoints
+  that backlog: SQLite's automatic checkpoint is off on the writer while it is pending,
+  and ``maintain`` (one step) checkpoints it on its own connection outside the store
+  lock, PASSIVE first, then a no-wait ``TRUNCATE``, then the boundary's page drop. Lock
+  order: ``_lock`` -> ``_maint_lock``; ``maintain`` never holds both. Follow-up 4
+  (question 31): with no loop attached the next tip flush folds it, as before follow-up
+  3, and with one attached a WAL grown ``MAINTENANCE_WAL_GROWTH`` past the hand-over is
+  folded by the tip path too, so the WAL is never left unbounded (growth while a reader
+  pins the WAL does not count: the step re-arms the bound, review of follow-up 4).
+  Follow-up 5 (S6's driver API): past the bound only a driver that has passed no
+  checkpoint for ``MAINTENANCE_LIVENESS_S`` and is not inside its step's checkpoint
+  section (review of follow-up 5) loses the backlog (a liveness test, question 36);
+  ``run_maintenance`` and ``maintain`` leave the store consistent whatever bytecode a
+  registry's ``AsyncCancelled`` lands at (no lock left held, the driver unregistered, the
+  automatic checkpoint set), the loop waits in ``_MAINTENANCE_CANCEL_SLICE_S`` slices so a
+  cancel ends it well within the registry's grace, and ``stop_maintenance`` stops every loop
+  at once and for good (sticky, review of follow-up 5). Follow-up 7 (Elder's decisions on
+  PR #208 questions 40-43, 2026-12-23): the liveness window stays 10 s of time, not a flush
+  count; a cancel swallowed by a finaliser is accepted as documented in ``run_maintenance``;
+  the stop stays sticky; a driver inside a hung checkpoint stays live, and the store logs a
+  warning once that section has made no progress for ``MAINTENANCE_STALL_WARN_S``.
 
 One file per state directory (``FILE_NAME``); the store is a value passed around, not a
 global. Haskell has no counterpart file: its maps are in-memory ``Data.Map``s
@@ -70,14 +121,19 @@ from __future__ import annotations
 
 import errno
 import itertools
+import logging
 import os
 import sqlite3
 import threading
+import time
+import weakref
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Any
 
+from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.state_store.changelog import DELETED, Lineage, Node, StaleVersionError
 from vibe.cardano.ledger.state_store.rows import MAP_TABLES, SET_TABLES, MapTable, SetTable
 from vibe.cardano.ledger.state_store.views import SqliteStateMap, SqliteStateSet
@@ -85,13 +141,25 @@ from vibe.cardano.storage.fs.api import FsError, FsErrorPath, FsErrorType, FsPat
 
 __all__ = ["FILE_NAME", "LOAD_CHUNK_ROWS", "SCHEMA_VERSION", "ReaderLease", "StateStore"]
 
+logger = logging.getLogger(__name__)
+
 FILE_NAME = "ledger-state-maps.sqlite"
-SCHEMA_VERSION = 1
+# 2: frozen table groups (stake snapshots, DRep pulser inputs; M7.4.4c); 3: the ``pool_ids``
+# dictionary, whose ids the groups' pool columns hold; 4: ids in ``active`` only, the DRep
+# pulser's ``accounts`` copy holds pool key hashes (Elder, 2026-12-23)
+SCHEMA_VERSION = 4
 STAGING_SUFFIX = ".loading"  # a fresh load's file, renamed over the store when complete
+REAP_ROWS = 250_000  # rows of retired group tables a flush deletes (``StateStore._reap``)
 LOAD_CHUNK_ROWS = 100_000  # rows per commit of a fresh load (bounds SQLite's dirty pages)
 _LOAD_BATCH = 8192  # rows per executemany of a fresh load
 _SIDE_FILES = ("-wal", "-shm", "-journal")
 _PAGE_CACHE_KIB = 16 * 1024  # writer page cache (A8: 16 MiB)
+# The WAL's size once it is reset (``journal_size_limit``). SQLite reuses the WAL from its
+# start but never shrinks it, so after a big transaction whose TRUNCATE checkpoint a
+# reader made partial (an epoch boundary's builds: about 0.9 GB at 5.2 M accounts) the
+# file, and its pages in the page cache, would stay that large until the next boundary.
+# Above a 100-block flush (a few MiB) and a flush's reap of retired tables.
+JOURNAL_SIZE_LIMIT = 64 << 20
 _READER_CACHE_KIB = 2 * 1024
 _FETCH = 4096
 _IN_CHUNK = 500  # bound parameters per IN (...) query
@@ -100,12 +168,250 @@ _IN_CHUNK = 500  # bound parameters per IN (...) query
 _Done = tuple[Lineage | None, Node | None, str, bytes, bool, Iterable[bytes]]
 
 
+_BUSY_TIMEOUT_MS = 5000  # sqlite3.connect's default timeout, restored after a no-wait checkpoint
+# SQLite's automatic checkpoint threshold (its default, ``SQLITE_DEFAULT_WAL_AUTOCHECKPOINT``),
+# set explicitly so the writer can be put back to it after a maintenance step
+# (``StateStore.maintain``); 0 turns it off (https://www.sqlite.org/pragma.html#pragma_wal_autocheckpoint)
+_AUTOCHECKPOINT_PAGES = 1000
+# ``maintain``: its no-wait ``TRUNCATE`` (which holds the writer lock while it copies) runs only
+# once a PASSIVE pass copied at most this many frames, so it finds a short tail; at most
+# ``_PASSIVE_PASSES`` passes per step (a step that does not converge returns ``False``)
+_TAIL_FRAMES = _AUTOCHECKPOINT_PAGES
+_PASSIVE_PASSES = 8
+_MAINTENANCE_POLL_S = 1.0  # ``run_maintenance``: the longest wait between two steps
+# Follow-up 5: ``run_maintenance`` waits in slices this long. An asynchronous exception (the
+# registry's ``AsyncCancelled``) cannot interrupt a C call, so one 1 s wait made a cancel wait
+# up to ``_MAINTENANCE_POLL_S`` = ``THREAD_CANCEL_GRACE_S`` (1 s, ``vibe.core.resource_registry``)
+# and time out; a slice bounds it. Measured: 2.5 ms of CPU per 5 s idle (0.05%).
+_MAINTENANCE_CANCEL_SLICE_S = 0.05
+# Follow-up 4 (PR #208 question 31): how far the WAL may grow past its size at the hand-over
+# while a driver is attached but its step has not completed (stuck, or behind a reader that
+# has gone). Past it the tip path takes the backlog back: the automatic checkpoint goes on and
+# that flush folds it, so a driver that never completes still bounds the WAL at the hand-over
+# size plus this plus one flush. 256 MiB, from the Linux harness (``maintenance_probe.py
+# --window 5``, 1 M-UTxO store, 2.6 M / 5.2 M accounts; linux_maintenance_fu4_q28.json):
+# * a mainnet-like tip flush appends 22.3-24.2 MiB of WAL, so this is about 10 of them (at
+#   one flush per block, minutes; S6's flushes are batched, so longer);
+# * a working step (0.4-1.7 s with a tip flush every 0.1 s) let the WAL grow 45-69 MiB, so a
+#   working driver stays well under it;
+# * the extra cached WAL it allows is under a quarter of the smallest backlog measured
+#   (453 MiB of WAL, 1.06 GB of ``memory.current`` at 2.6 M accounts), and 4x
+#   ``JOURNAL_SIZE_LIMIT``.
+# A slow step can pass it (a step re-reading a dropped WAL took 2.3-5.1 s and the WAL grew
+# 260-539 MiB meanwhile): the tip path's no-wait fold then returns busy at once while the
+# step's PASSIVE holds the checkpoint lock (wal_checkpoint_v2.html), and between passes it
+# copies only frames the step has not reached (those runs: no error, tip flushes p50
+# 0.10-0.11 s, max 0.22-0.43 s).
+# Review of follow-up 4: growth while a reader pins the WAL does not count. No checkpoint can
+# fold the backlog then, so a step that finds the WAL pinned re-arms the bound from the WAL's
+# size at that moment (``_rearm_wal_bound``); otherwise a long reader tripped it and the first
+# tip ``COMMIT`` after the reader ended copied the whole backlog with a healthy driver attached.
+# Follow-up 5 (PR #208 question 36): the bound is a liveness test, not a size test. Past it
+# the tip path takes the backlog back only from a driver that has made no progress (a
+# checkpoint pass that was not refused as busy) for ``MAINTENANCE_LIVENESS_S`` before the
+# flush started; a healthy driver is woken instead. A full reward flush appends 250.2 MiB at
+# 2.6 M delegated accounts and 500.3 MiB at 5.2 M (quiet re-run), so a size test alone
+# handed a healthy driver's backlog to that one flush.
+MAINTENANCE_WAL_GROWTH = 256 << 20
+# A healthy driver passes a checkpoint at least every ``_MAINTENANCE_POLL_S`` (1 s) plus a
+# pass (0.3-2.0 s on the 44M-UTxO store at 2.6-5.2 M accounts; 5.9 s at most in follow-up 4's
+# slowed WAL-drop runs), so 10 s is a healthy driver's worst gap with margin. Non-decisive.
+# A stale driver then bounds the WAL at the hand-over size plus ``MAINTENANCE_WAL_GROWTH``
+# plus the flushes of 10 s: about one flush at one flush per block, possibly a hundred or more
+# while syncing. Follow-up 7 (PR #208 question 40, Elder 2026-12-23): the window stays a time
+# window. A flush-count window (for example 10 flushes) was rejected: it would bound the WAL
+# tighter while syncing, but it could misjudge a healthy driver as stale when the driver is
+# blocked behind one long flush (that flush holds the store lock the step needs to finish,
+# while the flushes queued behind it count up).
+MAINTENANCE_LIVENESS_S = 10.0
+# Follow-up 7 (PR #208 question 43, Elder 2026-12-23: accept, with a warning). A driver inside
+# its step's checkpoint section is live however long the section runs (``_tip_fold``), so a
+# checkpoint call that never returns (an I/O hang) keeps the backlog the driver's for good,
+# and no ceiling takes it away: the hung call holds SQLite's checkpoint lock, so nothing could
+# fold around it anyway, and the tip's own writes would wait on the same disk. Once one
+# section has made no checkpoint progress (no pass returned, ``_maint_marks`` unchanged) for
+# this long, the store logs one warning per stall. The check runs on a thread of its own
+# (``_watch_for_stalls``), never on the tip path, and takes no lock: the hung thread cannot
+# run it. It reads and changes no state a decision uses.
+MAINTENANCE_STALL_WARN_S = 10 * MAINTENANCE_LIVENESS_S
+_MAINTENANCE_RETRY_S = 0.01  # ``run_maintenance``: the first retry after an incomplete step
+
+
+def _watch_for_stalls(ref: weakref.ReferenceType[StateStore]) -> None:
+    """The store's stall watch: one warning per stalled checkpoint section (question 43).
+
+    Follow-up 7. Started at the store's first hand-over (``_begin_maintenance``), as a daemon
+    thread; it ends within one slice of the store's close, or once the store is collected.
+    If the thread cannot start, the store logs that once and runs without it
+    (``_start_stall_watch``; review of follow-up 7).
+    Every slice (a tenth of ``MAINTENANCE_STALL_WARN_S``, at most ``_MAINTENANCE_POLL_S``) it
+    reads, without a lock, whether a step is inside its checkpoint section
+    (``_maint_in_step``) and the section's progress mark (``_maint_marks``: bumped when a
+    section starts and after each pass that was not refused as busy). The stall is timed
+    from the slice that first saw the current mark, so it is never overstated, and the
+    warning comes at most two slices after the stall passes the ceiling (one slice to see
+    the mark, one to see it past the ceiling; 1 s each at the default ceiling, plus any
+    scheduling delay). Past the ceiling it logs a warning,
+    once for that mark: a section that progresses and stalls again warns again. The step
+    makes no extra call for this (a counter bump is not a point an asynchronous exception
+    can land at; the injection sweep's points are unchanged). Store-internal, no Haskell
+    counterpart (Haskell's maps are in RAM; docs/specs/gaps/ledger.md, "sqlite under the
+    account maps"). It only logs: liveness (``_tip_fold``) reads neither its state nor
+    anything it writes.
+    """
+    seen, since, warned = -1, 0.0, -1
+    while True:
+        ceiling = MAINTENANCE_STALL_WARN_S
+        time.sleep(min(_MAINTENANCE_POLL_S, ceiling / 10))
+        store = ref()
+        if store is None or store._closed:
+            return
+        in_step, mark = store._maint_in_step, store._maint_marks
+        now = time.monotonic()
+        if not in_step:
+            seen = -1
+        elif mark != seen:
+            seen, since = mark, now
+        elif now - since > ceiling and mark != warned:
+            warned = mark
+            logger.warning(
+                "%r: a maintenance checkpoint section has made no progress for %.1f s "
+                "(warning ceiling %.1f s); its driver stays live and keeps the backlog",
+                store,
+                now - since,
+                ceiling,
+            )
+        del store
+
+
+def _release_held(lock: Any, keep: int) -> None:
+    """Release ``lock`` (an ``RLock``) until this thread holds it ``keep`` times.
+
+    Follow-up 5. An asynchronous exception can land right after ``with lock:`` has acquired
+    the lock and before the statement's handler covers it (the return check of the
+    ``__enter__`` call), and then nothing releases it: 1.6-2.1% of 1,000 random landings in a
+    tight ``with`` loop left the lock held by a thread that had ended (CPython 3.14,
+    ``benchmarks/state_store/async_with_probe.py``).
+    """
+    while lock._recursion_count() > keep:
+        lock.release()
+
+
+# The redo pattern (follow-up 5). Cleanup that must finish even if an asynchronous exception
+# lands in it is written inline, never as a call to a helper: the exception can land at the
+# helper's very start, before any ``try`` of its own, and the cleanup would then never run
+# (the injection sweep found exactly that, ``test_state_store_cancellation.py``). Inline:
+#
+#     landed = None              # no eval-breaker check before the ``try``
+#     while True:
+#         try:
+#             cleanup()          # idempotent
+#         except Exception:      # an ordinary error: it goes up (the asynchronous one first)
+#             if landed is None:
+#                 raise
+#         except BaseException as e:
+#             landed = e         # an asynchronous exception landed in it: redo it
+#             continue
+#         break
+#     if landed is not None:
+#         raise landed
+#
+# The registry throws one ``AsyncCancelled`` per thread (``_OSThread.cancel_thread`` throws
+# once), so the redo cannot itself be interrupted.
+
+
+class _Wake:
+    """``run_maintenance``'s wake-up: a flag whose every operation is one C call.
+
+    Follow-up 5. ``threading.Event.wait`` runs Python code around its condition's lock, and
+    an asynchronous exception landing there can leave that lock held; ``set`` (called under
+    the store lock by tip flushes and scans) would then block for good. Here the flag is a
+    plain lock, held while the flag is clear: ``set`` releases it, ``wait`` acquires it
+    (consuming the wake), and there is nothing else to leave held.
+    """
+
+    __slots__ = ("_lock",)
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._lock.acquire()
+
+    def set(self) -> None:
+        with suppress(RuntimeError):  # already set
+            self._lock.release()
+
+    def clear(self) -> None:
+        self._lock.acquire(blocking=False)
+
+    def is_set(self) -> bool:
+        return not self._lock.locked()
+
+    def wait(self, timeout: float) -> bool:
+        """Wait at most ``timeout`` seconds for a wake; ``True`` (and the wake consumed) if set."""
+        return self._lock.acquire(timeout=max(0.0, timeout))
+
+
 def _connect(path: Path, cache_kib: int) -> sqlite3.Connection:
-    db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    db = sqlite3.connect(
+        path, isolation_level=None, check_same_thread=False, timeout=_BUSY_TIMEOUT_MS / 1000
+    )
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA synchronous=FULL")
     db.execute(f"PRAGMA cache_size=-{cache_kib}")
+    db.execute(f"PRAGMA journal_size_limit={JOURNAL_SIZE_LIMIT}")
+    db.execute(f"PRAGMA wal_autocheckpoint={_AUTOCHECKPOINT_PAGES}")
     return db
+
+
+def _wal_checkpoint(db: sqlite3.Connection, mode: str) -> tuple[int, int, int]:
+    """``PRAGMA wal_checkpoint(mode)`` with the busy handler off: (busy, log, checkpointed).
+
+    ``sqlite3_wal_checkpoint_v2`` (https://www.sqlite.org/c3ref/wal_checkpoint_v2.html):
+    PASSIVE never invokes the busy handler; TRUNCATE (RESTART, plus truncating the WAL to
+    zero bytes) with no busy handler takes the writer lock only if it is free and
+    returns ``busy`` instead of waiting for a writer or a reader, checkpointing what it
+    can as PASSIVE does. Any mode returns ``busy`` at once if another connection holds
+    the checkpoint lock. ``log`` is the WAL's frame count and ``checkpointed`` the frames
+    already in the database file (-1 when the file is not in WAL mode).
+    """
+    db.execute("PRAGMA busy_timeout=0")
+    try:
+        busy, log, done = db.execute(f"PRAGMA wal_checkpoint({mode})").fetchone()
+    finally:
+        db.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
+    return int(busy), int(log), int(done)
+
+
+def _passive_until_short(
+    db: sqlite3.Connection, progress: Callable[[], None] | None = None
+) -> tuple[bool, bool]:
+    """PASSIVE checkpoints until one copies at most ``_TAIL_FRAMES``: (short, pinned).
+
+    ``short``: the last pass was short. ``pinned``: a pass found frames it could not copy
+    with nothing busy, so a reader pins the WAL (no checkpoint by anyone can fold it then).
+
+    Each pass copies the frames in the WAL when it started (``log``; frames committed
+    during the pass are the next one's). A pass that copied few frames was short, so few
+    frames were committed during it and the ``TRUNCATE`` after it, which copies the rest
+    while holding the writer lock, finds a short tail. The first pass's copy is unknown
+    (it may be the whole backlog), so there are at least two. A writer may rewind a WAL
+    that is fully checkpointed and has no reader (wal.html, "Concurrency"); a smaller
+    ``log`` then counts the frames since the rewind.
+
+    ``progress`` is called after every pass that was not refused as busy (the driver's
+    liveness, ``MAINTENANCE_LIVENESS_S``).
+    """
+    prev = -1
+    for _ in range(_PASSIVE_PASSES):
+        busy, log, done = _wal_checkpoint(db, "PASSIVE")
+        if not busy and progress is not None:
+            progress()
+        if busy or log != done:
+            return False, not busy and log != done
+        if prev >= 0 and (log - prev if log >= prev else log) <= _TAIL_FRAMES:
+            return True, False
+        prev = log
+    return False, False
 
 
 def _connect_staging(path: Path) -> sqlite3.Connection:
@@ -124,6 +430,16 @@ def _connect_staging(path: Path) -> sqlite3.Connection:
 
 def _init_schema(db: sqlite3.Connection, path: Path) -> None:
     db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID")
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS frozen_groups (gid INTEGER PRIMARY KEY, kind TEXT NOT NULL,"
+        " tables TEXT NOT NULL, total TEXT, size INTEGER)"  # a stake group's sum and row count
+    )
+    db.execute("CREATE TABLE IF NOT EXISTS dead_tables (name TEXT PRIMARY KEY) WITHOUT ROWID")
+    # pool key hash -> a small id for the frozen groups' pool columns; append-only, never
+    # renumbered, so every group can always resolve the ids it holds
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS pool_ids (id INTEGER PRIMARY KEY, pool BLOB NOT NULL UNIQUE)"
+    )
     for t in (*MAP_TABLES, *SET_TABLES):
         db.execute(t.ddl())
     r = db.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
@@ -206,8 +522,12 @@ def _drop_cached(path: Path) -> None:
 class StateStore:
     """The SQLite anchor of the large ledger-state maps, plus the bookkeeping of their versions."""
 
-    def __init__(self, path: Path | str) -> None:
+    def __init__(self, path: Path | str, *, release_bulk_pages: bool = True) -> None:
         self._path = Path(path)
+        # store-internal: drop the file's cached pages after a bulk build (the boundary's
+        # release, ``_release_bulk_pages``); off, the WAL is still checkpointed and
+        # truncated. On by default; the off case exists to measure the drop against.
+        self._drop_bulk_pages = release_bulk_pages
         self._staging_path = Path(f"{self._path}{STAGING_SUFFIX}")
         _remove_db_files(self._staging_path)  # a fresh load a crash interrupted
         self._db = _connect(self._path, _PAGE_CACHE_KIB)
@@ -218,6 +538,10 @@ class StateStore:
         # per scan connection: held while its scan thread steps or ends it, so a swap
         # on another thread never closes a cursor in the middle of a step
         self._scan_locks: dict[sqlite3.Connection, threading.RLock] = {}
+        # follow-up 4 (question 32): scan connections whose lease was finalised while a lock
+        # its release needs was held elsewhere (``_release_nowait``); the next holder of
+        # ``_lock`` releases them (``_drain_released``). A deque: appends need no lock.
+        self._released: deque[sqlite3.Connection] = deque()
         self._staging = False  # a fresh load is writing the staging file
         self._staged_rows = 0  # rows since the staging file's last commit
         # a fresh load's input progress: where the decoder is (set by the streaming
@@ -230,15 +554,86 @@ class StateStore:
         self._owners: dict[str, set[bytes]] = {}
         self._in_load = 0
         self._closed = False
+        # frozen table groups: the file they live in (bumped when a fresh load swaps the
+        # file) and the live handles, weakly, by (file generation, gid)
+        self._file_gen = 0
+        self._next_file_gen = 1
+        self._next_gid = 1
+        self._defer_release = 0
+        self._release_pending = False
+        self._checkpoint_retry = False  # a ``checkpoint`` was partial (a reader): redo it
+        # the boundary's WAL backlog, left by a release a reader made partial: checkpointed
+        # by ``maintain`` on its own connection, outside ``_lock``, never by a tip flush
+        self._maint_pending = False
+        # one step at a time; taken after ``_lock``. Re-entrant only so that an interrupted
+        # step can tell whether it still holds it (``_release_held``, follow-up 5)
+        self._maint_lock = threading.RLock()
+        self._maint_db: sqlite3.Connection | None = None
+        self._maint_token = 0  # bumped when the file is replaced or the store closed
+        self._maint_seq = 0  # bumped by every partial release (a step finishes only its own)
+        self._maint_wake = _Wake()  # ``run_maintenance``: a step may now complete
+        # follow-up 4 (question 31): the ``run_maintenance`` loops running for this store, each
+        # registered in the loop's own ``try``/``finally``; with none, a tip flush folds the
+        # backlog as before follow-up 3. ``_maint_wal_base``: the WAL's size at the hand-over;
+        # ``_maint_overflow``: it grew ``MAINTENANCE_WAL_GROWTH`` past that, the tip path folds
+        # Follow-up 5: one token per running loop (a set, so that registering and
+        # unregistering are idempotent and can be redone after an asynchronous exception);
+        # ``_maint_progress_at``: when a driver last made progress (a checkpoint pass not
+        # refused as busy) or the backlog was handed over, ``time.monotonic()``.
+        # Review of follow-up 5: ``_maint_in_step``, the thread id of the step inside its
+        # checkpoint section (0: none), so a driver in a long pass is never judged stale;
+        # ``_maint_stopped``, set for good by ``stop_maintenance`` (sticky, so a loop that
+        # starts after the call returns at once instead of missing it)
+        self._maint_drivers: set[object] = set()
+        self._maint_wal_base = 0
+        self._maint_overflow = False
+        self._maint_progress_at = 0.0
+        self._maint_in_step = 0
+        self._maint_stopped = False
+        # Follow-up 7 (question 43): a progress mark, bumped when a step enters its checkpoint
+        # section and after each pass not refused as busy, and the store's stall watch
+        # (``_watch_for_stalls``), started at the first hand-over. Read by the watch only.
+        self._maint_marks = 0
+        self._maint_watch: threading.Thread | None = None
+        self._wal_path = Path(f"{self._path}-wal")
+        self._groups: weakref.WeakValueDictionary[tuple[int, int], Any] = (
+            weakref.WeakValueDictionary()
+        )
+        # ``pool_ids`` read back: (file generation, id -> the pool's ``KeyHash``, one
+        # object per pool), one tuple so a reader without the lock never pairs one
+        # file's ids with another's generation. Replaced (never emptied in place: the hit
+        # path takes no lock) by every rollback, so an id a rolled-back transaction
+        # assigned is never read back as that pool.
+        self._pool_names: tuple[int, dict[int, Any]] = (-1, {})
         with self._lock:
+            # A WAL a crash left (a boundary backlog no maintenance step had folded yet:
+            # ``_maint_pending`` is in memory only) is folded here, on the boot path. After a
+            # crash SQLite only reconstructs the WAL index from the WAL
+            # (https://www.sqlite.org/fileformat2.html, 4.6 "WAL-Index Format"); it copies no
+            # frame (measured: the reopened index's backfill count is 0), so otherwise the first
+            # commit to reach the automatic checkpoint (the first tip flush, when the open
+            # writes nothing) copied the backlog. No reader exists yet; one in another process
+            # makes it partial, and the maintenance step (or, with no driver attached, the next
+            # tip flush) folds the rest.
+            if not self._checkpoint_nowait():
+                self._begin_maintenance()
             _init_schema(self._db, self._path)
+            # groups no version can refer to any more: built after the anchor by versions
+            # a crash (or a shutdown before their flush) discarded
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._collect_groups(set(self.anchor_groups()))
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._db.execute("COMMIT")
 
     @classmethod
-    def open(cls, state_dir: Path | str) -> StateStore:
+    def open(cls, state_dir: Path | str, *, release_bulk_pages: bool = True) -> StateStore:
         """The store of a state directory (created if missing)."""
         d = Path(state_dir)
         d.mkdir(parents=True, exist_ok=True)
-        return cls(d / FILE_NAME)
+        return cls(d / FILE_NAME, release_bulk_pages=release_bulk_pages)
 
     @property
     def path(self) -> Path:
@@ -396,11 +791,24 @@ class StateStore:
 
         The diffs and the read snapshot are taken together under the lock, so a flush
         committed while the scan runs does not change what it yields.
+
+        Store-internal. Today one scan holds one read transaction on its own connection
+        until it is exhausted or dropped. It is NOT exempt from #209's rule that no read
+        transaction outlives one call: every full iteration of a ``SqliteStateMap`` or
+        ``SqliteStateSet`` comes here (``views``: ``ordered_items``, ``ordered``, and
+        ``__iter__``/``keys``/``items``/``values`` on top of them), including the ledger
+        CBOR encoder's (``Enc.map_`` and the set encoder in ``core/_encoder.py`` stream a
+        store view through ``ordered_items``/``ordered``). VNODE-597 (pinned, paged reads:
+        one short read transaction per batch, with pre-images) converts this method.
+        Only the epoch-boundary active-stake pass (``ledger._active_stake``, which has its
+        own reader) and SNAP's bounded aggregation readers (``snapshots._read_parallel``)
+        keep one transaction by design.
         """
         lin = n.lineage
         table = lin.table
         with self._lock:
             self._check_open()
+            self._drain_released()
             over = sorted(lin.cumulative(n).items())
             if lin.fresh:
                 return _merge(iter(()), over, None, self, None)
@@ -453,6 +861,64 @@ class StateStore:
             else:
                 self._open_readers[db] = None
                 self._readers.append(db)
+            if self._maint_pending:  # this reader may have been the one pinning the WAL
+                self._maint_wake.set()
+
+    def _release_nowait(self, db: sqlite3.Connection) -> None:
+        """A lease's finaliser: release ``db`` now only if no lock has to be waited for.
+
+        Follow-up 4 (PR #208 question 32). The cyclic GC runs ``ReaderLease.__del__`` on
+        whatever thread it is collecting on, which may hold ``_maint_lock`` (the step) or
+        another scan's lock (``_fetch``) while a thread holding ``_lock`` waits for that lock
+        (``close``, a fresh load's swap: the order is ``_lock`` -> ``_maint_lock`` and
+        ``_lock`` -> scan lock). Waiting for ``_lock`` there would deadlock both, so this
+        only tries the scan lock and ``_lock``; if either is held elsewhere the connection
+        is queued and the next holder of ``_lock`` releases it (``_drain_released``). Both
+        locks are re-entrant, so a finaliser run on the thread that holds them releases at
+        once, as before. Until then the queued connection keeps its read transaction, as a
+        lease not yet collected does.
+        """
+        slock = self._scan_locks.get(db)
+        # Follow-up 5: the counts each lock had, restored on the way out whatever lands where
+        # (a finaliser runs on any thread, a cancelled maintenance loop's included)
+        keep_scan = slock._recursion_count() if slock is not None else 0
+        keep = self._lock._recursion_count()
+        try:
+            if slock is not None and not slock.acquire(blocking=False):
+                self._released.append(db)
+                return
+            if not self._lock.acquire(blocking=False):
+                self._released.append(db)
+                return
+            self._release(db)
+        finally:
+            landed: BaseException | None = None  # the redo pattern (top of the module)
+            while True:
+                try:
+                    self._restore_held(slock, keep_scan, keep)
+                except Exception:
+                    if landed is None:
+                        raise
+                except BaseException as e:
+                    landed = e
+                    continue
+                break
+            if landed is not None:
+                raise landed
+
+    def _restore_held(self, slock: Any, keep_scan: int, keep: int) -> None:
+        _release_held(self._lock, keep)
+        if slock is not None:
+            _release_held(slock, keep_scan)
+
+    def _drain_released(self) -> None:
+        """Release the connections finalised leases queued (under ``_lock``)."""
+        while self._released:
+            try:
+                db = self._released.popleft()
+            except IndexError:  # another holder drained it meanwhile
+                return
+            self._release(db)  # takes the scan lock after ``_lock``: the lock order
 
     def _close_readers(self) -> None:
         """Close every scan connection, idle or leased (a leased scan then fails).
@@ -537,6 +1003,7 @@ class StateStore:
         try:
             yield
         except BaseException:
+            self._forget_pool_names()
             self._db.execute("ROLLBACK")
             self._invalidate()
             raise
@@ -551,17 +1018,22 @@ class StateStore:
         stage = self._staging_path
         _remove_db_files(stage)
         sdb = _connect_staging(stage)
-        live = self._db
+        live, live_gen = self._db, self._file_gen
         try:
             _init_schema(sdb, stage)
             sdb.execute("BEGIN")
             self._db, self._staging, self._staged_rows = sdb, True, 0
+            self._file_gen, self._next_file_gen = self._next_file_gen, self._next_file_gen + 1
             self._in_load = 1
             self._invalidate()
             yield
+            # every group this load built is part of the loaded state: the anchor's
+            gids = [r[0] for r in sdb.execute("SELECT gid FROM frozen_groups ORDER BY gid")]
+            self._set_anchor_groups(gids)
             sdb.execute("COMMIT")
         except BaseException:
-            self._db = live
+            self._db, self._file_gen = live, live_gen
+            self._forget_pool_names()
             sdb.close()
             _remove_db_files(stage)
             self._invalidate()
@@ -594,11 +1066,15 @@ class StateStore:
             sdb.close()
             _remove_db_files(stage)
             raise
+        # the old file's pending maintenance goes with it: its WAL is folded back below
+        pending = self._stop_maintenance()
         self._close_readers()
         live, closed, renamed = self._db, False, False
         try:
             busy = live.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
             if busy:  # a reader outside this store pins the WAL: keep the old store
+                if pending:
+                    self._begin_maintenance()
                 raise RuntimeError(f"{self._path}: WAL busy, the load was not swapped in")
             live.close()
             closed = True
@@ -695,6 +1171,7 @@ class StateStore:
         *,
         label: bytes | None = None,
         complete_sets: bool = True,
+        groups: Iterable[int] | None = None,
     ) -> None:
         """Write the given versions to SQLite in one transaction and make them the anchors.
 
@@ -702,16 +1179,21 @@ class StateStore:
         ``sets``: per relation, owner -> that owner's set in the flushed state (a view of
         this store, or any ``Set``, which replaces the owner's rows). With
         ``complete_sets`` every owner on disk that is not listed loses its rows (a
-        retired pool). ``label`` tags the new anchor.
+        retired pool). ``label`` tags the new anchor. ``groups``: the frozen table groups
+        the new anchor refers to (its stake snapshots and DRep pulser tables; ``None``
+        keeps the recorded ones). In the same transaction every registered group that
+        neither the anchor nor a live handle refers to is dropped.
 
         Design provenance: the removed V1's ``flushLedgerDB`` = ``splitForFlushing`` +
         ``bsWrite`` (see ``changelog``). V2, the pinned flavour, has no flush; a version a
         forker pins must stay readable after a flush passes it (decision 1, M7.6.3).
         """
         with self._lock:
+            started = time.monotonic()  # the driver's liveness is judged as of now (_tip_fold)
             self._check_open()
             if self._in_load:
                 raise RuntimeError("flush during a load")
+            self._drain_released()
             done: list[_Done] = []
             self._db.execute("BEGIN IMMEDIATE")
             try:
@@ -730,11 +1212,19 @@ class StateStore:
                         self._owners[table.name] = set(owners)
                 if label is not None:
                     self._set_label(label)
+                if groups is not None:
+                    self._set_anchor_groups(groups)
+                self._collect_groups(set(self.anchor_groups()))
+                self._reap(REAP_ROWS)
                 self._db.execute("COMMIT")
             except BaseException:
+                self._forget_pool_names()
                 self._db.execute("ROLLBACK")
                 self._owners.clear()
                 raise
+            # the commit is durable: move the anchors before any housekeeping can raise,
+            # or a version older than the new anchor would read its rows through stale
+            # diffs instead of raising ``StaleVersionError``
             bumped: set[tuple[str, bytes]] = set()
             for _lin, _n, name, owner, changed, _keys in done:
                 if changed and (name, owner) not in bumped:
@@ -743,6 +1233,70 @@ class StateStore:
             for lin, n, name, owner, _changed, keys in done:
                 if lin is not None and n is not None:
                     lin.advance_anchor(n, keys, self.stamp(name, owner))
+            # The boundary's WAL backlog is folded here only when no maintenance driver will
+            # (none attached, or the WAL grew past ``MAINTENANCE_WAL_GROWTH``: ``_tip_fold``);
+            # a partial ``checkpoint()`` with no backlog behind it is redone on the tip path.
+            drop = False
+            if self._maint_pending:
+                drop = self._tip_fold(started)
+            elif self._checkpoint_retry:
+                self._checkpoint_retry = not self._checkpoint_nowait()
+        if drop:
+            _drop_cached(self._path)  # the boundary's page drop, once, outside the lock
+
+    def _tip_fold(self, started: float) -> bool:
+        """A tip flush with a backlog pending (under ``_lock``, after the commit): fold it here
+        unless a driver will. Returns whether the boundary's page drop is now due.
+
+        Follow-up 4 (PR #208 question 31). With a ``run_maintenance`` loop attached the step
+        folds the backlog off the tip path and this only checks the bound: past
+        ``MAINTENANCE_WAL_GROWTH`` of WAL growth since the hand-over (or since the last step
+        that found a reader pinning the WAL, ``_rearm_wal_bound``) the tip path takes the
+        backlog back (the automatic checkpoint on, then the fold below). With no driver it is
+        follow-up 2's redone release: a no-wait ``TRUNCATE`` after every flush until one
+        completes, then the boundary's page drop. Inside a bulk section the section's end
+        releases instead, as before.
+
+        Follow-up 5 (question 36): past the bound the backlog goes back to the tip path only
+        if the driver has made no progress (``_maint_progress_at``) for
+        ``MAINTENANCE_LIVENESS_S`` before this flush ``started`` (the store lock was taken).
+        A healthy driver is woken instead: a single large flush (the boundary's reward
+        flush, 500 MiB of WAL at 5.2 M accounts) no longer trips the bound on its own. As of
+        the flush's start, because a driver cannot finish a step while the flush holds the
+        store lock. Reaching the bound never refuses or blocks a commit; it only ever leads
+        to a fold attempt, the driver's or the no-wait one below.
+
+        Review of follow-up 5: a driver inside its step's checkpoint section
+        (``_maint_in_step``) is live however long the section has run. A pass copies the
+        whole backlog first (906 MiB at 5.2 M accounts) and may take longer than the window
+        on a slow disk; judged by its last completed pass it looked stale mid-copy, and the
+        backlog went back to the tip path for good (``_maint_overflow`` stays set), whose
+        ``COMMIT`` then copied what the driver had not reached whenever it won SQLite's
+        checkpoint lock between two passes. While a pass runs no other connection can
+        checkpoint anyway (it holds that lock), so handing the backlog back gains nothing.
+        A driver that never reaches a checkpoint (blocked outside the section) is still
+        judged by its last pass.
+        """
+        if self._maint_drivers and not self._maint_overflow:
+            if self._wal_bytes() - self._maint_wal_base <= MAINTENANCE_WAL_GROWTH:
+                return False  # the driver's step folds it
+            if self._maint_in_step or started - self._maint_progress_at <= MAINTENANCE_LIVENESS_S:
+                self._maint_wake.set()  # a healthy driver: its next step folds it
+                return False
+            self._maint_overflow = True
+            self._sync_autocheckpoint()
+        if self._defer_release or not self._checkpoint_nowait():
+            return False  # a bulk section, or a reader still pins the WAL: the next flush
+        self._checkpoint_retry = False
+        drop = self._drop_bulk_pages
+        self._end_maintenance()
+        return drop
+
+    def _wal_bytes(self) -> int:
+        try:
+            return self._wal_path.stat().st_size
+        except FileNotFoundError:
+            return 0
 
     def _flush_map(self, m: SqliteStateMap[Any, Any], done: list[_Done]) -> None:
         if not isinstance(m, SqliteStateMap) or m.node.lineage.store is not self:
@@ -815,13 +1369,771 @@ class StateStore:
             self._owners[table.name] = o
         return o
 
+    # -- frozen table groups (stake snapshots, DRep pulser inputs) ------------------------
+
+    def anchor_groups(self) -> list[int]:
+        """The frozen groups the anchor (the last flushed version) refers to."""
+        with self._lock:
+            v = self._meta("groups")
+        return [int(x) for x in bytes(v).split()] if v else []
+
+    def _set_anchor_groups(self, gids: Iterable[int]) -> None:
+        val = " ".join(str(g) for g in sorted(set(gids))).encode()
+        self._db.execute("INSERT OR REPLACE INTO meta VALUES ('groups', ?)", (val,))
+
+    def group_ids(self) -> list[int]:
+        """Every registered group, live or not yet collected."""
+        with self._lock:
+            return [r[0] for r in self._db.execute("SELECT gid FROM frozen_groups ORDER BY gid")]
+
+    def _collect_groups(self, keep: Set[int]) -> list[int]:
+        """Retire the registered groups not in ``keep`` and without a live handle.
+
+        Runs inside the caller's write transaction. A handle is live while some version
+        (a ``NewEpochState`` the LedgerDB, a forker or a test still holds) refers to it.
+        A retired group's registry row is deleted and its tables join ``dead_tables``,
+        whose rows ``_reap`` deletes over the following flushes.
+        """
+        gen = self._file_gen
+        retired = []
+        for gid, tables in self._db.execute("SELECT gid, tables FROM frozen_groups").fetchall():
+            if gid in keep or self._groups.get((gen, gid)) is not None:
+                continue
+            self._db.executemany(
+                "INSERT OR IGNORE INTO dead_tables VALUES (?)", ((t,) for t in str(tables).split())
+            )
+            self._db.execute("DELETE FROM frozen_groups WHERE gid = ?", (gid,))
+            retired.append(gid)
+        return retired
+
+    def _reap(self, budget: int) -> int:
+        """Delete up to ``budget`` rows of retired group tables; drop the emptied tables.
+
+        Runs inside the caller's write transaction. Rows go in primary-key order (a
+        prefix of the b-tree, so its leaf pages are freed in order); a table with no
+        more than the remaining budget is dropped. Returns the rows deleted.
+        """
+        done = 0
+        for (name,) in self._db.execute("SELECT name FROM dead_tables ORDER BY name").fetchall():
+            if done >= budget:
+                break
+            exists = self._db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+            ).fetchone()
+            if exists is None:
+                self._db.execute("DELETE FROM dead_tables WHERE name = ?", (name,))
+                continue
+            info = self._db.execute(f"PRAGMA table_info({name})").fetchall()
+            pk = ", ".join(r[1] for r in sorted((r for r in info if r[5]), key=lambda r: r[5]))
+            left = budget - done
+            nth = self._db.execute(
+                f"SELECT {pk} FROM {name} ORDER BY {pk} LIMIT 1 OFFSET ?", (left,)
+            ).fetchone()
+            if nth is None:  # at most ``left`` rows remain: drop the table
+                n = int(self._db.execute(f"SELECT count(*) FROM {name}").fetchone()[0])
+                self._db.execute(f"DROP TABLE {name}")
+                self._db.execute("DELETE FROM dead_tables WHERE name = ?", (name,))
+                done += n
+                continue
+            marks = ", ".join("?" * len(nth))
+            cur = self._db.execute(f"DELETE FROM {name} WHERE ({pk}) < ({marks})", nth)
+            done += cur.rowcount
+        return done
+
+    def dead_tables(self) -> list[str]:
+        """Tables of retired groups whose rows are not all deleted yet."""
+        with self._lock:
+            return [r[0] for r in self._db.execute("SELECT name FROM dead_tables ORDER BY name")]
+
+    @contextmanager
+    def bulk_section(self) -> Iterator[None]:
+        """Defer ``_release_bulk_pages`` to the end of a run of bulk builds.
+
+        The epoch boundary builds the new mark and the DRep pulser's copies back to
+        back; the second reads the pages (accounts, instant stake) the first had cached,
+        so the WAL checkpoint and the page-cache drop happen once, at the end.
+        """
+        with self._lock:
+            self._defer_release += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._defer_release -= 1
+                if self._defer_release == 0 and self._release_pending:
+                    self._release_pending = False
+                    self._release_bulk_pages()
+
+    @contextmanager
+    def building(
+        self, kind: str, ddl: Mapping[str, str], *, release: bool = True
+    ) -> Iterator[Any]:
+        """Create one frozen group's tables and yield its handle while they are filled.
+
+        ``ddl``: table name suffix -> column definitions (``g<gid>_<suffix>``). One
+        transaction (or the enclosing load's): a failure leaves no trace of the group.
+        ``release``: afterwards, checkpoint the WAL and drop the file's cached pages
+        (``_release_bulk_pages``); a caller that reads the new rows next does it later.
+        """
+        from vibe.cardano.ledger.state_store.snapshots import FrozenGroup
+
+        with self._lock:
+            self._check_open()
+            own = self._in_load == 0
+            if own:
+                self._db.execute("BEGIN IMMEDIATE")
+            try:
+                # never reuse the id of a group whose tables may still exist: registered
+                # groups and retired ones not yet reaped (``dead_tables``: after a restart
+                # the open retires the groups of versions it discarded, and the replay
+                # rebuilds them before flushes have reaped the old tables); in this
+                # process, never reuse an id at all (a dropped group's id stays retired)
+                r = self._db.execute(
+                    "SELECT coalesce(max(m), 0) + 1 FROM (SELECT max(gid) AS m FROM frozen_groups"
+                    " UNION ALL SELECT max(CAST(substr(name, 2, instr(name, '_') - 2) AS INTEGER))"
+                    " FROM dead_tables)"
+                )
+                gid = max(int(r.fetchone()[0]), self._next_gid)
+                self._next_gid = gid + 1
+                names = {suffix: f"g{gid}_{suffix}" for suffix in ddl}
+                for suffix, cols in ddl.items():
+                    self._db.execute(f"CREATE TABLE {names[suffix]} ({cols}) WITHOUT ROWID")
+                self._db.execute(
+                    "INSERT INTO frozen_groups VALUES (?, ?, ?, NULL, NULL)",
+                    (gid, kind, " ".join(names.values())),
+                )
+                g = FrozenGroup(self, gid, kind, self._file_gen, names)
+                yield g
+                if own:
+                    self._db.execute("COMMIT")
+            except BaseException:
+                if own:
+                    self._forget_pool_names()
+                    self._db.execute("ROLLBACK")
+                raise
+            self._groups[(self._file_gen, gid)] = g
+            if own and release:
+                self._release_bulk_pages()
+
+    def _release_bulk_pages(self) -> None:
+        """After a bulk transaction (a group built or dropped): checkpoint the WAL into the
+        database and truncate it, then drop the file's clean pages from the page cache.
+
+        A group's rows are written once and read rarely, and the node's memory is
+        measured as cgroup ``memory.current``, which counts the page cache (decision 1):
+        without this the pages of the WAL (as large as the transaction) and of the new
+        tables stay charged until the kernel needs them (the same reasoning as a fresh
+        load's ``_drop_cached``). The account pages the next blocks read come back on
+        demand.
+
+        A reader pinning the WAL makes the checkpoint partial, never an error, and never a
+        wait: the busy handler (the connection's 5 s timeout, during which the store's
+        lock is held) is off for it. The build's frames then stay in the WAL (a
+        checkpoint stops at the oldest reader's end mark, https://www.sqlite.org/wal.html,
+        "Concurrency"), and the rest of the release (the checkpoint, the truncation and
+        the page drop after them) is handed to ``maintain``, which runs off the tip path
+        (``_begin_maintenance``) when a ``run_maintenance`` loop is attached. Before
+        follow-up 3 the next tip flush redid it, and SQLite's automatic checkpoint inside
+        that flush's ``COMMIT`` copied the backlog too: 3.9-5.7 s at 5.2 M accounts (PR
+        #208 question 17). With no loop attached that is still what happens
+        (``_tip_fold``, follow-up 4): the WAL is then bounded by the next flush that finds
+        no reader instead of growing until the next boundary.
+        """
+        if self._defer_release:
+            self._release_pending = True
+            return
+        done = self._checkpoint_nowait()
+        if self._drop_bulk_pages:
+            _drop_cached(self._path)
+        if self._staging:  # the staging file has no WAL; the live file's state is kept
+            return
+        if done:
+            self._checkpoint_retry = False
+            self._end_maintenance()  # a backlog left by an earlier boundary is folded too
+        else:
+            self._begin_maintenance()
+
+    def open_group(self, gid: int) -> Any:
+        """A handle on registered group ``gid`` (the anchor's, after a restart)."""
+        from vibe.cardano.ledger.state_store.snapshots import FrozenGroup
+
+        with self._lock:
+            self._check_open()
+            h = self._groups.get((self._file_gen, gid))
+            if h is not None:
+                return h
+            r = self._db.execute(
+                "SELECT kind, tables FROM frozen_groups WHERE gid = ?", (gid,)
+            ).fetchone()
+            if r is None:
+                raise KeyError(f"no frozen group {gid}")
+            names = {t.split("_", 1)[1]: t for t in str(r[1]).split()}
+            h = FrozenGroup(self, gid, r[0], self._file_gen, names)
+            self._groups[(self._file_gen, gid)] = h
+            return h
+
+    def set_group_totals(self, gid: int, total: int, size: int) -> None:
+        """Record a group's ``Integer`` sum and row count, in the transaction that built it.
+
+        A restart then reattaches the anchor's stake snapshots without scanning their
+        tables (``snapshots.stored_snap_shot``): a scan would read every page and leave it
+        in the page cache, which cgroup ``memory.current`` counts (decision 1).
+        """
+        with self._lock:
+            self._db.execute(
+                "UPDATE frozen_groups SET total = ?, size = ? WHERE gid = ?",
+                (str(total), size, gid),
+            )
+
+    def group_totals(self, gid: int) -> tuple[int, int]:
+        """The sum and row count ``set_group_totals`` recorded for group ``gid``."""
+        with self._lock:
+            self._check_open()
+            r = self._db.execute(
+                "SELECT total, size FROM frozen_groups WHERE gid = ?", (gid,)
+            ).fetchone()
+        if r is None or r[0] is None:
+            raise KeyError(f"frozen group {gid} has no recorded totals")
+        return int(r[0]), int(r[1])
+
+    # -- the pool-id dictionary of the frozen groups' pool columns -----------------------
+
+    def assign_pool_ids(self, pools: Iterable[bytes]) -> None:
+        """Give each pool of ``pools`` (28-byte key hashes) an id in ``pool_ids``, if it has none.
+
+        Inside the caller's write transaction (a group's build or a load): the ids commit
+        with the rows that use them, and a rollback discards both. A group's pool column
+        holds ``coalesce(id, hash)``: a pool the dictionary lacks keeps its hash, so the
+        column is always exact (``pool_name``).
+        """
+        self._db.executemany(
+            "INSERT OR IGNORE INTO pool_ids (pool) VALUES (?)", ((bytes(p),) for p in pools)
+        )
+
+    def pool_name(self, v: int | bytes, gen: int | None = None) -> Any:
+        """The pool ``KeyHash`` a group's pool column holds (an id, or the hash itself).
+
+        ``gen``: the file generation of the group the value was read from. An id means a
+        pool of *that* file's ``pool_ids``, and a fresh load starts a new file with its
+        own numbering, so a value of a replaced file raises ``StaleVersionError`` (as the
+        group's other reads do) instead of naming whatever pool the new file gave that id.
+        """
+        if not isinstance(v, int):
+            return KeyHash(v)
+        if gen is not None and gen != self._file_gen:
+            raise StaleVersionError("frozen group: the store file was replaced (fresh load)")
+        cached_gen, names = self._pool_names
+        if cached_gen == self._file_gen and (k := names.get(v)) is not None:
+            return k
+        with self._lock:
+            self._check_open()
+            if gen is not None:
+                self.check_group(gen)
+            rows = self._db.execute("SELECT id, pool FROM pool_ids").fetchall()
+            cached_gen, old = self._pool_names
+            if cached_gen != self._file_gen:
+                old = {}
+            names = {i: old.get(i) or KeyHash(p) for i, p in rows}
+            self._pool_names = (self._file_gen, names)
+        return names[v]
+
+    def _forget_pool_names(self) -> None:
+        """Drop the ``pool_ids`` cache (a rollback): replaced, never emptied in place."""
+        self._pool_names = (-1, {})
+
+    def check_group(self, gen: int) -> None:
+        """Raise ``StaleVersionError`` unless a group of file generation ``gen`` is readable."""
+        self._check_open()
+        if gen != self._file_gen:
+            raise StaleVersionError("frozen group: the store file was replaced (fresh load)")
+
     # -- housekeeping --------------------------------------------------------------------
 
-    def checkpoint(self) -> None:
-        """Fold the WAL back into the database file and truncate it."""
+    def checkpoint(self) -> bool:
+        """Fold the WAL back into the database file and truncate it; ``True`` if it did.
+
+        It never waits for a reader: the store's lock is held, so a busy wait (the
+        connection's 5 s timeout) would stall every point read and flush with it. A
+        reader pinning the WAL (a scan's read transaction) makes it partial; it returns
+        ``False`` and is redone after each flush until one completes
+        (``_checkpoint_retry``), unless a boundary backlog is pending, which ``maintain``
+        folds (and so this one with it). An explicit call is the caller's choice to pay
+        for the whole WAL, so a call that completes also completes a pending maintenance
+        step (the page drop included).
+        """
         with self._lock:
-            if not self._closed and not self._in_load:
-                self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            if self._closed or self._in_load:
+                return False
+            self._drain_released()  # a queued lease may be the reader pinning the WAL
+            done = self._checkpoint_nowait()
+            self._checkpoint_retry = not done
+            drop = done and self._maint_pending and self._drop_bulk_pages
+            if done:
+                self._end_maintenance()
+        if drop:
+            _drop_cached(self._path)
+        return done
+
+    def _checkpoint_nowait(self) -> bool:
+        """A ``TRUNCATE`` checkpoint with the busy handler off; ``True`` if it completed."""
+        return not _wal_checkpoint(self._db, "TRUNCATE")[0]
+
+    # -- maintenance: the boundary's WAL backlog, off the tip path -------------------------
+
+    @property
+    def maintenance_pending(self) -> bool:
+        """A boundary release was partial: its backlog waits for ``maintain``.
+
+        With no driver attached, the next tip flush that finds no reader folds it instead.
+        """
+        return self._maint_pending
+
+    def _begin_maintenance(self) -> None:
+        """Hand the WAL backlog to ``maintain`` (under ``_lock``, on the writer).
+
+        While a driver is attached (``run_maintenance``), SQLite's automatic checkpoint is
+        turned off on the writer while the backlog is pending: it runs PASSIVE inside every
+        ``COMMIT`` that finds the WAL at 1,000 pages or more (wal.html, "Automatic
+        Checkpoint"), and the WAL keeps its frame count until it is reset, so the first tip
+        ``COMMIT`` after the reader ends would copy the whole backlog (measured: a 153 MiB
+        backlog went into the file inside one small commit). The tip's commits only append
+        to the WAL meanwhile, which they do anyway: a WAL is not rewound before every frame
+        in it is checkpointed (wal.html, "Concurrency"). With no driver it stays on and the
+        next tip flush folds the backlog (``_tip_fold``, follow-up 4).
+        """
+        self._maint_pending = True
+        self._maint_overflow = False
+        self._maint_wal_base = self._wal_bytes()
+        self._maint_progress_at = time.monotonic()  # a driver gets the liveness window to start
+        self._maint_seq += 1
+        self._sync_autocheckpoint()
+        self._maint_wake.set()
+        if self._maint_watch is None:  # follow-up 7: one stall watch per store, from now on
+            self._start_stall_watch()
+
+    def _start_stall_watch(self) -> None:
+        """Start the store's stall watch (``_watch_for_stalls``; under ``_lock``, once per store).
+
+        Review of follow-up 7: the watch is diagnostics only, so it must never change an
+        outcome. This runs on the writer (a boundary release, the open's fold of a
+        crash-left WAL), and ``Thread.start`` raises when the process cannot create a
+        thread; that error left a committed boundary's ``bulk_section`` as a failure. A start
+        that fails is logged once and not retried (the thread object stays, so later
+        hand-overs skip it); the store then runs without a stall watch, liveness unchanged.
+        ``test_a_stall_watch_that_cannot_start_never_fails_a_hand_over``.
+        """
+        self._maint_watch = threading.Thread(
+            target=_watch_for_stalls,
+            args=(weakref.ref(self),),
+            name="state-store-stall-watch",
+            daemon=True,
+        )
+        try:
+            self._maint_watch.start()
+        except Exception as e:  # diagnostics never fail the hand-over
+            logger.warning(
+                "%r: the maintenance stall watch could not start (%s); hung checkpoint "
+                "sections will not be reported, liveness is unchanged",
+                self,
+                e,
+            )
+
+    def _end_maintenance(self) -> None:
+        """The backlog is in the file: SQLite's automatic checkpoint back on (under ``_lock``)."""
+        if self._maint_pending:
+            self._maint_pending = False
+            self._maint_overflow = False
+            self._sync_autocheckpoint()
+
+    def _sync_autocheckpoint(self) -> None:
+        """Set the writer's automatic checkpoint for the current state (under ``_lock``).
+
+        Off only while a backlog is pending, a driver is attached and the WAL has not grown
+        past ``MAINTENANCE_WAL_GROWTH``; on (SQLite's default) otherwise. Run on every
+        change of those, never per flush. Not on a closed store, nor during a fresh load
+        (``self._db`` is then the staging file's; the swap sets the live writer's).
+        """
+        if self._closed or self._staging:
+            return
+        off = self._maint_pending and bool(self._maint_drivers) and not self._maint_overflow
+        self._db.execute(f"PRAGMA wal_autocheckpoint={0 if off else _AUTOCHECKPOINT_PAGES}")
+
+    def _rearm_wal_bound(self) -> None:
+        """A step found a reader pinning the WAL (under ``_lock``): measure the bound from now.
+
+        Review of follow-up 4. While a reader pins the WAL no checkpoint can fold the
+        backlog, the step's nor the tip path's (wal.html, "Concurrency"), so the WAL growth
+        meanwhile says nothing about the driver. Counted against ``MAINTENANCE_WAL_GROWTH``
+        it turned the automatic checkpoint back on, and the first tip ``COMMIT`` after the
+        reader ended copied the whole backlog with a healthy driver attached (question 17's
+        stall). So a step that finds the WAL pinned moves the bound's base to the WAL's
+        size now and, if a flush had tripped the bound meanwhile (the boundary's reward
+        flush during the pin), turns the automatic checkpoint back off. A driver that makes
+        no step (stuck) never re-arms it, nor does a step that fails for any other reason.
+        """
+        self._maint_wal_base = self._wal_bytes()
+        if self._maint_overflow:
+            self._maint_overflow = False
+            self._sync_autocheckpoint()
+
+    def _attach_maintenance_driver(self, driver: object | None = None) -> object:
+        """A ``run_maintenance`` loop starts: the step, not the tip path, folds a backlog.
+
+        Registers ``driver`` (a fresh token if ``None``) and returns it. Idempotent, and the
+        automatic checkpoint is set in the same locked section, so a redo after an
+        asynchronous exception leaves one registration (follow-up 5).
+        """
+        driver = object() if driver is None else driver
+        with self._lock:
+            self._maint_drivers.add(driver)
+            if self._maint_pending:  # a driver that attaches late gets the liveness window
+                self._maint_progress_at = time.monotonic()
+            self._sync_autocheckpoint()
+        self._maint_wake.set()  # look at once: a backlog may already be pending
+        return driver
+
+    def _detach_maintenance_driver(self, driver: object | None = None) -> None:
+        """A ``run_maintenance`` loop ends (stop, close or an error): the tip path folds again.
+
+        Idempotent (``None``: any one registration, for tests and probes that attach by hand).
+        """
+        with self._lock:
+            if driver is not None:
+                self._maint_drivers.discard(driver)
+            elif self._maint_drivers:
+                self._maint_drivers.pop()
+            self._sync_autocheckpoint()
+
+    def _end_driver(self, driver: object) -> None:
+        """``run_maintenance``'s exit, by any means: no store lock left held, then detach.
+
+        The loop thread holds no store lock between its sections (``run_maintenance``
+        refuses to start under one), so any it holds here was left by an asynchronous
+        exception that landed just after a ``with`` acquired it (``_release_held``).
+        """
+        _release_held(self._maint_lock, 0)
+        _release_held(self._lock, 0)
+        self._leave_step()
+        self._detach_maintenance_driver(driver)
+
+    def _leave_step(self) -> None:
+        """This thread's step has left its checkpoint section (``_maint_in_step``).
+
+        Idempotent; it never clears another driver's mark, which may have been set since.
+        """
+        if self._maint_in_step == threading.get_ident():
+            self._maint_in_step = 0
+
+    def _note_progress(self) -> None:
+        """A driver's checkpoint pass was not refused as busy (no lock: attribute stores only).
+
+        ``_maint_marks`` is the stall watch's (follow-up 7); liveness reads only
+        ``_maint_progress_at``.
+        """
+        self._maint_progress_at = time.monotonic()
+        self._maint_marks += 1
+
+    def stop_maintenance(self) -> None:
+        """End this store's maintenance loops for good; never blocks.
+
+        Every ``run_maintenance`` loop of this store returns: one that is waiting at once,
+        one inside a step when the step ends (a step is not interrupted: its checkpoint is
+        one C call, up to seconds). It does not wait for them: ``Thread.wait_thread`` (or
+        ``join``) does. The stop is sticky (review of follow-up 5): a loop that starts
+        afterwards, including one forked before the call whose thread had not yet reached
+        ``run_maintenance``, returns at once, so ``stop_maintenance(); thread.wait_thread()``
+        never hangs. Follow-up 5's stop was a generation the loop read as it started and
+        such a loop missed it. With no driver left the tip path folds a pending backlog
+        again (``_tip_fold``). ``close`` stops every loop too. A loop that must be stopped
+        and later restarted on the same store takes its own ``stop`` event instead;
+        ``stop.set()`` is seen within ``_MAINTENANCE_CANCEL_SLICE_S``.
+
+        Why sticky (follow-up 7, PR #208 question 42, Elder 2026-12-23: keep it): S6 never
+        restarts a loop on the same store (the LedgerDB stops the loop only to shut down),
+        and a loop that must be replaced uses its own ``stop`` event, which a sticky stop
+        leaves free. A stop that a starting loop cleared would bring back the race it fixed
+        (a loop forked just before the call must still see it).
+        """
+        self._maint_stopped = True
+        self._maint_wake.set()
+
+    def _stop_maintenance(self) -> bool:
+        """Before the file is replaced or closed (under ``_lock``): end the step for good.
+
+        Waits for a step in progress (``_maint_lock``, taken after ``_lock``: the order is
+        ``_lock`` -> ``_maint_lock``, and ``maintain`` never takes ``_lock`` while it holds
+        ``_maint_lock``), closes its connection and invalidates its token. Returns whether
+        a step was pending.
+        """
+        with self._maint_lock:
+            self._maint_token += 1
+            if self._maint_db is not None:
+                self._maint_db.close()
+                self._maint_db = None
+        pending = self._maint_pending
+        if not self._closed:
+            self._end_maintenance()
+        self._maint_pending = False
+        self._maint_wake.set()
+        return pending
+
+    def maintain(self) -> bool:
+        """One maintenance step; ``True`` when nothing is left pending.
+
+        The boundary's backlog (a release a reader made partial) is checkpointed here, on
+        a connection of its own and **outside the store lock**, so tip flushes and point
+        reads go on meanwhile; ``flush`` never does it. Store-internal policy, no Haskell
+        counterpart (Haskell's maps are in RAM, docs/specs/gaps/ledger.md, "sqlite under
+        the account maps"). One step:
+
+        1. ``PASSIVE`` checkpoint (wal_checkpoint_v2.html): copies every frame no reader
+           still needs into the database file, without the writer lock (writers only
+           append to the WAL, so they run meanwhile, wal.html "Concurrency") and without
+           ever waiting: a reader that pins the WAL leaves it partial and the step returns
+           ``False``, after re-arming the WAL bound (``_rearm_wal_bound``, review of
+           follow-up 4). This is the long part (seconds at 5.2 M accounts).
+           PASSIVE runs again until a pass copies at most ``_TAIL_FRAMES`` frames
+           (``_passive_until_short``): a large commit that landed during the copy (the
+           boundary's reward flush, a second build) is copied by a further pass, still
+           without the writer lock (review of follow-up 3).
+        2. Then a ``TRUNCATE`` checkpoint with no busy handler: it takes the writer lock
+           only if free, copies the short tail committed since the last pass, rewinds the
+           WAL and truncates it to zero bytes. A tip writer that wants the lock meanwhile
+           waits for that short copy (its 5 s busy handler); if a writer or reader is
+           busy, the step returns ``False`` and the next one retries.
+        3. Under the store lock: SQLite's automatic checkpoint back on the writer, the
+           pending flag cleared; then, outside it, the boundary's page drop
+           (``_drop_cached``, the once-per-boundary drop the partial release could not
+           finish: it only evicts clean cached pages, ``posix_fadvise(2)``, and leaves
+           dirty or mapped ones, so no reader's data is lost, only re-read).
+
+        Crash safety: a checkpoint never changes committed content. The WAL is synced
+        before content moves into the database and the database is synced before the WAL
+        is reset (wal.html, "Checkpoint"; ``synchronous=FULL`` on this connection too), and
+        a crash before the reset replays the WAL over the file on the next open; the SIGKILL
+        tests kill it mid-copy, after the copy and after the truncation.
+
+        **Who calls it.** Nothing is wired into the node yet. The LedgerDB (S6, M7.6.3) runs
+        ``run_maintenance`` in a linked thread of its ``ResourceRegistry``
+        (``fork_linked_thread``, #177), as Haskell's ChainDB runs its background jobs
+        (``launchBgTasks``, ``ChainDB/Impl/Background.hs``), so an error in the step takes
+        the node down instead of dying silently. A caller may also call ``maintain``
+        directly off the tip path (idle time, shutdown). Not under the store lock: the
+        step takes ``_lock`` itself, only between its checkpoints. Follow-up 4: only a
+        running ``run_maintenance`` turns the tip path's fold off (``_tip_fold``); a
+        direct ``maintain`` call is a step, not a driver.
+
+        Lock order: ``_lock`` -> ``_maint_lock`` (``_stop_maintenance``); this method takes
+        ``_maint_lock`` alone (around its connection and the two checkpoints) and ``_lock``
+        alone (to re-arm and to finish), never one inside the other, and its SQLite locks
+        never wait. It starts without the store lock (follow-up 5): a driver keeps passing
+        checkpoints, and so stays live (``MAINTENANCE_LIVENESS_S``), while a long flush holds
+        the store lock. A finaliser's queued release is drained by the next tip flush, scan,
+        ``checkpoint()`` or ``close`` (it was drained here too until follow-up 5; the loop
+        thread now touches no lease).
+
+        **Asynchronous exceptions** (follow-up 5): an ``AsyncCancelled`` (or any exception)
+        landing anywhere in the step leaves the store consistent. The step holds no state
+        of its own between its sections: the pending flag, the re-arm and the completion
+        are changed only under ``_lock``, a checkpoint never changes committed content, and
+        on the way out any store lock this call left held is released (``_release_held``)
+        and the automatic checkpoint is set again for the current state. An interrupted
+        completion can skip the boundary's page drop (memory only: the kernel reclaims the
+        pages); the next step or tip fold finishes an interrupted fold.
+        """
+        keep, keep_maint = self._lock._recursion_count(), self._maint_lock._recursion_count()
+        try:
+            return self._maintain_step()
+        except BaseException:
+            landed: BaseException | None = None  # the redo pattern (top of the module)
+            while True:
+                try:
+                    self._unwind_step(keep, keep_maint)
+                except Exception:
+                    if landed is None:
+                        raise
+                except BaseException as e:
+                    landed = e
+                    continue
+                break
+            if landed is not None:
+                raise landed from None
+            raise
+
+    def _unwind_step(self, keep: int, keep_maint: int) -> None:
+        """``maintain`` left by an exception: the locks as they were, the checkpoint as it should be."""
+        _release_held(self._maint_lock, keep_maint)
+        _release_held(self._lock, keep)
+        self._leave_step()
+        with self._lock:
+            with suppress(sqlite3.Error):  # the original error matters more
+                self._sync_autocheckpoint()
+
+    def _maintain_step(self) -> bool:
+        # Read without the store lock; the token is checked again under ``_maint_lock`` and the
+        # sequence under ``_lock`` before anything is changed. The token first: a swap or a
+        # close bumps it before it clears the pending flag (``_stop_maintenance``).
+        token, seq = self._maint_token, self._maint_seq
+        if self._closed or not self._maint_pending:
+            return True
+        with self._maint_lock:
+            if token != self._maint_token or self._closed:  # the file was replaced or closed
+                return True
+            if self._maint_db is None:
+                self._maint_db = _connect(self._path, _READER_CACHE_KIB)
+            db = self._maint_db
+            # live while here (``_tip_fold``); an exception leaving early is cleared by
+            # ``maintain``'s unwind (``_leave_step``). The stall watch's mark first (follow-up 7,
+            # question 43; a counter, no call), so the watch never takes this section for an
+            # older one
+            self._maint_marks += 1
+            self._maint_in_step = threading.get_ident()
+            complete, pinned = _passive_until_short(db, self._note_progress)
+            if complete:
+                complete = not _wal_checkpoint(db, "TRUNCATE")[0]
+            self._maint_in_step = 0
+        if not complete:
+            if pinned:  # nothing could fold it: re-arm the bound (review of follow-up 4)
+                with self._lock:
+                    if token == self._maint_token and not self._closed and self._maint_pending:
+                        self._rearm_wal_bound()
+            return False
+        with self._lock:
+            if token != self._maint_token or self._closed:
+                return True
+            if self._staging:  # ``self._db`` is the staging file's; the swap ends the step
+                return False
+            if seq != self._maint_seq:  # another partial release meanwhile: its frames may
+                return False  # be past this step's copy; the next step takes them
+            drop = self._drop_bulk_pages and self._maint_pending
+            self._checkpoint_retry = False
+            self._end_maintenance()
+        if drop:
+            _drop_cached(self._path)
+        return True
+
+    def run_maintenance(
+        self, stop: threading.Event | None = None, *, poll: float = _MAINTENANCE_POLL_S
+    ) -> None:
+        """The body of the store's maintenance thread: ``maintain`` whenever it may complete.
+
+        Wakes when a release hands over a backlog, when a scan ends (the reader that pinned
+        the WAL may be gone) and when a flush finds the WAL past ``MAINTENANCE_WAL_GROWTH``.
+        A step left incomplete (a reader, or a tip writer holding the writer lock at its
+        final ``TRUNCATE``) is retried after 10 ms, doubling up to ``poll`` seconds, so a
+        step that only missed a short write lands between two flushes; the wait while idle
+        is ``poll``. Returns when the store closes, ``stop_maintenance`` is called or
+        ``stop`` is set. An error in a step goes up (a linked thread then takes the node
+        down). Never call it under the store lock (it refuses).
+
+        **S6's recipe (stable API, follow-up 5).** In the LedgerDB's ``ResourceRegistry``
+        (``vibe.core.resource_registry``):
+
+        1. ``key, store = registry.allocate(lambda _rid: StateStore.open(state_dir),
+           StateStore.close)``;
+        2. ``thread = registry.fork_linked_thread("ledgerdb-maintenance",
+           store.run_maintenance)``.
+
+        Shutdown is the registry's close (``_release_all_by``): it cancels the threads
+        first, newest first, within one ``THREAD_CANCEL_GRACE_S`` (1 s), then releases the
+        resources newest first, so ``store.close`` runs after the loop has been cancelled.
+        An idle loop ends within ``_MAINTENANCE_CANCEL_SLICE_S`` (it waits in slices: a
+        cancel cannot interrupt a C call). A loop inside a step ends when the step's
+        current checkpoint returns: past the grace the registry abandons the thread and
+        closes the store, whose ``close`` waits for that checkpoint (``_maint_lock``),
+        and the exception lands after it. To stop the loop without the registry, call
+        ``stop_maintenance()`` and then ``thread.wait_thread()``: the stop is sticky, so it
+        also stops a loop whose thread had not yet started (review of follow-up 5).
+
+        Order does not matter for the registry's close: it cancels every thread before it
+        releases any resource, so a loop forked before the store was allocated is still
+        cancelled before ``store.close``. A store in an inner registry closed under a loop
+        of an outer one ends the loop by itself (it returns, so nothing is delivered).
+        Not covered: a leased scan that is never released (question 37) pins the WAL, and
+        the driver, live (its passes are not refused), re-arms the bound behind it, so the
+        WAL grows until the lease goes or the store closes.
+
+        **Guarantees** under an ``AsyncCancelled`` (or any exception) landing at any point,
+        attach and detach included: once the thread has ended, no driver of it is
+        registered, the automatic checkpoint matches the state (on with no driver), no
+        store lock is held by it, the next tip flush that finds no reader folds a pending
+        backlog, committed rows are unchanged, and a new loop can attach and complete a
+        step. It relies on the registry throwing one ``AsyncCancelled`` per thread
+        (``_OSThread.cancel_thread``).
+
+        **A cancel that lands in a finaliser** (follow-up 7, PR #208 question 41; the
+        accepted loss is superseded by m7.8.16b). The cyclic garbage collector runs
+        finalisers on whatever thread it collects on, this one included, and CPython
+        swallows an exception raised in one ("Exception ignored in",
+        ``sys.unraisablehook``). The registry throws such a swallowed cancel to the loop
+        again, after the finaliser (``vibe.core.resource_registry``, "A throw that lands
+        in a callback is delivered again"), so the loop ends with ``AsyncCancelled``,
+        holding no store lock, with no driver left; if it returns first (a finaliser in a
+        C call past the grace: the registry has abandoned it and closed the store), the
+        cancel is still its outcome. The finaliser itself is cut off. If that finaliser was a scan
+        lease's (``ReaderLease.__del__``) and the cancel landed before the release, the
+        lease's connection is never released: it stays leased in its read transaction and
+        pins the WAL. ``close`` closes only idle connections, so the pin outlives the
+        close (a same-process reopen of the file starts with a backlog pending) until the
+        closed store object is collected, or a fresh load's swap closes it first
+        (``_close_readers``). It never leaves a lock held.
+        ``test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close``.
+
+        **A hung checkpoint** (follow-up 7, question 43, Elder 2026-12-23: accept, with a
+        warning). A step inside its checkpoint section is live however long the call runs,
+        so a call that never returns keeps the backlog this driver's for good and no
+        ceiling takes it away. Once the section has made no progress for
+        ``MAINTENANCE_STALL_WARN_S`` (10 x ``MAINTENANCE_LIVENESS_S``), the store's stall
+        watch (``_watch_for_stalls``, its own thread, no lock) logs one warning per stall.
+        """
+        if self._lock._is_owned() or self._maint_lock._is_owned():
+            raise RuntimeError("run_maintenance under the store lock")
+        driver = object()
+        # Follow-up 4 (question 31): the loop is registered as the store's driver for exactly
+        # as long as it runs. While it is, a pending backlog leaves the automatic checkpoint
+        # off and the tip path to this loop; once it returns or raises, the next tip flush
+        # folds the backlog again, so a driver that exits never leaves the WAL unbounded.
+        # Follow-up 5: the attach is inside the ``try`` and the exit redone if interrupted, so
+        # an asynchronous exception anywhere, attach and detach included, unregisters it.
+        try:
+            self._attach_maintenance_driver(driver)
+            wait, retry = poll, _MAINTENANCE_RETRY_S
+            while True:
+                self._wait_for_wake(wait, stop)
+                if not self._maintenance_runs(stop):
+                    # pass the wake on: ``_Wake`` wakes one waiter, and every other loop of
+                    # this store must see the stop (or the close) at once too
+                    self._maint_wake.set()
+                    return
+                if self.maintain():
+                    wait, retry = poll, _MAINTENANCE_RETRY_S
+                else:
+                    wait, retry = retry, min(retry * 2, poll)
+        finally:
+            landed: BaseException | None = None  # the redo pattern (top of the module)
+            while True:
+                try:
+                    self._end_driver(driver)
+                except Exception:
+                    if landed is None:
+                        raise
+                except BaseException as e:
+                    landed = e
+                    continue
+                break
+            if landed is not None:
+                raise landed
+
+    def _maintenance_runs(self, stop: threading.Event | None) -> bool:
+        return not self._closed and not self._maint_stopped and (stop is None or not stop.is_set())
+
+    def _wait_for_wake(self, wait: float, stop: threading.Event | None) -> None:
+        """Wait at most ``wait`` seconds for a wake, in slices (a cancel lands between them)."""
+        end = time.monotonic() + wait
+        while self._maintenance_runs(stop):
+            left = end - time.monotonic()
+            if left <= 0 or self._maint_wake.wait(min(left, _MAINTENANCE_CANCEL_SLICE_S)):
+                return
 
     def disk_bytes(self) -> int:
         """Database plus WAL and shared-memory files, in bytes."""
@@ -842,6 +2154,8 @@ class StateStore:
                 return
             self._closed = True
             self._epoch += 1
+            self._stop_maintenance()  # wakes ``run_maintenance``, which then returns
+            self._drain_released()  # closed now: each queued connection is closed
             for db in self._readers:
                 db.close()
             self._readers.clear()
@@ -863,7 +2177,9 @@ class ReaderLease:
     A generator's ``finally`` never runs if the generator is dropped before its first
     ``next`` (``zip`` over an empty map and a store map does that), which would leave
     the connection in its read transaction, pinning the WAL, until the garbage
-    collector closed it. The lease also gives it back when it is collected.
+    collector closed it. The lease also gives it back when it is collected; that path
+    never waits for a lock (``StateStore._release_nowait``, follow-up 4), while an explicit
+    ``release`` (the scan's own ``finally``) does, as before.
     """
 
     __slots__ = ("_db", "_store")
@@ -878,7 +2194,9 @@ class ReaderLease:
             self._store._release(db)
 
     def __del__(self) -> None:
-        self.release()
+        db, self._db = self._db, None
+        if db is not None:
+            self._store._release_nowait(db)
 
 
 def _rows(first: list[Any], fetch: Callable[[], list[Any]]) -> Iterator[Any]:

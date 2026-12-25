@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from vibe.cardano.core_types import PlutusConstr
-from vibe.cardano.ledger.core.plutus.cost_models import CostModel
+from vibe.cardano.ledger.core.plutus.cost_models import mk_cost_model_lazy
 from vibe.cardano.ledger.core.plutus.evaluate import (
     CollectError,
     CollectErrors,
@@ -151,5 +151,5 @@ class FakePlutusEvaluator:
             script=PlutusRunnable(plutus, s.script_hash, decoded=None),
             args=_placeholder_args(s.language),
             ex_units=s.ex_units,
-            cost_model=CostModel(s.language, ()),
+            cost_model=mk_cost_model_lazy(s.language, ()),
         )

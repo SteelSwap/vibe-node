@@ -52,7 +52,7 @@ from vibe.cardano.network.handshake_protocol import (
     negotiate_version,
     run_handshake_client,
 )
-from vibe.core.protocols import Agency, Peer, PeerRole, ProtocolError
+from vibe.core.protocols import Agency, PeerRole, ProtocolError, ProtocolRunner
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -149,22 +149,68 @@ class TestHandshakeProtocol:
 
 
 # ---------------------------------------------------------------------------
-# State transition tests (via Peer)
+# State transition tests (via ProtocolRunner)
 # ---------------------------------------------------------------------------
+
+
+class _ByReference:
+    """Codec passing the typed message by reference (CBOR index into a list).
+
+    These tests check state transitions only; the wire format is tested below.
+    """
+
+    def __init__(self) -> None:
+        self._sent: list = []
+
+    def encode(self, message):
+        self._sent.append(message)
+        return cbor2.dumps(len(self._sent) - 1)
+
+    def decode(self, data: bytes):
+        return self._sent[cbor2.loads(data)]
+
+
+class _Pipe:
+    def __init__(self) -> None:
+        self.queue: asyncio.Queue[bytes] = asyncio.Queue()
+
+
+class _End:
+    def __init__(self, out: _Pipe, inp: _Pipe) -> None:
+        self._out, self._inp = out, inp
+
+    async def send(self, data: bytes) -> None:
+        self._out.queue.put_nowait(data)
+
+    async def recv(self) -> bytes:
+        return await self._inp.queue.get()
+
+
+class _RunnerPeer:
+    """send/receive over a ProtocolRunner (the deleted vibe.core Peer's API)."""
+
+    def __init__(self, runner: ProtocolRunner) -> None:
+        self._runner = runner
+        self.send = runner.send_message
+        self.receive = runner.recv_message
+
+    @property
+    def state(self):
+        return self._runner.state
 
 
 def _make_peers():
     """Create connected Initiator/Responder peer pair for handshake."""
     proto = HandshakeProtocol()
-    q_c2s: asyncio.Queue = asyncio.Queue()
-    q_s2c: asyncio.Queue = asyncio.Queue()
-    client = Peer(PeerRole.Initiator, proto, send_queue=q_c2s, recv_queue=q_s2c)
-    server = Peer(PeerRole.Responder, proto, send_queue=q_s2c, recv_queue=q_c2s)
-    return client, server
+    codec = _ByReference()
+    c2s, s2c = _Pipe(), _Pipe()
+    client = ProtocolRunner(PeerRole.Initiator, proto, codec, _End(c2s, s2c))
+    server = ProtocolRunner(PeerRole.Responder, proto, codec, _End(s2c, c2s))
+    return _RunnerPeer(client), _RunnerPeer(server)
 
 
 class TestHandshakeTransitions:
-    """Test valid and invalid state transitions through the Peer."""
+    """Test valid and invalid state transitions through the ProtocolRunner."""
 
     @pytest.mark.asyncio
     async def test_propose_then_accept(self) -> None:
@@ -397,13 +443,28 @@ class TestNegotiateVersion:
         assert result is not None
         assert result.version_data.initiator_only_diffusion_mode is False
 
-    def test_peer_sharing_uses_server_preference(self) -> None:
-        """Server's peer sharing preference wins in merge."""
-        client = {N2N_V14: _make_version_data(magic=1, peer_sharing=PeerSharing.ENABLED)}
-        server = {N2N_V14: _make_version_data(magic=1, peer_sharing=PeerSharing.DISABLED)}
+    @pytest.mark.parametrize(
+        ("client_ps", "server_ps", "agreed"),
+        [
+            (PeerSharing.ENABLED, PeerSharing.ENABLED, PeerSharing.ENABLED),
+            (PeerSharing.ENABLED, PeerSharing.DISABLED, PeerSharing.DISABLED),
+            (PeerSharing.DISABLED, PeerSharing.ENABLED, PeerSharing.DISABLED),
+            (PeerSharing.DISABLED, PeerSharing.DISABLED, PeerSharing.DISABLED),
+        ],
+    )
+    def test_peer_sharing_is_enabled_only_when_both_sides_enable_it(
+        self, client_ps: PeerSharing, server_ps: PeerSharing, agreed: PeerSharing
+    ) -> None:
+        """``peerSharing local <> remote`` (NodeToNode/Version.hs:141): the
+        semigroup gives Enabled only for Enabled <> Enabled, whichever side
+        proposed it. NET-4: the server's preference used to win, so a client
+        that disabled peer sharing could be told it was enabled.
+        """
+        client = {N2N_V14: _make_version_data(magic=1, peer_sharing=client_ps)}
+        server = {N2N_V14: _make_version_data(magic=1, peer_sharing=server_ps)}
         result = negotiate_version(client, server)
         assert result is not None
-        assert result.version_data.peer_sharing == PeerSharing.DISABLED
+        assert result.version_data.peer_sharing == agreed
 
     def test_query_uses_client_preference(self) -> None:
         """Client's query flag is used in merge."""
@@ -530,6 +591,48 @@ class TestRunHandshakeClient:
     async def test_default_timeout_is_spec_mandated(self) -> None:
         """Default timeout matches the spec-mandated 10 seconds."""
         assert HANDSHAKE_TIMEOUT_S == 10.0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("ours", "servers", "agreed"),
+        [
+            (PeerSharing.DISABLED, 1, PeerSharing.DISABLED),
+            (PeerSharing.ENABLED, 0, PeerSharing.DISABLED),
+            (PeerSharing.ENABLED, 1, PeerSharing.ENABLED),
+        ],
+    )
+    async def test_client_agrees_peer_sharing_with_the_servers_data(
+        self, ours: PeerSharing, servers: int, agreed: PeerSharing
+    ) -> None:
+        """The client runs ``acceptVersion`` on its own data and the server's
+        (Handshake/Client.hs:161-172), so it ends with ``local <> remote``
+        even if the server's reply says Enabled. NET-4: the client used to
+        take the server's data as is.
+        """
+        response_bytes = cbor2.dumps([1, N2N_V15, [PREPROD_NETWORK_MAGIC, False, servers, False]])
+        channel = MockChannel(response_bytes)
+
+        result = await run_handshake_client(channel, PREPROD_NETWORK_MAGIC, peer_sharing=ours)
+
+        assert result.version_data.peer_sharing == agreed
+        sent = cbor2.loads(channel.sent[0])
+        assert {vd[2] for vd in sent[1].values()} == {int(ours)}
+
+    @pytest.mark.asyncio
+    async def test_client_rejects_a_version_it_did_not_propose(self) -> None:
+        """``NotRecognisedVersion`` (Handshake/Client.hs:149-152)."""
+        response_bytes = cbor2.dumps([1, 13, [PREPROD_NETWORK_MAGIC, False, 0, False]])
+        with pytest.raises(HandshakeError, match="NotRecognisedVersion 13"):
+            await run_handshake_client(MockChannel(response_bytes), PREPROD_NETWORK_MAGIC)
+
+    @pytest.mark.asyncio
+    async def test_client_rejects_accepted_data_with_another_magic(self) -> None:
+        """``InvalidServerSelection`` when ``acceptVersion`` refuses the
+        server's data (Handshake/Client.hs:169-172).
+        """
+        response_bytes = cbor2.dumps([1, N2N_V15, [MAINNET_NETWORK_MAGIC, False, 0, False]])
+        with pytest.raises(HandshakeError, match="InvalidServerSelection"):
+            await run_handshake_client(MockChannel(response_bytes), PREPROD_NETWORK_MAGIC)
 
 
 # ---------------------------------------------------------------------------
@@ -1092,9 +1195,17 @@ class TestQueryVersionMode:
         assert result.version_data.query is True
 
     def test_query_flag_server_true_client_false(self) -> None:
-        """Server has query=True, client False. Client's preference wins
-        in our implementation (query comes from client).
+        """Server has query=True, client False: ``query local || remote``
+        (NodeToNode/Version.hs:142) gives True.
         """
+        client = {N2N_V14: _make_version_data(magic=1, query=False)}
+        server = {N2N_V14: _make_version_data(magic=1, query=True)}
+        result = negotiate_version(client, server)
+        assert result is not None
+        assert result.version_data.query is True
+
+    def test_query_flag_both_false(self) -> None:
+        """Neither side asks for query mode: the agreed flag is False."""
         client = {N2N_V14: _make_version_data(magic=1, query=False)}
         server = {N2N_V14: _make_version_data(magic=1, query=False)}
         result = negotiate_version(client, server)

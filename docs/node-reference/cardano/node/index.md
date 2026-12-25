@@ -80,7 +80,7 @@ Shared state (tip, nonce, stake distribution, chain fragment) is accessed via ST
 
 ## Contracts
 
-The M7 node-runtime contracts, mirroring `cardano-node` and `ouroboros-consensus-diffusion`. `make_node_configuration`, `read_topology_file` and `read_leader_credentials` are filled in by their implementing modules.
+The M7 node-runtime contracts, mirroring `cardano-node` and `ouroboros-consensus-diffusion`. `make_node_configuration`, `read_topology_file` and `read_leader_credentials` are filled in by their implementing modules. `read_topology_file`, `producer_addresses` and `is_valid_trusted_peer_configuration` are implemented (M7.2.10a) and checked against the 11.2.4 node's `NetworkConfig` trace ([networking subsystem](../../../development/subsystems/networking.md#topology-file-m7210a-vnode-665)).
 
 ### Node configuration contract
 

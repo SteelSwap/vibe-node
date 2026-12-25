@@ -81,35 +81,62 @@ This means the node naturally stops forging when it's far behind the chain tip, 
 
 ## 2. Leader Election
 
-At each slot boundary, the node checks whether it is elected to produce a block.
+At each slot, the node checks whether it is elected to produce a block. Since
+Babbage the protocol is Praos, with **one** VRF evaluation per slot (TPraos
+used two, `seedEta` and `seedL`; that path is only needed for Shelley to
+Alonzo headers).
 
 ```mermaid
 flowchart LR
-    A[Current Slot] --> B[Compute VRF Input]
-    B --> C["alpha = mkSeed seedEta slot eta0"]
-    C --> D[VRF.eval sk alpha]
-    D --> E["certifiedOutput = (proof, hash)"]
-    E --> F{checkLeaderValue}
-    F -->|"hash/2^512 < 1-(1-f)^sigma"| G[ELECTED]
-    F -->|Above threshold| H[Not Leader]
+    A[Current slot] --> B["input = mkInputVRF slot eta0<br/>blake2b_256(word64BE slot ‖ eta0)"]
+    B --> C["rho = evalCertified input vrfSK<br/>(output 64 B, proof 80 B)"]
+    C --> D["vrfLeaderValue rho<br/>nat(blake2b_256('L' ‖ output)) < 2^256"]
+    D --> E{"checkLeaderNatValue<br/>sigma, f"}
+    E -->|"f = 1"| G[ELECTED]
+    E -->|"taylorExpCmp → BELOW"| G
+    E -->|"ABOVE or MaxReached"| H[Not leader]
 ```
 
-**Haskell source:** `Ouroboros.Consensus.Protocol.TPraos.checkIsLeader` (vendor/ouroboros-consensus)
+**Haskell source:** `checkIsLeader` and `meetsLeaderThreshold` in
+`Ouroboros.Consensus.Protocol.Praos` (ouroboros-consensus 5.5.0.0,
+`Praos.hs:408-430, 541-561`); `mkInputVRF` and `vrfLeaderValue` in
+`Cardano.Protocol.Praos.VRF`; `checkLeaderNatValue` in
+`Cardano.Protocol.TPraos.BlockHeader` (cardano-protocol 0.2.0.3, `:377-406`);
+`taylorExpCmp` in `Cardano.Ledger.NonIntegral`.
+**vibe-node:** `vibe.cardano.consensus.protocol.leader`.
 
 **Inputs:**
 - `slot` — current slot number
-- `eta0` — epoch nonce (evolves at epoch boundaries)
-- `sk` — VRF secret key
-- `sigma` — pool's relative stake (from 2-epoch-old snapshot)
-- `f` — active slot coefficient (0.05 on mainnet)
+- `eta0` — the ticked `PraosState`'s epoch nonce
+- `vrfSK` — the pool's VRF signing key
+- `sigma` — `individualPoolStake` of the pool (`hashKey coldVK`) in the
+  ledger view's `PoolDistr`, an exact rational; a pool that is not in the
+  distribution has `sigma = 0`
+- `f` — `praosLeaderF`, the genesis `activeSlotsCoeff` (1/20 on mainnet and preview)
 
-**Two VRF evaluations:**
-1. `seedEta` — for nonce contribution (accumulated into next epoch's nonce)
-2. `seedL` — for leader eligibility check
+**The threshold.** The pool leads when `p < 1 - (1 - f)^sigma` with
+`p = certNat / 2^256`. Haskell never computes the power. With `q = 1 - p` and
+`c = ln (1 - f)` it decides `1/q < exp(-sigma * c)` instead, in 34-digit
+fixed point (`FixedPoint = Fixed E34`, every `*` and `/` floored):
 
-The leader threshold check is: `certifiedNat(vrfOutput) / 2^512 < 1 - (1 - f)^sigma`
+1. `c = activeSlotLog f`, precomputed by `mkActiveSlotCoeff` with the
+   continued-fraction `ln'`;
+2. `recip_q = fromRational (2^256 % (2^256 - certNat))`;
+3. `x = -(fromRational sigma * c)` (the unary minus applies to the product;
+   negating first floors differently and flips real boundary cases);
+4. `taylorExpCmp 3 recip_q x` sums the Taylor series of `exp x` and stops as
+   soon as the Lagrange error bound (`3 * |next term|`) puts `recip_q`
+   certainly above (`ABOVE`, not leader) or below (`BELOW`, leader) the sum,
+   giving up after 1000 terms (`MaxReached`, not leader).
 
-This is the Praos `φ(sigma)` function — the probability that a pool with relative stake `sigma` leads this slot.
+When `f = 1` the logarithm is undefined; Haskell skips the check and every
+VRF value leads, even for a pool with no stake.
+
+**Verification.** `tests/consensus/protocol/test_leader.py` replays 12,000
+`checkLeaderNatValue` and 600 `checkIsLeader` answers of the 11.2.4 ledger
+oracle, including nats on both sides of Haskell's own flip point. vibe agrees
+on every verdict and on every intermediate value (`activeSlotLog`, `recip_q`,
+`x`, and the `taylorExpCmp` constructor, sum and iteration count).
 
 ---
 
@@ -265,23 +292,105 @@ flowchart TB
 
 ### 5a. Header Validation
 
-Basic structural checks before fetching the full block body:
+`validateHeader` (`Ouroboros.Consensus.HeaderValidation`, ported in
+`vibe.cardano.consensus.header_validation`, m7.3.8a) checks the header against
+the tip of the `HeaderState` (an `AnnTip`: slot, block number, hash), before
+the body is fetched. The checks run in this order, and the first failure is
+the verdict:
 
-1. **Slot progression** — slot must be > previous block's slot
-2. **Block number progression** — must be exactly previous + 1
-3. **Protocol envelope** — header size within limits, VRF/KES field sizes correct
+1. **Block number** — `expectedNextBlockNo`: exactly the tip's + 1 (from
+   `Origin`, `expectedFirstBlockNo`, which is 0); else `UnexpectedBlockNo`
+2. **Slot** — `minimumNextSlotNo`: at least the tip's + 1, so never the same
+   slot (from `Origin`, `minimumPossibleSlotNo`, 0); else `UnexpectedSlotNo`
+3. **Previous hash** — the tip's hash, or `GenesisHash` from `Origin`; else
+   `UnexpectedPrevHash`
+4. **Checkpoint** — if the configuration has a checkpoint at this block
+   number, the hash must match it; else `CheckpointMismatch`
+5. **Block-specific envelope checks** (`additionalEnvelopeChecks`, wrapped as
+   `OtherHeaderEnvelopeError`). For the hard fork block, the header's era must
+   be the ledger view's era (`HardForkEnvelopeErrWrongEra`), then the era's own
+   checks run (`HardForkEnvelopeErrFromEra`), with the era's `TopLevelConfig`
+   from `distribTopLevelConfig`. For the Praos eras those are `envelopeChecks`
+   (`Shelley/Protocol/Praos.hs:58-75`, `envelopeCheck` in
+   `Shelley/Protocol/EnvelopeChecks.hs:77-91`), in this order: the **ledger
+   view's** major protocol version within the node's `MaxMajorProtVer`
+   (`ObsoleteNode ledgerMajor maxMajor`), the header's original byte length
+   within `maxBHSize` (`HeaderSizeTooLarge size max`), the body size the
+   header claims within `maxBBSize` (`BlockSizeTooLarge size max`). Ported in
+   `consensus.shelley.block.envelope_check`/`envelope_checks` and
+   `consensus.hardfork.combinator.basics.distrib_top_level_config` (m7.3.8b)
+6. **Protocol** — `updateChainDepState` (section 5b), wrapped as
+   `HeaderProtocolError`
 
-### 5b. Protocol State Transition (PRTCL Rule)
+Steps 1-4 always compare with the tip, across an era boundary too: between
+eras the hard fork block expects `succ` of the tip's block number and slot.
+Byron's EBB rules (an EBB shares its predecessor's block number and its
+successor's slot) are not ported (DEFER-LOW). The header's own protocol
+version (`HeaderProtVerTooHigh`, Conway's BBODY) is a ledger rule, checked with
+the body (section 5c, module 4.22), not here.
 
-Verifies the consensus-layer fields in the header:
+```mermaid
+flowchart TD
+  H[header + ticked HeaderState] --> B{block number<br/>= tip + 1?}
+  B -- no --> EB[UnexpectedBlockNo]
+  B -- yes --> S{slot<br/>> tip slot?}
+  S -- no --> ES[UnexpectedSlotNo]
+  S -- yes --> P{prev hash<br/>= tip hash?}
+  P -- no --> EP[UnexpectedPrevHash]
+  P -- yes --> C{checkpoint at<br/>this block no?}
+  C -- mismatch --> EC[CheckpointMismatch]
+  C -- none / match --> O{era + envelopeChecks}
+  O -- fail --> EO[OtherHeaderEnvelopeError]
+  O -- ok --> U{updateChainDepState}
+  U -- fail --> EU[HeaderProtocolError]
+  U -- ok --> N[new HeaderState: AnnTip of header]
+```
 
-1. **VRF verification** — VRF proof verifies against the pool's registered VRF key
-2. **VRF leader check** — output satisfies `φ(sigma)` threshold
-3. **KES signature** — header body signature verifies against the opcert's KES key
-4. **OCert validation** — cert counter is non-decreasing, KES period is valid
-5. **Nonce accumulation** — VRF output folded into epoch nonce accumulator
+### 5b. Protocol State Transition (`updateChainDepState`)
 
-**Haskell source:** `Cardano.Protocol.TPraos.Rules.Prtcl`
+From Babbage the protocol is Praos, and `updateChainDepState` checks the
+consensus fields of the header in this order, stopping at the first failure
+(each failure is the `PraosValidationErr` constructor named, with its fields):
+
+1. **KES window** — `kp = slot div slotsPerKESPeriod`; `c0 <= kp`, else
+   `KESBeforeStartOCERT c0 kp`; `kp < c0 + maxKESEvo` (a `Word` sum), else
+   `KESAfterEndOCERT kp c0 maxKESEvo`
+2. **Opcert signature** — the issuer's cold key signed `OCertSignable vkHot n c0`,
+   else `InvalidSignatureOCERT n c0 msg`
+3. **KES signature** — the hot key signed the header body at evolution
+   `t = kp - c0`, else `InvalidKesSignatureOCERT kp c0 t maxKESEvo msg`
+   (`msg` is `"Reject"` when a sum level's keys do not hash to the key,
+   `"Verification failed"` when the leaf Ed25519 signature fails).
+   The same `verifySignedKES` with no window or counter check is
+   `verifyHeaderIntegrity` (`Shelley/Protocol/Praos.hs:80-96`; ported as
+   `consensus.shelley.integrity.verify_header_integrity`, m7.3.8b): the body
+   re-serialised at its own protocol major (`getSignableRepresentation`), at
+   evolution `slot div slotsPerKESPeriod - ocertKESPeriod` (0 if negative).
+   The ImmutableDB and VolatileDB use it, with `blockMatchesHeader`
+   (m7.3.8c), as `verifyBlockIntegrity`.
+4. **Opcert counter** — the last counter seen for the issuer, or 0 for a pool
+   in the stake distribution, else `NoCounterForKeyHashOCERT`; then
+   `m <= n` (`CounterTooSmallOCERT m n`) and `n <= m + 1`, a `Word64` sum
+   that wraps (`CounterOverIncrementedOCERT m n`)
+5. **Pool registered** — the issuer is in the pool distribution, else `VRFKeyUnknown`
+6. **VRF key** — `hashVerKeyVRF vrfVK` is the pool's registered VRF key hash,
+   else `VRFKeyWrongVRFKey`
+7. **VRF proof** — the certified VRF result verifies for
+   `mkInputVRF slot eta0` with the ticked state's epoch nonce, else `VRFKeyBadProof`
+8. **VRF leader check** — `checkLeaderNatValue (vrfLeaderValue rho) sigma f`
+   holds (section 2), else `VRFLeaderValueTooBig`
+9. **State update** (`reupdateChainDepState`) — last slot, LAB nonce, the VRF
+   output folded into the evolving (and, before the stabilisation window, the
+   candidate) nonce, and the issuer's counter set to `n`
+
+**Haskell source:** `Ouroboros.Consensus.Protocol.Praos`
+(`Praos.hs:470-538, 563-671`, ouroboros-consensus 5.5.0.0). vibe-node:
+`vibe.cardano.consensus.protocol.praos` (`update_chain_dep_state`,
+`do_validate_kes_signature`, `do_validate_vrf_signature`; module 3.9a),
+checked against Haskell's verdicts and printed errors on 30,000 gen-header
+samples (`tests/conformance/consensus/test_genheader_vectors.py`). Shelley to
+Alonzo headers use TPraos (`Cardano.Protocol.TPraos.Rules.Prtcl`), plan
+module 3.18.
 
 ### 5c. Block Body Validation (BBODY Rule)
 
@@ -366,9 +475,9 @@ flowchart TB
 For a remote node to adopt a block we produce, ALL of these must hold:
 
 1. **VRF proof verifies** — our VRF proof for the slot must verify against our registered VRF key with the correct epoch nonce
-2. **Leader threshold met** — the VRF output must satisfy `φ(sigma)` for our pool's stake
+2. **Leader threshold met** — `checkLeaderNatValue` holds for our pool's stake (section 2)
 3. **KES signature valid** — the header must be signed with a KES key matching the opcert
-4. **OCert valid** — cert counter non-decreasing, KES period within range
+4. **OCert valid** — cert counter the same as or one more than the last one seen, KES period within range
 5. **prev_hash correct** — must point to a block the receiving node knows about (on their current chain)
 6. **block_number correct** — must be exactly prev_block_number + 1
 7. **Body valid** — all transactions pass ledger rules

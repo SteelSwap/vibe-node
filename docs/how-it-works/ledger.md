@@ -25,6 +25,29 @@ When a transaction arrives, the ledger runs it through a gauntlet of checks:
 
 The ledger also handles staking operations (delegation, pool registration), governance actions (votes, proposals), and protocol parameter updates — each with their own set of rules.
 
+Governance votes are weighed by stake: a DRep's vote counts as much ADA as is delegated
+to it. Adding that up for every stake account at once would make one block slow at the
+epoch boundary, so the Haskell node, and vibe-node with it, spreads the work over the
+epoch with the **DRep pulser**. At the boundary the pulser takes a frozen copy of the
+accounts, the DReps and the open proposals; every following block adds up one fixed-size
+chunk of accounts (about 1/(4k) of them, so the sum is done about 4k blocks into the
+epoch, well before its end); the block that adds the last chunk runs ratification on
+the total, and the next boundary enacts what was ratified. Anyone who needs the total
+earlier (a query, a state snapshot) finishes the sum on the spot, so the answer is the
+same whenever it is asked. Each account's stake is its reward balance plus the ADA it controls plus
+the deposits of proposals it filed; a delegation to a DRep that is not registered counts
+for nothing, and "always abstain" and "always no confidence" are totalled like DReps.
+When the account maps live on disk, each chunk is one ordered read from the frozen copy.
+Partial and final totals are checked byte for byte against the Haskell node's.
+
+```mermaid
+flowchart LR
+    B0["epoch boundary:<br/>freeze accounts, DReps,<br/>proposals"] --> P1["block: add up<br/>chunk 1"]
+    P1 --> P2["block: chunk 2"]
+    P2 --> Pn["block: last chunk,<br/>ratify"]
+    Pn --> B1["next boundary:<br/>enact the result"]
+```
+
 ## The Ledger State
 
 Everything the rules need to judge the next block lives in one structure, the
@@ -56,6 +79,136 @@ to the database once they can no longer be rolled back. At mainnet scale this ke
 about 1 GiB out of RAM, and the epoch-boundary stake calculation takes under a second
 longer. The ledger state itself keeps exactly the Haskell node's shape and bytes. Only
 where its big maps are stored differs.
+
+## Rewards: how one epoch's pot is split
+
+Every epoch, part of the reserves plus the fees becomes the **reward pot**; the treasury
+takes its cut, and the rest is shared among the stake pools that made blocks, using the
+**go** snapshot (the stake as it stood two epochs earlier). The reward formulas are the
+Haskell ledger's `Cardano.Ledger.Shelley.Rewards`, ported in M7.4.14
+(`ledger/eras/shelley/rewards.py`):
+
+```mermaid
+flowchart LR
+    R["Reward pot R<br/>(after the treasury cut)"] --> M["maxPool': the most this pool can earn<br/>(stake share capped at 1/nOpt, pledge bonus a0)<br/>0 if the owners do not cover the pledge"]
+    M --> A["x apparent performance<br/>(blocks made / expected)"]
+    A --> P["Pool pot = floor(...)"]
+    P --> L["Leader: cost + floor((pot - cost) x (margin + owners' share))"]
+    P --> D["Each delegator: floor((pot - cost) x (1 - margin) x its share)"]
+```
+
+All of it is exact arithmetic: whole lovelace and fractions, never floating point, with
+every rounding down exactly where Haskell rounds. The formulas work on one pool, or one
+delegator of one pool, at a time, so the reward calculation can walk the go snapshot's
+delegators from the database without holding them all in memory (about 2.6 µs per
+delegator on the local machine: a few seconds of CPU for a mainnet-sized epoch, spread
+over the epoch). A pool that made no blocks earns nothing, but its stake still feeds
+the **pool-ranking likelihood** wallets use; those few numbers are floating point in
+Haskell (single precision, stored in the ledger state), and vibe reproduces them bit for
+bit.
+
+Two checks against the Haskell node: the exact numbers of the Shelley test suite's
+PoolLifetime example (Alice's leader reward of 11,654,787,878 lovelace and Bob's member
+reward of 1,038,545,454), and, for six pools on two devnets, the per-pool reward
+information and all 600 likelihood weights the 11.2.4 ledger oracle computed, byte for
+byte. Running the calculation across the epoch and paying the rewards out are the next
+modules (M7.4.15 and M7.4.23).
+
+## The First Ledger State: Genesis
+
+A chain starts from its **genesis files**: one each for Shelley, Alonzo and Conway
+(plus Byron). They fix the network id, the maximum ADA supply, the starting protocol
+parameters, the constitution and committee and, on a test network, the funds, stake
+pools, stake keys, DReps and delegations that exist before the first block. The node
+reads each file with a decoder that follows the Haskell node's JSON rules field by
+field, so it accepts exactly the files Haskell accepts and refuses the others with the
+same message. For three files the Haskell test suite has an expected value; vibe
+decodes those files to exactly those values.
+
+From those files the node builds the epoch-0 ledger state the way the Haskell ledger
+does (`Cardano.Ledger.Shelley.Transition` and its Conway counterpart):
+
+```mermaid
+flowchart LR
+    G["Shelley + Alonzo + Conway genesis"] --> P["Starting protocol parameters<br/>(Shelley's, upgraded era by era)"]
+    P --> S["Empty state at epoch 0<br/>all ADA in the reserves"]
+    S --> C["Alonzo extra cost models"]
+    C --> F["Initial funds<br/>(UTxO, taken from the reserves)"]
+    F --> K["Stake pools, then stake keys<br/>(registered and delegated)"]
+    K --> D["DReps, then delegations"]
+    D --> R["Stake distribution reset<br/>(the pools can make blocks)"]
+```
+
+Injected funds, pools and delegations are allowed only on a test network. On mainnet
+each step stops with Haskell's error. The data can sit in the genesis file or in a
+separate file named in it. A separate file is read in 64 KiB pieces, so it never has
+to fit in memory, and its Blake2b-256 hash must match the one the genesis gives.
+
+Both halves are checked against the Haskell ledger itself. The ledger packages the
+11.2.4 node is built with were run on about 1,700 genesis payloads (pool parameters,
+relay addresses, BLS keys, credentials, DReps, delegations) and on 39 genesis setups,
+and vibe gives the same answer for each: the same value, the same state, or the same
+error text ([genesis payload goldens](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/node/genesis)).
+
+The last step matters for a devnet: it gives the genesis pools their stake. Until it
+runs, the pools have zero stake and no node elects them to make blocks. It uses the
+same stake-snapshot code as the epoch boundary below, and on all 17 genesis setups that
+succeed it gives Haskell's pool distribution and mark snapshot exactly.
+
+## The Epoch Boundary
+
+At the first block of a new epoch, the ledger takes a new stake snapshot, retires the
+pools whose time is up, and carries out governance. Consensus decides who may make blocks
+from the result. vibe runs the same rules as the Haskell ledger, in the same order. Each
+rule is a port of the Haskell rule, with the same name:
+
+```mermaid
+flowchart TD
+    T["First block of epoch e"] --> N["NEWEPOCH"]
+    N --> RU["Apply the reward update<br/>(rewards of epoch e-2)"]
+    RU --> E["EPOCH"]
+    E --> S["SNAP<br/>new mark from the instant stake;<br/>mark becomes set, set becomes go"]
+    S --> P["POOLREAP<br/>promote re-registered pool parameters;<br/>retire the pools of epoch e"]
+    P --> G["RATIFY / ENACT results<br/>(governance)"]
+    G --> PD["nesPd = the old mark's pool distribution<br/>(what consensus reads this epoch)"]
+```
+
+- **SNAP** (`snapTransition`) builds the new *mark* snapshot from every registered,
+  delegating credential's stake: its ADA in outputs plus its reward balance. For each pool
+  it records the pool's stake and its share of the total, as an exact fraction. The old
+  mark becomes *set* and the old set becomes *go*. Rewards are paid from go.
+- **POOLREAP** (`poolReapTransition`) runs after SNAP. That order matters. A pool that
+  re-registered with new parameters gets them now, so the snapshot just taken still has
+  the old ones. A pool whose retirement epoch has come is removed. Its deposit goes back
+  to its reward account if that account is still registered, and to the treasury if not.
+  Delegations to it are cleared. The snapshot just taken still holds the pool, so it
+  keeps its place in the leader schedule for two more epochs. Haskell's tests check the
+  same lag.
+- **`nesPd`**, the pool distribution consensus uses for the leader check, is the pool
+  distribution of the *previous* mark. Stake therefore counts for leader election two
+  epochs after the snapshot. A pool appears in it only if someone delegates to it, even
+  with zero stake. A pool with no delegators is left out, as in Haskell.
+
+These rules are checked against the 11.2.4 Haskell ledger on five real devnet
+boundaries, three of them in a row on one chain. Vibe's snapshots, pool distribution and
+pool state match Haskell's value for value and byte for byte, with no tolerance
+([epoch-boundary vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/epoch-boundary)).
+The reward update, governance and the rest of NEWEPOCH are separate modules (M7.4.14 to
+M7.4.23).
+
+## Rules Belong to an Era
+
+The rules above are Conway's; every earlier era had its own. A block is always judged by
+the rules of its own era, and only against a ledger state of that same era: a block from
+another era is rejected as **WrongEra**, naming both eras, exactly as the Haskell node
+reports it. Transactions get one more chance. When a transaction tagged with another era
+arrives, the Haskell node 11.2.4 first tries to read its bytes as a transaction of the
+ledger's current era (a Babbage-tagged transaction on a Conway chain is read as a Conway
+one), and applies it with that era's rules if it reads cleanly. Only a transaction that
+cannot be read that way, such as a Shelley-era transaction while the chain is still in
+Byron, is **WrongEra**. See
+[wrong-era blocks, headers and transactions](consensus.md#blocks-headers-and-transactions-from-the-wrong-era)
+for how the hard fork combinator decides it.
 
 ## How It Connects
 

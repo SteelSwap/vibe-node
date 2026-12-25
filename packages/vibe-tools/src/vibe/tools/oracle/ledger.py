@@ -7,7 +7,8 @@ on stdin/stdout; this module runs it (by default with ``docker run -i``) and
 implements the ``LedgerOracle`` contract (:mod:`vibe.tools.oracle.types`,
 module m7.0.2): decode (m7.0.8), the ledger-binary primitive decoders and the
 ledger-state endpoints ``load_snapshot``/``tick``/``apply_tx``/``digests``
-(m7.0.10), and the encoders ``encode``/``update_cost_models`` (m7.0.10b).
+(m7.0.10), the encoders ``encode``/``update_cost_models`` (m7.0.10b), and
+the plutus-ledger-api ``plutus.*`` endpoints (m7.5.7).
 ``apply_block`` arrives with m7.0.11.
 
 The image is pinned by image ID, like the toolbox (:data:`PINNED_IMAGES`,
@@ -55,6 +56,7 @@ import subprocess
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Literal
 
 from vibe.tools.oracle.toolbox import ImagePin
@@ -96,10 +98,45 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:2d9f6beccffbb6f984c679bdccac08dd644b86beeb2f6c3b814b894aa2bcd04f",
         config_digest="sha256:3c1ae9383757969d800a953abea53bb7c03b3e3e0a89002c0338e10cd7b7dad0",
     ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:23fb2c03665be3b5b091ff3b1d3343137e6d4f3d23dbafeac342c037aae90dd8",
+        config_digest="sha256:d3546dc3f767e5495a4a60a93a1a8d930140d75a3677ce76b80d594c9760981c",
+    ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:e3949e62817bb893123dc6d908d567ddceb18f27827cf80e5bf0f7bfe4f5d9ae",
+        config_digest="sha256:3397fc3dfff2388c6901256e7f949d8bfed7afc508f34eeebf99ffd9c897a44e",
+    ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:df7a7c36640bea8bfbce62bd99dfcbe5a438bc6d17900999382a878e7672db20",
+        config_digest="sha256:e5118f0f8faa6f4a578aad0fd3071d90696e30e324c7b43a7f23dda516b3a47c",
+    ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:a947ed9ac6f94febf87e5112101471aada818a669c4d319fedb395c2363433ee",
+        config_digest="sha256:24a6d0ce15e973d316d8ab155fb47617e7786615c1fd4603664d3e33b58504ba",
+    ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:60b91defdec2f1d17af63328d6a69f54485777afbd4a42d362223fcfc862510e",
+        config_digest="sha256:bacd49319d7d4c2978b93fe86453528adebe6029573a758fbf0cd466dca886e6",
+    ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
-m7.1.3 (adds ``encode_primitive`` and the Coders decoders; every earlier answer
-unchanged, re-checked with it).
+m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
+plus the leader endpoints ``leader_value`` and ``check_is_leader``), then m7.3.12
+(m7.3.6 plus the ``summary`` op: ``hardForkSummary`` of a loaded state), then m7.0.10c
+(m7.3.12 plus Haskell's ``gen-header`` and our ``gen-header-seeded``, built as
+``vibe-node/ledger-oracle:11.2.4-m7010c`` and, from uncached ``build``,
+``gen-header-deps``, ``gen-header-build`` and ``runtime`` stages, ``11.2.4-m7010c-b``),
+then m7.5.7 (m7.0.10c plus the ``plutus.*`` ledger-API endpoints, with ghcup pinned by
+URL and SHA-256 in the toolchain stage; ``vibe-node/ledger-oracle:11.2.4-m757``; the
+uplc fork's ``ledger_api_1.71.0.0.golden.json`` records it), then m7.5.7r (m7.5.7 with
+``plutus.tx_info_to_data`` in m7.5.9a's request and answer shape and m7.5.9a's
+``plutus.ledger_api_from_data``; ``11.2.4-m757r`` and, uncached, ``11.2.4-m757r-c``).
+Each later build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,
 ``config_digest`` under the classic store. The README's "Pinned image" table
@@ -300,8 +337,11 @@ def _unhex(value: object) -> bytes | None:
 class SubprocessLedgerOracle:
     """``LedgerOracle`` backed by one long-running oracle process.
 
-    Requests are serialised: one JSON line out, one JSON line back. Use it as
-    a context manager, or call :meth:`close`.
+    Requests are serialised: one JSON line out, one JSON line back, matched by
+    the request ``id``. After an interrupted request the next one
+    resynchronises: it ends any half-written line and drops every answer (or
+    fragment) that is not its own, so a timeout in one test never hands its
+    answer to the next. Use it as a context manager, or call :meth:`close`.
     """
 
     def __init__(
@@ -336,6 +376,13 @@ class SubprocessLedgerOracle:
         )
         self._lock = threading.Lock()
         self._next_id = 0
+        # Set while a request is between its write and its answer. If it is
+        # still set when the next request starts, that request was interrupted
+        # (pytest-timeout's SIGALRM, KeyboardInterrupt): the oracle may hold
+        # half a request line, and the pipe its answer or half of one.
+        self._dirty = False
+        #: Lines dropped while resynchronising after an interrupted request.
+        self.discarded = 0
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -363,20 +410,46 @@ class SubprocessLedgerOracle:
         """Send one request object and return the response object."""
         with self._lock:
             self._next_id += 1
+            rid = self._next_id
             body = dict(payload)
-            body["id"] = self._next_id
+            body["id"] = rid
             stdin, stdout = self._proc.stdin, self._proc.stdout
             if stdin is None or stdout is None or self._proc.poll() is not None:
                 raise LedgerOracleError(f"oracle is not running: {self._stderr_tail()}")
+            # The process is kept, not restarted: it holds state (load_snapshot
+            # and tick return state ids, LedgerOracle.Ledger's envStates).
+            resync = self._dirty
+            self._dirty = True
+            if resync:
+                # End any half-written request line. The oracle answers it (or
+                # the empty line) with an error whose id is null
+                # (LedgerOracle.Rpc.handleLine), which is dropped below.
+                stdin.write(b"\n")
             stdin.write(json.dumps(body).encode() + b"\n")
             stdin.flush()
-            line = stdout.readline()
-            if not line:
-                raise LedgerOracleError(f"oracle closed its output: {self._stderr_tail()}")
-            answer = json.loads(line)
-            if answer.get("id") != body["id"]:
-                raise LedgerOracleError(f"out-of-order answer {answer!r} for request {body['id']}")
-            return answer
+            while True:
+                line = stdout.readline()
+                if not line:
+                    raise LedgerOracleError(f"oracle closed its output: {self._stderr_tail()}")
+                try:
+                    answer = json.loads(line)
+                except ValueError:
+                    if not resync:
+                        raise
+                    answer = None  # the rest of a line an interrupted read began
+                aid = answer.get("id") if isinstance(answer, dict) else None
+                if aid == rid and not isinstance(aid, bool):
+                    self._dirty = False
+                    return answer
+                stale = aid is None or (
+                    isinstance(aid, int) and not isinstance(aid, bool) and aid < rid
+                )
+                if resync and stale:
+                    # Ids only grow, so a null or smaller id is never this
+                    # request's answer: it belongs to an interrupted request.
+                    self.discarded += 1
+                    continue
+                raise LedgerOracleError(f"out-of-order answer {answer!r} for request {rid}")
 
     def _stderr_tail(self) -> str:
         if self._proc.poll() is None or self._proc.stderr is None:
@@ -515,11 +588,6 @@ class SubprocessLedgerOracle:
             "result",
         )
 
-    def gen_header(self, **_: object) -> bytes:
-        """``gen-header`` endpoint: not built yet (m7.0.10b, oracle-extras)."""
-        answer = self.request({"op": "gen-header"})
-        raise LedgerOracleError(str(answer.get("error_text")))
-
     def decode_primitive(
         self, decoder: str, version: int, cbor: bytes, *, label: str | None = None
     ) -> PrimitiveAnswer:
@@ -547,6 +615,63 @@ class SubprocessLedgerOracle:
             value=answer.get("value"),
             error_kind=error.get("kind"),
             error_text=error.get("text"),
+        )
+
+    def leader_value(
+        self, cert_nat: int, cert_nat_max: int, sigma: Fraction, f: Fraction
+    ) -> dict[str, object]:
+        """``checkLeaderNatValue (assertBoundedNatural cert_nat_max cert_nat) sigma
+        (mkActiveSlotCoeff f)`` (cardano-protocol BlockHeader.hs:377-406).
+
+        The answer has ``leader`` (the library's verdict), ``f_is_one``, and the
+        function's intermediate ``FixedPoint`` values as raw integers:
+        ``active_slot_log``, ``recip_q``, ``x`` and ``taylor`` (``result``,
+        ``approx``, ``iterations`` of ``taylorExpCmp 3 recip_q x``).
+        """
+        return self._checked(
+            {
+                "op": "leader_value",
+                "cert_nat": cert_nat,
+                "cert_nat_max": cert_nat_max,
+                "sigma": [sigma.numerator, sigma.denominator],
+                "f": [f.numerator, f.denominator],
+            },
+            "leader",
+        )
+
+    def check_is_leader(
+        self,
+        *,
+        vrf_sign_key: bytes,
+        cold_vk: bytes,
+        slot: int,
+        epoch_nonce: bytes | None,
+        f: Fraction,
+        pool_distr: Sequence[tuple[bytes, Fraction, bytes]],
+        total_active_stake: int,
+    ) -> dict[str, object]:
+        """``checkIsLeader`` of ``Praos StandardCrypto`` (Praos.hs:408-430).
+
+        ``pool_distr`` is ``(pool key hash, relative stake, VRF key hash)``
+        rows; ``epoch_nonce`` None is ``NeutralNonce``. The answer has
+        ``is_leader``, ``is_leader_vrf_res`` (``[output, proof]`` or None),
+        ``input_vrf``, ``vrf_output``, ``vrf_proof``, ``leader_value`` and
+        ``cold_key_hash``.
+        """
+        return self._checked(
+            {
+                "op": "check_is_leader",
+                "vrf_sign_key": vrf_sign_key.hex(),
+                "cold_vk": cold_vk.hex(),
+                "slot": slot,
+                "epoch_nonce": None if epoch_nonce is None else epoch_nonce.hex(),
+                "f": [f.numerator, f.denominator],
+                "pool_distr": [
+                    [p.hex(), [s.numerator, s.denominator], v.hex()] for p, s, v in pool_distr
+                ],
+                "total_active_stake": total_active_stake,
+            },
+            "is_leader",
         )
 
     def load_snapshot(self, path: str, config: str | None = None) -> str:
@@ -645,9 +770,114 @@ class SubprocessLedgerOracle:
             gov_state_sha256=b("gov_state_sha256"),
         )
 
+    def summary(self, state_id: str) -> bytes:
+        """``encode (mkInterpreter (hardForkSummary (configLedger cfg) st))`` of an unticked state.
+
+        The hard fork ``Summary`` of a loaded snapshot, in the ``Serialise``
+        encoding of ``Interpreter`` (HardFork/History/Qry.hs:558-564), which is
+        the bytes a LocalStateQuery ``GetInterpreter`` answer carries
+        (HardFork/Combinator/Ledger/Query.hs:577-581). ``hardForkSummary`` of
+        the hard fork block is ``reconstructSummaryLedger`` of the ledger
+        config and the telescope (HardFork/Combinator/Ledger.hs:326-331).
+
+        These are the node's own answer bytes (ouroboros-consensus 88ae3dbc):
+        the node answers ``GetInterpreter`` in ``interpretQueryHardFork`` with
+        ``History.mkInterpreter $ hardForkSummary cfg st``
+        (HardFork/Combinator/Ledger/Query.hs:540-551, the case at :548-549),
+        and ``encodeBlockQueryResult _ _ (QueryHardFork qry)`` ignores both
+        version arguments
+        (HardFork/Combinator/Serialisation/SerialiseNodeToClient.hs:512), so
+        the bytes do not depend on the N2C version.
+        """
+        answer = self._checked({"op": "summary", "state": int(state_id)}, "interpreter_cbor")
+        return bytes.fromhex(str(answer["interpreter_cbor"]))
+
     def drop_state(self, state_id: str) -> None:
         """Free a state held by the oracle."""
         self._checked({"op": "drop_state", "state": int(state_id)}, "ok")
+
+    # -- plutus-ledger-api (m7.5.7) ------------------------------------------
+
+    def plutus_deserialise_script(self, ll: str, pv: int, script: bytes) -> dict[str, object]:
+        """``deserialiseScript ll (MajorProtocolVersion pv) script`` (plutus-ledger-api 1.71.0.0).
+
+        ``ll`` is ``"PlutusV1"`` to ``"PlutusV4"``. The answer is ``{ok: true,
+        plc_version: [a, b, c]}`` or ``{ok: false, show, pretty}`` of the
+        ``ScriptDecodeError`` (Haskell's verdict). An answer with neither is
+        the oracle's error object and raises :class:`LedgerOracleError`.
+        """
+        return self._checked(
+            {"op": "plutus.deserialise_script", "ll": ll, "pv": pv, "hex": script.hex()},
+            "plc_version",
+            "show",
+        )
+
+    def plutus_mk_evaluation_context(self, ll: str, params: Sequence[int]) -> dict[str, object]:
+        """``V<n>.mkEvaluationContext params``: ``{ok: true, warnings}`` or ``{ok: false, show, pretty}``."""
+        return self._checked(
+            {"op": "plutus.mk_evaluation_context", "ll": ll, "params": list(params)},
+            "warnings",
+            "show",
+        )
+
+    def plutus_evaluate_script(
+        self,
+        ll: str,
+        pv: int,
+        script: bytes,
+        args: Sequence[bytes],
+        params: Sequence[int],
+        *,
+        budget: tuple[int, int] | None = None,
+        verbose: bool = False,
+    ) -> dict[str, object]:
+        """``evaluateScriptRestricting`` (``evaluateScriptCounting`` when ``budget`` is None).
+
+        ``args`` are ``Data`` CBOR. The answer is ``{decoded, decode_show, logs,
+        ok, budget, show}``. Cost-model parameters that ``mkEvaluationContext``
+        rejects are an oracle-level failure and raise :class:`LedgerOracleError`.
+        """
+        return self._checked(
+            {
+                "op": "plutus.evaluate_script",
+                "ll": ll,
+                "pv": pv,
+                "hex": script.hex(),
+                "args": [a.hex() for a in args],
+                "budget": None if budget is None else list(budget),
+                "verbose": verbose,
+                "params": list(params),
+            },
+            "decoded",
+        )
+
+    def plutus_tx_info_to_data(self, ti_result: bytes) -> dict[str, object]:
+        """``serialise (toData txInfo)`` of one ``translations.cbor`` instance's ``tiResult``.
+
+        ``ti_result`` is the instance's sixth field, the ``VersionedTxInfo``
+        in its generic ``Serialise`` encoding. The answer is ``{ok: true,
+        version, data}`` (``version`` ``"PV1"`` to ``"PV4"``, the
+        ``TxInfoPV<n>`` constructor; ``data`` the ``serialiseData`` bytes, hex)
+        or ``{ok: false, error}`` (``show`` of the ``DeserialiseFailure``).
+        Needs the m7.5.7r image or later.
+        """
+        return self._checked(
+            {"op": "plutus.tx_info_to_data", "tx_info": ti_result.hex()}, "data", "error"
+        )
+
+    def plutus_ledger_api_from_data(self, type_name: str, data: bytes) -> dict[str, object]:
+        """``fromData @T`` (``fromBuiltinData (BuiltinData d)``) of a ``Data`` CBOR.
+
+        ``type_name`` is ``"V1.ScriptContext"``, ``"V2.ScriptContext"``,
+        ``"V3.ScriptContext"``, ``"V1.TxInfo"`` or ``"V2.TxInfo"``. The answer
+        is ``{ok: true, parsed: false}`` for ``Nothing`` or ``{ok: true,
+        parsed: true, data}`` with ``serialise (toData x)`` of the parsed
+        value. Needs the m7.5.7r image or later.
+        """
+        return self._checked(
+            {"op": "plutus.ledger_api_from_data", "type": type_name, "data": data.hex()},
+            "parsed",
+        )
 
     def _checked(self, payload: Mapping[str, object], *keys: str) -> dict[str, object]:
         """Send ``payload``; raise unless the answer carries one of ``keys``.

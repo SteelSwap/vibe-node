@@ -13,8 +13,9 @@ Haskell: ``Cardano.Ledger.Coin``
 * Arithmetic is the ``Sum Integer`` / ``Sum Word64`` monoid; ``CompactCoin``
   addition does **not** check for overflow, like Haskell (``Word64`` wraps).
 
-CBOR follows ``cborg`` token by token (:mod:`vibe.cardano.ledger.core._cbor`);
-``from_cbor`` is ``decodeFullDecoder`` at the given protocol version. JSON
+CBOR goes through the serialization layer (``vibe.cardano.binary``): ``enc_cbor``
+writes to its ``Encoder``, ``decode`` reads from its ``Decoder``, and ``from_cbor``
+is ``decodeFullDecoder`` at the given protocol version. JSON
 (``to_json``/``from_json``) is the newtype-derived aeson instance of the
 wrapped number (Coin.hs:100-101, 119, 150, 222).
 """
@@ -26,7 +27,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Self
 
-from vibe.cardano.ledger.core.base_types import _aeson, _cbor, _full, _Reader
+from vibe.cardano.binary.decoding import Decoder
+from vibe.cardano.ledger.core.base_types import _aeson, _Encoder, _full, _serialize
 
 __haskell_api__ = "Cardano.Ledger.Coin"
 
@@ -90,18 +92,22 @@ class Coin:
         w = integer_to_word64(self.un_coin)
         return None if w is None else CompactCoin(w)
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``encCBOR``: the ``Integer`` (``encodeInteger``, newtype-derived, Coin.hs:105)."""
-        return _cbor().enc_integer(self.un_coin)
+        e.encode_integer(self.un_coin)
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
         """``decCBOR``: ``Coin . toInteger <$> decodeWord64`` (Coin.hs:107-112)."""
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
-        return cls(r.decode_word(_WORD64_MAX))
+    def decode(cls, d: Decoder) -> Self:
+        return cls(d.decode_word64())
 
     def to_json(self) -> int:
         return self.un_coin
@@ -127,18 +133,22 @@ class DeltaCoin:
     def __neg__(self) -> DeltaCoin:
         return DeltaCoin(-self.delta)
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``encodeInteger``."""
-        return _cbor().enc_integer(self.delta)
+        e.encode_integer(self.delta)
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``decodeInteger`` (DecCBOR.hs:154-156): ints and tag 2/3 bignums."""
-        return cls(r.decode_integer())
+        return cls(d.decode_integer())
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -159,18 +169,22 @@ class CompactCoin:
         """``fromCompact``."""
         return Coin(self.un_compact_coin)
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``encCBOR (CompactCoin c) = encCBOR c`` (Word64; Coin.hs:190-191)."""
-        return _cbor().enc_uint(self.un_compact_coin)
+        e.encode_word64(self.un_compact_coin)
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``CompactCoin <$> decCBOR`` = ``decodeWord64`` (Coin.hs:193-194)."""
-        return cls(r.decode_word(_WORD64_MAX))
+        return cls(d.decode_word64())
 
     def to_json(self) -> int:
         return self.un_compact_coin
@@ -201,17 +215,21 @@ class CoinPerByte:
 
     un_coin_per_byte: CompactCoin
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """Newtype-derived: the inner ``CompactForm Coin`` (Coin.hs:220-222)."""
-        return self.un_coin_per_byte.to_cbor()
+        self.un_coin_per_byte.enc_cbor(e)
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
-        return cls(CompactCoin.decode(r))
+    def decode(cls, d: Decoder) -> Self:
+        return cls(CompactCoin.decode(d))
 
     def to_json(self) -> int:
         return self.un_coin_per_byte.to_json()

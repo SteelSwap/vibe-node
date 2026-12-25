@@ -67,15 +67,15 @@ The hard fork combinator (HFC), the era index, the extended ledger state and the
 |--------|--------------------|-------------------------|----------------|
 | `consensus/hardfork/cardano/eras.py` | `Ouroboros.Consensus.Cardano.Block` (`CardanoEras`), disk tags in `Cardano/Node.hs` | `CardanoEra` 0 (Byron) … 6 (Conway); block tags 0 = Byron EBB, 1 = Byron, 2 … 7 = Shelley … Conway; Dijkstra (index 7, tag 8) raises `UnsupportedEra` | 3.2 (implemented, see below) |
 | `consensus/hardfork/history/` | `Ouroboros.Consensus.HardFork.History` (`EraParams`, `Summary`, `Qry`, `EpochInfo`) | `EraParams`, `SafeZone`, `Bound` (with the Peras round), `EraSummary`, `Summary`, `Qry`, `PastHorizonException`, `Interpreter`, `EpochInfo`; `fixed_epoch_info` is real | 3.4 (implemented, see below) |
-| `consensus/hardfork/combinator/state.py` | `HardFork.Combinator.State(.Types)` | `HardForkState` telescope (`Past` bounds + `Current` state; era = number of past eras), `TransitionInfo`, `HardForkLedgerConfig` | 3.12 |
-| `consensus/hardfork/combinator/ledger.py` | `HardFork.Combinator.Ledger` | `HardForkLedgerError` (`FromEra` / `WrongEra`), `HardForkEnvelopeErr`, `TickedHardForkLedgerState` | 3.13 |
+| `consensus/hardfork/combinator/state.py` | `HardFork.Combinator.State(.Types)` | `HardForkState` telescope (`Past` bounds + `Current` state; era = number of past eras), `TransitionInfo`, `HardForkLedgerConfig` | 3.12 (implemented, see below); era translations 3.15 |
+| `consensus/hardfork/combinator/ledger.py` | `HardFork.Combinator.Ledger` | `HardForkLedgerError` (`FromEra` / `WrongEra`), `HardForkEnvelopeErr`, `TickedHardForkLedgerState` | 3.13; `hard_fork_summary` 3.12 |
 | `consensus/hardfork/combinator/protocol.py` | `HardFork.Combinator.Protocol` | `HardForkValidationErr`, `HardForkLedgerView`, `HardForkConsensusConfig`, tick / update / reupdate | 3.13 |
 | `consensus/hardfork/combinator/mempool.py` | `HardFork.Combinator.Mempool` | `HardForkApplyTxErr` (`FromEra` / `WrongEra`) | 3.13 |
 | `consensus/ledger/extended.py` | `Ouroboros.Consensus.Ledger.Extended` | `ExtLedgerState` (ledger, header and Peras state), the four `ExtValidationError` constructors, `PerasState` placeholder, `TopLevelConfig`; codec encodes a list of 3 and decodes 2 or 3 | 3.13, 3.14 |
 | `consensus/hardfork/cardano/protocol_params.py` | `Cardano.Node` (`CardanoProtocolParams`), cardano-node `Protocol/Cardano.hs` | hard fork triggers, `cardanoProtocolVersion` 11.6 (12.0 with experimental hard forks) | 3.7 |
-| `consensus/hardfork/cardano/node.py` | `Node.ProtocolInfo`, `protocolInfoCardano` | `ProtocolInfo` (config + genesis `ExtLedgerState`) | 3.16 |
-| `consensus/blockchain_time.py` | `Ouroboros.Consensus.BlockchainTime` | `SystemStart`, `RelativeTime`, `SlotLength`, `SystemTime`, `BlockchainTime`, `CurrentSlot` | 3.17 |
-| `consensus/in_future_check.py` | `ChainSync.Client.InFutureCheck` | `ClockSkew` (default 2 s), `FarFutureHeaderException` | 3.17 |
+| `consensus/hardfork/cardano/node.py` | `Node.ProtocolInfo`, `protocolInfoCardano` | `ProtocolInfo` (config + genesis `ExtLedgerState`) | 3.16; `cardano_ledger_config` 3.12 |
+| `consensus/blockchain_time.py` | `Ouroboros.Consensus.BlockchainTime` | `SystemStart`, `RelativeTime`, `SlotLength`, `SystemTime`, `BlockchainTime`, `CurrentSlot` | 3.17a (implemented, see below); node wiring 3.17b |
+| `consensus/in_future_check.py` | `ChainSync.Client.InFutureCheck` | `ClockSkew` (default 2 s), `FarFutureHeaderException` | 3.17a (implemented, see below); ChainSync wiring in system 7 |
 
 ```mermaid
 flowchart LR
@@ -145,7 +145,7 @@ Evidence, all computed by Haskell:
 - `packages/vibe-cardano/tests/consensus/test_hfc_history_golden.py`: the N2C `Result_HardFork` golden (the `GetInterpreter` result) and the eight `EraParams` of the `LedgerConfig` golden decode and re-encode byte for byte, and `summarize` of the example shape gives the golden summary.
 - `tests/conformance/consensus/test_hfc_history_replay.py` replays the `hfc-history` exporter's vectors (`tests/conformance/vectors/consensus/hfc-history/`, built by `infra/ledger-oracle`, README "HFC history vectors"): 300 summaries from Haskell's own `genSummary`, 200 `summarize` cases from `genShape`, 6 mainnet-, preprod- and devnet-shaped summaries, every slot and epoch up to two past the horizon and times around every bound (picosecond neighbours included), with each answer's era index and `PastHorizonException` at exactly the same arguments; 600 mutated summaries for `invariantSummary`; and 77 CBOR inputs with Haskell's decoder verdict, re-encoding, trailing bytes and `deserialiseOrFail` verdict.
 
-Nothing on the node's path calls the history yet: module 3.17 routes the clock and slot/epoch conversions through it and deletes `slot_arithmetic.py`. The Peras round queries are not ported ([gap entry](../../../specs/gaps/consensus.md#consensus-the-hard-fork-history-ports-peras-bounds-and-round-lengths-not-the-peras-round-queries)).
+Nothing on the node's path calls the history yet: module 3.17 routes the clock and slot/epoch conversions through it (the library is part 3.17a, below; the wiring and the deletion of `slot_arithmetic.py` are part 3.17b). The Peras round queries are not ported ([gap entry](../../../specs/gaps/consensus.md#consensus-the-hard-fork-history-ports-peras-bounds-and-round-lengths-not-the-peras-round-queries)).
 
 ::: vibe.cardano.consensus.hardfork.history.era_params
     options:
@@ -167,6 +167,223 @@ Nothing on the node's path calls the history yet: module 3.17 routes the clock a
       show_source: false
       members_order: source
 
+### The hard-fork clock and the header-in-future check (M7.3.17a)
+
+Module 3.17 is split into two parts. Part 3.17a (this section) is the
+library: `hard_fork_blockchain_time` in `consensus/blockchain_time.py`,
+`real_header_in_future_check` in `consensus/in_future_check.py`, and
+`RunWithCachedSummary` in `consensus/hardfork/history/caching.py`. Part 3.17b
+wires the clock into the node (replacing `SlotClock` in `node/run.py`, the
+epoch arithmetic in `node/run.py`, `node/kernel.py` and `node/forge_loop.py`,
+and `fixed_epoch_info` callers), deletes `consensus/slot_arithmetic.py`, and
+runs the devnet and preprod checks. Until 3.17b lands, nothing on the node's
+path calls this code.
+
+| Haskell (ouroboros-consensus 5.5.0.0) | vibe | Notes |
+|---|---|---|
+| `BlockchainTime/WallClock/HardFork.hs` `hardForkBlockchainTime` (:68-151) | `blockchain_time.hard_fork_blockchain_time` | caches `hardForkSummary cfg <$> getLedgerState`, waits for the system start, forks the slot loop as a linked task on the running event loop |
+| `getCurrentSlot'` (:158-176) | `blockchain_time.get_current_slot_` | `CurrentSlotUnknown` and the backoff delay past the horizon, else the slot and the time left in it |
+| `checkValidClockChange` (:121-151, a `where` binding) | `blockchain_time.check_valid_clock_change` | the slot never decreases; a rewind within `max_clock_rewind` is traced, a larger one raises `SystemClockMovedBackException` |
+| `BlockchainTime/WallClock/Util.hs` `TraceBlockchainTimeEvent` | `TraceStartTimeInTheFuture`, `TraceCurrentSlotUnknown`, `TraceSystemClockMovedBack` | |
+| `HardFork/History/Caching.hs` `runWithCachedSummary` | `history.caching.run_with_cached_summary` | a past-horizon query refreshes the summary once and retries |
+| `MiniProtocol/ChainSync/Client/InFutureCheck.hs` `realHeaderInFutureCheck` (:134-176) | `in_future_check.real_header_in_future_check` | onset from `slotToWallclock`; too early when `skew < -(arrival - onset)`, judged on the arrival time; otherwise sleep until the onset |
+
+```mermaid
+sequenceDiagram
+    participant L as ledger tip
+    participant C as RunWithCachedSummary
+    participant T as clock loop
+    participant B as BlockchainTime
+    T->>C: wallclockToSlot(now)
+    C-->>T: slot, time left
+    Note over C: past the horizon: refresh from L, retry once
+    T->>T: checkValidClockChange(prev, new)
+    T->>B: publish slot
+    T->>T: sleep time left (or the backoff delay)
+```
+
+Evidence, all against Haskell's data:
+
+- `tests/conformance/consensus/test_hard_fork_time_vectors.py` runs every
+  time of the 300 `hfc-history` summaries (13,317 instants) through
+  `get_current_slot_` and every slot (11,872) through the in-future
+  judgement: slot, time left and onset equal Haskell's `wallclockToSlot` and
+  `slotToWallclock`, and `CurrentSlotUnknown` / `PastHorizonException` come
+  exactly where Haskell's query was past the horizon. A stale one-era cache
+  gives the same answers after refreshing. On the six Conway devnet
+  snapshots of the `hfc-summary` vectors it runs `hard_fork_blockchain_time`
+  and the judgement end to end from vibe's decoded ledger state, at every era
+  boundary ±1 ps, at the horizon and at sub-slot instants of the 0.1 s slots
+  (0.3 s is slot 3; `int(0.3 / 0.1)` is 2), and the epoch and first slot of
+  the current slot equal Haskell's.
+- `packages/vibe-cardano/tests/consensus/test_hard_fork_blockchain_time.py`
+  covers the loop's control flow with a fake clock: new slots are published,
+  a rewind within the limit keeps the slot, past the horizon the slot is
+  unknown until the ledger moves on, a rewind beyond the limit ends the
+  process through the registry, and the in-future check sleeps until the
+  onset, rejects without waiting, and uses the arrival time.
+
+Devnet verification pending (3.17b): a header for slot now+1 s is accepted
+after waiting and one for now+120 s is rejected, as by the Haskell nodes.
+
+::: vibe.cardano.consensus.blockchain_time
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.hardfork.history.caching
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.in_future_check
+    options:
+      show_source: false
+      members_order: source
+
+### The hard fork telescope (M7.3.12)
+
+The ledger state and the protocol state of the whole chain are each one
+`HardForkState`: a telescope with one `Past` entry (start and end `Bound`) per
+era already left, and the `Current` era's start and state. Its length is the
+era: 7 entries is Conway. This ports `HardFork.Combinator.State` from
+ouroboros-consensus 5.5.0.0 (cardano-node 11.2.4):
+
+* `encode_telescope` / `decode_telescope` (`encodeTelescope` /
+  `decodeTelescope`, Serialisation/Common.hs:375-411), with `Past` and
+  `Current` as `[start, end]` and `[start, state]` (State/Instances.hs:126-154).
+  Bounds are written with 4 fields and read with 3 or 4; an empty telescope,
+  a ninth entry or a wrong entry size fails as in Haskell, and a Dijkstra
+  telescope (8 entries) raises `UnsupportedEra`.
+* `most_recent_transition_info`, `reconstruct_summary` and
+  `reconstruct_summary_ledger` (`hardForkSummary`), `epoch_info_ledger`:
+  the era history a ledger state implies (State.hs:119-168,
+  State/Infra.hs:194-300).
+* `extend_to_slot`: cross every boundary the current era knows of, at or
+  before the slot (State.hs:187-337). The translations are Cardano's
+  `CanHardFork` table (`consensus/hardfork/cardano/can_hard_fork.py`, see
+  below). A Mithril-started Conway node never crosses one.
+* `match_era`: the `WrongEra` check, giving the N2C `MismatchEraInfo`.
+
+`serialise_disk` holds the Cardano disk codecs of the two telescopes
+(SerialiseDisk.hs:111-160): `ShelleyLedgerState` for Shelley..Conway, and
+for the protocol state `PBftState` (Byron, `consensus/protocol/pbft_state.py`),
+`TPraosState` (Shelley..Alonzo, `consensus/protocol/tpraos_state.py`) and
+`PraosState` (Babbage, Conway). A current Byron ledger state is kept as one
+undecoded term (DEFER-LOW).
+
+`hard_fork_summary` is checked against Haskell on real ledger snapshots:
+the ledger oracle's `summary` op (`infra/ledger-oracle`, README "HFC summary
+vectors") answers `encode (mkInterpreter (hardForkSummary (configLedger cfg)
+st))`, the bytes of a `GetInterpreter` answer, for the two db-analyser 11.2.4
+snapshots of the Conway devnet, with their own configuration and with a
+`TestDijkstraHardForkAtEpoch` of 2, 3, 5 or 1000 (a known transition, so the
+summary gains a Dijkstra era). `tests/conformance/consensus/test_hfc_summary_vectors.py`
+decodes the same `state` file with `serialise_disk`, builds the config from
+the same file, and requires `encode_interpreter` of vibe's summary to be the
+same bytes. The preview snapshot on the local machine was written before
+cardano-node 10.7; 11.2.4 cannot read it, and vibe rejects it at the same
+byte for the same reason (the pool state's layout changed in ledger-core
+1.23), so a preview summary comparison waits for a snapshot an 11.2.4 node
+wrote.
+
+::: vibe.cardano.consensus.hardfork.combinator.state
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.hardfork.combinator.serialise_disk
+    options:
+      show_source: false
+      members_order: source
+
+### Shelley and Byron in the hard fork combinator (M7.3.12)
+
+`vibe.cardano.consensus.shelley.ledger` is
+`Ouroboros.Consensus.Shelley.Ledger.Ledger` and `ShelleyHFC`:
+`ShelleyLedgerState` (tip, the ledger's `NewEpochState`, the blocks counted
+after the voting deadline, and the UTxO table handle) with its disk codec
+`[2, [tip, NewEpochState, afterVoting]]`; `shelley_era_params` (epoch length
+and slot length from the genesis, safe zone ⌈3k/f⌉, Peras only in Dijkstra);
+and `shelley_transition`: a protocol-version hard fork is known once next
+epoch's adopted parameters carry the next era's major version and `k` blocks
+followed the voting deadline. Conway's adopted parameters are read from the
+ledger's `ConwayGovState`. The HFC does not read the pre-Conway
+`ShelleyGovState` yet (the era translations do, M7.3.15), so a
+Shelley..Babbage ledger with a version trigger raises `GovStateNotDecoded`
+(docs/specs/gaps/consensus.md).
+`vibe.cardano.consensus.byron.ledger` has `byron_era_params` (10k-slot
+epochs, safe zone 2k) and the trigger out of Byron. `cardano_ledger_config`
+in `hardfork.cardano.node` builds the eight-era `HardForkLedgerConfig` as
+`protocolInfoCardano` does.
+
+::: vibe.cardano.consensus.shelley.ledger
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.consensus.byron.ledger
+    options:
+      show_source: false
+      members_order: source
+
+### The Byron block and header (M7.2.13a)
+
+`vibe.cardano.consensus.byron.serialisation` is `Ouroboros.Consensus.Byron.Ledger.Block`
+and the block and header codecs of `Byron.Ledger.Serialisation` and `Byron.Node.Serialisation`:
+`ByronBlock` (the annotated block, its slot and its header hash, `mkByronBlock`),
+`ByronHeader` (`getHeader`: the size hint is the block's length plus 9),
+`decode_byron_block`/`decode_byron_regular_block`/`decode_byron_boundary_block`,
+`byron_binary_block_info` (offset 3, the header annotation's length), the nested-context
+codecs (`decodeDiskDepIx`, `decodeDiskDep`, the `GenDepPair`) and the N2N block and header
+codecs. Every decoder takes a `ByronCodecConfig(epoch_slots)` (`CodecConfig ByronBlock`).
+`register_byron_codecs(cfg)` installs the decoders for disk tags 0 and 1 and the Byron
+header in the HFC's strict codecs (`serialization.cardano_block`); the node does that with
+its Byron genesis's epoch size in part b, so until then the node still refuses Byron blocks.
+The ledger-side decoders are `vibe.cardano.ledger.eras.byron.chain` (`Cardano.Chain.Block`,
+`.Common`, `.Delegation`, `.Slotting`, `.Ssc`, `.Update`, `.UTxO`).
+
+::: vibe.cardano.consensus.byron.serialisation
+    options:
+      show_source: false
+      members_order: source
+
+### The era translations (M7.3.15)
+
+`vibe.cardano.consensus.hardfork.cardano.can_hard_fork` is
+`Ouroboros.Consensus.Cardano.CanHardFork`'s `hardForkEraTranslation`, plus
+`translateChainDepStateAcrossShelley` and `forecastAcrossShelley` from
+`ShelleyHFC`:
+
+- `cardano_ledger_translations(cfg)`: one `Translate` per boundary, the table
+  `extend_to_slot` reads. Byron → Shelley is `translateToShelleyLedgerState`
+  (`ledger.eras.shelley.api.byron_translation`). The other boundaries are the
+  ledger's `translateEra` of the `NewEpochState`
+  (`ledger.eras.{allegra,mary,alonzo,babbage,conway}.translation`), with the
+  Alonzo and Conway genesis as translation contexts.
+- `cardano_chain_dep_state_translations(nonce)`: PBFT → TPraos
+  (`translateChainDepStateByronToShelley`). After that it is the identity
+  within TPraos and within Praos, and `TranslateProto TPraos Praos` at
+  Alonzo → Babbage (`consensus.protocol.praos`).
+- `forecast_byron_to_shelley`, `forecast_across_shelley`: the cross-era
+  forecast bounds and `OutsideForecastRange`. Inside the bound
+  `forecast_across_shelley` runs the Praos `ledgerViewForecastAt` (m7.3.11a);
+  out of a TPraos era it waits for m7.3.18, a later slot for m7.4.24's TICKF,
+  and the Byron forecast for m7.4.24 (docs/specs/gaps/consensus.md).
+
+The pre-Conway parameter records (`ShelleyPParams`, `AlonzoPParams`,
+`BabbagePParams`) and `ShelleyGovState` live in the ledger
+(`ledger.eras.{shelley,alonzo,babbage}.pparams`,
+`ledger.eras.shelley.governance`). Haskell's own translation is
+checked by the ledger oracle's `translate_era` and `translate_chain_dep_state`
+ops (infra/ledger-oracle/README.md, "Era translation"), which are written but
+not built yet.
+
+::: vibe.cardano.consensus.hardfork.cardano.can_hard_fork
+    options:
+      show_source: false
+      members_order: source
+
 ## Modules
 
 ### Nonce Evolution
@@ -183,15 +400,6 @@ Epoch nonces are the source of per-slot leader-election randomness. Each epoch's
 Wall-clock to slot conversion, epoch boundary detection, and slot timing for the forge loop.
 
 ::: vibe.cardano.consensus.slot_arithmetic
-    options:
-      show_source: false
-      members_order: source
-
-### Hard Fork Combinator
-
-The ledger-state translation stubs (`translate_ledger_state`, `translate_through_eras`), which module 3.12 replaces. Nothing on the node's path imports it. Its `Era` enum and protocol-version transition detection were deleted in M7.3.2, and its invented era history (`HardForkConfig`, `slot_to_epoch_hfc`, `PastHorizonError`, `HFCState`) in M7.3.4.
-
-::: vibe.cardano.consensus.hfc
     options:
       show_source: false
       members_order: source

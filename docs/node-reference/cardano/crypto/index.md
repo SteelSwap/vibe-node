@@ -105,9 +105,10 @@ indefinite-length `OCert` list is accepted exactly as Haskell accepts it.
 | opcert, cold vkey, VRF and KES key files; `key-hash-VRF` | files written (the KES key: re-read) by cardano-cli 11.2.4 | `test_text_envelope.py`, `test_vrf_vectors.py` |
 | text-envelope edge cases (missing `description`, whitespace in `cborHex`, non-minimal and chunked byte strings, indefinite-length opcert lists) | verdicts of cardano-cli 11.2.4 on the same bytes | `test_text_envelope.py` |
 | text-envelope payloads decode as cardano-binary `decodeFull'` does (non-canonical heads accepted, leftover bytes rejected) | the shared `vibe.cardano.binary` decoder (cborg rules) | `test_text_envelope.py` |
-| OCert cold signature, KES signature and VRF output of 100 real preview headers | blocks a Haskell node adopted | `test_preview_headers.py` |
+| OCert cold signature, KES signature and VRF output of the real preview headers (100 sampled headers, three Haskell-written ImmutableDB chunks, three chain segments) | blocks a Haskell node adopted | `packages/vibe-cardano/tests/protocol/praos/test_header_preview.py` (m7.1.5) |
 
-All of these are `golden` tests in `packages/vibe-cardano/tests/crypto/` and run
+All of these are `golden` tests in `packages/vibe-cardano/tests/crypto/` (the
+preview headers: `tests/protocol/`) and run
 in CI without a Haskell node.
 
 ## Modules

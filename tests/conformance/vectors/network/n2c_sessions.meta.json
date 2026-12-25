@@ -1,0 +1,16 @@
+{
+  "target": "cardano-node 11.2.4",
+  "handshake": "NodeToClientV_23",
+  "network_magic": 42,
+  "tip": {
+    "block": 75,
+    "epoch": 2,
+    "era": "Conway",
+    "hash": "159edd32f71074c5e92f0cf2bd275e7d6220ac7ac1ee3130358bb60322f9f626",
+    "slot": 1406,
+    "slotInEpoch": 406,
+    "slotsToEpochEnd": 94,
+    "syncProgress": "100.00"
+  },
+  "script": "infra/ledger-oracle/scripts/n2c_session_capture.py"
+}

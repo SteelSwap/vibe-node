@@ -8,6 +8,7 @@ never fabricate a key or a certificate (CRYPTO-15).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -41,15 +42,15 @@ def test_opcert_decodes_and_cold_signature_verifies() -> None:
     cert = decode_operational_certificate(_env("throwaway.opcert"))
     cold_vk = decode_stake_pool_verification_key(_env("cold.vkey"))
     assert cert.cold_vk == cold_vk
-    assert cert.ocert.cert_count == 0
-    assert cert.ocert.kes_period_start == 7
-    assert cert.ocert.kes_vk == decode_kes_verification_key(_env("throwaway.kes.vkey"))
+    assert cert.ocert.n == 0
+    assert cert.ocert.kes_period == 7
+    assert cert.ocert.vk_hot == decode_kes_verification_key(_env("throwaway.kes.vkey"))
     assert verify_ocert_cold_sig(cold_vk, cert.ocert)
 
 
 def test_second_opcert_increments_counter() -> None:
     cert = decode_operational_certificate(_env("throwaway2.opcert"))
-    assert (cert.ocert.cert_count, cert.ocert.kes_period_start) == (1, 9)
+    assert (cert.ocert.n, cert.ocert.kes_period) == (1, 9)
     assert verify_ocert_cold_sig(cert.cold_vk, cert.ocert)
 
 
@@ -59,8 +60,8 @@ def test_opcert_does_not_verify_for_other_kes_key() -> None:
 
     cert = decode_operational_certificate(_env("throwaway.opcert"))
     other = decode_kes_verification_key(_env("other.kes.vkey"))
-    assert other != cert.ocert.kes_vk
-    assert not verify_ocert_cold_sig(cert.cold_vk, replace(cert.ocert, kes_vk=other))
+    assert other != cert.ocert.vk_hot
+    assert not verify_ocert_cold_sig(cert.cold_vk, replace(cert.ocert, vk_hot=other))
 
 
 def test_kes_signing_key_matches_its_vkey() -> None:
@@ -273,6 +274,102 @@ def test_opcert_list_forms_match_cardano_cli(shape: str, haskell_accepts: bool) 
         assert cert == decode_operational_certificate(_env("throwaway.opcert"))
 
 
+# Indefinite-length (chunked) byte strings in an opcert: the KES vk and the cold
+# signature inside the OCert, the cold vk outside it, and the indefinite outer list
+# as a control. cardano-cli 11.2.4's verdicts are recorded in the fixture below; it
+# rejects every one with "expected bytes" at the chunked string's head, which is
+# cardano-ledger-binary's decodeBytes below version 12 (Decoder.hs:358-363).
+_INDEF_VERDICTS_FILE = _CLI / "opcert-indefinite-bytes.verdicts.json"
+_INDEF_VERDICTS = json.loads(_INDEF_VERDICTS_FILE.read_text())["cases"]
+_CLI_DECODE_ERROR = re.compile(
+    r'TextEnvelope decode error: (\w+) "([^"]*)" \(DeserialiseFailure (\d+) "([^"]*)"\)'
+)
+
+
+@pytest.mark.parametrize("case", _INDEF_VERDICTS, ids=lambda c: c["name"])
+def test_opcert_indefinite_byte_strings_match_cardano_cli(case: dict) -> None:
+    """Same verdict, ``DecoderError`` constructor, label, offset and message as cardano-cli."""
+    env = _with_cbor("throwaway.opcert", case["cborHex"])
+    if case["decoded"]:
+        assert decode_operational_certificate(env) == decode_operational_certificate(
+            _env("throwaway.opcert")
+        )
+        return
+    with pytest.raises(TextEnvelopeDecodeError) as info:
+        decode_operational_certificate(env)
+    cause = info.value.__cause__
+    assert type(cause).__name__ == case["error"]
+    assert (cause.label, cause.offset, cause.message) == (
+        case["label"],
+        case["offset"],
+        case["message"],
+    )
+
+
+def test_opcert_indefinite_verdicts_cover_each_byte_string() -> None:
+    """The fixture holds the decoded control and every chunked byte string."""
+    names = {c["name"] for c in _INDEF_VERDICTS}
+    assert {
+        "definite",
+        "vk_hot_indef_2chunks",
+        "sigma_indef_2chunks",
+        "cold_vk_indef_2chunks",
+        "outer_list_indef",
+    } <= names
+    assert [c["name"] for c in _INDEF_VERDICTS if c["decoded"]] == ["definite"]
+
+
+@pytest.mark.oracle
+def test_opcert_indefinite_verdicts_rerun_on_cardano_cli(tmp_path: Path) -> None:
+    """Re-run cardano-cli 11.2.4 (the pinned toolbox image) on the fixture's opcerts.
+
+    ``query kes-period-info`` reads the opcert with ``readFileTextEnvelope`` before
+    it connects, so a file that decodes fails afterwards on the absent socket.
+    """
+    from vibe.tools.oracle.toolbox import IMAGE_ENV, DockerOracleToolbox, _Mounts
+
+    toolbox = DockerOracleToolbox()
+    if not toolbox.available():
+        pytest.skip(
+            f"Haskell oracle image {toolbox.image!r} not available (set {IMAGE_ENV}; "
+            "docker load infra/haskell-oracle)"
+        )
+    if not toolbox.is_pinned():
+        pytest.skip(f"Haskell oracle image {toolbox.image!r} is not a pinned build")
+    template = json.loads((_CLI / "throwaway.opcert").read_text())
+    for case in _INDEF_VERDICTS:
+        path = tmp_path / f"{case['name']}.opcert"
+        path.write_text(json.dumps({**template, "cborHex": case["cborHex"]}))
+        mounts = _Mounts()
+        r = toolbox.run(
+            "cardano-cli",
+            "latest",
+            "query",
+            "kes-period-info",
+            "--testnet-magic",
+            "2",
+            "--socket-path",
+            "/nonexistent/absent.socket",
+            "--op-cert-file",
+            mounts.file(path),
+            mounts=mounts,
+            check=False,
+        )
+        out = r.stdout + r.stderr
+        assert r.returncode != 0, out
+        found = _CLI_DECODE_ERROR.search(out)
+        if case["decoded"]:
+            assert found is None and "Network.Socket.connect" in out, out
+        else:
+            assert found is not None, out
+            assert found.groups() == (
+                case["error"],
+                case["label"],
+                str(case["offset"]),
+                case["message"],
+            )
+
+
 # The payloads go through the shared decoder (vibe.cardano.binary), which has cborg's
 # acceptance rules: heads of any width are accepted (cborg's decodeWord64,
 # decodeListLenOf and decodeBytes are not the *Canonical variants), and leftover
@@ -319,10 +416,10 @@ def test_non_canonical_heads_decode_as_the_shared_decoder_does() -> None:
 
     raw = decode_full_decoder(ERA_PROT_VER_LOW["Shelley"], "t", fields, bytes.fromhex(cbor_hex))
     assert raw == (
-        cert.ocert.kes_vk,
-        cert.ocert.cert_count,
-        cert.ocert.kes_period_start,
-        cert.ocert.cold_sig,
+        cert.ocert.vk_hot,
+        cert.ocert.n,
+        cert.ocert.kes_period,
+        cert.ocert.sigma,
         cert.cold_vk,
     )
 

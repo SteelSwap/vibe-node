@@ -37,7 +37,7 @@ flowchart LR
   Q --> V
   HS -.-> N2N["N2N handshake (m7.7.4)"]
   HS -.-> H81["N2C handshake V23 (m7.8.1)"]
-  Q -.-> C86["LSQ query codecs (m7.8.6)"]
+  Q -.-> C86["LSQ query codecs (m7.8.6a; arguments m7.8.6b)"]
   Q -.-> S812["LSQ server and answers (m7.8.12, m7.8.13)"]
 ```
 
@@ -45,16 +45,279 @@ flowchart LR
 |---|---|---|
 | `network/handshake/api.py`: `HandshakeState`, `MsgProposeVersions`/`MsgReplyVersions`/`MsgQueryReply`/`MsgAcceptVersion`/`MsgRefuse`, `RefuseReason` (`VersionMismatch`, `HandshakeDecodeError`, `Refused`), `HandshakeProtocolError`, `HandshakeResult` | `Ouroboros.Network.Protocol.Handshake.Type` (`framework/.../Handshake/Type.hs:43-171`) | — (types) |
 | `network/handshake/api.py`: `Version`, `Versions`, `VersionTable`, `simple_singleton_versions`, `update_version_data`, `fold_map_versions`, `combine_versions` | `Ouroboros.Network.Protocol.Handshake.Version` (`Version.hs:51-113`) | — (implemented) |
-| `network/handshake/api.py`: `accept_or_refuse`, `encode_versions`, `decode_query_result` | `Ouroboros.Network.Protocol.Handshake.Client` (`Client.hs:175-222`) | m7.8.1 |
+| `network/handshake/api.py`: `accept_or_refuse`, `encode_versions`, `decode_query_result` | `Ouroboros.Network.Protocol.Handshake.Client` (`Client.hs:175-222`) | — (implemented, m7.8.1a) |
 | `network/handshake/api.py`: `Accept`, `Refuse`, `Acceptable`, `Queryable`, `HandshakeCallbacks`, `CodecCBORTerm`, `VersionDataCodec`, `MAX_TRANSMISSION_UNIT`, `SHORT_WAIT_S` | `Ouroboros.Network.Handshake.{Acceptable,Queryable}`, `Ouroboros.Network.Handshake`, `Ouroboros.Network.CodecCBORTerm`, `Handshake.Codec` limits | — (types) |
-| `network/node_to_client/version.py`: `NodeToClientVersion`, `NODE_TO_CLIENT_VERSION_BIT`, `NodeToClientVersionData`, `node_to_client_version_codec`, `node_to_client_version_data_codec` | `Cardano.Network.NodeToClient.Version` (`cardano-diffusion/api/.../Version.hs:70-156`) | m7.8.1 |
+| `network/node_to_client/version.py`: `NodeToClientVersion`, `NODE_TO_CLIENT_VERSION_BIT`, `NodeToClientVersionData` (with `acceptable_version`), `node_to_client_version_codec`, `node_to_client_version_data_codec` | `Cardano.Network.NodeToClient.Version` (`cardano-diffusion/api/.../Version.hs:70-156`) | — (implemented, m7.8.1a) |
 | `consensus/ledger/query.py`: `Query` (`BlockQuery`, `GetSystemStart`, `GetChainBlockNo`, `GetChainPoint`, `DebugLedgerConfig`), `QueryFootprint` (reified as each block query's `footprint`), `BlockSupportsLedgerQuery`, `QueryEncoderUnsupportedQuery`, `query_name`, `QueryVersion` | `Ouroboros.Consensus.Ledger.Query` (`Query.hs:101-359`), `Ledger.Query.Version` | — (types) |
 | `consensus/ledger/query.py`: `QueryIfCurrent`, `QueryAnytime` (`GetEraStart`), `QueryHardFork` (`GetInterpreter`, `GetCurrentEra`), `HardForkQueryResult`, `SingleEraInfo`, `MismatchEraInfo`, `EraMismatch` | `O.C.HardFork.Combinator.Ledger.Query`, `.Info`, `.AcrossEras` | — (types) |
-| `consensus/ledger/query.py`: `query_is_supported_on_version`, `query_is_supported_on_node_to_client_version`, `query_supported_versions`, `answer_query` | `queryIsSupportedOnVersion`, `queryIsSupportedOnNodeToClientVersion`, `querySupportedVersions`, `answerQuery` (`Query.hs:250-351`) | m7.8.6, m7.8.12 |
+| `consensus/ledger/query.py`: `query_is_supported_on_version`, `query_is_supported_on_node_to_client_version`, `query_supported_versions`, `query_encode_node_to_client`, `query_decode_node_to_client` | `queryIsSupportedOnVersion`, `queryIsSupportedOnNodeToClientVersion`, `querySupportedVersions` (`Query.hs:316-351`), `queryEncodeNodeToClient`, `queryDecodeNodeToClient` (`Query.hs:408-499`) | — (implemented, m7.8.6a) |
+| `consensus/ledger/query.py`: `answer_query` | `answerQuery` (`Query.hs:250-276`) | m7.8.12 |
 
-The handshake CBOR codec currently in use sits next to the contract in `network/handshake/codec.py`; m7.8.1 (N2C)
-and m7.7.4 (N2N) replace it with a port of `codecHandshake` over the contract types. Consumer unit tests can use
-`FakeQueryAnswerer` (`testing/fakes/n2c.py`), which answers recorded queries and fails closed on the rest.
+Consumer unit tests can use `FakeQueryAnswerer` (`testing/fakes/n2c.py`), which answers recorded queries and fails
+closed on the rest.
+
+## Handshake V23 (m7.8.1)
+
+Part a (VNODE-654) ports the N2C handshake as pure functions. Part b (VNODE-668) runs the node's N2C Unix-socket
+listener on it: the pre-M7 V16-V20 table, its encoders and the version fallback in
+`network/handshake_protocol.py` are deleted, and each connection is supervised so that one protocol error closes the
+socket. cardano-cli 11.2.4 now gets past the handshake (`NodeToClientV_23`).
+
+```mermaid
+flowchart LR
+  B["proposal bytes"] --> D["decode_handshake_message<br/>(codecHandshake, StPropose)"]
+  D -->|"decoder failure / over 5760 bytes"| X["no reply,<br/>connection ends"]
+  D --> P["handshake_server_peer<br/>(handshakeServerPeer)"]
+  P --> A["accept_or_refuse<br/>(greatest common version)"]
+  A -->|"none in common"| R1["MsgRefuse VersionMismatch [32791]"]
+  A -->|"data do not decode"| R2["MsgRefuse HandshakeDecodeError<br/>'unknown encoding: ' ++ show t"]
+  A -->|"magic differs"| R3["MsgRefuse Refused<br/>'version data mismatch: ...'"]
+  A -->|"agreed, query"| Q["MsgQueryReply (local table)"]
+  A -->|"agreed"| OK["MsgAcceptVersion 32791 [magic, query]"]
+```
+
+| vibe (`packages/vibe-cardano/src/vibe/cardano/…`) | Haskell counterpart (11.2.4 pins) |
+|---|---|
+| `network/node_to_client/version.py`: bit-15 version codec, `[magic, query]` data codec, `acceptable_version` | `Cardano.Network.NodeToClient.Version` (`Version.hs:84-156`) |
+| `network/node_to_client/versions.py`: `supported_node_to_client_versions` (`{V23: CardanoNodeToClientVersion19}`), `limit_to_latest_released_version`, `std_version_data_ntc`, `local_responder_versions` | `Ouroboros.Consensus.Cardano.Node` (`Node.hs:303-349`), `Ouroboros.Consensus.Node` (`Node.hs:795-802`, `1060-1065`, `1188-1199`) |
+| `network/handshake/api.py`: `accept_or_refuse`, `encode_versions`, `decode_query_result` | `Handshake.Client` (`Client.hs:175-222`) |
+| `network/handshake/server.py`: `handshake_server_peer`, `run_handshake_server`, `run_n2c_handshake_server` | `Handshake.Server` (`Server.hs:23-48`), `runHandshakeServer` (`Handshake.hs:238-277`), `runDecoderWithLimit` (`Driver/Limits.hs:281-330`) |
+| `network/handshake/codec.py`: `encode_handshake_message`, `decode_handshake_message` | `codecHandshake`, `encodeVersions`, `decodeVersions`, `encodeRefuseReason`, `decodeRefuseReason` (`Codec.hs:108-288`) |
+| `binary/term_show.py`: `show_term`, `show_string`, `show_float`, `show_double` | cborg's derived `Show Term`, GHC `showLitString`, `showSignedInt`, `showFloat`/`floatToDigits` |
+| `network/handshake/server.py`: `run_handshake_server_on_bearer`, `HANDSHAKE_QUERY_SHUTDOWN_DELAY_S` (part b) | `runHandshakeServer` over `bearerAsChannel` (`Handshake.hs:256-283`, network-mux `Types.hs:507-530`) |
+| `node/inbound_server.py`: `run_n2c_server`, `setup_n2c_mux`, the per-connection `TaskGroup` (part b) | `makeConnectionHandler` (`framework/.../ConnectionHandler.hs:415-479`), `nodeToClientProtocols` (`cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:147-200`), the mux monitor (network-mux `Mux.hs:607-660`) |
+
+### The running listener (part b)
+
+Each N2C connection follows the Haskell connection handler:
+
+```mermaid
+sequenceDiagram
+  participant C as client (cardano-cli)
+  participant H as handle_connection
+  participant M as N2C mux (TaskGroup)
+  C->>H: MsgProposeVersions (SDUs, any number)
+  Note over H: run_handshake_server_on_bearer:<br/>bytes until the proposal is whole,<br/>no time limit, before any mux exists
+  alt decoder failure or over 5760 bytes
+    H-->>C: (nothing) socket closed
+  else refused
+    H->>C: MsgRefuse, then socket closed
+  else version query
+    H->>C: MsgQueryReply, socket held 20 s, then closed
+  else agreed (NodeToClientV_23)
+    H->>C: MsgAcceptVersion
+    H->>M: mux + local chain-sync, tx-submission, state-query, tx-monitor (5, 6, 7, 9)
+    Note over M: a responder that throws, or a mux error,<br/>fails the group: everything is cancelled
+    M-->>C: socket closed
+  end
+```
+
+- The handshake reads SDU payloads whatever their mini-protocol number, as `bearerAsChannel` does, and writes the
+  reply as one SDU (a refusal text can exceed the 12,288-byte SDU size; Haskell does not split it either).
+- After the handshake the mux runs only 5, 6, 7 and 9: an SDU for mini-protocol 0 is `UnknownMiniProtocol` and
+  closes the connection.
+- The mux and the four responders of a connection run in one `asyncio.TaskGroup`: a responder that throws (a
+  decoder failure included) is Haskell's `MiniProtocolException` (`Mux.hs:614-621`) and takes the mux and the socket
+  down with it. A responder that returns is a clean exit: the connection stays and the responder is started again,
+  as the local inbound governor restarts it (`InboundGovernor.hs:458-470`), so a client can run a protocol again
+  after its `MsgDone`.
+- Every connection is one task the listener tracks; on shutdown it cancels them.
+- The local chain-sync, tx-submission, state-query and tx-monitor server bodies are still the pre-M7 ones; their
+  ports are m7.8.10 to m7.8.14.
+
+Three behaviours no spec states, all followed from Haskell and recorded in the
+[gap analysis](../../specs/gaps/miniprotocols_n2c.md): the magic is a `Word32` although the CDDL says `uint`; version
+numbers the codec cannot decode are dropped from a proposal, while a repeated one ends the connection; and the
+refusal texts are GHC `show` output. The local server runs with `noTimeLimitsHandshake`
+(`cardano-diffusion/lib/Cardano/Network/Diffusion.hs:92-100`): a proposal cut short is never answered, and after
+`MsgQueryReply` the node keeps the connection for `handshake_QUERY_SHUTDOWN_DELAY` (20 s).
+
+Verification:
+
+- `packages/vibe-cardano/tests/network/n2c/test_handshake_golden.py`: every branch of the ported functions, with
+  expected values and bytes transcribed from the Haskell sources (cited per case), and a derived-`Show` line written
+  by cardano-node itself;
+- `tests/conformance/cddl/test_n2c_handshake.py` (CDDL sidecar): every message the new codec writes, and the
+  server's replies, validate against `handshake-node-to-client.cddl`; 200 generated instances decode
+  (Haskell's `prop_encodeHandshakeNodeToClient` and `unit_decodeHandshakeNodeToClient`);
+- `tests/conformance/test_n2c_handshake_vectors.py`: byte-for-byte comparison of the pure server with a live
+  11.2.4 node on 38 proposals (valid, old versions, wrong magic, query, malformed data, decoder failures, the size
+  limit), recorded by `infra/ledger-oracle/scripts/n2c_handshake_devnet.sh` in
+  `tests/conformance/vectors/network/n2c_handshake.jsonl`;
+- `packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py` (part b): the same 38 proposals sent to the
+  running listener over its Unix socket give the same bytes, the same closes and the same silence; then what
+  follows each outcome (refusal closes, agreement keeps, query holds then closes), a proposal split over two SDUs,
+  an SDU on mini-protocol 0 after the handshake, and a decoder failure and an injected exception in one
+  mini-protocol, each of which must close the socket within a second, and a responder restarted after `MsgDone`;
+- `tests/conformance/cddl/test_n2c_handshake.py::test_running_listener_replies_validate` (part b, CDDL sidecar):
+  every message the running listener writes to the 38 proposals is a `handshakeMessage`; the encode and decode
+  lanes (`test_encode_network.py`, `test_decode_network.py`) check the ported codec, so their seven N2C handshake
+  divergences are closed;
+- by hand, against the local listener: `cardano-cli ping --mode query` (cardano-cli 11.7.0.0, the 11.2.4 release)
+  prints `NodeToClientV_23 NetworkMagic 42 False`, the same output as for the 11.2.4 node's recorded reply to the
+  same proposal (`8200a119801782182af5`, the capture's `query` row), and `cardano-cli query tip` is accepted at
+  `NodeToClientV_23` (`CardanoNodeToClientVersion19`).
+
+## Protocol types and codecs (m7.8.2a)
+
+LocalTxSubmission, LocalTxMonitor and LocalStateQuery each have a `type` module (states, agency, messages) and a
+`codec` module, ported from `Ouroboros.Network.Protocol.<Name>.{Type,Codec}` at the 11.2.4 pins. As in Haskell the
+codecs are parametric: the transaction, tx id, slot, rejection, point, query and result payloads are encoder and
+decoder parameters, so no ledger or HFC code is involved. The consensus layer fills them in (`GenTx`, `ApplyTxErr`,
+`GenTxId`, `SlotNo`, the HFC query codecs of m7.8.6) when the servers of m7.8.10-12 are built.
+
+```mermaid
+flowchart LR
+  subgraph pkg["network/node_to_client/"]
+    LTS["local_tx_submission/<br/>type.py, codec.py"]
+    LTM["local_tx_monitor/<br/>type.py, codec.py"]
+    LSQ["local_state_query/<br/>type.py, codec.py"]
+    DRV["_cbor_codec.py<br/>mkCodecCborLazyBS"]
+  end
+  PT["network/block.py<br/>encode_point / read_point"] --> LSQ
+  BIN["binary/ reader + encoder<br/>(cborg rules)"] --> DRV
+  DRV --> LTS & LTM & LSQ
+  LTS -.-> S10["LTS server (m7.8.10)"]
+  LTM -.-> S11["LTM server (m7.8.11)"]
+  LSQ -.-> S12["LSQ server (m7.8.12)"]
+  Q86["HFC query codecs (m7.8.6)"] -.-> LSQ
+```
+
+| Module (`packages/vibe-cardano/src/vibe/cardano/network/node_to_client/…`) | Haskell counterpart (11.2.4 pins) | Wire format |
+|---|---|---|
+| `local_tx_submission/type.py`, `codec.py` (`codec_local_tx_submission`) | `Ouroboros.Network.Protocol.LocalTxSubmission.{Type,Codec}` (`Codec.hs:101-175, 241-292`) | `[0, tx]`, `[1]`, `[2, reject]`, `[3]` |
+| `local_tx_monitor/type.py`, `codec.py` (`codec_local_tx_monitor`, `cardano_codec_local_tx_monitor`) | `Ouroboros.Network.Protocol.LocalTxMonitor.{Type,Codec}` (`Codec.hs:37-215`); `Cardano.Network.Protocol.LocalTxMonitor.Codec` (always `LocalTxMonitor_V2`) | tags 0-12; `MsgAcquire`/`MsgAwaitAcquire` share `[1]`; `MsgReplyGetSizes` is `[10, [w32, w32, w32]]`; `MsgGetMeasures`/`MsgReplyGetMeasures` `[11]`/`[12, w32, map]` |
+| `local_state_query/type.py`, `codec.py` (`codec_local_state_query`, `cardano_codec_local_state_query`) | `Ouroboros.Network.Protocol.LocalStateQuery.{Type,Codec}` (`Codec.hs:41-213`, a stateful codec); `Cardano.Network.Protocol.LocalStateQuery.Codec` (always `LocalStateQuery_V2`) | Acquire `[0, pt]`/`[8]`/`[10]`, Acquired `[1]`, Failure `[2, 0\|1]`, Query `[3, q]`, Result `[4, r]`, Release `[5]`, ReAcquire `[6, pt]`/`[9]`/`[11]`, Done `[7]` |
+| `_cbor_codec.py` | `Network.TypedProtocol.Codec.CBOR.mkCodecCborLazyBS` (typed-protocols) | decodes one message, returns it with the bytes after it |
+
+Each codec's `decode(state, data)` (LocalStateQuery: `decode(state, protocol_state, data)`) mirrors Haskell's
+state-indexed decoder: the list length and the key are read first, then matched against the state, and a message
+decodes only in the state Haskell's `case` gives it. Decoding uses the cborg-rules reader, so non-canonical heads are
+accepted and indefinite lengths rejected exactly as cborg does. The LocalTxMonitor version gates only the encoder.
+
+N2C has no per-state byte or time limits in Haskell (the servers run under `runPeer`, not `runPeerWithLimits`), and
+the mux ingress limit is `0xffffffff` bytes per protocol; see the [N2C gap entries](../../specs/gaps/miniprotocols_n2c.md).
+
+The flat pre-M7 modules `network/local_txsubmission*.py`, `local_txmonitor*.py` and `local_statequery*.py` still back
+the running servers; the server modules m7.8.10-12 switch to the new codecs and delete them.
+
+## LocalStateQuery `Query` codec (m7.8.6a, m7.8.6b)
+
+A query on the wire has three nested layers, each its own Haskell codec. vibe answers for the Cardano block,
+so the block query is always the hard fork one, and each era's query inside it is that era's own codec.
+
+```mermaid
+flowchart TB
+  Q["Query (top level)<br/>[0, block query] · [1] GetSystemStart · [2] GetChainBlockNo<br/>[3] GetChainPoint · [4] DebugLedgerConfig<br/><i>Ledger/Query.hs:408-499</i>"]
+  H["Hard fork BlockQuery<br/>[0, NS] QueryIfCurrent · [3: 1, [0], era] QueryAnytime GetEraStart<br/>[2, [0|1]] QueryHardFork GetInterpreter/GetCurrentEra<br/><i>SerialiseNodeToClient.hs:394-488</i>"]
+  NS["NS = [era index, era query]<br/><i>AcrossEras.hs:128-158</i>"]
+  B["Byron (era 0)<br/>DEFER-LOW: ByronBlockNotSupported"]
+  S["Shelley BlockQuery (eras 1-6)<br/>[tag] · [9, q] GetCBOR · [34, 0|1] GetLedgerPeerSnapshot<br/>[tag, argument]: fromCBOR or LC.fromEraCBOR @era<br/><i>Shelley/Ledger/Query.hs:721-889</i>"]
+  D["Dijkstra (era 7)<br/>upgrade track: UnsupportedEra"]
+  Q --> H --> NS
+  NS --> B
+  NS --> S
+  NS --> D
+```
+
+| Module (`packages/vibe-cardano/src/vibe/cardano/…`) | Haskell counterpart (11.2.4 pins) |
+|---|---|
+| `consensus/ledger/query.py`: `query_encode_node_to_client`, `query_decode_node_to_client`, `query_is_supported_on_version`, `query_is_supported_on_node_to_client_version`, `query_supported_versions` | `Ouroboros.Consensus.Ledger.Query` (`Query.hs:316-351`, `408-499`) |
+| `consensus/hardfork/combinator/serialise_node_to_client.py`: `encode_hard_fork_block_query`, `decode_hard_fork_block_query`, `block_query_is_supported_on_version`, `QueryAnytime`/`QueryHardFork`/`EraIndex` codecs, `HardForkEncoderException` | `SerialiseNodeToClient (HardForkBlock xs) (SomeBlockQuery …)` (`SerialiseNodeToClient.hs:394-488`), `Serialise (Some QueryAnytime)` (`HardFork/Combinator/Ledger/Query.hs:557-569`), `Serialise (EraIndex xs)` (`SingleEraBlock.hs:177-183`), HFC `blockQueryIsSupportedOnVersion` (`HardFork/Combinator/Ledger/Query.hs:250-266`), `HardForkEncoderException` (`Serialisation/Common.hs:326-361`) |
+| `consensus/shelley/query.py`: the argument-free constructors, `GetCBOR`, `GetLedgerPeerSnapshot`, the M7.1.4-argument constructors (part b), `encode_shelley_query`, `decode_shelley_query`, `ShelleyEncoderUnsupportedQuery` | `BlockQuery (ShelleyBlock proto era)` (`Shelley/Ledger/Query.hs:123-330`), `encodeShelleyQuery`/`decodeShelleyQuery` (`:721-889`), `blockQueryIsSupportedOnVersion` (`:476-513`), `Shelley/Node/Serialisation.hs:238-246, 407-417`; the argument codecs are cardano-binary's `FromCBOR`/`ToCBOR` (`Set`, `Maybe`, `Either`; cardano-base `cardano-binary/src/Cardano/Binary/FromCBOR.hs:418-578`, `ToCBOR.hs:688-808`) and `LC.fromEraCBOR`/`LC.toEraCBOR` (`cardano-ledger-core/src/Cardano/Ledger/Core/Era.hs:232-260`) |
+| `consensus/hardfork/combinator/network_version.py`, `consensus/shelley/network_protocol_version.py`, `consensus/byron/network_protocol_version.py`, `consensus/hardfork/cardano/node_to_client_versions.py` | `HardFork.Combinator.NetworkVersion` (`NetworkVersion.hs:40-120`), `ShelleyNodeToClientVersion15`, `ByronNodeToClientVersion1`, `CardanoNodeToClientVersion19` and `supportedNodeToClientVersions` (`Cardano/Node.hs:303-347`) |
+
+Shelley tags in part a: 0, 1, 3, 7, 8, 9 (`GetCBOR`, recursive), 11-14, 16, 18, 23, 24, 29, 32, 33, 34 (peer kind 0/1),
+37 and 38. Part b adds the 12 tags whose argument is an M7.1.4 type: 2, 6, 10, 15, 17, 19, 20, 22, 28, 30, 35 and
+36. The decoder takes Haskell's branch for every `(len, tag)`, including the `requireCG` gate. The gate fails the
+Conway-only tags 23, 25-28, 30-33, 35 and 39 before Conway with Haskell's text, before any argument is read.
+Every other `(len, tag)` fails exactly as `decodeShelleyQuery` does.
+
+Haskell reads the part-b arguments in two different ways, and vibe follows each tag:
+
+| Tags | Argument | Haskell codec | What it accepts |
+|---|---|---|---|
+| 2 | `Set (Either Coin (Credential Staking))` | `fromCBOR`/`toCBOR` (cardano-binary) | tag 258 required, a definite array, strictly ascending `Ord` (so no duplicates); `Either` is `[0, coin]`/`[1, cred]`, the coin a `Word64` |
+| 17, 22 | `Set (KeyHash StakePool)`, `Set (Credential Staking)` | `fromCBOR`/`toCBOR` | as above |
+| 19, 20, 36 | `Maybe (Set (KeyHash StakePool))` | `fromCBOR`/`toCBOR` | `[]` (all pools) or `[set]`; any other length fails `Maybe` |
+| 6, 10, 15, 28, 30 | `Set Addr`, `Set (Credential Staking)`, `Set TxIn`, `Set (KeyHash StakePool)` | `LC.fromEraCBOR @era`/`LC.toEraCBOR @era` (`decodeSet`/`encodeSet` at `eraProtVerLow`) | Shelley to Babbage (versions 2-7): no tag, definite or indefinite, any order, duplicates collapse. Conway (9): tag 258 optional, duplicates fail. Encoded ascending, tagged from 9, indefinite past 23 elements |
+| 35 | `KeyHash StakePool` | `LC.fromEraCBOR @era` | exactly 28 bytes |
+
+So `GetStakeDelegDeposits` (22) and `GetFilteredDelegationsAndRewardAccounts` (10) take the same `Set (Credential
+Staking)` but accept different bytes. The encoder therefore takes the era as well (`encode_shelley_query(e, query,
+era)`), as Haskell's `encodeShelleyQuery` does through its `era` type index. Credentials go through the ledger-state
+codec's interim `dec_credential`/`enc_credential` (`ledger/core/state_codec.py`) until m7.1.4's `decode_credential`
+lands. `TxIn` (15) and `Addr` (6) go through m7.1.4's `decode_tx_in`, `from_cbor_both_addr` and `serialise_addr`,
+which are still stubs on `main`: those two tags raise `NotImplementedError` as soon as an element is read (strict
+xfails owned by `m7.1.4b-core-types-swap`, VNODE-492). Encoding a `GetUTxOByAddress` set with two Byron addresses also raises,
+because their order is `Ord Byron.Address` (Byron ledger, DEFER-LOW). The 5 tags whose argument is an M7.1.9 type
+(25, 26, 27, 31, 39: `DRep`, `MemberStatus`, `GovActionId`) are part c: past the gate they raise
+`NotImplementedError` naming m7.8.6c (VNODE-675). The spec-vs-Haskell gap is
+[N2C gap: the LocalStateQuery `query`](../../specs/gaps/miniprotocols_n2c.md).
+
+**Evidence.** The vendored `Query_*` goldens are `encodeNodeToClient` of a `SomeBlockQuery`, the hard fork or
+bare Shelley block query without the top-level `[0, …]` (`testQuery "Query"`, `Golden.hs:384`). 66 of them
+decode to the Haskell example value and re-encode byte for byte, through the golden harness
+(`tests/conformance/golden/golden_adapters/network.py`) and through
+`packages/vibe-cardano/tests/network/n2c/test_lsq_query_codec.py`. That is 9 queries × 6 eras, `Query_HardFork`,
+both `Query_Anytime*`, and the 9 `shelley/` files. The 7 `GetNonMyopicMemberRewards` goldens (part b) decode to
+`leRewardsCredentials`, `{Left (Coin 100), Right (ScriptHashObj (mkScriptHash 1)), Right (KeyHashObj (mkKeyHash
+2))}` (cardano-ledger `Shelley/Examples.hs:189-194`), with the hashes rebuilt from `mkDummyHash`
+(`Test/Cardano/Ledger/Binary/Random.hs:49-50`). The same test reads the per-constructor tag, length, footprint
+and `requireCG` table from the vendored `Shelley/Ledger/Query.hs`. It also checks every negative branch against
+Haskell's `fail` text. The part-b tags without a golden are checked against vectors written from the Haskell
+instances cited on each case: set order and duplicates, the tag-258 and indefinite-length rules per era, `Maybe`
+and `Either` lengths and tags, coin and hash sizes, and the gate before a well-formed argument. The LSQ CDDL has
+`query = any`, so a CDDL round trip says nothing about the arguments and none is run. Still registered as strict
+xfails: the 9 Dijkstra goldens (`UnsupportedEra`, upgrade track), `Query_Byron` (DEFER-LOW) and the `TxIn` and
+`Addr` argument tests (m7.1.4b). No live-socket check is needed: the codec is pure, and the goldens are the
+Haskell encoder's own output.
+
+## LocalStateQuery `Result` codecs (m7.8.12a)
+
+A result has no tag of its own: its codec is chosen by the query it answers (`encodeResult query result`), so
+every result function takes the query. Part a (VNODE-670) ports the top-level and hard-fork layers. The era results
+inside a `QueryIfCurrent` reach a hook that raises `NotImplementedError` until m7.8.13 ports
+`encodeShelleyResult`. Byron's raises `ByronBlockNotSupported` (DEFER-LOW) and Dijkstra's `UnsupportedEra`.
+Part b is the LSQ server over a read-only forker and the `DebugLedgerConfig` result, which still raises
+`NotImplementedError` naming m7.8.12b (part of M7.8.12, VNODE-546).
+
+```mermaid
+flowchart TB
+  R["Result of a top-level Query<br/>GetSystemStart: [year, dayOfYear, picoseconds] (UTCTime)<br/>GetChainBlockNo: [0] · [1, blockNo] · GetChainPoint: [] · [slot, hash]<br/><i>Ledger/Query.hs:511-538</i>"]
+  H["Result of a hard fork BlockQuery<br/><i>SerialiseNodeToClient.hs:494-560</i>"]
+  E["QueryIfCurrent: encodeEitherMismatch<br/>[result] · [[era, name] query side, [era, name] ledger side]<br/><i>Serialisation/Common.hs:534-584</i>"]
+  A["QueryAnytime GetEraStart: Maybe Bound<br/>[] · [[time, slot, epoch, perasRound]]"]
+  F["QueryHardFork: GetInterpreter → Summary list<br/>GetCurrentEra → EraIndex (Word8)<br/><i>HardFork/Combinator/Ledger/Query.hs:571-590</i>"]
+  S["era result hook<br/>Shelley-Conway: m7.8.13 · Byron: DEFER-LOW · Dijkstra: UnsupportedEra"]
+  R -->|"BlockQuery"| H
+  H --> E --> S
+  H --> A
+  H --> F
+```
+
+| Module (`packages/vibe-cardano/src/vibe/cardano/…`) | Haskell counterpart (11.2.4 pins) |
+|---|---|
+| `consensus/ledger/query_result.py`: `encode_result`, `decode_result`, `UTCTime`, `from_ordinal_date`, `utc_time_of_system_start`/`system_start_of_utc_time`, the `WithOrigin BlockNo` codec | `SerialiseResult blk Query` (`Query.hs:511-538`); cardano-binary `ToCBOR`/`FromCBOR UTCTime` (`ToCBOR.hs:831-839`, `FromCBOR.hs:622-632`); `SystemStart` (`Cardano/Slotting/Time.hs:61-66`); generic `Serialise (WithOrigin t)` (`Cardano/Slotting/Slot.hs:53-71`); `encodePoint`/`decodePoint` (`Ouroboros/Network/Block.hs:408-427`) |
+| `consensus/hardfork/combinator/serialise_query_result.py`: `encode_block_query_result`, `decode_block_query_result`, the `QueryAnytime`/`QueryHardFork` result codecs, `mismatch_future_era`, the era result hook | `SerialiseBlockQueryResult (HardForkBlock xs) BlockQuery` and `encode`/`decodeQueryIfCurrentResult` (`SerialiseNodeToClient.hs:494-560`), `encodeEitherMismatch`/`decodeEitherMismatch` (`Serialisation/Common.hs:534-584`), `encodeQueryAnytimeResult`/`encodeQueryHardForkResult` (`HardFork/Combinator/Ledger/Query.hs:571-590`), `mismatchFutureEra` (`AcrossEras.hs:480-487`) |
+
+Every version branch is ported. With the HFC enabled, an era disabled at the version throws
+`HardForkEncoderDisabledEra` on encode and fails with its `show` on decode, while a `Left` mismatch is still
+written, because Haskell never runs the era encoder for it. With the HFC disabled, the first era's result goes
+unwrapped. A later era's query throws `HardForkEncoderFutureEra`, and so does a mismatch, for the later of its two
+eras (`mismatchFutureEra`). `GetSystemStart` decodes to an exact `UTCTime`, not a `datetime`, because a
+`DiffTime` holds picoseconds and the decoder clips the day of the year as `fromOrdinalDate` does. Converting it
+to a `SystemStart` refuses any value a `datetime` cannot hold, and never rounds.
+
+**Evidence.** The five hard-fork-level goldens (`Result_EraMismatchByron`, `Result_EraMismatchShelley`,
+`Result_AnytimeByron`, `Result_AnytimeShelley`, `Result_HardFork`) decode to the `Cardano/Examples.hs:280-500`
+values and re-encode byte for byte, through the golden harness and through
+`packages/vibe-cardano/tests/network/n2c/test_lsq_result_codec.py`. The test rebuilds those values from the
+example era parameters (the dummy Byron genesis and `testShelleyGenesis`), never from the goldens. The two
+`MsgResult` payloads of the live 11.2.4 capture, `GetSystemStart` (step 1) and `GetChainPoint` (step 2), decode
+and re-encode exactly, alone and through the LocalStateQuery codec. The per-era `Result_<Era>_*` goldens stay
+strict xfails: `NotImplementedError` for Shelley to Conway (m7.8.13), `UnsupportedEra` for Dijkstra, and a missing
+codec for `Result_Byron` (DEFER-LOW, M7.4.27, VNODE-584).
 
 ## Module Decomposition
 - Handshake (shared framework with N2N) and the N2C version
@@ -68,7 +331,14 @@ and m7.7.4 (N2N) replace it with a port of `codecHandshake` over the contract ty
 
 ## Test Strategy
 Contract types are checked field by field against the vendored Haskell definitions and the handshake CDDL
-(`packages/vibe-cardano/tests/network/n2c/test_n2c_contracts.py`). Codec and server modules are verified on the
+(`packages/vibe-cardano/tests/network/n2c/test_n2c_contracts.py`). The protocol codecs are checked three ways:
+every constructor's bytes and the full state-by-message decode table transcribed from each `Codec.hs`, with the
+consensus N2C goldens (`GenTx`, `GenTxId`, `ApplyTxErr`, `SlotNo`, `Query`, `Result`) as payloads
+(`packages/vibe-cardano/tests/network/node_to_client/test_n2c_protocol_codecs.py`); the CDDL lane, which validates
+every vibe-encoded message against the Haskell CDDL and decodes seeded generated instances at every agency
+(`tests/conformance/cddl/test_{encode,decode}_network.py`); and raw sessions against a live 11.2.4 node, frozen in
+`tests/conformance/vectors/network/n2c_sessions.jsonl` by `infra/ledger-oracle/scripts/n2c_session_capture.py` and
+replayed by `tests/conformance/test_n2c_session_vectors.py` (skips until the vectors are captured on the devnet). Codec and server modules are verified on the
 `CardanoNodeToClientVersion19` golden corpus, the CDDL specs and byte diffs against a live 11.2.4 socket.
 
 ## Phase Assignment

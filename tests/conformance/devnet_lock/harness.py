@@ -1,0 +1,647 @@
+"""Harness for the devnet-lock tests (m7.0.6b): stub programs and a fake lock directory.
+
+``infra/devnet/lib/host-run.sh`` runs here against a temporary lock directory,
+with stubs first on PATH:
+
+* ``docker`` keeps its containers, volumes, networks and images in plain files
+  under ``STUB_DOCKER_STATE`` (one exclusive file lock per call, since two
+  runs call it at once) and appends every call's argv to ``calls.jsonl``, and
+  to ``fds.jsonl`` whether descriptors 7 and 9 (the two lock descriptors) and
+  8 (a QUEUE.lock) were open in it, and which of its open descriptors, at any
+  number, is one of the lock files under ``STUB_LOCK_DIR`` (``LOCK`` and
+  ``QUEUE.lock`` of either slot; read from ``/proc/self/fd``, else
+  ``/dev/fd``). ``compose up``/``create`` make the project's container, volume
+  and network; ``compose down`` removes every name the project owns; ``run
+  -d`` and ``create`` with ``--name`` make that container. ``compose build``
+  of a repo-built service (vibe-node, vibe-relay, devnet-tests,
+  vibe-uv-standin) makes a new image under ``<repo>:$VIBE_DEVNET_IMAGE_TAG``
+  (default ``local``) labelled with ``$VIBE_DEVNET_REVISION``, as the compose
+  file's ``build.labels`` does, and so does ``compose build devnet-init``,
+  under its one tag ``vibe-devnet-init:11.2.4``; other builds and ``buildx``
+  are only recorded. ``tag``, ``image ls REPO`` and ``image rm`` work on the image
+  file; ``image inspect -f`` fills in ``{{.Id}}``, ``{{.Created}}``,
+  ``{{json .Metadata.LastTagTime}}`` and the revision label
+  (``image-meta.json`` holds each image ID's creation time, label and last
+  tag time; a build or ``tag`` sets the tag time to now). ``image inspect``
+  resolves ``docker.io/library/NAME`` and ``NAME@DIGEST`` to ``NAME``, as
+  docker does; ``image rm`` refuses the names in ``STUB_RM_REFUSE`` with
+  docker's conflict error (an image a stopped container uses), and
+  ``STUB_REPO_REF`` (a format with ``{repo}`` and ``{tag}``) is how a compose
+  file names the repo-built images (default ``{repo}:{tag}``).
+* ``ssh`` records its argv and how many bytes it read (for ``devnet-run``).
+* fd probes (``Host.probe()``, for the tests that ask): a wrapper in front of
+  each program host-run.sh starts (``PROBED``, docker aside) that appends
+  its name, which of descriptors 7, 8 and 9 are open in it, and its
+  arguments to ``probes.tsv``, then runs the program.
+* ``flock`` and ``timeout``, only where the machine lacks them (CI has the
+  util-linux and coreutils programs the devnet host has), with the same
+  semantics: ``flock [-n] FD`` locks the inherited descriptor, ``timeout -k G
+  N CMD`` signals its whole process group with TERM at N seconds and KILL G
+  seconds later.
+
+Nothing here needs Docker, SSH or the devnet host.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[3]
+HOST_RUN = REPO / "infra/devnet/lib/host-run.sh"
+SHIM = REPO / "infra/devnet/lib/short-slot-bin/docker"
+RECORDED = Path(__file__).resolve().parent / "recorded"
+LEGACY_HOST_RUN = RECORDED / "host-run.m7.0.6.sh"
+LEGACY_DEVNET_RUN = RECORDED / "devnet-run.m7.0.6"
+ORACLE_ID = "sha256:" + "ab" * 32
+ORACLE_IMAGE = "vibe-node/haskell-oracle:11.2.4"
+
+DOCKER = r"""
+import datetime, fcntl, hashlib, json, os, re, sys, time
+from pathlib import Path
+
+state = Path(os.environ["STUB_DOCKER_STATE"])
+argv = sys.argv[1:]
+
+def is_open(fd):
+    try:
+        os.fstat(fd)
+        return True
+    except OSError:
+        return False
+
+def lock_fds():
+    # Every open descriptor, at any number, that is one of the lock files.
+    root = os.environ.get("STUB_LOCK_DIR")
+    if not root:
+        return []
+    keys = {}
+    for rel in ("LOCK", "QUEUE.lock", "short/LOCK", "short/QUEUE.lock"):
+        try:
+            st = os.stat(os.path.join(root, rel))
+        except OSError:
+            continue
+        keys[(st.st_dev, st.st_ino)] = rel
+    fd_dir = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
+    held = []
+    for name in os.listdir(fd_dir):
+        try:
+            st = os.fstat(int(name))
+        except (OSError, ValueError):
+            continue
+        rel = keys.get((st.st_dev, st.st_ino))
+        if rel:
+            held.append(f"{name}:{rel}")
+    return sorted(held)
+
+fds = {str(fd): is_open(fd) for fd in (7, 8, 9)}
+locks = lock_fds()
+lock = open(state / ".lock", "a")
+fcntl.flock(lock, fcntl.LOCK_EX)
+with open(state / "calls.jsonl", "a") as fh:
+    fh.write(json.dumps(argv) + "\n")
+with open(state / "fds.jsonl", "a") as fh:
+    fh.write(json.dumps({"argv": argv, "fds": fds, "locks": locks}) + "\n")
+
+def names(kind):
+    p = state / kind
+    return [l for l in p.read_text().splitlines() if l] if p.exists() else []
+
+def put(kind, items):
+    (state / kind).write_text("".join(f"{i}\n" for i in items))
+
+def images():
+    out = {}
+    for line in names("images"):
+        name, _, ident = line.partition(" ")
+        out[name] = ident
+    return out
+
+def put_images(table):
+    put("images", [f"{n} {i}" for n, i in table.items()])
+
+def meta():
+    p = state / "image-meta.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+LABEL = "org.opencontainers.image.revision"
+TAG = os.environ.get("VIBE_DEVNET_IMAGE_TAG") or "local"
+# The compose file's repo-built services and their repositories.
+REPO_SERVICES = {
+    "vibe-node": "vibe-devnet-vibe-node",
+    "vibe-relay": "vibe-devnet-vibe-node",
+    "devnet-tests": "vibe-devnet-tests",
+    "vibe-uv-standin": "vibe-devnet-tests",
+}
+IMAGES = {
+    "devnet-init": "vibe-devnet-init:11.2.4",
+    "probe": "vibe-devnet-init:11.2.4",
+    "haskell-node-1": "vibe-node/haskell-oracle:11.2.4",
+    "haskell-node-2": "vibe-node/haskell-oracle:11.2.4",
+    **{
+        svc: os.environ.get("STUB_REPO_REF", "{repo}:{tag}").format(repo=repo, tag=TAG)
+        for svc, repo in REPO_SERVICES.items()
+    },
+}
+
+def resolve(name):
+    # docker's own normalisation: the default registry and namespace, and a
+    # digest after the name, name the same image.
+    name = name.removeprefix("docker.io/").removeprefix("library/")
+    return name.split("@", 1)[0]
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+# The services built from the tree under a fixed tag (labelled as well).
+FIXED_SERVICES = {"devnet-init": "vibe-devnet-init:11.2.4"}
+
+def build(services):
+    table, m = images(), meta()
+    for svc in services:
+        repo = REPO_SERVICES.get(svc)
+        name = FIXED_SERVICES.get(svc) or (repo and f"{repo}:{TAG}")
+        if name is None:
+            continue
+        revision = os.environ.get("VIBE_DEVNET_REVISION", "")
+        ident = "sha256:" + hashlib.sha256(f"{name} {revision} {time.time_ns()}".encode()).hexdigest()
+        # A build from the cache keeps the cached build's creation time, as
+        # BuildKit does; STUB_BUILD_CREATED stands for that.
+        created = os.environ.get("STUB_BUILD_CREATED") or now()
+        table[name] = ident
+        m[ident] = {"created": created, "revision": revision, "tagged": now()}
+    put_images(table)
+    (state / "image-meta.json").write_text(json.dumps(m))
+
+# The subset of Go templates host-run.sh and the short-slot docker use, as
+# docker renders them: an image with no revision (empty here) has no such
+# label, and a bare index of a missing label prints "<no value>", while the
+# same inside {{with index ...}} prints nothing.
+BARE_LABEL = re.compile(r"\{\{with \.Config\}\}\{\{with \.Labels\}\}\{\{index \. \"([^\"]+)\"\}\}\{\{end\}\}\{\{end\}\}")
+WITH_LABEL = re.compile(r"\{\{with \.Config\}\}\{\{with \.Labels\}\}\{\{with index \. \"([^\"]+)\"\}\}\{\{\.\}\}\{\{end\}\}\{\{end\}\}\{\{end\}\}")
+
+def render(fmt, ident):
+    info = meta().get(ident, {})
+    rev = info.get("revision", "")
+    out = fmt.replace("{{.Id}}", ident).replace("{{.Created}}", info.get("created", "2026-12-23T00:00:00Z"))
+    out = out.replace("{{json .Metadata.LastTagTime}}", json.dumps(info.get("tagged") or "0001-01-01T00:00:00Z"))
+    out = BARE_LABEL.sub(lambda mo: (rev or "<no value>") if mo.group(1) == LABEL else "<no value>", out)
+    return WITH_LABEL.sub(lambda mo: rev if mo.group(1) == LABEL else "", out)
+VALUED = {"-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory"}
+
+def compose(args):
+    project, i = None, 0
+    while i < len(args) and args[i].startswith("-"):
+        if args[i] in ("-p", "--project-name"):
+            project = args[i + 1]
+        i += 2 if args[i] in VALUED else 1
+    project = project or os.environ.get("COMPOSE_PROJECT_NAME")
+    sub, rest = (args[i], args[i + 1:]) if i < len(args) else ("", [])
+    services, skip = [], False
+    for a in rest:
+        if skip:
+            skip = False
+        elif a in ("--pull", "--entrypoint", "-e", "--env", "--name", "-u", "-w"):
+            skip = True
+        elif not a.startswith("-"):
+            services.append(a)
+    if sub == "build":
+        build(services)
+    elif sub == "config" and "--images" in rest:
+        svcs = services or ["devnet-init", "haskell-node-1", "haskell-node-2"]
+        print("\n".join(sorted({IMAGES[s] for s in svcs})))
+    elif sub in ("up", "create"):
+        svcs = services or ["haskell-node-1"]
+        put("containers", names("containers") + [f"{project}-{s}-1" for s in svcs])
+        put("volumes", names("volumes") + [f"{project}_env"])
+        put("networks", names("networks") + [f"{project}_default"])
+    elif sub == "down":
+        own = lambda n: n.startswith(project + "-") or n.startswith(project + "_")
+        for kind in ("containers", "volumes", "networks"):
+            put(kind, [n for n in names(kind) if not own(n)])
+    elif sub == "logs":
+        print("stub logs")
+
+if not argv:
+    sys.exit(0)
+cmd = argv[0]
+if cmd == "ps":
+    print("\n".join(names("containers")))
+elif cmd in ("volume", "network") and argv[1] == "ls":
+    print("\n".join(names(cmd + "s")))
+elif cmd == "rm":
+    gone = set(a for a in argv[1:] if not a.startswith("-"))
+    put("containers", [n for n in names("containers") if n not in gone])
+elif cmd in ("volume", "network") and argv[1] == "rm":
+    gone = set(argv[2:])
+    put(cmd + "s", [n for n in names(cmd + "s") if n not in gone])
+elif cmd == "image" and argv[1] == "inspect":
+    img = images().get(resolve(argv[-1]))
+    if img is None:
+        print(f"Error: No such image: {argv[-1]}", file=sys.stderr)
+        sys.exit(1)
+    print(render(argv[3], img) if argv[2] == "-f" else img)
+elif cmd == "tag":
+    table = images()
+    if argv[1] not in table:
+        print(f"Error: No such image: {argv[1]}", file=sys.stderr)
+        sys.exit(1)
+    table[argv[2]] = table[argv[1]]
+    put_images(table)
+    m = meta()
+    m.setdefault(table[argv[1]], {})["tagged"] = now()
+    (state / "image-meta.json").write_text(json.dumps(m))
+elif cmd == "image" and argv[1] in ("ls", "list"):
+    repo = argv[-1]
+    fmt = argv[argv.index("--format") + 1]
+    for name in images():
+        r, _, t = name.rpartition(":")
+        if r == repo:
+            print(fmt.replace("{{.Repository}}", r).replace("{{.Tag}}", t))
+elif cmd == "image" and argv[1] == "rm":
+    table = images()
+    gone = [a for a in argv[2:] if not a.startswith("-")]
+    refuse = set(os.environ.get("STUB_RM_REFUSE", "").split())
+    held = [g for g in gone if g in refuse]
+    if held:
+        print(
+            f'Error response from daemon: conflict: unable to remove repository reference "{held[0]}"'
+            " (must force) - container 0123456789ab is using its referenced image",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    missing = [g for g in gone if g not in table]
+    for g in gone:
+        table.pop(g, None)
+    put_images(table)
+    if missing:
+        print(f"Error: No such image: {missing[0]}", file=sys.stderr)
+        sys.exit(1)
+elif cmd == "compose":
+    compose(argv[1:])
+elif cmd in ("run", "create") and "--name" in argv and ("-d" in argv or cmd == "create"):
+    put("containers", names("containers") + [argv[argv.index("--name") + 1]])
+"""
+
+SSH = r"""
+import json, os, sys
+from pathlib import Path
+
+log = Path(os.environ["STUB_SSH_LOG"])
+data = b"" if sys.stdin.isatty() else sys.stdin.buffer.read()
+with open(log, "a") as fh:
+    fh.write(json.dumps({"argv": sys.argv[1:], "stdin_bytes": len(data)}) + "\n")
+"""
+
+FLOCK = r"""
+import fcntl, sys
+
+args = sys.argv[1:]
+fd = int(next(a for a in args if not a.startswith("-")))
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | (fcntl.LOCK_NB if "-n" in args else 0))
+except BlockingIOError:
+    sys.exit(1)
+"""
+
+TIMEOUT = r"""
+import os, signal, subprocess, sys
+
+args = sys.argv[1:]
+kill_after = None
+if args[0] == "-k":
+    kill_after, args = float(args[1]), args[2:]
+limit, cmd = float(args[0]), args[1:]
+try:
+    os.setpgid(0, 0)
+except OSError:
+    pass
+# GNU timeout passes every descriptor on to the command; so does this stub.
+child = subprocess.Popen(cmd, close_fds=False)
+try:
+    rc = child.wait(timeout=limit)
+    sys.exit(rc if rc >= 0 else 128 - rc)
+except subprocess.TimeoutExpired:
+    pass
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+os.killpg(os.getpgrp(), signal.SIGTERM)
+try:
+    child.wait(timeout=kill_after)
+    sys.exit(124)
+except subprocess.TimeoutExpired:
+    os.killpg(os.getpgrp(), signal.SIGKILL)
+"""
+
+
+# The programs host-run.sh starts, docker aside (the docker stub records its
+# own descriptors).
+PROBED = (
+    "cat", "cut", "date", "find", "flock", "grep", "head", "mkdir", "mv", "rm",
+    "sed", "sort", "tee", "timeout", "touch", "tr",
+)  # fmt: skip
+
+PROBE = """#!/bin/bash
+o=""
+for fd in 7 8 9; do
+    if {{ true >&"$fd"; }} 2>/dev/null; then o="$o $fd"; fi
+done
+printf '%s\\t%s\\t%s\\n' {name} "${{o# }}" "$*" >>"$STUB_PROBE_LOG"
+exec {real} "$@"
+"""
+
+
+def install_probes(probe_dir: Path, next_path: str) -> None:
+    """A probe in ``probe_dir`` for each of ``PROBED`` found on ``next_path``."""
+    probe_dir.mkdir(parents=True, exist_ok=True)
+    for name in PROBED:
+        real = shutil.which(name, path=next_path)
+        if real is None:
+            continue
+        path = probe_dir / name
+        path.write_text(PROBE.format(name=name, real=real))
+        path.chmod(0o755)
+
+
+def _write(bin_dir: Path, name: str, body: str) -> None:
+    path = bin_dir / name
+    path.write_text(f"#!{sys.executable}\n{body}")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+# The m7.0.6 host-run.sh edits QUEUE with GNU ``sed -i`` (no suffix); where
+# sed is BSD sed, this wrapper gives it the empty suffix BSD sed needs.
+SED = """#!/bin/sh
+if [ "$1" = -i ]; then shift; exec {sed} -i '' "$@"; fi
+exec {sed} "$@"
+"""
+
+
+def install_stubs(bin_dir: Path) -> None:
+    """Write the stubs into ``bin_dir``; flock and timeout only where missing."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    _write(bin_dir, "docker", DOCKER)
+    _write(bin_dir, "ssh", SSH)
+    for name, body in (("flock", FLOCK), ("timeout", TIMEOUT)):
+        if shutil.which(name) is None:
+            _write(bin_dir, name, body)
+    sed = shutil.which("sed")
+    gnu = sed and subprocess.run([sed, "--version"], capture_output=True).returncode == 0
+    if sed and not gnu:
+        path = bin_dir / "sed"
+        path.write_text(SED.format(sed=sed))
+        path.chmod(0o755)
+
+
+def wait_for(cond: Callable[[], bool], what: str, timeout: float = 20.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not cond():
+        if time.monotonic() > deadline:
+            raise AssertionError(f"timed out waiting for {what}")
+        time.sleep(0.05)
+
+
+@dataclass
+class Run:
+    """One host-run.sh process."""
+
+    proc: subprocess.Popen[str]
+    project: str
+    run_dir: Path
+    signals: Path
+    out: str = ""
+
+    def release(self) -> None:
+        (self.signals / f"{self.project}.release").touch()
+
+    def started(self) -> bool:
+        return (self.signals / f"{self.project}.started").exists()
+
+    def wait_started(self) -> None:
+        wait_for(
+            lambda: self.started() or self.proc.poll() is not None, f"{self.project} to start"
+        )
+        assert self.started(), self.finish()
+
+    def finish(self, timeout: float = 30.0) -> str:
+        if self.proc.returncode is None or not self.out:
+            out, _ = self.proc.communicate(timeout=timeout)
+            self.out = out
+        return self.out
+
+    @property
+    def rc(self) -> int | None:
+        return self.proc.returncode
+
+
+@dataclass
+class Host:
+    """A fake devnet host: the lock directory DIR and a stub docker."""
+
+    root: Path
+    bin: Path = field(init=False)
+    dir: Path = field(init=False)
+    state: Path = field(init=False)
+    signals: Path = field(init=False)
+    counter: int = 0
+    runs: list[Run] = field(default_factory=list)
+    probes: Path | None = None
+
+    def __post_init__(self) -> None:
+        self.bin = self.root / "bin"
+        self.dir = self.root / "devnet"
+        self.state = self.root / "docker-state"
+        self.signals = self.root / "signals"
+        for p in (self.dir, self.state, self.signals):
+            p.mkdir(parents=True)
+        install_stubs(self.bin)
+        self.put(
+            "images",
+            [f"{ORACLE_IMAGE} {ORACLE_ID}", "vibe-devnet-init:11.2.4 sha256:" + "cd" * 32],
+        )
+
+    # -- stub docker state -------------------------------------------------
+    def names(self, kind: str) -> list[str]:
+        p = self.state / kind
+        return [line for line in p.read_text().splitlines() if line] if p.exists() else []
+
+    def put(self, kind: str, items: list[str]) -> None:
+        (self.state / kind).write_text("".join(f"{i}\n" for i in items))
+
+    def add_resources(self, project: str) -> None:
+        """A project's container, volume and network, as compose up makes them."""
+        self.put("containers", self.names("containers") + [f"{project}-haskell-node-1-1"])
+        self.put("volumes", self.names("volumes") + [f"{project}_env"])
+        self.put("networks", self.names("networks") + [f"{project}_default"])
+
+    def owns(self, project: str) -> dict[str, list[str]]:
+        return {
+            k: [
+                n
+                for n in self.names(k)
+                if n.startswith(project + "-") or n.startswith(project + "_")
+            ]
+            for k in ("containers", "volumes", "networks")
+        }
+
+    def images(self) -> dict[str, str]:
+        """Image name -> image ID."""
+        out = {}
+        for line in self.names("images"):
+            name, _, ident = line.partition(" ")
+            out[name] = ident
+        return out
+
+    def meta(self) -> dict[str, dict[str, str]]:
+        p = self.state / "image-meta.json"
+        return json.loads(p.read_text()) if p.exists() else {}
+
+    def add_image(
+        self, name: str, ident: str, created: str, revision: str = "", tagged: str = ""
+    ) -> None:
+        """An image under ``name`` with a creation time, a revision label
+        (empty: unlabelled) and a last tag time (empty: none recorded).
+        """
+        table = self.images()
+        table[name] = ident
+        self.put("images", [f"{n} {i}" for n, i in table.items()])
+        m = self.meta()
+        m[ident] = {"created": created, "revision": revision, "tagged": tagged}
+        (self.state / "image-meta.json").write_text(json.dumps(m))
+
+    def probe(self) -> None:
+        """Put the fd probes in front of every program host-run.sh starts."""
+        self.probes = self.root / "probe-bin"
+        install_probes(self.probes, f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    def probed(self) -> list[tuple[str, set[int], str]]:
+        """(program, lock descriptors open in it, its arguments), per call."""
+        p = self.root / "probes.tsv"
+        out = []
+        for line in p.read_text().splitlines() if p.exists() else []:
+            name, fds, args = line.split("\t", 2)
+            out.append((name, {int(f) for f in fds.split()}, args))
+        return out
+
+    def fds(self) -> list[dict]:
+        p = self.state / "fds.jsonl"
+        return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
+
+    def calls(self) -> list[list[str]]:
+        p = self.state / "calls.jsonl"
+        return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
+
+    def env(self, **extra: str) -> dict[str, str]:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("VIBE_DEVNET_")}
+        path = f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}"
+        if self.probes is not None:
+            path = f"{self.probes}{os.pathsep}{path}"
+        env.update(
+            PATH=path,
+            STUB_DOCKER_STATE=str(self.state),
+            STUB_LOCK_DIR=str(self.dir),
+            STUB_PROBE_LOG=str(self.root / "probes.tsv"),
+            STUB_SSH_LOG=str(self.root / "ssh.jsonl"),
+            SIGNALS=str(self.signals),
+        )
+        env.update(extra)
+        return env
+
+    # -- runs --------------------------------------------------------------
+    def slot_dir(self, slot: str) -> Path:
+        return self.dir / "short" if slot == "short" else self.dir
+
+    def project(self, slot: str, name: str | None = None) -> str:
+        self.counter += 1
+        prefix = "vibe-devshort-" if slot == "short" else "vibe-devnet-"
+        return f"{prefix}{name or 'test'}-{self.counter:04d}"
+
+    def ship(self, slot: str, project: str, host_run: Path = HOST_RUN) -> Path:
+        """What devnet-run's ship step leaves on the host: the run directory."""
+        run_dir = self.slot_dir(slot) / "runs" / project
+        lib = run_dir / "infra/devnet/lib"
+        (lib / "short-slot-bin").mkdir(parents=True)
+        shutil.copy(host_run, lib / "host-run.sh")
+        shutil.copy(SHIM, lib / "short-slot-bin/docker")
+        shutil.copy(
+            REPO / "infra/devnet/docker-compose.yml", run_dir / "infra/devnet/docker-compose.yml"
+        )
+        oracle = run_dir / "infra/haskell-oracle"
+        oracle.mkdir(parents=True)
+        (oracle / "Dockerfile").write_text("FROM scratch\n")
+        (oracle / "README.md").write_text("SOURCE_DATE_EPOCH=1797288911\n")
+        pins = run_dir / "packages/vibe-tools/src/vibe/tools/oracle"
+        pins.mkdir(parents=True)
+        (pins / "toolbox.py").write_text(f'PINNED = "{ORACLE_ID.removeprefix("sha256:")}"\n')
+        return run_dir
+
+    def start(
+        self,
+        slot: str = "long",
+        *,
+        command: list[str] | None = None,
+        duration: str = "10m",
+        nowait: bool = False,
+        exclusive: bool = False,
+        host_run: Path = HOST_RUN,
+        name: str | None = None,
+        env: dict[str, str] | None = None,
+        legacy: bool = False,
+    ) -> Run:
+        """Start host-run.sh. The default command brings up a stub devnet,
+        marks the run started and waits for its release file.
+        """
+        project = self.project(slot, name)
+        run_dir = self.ship(slot, project, host_run)
+        if command is None:
+            command = [
+                "sh",
+                "-c",
+                'docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT" up -d haskell-node-1'
+                ' && touch "$SIGNALS/$PROJECT.started"'
+                ' && while [ ! -e "$SIGNALS/$PROJECT.release" ]; do sleep 0.05; done',
+            ]
+        extra = dict(env or {})
+        if not legacy and (slot == "short" or exclusive):
+            extra["VIBE_DEVNET_SLOT"] = slot
+            extra["VIBE_DEVNET_EXCLUSIVE"] = "1" if exclusive else "0"
+        args = [
+            "bash",
+            str(run_dir / "infra/devnet/lib/host-run.sh"),
+            str(self.dir),
+            project,
+            "conway",
+            "test",
+            "branch@0123456789ab",
+            "devnet-lock test",
+            duration,
+            "1" if nowait else "0",
+            *command,
+        ]
+        proc = subprocess.Popen(
+            args,
+            env=self.env(**extra),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+        )
+        run = Run(proc, project, run_dir, self.signals)
+        self.runs.append(run)
+        return run
+
+    def holder(self, slot: str) -> str:
+        p = self.slot_dir(slot) / "HOLDER"
+        return p.read_text() if p.exists() else ""
+
+    def queue(self, slot: str) -> str:
+        p = self.slot_dir(slot) / "QUEUE"
+        return p.read_text() if p.exists() else ""

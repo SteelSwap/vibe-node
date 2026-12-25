@@ -1,0 +1,33 @@
+$ devnet-run --slot short --purpose "m7.0.6b follow-ups 2: wrapper refuses removals, prunes, scaling" --duration 5m -- bash -c "<script: a digest of every image ID and the container, volume and network counts, before and after; docker rmi, docker --context default rmi, docker image prune, docker compose up --scale, each of an absent or harmless target; compose config --images; the tags of the three repositories>"
+# caller's clock: devnet-run started 15:37:28Z
+devnet-run: project vibe-devshort-<session>-20261224t153728-094a, short slot, profile conway, commit f239fa482d57
+devnet short-slot lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@f239fa482d57 purpose="m7.0.6b follow-ups 2: wrapper refuses removals, prunes, scaling" start=2026-12-24T15:37:36Z duration=5m slot=short project=vibe-devshort-<session>-20261224t153728-094a
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:453344268989 revision f239fa482d57225e0c317248b2faadcb294a32dc (the shipped commit)
+devnet-run: vibe-devnet-tests:local = sha256:2bddaa87046f revision f239fa482d57225e0c317248b2faadcb294a32dc (the shipped commit)
+devnet-run: short slot: limit 900s (KILL 30s after TERM); images already on the host only
+== run 3 command start 15:37:36Z
+before: images 05122f8cb7bb4171, containers <n>, volumes <n>, networks <n>
+docker rmi vibe-devshort-probe-absent:none -> exit 3: devnet-run (short slot): docker rmi: the short slot cannot remove, prune or scale. Images, the build cache and other runs' resources are shared, and each service runs once; compose down and docker rm of the run's own containers still work.
+docker --context default rmi vibe-devshort-probe-absent:none -> exit 3: devnet-run (short slot): docker rmi: the short slot cannot remove, prune or scale. Images, the build cache and other runs' resources are shared, and each service runs once; compose down and docker rm of the run's own containers still work.
+docker image prune -f --filter label=vibe-devshort-probe=none -> exit 3: devnet-run (short slot): docker image prune: the short slot cannot remove, prune or scale. Images, the build cache and other runs' resources are shared, and each service runs once; compose down and docker rm of the run's own containers still work.
+docker compose -f infra/devnet/docker-compose.yml up -d --no-start --scale haskell-node-1=2 haskell-node-1 -> exit 3: devnet-run (short slot): docker compose up --scale: the short slot cannot remove, prune or scale. Images, the build cache and other runs' resources are shared, and each service runs once; compose down and docker rm of the run's own containers still work.
+after: images 05122f8cb7bb4171, containers <n>, volumes <n>, networks <n>
+unchanged: yes
+allowed: compose config --images -> vibe-devnet-init:11.2.4
+vibe-devnet-init:11.2.4 sha256:3efa1f7cbccb revision=f239fa482d57225e0c317248b2faadcb294a32dc
+vibe-devnet-init:f239fa482d57 sha256:3efa1f7cbccb revision=f239fa482d57225e0c317248b2faadcb294a32dc
+vibe-devnet-tests:66354fcc3add sha256:69b085613aed revision=66354fcc3addd941a87fc42d0abe077dd8647269
+vibe-devnet-tests:b25f11f9a7bc sha256:23f97735605c revision=b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d
+vibe-devnet-tests:d08258f36fd4 sha256:6bde03ebd941 revision=d08258f36fd4ff1d935c6fccab130df64fa71f17
+vibe-devnet-tests:f239fa482d57 sha256:2bddaa87046f revision=f239fa482d57225e0c317248b2faadcb294a32dc
+vibe-devnet-tests:local sha256:2bddaa87046f revision=f239fa482d57225e0c317248b2faadcb294a32dc
+vibe-devnet-vibe-node:66354fcc3add sha256:b9c0a7af6bb9 revision=66354fcc3addd941a87fc42d0abe077dd8647269
+vibe-devnet-vibe-node:b25f11f9a7bc sha256:40b41c591dd3 revision=b25f11f9a7bcdc5b352a0aa3ea472d9c985dc97d
+vibe-devnet-vibe-node:d08258f36fd4 sha256:682e34caa0b8 revision=d08258f36fd4ff1d935c6fccab130df64fa71f17
+vibe-devnet-vibe-node:f239fa482d57 sha256:453344268989 revision=f239fa482d57225e0c317248b2faadcb294a32dc
+vibe-devnet-vibe-node:local sha256:453344268989 revision=f239fa482d57225e0c317248b2faadcb294a32dc
+== run 3 command end 15:37:37Z
+devnet-run: tearing down vibe-devshort-<session>-20261224t153728-094a (exit 0)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/short/logs/vibe-devshort-<session>-20261224t153728-094a.log
+# caller's clock: devnet-run exited 15:37:37Z with status 0

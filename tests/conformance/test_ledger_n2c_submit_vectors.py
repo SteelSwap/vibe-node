@@ -1,4 +1,4 @@
-"""The Dugite case over N2C: what a live cardano-node 11.2.4 does with a 63-byte signature.
+"""The short-signature case over N2C: what a live cardano-node 11.2.4 does with a 63-byte signature.
 
 ``tests/conformance/vectors/ledger/n2c_submit.jsonl`` is a devnet run
 (module m7.0.10b, ``infra/ledger-oracle/scripts/n2c_submit.py``) that sent

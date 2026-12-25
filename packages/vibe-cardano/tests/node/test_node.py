@@ -18,16 +18,13 @@ from unittest.mock import MagicMock
 import pytest
 
 from vibe.cardano.consensus.slot_arithmetic import SlotConfig
+from vibe.cardano.network.node_to_node import node_to_node_protocols
 from vibe.cardano.node.config import NodeConfig, PeerAddress, PoolKeys
 from vibe.cardano.node.inbound_server import (
     N2C_PROTOCOL_IDS,
-    N2N_PROTOCOL_IDS,
 )
 from vibe.cardano.node.inbound_server import (
     setup_n2c_mux as _setup_n2c_mux,
-)
-from vibe.cardano.node.inbound_server import (
-    setup_n2n_mux as _setup_n2n_mux,
 )
 from vibe.cardano.node.run import (
     PeerManager,
@@ -64,16 +61,16 @@ def _make_pool_keys() -> PoolKeys:
         gen_key_dsign,
     )
     from vibe.cardano.crypto.kes import CARDANO_KES_DEPTH, kes_derive_vk, kes_keygen
-    from vibe.cardano.crypto.ocert import OperationalCert, ocert_signed_payload
+    from vibe.cardano.protocol.praos.header import OCert, ocert_signable
 
     cold_sk = gen_key_dsign(os.urandom(32))
     kes_sk = kes_keygen(CARDANO_KES_DEPTH)
     kes_vk = kes_derive_vk(kes_sk)
-    cold_sig = ed25519_sign(SignKeyDSIGN(cold_sk), ocert_signed_payload(kes_vk, 0, 0))
+    cold_sig = ed25519_sign(SignKeyDSIGN(cold_sk), ocert_signable(kes_vk, 0, 0))
     return PoolKeys(
         cold_vk=ed25519_derive_vk(cold_sk),
         kes_sk=kes_sk,
-        ocert=OperationalCert(kes_vk=kes_vk, cert_count=0, kes_period_start=0, cold_sig=cold_sig),
+        ocert=OCert(vk_hot=kes_vk, n=0, kes_period=0, sigma=cold_sig),
         vrf_sk=b"\x05" * 64,
         vrf_vk=b"\x05" * 32,
     )
@@ -251,52 +248,39 @@ class TestPeerManager:
 class TestMiniprotocolBundles:
     """Tests for N2N and N2C miniprotocol registration."""
 
-    def test_n2n_protocol_ids(self) -> None:
-        """N2N bundle includes handshake, chain-sync, block-fetch, tx-submission, keep-alive."""
-        assert 0 in N2N_PROTOCOL_IDS  # handshake
-        assert 2 in N2N_PROTOCOL_IDS  # chain-sync
-        assert 3 in N2N_PROTOCOL_IDS  # block-fetch
-        assert 4 in N2N_PROTOCOL_IDS  # tx-submission
-        assert 8 in N2N_PROTOCOL_IDS  # keep-alive
-
     def test_n2c_protocol_ids(self) -> None:
-        """N2C bundle includes handshake, local-chain-sync, local-tx-submission, local-state-query, local-tx-monitor."""
-        assert 0 in N2C_PROTOCOL_IDS  # handshake
-        assert 5 in N2C_PROTOCOL_IDS  # local chain-sync
-        assert 6 in N2C_PROTOCOL_IDS  # local tx-submission
-        assert 7 in N2C_PROTOCOL_IDS  # local state-query
-        assert 9 in N2C_PROTOCOL_IDS  # local tx-monitor
+        """The N2C mux runs local chain-sync, tx-submission, state-query and tx-monitor.
 
-    def test_n2n_mux_setup(self) -> None:
-        """_setup_n2n_mux registers all N2N protocols on the multiplexer."""
-        reader = MagicMock()
-        writer = MagicMock()
-        bearer = Bearer(reader, writer)
-        mux = _setup_n2n_mux(bearer, is_initiator=True)
-
-        # Verify all N2N protocol channels are registered (keyed by (pid, direction) tuple).
-        for proto_id in N2N_PROTOCOL_IDS:
-            assert (proto_id, True) in mux._channels
-
-        assert mux.is_initiator is True
+        ``nodeToClientProtocols`` (cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:121-189);
+        the handshake runs on the bearer before the mux (ConnectionHandler.hs:429-474).
+        """
+        assert N2C_PROTOCOL_IDS == [5, 6, 7, 9]
 
     def test_n2c_mux_setup(self) -> None:
         """_setup_n2c_mux registers all N2C protocols on the multiplexer."""
         reader = MagicMock()
         writer = MagicMock()
         bearer = Bearer(reader, writer)
-        mux = _setup_n2c_mux(bearer)
+        mux, channels = _setup_n2c_mux(bearer)
 
         for proto_id in N2C_PROTOCOL_IDS:
             assert (proto_id, False) in mux._channels
+            assert channels[proto_id] is mux._channels[(proto_id, False)]
+        assert (0, False) not in mux._channels
 
         # N2C is always responder-side.
         assert mux.is_initiator is False
 
-    def test_n2n_and_n2c_no_overlap_except_handshake(self) -> None:
-        """N2N and N2C protocol ID sets only share the handshake (0)."""
-        shared = set(N2N_PROTOCOL_IDS) & set(N2C_PROTOCOL_IDS)
-        assert shared == {0}, f"Unexpected shared protocols: {shared}"
+    def test_n2n_and_n2c_no_overlap(self) -> None:
+        """N2N and N2C mini-protocol numbers do not overlap (NodeToClient.hs:142-145).
+
+        Neither mux carries the handshake (0): it runs on the bearer before the mux
+        (ConnectionHandler.hs:429-474), and ``nodeToNodeProtocols`` lists only the
+        established mini-protocols.
+        """
+        n2n = {p.num for p in node_to_node_protocols(peer_sharing=True, peras_support=True)}
+        shared = n2n & set(N2C_PROTOCOL_IDS)
+        assert shared == set(), f"Unexpected shared protocols: {shared}"
 
 
 # ---------------------------------------------------------------------------

@@ -19,7 +19,9 @@ Spec references:
     - Shelley formal spec, Section 3.3 (bbody function)
 
 Haskell references:
-    - Ouroboros.Consensus.Shelley.Node.Forging (forgeShelleyBlock)
+    - Ouroboros.Consensus.Shelley.Ledger.Forge (forgeShelleyBlock)
+    - Ouroboros.Consensus.NodeKernel.Forge (BlockContext: the block number and
+      predecessor, from mkCurrentBlockContext)
     - Cardano.Ledger.Shelley.BlockChain (bbody, mkShelleyHeader)
     - Cardano.Ledger.Api.Era (CBOR encoding)
 """
@@ -32,15 +34,16 @@ from dataclasses import dataclass
 from typing import Any
 
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, block_tag_of_era
+from vibe.cardano.consensus.protocol.praos import PraosIsLeader
 from vibe.cardano.crypto.kes import (
     CARDANO_KES_DEPTH,
     KesSecretKey,
     kes_sign,
 )
-from vibe.cardano.crypto.ocert import OperationalCert
+from vibe.cardano.forge.api import BlockContext
+from vibe.cardano.network.block import Point
+from vibe.cardano.protocol.praos.header import OCert
 from vibe.cardano.serialization import legacy_cbor
-
-from .leader import LeaderProof
 
 logger = logging.getLogger(__name__)
 
@@ -200,7 +203,7 @@ def _build_header_body(
     vrf_result: tuple[bytes, bytes],
     body_size: int,
     body_hash: bytes,
-    ocert: OperationalCert,
+    ocert: OCert,
     protocol_version: tuple[int, int] = DEFAULT_PROTOCOL_VERSION,
 ) -> list[Any]:
     """Build the header body as a CBOR-encodable list.
@@ -245,7 +248,7 @@ def _build_header_body(
         body_size,
         body_hash,
         # Operational cert (nested array in Babbage/Conway format)
-        [ocert.kes_vk, ocert.cert_count, ocert.kes_period_start, ocert.cold_sig],
+        [ocert.vk_hot, ocert.n, ocert.kes_period, ocert.sigma],
         # Protocol version (nested array in Babbage/Conway format)
         [protocol_version[0], protocol_version[1]],
     ]
@@ -257,13 +260,13 @@ def _build_header_body(
 
 
 def forge_block(
-    leader_proof: LeaderProof,
-    prev_block_number: int,
-    prev_header_hash: bytes | None,
+    slot: int,
+    is_leader: PraosIsLeader,
+    block_context: BlockContext,
     mempool_txs: list[bytes],
     kes_sk: KesSecretKey,
     kes_period: int,
-    ocert: OperationalCert,
+    ocert: OCert,
     pool_vk: bytes,
     vrf_vk: bytes,
     *,
@@ -273,9 +276,9 @@ def forge_block(
 ) -> ForgedBlock:
     """Forge a complete Cardano block.
 
-    This is the top-level block construction function. Given a leader proof
-    (from ``check_leadership``), previous chain state, and mempool
-    transactions, it:
+    This is the top-level block construction function. Given the slot, the
+    leader proof (``PraosIsLeader`` from ``check_is_leader``), the block
+    context (``mk_current_block_context``) and mempool transactions, it:
 
     1. Builds the block body from mempool txs (largest prefix fitting in
        maxBlockBodySize).
@@ -289,14 +292,23 @@ def forge_block(
             header = (header_body, kes_signature)
 
     Haskell ref:
-        ``forgeShelleyBlock`` in
-            ``Ouroboros.Consensus.Shelley.Node.Forging``
+        ``forgeShelleyBlock`` (vendor/ouroboros-consensus/
+        ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/
+        Ledger/Forge.hs:48-86 at 88ae3dbc): the header gets
+        ``fbCurrentSlotNo``, ``fbCurrentBlockNo`` and ``prevHash =
+        toShelleyPrevHash . castHash . getTipHash`` of the ticked ledger
+        state. ``forge`` (ouroboros-consensus-diffusion
+        Ouroboros/Consensus/NodeKernel/Forge.hs:81-127) sets
+        ``fbCurrentBlockNo = bcBlockNo`` and takes that ledger state at
+        ``bcPrevPoint``, so its tip hash is ``bc_prev_point``'s.
 
     Args:
-        leader_proof: VRF proof of slot leadership.
-        prev_block_number: Block number of the previous block.
-        prev_header_hash: Blake2b-256 hash of the previous block header,
-            or None if this is the first block after genesis.
+        slot: The slot the block is forged in (``curSlot``).
+        is_leader: The certified VRF that proves leadership in ``slot``
+            (``PraosIsLeader``, Ouroboros.Consensus.Protocol.Praos).
+        block_context: ``BlockContext bcBlockNo bcPrevPoint`` from
+            ``mk_current_block_context``: the block's number, and the point of
+            its predecessor (``ORIGIN`` for the first block of the chain).
         mempool_txs: List of CBOR-encoded transactions from the mempool.
         kes_sk: KES secret key for signing.
         kes_period: Current KES period (relative to OCert start).
@@ -313,8 +325,15 @@ def forge_block(
     Raises:
         ValueError: If KES period is out of range.
     """
-    block_number = prev_block_number + 1
-    slot = leader_proof.slot
+    # fbCurrentBlockNo = bcBlockNo (Forge.hs:124): the context decides the
+    # number, so a sibling of a tip in this slot gets the tip's own number.
+    block_number = block_context.bc_block_no
+    # prevHash = toShelleyPrevHash (getTipHash ledger state at bcPrevPoint)
+    # (Shelley/Ledger/Forge.hs:81-86): GenesisHash, CBOR null, for
+    # GenesisPoint, else the predecessor's header hash (Shelley/Ledger/
+    # Block.hs:274-277).
+    prev = block_context.bc_prev_point
+    prev_header_hash = prev.hash if isinstance(prev, Point) else None
 
     # Step 1: Build block body (4 separate CBOR-encoded parts)
     body_cbor, num_txs, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = _build_block_body(
@@ -336,7 +355,8 @@ def forge_block(
     ).digest()
 
     # Step 3: Construct header body
-    vrf_result = (leader_proof.vrf_output, leader_proof.vrf_proof)
+    rho = is_leader.praos_is_leader_vrf_res
+    vrf_result = (rho.output, rho.proof)
     header_body = _build_header_body(
         block_number=block_number,
         slot=slot,

@@ -71,6 +71,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.10c"
+slug = "oracle-gen-header"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.9"
 slug = "tx-differential"
 session = "S0a"
@@ -135,11 +143,27 @@ findings = ["RUN-18", "EVID-7"]
 labels = []
 
 [[module]]
+id = "m7.0.6b"
+slug = "devnet-short-slot"
+session = "S0b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.7"
 slug = "tip-monitor"
 session = "S0b"
 kind = "repair"
 findings = ["EVID-8"]
+labels = []
+
+[[module]]
+id = "m7.0.7b"
+slug = "tip-monitor-chain-sync-follower"
+session = "S0b"
+kind = "repair"
+findings = []
 labels = []
 
 [[module]]
@@ -195,7 +219,7 @@ id = "m7.1.2"
 slug = "dsign-libsodium"
 session = "S1"
 kind = "repair"
-findings = ["CRYPTO-3", "CRYPTO-15"]
+findings = ["CRYPTO-3"]
 labels = []
 
 [[module]]
@@ -219,7 +243,17 @@ id = "m7.1.5"
 slug = "shelley-headers"
 session = "S1"
 kind = "repair"
-findings = ["CPH-18", "SER-8", "SER-9", "CRYPTO-11"]
+findings = ["CPH-18", "CRYPTO-11"]
+labels = []
+
+# Split out of m7.1.5 (VNODE-640, created with Elder's approval 2026-12-23):
+# the TPraos headers, with SER-8 and SER-9 moved over from m7.1.5.
+[[module]]
+id = "m7.1.5b"
+slug = "tpraos-headers"
+session = "S1"
+kind = "repair"
+findings = ["SER-8", "SER-9"]
 labels = []
 
 [[module]]
@@ -267,7 +301,7 @@ id = "m7.1.11"
 slug = "conway-tx"
 session = "S1"
 kind = "repair"
-findings = ["SER-10"]
+findings = ["SER-10", "PLU-M3"]
 labels = []
 
 [[module]]
@@ -591,6 +625,14 @@ findings = []
 labels = ["critical-path"]
 
 [[module]]
+id = "m7.4.1b"
+slug = "binary-reader-cutover"
+session = "S4a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.4.2"
 slug = "conway-pparams"
 session = "S4a"
@@ -835,7 +877,7 @@ id = "m7.5.2"
 slug = "plutus-data"
 session = "S5"
 kind = "repair"
-findings = ["PLU-7", "PLU-M3"]
+findings = ["PLU-7"]
 labels = []
 
 [[module]]
@@ -1067,7 +1109,7 @@ id = "m7.7.6"
 slug = "txsubmission-inbound"
 session = "S7"
 kind = "repair"
-findings = ["LTX-MISS-2", "NET-3", "NET-18", "TXSUB-ACK"]
+findings = ["LTX-MISS-2", "NET-3", "NET-18", "TXSUB-ACK", "NET-19"]
 labels = []
 
 [[module]]
@@ -1267,7 +1309,7 @@ id = "m7.8.15"
 slug = "forge"
 session = "S8b"
 kind = "repair"
-findings = ["CPH-13", "EPOCH-M4", "MEMP-5", "FORGE-1", "FORGE-2", "FORGE-4", "FORGE-6", "TRACE-1"]
+findings = ["CPH-13", "EPOCH-M4", "MEMP-5", "FORGE-1", "FORGE-2", "FORGE-4", "FORGE-6", "TRACE-1", "CRYPTO-15"]
 labels = ["critical-path"]
 
 [[module]]
@@ -1276,6 +1318,14 @@ slug = "thread-supervisor"
 session = "S8b"
 kind = "repair"
 findings = ["KERN-1"]
+labels = []
+
+[[module]]
+id = "m7.8.16b"
+slug = "registry-masked-locks"
+session = "S8b"
+kind = "repair"
+findings = []
 labels = []
 
 [[module]]

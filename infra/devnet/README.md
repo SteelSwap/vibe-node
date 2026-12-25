@@ -68,7 +68,9 @@ node loads keys only from the `--shelley-*` flags.
 
 All three profiles start from `cardano-testnet create-env --num-pool-nodes 3
 --testnet-magic 42`, using the 11.2.4 defaults: epoch length 500 slots, slot length
-0.1 s, active slot coefficient 0.05. Left as it is, that output is a Dijkstra
+0.1 s, active slot coefficient 0.05, and security parameter k = 5 in both the
+Shelley and the Byron genesis (measured on the 11.2.4 binary; `init_env.py`
+records it as `security_param` in `devnet.json`). Left as it is, that output is a Dijkstra
 (protocol version 12) chain from epoch 0. Two of the profiles patch it back to
 Conway, the era the node is being repaired to (`scripts/init_env.py`).
 
@@ -77,6 +79,17 @@ Conway, the era the node is being repaired to (`scripts/init_env.py`).
 | `conway` (default) | drop `TestDijkstraHardForkAtEpoch` and the Dijkstra genesis; `ExperimentalHardForksEnabled: false`; Shelley genesis `protocolVersion` 10.0 (hash recomputed) | 11.6, like preview and mainnet nodes | repair verification; the claim run |
 | `conway-experimental` | drop `TestDijkstraHardForkAtEpoch` only (11.2.4 requires the Dijkstra genesis whenever experimental hard forks are on); `ExperimentalHardForksEnabled: true`; Shelley genesis `protocolVersion` 10.0 | 12.0 on a Conway ledger | vibe's handling of the experimental flag |
 | `testnet-default` | none | 12.0 (Dijkstra) | informational: what the next upgrade needs |
+
+With k = 5 the Praos windows fit inside the 500-slot epoch at every useful
+active slot coefficient: the randomness stabilisation window is 4k/f slots in
+Conway (400 at f = 0.05, 100 at 0.2, 40 at 0.5) and the stability window
+(the forecast horizon and the HFC safe zone) is 3k/f (300, 75, 30). The
+candidate nonce therefore freezes inside each epoch, as on mainnet. The
+flip side is a short forecast horizon: if no block is forged for 3k/f slots,
+every node stops forging (`Forge.Loop.NoLedgerView`) and the chain halts for
+good. With two of the three pools forging that is about a 1 in 300 chance over
+a 5-minute run at f = 0.5, and negligible at 0.2; a single pool alone halts
+within minutes.
 
 The header protocol version comes from the node, not the genesis.
 `cardanoProtocolVersion` is 12.0 when `ExperimentalHardForksEnabled` is on and
@@ -87,9 +100,19 @@ other two compose services on port 3001.
 
 ## Project runs: `devnet-run` and the devnet lock
 
-Inside the project, every devnet runs on one shared devnet host, one at a time,
-through `infra/devnet/devnet-run`. It ships the committed tree of a git ref to
-the host and runs a command there under an exclusive lock.
+Inside the project, every devnet runs on one shared devnet host through
+`infra/devnet/devnet-run`. It ships the committed tree of a git ref to the host
+and runs a command there under a lock. The host has two lock slots (m7.0.6b):
+the **long slot**, one devnet at a time with no time limit (the m7.0.6 lock,
+and the default), and the **short slot**, one more devnet next to it for
+checks of at most 15 minutes.
+
+The console names neither the host nor its paths, so it can be pasted into a
+results file or a PR as it is. Both ssh calls run at `LogLevel=ERROR`, which
+drops the "Connection to <host> closed." line `ssh -tt` prints at INFO and
+keeps real errors. The teardown names its log as
+`$VIBE_DEVNET_DIR/logs/<project>.log` (or `.../short/logs/...`), not as the
+expanded lock directory.
 
 ```bash
 cp infra/devnet/devnet.local.env.example infra/devnet/devnet.local.env   # gitignored
@@ -98,12 +121,24 @@ $EDITOR infra/devnet/devnet.local.env        # VIBE_DEVNET_HOST, VIBE_DEVNET_SES
 # The acceptance smoke check (the default command), on one profile:
 infra/devnet/devnet-run --purpose "smoke after #NNN" --duration 25m --profile conway
 
+# The same check in the short slot, next to a long run (images already on the host):
+infra/devnet/devnet-run --slot short --purpose "quick smoke" --duration 10m \
+    -- env TIMEOUT=420 infra/devnet/scripts/smoke.sh
+
+# A short check of this commit's vibe-node and test images: first a long run of
+# the same commit that builds them, then the short run that requires them.
+infra/devnet/devnet-run --purpose "build images" --duration 30m \
+    -- docker compose -f infra/devnet/docker-compose.yml --profile vibe --profile tests \
+       build vibe-node devnet-tests
+infra/devnet/devnet-run --slot short --require-image-commit --purpose "quick tests" \
+    --duration 15m -- env MIN_BLOCKS=50 TIMEOUT=600 infra/devnet/scripts/run_devnet_tests.sh -k handshake
+
 # The live N2N tests (tests/integration/devnet):
 infra/devnet/devnet-run --purpose "devnet tests" --duration 45m \
     -- infra/devnet/scripts/run_devnet_tests.sh
 
-# A memory soak with the m7.0.13 sampler (current RSS, cgroup, docker stats):
-infra/devnet/devnet-run --purpose "memory soak" --duration 1h \
+# A memory soak with the m7.0.13 sampler, alone on the host (both slots):
+infra/devnet/devnet-run --exclusive --purpose "memory soak" --duration 1h \
     -- env SOAK_SECONDS=2700 infra/devnet/scripts/memsoak.sh
 
 # The M7.2.6 kill cycles (100 SIGKILLs of a keyless vibe-node relay):
@@ -116,35 +151,349 @@ sequenceDiagram
     participant L as devnet-run (local)
     participant H as host-run.sh (devnet host)
     participant D as Docker
-    L->>H: git archive REF | ssh (runs/<project>/)
+    L->>H: git archive REF | ssh (SD/runs/<project>/)
     L->>H: ssh -tt host-run.sh
-    H->>H: flock LOCK (busy: print HOLDER, join QUEUE, wait)
+    H->>H: short slot: refuse --duration over the limit
+    H->>H: flock SD/LOCK (busy: print HOLDER, join QUEUE, wait); exclusive: DIR/LOCK, then DIR/short/LOCK
     H->>H: write HOLDER
-    H->>D: remove stale vibe-devnet-* containers, volumes, networks
-    H->>D: build vibe-node/haskell-oracle:11.2.4 (reproducible, cached); refuse unless the image ID is pinned
-    H->>D: COMMAND (compose project vibe-devnet-<session>-<run-id>)
+    H->>D: remove the slot's stale containers, volumes, networks
+    H->>H: VIBE_DEVNET_PREFLIGHT, if set (non-zero: refuse)
+    H->>D: long: build vibe-node/haskell-oracle:11.2.4 if needed; short: never build. Refuse unless the image ID is pinned
+    H->>D: print the revision of each repo-built image the run uses
+    H->>D: COMMAND (long: vibe-devnet-<session>-<run-id>; short: vibe-devshort-<session>-<run-id>, under timeout)
     H->>D: trap EXIT/INT/TERM/HUP: save logs, compose down -v
-    H->>H: clear HOLDER, release LOCK
+    H->>D: long: tag each :local of the shipped commit <repo>:<commit12>, keep the 5 newest such tags
+    H->>H: clear HOLDER, release the lock(s)
 ```
 
-The lock follows the rework plan §1, "Devnet host and lock":
+`SD` is the slot's lock directory: `$VIBE_DEVNET_DIR` itself for the long slot
+(as before the short slot existed) and `$VIBE_DEVNET_DIR/short` for the short
+slot.
 
-- The run holds `$VIBE_DEVNET_DIR/LOCK` with `flock` on its own file
-  descriptor, so a run that crashes releases it.
-- `HOLDER` names the current run: session, branch and commit, purpose, start
-  time (UTC), expected duration and compose project.
-- A run that finds the lock held prints `HOLDER`, appends itself to `QUEUE`
-  and waits. `--no-wait` gives up instead (exit 75).
-- On acquiring the lock, the run removes leftover `vibe-devnet-*` containers,
-  volumes and networks. On exit, whatever the cause, it saves the compose logs
-  to `$VIBE_DEVNET_DIR/logs/<project>.log`, tears down its compose project and
-  removes any remaining `vibe-devnet-*` resources.
-- It touches nothing else on the host: no prune, no sudo.
+| | Long slot (default) | Short slot (`--slot short`) |
+|---|---|---|
+| Lock, `HOLDER`, `QUEUE` | `DIR/LOCK`, `DIR/HOLDER`, `DIR/QUEUE` | `DIR/short/LOCK`, `DIR/short/HOLDER`, `DIR/short/QUEUE` |
+| Run directories, logs | `DIR/runs/`, `DIR/logs/` | `DIR/short/runs/`, `DIR/short/logs/` |
+| Compose project | `vibe-devnet-<session>-<run-id>` | `vibe-devshort-<session>-<run-id>` |
+| Time limit | none (`--duration` is informational) | `VIBE_DEVNET_SHORT_MAX`, default and ceiling 900 s: a larger `--duration` is refused, and the command is stopped at the limit |
+| Images | builds what it needs (the pinned oracle image, the compose images); tags the repo-built images of the shipped commit `<repo>:<commit12>` | only images already on the host; any build or pull fails fast; with `--require-image-commit`, only `<repo>:<commit12>` of the shipped commit |
+
+The lock follows the rework plan §1, "Devnet host and lock", in each slot:
+
+- The run holds `SD/LOCK` with `flock` on its own file descriptor, so a run
+  that crashes releases it.
+- `SD/HOLDER` names the current run: session, branch and commit, purpose,
+  start time (UTC), expected duration and compose project (short and
+  exclusive runs also show `slot=short` or `slot=exclusive`).
+- A run that finds the lock held prints `HOLDER`, appends itself to
+  `SD/QUEUE` and waits. `--no-wait` gives up instead (exit 75). A signal
+  while it waits (Ctrl-C, a dropped connection, a `kill` of the run) removes
+  its `QUEUE` line and ends it at once, not when the lock comes; only a
+  `KILL`, which cannot be caught, leaves a stale `QUEUE` line.
+- On acquiring the lock, the run removes the slot's leftover containers,
+  volumes and networks (names starting with the slot's project prefix) and
+  the slot's run directories of dead runs. On exit, whatever the cause, it
+  saves the compose logs to `SD/logs/<project>.log`, tears down its compose
+  project and removes the slot's remaining resources.
+- It touches nothing else on the host: no prune, no sudo. The only images it
+  removes are old per-commit tags of its own two repositories (see "Image
+  tags" below).
+
+**Slot-scoped sweeps, safe against older trees.** `devnet-run` ships the tree
+of the caller's ref, so a branch made before the short slot still runs the
+m7.0.6 `host-run.sh`. That script removes every container, volume and network
+whose name matches `^vibe-devnet-` and every `DIR/runs/vibe-devnet-*` run
+directory, and knows nothing of `DIR/short`. The short slot is built so that
+none of that reaches it: its prefix `vibe-devshort-` does not match
+`^vibe-devnet-` (neither prefix is a prefix of the other), and its lock,
+`HOLDER`, `QUEUE`, run directories and logs are all under `DIR/short/`. The
+long slot's sweep matches only `^vibe-devnet-` and `DIR/runs/`; the short
+slot's only `^vibe-devshort-` and `DIR/short/runs/`. The Docker-free tests run
+the m7.0.6 script (`tests/conformance/devnet_lock/recorded/`) against a short
+devnet in progress to keep that true.
+
+**The short slot's limit.** `--duration` must be at most
+`VIBE_DEVNET_SHORT_MAX` seconds (default 900; a setting can only lower it,
+which the tests use). The command runs under `timeout -k
+VIBE_DEVNET_SHORT_GRACE VIBE_DEVNET_SHORT_MAX` (grace default and ceiling
+30 s, so a command that ignores `TERM` is gone 930 s after it started): at
+the limit its whole process group gets `TERM`, and `KILL` after the grace.
+The normal teardown then runs. The limit counts from the start of the
+command, so queueing does not use it up. Neither the command nor the
+preflight inherits a lock descriptor (see "Which descriptors a child
+inherits" below); the teardown's sweep removes the run's containers,
+detached ones included (see below). Scripts with a wait of their own should
+keep it inside the limit (`smoke.sh`'s `TIMEOUT` defaults to 900 s, hence
+`TIMEOUT=420` above).
+
+**No builds in the short slot.** The command sees `docker` through
+`lib/short-slot-bin/docker`: `docker build`, `buildx`, `pull` and `compose
+pull` are refused; `docker compose build SERVICE` only checks that the image
+is on the host; `compose up`/`create`/`run` refuse `--build` and `--pull`,
+check their services' images (dependencies included) and run with
+`--no-build --pull never`; `compose watch` and `up --watch` are refused;
+`docker run`/`create` get `--pull=never`. `docker tag`, `load`, `import` and
+`commit` (and their `image`/`container` forms) are refused too: they make or
+rename an image, such as a per-commit tag or `:local` that another run then
+trusts. Removals, prunes and scaling are refused as well: `docker rmi`,
+`image rm`/`image remove`/`image rmi` (docker's aliases of one command),
+every prune (`image`, `system`, `container`,
+`volume`, `network`, `builder` and `buildx prune`), `compose scale`,
+`--scale` on `compose up`/`create`, and `compose down --rmi`. The message
+names the subcommand and says the short slot cannot remove, prune or scale:
+images and the build cache are shared by every run, and each service runs
+once. The wrapper finds the subcommand past docker's and compose's own
+options (`docker --context x rmi ...`, `docker compose -f F -p P up --scale
+x=2`, compose's hidden, deprecated `--workdir DIR` included, which also
+counts for the build and project checks). `compose down` (`-v`, `--remove-orphans`) and `docker rm`/`container
+rm` of the run's own containers still work, as do image reads. docker's
+global options (`--context`, `-H`, ...) are refused. Compose runs only as the run's own
+project: a `-p` or `COMPOSE_PROJECT_NAME` naming another is refused, so a
+short run cannot reach the long slot's devnet. A `docker run`/`create`
+container is named `<project>-run-...` (a `--name` must start with
+`<project>-`), so even a detached one is removed by the teardown's sweep
+instead of outliving the limit. The wrapper stops accidental builds and
+escapes; it is not a sandbox. If the pinned oracle image is not on the
+host, a short run stops at once with a message instead of building it. By
+default the images the short slot uses are whatever the last long-slot build
+left under their tags (`vibe-devnet-init:11.2.4`, `vibe-devnet-vibe-node:local`,
+`vibe-devnet-tests:local`), possibly from another branch, and the run log
+names each image's ID, creation time and revision. A short check of this
+commit's vibe-node or test code needs `--require-image-commit` (next).
+
+**Image tags and `--require-image-commit`.** Three images are built from the
+repo's own tree: `vibe-devnet-vibe-node` and `vibe-devnet-tests` (the compose
+services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`,
+tag `:local`), and `vibe-devnet-init` (the service `devnet-init`, Dockerfile.init
+and `scripts/init_env.py`, one tag `:11.2.4`, which `probe`, the tip monitor
+and the ledger-oracle devnet scripts also use).
+
+- *Labels.* `devnet-run` passes the full ID of the commit it ships to the host
+  as `VIBE_DEVNET_REVISION`. The compose file labels every build of those
+  three images `org.opencontainers.image.revision=$VIBE_DEVNET_REVISION`
+  (empty outside `devnet-run`, shown as "unlabelled").
+- *Per-commit tags.* At the end of a long run (in its teardown, still under
+  the long lock), each `<repo>:local`, and `vibe-devnet-init:11.2.4`, whose
+  label is the shipped commit is tagged `<repo>:<commit12>` as well (the
+  first 12 digits of the commit). A long run that built nothing leaves the
+  tags as they were. `:local` and `vibe-devnet-init:11.2.4` keep working as
+  before for every caller, every compose file and the `host-run.sh` of older
+  refs, which neither label nor tag the init image.
+- *The printed line.* Every run, in both slots, prints after the pinned-image
+  line the image ID and revision of each repo-built image it uses, and
+  whether that is the shipped commit, or that the image is not on the host.
+  In a long run that line is from before the run's own builds; the teardown
+  then prints the tags it made.
+- *The opt-in.* `devnet-run --slot short --require-image-commit` (or
+  `VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1`, which only short runs read) makes a
+  short run use `<repo>:<commit12>` of the shipped commit instead of `:local`
+  (compose reads the tag from `VIBE_DEVNET_IMAGE_TAG`), and refuse at once,
+  before it takes or queues for the lock, unless both images are on the host
+  under that tag with that label. The message names what is missing and
+  tells the caller to run a long-slot build of that commit first. The check
+  runs again once the run holds the lock, and the short-slot docker checks
+  the label of every repo-built image compose resolves for `build`, `up`,
+  `create` and `run`, and of every argument of a plain `docker run`/`create`
+  that names one, so the image checked is the image that runs, whatever tag
+  the command asks for and however it names the image (`docker.io/library/`,
+  a digest after the tag). Without the opt-in a short run is unchanged apart
+  from the printed line. An image named only by its ID is not checked: the
+  wrapper is not a sandbox. The init image is not part of the check (it
+  holds the toolbox and the environment generator, not vibe code); the
+  short slot uses `vibe-devnet-init:11.2.4` as it is, and the run log names
+  its image ID.
+- *Why the per-commit tag, not `:local`.* `:local` is rebuilt by whichever
+  long run builds next, including runs of branches that predate the labels,
+  and the long slot runs beside the short one: a short run that checked
+  `:local` could start one image and then use another. Only a long run of
+  this code makes `<repo>:<commit12>`, always from an image labelled with
+  that commit, so the tag the check reads is the image compose starts.
+- *Retention.* After tagging, a long run keeps the 5 newest `<commit12>`
+  tags of each of the three repositories (by exact repository name) and
+  untags the older ones with a plain `docker image rm <repo>:<tag>` (the
+  image goes when its last tag does). It never removes `:local`,
+  `:11.2.4` or any tag that is not
+  12 hex digits, never touches another repository, never uses `--force` and
+  never prunes. It spares the tag it just made and every tag a queued or
+  running short run uses: such a run records `image=<commit12>` in its
+  `QUEUE` and `HOLDER` lines, written under the short slot's `QUEUE.lock`,
+  which retention holds while it reads them and removes tags. A queued run
+  leaves `QUEUE` and writes `HOLDER` in one edit under that lock, so
+  retention never sees it in neither (it would otherwise untag the run's
+  images in between, and the run's second check would refuse it after its
+  wait). If an image's
+  creation time cannot be read, retention leaves that repository alone. A
+  `docker image rm` that docker refuses (an image a container still uses) is
+  reported and the tag kept.
+- *Which tags are newest.* By each image's last tag time (docker's
+  `Metadata.LastTagTime`: when its build tagged it `:local`, or the teardown
+  tagged it), and by its creation time (`.Created`) where docker records no
+  tag time. Times are read as instants, whether docker prints them in UTC or
+  with the host's offset. Not by creation time alone: the live check showed
+  two commits' `vibe-devnet-vibe-node` images with the same creation time,
+  because the second build took every layer from the build cache (only the
+  label differed), and BuildKit then keeps the cached build's time.
+
+**Which descriptors a child inherits.** `host-run.sh` holds the long lock on
+fd 9 and the short lock on fd 7, and, while it edits a queue, checks images
+or trims tags, that slot's `QUEUE.lock` on fd 8. A lock lasts as long as any
+process holds a descriptor of it. A child that outlives the run (a process
+that left the command's process group, which the teardown's group kill does
+not reach, or a client of a run that was killed) would keep the lock held
+after the run ended. So only `host-run.sh`'s own shell keeps the lock
+descriptors, and no program it starts inherits one:
+
+| Child | fd 7 (short lock) | fd 8 (`QUEUE.lock`) | fd 9 (long lock) |
+|---|---|---|---|
+| a short-slot command (under `timeout`) | closed | closed | closed (not open in a short run) |
+| a long run's command, plain or exclusive | closed | closed | closed |
+| the preflight | closed | closed | closed |
+| every `docker` client of `host-run.sh` (sweeps, image reads and tags, retention, teardown, the oracle build) | closed | closed | closed |
+| every other program it starts (`sed`, `grep`, `cat`, `date`, `tee`, `mv`, `sort`, `cut`, `tr`, `find`, `rm`, `mkdir`, `head`: queue edits, `HOLDER` writes, sweeps, retention, tagging) | closed | closed | closed |
+| a queue edit's subshell (a fork of the shell that takes `QUEUE.lock`) | closed | the `QUEUE.lock` it takes | closed |
+| `flock`, the waiting one included | the descriptor it locks, else closed | the descriptor it locks, else closed | the descriptor it locks, else closed |
+
+The script runs each program through `nofd` (fds 7, 8 and 9 closed on that
+program), or closes them itself on the command, the preflight and `flock`.
+The other forks of the shell (a command substitution, a pipeline stage) are
+the shell itself and keep the descriptors only while they wait for the
+program they started.
+
+Measured with `lsof` on the two `LOCK` files against the stub host of
+`tests/conformance/devnet_lock`, with a command that left a `sleep` behind
+in a session of its own with every descriptor it had: during the command,
+plain and exclusive, only `host-run.sh`'s shell held the locks (fd 9, and
+fd 7 when exclusive); after the run nothing held either while the `sleep`
+was still alive. The tests check each docker client for every lock file at
+any descriptor number, and every other program for fds 7, 8 and 9.
+
+Until part 2 of the m7.0.6b follow-ups a long-slot command inherited fd 9, as
+in m7.0.6. `devnet-run` ships the `host-run.sh` of the ref it runs, so a run
+of a branch that has not merged main since still passes fd 9 to its command,
+and a process that command leaves in a session of its own (`setsid`, a
+daemon) keeps the long slot locked until that process exits. That window
+closes as each lane merges main; it is accepted.
+
+**`--exclusive`.** A long run that also takes the short slot, so that nothing
+else runs on the devnet host. It takes the long lock first, then the short
+lock, always in that order, and holds both until its teardown. A short run
+never waits for the long lock, so two runs never wait on each other. While an
+exclusive run waits for a short run to finish, it already holds the long lock
+(its `HOLDER` says `slot=exclusive`); short runs that arrive meanwhile queue
+behind it. Use it for every run whose numbers must be quiet: memory soaks
+(`memsoak.sh`, the 10-day criterion 6 runs), timing and throughput
+benchmarks, and the tip-monitor control runs whose agreement ratio is
+reported. Use the plain long slot for everything else over 15 minutes or
+that needs a build: the kill cycles, `run_devnet_tests.sh`, `run_f_one.sh`
+and the tip-monitor partition phases.
+
+**Which slot.** Short: quick checks of at most 15 minutes on existing images,
+such as a smoke on one profile, or `run_devnet_tests.sh -k ...` with a small
+`MIN_BLOCKS` with `--require-image-commit` once a long run of the same commit
+has built `devnet-tests`.
+Long: everything else, including the ledger-oracle devnet runs
+(`infra/ledger-oracle/scripts/*_devnet.sh`, 20 minutes). Exclusive: the quiet
+runs above.
+
+**The preflight hook.** `VIBE_DEVNET_PREFLIGHT` (unset by default) names a
+command that `host-run.sh` runs on the host with `bash -c`, from the run
+directory, once the lock is held and before the run starts
+(`VIBE_DEVNET_SLOT` tells it the slot). It holds no lock descriptor, and in
+the short slot it runs under the slot's limit. A non-zero exit (or, in the
+short slot, no answer within the limit) refuses the run: its output is
+printed, the teardown runs and the lock is released. When it passes, the
+console says only `preflight ok`, never its output: results files are
+excerpts of the console, and a host check may print host details. Do not
+copy a refused run's preflight message into `results/`. `devnet-run`
+refuses a `--ref` whose `host-run.sh` predates the hook while
+`VIBE_DEVNET_PREFLIGHT` is set, rather than run without it; a branch still
+on the m7.0.6 `devnet-run` does not pass the hook at all, so it gates every
+run only once all branches carry m7.0.6b. The repo ships no preflight; any
+real check is set only in the gitignored `devnet.local.env`.
+
+Two devnets at once do not collide: the compose file publishes no host ports,
+names no containers, sets no fixed subnet (each project gets its own default
+network from Docker's address pool), and every volume, socket and container
+name is under the compose project. Log files are named after the project and
+kept under the slot's lock directory.
 
 `VIBE_DEVNET_HOST` is the host's SSH target, and `VIBE_DEVNET_DIR` is the lock
-directory there (default `$HOME/.vibe-devnet`). Both are read from the
-environment or from `infra/devnet/devnet.local.env`, and neither is ever
-committed.
+directory there (default `$HOME/.vibe-devnet`). They, `VIBE_DEVNET_PREFLIGHT`,
+`VIBE_DEVNET_REQUIRE_IMAGE_COMMIT` and the short-slot settings are read from the environment or from
+`infra/devnet/devnet.local.env`, and the real values are never committed.
+
+The Docker-free tests of both slots (`tests/conformance/devnet_lock/`, in the
+default suite) run `host-run.sh` against a temporary lock directory with a
+stub `docker` (and `flock` and `timeout` where the machine has none). The
+live check on the devnet host is in `results/m7.0.6b/`.
+
+## The live tests and the dump volume
+
+`scripts/run_devnet_tests.sh` generates the environment, starts the two
+Haskell nodes, waits for block `MIN_BLOCKS` (default 1010, for the chain-sync
+gate test) and runs `tests/integration/devnet` in the `devnet-tests`
+container. That container sees three things:
+
+- `haskell-node-1:3001` over node-to-node (`VIBE_DEVNET_N2N`);
+- the generated environment at `/env` (read-only): `configuration.yaml`, the
+  genesis files and `devnet.json`;
+- the dump volume at `/dump` (read-only): haskell-node-1's own query answers.
+
+While it waits, the script records a sample every 10 s
+(`scripts/sample_haskell_queries.sh`, fed to `docker compose exec -T
+haskell-node-1 sh -s`, so it runs the node container's own cardano-cli
+11.2.4). Each sample is `query tip`, the query, then `query tip` again, kept
+only when both tips name the same block:
+
+| Directory | Query | Read by |
+|---|---|---|
+| `/dump/protocol-state/<n>/` | `query protocol-state --output-cbor-bin` (`answer.cbor`) | `test_praos_state_live.py` (M7.3.3) |
+| `/dump/era-history/<n>/` | `query era-history` (`answer.json`, a text envelope) | `test_hfc_history_live.py` (M7.3.4) |
+
+Each directory also holds `tip-before.json` and `tip-after.json`. The tests
+need no node socket. They skip, with a reason, when `/env` or `/dump` is
+missing, so they are inert in CI; under `--require-oracles` (always on in
+`run_devnet_tests.sh`) a skip is a failure.
+
+The bring-up is the long part. `DEVNET_INIT_ARGS` replaces the script's
+default of `--active-slots-coeff 0.2` (about 12 minutes to block 1010);
+`--active-slots-coeff 0.5` gets there in about 5 minutes and still crosses
+five epoch boundaries. `MIN_BLOCKS` lowers the wait for a run that selects
+only some tests with `-k`. The M7.3 acceptance runs (R1):
+
+```bash
+# 3.3 PraosState, 3.4 era history, 3.7 header PV (11.6) and the M7.0.6 regression:
+infra/devnet/devnet-run --ref m7.3-devnet-acceptance --profile conway \
+    --purpose "M7.3 acceptance 3.3/3.4/3.7 + regression (conway)" --duration 20m \
+    -- env DEVNET_INIT_ARGS='--active-slots-coeff 0.5' infra/devnet/scripts/run_devnet_tests.sh
+
+# 3.7 header PV (12.0) on the experimental profile:
+infra/devnet/devnet-run --ref m7.3-devnet-acceptance --profile conway-experimental \
+    --purpose "M7.3.7 header PV (conway-experimental)" --duration 10m \
+    -- env MIN_BLOCKS=20 infra/devnet/scripts/run_devnet_tests.sh -k protocol_version
+```
+
+`run_devnet_tests.sh` leaves out `test_leader_f_one_live.py` (M7.3.6), which
+needs its own genesis. `scripts/run_f_one.sh` generates the environment with
+`--active-slots-coeff 1 --slot-length 1`, so every pool leads every slot and
+1 s slots leave the Python forger a whole second per slot. It starts both
+Haskell nodes and vibe-node as pool 3 (profile `vibe`) and waits for block
+`MIN_BLOCKS` (default 180, about 3 minutes). Then it runs the test against
+haskell-node-1, which checks a block in every slot of the whole chain and
+counts the headers pool 3 issued (`VIBE_DEVNET_VIBE_ISSUER_VK`, read from
+`/env/pools-keys/pool3/cold.vkey`). Adoption is reported, not enforced: it
+also depends on the live node's interim nonce and stake sources. Last, it
+checks vibe-node's own log and state: still running, at least one `Elected
+leader` and one `Forged block` line, no traceback, no `Failed to forge`. The
+log is saved as `<project>.vibe-node.log` and the summary as
+`<project>.vibe-summary.txt` in the run's log directory.
+
+```bash
+# 3.6 leader check with f = 1 (R2, phase 1):
+infra/devnet/devnet-run --ref m7.3-devnet-acceptance --profile conway \
+    --purpose "M7.3.6 f=1 leader check" --duration 20m \
+    -- infra/devnet/scripts/run_f_one.sh
+```
 
 ## The smoke check
 
@@ -160,7 +509,255 @@ Haskell nodes. It then checks the following, using only the Haskell nodes' own a
    chain-sync by `scripts/probe_header_pv.py`.
 
 For `testnet-default`, only checks 1 and 2 are enforced; 3 and 4 are reported.
-The result is written to `$VIBE_DEVNET_DIR/logs/<project>.result.json`.
+The result is written to `$VIBE_DEVNET_DIR/logs/<project>.result.json`. The
+smoke check runs no vibe-node, so its result is labelled
+`"run": "haskell-control"`: its `ok` is about the devnet, never about vibe.
+
+## The tip monitor (m7.0.7, m7.0.7b)
+
+`vibe.tools.oracle.tipmon` measures acceptance criterion 7 ("agrees on tip
+selection to within 2160 slots") on the devnet. It runs as the `tipmon`
+service (profile `monitor`) on the toolbox image (`vibe-devnet-init`: python3
+plus the 11.2.4 binaries), with `packages/vibe-tools/src` mounted read-only.
+It needs only the Python standard library and imports no vibe-node code: it
+judges vibe, so it must not share vibe's code.
+
+Since m7.0.7b (VNODE-643) it follows every node's chain over node-to-node
+chain-sync, Haskell and vibe alike, instead of sampling tips:
+
+```mermaid
+flowchart LR
+    subgraph tm["tipmon (python3, stdlib)"]
+        f1["follower"] --- ev["ancestry rule<br/>every 1 s"]
+        f2["follower"] --- ev
+        fv["follower"] --- ev
+        ev --> out["samples.jsonl<br/>summary.json"]
+    end
+    f1 -->|"N2N chain-sync + keep-alive<br/>(tipmon-haskell-node-1 network)"| h1["haskell-node-1"]
+    f2 -->|"N2N chain-sync + keep-alive<br/>(tipmon-haskell-node-2 network)"| h2["haskell-node-2"]
+    fv -->|"N2N chain-sync + keep-alive<br/>(tipmon-vibe-uv-standin network)"| v["vibe-uv-standin<br/>keyless relay"]
+    h1 <-->|"default network"| h2
+    v <-->|"default network"| h1
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Propose: connect (TCP, initiator)
+    Propose --> Intersect: MsgAcceptVersion (V14/V15, our magic)
+    Propose --> Failed: MsgRefuse / wrong magic / timeout
+    Intersect --> Idle: MsgIntersectFound (a point we offered)
+    Intersect --> Intersect: MsgIntersectNotFound (start again from Origin)
+    Idle --> CanAwait: MsgRequestNext
+    CanAwait --> Idle: MsgRollForward (header extends the chain)
+    CanAwait --> Idle: MsgRollBackward (point on the chain)
+    CanAwait --> MustReply: MsgAwaitReply (at the tip if the announced tip is on the chain)
+    MustReply --> Idle: MsgRollForward / MsgRollBackward
+    CanAwait --> Failed: anything else, bad header, rollback off the chain, 10 s
+    Failed --> [*]: classified failure, reconnect after 1 s
+```
+
+- **Following** (`vibe.tools.oracle.tipmon_follow`). One follower per node,
+  `NAME=KIND:n2n:HOST:PORT`. Handshake `MsgProposeVersions` with
+  `NodeToNodeV_14` and `V_15`, the versions cardano-node 11.2.4 accepts
+  without `ExperimentalProtocolsEnabled` (`supportedNodeToNodeVersions`,
+  ouroboros-consensus-cardano `Cardano/Node.hs:322-327`;
+  `latestReleasedNodeVersion = NodeToNodeV_15`, `:349`; cardano-node
+  `Run.hs:580-590`), version data `[magic, True, 0, False]`: initiator-only
+  diffusion mode, no peer sharing, no query (`NodeToNode/Version.hs:170-190`,
+  `node-to-node-version-data-v14.cddl`). Then chain-sync as a Haskell client
+  runs it: `MsgFindIntersect [Origin]`, `MsgRequestNext`, `MsgRollForward`,
+  `MsgRollBackward`, `MsgAwaitReply` (`ChainSync/Type.hs:34-180`,
+  `Codec.hs:106-178`, `chain-sync.cddl`), with the points of
+  `MsgFindIntersect` in an indefinite-length array as the Haskell client's
+  `encodeList` writes them (`Codec.hs:204-207`), and the keep-alive client
+  (`KeepAlive/Codec.hs:37-116`), which a Haskell responder needs within 97 s.
+  Mux SDU framing per `network-mux` `Codec.hs:17-99`. The module docstring
+  cites every wire format.
+- **The followed chain.** Each `MsgRollForward` header is `[era, #6.24(header
+  bytes)]`; its hash is Blake2b-256 of those bytes, computed by the monitor
+  (cardano-ledger `Praos/BlockHeader.hs:150-172`, `TPraos/BlockHeader.hs:
+  256-284`, `Hashes.hs:121`). It must extend the chain as `validateEnvelope`
+  requires (`HeaderValidation.hs:367-395`: prev hash, block number + 1, a
+  later slot), and a `MsgRollBackward` must land on the chain. The chain keeps
+  2160 slots of headers below its head. The follower is at the node's tip
+  when the tip in the node's last message is on the followed chain; a
+  `MsgAwaitReply` counts only on that condition, since a Haskell server
+  answers it only after every header up to the tip it announced
+  (`ChainSync/Server.hs:126-142`), and one with the announced tip off the
+  chain is `syncing`, or `lagging` after 5 s. The tip is not the head: with diffusion
+  pipelining a Haskell node serves its tentative chain
+  (`ChainDB.TentativeChain`, ouroboros-consensus-diffusion
+  `NodeToNode.hs:869`) but announces its selected tip
+  (`ChainSync/Server.hs:75`), so on the devnet every new header arrived with
+  the previous block as the tip. After a disconnect the follower
+  reconnects and offers its head, points back at 1, 2, 4, 8 ... and its
+  oldest point; if the node has none of them it follows from Origin again.
+- **Agreement: exact ancestry.** Every second a round snapshots every
+  follower's head and the headers it added. Two heads agree when they are
+  the same block, one is genesis, or the one in the lower slot is an
+  ancestor of the other (walk the higher head's prev hashes down to the lower
+  slot), and their slots are at most 2160 apart. Two heads in one slot, or a
+  walk that passes the lower slot without meeting the lower head, are
+  `diverged`; on one chain but more than 2160 slots apart is
+  `slot_distance`. Every `diverged` pair carries its proof (`evidence`:
+  `same_slot`, `fork`, or `unknown` when a header on the walk never reached
+  the monitor), counted per pair and class as `diverged_evidence`. Rounds
+  see heads, so a fork that resolves between two rounds (a slot battle
+  settled in under a second) diverges no round; the summary's `forks` lists
+  every block number at which the monitor received two headers, seen by a
+  round or not. A node a few blocks behind is on its peer's chain, so a
+  burst of blocks is never a divergence (the m7.0.7 rule's one false
+  divergence in run B), and a fork (two blocks at one height, a partition)
+  is a divergence for as long as neither head is on the other's chain.
+  vibe is the node under test, so a vibe head must also be on a Haskell
+  node's followed chain within 10 s (`--grace`) of the round; until then the
+  round is `unconfirmed`. That keeps a vibe chain that extends the Haskell
+  tip with blocks no Haskell node adopts (a block they rejected, or garbage)
+  from counting as agreement, and gives a block vibe forged time to reach
+  them. Why ancestry rather than "shared prefix and tips within 2160 slots":
+  two nodes on different forks share a prefix too, so that formulation would
+  score a fork as agreement whenever the fork point is recent; Pi's
+  criterion is agreement on tip selection, which a fork is not.
+- **Fail closed.** A node the monitor cannot follow is a failure, never
+  agreement. The follower's kinds: `unreachable` (connect refused, DNS,
+  connection closed), `timeout` (no handshake, intersection or
+  `MsgRequestNext` answer in 10 s, or no keep-alive answer in 5 s: a paused
+  node), `handshake`, `protocol` (not CBOR, a message the state does not
+  allow, an SDU in the wrong direction or for a mini-protocol it does not
+  run, a message over 65535 bytes, a keep-alive cookie mismatch),
+  `invalid_header` (a header that does not extend the followed chain: its
+  prev hash, block number or slot, or an era index below its parent's, the
+  part of the hard-fork combinator's wrong-era check the monitor can make
+  without a ledger view), `rollback` (to a point not on the followed chain, or
+  below its 2160-slot window), `no_intersection`, `syncing` (not yet at the
+  node's tip) and `lagging` (behind the tip the node announced for more than
+  5 s). A failure lasts until the follower is at the node's tip again; the
+  monitor itself never stops. `missing` (the monitor fell behind) is kept.
+- **CBOR.** All of it is in `vibe.tools.oracle.tipmon_cbor` (`dumps`,
+  `loads`, `load_prefix`): a strict standard-library subset (no trailing
+  bytes, no floats, no duplicate keys, indefinite lengths only inside header
+  bytes). Elder chooses between this, the cbor2 fork's wheel in the tipmon
+  container, or running the monitor outside the container; either of the
+  other two is a swap of that one module, and its tests are written against
+  the interface and cross-checked with cbor2.
+- **The sampled rule (m7.0.7).** Nodes given as `cli` (`cardano-cli query
+  tip` on the node's socket) or `ping` (`cardano-cli ping --mode tip`) are
+  sampled and judged as before: per-node tip histories bounded to 2160
+  slots, a 10 s lookahead, fork evidence (two blocks at one height void a
+  match), vibe tips vouched for by a Haskell node. `tipmon replay` judges the
+  stored m7.0.7 samples (`results/m7.0.7/`, `samples.jsonl` lines without
+  `"format"`) with that rule. The two kinds of node cannot be mixed in one
+  run.
+- **The verdict needs vibe.** A run in which vibe produced nothing is not
+  agreement, even though nothing disagreed. The summary's `verdict` has
+  `run` (`vibe`, or `haskell-control`), `vibe_observed` (every monitored vibe
+  node reported a tip past genesis in a judged round), `vibe_agreed`,
+  `control_agreed`, `watchdog_ok`, `ok`, and `reasons` (one line per failed
+  condition, empty when `ok`). For a normal run, `ok` needs a monitored vibe
+  node, a Haskell node to compare it with, `vibe_observed` and every vibe
+  round agreed, besides the control and the watchdog. A run with no vibe
+  node in `TIPMON_NODES`, or one whose vibe only ever reported genesis
+  (genesis is on every chain), fails closed. A Haskell-only run is judged
+  without vibe only when it says so: `--haskell-control` (for the service,
+  `TIPMON_ARGS=--haskell-control`; for a replay, the same flag). Its verdict
+  is labelled `run: haskell-control`, its `vibe_*` fields are `null`, and it
+  is ok when the two Haskell nodes agreed and no watchdog tripped. In both
+  kinds of run every Haskell node must also report a tip past genesis (two
+  nodes still at genesis agree with each other). A control run refuses a
+  vibe node. The exit status of `tipmon run` and `tipmon replay` follows
+  `ok`.
+- **Stall watchdog.** Per node, a port of cardano-testnet's
+  `chainStallWatchdog` (`vendor/cardano-node/cardano-testnet/src/Testnet/ChainWatchdog.hs:93-169`),
+  fed by each round's followed head. The horizon is `chainForecastHorizon`:
+  `ceiling (3k / f)` slots times the slot length (`:63-70`). The trip
+  threshold is `chainStallTimeoutFromHorizon`, `max 60 (2 x horizon)` seconds
+  (`:75-76`). The clock restarts only when the block number changes; failures
+  keep it running. The genesis is read from `/env/shelley-genesis.json`.
+  `create-env` sets k = 5
+  (`cardano-testnet/src/Testnet/Components/Configuration.hs:138-142`). With
+  f = 0.05 and 0.1 s slots the horizon is 300 slots, 30 s, so a trip needs
+  60 s without a new block. `python -m vibe.tools.oracle.tipmon horizon
+  --genesis ...` prints the numbers.
+- **What the horizon means here.** A node that has seen no new block for
+  longer than the horizon can never forge again: its leadership checks fail
+  with `TraceNoLedgerView`. With k = 5, a node cut off with only its own third
+  of the stake can go quiet for 30 s by chance and stop for good. That
+  happened in the first partition shakedown, and the watchdog reported it.
+  Freezing forging for longer than 30 s ends the devnet's chain, so `freeze`
+  must be the last phase of a run.
+- **Output.** The `tipmon` volume holds `samples.jsonl` (one line per round:
+  each node's head or failure, and under the ancestry rule `"format": 2` and
+  the round's new headers, so `tipmon replay` rebuilds the same chains) and
+  `summary.json`, rewritten every minute. Per pair, per class (`vibe`,
+  `control`) and per hour it gives rounds, agreed, ratio, max slot distance
+  and failures by kind; it lists the divergence spans and the watchdog
+  trips. Summary `format` 2 adds `rule` and each node's `head_moves`
+  (rounds whose head advanced one block, several at once, or switched
+  forks). `tipmon replay --samples ... --since T --until T` recomputes it for
+  any time range, with the rule of the samples. `tipmon follow --record DIR`
+  follows nodes for a while and writes each one's SDU transcript (both
+  directions, no addresses); the recorded-bytes tests replay such transcripts
+  (`tests/conformance/tipmon/recorded/`, `scripts/tipmon-capture.sh`).
+
+The monitor reaches each node it follows over a network of its own
+(`tipmon-<service>` in `docker-compose.yml`), besides the default network
+the nodes share. `scripts/tipmon-check.sh` runs the monitor through phases on
+one devnet: `control`, `partition` (haskell-node-2 leaves the default
+network for a while, an approximation of the m7.0.12 netem partition; the
+monitor keeps following it on its own network and sees both sides' forks),
+`stop-vibe` and `freeze` (both Haskell nodes paused until the watchdog must
+trip). It ends with `acceptance.json`, the m7.0.7b checks of each phase that
+ran:
+
+- `control`: no false divergence. Every control round that did not agree is
+  `diverged` with a proof of two chains (`same_slot` or `fork`, a real fork
+  such as a slot battle; the recorded capture had one in 120 s), none is
+  unproven or another failure, and no fork span lasts over
+  `SHORT_FORK_SECONDS` (30). `strict` says whether every control round
+  agreed. The head moves show the block bursts.
+- `short-fork/<phase>` (control, partition): the forks the monitor received
+  and whether a round reported one as proven divergence; "not observed" when
+  no fork happened, since a slot battle cannot be forced.
+- `partition`: diverged control rounds while haskell-node-2 was cut off, and
+  whether it healed.
+- `stop-vibe`: vibe agreed in some round before the stop, and from 10 s after
+  it no vibe round agreed and its failures are `unreachable` or `timeout`.
+- `freeze`: the watchdog tripped.
+
+```bash
+infra/devnet/devnet-run --purpose "tipmon control, stop vibe, freeze" --duration 2h20m \
+    -- infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze
+infra/devnet/devnet-run --purpose "tipmon partition" --duration 20m \
+    -- env PARTITION_SECONDS=25 infra/devnet/scripts/tipmon-check.sh partition
+```
+
+To do both in one hold of the lock, each on a fresh devnet, give the first
+invocation `TIPMON_SUFFIX`. It then runs on the compose project
+`<project>-<suffix>` and takes that project down, volumes included, when it
+ends, so the second starts from a new genesis:
+
+```bash
+infra/devnet/devnet-run --purpose "tipmon partition, then control, stop vibe, freeze" \
+    --duration 2h40m -- sh -c 'TIPMON_SUFFIX=p PARTITION_SECONDS=25 \
+        infra/devnet/scripts/tipmon-check.sh partition; \
+        infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze'
+```
+
+A partition longer than about k = 5 blocks on each side cannot heal, because
+neither node may roll back more than k blocks. It then stays a divergence
+for the rest of the run.
+
+Each phase's summary (`phase-<name>.summary.json`), the whole run's summary,
+the phase timestamps (`events.json`) and `acceptance.json` are written to
+`$VIBE_DEVNET_DIR/logs/<project>.tipmon/`. During the run the script copies
+`samples.jsonl` and `summary.json` there every minute and appends each phase
+boundary to `events.tsv` as it happens. A run that is cut short (if the
+connection to the devnet host drops, `devnet-run`'s teardown ends it) keeps
+its data up to the last copy, and `tipmon replay` can still score the phases
+it completed. `scripts/memsoak.sh` runs the monitor for the whole soak and
+puts its result in the soak report (`tip_agreement`). The recorded results
+of the sampled rule are in `results/m7.0.7/`; the follower's recorded node
+exchanges are in `tests/conformance/tipmon/recorded/transcripts/`.
 
 ## Kill cycles (`killcycle.sh`)
 
@@ -317,7 +914,7 @@ the image builds and the warm-up. Ask `devnet-run` for `--duration 4h`.
 
 | Path | What it is |
 |---|---|
-| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `vibe-uv-standin` (profile `standin`, the `uv run` wrapper shape for the memory sampler's proof), `vibe-relay` (profile `vibe-relay`, the keyless vibe-node for the kill cycles), `probe` (profile `probe`) |
+| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `vibe-uv-standin` (profile `standin`, the `uv run` wrapper shape for the memory sampler's proof; a keyless relay on port 3001), `tipmon` (profile `monitor`, the tip monitor), `vibe-relay` (profile `vibe-relay`, the keyless vibe-node for the kill cycles), `probe` (profile `probe`) |
 | `Dockerfile.init` | the toolbox image plus `python3`, for `init_env.py` and the probe |
 | `Dockerfile.vibe-node` | the vibe-node image (pinned base images; the entrypoint runs the venv's python directly) and the `devnet-tests` stage |
 | `devnet-run`, `lib/host-run.sh` | the lock wrapper (local half and host half) |
@@ -327,9 +924,13 @@ the image builds and the warm-up. Ask `devnet-run` for `--duration 4h`.
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
 | `scripts/probe_tip.py` | a stdlib N2N client that prints each node's tip (chain-sync `FindIntersect`) |
 | `scripts/killcycle.sh` | the M7.2.6 kill cycles (`vibe.tools.devnet.killcycle` on the host, `vibe.tools.devnet.killcheck` in the vibe image) |
-| `scripts/run_devnet_tests.sh` | runs `tests/integration/devnet` against `haskell-node-1` |
-| `scripts/memsoak.sh` | memory soak with the m7.0.13 sampler (`vibe.tools.oracle.memsampler`, run on the host); see `docs/development/preview-sync-benchmark.md` |
-| `scripts/monitor-tips.py` | the old tip monitor; replaced by the oracle tip monitor (m7.0.7) |
+| `scripts/run_devnet_tests.sh` | runs `tests/integration/devnet` against `haskell-node-1`, sampling its query answers into the dump volume |
+| `scripts/run_f_one.sh` | the M7.3.6 check on an `activeSlotsCoeff = 1` devnet with vibe-node as pool 3 |
+| `scripts/sample_haskell_queries.sh` | one sample of `query tip`, `protocol-state` and `era-history`, run inside `haskell-node-1` |
+| `scripts/memsoak.sh` | memory soak with the m7.0.13 sampler (`vibe.tools.oracle.memsampler`, run on the host) and the tip monitor; see `docs/development/preview-sync-benchmark.md` |
+| `scripts/tipmon-check.sh` | the tip monitor's verification phases (control, partition, stop-vibe, freeze) and the m7.0.7b acceptance checks |
+| `scripts/tipmon-capture.sh` | records the chain-sync follower's transcripts from the devnet's nodes and smokes the monitor (m7.0.7b) |
+| `results/m7.0.7/` | recorded tip-monitor summaries from the devnet (no host details) |
 
 ## Troubleshooting
 
@@ -339,5 +940,8 @@ the image builds and the warm-up. Ask `devnet-run` for `--duration 4h`.
 - **No blocks.** The genesis `systemStart` is a few seconds after generation,
   and nodes forge from then on. At the default active slot coefficient of 0.05,
   with two of three pools running, expect a block about every 3 s.
+- **The chain stops at some slot and the logs show `Forge.Loop.NoLedgerView`.**
+  No block was forged for 3k/f slots (the forecast horizon); see Profiles.
+  Start again (`down -v`).
 - **`devnet-run` waits.** Another run holds the lock; its `HOLDER` line says
   whose run it is and how long it expects to take.

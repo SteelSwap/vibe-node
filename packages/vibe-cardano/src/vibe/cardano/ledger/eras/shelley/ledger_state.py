@@ -36,7 +36,7 @@ Forward references (not on ``main`` yet; named in annotations only, never import
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.ledger.core.state.chain_account import ChainAccountState
 from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
@@ -45,7 +45,9 @@ from vibe.cardano.ledger.core.state.utxo import UTxO
 
 if TYPE_CHECKING:
     from vibe.cardano.ledger.core.state.cert_state import Obligations
+    from vibe.cardano.ledger.core.state.governance import FuturePParams
     from vibe.cardano.ledger.eras.conway.governance.state import ConwayGovState
+    from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
 
 __haskell_api__ = "Cardano.Ledger.Shelley.LedgerState"
 
@@ -194,3 +196,86 @@ def pot_equals_obligation(cert_state: ConwayCertState, utxo_state: UTxOState) ->
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:664-671).
     """
     return total_obligation(cert_state, utxo_state.utxos_gov_state) == utxo_state.utxos_deposited
+
+
+def cur_pparams_epoch_state(es: EpochState) -> ConwayPParams:
+    """The protocol parameters in force: ``curPParamsEpochStateL``.
+
+    ``epochStateGovStateL . curPParamsGovStateL``: the gov state's
+    ``cgsCurPParams``. Consensus reads it for the ledger view (``getPParams``)
+    and the ledger forecast reads it for the chain checks (``mkBabbageForecast``).
+
+    Haskell: Cardano.Ledger.Shelley.LedgerState.Types.curPParamsEpochStateL
+    (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:613-614).
+    """
+    return _gov_state_pparams(es.es_l_state.ls_utxo_state.utxos_gov_state)[0]
+
+
+def future_pparams_epoch_state(es: EpochState) -> FuturePParams:
+    """Next epoch's protocol parameters: ``futurePParamsEpochStateL``.
+
+    Haskell: Cardano.Ledger.Shelley.LedgerState.Types.futurePParamsEpochStateL
+    (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:619-620).
+    """
+    return _gov_state_pparams(es.es_l_state.ls_utxo_state.utxos_gov_state)[1]
+
+
+_pparams_cache: tuple[bytes, tuple[Any, Any]] | None = None
+
+
+def _gov_state_pparams(gov: Any) -> tuple[ConwayPParams, FuturePParams]:
+    """``cgsCurPParams`` and ``cgsFuturePParams`` of a Conway gov state, however it is held.
+
+    A typed ``ConwayGovState`` answers directly. The ``NewEpochState`` codec
+    still keeps the gov state undecoded (``UndecodedGovState``, or
+    ``StoredPulserGovState`` when the pulser went to the state store) until
+    m7.4.3's typed hook lands in it, so for those the 7-field
+    ``decodeRecordNamedT "ConwayGovState"`` record
+    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:341-356)
+    is read read-only: proposals, committee and constitution skipped whole, then
+    ``cgsCurPParams`` with the ledger's ``ConwayPParams`` decoder, ``cgsPrevPParams``
+    skipped, ``cgsFuturePParams`` with ``decode_future_pparams`` (Elder's route (b)
+    of 2026-12-23, first written for the HFC transition check in plan module
+    3.12). The term was accepted by the snapshot load, so the projection gives
+    the parameters Haskell reads. The last answer is cached: the forecast and
+    every summary ask for it.
+    """
+    global _pparams_cache
+    if hasattr(gov, "cgs_cur_pparams"):
+        return gov.cgs_cur_pparams, gov.cgs_future_pparams
+    from vibe.cardano.binary.decoder import VersionedDecoder, decode_full, enforce_size
+    from vibe.cardano.ledger.core.state.governance import decode_future_pparams
+    from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY, UndecodedGovState
+    from vibe.cardano.ledger.state_store.snapshots import StoredPulserGovState
+
+    if isinstance(gov, UndecodedGovState):
+        raw, whole = gov.raw, True
+    elif isinstance(gov, StoredPulserGovState):
+        raw, whole = gov.head, False  # the record header and its first six fields
+    else:
+        raise TypeError(f"not a Conway gov state: {type(gov).__name__}")
+    if _pparams_cache is not None and _pparams_cache[0] is raw:
+        return _pparams_cache[1]
+
+    def dec_pp(d: Any) -> ConwayPParams:
+        _, term = d.with_slice(lambda d: d.skip_term())
+        return ConwayPParams.from_cbor(bytes(term), d.version)
+
+    def body(d: Any) -> tuple[ConwayPParams, FuturePParams]:
+        enforce_size(d, "ConwayGovState", 7)
+        for _ in range(3):  # proposals, committee, constitution
+            d.skip_term()
+        cur = dec_pp(d)
+        d.skip_term()  # prevPParams
+        future = decode_future_pparams(d, dec_pp)
+        if whole:
+            d.skip_term()  # the DRep pulsing state
+        return cur, future
+
+    if whole:
+        out = decode_full(CONWAY.version, "ConwayGovState", body, raw)
+    else:
+        out = body(VersionedDecoder(raw, CONWAY.version))
+    _pparams_cache = (raw, out)
+    return out

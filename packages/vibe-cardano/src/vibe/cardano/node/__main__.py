@@ -273,6 +273,7 @@ def runtime_config(nc: NodeConfiguration, files: Any, params: Any = None) -> Nod
         slots_per_kes_period=slots_per_kes_period,
         initial_pool_stakes=initial_pool_stakes(files.shelley_json),
         cardano_protocol_params=params,
+        peer_sharing=nc.peer_sharing,
     )
 
 

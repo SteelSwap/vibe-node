@@ -166,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
         "slot_length": sg["slotLength"],
         "active_slots_coeff": sg["activeSlotsCoeff"],
         "system_start": sg["systemStart"],
+        "security_param": sg["securityParam"],
         "genesis_protocol_version": sg["protocolParams"]["protocolVersion"],
         "expected_header_protocol_version": EXPECTED_HEADER_PV[args.profile],
     }

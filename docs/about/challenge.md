@@ -53,19 +53,19 @@ Posted **2026-03-14 01:57 UTC**: <https://x.com/Quantumplation/status/2032637257
 | 2026-05-14 | **How to claim:** email Pi's first name at sundae.fi with subject "Vibe-node bounty claim" and a link to the git repository. | [post](https://x.com/Quantumplation/status/2055051989659038174) |
 | 2026-05-15 | Include instructions for running a **private testnet with 2 Haskell nodes plus your node**, and make sure it actually connects to them. | [post](https://x.com/Quantumplation/status/2055121276646154294) |
 | 2026-05-17 | Evaluation is pinned to an **exact commit hash**. | [post](https://x.com/Quantumplation/status/2056026622508011956) |
-| 2026-05-18 | First official evaluation: the entry Dugite **failed** and is disqualified from all future submissions. | [post](https://x.com/Quantumplation/status/2056426975850365346), [write-up](https://www.314pool.com/post/dugite-bounty) |
+| 2026-05-18 | First official evaluation: the first entry evaluated **failed** and is disqualified from all future submissions. | [post](https://x.com/Quantumplation/status/2056426975850365346), [write-up](https://www.314pool.com/post/dugite-bounty) |
 
 ## Current rules (as of 2026-12-20)
 
 - **Prize:** a **$20k** pool ("unless I missed someone!", per Pi's 2026-05-18 write-up), plus his campaign for retroactive treasury funding. Pi's own $5k goes only to the first successful claimant.
-- **Deadline:** before Amaru or Dingo claim mainnet readiness, or one year from 2026-03-14, **whichever is later**, so no earlier than about **2027-03-14**.
+- **Deadline:** before the alternative node efforts named in the challenge text claim mainnet readiness, or one year from 2026-03-14, **whichever is later**, so no earlier than about **2027-03-14**.
 - **One shot:** each person gets **one** submission. A failed evaluation disqualifies the entry permanently.
 - **Evaluation:** after a claim, a 1-month grace period, then 5 days of testing against a pinned commit.
 - **Pass/fail test** (from the write-up): Pi must be unable to find any of
     - a transaction accepted by the alternate node and rejected by the Haskell node, or vice versa;
     - a block accepted or forged by the alternate node and rejected by the Haskell node, or vice versa;
     - a sequence of blocks after which the two nodes disagree on the consensus tip.
-- **How Dugite failed:** Pi shortened a vkey witness signature by one byte. Dugite accepted the transaction over N2C tx-submission and forged a block containing it, and the Haskell nodes rejected that block. Pi reports finding "many more" wire-format and ledger-state deviations, which he is keeping private for future evaluations.
+- **How the first evaluated entry failed:** Pi shortened a vkey witness signature by one byte. The entry accepted the transaction over N2C tx-submission and forged a block containing it, and the Haskell nodes rejected that block. Pi reports finding "many more" wire-format and ledger-state deviations, which he is keeping private for future evaluations.
 
 ## Acceptance criteria, in our words
 

@@ -38,9 +38,10 @@ with :data:`DEFAULT_PERAS_STATE_CBOR`.
 because ``ExtLedgerCfg`` *is* a ``TopLevelConfig`` and the plan has no
 separate contract path for those Haskell modules.
 
-Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.13
-(type, tick and apply; m7.3.13-hfc-apply-ext-ledger) and 3.14 (disk codec;
-m7.3.14-snapshot-header-state). 3.13 makes no call-site edits; the block path
+Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.13,
+in parts: 3.13a (m7.3.13a-hfc-wrong-era) the ``PerasState`` codec, 3.13b
+(m7.3.13-hfc-apply-ext-ledger) tick, apply and the ``ExtLedgerState`` codec;
+and 3.14 (disk codec; m7.3.14-snapshot-header-state). 3.13 makes no call-site edits; the block path
 goes live only through plan module 6.9 at checkpoint C2 (§2.4, §4.4).
 """
 
@@ -49,8 +50,9 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.consensus.header_validation import (
     AnnTip,
     HeaderError,
@@ -59,12 +61,18 @@ from vibe.cardano.consensus.header_validation import (
 )
 from vibe.cardano.serialization.cardano_block import CardanoBlock
 
+if TYPE_CHECKING:
+    # Type-only: consensus.hardfork.combinator.ledger imports this module.
+    from vibe.cardano.consensus.hardfork.combinator.protocol import HardForkLedgerView
+    from vibe.cardano.consensus.hardfork.combinator.state import HardForkChainDepState
+
 __haskell_api__ = "Ouroboros.Consensus.Ledger.Extended"
 
 # --- Consumed contract types -------------------------------------------------
-# Defined once by their owners (plan §2.2); typing.Any until those merge.
-type ChainDepState = Any  # HardForkChainDepState (combinator.state)
-type LedgerView = Any  # HardForkLedgerView (combinator.protocol)
+# Defined once by their owners (plan §2.2): ``ChainDepState (BlockProtocol blk)``
+# and ``LedgerView (BlockProtocol blk)`` of the hard fork block (m7.3.12, m7.3.11a).
+type ChainDepState = HardForkChainDepState
+type LedgerView = HardForkLedgerView
 
 __all__ = [
     "DEFAULT_PERAS_STATE",
@@ -80,6 +88,7 @@ __all__ = [
     "LedgerResult",
     "PerasEpochContextNotFoundForRound",
     "PerasEpochContextResolver",
+    "PerasEnabledNotSupported",
     "PerasEpochContextResolverError",
     "PerasState",
     "TickedExtLedgerState",
@@ -89,9 +98,11 @@ __all__ = [
     "decode_disk_ext_ledger_state",
     "decode_ext_ledger_state",
     "decode_peras_state",
+    "decode_peras_state_from",
     "encode_disk_ext_ledger_state",
     "encode_ext_ledger_state",
     "encode_peras_state",
+    "encode_peras_state_into",
     "reapply_block",
     "tick_then_apply",
     "tick_then_reapply",
@@ -224,6 +235,18 @@ is ``[1, curr, prev]`` (Peras/Context.hs:297-301); ``NoPerasEnabled`` and
 (Peras/Params.hs:248-251, Util/CBOR.hs:350-351). Every Cardano
 ``ExtLedgerState_*`` golden ends with these six bytes.
 """
+
+
+class PerasEnabledNotSupported(NotImplementedError):
+    """A ``PerasEnabled`` epoch context: Peras is NEW (plan §7.2), so vibe has no type for it.
+
+    No era of node 11.2.4's Cardano chains enables Peras, and every
+    ``ExtLedgerState_*`` golden (Dijkstra included) holds ``NoPerasEnabled``
+    contexts. Not a validity verdict.
+    """
+
+    def __init__(self, what: str) -> None:
+        super().__init__(f"{what}: PerasEnabled epoch contexts are NEW (Peras, plan §7.2)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -412,17 +435,153 @@ def tick_then_reapply[L](
 # ---------------------------------------------------------------------------
 
 
+def _encode_resolver_into(
+    buf: bytearray, r: PerasEpochContextResolver | PerasEpochContextResolverError
+) -> None:
+    """``toCBOR`` of ``PerasEpochContextResolver`` (Peras/Context.hs:290-301).
+
+    ``PerasEpochContextResolverError reason`` is ``[0, bytes]`` with the reason
+    packed by ``Data.ByteString.Char8.pack`` (each character truncated to its
+    low 8 bits); the window is ``[1, curr, prev]``, each ``NoPerasEnabled`` the
+    empty list (``encodeMaybe Nothing``, Peras/Params.hs:248-251).
+    """
+    from vibe.cardano.consensus.hardfork.history.era_params import _serialise
+
+    if isinstance(r, PerasEpochContextResolverError):
+        reason = bytes(ord(ch) & 0xFF for ch in r.reason)
+
+        def enc_error(e) -> None:  # noqa: ANN001
+            e.encode_list_len(2)
+            e.encode_word(0)
+            e.encode_bytes(reason)
+
+        buf += _serialise(enc_error)
+        return
+    if r.current is not None or r.previous is not None:
+        raise PerasEnabledNotSupported("encode PerasEpochContextResolver")
+
+    def enc_window(e) -> None:  # noqa: ANN001
+        e.encode_list_len(3)
+        e.encode_word(1)
+        e.encode_list_len(0)
+        e.encode_list_len(0)
+
+    buf += _serialise(enc_window)
+
+
+def encode_peras_state_into(buf: bytearray, st: PerasState) -> None:
+    """``encodePerasState`` into ``buf``: ``[resolver, encodeStrictMaybe round]``.
+
+    The latest certificate round is ``StrictMaybe PerasRoundNo``: ``[]`` for
+    ``SNothing``, ``[word64]`` for ``SJust`` (``encodeStrictMaybe toCBOR``,
+    Util/CBOR.hs:350-351; ``PerasRoundNo`` is a ``Word64`` newtype,
+    Peras/Types.hs:72-80).
+
+    Haskell: ``encodePerasState`` (Ledger/Peras.hs:76-88).
+    """
+    from vibe.cardano.consensus.hardfork.history.era_params import _serialise
+
+    buf += _serialise(lambda e: e.encode_list_len(2))
+    _encode_resolver_into(buf, st.peras_epoch_context_resolver)
+    rnd = st.latest_peras_cert_on_chain_round
+    if rnd is None:
+        buf += _serialise(lambda e: e.encode_list_len(0))
+        return
+    if not 0 <= rnd < 1 << 64:
+        raise ValueError(f"PerasRoundNo {rnd} is not a Word64")
+
+    def enc_round(e) -> None:  # noqa: ANN001
+        e.encode_list_len(1)
+        e.encode_word64(rnd)
+
+    buf += _serialise(enc_round)
+
+
 def encode_peras_state(st: PerasState) -> bytes:
-    """``encodePerasState``: ``[resolver, maybe latest round]`` (Ledger/Peras.hs:76-88)."""
-    raise NotImplementedError("encode_peras_state lands in m7.3.13-hfc-apply-ext-ledger")
+    """``encodePerasState``: ``[resolver, maybe latest round]`` (Ledger/Peras.hs:76-88).
+
+    :data:`DEFAULT_PERAS_STATE` encodes to :data:`DEFAULT_PERAS_STATE_CBOR`.
+    """
+    buf = bytearray()
+    encode_peras_state_into(buf, st)
+    return bytes(buf)
+
+
+def _decode_cardano_binary_maybe[A](d: Decoder, decode_a: Callable[[Decoder], A]) -> A | None:
+    """cardano-binary ``decodeMaybe``: a list of 0 is ``Nothing``, of 1 ``Just``, else
+    ``DecoderErrorUnknownTag "Maybe"`` (consensus imports it from ``Cardano.Binary``,
+    Util/CBOR.hs:37).
+    """
+    from vibe.cardano.binary.decoding import DecoderErrorUnknownTag
+
+    n = d.decode_list_len()
+    if n == 0:
+        return None
+    if n == 1:
+        return decode_a(d)
+    raise DecoderErrorUnknownTag("Maybe", n)
+
+
+def _decode_peras_enabled_context(d: Decoder) -> None:
+    """``fromCBOR`` of ``PerasEnabled (BoundedPerasEpochContext blk)``: ``Maybe`` via the newtype.
+
+    ``NoPerasEnabled`` (``[]``) is the only value of the eras 11.2.4 runs;
+    ``PerasEnabled`` contexts raise :class:`PerasEnabledNotSupported`.
+    """
+
+    def enabled(_d: Decoder) -> None:
+        raise PerasEnabledNotSupported("decode BoundedPerasEpochContext")
+
+    _decode_cardano_binary_maybe(d, enabled)
+
+
+def _decode_resolver_from(
+    d: Decoder,
+) -> PerasEpochContextResolver | PerasEpochContextResolverError:
+    """``fromCBOR`` of ``PerasEpochContextResolver`` (Peras/Context.hs:264-288).
+
+    ``decodeListLen``, a ``Word8`` tag, then ``(2, 0)`` an error with its reason
+    (``Char8.unpack`` of a byte string: one character per byte) or ``(3, 1)``
+    the two-epoch window; any other pair fails with ``PerasEpochContextResolver:
+    unexpected list length and tag: (len,tag)``.
+    """
+    n = d.decode_list_len()
+    tag = d.decode_word8()
+    if (n, tag) == (2, 0):
+        return PerasEpochContextResolverError(d.decode_bytes().decode("latin-1"))
+    if (n, tag) == (3, 1):
+        _decode_peras_enabled_context(d)
+        _decode_peras_enabled_context(d)
+        return PerasEpochContextResolver(None, None)
+    d.fail(f"PerasEpochContextResolver: unexpected list length and tag: ({n},{tag})")
+
+
+def decode_peras_state_from(d: Decoder) -> PerasState:
+    """``decodePerasState`` from ``d`` (for the ``ExtLedgerState`` codec, which embeds it).
+
+    ``decodeListLenOf 2``, the resolver, then ``decodeStrictMaybe fromCBOR`` of
+    the round (cardano-binary ``decodeMaybe``: a list of 0 or 1, else
+    ``DecoderErrorUnknownTag "Maybe"``; the round a ``Word64``).
+
+    Haskell: ``decodePerasState`` (Ledger/Peras.hs:90-101).
+    """
+    d.decode_list_len_of(2)
+    resolver = _decode_resolver_from(d)
+    rnd = _decode_cardano_binary_maybe(d, lambda d_: d_.decode_word64())
+    return PerasState(resolver, rnd)
 
 
 def decode_peras_state(data: bytes) -> PerasState:
-    """``decodePerasState``: exactly 2 items (``decodeListLenOf 2``) (Ledger/Peras.hs:90-101).
+    """``decodePerasState`` over all of ``data`` (Ledger/Peras.hs:90-101).
 
-    A resolver holding ``PerasEnabled`` contexts fails loudly (Peras is NEW).
+    A resolver holding ``PerasEnabled`` contexts raises
+    :class:`PerasEnabledNotSupported` (Peras is NEW); trailing bytes are
+    ``DecoderErrorLeftover``.
     """
-    raise NotImplementedError("decode_peras_state lands in m7.3.13-hfc-apply-ext-ledger")
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.binary.decoding import Version
+
+    return decode_full(Version(2), "PerasState", decode_peras_state_from, data)
 
 
 def encode_ext_ledger_state[L](

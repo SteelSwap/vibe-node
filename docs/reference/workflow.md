@@ -69,13 +69,17 @@ Co-Authored-By: Claude Opus 4.6 (1M context) <noreply@anthropic.com>
 
 ## PR Workflow
 
-PRs are opened for Elder Millenial to review before merging to main:
+PRs are opened for Elder Millenial to review before merging to main. Each module gets its own branch and commits, but modules land together in one integration PR per lane group per wave:
 
-1. Agent Millenial creates a branch and implements the work
-2. Agent Millenial opens a PR with a summary of changes
-3. Elder Millenial reviews — approves, requests changes, or discusses
-4. On approval, merge to main
-5. Update Plane issues and roadmap docs
+1. Agent Millenial creates one branch per module and implements the work there
+2. Finished module branches are merged locally into one integration branch (merge commits, no squash, no rebase), named from the wave and lane labels, for example `m7-wave-d-s1-s3-s5`
+3. `origin/main` is merged into the integration branch and the full test suite runs once
+4. Agent Millenial opens one PR that lists each module, its Plane card and its status file
+5. Elder Millenial reviews — approves, requests changes, or discusses
+6. On approval, Elder Millenial merges to main
+7. Update Plane issues and roadmap docs
+
+A module that must land alone, such as an urgent fix, can still get its own PR. Files are never copied between worktrees.
 
 ## Vendored Haskell sources and version tracking
 
@@ -92,10 +96,13 @@ The Haskell node is the oracle, so its sources are vendored as git submodules un
 | `vendor/cardano-base-leios` (shallow) | `cardano-crypto-leios-0.3.0.0` @242f1ebde40b | cardano-crypto-leios 0.3.0.0 |
 | `vendor/plutus` | `1.71.0.0` @261766ad1d58 | plutus-core 1.71.0.0, plutus-ledger-api 1.71.0.0 |
 | `vendor/formal-ledger-specs` | `master` @15b60af624de | (no releases) |
+| `vendor/typed-protocols` | @4493962e3f79 (no tag) | typed-protocols 1.2.2.0 |
 
 **Why two cardano-ledger checkouts.** The node takes each ledger package from CHaP, and CHaP mixes patch branches. No single cardano-ledger commit contains both `cardano-ledger-conway` 1.24.0.2 and `cardano-protocol` 0.2.0.3, and the two differ in behaviour. Below protocol version 12, the 0.2.0.3 Praos header decoders do not enforce list length. So read `libs/cardano-protocol` only from `vendor/cardano-ledger-protocol`, and everything else from `vendor/cardano-ledger`.
 
 **Why two cardano-base checkouts.** The same holds for cardano-base. `cardano-ledger-core` 1.23.0.0 needs `cardano-crypto-leios` ^>=0.3, because `Cardano.Ledger.State.LeiosCommittee` re-exports its `LeiosCommittee` and `LeiosSeat`, and every stake snapshot in the ledger state encodes one (`ssLeiosCommittee`, `libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:427`). The commit the release notes link for `cardano-crypto-class` 2.6.0.1 carries `cardano-crypto-leios` 0.2.0.0, which has no `LeiosSeat`. The `cardano-crypto-leios-0.3.0.0` tag carries `cardano-crypto-class` 2.6.0.0. So read `cardano-crypto-leios` only from `vendor/cardano-base-leios`, and everything else from `vendor/cardano-base`. The second checkout is marked `shallow = true` in `.gitmodules`, so `git submodule update --init vendor/cardano-base-leios` makes a shallow clone (about 4 MB); add `--depth 1` to fetch only the pinned commit (about 1 MB). CI's `actions/checkout` with `submodules: recursive` fetches it too, so the Leios records in `test_state_contract_layout.py` are checked on every PR.
+
+**Why typed-protocols.** The mini-protocol drivers (`Network.TypedProtocol.Peer`, `.Driver`, `.Codec`) live in typed-protocols, not ouroboros-network, so the pipelining rules (`Outstanding pl ~ Z` on `Yield`, `Await` and `Done`) and the pipelined receiver's timers can only be read there. It is a read-only reference, like the others. The 11.2.4 freeze (`infra/ledger-oracle/cabal.project.freeze`) takes typed-protocols 1.2.2.0 from Hackage, not CHaP, and that version has no git tag: the pin is the commit that sets 1.2.2.0, whose `typed-protocols/` tree matches the Hackage 1.2.2.0 sdist.
 
 **How the pins are found.** cardano-node's `cabal.project` has no `source-repository-package` stanzas; every dependency comes from CHaP at the release's `index-state`. Take each package version from the "Package changelogs" table in the release notes, find the upstream tag for it, and check the `.cabal` file's `version:` at that commit.
 

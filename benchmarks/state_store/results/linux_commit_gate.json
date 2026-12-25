@@ -1,0 +1,4932 @@
+{
+ "benchmark": "M7.4.4c follow-up: durable-commit latency gate (benchmarks/state_store/linux/commit_gate.py)",
+ "machine": {
+  "python": "3.14.11",
+  "implementation": "CPython",
+  "sqlite": "3.46.1"
+ },
+ "measured_in": "Linux container, 6 GB cgroup limit (no swap), Docker volume",
+ "code": "ba9e2038 (the store at c9684e59, the 4.4c memory/crash review's head; the probe)",
+ "units": "seconds; MiB (absolute readings)",
+ "profiles": {
+  "mainnet": {
+   "txs": 30,
+   "instant": 100,
+   "withdrawals": 10,
+   "delegations": 0.1
+  },
+  "full": {
+   "txs": 300,
+   "instant": 600,
+   "withdrawals": 40,
+   "delegations": 1.0
+  }
+ },
+ "profile_sources": {
+  "mainnet": "30 tx/block: the densest mainnet epoch's average (epoch 525, 624,145 transactions, about 21,000 blocks per epoch; the epochs 523-622 average is 201,719 transactions per epoch, about 9.6 per block): cardano.org/insights/transactions. 2 TxIns deleted and 2 TxOuts inserted per transaction (the task's figure). Account churn: the stake-snapshot benchmark's blocks (100 instant-stake changes, 10 withdrawals, one delegation in ten blocks), above what 30 transactions touch.",
+  "full": "a block at mainnet's maxBlockBodySize (90,112 bytes) of about 300 small transactions (about 300 bytes each): 600 + 600 UTxO changes, 600 instant-stake changes, 40 withdrawals, one delegation per block."
+ },
+ "utxo_rows_per_account": 8.462,
+ "rows": [
+  {
+   "accounts_requested": 5200000,
+   "phase": "gen",
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "load_seconds": 61.8,
+   "utxo_seconds": 115.8,
+   "utxo_pages": 2070025,
+   "db_file_mib": 9354.5,
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "cold",
+   "profile": "mainnet",
+   "per_block": {
+    "txs": 30,
+    "instant": 100,
+    "withdrawals": 10,
+    "delegations": 0.1
+   },
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "db_file_mib": 9354.6,
+   "warm_up": null,
+   "refills": 0,
+   "refill_seconds": null,
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 300,
+     "utxo_deleted": 60,
+     "utxo_inserted": 60,
+     "instant_stake_changes": 100,
+     "withdrawals": 10,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 150,
+      "p50": 0.0369,
+      "p95": 0.0756,
+      "p99": 0.079,
+      "max": 0.079,
+      "mean": 0.0439
+     },
+     "off_seconds": {
+      "n": 150,
+      "p50": 0.0357,
+      "p95": 0.0454,
+      "p99": 0.053,
+      "max": 0.0624,
+      "mean": 0.0367
+     },
+     "off_fdatasync_seconds": {
+      "n": 150,
+      "p50": 0.0004,
+      "p95": 0.0352,
+      "p99": 0.0381,
+      "max": 0.0388,
+      "mean": 0.0072
+     },
+     "fsync_share": {
+      "n": 150,
+      "p50": 0.0112,
+      "p95": 0.4887,
+      "p99": 0.5128,
+      "max": 0.5138,
+      "mean": 0.1045
+     },
+     "wal_mib_after": {
+      "n": 300,
+      "p50": 4.7,
+      "p95": 4.7,
+      "p99": 4.7,
+      "max": 4.7,
+      "mean": 4.662
+     },
+     "memory_current_mib_after": {
+      "n": 300,
+      "p50": 394.8,
+      "p95": 585.3,
+      "p99": 601.6,
+      "max": 606.1,
+      "mean": 387.6683
+     },
+     "during_flushes": {
+      "samples": 2164,
+      "peak": {
+       "memory.current": 606.1,
+       "anon": 106.4,
+       "file": 475.3,
+       "file_dirty": 5.5,
+       "file_writeback": 0.9,
+       "inactive_file": 475.3,
+       "active_file": 0.0,
+       "RssAnon": 106.1,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 4.7
+      },
+      "mean": {
+       "memory.current": 382.2,
+       "anon": 105.7,
+       "file": 260.5,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 260.4,
+       "active_file": 0.0,
+       "RssAnon": 105.5,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 4.6
+      }
+     },
+     "run_seconds": 21.2,
+     "loadavg_1m_start": 1.48,
+     "loadavg_1m_end": 1.64
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 150,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 1000,
+     "withdrawals": 100,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 75,
+      "p50": 0.3416,
+      "p95": 0.7323,
+      "p99": 0.7533,
+      "max": 0.9275,
+      "mean": 0.3902
+     },
+     "off_seconds": {
+      "n": 75,
+      "p50": 0.2705,
+      "p95": 0.5847,
+      "p99": 0.6393,
+      "max": 0.6716,
+      "mean": 0.3064
+     },
+     "off_fdatasync_seconds": {
+      "n": 75,
+      "p50": 0.0713,
+      "p95": 0.0848,
+      "p99": 0.0898,
+      "max": 0.0903,
+      "mean": 0.073
+     },
+     "fsync_share": {
+      "n": 75,
+      "p50": 0.2105,
+      "p95": 0.2489,
+      "p99": 0.2624,
+      "max": 0.2634,
+      "mean": 0.2021
+     },
+     "wal_mib_after": {
+      "n": 150,
+      "p50": 9.3,
+      "p95": 9.4,
+      "p99": 9.4,
+      "max": 9.4,
+      "mean": 9.3447
+     },
+     "memory_current_mib_after": {
+      "n": 150,
+      "p50": 1120.6,
+      "p95": 1657.1,
+      "p99": 1700.1,
+      "max": 1707.1,
+      "mean": 1062.1107
+     },
+     "during_flushes": {
+      "samples": 8661,
+      "peak": {
+       "memory.current": 1707.1,
+       "anon": 116.0,
+       "file": 1542.6,
+       "file_dirty": 18.5,
+       "file_writeback": 7.5,
+       "inactive_file": 1542.6,
+       "active_file": 0.0,
+       "RssAnon": 115.6,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 9.4
+      },
+      "mean": {
+       "memory.current": 964.5,
+       "anon": 111.5,
+       "file": 821.3,
+       "file_dirty": 0.4,
+       "file_writeback": 0.0,
+       "inactive_file": 821.3,
+       "active_file": 0.0,
+       "RssAnon": 111.2,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 9.2
+      }
+     },
+     "run_seconds": 68.4,
+     "loadavg_1m_start": 1.64,
+     "loadavg_1m_end": 2.19
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 60,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 10000,
+     "withdrawals": 1000,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 30,
+      "p50": 4.2384,
+      "p95": 6.9847,
+      "p99": 7.8844,
+      "max": 7.8844,
+      "mean": 4.5639
+     },
+     "off_seconds": {
+      "n": 30,
+      "p50": 2.8806,
+      "p95": 4.6819,
+      "p99": 5.0058,
+      "max": 5.0058,
+      "mean": 3.0137
+     },
+     "off_fdatasync_seconds": {
+      "n": 30,
+      "p50": 1.227,
+      "p95": 1.4562,
+      "p99": 1.6004,
+      "max": 1.6004,
+      "mean": 1.2316
+     },
+     "fsync_share": {
+      "n": 30,
+      "p50": 0.2914,
+      "p95": 0.3502,
+      "p99": 0.3514,
+      "max": 0.3514,
+      "mean": 0.2957
+     },
+     "wal_mib_after": {
+      "n": 60,
+      "p50": 90.0,
+      "p95": 91.0,
+      "p99": 91.3,
+      "max": 91.4,
+      "mean": 90.0567
+     },
+     "memory_current_mib_after": {
+      "n": 60,
+      "p50": 2747.7,
+      "p95": 3415.4,
+      "p99": 3447.4,
+      "max": 3462.5,
+      "mean": 2476.1217
+     },
+     "during_flushes": {
+      "samples": 38151,
+      "peak": {
+       "memory.current": 3502.4,
+       "anon": 159.4,
+       "file": 3263.1,
+       "file_dirty": 182.2,
+       "file_writeback": 73.4,
+       "inactive_file": 2728.9,
+       "active_file": 535.7,
+       "RssAnon": 159.0,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 91.4
+      },
+      "mean": {
+       "memory.current": 2426.5,
+       "anon": 142.6,
+       "file": 2222.6,
+       "file_dirty": 39.2,
+       "file_writeback": 0.1,
+       "inactive_file": 1961.6,
+       "active_file": 261.0,
+       "RssAnon": 142.3,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 89.0
+      }
+     },
+     "run_seconds": 295.4,
+     "loadavg_1m_start": 2.19,
+     "loadavg_1m_end": 2.16
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "warm",
+   "profile": "mainnet",
+   "per_block": {
+    "txs": 30,
+    "instant": 100,
+    "withdrawals": 10,
+    "delegations": 0.1
+   },
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "db_file_mib": 9354.6,
+   "warm_up": {
+    "warm_up_seconds": 28.5,
+    "memory.current": 2056.5,
+    "anon": 104.6,
+    "file": 1929.8,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 1929.7,
+    "active_file": 0.0,
+    "RssAnon": 104.5,
+    "RssFile": 11.8,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "refills": 0,
+   "refill_seconds": null,
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 300,
+     "utxo_deleted": 60,
+     "utxo_inserted": 60,
+     "instant_stake_changes": 100,
+     "withdrawals": 10,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 150,
+      "p50": 0.0391,
+      "p95": 0.0828,
+      "p99": 0.0975,
+      "max": 0.1013,
+      "mean": 0.0471
+     },
+     "off_seconds": {
+      "n": 150,
+      "p50": 0.0345,
+      "p95": 0.0424,
+      "p99": 0.151,
+      "max": 0.183,
+      "mean": 0.0373
+     },
+     "off_fdatasync_seconds": {
+      "n": 150,
+      "p50": 0.0038,
+      "p95": 0.0437,
+      "p99": 0.0528,
+      "max": 0.0549,
+      "mean": 0.0106
+     },
+     "fsync_share": {
+      "n": 150,
+      "p50": 0.0973,
+      "p95": 0.5264,
+      "p99": 0.5634,
+      "max": 0.5948,
+      "mean": 0.1631
+     },
+     "wal_mib_after": {
+      "n": 300,
+      "p50": 4.7,
+      "p95": 4.7,
+      "p99": 4.7,
+      "max": 4.7,
+      "mean": 4.6987
+     },
+     "memory_current_mib_after": {
+      "n": 300,
+      "p50": 2166.6,
+      "p95": 2245.7,
+      "p99": 2252.7,
+      "max": 2254.7,
+      "mean": 2165.645
+     },
+     "during_flushes": {
+      "samples": 2122,
+      "peak": {
+       "memory.current": 2254.7,
+       "anon": 106.4,
+       "file": 2118.2,
+       "file_dirty": 5.5,
+       "file_writeback": 1.0,
+       "inactive_file": 2118.2,
+       "active_file": 0.0,
+       "RssAnon": 106.1,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 4.7
+      },
+      "mean": {
+       "memory.current": 2166.6,
+       "anon": 106.0,
+       "file": 2033.9,
+       "file_dirty": 0.1,
+       "file_writeback": 0.1,
+       "inactive_file": 2033.9,
+       "active_file": 0.0,
+       "RssAnon": 105.8,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 4.7
+      }
+     },
+     "run_seconds": 19.2,
+     "loadavg_1m_start": 1.59,
+     "loadavg_1m_end": 1.77
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 150,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 1000,
+     "withdrawals": 100,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 75,
+      "p50": 0.413,
+      "p95": 0.5522,
+      "p99": 0.7361,
+      "max": 1.1462,
+      "mean": 0.4333
+     },
+     "off_seconds": {
+      "n": 75,
+      "p50": 0.3231,
+      "p95": 0.433,
+      "p99": 0.4869,
+      "max": 0.5339,
+      "mean": 0.3322
+     },
+     "off_fdatasync_seconds": {
+      "n": 75,
+      "p50": 0.0819,
+      "p95": 0.104,
+      "p99": 0.1763,
+      "max": 0.1902,
+      "mean": 0.0858
+     },
+     "fsync_share": {
+      "n": 75,
+      "p50": 0.1983,
+      "p95": 0.264,
+      "p99": 0.3065,
+      "max": 0.3573,
+      "mean": 0.2062
+     },
+     "wal_mib_after": {
+      "n": 150,
+      "p50": 9.3,
+      "p95": 9.4,
+      "p99": 9.4,
+      "max": 9.4,
+      "mean": 9.348
+     },
+     "memory_current_mib_after": {
+      "n": 150,
+      "p50": 2590.1,
+      "p95": 2810.6,
+      "p99": 2843.0,
+      "max": 2849.0,
+      "mean": 2574.018
+     },
+     "during_flushes": {
+      "samples": 8673,
+      "peak": {
+       "memory.current": 2849.0,
+       "anon": 116.0,
+       "file": 2680.4,
+       "file_dirty": 18.2,
+       "file_writeback": 9.1,
+       "inactive_file": 2667.7,
+       "active_file": 12.7,
+       "RssAnon": 115.8,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 9.4
+      },
+      "mean": {
+       "memory.current": 2574.7,
+       "anon": 112.0,
+       "file": 2419.8,
+       "file_dirty": 0.4,
+       "file_writeback": 0.1,
+       "inactive_file": 2414.1,
+       "active_file": 5.7,
+       "RssAnon": 111.7,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 9.3
+      }
+     },
+     "run_seconds": 70.2,
+     "loadavg_1m_start": 1.77,
+     "loadavg_1m_end": 1.95
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 60,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 10000,
+     "withdrawals": 1000,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 30,
+      "p50": 3.9948,
+      "p95": 5.2004,
+      "p99": 7.0237,
+      "max": 7.0237,
+      "mean": 4.0426
+     },
+     "off_seconds": {
+      "n": 30,
+      "p50": 2.7345,
+      "p95": 3.6182,
+      "p99": 5.3408,
+      "max": 5.3408,
+      "mean": 2.7538
+     },
+     "off_fdatasync_seconds": {
+      "n": 30,
+      "p50": 1.1849,
+      "p95": 1.5405,
+      "p99": 4.0047,
+      "max": 4.0047,
+      "mean": 1.2687
+     },
+     "fsync_share": {
+      "n": 30,
+      "p50": 0.3077,
+      "p95": 0.404,
+      "p99": 0.4285,
+      "max": 0.4285,
+      "mean": 0.3139
+     },
+     "wal_mib_after": {
+      "n": 60,
+      "p50": 90.1,
+      "p95": 91.2,
+      "p99": 91.4,
+      "max": 91.4,
+      "mean": 90.1233
+     },
+     "memory_current_mib_after": {
+      "n": 60,
+      "p50": 3554.6,
+      "p95": 3584.3,
+      "p99": 3585.7,
+      "max": 3593.6,
+      "mean": 3502.91
+     },
+     "during_flushes": {
+      "samples": 32430,
+      "peak": {
+       "memory.current": 3615.2,
+       "anon": 159.8,
+       "file": 3400.1,
+       "file_dirty": 181.7,
+       "file_writeback": 91.0,
+       "inactive_file": 3191.3,
+       "active_file": 420.9,
+       "RssAnon": 159.6,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 91.4
+      },
+      "mean": {
+       "memory.current": 3510.4,
+       "anon": 145.9,
+       "file": 3289.9,
+       "file_dirty": 37.5,
+       "file_writeback": 0.1,
+       "inactive_file": 2964.3,
+       "active_file": 325.6,
+       "RssAnon": 145.6,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 90.2
+      }
+     },
+     "run_seconds": 259.9,
+     "loadavg_1m_start": 1.96,
+     "loadavg_1m_end": 2.33
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "reap-cold",
+   "profile": "mainnet",
+   "per_block": {
+    "txs": 30,
+    "instant": 100,
+    "withdrawals": 10,
+    "delegations": 0.1
+   },
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "db_file_mib": 10278.6,
+   "warm_up": null,
+   "refills": 10,
+   "refill_seconds": {
+    "n": 10,
+    "p50": 7.419,
+    "p95": 15.6596,
+    "p99": 15.6596,
+    "max": 15.6596,
+    "mean": 9.1437
+   },
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 300,
+     "utxo_deleted": 60,
+     "utxo_inserted": 60,
+     "instant_stake_changes": 100,
+     "withdrawals": 10,
+     "flushes_with_reap_pending": 300,
+     "full_seconds": {
+      "n": 150,
+      "p50": 0.2906,
+      "p95": 0.4728,
+      "p99": 1.8507,
+      "max": 2.399,
+      "mean": 0.324
+     },
+     "off_seconds": {
+      "n": 150,
+      "p50": 0.2621,
+      "p95": 0.4553,
+      "p99": 0.5386,
+      "max": 1.0481,
+      "mean": 0.2719
+     },
+     "off_fdatasync_seconds": {
+      "n": 150,
+      "p50": 0.0305,
+      "p95": 0.0486,
+      "p99": 0.1142,
+      "max": 3.1588,
+      "mean": 0.0529
+     },
+     "fsync_share": {
+      "n": 150,
+      "p50": 0.1033,
+      "p95": 0.1758,
+      "p99": 0.2181,
+      "max": 0.8543,
+      "mean": 0.1154
+     },
+     "wal_mib_after": {
+      "n": 300,
+      "p50": 25.2,
+      "p95": 25.2,
+      "p99": 25.2,
+      "max": 25.2,
+      "mean": 25.124
+     },
+     "memory_current_mib_after": {
+      "n": 300,
+      "p50": 1609.3,
+      "p95": 2082.4,
+      "p99": 2110.7,
+      "max": 2112.6,
+      "mean": 1517.0723
+     },
+     "during_flushes": {
+      "samples": 14376,
+      "peak": {
+       "memory.current": 2113.5,
+       "anon": 107.2,
+       "file": 1966.3,
+       "file_dirty": 50.1,
+       "file_writeback": 24.7,
+       "inactive_file": 1072.4,
+       "active_file": 893.9,
+       "RssAnon": 106.7,
+       "RssFile": 13.4,
+       "VmSwap": 0.0,
+       "wal": 25.2
+      },
+      "mean": {
+       "memory.current": 1479.8,
+       "anon": 106.5,
+       "file": 1350.9,
+       "file_dirty": 2.1,
+       "file_writeback": 0.1,
+       "inactive_file": 554.3,
+       "active_file": 796.5,
+       "RssAnon": 106.1,
+       "RssFile": 13.2,
+       "VmSwap": 0.0,
+       "wal": 24.4
+      }
+     },
+     "run_seconds": 147.6,
+     "loadavg_1m_start": 2.19,
+     "loadavg_1m_end": 2.11
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 150,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 1000,
+     "withdrawals": 100,
+     "flushes_with_reap_pending": 150,
+     "full_seconds": {
+      "n": 75,
+      "p50": 0.6785,
+      "p95": 1.0429,
+      "p99": 1.8235,
+      "max": 1.9086,
+      "mean": 0.7216
+     },
+     "off_seconds": {
+      "n": 75,
+      "p50": 0.5733,
+      "p95": 0.9125,
+      "p99": 1.047,
+      "max": 1.5427,
+      "mean": 0.6033
+     },
+     "off_fdatasync_seconds": {
+      "n": 75,
+      "p50": 0.0872,
+      "p95": 0.1082,
+      "p99": 0.1186,
+      "max": 0.1237,
+      "mean": 0.0895
+     },
+     "fsync_share": {
+      "n": 75,
+      "p50": 0.1353,
+      "p95": 0.1687,
+      "p99": 0.1742,
+      "max": 0.1748,
+      "mean": 0.1345
+     },
+     "wal_mib_after": {
+      "n": 150,
+      "p50": 33.5,
+      "p95": 33.6,
+      "p99": 33.6,
+      "max": 33.6,
+      "mean": 31.922
+     },
+     "memory_current_mib_after": {
+      "n": 150,
+      "p50": 1792.6,
+      "p95": 2533.3,
+      "p99": 2583.0,
+      "max": 2592.5,
+      "mean": 1711.828
+     },
+     "during_flushes": {
+      "samples": 14801,
+      "peak": {
+       "memory.current": 2593.2,
+       "anon": 116.3,
+       "file": 2421.6,
+       "file_dirty": 66.7,
+       "file_writeback": 26.4,
+       "inactive_file": 1583.2,
+       "active_file": 918.4,
+       "RssAnon": 115.7,
+       "RssFile": 13.5,
+       "VmSwap": 0.0,
+       "wal": 33.6
+      },
+      "mean": {
+       "memory.current": 1539.6,
+       "anon": 112.0,
+       "file": 1394.5,
+       "file_dirty": 1.8,
+       "file_writeback": 0.1,
+       "inactive_file": 670.3,
+       "active_file": 724.2,
+       "RssAnon": 111.6,
+       "RssFile": 13.1,
+       "VmSwap": 0.0,
+       "wal": 29.8
+      }
+     },
+     "run_seconds": 130.7,
+     "loadavg_1m_start": 2.11,
+     "loadavg_1m_end": 2.45
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 60,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 10000,
+     "withdrawals": 1000,
+     "flushes_with_reap_pending": 60,
+     "full_seconds": {
+      "n": 30,
+      "p50": 3.3484,
+      "p95": 5.6411,
+      "p99": 6.4282,
+      "max": 6.4282,
+      "mean": 3.5818
+     },
+     "off_seconds": {
+      "n": 30,
+      "p50": 2.2734,
+      "p95": 4.2192,
+      "p99": 4.3327,
+      "max": 4.3327,
+      "mean": 2.5802
+     },
+     "off_fdatasync_seconds": {
+      "n": 30,
+      "p50": 1.0053,
+      "p95": 1.2114,
+      "p99": 1.2572,
+      "max": 1.2572,
+      "mean": 1.0244
+     },
+     "fsync_share": {
+      "n": 30,
+      "p50": 0.3019,
+      "p95": 0.3667,
+      "p99": 0.3736,
+      "max": 0.3736,
+      "mean": 0.2926
+     },
+     "wal_mib_after": {
+      "n": 60,
+      "p50": 108.2,
+      "p95": 114.7,
+      "p99": 115.1,
+      "max": 115.1,
+      "mean": 107.6183
+     },
+     "memory_current_mib_after": {
+      "n": 60,
+      "p50": 2500.7,
+      "p95": 3557.0,
+      "p99": 3560.1,
+      "max": 3562.5,
+      "mean": 2415.805
+     },
+     "during_flushes": {
+      "samples": 28843,
+      "peak": {
+       "memory.current": 3598.1,
+       "anon": 159.6,
+       "file": 3356.9,
+       "file_dirty": 229.7,
+       "file_writeback": 88.0,
+       "inactive_file": 2778.1,
+       "active_file": 1695.2,
+       "RssAnon": 159.1,
+       "RssFile": 13.1,
+       "VmSwap": 0.0,
+       "wal": 115.1
+      },
+      "mean": {
+       "memory.current": 2262.3,
+       "anon": 142.8,
+       "file": 2063.7,
+       "file_dirty": 41.5,
+       "file_writeback": 0.1,
+       "inactive_file": 1456.0,
+       "active_file": 607.6,
+       "RssAnon": 142.3,
+       "RssFile": 12.5,
+       "VmSwap": 0.0,
+       "wal": 105.5
+      }
+     },
+     "run_seconds": 244.5,
+     "loadavg_1m_start": 2.45,
+     "loadavg_1m_end": 2.36
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "reap-warm",
+   "profile": "mainnet",
+   "per_block": {
+    "txs": 30,
+    "instant": 100,
+    "withdrawals": 10,
+    "delegations": 0.1
+   },
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "db_file_mib": 10278.7,
+   "warm_up": {
+    "warm_up_seconds": 21.2,
+    "memory.current": 1978.2,
+    "anon": 104.6,
+    "file": 1851.5,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 1851.4,
+    "active_file": 0.0,
+    "RssAnon": 104.5,
+    "RssFile": 11.8,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "refills": 11,
+   "refill_seconds": {
+    "n": 11,
+    "p50": 6.9857,
+    "p95": 12.8166,
+    "p99": 12.8166,
+    "max": 12.8166,
+    "mean": 8.0343
+   },
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 300,
+     "utxo_deleted": 60,
+     "utxo_inserted": 60,
+     "instant_stake_changes": 100,
+     "withdrawals": 10,
+     "flushes_with_reap_pending": 300,
+     "full_seconds": {
+      "n": 150,
+      "p50": 0.1078,
+      "p95": 0.2169,
+      "p99": 0.637,
+      "max": 0.6412,
+      "mean": 0.1212
+     },
+     "off_seconds": {
+      "n": 150,
+      "p50": 0.0879,
+      "p95": 0.1729,
+      "p99": 0.2592,
+      "max": 0.3999,
+      "mean": 0.0967
+     },
+     "off_fdatasync_seconds": {
+      "n": 150,
+      "p50": 0.0201,
+      "p95": 0.0316,
+      "p99": 0.0348,
+      "max": 0.0504,
+      "mean": 0.0205
+     },
+     "fsync_share": {
+      "n": 150,
+      "p50": 0.1838,
+      "p95": 0.2214,
+      "p99": 0.2671,
+      "max": 0.29,
+      "mean": 0.1792
+     },
+     "wal_mib_after": {
+      "n": 300,
+      "p50": 25.2,
+      "p95": 25.2,
+      "p99": 25.2,
+      "max": 25.2,
+      "mean": 25.1247
+     },
+     "memory_current_mib_after": {
+      "n": 300,
+      "p50": 2750.5,
+      "p95": 2768.9,
+      "p99": 2771.6,
+      "max": 2773.1,
+      "mean": 2749.9163
+     },
+     "during_flushes": {
+      "samples": 5520,
+      "peak": {
+       "memory.current": 2773.7,
+       "anon": 107.1,
+       "file": 2611.3,
+       "file_dirty": 317.5,
+       "file_writeback": 152.3,
+       "inactive_file": 1686.5,
+       "active_file": 927.1,
+       "RssAnon": 106.7,
+       "RssFile": 13.6,
+       "VmSwap": 0.0,
+       "wal": 25.2
+      },
+      "mean": {
+       "memory.current": 2746.9,
+       "anon": 106.4,
+       "file": 2586.5,
+       "file_dirty": 13.7,
+       "file_writeback": 0.5,
+       "inactive_file": 1660.7,
+       "active_file": 925.8,
+       "RssAnon": 106.1,
+       "RssFile": 13.6,
+       "VmSwap": 0.0,
+       "wal": 24.7
+      }
+     },
+     "run_seconds": 83.5,
+     "loadavg_1m_start": 2.26,
+     "loadavg_1m_end": 3.13
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 150,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 1000,
+     "withdrawals": 100,
+     "flushes_with_reap_pending": 150,
+     "full_seconds": {
+      "n": 75,
+      "p50": 0.414,
+      "p95": 0.6495,
+      "p99": 0.662,
+      "max": 1.0896,
+      "mean": 0.4424
+     },
+     "off_seconds": {
+      "n": 75,
+      "p50": 0.3191,
+      "p95": 0.5041,
+      "p99": 0.5685,
+      "max": 0.5823,
+      "mean": 0.3436
+     },
+     "off_fdatasync_seconds": {
+      "n": 75,
+      "p50": 0.0905,
+      "p95": 0.1143,
+      "p99": 0.1242,
+      "max": 0.1291,
+      "mean": 0.0931
+     },
+     "fsync_share": {
+      "n": 75,
+      "p50": 0.2191,
+      "p95": 0.2425,
+      "p99": 0.2471,
+      "max": 0.2496,
+      "mean": 0.2158
+     },
+     "wal_mib_after": {
+      "n": 150,
+      "p50": 33.6,
+      "p95": 33.6,
+      "p99": 33.6,
+      "max": 33.6,
+      "mean": 33.536
+     },
+     "memory_current_mib_after": {
+      "n": 150,
+      "p50": 2945.5,
+      "p95": 3107.0,
+      "p99": 3131.6,
+      "max": 3138.5,
+      "mean": 2945.492
+     },
+     "during_flushes": {
+      "samples": 9896,
+      "peak": {
+       "memory.current": 3139.3,
+       "anon": 116.3,
+       "file": 2957.7,
+       "file_dirty": 279.0,
+       "file_writeback": 29.8,
+       "inactive_file": 2025.8,
+       "active_file": 932.4,
+       "RssAnon": 115.8,
+       "RssFile": 13.6,
+       "VmSwap": 0.0,
+       "wal": 33.6
+      },
+      "mean": {
+       "memory.current": 2939.8,
+       "anon": 112.2,
+       "file": 2765.5,
+       "file_dirty": 4.8,
+       "file_writeback": 0.1,
+       "inactive_file": 1835.1,
+       "active_file": 930.3,
+       "RssAnon": 111.8,
+       "RssFile": 13.5,
+       "VmSwap": 0.0,
+       "wal": 33.2
+      }
+     },
+     "run_seconds": 89.7,
+     "loadavg_1m_start": 3.13,
+     "loadavg_1m_end": 2.48
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 60,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 10000,
+     "withdrawals": 1000,
+     "flushes_with_reap_pending": 60,
+     "full_seconds": {
+      "n": 30,
+      "p50": 3.7555,
+      "p95": 7.1969,
+      "p99": 23.341,
+      "max": 23.341,
+      "mean": 4.8552
+     },
+     "off_seconds": {
+      "n": 30,
+      "p50": 2.3955,
+      "p95": 6.5637,
+      "p99": 7.0148,
+      "max": 7.0148,
+      "mean": 2.9888
+     },
+     "off_fdatasync_seconds": {
+      "n": 30,
+      "p50": 1.3466,
+      "p95": 1.8089,
+      "p99": 1.9839,
+      "max": 1.9839,
+      "mean": 1.404
+     },
+     "fsync_share": {
+      "n": 30,
+      "p50": 0.3514,
+      "p95": 0.4249,
+      "p99": 0.425,
+      "max": 0.425,
+      "mean": 0.3391
+     },
+     "wal_mib_after": {
+      "n": 60,
+      "p50": 107.7,
+      "p95": 114.3,
+      "p99": 115.1,
+      "max": 115.1,
+      "mean": 107.6017
+     },
+     "memory_current_mib_after": {
+      "n": 60,
+      "p50": 3393.9,
+      "p95": 3579.4,
+      "p99": 3592.5,
+      "max": 3617.9,
+      "mean": 3387.6333
+     },
+     "during_flushes": {
+      "samples": 40431,
+      "peak": {
+       "memory.current": 3638.6,
+       "anon": 160.1,
+       "file": 3423.8,
+       "file_dirty": 337.9,
+       "file_writeback": 96.0,
+       "inactive_file": 2429.8,
+       "active_file": 1077.0,
+       "RssAnon": 159.5,
+       "RssFile": 13.6,
+       "VmSwap": 0.0,
+       "wal": 115.1
+      },
+      "mean": {
+       "memory.current": 3384.9,
+       "anon": 146.8,
+       "file": 3164.8,
+       "file_dirty": 39.8,
+       "file_writeback": 0.1,
+       "inactive_file": 2140.7,
+       "active_file": 1024.0,
+       "RssAnon": 146.3,
+       "RssFile": 13.6,
+       "VmSwap": 0.0,
+       "wal": 106.3
+      }
+     },
+     "run_seconds": 316.3,
+     "loadavg_1m_start": 2.48,
+     "loadavg_1m_end": 2.6
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "cold",
+   "profile": "full",
+   "per_block": {
+    "txs": 300,
+    "instant": 600,
+    "withdrawals": 40,
+    "delegations": 1.0
+   },
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "db_file_mib": 9356.7,
+   "warm_up": null,
+   "refills": 0,
+   "refill_seconds": null,
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 120,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 600,
+     "withdrawals": 40,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 60,
+      "p50": 0.341,
+      "p95": 0.4391,
+      "p99": 0.5152,
+      "max": 0.5873,
+      "mean": 0.3456
+     },
+     "off_seconds": {
+      "n": 60,
+      "p50": 0.2786,
+      "p95": 0.4172,
+      "p99": 0.4591,
+      "max": 0.4762,
+      "mean": 0.2906
+     },
+     "off_fdatasync_seconds": {
+      "n": 60,
+      "p50": 0.0559,
+      "p95": 0.0627,
+      "p99": 0.0662,
+      "max": 0.0667,
+      "mean": 0.0563
+     },
+     "fsync_share": {
+      "n": 60,
+      "p50": 0.1703,
+      "p95": 0.199,
+      "p99": 0.202,
+      "max": 0.2122,
+      "mean": 0.1663
+     },
+     "wal_mib_after": {
+      "n": 120,
+      "p50": 7.5,
+      "p95": 7.5,
+      "p99": 7.5,
+      "max": 7.5,
+      "mean": 7.4725
+     },
+     "memory_current_mib_after": {
+      "n": 120,
+      "p50": 909.6,
+      "p95": 1387.6,
+      "p99": 1426.4,
+      "max": 1433.6,
+      "mean": 870.1408
+     },
+     "during_flushes": {
+      "samples": 5623,
+      "peak": {
+       "memory.current": 1433.6,
+       "anon": 111.1,
+       "file": 1280.2,
+       "file_dirty": 14.8,
+       "file_writeback": 7.0,
+       "inactive_file": 1280.2,
+       "active_file": 0.0,
+       "RssAnon": 110.7,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 7.5
+      },
+      "mean": {
+       "memory.current": 814.3,
+       "anon": 109.0,
+       "file": 677.2,
+       "file_dirty": 0.3,
+       "file_writeback": 0.0,
+       "inactive_file": 677.2,
+       "active_file": 0.0,
+       "RssAnon": 108.7,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 7.4
+      }
+     },
+     "run_seconds": 49.4,
+     "loadavg_1m_start": 2.47,
+     "loadavg_1m_end": 2.47
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 40,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 6000,
+     "withdrawals": 400,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 20,
+      "p50": 3.2045,
+      "p95": 4.9601,
+      "p99": 5.3732,
+      "max": 5.3732,
+      "mean": 3.3777
+     },
+     "off_seconds": {
+      "n": 20,
+      "p50": 2.0789,
+      "p95": 3.8237,
+      "p99": 4.0581,
+      "max": 4.0581,
+      "mean": 2.2722
+     },
+     "off_fdatasync_seconds": {
+      "n": 20,
+      "p50": 1.0282,
+      "p95": 1.1558,
+      "p99": 1.2396,
+      "max": 1.2396,
+      "mean": 1.0483
+     },
+     "fsync_share": {
+      "n": 20,
+      "p50": 0.337,
+      "p95": 0.4145,
+      "p99": 0.4238,
+      "max": 0.4238,
+      "mean": 0.3288
+     },
+     "wal_mib_after": {
+      "n": 40,
+      "p50": 73.6,
+      "p95": 74.2,
+      "p99": 74.3,
+      "max": 74.3,
+      "mean": 73.54
+     },
+     "memory_current_mib_after": {
+      "n": 40,
+      "p50": 2167.4,
+      "p95": 3237.9,
+      "p99": 3322.7,
+      "max": 3322.7,
+      "mean": 2057.47
+     },
+     "during_flushes": {
+      "samples": 17743,
+      "peak": {
+       "memory.current": 3332.1,
+       "anon": 137.4,
+       "file": 3115.2,
+       "file_dirty": 148.1,
+       "file_writeback": 32.0,
+       "inactive_file": 3092.9,
+       "active_file": 58.6,
+       "RssAnon": 137.1,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 74.3
+      },
+      "mean": {
+       "memory.current": 1878.4,
+       "anon": 129.7,
+       "file": 1698.6,
+       "file_dirty": 26.1,
+       "file_writeback": 0.1,
+       "inactive_file": 1697.4,
+       "active_file": 1.2,
+       "RssAnon": 129.3,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 72.1
+      }
+     },
+     "run_seconds": 145.8,
+     "loadavg_1m_start": 2.47,
+     "loadavg_1m_end": 2.89
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 12,
+     "utxo_deleted": 60000,
+     "utxo_inserted": 60000,
+     "instant_stake_changes": 60000,
+     "withdrawals": 4000,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 6,
+      "p50": 36.8201,
+      "p95": 85.7438,
+      "p99": 85.7438,
+      "max": 85.7438,
+      "mean": 49.1523
+     },
+     "off_seconds": {
+      "n": 6,
+      "p50": 24.1285,
+      "p95": 46.4073,
+      "p99": 46.4073,
+      "max": 46.4073,
+      "mean": 29.1927
+     },
+     "off_fdatasync_seconds": {
+      "n": 6,
+      "p50": 7.6261,
+      "p95": 9.3302,
+      "p99": 9.3302,
+      "max": 9.3302,
+      "mean": 7.9432
+     },
+     "fsync_share": {
+      "n": 6,
+      "p50": 0.2284,
+      "p95": 0.2699,
+      "p99": 0.2699,
+      "max": 0.2699,
+      "mean": 0.2231
+     },
+     "wal_mib_after": {
+      "n": 12,
+      "p50": 668.1,
+      "p95": 679.7,
+      "p99": 683.5,
+      "max": 683.5,
+      "mean": 666.0667
+     },
+     "memory_current_mib_after": {
+      "n": 12,
+      "p50": 3206.6,
+      "p95": 3265.9,
+      "p99": 3286.0,
+      "max": 3286.0,
+      "mean": 3074.3917
+     },
+     "during_flushes": {
+      "samples": 69456,
+      "peak": {
+       "memory.current": 3302.1,
+       "anon": 273.7,
+       "file": 3001.8,
+       "file_dirty": 572.7,
+       "file_writeback": 233.2,
+       "inactive_file": 2911.7,
+       "active_file": 1197.3,
+       "RssAnon": 273.2,
+       "RssFile": 12.8,
+       "VmSwap": 0.0,
+       "wal": 683.5
+      },
+      "mean": {
+       "memory.current": 2855.4,
+       "anon": 242.1,
+       "file": 2543.9,
+       "file_dirty": 165.0,
+       "file_writeback": 0.5,
+       "inactive_file": 1848.6,
+       "active_file": 695.2,
+       "RssAnon": 241.7,
+       "RssFile": 12.7,
+       "VmSwap": 0.0,
+       "wal": 621.7
+      }
+     },
+     "run_seconds": 549.9,
+     "loadavg_1m_start": 2.89,
+     "loadavg_1m_end": 2.7
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "warm",
+   "profile": "full",
+   "per_block": {
+    "txs": 300,
+    "instant": 600,
+    "withdrawals": 40,
+    "delegations": 1.0
+   },
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "db_file_mib": 9357.9,
+   "warm_up": {
+    "warm_up_seconds": 19.5,
+    "memory.current": 2058.3,
+    "anon": 104.6,
+    "file": 1931.5,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 1931.4,
+    "active_file": 0.0,
+    "RssAnon": 104.5,
+    "RssFile": 11.8,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "refills": 0,
+   "refill_seconds": null,
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 120,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 600,
+     "withdrawals": 40,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 60,
+      "p50": 0.2597,
+      "p95": 0.3124,
+      "p99": 0.3254,
+      "max": 0.3907,
+      "mean": 0.2656
+     },
+     "off_seconds": {
+      "n": 60,
+      "p50": 0.2004,
+      "p95": 0.2437,
+      "p99": 0.3005,
+      "max": 0.4251,
+      "mean": 0.2051
+     },
+     "off_fdatasync_seconds": {
+      "n": 60,
+      "p50": 0.0626,
+      "p95": 0.0747,
+      "p99": 0.0759,
+      "max": 0.1646,
+      "mean": 0.0651
+     },
+     "fsync_share": {
+      "n": 60,
+      "p50": 0.2426,
+      "p95": 0.2651,
+      "p99": 0.2753,
+      "max": 0.354,
+      "mean": 0.2415
+     },
+     "wal_mib_after": {
+      "n": 120,
+      "p50": 7.5,
+      "p95": 7.5,
+      "p99": 7.5,
+      "max": 7.5,
+      "mean": 7.4892
+     },
+     "memory_current_mib_after": {
+      "n": 120,
+      "p50": 2392.5,
+      "p95": 2643.6,
+      "p99": 2667.6,
+      "max": 2673.8,
+      "mean": 2407.7467
+     },
+     "during_flushes": {
+      "samples": 4307,
+      "peak": {
+       "memory.current": 2673.8,
+       "anon": 115.1,
+       "file": 2512.9,
+       "file_dirty": 14.7,
+       "file_writeback": 6.8,
+       "inactive_file": 2508.7,
+       "active_file": 4.2,
+       "RssAnon": 115.0,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 7.5
+      },
+      "mean": {
+       "memory.current": 2406.1,
+       "anon": 110.0,
+       "file": 2259.2,
+       "file_dirty": 0.4,
+       "file_writeback": 0.0,
+       "inactive_file": 2258.2,
+       "active_file": 0.9,
+       "RssAnon": 109.8,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 7.5
+      }
+     },
+     "run_seconds": 35.6,
+     "loadavg_1m_start": 2.07,
+     "loadavg_1m_end": 2.17
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 40,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 6000,
+     "withdrawals": 400,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 20,
+      "p50": 3.0493,
+      "p95": 3.8688,
+      "p99": 3.8771,
+      "max": 3.8771,
+      "mean": 3.0895
+     },
+     "off_seconds": {
+      "n": 20,
+      "p50": 1.8662,
+      "p95": 3.0283,
+      "p99": 4.4982,
+      "max": 4.4982,
+      "mean": 2.0044
+     },
+     "off_fdatasync_seconds": {
+      "n": 20,
+      "p50": 1.1659,
+      "p95": 1.34,
+      "p99": 1.5208,
+      "max": 1.5208,
+      "mean": 1.1983
+     },
+     "fsync_share": {
+      "n": 20,
+      "p50": 0.3894,
+      "p95": 0.4359,
+      "p99": 0.4375,
+      "max": 0.4375,
+      "mean": 0.3833
+     },
+     "wal_mib_after": {
+      "n": 40,
+      "p50": 73.6,
+      "p95": 74.2,
+      "p99": 74.5,
+      "max": 74.5,
+      "mean": 73.6575
+     },
+     "memory_current_mib_after": {
+      "n": 40,
+      "p50": 3304.1,
+      "p95": 3336.0,
+      "p99": 3347.6,
+      "max": 3347.6,
+      "mean": 3266.58
+     },
+     "during_flushes": {
+      "samples": 16496,
+      "peak": {
+       "memory.current": 3359.0,
+       "anon": 153.7,
+       "file": 3154.4,
+       "file_dirty": 147.4,
+       "file_writeback": 33.9,
+       "inactive_file": 3088.4,
+       "active_file": 521.7,
+       "RssAnon": 153.5,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 74.5
+      },
+      "mean": {
+       "memory.current": 3266.1,
+       "anon": 133.6,
+       "file": 3066.3,
+       "file_dirty": 23.4,
+       "file_writeback": 0.1,
+       "inactive_file": 2760.2,
+       "active_file": 306.1,
+       "RssAnon": 133.3,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 73.6
+      }
+     },
+     "run_seconds": 133.8,
+     "loadavg_1m_start": 2.23,
+     "loadavg_1m_end": 2.29
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 12,
+     "utxo_deleted": 60000,
+     "utxo_inserted": 60000,
+     "instant_stake_changes": 60000,
+     "withdrawals": 4000,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 6,
+      "p50": 28.113,
+      "p95": 44.117,
+      "p99": 44.117,
+      "max": 44.117,
+      "mean": 31.2857
+     },
+     "off_seconds": {
+      "n": 6,
+      "p50": 21.6833,
+      "p95": 24.2253,
+      "p99": 24.2253,
+      "max": 24.2253,
+      "mean": 21.6834
+     },
+     "off_fdatasync_seconds": {
+      "n": 6,
+      "p50": 6.8623,
+      "p95": 7.7181,
+      "p99": 7.7181,
+      "max": 7.7181,
+      "mean": 7.0116
+     },
+     "fsync_share": {
+      "n": 6,
+      "p50": 0.2404,
+      "p95": 0.2608,
+      "p99": 0.2608,
+      "max": 0.2608,
+      "mean": 0.2446
+     },
+     "wal_mib_after": {
+      "n": 12,
+      "p50": 676.8,
+      "p95": 686.1,
+      "p99": 689.9,
+      "max": 689.9,
+      "mean": 673.6917
+     },
+     "memory_current_mib_after": {
+      "n": 12,
+      "p50": 3293.0,
+      "p95": 3325.6,
+      "p99": 3327.0,
+      "max": 3327.0,
+      "mean": 3273.3417
+     },
+     "during_flushes": {
+      "samples": 46843,
+      "peak": {
+       "memory.current": 3357.2,
+       "anon": 277.8,
+       "file": 3059.8,
+       "file_dirty": 549.3,
+       "file_writeback": 185.1,
+       "inactive_file": 2515.5,
+       "active_file": 869.4,
+       "RssAnon": 277.6,
+       "RssFile": 13.0,
+       "VmSwap": 0.0,
+       "wal": 689.9
+      },
+      "mean": {
+       "memory.current": 3283.5,
+       "anon": 262.6,
+       "file": 2942.8,
+       "file_dirty": 247.9,
+       "file_writeback": 0.6,
+       "inactive_file": 2260.7,
+       "active_file": 681.9,
+       "RssAnon": 262.4,
+       "RssFile": 13.0,
+       "VmSwap": 0.0,
+       "wal": 671.3
+      }
+     },
+     "run_seconds": 378.0,
+     "loadavg_1m_start": 2.65,
+     "loadavg_1m_end": 2.57
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "reap-cold",
+   "profile": "full",
+   "per_block": {
+    "txs": 300,
+    "instant": 600,
+    "withdrawals": 40,
+    "delegations": 1.0
+   },
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "db_file_mib": 10278.5,
+   "warm_up": null,
+   "refills": 4,
+   "refill_seconds": {
+    "n": 4,
+    "p50": 8.3302,
+    "p95": 10.3368,
+    "p99": 10.3368,
+    "max": 10.3368,
+    "mean": 7.663
+   },
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 120,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 600,
+     "withdrawals": 40,
+     "flushes_with_reap_pending": 120,
+     "full_seconds": {
+      "n": 60,
+      "p50": 0.5819,
+      "p95": 0.8821,
+      "p99": 1.2439,
+      "max": 1.3349,
+      "mean": 0.6231
+     },
+     "off_seconds": {
+      "n": 60,
+      "p50": 0.4968,
+      "p95": 0.7598,
+      "p99": 0.7768,
+      "max": 1.0156,
+      "mean": 0.5275
+     },
+     "off_fdatasync_seconds": {
+      "n": 60,
+      "p50": 0.0769,
+      "p95": 0.0862,
+      "p99": 0.092,
+      "max": 0.094,
+      "mean": 0.0763
+     },
+     "fsync_share": {
+      "n": 60,
+      "p50": 0.1354,
+      "p95": 0.1662,
+      "p99": 0.1683,
+      "max": 0.171,
+      "mean": 0.1315
+     },
+     "wal_mib_after": {
+      "n": 120,
+      "p50": 31.7,
+      "p95": 31.7,
+      "p99": 31.7,
+      "max": 31.7,
+      "mean": 31.6067
+     },
+     "memory_current_mib_after": {
+      "n": 120,
+      "p50": 1489.7,
+      "p95": 2458.6,
+      "p99": 2560.1,
+      "max": 2569.4,
+      "mean": 1498.7192
+     },
+     "during_flushes": {
+      "samples": 9648,
+      "peak": {
+       "memory.current": 2569.4,
+       "anon": 111.3,
+       "file": 2398.3,
+       "file_dirty": 63.4,
+       "file_writeback": 24.4,
+       "inactive_file": 1612.6,
+       "active_file": 923.9,
+       "RssAnon": 111.0,
+       "RssFile": 13.6,
+       "VmSwap": 0.0,
+       "wal": 31.7
+      },
+      "mean": {
+       "memory.current": 1461.2,
+       "anon": 109.3,
+       "file": 1317.5,
+       "file_dirty": 1.9,
+       "file_writeback": 0.1,
+       "inactive_file": 752.3,
+       "active_file": 565.2,
+       "RssAnon": 109.0,
+       "RssFile": 12.9,
+       "VmSwap": 0.0,
+       "wal": 30.7
+      }
+     },
+     "run_seconds": 92.5,
+     "loadavg_1m_start": 2.27,
+     "loadavg_1m_end": 2.24
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 40,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 6000,
+     "withdrawals": 400,
+     "flushes_with_reap_pending": 40,
+     "full_seconds": {
+      "n": 20,
+      "p50": 3.3062,
+      "p95": 4.9879,
+      "p99": 5.8839,
+      "max": 5.8839,
+      "mean": 3.4754
+     },
+     "off_seconds": {
+      "n": 20,
+      "p50": 2.3773,
+      "p95": 4.1306,
+      "p99": 4.1493,
+      "max": 4.1493,
+      "mean": 2.5722
+     },
+     "off_fdatasync_seconds": {
+      "n": 20,
+      "p50": 0.9152,
+      "p95": 0.9601,
+      "p99": 1.0501,
+      "max": 1.0501,
+      "mean": 0.9185
+     },
+     "fsync_share": {
+      "n": 20,
+      "p50": 0.289,
+      "p95": 0.3307,
+      "p99": 0.3323,
+      "max": 0.3323,
+      "mean": 0.2732
+     },
+     "wal_mib_after": {
+      "n": 40,
+      "p50": 90.4,
+      "p95": 97.2,
+      "p99": 97.4,
+      "max": 97.4,
+      "mean": 88.975
+     },
+     "memory_current_mib_after": {
+      "n": 40,
+      "p50": 2491.8,
+      "p95": 3587.3,
+      "p99": 3615.9,
+      "max": 3615.9,
+      "mean": 2340.01
+     },
+     "during_flushes": {
+      "samples": 18120,
+      "peak": {
+       "memory.current": 3636.1,
+       "anon": 137.2,
+       "file": 3408.9,
+       "file_dirty": 193.9,
+       "file_writeback": 23.6,
+       "inactive_file": 3341.7,
+       "active_file": 920.1,
+       "RssAnon": 137.0,
+       "RssFile": 13.5,
+       "VmSwap": 0.0,
+       "wal": 97.4
+      },
+      "mean": {
+       "memory.current": 2100.0,
+       "anon": 129.5,
+       "file": 1913.5,
+       "file_dirty": 29.1,
+       "file_writeback": 0.1,
+       "inactive_file": 1859.4,
+       "active_file": 54.0,
+       "RssAnon": 129.2,
+       "RssFile": 12.0,
+       "VmSwap": 0.0,
+       "wal": 86.4
+      }
+     },
+     "run_seconds": 157.6,
+     "loadavg_1m_start": 2.24,
+     "loadavg_1m_end": 2.15
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 12,
+     "utxo_deleted": 60000,
+     "utxo_inserted": 60000,
+     "instant_stake_changes": 60000,
+     "withdrawals": 4000,
+     "flushes_with_reap_pending": 12,
+     "full_seconds": {
+      "n": 6,
+      "p50": 25.6023,
+      "p95": 37.0331,
+      "p99": 37.0331,
+      "max": 37.0331,
+      "mean": 28.6752
+     },
+     "off_seconds": {
+      "n": 6,
+      "p50": 19.5786,
+      "p95": 21.739,
+      "p99": 21.739,
+      "max": 21.739,
+      "mean": 20.2223
+     },
+     "off_fdatasync_seconds": {
+      "n": 6,
+      "p50": 7.3003,
+      "p95": 8.0697,
+      "p99": 8.0697,
+      "max": 8.0697,
+      "mean": 7.3726
+     },
+     "fsync_share": {
+      "n": 6,
+      "p50": 0.2678,
+      "p95": 0.274,
+      "p99": 0.274,
+      "max": 0.274,
+      "mean": 0.2673
+     },
+     "wal_mib_after": {
+      "n": 12,
+      "p50": 692.4,
+      "p95": 704.0,
+      "p99": 707.8,
+      "max": 707.8,
+      "mean": 690.1917
+     },
+     "memory_current_mib_after": {
+      "n": 12,
+      "p50": 3697.9,
+      "p95": 3714.5,
+      "p99": 3732.7,
+      "max": 3732.7,
+      "mean": 3507.0667
+     },
+     "during_flushes": {
+      "samples": 43836,
+      "peak": {
+       "memory.current": 3754.7,
+       "anon": 273.4,
+       "file": 3398.8,
+       "file_dirty": 568.6,
+       "file_writeback": 247.9,
+       "inactive_file": 3351.3,
+       "active_file": 1659.6,
+       "RssAnon": 273.1,
+       "RssFile": 13.0,
+       "VmSwap": 0.0,
+       "wal": 707.8
+      },
+      "mean": {
+       "memory.current": 3365.8,
+       "anon": 245.4,
+       "file": 3038.7,
+       "file_dirty": 248.1,
+       "file_writeback": 0.6,
+       "inactive_file": 2024.6,
+       "active_file": 1014.0,
+       "RssAnon": 245.1,
+       "RssFile": 13.0,
+       "VmSwap": 0.0,
+       "wal": 665.3
+      }
+     },
+     "run_seconds": 357.1,
+     "loadavg_1m_start": 2.15,
+     "loadavg_1m_end": 2.4
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "reap-warm",
+   "profile": "full",
+   "per_block": {
+    "txs": 300,
+    "instant": 600,
+    "withdrawals": 40,
+    "delegations": 1.0
+   },
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "db_file_mib": 10278.4,
+   "warm_up": {
+    "warm_up_seconds": 19.3,
+    "memory.current": 2030.0,
+    "anon": 104.7,
+    "file": 1903.2,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 1902.2,
+    "active_file": 1.0,
+    "RssAnon": 104.5,
+    "RssFile": 11.6,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "refills": 4,
+   "refill_seconds": {
+    "n": 4,
+    "p50": 9.1257,
+    "p95": 11.9558,
+    "p99": 11.9558,
+    "max": 11.9558,
+    "mean": 9.116
+   },
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 120,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 600,
+     "withdrawals": 40,
+     "flushes_with_reap_pending": 120,
+     "full_seconds": {
+      "n": 60,
+      "p50": 0.4156,
+      "p95": 0.6968,
+      "p99": 0.8356,
+      "max": 0.9519,
+      "mean": 0.4616
+     },
+     "off_seconds": {
+      "n": 60,
+      "p50": 0.3455,
+      "p95": 0.5536,
+      "p99": 0.6413,
+      "max": 0.8766,
+      "mean": 0.3752
+     },
+     "off_fdatasync_seconds": {
+      "n": 60,
+      "p50": 0.083,
+      "p95": 0.1049,
+      "p99": 0.1221,
+      "max": 0.1251,
+      "mean": 0.084
+     },
+     "fsync_share": {
+      "n": 60,
+      "p50": 0.1933,
+      "p95": 0.2187,
+      "p99": 0.2384,
+      "max": 0.252,
+      "mean": 0.1879
+     },
+     "wal_mib_after": {
+      "n": 120,
+      "p50": 31.7,
+      "p95": 31.7,
+      "p99": 31.7,
+      "max": 31.7,
+      "mean": 31.6392
+     },
+     "memory_current_mib_after": {
+      "n": 120,
+      "p50": 2947.5,
+      "p95": 3104.1,
+      "p99": 3118.2,
+      "max": 3123.9,
+      "mean": 2945.6775
+     },
+     "during_flushes": {
+      "samples": 7235,
+      "peak": {
+       "memory.current": 3123.9,
+       "anon": 115.2,
+       "file": 2948.8,
+       "file_dirty": 361.2,
+       "file_writeback": 24.4,
+       "inactive_file": 2023.7,
+       "active_file": 931.6,
+       "RssAnon": 114.8,
+       "RssFile": 13.4,
+       "VmSwap": 0.0,
+       "wal": 31.7
+      },
+      "mean": {
+       "memory.current": 2935.1,
+       "anon": 110.2,
+       "file": 2765.5,
+       "file_dirty": 7.1,
+       "file_writeback": 0.1,
+       "inactive_file": 1836.2,
+       "active_file": 929.2,
+       "RssAnon": 109.9,
+       "RssFile": 13.4,
+       "VmSwap": 0.0,
+       "wal": 31.3
+      }
+     },
+     "run_seconds": 78.8,
+     "loadavg_1m_start": 1.95,
+     "loadavg_1m_end": 2.15
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 40,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 6000,
+     "withdrawals": 400,
+     "flushes_with_reap_pending": 40,
+     "full_seconds": {
+      "n": 20,
+      "p50": 3.1682,
+      "p95": 3.8719,
+      "p99": 4.0429,
+      "max": 4.0429,
+      "mean": 3.224
+     },
+     "off_seconds": {
+      "n": 20,
+      "p50": 2.2848,
+      "p95": 2.7991,
+      "p99": 3.2553,
+      "max": 3.2553,
+      "mean": 2.3324
+     },
+     "off_fdatasync_seconds": {
+      "n": 20,
+      "p50": 0.9852,
+      "p95": 1.0206,
+      "p99": 1.0667,
+      "max": 1.0667,
+      "mean": 0.9713
+     },
+     "fsync_share": {
+      "n": 20,
+      "p50": 0.2962,
+      "p95": 0.333,
+      "p99": 0.3416,
+      "max": 0.3416,
+      "mean": 0.2963
+     },
+     "wal_mib_after": {
+      "n": 40,
+      "p50": 96.1,
+      "p95": 98.4,
+      "p99": 98.6,
+      "max": 98.6,
+      "mean": 91.72
+     },
+     "memory_current_mib_after": {
+      "n": 40,
+      "p50": 3646.3,
+      "p95": 3707.3,
+      "p99": 3727.4,
+      "max": 3727.4,
+      "mean": 3561.715
+     },
+     "during_flushes": {
+      "samples": 16833,
+      "peak": {
+       "memory.current": 3734.2,
+       "anon": 153.7,
+       "file": 3519.9,
+       "file_dirty": 195.9,
+       "file_writeback": 67.1,
+       "inactive_file": 2588.1,
+       "active_file": 1056.8,
+       "RssAnon": 153.5,
+       "RssFile": 13.4,
+       "VmSwap": 0.0,
+       "wal": 98.6
+      },
+      "mean": {
+       "memory.current": 3551.9,
+       "anon": 133.8,
+       "file": 3343.8,
+       "file_dirty": 29.7,
+       "file_writeback": 0.1,
+       "inactive_file": 2389.5,
+       "active_file": 954.2,
+       "RssAnon": 133.5,
+       "RssFile": 13.4,
+       "VmSwap": 0.0,
+       "wal": 91.4
+      }
+     },
+     "run_seconds": 144.6,
+     "loadavg_1m_start": 2.13,
+     "loadavg_1m_end": 2.29
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 12,
+     "utxo_deleted": 60000,
+     "utxo_inserted": 60000,
+     "instant_stake_changes": 60000,
+     "withdrawals": 4000,
+     "flushes_with_reap_pending": 12,
+     "full_seconds": {
+      "n": 6,
+      "p50": 27.0912,
+      "p95": 27.6586,
+      "p99": 27.6586,
+      "max": 27.6586,
+      "mean": 26.9535
+     },
+     "off_seconds": {
+      "n": 6,
+      "p50": 22.2695,
+      "p95": 23.6293,
+      "p99": 23.6293,
+      "max": 23.6293,
+      "mean": 22.2341
+     },
+     "off_fdatasync_seconds": {
+      "n": 6,
+      "p50": 6.4811,
+      "p95": 7.0123,
+      "p99": 7.0123,
+      "max": 7.0123,
+      "mean": 6.5355
+     },
+     "fsync_share": {
+      "n": 6,
+      "p50": 0.2237,
+      "p95": 0.2453,
+      "p99": 0.2453,
+      "max": 0.2453,
+      "mean": 0.2273
+     },
+     "wal_mib_after": {
+      "n": 12,
+      "p50": 692.5,
+      "p95": 697.4,
+      "p99": 701.2,
+      "max": 701.2,
+      "mean": 689.1083
+     },
+     "memory_current_mib_after": {
+      "n": 12,
+      "p50": 3684.7,
+      "p95": 3709.9,
+      "p99": 3712.7,
+      "max": 3712.7,
+      "mean": 3678.95
+     },
+     "during_flushes": {
+      "samples": 43330,
+      "peak": {
+       "memory.current": 3729.2,
+       "anon": 277.8,
+       "file": 3411.4,
+       "file_dirty": 529.9,
+       "file_writeback": 183.3,
+       "inactive_file": 2329.3,
+       "active_file": 1401.1,
+       "RssAnon": 277.5,
+       "RssFile": 13.4,
+       "VmSwap": 0.0,
+       "wal": 701.2
+      },
+      "mean": {
+       "memory.current": 3670.1,
+       "anon": 262.1,
+       "file": 3324.7,
+       "file_dirty": 256.8,
+       "file_writeback": 0.4,
+       "inactive_file": 2109.9,
+       "active_file": 1214.7,
+       "RssAnon": 261.7,
+       "RssFile": 13.4,
+       "VmSwap": 0.0,
+       "wal": 687.3
+      }
+     },
+     "run_seconds": 346.9,
+     "loadavg_1m_start": 2.25,
+     "loadavg_1m_end": 2.54
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 1300000,
+   "phase": "gen",
+   "accounts": 1300000,
+   "utxo_rows": 11000000,
+   "load_seconds": 19.6,
+   "utxo_seconds": 44.0,
+   "utxo_pages": 517534,
+   "db_file_mib": 2338.8,
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 1300000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "cold",
+   "profile": "mainnet",
+   "per_block": {
+    "txs": 30,
+    "instant": 100,
+    "withdrawals": 10,
+    "delegations": 0.1
+   },
+   "accounts": 1300000,
+   "utxo_rows": 11000000,
+   "db_file_mib": 2342.8,
+   "warm_up": null,
+   "refills": 0,
+   "refill_seconds": null,
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 300,
+     "utxo_deleted": 60,
+     "utxo_inserted": 60,
+     "instant_stake_changes": 100,
+     "withdrawals": 10,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 150,
+      "p50": 0.0308,
+      "p95": 0.0653,
+      "p99": 0.2174,
+      "max": 0.3522,
+      "mean": 0.0408
+     },
+     "off_seconds": {
+      "n": 150,
+      "p50": 0.0292,
+      "p95": 0.0435,
+      "p99": 0.2529,
+      "max": 0.3677,
+      "mean": 0.035
+     },
+     "off_fdatasync_seconds": {
+      "n": 150,
+      "p50": 0.0005,
+      "p95": 0.03,
+      "p99": 0.0365,
+      "max": 0.081,
+      "mean": 0.0071
+     },
+     "fsync_share": {
+      "n": 150,
+      "p50": 0.016,
+      "p95": 0.4984,
+      "p99": 0.5307,
+      "max": 0.5378,
+      "mean": 0.1189
+     },
+     "wal_mib_after": {
+      "n": 300,
+      "p50": 4.7,
+      "p95": 4.7,
+      "p99": 4.7,
+      "max": 4.7,
+      "mean": 4.6667
+     },
+     "memory_current_mib_after": {
+      "n": 300,
+      "p50": 346.1,
+      "p95": 459.5,
+      "p99": 468.5,
+      "max": 470.8,
+      "mean": 332.1793
+     },
+     "during_flushes": {
+      "samples": 1772,
+      "peak": {
+       "memory.current": 470.8,
+       "anon": 110.9,
+       "file": 347.9,
+       "file_dirty": 5.5,
+       "file_writeback": 1.1,
+       "inactive_file": 347.9,
+       "active_file": 0.0,
+       "RssAnon": 110.5,
+       "RssFile": 11.7,
+       "VmSwap": 0.0,
+       "wal": 4.7
+      },
+      "mean": {
+       "memory.current": 316.7,
+       "anon": 110.1,
+       "file": 197.8,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 197.8,
+       "active_file": 0.0,
+       "RssAnon": 109.8,
+       "RssFile": 11.7,
+       "VmSwap": 0.0,
+       "wal": 4.6
+      }
+     },
+     "run_seconds": 19.7,
+     "loadavg_1m_start": 3.34,
+     "loadavg_1m_end": 3.12
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 150,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 1000,
+     "withdrawals": 100,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 75,
+      "p50": 0.2143,
+      "p95": 0.3687,
+      "p99": 0.441,
+      "max": 0.5417,
+      "mean": 0.2435
+     },
+     "off_seconds": {
+      "n": 75,
+      "p50": 0.1475,
+      "p95": 0.3026,
+      "p99": 0.3496,
+      "max": 0.3824,
+      "mean": 0.1704
+     },
+     "off_fdatasync_seconds": {
+      "n": 75,
+      "p50": 0.0676,
+      "p95": 0.0727,
+      "p99": 0.0809,
+      "max": 0.0894,
+      "mean": 0.0682
+     },
+     "fsync_share": {
+      "n": 75,
+      "p50": 0.3101,
+      "p95": 0.3787,
+      "p99": 0.3879,
+      "max": 0.3986,
+      "mean": 0.3005
+     },
+     "wal_mib_after": {
+      "n": 150,
+      "p50": 9.3,
+      "p95": 9.4,
+      "p99": 9.4,
+      "max": 9.4,
+      "mean": 9.3373
+     },
+     "memory_current_mib_after": {
+      "n": 150,
+      "p50": 788.7,
+      "p95": 1210.1,
+      "p99": 1246.1,
+      "max": 1252.4,
+      "mean": 776.1253
+     },
+     "during_flushes": {
+      "samples": 4765,
+      "peak": {
+       "memory.current": 1252.4,
+       "anon": 120.4,
+       "file": 1105.0,
+       "file_dirty": 18.4,
+       "file_writeback": 9.3,
+       "inactive_file": 1105.0,
+       "active_file": 0.0,
+       "RssAnon": 120.1,
+       "RssFile": 11.7,
+       "VmSwap": 0.0,
+       "wal": 9.4
+      },
+      "mean": {
+       "memory.current": 707.4,
+       "anon": 115.8,
+       "file": 574.8,
+       "file_dirty": 0.6,
+       "file_writeback": 0.1,
+       "inactive_file": 574.7,
+       "active_file": 0.0,
+       "RssAnon": 115.5,
+       "RssFile": 11.7,
+       "VmSwap": 0.0,
+       "wal": 9.2
+      }
+     },
+     "run_seconds": 42.4,
+     "loadavg_1m_start": 3.12,
+     "loadavg_1m_end": 2.58
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 60,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 10000,
+     "withdrawals": 1000,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 30,
+      "p50": 0.8832,
+      "p95": 2.1408,
+      "p99": 2.8667,
+      "max": 2.8667,
+      "mean": 1.1151
+     },
+     "off_seconds": {
+      "n": 30,
+      "p50": 0.4622,
+      "p95": 1.5114,
+      "p99": 1.9248,
+      "max": 1.9248,
+      "mean": 0.6454
+     },
+     "off_fdatasync_seconds": {
+      "n": 30,
+      "p50": 0.4285,
+      "p95": 0.4614,
+      "p99": 0.4788,
+      "max": 0.4788,
+      "mean": 0.4301
+     },
+     "fsync_share": {
+      "n": 30,
+      "p50": 0.473,
+      "p95": 0.6476,
+      "p99": 0.6568,
+      "max": 0.6568,
+      "mean": 0.4566
+     },
+     "wal_mib_after": {
+      "n": 60,
+      "p50": 86.5,
+      "p95": 88.9,
+      "p99": 89.2,
+      "max": 89.5,
+      "mean": 86.18
+     },
+     "memory_current_mib_after": {
+      "n": 60,
+      "p50": 2169.3,
+      "p95": 2501.8,
+      "p99": 2508.0,
+      "max": 2510.0,
+      "mean": 1901.025
+     },
+     "during_flushes": {
+      "samples": 8457,
+      "peak": {
+       "memory.current": 2510.0,
+       "anon": 163.8,
+       "file": 2288.6,
+       "file_dirty": 177.4,
+       "file_writeback": 64.0,
+       "inactive_file": 2182.8,
+       "active_file": 105.7,
+       "RssAnon": 163.3,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 89.5
+      },
+      "mean": {
+       "memory.current": 1619.6,
+       "anon": 143.3,
+       "file": 1442.1,
+       "file_dirty": 33.4,
+       "file_writeback": 0.2,
+       "inactive_file": 1404.6,
+       "active_file": 37.5,
+       "RssAnon": 142.9,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 83.9
+      }
+     },
+     "run_seconds": 75.3,
+     "loadavg_1m_start": 2.58,
+     "loadavg_1m_end": 2.72
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 1300000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "warm",
+   "profile": "mainnet",
+   "per_block": {
+    "txs": 30,
+    "instant": 100,
+    "withdrawals": 10,
+    "delegations": 0.1
+   },
+   "accounts": 1300000,
+   "utxo_rows": 11000000,
+   "db_file_mib": 2343.1,
+   "warm_up": {
+    "warm_up_seconds": 7.7,
+    "memory.current": 892.4,
+    "anon": 109.0,
+    "file": 776.9,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 776.9,
+    "active_file": 0.0,
+    "RssAnon": 109.0,
+    "RssFile": 11.8,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "refills": 0,
+   "refill_seconds": null,
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 300,
+     "utxo_deleted": 60,
+     "utxo_inserted": 60,
+     "instant_stake_changes": 100,
+     "withdrawals": 10,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 150,
+      "p50": 0.0166,
+      "p95": 0.047,
+      "p99": 0.0549,
+      "max": 0.0549,
+      "mean": 0.0218
+     },
+     "off_seconds": {
+      "n": 150,
+      "p50": 0.0158,
+      "p95": 0.0207,
+      "p99": 0.025,
+      "max": 0.0409,
+      "mean": 0.0158
+     },
+     "off_fdatasync_seconds": {
+      "n": 150,
+      "p50": 0.0004,
+      "p95": 0.0286,
+      "p99": 0.0307,
+      "max": 0.0314,
+      "mean": 0.006
+     },
+     "fsync_share": {
+      "n": 150,
+      "p50": 0.0265,
+      "p95": 0.6476,
+      "p99": 0.6818,
+      "max": 0.6925,
+      "mean": 0.1466
+     },
+     "wal_mib_after": {
+      "n": 300,
+      "p50": 4.7,
+      "p95": 4.7,
+      "p99": 4.7,
+      "max": 4.7,
+      "mean": 4.7
+     },
+     "memory_current_mib_after": {
+      "n": 300,
+      "p50": 979.4,
+      "p95": 1042.6,
+      "p99": 1048.1,
+      "max": 1049.7,
+      "mean": 979.0877
+     },
+     "during_flushes": {
+      "samples": 1099,
+      "peak": {
+       "memory.current": 1049.7,
+       "anon": 110.8,
+       "file": 926.2,
+       "file_dirty": 5.3,
+       "file_writeback": 1.1,
+       "inactive_file": 926.2,
+       "active_file": 0.0,
+       "RssAnon": 110.6,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 4.7
+      },
+      "mean": {
+       "memory.current": 982.8,
+       "anon": 110.4,
+       "file": 861.8,
+       "file_dirty": 0.1,
+       "file_writeback": 0.1,
+       "inactive_file": 861.8,
+       "active_file": 0.0,
+       "RssAnon": 110.2,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 4.7
+      }
+     },
+     "run_seconds": 11.8,
+     "loadavg_1m_start": 2.49,
+     "loadavg_1m_end": 2.41
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 150,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 1000,
+     "withdrawals": 100,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 75,
+      "p50": 0.1801,
+      "p95": 0.2164,
+      "p99": 0.2312,
+      "max": 0.251,
+      "mean": 0.1816
+     },
+     "off_seconds": {
+      "n": 75,
+      "p50": 0.1149,
+      "p95": 0.1498,
+      "p99": 0.1668,
+      "max": 0.2971,
+      "mean": 0.1195
+     },
+     "off_fdatasync_seconds": {
+      "n": 75,
+      "p50": 0.0637,
+      "p95": 0.0704,
+      "p99": 0.0809,
+      "max": 0.1256,
+      "mean": 0.065
+     },
+     "fsync_share": {
+      "n": 75,
+      "p50": 0.3521,
+      "p95": 0.4146,
+      "p99": 0.4237,
+      "max": 0.4842,
+      "mean": 0.3573
+     },
+     "wal_mib_after": {
+      "n": 150,
+      "p50": 9.3,
+      "p95": 9.4,
+      "p99": 9.4,
+      "max": 9.4,
+      "mean": 9.344
+     },
+     "memory_current_mib_after": {
+      "n": 150,
+      "p50": 1416.4,
+      "p95": 1724.4,
+      "p99": 1749.1,
+      "max": 1753.1,
+      "mean": 1417.9493
+     },
+     "during_flushes": {
+      "samples": 3616,
+      "peak": {
+       "memory.current": 1753.1,
+       "anon": 120.5,
+       "file": 1602.5,
+       "file_dirty": 18.5,
+       "file_writeback": 9.3,
+       "inactive_file": 1602.5,
+       "active_file": 0.0,
+       "RssAnon": 120.2,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 9.4
+      },
+      "mean": {
+       "memory.current": 1397.3,
+       "anon": 116.2,
+       "file": 1259.1,
+       "file_dirty": 0.7,
+       "file_writeback": 0.2,
+       "inactive_file": 1259.1,
+       "active_file": 0.0,
+       "RssAnon": 115.9,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 9.3
+      }
+     },
+     "run_seconds": 31.6,
+     "loadavg_1m_start": 2.41,
+     "loadavg_1m_end": 2.3
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 60,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 10000,
+     "withdrawals": 1000,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 30,
+      "p50": 0.7379,
+      "p95": 1.2596,
+      "p99": 2.9268,
+      "max": 2.9268,
+      "mean": 0.894
+     },
+     "off_seconds": {
+      "n": 30,
+      "p50": 0.2691,
+      "p95": 0.7162,
+      "p99": 0.7919,
+      "max": 0.7919,
+      "mean": 0.3569
+     },
+     "off_fdatasync_seconds": {
+      "n": 30,
+      "p50": 0.4761,
+      "p95": 0.5425,
+      "p99": 0.6446,
+      "max": 0.6446,
+      "mean": 0.4845
+     },
+     "fsync_share": {
+      "n": 30,
+      "p50": 0.6384,
+      "p95": 0.6983,
+      "p99": 0.7271,
+      "max": 0.7271,
+      "mean": 0.5952
+     },
+     "wal_mib_after": {
+      "n": 60,
+      "p50": 86.6,
+      "p95": 89.0,
+      "p99": 89.0,
+      "max": 89.3,
+      "mean": 86.4083
+     },
+     "memory_current_mib_after": {
+      "n": 60,
+      "p50": 2465.9,
+      "p95": 2534.9,
+      "p99": 2537.5,
+      "max": 2538.5,
+      "mean": 2395.91
+     },
+     "during_flushes": {
+      "samples": 6691,
+      "peak": {
+       "memory.current": 2538.7,
+       "anon": 164.3,
+       "file": 2311.0,
+       "file_dirty": 177.6,
+       "file_writeback": 28.1,
+       "inactive_file": 2235.0,
+       "active_file": 77.6,
+       "RssAnon": 163.9,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 89.3
+      },
+      "mean": {
+       "memory.current": 2347.4,
+       "anon": 146.8,
+       "file": 2150.9,
+       "file_dirty": 28.5,
+       "file_writeback": 0.4,
+       "inactive_file": 2103.9,
+       "active_file": 46.9,
+       "RssAnon": 146.4,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 85.9
+      }
+     },
+     "run_seconds": 59.9,
+     "loadavg_1m_start": 2.28,
+     "loadavg_1m_end": 2.52
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 1300000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "reap-cold",
+   "profile": "mainnet",
+   "per_block": {
+    "txs": 30,
+    "instant": 100,
+    "withdrawals": 10,
+    "delegations": 0.1
+   },
+   "accounts": 1300000,
+   "utxo_rows": 11000000,
+   "db_file_mib": 2573.7,
+   "warm_up": null,
+   "refills": 37,
+   "refill_seconds": {
+    "n": 37,
+    "p50": 1.1278,
+    "p95": 1.3411,
+    "p99": 1.4059,
+    "max": 1.4059,
+    "mean": 1.1529
+   },
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 300,
+     "utxo_deleted": 60,
+     "utxo_inserted": 60,
+     "instant_stake_changes": 100,
+     "withdrawals": 10,
+     "flushes_with_reap_pending": 300,
+     "full_seconds": {
+      "n": 150,
+      "p50": 0.2221,
+      "p95": 0.3913,
+      "p99": 0.4321,
+      "max": 0.4913,
+      "mean": 0.2286
+     },
+     "off_seconds": {
+      "n": 150,
+      "p50": 0.1581,
+      "p95": 0.2991,
+      "p99": 0.3589,
+      "max": 0.3651,
+      "mean": 0.1714
+     },
+     "off_fdatasync_seconds": {
+      "n": 150,
+      "p50": 0.0181,
+      "p95": 0.0279,
+      "p99": 0.031,
+      "max": 0.0379,
+      "mean": 0.017
+     },
+     "fsync_share": {
+      "n": 150,
+      "p50": 0.0873,
+      "p95": 0.1646,
+      "p99": 0.1874,
+      "max": 0.207,
+      "mean": 0.0882
+     },
+     "wal_mib_after": {
+      "n": 300,
+      "p50": 25.2,
+      "p95": 25.2,
+      "p99": 25.2,
+      "max": 25.2,
+      "mean": 25.1317
+     },
+     "memory_current_mib_after": {
+      "n": 300,
+      "p50": 565.9,
+      "p95": 650.8,
+      "p99": 652.1,
+      "max": 652.7,
+      "mean": 547.3323
+     },
+     "during_flushes": {
+      "samples": 8235,
+      "peak": {
+       "memory.current": 653.0,
+       "anon": 110.9,
+       "file": 528.6,
+       "file_dirty": 50.3,
+       "file_writeback": 24.1,
+       "inactive_file": 305.5,
+       "active_file": 223.1,
+       "RssAnon": 110.5,
+       "RssFile": 12.1,
+       "VmSwap": 0.0,
+       "wal": 25.2
+      },
+      "mean": {
+       "memory.current": 515.1,
+       "anon": 110.4,
+       "file": 396.2,
+       "file_dirty": 2.1,
+       "file_writeback": 0.1,
+       "inactive_file": 178.0,
+       "active_file": 218.2,
+       "RssAnon": 110.1,
+       "RssFile": 12.0,
+       "VmSwap": 0.0,
+       "wal": 23.0
+      }
+     },
+     "run_seconds": 91.3,
+     "loadavg_1m_start": 2.47,
+     "loadavg_1m_end": 2.23
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 150,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 1000,
+     "withdrawals": 100,
+     "flushes_with_reap_pending": 150,
+     "full_seconds": {
+      "n": 75,
+      "p50": 0.5228,
+      "p95": 0.7439,
+      "p99": 0.7996,
+      "max": 1.0261,
+      "mean": 0.5355
+     },
+     "off_seconds": {
+      "n": 75,
+      "p50": 0.4219,
+      "p95": 0.5324,
+      "p99": 0.5549,
+      "max": 0.773,
+      "mean": 0.4107
+     },
+     "off_fdatasync_seconds": {
+      "n": 75,
+      "p50": 0.0803,
+      "p95": 0.0916,
+      "p99": 0.098,
+      "max": 0.1053,
+      "mean": 0.0792
+     },
+     "fsync_share": {
+      "n": 75,
+      "p50": 0.1626,
+      "p95": 0.217,
+      "p99": 0.2391,
+      "max": 0.2417,
+      "mean": 0.1668
+     },
+     "wal_mib_after": {
+      "n": 150,
+      "p50": 33.5,
+      "p95": 33.7,
+      "p99": 33.7,
+      "max": 33.7,
+      "mean": 33.1327
+     },
+     "memory_current_mib_after": {
+      "n": 150,
+      "p50": 649.7,
+      "p95": 789.5,
+      "p99": 797.7,
+      "max": 799.6,
+      "mean": 626.9427
+     },
+     "during_flushes": {
+      "samples": 9980,
+      "peak": {
+       "memory.current": 800.3,
+       "anon": 120.4,
+       "file": 660.6,
+       "file_dirty": 67.2,
+       "file_writeback": 31.6,
+       "inactive_file": 465.4,
+       "active_file": 195.2,
+       "RssAnon": 120.1,
+       "RssFile": 12.0,
+       "VmSwap": 0.0,
+       "wal": 33.7
+      },
+      "mean": {
+       "memory.current": 587.0,
+       "anon": 116.2,
+       "file": 458.1,
+       "file_dirty": 2.3,
+       "file_writeback": 0.1,
+       "inactive_file": 274.1,
+       "active_file": 183.9,
+       "RssAnon": 115.8,
+       "RssFile": 12.0,
+       "VmSwap": 0.0,
+       "wal": 30.3
+      }
+     },
+     "run_seconds": 94.6,
+     "loadavg_1m_start": 2.23,
+     "loadavg_1m_end": 2.17
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 60,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 10000,
+     "withdrawals": 1000,
+     "flushes_with_reap_pending": 60,
+     "full_seconds": {
+      "n": 30,
+      "p50": 1.5808,
+      "p95": 3.113,
+      "p99": 3.9591,
+      "max": 3.9591,
+      "mean": 1.7793
+     },
+     "off_seconds": {
+      "n": 30,
+      "p50": 1.0597,
+      "p95": 2.2886,
+      "p99": 2.456,
+      "max": 2.456,
+      "mean": 1.2032
+     },
+     "off_fdatasync_seconds": {
+      "n": 30,
+      "p50": 0.4207,
+      "p95": 0.4882,
+      "p99": 0.548,
+      "max": 0.548,
+      "mean": 0.4279
+     },
+     "fsync_share": {
+      "n": 30,
+      "p50": 0.2818,
+      "p95": 0.4117,
+      "p99": 0.4444,
+      "max": 0.4444,
+      "mean": 0.2862
+     },
+     "wal_mib_after": {
+      "n": 60,
+      "p50": 104.3,
+      "p95": 112.6,
+      "p99": 113.4,
+      "max": 113.7,
+      "mean": 103.2517
+     },
+     "memory_current_mib_after": {
+      "n": 60,
+      "p50": 1219.2,
+      "p95": 1764.2,
+      "p99": 1818.7,
+      "max": 1836.0,
+      "mean": 1200.3633
+     },
+     "during_flushes": {
+      "samples": 13102,
+      "peak": {
+       "memory.current": 1846.1,
+       "anon": 163.7,
+       "file": 1645.4,
+       "file_dirty": 224.8,
+       "file_writeback": 102.0,
+       "inactive_file": 1521.4,
+       "active_file": 123.9,
+       "RssAnon": 163.3,
+       "RssFile": 12.0,
+       "VmSwap": 0.0,
+       "wal": 113.7
+      },
+      "mean": {
+       "memory.current": 1060.8,
+       "anon": 144.3,
+       "file": 893.2,
+       "file_dirty": 41.5,
+       "file_writeback": 0.1,
+       "inactive_file": 804.6,
+       "active_file": 88.6,
+       "RssAnon": 143.9,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 99.5
+      }
+     },
+     "run_seconds": 115.1,
+     "loadavg_1m_start": 2.17,
+     "loadavg_1m_end": 2.19
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 1300000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "reap-warm",
+   "profile": "mainnet",
+   "per_block": {
+    "txs": 30,
+    "instant": 100,
+    "withdrawals": 10,
+    "delegations": 0.1
+   },
+   "accounts": 1300000,
+   "utxo_rows": 11000000,
+   "db_file_mib": 2573.4,
+   "warm_up": {
+    "warm_up_seconds": 7.3,
+    "memory.current": 892.4,
+    "anon": 109.0,
+    "file": 776.9,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 776.9,
+    "active_file": 0.0,
+    "RssAnon": 108.8,
+    "RssFile": 11.7,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "refills": 38,
+   "refill_seconds": {
+    "n": 38,
+    "p50": 1.0086,
+    "p95": 1.2109,
+    "p99": 3.044,
+    "max": 3.044,
+    "mean": 1.0915
+   },
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 300,
+     "utxo_deleted": 60,
+     "utxo_inserted": 60,
+     "instant_stake_changes": 100,
+     "withdrawals": 10,
+     "flushes_with_reap_pending": 300,
+     "full_seconds": {
+      "n": 150,
+      "p50": 0.0853,
+      "p95": 0.2007,
+      "p99": 0.2319,
+      "max": 0.2333,
+      "mean": 0.0955
+     },
+     "off_seconds": {
+      "n": 150,
+      "p50": 0.0633,
+      "p95": 0.1192,
+      "p99": 0.1322,
+      "max": 0.1432,
+      "mean": 0.0612
+     },
+     "off_fdatasync_seconds": {
+      "n": 150,
+      "p50": 0.0209,
+      "p95": 0.0286,
+      "p99": 0.0311,
+      "max": 0.0332,
+      "mean": 0.019
+     },
+     "fsync_share": {
+      "n": 150,
+      "p50": 0.2484,
+      "p95": 0.2845,
+      "p99": 0.3095,
+      "max": 0.3101,
+      "mean": 0.2175
+     },
+     "wal_mib_after": {
+      "n": 300,
+      "p50": 25.2,
+      "p95": 25.2,
+      "p99": 25.2,
+      "max": 25.2,
+      "mean": 25.1313
+     },
+     "memory_current_mib_after": {
+      "n": 300,
+      "p50": 1292.7,
+      "p95": 1355.6,
+      "p99": 1361.2,
+      "max": 1363.0,
+      "mean": 1291.9273
+     },
+     "during_flushes": {
+      "samples": 3565,
+      "peak": {
+       "memory.current": 1367.8,
+       "anon": 111.0,
+       "file": 1236.2,
+       "file_dirty": 135.4,
+       "file_writeback": 131.6,
+       "inactive_file": 1183.7,
+       "active_file": 52.5,
+       "RssAnon": 110.7,
+       "RssFile": 12.3,
+       "VmSwap": 0.0,
+       "wal": 25.2
+      },
+      "mean": {
+       "memory.current": 1291.7,
+       "anon": 110.6,
+       "file": 1162.8,
+       "file_dirty": 16.6,
+       "file_writeback": 1.2,
+       "inactive_file": 1110.3,
+       "active_file": 52.5,
+       "RssAnon": 110.3,
+       "RssFile": 12.2,
+       "VmSwap": 0.0,
+       "wal": 23.9
+      }
+     },
+     "run_seconds": 53.8,
+     "loadavg_1m_start": 1.93,
+     "loadavg_1m_end": 1.97
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 150,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 1000,
+     "withdrawals": 100,
+     "flushes_with_reap_pending": 150,
+     "full_seconds": {
+      "n": 75,
+      "p50": 0.2381,
+      "p95": 0.3863,
+      "p99": 0.4142,
+      "max": 0.433,
+      "mean": 0.2584
+     },
+     "off_seconds": {
+      "n": 75,
+      "p50": 0.1526,
+      "p95": 0.1924,
+      "p99": 0.2035,
+      "max": 0.2403,
+      "mean": 0.153
+     },
+     "off_fdatasync_seconds": {
+      "n": 75,
+      "p50": 0.08,
+      "p95": 0.0895,
+      "p99": 0.0924,
+      "max": 0.0976,
+      "mean": 0.0791
+     },
+     "fsync_share": {
+      "n": 75,
+      "p50": 0.3475,
+      "p95": 0.3966,
+      "p99": 0.4251,
+      "max": 0.4254,
+      "mean": 0.3443
+     },
+     "wal_mib_after": {
+      "n": 150,
+      "p50": 33.6,
+      "p95": 33.7,
+      "p99": 33.7,
+      "max": 33.7,
+      "mean": 33.2327
+     },
+     "memory_current_mib_after": {
+      "n": 150,
+      "p50": 1734.1,
+      "p95": 2042.6,
+      "p99": 2067.2,
+      "max": 2071.4,
+      "mean": 1734.9733
+     },
+     "during_flushes": {
+      "samples": 4796,
+      "peak": {
+       "memory.current": 2071.4,
+       "anon": 120.5,
+       "file": 1913.0,
+       "file_dirty": 159.7,
+       "file_writeback": 100.5,
+       "inactive_file": 1860.5,
+       "active_file": 52.5,
+       "RssAnon": 120.1,
+       "RssFile": 12.3,
+       "VmSwap": 0.0,
+       "wal": 33.7
+      },
+      "mean": {
+       "memory.current": 1716.8,
+       "anon": 116.3,
+       "file": 1570.8,
+       "file_dirty": 14.2,
+       "file_writeback": 0.3,
+       "inactive_file": 1518.3,
+       "active_file": 52.5,
+       "RssAnon": 116.0,
+       "RssFile": 12.3,
+       "VmSwap": 0.0,
+       "wal": 31.8
+      }
+     },
+     "run_seconds": 51.8,
+     "loadavg_1m_start": 1.97,
+     "loadavg_1m_end": 2.41
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 60,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 10000,
+     "withdrawals": 1000,
+     "flushes_with_reap_pending": 60,
+     "full_seconds": {
+      "n": 30,
+      "p50": 1.0295,
+      "p95": 1.4496,
+      "p99": 2.0094,
+      "max": 2.0094,
+      "mean": 1.1269
+     },
+     "off_seconds": {
+      "n": 30,
+      "p50": 0.4558,
+      "p95": 0.7855,
+      "p99": 0.8194,
+      "max": 0.8194,
+      "mean": 0.4961
+     },
+     "off_fdatasync_seconds": {
+      "n": 30,
+      "p50": 0.5312,
+      "p95": 0.8731,
+      "p99": 0.9285,
+      "max": 0.9285,
+      "mean": 0.5966
+     },
+     "fsync_share": {
+      "n": 30,
+      "p50": 0.5596,
+      "p95": 0.6409,
+      "p99": 0.7278,
+      "max": 0.7278,
+      "mean": 0.551
+     },
+     "wal_mib_after": {
+      "n": 60,
+      "p50": 103.8,
+      "p95": 112.6,
+      "p99": 113.2,
+      "max": 113.2,
+      "mean": 102.9417
+     },
+     "memory_current_mib_after": {
+      "n": 60,
+      "p50": 2835.6,
+      "p95": 2914.3,
+      "p99": 2916.4,
+      "max": 2916.8,
+      "mean": 2760.625
+     },
+     "during_flushes": {
+      "samples": 8569,
+      "peak": {
+       "memory.current": 2927.3,
+       "anon": 164.3,
+       "file": 2694.0,
+       "file_dirty": 255.1,
+       "file_writeback": 85.0,
+       "inactive_file": 2529.8,
+       "active_file": 196.3,
+       "RssAnon": 163.9,
+       "RssFile": 12.3,
+       "VmSwap": 0.0,
+       "wal": 113.2
+      },
+      "mean": {
+       "memory.current": 2757.5,
+       "anon": 150.1,
+       "file": 2547.4,
+       "file_dirty": 44.3,
+       "file_writeback": 0.4,
+       "inactive_file": 2411.9,
+       "active_file": 135.4,
+       "RssAnon": 149.7,
+       "RssFile": 12.3,
+       "VmSwap": 0.0,
+       "wal": 101.8
+      }
+     },
+     "run_seconds": 82.5,
+     "loadavg_1m_start": 2.38,
+     "loadavg_1m_end": 2.44
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 2600000,
+   "phase": "gen",
+   "accounts": 2600000,
+   "utxo_rows": 22000000,
+   "load_seconds": 37.9,
+   "utxo_seconds": 62.0,
+   "utxo_pages": 1035019,
+   "db_file_mib": 4677.3,
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 2600000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "cold",
+   "profile": "mainnet",
+   "per_block": {
+    "txs": 30,
+    "instant": 100,
+    "withdrawals": 10,
+    "delegations": 0.1
+   },
+   "accounts": 2600000,
+   "utxo_rows": 22000000,
+   "db_file_mib": 4678.1,
+   "warm_up": null,
+   "refills": 0,
+   "refill_seconds": null,
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 300,
+     "utxo_deleted": 60,
+     "utxo_inserted": 60,
+     "instant_stake_changes": 100,
+     "withdrawals": 10,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 150,
+      "p50": 0.0386,
+      "p95": 0.0762,
+      "p99": 0.1432,
+      "max": 0.1898,
+      "mean": 0.0459
+     },
+     "off_seconds": {
+      "n": 150,
+      "p50": 0.0357,
+      "p95": 0.0593,
+      "p99": 0.1036,
+      "max": 0.1046,
+      "mean": 0.0383
+     },
+     "off_fdatasync_seconds": {
+      "n": 150,
+      "p50": 0.0005,
+      "p95": 0.032,
+      "p99": 0.0362,
+      "max": 0.0454,
+      "mean": 0.0065
+     },
+     "fsync_share": {
+      "n": 150,
+      "p50": 0.014,
+      "p95": 0.4639,
+      "p99": 0.4742,
+      "max": 0.4745,
+      "mean": 0.0983
+     },
+     "wal_mib_after": {
+      "n": 300,
+      "p50": 4.7,
+      "p95": 4.7,
+      "p99": 4.7,
+      "max": 4.7,
+      "mean": 4.6533
+     },
+     "memory_current_mib_after": {
+      "n": 300,
+      "p50": 372.6,
+      "p95": 536.8,
+      "p99": 549.3,
+      "max": 552.8,
+      "mean": 364.8207
+     },
+     "during_flushes": {
+      "samples": 1923,
+      "peak": {
+       "memory.current": 552.8,
+       "anon": 110.8,
+       "file": 424.2,
+       "file_dirty": 5.6,
+       "file_writeback": 1.0,
+       "inactive_file": 424.2,
+       "active_file": 0.0,
+       "RssAnon": 110.6,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 4.7
+      },
+      "mean": {
+       "memory.current": 352.3,
+       "anon": 109.9,
+       "file": 230.6,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 230.6,
+       "active_file": 0.0,
+       "RssAnon": 109.7,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 4.6
+      }
+     },
+     "run_seconds": 22.4,
+     "loadavg_1m_start": 1.47,
+     "loadavg_1m_end": 1.7
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 150,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 1000,
+     "withdrawals": 100,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 75,
+      "p50": 0.4257,
+      "p95": 0.6044,
+      "p99": 0.7513,
+      "max": 1.4843,
+      "mean": 0.4431
+     },
+     "off_seconds": {
+      "n": 75,
+      "p50": 0.3405,
+      "p95": 0.5055,
+      "p99": 0.7408,
+      "max": 1.2147,
+      "mean": 0.3603
+     },
+     "off_fdatasync_seconds": {
+      "n": 75,
+      "p50": 0.0881,
+      "p95": 0.1092,
+      "p99": 0.1137,
+      "max": 0.1285,
+      "mean": 0.0878
+     },
+     "fsync_share": {
+      "n": 75,
+      "p50": 0.195,
+      "p95": 0.3009,
+      "p99": 0.3065,
+      "max": 0.3082,
+      "mean": 0.209
+     },
+     "wal_mib_after": {
+      "n": 150,
+      "p50": 9.3,
+      "p95": 9.5,
+      "p99": 9.5,
+      "max": 9.5,
+      "mean": 9.324
+     },
+     "memory_current_mib_after": {
+      "n": 150,
+      "p50": 928.0,
+      "p95": 1384.4,
+      "p99": 1423.2,
+      "max": 1429.4,
+      "mean": 897.98
+     },
+     "during_flushes": {
+      "samples": 8791,
+      "peak": {
+       "memory.current": 1429.4,
+       "anon": 120.4,
+       "file": 1273.9,
+       "file_dirty": 18.9,
+       "file_writeback": 9.0,
+       "inactive_file": 1273.9,
+       "active_file": 0.0,
+       "RssAnon": 120.1,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 9.5
+      },
+      "mean": {
+       "memory.current": 847.8,
+       "anon": 115.8,
+       "file": 708.4,
+       "file_dirty": 0.5,
+       "file_writeback": 0.1,
+       "inactive_file": 708.3,
+       "active_file": 0.0,
+       "RssAnon": 115.5,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 9.3
+      }
+     },
+     "run_seconds": 79.0,
+     "loadavg_1m_start": 1.7,
+     "loadavg_1m_end": 2.17
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 60,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 10000,
+     "withdrawals": 1000,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 30,
+      "p50": 2.1661,
+      "p95": 4.1203,
+      "p99": 4.7753,
+      "max": 4.7753,
+      "mean": 2.4954
+     },
+     "off_seconds": {
+      "n": 30,
+      "p50": 1.3397,
+      "p95": 2.7338,
+      "p99": 3.1224,
+      "max": 3.1224,
+      "mean": 1.5579
+     },
+     "off_fdatasync_seconds": {
+      "n": 30,
+      "p50": 0.8354,
+      "p95": 0.8943,
+      "p99": 0.8992,
+      "max": 0.8992,
+      "mean": 0.8362
+     },
+     "fsync_share": {
+      "n": 30,
+      "p50": 0.3843,
+      "p95": 0.5006,
+      "p99": 0.5075,
+      "max": 0.5075,
+      "mean": 0.3689
+     },
+     "wal_mib_after": {
+      "n": 60,
+      "p50": 88.6,
+      "p95": 90.4,
+      "p99": 90.5,
+      "max": 91.0,
+      "mean": 88.645
+     },
+     "memory_current_mib_after": {
+      "n": 60,
+      "p50": 2482.9,
+      "p95": 3213.3,
+      "p99": 3224.3,
+      "max": 3228.3,
+      "mean": 2251.6433
+     },
+     "during_flushes": {
+      "samples": 18950,
+      "peak": {
+       "memory.current": 3273.6,
+       "anon": 163.8,
+       "file": 3045.2,
+       "file_dirty": 180.5,
+       "file_writeback": 18.4,
+       "inactive_file": 2666.0,
+       "active_file": 379.6,
+       "RssAnon": 163.3,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 91.0
+      },
+      "mean": {
+       "memory.current": 2041.6,
+       "anon": 145.1,
+       "file": 1851.8,
+       "file_dirty": 35.9,
+       "file_writeback": 0.1,
+       "inactive_file": 1694.7,
+       "active_file": 157.1,
+       "RssAnon": 144.7,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 87.3
+      }
+     },
+     "run_seconds": 164.0,
+     "loadavg_1m_start": 2.17,
+     "loadavg_1m_end": 2.51
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 2600000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "warm",
+   "profile": "mainnet",
+   "per_block": {
+    "txs": 30,
+    "instant": 100,
+    "withdrawals": 10,
+    "delegations": 0.1
+   },
+   "accounts": 2600000,
+   "utxo_rows": 22000000,
+   "db_file_mib": 4678.2,
+   "warm_up": {
+    "warm_up_seconds": 11.5,
+    "memory.current": 1361.4,
+    "anon": 109.0,
+    "file": 1240.6,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 1240.6,
+    "active_file": 0.0,
+    "RssAnon": 108.9,
+    "RssFile": 11.8,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "refills": 0,
+   "refill_seconds": null,
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 300,
+     "utxo_deleted": 60,
+     "utxo_inserted": 60,
+     "instant_stake_changes": 100,
+     "withdrawals": 10,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 150,
+      "p50": 0.0207,
+      "p95": 0.0563,
+      "p99": 0.0685,
+      "max": 0.0954,
+      "mean": 0.0276
+     },
+     "off_seconds": {
+      "n": 150,
+      "p50": 0.0198,
+      "p95": 0.0271,
+      "p99": 0.0985,
+      "max": 0.1046,
+      "mean": 0.0214
+     },
+     "off_fdatasync_seconds": {
+      "n": 150,
+      "p50": 0.0005,
+      "p95": 0.0325,
+      "p99": 0.0397,
+      "max": 0.052,
+      "mean": 0.0067
+     },
+     "fsync_share": {
+      "n": 150,
+      "p50": 0.0228,
+      "p95": 0.5947,
+      "p99": 0.655,
+      "max": 0.6705,
+      "mean": 0.1362
+     },
+     "wal_mib_after": {
+      "n": 300,
+      "p50": 4.7,
+      "p95": 4.7,
+      "p99": 4.7,
+      "max": 4.7,
+      "mean": 4.6903
+     },
+     "memory_current_mib_after": {
+      "n": 300,
+      "p50": 1465.3,
+      "p95": 1543.3,
+      "p99": 1549.8,
+      "max": 1551.6,
+      "mean": 1465.5893
+     },
+     "during_flushes": {
+      "samples": 1275,
+      "peak": {
+       "memory.current": 1551.6,
+       "anon": 110.8,
+       "file": 1422.0,
+       "file_dirty": 5.0,
+       "file_writeback": 1.1,
+       "inactive_file": 1422.0,
+       "active_file": 0.0,
+       "RssAnon": 110.6,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 4.7
+      },
+      "mean": {
+       "memory.current": 1467.1,
+       "anon": 110.4,
+       "file": 1340.5,
+       "file_dirty": 0.2,
+       "file_writeback": 0.1,
+       "inactive_file": 1340.5,
+       "active_file": 0.0,
+       "RssAnon": 110.2,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 4.7
+      }
+     },
+     "run_seconds": 14.1,
+     "loadavg_1m_start": 2.27,
+     "loadavg_1m_end": 2.21
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 150,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 1000,
+     "withdrawals": 100,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 75,
+      "p50": 0.232,
+      "p95": 0.3126,
+      "p99": 0.3873,
+      "max": 1.4632,
+      "mean": 0.2598
+     },
+     "off_seconds": {
+      "n": 75,
+      "p50": 0.1619,
+      "p95": 0.217,
+      "p99": 0.3035,
+      "max": 0.4567,
+      "mean": 0.1747
+     },
+     "off_fdatasync_seconds": {
+      "n": 75,
+      "p50": 0.0665,
+      "p95": 0.0872,
+      "p99": 0.1009,
+      "max": 0.1078,
+      "mean": 0.0692
+     },
+     "fsync_share": {
+      "n": 75,
+      "p50": 0.2857,
+      "p95": 0.323,
+      "p99": 0.3547,
+      "max": 0.3589,
+      "mean": 0.2872
+     },
+     "wal_mib_after": {
+      "n": 150,
+      "p50": 9.3,
+      "p95": 9.5,
+      "p99": 9.5,
+      "max": 9.5,
+      "mean": 9.3293
+     },
+     "memory_current_mib_after": {
+      "n": 150,
+      "p50": 1937.9,
+      "p95": 2218.3,
+      "p99": 2241.0,
+      "max": 2247.0,
+      "mean": 1930.4307
+     },
+     "during_flushes": {
+      "samples": 4971,
+      "peak": {
+       "memory.current": 2252.3,
+       "anon": 120.5,
+       "file": 2093.8,
+       "file_dirty": 18.6,
+       "file_writeback": 9.5,
+       "inactive_file": 2089.2,
+       "active_file": 5.5,
+       "RssAnon": 120.1,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 9.5
+      },
+      "mean": {
+       "memory.current": 1940.6,
+       "anon": 116.6,
+       "file": 1793.7,
+       "file_dirty": 0.6,
+       "file_writeback": 0.1,
+       "inactive_file": 1792.1,
+       "active_file": 1.6,
+       "RssAnon": 116.3,
+       "RssFile": 11.8,
+       "VmSwap": 0.0,
+       "wal": 9.3
+      }
+     },
+     "run_seconds": 43.6,
+     "loadavg_1m_start": 2.21,
+     "loadavg_1m_end": 2.3
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 60,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 10000,
+     "withdrawals": 1000,
+     "flushes_with_reap_pending": 0,
+     "full_seconds": {
+      "n": 30,
+      "p50": 2.2603,
+      "p95": 5.1934,
+      "p99": 5.6366,
+      "max": 5.6366,
+      "mean": 2.8553
+     },
+     "off_seconds": {
+      "n": 30,
+      "p50": 1.5038,
+      "p95": 3.9377,
+      "p99": 5.5418,
+      "max": 5.5418,
+      "mean": 1.9578
+     },
+     "off_fdatasync_seconds": {
+      "n": 30,
+      "p50": 0.8888,
+      "p95": 1.3174,
+      "p99": 1.3576,
+      "max": 1.3576,
+      "mean": 0.9681
+     },
+     "fsync_share": {
+      "n": 30,
+      "p50": 0.3457,
+      "p95": 0.5256,
+      "p99": 0.5264,
+      "max": 0.5264,
+      "mean": 0.3685
+     },
+     "wal_mib_after": {
+      "n": 60,
+      "p50": 88.8,
+      "p95": 90.3,
+      "p99": 90.8,
+      "max": 91.0,
+      "mean": 88.7933
+     },
+     "memory_current_mib_after": {
+      "n": 60,
+      "p50": 3269.3,
+      "p95": 3471.3,
+      "p99": 3478.8,
+      "max": 3487.2,
+      "mean": 3141.3483
+     },
+     "during_flushes": {
+      "samples": 25176,
+      "peak": {
+       "memory.current": 3493.7,
+       "anon": 164.3,
+       "file": 3262.2,
+       "file_dirty": 181.6,
+       "file_writeback": 87.2,
+       "inactive_file": 2942.0,
+       "active_file": 325.8,
+       "RssAnon": 163.8,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 91.0
+      },
+      "mean": {
+       "memory.current": 3040.5,
+       "anon": 146.5,
+       "file": 2834.7,
+       "file_dirty": 34.9,
+       "file_writeback": 0.2,
+       "inactive_file": 2622.3,
+       "active_file": 212.3,
+       "RssAnon": 146.1,
+       "RssFile": 11.9,
+       "VmSwap": 0.0,
+       "wal": 88.4
+      }
+     },
+     "run_seconds": 199.3,
+     "loadavg_1m_start": 2.25,
+     "loadavg_1m_end": 2.57
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 2600000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "reap-cold",
+   "profile": "mainnet",
+   "per_block": {
+    "txs": 30,
+    "instant": 100,
+    "withdrawals": 10,
+    "delegations": 0.1
+   },
+   "accounts": 2600000,
+   "utxo_rows": 22000000,
+   "db_file_mib": 5140.0,
+   "warm_up": null,
+   "refills": 19,
+   "refill_seconds": {
+    "n": 19,
+    "p50": 2.6982,
+    "p95": 3.0199,
+    "p99": 3.5002,
+    "max": 3.5002,
+    "mean": 2.7422
+   },
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 300,
+     "utxo_deleted": 60,
+     "utxo_inserted": 60,
+     "instant_stake_changes": 100,
+     "withdrawals": 10,
+     "flushes_with_reap_pending": 300,
+     "full_seconds": {
+      "n": 150,
+      "p50": 0.1995,
+      "p95": 0.3143,
+      "p99": 0.5669,
+      "max": 0.602,
+      "mean": 0.2079
+     },
+     "off_seconds": {
+      "n": 150,
+      "p50": 0.1848,
+      "p95": 0.2885,
+      "p99": 0.3724,
+      "max": 0.416,
+      "mean": 0.1852
+     },
+     "off_fdatasync_seconds": {
+      "n": 150,
+      "p50": 0.0183,
+      "p95": 0.0277,
+      "p99": 0.0341,
+      "max": 0.0344,
+      "mean": 0.0183
+     },
+     "fsync_share": {
+      "n": 150,
+      "p50": 0.0876,
+      "p95": 0.1551,
+      "p99": 0.1723,
+      "max": 0.2385,
+      "mean": 0.0943
+     },
+     "wal_mib_after": {
+      "n": 300,
+      "p50": 25.2,
+      "p95": 25.2,
+      "p99": 25.2,
+      "max": 25.2,
+      "mean": 25.1243
+     },
+     "memory_current_mib_after": {
+      "n": 300,
+      "p50": 947.3,
+      "p95": 1138.3,
+      "p99": 1140.6,
+      "max": 1140.9,
+      "mean": 897.01
+     },
+     "during_flushes": {
+      "samples": 9350,
+      "peak": {
+       "memory.current": 1141.4,
+       "anon": 111.0,
+       "file": 1008.1,
+       "file_dirty": 50.4,
+       "file_writeback": 24.8,
+       "inactive_file": 561.0,
+       "active_file": 447.1,
+       "RssAnon": 110.6,
+       "RssFile": 12.7,
+       "VmSwap": 0.0,
+       "wal": 25.2
+      },
+      "mean": {
+       "memory.current": 855.2,
+       "anon": 110.5,
+       "file": 731.4,
+       "file_dirty": 2.0,
+       "file_writeback": 0.1,
+       "inactive_file": 308.5,
+       "active_file": 422.8,
+       "RssAnon": 110.2,
+       "RssFile": 12.7,
+       "VmSwap": 0.0,
+       "wal": 23.9
+      }
+     },
+     "run_seconds": 95.5,
+     "loadavg_1m_start": 2.72,
+     "loadavg_1m_end": 2.33
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 150,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 1000,
+     "withdrawals": 100,
+     "flushes_with_reap_pending": 150,
+     "full_seconds": {
+      "n": 75,
+      "p50": 0.5657,
+      "p95": 0.8194,
+      "p99": 1.3374,
+      "max": 1.5106,
+      "mean": 0.5958
+     },
+     "off_seconds": {
+      "n": 75,
+      "p50": 0.4889,
+      "p95": 0.6522,
+      "p99": 0.6775,
+      "max": 0.6831,
+      "mean": 0.4887
+     },
+     "off_fdatasync_seconds": {
+      "n": 75,
+      "p50": 0.0849,
+      "p95": 0.1033,
+      "p99": 0.107,
+      "max": 0.1178,
+      "mean": 0.0869
+     },
+     "fsync_share": {
+      "n": 75,
+      "p50": 0.1538,
+      "p95": 0.1888,
+      "p99": 0.2175,
+      "max": 0.2715,
+      "mean": 0.1552
+     },
+     "wal_mib_after": {
+      "n": 150,
+      "p50": 33.6,
+      "p95": 33.7,
+      "p99": 33.7,
+      "max": 33.7,
+      "mean": 33.5013
+     },
+     "memory_current_mib_after": {
+      "n": 150,
+      "p50": 1012.5,
+      "p95": 1358.9,
+      "p99": 1374.8,
+      "max": 1376.8,
+      "mean": 983.698
+     },
+     "during_flushes": {
+      "samples": 13140,
+      "peak": {
+       "memory.current": 1377.4,
+       "anon": 120.4,
+       "file": 1223.7,
+       "file_dirty": 67.0,
+       "file_writeback": 20.9,
+       "inactive_file": 807.1,
+       "active_file": 453.4,
+       "RssAnon": 120.0,
+       "RssFile": 12.7,
+       "VmSwap": 0.0,
+       "wal": 33.7
+      },
+      "mean": {
+       "memory.current": 924.0,
+       "anon": 116.2,
+       "file": 786.8,
+       "file_dirty": 2.1,
+       "file_writeback": 0.1,
+       "inactive_file": 421.5,
+       "active_file": 365.3,
+       "RssAnon": 115.8,
+       "RssFile": 12.5,
+       "VmSwap": 0.0,
+       "wal": 32.0
+      }
+     },
+     "run_seconds": 107.0,
+     "loadavg_1m_start": 2.33,
+     "loadavg_1m_end": 2.18
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 60,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 10000,
+     "withdrawals": 1000,
+     "flushes_with_reap_pending": 60,
+     "full_seconds": {
+      "n": 30,
+      "p50": 2.4747,
+      "p95": 4.5543,
+      "p99": 4.6969,
+      "max": 4.6969,
+      "mean": 2.7833
+     },
+     "off_seconds": {
+      "n": 30,
+      "p50": 1.6714,
+      "p95": 3.3503,
+      "p99": 3.6413,
+      "max": 3.6413,
+      "mean": 1.9367
+     },
+     "off_fdatasync_seconds": {
+      "n": 30,
+      "p50": 0.7488,
+      "p95": 0.9593,
+      "p99": 1.0435,
+      "max": 1.0435,
+      "mean": 0.7696
+     },
+     "fsync_share": {
+      "n": 30,
+      "p50": 0.3035,
+      "p95": 0.3981,
+      "p99": 0.4287,
+      "max": 0.4287,
+      "mean": 0.2983
+     },
+     "wal_mib_after": {
+      "n": 60,
+      "p50": 105.9,
+      "p95": 113.9,
+      "p99": 114.1,
+      "max": 114.1,
+      "mean": 105.3117
+     },
+     "memory_current_mib_after": {
+      "n": 60,
+      "p50": 1953.6,
+      "p95": 2903.1,
+      "p99": 2976.8,
+      "max": 3003.1,
+      "mean": 1874.8217
+     },
+     "during_flushes": {
+      "samples": 24537,
+      "peak": {
+       "memory.current": 3012.6,
+       "anon": 163.7,
+       "file": 2789.6,
+       "file_dirty": 227.6,
+       "file_writeback": 48.0,
+       "inactive_file": 2289.3,
+       "active_file": 580.0,
+       "RssAnon": 163.2,
+       "RssFile": 12.6,
+       "VmSwap": 0.0,
+       "wal": 114.1
+      },
+      "mean": {
+       "memory.current": 1679.0,
+       "anon": 146.2,
+       "file": 1494.7,
+       "file_dirty": 40.6,
+       "file_writeback": 0.1,
+       "inactive_file": 1125.7,
+       "active_file": 368.9,
+       "RssAnon": 145.8,
+       "RssFile": 12.5,
+       "VmSwap": 0.0,
+       "wal": 102.0
+      }
+     },
+     "run_seconds": 182.6,
+     "loadavg_1m_start": 2.18,
+     "loadavg_1m_end": 2.24
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 2600000,
+   "n_list": [
+    1,
+    10,
+    100
+   ],
+   "phase": "gate",
+   "case": "reap-warm",
+   "profile": "mainnet",
+   "per_block": {
+    "txs": 30,
+    "instant": 100,
+    "withdrawals": 10,
+    "delegations": 0.1
+   },
+   "accounts": 2600000,
+   "utxo_rows": 22000000,
+   "db_file_mib": 5140.1,
+   "warm_up": {
+    "warm_up_seconds": 13.4,
+    "memory.current": 1361.3,
+    "anon": 109.0,
+    "file": 1240.6,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 1240.6,
+    "active_file": 0.0,
+    "RssAnon": 108.9,
+    "RssFile": 11.8,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "refills": 20,
+   "refill_seconds": {
+    "n": 20,
+    "p50": 2.9473,
+    "p95": 4.9283,
+    "p99": 8.0713,
+    "max": 8.0713,
+    "mean": 3.3477
+   },
+   "rows": [
+    {
+     "n_blocks": 1,
+     "flushes": 300,
+     "utxo_deleted": 60,
+     "utxo_inserted": 60,
+     "instant_stake_changes": 100,
+     "withdrawals": 10,
+     "flushes_with_reap_pending": 300,
+     "full_seconds": {
+      "n": 150,
+      "p50": 0.0943,
+      "p95": 0.1594,
+      "p99": 0.601,
+      "max": 0.8064,
+      "mean": 0.1043
+     },
+     "off_seconds": {
+      "n": 150,
+      "p50": 0.0724,
+      "p95": 0.1012,
+      "p99": 0.1877,
+      "max": 0.192,
+      "mean": 0.0725
+     },
+     "off_fdatasync_seconds": {
+      "n": 150,
+      "p50": 0.0227,
+      "p95": 0.0331,
+      "p99": 0.0371,
+      "max": 0.04,
+      "mean": 0.0222
+     },
+     "fsync_share": {
+      "n": 150,
+      "p50": 0.2355,
+      "p95": 0.2948,
+      "p99": 0.3096,
+      "max": 0.3225,
+      "mean": 0.2314
+     },
+     "wal_mib_after": {
+      "n": 300,
+      "p50": 25.2,
+      "p95": 25.2,
+      "p99": 25.2,
+      "max": 25.2,
+      "mean": 25.1307
+     },
+     "memory_current_mib_after": {
+      "n": 300,
+      "p50": 2046.8,
+      "p95": 2124.8,
+      "p99": 2131.4,
+      "max": 2133.4,
+      "mean": 2046.7907
+     },
+     "during_flushes": {
+      "samples": 4581,
+      "peak": {
+       "memory.current": 2137.7,
+       "anon": 111.1,
+       "file": 1993.0,
+       "file_dirty": 301.0,
+       "file_writeback": 177.6,
+       "inactive_file": 1767.7,
+       "active_file": 225.2,
+       "RssAnon": 110.9,
+       "RssFile": 12.7,
+       "VmSwap": 0.0,
+       "wal": 25.2
+      },
+      "mean": {
+       "memory.current": 2046.7,
+       "anon": 110.6,
+       "file": 1905.3,
+       "file_dirty": 17.5,
+       "file_writeback": 0.8,
+       "inactive_file": 1697.7,
+       "active_file": 207.6,
+       "RssAnon": 110.4,
+       "RssFile": 12.7,
+       "VmSwap": 0.0,
+       "wal": 24.2
+      }
+     },
+     "run_seconds": 64.6,
+     "loadavg_1m_start": 2.06,
+     "loadavg_1m_end": 2.01
+    },
+    {
+     "n_blocks": 10,
+     "flushes": 150,
+     "utxo_deleted": 600,
+     "utxo_inserted": 600,
+     "instant_stake_changes": 1000,
+     "withdrawals": 100,
+     "flushes_with_reap_pending": 150,
+     "full_seconds": {
+      "n": 75,
+      "p50": 0.3744,
+      "p95": 0.6564,
+      "p99": 0.7665,
+      "max": 0.7724,
+      "mean": 0.4113
+     },
+     "off_seconds": {
+      "n": 75,
+      "p50": 0.2644,
+      "p95": 0.4835,
+      "p99": 0.5744,
+      "max": 0.5796,
+      "mean": 0.304
+     },
+     "off_fdatasync_seconds": {
+      "n": 75,
+      "p50": 0.098,
+      "p95": 0.1264,
+      "p99": 0.1356,
+      "max": 0.1802,
+      "mean": 0.099
+     },
+     "fsync_share": {
+      "n": 75,
+      "p50": 0.2569,
+      "p95": 0.3149,
+      "p99": 0.3177,
+      "max": 0.3214,
+      "mean": 0.254
+     },
+     "wal_mib_after": {
+      "n": 150,
+      "p50": 33.6,
+      "p95": 33.6,
+      "p99": 33.6,
+      "max": 33.6,
+      "mean": 33.3667
+     },
+     "memory_current_mib_after": {
+      "n": 150,
+      "p50": 2576.4,
+      "p95": 2910.6,
+      "p99": 2943.4,
+      "max": 2948.6,
+      "mean": 2567.252
+     },
+     "during_flushes": {
+      "samples": 9114,
+      "peak": {
+       "memory.current": 2952.8,
+       "anon": 120.5,
+       "file": 2778.6,
+       "file_dirty": 299.1,
+       "file_writeback": 32.4,
+       "inactive_file": 2316.7,
+       "active_file": 461.9,
+       "RssAnon": 120.1,
+       "RssFile": 12.7,
+       "VmSwap": 0.0,
+       "wal": 33.6
+      },
+      "mean": {
+       "memory.current": 2590.9,
+       "anon": 116.7,
+       "file": 2428.8,
+       "file_dirty": 9.0,
+       "file_writeback": 0.2,
+       "inactive_file": 2066.0,
+       "active_file": 362.8,
+       "RssAnon": 116.4,
+       "RssFile": 12.6,
+       "VmSwap": 0.0,
+       "wal": 32.4
+      }
+     },
+     "run_seconds": 89.5,
+     "loadavg_1m_start": 2.01,
+     "loadavg_1m_end": 2.21
+    },
+    {
+     "n_blocks": 100,
+     "flushes": 60,
+     "utxo_deleted": 6000,
+     "utxo_inserted": 6000,
+     "instant_stake_changes": 10000,
+     "withdrawals": 1000,
+     "flushes_with_reap_pending": 60,
+     "full_seconds": {
+      "n": 30,
+      "p50": 2.2715,
+      "p95": 5.0205,
+      "p99": 5.421,
+      "max": 5.421,
+      "mean": 2.8598
+     },
+     "off_seconds": {
+      "n": 30,
+      "p50": 1.4737,
+      "p95": 4.015,
+      "p99": 4.498,
+      "max": 4.498,
+      "mean": 1.9944
+     },
+     "off_fdatasync_seconds": {
+      "n": 30,
+      "p50": 0.8058,
+      "p95": 1.0873,
+      "p99": 1.1878,
+      "max": 1.1878,
+      "mean": 0.8706
+     },
+     "fsync_share": {
+      "n": 30,
+      "p50": 0.3465,
+      "p95": 0.4032,
+      "p99": 0.4331,
+      "max": 0.4331,
+      "mean": 0.3282
+     },
+     "wal_mib_after": {
+      "n": 60,
+      "p50": 106.0,
+      "p95": 114.2,
+      "p99": 114.3,
+      "max": 114.7,
+      "mean": 105.5967
+     },
+     "memory_current_mib_after": {
+      "n": 60,
+      "p50": 3482.8,
+      "p95": 3537.0,
+      "p99": 3538.1,
+      "max": 3539.9,
+      "mean": 3418.01
+     },
+     "during_flushes": {
+      "samples": 25534,
+      "peak": {
+       "memory.current": 3553.3,
+       "anon": 164.3,
+       "file": 3328.4,
+       "file_dirty": 367.4,
+       "file_writeback": 111.8,
+       "inactive_file": 2782.9,
+       "active_file": 1153.8,
+       "RssAnon": 163.9,
+       "RssFile": 12.7,
+       "VmSwap": 0.0,
+       "wal": 114.7
+      },
+      "mean": {
+       "memory.current": 3413.9,
+       "anon": 152.3,
+       "file": 3190.5,
+       "file_dirty": 43.4,
+       "file_writeback": 0.1,
+       "inactive_file": 2216.5,
+       "active_file": 974.0,
+       "RssAnon": 152.0,
+       "RssFile": 12.7,
+       "VmSwap": 0.0,
+       "wal": 105.5
+      }
+     },
+     "run_seconds": 197.6,
+     "loadavg_1m_start": 2.2,
+     "loadavg_1m_end": 2.27
+    }
+   ],
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  }
+ ]
+}

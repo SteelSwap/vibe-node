@@ -20,6 +20,14 @@
 #   build      compiles the oracle itself
 #   runtime    a slim image with the binary and its shared libraries
 #
+# Two stages build Haskell's own gen-header (README.md, "Header generator
+# (gen-header)") and our seeded exporter of its generator; the runtime image
+# carries both next to ledger-oracle, run with --entrypoint gen-header or
+# --entrypoint gen-header-seeded:
+#   gen-header-deps   gen-header's two extra libraries, on top of deps
+#   gen-header-build  ouroboros-consensus 5.5.0.0's gen-header sources,
+#                     compiled unchanged, and gen-header/seeded/Main.hs
+#
 # Three more stages build the storage-traces exporter (README.md,
 # "Storage-model traces"); they are only built with --target storage-traces
 # and do not change the runtime image:
@@ -28,11 +36,27 @@
 #                         modules + the exporter
 #   storage-traces        a slim image with the exporter
 #
+# Three more build the consensus-traces exporter (README.md, "Consensus
+# traces", m7.3.5); they are only built with --target consensus-traces and
+# change neither image above:
+#   consensus-traces-deps   the exporter's extra test libraries, on top of deps
+#   consensus-traces-build  Haskell's protocol-test SelectView module + the exporter
+#   consensus-traces        a slim image with the exporter
+#
+# Three more build the hfc-history exporter (README.md, "HFC history
+# vectors", m7.3.4); they are only built with --target hfc-history:
+#   hfc-history-deps        the exporter's extra test libraries, on top of deps
+#   hfc-history-build       Haskell's consensus-test HardFork Infra module + the exporter
+#   hfc-history             a slim image with the exporter
+#
 # Where each pin comes from (vendor/cardano-node is cardano-node 11.2.4):
 #   GHC 9.6.7        vendor/cardano-node/nix/haskell.nix:26 (compiler-nix-name
 #                    "ghc967", the compiler of the release binaries) and
 #                    .github/workflows/haskell.yml:44 (ghc-stable "9.6.7")
 #   cabal 3.16.1.0   vendor/cardano-node/.github/workflows/haskell.yml:45
+#   ghcup 0.2.7.1    the installer only (not a node pin): the release the
+#                    unversioned download served for the earlier builds,
+#                    pinned by URL and SHA-256 since m7.5.7
 #   libsodium        IOG fork, rev dbb48cce: vendor/cardano-node/flake.lock
 #                    node "sodium_2" (input of the root iohkNix pin)
 #   secp256k1        v0.3.2, rev acf5c55a: flake.lock node "secp256k1_2"
@@ -54,6 +78,9 @@ ARG DEBIAN_SNAPSHOT
 
 ARG GHC_VERSION=9.6.7
 ARG CABAL_VERSION=3.16.1.0
+ARG GHCUP_VERSION=0.2.7.1
+ARG GHCUP_SHA256_AARCH64=0b0645c5b5008e1ee86b1f4cf416b4439521694ab79dd80e871b7fc7affd9c76
+ARG GHCUP_SHA256_X86_64=d083ff040b5113d65189f2ee1e86d71ce6561c12d270cddb225a4d788a79d0cc
 ARG LIBSODIUM_REV=dbb48cce5429cb6585c9034f002568964f1ce567
 ARG SECP256K1_REV=acf5c55ae6a94e5ca847e07def40427547876101
 ARG BLST_REV=6d960cd05d6fe2b5bc9ba161edf0c1a131b87c4c
@@ -120,10 +147,18 @@ RUN git clone https://github.com/supranational/blst /src/blst \
     && rm -rf /src/blst && ldconfig
 
 # GHC and cabal-install through ghcup (native aarch64 or x86_64 bindists).
+# ghcup itself is pinned: the versioned download and its SHA-256, from
+# https://downloads.haskell.org/~ghcup/${GHCUP_VERSION}/SHA256SUMS.
 RUN arch="$(uname -m)" \
+    && case "${arch}" in \
+         aarch64) ghcup_sha256="${GHCUP_SHA256_AARCH64}" ;; \
+         x86_64) ghcup_sha256="${GHCUP_SHA256_X86_64}" ;; \
+         *) echo "no pinned ghcup for ${arch}" >&2; exit 1 ;; \
+       esac \
     && curl --proto '=https' --tlsv1.2 -fsSL \
-         "https://downloads.haskell.org/~ghcup/${arch}-linux-ghcup" \
+         "https://downloads.haskell.org/~ghcup/${GHCUP_VERSION}/${arch}-linux-ghcup-${GHCUP_VERSION}" \
          -o /usr/local/bin/ghcup \
+    && echo "${ghcup_sha256}  /usr/local/bin/ghcup" | sha256sum -c - \
     && chmod +x /usr/local/bin/ghcup \
     && ghcup install ghc ${GHC_VERSION} --set \
     && ghcup install cabal ${CABAL_VERSION} --set \
@@ -390,6 +425,172 @@ ENTRYPOINT ["hfc-history"]
 CMD ["--version"]
 
 ############################################################################
+# Consensus traces (m7.3.5, README.md "Consensus traces"). Not part of the
+# default (runtime) image: build with --target consensus-traces. Like the
+# storage-traces stages, these come before `runtime` so the default target
+# and its image ID stay as pinned.
+FROM deps AS consensus-traces-deps
+
+# The exporter's plan is the oracle's (consensus-traces.project imports
+# cabal.project and the freeze file) plus the test libraries protocol-test's
+# SelectView module needs: unstable-consensus-testlib, the testlibs of
+# cardano-crypto-class and cardano-slotting (the Arbitrary instances of the
+# issuer keys and of SlotNo), QuickCheck, tasty.
+COPY consensus-traces.project ./
+COPY consensus-traces/consensus-traces.cabal ./consensus-traces/
+RUN mkdir -p consensus-traces/app consensus-traces/protocol-test \
+    && cabal build exe:consensus-traces --project-file=consensus-traces.project \
+         --only-dependencies -j2
+
+############################################################################
+FROM consensus-traces-deps AS consensus-traces-build
+
+# Haskell's own protocol-test module, from the ouroboros-consensus 5.5.0.0
+# tarball that `cabal update` / the deps stage fetched from CHaP (the index
+# signature covers its hash) and the library is built from. It is compiled
+# unchanged: the SHA-256 is checked here and, against the vendored file, by
+# tests/conformance/consensus/test_chain_order_vectors.py. The exporter only
+# imports its `tests` tree and its Arbitrary instances.
+ARG CONSENSUS_TARBALL=/root/.cabal/packages/cardano-haskell-packages/ouroboros-consensus/5.5.0.0/ouroboros-consensus-5.5.0.0.tar.gz
+ARG SELECT_VIEW_TEST=ouroboros-consensus-5.5.0.0/ouroboros-consensus-protocol/test/protocol-test/Test/Consensus/Protocol/Praos/SelectView.hs
+ARG SELECT_VIEW_TEST_SHA256=c0ca2a939198f556eb813e874155f74f4d20d3e46f837e17d2ccf49af75f235f
+RUN mkdir -p /tmp/consensus consensus-traces/protocol-test/Test/Consensus/Protocol/Praos \
+    && tar -xzf "${CONSENSUS_TARBALL}" -C /tmp/consensus "${SELECT_VIEW_TEST}" \
+    && echo "${SELECT_VIEW_TEST_SHA256}  /tmp/consensus/${SELECT_VIEW_TEST}" | sha256sum -c - \
+    && cp "/tmp/consensus/${SELECT_VIEW_TEST}" consensus-traces/protocol-test/Test/Consensus/Protocol/Praos/SelectView.hs \
+    && rm -rf /tmp/consensus
+COPY consensus-traces/app ./consensus-traces/app
+RUN cabal build exe:consensus-traces --project-file=consensus-traces.project -j2 \
+    && mkdir -p /out \
+    && cp "$(cabal list-bin exe:consensus-traces --project-file=consensus-traces.project)" /out/consensus-traces \
+    && strip /out/consensus-traces \
+    && /out/consensus-traces --version \
+    && /out/consensus-traces tasty --quickcheck-tests 1000 --quickcheck-replay 20261222
+
+############################################################################
+FROM ${DEBIAN_IMAGE} AS consensus-traces
+
+ARG DEBIAN_SNAPSHOT
+# Every apt package from one snapshot.debian.org timestamp.
+RUN printf '%s\n' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}" \
+      'Suites: bookworm bookworm-updates' 'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+      'Check-Valid-Until: no' '' \
+      'Types: deb' \
+      "URIs: http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}" \
+      'Suites: bookworm-security' 'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+      'Check-Valid-Until: no' \
+      > /etc/apt/sources.list.d/debian.sources
+# What `ldd consensus-traces` lists beyond libc (libsodium and secp256k1 are
+# copied from the build stage below).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libgmp10 libstdc++6 zlib1g \
+    && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/dpkg.log \
+         /var/cache/debconf/*-old /var/lib/dpkg/*-old /var/cache/ldconfig/aux-cache
+COPY --from=consensus-traces-build /usr/local/lib/libsodium.so* /usr/local/lib/
+COPY --from=consensus-traces-build /usr/local/lib/libsecp256k1.so* /usr/local/lib/
+COPY --from=consensus-traces-build /out/consensus-traces /usr/local/bin/consensus-traces
+RUN ldconfig && rm -f /var/cache/ldconfig/aux-cache && consensus-traces --version
+
+LABEL org.opencontainers.image.title="vibe-node consensus-traces" \
+      org.opencontainers.image.description="Exports ouroboros-consensus 5.5.0.0 Praos chain-order answers (cardano-node 11.2.4) as JSONL vectors" \
+      org.opencontainers.image.version="11.2.4"
+
+ENTRYPOINT ["consensus-traces"]
+CMD ["--version"]
+
+############################################################################
+# Header generator (m7.0.10c, README.md "Header generator (gen-header)").
+# Haskell's own `executable gen-header` (ouroboros-consensus.cabal:2216-2232),
+# built against this plan and copied into the runtime image below.
+FROM deps AS gen-header-deps
+
+# gen-header's plan is the oracle's (gen-header.project imports cabal.project
+# and the freeze file) plus its two extra libraries, optparse-applicative
+# 0.19.0.0 and with-utf8 1.1.0.0, both pinned by the 11.2.4 freeze file.
+COPY gen-header.project ./
+COPY gen-header/gen-header.cabal ./gen-header/
+RUN mkdir -p gen-header/app gen-header/consensus-app gen-header/seeded \
+    && cabal build exe:gen-header exe:gen-header-seeded --project-file=gen-header.project \
+         --only-dependencies -j2
+
+############################################################################
+FROM gen-header-deps AS gen-header-build
+
+# gen-header's two source files, from the ouroboros-consensus 5.5.0.0 tarball
+# the library is built from (fetched from CHaP when cabal did not keep it,
+# and checked against the SHA-256 in CHaP's signed index, as in
+# hfc-history-build). They are compiled unchanged; their SHA-256 is checked
+# here and, against the vendored files, by
+# tests/conformance/consensus/test_genheader_client.py. The library modules
+# whose code answers (Cardano.Tools.Headers: run and validate; the Praos
+# header generators, Mutation and expectedError; Praos's
+# doValidateKESSignature and doValidateVRFSignature) are checked too: they
+# are the sources the library in the store was built from.
+ARG CONSENSUS_TARBALL=/root/.cabal/packages/cardano-haskell-packages/ouroboros-consensus/5.5.0.0/ouroboros-consensus-5.5.0.0.tar.gz
+ARG CONSENSUS_TARBALL_SHA256=d0cfbdb5e4ba5608e93d0e54810609be39b0bbaf6a9f4a21fefe9506a1fa3a92
+ARG GEN_HEADER_APP=ouroboros-consensus-5.5.0.0/ouroboros-consensus-cardano/app
+RUN index_sha="$(tar -xOf /root/.cabal/packages/cardano-haskell-packages/01-index.tar \
+         ouroboros-consensus/5.5.0.0/package.json \
+       | jq -r '.signed.targets["<repo>/package/ouroboros-consensus-5.5.0.0.tar.gz"].hashes.sha256')" \
+    && test "${index_sha}" = "${CONSENSUS_TARBALL_SHA256}" \
+    && if [ ! -f "${CONSENSUS_TARBALL}" ]; then \
+         mkdir -p "$(dirname "${CONSENSUS_TARBALL}")" \
+         && curl --proto '=https' --tlsv1.2 -fsSL \
+              https://chap.intersectmbo.org/package/ouroboros-consensus-5.5.0.0.tar.gz \
+              -o "${CONSENSUS_TARBALL}"; \
+       fi \
+    && echo "${CONSENSUS_TARBALL_SHA256}  ${CONSENSUS_TARBALL}" | sha256sum -c - \
+    && mkdir -p /tmp/consensus gen-header/consensus-app/GenHeader \
+    && tar -xzf "${CONSENSUS_TARBALL}" -C /tmp/consensus ouroboros-consensus-5.5.0.0 \
+    && cd /tmp/consensus/ouroboros-consensus-5.5.0.0 \
+    && printf '%s\n' \
+         'b3c99ee113a65291396d859d7d6c9741b512245cbbdb8123f43f737a7fe5939c  ouroboros-consensus-cardano/app/gen-header.hs' \
+         '8445e3368e1f377e0922f9b19fa9cfa5ab69588822a72908b601dc887e19f4ee  ouroboros-consensus-cardano/app/GenHeader/Parsers.hs' \
+         '21187f3b0dc09ed7b68a23ad1ddaaef168859093667a81acb43e57d0c1caf93a  ouroboros-consensus-cardano/src/unstable-cardano-tools/Cardano/Tools/Headers.hs' \
+         '2fbc765f87da316cb5d5a8508da13307a2fca66208995fc11bb39c04ebcef3aa  ouroboros-consensus-protocol/src/unstable-protocol-testlib/Test/Ouroboros/Consensus/Protocol/Praos/Header.hs' \
+         '762e9bf1525402c759ad57f498dda8347b89d88ff5e7c14a9989042c0b908e6f  ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs' \
+       | sha256sum -c - \
+    && cd /oracle \
+    && cp /tmp/consensus/${GEN_HEADER_APP}/gen-header.hs gen-header/consensus-app/gen-header.hs \
+    && cp /tmp/consensus/${GEN_HEADER_APP}/GenHeader/Parsers.hs gen-header/consensus-app/GenHeader/Parsers.hs \
+    && rm -rf /tmp/consensus
+COPY gen-header/app ./gen-header/app
+COPY gen-header/seeded ./gen-header/seeded
+# --help prints Haskell's progDesc with the linked ouroboros-consensus
+# version (optparse-applicative reflows it, hence the tr); gen-header.versions.json records the versions the plan resolved
+# (the Python client reads it, vibe.tools.oracle.genheader.version).
+# gen-header-seeded must print the same bytes for the same seed, different
+# bytes for another seed, and output Haskell's validate calls Valid.
+RUN cabal build exe:gen-header exe:gen-header-seeded --project-file=gen-header.project -j2 \
+    && mkdir -p /out \
+    && cp "$(cabal list-bin exe:gen-header --project-file=gen-header.project)" /out/gen-header \
+    && cp "$(cabal list-bin exe:gen-header-seeded --project-file=gen-header.project)" /out/gen-header-seeded \
+    && strip /out/gen-header /out/gen-header-seeded \
+    && /out/gen-header --help | tr -s ' \n' '  ' | grep -q 'version: 5\.5\.0\.0' \
+    && jq -S '{compiler: ."compiler-id", \
+               packages: ([."install-plan"[] \
+                           | select(."pkg-name" == ("ouroboros-consensus", "cardano-protocol", \
+                                    "cardano-protocol-tpraos", "cardano-ledger-core", \
+                                    "cardano-ledger-binary", "cardano-crypto-class", \
+                                    "cardano-crypto-praos", "QuickCheck", \
+                                    "optparse-applicative", "with-utf8")) \
+                           | {(."pkg-name"): ."pkg-version"}] | add)}' \
+         dist-newstyle/cache/plan.json > /out/gen-header.versions.json \
+    && cat /out/gen-header.versions.json \
+    && test "$(/out/gen-header generate --count 12 | /out/gen-header validate | wc -l)" = 12 \
+    && /out/gen-header-seeded --seed 1 --count 12 > /tmp/seed1a.json \
+    && /out/gen-header-seeded --seed 1 --count 12 > /tmp/seed1b.json \
+    && /out/gen-header-seeded --seed 2 --count 12 > /tmp/seed2.json \
+    && cmp /tmp/seed1a.json /tmp/seed1b.json \
+    && ! cmp -s /tmp/seed1a.json /tmp/seed2.json \
+    && test "$(/out/gen-header validate < /tmp/seed1a.json | grep -c '^Valid ')" = 12 \
+    && rm /tmp/seed1a.json /tmp/seed1b.json /tmp/seed2.json
+
+############################################################################
 FROM ${DEBIAN_IMAGE} AS runtime
 
 ARG DEBIAN_SNAPSHOT
@@ -418,7 +619,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=build /usr/local/lib/libsodium.so* /usr/local/lib/
 COPY --from=build /usr/local/lib/libsecp256k1.so* /usr/local/lib/
 COPY --from=build /out/ledger-oracle /usr/local/bin/ledger-oracle
-RUN ldconfig && rm -f /var/cache/ldconfig/aux-cache && ledger-oracle --version
+COPY --from=gen-header-build /out/gen-header /usr/local/bin/gen-header
+COPY --from=gen-header-build /out/gen-header-seeded /usr/local/bin/gen-header-seeded
+COPY --from=gen-header-build /out/gen-header.versions.json /usr/local/share/gen-header/versions.json
+RUN ldconfig && rm -f /var/cache/ldconfig/aux-cache && ledger-oracle --version \
+    && gen-header --help | tr -s ' \n' '  ' | grep -q 'version: 5\.5\.0\.0' \
+    && gen-header-seeded --seed 0 --count 1 | gen-header validate | grep -q '^Valid '
 
 LABEL org.opencontainers.image.title="vibe-node ledger-oracle" \
       org.opencontainers.image.description="Decode and ledger-state oracle linking the cardano-node 11.2.4 ledger and consensus libraries" \

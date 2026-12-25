@@ -81,6 +81,19 @@ cardano-ledger 1.24 does:
 - **`EnactState`**, **`RatifyState`**, **`Committee`**, **`FuturePParams`**, and the
   DRep pulser state in its completed form (`DRComplete`: `PulsingSnapshot` plus
   `RatifyState`). Haskell never writes a running pulser: it finishes it first.
+- **The DRep pulser** (M7.4.16, `governance/drep_pulser.py`, Haskell
+  `Cardano.Ledger.Conway.Governance.DRepPulser`): `DRepPulser` with Haskell's fields,
+  `computeDRepDistr` (balance + instant stake + proposal deposits per account,
+  registered DReps only, `Word64` sums; deposits also credited to the delegatee pool in
+  `psPoolDistr`), the pulse size `floor (max 1 (accounts / 4k))`, `pulse`/`done`/
+  `complete`, `finishDRepPulser` (snapshot and RATIFY inputs; RATIFY itself is
+  M7.4.17's and is passed in) and `setFreshDRepPulsingState`'s inputs. Over the store,
+  the boundary accounts are frozen into the `drep_pulser` group and each pulse reads
+  its chunk by key (`snapshots.drep_pulser_page`). `GetDRepStakeDistr`,
+  `GetRegisteredDRepStakeDistr` and `GetSPOStakeDistr` read the finished snapshot
+  (`ledger/api/state_query.py`). Evidence: the 11.2.4 oracle's `DRComplete` after a
+  tick across an epoch boundary, matched byte for byte at every pulse count
+  (`tests/conformance/test_ledger_drep_pulser_vectors.py`), and the ledger-api goldens.
 - **Ratification order**: `action_priority`/`reorder_actions` (a stable sort:
   no confidence, update committee, new constitution, hard fork, parameter change,
   treasury withdrawals, info).
@@ -233,6 +246,103 @@ unpacks and re-packs to the same bytes and is rebuilt byte for byte by `mk_tx_ou
 One vector per shape is frozen in `packages/vibe-cardano/tests/ledger/golden/tx_out_mempack_preview.json`.
 `test_instant_stake.py` transcribes Haskell's `InstantStakeIncludesRewards` property.
 
+### Ledger state encoding: the snapshot `state` and `tables` files (m7.4.19)
+
+A cardano-node 11.2.4 LedgerDB snapshot, the one a Mithril snapshot ships, holds two
+CBOR files. `vibe.cardano.consensus.shelley.snapshot_codec` decodes both into our types
+and writes the same bytes back. It is the codec and the check only: the snapshot
+directory, its `meta` file, the CRC and the restore order at boot are the LedgerDB's
+(module 6.4, [storage](../../specs/gaps/storage.md)).
+
+```mermaid
+flowchart LR
+    subgraph state["state file"]
+        V["[1, …] encoding v1<br/>(encodeL)"] --> E["ExtLedgerState<br/>[ledger, headerState, perasState]"]
+        E --> T["HFC telescope<br/>past bounds + current era"]
+        T --> S["ShelleyLedgerState<br/>[2, [tip, NewEpochState, transition]]"]
+        S --> N["NewEpochState<br/>(m7.4.4 codec, UTxO empty)"]
+        E --> H["HeaderState<br/>[AnnTip, ChainDepState telescope]"]
+    end
+    subgraph tables["tables file"]
+        M["[map]<br/>BigEndianTxIn → MemPack TxOut"]
+    end
+    N -. "era picks the TxOut codec<br/>(valuesMKDecoder hint)" .-> M
+    M --> U["UTxOTables<br/>(LedgerDB table, A2)"]
+```
+
+| Part | Python | Haskell (ouroboros-consensus 88ae3dbc) |
+|---|---|---|
+| Encoding version: `[1, l]`, the old `[tip, chainLength, l]`, anything else fails | `snapshot_encoding_version`, `UnknownSnapshotEncodingVersion`, `InvalidSnapshotStart` | `encodeL`, `decodeLBackwardsCompatible` (Storage/LedgerDB/Snapshots.hs:461-512); `decodeVersionWithHook` (Util/Versioned.hs:134-162) |
+| `ExtLedgerState`, 2 or 3 fields | `decode_snapshot_state`, `encode_snapshot_state` (a strip until 3.14) | `encodeExtLedgerState`, `decodeExtLedgerState` (Ledger/Extended.hs:411-505); `encodeHeaderState` (HeaderValidation.hs:728-750) |
+| The telescope and `ShelleyLedgerState` | m7.3.12's `serialise_disk`, `consensus.shelley.ledger` | SerialiseDisk.hs; Shelley/Ledger/Ledger.hs:773-868 |
+| `NewEpochState` | m7.4.4's `ledger_state_codec` | `Cardano.Ledger.Shelley.LedgerState.Types` |
+| The `tables` file | `decode_snapshot_tables`, `encode_snapshot_tables` | `valuesMKEncoder`/`valuesMKDecoder` (Ledger/Tables.hs:276-292); Cardano `SerializeTablesWithHint` (Cardano/Ledger.hs:187-255) |
+| Typed Conway `GovState` (`typed_gov=True`) | `with_typed_gov_state`, m7.4.3's `decode_conway_gov_state` | `DecCBOR (ConwayGovState era)` (Conway/Governance.hs:341-373) |
+
+Five behaviours to know:
+
+* **A version other than 1 fails loudly.** cardano-node 11.3 is expected to write
+  snapshot encoding v2 (rework plan, risk R6). 11.2.4 rejects it with `UnknownVersion 2`;
+  so do we, with a typed error, before anything else is read. We never guess at a layout we do not know.
+* **A snapshot written before ledger-core 1.23 cannot be read.** The on-disk ledger
+  state changed shape (among others `SnapShots`: mark, set and go with the Leios
+  committee; cardano-ledger-core CHANGELOG, "requires replay"). The local preview
+  snapshot, written before cardano-node 10.7, is rejected by 11.2.4 and by us at the
+  same byte (m7.3.12's check); seeding needs a snapshot written by an 11.2.4 node, or a
+  replay.
+* **A table key is not the ledger's `MemPack TxIn`.** Consensus keys the table with
+  `BigEndianTxIn` (ouroboros-consensus-cardano Shelley/Ledger/Ledger.hs:329-356): the
+  index is written big-endian (`byteSwap16`) so that the packed keys sort as `Ord TxIn`.
+  The ledger's `MemPack TxIn` (`tx_out.pack_tx_in`) is little-endian. Read with the
+  ledger's layout, index 1 comes out as 256. The devnet tables only hold index 0, so the
+  preview snapshot is what caught it.
+* **The tables decoder is stricter than the state decoder.** Inside `UTxOState` a
+  `TxIn` may be MemPack bytes or CBOR `[txid, ix]`; in the `tables` file only MemPack
+  is accepted (`decodeMemPack`). A Byron tip has an empty map.
+* **The governance state stays undecoded by default.** `typed_gov=True` decodes the
+  Conway `ConwayGovState` into m7.4.3's types and writes it back with its encoder. Three
+  leaves are still stubs (credentials m7.1.4, `DRepState` m7.1.0b, proposal procedures
+  m7.1.9), so on a real snapshot the typed decode is a strict xfail until they land.
+  The devnet tests use stand-ins for them. On preview, which has live proposals, that
+  does not work: `mkProposals` reads each proposal's purpose from its `GovAction`, so
+  the typed preview decode needs m7.1.9 itself.
+
+Until module 3.14 replaces the `ExtLedgerState` strip, three positions accept any
+well-formed CBOR term where 11.2.4 checks the structure: the `WithOrigin AnnTip`, the
+`PerasState`, and (unless `typed_gov=True`) the governance state. A snapshot that is
+malformed in one of those places loads here and fails in Haskell. The codec is not on
+the live path, and the gap is recorded in the
+[storage gaps](../../specs/gaps/storage.md). The AnnTip and PerasState cases are strict
+xfails owned by 3.14.
+
+**Verification** (`packages/vibe-cardano/tests/ledger/test_mithril_nes.py`). The two
+db-analyser 11.2.4 snapshots of the Conway devnet decode and re-encode byte for byte,
+`state` and `tables`, from bytes and from a read-only `mmap`. Against the 11.2.4 ledger
+oracle's frozen `digests` of the first one: the re-encoded `state` has Haskell's
+`ext_ledger_state_sha256`, and the tip, epoch, UTxO size, `nesPd`, Praos state,
+governance-state hash and (typed) current protocol parameters are Haskell's. The other
+tests cover each encoding-version case, both `ExtLedgerState` lengths and the order of
+the length check, trailing bytes, a non-canonical version word, and the table key,
+duplicate (refused from Conway, last value kept before it), definite-byte-string and
+wrapper rules.
+Hypothesis round-trips random UTxO tables of Haskell-written outputs, up to 60
+entries, any index up to 65535, so both map headers and the `Ord TxIn` key order are
+exercised. A pinned two-entry table checks the big-endian index directly.
+
+On preview (run 2026-12-23, with `VIBE_PREVIEW_SNAPSHOT` naming the snapshot directory,
+which is not in the repository), we used the post-10.7 relay snapshot at slot 131397079,
+the one the 11.2.4 ledger oracle loads in m7.3.12's evidence
+([consensus gaps](../../specs/gaps/consensus.md)). Its `state` (50,420,608 bytes) and
+`tables` (673,564,115 bytes, 3,205,496 entries) decode and re-encode byte for byte, in
+about 26 s and 4.5 GB peak memory, with the table read through a read-only `mmap`.
+The files were written by a Haskell node after 10.7, not by 11.2.4 itself, so the
+byte-for-byte result shows that we write what that node wrote. 11.2.4's own re-encoding
+of the preview `state` has not been compared; on the devnet it has (the
+`ext_ledger_state_sha256` above). The `cardano-cli` query
+comparison on preview (`GetCurrentPParams`, `GetStakeSnapshots`,
+`GetStakeDistribution2`, `GetGovState`, `GetChainAccountState`, `GetUTxOWhole`,
+`GetPoolState`) is not run here: the N2C answers for those queries are module 4.20's.
+
 ### Where the state lives (decisions A2 and A3)
 
 **The UTxO is a table, not part of the state (A2).** Haskell's LedgerDB V2 keeps, for
@@ -295,9 +405,9 @@ cheap versions are part of what the store has to provide.
 
 The stake distribution computed at the epoch boundary (`ActiveStake`, the mark/set/go
 `SnapShot`s, `PoolDistr`) is not a `StateMap`; today it is an ordinary in-memory value.
-Elder's decision of 2026-12-22 moves the mark/set/go snapshots into the store as tables
-(M7.4.4c, to be built); only `PoolDistr` and per-pool aggregates stay in RAM (see "Scope"
-under "The account-map store" below). The small maps (pools, VRF key hashes, retirements, genesis delegations, committee) are
+Elder's decision of 2026-12-22 moved the mark/set/go snapshots into the store as tables
+(M7.4.4c, built: "Stake snapshots and the DRep pulser in the store" below); only
+`PoolDistr` and per-pool aggregates stay in RAM. The small maps (pools, VRF key hashes, retirements, genesis delegations, committee) are
 plain mappings. Decision A3 chose the store behind the `StateMap`s: stdlib `sqlite3`
 (see "The account-map store" below). `immutables` (the C HAMT the first version of this
 module used) is gone.
@@ -348,8 +458,8 @@ Haskell's throughout.
 | What | Haskell (11.2.4 pins) | Module | State |
 |---|---|---|---|
 | Account maps and delegator sets (table below) | `caStates`, `cisCredentialStake`, `vsDReps`, `drepDelegs`, `spsDelegators`, Shelley `saStates`/`saPtrs` | M7.4.4b (this PR) | built |
-| The mark/set/go stake snapshots: tables built by SQL aggregation from the account and instant-stake tables, rotated mark → set → go by rename; only `PoolDistr` (and per-pool aggregates) stays in RAM | `SnapShot { ssActiveStake, ssTotalActiveStake, ssStakePoolsSnapShot }` and `SnapShots { ssStakeMark, ssStakeMarkPoolDistr, ssStakeSet, ssStakeGo, ssFee }` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:316-325, 529-535), in-RAM `VMap`s; `ActiveStake` (.../State/Stake.hs:146-148) | M7.4.4c | to build |
-| The DRep pulser's per-DRep delegator sets | `dpDRepState` in `DRepPulser` and `psDRepState` in `PulsingSnapshot` (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/DRepPulser.hs:267, 101): each `DRepState` carries its `drepDelegs` | M7.4.4c | to build |
+| The mark/set/go stake snapshots: tables built by SQL aggregation from the account and instant-stake tables, rotated mark → set → go by remapping each version's groups; only `PoolDistr` (and per-pool aggregates) stays in RAM ("Stake snapshots and the DRep pulser in the store" below) | `SnapShot { ssActiveStake, ssTotalActiveStake, ssStakePoolsSnapShot }` and `SnapShots { ssStakeMark, ssStakeMarkPoolDistr, ssStakeSet, ssStakeGo, ssFee }` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:316-325, 529-535), in-RAM `VMap`s; `ActiveStake` (.../State/Stake.hs:146-148) | M7.4.4c (VNODE-596) | built |
+| The DRep pulser's state: the boundary's accounts, instant stake and DReps with their delegator sets (`DRPulsing`), and a completed pulser's `psDRepState` (`DRComplete`, decoded from and encoded back into the Conway gov state) | `dpAccounts`, `dpInstantStake`, `dpDRepState` in `DRepPulser` and `psDRepState` in `PulsingSnapshot` (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/DRepPulser.hs:250-284, 98-104): each `DRepState` carries its `drepDelegs` | M7.4.4c (VNODE-596) | built (the pulser's stepping is m7.4.16's) |
 | The UTxO, as the LedgerDB's tables (it stays out of `NewEpochState`, A2) | `LedgerTablesHandle` (V2/LedgerSeq.hs:77-137); the InMemory backend keeps a `Data.Map` (V2/InMemory.hs:75-103), the LSM backend keeps the table on disk (ouroboros-consensus-lsm V2/LSM.hs:124, 214-238) | M7.6.3 (VNODE-528, the table-group/backend seam), M7.6.4 (VNODE-535, importing Haskell's tables file), M7.6.9 (VNODE-566, deleting the Arrow storage code) | to build |
 
 Haskell decodes mark, set and go with one shared intern table (`decShareCBOR`,
@@ -561,9 +671,9 @@ this module.
 **The epoch boundary.** `ConwayInstantStake.resolve_instant_stake` over store-backed
 maps is one SQL join over the anchor rows. Credentials changed in memory since the
 anchor are recomputed from their current values and merged in `Ord`. The resulting
-`ActiveStake` (and everything computed from it) is in RAM today. Decision 1 moves the
-mark/set/go snapshots built from it into store tables, aggregated in SQL (M7.4.4c); only
-`PoolDistr` and per-pool aggregates stay in RAM.
+`ActiveStake` it returns is in RAM. The snapshots themselves do not use it: decision 1
+put the mark/set/go snapshots into store tables, aggregated in SQL (M7.4.4c,
+`rotate_snapshots`, below); only `PoolDistr` and per-pool aggregates stay in RAM.
 
 **Crash safety (criterion 8).** WAL journal and `synchronous=FULL`. A flush is one
 transaction: after a crash the store is exactly the previous flushed version with its
@@ -619,10 +729,10 @@ never become observable: M7.6.3 gives these maps and the UTxO tables, at the sam
 version, a pinned read view per forker, and that is what removes the error. Until then
 nothing outside the ledger thread holds a store version.
 
-**Numbers at mainnet scale, macOS** (`tests/benchmark/test_bench_state_store.py`, run
+**Numbers at mainnet scale, local (non-container) run** (`tests/benchmark/test_bench_state_store.py`, run
 directly: 1.3 M accounts, 1.2 M instant-stake entries, 3,000 pools with 1.235 M
 delegators, 1,000 DReps with 754 k delegators; each phase in a fresh process; footprint
-growth = macOS `phys_footprint`, which does not split anonymous memory from file
+growth = `phys_footprint`, which does not split anonymous memory from file
 pages; the Linux figures below are the ones that count for criterion 6):
 
 | Measure | In memory (`dict`/`frozenset`) | SQLite store |
@@ -780,14 +890,14 @@ The in-memory (`dict`/`frozenset`) runs on Linux, for comparison: load peak grow
 1,505 MiB; epoch scan 2.33 s and 5.30 s. The 5.2 M in-memory run was not attempted
 (it would not fit the 6 GB limit).
 
-**What changes from the macOS table.**
+**What changes from the local-run table.**
 
 * *Idle and steady state hold:* 16 MiB of anonymous memory over the bare interpreter,
   flat from 1.3 M to 5.2 M accounts; the k versions of diffs are 105 MiB at every scale.
   Flushing adds nothing measurable to anonymous memory. The "around the last flush"
   anon figures are mostly the benchmark's own list of every account key (149 / 299 /
   597 MiB, held to draw random accounts), not the store.
-* *The load (fixed in this module, table above):* the 26 MiB macOS load figure was
+* *The load (fixed in this module, table above):* the 26 MiB local-run load figure was
   growth *beyond* the `state` file, which the decoder used to hold whole (the process
   peaked at 258 / 478 / 918 MiB anon), and the one-transaction load grew the WAL to the
   whole database, so the store's pages peaked in the page cache at about twice the
@@ -799,31 +909,31 @@ The in-memory (`dict`/`frozenset`) runs on Linux, for comparison: load peak grow
   pages are now dropped behind the decoder.
 * *The epoch scan's peak is the result, not the store:* 434 MiB anon at 1.3 M is the
   `ActiveStake` (about 340 bytes per active credential), linear in accounts (1.6 GB at
-  5.2 M). After it is freed, about 250 MiB stays with the allocator (macOS: 323 MiB).
-  The `NewEpochState` keeps three such snapshots (mark, set, go); decision 1 moves them
-  into store tables built by SQL aggregation (M7.4.4c), leaving only `PoolDistr` and
-  per-pool aggregates in RAM.
+  5.2 M). After it is freed, about 250 MiB stays with the allocator (local run: 323 MiB).
+  The `NewEpochState` keeps three such snapshots (mark, set, go); decision 1 moved them
+  into store tables built by SQL aggregation (M7.4.4c, below), leaving only `PoolDistr`
+  and per-pool aggregates in RAM.
 * *Flush cost grows with the table:* 115 → 160 → 257 ms per 100-block flush from 1.3 M
-  to 5.2 M accounts (an earlier run: 108 / 160 / 215 ms; macOS 1.3 M: 165 ms), about
+  to 5.2 M accounts (an earlier run: 108 / 160 / 215 ms; local run 1.3 M: 165 ms), about
   1.1 to 2.6 ms per block amortised. The timed flushes write the account and
   instant-stake maps only; `flush_ledger_state` also hands every pool's delegator set
   to `flush`, which costs about 5 ms per flush when none changed.
 * *Cold versus warm:* the epoch scan takes the same time with none of the store cached
   (2.81 s) as with all of it (2.79 s): it is bound by Python decoding, not reads. Block
   application is not: 0.70 ms per block cold against 0.42 ms warm at 1.3 M, 1.06 against
-  0.48 ms at 5.2 M (random point reads). Caveat: "cold" is cold for the Linux VM; the
-  VM's virtual disk is backed by a file on the host, which the host may cache, so a cold
-  read on bare metal can cost more than here. The 5.2 M warm runs also lost part of
-  their cache to reclaim outside the cgroup (the VM's own memory pressure, with
-  `memory.current` well under the limit), so warm 5.2 M figures are not fully warm.
+  0.48 ms at 5.2 M (random point reads). Caveat: "cold" is cold for the container's page cache
+  only; the host file cache was not dropped, so a cold read on an uncached disk can cost
+  more than here. The 5.2 M warm runs also lost part of their cache to reclaim outside
+  the cgroup (memory pressure outside the container, with `memory.current` well under
+  the limit), so warm 5.2 M figures are not fully warm.
 
 **`synchronous=FULL` versus `NORMAL` (Linux).** In WAL mode `FULL` adds one `fsync`
 of the WAL per commit; `NORMAL` syncs only at checkpoints. Measured flush by flush on
 one connection (40 flushes of 100 blocks, alternating): median 109.7 vs 110.8 ms at
 1.3 M accounts, 155.4 vs 156.0 ms at 2.6 M, 242.3 vs 243.7 ms at 5.2 M (an earlier run:
 111.4 vs 110.6, 155.2 vs 157.2, 239.3 vs 235.1): no difference beyond noise (a 4 KiB
-`fsync` on the volume took 0.36 to 1.95 ms). `FULL` stays. These are Docker's Linux VM
-disk; a bare-metal disk's `fsync` may cost more, but one `fsync` per 100 blocks stays a
+`fsync` on the volume took 0.36 to 1.95 ms). `FULL` stays. These figures are for the
+benchmark's Docker volume; a bare-metal disk's `fsync` may cost more, but one `fsync` per 100 blocks stays a
 fraction of a 100 ms flush.
 
 #### Delegator sets: separate tables or partial indexes on the account rows
@@ -932,6 +1042,1908 @@ which costs 26 µs per balance-only write against 5.4 µs for an `UPDATE` of the
 columns (and about 70 µs once any index covers the row). An `UPDATE` path for keys
 known to exist (the changelog knows whether a key was in the anchor) is worth taking
 when S6 tunes the flush.
+
+### Stake snapshots and the DRep pulser in the store (VNODE-596, m7.4.4c)
+
+Decision 1 (2026-12-22) puts the mark/set/go stake snapshots and the DRep pulser's state
+in the same SQLite file as the account maps. Package: `vibe.cardano.ledger.state_store.snapshots`.
+The records keep Haskell's shape and bytes: a `SnapShot` still holds an `ActiveStake`,
+its total and its per-pool `StakePoolSnapShot`s; only the `ActiveStake`'s map is a
+read-only `FrozenMap` over a table instead of a `VMap`. `PoolDistr`, the per-pool
+snapshots and `ssTotalActiveStake` stay in RAM (3,000 pools: a few MiB).
+
+**Frozen table groups.** A snapshot never changes once taken, so it is not a diff over
+the anchor like the account maps. It is a *group* of physical tables `g<gid>_<name>`,
+written once in one transaction and registered in `frozen_groups`
+(`StateStore.building`):
+
+| Group kind | Tables | Haskell |
+|---|---|---|
+| `stake` | `active` (credential → stake, pool as a `pool_ids` id) and `pools` (pool key hash → CBOR of its `StakePoolSnapShot`) | `ssActiveStake`, `ssStakePoolsSnapShot` (`SnapShots.hs:316-327`) |
+| `drep_pulser` | `accounts` (balance, pool key hash, DRep delegation only; follow-up 6), `instant_stake`, `dreps`, `drep_delegators`: copies taken at the boundary | `dpAccounts`, `dpInstantStake`, `dpDRepState` (`DRepPulser.hs:250-284`; set by `setFreshDRepPulsingState`, `Governance.hs:462-520`) |
+| `pulsing_snapshot` | `dreps`, `drep_delegators` | `psDRepState` of a completed pulser (`DRComplete`, `DRepPulser.hs:98-104, 436-440`) |
+
+Keys are the store's: credential bytes in MemPack order, so `ORDER BY key` is Haskell's
+`Ord` and a `FrozenMap` iterates as `VMap.toAscList` does (`test_frozen_active_stake_is_in_haskell_ord`).
+
+**Rotation and rollback.** `rotate_snapshots` is `snapTransition` (`Shelley/Rules/Snap.hs:75-104`).
+It builds the new mark as a new `stake` group and returns a `SnapShots` whose set and go
+are the previous mark's and set's groups. Rotation is the new version's mark → set → go
+mapping to groups; no table is renamed or changed. `ALTER TABLE ... RENAME` would not
+work with versions: the version before the boundary must still see its own mark as its
+mark, and a rollback of up to k blocks can cross an epoch boundary. A group is retired
+only by a flush, inside the flush's own transaction, and only once the new anchor does
+not refer to it and no live handle does. Every version the LedgerDB still holds keeps
+its groups' handles alive (a weak registry, `StateStore._groups`). The anchor's group ids
+are recorded with the anchor; on open, groups the anchor does not name (built by
+versions a crash discarded) are retired. Group ids are never reused within a process,
+and never reuse the id of a group whose tables wait in `dead_tables`: a restart within
+k blocks after an epoch boundary retires the boundary's new mark, and the replay
+rebuilds it before flushes have reaped the old tables (found by the M7.4.4c fidelity
+review, `test_stake_snapshot_fidelity.py`).
+A retired group's registry row goes at once; its tables join `dead_tables`, and every
+flush deletes up to `REAP_ROWS` (250,000) of their rows, in key order, and drops a table
+once it is empty. A `DROP TABLE` reads every page of the table: in the first benchmark
+run (below) dropping the old go and pulser groups took 1.5 s at 1.3 M accounts and up
+to 24 s at 5.2 M, all inside one flush.
+
+```mermaid
+flowchart LR
+    subgraph versions["Versions (NewEpochState) in the LedgerDB"]
+        A["anchor<br/>epoch e-1"]
+        B["... k blocks ..."]
+        C["tip<br/>epoch e (after SNAP)"]
+    end
+    A -- mark --> G3["group 3"]
+    A -- set --> G2["group 2"]
+    A -- go --> G1["group 1"]
+    C -- mark --> G4["group 4 (new)"]
+    C -- set --> G3
+    C -- go --> G2
+    G1 -. "dropped by the flush that moves the anchor past the boundary" .-> X(("drop"))
+```
+
+**Building the mark.** `snap_shot_from_instant_stake` is `snapShotFromInstantStake`
+(`SnapShots.hs:619-631`), which is `mkSnapShot` of `resolveInstantStake`
+(`Stake.hs:220-246`) followed by `resetStakePoolsSnapShot` (`:608-617`):
+
+1. *Active stake.* One `INSERT ... SELECT` over the anchor's accounts `LEFT JOIN`
+   instant stake: delegated accounts, stake = instant stake + balance (`Word64` addition,
+   done as int64 two's complement), and balance alone when the account has no instant
+   stake and a non-zero balance. The credentials changed since the anchor are excluded
+   and recomputed in Python from the version's diffs. One join per table reads their
+   anchor values; nothing is decoded. A sum that overflows SQLite's int64 becomes a
+   `REAL`; it is detected (`typeof`) and recomputed exactly. This is Conway's
+   `resolveConwayInstantStake`. Shelley to Babbage resolve in memory with
+   `ShelleyInstantStake.resolve_instant_stake` (`resolveShelleyInstantStake`,
+   Shelley `Stake.hs:147-172`). That path adds each pointer's stake to the registered,
+   delegated credential its pointer names; their accounts live in `shelley_accounts`,
+   which the SQL does not read.
+2. *Committed first.* The group and its `active` table are committed, with the
+   snapshot's total (`sumAllActiveStake`, an `Integer`) and row count in its
+   `frozen_groups` row, then
+   checkpointed into the database file. A crash before the flush that records the group
+   leaves an orphan, which the next open drops.
+3. *Per-pool sums.* `mkStakePoolSnapShot` (`:217-258`) sums the active stake of each
+   pool's `spsDelegators`. It does not use the pool column of the active stake: the
+   stored delegator sets can differ from the accounts' delegations, which is why
+   `pool_delegators` is a table (above). The join of `pool_delegators` with `active` is
+   split by owner range over parallel reader connections. `sqlite3` releases the GIL
+   while a statement runs, and each reader maps the file (`mmap_size`) while it runs.
+   Delegator changes since the anchor are applied as corrections from the sets' diffs.
+   Pools whose SQL sum is not exact are summed in Python.
+4. The per-pool snapshots go into the group's `pools` table, so the group is
+   self-contained. Then the WAL is checkpointed and truncated, and the file's cached pages
+   are dropped (`_release_bulk_pages`). The rows are written once and read rarely, and
+   `memory.current` counts the page cache. The epoch boundary wraps the mark and the
+   pulser's copies in `StateStore.bulk_section()`, so this happens once, after both:
+   the copies read the account pages the mark has just cached.
+
+`ssStakeMarkPoolDistr` is `calculatePoolDistr` of the new mark (`:647-667`), in RAM.
+`mkSetSnapShot` with Leios committee size 0 gives the empty committee
+(`LeiosCommittee.hs:67`); m7.4.13's `select_leios_committee` does the same and refuses a
+non-zero size (Dijkstra, outside the repair target; see the gap entry).
+
+**The DRep pulser's inputs are copies, not a store version.** `setFreshDRepPulsingState`
+gives the pulser the boundary's whole `Accounts`, `InstantStake` and `vsDReps`
+(`Governance.hs:503-508`). The pulser reads them for the whole epoch, long after the
+boundary version has passed the immutable anchor: an epoch is about 21,600 blocks on
+mainnet, ten times k. A reference to the store version would have two costs. With diffs
+over the anchor, it would keep an epoch of diffs in RAM. With SQLite's only cheap
+snapshot, a read transaction, it would pin the WAL for an epoch. Haskell shares the
+structure for free; here `freeze_drep_pulser_inputs` copies the rows into a
+`drep_pulser` group: the anchor's rows by `INSERT ... SELECT`, plus the version's
+in-memory diff. Its cost is measured below.
+
+**The completed pulser in the gov state.** A Conway `NewEpochState` decoded with a store
+keeps the `ConwayGovState` record (`Governance.hs:247-262, 341-358`) as bytes, except
+`psDRepState` (the per-DRep `DRepState`s with their delegator sets). That map streams
+into a `pulsing_snapshot` group (`StoredPulserGovState`). Haskell always writes the pulser
+as `DRComplete` (`DRepPulser.hs:468-472`), so a snapshot never holds `DRPulsing`. The
+record and the `DRComplete`/`PulsingSnapshot` headers are checked as Haskell checks them
+(`decodeRecordNamedT` with 7 fields, `RecD` of 2 and of 4). Encoding writes the same
+bytes back.
+
+**Decoding.** `dec_snap_shots` with a store streams each snapshot's `ssActiveStake` into
+a group (`dec_snap_shot_into_store`). The decoder is `decodeVMap`: a duplicate key fails
+at every version, after the whole map is read (`Decoder.hs:872-882`;
+`test_streamed_decode_vmap_keeps_the_verdicts`). `ssStakeMarkPoolDistr` and each set
+snapshot's `ssPoolDistr` are recomputed at decode, as Haskell recomputes them
+(`SnapShots.hs:424-459, 552-563`). The pre-1.23 three-field `SnapShot` decodes in memory
+and is then written to a group.
+
+**API for the epoch-boundary modules** (all named after their Haskell counterparts):
+
+| Module | Uses |
+|---|---|
+| 4.13 SNAP / POOLREAP | the contract `core.state.snapshots.snap_shot_from_instant_stake`, which hands a store-backed state to the store's `snap_shot_from_instant_stake`; `rotate_snapshots` is the same rotation at store level |
+| 4.14 reward calculation | the go snapshot's `FrozenMap` (`ordered_items()` streams in `Ord`), `ss_stake_pools_snap_shot` and `ss_total_active_stake` in RAM; `stake_pools_snap_shot(group)` |
+| 4.15 RUPD pulser | `active_stake_split_at(active, n)` and `FrozenMap.split_at(n)`: `VMap.splitAt` (`RewardUpdate.hs:300-311`); the rest stays a view |
+| 4.16 DRep pulser | `freeze_drep_pulser_inputs(store, accounts, instant_stake, dreps)` → `DRepPulserInputs` (`dp_accounts`, `dp_instant_stake`, `dp_drep_state`, whose `drep_delegs` are `FrozenSet`s) |
+| 4.23 EPOCH | the above inside `store.bulk_section()`, then `flush_ledger_state`, which records `ledger_state_groups(nes)` as the anchor's groups |
+
+**Pinned views (M7.6.3).** A group never changes once built, so a forker that pins a
+version needs only the group handles that version holds. Pinning the version's
+`NewEpochState` keeps them alive, and its reads never meet a drop. Scans run on the
+store's reader connections and see committed rows only; a group is committed before any
+version refers to it. M7.6.3's per-forker views over the account maps and the UTxO
+tables are what remain to build.
+
+**Measured** (Linux container, 6 GB cgroup limit, no swap; four epoch boundaries per run,
+each after 2,660 blocks, so the tip carries k = 2,160 versions of diffs with about
+168,000 changed credentials; `benchmarks/state_store/results/linux_stake_snapshots.json`):
+
+| | 1.3 M accounts | 2.6 M | 5.2 M (first revision) |
+|---|---|---|---|
+| SNAP: the mark built + `PoolDistr` (`rotate_snapshots`), median cold / warm | 2.92 s / 2.71 s | 4.74 s / 5.03 s | 9.71 s / 13.5 s |
+| of which the active-stake `INSERT ... SELECT` and overlay | 2.1-2.6 s | 3.6-4.1 s | 6.8-12.5 s |
+| of which the per-pool sums (parallel mapped readers) | 0.16-0.21 s | 0.38-0.56 s | 0.87-2.4 s |
+| DRep pulser copies (`freeze_drep_pulser_inputs`) | 2.3-2.7 s | 4.3-5.0 s | 7.5-21 s |
+| Whole boundary (both, plus the one WAL checkpoint and page drop) | 4.8-5.8 s | 9.1-10.3 s | about 17-30 s |
+| Peak `memory.current` during the boundary (page cache included) / peak `RssAnon` | 0.7-1.9 GB / 300 MiB | 1.2-3.3 GB / 306 MiB | 2.1-4.5 GB / 310 MiB |
+| `memory.current` right after the boundary's builds | 253-299 MiB | 253-317 MiB | (not sampled) |
+| Idle after a restart: mark, set and go reattached, `PoolDistr` in RAM (`memory.current`, nothing dropped; review probe, below) | 33 MiB | 36 MiB | 37 MiB |
+| The same three snapshots as in-RAM `ActiveStake` maps (VmRSS growth) | 807 MiB | 1,575 MiB | does not fit beside the in-RAM state in 6 GB |
+| One streaming pass over a snapshot (the reward calculation's read) | 0.40 s | 0.95 s | 1.89 s |
+| Store file with three stake groups, one pulser group and retired tables not yet reaped | 1.35 GB | 2.84 GB | 4.55 GB |
+
+Reading the numbers:
+
+* *Idle memory is the win.* The three snapshots cost 807 MiB of heap at 1.3 M accounts
+  in RAM (about 262 MiB each; 1,575 MiB at 2.6 M). In the store, a restarted node holds
+  them in 33-37 MiB of `memory.current` at every scale, most of it the per-pool
+  snapshots and `PoolDistr`. (The first revision reported 46-51 MiB, but only after the
+  benchmark itself dropped the file from the page cache: reattaching scanned every
+  `active` table and left 273 MiB at 1.3 M and 528 MiB at 2.6 M cached. The memory/crash
+  review below removed the scan.)
+* *The boundary is slower than the target.* SNAP meets the 5 s target at 1.3 M and is at
+  it at 2.6 M (4.6-5.5 s). At 5.2 M it is about twice the target. Its cost is the single
+  writer's `INSERT ... SELECT` (about 1.4 µs a row), which no reader thread can share.
+  With the DRep pulser's copies, the whole boundary takes 5-6 s at 1.3 M and 9-10 s at
+  2.6 M. Haskell's boundary is lazy and its pulsers spread the work over the epoch, so a
+  pause like this is a vibe-node cost, left as an open question for Elder Millenial.
+* *The boundary's page cache is transient but counts.* While the groups are written, the
+  WAL and the new pages are cached: `memory.current` peaks at 1.9 GB at 1.3 M and 4.5 GB
+  at 5.2 M, inside the 6 GB limit and without swapping or OOM. Anonymous memory stays near
+  300 MiB, which is the k = 2,160 versions of diffs plus the boundary's overlay. The release
+  after the builds brings `memory.current` back to about 250-320 MiB.
+* *Dropping groups.* The first revision dropped the old go and pulser groups inside one
+  flush: 1.5 s at 1.3 M and up to 24 s at 5.2 M. They are now reaped 250,000 rows per
+  flush, which raised the benchmark's 100-block flush median from about 130 ms to about
+  130-230 ms (1.3 M) while tables were being reaped. On mainnet an epoch has about 200
+  such flushes, enough to reap about 50 M rows.
+* *5.2 M.* The 5.2 M rows come from the first revision: the same aggregation, with the
+  whole-table drop and a page release after each build. Two re-runs with the final code
+  could not start: the generator, which holds the whole synthetic state in RAM, was
+  OOM-killed in the 6 GB container. Those rows are labelled in the results file.
+  The review probe below measured 5.2 M with the final code: the generator runs outside
+  the limit (it is a test harness), every measured phase inside it.
+
+**Memory and crash review** (adversarial, after the fidelity review;
+`packages/vibe-cardano/tests/ledger/test_stake_snapshot_adversarial.py`, failing tests
+first). Four defects, each fixed in its own commit:
+
+| Finding | Effect | Fix |
+|---|---|---|
+| SNAP released the store lock between the mark's `INSERT ... SELECT` and the per-pool sums, and the sums' statements on the main connection ran without it | A flush on another thread (the LedgerDB's) in between moved the anchor: the SQL sums came from the old anchor's `pool_delegators` rows and the diff corrections from the new one, so `spssStake` / `spssNumDelegators` and two epochs later `PoolDistr` were wrong (reproduced) | `snap_shot_from_instant_stake` holds the lock from the mark's build to the `pools` commit; the parallel readers take no store lock, so a concurrent flush waits for SNAP |
+| `stored_snap_shot` (a restart reattaching the anchor's snapshots) scanned each `active` table for the total and the size | 273 MiB (1.3 M) and 528 MiB (2.6 M) of page cache left charged to `memory.current` after a restart; the published idle figure was taken after the benchmark dropped the cache itself | `frozen_groups` records each stake group's total (as text: an `Integer`, `Stake.hs:157-160`) and size in the transaction that builds it; reattaching reads no row (0.15 s at every scale) |
+| A reader open across the boundary makes its `TRUNCATE` checkpoint partial; SQLite reuses the WAL from its start but never shrinks it | The WAL file stays at the builds' size (1.3 GB at 5.2 M with a scan open), its pages cached, until the next boundary | `PRAGMA journal_size_limit` (64 MiB) on every store connection: the first WAL reset after the reader ends truncates it |
+| With a reader open, the release's checkpoint waited for it through the connection's busy handler (5 s, under the store's lock), and its page drop came before the checkpoint that later wrote the pinned frames into the file | The boundary stalled 5 s; three flushes after the reader ended `memory.current` was still 1.97 GB at 5.2 M with the WAL limit, 3.25 GB without | The release's checkpoint runs without the busy handler and the release is redone after each flush until a checkpoint completes: 67-72 MiB three flushes later at 1.3 M and 5.2 M (`linux_boundary_probe_walpin.json`). Since follow-up 3 the redo is the maintenance step's, off the tip path (below) |
+
+Checked and found sound (tests kept as regression guards): a SIGKILL at every phase (the
+mark's build; after its commit, before the `pools` table; inside the `pools`
+transaction; inside the DRep pulser's copy; between the release's checkpoint and its
+page drop; mid-reap inside the retiring flush; mid-reap in a later flush; while a fresh
+snapshot load streams a mark or `psDRepState`; after the flush) leaves one anchor with
+exactly its groups, a later build gets fresh table names, every retired table is reaped,
+and no staging file is left. A scan that has started keeps its rows while its group is
+retired, deleted and dropped under it (its read transaction is a WAL snapshot). A held
+`DRepState` delegator set, the rest of a `split_at` or a running `ordered_items` keeps
+its group registered; a rotation whose version was discarded and a build that failed
+after its `active` commit are retired by the next flush. Anonymous memory grows by 15-73
+MiB during a boundary at every scale: no table is loaded into Python.
+
+Independent numbers (`benchmarks/state_store/linux/boundary_probe.py`: own clock, a
+5 ms sampler of cgroup v2 `memory.current` / `memory.stat` and `/proc/self/status`, and
+`memory.peak` before and after each boundary; same synthetic state and blocks as above;
+four boundaries per run, cold and warm; `benchmarks/state_store/results/linux_boundary_probe.json`):
+
+| | 1.3 M accounts | 2.6 M | 5.2 M |
+|---|---|---|---|
+| Whole boundary (SNAP + `PoolDistr` + pulser copies + release) | 4.7-5.3 s | 8.7-10.0 s | 18.5-24.5 s |
+| of which SNAP (`rotate_snapshots`) | 2.4-2.8 s | 4.4-5.5 s | 9.6-12.2 s |
+| of which the DRep pulser's copies | 2.2-2.6 s | 4.2-4.8 s | 8.5-12.1 s |
+| Peak `memory.current` during the boundary (sampled max, equal to `memory.peak`; warm includes the probe's read-through of the file) | 1,160-1,904 MiB | 2,026-3,406 MiB | 3,409-3,606 MiB |
+| of which peak anon / `file_dirty` / WAL file | 300 / 258 / 232 MiB | 301 / 376 / 457 MiB | 310 / 375 / 921 MiB |
+| `memory.current` right after the release | 254-303 MiB | 256-319 MiB | 257-313 MiB |
+| Idle after a restart (fresh copy of the store file, cold, nothing dropped) | 33 MiB | 36 MiB | 37 MiB |
+| One streaming pass over go, then idle | +95 MiB | +180 MiB | +368 MiB |
+| 100-block flush median, no retired tables / while reaping | 119-120 / 200-219 ms | 176-180 / 256-279 ms | 243-258 / 331-392 ms |
+
+* *The 5 s target is missed at 2.6 M and 5.2 M,* by about 2x and 4-5x, for the whole
+  boundary; SNAP alone is at the target at 2.6 M. The cost is single-writer row
+  copying, about 2 µs a row, three copies of the account-sized tables per boundary
+  (the mark's active stake, the pulser's accounts and its instant stake) plus the
+  DRep delegators. With the lock now held through SNAP, every store read on the main
+  connection waits for the boundary too (scans on reader connections do not).
+* *Page cache after the boundary's consumers.* A pass over the go snapshot (the
+  reward calculation, 4.14 / 4.15) leaves its table cached: +368 MiB at 5.2 M. The DRep
+  pulser's pass over its copies (4.16) will do the same for about 0.9 GB. The boundary's
+  release drops the whole file, so these accumulate for at most one epoch; dropping a
+  group's own pages after its pass needs their file offsets (SQLite's `dbstat`), and is
+  left for those modules.
+* *Between boundaries.* With nothing dropped, `memory.current` at the end of a
+  benchmark epoch (2,660 blocks of flushes and reaps, the k versions of diffs held:
+  210-290 MiB of anon) was 500-690 / 625-830 / 760-980 MiB at 1.3 M / 2.6 M / 5.2 M
+  accounts; 1,320 MiB after the first 5.2 M epoch, which follows the load and the
+  benchmark's own scan of the accounts (`linux_boundary_probe_rerun.json`, whose times
+  are not used).
+* *Peak memory is page cache.* The boundary peak is the source tables read and the
+  groups' pages and WAL written; at most 376 MiB of it is dirty at once, anon stays near
+  300 MiB, and no run swapped or was OOM-killed.
+
+**Follow-up: `checkpoint()` without a reader wait** (open question 12 of the review).
+`StateStore.checkpoint()` (and so the end of a non-fresh load) still ran its `TRUNCATE`
+checkpoint through the 5 s busy handler while holding the store lock: a scan open across
+it stalled every point read and flush for 5.4 s (the failing test). It now uses the
+release's no-wait checkpoint, returns whether the checkpoint completed, and a partial
+one is redone after each later flush until it completes
+(`test_checkpoint_with_a_reader_open_never_waits_and_is_redone_after_a_flush`).
+`scan()` holds one read transaction for a whole scan, and it is *not* exempt from #209's
+rule that no read transaction outlives one call (corrected in follow-up 2, below): view
+iteration (`views.py` `ordered_items` / `ordered`, the only callers of `StateStore.scan`)
+and the ledger CBOR encoder (`core/_encoder.py`: `Enc.map_` and the set encoder stream a
+store view through them) go through it, and VNODE-597's pinned, paged reads (one short
+read transaction per batch, with pre-images) convert them. Only the epoch boundary's
+active-stake pass (`state_store/ledger.py` `_active_stake`, its own reader transaction)
+and SNAP's bounded aggregation readers (`snapshots._read_parallel`) keep one
+transaction by design. The frozen groups' streams (`snapshots._scan`, behind
+`FrozenMap` / `FrozenSet`) also hold one read transaction per stream today.
+
+**Follow-up: the durable-commit latency gate.** Decision 1 puts the UTxO in this file as
+`utxo (k BLOB PRIMARY KEY, v BLOB) WITHOUT ROWID` (34-byte `TxIn` keys, MemPack `TxOut`
+values). S6's backend, behind #209's seam, will commit its overlay inside
+`StateStore.flush`'s one `BEGIN IMMEDIATE`, together with the account maps, the label and
+the group retirement and reaping, and may fold every N blocks. Before that backend is
+built, `benchmarks/state_store/linux/commit_gate.py` measures that one
+`synchronous=FULL` commit. The setup:
+
+* *Store.* The stores are loaded from the benchmark's synthetic components at 1.3 M, 2.6 M
+  and 5.2 M accounts. A synthetic `utxo` table is added at mainnet's ratio: 11 M, 22 M and
+  44 M rows. Keys are uniform random, values are 60-200 bytes. The files are 2.3, 4.7 and
+  9.4 GB; at 5.2 M the file is larger than the 6 GB cgroup.
+* *What one flush writes.* The account churn of N blocks goes through the real path
+  (store-backed `conway_accounts` and `instant_stake` versions and the changed pools'
+  delegator sets). A `StateStore` subclass writes the UTxO overlay in key order inside
+  the same transaction: 2 x tx-count `TxIn`s deleted and as many inserted per block.
+* *Block profiles.*
+    * `mainnet`: 30 transactions per block, the densest mainnet epoch's average. Epoch
+      525 had 624,145 transactions in about 21,000 blocks; the average over epochs
+      523-622 is about 9.6 a block (cardano.org/insights/transactions). The account
+      churn is the stake-snapshot benchmark's: 100 instant-stake changes, 10 withdrawals
+      and one delegation in ten blocks.
+    * `full`: a block at the 90,112-byte body limit, filled with about 300 small
+      transactions. That is 600 + 600 UTxO changes, 600 instant-stake changes, 40
+      withdrawals and one delegation per block.
+* *Cases.* `cold` is a fresh container with a fresh copy whose pages are dropped,
+  dropped again before each N. `warm` reads the account tables through, makes 100,000
+  spaced point reads into `utxo` and runs a few unmeasured flushes first. In `reap-*` a
+  4.4c reap is pending in every measured flush: a real DRep-pulser group is built and
+  retired whenever the dead tables run out, so each flush also deletes 250,000 retired
+  rows. `reap-cold` drops the file's pages at each such build, as the boundary does.
+* *fsync share.* Every other flush runs under `synchronous=OFF` followed by an explicit
+  `fdatasync` of the WAL and the database, timed apart. That flush's total equals the
+  `FULL` flush's within a few percent.
+* Python 3.14.11 (CPython), SQLite 3.46.1, Linux container, 6 GB cgroup, no swap. Results
+  are in `benchmarks/state_store/results/linux_commit_gate.json`, with load average per
+  row.
+
+At 5.2 M accounts and 44 M UTxO rows, the time of one `synchronous=FULL` flush:
+
+| Profile, N blocks per fold | cold p50 / p99 / max | warm p50 / p99 / max | reap pending, cold p50 / p99 / max | reap pending, warm p50 / p99 / max | fsync share (p50) | WAL after (max) | peak `memory.current` |
+|---|---|---|---|---|---|---|---|
+| mainnet, N = 1 | 0.04 / 0.08 / 0.08 s | 0.04 / 0.10 / 0.10 s | 0.29 / 1.85 / 2.40 s | 0.11 / 0.64 / 0.64 s | 1-18% | 5-25 MiB | 0.6-2.8 GB |
+| mainnet, N = 10 | 0.34 / 0.75 / 0.93 s | 0.41 / 0.74 / 1.15 s | 0.68 / 1.82 / 1.91 s | 0.41 / 0.66 / 1.09 s | 14-22% | 9-34 MiB | 1.7-3.1 GB |
+| mainnet, N = 100 | 4.2 / 7.9 / 7.9 s | 4.0 / 7.0 / 7.0 s | 3.3 / 6.4 / 6.4 s | 3.8 / 23.3 / 23.3 s | 29-35% | 91-115 MiB | 3.5-3.6 GB |
+| full, N = 1 | 0.34 / 0.52 / 0.59 s | 0.26 / 0.33 / 0.39 s | 0.58 / 1.24 / 1.34 s | 0.42 / 0.84 / 0.95 s | 14-24% | 8-32 MiB | 1.4-3.1 GB |
+| full, N = 10 | 3.2 / 5.4 / 5.4 s | 3.0 / 3.9 / 3.9 s | 3.3 / 5.9 / 5.9 s | 3.2 / 4.0 / 4.0 s | 29-39% | 74-99 MiB | 3.3-3.7 GB |
+| full, N = 100 | 37 / 86 / 86 s | 28 / 44 / 44 s | 26 / 37 / 37 s | 27 / 28 / 28 s | 22-27% | 684-708 MiB | 3.3-3.8 GB |
+
+The mainnet profile, p99 (max) of the `FULL` flush at every scale (each cell is the worse
+of `cold` and `warm`, or of the two reap cases):
+
+| N | 1.3 M / 11 M UTxO | 2.6 M / 22 M | 5.2 M / 44 M |
+|---|---|---|---|
+| 1, no reap / reap pending | 0.22 (0.35) / 0.43 (0.49) s | 0.14 (0.19) / 0.60 (0.81) s | 0.10 (0.10) / 1.85 (2.40) s |
+| 10, no reap / reap pending | 0.44 (0.54) / 0.80 (1.03) s | 0.75 (1.48) / 1.34 (1.51) s | 0.75 (1.15) / 1.82 (1.91) s |
+| 100, no reap / reap pending | 2.9 (2.9) / 4.0 (4.0) s | 5.6 (5.6) / 5.4 (5.4) s | 7.9 (7.9) / 23.3 (23.3) s |
+
+Samples per cell: 150 / 75 / 30 `FULL` flushes for the mainnet profile and 60 / 20 / 6
+for the full profile (N = 1 / 10 / 100). Anon stays at 106-278 MiB, and no run swapped
+or was OOM-killed.
+
+* *Gate.* The commit must stay well under the 20 s mainnet block interval (taken as
+  p99 at most 2 s, a tenth of it, and max under 20 s). It also must not hold the store
+  lock longer than a 4.4c boundary does (18.5-24.5 s whole, 9.6-12.2 s SNAP alone at
+  5.2 M).
+    * At 5.2 M the gate **passes for N = 1 and N = 10** with mainnet-like blocks:
+      p99 at most 1.85 s and max at most 2.4 s in every case, reap included.
+      The review's independent re-run on a busier machine (below) narrows that to N = 1.
+    * With full blocks it passes for **N = 1 only**: p99 at most 1.24 s, max 1.34 s.
+    * It fails for N = 100. The p99 is 6.4-7.9 s with mainnet blocks, one flush took
+      23.3 s with a reap pending, and full blocks take 26-86 s.
+    * A re-run of N = 100 recorded every flush
+      (`linux_commit_gate_n100_rerun.json`). It ran at a higher load average (4-12, recorded
+      per row), so its times are not comparable with the table. The spikes, 18-24 s for
+      `FULL` flushes and up to 135 s for `OFF` ones, came with and without a reap and
+      away from the pulser builds. They are not fsync, which `OFF` skips. A 100-block
+      flush is I/O-bound and fragile under contention; ten-block flushes stayed under
+      1.9 s in every case of the main run.
+    * Against a 1 s slot, mainnet-like N = 1 and N = 10 pass without a reap (p99 at most
+      0.75 s). With a reap pending they reach 1.8 s.
+    * The two-file fallback (the UTxO in an `ATTACH`ed file) was not needed and was not
+      measured.
+* *Folding does not amortize at 5.2 M.* A flush costs about 150-185 µs per changed key
+  whatever N is: random b-tree leaves of a file larger than the cgroup, read and
+  rewritten. A mainnet-like block costs 35-42 ms of commit and a full block 260-370 ms.
+  fsync is 1-39% of it, so `synchronous=NORMAL` would not rescue a large N. At 1.3 M,
+  where most of the file stays cached, N = 100 does amortize (8.8 ms a block). The fold
+  should therefore be bounded by size: about 2,500 changed keys (ten mainnet-like blocks,
+  or one full block) keeps every measured case at p99 of at most 1.9 s.
+* *Reap.* A pending reap adds about 0.25 s to every flush (250,000 rows deleted). Its
+  spikes, up to 2.4 s, come from the checkpoints of its WAL.
+* *Memory.* `memory.current` grows with the fold, from 0.6 GB at N = 1 cold to 3.6 GB at
+  N = 100. That growth is the page cache of the leaves touched plus the WAL. The WAL
+  after a 100-full-block flush is 684-708 MiB, above `journal_size_limit` until the next
+  reset.
+* *Open for S6 and Elder.*
+    * Catch-up throughput: at 35-40 ms of commit per mainnet-like block at 5.2 M, a
+      replay or a sync that commits every block durably would be capped near 25-30
+      blocks a second by this commit alone.
+    * The boundary's whole-file page drop now also drops the UTxO's cached pages.
+
+**Review of the follow-up: the gate re-run independently.** A second probe,
+`benchmarks/state_store/linux/commit_gate_review.py`, re-measured the gate with its own
+choices so that a shared mistake would show as a disagreement. It used its own timer,
+ran every measured flush under `synchronous=FULL` (asserted before each, with no `OFF`
+flushes interleaved) and wrote the overlay from another hook in the same transaction.
+In its `pre` cases the `TxIn`s and stake entries were read before the flush, as block
+validation reads them. The machine was busier than in the first run (load average
+recorded per row; the stores took 1.3-1.5 times as long to generate). Python 3.14.11
+(CPython), SQLite 3.46.1. Results: `benchmarks/state_store/results/linux_commit_gate_review.json`.
+
+At 5.2 M accounts and 44 M UTxO rows, mainnet-like blocks, one `FULL` flush, p50 / p95 /
+max in seconds:
+
+| N | cold | warm | warm, pre-read | reap pending, pre-read |
+|---|---|---|---|---|
+| 1 | 0.11 / 0.18 / 0.44 | 0.08 / 0.18 / 0.47 | 0.03 / 0.07 / 0.13 | 0.24 / 0.73 / 1.83 |
+| 10 | 0.83 / 1.40 / 5.39 | 0.71 / 1.81 / 5.55 | 0.41 / 0.56 / 0.67 | 3.77 / 7.35 / 7.44 |
+| 100 | 7.6 / 11.5 / 11.5 | 11.0 / 15.4 / 15.4 | 9.0 / 39.8 / 39.8 | 12.8 / 34.1 / 34.1 |
+
+Full blocks (warm, pre-read) took 0.69 / 1.91 / 3.29 s at N = 1 and 7.9 / 14.5 / 14.5 s
+at N = 10. The cases ran 100 / 30 / 8 flushes (60 / 20 / 6 with a reap; 40 / 10 for full
+blocks). At 2.6 M accounts, N = 10 reached 1.35 s cold and 2.35 s warm.
+
+* *The verdict is narrower than the first run's.* Only **N = 1 passes robustly** at 5.2 M.
+  A run of 1,500 consecutive one-block flushes had p99 0.35 s and max 2.6 s. With a reap
+  pending, p99 was 1.73 s.
+    * N = 10 stays under 20 s and under a boundary's lock hold, but three of its four cases
+      had a flush of 5.4-7.4 s. That is above the 2 s p99 the gate set, so N = 10 passes
+      only on a quiet machine.
+    * N = 100 fails. One flush took 39.8 s, longer than a 4.4c boundary holds the lock.
+    * Full blocks at N = 1 reach 3.3 s.
+    * The first run's 2,500-changed-key fold leaves no margin under contention. About
+      250 (one mainnet-like block) is the size that held in every case.
+* *The fsync is real.* Under `strace -f -e fsync,fdatasync` a cold 2.6 M run of 51 commits
+  made 86 `fdatasync`s of the WAL and 18 of the database file. That is at least one WAL
+  sync per commit, plus a WAL and a database sync per auto-checkpoint. A 4 KiB
+  `fdatasync` on the container's volume took 0.34 ms at p50 and 3.3 ms at p99. A disk
+  without power-loss protection can be slower, which would raise the fsync share.
+* *The WAL stays bounded.* Over the 1,500 flushes it never passed 4.7 MiB; a 100-block
+  fold left 86-111 MiB. Anon stayed at 104-127 MiB. `memory.current` rose only with page
+  cache (inactive file pages), and closing the store and dropping its pages brought it back
+  to within 8-17 MiB of the baseline. That difference is the probe's own anon.
+* *A boundary release that a reader made partial lands on the next flush.* A scan open
+  across the DRep pulser build left `_release_retry` set. The next one-block flush then
+  checkpointed a 929 MiB WAL and dropped the file's pages, which took 3.9-5.7 s instead of
+  about 0.05 s. That is under a boundary's own lock hold, but it is a tip flush, and S6's
+  flush scheduling should expect it. *Fixed in follow-up 3* (below): the tip flush no
+  longer carries it.
+* *Defect found and fixed: the anchor moves before the post-commit housekeeping.* The
+  redone checkpoint (new in this follow-up) and the redone bulk release ran after `COMMIT`
+  but before `flush` advanced the anchors. If either raised (an I/O error, a full disk
+  while checkpointing), the rows were durable but the lineage still named the old anchor,
+  so a version older than the committed one read the new rows through its stale diffs: a
+  value it never had, with no `StaleVersionError`. The fix moves the anchors before the
+  housekeeping
+  (`test_a_housekeeping_error_after_the_commit_still_advances_the_anchor`). The
+  `checkpoint()` change itself takes no new lock, and the retry flag is cleared only by a
+  checkpoint that completes (after a later flush, once the reader has gone). WAL growth
+  while a scan stays open remains VNODE-597's.
+* `test_every_committing_connection_is_wal_and_synchronous_full` checks WAL,
+  `synchronous=FULL` and `journal_size_limit` on the writer, including the one a fresh load
+  opens, and that reader connections are `query_only`.
+* *The harness needed the cbor2 fork.* After main's #197 the node's packages import cbor2,
+  so the image of `benchmarks/state_store/linux/Dockerfile` now installs the fork's
+  6.1.5.post5 wheel, the one the lock file pins.
+
+**Follow-up 2: the cheap boundary fixes (decided by Elder Millenial, 2026-12-22).** The
+review probe measured the whole boundary at 4.7-5.3 / 8.7-10.0 / 18.5-24.5 s against a
+target of under 5 s at 2.6 M and 5.2 M accounts. Elder chose to build only the cheap
+fixes, without changing the frozen-group layout (the `stake`, `drep_pulser` and
+`pulsing_snapshot` kinds and their tables stay), to re-measure, and to stop there if the
+target was still missed:
+
+* *(a) Pool ids.* The pool column of a stake group's `active` table and of the pulser's
+  `accounts` copy holds a small integer from a store-wide `pool_ids` dictionary
+  (`id INTEGER PRIMARY KEY, pool BLOB UNIQUE`; schema 3) instead of the 28-byte key hash.
+  *(Follow-up 6, Elder's decision of 2026-12-23: ids stay in `active` only; the pulser's
+  `accounts` copy holds the hash again. See "Follow-up 6" below.)*
+  The boundary gives the registered pools (`psStakePools`) and the pools its diffs name
+  an id first, inside the build's transaction, and the `INSERT ... SELECT` writes
+  `coalesce(p.id, a.pool)` through a `LEFT JOIN pool_ids`. A delegation to a pool the
+  dictionary lacks (an anchor account delegated to a pool that is not registered) keeps
+  its hash, so the column is exact either way (`test_snapshot_tables_store_registered_pools_as_small_ids`).
+  The dictionary only grows and is never renumbered, so every group, and the anchor's
+  groups after a restart, can resolve its ids. An id assigned by a build that rolls back
+  vanishes with that build's rows, and every rollback path replaces the store's id →
+  `KeyHash` cache (`test_pool_ids_survive_a_rolled_back_build_and_a_restart`). The cache
+  is one (file generation, dictionary) pair, replaced and never emptied in place, because
+  its hit path takes no lock (`test_a_rollback_never_empties_the_pool_names_a_reader_is_using`).
+  An id names a pool of its own file's dictionary only: a fresh load starts a new file
+  with its own numbering, so a row of the replaced file (the rest of a stream's fetched
+  batch) raises `StaleVersionError` instead of being named through the new file's ids
+  (`test_a_stream_across_a_fresh_load_never_reads_its_pool_ids_in_the_new_file`; found by
+  the follow-up's adversarial review). Keys do not change,
+  so every stream is still in Haskell's `Ord`, and every CBOR byte is Haskell's (all
+  goldens and both devnet states).
+* *(b) A narrower pulser copy.* The pulser's `accounts` copy keeps only the columns the
+  DRep pulser reads: the balance and the DRep delegation (`computeDRepDistr`,
+  `DRepPulser.hs:200-242`), the stake-pool delegation (`computeDRepDistr` with a
+  proposal deposit, and `defaultStakePoolVote` through `reAccounts`,
+  `Governance.hs:564-581`). The deposit is never read, and `DRPulsing` is encoded as the
+  `DRComplete` of `finishDRepPulser` (`DRepPulser.hs:468-472`), so it is not copied. Its
+  rows read back as `DRepPulserAccount` (balance, stake-pool delegation, DRep
+  delegation; `ConwayAccountState`'s field names). `dpInstantStake` and `dpDRepState`
+  keep all their columns. The pulser sees exactly `setFreshDRepPulsingState`'s
+  `dpAccounts` / `dpInstantStake` / `dpDRepState` contents (`Governance.hs:500-507`)
+  projected onto what it reads (`test_drep_pulser_accounts_copy_only_what_the_pulser_reads`).
+  The copies insert their diffs in key order and take the row count from `rowcount`
+  instead of a `count(*)` scan.
+* *Fusion was measured and not built.* Fusing the instant stake into the accounts copy
+  (one pass over `conway_accounts LEFT JOIN instant_stake`) needs a per-row join. On the
+  2.6 M store it took 2.3 s, plus 0.6 s for the instant stake of credentials without an
+  account (Haskell's `InstantStake` keeps them). The two plain copies took about 1.6 s
+  together. Deriving the mark from a fused copy (0.7 s) does not pay for the fused copy.
+  The pulser is set after SNAP, POOLREAP and ENACT, so its version is in general not the
+  mark's. One `INSERT ... SELECT` per table is the minimum.
+
+The re-measure ran the same probe as before (`boundary_probe.py`: Linux container, 6 GB
+cgroup, no swap, cold and warm, four boundaries per run). The commit before the change
+(`git archive` of it, with the new probe in it) and the new code ran side by side,
+interleaved per account count and case, in one session
+(`benchmarks/state_store/results/linux_boundary_probe_pool_ids.json`; container load
+average per row). The machine was busier than in the review: the "before" figures are
+slower than the review's. The 5.2 M warm runs were contended (100-block flushes of
+0.8-2.9 s instead of about 0.4 s), so their times are not used. An interleaved
+before/after/before/after re-run at 5.2 M was stopped: the machine got busier still, and
+its first "before" boundary took 57 s (22 s in the main run).
+
+| | 1.3 M before → after | 2.6 M before → after | 5.2 M (cold) before → after |
+|---|---|---|---|
+| Whole boundary, median cold / warm | 6.9 / 6.7 → 6.1 / 5.5 s | 10.3 / 10.7 → 15.8 / 10.6 s | 22.3 → 31.2 s |
+| Whole boundary, range | 5.5-15.3 → 5.4-6.6 s | 9.6-12.3 → 10.1-24.3 s | 20.8-24.0 → 26.7-53.7 s |
+| SNAP (`rotate_snapshots`), median cold / warm | 3.5 / 3.2 → 3.1 / 2.9 s | 5.1 / 5.1 → 8.0 / 5.4 s | 11.4 → 17.8 s |
+| DRep pulser copies, median cold / warm | 3.4 / 3.4 → 3.0 / 2.6 s | 5.1 / 5.3 → 7.8 / 5.1 s | 10.7 → 14.7 s |
+| Peak `memory.current` (= `memory.peak`) | 1,122-1,780 → 1,038-1,601 MiB | 1,984-2,653 → 1,757-2,564 MiB | 2,157-3,124 → 2,161-3,032 MiB |
+| Peak anon | 286-302 → 286-302 MiB | 286-302 → 286-302 MiB | 281-311 → 281-311 MiB |
+| Peak `file_dirty` | 157-258 → 186-215 MiB | 285-324 → 237-356 MiB | 262-320 → 284-334 MiB |
+| Peak WAL | 232 → 189 MiB | 457 → 376 MiB | 921 → 760 MiB |
+| `memory.current` right after the boundary | 258-302 → 255-304 MiB | 256-319 → 258-302 MiB | 253-310 → 258-321 MiB |
+| Mark `active` table | 90.3 → 56.1 MiB (76.7 → 47.6 B a row) | 175.5 → 110.0 MiB | 363.4 → 227.7 MiB (77.1 → 48.3 B) |
+| Pulser `accounts` table | 122.0 → 82.5 MiB (98.4 → 66.6 B a row) | 246.4 → 166.7 MiB | 495.2 → 335.2 MiB (99.8 → 67.6 B) |
+| Pulser `instant_stake` / `drep_delegators` | 55.6 → 52.2 / 52.7 MiB (unchanged) | 101.7 / 105.3 MiB (unchanged) | 209.5 / 210.6 MiB (unchanged) |
+| Store file after the boundary's flush | 638-1,350 → 562-1,091 MiB | 1,264-2,842 → 1,119-2,342 MiB | 2,547-6,053 → 2,252-4,976 MiB |
+| Idle after a restart (cold, nothing dropped) / after one pass over go | 34 / +95 → 34 / +60 MiB | 37 / +180 → 37 / +114 MiB | 43 / +367 → 37 / +232 MiB |
+
+* *The 5 s target is still missed* at 2.6 M (about 10-11 s on an uncontended run) and
+  5.2 M (22-31 s cold). Per the decision, work stopped after measuring: option (e), one
+  shared boundary table with the mark and the pulser as views, was not started. Option
+  (c), attached files, is rejected (one database). Option (d), accepting the pause, is
+  the fallback and is Elder's to choose. *(Decided 2026-12-23: option (d); see
+  "Follow-up 6" below.)*
+* *Pool ids save bytes, not time.* The mark's `active` rows shrink by 38% and the
+  pulser's `accounts` rows by 32%. The WAL peak drops by 17-19%, the store file by
+  12-20%, and a pass over go caches 35-37% less. The `LEFT JOIN pool_ids` costs about as
+  much as the bytes save. In an interleaved A/B of the statements alone on the 2.6 M
+  store (three repetitions, statement plus commit), the mark took 3.1 s with hashes and
+  3.8 s with ids. The pulser's accounts copy took 2.4 s as before (deposit, hash), 2.9 s
+  narrow with ids, and 2.4-3.9 s narrow with hashes. At 1.3 M the boundary was 10-18%
+  faster. At 2.6 M warm it was unchanged and at 2.6 M cold slower. At 5.2 M cold it was
+  slower. Busy-machine noise is the same size as these differences.
+* Anon is unchanged (the boundary overlay is the same). `memory.current` after the
+  boundary is back to 255-321 MiB.
+* *mmap and the parallel readers* (approved by Elder Millenial, 2026-12-22, as
+  store-internal and bounded; `snapshots._read_parallel`, `_mapped_reads`): all the
+  figures above were taken with them on. The pages they map are page cache (`file`), so
+  they appear in `memory.current` and not in anon, which peaked at 311 MiB.
+
+*The once-per-boundary page drop, both ways* (Elder's decision 3: no new drops; the
+existing `StateStore._release_bulk_pages` stays the default, and a store-internal
+constructor switch `StateStore(..., release_bulk_pages=False)` keeps the WAL checkpoint
+and truncation but skips the drop, `test_the_bulk_page_drop_is_a_constructor_switch`).
+New code, same session; the 100 blocks after each boundary and its flush made 1,204-1,213
+point reads into the store:
+
+| | 1.3 M drop / no drop | 2.6 M drop / no drop | 5.2 M drop / no drop |
+|---|---|---|---|
+| `memory.current` right after the boundary | 255-304 / 827-1,415 MiB | 258-302 / 1,392-2,253 MiB | 258-321 / 1,419-2,411 MiB |
+| 1 s after the boundary's flush | 473-542 / 905-1,480 MiB | 541-606 / 1,472-2,318 MiB | 492-738 / 1,552-2,471 MiB |
+| Highest over the next 100 blocks | 477-545 / 906-1,482 MiB | 545-610 / 1,472-2,318 MiB | 501-742 / 1,556-2,472 MiB |
+| Anon after the flush | 252-287 / 255-286 MiB | 249-285 / 258-285 MiB | 250-295 / 239-292 MiB |
+| Read from storage by the next 100 blocks (page-cache misses, read-ahead included) | 2.9-3.3 / 0 MiB | 3.8-4.1 / 0 MiB | 4.2-4.2 / 0-0.05 MiB (cold) |
+| Time of the next 100 blocks | 0.10-0.28 / 0.09-0.14 s | 0.14-1.01 / 0.15-0.27 s | 0.31-1.90 / 0.30-0.36 s (cold) |
+| The boundary's flush | 1.9-2.2 / 1.2-1.5 s | 2.8-16.7 / 1.6-2.8 s | 11-23 / 4.3-8.6 s (cold) |
+| Peak `memory.current` during the boundary | 1,038-1,601 / 1,040-1,610 MiB | 1,757-2,564 / 1,798-2,614 MiB | 2,161-3,032 / 2,264-3,124 MiB |
+
+* With the drop, the next 100 blocks read 3-4 MiB from storage (about 0.6-0.9 of a
+  4 KiB read per point read, read-ahead included). That costs them about 0.1 s in all at
+  1.3 M and 2.6 M. Without it, they read nothing, and the boundary's flush is 0.6-1.3 s
+  faster at 1.3 M and 2.6 M. The cost of not dropping is 0.6-1.7 GB more `memory.current`,
+  held until the kernel reclaims it, and it grows with the store.
+* Decision 3 (Elder Millenial, 2026-12-22) stands: the existing once-per-boundary drop
+  stays as the default, and no other drop is added.
+
+*Docstring correction (Elder, 2026-12-22).* `StateStore.scan()` holds one read
+transaction per scan, and it is not exempt from #209's rule: view iteration and the CBOR
+encoder go through it, and VNODE-597 converts them (above, under the `checkpoint()`
+follow-up; the store module's "Reads" bullet and `scan()`'s docstring say the same).
+
+*Assigned elsewhere (not built here).* The ops review assigned the boundary-tick
+memoization to M7.6.6 ChainSel, M7.8.9 mempool and the forge module: they memoize the
+state at the first slot of the new epoch, keyed on (version, target epoch), and run the
+rest of the tick per call. S6's account reads during a boundary tick go through
+VNODE-597's pins.
+
+**Review of follow-up 2 (fidelity and memory, 2026-12-23).** The pool ids and the narrow
+pulser copy were attacked for disagreement with Haskell, and the boundary was re-measured
+with a separate harness.
+
+* *Two defects, failing tests first, fixed.* Both were in the id → `KeyHash` reading, not
+  in the stored bytes. (1) A stream that had fetched a batch before a fresh load named the
+  rest of that batch through the *new* file's `pool_ids`, whose numbering differs, so
+  id 1 could name another pool. Now `StateStore.pool_name` takes the group's file
+  generation and raises `StaleVersionError` for a replaced file. (2) A rollback emptied
+  the shared id cache in place while a reader on another thread was in its lock-free hit
+  path, so the reader got a `KeyError` for an id that is in the file. The cache is now
+  one (file generation, dictionary) pair, replaced on every rollback.
+* *Held up.* Pools registered and retired between boundaries, accounts delegated to
+  unregistered pools, rollbacks across boundaries and a restart, with every version's
+  snapshots encoding as the in-memory reference's and every pulser copy equal to the
+  reference's `dpAccounts` projection, `dpInstantStake` and `dpDRepState`
+  (`test_pool_ids_and_pulser_follow_the_reference_through_pool_churn`, both devnet
+  states, two seeds). Ids are never renumbered. SIGKILL once a fresh load's mark has
+  assigned its ids leaves the old store (`load-pool-ids`). The narrow copy keeps every
+  key, so `done`'s `Map.size` and `pulseM`'s key order are Haskell's. What reads
+  `reAccounts` (`defaultStakePoolVote`, `Governance.hs:573-577`) reads only the DRep
+  delegation, and `RatifyEnv`'s `EncCBOR` (`Governance/Internal.hs:640-652`) is used by
+  the ledger's tests only, never by the node's encoders.
+* *Independent numbers* (`benchmarks/state_store/linux/boundary_review.py`: own clock with
+  wall and CPU time per phase, and its own sampler process reading `memory.current`,
+  `memory.stat`, `/proc/<pid>/status` and the WAL size every 2 ms; Linux container,
+  6 GB cgroup, no swap; two boundaries per run; the commit before follow-up 2, the new
+  code, and the new code with `release_bulk_pages=False`, interleaved per account count
+  and case; with no other test suite or benchmark running, host load 2.4-5.1,
+  container load 1.0-2.4; `benchmarks/state_store/results/linux_boundary_review.json`):
+
+| | 2.6 M before → after | 5.2 M before → after |
+|---|---|---|
+| Whole boundary, cold and warm | 7.80-8.08 → 8.18-8.42 s | 15.23-16.13 → 16.08-16.82 s |
+| SNAP | 4.04-4.30 → 4.34-4.51 s | 8.31-9.02 → 8.49-9.13 s |
+| DRep pulser copies | 3.64-3.73 → 3.80-3.91 s | 6.77-7.02 → 7.49-7.63 s |
+| CPU time of the boundary (parallel readers) | 8.9-9.2 → 9.2-9.4 s | 18.1-21.3 → 18.5-21.4 s |
+| Peak `memory.current` (= `memory.peak`), cold / warm | 2,020-2,024 → 1,793-1,797 / 2,029-2,666 → 1,804-2,295 MiB | 2,956-3,161 → 3,340-3,364 / 3,812-4,550 → 3,348-4,362 MiB |
+| Peak anon (`RssAnon`) during the boundary | 303-306 (285-288) → 303-306 (285-288) MiB | 298-306 (280-288) → 298-306 (280-288) MiB |
+| Anon before the boundary → right after it, old code; new code | 230-252 → 236-265; 231-257 → 242-271 MiB | 230-259 → 235-282; 230-264 → 239-288 MiB |
+| Peak WAL | 456-457 → 376 MiB | 921 → 760 MiB |
+| `memory.current` right after the boundary | 249-278 → 253-282 MiB | 250-297 → 258-305 MiB |
+| WAL 1 s after the boundary's flush | 64 → 64 MiB | 64 → 64 MiB |
+| Store file after the boundary's flush | 1,264-1,893 → 1,119-1,603 MiB | 2,547-3,827 → 2,252-3,236 MiB |
+
+* *The 5 s target is missed* at 2.6 M (8.2-8.4 s) and 5.2 M (16.1-16.8 s), and follow-up 2
+  made the boundary about 6% *slower* (medians 7.86 → 8.31 s and 15.54 → 16.40 s) on a quiet machine, consistently, with no overlap
+  at 2.6 M. The mark-only and pulser-only statements explain it. The harness's
+  `statements` A/B ran each statement alone on a warm, mapped store, three shuffled
+  repetitions, statement plus commit:
+
+| Statement | 2.6 M | 5.2 M | Table |
+|---|---|---|---|
+| Mark `active`, pool hashes | 1.55-1.58 s | 3.44-3.77 s | 188 / 375 MiB |
+| Mark `active`, pool ids (`LEFT JOIN pool_ids`) | 1.82-1.83 s | 4.04-4.15 s | 118 / 235 MiB |
+| Pulser `accounts`, all columns, hashes (before) | 0.92-0.93 s | 1.91-1.93 s | 249 / 497 MiB |
+| Pulser `accounts`, narrow, hashes | 0.83-0.85 s | 1.74-1.77 s | 238 / 475 MiB |
+| Pulser `accounts`, narrow, ids (follow-up 2) | 1.24-1.30 s | 2.67-2.73 s | 169 / 337 MiB |
+
+  The id join costs 0.3-0.6 s on the mark and 0.4-0.9 s on the pulser copy. It
+  shrinks the tables by 29-37%, the WAL peak by 17-18% and the store file by 11-16%.
+  The narrow copy on its own (hashes) is 8-10% faster than the full copy. No measured
+  combination comes near 5 s.
+* *mmap and the parallel readers leave nothing behind.* After every boundary no mapping
+  of the store file is left in `/proc/self/maps`, the eight pooled reader connections
+  are idle, the WAL is back to its 64 MiB `journal_size_limit` after the flush in every
+  run (no reader pins it), and anon is back within 5-25 MiB of its value before the
+  boundary, in both trees alike. Anon peaks at 298-306 MiB during SNAP, 50-75 MiB above
+  the anon before the boundary. The new code's anon after the boundary is about 5 MiB
+  above the old code's.
+* *The page-drop switch behaves as documented.* With `release_bulk_pages=False` the WAL is
+  still checkpointed and truncated (64 MiB) and nothing is dropped. Drop / no drop, new
+  code:
+
+| | 2.6 M drop / no drop | 5.2 M drop / no drop |
+|---|---|---|
+| `memory.current` right after the boundary | 253-282 / 1,389-1,923 MiB | 258-305 / 2,538-3,611 MiB |
+| 1 s after the boundary's flush | 543-596 / 1,468-1,989 MiB | 664-738 / 2,621-3,675 MiB |
+| After the next 100 blocks | 546-600 / 1,467-1,989 MiB | 668-743 / 2,621-3,676 MiB |
+| Anon after the next 100 blocks | 251-271 / 251-271 MiB | 249-287 / 249-287 MiB |
+| Read from storage by the next 100 blocks (1,207-1,213 point reads) | 3.94-3.97 / 0 MiB | 4.15-4.25 / 0 MiB |
+| Time of the next 100 blocks | 0.083-0.094 / 0.056-0.060 s | 0.087-0.093 / 0.055-0.057 s |
+| The boundary's flush | 2.12-2.23 / 1.01-1.16 s | 3.03-3.20 / 1.35-1.50 s |
+| Whole boundary | 8.18-8.42 / 8.14-9.12 s | 16.08-16.82 / 15.93-17.09 s |
+
+  With the drop, the next 100 blocks pay about 0.03 s and 4 MiB of reads, and the
+  boundary's flush pays 1.0-1.7 s. Without it, `memory.current` stays 1.1-3.3 GB higher
+  until the kernel reclaims it.
+
+**Follow-up 3: the boundary's WAL backlog off the tip path** (PR #208 question 17,
+2026-12-23). A scan open across the boundary's builds makes the boundary's checkpoint
+partial: a checkpoint stops at the oldest reader's end mark (SQLite,
+[Write-Ahead Logging](https://www.sqlite.org/wal.html), "Concurrency"). The builds then
+stay in the WAL (929 MiB at 5.2 M accounts), and the next *tip* flush copied them into
+the database file. Two things in that flush did the copy. The redone release did. So did
+SQLite's automatic checkpoint, which is PASSIVE and runs inside the `COMMIT` that finds
+the WAL at 1,000 pages or more ("Automatic Checkpoint"). The WAL keeps its frame count
+until it is rewound, so the first small commit after the reader ended copied the whole
+backlog. A 153 MiB local reproduction went into the file inside one small `UPDATE`.
+
+The fix (`StateStore.maintain`, `run_maintenance`; `state_store/store.py`):
+
+```mermaid
+sequenceDiagram
+    participant B as Boundary (store lock)
+    participant T as Tip flushes (store lock)
+    participant M as Maintenance (own connection, no store lock)
+    participant S as SQLite WAL
+    B->>S: TRUNCATE checkpoint, no busy handler
+    S-->>B: partial (a scan pins the WAL)
+    B->>B: page drop, autocheckpoint off, pending
+    T->>S: COMMIT appends frames, no checkpoint
+    Note over M: woken when the scan ends (or 10 ms..1 s retry)
+    M->>S: PASSIVE checkpoint: the backlog into the file (never waits)
+    M->>S: TRUNCATE, no busy handler: frames since, WAL to 0 bytes
+    M->>T: under the store lock: autocheckpoint back on, pending cleared
+    M->>M: the boundary's page drop
+```
+
+* *No checkpoint on the tip path while a backlog is pending.* The writer's automatic
+  checkpoint is off (`PRAGMA wal_autocheckpoint=0`) from the partial release until the
+  step completes. `flush` runs no checkpoint then either; the small redone
+  `checkpoint()` (follow-up 1) is kept when no backlog is pending. Tip commits only
+  append to the WAL, which they did anyway, because a WAL is not rewound before every
+  frame in it is checkpointed. `journal_size_limit` is unchanged.
+* *The step runs on its own connection, outside the store lock.*
+  * It first runs a PASSIVE checkpoint
+    ([`sqlite3_wal_checkpoint_v2`](https://www.sqlite.org/c3ref/wal_checkpoint_v2.html)).
+    PASSIVE never invokes the busy handler and needs no writer lock, so tip flushes and
+    point reads go on while it copies.
+  * Once the copy reaches every frame that was in the WAL, it runs a `TRUNCATE` with the
+    busy handler off. That takes the writer lock only if it is free, copies the few
+    frames committed since, and truncates the WAL to zero bytes.
+  * Then, under the store lock, it turns the automatic checkpoint back on. Outside the
+    lock it does the boundary's page drop: the same once-per-boundary drop the old retry
+    did, not a new one (Elder, 2026-12-22).
+  * A reader still pinning the WAL makes a step return `False`, and nothing waits.
+* *Page drop.* `posix_fadvise(DONTNEED)` only evicts clean cached pages and leaves dirty or
+  mapped ones. A running reader loses no data; it re-reads a dropped page.
+* *Lock order:* `_lock` → `_maint_lock`. A fresh load's swap and `close` hold the store
+  lock and wait for a step in progress. `maintain` takes each lock alone, never one inside
+  the other, and its SQLite locks never wait. A fresh load or a close drops the pending
+  step with the file. A step finishes only the backlog it started with: a release made
+  partial meanwhile keeps it pending.
+* *Crash safety is unchanged.* A checkpoint never changes committed content. SQLite syncs
+  the WAL before content moves into the database, and syncs the database before the WAL
+  is reset (wal.html, "Checkpoint"; `synchronous=FULL` on the step's connection too). A
+  crash before the reset replays the WAL on the next open.
+* *Who calls it.* Nothing is wired into the node yet. S6's LedgerDB (M7.6.3) runs
+  `run_maintenance` in a linked thread of its `ResourceRegistry` (`fork_linked_thread`,
+  #177), as Haskell's ChainDB runs its background jobs (`launchBgTasks`,
+  `ChainDB/Impl/Background.hs`), so an error in the step takes the node down. The loop is
+  woken by a partial release and by a scan's end, and retries an incomplete step after
+  10 ms, doubling up to 1 s. Until it is wired, a pending backlog is folded by the next
+  boundary's own release, or by SQLite when the last connection closes. *Review of follow-up 3:* until then the WAL also keeps every tip flush's frames,
+  about 22 MiB per mainnet-like block here, and `memory.current` keeps the backlog's
+  cached WAL pages (open question 31). *Follow-up 4:* the automatic checkpoint is now off
+  only while `run_maintenance` runs. With no driver the next tip flush folds the backlog,
+  as before follow-up 3, and a hard bound covers a stuck driver (see below).
+
+Tests (failing first, 5dd806ec; `test_state_store_maintenance.py`):
+
+* a tip flush after a partial release leaves the database file as it was (the boundary's
+  pages are not written), and the step writes them and truncates the WAL;
+* the step returns `False` at once while the reader pins the WAL, and completes once it
+  has gone: WAL truncated, one page drop, the automatic checkpoint restored;
+* the loop is woken by the scan's end while tip flushes run on another thread;
+* a fresh load or a close with the step pending leaves nothing behind;
+* an I/O error goes up from the step and keeps it pending;
+* SIGKILL mid-copy, after the copy and after the truncation leaves the last commit: label,
+  rows, the group's rows and `integrity_check` all as committed.
+
+The two WAL-pin tests and the housekeeping-error test now expect the step instead of the
+next flush.
+
+Numbers (`benchmarks/state_store/linux/maintenance_probe.py`). The setup:
+
+* a fresh container per tree and case (6 GB cgroup, no swap), cold and warm, three
+  repetitions;
+* the commit before the fix (01de61ec) and the fix, on a `commit_gate.py gen` store with
+  1 M UTxO rows (not the review's 44 M);
+* *non-decisive*: no other benchmark ran, but one other session's single test worker was
+  busy throughout. Host load was 3.1-3.9 and container load 1.0-2.0, recorded per row. A
+  quiet re-run comes later.
+
+Results are in `benchmarks/state_store/results/linux_maintenance_probe.json`.
+
+| | 2.6 M before → after | 5.2 M before → after |
+|---|---|---|
+| WAL left by the boundary (a scan open across it) | 453 MiB | 906-907 MiB |
+| The tip flush after the partial release | 0.34-0.48 → 0.06-0.12 s | 0.65-0.80 → 0.07-0.08 s |
+| `memory.current` after that tip flush | 134-135 → 1,086-1,094 MiB (the backlog still cached) | 132-133 → 2,011-2,022 MiB |
+| `maintain()`, the step's own time | — → 0.28-0.29 s | — → 0.58-0.83 s |
+| Peak `memory.current` during the step (anon) | — → 1,550-1,552 MiB (110 MiB) | — → 2,939-2,941 MiB (106 MiB) |
+| `memory.current` after the step | — → 136-137 MiB | — → 134-136 MiB |
+| The next tip flush (after the page drop), and `memory.current` after it | 0.09-0.31 s, 183-184 MiB → 0.08-0.32 s, 184-185 MiB | 0.08-0.23 s, 175-176 MiB → 0.08-0.25 s, 176-177 MiB |
+| The step on another thread: its wall time / tip flushes meanwhile (p50, max) | 0.50-0.53 s / 0.14-0.16, 0.21-0.24 s | 0.71-1.11 s / 0.14-0.27, 0.18-0.38 s |
+
+* *The tip flush no longer carries the backlog:* 0.06-0.12 s at both scales, against
+  0.34-0.80 s here and 3.9-5.7 s in the review's busier run on the 44 M-UTxO store. The
+  copy itself takes 0.3 / 0.6-0.8 s when the machine is this quiet, so most of the
+  review's figure was contention.
+* *Memory returns to the existing figures:* 134-137 MiB after the step, against 132-135 MiB
+  after the old in-flush release, and the same 175-185 MiB after the next flush.
+  Between the partial release and the step, `memory.current` holds the backlog's
+  cached WAL pages (1.1 / 2.0 GB). The linked thread runs the step as soon as the scan
+  ends, so that window is the scan's own length plus at most one retry.
+* *Tip flushes while the step copies* take 0.14-0.38 s (I/O shared with the copy), not
+  the 0.06-0.08 s of an idle store. None waits for the step.
+
+**Review of follow-up 3** (adversarial, 2026-12-23). Verdict: the design holds. No tip
+flush checkpoints the boundary backlog through `flush`, the redone `checkpoint()` or the
+writer's automatic checkpoint. The review tried these and found them sound (probes, not
+all kept as tests):
+
+* a reader opened in the middle of a step;
+* a step racing tip flushes, scans, boundary builds and `checkpoint()` calls on six
+  threads (three 20 s seeds: no error, rows equal, `integrity_check` ok, WAL 0 after the
+  last step);
+* `close()` and a fresh load in the middle of a step. Both wait for the copy (0.5 s with
+  a slowed copy) and end the loop thread cleanly.
+
+It found two paths that still put a large copy on the tip path, each fixed with a failing
+test first:
+
+| Defect | Effect | Fix |
+|---|---|---|
+| The step's `TRUNCATE` copied every frame its single PASSIVE pass had not reached, while holding the writer lock (RESTART and TRUNCATE checkpoint "all frames in the log", [`wal_checkpoint_v2`](https://www.sqlite.org/c3ref/wal_checkpoint_v2.html)) | A large commit that lands during the seconds-long copy, such as the boundary's reward flush or a second build, was copied there. A tip flush waits for that on its 5 s busy handler, under the store lock, and fails with `database is locked` past it. The test measured 6.9 MB written under the lock | `_passive_until_short`: PASSIVE runs again until a pass copies at most 1,000 frames (`_TAIL_FRAMES`), at most 8 passes per step. Only then does the `TRUNCATE` run, so it copies only that short tail |
+| The pending flag is in memory only. After a crash, SQLite rebuilds the WAL index from the WAL ([file format](https://www.sqlite.org/fileformat2.html), 4.6) and copies no frame: the reopened index's backfill count was 0 | With a backlog in the WAL at the crash, the first commit to reach the automatic checkpoint copied it. When the open had nothing to write, that commit was the first tip flush (7.7 MB in the test, the whole backlog in the node) | The open runs the no-wait `TRUNCATE` first, on the boot path. A reader in another process makes it partial, and the open then hands the rest to the step |
+
+Independent numbers (`maintenance_probe.py`, now with `--large`). The setup:
+
+* a fresh container per tree, 6 GB cgroup, no swap, cold, a 1 M-UTxO store;
+* *non-decisive*: one other session's single test process was busy. Host load was
+  3.1-4.4 and container load 0.8-1.7, recorded per row.
+
+| | 2.6 M | 5.2 M |
+|---|---|---|
+| Tip flush after a partial release, 01de61ec → fix (`linux_maintenance_review_q17.json`) | 0.36-0.40 → 0.063-0.070 s | 0.65-0.69 → 0.064-0.071 s |
+| `memory.current` between the partial release and the step | 1,086-1,095 MiB | 2,011-2,022 MiB |
+| `maintain()` / its peak `memory.current` (anon) / after it | 0.29-0.30 s / 1,551 MiB (110-111) / 136-137 MiB | 0.62-0.67 s / 2,939-2,941 MiB (106-107) / 133-136 MiB |
+| Large write during the step: its `TRUNCATE`, 543342ad → fix (`linux_maintenance_review_tail.json`, before-after-before) | 67-70 → 5 ms | 120-122 → 8 ms |
+| The first tip flush after that write, 543342ad → fix | 139-170 → 80 ms | 204-210 → 121 ms |
+
+These confirm the implementer's figures. `memory.current` returns to 133-137 MiB after
+the step. The large-write gap is small at this scale because the stand-in flush is
+300 k entries. It grows with the size of the write that lands during the copy.
+
+Open questions from the review (PR #208, 31-33):
+
+* **31.** *The store relies on its caller.* While a backlog is pending, the writer's
+  automatic checkpoint is off. A mainnet-like tip flush appends about 22 MiB of WAL
+  (measured), so until `run_maintenance` runs the WAL and its cached pages grow by that
+  much per block. Nothing calls it yet, so "folded by the next boundary" means a WAL of
+  hundreds of GB on mainnet. S6 must fork the loop. A store-owned fallback would remove
+  the dependency: a thread that the first partial release starts, whose error is raised
+  by the next `flush`. That fallback needs a decision.
+* **32.** *A finalizer can deadlock on the lock order.* `ReaderLease.__del__` takes
+  `_lock`, and the cyclic GC can run it on any thread, including one that holds
+  `_maint_lock` (the step) or a scan lock (`_fetch`). If another thread holds `_lock`
+  and waits for that lock (`close`, a fresh load's swap), neither moves. This needs a
+  lease in a garbage cycle. The scan-lock case predates follow-up 3. A non-blocking
+  release from `__del__` (try the lock; otherwise queue the connection for the next
+  holder) would remove both.
+* **33.** *`close()` waits for a running copy* (up to the copy's length, 0.6 s here at
+  5.2 M) while it holds the store lock. `Connection.interrupt()` on the step's connection
+  would cut that short, but the step would then have to treat the interrupt as "not
+  done" rather than as an error.
+
+**Follow-up 4: the WAL is never left unbounded, and a finaliser never waits** (PR #208
+questions 31, 32 and 28, 2026-12-23). Question 31 was a regression that must not reach
+`main` in any merge order: with nothing running `run_maintenance`, follow-up 3 left the
+writer's automatic checkpoint off from a partial release until the next boundary, so the
+WAL and its cached pages kept every tip flush's frames.
+
+```mermaid
+flowchart TD
+    R[Boundary release partial: a scan pins the WAL] --> P[Backlog pending; WAL size at hand-over recorded]
+    P --> D{run_maintenance attached?}
+    D -- no --> A1[Automatic checkpoint stays on]
+    A1 --> F1[Each tip flush: no-wait TRUNCATE after its commit]
+    F1 -- a reader still pins --> F1
+    F1 -- completes --> E[WAL 0 bytes, pending cleared, the boundary's page drop once]
+    D -- yes --> A0[Automatic checkpoint off]
+    A0 --> S[The step folds it off the tip path]
+    S --> E
+    S -- a reader still pins the WAL --> RA[Re-arm: bound measured from the WAL now, a trip undone]
+    RA --> A0
+    A0 --> G{WAL grown past MAINTENANCE_WAL_GROWTH since the hand-over or the last re-arm?}
+    G -- yes --> L{"Follow-up 5: did the driver pass a checkpoint in the MAINTENANCE_LIVENESS_S before the flush, or is it inside its step's checkpoint section (review of follow-up 5)?"}
+    L -- no: stale --> A1
+    L -- yes: healthy --> W[Wake the driver; its next step folds it]
+    W --> S
+    A0 --> X[The loop exits: stop, close, an error]
+    X --> A1
+```
+
+* *Off only while a driver runs.* `run_maintenance` registers itself as the store's
+  driver in its own `try`/`finally` (`_attach_maintenance_driver`,
+  `_detach_maintenance_driver`). The automatic checkpoint is off only while a backlog is
+  pending **and** a driver is attached (`_sync_autocheckpoint`, run when one of those
+  changes, never per flush). No thread is added: a store-owned fallback thread was not
+  built (Elder's call).
+* *No driver: follow-up 2's behaviour.* After each tip flush's commit, `_tip_fold` runs a
+  no-wait `TRUNCATE` until one completes, then the boundary's page drop once, outside the
+  lock. That is the pre-follow-up-3 cost on the first flush after the reader ends
+  (0.34-0.80 s in follow-up 3's measurement). A driver that exits (stop set, the store closed, an error in the
+  step) hands the backlog back to the tip path the same way.
+* *A hard bound with a driver.* Once the WAL has grown `MAINTENANCE_WAL_GROWTH` (256 MiB)
+  past its size at the hand-over, the flush turns the automatic checkpoint back on and
+  folds the backlog itself. A driver that never completes therefore bounds the WAL at the
+  hand-over size plus the bound plus one flush. A reader that pins the WAL still stops
+  every checkpoint (wal.html, "Concurrency"), so no bound holds while one does; removing
+  long-lived reads is VNODE-597's.
+* *Why 256 MiB* (`maintenance_probe.py --window 5`, results below):
+  * a mainnet-like tip flush appends 22.3-24.2 MiB of WAL, so the bound is about 10 of
+    them, minutes at one flush per block;
+  * a working step lets the WAL grow 45-69 MiB (0.4-1.7 s, with a tip flush every 0.1 s),
+    well under the bound;
+  * the extra cached WAL it allows is under a quarter of the smallest backlog measured
+    (453 MiB of WAL, 1.06 GB of `memory.current` at 2.6 M accounts), and it is 4x
+    `JOURNAL_SIZE_LIMIT`.
+  * A slow step can pass it: one re-reading a dropped WAL took 2.3-5.1 s, and the WAL grew
+    260-539 MiB meanwhile. The tip path's no-wait fold then returns busy at once while
+    the step's PASSIVE holds the checkpoint lock
+    ([`wal_checkpoint_v2`](https://www.sqlite.org/c3ref/wal_checkpoint_v2.html)). Those runs
+    had no error, and tip flushes took 0.10-0.11 s at p50 and 0.22-0.43 s at most.
+* *Question 32, a finaliser never waits.* `ReaderLease.__del__` now calls
+  `_release_nowait`. That tries the lease's scan lock and `_lock` without waiting; both
+  are re-entrant, so a finaliser on the thread that already holds them releases at once,
+  as before. If either lock is held elsewhere, the connection goes into a `deque`.
+  `_drain_released` releases it under `_lock` through the existing `_release` (scan lock
+  after `_lock`, the existing order), and the next scan, flush, `checkpoint()` or
+  `close()` drains the queue (a step drained it too until follow-up 5, which keeps the
+  loop thread away from leases). The explicit release (a scan's own `finally`) is
+  unchanged. Until it is drained, the queued connection keeps its read transaction, as a
+  lease not yet collected does.
+* *Question 28, measured and not done.* Dropping the WAL file's clean pages in the
+  partial release's once-per-boundary drop does lower `memory.current` in the window by
+  the WAL's size. But tip flushes in the window get slower, the step re-reads the WAL from
+  disk, and tip flushes that overlap the step peak higher, as does `memory.current` during
+  the step. After the step the WAL is truncated to 0 bytes, which drops its cached pages
+  anyway, so a drop there has nothing left to evict.
+
+Tests (failing first: e33651c8 for question 31, 69f6a65f for question 32;
+`test_state_store_maintenance.py`):
+
+* with no driver, the next tip flush that finds no reader folds the backlog, and the
+  page drop runs once;
+* a driver whose step never completes, plus 80 tip flushes, keeps the WAL within the bound
+  plus one flush while the backlog is pending, and the tip path then folds it (the bound
+  patched to 1 MiB);
+* a driver that exits (stop set, or an I/O error in the step) restores the automatic
+  checkpoint, and the next tip flush folds the backlog;
+* a lease finalised on a thread holding `_maint_lock` while `close()` waits for it, and
+  one finalised on a thread holding another scan's lock while a fresh load's swap waits
+  for it: neither deadlocks (10 s bounded), and the queued release is drained;
+* follow-up 3's tests that call `maintain()` themselves attach a driver (`_driven`, the
+  two SIGKILL children), with their assertions unchanged. The SIGKILL with a driver
+  attached and a backlog pending reopens cleanly through the boot path's `TRUNCATE`. The
+  housekeeping-error test gains a `release-driven` case. Its `release` case (no driver)
+  raises again, as it did before follow-up 3.
+
+Numbers (`benchmarks/state_store/results/linux_maintenance_fu4_q28.json`). The setup:
+
+* a fresh container and store copy per run (6 GB cgroup, no swap), cold and warm, in the
+  order after / WAL drop / after, three repetitions plus one concurrent, five tip flushes
+  in the window, a 1 M-UTxO store;
+* *non-decisive*: one other session's single test process was busy. Host load was
+  2.8-9.4 and container load 1.2-1.9, recorded per row. The quiet 44 M re-run comes
+  later.
+
+| | 2.6 M: no drop → WAL drop | 5.2 M: no drop → WAL drop |
+|---|---|---|
+| WAL left by the boundary | 453 MiB | 906-907 MiB |
+| `memory.current` right after the release | 1,062-1,071 → 595-604 MiB | 1,987-1,999 → 1,054-1,065 MiB |
+| WAL per tip flush in the window | 24.0-24.1 MiB | 22.3-24.2 MiB |
+| `memory.current` across the window's five tip flushes | 1,086-1,199 → 642-846 MiB | 2,011-2,125 → 1,100-1,303 MiB |
+| Tip flushes in the window, median (p90) | 0.063-0.065 (0.072-0.076) → 0.073 (0.078-0.079) s | 0.072-0.073 (0.078-0.081) → 0.077-0.083 (0.080-0.088) s |
+| `maintain()` | 0.30-0.43 → 0.41-2.43 s | 0.60-0.74 → 0.81-5.94 s |
+| Peak `memory.current` during the step | 1,655-1,656 → 1,642-1,643 MiB | 3,041-3,044 → 3,016-3,018 MiB |
+| `memory.current` after the step | 136-138 → 137-138 MiB | 133-137 → 136-137 MiB |
+| The step on another thread: wall, tip flushes meanwhile, their max | 0.41-0.42 s, 2, 0.12-0.15 s → 2.35-2.39 s, 11, 0.22-0.23 s | 0.65-1.66 s, 3, 0.16-1.19 s → 5.07-5.13 s, 22-23, 0.38-0.43 s |
+| …WAL growth and peak `memory.current` during it | 46 MiB, 1,579 MiB → 260 MiB, 1,805 MiB | 45-69 MiB, 2,966-2,992 MiB → 520-539 MiB, 3,449-3,470 MiB |
+
+* *The window* holds the backlog's WAL pages: about 1.06 / 1.99 GB, plus about 24 MiB
+  per tip flush. Dropping the WAL nearly halves it, but the condition was "tip flushes
+  no worse". In the window they are 5-16% slower at the median. While the step runs,
+  their maximum rises from 0.12-0.15 s to 0.22-0.23 s at 2.6 M (at 5.2 M one run without
+  the drop had a 1.19 s outlier).
+* *A working driver* keeps the WAL 45-69 MiB past the hand-over, so 256 MiB is never
+  reached when the step runs. A stuck driver is cut off after about 10 tip flushes.
+
+Open questions (continuing from 33):
+
+* **34.** *(The quiet re-run recommends the tip-path fold until S6 wires the loop;
+  follow-up 5 makes the driver API S6 wires stable.)* *The tip path folds when nothing
+  drives the step.* Until S6 forks
+  `run_maintenance`, the first tip flush after the reader ends pays the whole copy again
+  (0.34-0.80 s here, 3.9-5.7 s in the busier 44 M run). That is bounded, and it is what
+  `main` had before follow-up 3, but should S6's LedgerDB wiring (M7.6.3) be a
+  precondition for merging the node's use of the boundary, or is the tip-path fold
+  acceptable until then?
+* **35.** *256 MiB is a non-decisive choice.* The quiet 44 M-UTxO re-run should
+  re-measure the WAL per tip flush and a working step's growth at that size. A boundary
+  reward flush that lands while a backlog is pending also counts towards the bound; its
+  size on a mainnet-sized store is not measured yet.
+
+**Review of follow-up 4** (adversarial, 2026-12-23). Verdict: questions 31 and 32 hold,
+with one defect in the bound, fixed with failing tests first (8e7231be, fix 86a47d60).
+Tried and found sound:
+
+* no driver, a driver that exits (stop, close, an error) and a SIGKILL with one attached:
+  each leaves the next tip flush that finds no reader to fold the backlog, and the boot
+  path's `TRUNCATE` after a crash;
+* the driver counter: changed only under `_lock`, in the loop's own `try`/`finally`; a
+  close or a fresh load with a loop attached ends the pending step and leaves the new
+  writer's automatic checkpoint on;
+* a finaliser's queued release drained after a fresh load replaced the file, or after a
+  close: the swap had closed the connection, so the drain neither raises nor puts it back
+  in the pool, and a close closes it (two new tests);
+* lock order: `_release_nowait` only try-acquires; the drain takes the scan lock after
+  `_lock`, the existing order.
+
+The defect:
+
+| Defect | Effect | Fix |
+|---|---|---|
+| The bound counted WAL growth while a reader pinned the WAL. No checkpoint can fold the backlog then, the step's or the tip path's ([wal.html](https://www.sqlite.org/wal.html), "Concurrency"), so that growth says nothing about the driver | A scan longer than about ten mainnet-like tip flushes tripped the bound with a healthy loop attached. The automatic checkpoint went back on, and the first tip `COMMIT` after the scan ended copied the whole backlog whenever it reached the checkpoint lock before the loop did: question 17's stall again. A reward-sized flush during the pin did the same in one flush | `_passive_until_short` now also reports a pass stopped by a reader (no busy, frames left). The step then re-arms the bound under `_lock` (`_rearm_wal_bound`): the base moves to the WAL's size now, and a trip made meanwhile is undone (the automatic checkpoint off again). A loop that makes no step, or whose step fails for any other reason, never re-arms it, so the stuck-driver bound holds as before |
+
+Independent numbers (`maintenance_probe.py --pin 14`; results
+`linux_maintenance_fu4_review_pin.json`, and `..._pin_gc.json` with a `gc.collect()`
+between the scan's end and the tip flush). The setup:
+
+* the scan stays open after the boundary through a reward-sized flush (every sampled
+  account's instant stake) and 14 mainnet-like tip flushes 0.1 s apart, with
+  `run_maintenance` on its own thread at its default poll; then the scan ends and a tip
+  flush follows;
+* a fresh container and store copy per run (6 GB cgroup, no swap), cold, before
+  (731cab00) / after (the fix) twice each, two repetitions per run, a 1 M-UTxO store;
+* *non-decisive*: container load 1.1-1.5 and host load 1.8-2.8, recorded per row.
+
+| | 2.6 M | 5.2 M |
+|---|---|---|
+| WAL left by the boundary | 453-455 MiB | 906-908 MiB |
+| Reward-sized flush during the pin (306-325 k entries): its WAL | 128-130 MiB | 235-238 MiB |
+| A tip flush's WAL during the pin | 18.5-24.2 MiB | 22.3-24.2 MiB |
+| WAL growth since the hand-over when the scan ends | 440-442 MiB | 571-574 MiB |
+| Bound tripped: before → after the fix | yes, every run → no | yes, every run → no |
+| First tip flush right after the scan ends: before → after | 0.42-0.52 → 0.053-0.062 s | 0.82-0.94 → 0.065-0.067 s |
+| …the same with the `gc.collect()` gap (the loop wins the race in both trees) | 0.059-0.074 → 0.057-0.062 s | 0.070-0.081 → 0.068-0.080 s |
+| The loop folds the backlog after the scan ends (after the fix) | 0.31-0.40 s | 0.66-0.88 s |
+
+Before the fix the copy landed on the tip path in every run where the tip flush followed
+the scan's end at once (in each run's first repetition the database file grew by the
+backlog's 450 / 901 MiB inside that flush); after it the loop always folded it. With the gap the loop won in both trees,
+which is why follow-up 4's own numbers did not show it.
+
+Open questions (continuing from 35):
+
+* **36.** *(Resolved in follow-up 5: the bound is a liveness test.)* *A reward flush
+  larger than the bound, outside a pin.* A step re-arms the bound
+  only when it runs. A flush that grows the WAL past 256 MiB on its own, after the hand-over
+  and before the loop's next step, still trips it; if no reader pins at that moment, that
+  flush folds the backlog itself. The reward-sized stand-in here (306 k entries at 5.2 M)
+  appends 235-238 MiB, so a full reward flush on a mainnet-sized store likely passes the
+  bound alone. Should the bound count only the growth since the loop's last step started
+  (a liveness test, not a size test), or should the boundary order its reward flush before
+  the builds? This needs S6's boundary order (M7.6.3) to settle.
+* **37.** *The re-arm keeps a slow loop "healthy".* A loop that keeps retrying behind a
+  reader that never ends (a leaked lease) re-arms forever; the WAL then grows until the
+  reader goes, which no bound can prevent (VNODE-597 removes long-lived reads).
+  *(Review of follow-up 5: documented as unbounded in `run_maintenance`'s docstring and
+  the S6 driver API below; the liveness test does not change it, since the pinned passes
+  are not refused as busy and so count as progress.)*
+
+**Quiet re-run** (decisive, 2026-12-23; PR #208 questions 20, 29, 30 and 34-36). Measurement
+only: no store code changed. The harness is `benchmarks/state_store/linux/quiet_rerun.py`.
+The setup:
+
+* *Runs.* Every run is a fresh Linux container (6 GB cgroup, no swap) on a fresh copy of
+  the store. The cases are cold (the copy's pages dropped) and warm (the account tables
+  read through), with three repetitions. The trees are interleaved and their order
+  rotates per repetition. The probes are head's. The node's packages come from a
+  `git archive` of the commit measured.
+* *Stores.* The earlier review's 44 M-UTxO store did not survive a reboot of the benchmark
+  machine, so it was regenerated the way the review made it. The stake-snapshot
+  benchmark's components (`test_bench_stake_snapshots.py --one gen`) were loaded by
+  `commit_gate.py gen`, and 44 M synthetic UTxO rows were added. That was done at 2.6 M
+  *and* 5.2 M accounts (the review had 22 M UTxO rows at 2.6 M). The files are 8.7 and
+  9.4 GB. The pools' parameters, which the store does not hold, are kept beside it as
+  the `PState`'s CBOR with empty delegator sets; the probes put the store's
+  `pool_delegators` sets back.
+* *Quiet.* Before each run the driver checked for a `pytest -n` process and a host load
+  average of at most 4, and recorded every wait. There was one pause, of 541 s, while
+  a test suite ran. No other benchmark ran. Host load was 1.6-4.0 and
+  container load 0.6-3.0, recorded per row.
+* *Environment.* Python 3.14.11 (CPython), SQLite 3.46.1. Results are in
+  `benchmarks/state_store/results/linux_quiet_rerun_*.json`.
+* *The storage* (`linux_quiet_rerun_io.json`). After the container's page drop, a random
+  4 KiB read of the store took 18 µs at p50 and 147-172 µs at p99. A 4 KiB `fdatasync`
+  took 0.1 ms at p50. The cold-read figures (18 µs p50) were served from a cache below
+  the container, not from the device, so they hold for this storage only; re-measure on
+  an uncached disk (VNODE-602). The CPU-bound boundary does not depend on this. The
+  I/O-bound paths do: the commit gate and the WAL folds.
+
+*1. The commit gate* (`commit_gate_review.py ... driver`, `linux_quiet_rerun_gate.json` and
+`_gate_reap.json`). The `run_maintenance` loop ran in a `ResourceRegistry` linked thread
+(`fork_linked_thread`), as S6 will wire it. Mainnet-like blocks, every flush
+`synchronous=FULL`, 44 M UTxO rows. Per case, 900 flushes at N = 1 and 90 at N = 10 (three
+runs). `reap` is warm with a real DRep-pulser group retired, so every flush also reaps
+250,000 rows. Seconds:
+
+| Accounts, case | N | p50 | p95 | p99 | max | WAL max | host / container load |
+|---|---|---|---|---|---|---|---|
+| 2.6 M cold | 1 | 0.009-0.017 | 0.036-0.045 | 0.039-0.050 | 0.043-0.056 | 4.7 MiB | 1.9-2.1 / 1.1-1.4 |
+| 2.6 M cold | 10 | 0.133-0.200 | 0.144-0.211 | 0.144-0.212 | 0.144-0.212 | 9.3 MiB | 1.9-2.1 / 1.1-1.4 |
+| 2.6 M warm | 1 | 0.005-0.009 | 0.031-0.035 | 0.032-0.037 | 0.033-0.041 | 4.7 MiB | 1.7-2.3 / 1.3-1.5 |
+| 2.6 M warm | 10 | 0.102-0.151 | 0.108-0.158 | 0.115-0.170 | 0.115-0.170 | 9.3 MiB | 1.7-2.3 / 1.2-1.5 |
+| 2.6 M reap | 1 | 0.153-0.157 | 0.229-0.239 | 0.247-0.293 | 0.262-0.303 | 24.2 MiB | 1.8-2.6 / 1.1-1.6 |
+| 2.6 M reap | 10 | 0.306-0.327 | 0.365-0.383 | 0.373-0.389 | 0.373-0.389 | 32.5 MiB | 1.8-2.6 / 1.2-1.5 |
+| 5.2 M cold | 1 | 0.009 | 0.041-0.044 | 0.043-0.048 | 0.047-0.050 | 4.7 MiB | 1.7-2.7 / 1.2-2.1 |
+| 5.2 M cold | 10 | 0.129-0.142 | 0.136-0.150 | 0.137-0.161 | 0.137-0.161 | 9.3 MiB | 1.7-2.7 / 1.2-2.1 |
+| 5.2 M warm | 1 | 0.006-0.009 | 0.037-0.041 | 0.039-0.045 | 0.042-0.047 | 4.7 MiB | 1.8-3.5 / 1.4-1.9 |
+| 5.2 M warm | 10 | 0.122-0.125 | 0.128-0.130 | 0.131-0.134 | 0.131-0.134 | 9.3 MiB | 1.8-3.5 / 1.4-2.0 |
+| 5.2 M reap | 1 | 0.151-0.155 | 0.230-0.234 | 0.236-0.241 | 0.243-0.253 | 24.2 MiB | 2.2-2.9 / 1.3-1.5 |
+| 5.2 M reap | 10 | 0.286-0.318 | 0.393-0.430 | 0.398-0.437 | 0.398-0.437 | 32.5 MiB | 2.2-2.9 / 1.3-1.4 |
+
+* *The gate passes for N = 1 and N = 10* at both scales, in every case, reap included.
+  The criterion is p99 at most 2 s and max under 20 s, held for less time than a boundary
+  holds the lock. The worst p99 was 0.44 s and the worst flush 0.44 s. Anon stayed at
+  109-117 MiB.
+* The review's N = 10 flushes of 5.4-7.4 s and its 2.6 s N = 1 maximum ran on this
+  machine under contention. The flush is I/O-bound and sensitive to other work.
+* The earlier "N = 1 only" verdict was a contended machine's, and N = 100 was not re-run.
+
+*2. The epoch boundary* (`quiet_rerun.py probe-boundary`, `linux_quiet_rerun_boundary.json`).
+The trees are 01de61ec (before follow-ups 3 and 4) and head, with `run_maintenance` in a
+linked thread (*driver*) or with none (*no driver*). Each run first applies an epoch of
+2,660 blocks, so the tip carries k = 2,160 versions of diffs. Then comes the boundary as
+EPOCH does it (`rotate_snapshots`, then `freeze_drep_pulser_inputs`, in one
+`bulk_section`), with a separate 2 ms sampler, then the boundary's flush and five
+mainnet-like tip flushes with their UTxO overlay. Ranges over cold and warm and all
+three trees (they agree within noise):
+
+| | 2.6 M accounts | 5.2 M accounts |
+|---|---|---|
+| Whole boundary: 01de61ec / head, driver / head, no driver | 8.37-8.64 / 8.19-8.62 / 8.29-8.69 s | 16.52-16.76 / 16.43-16.87 / 16.42-17.20 s |
+| SNAP (`rotate_snapshots`) | 4.44-4.63 s | 8.67-9.24 s |
+| DRep pulser copies | 3.71-4.03 s | 7.58-7.89 s |
+| CPU time of the boundary (parallel readers) | 10.4-10.8 s | 21.1-21.8 s |
+| The boundary's flush (under the store lock) | 2.11-2.21 s | 3.00-3.15 s |
+| Peak `memory.current` (= `memory.peak`) | 1,874-1,883 MiB | 3,396-3,421 MiB |
+| Peak anon (`RssAnon`) | 344-347 (326-329) MiB | 340-343 (322-325) MiB |
+| Peak WAL | 376 MiB | 760 MiB |
+| `memory.current` right after the boundary | 352-358 MiB | 329-355 MiB |
+| …after its flush and five tip flushes | 641-647 MiB | 739-763 MiB |
+| First tip flush after the boundary (every tree, with or without a driver) | 0.022-0.037 s | 0.024-0.043 s |
+| Host / container load | 1.6-3.6 / 0.6-3.0 | 1.9-4.0 / 1.7-2.9 |
+
+After 100 more blocks the probe ran the same boundary with a scan open across the builds
+and the release, so the release was partial. The scan then ended, and tip flushes
+followed at once, one every 0.1 s, until the backlog was folded:
+
+| | 2.6 M: 01de61ec / head, no driver / head, driver | 5.2 M: the same |
+|---|---|---|
+| WAL left by the boundary and its flush | 557 MiB | 1,062 MiB |
+| `memory.current` while the backlog is pending | 925-928 / 990-992 / 993-995 MiB | 1,422-1,423 / 1,492-1,511 / 1,496-1,516 MiB |
+| **First tip flush after the scan ends** | **0.571-0.682 / 0.536-0.657 / 0.072-0.084 s** | **0.947-1.239 / 0.964-1.073 / 0.081-0.097 s** |
+| …the database file grew during it | 499 / 499 / 121-179 MiB (the loop's concurrent copy) | 998 / 998 / 110-171 MiB |
+| Slowest later tip flush (with the driver: the one overlapping the step) | 0.087-0.109 / 0.089-0.104 / 0.329-0.455 s | 0.091-0.262 / 0.092-0.113 / 0.265-0.502 s |
+| The backlog folded, from the scan's end | 0.58-0.69 / 0.52-0.65 / 0.54-0.73 s | 0.95-1.25 / 0.94-1.05 / 0.96-1.19 s |
+| `memory.current` after the first tip flush | 353-355 / 354-356 / 1,157-1,217 MiB | 330-335 / 330-352 / 1,651-1,733 MiB |
+| …1 s after the fifth | 446-448 / 447-448 / 431-434 MiB | 423-425 / 423-444 / 390-425 MiB |
+| Peak `memory.current` / WAL during that boundary | 1,534-1,584 / 574-591 MiB | 2,650-2,688 / 1,081-1,115 MiB |
+| The 256 MiB bound tripped | never | never |
+
+* *Question 30.* On a quiet machine the tip-path fold of a full boundary's backlog takes
+  0.54-0.68 s at 2.6 M and 0.95-1.24 s at 5.2 M. The review measured 3.9-5.7 s on the
+  same store (a pulser-only backlog of 929 MiB). As follow-up 3 found at 1 M UTxO, most
+  of that was contention.
+* With the driver the first tip flush is an ordinary one (0.07-0.10 s), and the loop
+  folds the backlog within 0.5-1.2 s of the scan's end. One tip flush overlaps the step,
+  at 0.27-0.50 s. Until the step completes, `memory.current` holds the backlog's cached
+  WAL pages (1.2-1.7 GB). The tip-path fold drops them at once.
+
+*3. Maintenance-bound inputs* (`maintenance_probe.py probe --window 5` on the 44 M store,
+head, `linux_quiet_rerun_maint.json`). The probe's boundary is a pulser-only build with a
+scan open across it. A driver is attached, and the probe runs the steps itself: two
+sequential repetitions and one with the step on another thread, three runs per case:
+
+| | 2.6 M | 5.2 M |
+|---|---|---|
+| WAL left by the boundary | 453-454 MiB | 906-907 MiB |
+| WAL appended per mainnet-like tip flush while the backlog is pending | 22.3-24.2 MiB | 22.3-24.2 MiB |
+| Those tip flushes, p50 / max | 0.083 / 0.183 s | 0.089 / 0.151 s |
+| `maintain()` | 0.31-0.62 s | 0.62-2.04 s |
+| Peak `memory.current` during the step (anon) / after it | 1,658-1,659 (111) / 138 MiB | 2,959-3,047 (106-107) / 118-138 MiB |
+| The step on another thread: wall time / tip flushes overlapping it | 0.37-0.60 s / 1-2 | 0.74-1.13 s / 3-4 |
+| …those flushes, p50 / max | 0.165-0.268 / 0.182-0.306 s | 0.127-0.192 / 0.176-0.244 s |
+| …the WAL's growth during the working step | 22-46 MiB | 69 MiB |
+| Host / container load | 2.8-4.0 / 1.8-3.0 | 2.4-3.8 / 1.3-2.4 |
+
+*A full-size reward flush* (`quiet_rerun.py probe-reward`, `linux_quiet_rerun_reward.json`).
+In one flush, every delegated account's balance changes, as `applyRUpd` credits each
+reward (`addToBalanceAccounts`, Shelley `LedgerState/IncrementalStake.hs:85-127`). That is 2.47 M accounts at 2.6 M and 4.94 M at 5.2 M. The probe built the
+reward version as one diff over the anchor. Its reap was off, so the WAL is the reward's
+own. It was measured alone (WAL checkpointed to 0 first), and with a backlog pending
+(pulser-only, 453 / 906 MiB) and a driver attached that had not stepped yet:
+
+| | 2.6 M | 5.2 M |
+|---|---|---|
+| The flush alone / its WAL | 4.41-4.64 s / 250.2 MiB | 24.1-25.1 s / 500.3 MiB |
+| Peak anon during it (the version's in-memory diff) / peak `memory.current` | 2,135-2,136 / 2,676-2,956 MiB | 4,151-4,152 / 5,191-5,752 MiB |
+| With the backlog pending | 4.37-4.53 s, WAL +250.2 MiB, bound not passed, backlog still pending | 25.6-27.0 s; the WAL reached 1,407 MiB, passed the bound, and the flush folded the backlog itself (the file +901 MiB, WAL 0) |
+| …peak `memory.current` | 3,353-3,392 MiB | 6,064-6,144 MiB, the limit: page cache reclaimed, no swap, no OOM |
+| Host / container load | 2.7-3.7 / 1.3-1.7 | 2.2-3.3 / 1.4-2.0 |
+
+What the numbers imply. These are recommendations for Elder Millenial, not decisions:
+
+* **20 (the 5 s target).** It is missed on a quiet machine: the whole boundary takes
+  8.2-8.7 s at 2.6 M and 16.4-17.2 s at 5.2 M. SNAP alone is 4.4-4.6 s at 2.6 M, under
+  the target, and 8.7-9.2 s at 5.2 M. Follow-ups 3 and 4 did not change the boundary
+  (01de61ec and head agree). The boundary's flush adds 2.1 / 3.0-3.2 s under the store
+  lock. Option (e) can save at most the pulser copies' share (3.7-4.0 / 7.6-7.9 s),
+  which leaves 5.2 M at SNAP's 9 s. Only spreading the work over the epoch, as Haskell's
+  pulsers do, could reach 5 s at 5.2 M. The choice between (d) and (e) is unchanged.
+  *(Decided 2026-12-23: option (d), revisited inside M7.4.15/4.16; see "Follow-up 6".)*
+* **29.** The tip flushes that overlap a step took at most 0.31 s in the probe (p50
+  0.13-0.27 s) and 0.27-0.50 s after a full boundary. That is under the gate's 2 s by 4x
+  or more.
+  Recommendation: acceptable; no scheduling is needed.
+* **34.** With no driver, the first tip flush after a pinning scan pays 0.54-0.68 s at
+  2.6 M and 0.95-1.24 s at 5.2 M, once per boundary that a scan pinned. With a driver it
+  is 0.07-0.10 s. Both pass the gate, and the no-driver path releases the backlog's page
+  cache sooner. Recommendation: the tip-path fold is acceptable until S6 wires the
+  loop, so the wiring is not a precondition for merging. Re-measure on an uncached disk
+  before the claim. *Follow-up 5* makes the API S6 wires stable and safe under the
+  registry's cancellation (below).
+* **35.** A tip flush appends 22.3-24.2 MiB of WAL on the 44 M store, the same as on the
+  1 M store, and a working step grows the WAL 22-69 MiB (at most 27% of the bound).
+  Recommendation: keep 256 MiB as the stuck-driver bound for tip flushes, about 10 of
+  them.
+* **36.** A full reward flush appends 250.2 MiB at 2.6 M (98% of the bound) and 500.3 MiB
+  at 5.2 M, about 106 bytes per changed account. Above about 2.5 M delegated accounts it
+  passes the bound on its own. At 5.2 M it then folded a 906 MiB backlog inside a 25 s
+  flush: whenever a backlog is pending when the reward flush lands, a healthy driver
+  loses it to the tip path.
+  Recommendation: make the bound a liveness test (growth since the loop's last step
+  *started*), not a size test; or have S6 order the reward flush before the builds.
+  *Done in follow-up 5* (below): past the bound the tip path takes the backlog back only
+  from a driver that passed no checkpoint for `MAINTENANCE_LIVENESS_S`.
+* **38 (new).** The reward version's diff held 2.1 GB of anon at 2.6 M and 4.2 GB at 5.2 M
+  (about 800 bytes per changed account). At 5.2 M `memory.current` hit the 6 GB limit and the
+  flush took 24-25 s under the store lock, against 4.4-4.6 s at 2.6 M (the reclaim at
+  the limit). The probe models `applyRUpd` with the existing diff machinery; no 4.15 /
+  4.23 code exists yet. Recommendation: the reward application in 4.15 / 4.23 should
+  stream into the store (or be chunked), not build one in-memory diff of every account.
+  The LedgerDB would hold such a diff for k blocks.
+
+**Follow-up 5: S6's maintenance driver, safe under registry cancellation** (PR #208
+questions 34 and 36, 2026-12-23). S6's LedgerDB (M7.6.3) will run `run_maintenance` as a
+linked thread of its `ResourceRegistry` (`vibe.core.resource_registry`). Closing the
+registry cancels the thread with `AsyncCancelled`, a `SystemExit` subclass thrown with
+`PyThreadState_SetAsyncExc` (`_throw_to`). CPython raises it at the thread's next
+eval-breaker check: the start of a Python function, the return of a call to a C function,
+or a backward jump. Haskell masks asynchronous exceptions while it acquires and releases;
+CPython cannot (the registry's module docstring). So every one of those points in the loop
+must leave the store consistent, and the API S6 wires must not change under it.
+
+Defects found by reading 952571da, then by a sweep that raises `AsyncCancelled` at each
+of those points in turn (`sys.monitoring`, below):
+
+| Defect | Effect | Fix |
+|---|---|---|
+| The driver's attach ran before the loop's `try` | A cancel landing after the count went up left a driver registered for good: the automatic checkpoint stayed off and no tip flush folded the backlog (question 31's unbounded WAL again). One landing in the detach's PRAGMA left the checkpoint off | The driver is a token in a set, so attach and detach are idempotent. The attach is inside the `try`; the exit is redone if a cancel lands in it |
+| A cancel landing just after `with lock:` acquired the lock, before the statement's handler covers it, leaves it held. The probe measured 1.6-2.1% of 1,000 random landings in a tight loop (`benchmarks/state_store/async_with_probe.py`, two runs, CPython 3.14; `results/async_with_probe.json`). The sweep found it at point 3, the return of `RLock.__enter__` in the attach | Every later `flush` or `close` blocked for good | `maintain` records the lock counts it was entered with and restores them on any exit by exception (`_release_held`). The loop's exit releases any store lock its thread holds; between its sections it holds none. `_maint_lock` is an `RLock`, so an interrupted step can tell whether it holds it |
+| `threading.Event.wait` runs Python code around its condition's lock | A cancel landing there could leave that lock held, and the tip path sets the wake under the store lock | The wake is a plain lock (`_Wake`): every operation is one C call |
+| The exit's cleanup was a helper call in a `finally` (found by the sweep after the first fix) | A cancel landing at the helper's first instruction skipped it: a driver left registered | The redo is written inline in the `finally`, with no instruction that checks before its `try` (the "redo pattern" at the top of `store.py`) |
+| The idle loop waited `_MAINTENANCE_POLL_S` = 1 s in one C call, which a cancel cannot interrupt. `THREAD_CANCEL_GRACE_S` is 1 s too | A cancel that arrived just after a wake took 0.98 s and timed out the grace, so the registry abandoned the thread | The loop waits in 50 ms slices (`_MAINTENANCE_CANCEL_SLICE_S`). Idle, that costs 2.5 ms of CPU per 5 s |
+| `ReaderLease.__del__` (any thread, the loop's included) acquired then entered its `try` | The same window as `with` | It restores the counts it found, inline |
+
+`maintain` also starts without the store lock now, and no longer drains a finaliser's
+queued release: the next flush, scan, `checkpoint()` or `close` does. The loop thread
+touches no lease.
+
+**S6 driver API (stable).** S6 wires exactly this:
+
+```python
+from vibe.cardano.ledger.state_store import StateStore
+
+key, store = registry.allocate(lambda _rid: StateStore.open(state_dir), StateStore.close)
+thread = registry.fork_linked_thread("ledgerdb-maintenance", store.run_maintenance)
+```
+
+* `StateStore.run_maintenance(stop=None, *, poll=1.0)` is the thread's body. It refuses
+  to start under the store lock. It returns when the store closes, `stop_maintenance()` is
+  called, or `stop` is set. An error in a step goes up, so the linked thread takes the
+  node down.
+* `StateStore.stop_maintenance()` never blocks. Every running loop returns at once, or
+  after its current step; `thread.wait_thread()` waits for it. Measured idle: the call
+  0.008-0.025 ms, the loop gone 0.05-0.21 ms after it. *(Review of follow-up 5: the stop
+  is sticky for the store's life. A loop started afterwards, including one forked before
+  the call whose thread had not yet reached `run_maintenance`, returns at once. A loop
+  that must be stopped and restarted on the same store takes its own `stop` event.)*
+* `StateStore.close()` stops every loop too, and waits for a step in progress.
+* `StateStore.maintain()` is one step, for a caller that wants one off the tip path
+  (idle time, shutdown). It is a step, not a driver: only a running loop turns the tip
+  path's fold off.
+
+The shutdown is the registry's close (`_release_all_by`, `resource_registry.py:733-752`).
+It cancels the threads first, newest first, within one `THREAD_CANCEL_GRACE_S` (1 s). Then
+it releases the resources, newest first, so `store.close` runs after the loop has been
+cancelled:
+
+```mermaid
+sequenceDiagram
+    participant O as Registry owner (close)
+    participant L as Maintenance loop (linked thread)
+    participant S as StateStore
+    O->>L: cancel_thread: AsyncCancelled thrown (one per thread)
+    alt idle: in a 50 ms wait slice
+        L-->>O: lands at the slice's end; the exit unregisters the driver
+    else inside a step's checkpoint (one C call, up to seconds)
+        Note over O,L: past the 1 s grace the registry abandons the thread
+        O->>S: close: waits for the step (_maint_lock), then closes
+        L-->>S: the cancel lands as the checkpoint returns; the exit sees the store closed
+    end
+    O->>S: close (the resource's release), unless done above
+```
+
+Measured: a registry cancel of an idle loop took 0.17-55 ms (median 24 ms) over 50 runs,
+and S6's recipe shuts down in tens of ms (the test bounds it at 0.25 s).
+
+*Guarantees.* Once the thread has ended, whether by return, an error, or `AsyncCancelled`
+at any point (attach and detach included):
+
+* none of its driver registration is left;
+* the automatic checkpoint matches the state (on, with no driver);
+* it holds no store lock;
+* the next tip flush that finds no reader folds a pending backlog;
+* committed rows are unchanged (a checkpoint never changes committed content);
+* a new loop can attach and complete a step.
+
+A cancel abandoned after the grace still leaves all of that once it lands. Two limits
+apply. These guarantees rely on the registry throwing one `AsyncCancelled` per thread
+(`_OSThread.cancel_thread`). And CPython swallows an exception that lands inside a
+garbage-collector finaliser running on the thread ("Exception ignored in"); since m7.8.16b
+the registry throws it again after the finaliser, so the loop still ends cancelled, but a
+scan lease finalised there may keep its connection leased past the close (follow-up 7,
+question 41, below).
+
+**Question 36: the bound is a liveness test.** Past `MAINTENANCE_WAL_GROWTH`, a tip flush
+takes the backlog back only from a stale driver. A driver is stale when it passed no
+checkpoint (a PASSIVE pass not refused as busy) in the `MAINTENANCE_LIVENESS_S` (10 s)
+before the flush took the store lock, and is not inside its step's checkpoint section
+(review of follow-up 5, below). A healthy driver is woken instead. Reaching the
+bound never refuses or blocks a commit; it only ever leads to a fold attempt, the
+driver's or the tip path's no-wait one.
+
+* *Why.* Conway's NEWEPOCH applies the reward update (`updateRewards`,
+  `applyRUpdFiltered`) before EPOCH, and so before SNAP (cardano-ledger 8af7a3a915,
+  `eras/conway/impl/src/Cardano/Ledger/Conway/Rules/NewEpoch.hs:168-175`, `:207`;
+  `Epoch.hs:290`). The reward flush therefore lands right after the hand-over. A full one
+  appends 250.2 MiB at 2.6 M delegated accounts and 500.3 MiB at 5.2 M (the quiet re-run).
+  As a size test alone, at 5.2 M it handed a healthy driver's 906 MiB backlog to that
+  25 s flush.
+* *Progress is recorded without a lock*, after every pass. A driver therefore stays live
+  while a long flush holds the store lock (the step starts without it). Liveness is
+  judged as of the flush's start, because a driver cannot finish a step while that flush
+  holds the lock.
+* *Why 10 s* (non-decisive). A healthy driver passes a checkpoint at least every `poll`
+  (1 s) plus one pass. A pass took 0.3-2.0 s on the 44 M store, and 5.9 s at most in
+  follow-up 4's slowed WAL-drop runs. A stale driver bounds the WAL at the hand-over size,
+  plus the bound, plus 10 s of flushes. That is about one flush at one flush per block,
+  and more while syncing (question 40: Elder kept the time window, follow-up 7 below).
+* *Unchanged.* No driver → the tip path folds, as before. The stuck-driver test keeps its
+  assertions, with the window pinned to 0. A long reader with a healthy driver → re-arm,
+  not a tip-path fold. The reward flush is still one transaction (splitting it is a
+  separate design, for Elder).
+
+Tests (failing first, e4c0db60; `test_state_store_cancellation.py`, and the question 36
+tests in `test_state_store_maintenance.py`):
+
+* `AsyncCancelled` landing in the attach's or the detach's PRAGMA leaves no driver and the
+  checkpoint on. Before: a driver left registered, or the checkpoint left off.
+* A registry cancel ends an idle loop within a quarter of the grace (before: 0.98 s), and
+  `stop_maintenance` ends one polling at 30 s at once.
+* **The sweep.** `AsyncCancelled` is raised at each eval-breaker point of the loop thread
+  in turn (`sys.monitoring` `PY_START`, `C_RETURN` and `JUMP` in `store.py` and
+  `threading`). The fold path has 95 points and the re-arm path (a reader pinning first)
+  247. After every run the invariants above are checked, and every eighth run (and at the
+  end) adds `integrity_check` and a new driver completing a step. Before the fix it failed
+  at point 3 with a store lock held, and the next `close` hung.
+* **The registry's own cancellation at random delays.** `cancel_thread`, or `_throw_to`
+  directly. Tip flushes run on their own thread every 0-3 ms, a scan pins the WAL for a
+  random time, a backlog is pending, and the poll is 0-20 ms. At least 20 seeds run, for
+  20 s. The same invariants are checked. This test did not catch the defects on 952571da in
+  its 20 s; the sweep is the one that does.
+* A cancel abandoned after the grace (the step inside a 1.5 s checkpoint), with the store
+  left open and with the registry closing it: consistent once the cancel lands, and the
+  reopened store intact.
+* S6's recipe shuts down within 0.25 s, and the reopened store is intact.
+* Question 36: a reward-sized flush past the bound (patched to 1 MiB) with a healthy
+  driver, pinned and not, copies no backlog and wakes the driver, whose step folds it.
+  Before: the flush folded it, or turned the checkpoint back on. A driver stale for longer
+  than the window loses the backlog to the next flush past the bound.
+
+**Numbers (non-decisive).** These are only `maintenance_probe`'s pin and large cases, re-run with `--before` = dd9d1b6a (follow-up 4 plus the quiet re-run) against `after` = this branch. They ran in the Linux container (6 GB cgroup, CPython 3.14.11, SQLite 3.46.1), interleaved before/after.
+
+The host load was 33-79, so the timings only show that nothing moved by an order of magnitude. Each row's container and host load are recorded in `benchmarks/state_store/results/linux_maintenance_fu5_pin.json` and `linux_maintenance_fu5_large.json`.
+
+| Case (cold, 2 runs × 2 reps per tree) | 2.6M before | 2.6M after | 5.2M before | 5.2M after |
+|---|---|---|---|---|
+| Pin: WAL growth since hand-over through 14 pinned tips, MiB | 440-442 | 440-442 | 571-574 | 571-574 |
+| Pin: overflow / automatic checkpoint before the reader's release | no / off | no / off | no / off | no / off |
+| Pin: slowest pinned tip flush, s | 0.31-0.62 | 0.30-0.47 | 0.32-0.39 | 0.16-0.31 |
+| Pin: fold done after the release, s | 0.25-1.06 | 0.57-0.83 | 1.16-13.35 | 1.22-13.32 |
+| Container load (1 min) | 17.3-18.1 | 17.7-18.4 | 16.5-17.7 | 16.9-18.0 |
+
+| Large case (one run per tree, 4 reps) | 2.6M before | 2.6M after | 5.2M before | 5.2M after |
+|---|---|---|---|---|
+| Cold: tip flush with the backlog pending, s | 0.22-0.23 | 0.14-0.16 | 0.23-0.32 | 0.09-0.22 |
+| Cold: `maintain()` step, s | 0.52-0.68 | 0.49-0.59 | 0.99-5.04 | 0.95-7.89 |
+| Cold: peak / after `memory.current`, MiB | 1551-1552 / 134-135 | 1551-1552 / 134 | 2939-2940 / 130-132 | 2923-2940 / 112-133 |
+| Cold: maintain wall with a 325k-entry flush in flight, s | 9.43 | 14.34 | 9.45 | 16.07 |
+| Warm: maintain wall with a 325k-entry flush in flight, s | 5.78 | 9.97 | 18.01 | 14.31 |
+| Container load (1 min) | 17.3-19.1 | 17.6-18.2 | 14.8-18.5 | 14.1-20.8 |
+
+Both trees agree on the pin case: the bound never trips, the checkpoint stays off while the reader pins, there are no loop errors, and the backlog folds after the release. The 13 s folds (one rep in each tree at 5.2M) are the same checkpoint waiting behind the host's I/O. Memory is unchanged.
+
+The one large-case flush-in-flight run per tree spreads 5.8-18 s in both trees, so it does not separate them. The follow-up's own figures are the latencies above: stop call 0.008-0.025 ms; loop gone 0.05-0.21 ms; registry cancel 0.17-55 ms, median 24 ms, over 50 runs at load 25-37; 2.5 ms of CPU per 5 s idle.
+
+Open questions (continuing from 38):
+
+* **39. The same `with` hazard exists wherever an asynchronous exception can land.** The
+  registry owner receives `ExceptionInLinkedThread` there: the node's main thread, which
+  flushes. A landing just after any `with self._lock:` in the store's tip path leaves the
+  lock held by the owner. `_lock` is re-entrant, so the owner's own `close` still works,
+  but a maintenance step then blocks on it until the process ends. The registry's own
+  `_OSThread._run` and `_deliver` use `with self._lock` the same way. This needs a
+  registry-wide answer (the #177 lane). One option: deliver to the owner only at points
+  it polls, as Haskell's `mask` effectively does.
+  *Decided (2026-12-24): accepted and recorded here for #208; the registry-wide fix,
+  linked-failure delivery masked around lock acquire and release as Haskell's `bracket`
+  and `mask` do, is VNODE-641 (M7.8.16b, the #177 lane).*
+* **40. The stale-driver bound grows with the flush rate.** It is the hand-over size,
+  plus 256 MiB, plus 10 s of flushes. That is about one flush at one flush per block, but
+  while syncing it could be a hundred or more of about 22 MiB each. A flush-count window
+  (for example 10 flushes) would bound it tighter, but a healthy driver blocked behind a
+  long flush could then look stale. Keep 10 s, or bound by flushes too? *Decided
+  (follow-up 7): keep the 10 s time window.*
+* **41. A cancel landing in a finaliser is swallowed.** CPython prints it and goes on, so
+  the cancel is lost and the registry abandons the loop after the grace; the loop ends at
+  `close`, which the registry calls next. A lease finaliser on the loop thread could also
+  leave that lease's connection unreleased, pinning the WAL until `close` (it never leaves
+  a lock held). Acceptable, or should the store run its own finalisers' releases on the tip
+  path only? *Decided (follow-up 7): accepted. Measured, the pin outlives the `close`; see
+  follow-up 7.*
+
+No other Cardano node implementation was referenced or encountered.
+
+**Review of follow-up 5: S6's driver API used hostilely** (2026-12-23). The review drove
+the API through the real registry (`with_registry`, `fork_linked_thread`) as a careless or
+hostile LedgerDB would (`test_state_store_driver_review.py`, failing tests first,
+a2792aca; fixes b6f48043):
+
+| Attack | Before | Fix |
+|---|---|---|
+| `stop_maintenance()` right after the fork, before the loop thread reached `run_maintenance` (a failed start) | The stop was a generation the loop read as it started, so the loop missed it and ran on: `stop_maintenance(); wait_thread()` hung until something closed the store. Measured: 2 of 200 forks with `sys.setswitchinterval(1e-6)` | The stop is sticky for the store's life (`_maint_stopped`) |
+| Two loops on one store, one stop or close | `_Wake` wakes one waiter, so the second loop ended only at the end of its wait slice | A loop that returns on a stop or close passes the wake on |
+| A slow but progressing driver: a checkpoint pass longer than `MAINTENANCE_LIVENESS_S` (a first pass copies the whole backlog, 906 MiB at 5.2 M accounts) with large tip flushes | Judged by its last *completed* pass, the driver looked stale mid-copy. A flush past the bound handed the backlog to the tip path for good (`_maint_overflow` stays set), and that flush folded it | A driver inside its step's checkpoint section (`_maint_in_step`) is live however long it has run. While a pass runs SQLite's checkpoint lock is held, so no other connection could fold anything anyway |
+
+What held without a change (tests in the same file):
+
+* two linked drivers, one cancelled through the registry: the other keeps the backlog
+  (checkpoint still off) and folds it;
+* `cancel_thread` timing out (the step inside a 1.5 s checkpoint), and a replacement driver
+  forked in a new registry at once: the old loop's late exception unregisters only itself;
+* the wrong order. A loop forked *before* the store is allocated in the registry still
+  shuts down cleanly, because `_release_all_by` cancels every thread before it releases
+  any resource (`resource_registry.py:733-752`). A store in an inner registry, closed
+  under a loop of an outer one, ends the loop by itself, and nothing is delivered;
+* the registry closing the store while a scan of the owner's pins a backlog: neither the
+  cancel nor the close waits for the scan; the reopened store folds the WAL on its boot
+  path;
+* `stop_maintenance` hammered while another thread runs a fresh load and then `close`;
+* a driver stuck *outside* a checkpoint (its thread parked on `_maint_lock`) still loses
+  the backlog past the window and the bound;
+* SIGKILL of a process with a real loop thread at its attach, re-arm, fold, page drop and
+  detach. The reopened store is at its last commit: `integrity_check` ok, nothing
+  pending, the automatic checkpoint on and the WAL folded by the open.
+
+The injection sweep now also asserts that no step mark is left set. With both of the
+mark's exception clears removed, it fails at point 33 (`PY_START` of
+`_passive_until_short`). A one-off widening of the sweep to `contextlib`, `pathlib` and `os`
+(the store calls them inside its sections) passed both paths.
+
+```mermaid
+flowchart TD
+    F[Tip flush past MAINTENANCE_WAL_GROWTH with a driver attached] --> I{Driver inside its step's checkpoint section?}
+    I -- yes --> W[Wake it; the backlog stays the driver's]
+    I -- no --> P{A pass not refused as busy in the MAINTENANCE_LIVENESS_S before the flush?}
+    P -- yes --> W
+    P -- no: stuck outside a checkpoint --> T[Hand back: automatic checkpoint on, no-wait fold on the tip path]
+    R[A reader that never ends: leaked lease, question 37] --> PIN[Every pass pinned, not busy: counts as progress, re-arms]
+    PIN --> U[WAL unbounded until the lease goes or the store closes]
+```
+
+**S6 driver API (final, as ops should use it).**
+
+```python
+from vibe.cardano.ledger.state_store import StateStore
+
+key, store = registry.allocate(lambda _rid: StateStore.open(state_dir), StateStore.close)
+thread = registry.fork_linked_thread("ledgerdb-maintenance", store.run_maintenance)
+# shutdown: leave the registry (with_registry) or registry.close_registry();
+# to stop it without the registry: store.stop_maintenance(); thread.wait_thread()
+```
+
+* Allocate the store before forking the loop. The registry's close is order-safe either
+  way, but forking first leaves a window in which a failed allocation must cancel the
+  loop by hand.
+* One loop per store. A second loop is harmless (the steps take turns on `_maint_lock`)
+  but adds nothing.
+* `stop_maintenance()` is final for that store. For a stop-and-restart, pass a `stop`
+  event to `run_maintenance` instead.
+* Never call `run_maintenance` or `maintain` under the store lock (`run_maintenance`
+  refuses).
+* Unbounded by design: a scan lease that is never released (question 37). VNODE-597
+  removes long-lived reads.
+
+Open questions (continuing from 41):
+
+* **42. Is the sticky stop right for S6?** Nothing in S6's plan restarts the loop on the
+  same store (a fresh load swaps the file under a running loop, which reconnects lazily).
+  If S6 needs a restart, a `resume_maintenance()` or a per-loop `stop` event (already
+  supported) covers it. *Decided (follow-up 7): keep it sticky.*
+* **43. A driver parked in a hung checkpoint is live for ever.** A checkpoint call that never
+  returns (an I/O hang) keeps `_maint_in_step` set, so the tip path never takes the backlog
+  back. It could not fold it anyway (the hung call holds SQLite's checkpoint lock), and the
+  tip's own writes would hang on the same disk. Accept, or add a separate long ceiling
+  (for example 10 x the window) for a single section? *Decided (follow-up 7): accept, with
+  a warning; no ceiling.*
+
+**Elder's decisions on questions 22-24 and 39 (2026-12-24).**
+
+| Question | Decision | Where it stands |
+|---|---|---|
+| 22, interning the DRep column (`drep BLOB`, about 30 bytes) like the pool ids | Not now. The pool-id measurements showed the lookups cost about as much time as they save, boundary time is the binding constraint, and the store is on disk, not in memory; revisit only if disk size becomes a problem | No code |
+| 23, orphan instant stake (credentials with instant stake and no account, which mainnet has and the benchmark generator does not) | Add a realistic share of them to the generator at the next store benchmark run (A8); a measurement fix, not a code change | Open, owned by the benchmark lane |
+| 24, `FrozenMap` / `FrozenSet` streams holding one read transaction per stream | Page frozen-snapshot reads by key only when a real long-reading consumer exists: M7.4.14, M7.4.16 or VNODE-597 | No code here |
+| 39, an asynchronous exception landing just after a `with self._lock:` | Accepted and recorded for #208 (above); the registry-wide fix is VNODE-641 (M7.8.16b) | Registry lane |
+
+**Follow-up 6: pool ids in `active` only, and Elder's decisions on the open questions**
+(2026-12-23). Elder Millenial decided PR #208's open questions on 2026-12-23:
+
+| Question | Decision | Where it stands |
+|---|---|---|
+| 20, the 5 s boundary target | Option (d): accept the boundary pause for now | No code. Spreading the boundary's work across the epoch, as Haskell's pulsers do, is revisited inside M7.4.15 (RUPD) and M7.4.16 (the DRep pulser), not here |
+| 21 and 25, pool ids | Keep the small-int ids only in the `active` stake snapshot tables; the pulser's accounts copy goes back to pool key hashes | Built in this follow-up |
+| 29, tip flushes overlapping the step | Accepted | Unchanged |
+| 33, `close()` waiting for a running copy | Accepted | Unchanged |
+| 34, S6's wiring of `run_maintenance` | #208 may merge before S6 wires it | Unchanged |
+| 35 and 36, the WAL bound | Keep 256 MiB, liveness-style | Already so since follow-up 5: `MAINTENANCE_WAL_GROWTH = 256 << 20` and `MAINTENANCE_LIVENESS_S = 10.0` (`store.py`), a liveness test as described above |
+| 26, 27 and 37 | Tracked in this lane, not blockers | Open, owned by S4 |
+
+*Which tables keep ids.* "Active only", as question 25 put it, means the pool column of
+every `stake` group's `active` table: the mark when SNAP builds it, and so set and go, which
+are earlier marks' groups (rotation renames nothing), plus the `active` tables a decoded
+snapshot streams into. The `stake` group's `pools` table was always keyed by the pool key
+hash. The `drep_pulser` group's `accounts` copy now stores the 28-byte hash, copied as the
+account table stores it (`t.balance, t.pool, t.drep`, with no `LEFT JOIN pool_ids`), and
+reads it back as a `KeyHash` without the dictionary. The read-side fixes of the follow-up 2
+review (an id is read only through its own file generation; a rollback replaces the name
+cache, never empties it) stay where the ids are. The store schema goes to 4: a schema-3
+file's pulser groups hold ids that the new reader would misread, so it is refused rather
+than reinterpreted.
+
+*Fidelity, again* (failing test first, 2e4abf87; the change in 94d2a87e):
+
+* `test_snapshot_tables_store_registered_pools_as_small_ids`: the pulser copy assigns no
+  pool id, its pool column holds only 28-byte blobs or `NULL` (pools both inside and
+  outside the dictionary), its reads never call `pool_name`, and it equals the reference's
+  `dpAccounts` projection. The mark's `active` still holds ids, and hashes for pools the
+  dictionary lacks.
+* `test_pool_ids_and_pulser_follow_the_reference_through_pool_churn`, now on both 11.2.4
+  devnet states (the V2 snapshot and `apply_tx`'s start state) with seeds 41 and 42: pools
+  registered and retired between boundaries, accounts pointed at unregistered pools,
+  rollbacks across boundaries and a restart. Every version's snapshots encode
+  byte-identically to the in-memory reference, pool-keyed maps and key order included. Every
+  pulser copy equals the reference's `dpAccounts` projection, `dpInstantStake` and
+  `dpDRepState` (Governance.hs:500-507), with the accounts and instant-stake keys in
+  Haskell's `Ord`. No pulser copy holds an id, and every mark's `active` does.
+* The SIGKILL mode `pool-ids-pulser` is gone, because the pulser assigns no ids;
+  `pulser-accounts` still kills the process after the hash-keyed copy. All goldens and
+  both devnet states stay byte-identical.
+
+*Numbers* (non-decisive; `benchmarks/state_store/results/linux_boundary_fu6.json`, from
+`boundary_review.py run`). Before is d3fa2bd3 (follow-up 5 with its review), after is
+94d2a87e. The setup: a fresh Linux container (6 GB cgroup, no swap) and a fresh copy of the
+components per run, two boundaries per run, cold and warm, the two trees interleaved. Other
+test suites ran during the series: host load was 26-41 and container load 17-21, recorded
+per row.
+
+| | 1.3M before → after | 2.6M before → after |
+|---|---|---|
+| DRep pulser copies, cold / warm | 3.03-5.40 / 3.16-3.39 → 3.26-3.47 / 2.60-2.67 s | 5.01-5.30 / 5.91-6.71 → 4.94-4.99 / 5.40-5.60 s |
+| Their CPU time, cold / warm | 2.77-4.34 / 2.87-2.95 → 2.84-3.12 / 2.38-2.44 s | 4.54-4.76 / 5.24-5.64 → 4.25-4.26 / 4.66-4.70 s |
+| Whole boundary, cold / warm | 8.21-10.92 / 7.00-7.41 → 7.92-8.49 / 6.12-6.96 s | 12.76-15.22 / 12.56-15.11 → 12.08-12.33 / 12.15-12.91 s |
+| SNAP (unchanged code), cold / warm | 5.14-5.48 / 3.81-3.97 → 4.63-4.96 / 3.48-4.26 s | 7.40-10.15 / 6.54-8.32 → 7.07-7.28 / 6.66-7.21 s |
+| Peak WAL during the pulser copies | 189 → 223 MiB | 376 → 445 MiB |
+| Peak `memory.current` (page cache incl.), cold / warm | 1,041-1,044 / 1,043-1,293 → 1,107-1,110 / 1,115-1,401 MiB | 1,793-1,795 / 1,805-2,237 → 1,934-1,938 / 1,946-2,370 MiB |
+| Peak `RssAnon` | 286-288 → 286-288 MiB | 286-288 → 286-288 MiB |
+| `memory.current` right after the boundary | 259-281 → 255-284 MiB | 252-281 → 252-281 MiB |
+| Store file after the first boundary | 562 → 595 MiB | 1,119 → 1,187 MiB |
+
+The hash-keyed copy takes less CPU in three of the four cases (by the two runs'
+midpoints 17% at 1.3M warm, 9% at 2.6M cold and 14% at 2.6M warm; at 1.3M cold the ranges
+overlap), as the review's statement A/B predicted (narrow with hashes 0.83-0.85 s against
+1.24-1.30 s with ids at 2.6M). It writes about 18% more WAL and 6% more store file, and the
+boundary's page-cache peak is 60-140 MiB higher. Both are reclaimed by the boundary's page
+drop: anon and `memory.current` after the boundary are unchanged. The whole boundary's
+wall-clock ranges overlap at 1.3M cold and 2.6M warm; at 1.3M warm and 2.6M cold the after
+runs were faster, but at host load 26-41 with two runs per cell that is not decisive. The
+5 s target stays missed, as decided under question 20.
+
+**Adversarial review of follow-up 6** (2026-12-23). No defect found. Probed: a pulser
+copy built after a fresh load (its values come from the new file's account table, which
+holds hashes; a copy of the replaced file raises `StaleVersionError` on a point read or
+a new scan, and a scan already open fails with `sqlite3.ProgrammingError`, never mixing
+files); rollbacks across the boundary and restarts (the churn test, re-run on both
+devnet states with six more seeds, 1, 2, 3, 7, 99 and 1234: all pass); a pool with an id
+that retires while accounts stay delegated to it, then re-registers with the same hash;
+a delegation to a pool never registered. The pulser's pool column is written only by
+`_copy_map` (the account table's `pool BLOB`, or `bytes(stake_pool_delegation)` from the
+diff) and read only as `KeyHash(bytes)`, so no path puts an id into it. Two tests were
+added for paths the churn test reaches only at random or not at all:
+`test_a_retired_pools_delegators_keep_its_id_in_active_and_its_hash_in_the_pulser` (the
+retired pool's delegators: id in the next mark's `active`, hash in the pulser, the same
+pool read back, the id reused on re-registration, every version's `NewEpochState` CBOR
+equal to the reference's, the anchor's snapshots the same after a restart) and
+`test_a_schema_3_store_is_refused_not_reinterpreted`.
+
+*Independent numbers* (non-decisive; `benchmarks/state_store/pulser_copy_statement.py`,
+results in `benchmarks/state_store/results/pulser_copy_statement_fu6_review.json`). The
+changed statement alone, outside a container, on one warm, mapped synthetic store per
+size (3,000 pools), the two variants interleaved in shuffled order, 5 repetitions, at a
+1-minute load average of 27.8-29.2:
+
+| Accounts copy | 1.3M: hash / id join | 2.6M: hash / id join |
+|---|---|---|
+| Wall, median (min-max) | 0.67 (0.65-0.71) / 0.86 (0.83-0.93) s | 1.38 (1.36-1.43) / 1.82 (1.73-1.84) s |
+| CPU, median | 0.62 / 0.80 s | 1.25 / 1.69 s |
+| WAL of the copy | 159.3 / 132.7 MiB | 319.2 / 266.0 MiB |
+| Table pages | 158.3 / 131.9 MiB | 317.3 / 264.4 MiB |
+
+The hash-keyed copy costs 22-26% less time and CPU and writes 20% more pages, which
+agrees with follow-up 6's boundary series (pulser CPU 9-17% lower over all three pulser
+copies, about 18% more WAL) and the follow-up 2 review's statement A/B.
+
+**Follow-up 7: Elder's decisions on questions 40-43** (2026-12-23). Questions 22-24 and 39
+are still with Elder.
+
+| Question | Decision | Where it stands |
+|---|---|---|
+| 40, the stale-driver bound grows with the flush rate | Keep the 10 s time window; no flush-count window | No behaviour change. `store.py` (at `MAINTENANCE_LIVENESS_S`) now records why |
+| 41, a cancel landing in a finaliser is swallowed | Accepted | No behaviour change. The consequence is documented in `run_maintenance` and pinned by a new test |
+| 42, the sticky stop | Keep it sticky, as built in the review of follow-up 5 | No behaviour change. `stop_maintenance` records why; a new test pins it |
+| 43, a driver inside a hung checkpoint is live for ever | Accept, with a warning | Liveness unchanged. New: one warning per stalled section, after `MAINTENANCE_STALL_WARN_S` |
+
+*Question 40.* A stale driver bounds the WAL at the hand-over size, plus
+`MAINTENANCE_WAL_GROWTH` (256 MiB), plus 10 s of flushes. That is about one flush at one
+flush per block, and possibly a hundred or more while syncing. A flush-count window (for
+example 10 flushes) would bound it tighter while syncing. It was rejected because it could
+judge a healthy driver stale while the driver is blocked behind one long flush: that flush
+holds the store lock the step needs to finish, while the flushes queued behind it count up.
+
+*Question 41, the consequence exactly.* The cyclic garbage collector runs finalisers on
+whatever thread it collects on, the loop's included. CPython swallows an exception raised
+in one ("Exception ignored in", `sys.unraisablehook`). Until m7.8.16b a registry cancel
+that landed there was lost, as Elder accepted on 2026-12-23. **Superseded (m7.8.16b,
+VNODE-641):** the registry now throws a swallowed throw to its target again, from a helper
+thread, after the callback, as GHC never loses a `throwTo`. The loop ends with
+`AsyncCancelled`: inside the grace before the registry would give up on it, or, if the
+finaliser is still in a C call when the grace runs out, after the registry has abandoned
+it and closed the store (the cancel arrived, so it is the thread's outcome even if the
+loop returns first). Nothing is reported as ignored. What follows is the record before
+m7.8.16b; the first two bullets no longer hold, the third does:
+
+* the registry abandons the loop after `THREAD_CANCEL_GRACE_S` (1 s) and then releases the
+  store (`close`);
+* the loop returns at its next check, which sees the store closed. The thread ends
+  normally, so `wait_thread` raises nothing. It holds no store lock and leaves no driver;
+* if the finaliser was a scan lease's (`ReaderLease.__del__`) and the cancel landed before
+  the release, the lease's connection is never released. It stays leased, in its read
+  transaction, and pins the WAL.
+
+`close` closes only idle connections, so that pin outlives the close. Measured in the test:
+after the close a `TRUNCATE` checkpoint by another connection is refused as busy, and a
+reopen of the file in the same process starts with a backlog pending. The connection
+closes when the closed store object is collected, or earlier if a fresh load's swap closes
+it (`_close_readers`). It never leaves a lock held. This is wider than question 41's
+wording ("pinning the WAL until `close`"), which the decision accepted; whether `close`
+should also close leased connections is a new question for Elder (question 44 in PR #208).
+
+*Question 42, why sticky.* S6 never restarts a loop on the same store: the LedgerDB stops
+it only to shut down. A loop that must be replaced takes its own `stop` event, which the
+sticky stop leaves free. A stop that a starting loop cleared would bring back the race the
+review of follow-up 5 fixed (a loop forked just before the call must still see it).
+
+*Question 43, the warning.* A step inside its checkpoint section stays live however long
+the call runs, so a call that never returns (an I/O hang) keeps the backlog with its
+driver. No ceiling takes it away: the hung call holds SQLite's checkpoint lock, so nothing
+could fold around it, and the tip's own writes would wait on the same disk.
+
+* `MAINTENANCE_STALL_WARN_S = 10 * MAINTENANCE_LIVENESS_S` (100 s).
+* `_maint_marks` is a progress mark, bumped when a step enters its checkpoint section and
+  after each pass that was not refused as busy (`_note_progress`). A counter bump is not a
+  point an asynchronous exception can land at, so the injection sweep's points are
+  unchanged (108 on the fold path, before and after). A first version timed the section
+  with a `time.monotonic()` call at its entry, which added one (2e03ef3c; replaced in
+  6789606c).
+* The stall watch (`_watch_for_stalls`) is a daemon thread of the store, started at its
+  first hand-over. It ends within one slice of the store's close, or when the store is
+  collected. Every slice (a tenth of the ceiling, at most 1 s) it reads `_maint_in_step` and
+  `_maint_marks` without a lock. It times a stall from the slice that first saw the current
+  mark, so a stall is never overstated, and the warning comes at most two slices after the
+  stall passes the ceiling (one to see the mark, one to see it past the ceiling: 1 s each
+  at the default ceiling, plus any scheduling delay). Past the ceiling it logs one warning
+  (`logging.getLogger("vibe.cardano.ledger.state_store.store")`, the package's
+  convention) for that mark. A section that progresses and then stalls again warns again.
+* It never runs on the tip path and takes no lock; the hung thread could not run it. It
+  writes nothing that `_tip_fold` reads.
+* A single pass that takes longer than the ceiling and then returns is indistinguishable
+  from a hang while it runs, so it warns once too. At 100 s that is far beyond the passes
+  measured (0.3-2.0 s; 5.9 s at most in follow-up 4's slowed runs).
+
+```mermaid
+flowchart LR
+    S["step enters its checkpoint section: _maint_marks += 1, _maint_in_step = thread"] --> P{"a pass returns, not busy?"}
+    P -- yes --> N["_note_progress: _maint_progress_at = now, _maint_marks += 1"] --> P
+    P -- "no: the call hangs" --> W["stall watch, every slice: in a section, and the same mark for over MAINTENANCE_STALL_WARN_S?"]
+    W -- "yes, first time for this mark" --> L["one warning; nothing else changes"]
+    W -- no --> W
+    T["tip flush past the bound (_tip_fold)"] --> D{"_maint_in_step set?"}
+    D -- yes --> K["live: wake the driver, keep the backlog"]
+```
+
+Tests (failing first, 09b51270; the change in 2e03ef3c):
+
+* `test_a_hung_checkpoint_section_warns_once_per_stall_after_the_ceiling`: the driver's
+  pass blocks (ceiling patched to 0.6 s). No warning at half the ceiling, exactly one
+  after it however long the stall lasts, its reported stall at least the ceiling, the
+  driver still in its section with the backlog. A second, separate stall gives exactly one
+  more.
+* `test_a_long_but_progressing_checkpoint_section_never_warns`: sections of eight 0.2 s
+  passes (longer than the 0.6 s ceiling), each pass progress, give none.
+* `test_the_stall_warning_never_changes_a_liveness_decision[on|off]`: the same hung section
+  with the warning reached or not. Every input `_tip_fold` reads is the same before and after
+  the warning, and three reward-sized plus tip flushes past the bound decide the same in
+  both runs: backlog kept, no tip fold, bound not tripped, checkpoint off, driver woken.
+  Three mutations of the warning path were each caught by the `on` run: clearing
+  `_maint_in_step`, tripping `_maint_overflow`, or resetting `_maint_progress_at`. Setting
+  the wake was not caught, and is not a decision.
+* `test_the_stop_stays_sticky_and_a_restart_takes_per_loop_stop_events` (question 42): two
+  loops in turn on one store, each stopped by its own event and each folding a backlog;
+  then `stop_maintenance()` is final, a later loop returns at once with or without a fresh
+  event, and the tip path folds again.
+* `test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close` (question 41): the
+  consequence above, through the real registry; since m7.8.16b, with the finaliser inside
+  and past the grace, the loop ends cancelled and the WAL pin is unchanged.
+* The injection sweep's runaway budget went from 120 s to 600 s. In the first round of
+  the three loaded runs (host load about 90) the re-arm sweep ran out of it at k = 248,
+  past its last point, with every point's checks passed. Interleaved and run alone at
+  host load 38-67, the sweep took the same time before and after this change
+  (28.1-54.0 s before, 28.4-49.5 s after).
+* CI: `tests.yml` runs every test with `--timeout=60`. On the runner the re-arm sweep has
+  overrun it since 1c80175c (follow-up 6's merge of `origin/main`, before this follow-up).
+  The timeout's exception, raised inside the sweep, then failed later tests on the same
+  worker: a `ROLLBACK` with no transaction, a SIGKILL child that was not killed, and the
+  stale-driver test. The sweep now carries `@pytest.mark.timeout(600)`, as
+  `test_chaindb_sigkill.py` does; the workflow is unchanged.
+* CI at 86219f51 then passed the sweep and failed only
+  `test_sigkill_at_each_phase_of_the_loop_leaves_the_last_commit[drop]` ("not killed", as
+  at 1c80175c). The child left the registry as soon as the pending flag cleared, but the
+  step clears it before its `fold` and `drop` kill points, so the registry's cancel could
+  end the loop first. With the page drop slowed by 0.3 s the old child fails every time
+  and the fixed one passes: for those two points it now waits up to 5 s for the kill.
+* After 6789606c, three more loaded rounds (host load 50-68, run with CI's `--timeout=60`)
+  passed: 31/31 in this branch's two files, and 3/3 in #244's `test_state_store_driver.py`
+  each time.
+
+**Adversarial review of follow-up 7** (2026-12-23). One defect found and fixed; the rest
+held. Questions 22-24 and 39 are untouched.
+
+* *Defect: a stall watch that cannot start failed a hand-over.* The watch was started
+  inside `_begin_maintenance`, on the writer (a boundary release, the open's fold of a
+  crash-left WAL). `Thread.start` raises `RuntimeError` when the process cannot create a
+  thread, so that error left a committed boundary's `bulk_section` as a failure: a
+  diagnostics thread changed a commit path's outcome. `_start_stall_watch` now logs the
+  failure once, keeps the thread object so no later hand-over retries, and the store runs
+  without a watch, liveness unchanged
+  (`test_a_stall_watch_that_cannot_start_never_fails_a_hand_over`, failing first).
+* *Docs corrected.* The warning comes at most two slices after the stall passes the
+  ceiling (one to see the mark, one to see it past the ceiling), not one.
+* *Held: the warning.* Two stalls inside one checkpoint section (a pass hangs, returns,
+  and the next pass of the same section hangs) warn twice, never three times
+  (`test_a_section_that_progresses_then_stalls_again_warns_again`). A stall that ends just
+  at the ceiling can still warn; the section had then made no progress for at least the
+  ceiling, so the warning is true. The watch reads two attributes without a lock and the
+  marks only grow, so a torn read only delays or restarts its timing. Nothing per flush:
+  the tip path adds one attribute check per hand-over, and the thread start once per store.
+* *Held: the decision.* `_tip_fold` is unchanged since follow-up 6. Five mutations were
+  each caught by the follow-up's tests: the decision without its in-section clause, the
+  watch moving `_maint_progress_at`, a warning on every slice, `_note_progress` without
+  its mark, and a warning at a third of the ceiling.
+* *Held: the sticky stop on every path.* Before the fork
+  (`test_a_stop_that_races_the_fork_still_stops_the_loop`), between steps and then a new
+  loop (`test_the_stop_stays_sticky_and_a_restart_takes_per_loop_stop_events`), and during
+  a step: the step finishes its fold, the loop returns right after it, and later loops
+  return at once (`test_a_stop_during_a_step_ends_the_loop_after_it_and_stays`, new).
+* *Held: #244.* Its `test_state_store_driver.py`, run from a scratch merge of its branch
+  with this head (nothing committed there), passes; `run_maintenance`, `stop_maintenance`
+  and `close` are unchanged.
+* *CI flake fixed (test only).* `test_a_stale_driver_past_the_bound_hands_the_backlog_back`
+  recorded the driver's last pass and then built the 30,000 reward rows before its flush.
+  On the loaded CI runner the build outlasted the test's 0.5 s window, so the flush found
+  the driver stale and folded the backlog (CI at d5e81e1b). With the row builder slowed
+  by 25 us per row the old test fails the same way; the rows are now built before the
+  pass, so only the flush's start is judged, as the test intends.
+
+### Epoch boundary rules: SNAP, POOLREAP and `nesPd` (m7.4.13)
+
+The first STS rules ported onto `vibe.cardano.ledger.small_steps`, one module per Haskell
+rule (closing EPOCH-04, EPOCH-12 and EPOCH-13). Line numbers are at cardano-ledger
+8af7a3a9.
+
+| Haskell | vibe | Notes |
+|---|---|---|
+| `Shelley.Rules.Snap.snapTransition` (`Snap.hs:75-104`) | `eras.shelley.rules.snap.snap_transition`, `SNAP` | New mark stamped with the epoch entered, size 0; `ssStakeMarkPoolDistr = calculatePoolDistr` of it; `mkSetSnapShot` of the old mark; `mkGoSnapShot` of the old set; `ssFee = utxosFees`. Emits `StakeDistEvent`. The initial rule is `emptySnapShots`. |
+| `Shelley.Rules.PoolReap.poolReapTransition` (`PoolReap.hs:131-238`) | `eras.shelley.rules.pool_reap.pool_reap_transition`, `POOLREAP` | Future parameters merged into `psStakePools` with `mkStakePoolState` (deposit and delegators kept), future-only parameters dropped; dangling VRF key hashes (from the pre-promotion state) removed; refunds summed per account (`fromListWith (<>)`), registered accounts credited with one `with_delta`, the rest to the treasury; delegations to the retired pools cleared (`removeStakePoolDelegations`, `Account.hs:368-379`); each retired pool's VRF count decremented (`removeVRFKeyHashOccurrence`, `CertState.hs:513-519`). Emits `RetiredPools`. The two `PostCondition`s (pot equals obligation; account count unchanged) run under `ASSERTIONS_ALL`. |
+| `SnapShots.hs:128-139, 217-258, 496-521, 578-667` | `core.state.snapshots` | `sumStakePerPool`, `mkStakePoolSnapShot`, `mkSetSnapShot`, `mkGoSnapShot`, `emptySnapShot(s)`, `resetStakePoolsSnapShot`, `snapShotFromInstantStake`, `calculatePoolStake` (Word64 sums), `calculatePoolDistr` (the `numDelegators > 0` guard; `IndividualPoolStake` with the snapshot's `Rational` ratio over `ssTotalActiveStake`). |
+| `LeiosCommittee.selectLeiosCommittee` (`LeiosCommittee.hs:58-94`) | `core.state.leios_committee.select_leios_committee` | Size 0 only (`:67`). |
+| Conway `NewEpoch.hs:178-188` | `eras.conway.rules.new_epoch.new_epoch_pool_distr`, `new_epoch_boundary_state` | `nesPd = ssStakeMarkPoolDistr (esSnapshots es0)` and the result record. The rest of NEWEPOCH is m7.4.23's. |
+
+```python
+# vibe.cardano.ledger.core.state.snapshots
+def calculate_pool_distr(snap_shot: SnapShot) -> PoolDistr: ...
+# vibe.cardano.ledger.eras.conway.rules.new_epoch
+def new_epoch_pool_distr(es0: EpochState) -> PoolDistr: ...
+def new_epoch_boundary_state(
+    nes: NewEpochState, e_no: int, es0: EpochState, es2: EpochState
+) -> NewEpochState: ...
+```
+
+**One snapshot function, two backings.** `snap_shot_from_instant_stake` builds the
+snapshot in memory, or, when the accounts map is a `StateStore`'s, hands it to the store
+(`state_store.snapshots.snap_shot_from_instant_stake`), which aggregates in SQL into a
+frozen group. Both give the same value at every oracle boundary (the store variant of
+the conformance test). The store's tables and API are unchanged.
+
+**Order.** EPOCH runs SNAP before POOLREAP (`Conway/Rules/Epoch.hs:289-294`), so the mark
+taken at a boundary still holds a pool that retires there, with its old parameters if it
+re-registered, and without the deposit refund. A reaped pool stays in `nesPd` for one
+more epoch, and in the go snapshot for two more. The Imp `SnapSpec` checks the same.
+
+**Not wired.** Nothing on the live path calls these yet. The kernel's snapshot ring
+(`node/kernel.py`, `consensus/snap.py`) still runs until M7.8.18. The consensus readers
+of `nesPd` come with M7.3.11b, forecasting with M7.4.24, and the whole NEWEPOCH with
+M7.4.23. The legacy `consensus/epoch_boundary.py` keeps only `StakeSnapshot` for that
+ring. Its own boundary processing is deleted, along with its tests.
+
+**Verification.**
+
+* Unit and STS tests: `packages/vibe-cardano/tests/ledger/eras/shelley/` (`test_snap.py`,
+  `test_pool_reap.py`), including a seeded Hypothesis property of the pool distribution
+  with Word64 wrap-around.
+* Haskell's own tests, transcribed: the SNAP and POOLREAP steps of the Shelley
+  `PoolLifetime` example (`test_pool_lifetime_example.py`) and the Conway Imp
+  `SnapSpec` reaped-pool cases (`tests/ledger/eras/conway/test_snap_spec_imp.py`).
+* Genesis: `resetStakeDistribution` gives Haskell's `nesPd` and mark on all 17 succeeding
+  genesis cases, including a per-pool Word64 wrap (`test_genesis_payload_goldens.py`).
+* Oracle: five devnet epoch boundaries ticked by the 11.2.4 ledger oracle, three in a row on one
+  chain forged by `db-synthesizer` from the devnet's `conway` profile
+  (`infra/devnet/scripts/epoch_boundary_chain.py`,
+  `python -m vibe.tools.oracle.epoch_boundary_vectors`). Snapshots, `nesPd`, the pool
+  state, the deposit pot, the pots and the accounts are equal in value and in bytes
+  (`tests/conformance/test_epoch_boundary_matches_haskell.py`). Each pre-boundary state is
+  taken before its epoch's reward-update window. Boundaries with a reward update need
+  `applyRUpd` (M7.4.15/M7.4.23).
+* Oracle, edited states: the devnet chains have no transactions, so at their boundaries
+  POOLREAP changes nothing and every pool has one delegator. Four more cases edit the
+  first boundary's pre-state inside its snapshot file
+  (`vibe.tools.oracle.epoch_boundary_mutations`) and let the 11.2.4 ledger tick it:
+  `reap` (three retirements, one through promoted parameters, two refunds into one
+  account, one deposit into the treasury, a dangling VRF key hash), `promote`
+  (re-registrations, an orphan future registration), `zero` (a pool without delegators
+  and one whose delegator has no stake, in the ledger and in the old mark) and `wrap`
+  (two 2^63 deposits, so the deposit pot drops by their `Word64` sum, 0). The `wrap`
+  case found a real disagreement: vibe subtracted the unbounded sum; it now wraps as
+  `fromCompact (unclaimed <> refunded)` does (PoolReap.hs:219).
+
+**Wave F decisions (Elder, 2026-12-24).** M7.4.13, M7.4.14 and M7.4.16a, each at the lane's pick.
+
+| Question | Decision |
+|---|---|
+| Is M7.4.13's evidence (11.2.4 ledger-oracle ticks of `db-synthesizer` chains and edited states, not `GetStakeDistribution2` on a live devnet) enough? | Yes, for the module. The live LSQ comparison belongs with the LSQ codec modules. |
+| EPOCH-12 | Split. The ledger half (`calculatePoolDistr`, `nesPd`) closes here. The live sigma half, while consensus still reads `consensus/snap.py`, closes with M7.3.11b. |
+| EPOCH-21 | Credited in part: this module deletes the dead boundary code in `consensus/epoch_boundary.py`. It closes when M7.4.26 deletes `StakeSnapshot`. |
+| Leios committee selection with a non-zero size (Dijkstra only, BLS proof-of-possession) | Rolled into the 11.3 watch-list card (VNODE-598), for the Dijkstra planning pass. |
+| M7.4.14's pledge-influence term (a0 > 0), which has no Haskell-computed check yet | Waits for M7.4.15's end-to-end reward balances; no new oracle op. |
+| PoolRank query-side ranking for `GetNonMyopicMemberRewards` | Rolled into M7.4.20. |
+| M7.4.16's split | M7.4.16a here; M7.4.16b (RATIFY inside `finishDRepPulser`, the `RatifyState` half of `DRComplete`, needs M7.4.17) is its own part card, VNODE-662. |
+| Haskell's #5014 Imp specs (SPO voting stake lags DRep voting stake) | Added to M7.4.23's acceptance. |
+| A deposit pot above 2^64 | A one-line note in gap entry 106. |
+| Stale references to the deleted ppm-tolerance NES test in 4 legacy files | Cleaned in the next S4 wave, as housekeeping. |
+| A store-loaded `StoredPulserGovState` cannot feed `fresh_drep_pulser` | Rolled into M7.4.3, the typed gov-state codec. |
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

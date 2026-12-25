@@ -2,8 +2,8 @@
 # Usage: xfer.sh <volume> <ssh-host>
 # Stream a local Docker volume to an identically named, NEW volume on <ssh-host>
 # (tar | zstd over ssh). Aborts if the volume already exists there.
-# The source side runs alpine as linux/arm64 (Apple-silicon source); drop
-# --platform when the source is x86-64.
+# --platform linux/arm64 matches an arm64 source; set it to the source
+# architecture otherwise.
 set -o pipefail
 V="$1"; H="$2"
 [ -n "$V" ] && [ -n "$H" ] || { echo "usage: $0 <volume> <ssh-host>" >&2; exit 2; }

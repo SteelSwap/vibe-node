@@ -1,6 +1,6 @@
 # Mempool — Critical Gap Analysis
 
-**10 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**11 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -188,6 +188,26 @@ Each gap must be matched to Haskell behavior exactly.
 ---
 
 
+## 11. Capacity: twice a block body less the overhead, in every dimension
+
+**Spec reference:** *The Cardano Consensus and Storage Layer* (consensus report), §13.4 "Capacity" (a TODO: "dynamic capacity, based on twice the max block (body?) size in the protocol parameters"); `docs/specs/consensus/mempool.md`, section "Capacity". Haskell: ouroboros-consensus `Mempool/Capacity.hs:56-90` (`computeMempoolCapacity`), `Shelley/Ledger/Mempool.hs:183-205, 414-439, 593-617, 622-633, 732-753, 887-903` (`fixedBlockBodyOverhead`, `perTxOverhead`, `txsMaxBytes`, `txInBlockSize`, `AlonzoMeasure`, `RefScriptSize`, the Conway `TxLimits`), cardano-ledger `Conway/PParams.hs:982-983`.
+
+**Era:** Conway (the same shape from Alonzo, with a trivial phase-2 measure before Conway)
+
+**Spec says:** the capacity is about twice the maximum block (body) size from the protocol parameters, in bytes; the report leaves the details open.
+
+**Haskell does:** the unit is `blockCapacityTxMeasure` of the ticked ledger state: `maxBlockBodySize - 1024` bytes (a `Word32` subtraction), `maxBlockExUnits`, and 1 MiB of reference scripts (`ppMaxRefScriptSizePerBlockG`, a constant). Each tx counts as its size plus 4 bytes. Without an override the capacity is 2 units in every dimension. `MempoolCapacityBytesOverride x` gives `max 1 (ceiling (x / unit bytes))` units, computed at `Word32`: when `x + unit bytes` overflows it rounds down instead. Byte sizes add modulo 2^32. A live 11.2.4 node reports `capacityInBytes = 2 × (maxBlockBodySize − 1024)`: 178176 at preview's 90112, 129024 at the devnet profile's 65536.
+
+**Delta:** the spec's "twice the max block size" leaves out the 1024-byte reservation, the per-tx 4 bytes, the ExUnits and reference-script dimensions, the override's rounding to whole units and its overflow case. The pre-M7 vibe mempool used a flat `2 × 90112 = 180224` bytes (finding MEMP-6).
+
+**Implications:** `vibe.cardano.mempool.capacity` and `vibe.cardano.consensus.shelley.mempool` follow Haskell, and the byte capacity is checked against a live node (`tests/conformance/vectors/mempool/capacity.json`). The ExUnits and reference-script components are checked against the formula only until LocalTxMonitor `GetMeasures` (M7.8.2) can read them from the node. The running node keeps the flat 180224 bytes until M7.8.7 replaces the pre-M7 mempool.
+
+**Our status:** library done (M7.8.3); live in the node with M7.8.7.
+
+**Discovered during:** M7.8.3 (TxSeq and capacity)
+
+---
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review).
@@ -222,12 +242,92 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** O(log n) splits and lookups by ticket number and by cumulative size.
 
-**Delta:** module 8.3 uses an ordered structure with cumulative measures (`vibe.cardano.mempool.txseq`).
+**Delta:** module 8.3 keeps the tickets in an immutable tuple with the cached `TxSeqMeasure` of the whole sequence (`vibe.cardano.mempool.txseq`). Each operation evaluates the finger tree's `split` or `search` definition left to right, including its checks on the whole sequence first.
 
-**Implications:** the same order, the same splits and the same capacity decisions. Splits may cost O(n), which only matters over about two blocks of transactions.
+**Implications:** the same order, the same splits and the same lookups whenever the split predicate is monotone along the sequence, which holds for ascending tickets (the mempool's invariant; Haskell does not check it either, `TxSeq.hs:166`) and for sizes whose running sum does not wrap at `Word32`. For a non-monotone predicate the finger tree's answer depends on its shape, and vibe's is the first match from the left. Appends, views and splits cost O(n) instead of O(1) and O(log n), which only matters over about two blocks of transactions.
 
 **Status:** kept by decision.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Mempool — the hard timeout is checked after validation, not enforced by interruption
+
+**Spec reference:** none (timeouts are a node feature). Haskell: ouroboros-consensus 5.5.0.0 `Ouroboros/Consensus/Mempool/Update.hs:240-297` (`doAddTx` runs `pureTryAddTx` under `timeout (mempoolTimeoutHard toCfg)`).
+
+**Era:** all (the soft rejection needs `mkMempoolApplyTxError`, which only Conway provides)
+
+**Spec says:** nothing.
+
+**Haskell does:** `timeout` interrupts a validation at the hard limit. The measured duration is then the limit itself (plus scheduling noise): `ExnMempoolTimeout` carries it, and a local client's soft rejection text reads `MempoolTxTooSlow (<limit>s) <txid>`.
+
+**Delta:** Python cannot interrupt a running computation. `vibe.cardano.mempool.update` lets the validation finish and treats it as timed out if it took longer than the limit; the duration it reports is the whole validation time. For `testTryAddTx`'s injected duration the simulated delay stops at the limit, as Haskell's `timeout` cuts its `threadDelay`, so the test path reports exactly Haskell's duration (the conformance replay checks it).
+
+**Implications:** the verdict is the same: a remote peer is disconnected, a local client gets the soft rejection, nothing is added. A validation that never returns would hang the add instead of failing it, and the duration in the exception and in the rejection text is longer than Haskell's. A `MempoolTxTooSlow` text is not compared byte for byte by anything downstream (LocalTxSubmission sends the error, whose text a client only prints).
+
+**Status:** kept (Elder, 2026-12-24), documented here; reviewed again when the node wiring, M7.8.7b (VNODE-551), lands.
+
+**Discovered during:** M7.8.7a (generic mempool)
+
+---
+
+## Mempool — the state and FIFO locks have an unmasked window
+
+**Spec reference:** none. Haskell: `Ouroboros/Consensus/Util/STM.hs:236-264` (`withTMVarAnd` is a `generalBracket`); `Mempool/Update.hs:98-110` (`withMVar` on the two FIFOs).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the take and the release run masked, so an asynchronous exception (a cancel, a linked thread's failure) can never leave the state `TMVar` empty or a FIFO held.
+
+**Delta:** `vibe.core.stm.with_tmvar_and` and `vibe.cardano.mempool.update.FifoMVar` restore on any exception raised after the take, but an exception thrown into the thread between the committed take and the start of the `try` (a few bytecodes) would leave the lock taken. A waiter interrupted while it waits leaves the FIFO queue cleanly, which is the common case (a cancelled TxSubmission thread blocked on a full mempool).
+
+**Implications:** only a cancel that lands exactly in that window can deadlock the mempool. `vibe.core.resource_registry` offers a masked lock (`MaskedLock`) built on `threading.Lock`; the mempool's locks are STM-based so that a blocked add can be interrupted, and a masked STM take is not available yet.
+
+**Status:** kept, documented here; to revisit with the node wiring (M7.8.7b, VNODE-551) if the registry gains a masked STM section.
+
+**Discovered during:** M7.8.7a (generic mempool)
+
+---
+
+## Mempool — the mempool's forker is synchronous
+
+**Spec reference:** none. Haskell: `Ouroboros/Consensus/Mempool/Impl/Common.hs:235-245` (`MempoolLedgerDBView`), `Storage/LedgerDB/Forker.hs:238-250` (`ReadOnlyForker m`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the mempool reads tables through the LedgerDB's `ReadOnlyForker` in the same monad as everything else.
+
+**Delta:** vibe's LedgerDB contract (`vibe.cardano.storage.ledger_db.api.ReadOnlyForker`) is `async`, while the mempool runs on plain threads (N2N, N2C and forge threads call it). `vibe.cardano.mempool.internal_state.MempoolForker` is a synchronous protocol with the two fields the mempool uses (`roforker_close`, `roforker_read_tables`); `LedgerInterface.get_current_ledger_state` is an STM read like Haskell's.
+
+**Implications:** the node wiring (M7.8.7b) must bridge the async forker onto the mempool's threads (and keep `chainDBLedgerInterface`'s semantics: a forker at the exact tip read, or `GetForkerError`). Until then the library is exercised over the mock LedgerDB only.
+
+**Status:** kept, documented here; the bridge is M7.8.7b (VNODE-551).
+
+**Discovered during:** M7.8.7a (generic mempool)
+
+---
+
+## Mempool — durations are seconds as numbers, not picosecond `DiffTime`
+
+**Spec reference:** none. Haskell: `Ouroboros/Consensus/Mempool/API.hs:251-304, 531-562` (`MempoolTimeoutConfig`, `DiffTimeMeasure` over `DiffTime`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** `DiffTime` is an exact count of picoseconds; sums and comparisons against the timeout capacity are exact.
+
+**Delta:** the mempool takes durations as Python numbers. On the wall clock they are `float` seconds (`time.monotonic`), so a cumulative validation time can differ from an exact sum in the last bits; on the simulated clock of the tests (`vibe.cardano.testing.mock_ledger.SimClock`) they are exact `Fraction`s and the replay against Haskell compares them exactly. `show_diff_time` rounds a `float` to the nearest picosecond before printing it as Haskell's `show`.
+
+**Implications:** with wall-clock timings the soft, hard and capacity checks are already non-deterministic in Haskell too; a sub-nanosecond rounding difference at a threshold changes nothing observable. Configuration values should be passed as `Fraction`s or decimal-exact floats.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7.8.7a (generic mempool)
 
 ---

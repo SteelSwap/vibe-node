@@ -1,0 +1,15 @@
+{
+  "compiler": "ghc-9.6.7",
+  "packages": {
+    "QuickCheck": "2.18.0.0",
+    "cardano-crypto-class": "2.6.0.1",
+    "cardano-crypto-praos": "2.2.4.0",
+    "cardano-ledger-binary": "1.10.1.0",
+    "cardano-ledger-core": "1.23.0.0",
+    "cardano-protocol": "0.2.0.3",
+    "cardano-protocol-tpraos": "1.6.0.1",
+    "optparse-applicative": "0.19.0.0",
+    "ouroboros-consensus": "5.5.0.0",
+    "with-utf8": "1.1.0.0"
+  }
+}

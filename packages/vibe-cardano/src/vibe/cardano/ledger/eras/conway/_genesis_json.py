@@ -8,6 +8,13 @@ import these lazily. Haskell references are in the contract's docstring.
 from __future__ import annotations
 
 from vibe.cardano.ledger.core import _aeson as a
+from vibe.cardano.ledger.core._ledger_json import (
+    parse_anchor,
+    parse_credential_key,
+    parse_drep,
+    parse_drep_state,
+    parse_key_hash,
+)
 from vibe.cardano.ledger.core.base_types import EpochInterval, NonNegativeInterval, UnitInterval
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.genesis_json import (
@@ -17,19 +24,23 @@ from vibe.cardano.ledger.core.genesis_json import (
     parse_map,
     parse_word,
 )
-from vibe.cardano.ledger.core.plutus.cost_models import CostModel, _guard_number_of_parameters
-from vibe.cardano.ledger.core.plutus.cost_models import _parse_int64_list as _int64_list
+from vibe.cardano.ledger.core.keys import ScriptHash
+from vibe.cardano.ledger.core.plutus.cost_models import parse_cost_model_as_array
 from vibe.cardano.ledger.core.plutus.language import Language
 from vibe.cardano.ledger.eras.conway.genesis import (
-    Anchor,
     Committee,
     Constitution,
     ConwayExtraConfig,
     ConwayGenesis,
-    Credential,
     UpgradeConwayPParams,
 )
 from vibe.cardano.ledger.eras.conway.pparams import DRepVotingThresholds, PoolVotingThresholds
+from vibe.cardano.ledger.eras.conway.tx_cert import (
+    Delegatee,
+    DelegStake,
+    DelegStakeVote,
+    DelegVote,
+)
 from vibe.cardano.ledger.eras.shelley.genesis import NoInjection
 
 _WORD16 = parse_word(16)
@@ -41,67 +52,43 @@ _WORD64 = parse_word(64)
 _HASH28 = 28
 
 
-_HASH32 = 32
-
-
-def parse_credential(text: str) -> Credential:
-    """``parseCredential`` (Credential.hs:173-190): ``keyHash-<hex>`` or ``scriptHash-<hex>``.
-
-    ``T.splitOn "-"`` must give exactly two parts; the hash goes through
-    ``hashFromTextAsHex`` (28 bytes).
-    """
-    parts = text.split("-")
-    if len(parts) == 2 and parts[0] in ("keyHash", "scriptHash"):
-        h = parts[1]
-        if _is_hex(h) and len(h) == 2 * _HASH28:
-            return Credential(parts[0] == "scriptHash", bytes.fromhex(h))
-        raise a.JsonParseError(f"Invalid hash: {a.show_text(h)}")
-    raise a.JsonParseError(f"Invalid credential: {a.show_text(text)}")
-
-
-def _is_hex(s: str) -> bool:
-    return len(s) % 2 == 0 and all(c in "0123456789abcdefABCDEF" for c in s)
-
-
-def _text(v: object) -> str:
-    if not isinstance(v, str):
-        raise a.JsonParseError(
-            f"parsing Text failed, expected String, but encountered {a._kind(v)}"
-        )
-    return v
-
-
-def anchor_from_json(v: object) -> Anchor:
-    o = a.with_object("Anchor", v)
-    return Anchor(
-        url=a.field(o, "url", _text), data_hash=a.field(o, "dataHash", parse_hash(_HASH32))
-    )
+parse_credential = parse_credential_key
 
 
 def constitution_from_json(v: object) -> Constitution:
+    """``parseJSON :: Constitution era`` (Procedures.hs:1025-1029): ``anchor``, then ``script`` (``.:?``)."""
     o = a.with_object("Constitution", v)
+    anchor = a.field(o, "anchor", parse_anchor)
+    script = a.field_maybe(o, "script", parse_hash(_HASH28))
     return Constitution(
-        anchor=a.field(o, "anchor", Anchor.from_json),
-        guardrails_script_hash=a.field_maybe(o, "script", parse_hash(_HASH28)),
+        anchor=anchor, guardrails_script_hash=None if script is None else ScriptHash(script)
     )
 
 
 def committee_from_json(v: object) -> Committee:
+    """``parseJSON :: Committee era`` (Procedures.hs:656-662): ``members`` (a ``Map``), ``threshold``."""
     o = a.with_object("Committee", v)
     return Committee(
-        members=a.field(o, "members", parse_map(parse_credential, _WORD64)),
-        threshold=a.field(o, "threshold", UnitInterval.from_json),
+        committee_members=a.field(o, "members", parse_map(parse_credential_key, _WORD64)),
+        committee_threshold=a.field(o, "threshold", UnitInterval.from_json),
     )
 
 
-def _plutus_v3_cost_model(v: object) -> CostModel:
-    """``parseCostModelAsArray False PlutusV3 =<< o .: "plutusV3CostModel"`` (PParams.hs:1096).
+def delegatee_from_json(v: object) -> Delegatee:
+    """``parseJSON :: Delegatee`` (TxCert.hs:401-409): ``poolId`` and ``dRep``, both ``.:?``.
 
-    The ``.:`` only parses an ``Array`` (aeson ``withArray "Vector"``); the
-    elements and the 251-parameter guard run after it, outside the key, so
-    their errors are reported at the object's path.
+    Other keys (the ``kind`` that ``toJSON`` writes) are ignored.
     """
-    return CostModel(Language.PlutusV3, _int64_list(v))
+    o = a.with_object("Delegatee", v)
+    pool_id = a.field_maybe(o, "poolId", parse_key_hash)
+    drep = a.field_maybe(o, "dRep", parse_drep)
+    if pool_id is not None and drep is None:
+        return DelegStake(pool_id)
+    if pool_id is None and drep is not None:
+        return DelegVote(drep)
+    if pool_id is not None and drep is not None:
+        return DelegStakeVote(pool_id, drep)
+    raise a.JsonParseError("Object does not contain a dRep or a poolId field")
 
 
 def upgrade_conway_p_params_from_json(v: object) -> UpgradeConwayPParams:
@@ -117,24 +104,27 @@ def upgrade_conway_p_params_from_json(v: object) -> UpgradeConwayPParams:
     dd = f(o, "dRepDeposit", Coin.from_json)
     da = f(o, "dRepActivity", EpochInterval.from_json)
     mfr = f(o, "minFeeRefScriptCostPerByte", NonNegativeInterval.from_json)
+    # ``parseCostModelAsArray False PlutusV3 =<< o .: "plutusV3CostModel"``
+    # (PParams.hs:1096): the ``.:`` only parses an ``Array`` (aeson ``withArray
+    # "Vector"``); the elements, ``validateCostModel`` and the 251-parameter
+    # guard run after it, outside the key, so their errors carry the object's path.
     raw = f(o, "plutusV3CostModel", lambda x: a.with_array("Vector", x))
-    cm = _plutus_v3_cost_model(raw)
-    _guard_number_of_parameters(Language.PlutusV3, len(raw))
+    cm = parse_cost_model_as_array(False, Language.PlutusV3, raw)
     return UpgradeConwayPParams(pvt, dvt, cms, cmtl, gal, gad, dd, da, mfr, cm)
 
 
-def _raw(v: object) -> object:
-    return v
-
-
 def conway_extra_config_from_json(v: object) -> ConwayExtraConfig:
+    """``parseJSON :: ConwayExtraConfig`` (Genesis.hs:96-103): ``delegs``, ``initialDReps`` (``.:?``)."""
     o = a.with_object("ConwayExtraConfig", v)
-    p = parse_injection_data(parse_credential, _raw)
-    delegs = a.field_maybe(o, "delegs", p)
-    dreps = a.field_maybe(o, "initialDReps", p)
+    delegs = a.field_maybe(
+        o, "delegs", parse_injection_data(parse_credential, delegatee_from_json)
+    )
+    dreps = a.field_maybe(
+        o, "initialDReps", parse_injection_data(parse_credential, parse_drep_state)
+    )
     return ConwayExtraConfig(
-        delegs=NoInjection() if delegs is None else delegs,
-        initial_dreps=NoInjection() if dreps is None else dreps,
+        cec_delegs=NoInjection() if delegs is None else delegs,
+        cec_initial_dreps=NoInjection() if dreps is None else dreps,
     )
 
 
@@ -146,10 +136,13 @@ def conway_genesis_from_json(v: object) -> ConwayGenesis:
     """
     o = a.with_object("ConwayGenesis", v)
     upgrade = UpgradeConwayPParams.from_json(o)
-    constitution = a.field(o, "constitution", Constitution.from_json)
-    committee = a.field(o, "committee", Committee.from_json)
-    list_map = parse_list_map(parse_credential, _raw)
-    delegs = a.field_maybe(o, "delegs", list_map) or ()
-    dreps = a.field_maybe(o, "initialDReps", list_map) or ()
+    constitution = a.field(o, "constitution", constitution_from_json)
+    committee = a.field(o, "committee", committee_from_json)
+    delegs = (
+        a.field_maybe(o, "delegs", parse_list_map(parse_credential, delegatee_from_json)) or ()
+    )
+    dreps = (
+        a.field_maybe(o, "initialDReps", parse_list_map(parse_credential, parse_drep_state)) or ()
+    )
     extra = a.field_maybe(o, "extraConfig", ConwayExtraConfig.from_json)
     return ConwayGenesis(upgrade, constitution, committee, delegs, dreps, extra)

@@ -300,7 +300,41 @@ def kes_verify(vk: bytes, depth: int, period: int, sig: bytes, msg: bytes) -> bo
         return False
     if len(sig) != kes_sig_size(depth) or len(vk) != ED25519_VK_SIZE:
         return False
-    from vibe.cardano.crypto.dsign import SigDSIGN, VerKeyDSIGN, ed25519_verify
+    return verify_kes(vk, depth, period, msg, sig) is None
+
+
+KES_SUM_REJECT = "Reject"
+"""The ``Left`` message of ``SumKES``'s ``verifyKES`` when ``(vk_0, vk_1)`` do not hash to the key
+(Sum.hs:190-192)."""
+
+
+def verify_kes(vk: bytes, depth: int, period: int, msg: bytes, sig: bytes) -> str | None:
+    """``verifyKES`` as Haskell's ``Either String ()``: ``None`` is ``Right ()``.
+
+    The arguments follow Haskell's order (``verifyKES ctxt vk t a sig``), with
+    the type-level ``depth`` after the key; ``msg`` is the signable
+    representation. At each ``SumKES`` level the signature's ``(vk_0, vk_1)``
+    must hash to the key, else ``Left "Reject"``; the walk goes left for
+    ``t < T`` and right with ``t - T`` otherwise, and the leaf is
+    ``verifyDSIGN`` (``Left "Verification failed"``). A period beyond
+    ``2^depth`` walks the right spine, as in Haskell (``SingleKES`` only
+    asserts ``t == 0``).
+
+    Haskell: ``verifyKES`` of ``SumKES`` (Sum.hs:190-196) and ``SingleKES``
+    (Single.hs:104-106); ``verifySignedKES`` (Class.hs:576-584) is the same
+    call on the ``SignedKES`` wrapper.
+
+    Raises:
+        ValueError: ``vk`` or ``sig`` has the wrong size, or ``period`` is
+            negative (Haskell's types make these unrepresentable).
+    """
+    if period < 0:
+        raise ValueError(f"KES period {period} is negative")
+    if len(sig) != kes_sig_size(depth) or len(vk) != ED25519_VK_SIZE:
+        raise ValueError(
+            f"KES key of {len(vk)} bytes or signature of {len(sig)} bytes at depth {depth}"
+        )
+    from vibe.cardano.crypto.dsign import SigDSIGN, VerKeyDSIGN, verify_dsign
 
     vk = bytes(vk)
     sig = bytes(sig)
@@ -311,7 +345,7 @@ def kes_verify(vk: bytes, depth: int, period: int, sig: bytes, msg: bytes) -> bo
         vk0 = sig[child_end : child_end + ED25519_VK_SIZE]
         vk1 = sig[child_end + ED25519_VK_SIZE : end]
         if kes_vk_hash(vk0, vk1) != vk:
-            return False
+            return KES_SUM_REJECT
         half = 1 << (d - 1)
         if t < half:
             vk = vk0
@@ -319,7 +353,7 @@ def kes_verify(vk: bytes, depth: int, period: int, sig: bytes, msg: bytes) -> bo
             vk = vk1
             t -= half
         end = child_end
-    return ed25519_verify(VerKeyDSIGN(vk), msg, SigDSIGN(sig[:end]))
+    return verify_dsign(VerKeyDSIGN(vk), msg, SigDSIGN(sig[:end]))
 
 
 # ---------------------------------------------------------------------------

@@ -19,7 +19,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** A Python implementation must: (1) implement a wrapper around responder execution that catches only synchronous/recoverable errors; (2) on clean termination, automatically restart the responder and update the STM-like tracking state; (3) on error, trigger a MuxTerminated-equivalent path that forgets the connection; (4) NOT notify the connection manager when a responder mini-protocol terminates. The restart loop and error-vs-termination branching must be implemented at a higher level than the sing
 
-**Our status:** TODO
+**Our status:** partly repaired in M7.7.4 (VNODE-460). The Haskell restart is at `InboundGovernor.hs:433-475` (ouroboros-network f4bf3dd0): `Right ()` runs the responder again (`TrResponderRestarted`), and `Left e` leaves the mux to stop. `launch_responder_bundle` (`node/miniprotocol_bundle.py`) now runs every responder again after a clean exit (the peer sent `MsgDone`), and chain-sync gets a fresh follower per run. This matters for real: on the f = 1 devnet run `20261224t023229-0a43` (2026-12-24) each Haskell node ended its chain-sync with vibe-node, promoted it again about two minutes later, and timed out after 10 s in `StIntersect` because the server was gone. Still open: an error in one responder ends only that responder instead of stopping the mux, a server that rejects an unexpected message returns as if it ended cleanly, and there is no inbound governor state (NET-15).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -649,7 +649,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python multiplexer implementation must implement round-robin scheduling with the 4 specified properties. Tests must verify interleaving of segments from multiple mini-protocols, especially when payloads are uneven in size, to ensure no starvation occurs.
 
-**Our status:** TODO
+**Our status:** repaired in M7.7.2 (VNODE-446). The scheduler is in `network-mux/src/Network/Mux/Egress.hs` (ouroboros-network f4bf3dd0): `processSingleWanton` (:288-325) takes at most `sduSize` bytes of a protocol's Wanton per turn and puts the demand back at the end of the queue while bytes remain, and `muxChannel` (`Mux.hs`:868-890) queues a demand only when the Wanton was empty. `vibe.core.multiplexer.egress` ports both. `test_egress.py` transcribes `prop_mux_starvation` (`network-mux/test/Test/Mux.hs`:1102-1250) at an SDU size of 1,280 and checks the exact SDU order.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1236,6 +1236,336 @@ Each gap must be matched to Haskell behavior exactly.
 **Status:** open. m7.7.7 (VNODE-484) switches the chain-sync and block-fetch message codecs to `read_point`/`read_tip`/`encode_point`/`encode_tip` from `vibe.cardano.network.block`, before the m7.7.8 and m7.7.9 clients are built on them. m7.8.14 (VNODE-562) deletes `local_chainsync`, and the N2C state-query modules replace the `local_statequery` copies.
 
 **Discovered during:** M7.7.1 network API types (VNODE-441), review of the codecs left in place.
+
+---
+
+## Networking — peer sharing runs on every connection, even when the handshake negotiated `PeerSharingDisabled`
+
+**Spec reference:** Haskell: `acceptableVersion` for `NodeToNodeVersionData` (ouroboros-network, `cardano-diffusion/api/lib/Cardano/Network/NodeToNode/Version.hs:129-148`) agrees on `peerSharing local <> peerSharing remote`, and the `Semigroup PeerSharing` instance (`ouroboros-network/api/lib/Ouroboros/Network/PeerSelection/PeerSharing.hs:29-33`) makes `PeerSharingDisabled` win. `nodeToNodeProtocols` (`cardano-diffusion/lib/Cardano/Network/NodeToNode.hs:315-334`) adds mini-protocol 10 to the bundle only when the agreed value is `PeerSharingEnabled`. A block producer's default is `PeerSharingDisabled` (cardano-node `Cardano/Node/Configuration/POM.hs`).
+
+**Era:** all (N2N V14 onwards)
+
+**Spec says:** peer sharing is an optional mini-protocol whose use is agreed in the handshake.
+
+**Haskell does:** with `PeerSharingDisabled` agreed, mini-protocol 10 is not in the mux. If a peer sends on it, the mux fails with `UnknownMiniProtocol (MiniProtocolNum 10)` and the connection is torn down.
+
+**Delta:** `network/handshake_protocol.py` merges `peer_sharing` by taking the server's value, not `local <> remote`. The node then starts the peer-sharing client and server whatever was agreed (`node/peer_manager.py`, `node/inbound_server.py`, `node/miniprotocol_bundle.py`), and the client sends a request every 60 s (`network/peersharing_protocol.py`, `request_interval=60.0`). This is fidelity review NET-4.
+
+**Implications:** this is reachable from a node path, so it is a **defect**. Measured in the M7.3 devnet runs of 2026-12-23: the two Haskell block producers tore down vibe-node's connections 8 times in run `20261223t211054-42ef` and 6 times in run `20261223t213008-5da2` (16 and 12 trace lines: each teardown logs one MuxErrored and one ConnectionHandler.Error line), each with `UnknownMiniProtocol (MiniProtocolNum 10)`. While a connection is down, vibe-node's blocks do not reach Haskell. At slots 68, 69 and 140 of the first run, vibe-node's selected tip differed from both Haskell nodes. vibe-node's own blocks had the lower VRF value and it chose correctly, but those blocks never reached the Haskell nodes. It does not change which blocks vibe-node accepts. It does decide whether vibe-node's blocks propagate at all, and so whether vibe-node and Haskell agree on the tip.
+
+**Status:** repaired in M7.7.4 (VNODE-460); devnet verification pending. `accept_n2n_version_data` (`network/handshake_protocol.py`) ports `acceptableVersion`: `peerSharing local <> remote`, `query local || remote`, the initiator-only mode if either side asks for it, and a refusal on a magic mismatch. The server applies it to the client's proposal and the client applies it again to the server's accepted data (`Handshake/Client.hs:161-172`), rejecting a version it did not propose. Both ends offer the node's `PeerSharing` setting (`ncPeerSharing`) instead of a hard-coded `PeerSharingEnabled`. The peer-sharing responder starts only when the agreed value is `PeerSharingEnabled`. No peer-sharing client runs, because Haskell's client sends a request only when the peer-selection governor asks (`peerSharingClient`, `ouroboros-network/lib/Ouroboros/Network/PeerSharing.hs:112-133`) and vibe-node has no governor. On an agreed initiator-only connection, the inbound side starts no initiators and the outbound side starts no responders. Since M7.7.4a (VNODE-671) mini-protocol 10 is not even registered unless peer sharing was agreed: both N2N entry points register the protocol set of `node_to_node_protocols` (`network/node_to_node.py`) after the handshake, so a peer that sends on 10 gets `UnknownMiniProtocol 10` from vibe as from Haskell (`peer-sharing-not-negotiated` in `tests/conformance/network_oracle/mux_peer.py`). The rest of M7.7.4 (`n2n_apps.py` on the M7.8.1 handshake framework, the per-connection `TaskGroup`) is still open.
+
+**Discovered during:** fidelity review (NET-4); measured in the M7.3.6 devnet runs R2a (2026-12-23).
+
+---
+
+## Networking — the chain-sync server answers an unknown intersection with `IntersectFound(Origin)`
+
+**Spec reference:** Haskell: `handleFindIntersect` (ouroboros-consensus 5.5.0.0, `Ouroboros/Consensus/MiniProtocol/ChainSync/Server.hs:160-166`) sends `MsgIntersectNotFound` when `followerForward` finds none of the client's points, and `MsgIntersectFound` only for a point on the server's chain. The Haskell chain-sync client rejects an `IntersectFound` point that is not on its own fragment with `InvalidIntersection`.
+
+**Era:** all
+
+**Spec says:** the server replies `MsgIntersectFound` with the first client point on its chain, else `MsgIntersectNotFound`.
+
+**Haskell does:** as the spec.
+
+**Delta:** `ChainFollower.find_intersect` (`storage/chain_follower.py`) falls back to `ORIGIN` when none of the points is on vibe-node's fragment, and the server sends `IntersectFound(Origin)`. Once a Haskell node's immutable tip has moved past genesis (k = 5 on the devnet), Origin is not on its fragment and its client raises `InvalidIntersection (Point Origin)`. This is fidelity review NET-9 / LIVE-6.
+
+**Implications:** this is reachable from a node path, so it is a **defect**. Measured in the M7.3 devnet run `20261223t213008-5da2` (2026-12-23): the two Haskell nodes logged 20 `ChainSync.Client.Exception InvalidIntersection (Point Origin)` (10 each) against vibe-node's server, and each one tears down the connection. The Haskell nodes adopted 33 of vibe-node's blocks in that run, against 51 in run `20261223t211054-42ef`, which had none of these exceptions. Forged blocks stop propagating to Haskell, so the nodes can disagree on the tip. It does not change which blocks vibe-node accepts.
+
+**Status:** interim repair in M7.7.7 (VNODE-484, LIVE-6); devnet verification pending. `ChainFollower.find_intersect` now does what Haskell's `forward` does (`ChainDB/Impl/Follower.hs:444-489`, `findM checkIfPointOnChain`). It answers with the first offered point that is on vibe-node's chain, where a point matches on both slot and hash, or with Origin when the client offered it. Otherwise it returns `MsgIntersectNotFound` and leaves the follower where it was. The interim follower sees only the in-memory fragment, so a point older than the fragment is still not found; Haskell would find it in the ImmutableDB. The `FollowerState` port (M7.6.5) and the new servers (rest of M7.7.7) close that. The same branch cancels each inbound connection's waiter on the shutdown event, which used to leak one task per reconnect.
+
+**Discovered during:** fidelity review (NET-9); measured in the M7.3.6 devnet re-run (2026-12-23).
+
+---
+
+## Networking — the block-fetch client can request a range whose ends are on two forks
+
+**Spec reference:** Haskell: `blockFetchClient` sends one `MsgRequestRange (ChainRange (blockPoint lower) (blockPoint upper))` per `AnchoredFragment` of the `FetchRequest`, with `lower` and `upper` the first and last block of that fragment of the peer's candidate (ouroboros-network f4bf3dd0, `Ouroboros/Network/BlockFetch/Client.hs:163-168`, `ClientState.hs:326-335`). A server whose `StreamTo` block is not a descendant of the `StreamFrom` block answers `InvalidIteratorRange`.
+
+**Era:** all
+
+**Spec says:** a range request names a contiguous chain segment.
+
+**Haskell does:** as the spec: ranges come from fragments of one candidate, and adjacent fragments are merged.
+
+**Delta:** `PeerManager`'s range builder (`node/peer_manager.py`) batched every header queued from chain-sync into one range `(first, last)` and ignored `MsgRollBackward`. Headers from a fork the peer had just rolled back stayed in the batch, so a range could start on the old fork and end on the new one. On the f = 1 devnet run `20261224t023229-0a43` (2026-12-24) a Haskell node received StreamFromInclusive (slot 70, `b23852c1…`) to StreamToInclusive (slot 70, `48612e8a…`), raised `InvalidIteratorRange` and closed the connection. Part of fidelity review NET-6.
+
+**Implications:** a defect on a node path: fetches fail and connections close whenever a peer rolls back while headers are queued, which happens at every fork switch. It does not change which blocks vibe-node accepts.
+
+**Status:** repaired in M7.7.9 (VNODE-536). The rollback is queued as a marker, and headers after its point are dropped from the batch, so every range lies on the peer's current candidate (`_fetch_ranges`). The rest of M7.7.9 (`blockMatchesHeader`, order and count checks) and the fetch decision of M7.7.10 are still open.
+
+**Discovered during:** M7.7 wave D devnet verification (2026-12-24).
+
+---
+
+## Networking — M7.7.2: mux pieces not yet ported
+
+**Spec reference:** Haskell: `network-mux` at ouroboros-network f4bf3dd0. `Mux.hs` `miniProtocolJob` (:321-433), `monitor` (:490-700); `Bearer/Socket.hs` (:460-521); `Trace.hs` (:57-105). Fidelity review NET-2 and NET-12.
+
+**Era:** all
+
+**Spec says:** the network spec describes the mux framing, the per-protocol ingress limit and the fair egress, but not the job and monitor structure.
+
+**Haskell does:** besides the egress and ingress that M7.7.2 ports, the mux:
+
+- runs every mini-protocol as a job under a monitor. An eagerly started responder that ends with bytes still queued fails with `UnexpectedIngress`; bytes left over after a clean end are pushed back for the next run (`pushBackIngressQueue`, `Mux.hs`:370-393);
+- fails the mux on a peer close (`BearerClosed`) read while any mini-protocol runs, and stops normally only when none runs (`Mux.hs`:637-660);
+- reads and writes SDUs with timeouts and fails with `SDUReadTimeout` and `SDUWriteTimeout` (`Bearer/Socket.hs`:460-521);
+- counts mini-protocol, muxer and demuxer failures.
+
+**Delta:** `vibe.core.multiplexer` ports the egress (`Egress.hs`, `muxChannel` send), the demuxer (`Ingress.hs` `demuxer`, all its branches), the SDU codec and the socket bearer sizes. The rest is not ported:
+
+- the protocol runner owns starting and restarting; the mux only records each channel's `MiniProtocolStatus`, which the runner sets with `mark_running`, `mark_idle` and `kill`. There is no end-of-run `UnexpectedIngress` check and no push-back: bytes left in a channel stay there, and the next run of that responder reads them;
+- the mux does not own the mini-protocol tasks, so it cannot cancel them as `withJobPool` does when the mux stops or fails (`Mux.hs`:280-290). Instead closing a channel (which `Multiplexer.run` and `Multiplexer.close` do to every channel) wakes a `send` blocked at the 0x3ffff soft limit, and it raises `MuxClosedError`, so the send never outlives the mux, as in Haskell, where the `retry` (`Mux.hs`:887-893) runs inside the cancelled job;
+- `recv` returns one SDU payload per call rather than all queued bytes at once. The byte count is Haskell's: the first read of a batch empties the counter, as `takeIngressQueue` does;
+- a peer close or a socket error ends `Multiplexer.run` normally, whether or not a protocol runs;
+- no SDU read or write timeouts, and no failure counters;
+- the ingress limit is set per channel when it is registered. Since M7.7.4a the node-to-node registrations (`node/inbound_server.py`, `node/peer_manager.py`) set the `nodeToNodeProtocols` budgets (`cardano-diffusion/lib/Cardano/Network/NodeToNode.hs`:337-538) through `network/node_to_node.py`, except the outbound block-fetch initiator (see "the block-fetch client runs without Haskell's initiator budget"); the node-to-client registrations set none yet.
+
+**Implications:** a node-to-node peer that floods a mini-protocol past its budget is disconnected, as by Haskell; the keep-alive flood's strict xfail was deleted by M7.7.4a. A stalled peer is not dropped. A peer that leaves mid-protocol is cleaned up like a normal close, so the connection still ends, but it is not counted as a failure. Valid traffic is unaffected: the bytes on the wire, the SDU order and the teardown on bad SDUs match Haskell.
+
+**Status:** open. M7.7.3 (the protocol runner) owns the job structure, the end-of-run checks and push-back. The node-to-node ingress budgets are set since M7.7.4a (VNODE-671). The SDU timeouts and the treatment of a peer close are for the connection-manager work (NET-15). Devnet verification of the M7.7.2 part is pending: the pcap check (`tests/conformance/network_oracle/pcap_sdus.py`), a message over 65,535 bytes to a Haskell 11.2.4 node, and the teardown vectors (`tests/conformance/network_oracle/capture_mux_teardown.py`).
+
+**Discovered during:** M7.7.2 mux egress and ingress (VNODE-446).
+
+## Networking — the block-fetch client drops a `MsgNoBlocks` range and an undecodable block (LIVE-1, LIVE-10)
+
+**Spec reference:** Haskell: ouroboros-network f4bf3dd0. `MsgNoBlocks` runs `rejectedFetchBatch` (`ouroboros-network/lib/Ouroboros/Network/BlockFetch/Client.hs:210-215`, `BlockFetch/ClientState.hs:658-694`), which takes the range's headers out of the peer's in-flight set, so the fetch decision may ask for them again. `MsgBlock` is decoded with the block decoder in `BFStreaming` (`protocols/lib/Ouroboros/Network/Protocol/BlockFetch/Codec.hs:122-123`). A failure is the driver's `DecoderFailure` (`framework/lib/Ouroboros/Network/Driver/Limits.hs:139`), which ends the client and the connection (network-mux `Mux.hs:607-621`), and `bracketFetchClient` drops the dead client's in-flight state (`BlockFetch/ClientRegistry.hs:155-201`).
+
+**Era:** all
+
+**Spec says:** the block-fetch spec defines `MsgNoBlocks` as the server's answer for a range it does not have; what the client does next is the fetch logic's choice.
+
+**Haskell does:** a range answered with `MsgNoBlocks` is no longer in flight for that peer, and the decision logic fetches it again, from this or another peer. A block that does not decode fails the peer's connection, and its in-flight blocks are fetched again from elsewhere.
+
+**Delta:** before M7.7.4a, `node/peer_manager.py` did not pass `on_no_blocks` to `run_block_fetch_pipelined`. The range stayed in the peer's in-flight list with nothing on the wire, so it was never fetched again (LIVE-1, the live stall). The shared processor decoded each block after it left the connection, so a block that failed to decode was logged and dropped. The peer kept the connection and its range was lost (LIVE-10). Now `_RangeTracker.on_no_blocks` takes the range out of the peer's in-flight list and puts it back on the shared range queue. `_DecodingBlockSink` decodes each block on the connection that fetched it and raises `DecoderFailure` on failure, so the connection fails and `on_peer_disconnect` puts its in-flight ranges back. vibe-node still has no fetch decision: a range goes back to a shared queue that any peer may take, not to a decision that knows which peers have the blocks. A Byron or Dijkstra block is not a peer error, because vibe has no decoder for it yet and Haskell does. It is logged and dropped, as before (M7.2.13 for Byron).
+
+**Implications:** the tip no longer freezes on a `MsgNoBlocks`, and an undecodable block now costs its peer the connection. A peer that answers the same range with `MsgNoBlocks` again and again is asked again once per round trip, as Haskell asks again when its decision picks the same blocks.
+
+**Status:** interim repair in M7.7.4a (VNODE-671); devnet verification pending. `packages/vibe-cardano/tests/node/test_outbound_n2n_connection.py` runs both cases over a real outbound connection, using the vendored ouroboros-consensus N2N goldens as block vectors. M7.7.10 (VNODE-547, the fetch decision), wired in by M7.7.12 (VNODE-567), replaces `_RangeTracker` and the shared queues.
+
+**Discovered during:** live preview sync (LIVE-1); M7 card comments (LIVE-10).
+
+---
+
+## Networking — the block-fetch client runs without Haskell's initiator budget
+
+**Spec reference:** Haskell: `blockFetchProtocolLimits` (ouroboros-network f4bf3dd0, `cardano-diffusion/lib/Cardano/Network/NodeToNode.hs:383-405`) gives the block-fetch initiator 23,083,962 bytes at the default parameters. The fetch decision keeps a peer's bytes in flight between watermarks of at least 192 KiB and 384 KiB, scaled up by the peer's measured bandwidth (`calculatePeerFetchInFlightLimits`, `ouroboros-network/lib/Ouroboros/Network/BlockFetch/DeltaQ.hs:82-138`), and at most `blockFetchPipeliningMax` (100) requests.
+
+**Era:** all
+
+**Spec says:** nothing on ingress budgets; they are an implementation choice of the mux.
+
+**Haskell does:** the block-fetch initiator budget is never reached by an honest peer, because the client never has more than a few MiB in flight. A responder that sends more than was asked is `IngressQueueOverRun`.
+
+**Delta:** vibe's interim fetch client (`run_block_fetch_pipelined` via `_run_peer_block_fetch`) keeps up to 20 ranges of up to 500 blocks in flight, with no byte watermark. When the block processor falls behind, the requested blocks wait in the channel's ingress queue: 10,000 blocks of 2.3 KB on average already fill the 23 MB budget (an estimate from the client's limits, not a measurement). So `PeerManager._connect_peer` registers every budget of `node_to_node_protocols` except the outbound block-fetch initiator, which stays unlimited (`max_ingress_size = 0`). Every other direction, including block-fetch on inbound connections, where vibe never requests blocks, has the Haskell budget. The chain-sync client's pipeline was cut to `chainSyncPipeliningHighMark` (300) so that its budget can apply.
+
+**Implications:** a malicious responder on an outbound connection can stream more block-fetch data than vibe asked for without the connection failing. Its bytes stay queued in memory until the connection ends. Honest peers are unaffected.
+
+**Status:** kept (Elder, 2026-12-24) until the fetch decision, M7.7.10 (VNODE-547), wired in by M7.7.12 (VNODE-567), bounds the bytes in flight. Then the budget applies like the others.
+
+**Discovered during:** M7.7.4a (VNODE-671), while setting the budgets.
+
+---
+
+## Networking — the handshake channel stays registered, and initiators start on demand
+
+**Spec reference:** Haskell: the connection handler runs the handshake on the bearer before the mux exists, then builds the mux from `mkMiniProtocolInfos` of the negotiated bundle only (ouroboros-network f4bf3dd0, `framework/lib/Ouroboros/Network/ConnectionHandler.hs:380-385, 455-458`). Initiators are `StartEagerly` (framework `Mux.hs:314-317`).
+
+**Era:** all
+
+**Spec says:** the handshake runs first, then the agreed mini-protocols.
+
+**Haskell does:** after the handshake, mini-protocol 0 is not in the mux, so an SDU on it is `UnknownMiniProtocol 0`. An eagerly started initiator that receives data while it is not running is `UnexpectedIngress`.
+
+**Delta:** vibe runs the handshake on mux channel 0 and keeps that channel registered, with no budget, after the handshake. vibe's runners do not mark a channel running, so the initiators are registered `StartOnDemand`, which queues their ingress the same way.
+
+**Implications:** a peer that sends SDUs on protocol 0 after the handshake is not disconnected, and its bytes stay queued. An unexpected reply to an idle initiator is queued, not `UnexpectedIngress`.
+
+**Status:** open. The handshake on the bearer comes with part b of M7.7.4 (VNODE-460), on the M7.8.1 handshake framework, and the start modes with the protocol runner, M7.7.3 (VNODE-452).
+
+**Discovered during:** M7.7.4a (VNODE-671).
+
+---
+
+## Networking — peer-sharing IPv4 addresses were byte-reversed and the peer list framed definite-length
+
+**Spec reference:** `peerAddress = [0, base.word32, portNumber] / [1, base.word32, base.word32, base.word32, base.word32, portNumber]`, `peerAddresses = [* peerAddress]` (ouroboros-network f4bf3dd0, `cardano-diffusion/protocols/cddl/specs/peer-sharing-v14.cddl`). Haskell: `encodeRemoteAddress`/`decodeRemoteAddress` (`ouroboros-network/api/lib/Ouroboros/Network/PeerSelection/PeerSharing/Codec.hs:29-65`) and `codecPeerSharing` with `encodeListWith` (`ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/PeerSharing/Codec.hs:50-53, 81-84`).
+
+**Era:** all (N2N V14 onwards)
+
+**Spec says:** an IPv4 peer is a `word32` and a port; the list is any CBOR array. The CDDL does not fix a byte order, and both list encodings are valid.
+
+**Haskell does:** writes the `HostAddress` of `SockAddrInet` with `encodeWord32`. `HostAddress` is the address bytes in network order read as a host-order `Word32`, so on the little-endian hosts the node runs on, 127.0.0.1 is `0x0100007f`. IPv6 writes the four `HostAddress6` words, each four address bytes big-endian. A non-empty list is written indefinite-length, an empty one as `80`. The decoders read with `decodeListLen`, `decodeWord32` and `decodeWord16`, so they reject an indefinite address list, a bignum and an out-of-range word.
+
+**Delta:** `network/peersharing.py` packed IPv4 with `struct` `'!I'` both ways, so every IPv4 address was byte-reversed in both directions (LIVE-5, NET-16). It wrote the peer list definite-length, decoded `cbor2` objects (accepting bignums, an indefinite address list and ports above 65535), and its `inet_aton` encoder also accepted shorthand forms such as `127.1`. The client truncated a reply with more peers than requested; Haskell's `peerSharingClient` throws `PeerSharingProtocolViolation` (`ouroboros-network/lib/Ouroboros/Network/PeerSharing.hs:126-130`). A topology hostname in the peer registry made the encoder fail and stopped the peer-sharing responder.
+
+**Implications:** a Haskell node asking vibe-node for peers got wrong addresses, and the addresses vibe-node learned were wrong too. It does not change block or transaction validity.
+
+**Status:** repaired in M7.7.5a (VNODE-653); devnet verification pending. Both codecs are ported token by token onto `binary.Encoder`/`binary.CborReader`. vibe writes the little-endian word on every host. Haskell's own output depends on its host's byte order, so a Haskell node on a big-endian host would write network order; no supported platform is big-endian. The server leaves out entries that are not IP literals (Haskell's server can only hold `SockAddr`s). The 7 strict xfails in `tests/conformance/divergences/network.toml` pass against the sidecar's Haskell-encoded vectors and are deleted. The responder that shares only advertisable peers waits for M7.2.10.
+
+**Discovered during:** fidelity review (NET-16), the preview deployment (LIVE-5), and the m7.0.5 CDDL lane.
+
+---
+
+## Networking — peer-sharing decoders and leftover bytes
+
+**Spec reference:** Haskell: `codecPeerSharing.decodeMsg` (`ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/PeerSharing/Codec.hs:62-63`) and `decodeRemoteAddress` (`ouroboros-network/api/lib/Ouroboros/Network/PeerSelection/PeerSharing/Codec.hs:51`) begin with `_ <- CBOR.decodeListLen`; the typed-protocols driver keeps what a decoder leaves unread as the start of the next message (`mkCodecCborLazyBS`).
+
+**Era:** all (N2N V14 onwards)
+
+**Spec says:** each message is one CBOR array of the listed shape.
+
+**Haskell does:** reads the fields the key calls for, whatever list length was declared. `81 00 05` (a one-element list, then the amount) decodes as `MsgShareRequest 5`. In `83 00 05 81 02`, `MsgShareRequest 5` is followed by `MsgDone`, because the declared third element is left for the next decode.
+
+**Delta:** `vibe.cardano.network.peersharing.decode_message` also ignores the declared lengths, so on a whole buffer `81 00 05` decodes as Haskell decodes it. But `ProtocolRunner` frames the stream by CBOR items, not by what the decoder consumed. It hands the codec `81 00` alone, which fails, and it treats `83 00 05 81 02` as one item, which `decode_message` rejects for its leftover bytes. Keep-alive is not affected: `codecKeepAlive_v2` checks the length (`Codec.hs:63-72`).
+
+**Implications:** only a peer that sends malformed peer-sharing messages sees a difference: vibe disconnects where Haskell would read on. Haskell nodes never send such bytes.
+
+**Status:** open. It needs the driver to frame by decoder consumption (m7.7.3, `vibe.core.protocols.runner`). Then the codec can return the bytes it consumed, as `mkCodecCborLazyBS` does.
+
+**Discovered during:** M7.7.5a (VNODE-653), porting `decodeMsg`.
+
+---
+
+## Networking — the keep-alive responder starts its StClient timer on demand
+
+**Spec reference:** Haskell: `timeLimitsKeepAlive` (`ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/KeepAlive/Codec.hs:108-116`, StClient `Just 97`), applied by `runPeerWithLimits` inside the protocol thread; the keep-alive responder is `StartOnDemandAny` (`cardano-diffusion/lib/Cardano/Network/NodeToNode.hs:318-321`, `ouroboros-network/framework/lib/Ouroboros/Network/Mux.hs:314-317`); the mux forks an on-demand thread only once ingress data arrives (`network-mux/src/Network/Mux.hs:592-605, 750-770`), and the inbound governor restarts a finished responder the same way (`ouroboros-network/framework/lib/Ouroboros/Network/InboundGovernor.hs:466`).
+
+**Era:** all
+
+**Spec says:** the keep-alive state machine and its per-state limits; the spec does not say when the responder's clock starts.
+
+**Haskell does:** an inbound or duplex connection on which no responder data has arrived runs no keep-alive thread and so no 97 s timer. The thread, and its timer, start on the first ingress data for keep-alive or for any other `StartOnDemand` responder (chain-sync, block-fetch, tx-submission, peer-sharing). After `MsgDone` the responder is restarted on demand and is idle again.
+
+**Delta:** the M7.7.5a runner first armed the 97 s limit on its very first wait and again on every restart, so an idle or restarted responder raised `ExceededTimeLimit` after 97 s and was gone while the connection stayed open. A Haskell peer that later promoted the connection to warm got no echo and timed out after 60 s. Now `run_keep_alive_server` waits for the first message of each run with no limit and applies StClient only after it. One difference remains: vibe starts the clock on keep-alive's own first message, where `StartOnDemandAny` also starts it on data for another responder. vibe is the more lenient side: it never times out where Haskell would not.
+
+**Implications:** without the fix, an idle duplex connection lost its keep-alive responder and Haskell then dropped the connection, which breaks the devnet criterion of zero keep-alive timeouts. The remaining difference affects only a peer that sends other responder traffic but no keep-alive ping for 97 s; Haskell's own keep-alive client pings as soon as it starts.
+
+**Status:** repaired in M7.7.5a (VNODE-653), with the residual difference open until the vibe mux has an on-demand start mode (m7.7.2). A responder timeout now fails the whole connection, as any mini-protocol failure does (`run_miniprotocol`, M7.7.3; network-mux `Mux.hs:607-621`).
+
+**Discovered during:** M7.7.5a (VNODE-653) adversarial review.
+
+---
+
+## Networking — topology file: aeson's JSON syntax error texts
+
+**Spec reference:** none. Haskell: `readTopologyFile` (`cardano-node/src/Cardano/Node/Configuration/TopologyP2P.hs:59-61`, `first handlerJSON (eitherDecode bs)`), whose syntax errors come from aeson's own parser.
+
+**Era:** all (node start-up)
+
+**Spec says:** nothing.
+
+**Haskell does:** a `topology.json` that is not JSON is refused with `handlerJSON`'s text followed by aeson's parser message: measured on 11.2.4, `Unexpected end-of-input, expecting JSON value or ]`, `Unexpected ",}", expecting key literal`, `Unexpected "NaN}", expecting JSON value`, `Unexpected end-of-input, expecting JSON value`, `Trailing garbage`, and `Cannot decode input: Data.Text.Internal.Encoding.decodeUtf8: Invalid UTF-8 stream` (tests/conformance/vectors/node/topology/network_config.json).
+
+**Delta:** `vibe.cardano.node.topology.read_topology_file` refuses the same files with the same `handlerJSON` text. It ports the empty-input, trailing-garbage and invalid-UTF-8 messages. Any other syntax error ends with Python's `json` message (`Expecting value: line 1 column 17 (char 16)`). A file with invalid UTF-8 always gets the UTF-8 message, even where aeson would first report a syntax error earlier in the file. Every error in a well-formed file that does not decode (missing key, wrong type, bad address, bad valency) matches aeson's text and path exactly: 47 of the 50 recorded refusals match character for character.
+
+**Implications:** start-up only. The node refuses exactly the files Haskell refuses, and only the explanatory tail differs. The three cases are strict xfails (`tests/conformance/divergences/runtime.toml`, `test_refusal_matches_haskell[syntax-*]`). This is the same unported parser as [Genesis files: JSON syntax error messages](../gap-analysis.md#genesis-files-json-syntax-error-messages).
+
+**Status:** kept. Porting aeson's parser messages in `vibe.cardano.ledger.core._aeson` is M7.2.10c (VNODE-677), which closes both entries.
+
+**Discovered during:** M7.2.10a (VNODE-665).
+
+---
+
+## Networking — the chain-sync client finds its intersection with Fibonacci offsets in one message, not a binary search
+
+**Spec reference:** Ouroboros network specification, Chain-Sync mini-protocol, "Consumer starts with an arbitrary fork" (ouroboros-network f4bf3dd0, `docs/network-spec/miniprotocols.tex:1060-1083`); Haskell: `findIntersection` and `mkOffsets` (ouroboros-consensus 88ae3dbc, `Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1050-1081`, `2025-2049`).
+
+**Era:** all
+
+**Spec says:** the consumer should use a binary search, and can start with the points ⟨b, b-1, b-2, b-4, b-8, …⟩.
+
+**Haskell does:** it sends one `MsgFindIntersect` per connection with `AF.selectPoints (mkOffsets k (AF.length ourFrag))` over the current chain: offsets 0, then the Fibonacci numbers below l = min k (length of the fragment), then l itself. For k = 2160 that is `[0,1,2,3,5,8,…,1597,2160]`, and an empty fragment gives `[0,0]`. With no common point it stops following the peer (`ForkTooDeep`) and does not search further.
+
+**Delta:** the offsets are Fibonacci numbers, not powers of two. There is no second, narrowing `MsgFindIntersect`. The search is bounded at k, because a fork deeper than k can never be adopted.
+
+**Implications:** the points a client offers are visible on the wire, so a byte differential against a Haskell node only matches if the offsets are Haskell's. vibe-node's `chainsync_client.mk_offsets` follows Haskell (test: the haddock table at `Client.hs:2034-2044`). The legacy `run_chain_sync` loop sends points computed once at startup (NET-14, LIVE-11) until m7.7.12 retires it.
+
+**Status:** fixed in m7.7.8 (VNODE-496) for the new client. Devnet verification is pending: `tests/conformance/test_chainsync_client_devnet_vectors.py`.
+
+**Discovered during:** m7.7.8 (VNODE-496)
+
+---
+
+## Networking — the chain-sync client pipelines its requests
+
+**Spec reference:** Ouroboros network specification, "Pipelining of Mini Protocols" (ouroboros-network f4bf3dd0, `docs/network-spec/miniprotocols.tex:2143-2150`); Haskell: `requestNext` (ouroboros-consensus 88ae3dbc, `Client.hs:1386-1443`), `pipelineDecisionLowHighMark` (ouroboros-network `protocols/lib/Ouroboros/Network/Protocol/ChainSync/PipelineDecision.hs:171-227`), with the marks set in cardano-diffusion `lib/Cardano/Network/NodeToNode.hs:218-221`.
+
+**Era:** all
+
+**Spec says:** "pipelining is used by the clients of all mini-protocols except Chain-Sync".
+
+**Haskell does:** the consensus chain-sync client is a `ChainSyncClientPipelined`. It sends `MsgRequestNext` pipelined under `pipelineDecisionLowHighMark 200 300`: at most 300 in flight, and after reaching 300 it collects down to 200 before pipelining again. Once its candidate has caught up with the peer's tip it asks one at a time.
+
+**Delta:** the spec sentence is out of date. The node-to-node chain-sync client has pipelined since the low/high-mark decision was added.
+
+**Implications:** a peer sees bursts of up to 300 requests. vibe-node's `pipeline_decision.py` ports the decision with every branch tested. The new client applies it, and the devnet check counts the requests in flight in a pcap. The legacy loop uses a fixed `250 × peers` depth (NET-13) until m7.7.12.
+
+**Status:** fixed in m7.7.8 (VNODE-496) for the new client. Devnet verification is pending.
+
+**Discovered during:** m7.7.8 (VNODE-496)
+
+---
+
+## Networking — `MsgFindIntersect` wrote its point list definite-length
+
+**Spec reference:** chain-sync CDDL (`cardano-diffusion/protocols/cddl/specs/chain-sync.cddl`, `points = [ *point ]`); Haskell: `encodeChainSync`, `encodeList` (ouroboros-network f4bf3dd0, `protocols/lib/Ouroboros/Network/Protocol/ChainSync/Codec.hs:124-125, 204-207`).
+
+**Era:** all
+
+**Spec says:** a CBOR array of points. Either length encoding satisfies the CDDL.
+
+**Haskell does:** `encodeList` writes `encodeListLen 0` for an empty list and otherwise `encodeListLenIndef`, the points and `encodeBreak`. So `[Origin]` is `82 04 9f 80 ff`. Its decoder accepts both forms.
+
+**Delta:** `chainsync.encode_find_intersect` wrote every list definite (`82 04 81 80`).
+
+**Implications:** a Haskell server decodes either form, so nothing broke. But the bytes differ from a Haskell client's, and the byte differential of the devnet check could never match. Elder's roll-in on VNODE-496 asked for Haskell's form.
+
+**Status:** fixed in m7.7.8 (VNODE-496). Checked by `packages/vibe-cardano/tests/network/test_chainsync_find_intersect_encoding.py` (3 of its 5 tests failed on the old encoder) and by the CDDL sidecar (`tests/conformance/cddl/test_encode_network.py`). The live byte differential is pending.
+
+**Discovered during:** m7.7.8 (VNODE-496)
+
+---
+
+## Networking — the chain-sync client ends quietly on a fork it can never adopt
+
+**Spec reference:** Ouroboros network specification, "Implementation of the Chain Consumer" (ouroboros-network f4bf3dd0, `docs/network-spec/miniprotocols.tex:1089-1110`); Haskell: `ChainSyncClientResult` and `ChainSyncClientException` (ouroboros-consensus 88ae3dbc, `Client.hs:2191-2232`, `2270-2327`), `intersectFound` (`Client.hs:1086-1158`), `rollBackward` (`Client.hs:1529-1625`).
+
+**Era:** all
+
+**Spec says:** the consumer can detect inconsistent behaviour during the intersection phase. It does not say what the client then does. The m7.7.8 work item said the client "disconnects" on an unknown intersection or a rollback past its anchor.
+
+**Haskell does:** four cases end the client gracefully. It drains the pipe, sends `MsgDone` and returns a result: `ForkTooDeep` (no common point), `RolledBackPastIntersection` (a rollback before the candidate's anchor), `NoMoreIntersection` (our own chain moved off the candidate) and `AskedToTerminate`. The connection and its other mini-protocols stay up (the haddock at `Client.hs:2191-2201`). An intersection that is not on our fragment (`InvalidIntersection`), an invalid or known-invalid header, a header from the far future, and the Genesis-only cases raise a `ChainSyncClientException`, and that disconnects.
+
+**Delta:** the work item's wording was wrong. vibe-node follows Haskell.
+
+**Implications:** a peer on an old fork keeps its block-fetch and tx-submission with us, as with a Haskell node. Tearing the connection down instead would show up as different connection behaviour on the devnet.
+
+**Status:** done in m7.7.8 (VNODE-496) as Haskell does it. The adversarial devnet check (an unknown intersection, and a rollback beyond k against both clients) is pending.
+
+**Discovered during:** m7.7.8 (VNODE-496)
+
+---
+
+## Networking — the m7.7.8 chain-sync client is not yet the node's client, and validates no header
+
+**Spec reference:** Haskell: `chainSyncClient` and `bracketChainSyncClient` (ouroboros-consensus 88ae3dbc, `Client.hs:342-497`, `856-993`), `checkKnownInvalid`, `checkTime` and `checkValid` (`Client.hs:1646-1962`), `invalidBlockRejector` (`Client.hs:2103-2163`); Praos mode with Genesis off: `Ouroboros/Consensus/Node/Genesis.hs:116-119` and `Ouroboros/Consensus/Node.hs:576-579` (no chain-sync jumping, no limit-on-patience bucket, `HistoricityCheck.noCheck`).
+
+**Era:** all
+
+**Spec says:** the consumer verifies each header with the ledger layer.
+
+**Haskell does:** each `MsgRollForward` is checked against the invalid-block set and the clock, then validated against the forecast ledger view (`validateHeader`). A watcher thread also disconnects a peer whose candidate holds a block the ChainDB has since found invalid.
+
+**Delta:** the new client calls these checks through a `HeaderChecks` interface. Its stand-in (`UnvalidatedHeaderChecks`) rejects nothing. It appends each header's tip to the header-state history and carries the chain-dependent state forward unvalidated. The invalid-block watcher is not ported. Chain-sync jumping and the limit-on-patience bucket are present only as Haskell's disabled stubs (`noJumping`, `noLoPBucket`), as a Praos-mode Haskell node runs them. The node does not run this client yet. `node/peer_manager.py` still starts the legacy `chainsync_protocol.run_chain_sync`, with startup-time points (NET-14) and a fixed depth (NET-13). The strict Shelley-era header decoders the client's codec needs are registered only by the golden adapter so far.
+
+**Implications:** nothing changes on a running node until m7.7.12 wires the client in. Before then, m7.7.13 must supply the real `HeaderChecks`, and the header decoders must be registered in production.
+
+**Status:** open, assigned: m7.7.12 (VNODE-567: wiring, retiring the legacy loop and the peer-manager callbacks, and registering the strict Shelley-era header decoders in production) and m7.7.13 (VNODE-574: header validation, the invalid-block checks).
+
+**Discovered during:** m7.7.8 (VNODE-496)
 
 ---
 

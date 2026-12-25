@@ -8,7 +8,7 @@ When you send a transaction from your wallet, it doesn't go directly into a bloc
 
 The mempool is an ordered list, first come first served. Each new transaction is checked against the ledger state *after* every transaction already waiting, so a wallet can submit a chain of transactions where each spends the previous one's outputs.
 
-The mempool has a size limit: twice what fits in one block (by bytes, script execution units and reference-script size), plus a limit on the total time spent validating the waiting transactions. Nothing is ever evicted to make room. When the mempool is full, a new transaction simply waits until space frees up, and fees play no part in the order.
+The mempool has a size limit: twice what fits in one block (by bytes, script execution units and reference-script size), plus a limit on the total time spent validating the waiting transactions. "What fits in one block" is a little less than the protocol's block size: the node keeps 1024 bytes of every block body in reserve and counts every transaction as 4 bytes larger than it is, so its size estimate never overfills a block. On preview, where blocks can hold 90112 bytes, the mempool holds 2 × 89088 = 178176 bytes. Operators can change this with `MempoolCapacityBytesOverride`, which the node rounds up to a whole number of blocks. Nothing is ever evicted to make room. When the mempool is full, a new transaction simply waits until space frees up, and fees play no part in the order.
 
 When a block producer wins a slot, it takes the longest run of transactions from the front of the list that fits in a block, in the order they arrived.
 
@@ -22,7 +22,7 @@ This "scrubbing" happens every time the chain tip changes, including when the no
 
 ## How It Connects
 
-- Transactions enter the mempool from [**miniprotocols**](miniprotocols.md) — tx-submission (from peers) and local tx-submission (from wallets).
+- Transactions enter the mempool from [**miniprotocols**](miniprotocols.md) — tx-submission (from peers) and local tx-submission (from wallets). In vibe-node today, only local tx-submission feeds the mempool. Transactions from peers are pulled and acknowledged as the Haskell node does, but they are dropped until the validating mempool and its tx-submission writer land.
 - Each incoming transaction is validated by the [**ledger rules**](ledger.md) before being accepted.
 - [**Block production**](block-production.md) selects transactions from the mempool when forging a new block.
 - The mempool is synchronized with [**consensus**](consensus.md) — it knows which chain tip is current and scrubs accordingly.

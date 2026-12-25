@@ -1,117 +1,78 @@
-# UPLC Gap Report: Python (uplc) vs Haskell (plutus)
+# uplc Gap Report: uplc fork vs Haskell plutus 1.71.0.0
 
-**Date:** 2026-03-22
-**uplc version:** 1.3.2 (theeldermillenial/uplc fork)
-**Scope:** All behavioral differences between uplc Python and Haskell plutus
+The pass/fail test for vibe-node is agreement with the Haskell node, and for
+Plutus that means agreement with plutus-core and plutus-ledger-api 1.71.0.0,
+the versions cardano-node 11.2.4 links. A script must get the same verdict and
+the same budget from vibe-node as from Haskell.
 
-## Critical (Consensus Divergence)
+This page used to be a hand-kept list of uplc bugs (March 2026). Differences
+are now recorded where the code that has them lives. This page points there
+and closes out the March list.
 
-### 1. V3 flat decoder: trailing bytes not rejected
-PlutusV3 requires strict rejection of trailing bytes after flat-encoded programs. uplc's `unflatten()` doesn't check for remaining data. V1/V2 are lenient (correct), but V3 must reject.
-- **Component:** uplc `flat_decoder.py:finalize()` + our `evaluate.py` wrapper
-- **Fix:** After `read_program()`, verify no non-padding bits remain for V3
+## Where differences are recorded
 
-### 2. On-chain cost model parameters not wired in
-`evaluate_script()` uses hardcoded default cost models from static JSON files instead of on-chain protocol parameters. Budget calculations will diverge from Haskell.
-- **Component:** Our `evaluate.py` wrapper (lines 99-101, 404-406)
-- **Fix:** Wire `cost_model` parameter through to `updated_builtin_cost_model_from_network_config()`
+| Record | What it holds |
+|---|---|
+| The fork's [`docs/divergences.md`](https://github.com/theeldermillenial/uplc/blob/master/docs/divergences.md) (added by [uplc #18](https://github.com/theeldermillenial/uplc/pull/18)) | every known behaviour of the fork that differs from plutus 1.71.0.0, with the Haskell reference, the uplc entry point, and whether it can be reached from the ledger path (the entry points that port what a node calls). `tests/test_ledger_path_divergences.py` in the fork pins both sides of the tooling entries. |
+| [Plutus gap analysis](../specs/gaps/plutus.md) | spec-versus-Haskell gaps, and the deliberate deviations: a Python evaluator (B5), CPython `int` arithmetic, crypto through Python bindings, the core-types facade |
+| `tests/conformance/divergences/plutus.toml` | each vibe-node test that disagrees with Haskell today, run as a strict xfail with the module that fixes it |
+| [Fork page](uplc-fork-plan.md) | which modules the fork delivers, and the commit vibe-node pins |
 
-## High (Script Failures)
+That page says that no entry there changes a verdict or a budget on the
+ledger path. The entries that a node can reach concern error
+text, logs and rendering cost. They matter because a node sends that text to
+clients, in the `PlutusFailure` of a rejected transaction's N2C `ApplyTxErr`.
 
-### 3. Duplicate map keys silently lost
-`PlutusMap` uses `frozendict` which deduplicates keys. Haskell `Data` preserves duplicate keys. Scripts relying on duplicate map keys will behave differently.
-- **Component:** uplc `ast.py:PlutusMap` + `data_from_cbortag`
-- **Fix:** Replace frozendict with ordered list of pairs (upstream issue #35)
+## Known differences at vibe-node's pin
 
-### 4. SECP256k1 missing length checks
-`verify_ecdsa_secp256k1` and `verify_schnorr_secp256k1` have `# TODO length checks`. Haskell validates pubkey (33/32 bytes), signature (64 bytes), message (32 bytes) sizes.
-- **Component:** uplc `ast.py:991-1019`
-- **Fix:** Add explicit size validation before crypto calls
+vibe-node pins `vendor/uplc` at `b683ab15`, the merge of uplc #18 on fork
+`master` (module 5.7b). The pin holds every fork module so far: the costing
+of 5.4 (#15, finding PLU-3), the crypto loading and checks of 5.5b (#14), the
+CEK machine with typed errors of 5.6 (#16, PLU-13), the removal of the
+LegacyAiken dialect (#17) and the plutus-ledger-api entry points of 5.7 (#18,
+PLU-8). vibe's script path goes through those entry points:
+`decode_plutus_runnable` calls `deserialise_script` and the ledger's
+`CostModel` builds its evaluation context with `mk_evaluation_context`, both
+through `vibe.cardano.core_types`.
 
-### 5. BLS12-381 is optional dependency
-All 17 BLS builtins implemented but `pyblst` is optional. Missing pyblst means V3 scripts using BLS fail at runtime instead of at validation.
-- **Component:** uplc `ast.py:37-60`
-- **Fix:** Make pyblst a hard dependency for vibe-node
+`packages/vibe-cardano/tests/plutus/test_ledger_api_eval_haskell.py` checks
+that path against plutus-ledger-api 1.71.0.0: the 49 decode cases, the 8163
+corpus decodes, the 11 cost-model cases and the 37 evaluations of the
+PlutusV1-V3 rows of the fork's oracle golden, and the same cases again on the
+live 11.2.4 ledger oracle when its pinned image is built. All of them agree.
 
-### 6. Builtin version enforcement missing
-uplc doesn't enforce which builtins are available per Plutus version. A V1 script could use V2+ builtins (SerialiseData) or V3+ builtins (BLS) without error.
-- **Component:** uplc `plutus_version_enforcer.py` (only checks Constr/Case terms)
-- **Fix:** Scan AST for BuiltIn nodes, reject if builtin not in version's allowed set
+What still differs, all of it text or logs rather than verdicts or budgets
+(the fork's divergences page has the full list):
 
-### 7. Zero-cost builtins for unknown entries
-`machine.py:28-29` returns `Budget(0, 0)` for builtins not in the cost model. New V3 builtins missing from the base model get free evaluation.
-- **Component:** uplc `machine.py`, `cost_model.py`
-- **Fix:** Raise error for unknown builtins instead of returning zero cost
+- **Flat failure text.** Haskell embeds `show` of flat's `DecodeException`,
+  which holds memory addresses, inside `CBORDeserialiseError`; uplc keeps the
+  constructor, offset and message. See
+  [plutus gaps](../specs/gaps/plutus.md#plutus-flat-failure-text-inside-cbordeserialiseerror-is-not-reproducible).
+- **Builtin failure logs in `Verbose` mode.** uplc emits only `trace`
+  output. The ledger evaluates in `Quiet` mode, so validation is unaffected.
+  See [plutus gaps](../specs/gaps/plutus.md#plutus-builtin-failure-logs-are-not-emitted-in-verbose-mode).
+- **A Python exception inside the machine** propagates where Haskell reports
+  `PanicMachineError`, and the `PlutusFailure` text must be rendered lazily
+  (the two entries after the `Verbose` one in the plutus gaps page).
 
-### 8. V3 ScriptPurpose constructor tags
-Conway V3 adds Voting (4) and Proposing (5) to ScriptPurpose and may reorder existing constructors. Our `context.py` only handles V1/V2 tags.
-- **Component:** Our `context.py`
-- **Fix:** Implement V3-specific ScriptPurpose constructors
+## The March 2026 list
 
-## Medium
+The first version of this page (2026-03-22, uplc 1.3.2) listed 14 gaps. Where
+each one stands now:
 
-### 9. Budget exhaustion: fragile string matching
-`evaluate.py:436` checks `"Exhausted budget"` string. If uplc changes the message, detection breaks.
-- **Fix:** Check `result.cost` directly against budget limits
-
-### 10. Only 100/999 conformance tests run
-`test_uplc_conformance.py:118` caps at 100 cases. We test ~10% of the Haskell conformance suite.
-- **Fix:** Remove cap, use pytest markers for CI speed
-
-### 11. Bitwise builtins (CIP-0122) untested against full conformance
-All 13 bitwise builtins implemented but conformance coverage unknown due to the 100-case cap.
-- **Fix:** Run full suite, verify bitwise-specific cases pass
-
-### 12. eval() defaults to V3 cost model
-`tools.py:98-99` defaults to V3 regardless of script version. Our conformance tests inherit this.
-- **Fix:** Version-aware cost model selection in test runner
-
-### 13. RIPEMD-160 API correctness
-`ast.py:1325` may use wrong PyCryptodome API (`RIPEMD160Hash` vs `RIPEMD160.new()`).
-- **Fix:** Verify against known test vectors
-
-## Low
-
-### 14. load_network_config file extension bug
-`cost_model.py:601` checks `file.suffix == "json"` but `Path.suffix` returns `".json"`. Works by accident (single file per directory).
-- **Fix:** Change to `file.suffix == ".json"`
-
-## Fixed This Session
-
-### String escape sequences (was CRITICAL)
-`\DDD` (decimal) and `\oOOO` (octal) escapes now handled by custom `_decode_haskell_string()`. string-04 conformance test passes.
-
-## Summary
-
-| Severity | Count | Consensus Impact |
-|----------|-------|-----------------|
-| CRITICAL | 0 | ~~Budget divergence, V3 validation divergence~~ FIXED |
-| HIGH | 3 | Duplicate map keys, BLS dependency, builtin version enforcement |
-| MEDIUM | 2 | Bitwise conformance, V3 ScriptPurpose |
-| LOW | 0 | ~~Masked bug~~ FIXED |
-| FIXED | 9 | String escapes, V3 trailing bytes, cost model wiring, SECP256k1 checks, zero-cost builtins, budget detection, file extension, conformance cap |
-
-## Fixed This Session (9 total)
-
-| Gap | Fix |
-|-----|-----|
-| String escape sequences | Custom `_decode_haskell_string()` in uplc parser |
-| V3 trailing bytes rejection | `unflatten(strict=True)` + version-aware `deserialize_script()` |
-| Cost model params not wired | `_get_uplc_cost_models()` accepts + applies on-chain params |
-| SECP256k1 length checks | Validate pubkey/sig/msg sizes before crypto calls |
-| Zero-cost unknown builtins | `RuntimeError` instead of `Budget(0,0)` |
-| Budget exhaustion detection | Check consumed units directly, not string matching |
-| File extension bug | `.json` not `json` |
-| Conformance test cap | Removed 100-case limit, runs all cases |
-| V1 trailing bytes xfail | Now a proper PASS for V3 strict mode |
-
-## Remaining Open Gaps
-
-### HIGH
-- **#3 Duplicate map keys** — `PlutusMap` uses frozendict, loses duplicates (uplc #35)
-- **#7 BLS12-381 optional** — `pyblst` should be hard dependency for V3
-- **#9 Builtin version enforcement** — uplc doesn't restrict builtins per Plutus version
-
-### MEDIUM
-- **#8 Bitwise conformance** — need to verify all 13 CIP-0122 builtins pass full suite
-- **#15 V3 ScriptPurpose** — Conway adds Voting/Proposing constructors
+| # | March gap | Now |
+|---|---|---|
+| 1 | V3 flat decoder accepts trailing bytes | Closed. The flat decoder's strict end check is module 5.1 (verified). `deserialise_script` (5.7) runs the ledger's rules: a remainder after the CBOR bytestring is rejected from PlutusV3 on, and allowed for V1 and V2. |
+| 2 | On-chain cost-model parameters not wired in | Closed on the parameter side: the ledger's `CostModel` (5.8) carries the on-chain parameters with their 1.71 names, and `uplc.ledger_api.machine_parameters_for(..., ledger_params=...)` applies them. The ledger's `CostModel` builds its evaluation context from them with plutus's `mkEvaluationContext` (5.7, uplc #18). |
+| 3 | Duplicate `Data` map keys lost | Closed. Fork #11 replaced uplc's `Data` decoder with `uplc.data_codec`; `PlutusMap` keeps order and duplicate keys (module 5.2, verified). |
+| 4 | secp256k1 length checks missing | Closed: all 49 boundary programs get Haskell's answer (module 5.5b), and since #14 uplc runs the checks in Haskell's order with Haskell's messages. See [plutus gaps](../specs/gaps/plutus.md#plutus-crypto-builtins-go-through-python-bindings-python-secp256k1-pyblst-not-cardano-crypto-class-ffi). |
+| 5 | BLS12-381 an optional dependency | pyblst stays a uplc fork dependency, not a direct vibe-node one. Since #14, which is in the pin, `import uplc` fails if pyblst or libsecp256k1 is missing. See [plutus gaps](../specs/gaps/plutus.md#plutus-the-uplc-pin-before-14-turned-a-missing-crypto-library-into-a-script-failure). |
+| 6 | Builtin availability not enforced per Plutus version | Closed: `deserialise_script` checks builtin availability, constant type sizes and `constr` arity by (language, protocol version), from module 5.3's tables. |
+| 7 | Unknown builtins cost nothing | Closed in the fork in March (uplc #7); costing is now 5.4's. |
+| 8 | V3 `ScriptPurpose` constructors | Open; the Conway script context is module 5.9b. |
+| 9 | Budget exhaustion found by matching a string | Gone with the old bridge (5.8 deleted `plutus/evaluate.py`). Typed evaluation errors are the CEK machine's (#16, module 5.6). |
+| 10 | Only 100 of the conformance cases run | Closed. The fork runs the whole plutus 1.71.0.0 corpus (eval, budget, flat and flat_expected tiers). |
+| 11 | Bitwise builtins (CIP-0122) not checked against the full corpus | Covered by the full corpus in the fork's runner. |
+| 12 | `eval()` defaults to the V3 cost model | Still true of the tooling: `uplc.tools.eval` defaults are not the ledger's machine parameters (an entry in the fork's divergences page). The ledger path takes its parameters from the evaluation context `mk_evaluation_context` builds. |
+| 13 | RIPEMD-160 API correctness | Covered by the corpus's `ripemd_160` cases and the semantics-variant goldens recorded from Haskell's `uplc`. |
+| 14 | `load_network_config` file-extension bug | Closed in the fork in March (uplc #7). |

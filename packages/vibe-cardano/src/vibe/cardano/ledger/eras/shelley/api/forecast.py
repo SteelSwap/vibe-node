@@ -14,6 +14,10 @@ in Haskell and does not change the record.
 Haskell: Cardano.Ledger.Shelley.API.Forecast
 (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/API/Forecast.hs).
 
+``mk_forecast``, ``current_forecast`` and ``forecast_chain_checks`` are filled
+in by plan module 3.11a (the ledger view at the ledger tip); ``future_forecast``
+(TICKF) stays m7.4.24's.
+
 Forward references (not on ``main`` yet; named in annotations only, never imported):
 ``ProtVer``, ``Globals`` (m7.4.0a ``ledger.core.base_types``); ``ChainChecksPParams``
 (Haskell ``Cardano.Ledger.Chain``; defined once, by m7.4.0a, in
@@ -72,19 +76,30 @@ Forecast = BabbageForecast
 def mk_forecast(nes: NewEpochState) -> Forecast:
     """Read the forecast fields from a ``NewEpochState`` (``mkBabbageForecast``).
 
+    ``nesPd`` and the current pparams' ``maxBHSize``, ``maxBBSize`` and
+    ``protocolVersion`` (``curPParamsEpochStateL``).
+
     Haskell: Cardano.Ledger.Babbage.Forecast.mkBabbageForecast
     (vendor/cardano-ledger/eras/babbage/impl/src/Cardano/Ledger/Babbage/Forecast.hs:54-64).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
+
+    pp = cur_pparams_epoch_state(nes.nes_es)
+    return BabbageForecast(
+        bf_pool_distr=nes.nes_pd,
+        bf_max_block_header_size=pp.cpp_max_b_h_size,
+        bf_max_block_body_size=pp.cpp_max_b_b_size,
+        bf_protocol_version=pp.cpp_protocol_version,
+    )
 
 
 def current_forecast(nes: NewEpochState) -> Forecast:
-    """The forecast for the slot of ``nes`` itself.
+    """The forecast for the slot of ``nes`` itself: ``mkForecast`` at ``Current``.
 
     Haskell: Cardano.Ledger.Shelley.API.Forecast.currentForecast
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/API/Forecast.hs:80-82).
     """
-    raise NotImplementedError(_OWNER)
+    return mk_forecast(nes)
 
 
 def future_forecast(globals_: Globals, slot: int, nes: NewEpochState) -> Forecast:
@@ -104,4 +119,10 @@ def forecast_chain_checks(forecast: Forecast) -> ChainChecksPParams:
     Haskell: Cardano.Ledger.Shelley.API.Forecast.forecastChainChecks
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/API/Forecast.hs:103-110).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.eras.shelley.api.validation import ChainChecksPParams
+
+    return ChainChecksPParams(
+        cc_max_b_h_size=forecast.bf_max_block_header_size,
+        cc_max_b_b_size=forecast.bf_max_block_body_size,
+        cc_protocol_version=forecast.bf_protocol_version,
+    )

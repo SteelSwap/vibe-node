@@ -87,7 +87,7 @@ flowchart LR
 | #217 | M7.0.10b (VNODE-545) | Haskell storage-model traces, pass 1: ChainDB `Paths` answers exported from Haskell |
 | #219 | M7.0.4 (VNODE-447) | Golden corpus harness: all 407 vendored Haskell goldens decoded, re-encoded and hash-checked; 21 pass byte-identically, 386 are registered divergences with owners |
 
-Earlier on 2026-12-22 the devnet on 11.2.4 (#180), the memory sampler (#192), the ledger oracle's apply-tx endpoint (#193), the thread supervisor (#177), the libsodium DSIGN port (#179), Conway protocol parameters (#189) and governance types (#190), and the first ImmutableDB and checked-DB modules (#202, #205) also merged. So did the mempool, forge and kernel contracts (#170), the HFC and blockchain-time contracts (#176), `RealPoint` (#184) and its use in the storage contracts (#196), the CLAUDE.md note that conformance testing uses the 11.2.4 oracle toolbox (#188), the day's technology decisions (#194), the Dugite case over raw N2C with the pinned oracle image (#195), the value-type and disk-map benchmarks (#198) and a privacy scrub of their results (#199).
+Earlier on 2026-12-22 the devnet on 11.2.4 (#180), the memory sampler (#192), the ledger oracle's apply-tx endpoint (#193), the thread supervisor (#177), the libsodium DSIGN port (#179), Conway protocol parameters (#189) and governance types (#190), and the first ImmutableDB and checked-DB modules (#202, #205) also merged. So did the mempool, forge and kernel contracts (#170), the HFC and blockchain-time contracts (#176), `RealPoint` (#184) and its use in the storage contracts (#196), the CLAUDE.md note that conformance testing uses the 11.2.4 oracle toolbox (#188), the day's technology decisions (#194), the short-signature case over raw N2C (the 63-byte-signature transaction from [the challenge](../../about/challenge.md)) with the pinned oracle image (#195), the value-type and disk-map benchmarks (#198) and a privacy scrub of their results (#199).
 
 Nothing here turns validation on. Until checkpoint C2 the node still never rejects a block, header or transaction on ledger or header grounds ([plan §4.4](../rework-plan.md)). These modules are libraries and storage under the old live path.
 
@@ -117,7 +117,7 @@ That is the [Cardano Blueprint](https://cardano-scaling.github.io/cardano-bluepr
 
 ### Memory: the 48 h dry run that lasted 16.5 h (EVID-9)
 
-The EVID-9 dry run (VNODE-473) ran the new memory sampler on the devnet: two Haskell 11.2.4 nodes and one vibe node, 10 s samples, 48 h planned. The devnet host overheated and went offline after **16.5 h** (5,924 samples per node, no torn lines, no sample errors). The host has since been repaired.
+The EVID-9 dry run (VNODE-473) ran the new memory sampler on the devnet: two Haskell 11.2.4 nodes and one vibe node, 10 s samples, 48 h planned. The dry run stopped after **16.5 h** when the devnet host became unavailable (5,924 samples per node, no torn lines, no sample errors).
 
 Cgroup `memory.current` in MiB:
 
@@ -210,7 +210,7 @@ The memory dry run gives clean numbers, and it would be easy to quote them as "v
 | Issue | Cause | Fix / status |
 |---|---|---|
 | Two fork PRs (pycardano #12, uplc #12) never reached main | Merged into their stacked base branches after those had merged | Recovery PRs pycardano #13 and uplc #13; retarget stacked PRs before the lower PR merges |
-| 48 h memory dry run ended after 16.5 h | The devnet host overheated and went offline | Host repaired; the 16.5 h run is accepted as the sampler validation; swap fields follow in 0.13 before the first real soak |
+| 48 h memory dry run ended after 16.5 h | The devnet host became unavailable | The 16.5 h run is accepted as the sampler validation; swap fields follow in 0.13 before the first real soak |
 | Peer-sharing address list framed as definite-length | Our encoder differs from Haskell's indefinite list | Found by the CDDL sidecar (#215); filed for M7.7.5 |
 | LocalStateQuery accepts a point with a non-bytes hash | Decoder too lax compared with Haskell's `decodePoint` | Found by #215; filed for M7.8.2 |
 | Haskell's disk CDDLs fail their own goldens at consensus 5.5.0.0 | Four rules drifted from the encoders | Already fixed in ouroboros-consensus 6.0.0.0; the sidecar patches the rules for 5.5.0.0; nothing filed |

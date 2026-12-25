@@ -1409,6 +1409,7 @@ def _run_serve_thread(
                     mempool,
                     async_shutdown,
                     chain_db=chain_db,
+                    peer_sharing=config.peer_sharing,
                 ),
                 name="n2n-server",
             )
@@ -1459,10 +1460,10 @@ def _preimport_modules() -> None:
     try to import the same module simultaneously at startup.
     Pre-importing resolves all lazy imports on the main thread.
     """
+    import vibe.cardano.consensus.protocol.leader  # noqa: F401
     import vibe.cardano.crypto.kes  # noqa: F401
     import vibe.cardano.crypto.vrf  # noqa: F401
     import vibe.cardano.forge.block  # noqa: F401
-    import vibe.cardano.forge.leader  # noqa: F401
     import vibe.cardano.network.blockfetch.codec  # noqa: F401
     import vibe.cardano.network.blockfetch_protocol  # noqa: F401
     import vibe.cardano.network.chainsync  # noqa: F401
@@ -1761,7 +1762,8 @@ def _start_node_threads(config: NodeConfig, components: dict, threads: NodeThrea
     shutdown = threads.shutdown
 
     # Shared TVar: best known peer tip block number.
-    # Written by peer_manager (receive thread), read by forge_loop.
+    # Written by peer_manager (receive thread); the forge loop reads it only
+    # for its initial peer-sync wait (FORGE-6 gate 1, interim).
     from vibe.core.stm import TVar
 
     peer_tip_tvar = TVar(0)
@@ -1829,9 +1831,9 @@ def run_node(config: NodeConfig) -> NoReturn:
     install_sig_term_handler()
     # Every thread the node starts (receive, serve, chain selection, the storage
     # and ledger writers, asyncio's executors) gets a stack deep enough for
-    # legacy_cbor.dumps, whose cbor2 6 encoder recurses on the C stack: the 8 MB
-    # Linux default fails at about 7,000 to 8,000 levels on arm64, and preview carries
-    # metadata 16,053 levels deep. Set before any thread starts.
+    # legacy_cbor.dumps, whose Indefinite* encoders recurse on the C stack: the 8 MB
+    # Linux default holds about 3,800 indefinite levels, fewer than nested Plutus
+    # Data in one transaction can reach. Set before any thread starts.
     from vibe.cardano.serialization import legacy_cbor
 
     legacy_cbor.configure_thread_stack_size()

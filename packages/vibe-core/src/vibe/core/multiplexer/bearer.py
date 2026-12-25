@@ -5,9 +5,15 @@ multiplexer segments (SDUs) over a TCP connection. Each segment is framed
 with an 8-byte header followed by a variable-length payload, as defined in
 the Ouroboros network spec, Section 1.1 "Wire Format".
 
-Haskell reference:
-    Network.Mux.Bearer.Socket (socketAsBearer)
-    Network.Mux.Codec (encodeSDU / decodeSDUHeader)
+Haskell reference (ouroboros-network f4bf3dd0,
+vendor/ouroboros-network/network-mux/src/Network/Mux/):
+    Bearer/Socket.hs ``socketAsBearer``: ``read`` decodes each header with
+    ``decodeSDUHeader`` and throws its ``SDUDecodeError``; ``writeMany``
+    (``writeSocketMany``) stamps every SDU of a batch with one timestamp,
+    the low 32 bits of the monotonic clock in microseconds
+    (``timestampMicrosecondsLow32Bits``, Time.hs:28-30), and sends them in one
+    call.
+    Codec.hs ``encodeSDU`` / ``decodeSDUHeader``.
 
 Spec reference:
     Ouroboros network spec, Chapter 1 "Multiplexing mini-protocols",
@@ -17,20 +23,23 @@ Spec reference:
 from __future__ import annotations
 
 import asyncio
-import struct
+import time
 
 from vibe.core.multiplexer.segment import (
     SEGMENT_HEADER_SIZE,
     MuxSegment,
+    decode_sdu_header,
     encode_segment,
 )
 
-# struct format for the header — mirrors segment.py's _HEADER_FMT
-_HEADER_STRUCT = struct.Struct("!IHH")
 
-# Bit 15 distinguishes initiator (0) from responder (1).
-_MODE_BIT: int = 0x8000
-_PROTOCOL_MASK: int = 0x7FFF
+def timestamp_now() -> int:
+    """The low 32 bits of the monotonic clock in microseconds.
+
+    Haskell: ``timestampMicrosecondsLow32Bits`` (Time.hs:28-30) of
+    ``getMonotonicTime``, taken once per write (Bearer/Socket.hs).
+    """
+    return int(time.monotonic() * 1_000_000) & 0xFFFFFFFF
 
 
 class BearerError(Exception):
@@ -54,7 +63,7 @@ class Bearer:
     Haskell reference: Network.Mux.Bearer.Socket.socketAsBearer
     """
 
-    __slots__ = ("_reader", "_writer", "_closed")
+    __slots__ = ("_reader", "_writer", "_closed", "_transport_closed")
 
     def __init__(
         self,
@@ -64,6 +73,7 @@ class Bearer:
         self._reader = reader
         self._writer = writer
         self._closed = False
+        self._transport_closed = False
 
     @property
     def is_closed(self) -> bool:
@@ -83,7 +93,8 @@ class Bearer:
             BearerClosedError: If the bearer is already closed.
             ConnectionError: On broken pipe or connection reset.
             asyncio.IncompleteReadError: On unexpected disconnect mid-read.
-            ValueError: On malformed segment header (e.g. impossible field values).
+            SDUDecodeError: On a header that does not decode, a zero payload
+                length included (``decodeSDUHeader``, Codec.hs:75-83).
         """
         if self._closed:
             raise BearerClosedError("bearer is closed")
@@ -102,24 +113,18 @@ class Bearer:
             self._closed = True
             raise ConnectionError(str(exc)) from exc
 
-        # Parse header fields.
-        timestamp, proto_word, payload_len = _HEADER_STRUCT.unpack(header)
-
-        is_initiator = (proto_word & _MODE_BIT) == 0
-        protocol_id = proto_word & _PROTOCOL_MASK
+        # Parse header fields; a zero length is "short SDU" (Codec.hs:75-83).
+        timestamp, protocol_id, is_initiator, payload_len = decode_sdu_header(header)
 
         # Read exact payload bytes.
-        if payload_len > 0:
-            try:
-                payload = await self._reader.readexactly(payload_len)
-            except asyncio.IncompleteReadError:
-                self._closed = True
-                raise
-            except (ConnectionError, OSError) as exc:
-                self._closed = True
-                raise ConnectionError(str(exc)) from exc
-        else:
-            payload = b""
+        try:
+            payload = await self._reader.readexactly(payload_len)
+        except asyncio.IncompleteReadError:
+            self._closed = True
+            raise
+        except (ConnectionError, OSError) as exc:
+            self._closed = True
+            raise ConnectionError(str(exc)) from exc
 
         return MuxSegment(
             timestamp=timestamp,
@@ -146,10 +151,34 @@ class Bearer:
 
         try:
             self._writer.write(wire)
-            # Drain immediately so the bytes reach the peer. The mux
-            # sender uses buffer_segment() + flush() for batching,
-            # but write_segment is the public API used by direct
+            # Drain immediately so the bytes reach the peer. The muxer
+            # uses write_many() per batch; write_segment is for direct
             # callers (integration tests, raw protocol usage).
+            await self._writer.drain()
+        except (ConnectionError, OSError) as exc:
+            self._closed = True
+            raise ConnectionError(str(exc)) from exc
+
+    async def write_many(self, segments: list[MuxSegment]) -> None:
+        """Write a batch of SDUs in one call, all stamped with one timestamp.
+
+        Haskell: ``writeSocketMany`` (Bearer/Socket.hs): one
+        ``getMonotonicTime``, ``setTimestamp`` on every SDU, one ``sendMany``.
+        The muxer calls this once per batch (Egress.hs:218).
+
+        Raises:
+            BearerClosedError: If the bearer is already closed.
+            ConnectionError: On broken pipe or connection reset.
+        """
+        if self._closed:
+            raise BearerClosedError("bearer is closed")
+        ts = timestamp_now()
+        wire = b"".join(
+            encode_segment(MuxSegment(ts, s.protocol_id, s.is_initiator, s.payload))
+            for s in segments
+        )
+        try:
+            self._writer.write(wire)
             await self._writer.drain()
         except (ConnectionError, OSError) as exc:
             self._closed = True
@@ -159,8 +188,8 @@ class Bearer:
         """Buffer a segment without flushing to the socket.
 
         Call flush() after buffering one or more segments to send them
-        all in a single syscall. Used by the mux sender to batch writes
-        across a round-robin pass.
+        all in a single syscall. For direct callers; the muxer uses
+        :meth:`write_many`.
 
         Raises:
             BearerClosedError: If the bearer is already closed.
@@ -188,11 +217,15 @@ class Bearer:
     async def close(self) -> None:
         """Close the underlying transport.
 
-        Safe to call multiple times — subsequent calls are no-ops.
+        Safe to call multiple times — subsequent calls are no-ops. A bearer
+        that already failed (the peer closed, a reset) still closes its
+        transport here: ``is_closed`` only means no more I/O, so the socket
+        is released once, by the first ``close``.
         """
-        if self._closed:
-            return
         self._closed = True
+        if self._transport_closed:
+            return
+        self._transport_closed = True
         try:
             self._writer.close()
             await self._writer.wait_closed()

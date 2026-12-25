@@ -15,8 +15,12 @@ Per era the Praos functions of the Praos/header lane are called
 m7.3.0a).
 
 Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.13
-(m7.3.13-hfc-apply-ext-ledger). Header validation goes live only through
-plan modules 6.9 and 7.13 (§4.4).
+in parts: ``update``/``reupdate`` (the header-era match, ``WrongEra``, and the
+matched era's Praos call) by 3.13a (m7.3.13a-hfc-wrong-era); ``tick`` by
+3.13b. The matched era's ``updateChainDepState`` is Praos's (its checks are
+plan module 3.9's); the TPraos eras are DEFER-LOW (plan module 3.18) and
+Byron's PBFT is DEFER-LOW. Header validation goes live only through plan
+modules 6.9 and 7.13 (§4.4).
 """
 
 from __future__ import annotations
@@ -24,17 +28,32 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    DIJKSTRA_ERA_INDEX,
+    ByronBlockNotSupported,
+    CardanoEra,
+    UnsupportedEra,
+    era_name,
+)
 from vibe.cardano.consensus.hardfork.combinator.state import (
+    Current,
     HardForkChainDepState,
     HardForkState,
     TransitionInfo,
+    match_era,
 )
 from vibe.cardano.consensus.hardfork.history.epoch_info import EpochInfo
 from vibe.cardano.consensus.hardfork.history.summary import Shape
 from vibe.cardano.consensus.ledger.query import MismatchEraInfo
+from vibe.cardano.consensus.protocol import praos
 from vibe.cardano.consensus.protocol.praos import HeaderView as ValidateView
-from vibe.cardano.consensus.protocol.praos import PraosLedgerView, TickedPraosState
+from vibe.cardano.consensus.protocol.praos import (
+    PraosConfig,
+    PraosLedgerView,
+    PraosState,
+    PraosValidationErr,
+    TickedPraosState,
+)
 
 __haskell_api__ = "Ouroboros.Consensus.HardFork.Combinator.Protocol"
 
@@ -141,6 +160,42 @@ def tick(
     raise NotImplementedError("tick lands in m7.3.13-hfc-apply-ext-ledger")
 
 
+_PRAOS_ERAS = frozenset({CardanoEra.BABBAGE, CardanoEra.CONWAY})
+
+
+def _complete_consensus_config(era: CardanoEra, partial_cfg: Any, ei: EpochInfo) -> PraosConfig:
+    """``completeConsensusConfig' ei`` of a Praos era: ``PraosConfig praosParams ei``.
+
+    Haskell: ``HasPartialConsensusConfig (Praos c)`` (ouroboros-consensus-cardano
+    Shelley/ShelleyHFC.hs:258-263). The TPraos eras (Shelley..Alonzo) are
+    DEFER-LOW (plan module 3.18); Byron's PBFT is DEFER-LOW. Dijkstra is a
+    Praos era in Haskell but is the upgrade track here: :class:`UnsupportedEra`.
+    """
+    if era in _PRAOS_ERAS:
+        return PraosConfig(partial_cfg, ei)
+    if era == DIJKSTRA_ERA_INDEX:
+        raise UnsupportedEra("Dijkstra")
+    if era == CardanoEra.BYRON:
+        raise ByronBlockNotSupported("header (PBFT updateChainDepState)")
+    raise NotImplementedError(
+        f"TPraos {era.name} updateChainDepState lands in m7.3.18-tpraos-validation"
+    )
+
+
+def _wrong_era(view_era: CardanoEra, st: TickedHardForkChainDepState) -> MismatchEraInfo | None:
+    """``State.match view chainDepState``: the header's era against the ticked state's.
+
+    The ledger side is ``LedgerEraInfo . chainDepStateInfo . currentState``: the
+    current era's ``singleEraName`` (Protocol.hs:419-423).
+    """
+    return match_era(int(view_era), st.per_era)
+
+
+def _with_current(st: TickedHardForkChainDepState, new: PraosState) -> HardForkChainDepState:
+    cur = st.per_era.current
+    return HardForkState(st.per_era.past, Current(cur.current_start, new))
+
+
 def update(
     cfg: HardForkConsensusConfig,
     view: tuple[CardanoEra, ValidateView],
@@ -150,12 +205,28 @@ def update(
     """``updateChainDepState``: validate a header's protocol fields in its era.
 
     ``view`` is the header's era and its validate view (``OneEraValidateView``).
-    Raises :class:`HardForkValidationErrWrongEra` on an era mismatch and
-    :class:`HardForkValidationErrFromEra` when the era's protocol rejects.
+    A header from another era than the ticked state's current one raises
+    :class:`HardForkValidationErrWrongEra` (the header's era first, the
+    state's second) before any era code runs. In the matched era the era's
+    ``updateChainDepState`` runs with ``completeConsensusConfig'`` of its
+    partial config and the ticked state's ``EpochInfo``; a
+    :class:`~vibe.cardano.consensus.protocol.praos.PraosValidationErr` becomes
+    :class:`HardForkValidationErrFromEra` (``injectValidationErr``).
 
-    Haskell: ``update`` and ``updateEra`` (Protocol.hs:319-370).
+    Haskell: ``update`` (Protocol.hs:319-346) and ``updateEra`` (Protocol.hs:348-370).
     """
-    raise NotImplementedError("update lands in m7.3.13-hfc-apply-ext-ledger")
+    view_era, era_view = view
+    mismatch = _wrong_era(view_era, st)
+    if mismatch is not None:
+        raise HardForkValidationErrWrongEra(mismatch)
+    era_cfg = _complete_consensus_config(view_era, cfg.per_era[view_era], st.epoch_info)
+    try:
+        new = praos.update_chain_dep_state(
+            era_cfg, era_view, slot, st.per_era.current.current_state
+        )
+    except PraosValidationErr as e:
+        raise HardForkValidationErrFromEra(view_era, e) from e
+    return _with_current(st, new)
 
 
 def reupdate(
@@ -166,6 +237,21 @@ def reupdate(
 ) -> HardForkChainDepState:
     """``reupdateChainDepState``: re-apply a header known valid; never raises a verdict.
 
-    Haskell: ``reupdate`` and ``reupdateEra`` (Protocol.hs:372-413).
+    A header from another era is a bug: Haskell calls ``error (show
+    (HardForkValidationErrWrongEra ...))``, raised here as ``RuntimeError``
+    with that error as its cause. In the matched era the era's
+    ``reupdateChainDepState`` runs as in :func:`update`.
+
+    Haskell: ``reupdate`` (Protocol.hs:372-398) and ``reupdateEra`` (Protocol.hs:400-413).
     """
-    raise NotImplementedError("reupdate lands in m7.3.13-hfc-apply-ext-ledger")
+    view_era, era_view = view
+    mismatch = _wrong_era(view_era, st)
+    if mismatch is not None:
+        err = HardForkValidationErrWrongEra(mismatch)
+        raise RuntimeError(
+            f"reupdate: header of {era_name(int(view_era))} on a "
+            f"{mismatch.ledger_era.single_era_name} chain-dep state: {err}"
+        ) from err
+    era_cfg = _complete_consensus_config(view_era, cfg.per_era[view_era], st.epoch_info)
+    new = praos.reupdate_chain_dep_state(era_cfg, era_view, slot, st.per_era.current.current_state)
+    return _with_current(st, new)

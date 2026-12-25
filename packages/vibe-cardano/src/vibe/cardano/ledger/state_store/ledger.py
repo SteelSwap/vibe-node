@@ -67,14 +67,18 @@ def flush_ledger_state(store: StateStore, nes: Any, label: bytes) -> None:
     over rows of an older version, so it raises ``TypeError`` (as does a view of another
     store). A delegator set may be any ``Set`` (rewritten in full). Pools absent from
     ``nes`` lose their delegator rows. Afterwards versions older than ``nes`` (and forks
-    below it) raise ``StaleVersionError``.
+    below it) raise ``StaleVersionError``. The frozen groups ``nes`` refers to (its
+    stake snapshots and DRep pulser tables) become the anchor's, and groups no live
+    version refers to are dropped, in the same transaction.
     """
+    from vibe.cardano.ledger.state_store.snapshots import ledger_state_groups
+
     maps, sets = ledger_state_store_parts(nes)
     views = [m for m in maps if isinstance(m, SqliteStateMap)]
     if len(views) != len(maps):
         bad = next(m for m in maps if not isinstance(m, SqliteStateMap))
         raise TypeError(f"flush_ledger_state: a {type(bad).__name__} is not in the store")
-    store.flush(views, sets, label=label)
+    store.flush(views, sets, label=label, groups=ledger_state_groups(nes))
 
 
 def active_stake(accounts: Any, stake: Any) -> Iterator[tuple[Any, int, bytes]] | None:
