@@ -17,9 +17,14 @@ contract of this system):
 - ``STM m a`` that only reads (``getCurrentChain``, ``getTipPoint``): a plain
   method that returns a consistent snapshot and never blocks.
 - ``STM m a`` that waits (``blockProcessed``) and every ``m a``
-  (``addBlockAsync``, ``stream``): an ``async`` method.
-- A continuation-passing bracket (``withReadOnlyForkerAtPoint``): an async
-  context manager.
+  (``addBlockAsync``, ``stream``): an ``async`` method, except the fields that
+  only open or read LedgerDB forkers (``allocInRegistryReadOnlyForkerAtPoint``,
+  ``openReadOnlyForkerAtPoint``, ``withReadOnlyForkerAtPoint``,
+  ``getStatistics``): the LedgerDB is synchronous and thread-safe (decision
+  C2, 2026-12-22), so they are plain methods, and async callers use
+  ``asyncio.to_thread`` for the reads.
+- A continuation-passing bracket (``withReadOnlyForkerAtPoint``): a
+  ``contextlib`` context manager.
 
 ``Blk`` and ``Hdr`` stand for ``blk`` and ``Header blk``; ``HeaderHash blk``
 is ``bytes``.
@@ -33,7 +38,7 @@ Implementation: plan modules 6.5 (followers, iterators), 6.6 (ChainSel,
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol
@@ -391,16 +396,21 @@ class ChainDB[Blk, Hdr](Protocol):
         """
         ...
 
-    async def alloc_in_registry_read_only_forker_at_point(
+    def alloc_in_registry_read_only_forker_at_point(
         self, target: Target, registry: ResourceRegistry
     ) -> GetForkerError | tuple[ResourceKey, ReadOnlyForker[ExtLedgerState]]:
         """Open a read-only forker at ``target``, owned by ``registry`` (LocalStateQuery).
+
+        On ``PointNotOnChain``/``PointTooOld`` the registry key is released at
+        once and the error returned. Call it on the registry's owner thread
+        (the LocalStateQuery loop): opening is a read lock plus an O(1)
+        duplicate, never I/O.
 
         Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.allocInRegistryReadOnlyForkerAtPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:261-269).
         """
         ...
 
-    async def open_read_only_forker_at_point(
+    def open_read_only_forker_at_point(
         self, target: Target
     ) -> GetForkerError | ReadOnlyForker[ExtLedgerState]:
         """Open an untracked read-only forker at ``target`` (mempool).
@@ -411,7 +421,7 @@ class ChainDB[Blk, Hdr](Protocol):
 
     def with_read_only_forker_at_point(
         self, target: Target
-    ) -> AbstractAsyncContextManager[GetForkerError | ReadOnlyForker[ExtLedgerState]]:
+    ) -> AbstractContextManager[GetForkerError | ReadOnlyForker[ExtLedgerState]]:
         """Run a block with a read-only forker at ``target``, closed on exit (forging).
 
         Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.withReadOnlyForkerAtPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:278-286).
@@ -512,7 +522,7 @@ class ChainDB[Blk, Hdr](Protocol):
         """
         ...
 
-    async def get_statistics(self) -> Statistics:
+    def get_statistics(self) -> Statistics:
         """LedgerDB statistics (number of table entries).
 
         Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getStatistics`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:451-453).

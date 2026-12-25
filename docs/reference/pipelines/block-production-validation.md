@@ -366,8 +366,15 @@ consensus fields of the header in this order, stopping at the first failure
    `consensus.shelley.integrity.verify_header_integrity`, m7.3.8b): the body
    re-serialised at its own protocol major (`getSignableRepresentation`), at
    evolution `slot div slotsPerKESPeriod - ocertKESPeriod` (0 if negative).
-   The ImmutableDB and VolatileDB use it, with `blockMatchesHeader`
-   (m7.3.8c), as `verifyBlockIntegrity`.
+   The ImmutableDB and VolatileDB use it, with `blockMatchesHeader`, as
+   `verifyBlockIntegrity` (`Shelley/Ledger/Integrity.hs:15-22`; ported as
+   `consensus.shelley.integrity.verify_block_integrity`, m7.3.8c): the KES
+   check first, then the hash of the body's original segment bytes
+   (`hashBlockBody`, m7.1.12a) against the header's `hbBodyHash`
+   (`blockMatchesHeader`, `Shelley/Ledger/Block.hs:218-223`). The same KES
+   check of a TPraos header (Shelley to Alonzo,
+   `Shelley/Protocol/TPraos.hs:79-98`) signs the TPraos body. Nothing on a
+   live path calls it yet: the storage modules (M7.2.2, M7.2.7) wire it.
 4. **Opcert counter** — the last counter seen for the issuer, or 0 for a pool
    in the stake distribution, else `NoCounterForKeyHashOCERT`; then
    `m <= n` (`CounterTooSmallOCERT m n`) and `n <= m + 1`, a `Word64` sum
@@ -430,8 +437,55 @@ flowchart LR
     A["fetched block"] --> B["decode body"]
     B --> C["ChainDB.add_block"]
     C --> D["ledger apply (state only, no rules)"]
-    B -. "m7.6.9 cutover" .-> E["tick → header → applyBlockEither (BBODY)"]
+    B -. "m7.6.9 cutover" .-> E["tick → applyBlockEither (BBODY) → validateHeader"]
 ```
+
+### 5d. The Whole Block: `tickThenApply`
+
+ChainSel and the LedgerDB apply a block to an `ExtLedgerState` (the hard fork
+ledger state, the `HeaderState` and the `PerasState`) in one call. The order
+is Haskell's `applyHelper`, and it decides which error a doubly-bad block
+reports:
+
+1. **Tick** (`applyChainTickLedgerResult` of `ExtLedgerState`): the HFC ledger
+   first crosses every era boundary at or before the block's slot
+   (`extendToSlot`) and ticks the current era (`TICK`); the **ledger view** is
+   `protocolLedgerView` of that *ticked* state; the `HeaderState` is ticked
+   with it (the HFC `tick` aligns the protocol telescope with the view's,
+   then Praos rotates the nonces on a new epoch). The Peras state is kept: the
+   resolver tick is disabled in 11.2.4.
+2. **Ledger rules** (`applyBlockLedgerResult`): a block from another era is
+   `HardForkLedgerErrorWrongEra`; otherwise the era's `BBODY`. Any failure is
+   `ExtValidationErrorLedger`, and **the header is not looked at**.
+3. **Header** (`validateHeader`, sections 5a and 5b): only for a block the
+   ledger accepts; a failure is `ExtValidationErrorHeader`.
+4. **Peras** (`extractAndValidatePerasCertFromBlock`): no 11.2.4 block carries
+   a certificate, so nothing changes.
+
+`tickThenReapply` (a block already validated once, for example on a LedgerDB
+replay) runs the same tick, then the ledger's reapply and `revalidateHeader`,
+which never fail.
+
+```mermaid
+flowchart LR
+    S[ExtLedgerState] --> T["tick: extendToSlot, TICK,<br/>ledger view, tick HeaderState"]
+    T --> L{"ledger: era match,<br/>then BBODY"}
+    L -- fail --> EL[ExtValidationErrorLedger]
+    L -- ok --> H{"validateHeader:<br/>envelope, then Praos"}
+    H -- fail --> EH[ExtValidationErrorHeader]
+    H -- ok --> N[new ExtLedgerState]
+```
+
+**Haskell source:** `Ouroboros.Consensus.Ledger.Extended` (`Extended.hs:216-405`),
+`tickThenApply`/`tickThenReapply` (`Ledger/Abstract.hs:202-262`), the HFC
+`applyChainTickLedgerResult`/`protocolLedgerView` (`HardFork/Combinator/Ledger.hs:168-238, 448-473`)
+and `tick` (`HardFork/Combinator/Protocol.hs:198-240`). vibe-node:
+`vibe.cardano.consensus.ledger.extended` (`tick_then_apply`,
+`tick_then_reapply`; module 3.13b) as a library: no call site uses it until
+the m7.6.9 cutover, and no era ledger is registered until m7.4.25 (tests run
+it with a reapply-only placeholder). Checked by replaying real preview
+headers with `tick_then_reapply` to the `PraosState` a Haskell node wrote,
+across an epoch boundary (`tests/consensus/test_ext_ledger_tick_apply.py`).
 
 ---
 
