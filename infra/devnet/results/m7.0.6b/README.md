@@ -439,3 +439,54 @@ What it shows:
    `d29f31f220aef7f3` before the run and again after both teardowns (read
    on the host afterwards, read-only). Inside the run the digest differed
    while the run's anonymous volume (a 64-hex name) was on the host.
+
+## Follow-ups part 4: the sweep by compose project label
+
+Plane VNODE-642, the last item of part 4 (Elder's decisions of 2026-12-24:
+the label sweep, `<project>-<suffix>` sub-projects as the run's own, the
+sweep's changes in both slots, and the documented limits; README, "The
+sweep by compose project label" and "What the wrapper keeps, and its
+limits"). The Docker-free tests came first
+(`tests/conformance/devnet_lock/test_label_sweep.py`: 11 of its 12 teardown
+cases failed against the previous `host-run.sh`, and the 4 refusal cases of
+`compose run -v` against the previous wrapper).
+
+Run on the devnet host on 2026-12-25 (UTC), through `infra/devnet/devnet-run`
+only, from commit `28730dec3c90`, with both locks free, all four `HOLDER`
+and `QUEUE` files empty and no `vibe-dev*` container, volume or network on
+the host at the start (docker 28.1.1, compose 2.35.1 there). All three runs
+were keyless and started no node; the only containers were `sleep`s on the
+init image. Excerpts as above (`<session>`, `$VIBE_DEVNET_DIR`,
+`$VIBE_DEVNET_REAL_DOCKER`; `<project>` and `<tag>` are the run's project and
+the script's `free-ls-<pid>` or `free-ll-<pid>`, names without the run's
+prefix).
+
+| # | Time (UTC) | Run | Slot | File | Result |
+|---|---|---|---|---|---|
+| 1 | 03:03:23 to 03:04:27 | a container `<project>-keep`, a volume `<tag>-v` labelled with the run's project and a network `<tag>-n` labelled with its sub-project `<project>-p`; their digest, then the same after run 2 | long | `run-fu4l-long.log` | the digest of its three objects was `5195e51ca0fc819b` before and after run 2, the container `running` with 0 restarts; after run 2 no `free-ls-*` object, no object labelled `vibe-devshort-*` and no `vibe-devshort-*` name; its own teardown printed `removed by the run's compose project label: 2 object(s)` (the volume and the sub-project's network; the container went by name) and the same `79 untagged vibe-devnet-* images ... (not pruned)` split as part 3's runs; exit 0 |
+| 2 | 03:04:05 to 03:04:27 | through the wrapper: `compose up` of a compose file with `container_name:`, a volume `name:` and a network `name:` (all `<tag>-...`), as the run's project and as the sub-project `<project>-sub`, and a `compose run -d` one-off of the sub-project; through the real docker: a volume labelled with the run's project and a network labelled with the sub-project; the label of compose's anonymous volume | short | `run-fu4l-short.log` | every command exited 0; before the teardown the run had 1 container, 3 volumes and 3 networks without its prefix; the teardown printed `removed by the run's compose project label: 7 object(s)`, exactly those; compose's anonymous volume carried no project label (so the script removed its container with `-v`); exit 0 |
+| 3 | 03:05:05 to 03:05:14 | read-only: the same outside digest as run 2's, and counts | short | `run-fu4l-check.log` | no `free-ll-*` or `free-ls-*` object, no `vibe-dev*` name other than its own run's and no object labelled `vibe-dev*` on the host; the digest of everything outside the runs `b74079a16e0601a5`, as before run 2; exit 0 |
+
+What it shows:
+
+1. **The label sweep removes what the name sweep missed**: a compose
+   file's `container_name:` and volume and network `name:`, under the run's
+   project and under a sub-project, and objects stamped with the label
+   through the real docker (7 objects in the short run, 2 in the long one),
+   and the long slot's sweep works the same way on its own project. docker
+   28.1.1 renders `{{json (.Label "com.docker.compose.project")}}` in `ps`,
+   `volume ls` and `network ls` and filters on the label's presence.
+2. **It touches nothing else.** The long run's labelled objects, with free
+   names, stayed through the short teardown (the digest), and the short
+   run's were gone before the long teardown. The digest of every container,
+   volume and network outside the runs was the same before run 2 and after
+   both teardowns. Inside run 2 it differed (`93b8f74f1948a465`) while the
+   sub-project's two anonymous volumes (64-hex names, unlabelled) were on
+   the host; the teardown removed them with their containers (`rm -f -v`).
+3. **Compose's anonymous volumes carry no project label** (compose 2.35.1),
+   so `compose rm` or `compose down` without `-v` by the run itself would
+   still leave one that neither sweep finds: the `compose rm -v` limit stays
+   (Elder, 2026-12-24).
+4. **Nothing was left behind**: no `vibe-dev*` container, volume or network
+   and no `free-*` object after the three runs, and both slots' `HOLDER`
+   and `QUEUE` files empty.

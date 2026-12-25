@@ -165,7 +165,11 @@ it takes the run's project from a variable of its own,
 `--exclusive` takes
 both slots, long first, for runs whose numbers must be quiet, such as memory
 soaks and benchmarks. Each slot sweeps and tears down only its own resources
-(`vibe-devnet-*` for the long slot, `vibe-devshort-*` for the short one). A
+(`vibe-devnet-*` for the long slot, `vibe-devshort-*` for the short one), and
+each run's teardown also removes the containers, networks and volumes
+labelled with its own compose project or a `<project>-<suffix>` sub-project,
+whatever their names (read with docker's label filter, never by name; never
+another project's or an unlabelled object, never a prune). A
 long run labels the vibe-node, test and init images it builds with the
 shipped commit and tags them `<repo>:<commit12>` too (the 5 newest such tags
 per image are kept; the init image keeps `vibe-devnet-init:11.2.4` as well),

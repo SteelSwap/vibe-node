@@ -1,0 +1,33 @@
+$ devnet-run --slot short --purpose "m7.0.6b follow-ups 4 label sweep: compose name:, container_name:, a sub-project, a one-off, stamped labels" --duration 5m --no-wait -- bash -c "<script: a digest of every container, volume and network outside the two runs (no vibe-devshort-, vibe-devnet-, free-ls- or free-ll- in its name or label), before and after; writes ls.yml, one service holder on the init image (a sleep) with container_name: <tag>-<x>-c, a named volume (name: <tag>-<x>-v) and an anonymous one (/anon), and a network (name: <tag>-<x>-n); through the wrapper: compose up of it as the run's project (x=a) and as the sub-project <project>-sub (x=s), compose run -d of the sub-project (a one-off); through the real docker: volume create <tag>-stamp-v labelled with the run's project, network create <tag>-stamp-n labelled with the sub-project; the label of compose's anonymous volume of <tag>-a-c, then compose rm of that container (with -v unless the anonymous volume carries the project label, so nothing outlives the run); the count of the run's objects without its prefix>"
+# devnet-run started 03:04:05Z (the time in the project's name)
+devnet-run: project vibe-devshort-<session>-20261225t030405-5f52, short slot, profile conway, commit 28730dec3c90
+devnet short-slot lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@28730dec3c90 purpose="m7.0.6b follow-ups 4 label sweep: compose name:, container_name:, a sub-project, a one-off, stamped labels" start=2026-12-25T03:04:13Z duration=5m slot=short project=vibe-devshort-<session>-20261225t030405-5f52
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:453344268989 revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit 28730dec3c90)
+devnet-run: vibe-devnet-tests:local = sha256:2bddaa87046f revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit 28730dec3c90)
+devnet-run: short slot: limit 900s (KILL 30s after TERM); images already on the host only
+== short command start 03:04:13Z
+short: VIBE_SHORT_SLOT_PROJECT is the run's project: yes
+before: outside-digest b74079a16e0601a5
+-- through the wrapper: compose name: and container_name:, the run's project and a sub-project
+env LS_NAME=<tag>-a docker compose -f ls.yml -p <project> up -d holder -> exit 0
+env LS_NAME=<tag>-s docker compose -f ls.yml -p <project>-sub up -d holder -> exit 0
+-- a compose one-off of the sub-project
+env LS_NAME=<tag>-s docker compose -f ls.yml -p <project>-sub run -d holder -> exit 0
+-- stamped through the real docker with the run's label
+"$VIBE_DEVNET_REAL_DOCKER" volume create --label com.docker.compose.project=<project> <tag>-stamp-v -> exit 0
+"$VIBE_DEVNET_REAL_DOCKER" network create --label com.docker.compose.project=<project>-sub <tag>-stamp-n -> exit 0
+-- compose's anonymous volume of <tag>-a-c, then compose rm without -v
+short: anonymous volume a6d21d802b68... label: none
+# (unlabelled, so the script removed the container with -v instead: compose rm without -v would have left this volume, which neither sweep finds; the compose rm -v limit stays)
+env LS_NAME=<tag>-a docker compose -f ls.yml -p <project> rm -s -f -v holder -> exit 0
+short: anonymous volume after compose rm: gone
+-- the run's own objects before the teardown (by label, the run's project or a sub-project)
+# (the script printed no list here: its format named {{.Name}}, which is not a docker ps field, so the list failed; the count on the next line stands for it)
+short: names without the run's prefix: containers 1, volumes 3, networks 3
+after: outside-digest 93b8f74f1948a465
+== short command end 03:04:25Z
+devnet-run: tearing down vibe-devshort-<session>-20261225t030405-5f52 (exit 0)
+devnet-run: removed by the run's compose project label: 7 object(s) (containers, networks, volumes)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/short/logs/vibe-devshort-<session>-20261225t030405-5f52.log
+exit 0
