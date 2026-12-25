@@ -1,0 +1,17 @@
+module = "m7.4.10"
+vnode = "VNODE-513"
+state = "verified"
+closes = ["EPOCH-20"]
+summary = "Conway DELEG (eras/conway/rules/deleg.py: conwayDelegTransition, processDelegation, processDelegationInternal, Conway Rules/Deleg.hs:182-380 at cardano-ledger 8af7a3a9) and Shelley POOL (eras/shelley/rules/pool.py: poolTransition, Shelley Rules/Pool.hs:208-324) as STS rules over M7.4.4's CertState and accounts, M7.4.1's gates and M7.4.2's PParams, judging the typed certificates of eras/conway/tx_cert.py. Their predicate failures are in Haskell constructor order with Haskell's CBOR: eight ConwayDelegPredFailure, Shelley's AccountAlreadyRegistered and six ShelleyPoolPredFailure. The deposit and refund checks follow hardforkConwayDELEGIncorrectDepositsAndRefunds (IncorrectDepositDELEG at PV 10, DepositIncorrectDELEG/RefundIncorrectDELEG with a Mismatch from PV 11). VRF-key uniqueness follows hardforkConwayDisallowDuplicatedVRFKeys, the metadata-hash size restrictPoolMetadataHash (new gate). The bootstrap-phase DRep check and the PV 9 stale reverse delegation are kept. Every delegator-set change is one set_with_delta point update, as Haskell's Set.insert/Set.delete (Deleg.hs:346, 368; unDelegReDelegStakePool/unDelegReDelegDRep at :280-281, 347, 373). The golden test fails if a store-backed delegator set is rewritten whole. Checked against Haskell: 54 certificate transactions at PV 10 and PV 11 (108 cases) through the 11.2.4 ledger oracle's applyTx give the same verdicts, post-state CertState bytes and ApplyTxError bytes. They cover wrong deposits, refund mismatches, delegation to an unregistered pool or DRep, duplicate VRF keys and every POOL failure, and are frozen as offline vectors with a --check generator. The Imp transcriptions are Conway DelegSpec (16 of 20 cases), Shelley DelegSpec (11 of 11) and Shelley PoolSpec (23 of 25). Babbage PoolSpec's one case is a reward test, M7.4.15's. The test tooling hand-encodes certificates (decoder: M7.1.9) and stands in for CERTS/CERT (M7.4.11) and LEDGER/MEMPOOL (M7.4.21). Nothing is wired into the live path (M7.4.26). Cleanup: the strict certificate path of ledger/shelley_delegation.py, the flat DRep and vote-delegation handlers of ledger/conway.py, and their tests are deleted; no live-path module imported them. DelegationState, promote_future_pools and the hash helpers stay for M7.4.26, ShelleyProtocolParams for M7.4.21. EPOCH-M1 is credited in part (DELEG and POOL now reject what Haskell rejects); its CERTS half (Certs.hs:219-225) and the live verdict are M7.4.11's and M7.4.26's."
+
+[[evidence]]
+label = "DELEG/POOL ledger-oracle vectors at PV 10 and 11, and the offline comparison (tests/conformance/test_deleg_pool_matches_haskell.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.4.10-deleg-pool/tests/conformance/test_deleg_pool_matches_haskell.py"
+
+[[evidence]]
+label = "Vector generator with --check against the pinned 11.2.4 ledger oracle (vibe.tools.oracle.deleg_pool_vectors)"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.4.10-deleg-pool/packages/vibe-tools/src/vibe/tools/oracle/deleg_pool_vectors.py"
+
+[[evidence]]
+label = "Imp DelegSpec (Conway, Shelley) and PoolSpec (Shelley) transcriptions (packages/vibe-cardano/tests/ledger/eras/)"
+url = "https://github.com/SteelSwap/vibe-node/tree/m7.4.10-deleg-pool/packages/vibe-cardano/tests/ledger/eras"

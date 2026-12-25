@@ -4,10 +4,14 @@ Tests are organized to mirror the Haskell ledger test suite structure:
 
 1. Shelley UTxO rules: input existence, value conservation, fee, TTL, min UTxO
 2. Fee validation: min_fee calculation, fee-too-small rejection
-3. Certificate processing: stake reg/dereg, delegation, pool reg/retirement (strict mode)
 4. Allegra/Mary multi-asset: validity intervals, mint/burn, policy ID
 5. Timelock evaluation: RequireTimeAfter, RequireTimeBefore, AllOf, AnyOf, MOfN
-6. Conway governance: proposal validation, voting procedures, DRep lifecycle
+6. Conway governance: proposal validation, voting procedures
+
+The certificate classes (strict DELEG/POOL, DRep lifecycle, vote delegation) were
+deleted with the strict certificate path in m7.4.10: DELEG and POOL are
+eras/conway/rules/deleg.py and eras/shelley/rules/pool.py, tested against the Imp
+specs and the ledger oracle; DRep certificates are GOVCERT's (m7.4.11).
 
 Each test class maps to a specific Haskell predicate failure or transition rule,
 cited by spec reference and Haskell module.
@@ -20,14 +24,11 @@ Spec references:
 
 Haskell references:
     * ``Cardano.Ledger.Shelley.Rules.Utxo`` — ShelleyUtxoPredFailure
-    * ``Cardano.Ledger.Shelley.Rules.Deleg`` — ShelleyDelegPredFailure
     * ``Cardano.Ledger.Allegra.Scripts`` — Timelock evaluation
     * ``Cardano.Ledger.Conway.Rules.Gov`` — ConwayGovPredFailure
 """
 
 from __future__ import annotations
-
-from fractions import Fraction
 
 import pytest
 from pycardano import (
@@ -39,21 +40,10 @@ from pycardano import (
     Value,
 )
 from pycardano.address import Address
-from pycardano.certificate import (
-    PoolParams,
-    PoolRegistration,
-    PoolRetirement,
-    StakeCredential,
-    StakeDelegation,
-    StakeDeregistration,
-    StakeRegistration,
-)
 from pycardano.hash import (
-    PoolKeyHash,
     ScriptHash,
     TransactionId,
     VerificationKeyHash,
-    VrfKeyHash,
 )
 from pycardano.network import Network
 from pycardano.transaction import AssetName
@@ -68,12 +58,8 @@ from vibe.cardano.ledger.allegra_mary import (
     validate_validity_interval,
 )
 from vibe.cardano.ledger.conway import (
-    ConwayGovernanceError,
     check_ratification,
     expire_proposals,
-    process_conway_certificate,
-    process_drep_deregistration,
-    process_drep_registration,
     validate_hard_fork_initiation,
     validate_proposal,
     validate_treasury_withdrawals,
@@ -83,10 +69,7 @@ from vibe.cardano.ledger.conway import (
 from vibe.cardano.ledger.conway_types import (
     Anchor,
     ConwayProtocolParams,
-    DelegVote,
     DRep,
-    DRepDeregistration,
-    DRepRegistration,
     DRepType,
     GovAction,
     GovActionId,
@@ -103,12 +86,6 @@ from vibe.cardano.ledger.shelley import (
     shelley_min_fee,
     validate_shelley_utxo,
 )
-from vibe.cardano.ledger.shelley_delegation import (
-    DelegationError,
-    DelegationState,
-    compute_certificate_deposits,
-    process_certificate,
-)
 
 # ===========================================================================
 # Test fixtures
@@ -116,7 +93,6 @@ from vibe.cardano.ledger.shelley_delegation import (
 
 TX_ID_A = TransactionId(b"\xaa" * 32)
 TX_ID_B = TransactionId(b"\xbb" * 32)
-TX_ID_C = TransactionId(b"\xcc" * 32)
 
 MAINNET_ADDR = Address(
     payment_part=VerificationKeyHash(b"\xaa" * 28),
@@ -127,12 +103,6 @@ MAINNET_ADDR = Address(
 # 28-byte test credential/pool hashes
 CRED_A = b"\xaa" * 28
 CRED_B = b"\xbb" * 28
-CRED_C = b"\xcc" * 28
-POOL_1 = b"\x01" * 28
-POOL_2 = b"\x02" * 28
-VRF_KEY_1 = b"\x11" * 32
-VRF_KEY_2 = b"\x22" * 32
-REWARD_ACCOUNT_1 = b"\xe1" + POOL_1  # mainnet VKey staking
 ANCHOR_HASH = b"\xdd" * 32
 
 
@@ -160,33 +130,6 @@ def _make_utxo(
 
 def _default_params() -> ShelleyProtocolParams:
     return ShelleyProtocolParams()
-
-
-def _make_stake_cred(raw: bytes) -> StakeCredential:
-    return StakeCredential(VerificationKeyHash(raw))
-
-
-def _make_pkh(raw: bytes) -> PoolKeyHash:
-    return PoolKeyHash(raw)
-
-
-def _make_pool_params(
-    operator: bytes,
-    vrf_key: bytes = VRF_KEY_1,
-    pledge: int = 100_000_000,
-    cost: int = 340_000_000,
-    margin: Fraction = Fraction(1, 100),
-    reward_account: bytes = REWARD_ACCOUNT_1,
-) -> PoolParams:
-    return PoolParams(
-        operator=_make_pkh(operator),
-        vrf_keyhash=VrfKeyHash(vrf_key),
-        pledge=pledge,
-        cost=cost,
-        margin=margin,
-        reward_account=reward_account,
-        pool_owners=[VerificationKeyHash(operator)],
-    )
 
 
 def _make_anchor(
@@ -508,211 +451,6 @@ class TestShelleyMinFee:
         )
         errors = validate_shelley_utxo(tx_body, utxo, params, 0, tx_size)
         assert not any("FeeTooSmall" in e for e in errors)
-
-
-# ===========================================================================
-# 3. Certificate processing (strict mode)
-# ===========================================================================
-
-
-class TestStrictStakeRegistration:
-    """Haskell: ShelleyDelegPredFailure — StakeKeyAlreadyRegisteredDELEG.
-    Spec: DELEG rule, RegKey case — precondition: hk not-in dom rewards.
-    """
-
-    def test_registration_succeeds(self) -> None:
-        state = DelegationState()
-        cert = StakeRegistration(_make_stake_cred(CRED_A))
-        new_state = process_certificate(cert, state, _default_params(), 0)
-        assert CRED_A in new_state.rewards
-        assert new_state.rewards[CRED_A] == 0
-
-    def test_duplicate_registration_raises(self) -> None:
-        """Strict mode: duplicate registration raises DelegationError."""
-        state = DelegationState()
-        state.rewards[CRED_A] = 0
-        cert = StakeRegistration(_make_stake_cred(CRED_A))
-        with pytest.raises(DelegationError, match="StakeKeyAlreadyRegisteredDELEG"):
-            process_certificate(cert, state, _default_params(), 0)
-
-
-class TestStrictStakeDeregistration:
-    """Haskell: StakeKeyNotRegisteredDELEG, StakeKeyNonZeroAccountBalanceDELEG.
-    Spec: DELEG rule, DeRegKey case.
-    """
-
-    def test_deregistration_succeeds(self) -> None:
-        state = DelegationState()
-        state.rewards[CRED_A] = 0
-        cert = StakeDeregistration(_make_stake_cred(CRED_A))
-        new_state = process_certificate(cert, state, _default_params(), 0)
-        assert CRED_A not in new_state.rewards
-
-    def test_deregistration_removes_delegation(self) -> None:
-        state = DelegationState()
-        state.rewards[CRED_A] = 0
-        state.delegations[CRED_A] = POOL_1
-        cert = StakeDeregistration(_make_stake_cred(CRED_A))
-        new_state = process_certificate(cert, state, _default_params(), 0)
-        assert CRED_A not in new_state.delegations
-
-    def test_deregistration_unregistered_raises(self) -> None:
-        state = DelegationState()
-        cert = StakeDeregistration(_make_stake_cred(CRED_A))
-        with pytest.raises(DelegationError, match="StakeKeyNotRegisteredDELEG"):
-            process_certificate(cert, state, _default_params(), 0)
-
-    def test_deregistration_nonzero_balance_raises(self) -> None:
-        """Cannot deregister with non-zero reward balance."""
-        state = DelegationState()
-        state.rewards[CRED_A] = 1_000_000
-        cert = StakeDeregistration(_make_stake_cred(CRED_A))
-        with pytest.raises(DelegationError, match="StakeKeyNonZeroAccountBalance"):
-            process_certificate(cert, state, _default_params(), 0)
-
-
-class TestStrictDelegation:
-    """Haskell: StakeKeyNotRegisteredDELEG, StakeDelegationImpossibleDELEG.
-    Spec: DELEG rule, Delegate case.
-    """
-
-    def test_delegation_succeeds(self) -> None:
-        state = DelegationState()
-        state.rewards[CRED_A] = 0
-        state.pools[POOL_1] = _make_pool_params(POOL_1)
-        cert = StakeDelegation(_make_stake_cred(CRED_A), _make_pkh(POOL_1))
-        new_state = process_certificate(cert, state, _default_params(), 0)
-        assert new_state.delegations[CRED_A] == POOL_1
-
-    def test_delegation_unregistered_credential_raises(self) -> None:
-        state = DelegationState()
-        state.pools[POOL_1] = _make_pool_params(POOL_1)
-        cert = StakeDelegation(_make_stake_cred(CRED_A), _make_pkh(POOL_1))
-        with pytest.raises(DelegationError, match="StakeKeyNotRegisteredDELEG"):
-            process_certificate(cert, state, _default_params(), 0)
-
-    def test_delegation_unregistered_pool_raises(self) -> None:
-        state = DelegationState()
-        state.rewards[CRED_A] = 0
-        cert = StakeDelegation(_make_stake_cred(CRED_A), _make_pkh(POOL_1))
-        with pytest.raises(DelegationError, match="StakeDelegationImpossibleDELEG"):
-            process_certificate(cert, state, _default_params(), 0)
-
-
-class TestStrictPoolRegistration:
-    """Haskell: ShelleyPoolPredFailure — StakePoolCostTooLowPOOL.
-    Spec: POOL rule, RegPool case.
-    """
-
-    def test_pool_registration_succeeds(self) -> None:
-        state = DelegationState()
-        cert = PoolRegistration(_make_pool_params(POOL_1))
-        new_state = process_certificate(cert, state, _default_params(), 0)
-        assert POOL_1 in new_state.pools
-
-    def test_pool_cost_too_low_raises(self) -> None:
-        """Pool cost below minPoolCost raises StakePoolCostTooLowPOOL."""
-        state = DelegationState()
-        # minPoolCost defaults to 340 ADA
-        cert = PoolRegistration(_make_pool_params(POOL_1, cost=100_000_000))  # 100 ADA < 340 ADA
-        with pytest.raises(DelegationError, match="StakePoolCostTooLowPOOL"):
-            process_certificate(cert, state, _default_params(), 0)
-
-    def test_pool_reregistration_updates_params(self) -> None:
-        state = DelegationState()
-        state.pools[POOL_1] = _make_pool_params(POOL_1, pledge=100_000_000)
-        cert = PoolRegistration(_make_pool_params(POOL_1, pledge=200_000_000))
-        new_state = process_certificate(cert, state, _default_params(), 0)
-        assert new_state.pools[POOL_1].pledge == 200_000_000
-
-    def test_pool_reregistration_cancels_retirement(self) -> None:
-        state = DelegationState()
-        state.pools[POOL_1] = _make_pool_params(POOL_1)
-        state.retiring[POOL_1] = 10
-        cert = PoolRegistration(_make_pool_params(POOL_1))
-        new_state = process_certificate(cert, state, _default_params(), 5)
-        assert POOL_1 not in new_state.retiring
-
-    def test_duplicate_vrf_key_raises(self) -> None:
-        """Two different pools cannot share the same VRF key."""
-        state = DelegationState()
-        state.pools[POOL_1] = _make_pool_params(POOL_1, vrf_key=VRF_KEY_1)
-        cert = PoolRegistration(_make_pool_params(POOL_2, vrf_key=VRF_KEY_1))
-        with pytest.raises(DelegationError, match="StakePoolDuplicateVrfKeyPOOL"):
-            process_certificate(cert, state, _default_params(), 0)
-
-
-class TestStrictPoolRetirement:
-    """Haskell: StakePoolNotRegisteredOnKeyPOOL, StakePoolRetirementWrongEpochPOOL.
-    Spec: POOL rule, RetirePool case.
-    """
-
-    def test_pool_retirement_succeeds(self) -> None:
-        state = DelegationState()
-        state.pools[POOL_1] = _make_pool_params(POOL_1)
-        cert = PoolRetirement(_make_pkh(POOL_1), epoch=15)
-        new_state = process_certificate(cert, state, _default_params(), 5)
-        assert new_state.retiring[POOL_1] == 15
-
-    def test_retirement_unregistered_pool_raises(self) -> None:
-        state = DelegationState()
-        cert = PoolRetirement(_make_pkh(POOL_1), epoch=15)
-        with pytest.raises(DelegationError, match="StakePoolNotRegisteredOnKeyPOOL"):
-            process_certificate(cert, state, _default_params(), 5)
-
-    def test_retirement_past_epoch_raises(self) -> None:
-        """Retirement epoch must be in the future."""
-        state = DelegationState()
-        state.pools[POOL_1] = _make_pool_params(POOL_1)
-        cert = PoolRetirement(_make_pkh(POOL_1), epoch=3)
-        with pytest.raises(DelegationError, match="StakePoolRetirementWrongEpochPOOL"):
-            process_certificate(cert, state, _default_params(), 5)
-
-    def test_retirement_current_epoch_raises(self) -> None:
-        """Cannot retire at current epoch (must be strictly future)."""
-        state = DelegationState()
-        state.pools[POOL_1] = _make_pool_params(POOL_1)
-        cert = PoolRetirement(_make_pkh(POOL_1), epoch=5)
-        with pytest.raises(DelegationError, match="StakePoolRetirementWrongEpochPOOL"):
-            process_certificate(cert, state, _default_params(), 5)
-
-
-class TestCertificateDepositAccounting:
-    """Haskell: totalCertsDeposits / totalCertsRefunds in Utxo.
-    Spec: deposit accounting in consumed/produced equation.
-    """
-
-    def test_stake_registration_deposit(self) -> None:
-        params = _default_params()
-        certs = [StakeRegistration(_make_stake_cred(CRED_A))]
-        assert compute_certificate_deposits(certs, params) == params.key_deposit
-
-    def test_stake_deregistration_refund(self) -> None:
-        params = _default_params()
-        certs = [StakeDeregistration(_make_stake_cred(CRED_A))]
-        assert compute_certificate_deposits(certs, params) == -params.key_deposit
-
-    def test_reg_and_dereg_cancel(self) -> None:
-        params = _default_params()
-        certs = [
-            StakeRegistration(_make_stake_cred(CRED_A)),
-            StakeDeregistration(_make_stake_cred(CRED_B)),
-        ]
-        assert compute_certificate_deposits(certs, params) == 0
-
-    def test_pool_registration_deposit(self) -> None:
-        params = _default_params()
-        certs = [PoolRegistration(_make_pool_params(POOL_1))]
-        assert compute_certificate_deposits(certs, params) == params.pool_deposit
-
-    def test_combined_deposits(self) -> None:
-        params = _default_params()
-        certs = [
-            StakeRegistration(_make_stake_cred(CRED_A)),
-            PoolRegistration(_make_pool_params(POOL_1)),
-        ]
-        expected = params.key_deposit + params.pool_deposit
-        assert compute_certificate_deposits(certs, params) == expected
 
 
 # ===========================================================================
@@ -1071,63 +809,6 @@ class TestConwayProposalValidation:
         assert any("ProposalAnchorEmpty" in e for e in errors)
 
 
-class TestConwayDRepLifecycle:
-    """Haskell: ConwayGovCertPredFailure — DRepAlreadyRegistered, etc.
-    Spec: Conway formal spec, GOVCERT transition rule.
-    """
-
-    def test_drep_registration_succeeds(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        cert = DRepRegistration(
-            credential=CRED_A,
-            deposit=params.drep_deposit,
-        )
-        new_state = process_drep_registration(cert, gov_state, params)
-        assert CRED_A in new_state.dreps
-        assert new_state.dreps[CRED_A] == params.drep_deposit
-
-    def test_drep_duplicate_registration_raises(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        gov_state.dreps[CRED_A] = params.drep_deposit
-        cert = DRepRegistration(credential=CRED_A, deposit=params.drep_deposit)
-        with pytest.raises(ConwayGovernanceError, match="DRepAlreadyRegistered"):
-            process_drep_registration(cert, gov_state, params)
-
-    def test_drep_wrong_deposit_raises(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        cert = DRepRegistration(credential=CRED_A, deposit=1_000_000)
-        with pytest.raises(ConwayGovernanceError, match="DRepDepositMismatch"):
-            process_drep_registration(cert, gov_state, params)
-
-    def test_drep_deregistration_succeeds(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        gov_state.dreps[CRED_A] = params.drep_deposit
-        cert = DRepDeregistration(
-            credential=CRED_A,
-            deposit_refund=params.drep_deposit,
-        )
-        new_state = process_drep_deregistration(cert, gov_state)
-        assert CRED_A not in new_state.dreps
-
-    def test_drep_deregistration_unregistered_raises(self) -> None:
-        gov_state = _make_gov_state()
-        cert = DRepDeregistration(credential=CRED_A, deposit_refund=500_000_000)
-        with pytest.raises(ConwayGovernanceError, match="DRepNotRegistered"):
-            process_drep_deregistration(cert, gov_state)
-
-    def test_drep_deregistration_wrong_refund_raises(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        gov_state.dreps[CRED_A] = params.drep_deposit
-        cert = DRepDeregistration(credential=CRED_A, deposit_refund=1)
-        with pytest.raises(ConwayGovernanceError, match="DRepDepositRefundMismatch"):
-            process_drep_deregistration(cert, gov_state)
-
-
 class TestConwayVotingProcedures:
     """Haskell: ConwayGovPredFailure — VoterNotAuthorized, GovActionIdNotFound.
     Spec: Conway formal spec, GOV transition rule for votes.
@@ -1319,58 +1000,6 @@ class TestConwayWithdrawalDelegation:
         gov_state = _make_gov_state()
         errors = validate_withdrawal_delegation(CRED_A, gov_state)
         assert any("WithdrawalNotDelegated" in e for e in errors)
-
-
-class TestConwayDelegVote:
-    """Haskell: ConwayGovCertPredFailure — DelegVoteNotRegistered, DRepNotRegistered.
-    Spec: Conway formal spec, GOVCERT transition rule, DelegVote case.
-    """
-
-    def test_deleg_vote_to_always_abstain_succeeds(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        registered = {CRED_A}
-        cert = DelegVote(
-            credential=CRED_A,
-            drep=DRep(drep_type=DRepType.ALWAYS_ABSTAIN),
-        )
-        new_state = process_conway_certificate(cert, gov_state, params, registered)
-        assert CRED_A in new_state.drep_delegations
-        assert new_state.drep_delegations[CRED_A].drep_type == DRepType.ALWAYS_ABSTAIN
-
-    def test_deleg_vote_unregistered_credential_raises(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        cert = DelegVote(
-            credential=CRED_A,
-            drep=DRep(drep_type=DRepType.ALWAYS_ABSTAIN),
-        )
-        with pytest.raises(ConwayGovernanceError, match="DelegVoteNotRegistered"):
-            process_conway_certificate(cert, gov_state, params, set())
-
-    def test_deleg_vote_to_unregistered_drep_raises(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        registered = {CRED_A}
-        # Delegate to a key-hash DRep that is not registered
-        cert = DelegVote(
-            credential=CRED_A,
-            drep=DRep(drep_type=DRepType.KEY_HASH, credential=CRED_B),
-        )
-        with pytest.raises(ConwayGovernanceError, match="DRepNotRegistered"):
-            process_conway_certificate(cert, gov_state, params, registered)
-
-    def test_deleg_vote_to_registered_drep_succeeds(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        gov_state.dreps[CRED_B] = params.drep_deposit
-        registered = {CRED_A}
-        cert = DelegVote(
-            credential=CRED_A,
-            drep=DRep(drep_type=DRepType.KEY_HASH, credential=CRED_B),
-        )
-        new_state = process_conway_certificate(cert, gov_state, params, registered)
-        assert new_state.drep_delegations[CRED_A].credential == CRED_B
 
 
 class TestConwayInfoActionRatification:

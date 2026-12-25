@@ -1,0 +1,83 @@
+{
+  "oracle": {
+    "image_id": "sha256:60b91defdec2f1d17af63328d6a69f54485777afbd4a42d362223fcfc862510e",
+    "target": "cardano-node 11.2.4"
+  },
+  "fixture": "tests/conformance/vectors/ledger/devnet-conway",
+  "pvs": [
+    10,
+    11
+  ],
+  "cases": [
+    "d01-reg-no-deposit",
+    "d02-reg-deposit",
+    "d03-reg-wrong-deposit",
+    "d04-reg-already-registered",
+    "d05-reg-wrong-deposit-already-registered",
+    "d06-reg-then-reg",
+    "d07-unreg-no-refund",
+    "d08-unreg-refund",
+    "d09-unreg-wrong-refund",
+    "d10-unreg-old-deposit-with-key-deposit",
+    "d11-unreg-old-deposit",
+    "d12-unreg-balance",
+    "d13-unreg-balance-wrong-refund",
+    "d14-unreg-unregistered",
+    "d15-unreg-delegated",
+    "d16-deleg-stake",
+    "d17-redeleg-stake",
+    "d18-deleg-retiring-pool",
+    "d19-deleg-unregistered-pool",
+    "d20-deleg-unregistered-cred-and-pool",
+    "d21-deleg-vote",
+    "d22-deleg-vote-unregistered-drep",
+    "d23-deleg-vote-abstain",
+    "d24-deleg-vote-no-confidence",
+    "d25-deleg-stakevote-both-unregistered",
+    "d26-redeleg-same",
+    "d27-regdeleg-stake",
+    "d28-regdeleg-stakevote",
+    "d29-regdeleg-three-failures",
+    "d30-regdeleg-vote-script-drep",
+    "d31-reg-deleg-unreg",
+    "d32-unreg-then-deleg",
+    "p01-regpool",
+    "p02-regpool-cost-too-low",
+    "p03-regpool-wrong-network",
+    "p04-regpool-metadata-too-big",
+    "p05-regpool-metadata-32",
+    "p06-regpool-duplicate-vrf",
+    "p07-regpool-every-failure",
+    "p08-regpool-twice-same-vrf",
+    "p09-regpool-then-deleg",
+    "p10-reregpool-same-vrf",
+    "p11-reregpool-other-pools-vrf",
+    "p12-reregpool-fresh-vrf",
+    "p13-reregpool-retiring",
+    "p14-reregpool-twice-fresh-vrfs",
+    "p15-retire",
+    "p16-retire-max",
+    "p17-retire-current-epoch",
+    "p18-retire-too-late",
+    "p19-retire-unregistered",
+    "p20-retire-unregistered-bad-epoch",
+    "p21-retire-then-rereg",
+    "p22-retire-again"
+  ],
+  "summary": {
+    "pv10": {
+      "accepted": 30,
+      "rejected": 24
+    },
+    "pv11": {
+      "accepted": 27,
+      "rejected": 27
+    }
+  },
+  "sha256": {
+    "pv10/pre.nes.cbor": "d5a6bb19835017fc08beb71377a2d6f5060d25da01fedaea7698dc219d2ecd25",
+    "pv10/cases.jsonl": "98e5765abbdd703a423a0e1a7446d268deeed64386dd85d94da24e405ef4416f",
+    "pv11/pre.nes.cbor": "a42e8ab083af4479f5fd677edbe060c2d2b7a1ec74a68a1f4f92e48610f584ce",
+    "pv11/cases.jsonl": "dcf1ddf43f1a2099055cf8272c7145275dae1edf68869fcda4317933d505db91"
+  }
+}
