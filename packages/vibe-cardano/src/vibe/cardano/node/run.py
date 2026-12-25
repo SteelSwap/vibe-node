@@ -158,8 +158,6 @@ def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbA
     * the Arrow ledger snapshot restore, the Mithril stake, delegation and
       protocol-parameter seeding and the ``replay_cred_stakes`` pass: the
       LedgerDB and ledger systems (M7.6.x, M7.3.16);
-    * the ``Mempool``/``LedgerTxValidator`` construction: the mempool system
-      (M7.8.7, M7.8.9);
     * ``NodeKernel`` construction: M7.8.18.
 
     ``chain_db_args`` carries the validation policies. They are only logged
@@ -615,18 +613,6 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
     else:
         logger.info("ChainDB loaded: empty (starting from genesis)")
 
-    # --- Mempool ---
-    from vibe.cardano.mempool.mempool import Mempool
-    from vibe.cardano.mempool.types import MempoolConfig
-    from vibe.cardano.mempool.validator import LedgerTxValidator
-
-    tx_validator = LedgerTxValidator(ledger_db)
-    mempool = Mempool(
-        config=MempoolConfig(),
-        validator=tx_validator,
-        current_slot=0,
-    )
-
     # --- NodeKernel ---
     node_kernel = NodeKernel(chain_db=chain_db, lock=kernel_lock)
     # The initial nonce is the Shelley genesis hash: genesisHashToPraosNonce
@@ -974,7 +960,6 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         "config": config,
         "chain_db": chain_db,
         "node_kernel": node_kernel,
-        "mempool": mempool,
         "slot_config": slot_config,
         "slot_clock": slot_clock,
         "ledger_db": ledger_db,
@@ -1643,7 +1628,6 @@ def _start_node_threads(config: NodeConfig, components: dict, threads: NodeThrea
     """
     chain_db = components["chain_db"]
     node_kernel = components["node_kernel"]
-    mempool = components["mempool"]
     slot_config = components["slot_config"]
     slot_clock = components["slot_clock"]
     ledger_db = components["ledger_db"]
@@ -1656,6 +1640,14 @@ def _start_node_threads(config: NodeConfig, components: dict, threads: NodeThrea
     from vibe.core.stm import TVar
 
     peer_tip_tvar = TVar(0)
+
+    # Mempool: openMempool in initNodeKernel (NodeKernel.hs:499-506), which
+    # forks forkSyncStateOnTipPointChange as a linked watcher of the node's
+    # registry (Ouroboros/Consensus/Mempool/Init.hs:54-86). It fails closed
+    # until M7.8.9 (vibe.cardano.mempool.node_ledger).
+    from vibe.cardano.mempool.node_ledger import open_node_mempool
+
+    mempool, _mempool_ledger = open_node_mempool(threads.registry, config.protocol_params)
 
     # ChainSel: Haskell's addBlockRunner is a linked thread of the ChainDB's
     # registry (Storage/ChainDB/Impl/Background.hs). The ChainDB cutover
@@ -1680,10 +1672,6 @@ def _start_node_threads(config: NodeConfig, components: dict, threads: NodeThrea
         "vibe-serve",
         lambda: _run_serve_thread(config, chain_db, node_kernel, mempool, shutdown),
     )
-    # Mempool sync: Haskell forks forkSyncStateOnTipPointChange as a linked
-    # watcher when the mempool opens (Ouroboros/Consensus/Mempool/Init.hs:54-86).
-    # The legacy mempool has no sync thread; the mempool port (M7.8.7) forks
-    # it here with fork_linked_watcher(threads.registry, ...).
     if config.is_block_producer:
         threads.fork_linked_thread(
             "vibe-forge",
@@ -1716,6 +1704,9 @@ def run_node(config: NodeConfig) -> NoReturn:
     ``Ouroboros.Consensus.Node.run``. Like ``runNode`` (Run.hs:188), the
     ``SIGTERM`` handler is installed first; ``__main__`` installs it before
     it reads the configuration, which ``runNode`` does after this point.
+    The metrics endpoint and the resource tracer start before the shell, as
+    ``initTraceDispatcher`` starts them before ``handleSimpleNode``
+    (Run.hs:248-269), from ``config.trace_config``.
     """
     install_sig_term_handler()
     # Every thread the node starts (receive, serve, chain selection, the storage
@@ -1742,9 +1733,38 @@ def run_node(config: NodeConfig) -> NoReturn:
         byron_cfg = ByronCodecConfig(genesis.epoch_slots)
         register_byron_codecs(byron_cfg)
         register_byron_codec_config(byron_cfg)
-    run_shell(
-        config.db_path,
-        config.network_magic,
-        ChainDbArgs(),
-        lambda chain_db_args: _open_node(config, chain_db_args),
+    # initTraceDispatcher (Run.hs:248-257), after the protocol and before the
+    # node opens anything: the PrometheusSimple endpoint when the root
+    # namespace names one (kickoffPrometheusSimple, Tracing/API.hs:105,174-182),
+    # then the resource tracer (API.hs:107-109). Both are linked threads of a
+    # registry the main thread owns around the whole run, as Haskell links
+    # them to its main thread (Tracers/Resources.hs:25-26): a failure in
+    # either ends the node, during the ChainDB open too.
+    from vibe.cardano.node.metrics import start_prometheus_simple
+    from vibe.cardano.node.resources import (
+        DEFAULT_RESOURCE_FREQUENCY_MS,
+        metrics_tracer,
+        start_resource_tracer,
     )
+    from vibe.cardano.node.trace_config import NO_TRACE_CONFIG
+
+    trace_config = config.trace_config or NO_TRACE_CONFIG
+    with with_registry() as trace_registry:
+        if trace_config.prometheus_simple is not None:
+            start_prometheus_simple(
+                trace_registry,
+                trace_config.prometheus_simple,
+                trace_config.metrics_prefix or "",
+            )
+        frequency = trace_config.resource_frequency
+        start_resource_tracer(
+            trace_registry,
+            metrics_tracer,
+            DEFAULT_RESOURCE_FREQUENCY_MS if frequency is None else frequency,
+        )
+        run_shell(
+            config.db_path,
+            config.network_magic,
+            ChainDbArgs(),
+            lambda chain_db_args: _open_node(config, chain_db_args),
+        )

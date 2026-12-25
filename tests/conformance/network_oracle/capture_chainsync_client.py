@@ -97,6 +97,12 @@ def cbor_item_end(buf: bytes, off: int) -> int | None:
 
 def _packets(pcap: bytes):
     """(src_port, dst_port, seq, payload) of every TCP segment, in capture order."""
+    for packet in _packets_addrs(pcap):
+        yield packet[2:]
+
+
+def _packets_addrs(pcap: bytes):
+    """(src_addr, dst_addr, src_port, dst_port, seq, payload) of every TCP segment, in capture order."""
     magic = pcap[:4]
     if magic in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1"):
         endian = "<"
@@ -111,13 +117,21 @@ def _packets(pcap: bytes):
         frame = pcap[off + 16 : off + 16 + incl]
         off += 16 + incl
         ip = pcap_sdus._strip_link(linktype, frame)
-        parsed = pcap_sdus._ip_tcp(ip) if ip else None
-        if parsed is not None and parsed[3]:
+        parsed = pcap_sdus._ip_tcp_addrs(ip) if ip else None
+        if parsed is not None and parsed[5]:
             yield parsed
 
 
 class _Direction:
-    """One TCP direction: reassembled bytes, then SDUs, then chain-sync messages."""
+    """One TCP direction: reassembled bytes, then SDUs, then chain-sync messages.
+
+    Only the SDUs of one mini-protocol instance are kept: the client's
+    (``InitiatorDir``, direction bit clear) on the client's side and the
+    server's (``ResponderDir``, bit 0x8000) on the server's side
+    (``putNumAndMode``, network-mux Codec.hs:50-52). A Haskell N2N connection
+    is duplex, so the same TCP direction can also carry the other node's
+    chain-sync instance, which is dropped here.
+    """
 
     def __init__(self, initiator: bool, base: int | None) -> None:
         self.initiator = initiator
@@ -154,7 +168,7 @@ class _Direction:
                 break
             body = self.stream[self.sdu_off + 8 : self.sdu_off + 8 + length]
             self.sdu_off += 8 + length
-            if (num & ~DIR_BIT) == CHAIN_SYNC:
+            if (num & ~DIR_BIT) == CHAIN_SYNC and bool(num & DIR_BIT) != self.initiator:
                 self.cs += body
         out = []
         while True:
@@ -166,8 +180,22 @@ class _Direction:
         return out
 
 
-def extract(pcap: bytes, server_port: int, client_port: int | None = None) -> list[dict]:
-    """The chain-sync messages of the first connection to ``server_port``, in capture order."""
+def extract(
+    pcap: bytes,
+    server_port: int,
+    client_port: int | None = None,
+    client_addr: str | None = None,
+) -> list[dict]:
+    """The chain-sync messages of the first connection to ``server_port``, in capture order.
+
+    With ``client_addr`` the client is told by its address, not its port: a
+    Haskell node in ``InitiatorAndResponderDiffusionMode`` binds its outbound
+    sockets to its own listening address (ouroboros-network f4bf3dd0,
+    ConnectionManager/Core.hs:1482-1490), so between two Haskell nodes both
+    ends use the N2N port.
+    """
+    if client_addr is not None:
+        return _extract_by_addr(pcap, server_port, client_addr)
     packets = list(_packets(pcap))
     # First pass: the connection, and each direction's lowest sequence number
     # (a segment may be captured out of order, before the stream's first one).
@@ -198,17 +226,56 @@ def extract(pcap: bytes, server_port: int, client_port: int | None = None) -> li
     return rows
 
 
+def _extract_by_addr(pcap: bytes, server_port: int, client_addr: str) -> list[dict]:
+    packets = list(_packets_addrs(pcap))
+    conn: tuple[str, int, str] | None = (
+        None  # client port, server address, fixed by the first segment
+    )
+    sides: list[tuple[bool, int, bytes]] = []
+    for src, dst, sport, dport, seq, payload in packets:
+        if src == client_addr and dport == server_port:
+            key, from_client = (str(sport), dst), True
+        elif dst == client_addr and sport == server_port:
+            key, from_client = (str(dport), src), False
+        else:
+            continue
+        if conn is None:
+            conn = key
+        if key != conn:
+            continue
+        sides.append((from_client, seq, payload))
+    firsts: dict[bool, int] = {}
+    lows: dict[bool, int] = {}
+    for from_client, seq, _payload in sides:
+        first = firsts.setdefault(from_client, seq)
+        delta = ((seq - first + 2**31) & 0xFFFFFFFF) - 2**31
+        lows[from_client] = min(lows.get(from_client, 0), delta)
+    base = {d: (firsts[d] + lows[d]) & 0xFFFFFFFF for d in firsts}
+    client = _Direction(initiator=True, base=base.get(True))
+    server = _Direction(initiator=False, base=base.get(False))
+    rows: list[dict] = []
+    for from_client, seq, payload in sides:
+        direction, name = (client, "client") if from_client else (server, "server")
+        for m in direction.add(seq, payload):
+            rows.append({"kind": "chain-sync", "dir": name, "hex": m.hex()})
+    return rows
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("pcap", type=Path)
     ap.add_argument("--server-port", type=int, required=True)
     ap.add_argument("--client-port", type=int)
+    ap.add_argument(
+        "--client-addr",
+        help="the client's address in the capture (needed when both ends use the N2N port); not written out",
+    )
     ap.add_argument("--client", choices=("haskell", "vibe"), required=True)
     ap.add_argument("--k", type=int, required=True, help="the devnet's security parameter")
     ap.add_argument("--node-version", default="11.2.4")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
-    rows = extract(args.pcap.read_bytes(), args.server_port, args.client_port)
+    rows = extract(args.pcap.read_bytes(), args.server_port, args.client_port, args.client_addr)
     meta = {
         "kind": "meta",
         "client": args.client,

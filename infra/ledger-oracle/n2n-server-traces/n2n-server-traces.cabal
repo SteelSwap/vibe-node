@@ -1,0 +1,88 @@
+cabal-version: 3.0
+name: n2n-server-traces
+version: 0.1.0.0
+synopsis: ouroboros-consensus 5.5.0.0's immdb-server, db-synthesizer and db-immutaliser, built against the cardano-node 11.2.4 plan
+description:
+  m7.7.7b and m7.7.7c. Compiles the sources of three of ouroboros-consensus
+  5.5.0.0's executables (ouroboros-consensus.cabal:2079-2131;
+  ouroboros-consensus-cardano/app/immdb-server.hs, db-synthesizer.hs with
+  DBSynthesizer/Parsers.hs, and db-immutaliser.hs, copied unchanged from the
+  released tarball by the Dockerfile) against the ledger oracle's build plan.
+  db-synthesizer forges a chain from the vendored tools-test configuration
+  and bulk credentials, db-immutaliser copies it into an ImmutableDB, and
+  immdb-server serves that ImmutableDB with Haskell's own
+  chainSyncServerForFollower and blockFetchServer' over the node-to-node
+  codecs (Cardano.Tools.ImmDBServer.MiniProtocols). A test oracle for
+  vibe-node, not node code. See ../README.md, "N2N server traces".
+
+license: AGPL-3.0-only
+author: vibe-node contributors
+build-type: Simple
+
+-- Haskell's common-exe stanza (ouroboros-consensus.cabal:87-92) on top of
+-- common-lib's options (:48-61), all ten warnings included. The rest of
+-- common-lib (:63-68) only reads ouroboros-consensus's own asserts and
+-- expensive-invariants flags, which this package does not have, and the
+-- ghc-9.14 stanza it imports (:44-46) is empty for GHC 9.6.7.
+common haskell-exe
+  default-language: Haskell2010
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Wincomplete-uni-patterns
+    -Wincomplete-record-updates
+    -Wpartial-fields
+    -Widentities
+    -Wredundant-constraints
+    -Wmissing-export-lists
+    -Wunused-packages
+    -Wno-unticked-promoted-constructors
+    -threaded
+    -rtsopts
+    "-with-rtsopts=-N -I0 -A16m"
+
+-- consensus-app/ is filled by the Dockerfile from the ouroboros-consensus
+-- 5.5.0.0 tarball; it is not in the repository. Each build-depends list is
+-- Haskell's, with the package's own internal libraries named in full
+-- (ouroboros-consensus:unstable-cardano-tools). Versions are pinned by
+-- ../cabal.project.freeze (the project file imports it), not here.
+
+-- ouroboros-consensus.cabal:2120-2130
+executable immdb-server
+  import: haskell-exe
+  hs-source-dirs: consensus-app
+  main-is: immdb-server.hs
+  build-depends:
+    base,
+    cardano-crypto-class,
+    network,
+    optparse-applicative,
+    ouroboros-consensus:{ouroboros-consensus, unstable-cardano-tools},
+    with-utf8,
+
+-- ouroboros-consensus.cabal:2090-2103
+executable db-synthesizer
+  import: haskell-exe
+  hs-source-dirs: consensus-app
+  main-is: db-synthesizer.hs
+  other-modules: DBSynthesizer.Parsers
+  build-depends:
+    base,
+    cardano-config,
+    cardano-crypto-class,
+    optparse-applicative,
+    ouroboros-consensus,
+    ouroboros-consensus:unstable-cardano-tools,
+    with-utf8,
+
+-- ouroboros-consensus.cabal:2079-2088
+executable db-immutaliser
+  import: haskell-exe
+  hs-source-dirs: consensus-app
+  main-is: db-immutaliser.hs
+  build-depends:
+    base,
+    cardano-crypto-class,
+    optparse-applicative,
+    ouroboros-consensus:unstable-cardano-tools,
+    with-utf8,

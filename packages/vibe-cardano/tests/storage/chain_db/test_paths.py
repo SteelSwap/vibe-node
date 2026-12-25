@@ -75,19 +75,21 @@ from vibe.cardano.storage.immutable_db.api import (
     StreamFromInclusive,
     StreamToInclusive,
 )
-
-from .testblock import (
-    CURRENT_CHAIN_BODY,
-    FORK_BODY,
+from vibe.cardano.testing.chain_db_test_block import (
     TestBody,
     TestHeader,
-    block_trees,
     first_block,
-    gen_chain_helper,
     header_prev_info,
     header_to_is_ebb,
     headers_to_block_info,
     mk_next_block_,
+)
+
+from .testblock_gen import (
+    CURRENT_CHAIN_BODY,
+    FORK_BODY,
+    block_trees,
+    gen_chain_helper,
     model_chains_from,
     model_get_fragment_between,
 )
@@ -614,7 +616,7 @@ def test_cdb08_through_the_haskell_format_volatile_db():
 
 def test_is_reachable_orders_an_ebb_after_the_regular_block_of_its_number():
     """``ebbAwareCompare`` (Paths.hs:475-482): G <- r0 <- ebb(bno 0) <- r1 vs a fork r1'."""
-    from .testblock import mk_next_ebb_
+    from vibe.cardano.testing.chain_db_test_block import mk_next_ebb_
 
     r0 = first_block(0, TestBody(0)).header
     ebb = mk_next_ebb_(_fields(r0), 1, 1, 1, TestBody(0)).header

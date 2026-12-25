@@ -126,9 +126,87 @@ The block-producer advice (`TopologyP2P.hs:66-87`) is checked against
 transcribed expectations only, because the node reads its keys before the
 topology. Three JSON syntax-error texts are strict xfails (gap
 [topology file: aeson's JSON syntax error texts](../../specs/gaps/networking.md#networking-topology-file-aesons-json-syntax-error-texts)).
-Their port is M7.2.10c (VNODE-677). The running node does not read the topology yet. M7.2.10b
-(part of M7.2.10, VNODE-588) replaces `VIBE_PEERS` with the local and public roots, and checks on
-the devnet that vibe dials exactly those.
+Their port is M7.2.10c (VNODE-677), held off: it changes error text only.
+
+### The node reads it (M7.2.10b, VNODE-588)
+
+`python -m vibe.cardano.node run` reads `--topology` where `runNode` does
+(`cardano-node/src/Cardano/Node/Run.hs:366-382`): after the genesis files and
+the leader credentials (`mkConsensusProtocol`, `:208-214`) and before
+`Node.run` opens the database (`:496`). The `VIBE_PEERS` variable is gone.
+
+```mermaid
+sequenceDiagram
+    participant M as __main__.main
+    participant T as topology.read_topology_file_or_error
+    participant R as run_node
+    M->>M: configuration, VRF key check, genesis files, credentials
+    M->>T: readTopologyFileOrError (Run.hs:370)
+    alt Left text
+        T-->>M: TopologyFileError
+        M-->>M: "vibe-node: ...TopologyP2P.readTopologyFile: ...", exit 1, no database
+    else NetworkTopology
+        T-->>M: NetworkConfigUpdate* traces, topology
+        M->>M: NetworkConfig trace (Run.hs:371-376), peer-sharing BP warning (:377-382)
+        M->>M: topology_peers: local roots, public roots, bootstrap peers
+        M->>R: NodeConfig(peers, topology)
+    end
+```
+
+- `read_topology_file_or_error` ports `readTopologyFileOrError`
+  (`TopologyP2P.hs:145-150`). A refused file stops the node with exit status 1,
+  and the line printed is 11.2.4's with `cardano-node: ` read as `vibe-node: `
+  (GHC's `CallStack` lines are not printed). Checked for all 50 recorded
+  refusals through `main`; the three JSON syntax-error texts stay strict xfails
+  (M7.2.10c). The `--database-path` directory is never created.
+- `read_network_topology` emits the `NetworkConfigUpdateWarning`/`Info` traces
+  of `readTopologyFile` at their severities, then `NetworkConfig` in its
+  `forMachine` form, then the peer-sharing block-producer warning when
+  `PeerSharing` is enabled on a node with a protocol file. For every Praos
+  topology 11.2.4 accepted, the traces equal the recorded ones.
+- `topology_peers` is the static peer list that stands in for the
+  peer-selection governor (gap
+  [static peers only](../../specs/gaps/networking.md#networking-no-peer-selection-governor-connection-manager-or-inbound-governor-static-peers-only)).
+  It takes each local-root group's access points in `Map` order, then the
+  public roots, then the `bootstrapPeers` when `UseBootstrapPeers`. Each peer
+  is dialled once under Haskell's `Eq RelayAccessPoint`, so `192.0.2.1` and
+  `::ffff:192.0.2.1` are one peer. An address is dialled as `show ip`. A
+  domain is dialled without aeson's trailing `.`, because glibc's resolver does
+  not match `/etc/hosts` names (Docker `extra_hosts`) that end in one
+  (measured in a Debian 12 container, glibc 2.36). SRV access points are
+  skipped with a warning. Local roots with `behindFirewall` are dialled, where
+  Haskell only reuses their inbound connection (`InboundConnectionNotFound`,
+  ouroboros-network `ConnectionManager/Core.hs:1390-1397`); vibe has no
+  duplex-connection reuse (same gap). A stock preview or mainnet topology has
+  empty roots, so its bootstrap peers are the only peers.
+- `NodeConfig.topology` keeps the `NetworkTopology` (valencies, trustable
+  flags, ledger-peer setting, snapshot path) for the diffusion and peer
+  modules.
+
+The devnet's vibe services (`vibe-node`, `vibe-uv-standin`, `vibe-relay`) all
+pass `--topology /env/node-data/node3/topology.json`, whose two local roots are
+`haskell-node-1:3001` and `haskell-node-2:3001`. The devnet runs of
+2026-12-25 checked it:
+
+- **Pool 3** (`run_f_one.sh`): vibe dialled only those two roots and
+  connected once to each. It retried with backoff while the Haskell nodes
+  came up. `test_devnet_topology_dial.py` passes on its log, and both
+  Haskell nodes adopted pool 3's blocks as their tip (73 and 76 times).
+- **The stand-in** (`memsoak.sh STANDIN=1`, 15 minutes): it connected to
+  both roots, and tipmon saw it agree with them as often as they agree with
+  each other: 974 of 990 rounds against the control's 976. The only rounds
+  not shared with the control are two at start-up. Both classes miss
+  tipmon's strict all-rounds rule, for the same reasons: start-up rounds
+  past its 10 s grace, and three fork races.
+
+Not ported, all start-up or connectivity only:
+
+- the start-up peer-snapshot read and its fatal refusals
+  (`updateLedgerPeerSnapshot`, `Run.hs:388-395`, `:742-790`), which stop 11.2.4
+  on the stock mainnet topology in Genesis mode (the `mainnet-genesis` golden);
+- the `SIGHUP` topology re-read (`updateTopologyConfiguration`,
+  `Run.hs:436-444`, `:710-738`);
+- SRV lookups (`RelayAccessSRVDomain`).
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

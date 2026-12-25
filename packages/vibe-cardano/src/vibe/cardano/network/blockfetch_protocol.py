@@ -85,8 +85,6 @@ __all__ = [
     "BlockFetchProtocol",
     "BlockFetchCodec",
     "BlockFetchClient",
-    "run_block_fetch",
-    "run_block_fetch_continuous",
     "run_block_fetch_pipelined",
     "run_block_fetch_server",
     "BlockProvider",
@@ -603,130 +601,6 @@ OnBlockReceived = Callable[[bytes], Awaitable[None]]
 
 #: Type alias for no-blocks callback.
 OnNoBlocks = Callable[[PointOrOrigin, PointOrOrigin], Awaitable[None]]
-
-
-async def run_block_fetch(
-    channel: object,
-    ranges: list[tuple[PointOrOrigin, PointOrOrigin]],
-    on_block_received: OnBlockReceived,
-    on_no_blocks: OnNoBlocks | None = None,
-    *,
-    stop_event: asyncio.Event | None = None,
-) -> None:
-    """Run the block-fetch protocol for a list of ranges.
-
-    This is the main entry point for fetching blocks. It:
-    1. Creates a ProtocolRunner with BlockFetchProtocol and codec.
-    2. Iterates through the requested ranges.
-    3. For each range, dispatches blocks to the callback.
-    4. Sends ClientDone when all ranges are fetched or stop_event is set.
-
-    Parameters
-    ----------
-    channel : MiniProtocolChannel
-        The mux channel for block-fetch.
-    ranges : list[tuple[PointOrOrigin, PointOrOrigin]]
-        List of (from_point, to_point) ranges to fetch.
-    on_block_received : OnBlockReceived
-        Async callback invoked for each block received.
-    on_no_blocks : OnNoBlocks | None
-        Async callback invoked when server has no blocks for a range.
-    stop_event : asyncio.Event | None
-        If provided, the loop exits when this event is set.
-    """
-    protocol = BlockFetchProtocol()
-    codec = BlockFetchCodec()
-    runner = ProtocolRunner(
-        role=PeerRole.Initiator,
-        protocol=protocol,
-        codec=codec,
-        channel=channel,
-        size_limits=byte_limits_block_fetch(),
-        time_limits=time_limits_block_fetch(),
-    )
-    client = BlockFetchClient(runner)
-
-    for point_from, point_to in ranges:
-        if stop_event is not None and stop_event.is_set():
-            logger.debug("Block-fetch stop requested, sending ClientDone")
-            break
-
-        got_blocks = await client.request_range_streaming(point_from, point_to, on_block_received)
-        if not got_blocks:
-            logger.debug(
-                "Block-fetch: no blocks for range %s -> %s",
-                point_from,
-                point_to,
-            )
-            if on_no_blocks is not None:
-                await on_no_blocks(point_from, point_to)
-
-    await client.done()
-
-
-async def run_block_fetch_continuous(
-    channel: object,
-    range_queue: asyncio.Queue,
-    on_block_received: OnBlockReceived,
-    on_no_blocks: OnNoBlocks | None = None,
-    *,
-    stop_event: asyncio.Event | None = None,
-) -> None:
-    """Run block-fetch in continuous mode — pulls ranges from a queue.
-
-    Unlike run_block_fetch(), this keeps the protocol alive between
-    ranges. The BlockFetchClient loops in BFIdle, sending RequestRange
-    for each item from the queue. Only sends ClientDone on stop.
-
-    The FSM naturally supports this: BatchDone -> BFIdle allows
-    another RequestRange without recreating the runner.
-
-    Parameters
-    ----------
-    channel : MiniProtocolChannel
-        The mux channel for block-fetch.
-    range_queue : asyncio.Queue
-        Queue of (point_from, point_to) tuples to fetch.
-    on_block_received : OnBlockReceived
-        Async callback invoked for each block received.
-    on_no_blocks : OnNoBlocks | None
-        Async callback when server has no blocks for a range.
-    stop_event : asyncio.Event | None
-        If provided, the loop exits when this event is set.
-    """
-    protocol = BlockFetchProtocol()
-    codec = BlockFetchCodec()
-    runner = ProtocolRunner(
-        role=PeerRole.Initiator,
-        protocol=protocol,
-        codec=codec,
-        channel=channel,
-        size_limits=byte_limits_block_fetch(),
-        time_limits=time_limits_block_fetch(),
-    )
-    client = BlockFetchClient(runner)
-
-    try:
-        while True:
-            if stop_event is not None and stop_event.is_set():
-                break
-
-            try:
-                point_from, point_to = await asyncio.wait_for(range_queue.get(), timeout=0.5)
-            except TimeoutError:
-                continue
-
-            got_blocks = await client.request_range_streaming(
-                point_from, point_to, on_block_received
-            )
-            if not got_blocks:
-                if on_no_blocks is not None:
-                    await on_no_blocks(point_from, point_to)
-    finally:
-        try:
-            await client.done()
-        except ProtocolError, Exception:
-            pass  # Channel may already be closed on shutdown
 
 
 async def run_block_fetch_pipelined(

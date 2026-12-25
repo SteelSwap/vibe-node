@@ -32,8 +32,8 @@
 # "Storage-model traces"); they are only built with --target storage-traces
 # and do not change the runtime image:
 #   storage-traces-deps   the exporter's extra test libraries, on top of deps
-#   storage-traces-build  Haskell's storage-test Paths and LedgerDB StateMachine
-#                         modules + the exporter
+#   storage-traces-build  Haskell's storage-test Paths, LedgerDB StateMachine
+#                         and GcSchedule modules + the exporter
 #   storage-traces        a slim image with the exporter
 #
 # Three more build the consensus-traces exporter (README.md, "Consensus
@@ -287,16 +287,47 @@ RUN mkdir -p /tmp/consensus storage-traces/storage-test/Test/Ouroboros/Storage/L
          '---' '> module Test.Ouroboros.Storage.LedgerDB.StateMachine.TestBlock where' \
        | cmp - /tmp/tb.diff \
     && rm -rf /tmp/consensus /tmp/tb.diff
+# Pass 4 (m7.6.7a): storage-test's GcSchedule test (its model of the
+# VolatileDB GC schedule and runGcSchedule, which runs the library's real
+# GcSchedule in io-sim), from the same tarball, checked by SHA-256 together
+# with the library module it runs (Impl/Background.hs), and again against
+# vendor/ouroboros-consensus by
+# packages/vibe-cardano/tests/storage/chain_db/test_gc_schedule.py. The only
+# edit drops the export list `( example, tests )` so that the exporter can
+# use TestSetup, the model and runGcSchedule; the build fails if anything
+# else would change.
+ARG GC_TEST=ouroboros-consensus-5.5.0.0/ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/ChainDB/GcSchedule.hs
+ARG GC_TEST_SHA256=ff18518c71cf31b76755a64605e1e16bfa4e7d6c0c230f6c63f365816e0e78f3
+ARG GC_LIB=ouroboros-consensus-5.5.0.0/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Background.hs
+ARG GC_LIB_SHA256=7d8616901bc6df82ed1e300e83585dad2998f5055ac1e1d8adf7f8286b2478f3
+RUN mkdir -p /tmp/consensus \
+    && tar -xzf "${CONSENSUS_TARBALL}" -C /tmp/consensus "${GC_TEST}" "${GC_LIB}" \
+    && echo "${GC_TEST_SHA256}  /tmp/consensus/${GC_TEST}" | sha256sum -c - \
+    && echo "${GC_LIB_SHA256}  /tmp/consensus/${GC_LIB}" | sha256sum -c - \
+    && sed '/^module Test\.Ouroboros\.Storage\.ChainDB\.GcSchedule$/,/^  ) where$/c module Test.Ouroboros.Storage.ChainDB.GcSchedule where' \
+         "/tmp/consensus/${GC_TEST}" \
+         > storage-traces/storage-test/Test/Ouroboros/Storage/ChainDB/GcSchedule.hs \
+    && { diff "/tmp/consensus/${GC_TEST}" storage-traces/storage-test/Test/Ouroboros/Storage/ChainDB/GcSchedule.hs \
+           > /tmp/gc.diff; test $? = 1; } \
+    && printf '%s\n' '18,21c18' \
+         '< module Test.Ouroboros.Storage.ChainDB.GcSchedule' \
+         '<   ( example' '<   , tests' '<   ) where' \
+         '---' '> module Test.Ouroboros.Storage.ChainDB.GcSchedule where' \
+       | cmp - /tmp/gc.diff \
+    && rm -rf /tmp/consensus /tmp/gc.diff
 COPY storage-traces/app ./storage-traces/app
-# The last command runs Haskell's own InMemV2 property (StateMachine.hs:88-89:
-# 100,000 tests, its withNumTests overrides tasty's count) on a fixed seed.
+# The last commands run Haskell's own InMemV2 property (StateMachine.hs:88-89:
+# 100,000 tests, its withNumTests overrides tasty's count) and its GcSchedule
+# tree (GcSchedule.hs:49-57: queueLength, overlap, unnecessaryOverlap,
+# model vs impl; 1,000 tests each) on fixed seeds.
 RUN cabal build exe:storage-traces --project-file=storage-traces.project -j2 \
     && mkdir -p /out \
     && cp "$(cabal list-bin exe:storage-traces --project-file=storage-traces.project)" /out/storage-traces \
     && strip /out/storage-traces \
     && /out/storage-traces --version \
     && /out/storage-traces tasty --quickcheck-tests 1000 --quickcheck-replay 20261222 \
-    && /out/storage-traces tasty-ledgerdb -p InMemV2 --quickcheck-replay 20261222
+    && /out/storage-traces tasty-ledgerdb -p InMemV2 --quickcheck-replay 20261222 \
+    && /out/storage-traces tasty-gc-schedule --quickcheck-tests 1000 --quickcheck-replay 20261225
 
 ############################################################################
 FROM ${DEBIAN_IMAGE} AS storage-traces

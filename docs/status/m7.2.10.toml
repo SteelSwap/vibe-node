@@ -1,0 +1,18 @@
+module = "m7.2.10"
+vnode = "VNODE-588"
+pr = [259, 272]
+state = "merged"
+closes = ["RUN-12"]
+summary = "The node reads topology.json as cardano-node 11.2.4 does, in two parts; part c (M7.2.10c, VNODE-677: aeson's JSON syntax-error texts) is held off because it changes error text only. Part a (M7.2.10a, VNODE-665) ported readTopologyFile with the aeson FromJSON instances it uses, producerAddresses and isValidTrustedPeerConfiguration; on 89 topologies run through the 11.2.4 release binary, every accepted file gives the recorded NetworkConfig and NetworkConfigUpdate traces and 47 of the 50 refusals match character for character (the 3 JSON syntax-error texts are strict xfails). Part b (M7.2.10b, VNODE-588) wires it into the node and closes the topology half of RUN-12: main reads --topology with readTopologyFileOrError after the genesis files and credentials and before the database opens (Run.hs:366-370, :496), traces NetworkConfigUpdate*, NetworkConfig and the peer-sharing block-producer warning (Run.hs:371-382), keeps the NetworkTopology on NodeConfig and dials every local root, public root and, with UseBootstrapPeers, bootstrap peer, each once under Haskell's Eq RelayAccessPoint; SRV access points are skipped with a warning. VIBE_PEERS is deleted from the entry point, the devnet compose, the preview-sync compose and the sync-only override (now a one-root topology). Verified offline against the recorded 11.2.4 vectors: for every accepted topology the dialled peers are the recorded roots plus the file's bootstrap peers, for every Praos one main emits the recorded traces, and for all 50 refusals main exits 1 with 11.2.4's line (cardano-node: read as vibe-node:) and never creates the database (the 3 syntax-error texts stay strict xfails). Not ported, start-up only: the start-up peer-snapshot refusals, the SIGHUP re-read and SRV lookups (gap entries). Devnet checks done on 2026-12-25. Pool 3 dialled exactly haskell-node-1:3001 and haskell-node-2:3001, and test_devnet_topology_dial.py passes on its log. Both Haskell nodes adopted pool 3 tips (73 and 76). memsoak.sh STANDIN=1 runs with the stand-in on the same topology: tipmon agreement was 974 of 990 rounds, against 976 for the Haskell-only control."
+
+[[evidence]]
+label = "part a: 89 topologies through the 11.2.4 binary (NetworkConfig traces and refusal texts, pinned haskell-oracle image)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/node/topology/network_config.json"
+
+[[evidence]]
+label = "part a and b: readTopologyFile, producerAddresses, the dialled peers and main's traces and refusals against the 11.2.4 vectors"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/node/test_topology.py"
+
+[[evidence]]
+label = "part b: entry-point start-up order (genesis before topology, no database on a refusal)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/node/test_entry_point.py"

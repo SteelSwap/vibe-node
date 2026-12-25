@@ -1092,6 +1092,68 @@ Each file holds, per case, a header line (seed, size, `k`, chunk size,
 each file's SHA-256 and the coverage of commands and responses. A
 `TestHeaderHash` is an `Int`; blocks carry their `EncodeDisk` bytes.
 
+## Storage-model traces, pass 4: the GC schedule (m7.6.7a)
+
+Pass 4 adds storage-test's `Test.Ouroboros.Storage.ChainDB.GcSchedule` to the
+`storage-traces` exporter (`storage-traces/app/GcSchedule.hs`). The test
+models the ChainDB's VolatileDB garbage-collection schedule, and its
+`runGcSchedule` runs the library's real `newGcSchedule`, `scheduleGC`,
+`gcScheduleRunner` and `dumpGcSchedule` (`ChainDB/Impl/Background.hs:564-662`)
+in io-sim. The exporter draws Haskell's own `TestSetup` (`arbitrary`,
+GcSchedule.hs:430-458) from fixed seeds and prints, per case, the real
+schedule's queue after every block and every GC it ran (picoseconds), the
+model's summaries and GCs, and QuickCheck's verdict on the test's four
+properties for that case.
+
+- **Haskell's code, unchanged.** `GcSchedule.hs` comes from the same
+  5.5.0.0 tarball, checked by SHA-256 (`GC_TEST_SHA256`) together with the
+  library module it runs (`GC_LIB_SHA256`, `Impl/Background.hs`). The only
+  edit drops the export list `( example, tests )`; the build compares the
+  diff with the expected one (`cmp`) and fails on any other change. The
+  build then runs the module's own tasty tree (`queueLength`, `overlap`,
+  `unnecessaryOverlap`, `model vs impl`; 1,000 tests each, replay seed
+  20261225). io-sim 1.8.0.1 and time 1.12.2 come from the freeze.
+- **Its own tag.** The pass-4 build is tagged
+  `vibe-node/storage-traces:11.2.4-m767a`; the pass-1/2 pin above
+  (`vibe-node/storage-traces:11.2.4`) stays on its build. The pass-1 vectors
+  regenerate byte for byte from the pass-4 image too (`paths`; checked
+  once at this change), and the `version --json` output that the pass-1/2
+  metas record is unchanged (pass 4 adds `version --json gc-schedule`).
+
+```bash
+# from the repository root; reuses the deps layers (a few minutes warm)
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --target storage-traces \
+  --build-context deps=docker-image://vibe-node/ledger-oracle-deps:11.2.4-m7010 \
+  --output type=image,name=vibe-node/storage-traces:11.2.4-m767a,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/storage-traces:11.2.4-m767a   # compare with the pin below
+python -m vibe.tools.oracle.gc_schedule_vectors            # write the vectors (pinned image only)
+python -m vibe.tools.oracle.gc_schedule_vectors --check    # regenerate and compare byte for byte
+```
+
+As for the other passes, the `rewrite-timestamp` / `unpack` error ends the
+build after the image is named; compare the image ID.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+|------|-----------------------------------------------|------------------------------------------|
+| arm64 | `sha256:4625dfafc5d8b7737b21a200724139187c695f2f55aba4d546d269854f3459ee` | `sha256:d15826f67068ecb023b12b751822f566e48169017d8faedb1877e648697cbf27` |
+
+`vibe.tools.oracle.gc_schedule_vectors.PINNED_IMAGES` holds the same values.
+`storage-traces gc-schedule SEED0 COUNT SIZES` prints case `i` from
+`unGen arbitrary (mkQCGen (SEED0 + i)) (i mod SIZES)`;
+`storage-traces tasty-gc-schedule` runs the module's own tree.
+
+The vectors, in `tests/conformance/vectors/storage/gc-schedule/` (four part
+files, 25 cases each, 5.3 MB): 100 cases from seed 20261225, sizes 0..99
+(49,500 blocks, 2,235 GCs). `model vs impl`, `overlap` and
+`unnecessaryOverlap` hold on all 100; `queueLength` holds on the 37 with
+`gcDelay >= gcInterval` and discards the rest, as its `==>` does. One case
+has a zero delay, where a GC falls due at the arrival time itself. The replay
+is `packages/vibe-cardano/tests/storage/chain_db/test_gc_schedule.py`: vibe's
+`schedule_gc` and `gc_schedule_runner` on a simulated clock must give the
+same queues and the same GCs at the same picosecond times.
+
 ## HFC history vectors (m7.3.4)
 
 The port of `Ouroboros.Consensus.HardFork.History`
@@ -1494,6 +1556,156 @@ within 5% of each other, so that the order depends on GHC's `sortBy`),
 each batch with a `.meta.json` (image ID, linked package versions, source
 hashes, the generation rule, file hashes and the coverage of every decline
 and stage).
+
+## N2N server traces (m7.7.7b, m7.7.7c)
+
+The `n2n-server-traces` image runs **Haskell's own chain-sync and
+block-fetch servers**: `immdb-server` (ouroboros-consensus-cardano
+5.5.0.0, `app/immdb-server.hs` with `Cardano.Tools.ImmDBServer`) serves an
+ImmutableDB with consensus's `chainSyncServerForFollower`
+(`MiniProtocol/ChainSync/Server.hs:99-166`) over an ImmutableDB follower and
+`blockFetchServer'` (`MiniProtocol/BlockFetch/Server.hs:72-147`) over
+`ImmutableDB.stream`, with `cChainSyncCodecSerialised` and
+`cBlockFetchCodecSerialised` from `defaultCodecs`. The image also carries
+`db-synthesizer` and `db-immutaliser`, which build the fixture database. It
+is the acceptance source for `network/chainsync_server.py`,
+`network/chainsync_codec.py`, `network/blockfetch_server.py` and
+`network/blockfetch/server_codec.py`
+(`tests/conformance/network/test_chainsync_server_vectors.py`,
+`test_blockfetch_server_vectors.py`).
+
+Design:
+
+- **Its own image.** `n2n-server-traces/` has its own Dockerfile, cabal
+  file and project file and builds `FROM` the cached
+  `vibe-node/ledger-oracle-deps:11.2.4-m7010` image.
+  `n2n-server-traces.project` imports `cabal.project` and
+  `cabal.project.freeze`; every library the three executables need is in
+  the freeze, so no exception is needed. No other image changes.
+- **Haskell's code, unchanged.** The three `app/` mains are compiled from
+  the ouroboros-consensus 5.5.0.0 CHaP tarball (checked against the SHA-256
+  in CHaP's signed index). The build checks by SHA-256 those mains and the
+  library modules whose behaviour the vectors record: `ImmDBServer`'s
+  `MiniProtocols.hs` and `Diffusion.hs`, consensus's ChainSync and
+  BlockFetch `Server.hs`, and network's ChainSync and BlockFetch `Codec.hs`
+  and `Server.hs` (ouroboros-network 2.1.1.0). Each hash equals the
+  vendored file's; the replay tests check them against `vendor/` again.
+- **The fixture.** `db-synthesizer` over the vendored tools-test
+  configuration (`test/tools-test/disk/config`: every era at epoch 0, so
+  Conway blocks, forged with the test credentials `bulk-creds-k2.json`) to
+  slot 21800, then `db-immutaliser`: 1125 blocks, tip slot 21765, the last
+  eight in chunk 1. Two runs gave the same bytes. The six files are
+  `tests/conformance/vectors/network/n2n-servers/immutable/`; no real keys
+  and no network data.
+- **The capture.** `immdb-server` listens on 127.0.0.1 only, so
+  `n2n-server-traces/capture.sh capture` starts it (over the fixture and
+  over an empty database) and runs the stdlib-only
+  `tests/conformance/network_oracle/capture_n2n_servers.py` with the image's
+  python3 in the same container. The script walks the chain once, then runs
+  each chain-sync and block-fetch script on its own connection and records
+  every server message. `immdb-server` stops the whole mux when any
+  mini-protocol ends and never closes the socket (`simpleMuxCallback`,
+  `Socket.hs:558-561`; `Server/Simple.hs:129-155`), so how a connection
+  ended is read from a keep-alive probe and the server's
+  `ConnectionHandlerException` trace: `running`, `ended` or `failed`, with
+  cborg's offset and message for a decoder failure.
+
+```bash
+# from the repository root; reuses the cached deps image
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  -f infra/ledger-oracle/n2n-server-traces/Dockerfile \
+  --output type=image,name=vibe-node/n2n-server-traces:11.2.4-m777b,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/n2n-server-traces:11.2.4-m777b   # compare with the pin below
+infra/ledger-oracle/n2n-server-traces/capture.sh check     # re-synthesize, compare with the committed fixture
+infra/ledger-oracle/n2n-server-traces/capture.sh capture   # write .../n2n-servers/traces.json
+```
+
+As above, the `rewrite-timestamp` / `unpack` error ends the build after the
+image is named; compare the image ID.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+| --- | --- | --- |
+| arm64 | `sha256:d0de8458c6aecf9ded99bf8ce63a03c44049ec5b3e6f5278cf6ecdba5a596b96` | `sha256:9fa86d7ee2b76f6737ffda0845cf52c31d842f7572037b81639dc6ec1f29d786` |
+
+The same IDs, the linked package versions, the source hashes, the
+configuration and fixture hashes and the hash of `traces.json` are
+`tests/conformance/vectors/network/n2n-servers/traces.meta.json`.
+
+## Block-fetch client traces (m7.7.9b)
+
+The `blockfetch-client-traces` image runs **Haskell's own block-fetch
+client and the checks it calls**: ouroboros-network 2.1.1.0's
+`blockFetchClient` (`BlockFetch/Client.hs:72-296`) with
+`addNewFetchRequest` and the `ClientState` actions, and ouroboros-consensus
+5.5.0.0's `blockMatchesHeader` (the hard fork combinator's,
+`HardFork/Combinator/Block.hs:62-71`) and `estimateBlockSize`. It reads
+cases as JSON lines and writes what Haskell does. It is the acceptance
+source for `network/blockfetch_client.py` and the block-fetch half of
+`consensus/miniprotocol/blockfetch/client_interface.py`
+(`tests/conformance/network/test_blockfetch_client_vectors.py`).
+
+Design:
+
+- **Its own image.** `blockfetch-client-traces/` has its own Dockerfile,
+  cabal file and project file and builds `FROM` the cached
+  `vibe-node/ledger-oracle-deps:11.2.4-m7010` image (io-sim 1.8.0.1 and
+  typed-protocols 1.2.2.0 are in its store). The project file imports
+  `cabal.project` and `cabal.project.freeze`. No other image changes.
+- **Haskell's code, unchanged.** The build checks by SHA-256 the CHaP
+  tarballs' copies of `Client.hs`, `ClientState.hs`, `BlockFetch/DeltaQ.hs`,
+  `TMergeVar.hs`, `ControlMessage.hs`, the combinator's `Block.hs` and
+  `Serialisation/Common.hs`, `ClientInterface.hs`, and Shelley's
+  `Ledger/Block.hs` and `Node/Serialisation.hs`. The hashes are
+  `vibe.tools.oracle.blockfetch_client_traces.HASKELL_SOURCES`, checked again
+  against `vendor/` by the replay test.
+- **`client` mode.** `app/Main.hs` defines a header (`Int` hash, slot,
+  block number, size, and the body it names) and a block (a header and a
+  body); its `blockMatchesHeader` compares the bodies, as Shelley's compares
+  the body hash. A scripted server (typed-protocols `Server`) answers each
+  `MsgRequestRange` with the case's next reply. The client runs in io-sim,
+  joined by `connectPipelined []`. Requests are posted with
+  `addNewFetchRequest`, before the start or from the tracer after a given
+  receiver event; the control message turns to `Terminate` once the last
+  request is acknowledged. Every `TraceFetchClientState` event is written
+  with the state it carries, then every `addFetchedBlock` call, the outcome
+  (`done` or the `BlockFetchProtocolFailure` constructor) and the final
+  state.
+- **`golden` mode.** Each case is an N2N header and block
+  (`CardanoNodeToNodeVersion2`). The exporter decodes both with
+  `decodeNodeToNode` and forces, one at a time, `blockPoint` of each,
+  `blockMatchesHeader` and `estimateBlockSize`, reporting a value or the
+  exception (and whether it is an `ErrorCall`), so a value that is bottom is
+  reported where it throws.
+
+```bash
+# from the repository root; reuses the cached deps image
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  -f infra/ledger-oracle/blockfetch-client-traces/Dockerfile \
+  --output type=image,name=vibe-node/blockfetch-client-traces:11.2.4-m779b,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/blockfetch-client-traces:11.2.4-m779b   # compare with the pin below
+python -m vibe.tools.oracle.blockfetch_client_traces            # write the vectors (pinned image only)
+python -m vibe.tools.oracle.blockfetch_client_traces --check    # regenerate and compare byte for byte
+```
+
+As above, the `rewrite-timestamp` / `unpack` error ends the build after the
+image is named; compare the image ID. Two builds that each compiled the
+exporter from scratch gave the same IDs.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+| --- | --- | --- |
+| arm64 | `sha256:34542e0af22804f809d61d417fe5aabf0b6129173e89ff839bcbae956731ce02` | `sha256:11291b116dca27d8f008016dd6038da3191866d9a370db6fd0014ed5b1904f29` |
+
+The same IDs are `vibe.tools.oracle.blockfetch_client_traces.PINNED_IMAGES`.
+The vectors are `tests/conformance/vectors/network/blockfetch-client/`:
+`client.jsonl` (323 runs: one scenario per receive branch and status
+transition, then 300 seeded random ones), `golden.jsonl` (114 pairs: the
+vendored goldens, every cross-era pair, and preview ImmutableDB fixture pairs
+with the next block, the next block's body, and IsValid lists made
+`[1, 0]` and `[0, 0]`; the bytes are kept by hash and rebuilt by
+`golden_cases()`), and `blockfetch-client.meta.json` (image ID, linked
+package versions, source hashes, file hashes and the coverage).
 
 ## Header generator (gen-header, m7.0.10c)
 

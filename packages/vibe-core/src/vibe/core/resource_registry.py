@@ -90,8 +90,14 @@ runs ``alloc`` and the registration masked, as ``allocateEither`` does
 (``mask_``, RR:1118-1153), so a throw lands either before the resource is made
 or after it is registered, never in between, where nothing would free it
 (m7.8.16b part c); like Haskell's, ``alloc`` must therefore be fast or block
-only in an interruptible wait. Everything else is unmasked, as before: STM
-commits (an
+only in an interruptible wait. :func:`masked` (``mask_``) and
+:func:`general_bracket` (``generalBracket``) are the public masked sections
+(m7.8.7c): ``vibe.core.stm.with_tmvar_and`` and the mempool's FIFO locks run
+on them, and a masked thread blocked in an STM ``retry`` is interruptible
+there, as GHC's ``retry`` is under ``mask`` (``vibe.core.stm.atomically``
+raises the deferred throw instead of waiting, and :func:`_throw_to` wakes the
+retrying transactions for a deferred throw too). Everything else is
+unmasked, as before: STM commits (an
 exception can land between two TVar writes of ``vibe.core.stm.atomically``,
 so state left by an interrupted owner must not be persisted on the way out)
 and signal handlers (a handler that raises, such as SIGINT's default, can
@@ -172,6 +178,8 @@ __all__ = [
     "AsyncCancelled",
     "Context",
     "ExceptionInLinkedThread",
+    "ExitCaseException",
+    "ExitCaseSuccess",
     "MaskedLock",
     "RegistryClosedException",
     "ResourceKey",
@@ -184,7 +192,9 @@ __all__ = [
     "fork_linked_watcher",
     "fork_linked_watcher_allocate",
     "fork_linked_watcher_finalize",
+    "general_bracket",
     "link",
+    "masked",
     "with_async",
     "with_registry",
     "with_watcher",
@@ -620,6 +630,7 @@ def _throw_to(ident: int, exc: BaseException, *, again: bool = False) -> None:
         # its depth after the read waits for this throw to finish.
         throwers = _throwing.setdefault(ident, set())
         throwers.add(me)
+        deferred = False
         try:
             if again:
                 if _rethrow_pending.get(ident) is not exc:
@@ -627,19 +638,22 @@ def _throw_to(ident: int, exc: BaseException, *, again: bool = False) -> None:
                 del _rethrow_pending[ident]
             if _mask_depth.get(ident):
                 _deferred[ident] = exc  # the target raises it itself
-                return
-            _in_flight[ident] = exc
-            if (
-                _set_async_exc(ctypes.c_ulong(ident), ctypes.py_object(_AsyncExceptionCarrier))
-                == 0
-            ):
-                _in_flight.pop(ident, None)  # the thread has ended
-                return
+                deferred = True
+            else:
+                _in_flight[ident] = exc
+                if (
+                    _set_async_exc(ctypes.c_ulong(ident), ctypes.py_object(_AsyncExceptionCarrier))
+                    == 0
+                ):
+                    _in_flight.pop(ident, None)  # the thread has ended
+                    return
         finally:
             throwers.discard(me)
         main = threading.main_thread().ident
-        if ident == main and _wake_installed and _WAKE_SIGNAL is not None:
+        if not deferred and ident == main and _wake_installed and _WAKE_SIGNAL is not None:
             signal.pthread_kill(main, _WAKE_SIGNAL)
+        # Also for a deferred throw: a masked target blocked in STM ``retry``
+        # is in an interruptible wait and raises it there (m7.8.7c).
         from vibe.core.stm import wake_retrying
 
         wake_retrying()
@@ -871,6 +885,146 @@ class MaskedLock:
         if not self._reentrant:
             raise TypeError("owned, held and release_to need MaskedLock(reentrant=True)")
         return self._lock  # type: ignore[return-value]
+
+
+# ---------------------------------------------------------------------------
+# Masked sections: mask_ and generalBracket (public, m7.8.7c)
+# ---------------------------------------------------------------------------
+
+
+def masked() -> AbstractContextManager[None]:
+    """``mask_``: run a ``with`` block with ``throwTo`` to this thread deferred.
+
+    A throw that arrives meanwhile is raised as the block ends (replacing an
+    exception that is propagating, as GHC's delivery at the unmask does). A
+    blocking STM ``retry`` inside the block is interruptible, as under GHC's
+    ``mask``: ``vibe.core.stm.atomically`` raises the deferred exception
+    instead of waiting, and only when it would wait, so nothing is taken.
+    Nests; an inner block inside an outer one ends still masked.
+
+    Haskell: ``mask_`` (GHC base ``Control.Exception``). The block must not
+    block outside an STM ``retry`` or a :class:`MaskedLock` acquire, and must
+    be short: a throw waits for it.
+    """
+    return _MASK
+
+
+@dataclass(frozen=True, slots=True)
+class ExitCaseSuccess[B]:
+    """``ExitCaseSuccess b``: the ``use`` of :func:`general_bracket` returned ``value``."""
+
+    value: B
+
+
+@dataclass(frozen=True, slots=True)
+class ExitCaseException:
+    """``ExitCaseException e``: the ``use`` of :func:`general_bracket` raised ``exception``."""
+
+    exception: BaseException
+
+
+def _pop_mask_raising() -> None:
+    """Leave one level of mask; raise the throw deferred meanwhile, if this unmasks the thread."""
+    deferred = _mask_pop()
+    if deferred is not None:
+        try:
+            raise deferred
+        finally:
+            deferred = None  # no frame cycle: see _take_deferred
+
+
+def _run_unmasked[R, B](use: Callable[[R], B], resource: R, box: list[B]) -> None:
+    """``unmasked (use resource)``: ``use`` in the caller's masking state, then masked again.
+
+    The result goes into ``box`` (one C call) before the mask is entered
+    again, so that a throw landing between the two leaves the result behind
+    for the release to see.
+    """
+    _pop_mask_raising()
+    box.append(use(resource))
+    _mask_push()
+
+
+def general_bracket[R, B, C](
+    acquire: Callable[[], R],
+    release: Callable[[R, ExitCaseSuccess[B] | ExitCaseException], C],
+    use: Callable[[R], B],
+) -> tuple[B, C]:
+    """``generalBracket``: ``acquire`` and ``release`` masked, ``use`` in the caller's state.
+
+    ``acquire`` runs masked; a blocking STM ``retry`` in it is interruptible,
+    so a throw ends a wait with nothing acquired. ``use`` runs with the
+    caller's masking state restored; a throw that was deferred during the
+    acquire is delivered as it starts. ``release`` runs masked with
+    :class:`ExitCaseSuccess` of the result, or :class:`ExitCaseException` of
+    the exception ``use`` raised, which is then re-raised. A throw that
+    arrives during the release is raised once it is done. Returns ``(use's
+    result, release's result)``.
+
+    Haskell: ``generalBracket`` (io-classes ``Control.Monad.Class.MonadThrow``):
+    ``mask $ \\unmasked -> do { resource <- acquire; b <- unmasked (use
+    resource) `catch` \\e -> do { _ <- release resource (ExitCaseException e);
+    throwIO e }; c <- release resource (ExitCaseSuccess b); return (b, c) }``.
+    There is no ``ExitCaseAbort`` (no monad transformer can abort here).
+
+    **What a throw can do (vibe-only).** CPython cannot re-mask atomically as
+    a function returns, so between ``use`` returning and the mask being
+    entered again a throw can still land. ``use``'s result is then already
+    recorded, and the release sees :class:`ExitCaseSuccess` of it before the
+    exception is re-raised: the state is the one Haskell would leave. The
+    handler masks again as its first step; only a *second* throw arriving in
+    that step could skip the release
+    (``docs/specs/gaps/mempool.md``, "the state and FIFO locks are masked
+    brackets that survive one throw, not two").
+    """
+    _mask_push()
+    try:
+        resource = acquire()
+    except BaseException:
+        _pop_mask_raising()
+        raise
+    box: list[B] = []
+    try:
+        _run_unmasked(use, resource, box)
+    except BaseException as exc:
+        # In the caller's masking state here (``_run_unmasked`` lowers the
+        # depth before ``use`` and raises it again only after).
+        _mask_push()
+        try:
+            release(resource, ExitCaseSuccess(box[0]) if box else ExitCaseException(exc))
+        except BaseException:
+            _pop_mask_raising()
+            raise
+        _pop_mask_raising()
+        raise
+    try:
+        c = release(resource, ExitCaseSuccess(box[0]))
+    except BaseException:
+        _pop_mask_raising()
+        raise
+    _pop_mask_raising()
+    return box[0], c
+
+
+def _masked_interrupt_pending() -> bool:
+    """Whether this thread is masked and holds a deferred throw (for ``vibe.core.stm``'s ``retry``).
+
+    Read under ``vibe.core.stm``'s retry lock, before the thread waits:
+    :func:`_throw_to` stores the exception and then wakes the retrying
+    transactions under the same lock, so no wake-up is lost.
+    """
+    me = threading.get_ident()
+    return bool(_mask_depth.get(me)) and me in _deferred
+
+
+def _raise_masked_interrupt() -> None:
+    """Raise this masked thread's deferred throw: GHC's interruptible ``retry`` under ``mask``."""
+    deferred = _take_deferred()
+    if deferred is not None:
+        try:
+            raise deferred
+        finally:
+            deferred = None  # no frame cycle: see _take_deferred
 
 
 _wake_lock = threading.Lock()

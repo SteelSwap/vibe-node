@@ -211,7 +211,8 @@ def _node_case(out: Path, label: str, config: Path, corpus, session) -> dict:
                 tail = log_path.read_text()[-4000:]
                 raise RuntimeError(f"{label}: tip {tip}, not {meta['tip_slot']}; log:\n{tail}")
             time.sleep(2)
-            rows = session(sock, corpus.MAGIC, LOCAL_TX_MONITOR, "local-tx-monitor", ltm_plan)
+            # str: socket.connect in the image's python3 takes no Path.
+            rows = session(str(sock), corpus.MAGIC, LOCAL_TX_MONITOR, "local-tx-monitor", ltm_plan)
             pparams = json.loads(
                 corpus.run(
                     "cardano-cli", "conway", "query", "protocol-parameters", *cli_env

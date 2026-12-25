@@ -272,21 +272,21 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ---
 
-## Mempool — the state and FIFO locks have an unmasked window
+## Mempool — the state and FIFO locks are masked brackets that survive one throw, not two
 
-**Spec reference:** none. Haskell: `Ouroboros/Consensus/Util/STM.hs:236-264` (`withTMVarAnd` is a `generalBracket`); `Mempool/Update.hs:98-110` (`withMVar` on the two FIFOs).
+**Spec reference:** none. Haskell: `Ouroboros/Consensus/Util/STM.hs:236-264` (`withTMVarAnd` is a `generalBracket`); `Mempool/Update.hs:98-110` (`withMVar` on the two FIFOs); io-classes `generalBracket` and GHC base `mask`/`throwTo` (a throw to a masked thread waits until it unmasks or blocks interruptibly; a blocking `retry` or `takeMVar` is interruptible).
 
 **Era:** all
 
 **Spec says:** nothing.
 
-**Haskell does:** the take and the release run masked, so an asynchronous exception (a cancel, a linked thread's failure) can never leave the state `TMVar` empty or a FIFO held.
+**Haskell does:** the take and the release run masked, the body in the caller's masking state, so an asynchronous exception (a cancel, a linked thread's failure) can never leave the state `TMVar` empty or a FIFO held. A thread blocked in the take is still interruptible.
 
-**Delta:** `vibe.core.stm.with_tmvar_and` and `vibe.cardano.mempool.update.FifoMVar` restore on any exception raised after the take, but an exception thrown into the thread between the committed take and the start of the `try` (a few bytecodes) would leave the lock taken. A waiter interrupted while it waits leaves the FIFO queue cleanly, which is the common case (a cancelled TxSubmission thread blocked on a full mempool).
+**Delta:** since M7.8.7c, `vibe.core.resource_registry` has a public masked-section API: `masked()` (`mask_`) and `general_bracket` (`generalBracket`, with `ExitCaseSuccess`/`ExitCaseException`; there is no `ExitCaseAbort`). A throw to a masked thread is deferred and raised when it unmasks; a masked thread blocked in an STM `retry` raises it at once, with nothing taken (`vibe.core.stm.atomically` checks for it before it waits, and the thrower wakes the waiting transactions). `vibe.core.stm.with_tmvar_and`, `vibe.cardano.mempool.update.FifoMVar.with_mvar` and the forker variable (now a `TMVar`) are brackets on it. CPython cannot unmask and enter a `try` in one step, so the bracket records the body's result before it masks again and releases with `ExitCaseSuccess` of it if a throw lands in between. What is left: a *second* throw that lands in the few bytecodes of the handler before it masks again can skip the release.
 
-**Implications:** only a cancel that lands exactly in that window can deadlock the mempool. `vibe.core.resource_registry` offers a masked lock (`MaskedLock`) built on `threading.Lock`; the mempool's locks are STM-based so that a blocked add can be interrupted, and a masked STM take is not available yet.
+**Implications:** a single cancel (the TxSubmission bridge's, a connection teardown's, a linked failure's) cannot deadlock the mempool. `packages/vibe-core/tests/test_masked_sections.py` and `packages/vibe-cardano/tests/mempool/test_mempool_masked_locks.py` throw `AsyncCancelled` at every bytecode of `with_tmvar_and`, `with_mvar` and a whole remote and local `addTx` (`sys.settrace` with opcode events) and check that the `TMVar` is full and both FIFOs free after every run; on the M7.8.7b code the `TMVar` was left empty at the 47th bytecode. The injection skips the STM's own commit code (`atomically`, the `TVar` and `Transaction` methods), whose `with lock:` blocks are safe only at the points CPython actually delivers an asynchronous exception (calls, backward jumps, function entry), not at every bytecode; Haskell's `atomically` is atomic by construction. A second throw within microseconds of the first is not a pattern any vibe thread produces: the registry throws `AsyncCancelled` once per cancel.
 
-**Status:** kept, documented here. Reviewed in M7.8.7b (VNODE-693): the window is now reachable from TxSubmission. When a peer's inbound is cancelled, the bridge cancels its add through the registry (`AsyncCancelled` thrown into the add's thread), so a cancel that lands in those few bytecodes leaves the lock taken. A cancel that lands while the add waits in a FIFO or on a full mempool, or while it validates, is cleaned up (tested). `vibe.core.resource_registry` still offers no masked STM section through its API; to revisit with the node wiring (M7.8.7c, VNODE-551) if it gains one.
+**Status:** fixed in M7.8.7c (VNODE-551) except the two-throw residual, which is kept and documented here.
 
 **Discovered during:** M7.8.7a (generic mempool)
 
@@ -304,9 +304,9 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Delta:** vibe's LedgerDB contract (`vibe.cardano.storage.ledger_db.api.ReadOnlyForker`) is `async`, while the mempool runs on plain threads (N2N, N2C and forge threads call it). `vibe.cardano.mempool.internal_state.MempoolForker` is a synchronous protocol with the two fields the mempool uses (`roforker_close`, `roforker_read_tables`); `LedgerInterface.get_current_ledger_state` is an STM read like Haskell's.
 
-**Implications:** the node wiring (M7.8.7c) must bridge the async forker onto the mempool's threads (and keep `chainDBLedgerInterface`'s semantics: a forker at the exact tip read, or `GetForkerError`). Until then the library is exercised over the mock LedgerDB only. M7.8.7b bridges the other direction only (TxSubmission's coroutines onto the mempool's threads).
+**Implications:** the ledger interface that reads the LedgerDB (`chainDBLedgerInterface`, `Mempool/Impl/Common.hs:248-263`: a forker at the exact tip read, or `GetForkerError`) must bridge the async forker onto the mempool's threads. M7.8.7c opens the mempool in the node over an interim interface whose state has no tables and whose forker reads nothing (`vibe.cardano.mempool.node_ledger.InterimNodeLedger`; see "the node's mempool does not follow the LedgerDB tip yet"), because the fail-closed instance reads no tables. The real interface, and with it the forker bridge, comes with the Cardano instance and the ChainDB's ledger (M7.8.9). M7.8.7b and M7.8.7c bridge the other direction (TxSubmission's and the N2C servers' coroutines onto the mempool's threads).
 
-**Status:** kept, documented here; the forker bridge is M7.8.7c (VNODE-551).
+**Status:** kept, documented here; the forker bridge moves from M7.8.7c to M7.8.9 (VNODE-573), with the ledger interface it serves.
 
 **Discovered during:** M7.8.7a (generic mempool)
 
@@ -346,27 +346,29 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** the same adds in the same order, the same results and the same disconnect. A cancel interrupts the thread at its next Python bytecode, so a long call into C code finishes first. One OS thread is started per non-empty `MsgReplyTxs` batch (at most `maxTxToRequest = 2` txs, V1.hs:150). The registry passed in must allow forks from the event loop's thread.
 
-**Status:** kept, documented here (M7.8.7b, VNODE-693).
+In the node (M7.8.7c) the registry is the connection's own: the responder bundle opens one for its tx-submission server and closes it when the server ends, and the N2C LocalTxSubmission server runs each local `addTx` the same way.
+
+**Status:** kept, documented here (M7.8.7b, VNODE-693; wired in M7.8.7c, VNODE-551).
 
 **Discovered during:** M7.8.7b (TxSubmission reader and writer)
 
 ---
 
-## Mempool — the TxSubmission reader waits on the event loop
+## Mempool — a mempool read that must wait runs in a registry thread, off the event loop
 
-**Spec reference:** none. Haskell: `NodeKernel.hs:584-588` (`mempoolGetSnapshot = convertSnapshot <$> getSnapshot mempool`), `Mempool/Init.hs:116` (`getSnapshot = snapshotFromIS <$> readTMVar istate`); ouroboros-network `TxSubmission/Inbound/V1.hs:226-260` (the inbound reads a snapshot for each `MsgReplyTxIds`).
+**Spec reference:** none. Haskell: `NodeKernel.hs:584-588` (`mempoolGetSnapshot = convertSnapshot <$> getSnapshot mempool`), `Mempool/Init.hs:116` (`getSnapshot = snapshotFromIS <$> readTMVar istate`); ouroboros-network `TxSubmission/Inbound/V1.hs:250` (`atomically mempoolGetSnapshot` for each `MsgReplyTxIds`); ouroboros-consensus `MiniProtocol/LocalTxMonitor/Server.hs:36-43, 86-92` (`recvMsgAcquire`, `recvMsgAwaitAcquire`: `atomically` of capacity and snapshot).
 
 **Era:** all
 
 **Spec says:** nothing.
 
-**Haskell does:** `atomically mempoolGetSnapshot` is a `readTMVar` of the state. It waits while an add validates or a sync revalidates, and only the inbound thread that reads it waits.
+**Haskell does:** `atomically mempoolGetSnapshot` is a `readTMVar` of the state. It waits while an add validates or a sync revalidates, and only the thread that reads it waits.
 
-**Delta:** m7.7.0's `TxSubmissionMempoolReader.mempool_get_snapshot` is synchronous and the inbound calls it from a coroutine. `vibe.cardano.mempool.tx_submission.MempoolReader` reads the state in its own `atomically` with no retry limit, so the read waits as Haskell's does. While it waits, the whole event loop waits with it ([STM gap](../gap-analysis.md#runtime-the-home-made-stm-vibecorestm-is-not-ghc-stm-and-is-being-replaced): "a `retry` on a loop thread freezes every peer on that loop").
+**Delta:** since M7.8.7c, `TxSubmissionMempoolReader.mempool_get_snapshot` (m7.7.0's contract) is a coroutine, and the V1 inbound awaits it. `vibe.cardano.mempool.tx_submission.atomically_off_loop` first runs the read on the event loop as `stm` or-else "would wait": with the state free (the common case) that is the whole read, with no thread. If the read would `retry`, it runs the waiting `atomically` (no retry limit) in an unlinked thread of the connection's registry (`call_in_registry_thread`), which a cancel of the coroutine or a close of the registry ends. The node's LocalTxMonitor acquire reads capacity and snapshot the same way.
 
-**Implications:** the snapshot itself is Haskell's. Each wait lasts as long as one validation (bounded by the hard timeout once that is enforced) or one sync's locked reapplication (at most `syncDeltaCap` = 256 txs). During that time no other coroutine on that loop runs: the keep-alive, chain-sync and block-fetch of every peer on the loop wait too. Making the read awaitable (for example, running it on a worker thread) changes m7.7.0's contract and the inbound (m7.7.6a), so this part leaves it.
+**Implications:** the snapshot is Haskell's and the wait is the one reader's: the keep-alive, chain-sync and block-fetch of the other peers on the loop keep running (`test_reader_waits_for_a_writer_holding_the_state`, `test_tx_monitor_acquire_waits_off_the_loop_while_the_state_is_held`). A read that must wait starts one OS thread. The first attempt is `orElse`-like but cannot roll back writes, which is safe because the mempool's reads write nothing.
 
-**Status:** open; to decide before the node wiring (M7.8.7c, VNODE-551) turns the M7 mempool on.
+**Status:** fixed in M7.8.7c (VNODE-551; Elder's decision of 2026-12-25 to make the reader awaitable); the thread hop is kept, documented here.
 
 **Discovered during:** M7.8.7b (TxSubmission reader and writer)
 
@@ -382,10 +384,30 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** every tx is validated by the Cardano `LedgerSupportsMempool` instance (the HFC over the Shelley-based eras).
 
-**Delta:** Elder Millenial decided (2026-12-25) that when the node wiring, M7.8.7c, opens the M7 mempool in the node, it **fails closed**: it rejects every transaction until the Cardano instance, M7.8.9 (VNODE-573), lands. This replaces the rework plan's rule that the node rejects nothing before the validation cutover (rework plan, "Until the validation cutover, `main` keeps today's behaviour"). The GenTxId goldens that VNODE-551 named as its acceptance move to M7.8.7c or M7.8.9, once the GenTx codecs (M7.1.13) land; M7.8.7b's adapters are generic over the instance's `txId` and `txWireSize` and use no `GenTxId`.
+**Delta:** Elder Millenial decided (2026-12-25) that when the node wiring, M7.8.7c, opens the M7 mempool in the node, it **fails closed**: it rejects every transaction until the Cardano instance, M7.8.9 (VNODE-573), lands. This replaces the rework plan's rule that the node rejects nothing before the validation cutover (rework plan, "Until the validation cutover, `main` keeps today's behaviour"). M7.8.7c implements it in `vibe.cardano.mempool.node_ledger.FailClosedCardanoMempool`: `txMeasurePhase1`, the first step of `addTx` (`Update.hs:209-217`), rejects every tx with the vibe-only `MempoolFailClosed`, so N2N (`mempoolAddTxs`) and N2C (`addLocalTxs`) both get `MempoolTxRejected` and the state is never touched. The instance's `txId`, `txWireSize` and `txForgetValidated` are Cardano's: the `GenTxId` of each Shelley-based `GenTx` golden of `CardanoNodeToNodeVersion2` is its golden `GenTxId`, every `GenTx` golden's wire size is its length, and the m7.0.10b devnet submissions get the ids 11.2.4 gave them (`packages/vibe-cardano/tests/mempool/test_mempool_node_wiring.py`). The ids are the interim wire `GenTxId` (the body hash) of `vibe.cardano.network.txsubmission.cardano_codec`, as `serialization.gentx.gentx_id` (M7.1.13) is still a stub.
 
-**Implications:** between M7.8.7c and M7.8.9 the node accepts no transaction over N2N or N2C, where Haskell would accept the valid ones. That is a known and temporary tx-validity disagreement, chosen over accepting txs Haskell rejects. No block or tip behaviour changes.
+**Implications:** between M7.8.7c and M7.8.9 the node accepts no transaction over N2N or N2C, where Haskell would accept the valid ones (the m7.0.10b `control_valid` submission, which 11.2.4 accepted, is rejected). That is a known and temporary tx-validity disagreement, chosen over accepting txs Haskell rejects. N2N peers are not disconnected for it: the V1 inbound only traces rejections (`Inbound/V1.hs:314-329`). The N2C `MsgRejectTx` reason is a CBOR text, not the `ApplyTxErr` (the LocalTxSubmission port, M7.8.10). No block or tip behaviour changes.
 
-**Status:** decided (Elder, 2026-12-25); owner M7.8.7c, VNODE-551. Ends with M7.8.9 (VNODE-573).
+**Status:** implemented in M7.8.7c (VNODE-551, decided by Elder 2026-12-25). Ends with M7.8.9 (VNODE-573).
 
 **Discovered during:** M7.8.7b (TxSubmission reader and writer)
+
+---
+
+## Mempool — the node's mempool does not follow the LedgerDB tip yet
+
+**Spec reference:** none. Haskell: `Ouroboros/Consensus/Mempool/Init.hs:54-82` (`forkSyncStateOnTipPointChange` watches `ledgerTipPoint . mldViewState` of `getCurrentLedgerState`); `Mempool/Impl/Common.hs:248-263` (`chainDBLedgerInterface`: `ChainDB.getCurrentLedger`, the LedgerDB tip); `Common.hs:338-357` (the slot is `succ` of the tip slot); `NodeKernel.hs:499-506` (`initNodeKernel` opens the mempool with it).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the mempool syncs on every LedgerDB tip change; its slot, the one LocalTxMonitor's `MsgAcquired` reports, is the tip's slot plus one (1359 for a tip at 1358 in the m7.0.10b run).
+
+**Delta:** M7.8.7c opens the mempool in the node with the sync watcher forked as a linked watcher of the node's registry, as `openMempool` does, but over an interim ledger interface (`vibe.cardano.mempool.node_ledger.InterimNodeLedger`): a `TVar` that nothing in the node writes, so the watcher syncs once, at `Origin`, and the slot stays `minimumPossibleSlotNo` (0). The legacy ChainDB's tip is not followed on purpose: it is not the Haskell LedgerDB tip, and the ChainDB's ledger interface is M7.8.9's. The watcher itself is checked over a test-driven `TVar` (`test_watcher_follows_the_ledger_tip`: slot = tip slot + 1, `TraceMempoolSynced`, `TraceMempoolSyncNotNeeded`).
+
+**Implications:** LocalTxMonitor's `MsgAcquired` slot is 0, not the tip slot plus one. Nothing else is observable while the mempool fails closed: there are no transactions to revalidate or prune. The capacity unit comes from the configured protocol parameters (or is zero), not the ledger state at the tip (MEMP-6), so `MsgReplyGetSizes`' capacity differs from Haskell's.
+
+**Status:** open; MEMP-3 and RUN-M2 stay open until M7.8.9 (VNODE-573) gives the mempool the ChainDB's ledger interface.
+
+**Discovered during:** M7.8.7c (node wiring)

@@ -19,6 +19,7 @@ breadth from the other side.
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 import cbor2
 import pytest
@@ -32,7 +33,7 @@ from vibe.cardano.network import (
     local_chainsync,
     peersharing,
 )
-from vibe.cardano.network.block import ORIGIN, Point, Tip, encode_point, read_point
+from vibe.cardano.network.block import ORIGIN, TIP_GENESIS, Point, Tip, encode_point, read_point
 from vibe.cardano.network.blockfetch import codec as blockfetch
 from vibe.cardano.network.handshake import api as handshake_api
 from vibe.cardano.network.handshake import codec as handshake
@@ -48,6 +49,7 @@ from vibe.cardano.network.handshake.node_to_node_version import (
 )
 from vibe.cardano.network.handshake.node_to_node_versions import node_to_node_versions
 from vibe.cardano.network.node_to_client import versions as n2c_versions
+from vibe.cardano.network.node_to_client.local_chain_sync import server as lcs_server
 from vibe.cardano.network.node_to_client.local_state_query import codec as lsq_codec
 from vibe.cardano.network.node_to_client.local_state_query import type as lsq
 from vibe.cardano.network.node_to_client.local_tx_monitor import codec as ltm_codec
@@ -543,3 +545,277 @@ def test_vibe_encoding_validates(
     overrides = cardano_overrides(cddl.spec_text(spec))
     v = cddl.check(spec, data, rule, overrides)
     assert v.valid, f"{data.hex()} is not {rule}: {v.message[:1500]}"
+
+
+# ---------------------------------------------------------------------------
+# The state-directed chain-sync codec (m7.7.7b): cChainSyncCodecSerialised
+# ---------------------------------------------------------------------------
+
+
+def _chain_sync_server_cases() -> dict[str, tuple[str, Callable[[], bytes]]]:
+    """Every message of :mod:`vibe.cardano.network.chainsync_codec`, Conway golden header."""
+    from pathlib import Path
+
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.network import chainsync_protocol as csp
+    from vibe.cardano.network.chainsync_codec import codec_chain_sync_serialised
+    from vibe.cardano.serialization.cardano_block import decode_serialised_header
+    from vibe.core.protocols.agency import PeerRole
+
+    golden = (
+        Path(__file__).resolve().parents[3]
+        / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano"
+        / "CardanoNodeToNodeVersion2/SerialisedHeader_Conway"
+    )
+    codec = codec_chain_sync_serialised(PeerRole.Responder)
+
+    def hdr() -> object:
+        return decode_serialised_header(VersionedDecoder(golden.read_bytes(), MIN_VERSION))
+
+    return {
+        "request-next": ("msgRequestNext", lambda: codec.encode(csp.CsMsgRequestNext())),
+        "await-reply": ("msgAwaitReply", lambda: codec.encode(csp.CsMsgAwaitReply())),
+        "roll-forward": (
+            "msgRollForward",
+            lambda: codec.encode(csp.CsMsgRollForward(header=hdr(), tip=TIP)),
+        ),
+        "roll-backward": (
+            "msgRollBackward",
+            lambda: codec.encode(csp.CsMsgRollBackward(point=ORIGIN, tip=TIP)),
+        ),
+        "find-intersect": (
+            "msgFindIntersect",
+            lambda: codec.encode(csp.CsMsgFindIntersect(points=[POINT, ORIGIN])),
+        ),
+        "find-intersect-empty": (
+            "msgFindIntersect",
+            lambda: codec.encode(csp.CsMsgFindIntersect(points=[])),
+        ),
+        "intersect-found": (
+            "msgIntersectFound",
+            lambda: codec.encode(csp.CsMsgIntersectFound(point=POINT, tip=TIP)),
+        ),
+        "intersect-not-found-genesis": (
+            "msgIntersectNotFound",
+            lambda: codec.encode(
+                csp.CsMsgIntersectNotFound(tip=Tip(point=ORIGIN, block_number=0))
+            ),
+        ),
+        "done": ("chainSyncMsgDone", lambda: codec.encode(csp.CsMsgDone())),
+    }
+
+
+_CS_SERVER = _chain_sync_server_cases()
+
+
+@pytest.mark.parametrize(("rule", "encode"), list(_CS_SERVER.values()), ids=list(_CS_SERVER))
+def test_chain_sync_codec_encoding_validates(
+    cddl: CddlOracle, rule: str, encode: Callable[[], bytes]
+) -> None:
+    """chain-sync.cddl accepts each message the m7.7.7b codec writes (Main.hs:166-204)."""
+    data = encode()
+    v = cddl.check(CS, data, rule, cardano_overrides(cddl.spec_text(CS)))
+    assert v.valid, f"{data.hex()} is not {rule}: {v.message[:1500]}"
+
+
+# ---------------------------------------------------------------------------
+# The state-directed block-fetch codec (m7.7.7c): cBlockFetchCodecSerialised
+# ---------------------------------------------------------------------------
+
+
+def _block_fetch_server_cases() -> dict[str, tuple[str, Callable[[], bytes]]]:
+    """Every message of :mod:`vibe.cardano.network.blockfetch.server_codec`, Conway golden block."""
+    from pathlib import Path
+
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.network import blockfetch_protocol as bfp
+    from vibe.cardano.network.blockfetch.server_codec import codec_block_fetch_serialised
+    from vibe.cardano.serialization.cardano_block import decode_serialised
+    from vibe.core.protocols.agency import PeerRole
+
+    golden = (
+        Path(__file__).resolve().parents[3]
+        / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano"
+        / "CardanoNodeToNodeVersion2/SerialisedBlock_Conway"
+    )
+    codec = codec_block_fetch_serialised(PeerRole.Responder)
+
+    def raw() -> bytes:
+        return decode_serialised(VersionedDecoder(golden.read_bytes(), MIN_VERSION))
+
+    return {
+        "request-range": (
+            "msgRequestRange",
+            lambda: codec.encode(bfp.BfMsgRequestRange(POINT, POINT)),
+        ),
+        "client-done": ("msgClientDone", lambda: codec.encode(bfp.BfMsgClientDone())),
+        "start-batch": ("msgStartBatch", lambda: codec.encode(bfp.BfMsgStartBatch())),
+        "no-blocks": ("msgNoBlocks", lambda: codec.encode(bfp.BfMsgNoBlocks())),
+        "block": ("msgBlock", lambda: codec.encode(bfp.BfMsgBlock(raw()))),
+        "batch-done": ("msgBatchDone", lambda: codec.encode(bfp.BfMsgBatchDone())),
+    }
+
+
+_BF_SERVER = _block_fetch_server_cases()
+
+
+@pytest.mark.parametrize(("rule", "encode"), list(_BF_SERVER.values()), ids=list(_BF_SERVER))
+def test_block_fetch_codec_encoding_validates(
+    cddl: CddlOracle, rule: str, encode: Callable[[], bytes]
+) -> None:
+    """block-fetch.cddl accepts each message the m7.7.7c codec writes (Main.hs:166-204)."""
+    data = encode()
+    v = cddl.check(BF, data, rule, cardano_overrides(cddl.spec_text(BF)))
+    assert v.valid, f"{data.hex()} is not {rule}: {v.message[:1500]}"
+
+
+# ---------------------------------------------------------------------------
+# Local chain-sync server messages (m7.8.14a)
+# ---------------------------------------------------------------------------
+
+_N2C_GOLDEN = (
+    Path(__file__).resolve().parents[3]
+    / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano"
+)
+
+
+def _lcs_message(key: int, *fields: bytes) -> bytes:
+    """``encodeListLen (1 + n) <> encodeWord key <> fields`` (ChainSync/Codec.hs:106-139); the
+    fields are the N2C codec arguments' bytes.
+    """
+    e = Encoder(MIN_VERSION)
+    e.encode_list_len(1 + len(fields))
+    e.encode_word(key)
+    for f in fields:
+        e.encode_pre_encoded(f)
+    return e.result()
+
+
+def _lcs_cases() -> dict[str, tuple[str, Callable[[], bytes]]]:
+    args = lcs_server.N2C_CHAIN_SYNC_CODEC_ARGS
+    disk = _N2C_GOLDEN / "disk"
+    cases: dict[str, tuple[str, Callable[[], bytes]]] = {}
+    for era in ("Byron_regular", "Shelley", "Conway"):
+        block = (disk / f"Block_{era}").read_bytes()
+        cases[f"roll-forward-{era}"] = (
+            "msgRollForward",
+            lambda block=block: _lcs_message(2, args.encode_header(block), args.encode_tip(TIP)),
+        )
+    cases["roll-backward-origin"] = (
+        "msgRollBackward",
+        lambda: _lcs_message(3, args.encode_point(ORIGIN), args.encode_tip(TIP)),
+    )
+    cases["roll-backward-point"] = (
+        "msgRollBackward",
+        lambda: _lcs_message(3, args.encode_point(POINT), args.encode_tip(TIP)),
+    )
+    cases["intersect-found"] = (
+        "msgIntersectFound",
+        lambda: _lcs_message(5, args.encode_point(POINT), args.encode_tip(TIP)),
+    )
+    cases["intersect-not-found-genesis"] = (
+        "msgIntersectNotFound",
+        lambda: _lcs_message(6, args.encode_tip(TIP_GENESIS)),
+    )
+    cases["await-reply"] = ("msgAwaitReply", lambda: _lcs_message(1))
+    return cases
+
+
+_LCS_CASES = _lcs_cases()
+
+
+@pytest.mark.parametrize(("rule", "encode"), list(_LCS_CASES.values()), ids=list(_LCS_CASES))
+def test_local_chain_sync_server_messages_validate(
+    cddl: CddlOracle, rule: str, encode: Callable[[], bytes]
+) -> None:
+    """Every message the local chain-sync server sends, with the N2C codec arguments
+    (``tag 24`` of Haskell's disk ``Block_*`` goldens, the raw-hash point and tip;
+    NodeToClient.hs:201-208), is valid against its rule of chain-sync.cddl.
+    """
+    data = encode()
+    overrides = cardano_overrides(cddl.spec_text(CS))
+    v = cddl.check(CS, data, rule, overrides)
+    assert v.valid, f"{data.hex()} is not {rule}: {v.message[:1500]}"
+
+
+# ---------------------------------------------------------------------------
+# m7.8.10a: the LocalTxSubmission server's own messages
+# ---------------------------------------------------------------------------
+
+
+def _lts_server_frames() -> list[bytes]:
+    """Run the m7.8.10a server peer and return every frame it writes.
+
+    The codec is the CDDL suite's instantiation (opaque ``any`` txs, an
+    ``Int`` reject; Codec/CDDL.hs in ouroboros-network protocols/tests-lib),
+    the server the network library's example (``localTxSubmissionServer p``,
+    LocalTxSubmission/Examples.hs:45-59): odd tx bytes accepted, even ones
+    rejected with a negative and a positive reason.
+    """
+    import asyncio
+
+    from vibe.cardano.network.node_to_client.local_tx_submission import server as lts_server
+    from vibe.core.protocols.runner import ChannelReader
+
+    def read_term(d: object) -> bytes:
+        _, raw = d.with_slice(lambda d_: d_.skip_term())  # type: ignore[attr-defined]
+        return bytes(raw)
+
+    codec = lts_codec.codec_local_tx_submission(_raw, read_term, _int, lambda d: d.decode_int())
+    reasons = {b"\x02": -5, b"\x04": 1 << 40}
+
+    def p(tx: bytes) -> object:
+        return lts.SubmitFail(reasons[tx]) if tx in reasons else lts.SubmitSuccess()
+
+    def server() -> object:
+        async def recv(tx: bytes) -> tuple[object, object]:
+            return p(tx), server()
+
+        return lts_server.LocalTxSubmissionServer(recv_msg_submit_tx=recv, recv_msg_done=None)
+
+    class End:
+        def __init__(self, out: asyncio.Queue, inn: asyncio.Queue) -> None:
+            self.out, self.inn, self.sent = out, inn, []
+
+        async def send(self, data: bytes) -> None:
+            self.sent.append(data)
+            await self.out.put(data)
+
+        async def recv(self) -> bytes | None:
+            return await self.inn.get()
+
+    async def main() -> list[bytes]:
+        c2s: asyncio.Queue = asyncio.Queue()
+        s2c: asyncio.Queue = asyncio.Queue()
+        client, srv_end = End(c2s, s2c), End(s2c, c2s)
+
+        async def ready() -> object:
+            return server()
+
+        task = asyncio.ensure_future(
+            lts_server.local_tx_submission_server_peer(codec, srv_end, ready())  # type: ignore[arg-type]
+        )
+        reader = ChannelReader(client)
+        for tx in (b"\x01", b"\x02", b"\x03", b"\x04"):
+            await client.send(codec.encode(lts.MsgSubmitTx(tx)))
+            await reader.read(lts.StBusy)
+        await client.send(codec.encode(lts.MsgDone()))
+        await task
+        return srv_end.sent
+
+    return asyncio.run(main())
+
+
+def test_lts_server_messages_validate(cddl: CddlOracle) -> None:
+    """Every message the LocalTxSubmission server writes is ``msgAcceptTx`` or ``msgRejectTx``.
+
+    local-tx-submission.cddl (cardano-diffusion/protocols/cddl/specs):
+    ``msgAcceptTx = [1]``, ``msgRejectTx = [2, rejectReason]``.
+    """
+    frames = _lts_server_frames()
+    assert [f[:2].hex() for f in frames] == ["8101", "8202", "8101", "8202"]
+    overrides = cardano_overrides(cddl.spec_text(LTS))
+    for frame in frames:
+        rule = "msgAcceptTx" if frame == b"\x81\x01" else "msgRejectTx"
+        v = cddl.check(LTS, frame, rule, overrides)
+        assert v.valid, f"{frame.hex()} is not {rule}: {v.message[:1500]}"

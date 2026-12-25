@@ -671,3 +671,354 @@ def cases(files: list[Any]) -> list[tuple[str, sm.Case]]:
         for c in sm.load(f.read_bytes()):
             out.append((f"{f.stem}:{c.header['case']}", c))
     return out
+
+
+# ---------------------------------------------------------------------------
+# The ChainDB with vibe's chain selection (m7.6.6a)
+# ---------------------------------------------------------------------------
+#
+# ``ChainSelReplay`` runs the same traces with vibe's ChainSel
+# (``storage/chain_db/chain_sel.py``) driving ``cdbChain``, instead of the
+# replay copying the model's selected chain:
+#
+# * ``AddBlock`` is ``addBlock`` with ``noPunishment`` (StateMachine.hs:521-527):
+#   ``addBlockAsync``, then what ``addBlockRunner`` does with the message
+#   (Background.hs:682-720: ``getChainSelMessage``, ``chainSelSync``,
+#   ``processedChainSelMessage``), then the ``blockProcessed`` promise's tip;
+# * the ledger is the TestBlock's ``ExtLedgerState``
+#   (``vibe.cardano.testing.chain_db_test_block``) in a V2 LedgerDB, opened
+#   from genesis plus a replay of the ImmutableDB as ``openDBInternal`` does
+#   (Impl.hs:195-205), and every block is resolved from the ImmutableDB or the
+#   VolatileDB (``Query.getAnyKnownBlock``);
+# * opening, ``Reopen`` and ``WipeVolatileDB`` run ``initialChainSelection``
+#   from the ImmutableDB tip (Impl.hs:213-240) with a fresh ``cdbInvalid``;
+# * ``PersistBlks`` / ``PersistBlksThenGC`` still follow the model's
+#   ImmutableDB, but the copied blocks must be the oldest of vibe's
+#   ``cdbChain`` (``copyToImmutableDB``, Background.hs:161-230), and the
+#   collection is ``intGarbageCollect`` (Impl.hs:349-353): the VolatileDB, the
+#   invalid blocks older than the slot (``garbageCollectBlocks``,
+#   Background.hs:453-458) and the LedgerDB (``LedgerDB.garbageCollect``);
+# * ``UpdateLedgerSnapshots`` (``intTryTakeSnapshot``) changes nothing chain
+#   selection reads and is skipped (snapshots are plan module 6.4).
+#
+# Its ``step`` returns ``(kind, vibe's answer, Haskell's)`` for every
+# response it checks; ``kind`` is the command name, or ``"chain"`` for the
+# model's selected chain (``currentChain``), which vibe's ImmutableDB plus
+# ``cdbChain`` must equal after every step.
+
+CHAIN_SEL_COMMANDS = (
+    "AddBlock",
+    "GetCurrentChain",
+    "GetTipPoint",
+    "GetTipBlock",
+    "GetIsValid",
+    "WipeVolatileDB",
+)
+
+
+def is_valid_result_eq(got: dict[str, Any], want: dict[str, Any]) -> bool:
+    """``Eq IsValidResult`` with ``got`` the real ChainDB's answer and ``want`` the model's.
+
+    The real ``Nothing`` (validity unknown) matches anything; a real ``Just``
+    must equal the model's ``Just``.
+
+    Haskell: ``instance Eq IsValidResult`` (StateMachine.hs:676-692),
+    ``realMatchesModel``.
+    """
+    if "error" in got or "error" in want:
+        return got == want
+    return got["valid"] is None or got["valid"] == want["valid"]
+
+
+def _run_sync(coro: Any) -> Any:
+    """Run a coroutine that never suspends (no punishment to await) to its result."""
+    try:
+        coro.send(None)
+    except StopIteration as stop:
+        return stop.value
+    coro.close()
+    raise AssertionError("initial chain selection suspended")
+
+
+class _HsBlockMeta:
+    """``thChainLength``, ``tbIsValid`` and the certificate's round, read from Haskell's bytes.
+
+    ``testBlockToLazyByteString`` is the generic ``Serialise`` encoding
+    ``[0, [0, hash, prev, bodyHash, slot, blockNo, chainLength, isEBB],
+    [0, forkNo, isValid, maybeCert]]`` (TestBlock.hs:161-230, :323-324), a
+    ``Maybe`` being ``[]`` or ``[x]`` and a ``MockPerasCert`` starting with
+    its round (Peras/Cert/Mock.hs:54).
+    """
+
+    def __init__(self) -> None:
+        self._length: dict[bytes, int] = {}
+        self._body: dict[bytes, tuple[bool, int | None]] = {}
+
+    def add(self, blk: HsBlock, j: dict[str, Any]) -> None:
+        term = cbor2.loads(blk.raw)
+        hdr_t, body_t = term[1], term[2]
+        assert hdr_t[1] == j["hash"] and hdr_t[6] == j["chain_length"], (hdr_t, j)
+        cert = body_t[3]
+        round_no = cert[0][0] if cert else None
+        assert body_t[2] == j["is_valid"] and (round_no is not None) == j["has_peras_cert"], j
+        self._length[blk.header.hash] = hdr_t[6]
+        self._body[blk.header.hash] = (body_t[2], round_no)
+
+    def chain_length_of(self, hdr: HsHeader) -> int:
+        return self._length[hdr.hash]
+
+    def body_of(self, blk: HsBlock) -> tuple[bool, int | None]:
+        return self._body[blk.header.hash]
+
+
+class ChainSelReplay(Replay):
+    """:class:`Replay` with vibe's chain selection deciding ``cdbChain``."""
+
+    def __init__(self, head: dict[str, Any]) -> None:
+        from vibe.cardano.testing.chain_db_test_block import TestBlockConfig
+
+        self.meta = _HsBlockMeta()
+        self.tb_cfg = TestBlockConfig(
+            k=head["k"],
+            epoch_size=head["chunk_size"],
+            ebbs_allowed=head["chunk_can_contain_ebb"],
+            chain_length_of=self.meta.chain_length_of,
+            body_of=self.meta.body_of,
+        )
+        self.trace: list[Any] = []
+        super().__init__(head)
+
+    # --- opening and closing ---------------------------------------------------------
+
+    def _open_ledger_db(self) -> Any:
+        """``LedgerDB.openDB``: genesis, then the ImmutableDB's blocks (Impl.hs:195-205)."""
+        from vibe.cardano.storage.chain_db.follower_impl import get_any_known_block_component
+        from vibe.cardano.storage.ledger_db.api import LedgerDbCfg
+        from vibe.cardano.storage.ledger_db.args import LedgerDbArgs, praos_get_volatile_suffix
+        from vibe.cardano.storage.ledger_db.v2.impl import V2InitDB
+        from vibe.cardano.storage.ledger_db.v2.in_memory import InMemoryArgs
+        from vibe.cardano.testing.chain_db_test_block import TestExtLedger, test_ext_genesis
+
+        lcfg = LedgerDbCfg(
+            ledger_db_cfg_sec_param=self.k,
+            ledger_db_cfg=TestExtLedger(self.tb_cfg),
+            ledger_db_cfg_compute_ledger_events=None,
+        )
+        args = LedgerDbArgs(
+            lgr_config=lcfg,
+            lgr_genesis=test_ext_genesis,
+            lgr_backend_args=InMemoryArgs(),
+            lgr_tracer=lambda _ev: None,
+        )
+        res = args.lgr_backend_args.mk_resources(lambda _ev: None, None)
+
+        def resolve(rp: RealPoint) -> Any:
+            return get_any_known_block_component(self.imm, self.vol, BlockComponent.GET_BLOCK, rp)
+
+        init = V2InitDB(args, resolve, praos_get_volatile_suffix(self.k), res)
+        db = init.init_from_genesis()
+        for h in self.imm_chain:
+            db = init.init_reapply_block(lcfg, self.blocks.by_hash[raw_hash(h)], db)
+        ldb, _internals = init.mk_ledger_db(db)
+        return ldb
+
+    def _open(self) -> Generation:
+        """``openDBInternal`` (Impl.hs:180-330) with ``initialChainSelection``."""
+        from vibe.cardano.network.blockfetch.consensus_interface import (
+            ChainSelStarvationOngoing,
+            initial_with_fingerprint,
+        )
+        from vibe.cardano.storage.chain_db.chain_sel import ChainSelCdb, initial_chain_selection
+        from vibe.cardano.storage.chain_db.chain_sel_types import (
+            ChainVar,
+            InternalChain,
+            Var,
+            new_chain_sel_queue,
+        )
+        from vibe.cardano.testing.chain_db_test_block import chain_sel_config
+
+        cfg = chain_sel_config(self.tb_cfg)
+        self.ldb = self._open_ledger_db()
+        var_invalid: Any = Var(initial_with_fingerprint({}))
+        chain = _run_sync(
+            initial_chain_selection(
+                self.imm, self.vol, self.ldb, self.trace.append, cfg, var_invalid
+            )
+        )
+        cur_ledger = self.ldb.get_volatile_tip()
+        with_time = chain.map_anchored_fragment(lambda h: cfg.mk_header_with_time(cur_ledger, h))
+        env: FollowerEnv[HsBlock, HsHeader] = FollowerEnv(self.imm, self.vol, unnest=_unnest)
+        cvar = ChainVar(env, InternalChain(chain, with_time))
+        self.cdb = ChainSelCdb(
+            cdb_immutable_db=self.imm,
+            cdb_volatile_db=self.vol,
+            cdb_ledger_db=self.ldb,
+            cdb_chain=cvar,
+            cdb_tentative_state=Var(cfg.pipelining.initial_tentative_header_state()),
+            cdb_invalid=var_invalid,
+            cdb_top_level_config=cfg,
+            cdb_tracer=self.trace.append,
+            cdb_chain_sel_queue=new_chain_sel_queue(1),
+            cdb_chain_sel_starvation=Var(ChainSelStarvationOngoing()),
+        )
+        self._sync_chain()
+        it_env: IteratorEnv[HsBlock] = IteratorEnv(
+            self.imm, self.vol, tracer=self.iterator_events.append
+        )
+        return Generation(env, it_env)
+
+    def _close(self) -> None:
+        if self.gen.open:
+            super()._close()
+            self.ldb.close_db()
+
+    def _sync_chain(self) -> None:
+        """``self.chain``: the ImmutableDB's hashes, then ``cdbChain``'s."""
+        frag = self.cdb.cdb_chain.read().ic_without_time
+        self.chain = self.imm_chain + [int_hash(h.hash) for h in frag.to_oldest_first()]
+
+    # --- copyToImmutableDB and garbage collection ------------------------------------
+
+    def copy_to_immutable(self, imm_now: list[int], gc: bool) -> None:
+        """``copyToImmutableDB`` then ``intGarbageCollect`` (Background.hs:161-230; Impl.hs:349-353)."""
+        from vibe.cardano.network.blockfetch.consensus_interface import WithFingerprint
+        from vibe.cardano.storage.chain_db.chain_sel_types import InternalChain
+
+        assert imm_now[: len(self.imm_chain)] == self.imm_chain
+        new = imm_now[len(self.imm_chain) :]
+        cvar = self.cdb.cdb_chain
+        ic = cvar.read()
+        oldest = ic.ic_without_time.to_oldest_first()
+        # ``nbToCopy = length curChain - length (getCurrentChain)`` (Background.hs:172-181).
+        n_to_copy = max(0, len(oldest) - min(self.k, len(oldest)))
+        got = [int_hash(h.hash) for h in oldest[:n_to_copy]]
+        assert got == new, ("vibe would copy other blocks than Haskell", got, new)
+        for h in new:
+            self.imm.append_block(self.blocks.by_hash[raw_hash(h)])
+        self.imm_chain = imm_now
+        if new:
+            # ``removeFromChain``: drop the copied blocks; only the anchor moves.
+            n = len(new)
+            anchor = anchor_from_block(oldest[n - 1])
+            with_time = ic.ic_with_time.to_oldest_first()
+            cvar.write(
+                InternalChain(
+                    AnchoredFragment.from_oldest_first(anchor, oldest[n:]),
+                    AnchoredFragment.from_oldest_first(anchor, with_time[n:]),
+                )
+            )
+        if gc and self.imm_chain:
+            slot = self.blocks.by_hash[raw_hash(self.imm_chain[-1])].header.slot
+            self.vol.garbage_collect(slot)
+            w = self.cdb.cdb_invalid.read()
+            kept = {
+                h: i for h, i in w.forget_fingerprint.items() if i.invalid_block_slot_no >= slot
+            }
+            # ``fmap`` keeps the fingerprint (``deriving Functor``).
+            self.cdb.cdb_invalid.write(WithFingerprint(kept, w.get_fingerprint))
+            self.ldb.garbage_collect(slot)
+
+    # --- the commands -----------------------------------------------------------------
+
+    async def _add_block(self, blk: HsBlock) -> dict[str, Any]:
+        from vibe.cardano.storage.chain_db.api import no_punishment
+        from vibe.cardano.storage.chain_db.chain_sel import add_block_async, chain_sel_sync
+        from vibe.cardano.storage.chain_db.chain_sel_types import (
+            get_chain_sel_message,
+            processed_chain_sel_message,
+        )
+
+        cdb = self.cdb
+        promise = await add_block_async(cdb, no_punishment(), blk)
+        msg = get_chain_sel_message(
+            self.trace.append, cdb.cdb_chain_sel_starvation, cdb.cdb_chain_sel_queue
+        )
+        await chain_sel_sync(cdb, msg)
+        processed_chain_sel_message(cdb.cdb_chain_sel_queue, msg)
+        res = await promise.block_processed()
+        return {"point": point_j(res.point), "tag": "Point"}
+
+    def _query(self, name: str, cmd: dict[str, Any]) -> dict[str, Any]:
+        from vibe.cardano.consensus.block.real_point import RealPoint as RP
+        from vibe.cardano.storage.chain_db.chain_sel import get_current_chain, get_tip_point
+        from vibe.cardano.storage.chain_db.follower_impl import get_any_known_block_component
+
+        cdb = self.cdb
+        if name == "GetCurrentChain":
+            frag = get_current_chain(cdb)
+            return {
+                "anchor": point_j(frag.anchor_point()),
+                "hashes": [int_hash(h.hash) for h in frag.to_oldest_first()],
+                "tag": "Chain",
+            }
+        if name == "GetTipPoint":
+            return {"point": point_j(get_tip_point(cdb)), "tag": "Point"}
+        if name == "GetTipBlock":
+            tip = get_tip_point(cdb)
+            if isinstance(tip, Origin):
+                return {"hash": None, "tag": "MbBlock"}
+            blk = get_any_known_block_component(
+                self.imm, self.vol, BlockComponent.GET_BLOCK, RP(tip.slot, tip.hash)
+            )
+            return {"hash": int_hash(blk.header.hash), "tag": "MbBlock"}
+        assert name == "GetIsValid", name
+        # ``Query.getIsValid`` (Query.hs:273-288).
+        rp = real_point_of(cmd["point"])
+        if rp.hash in cdb.cdb_invalid.read().forget_fingerprint:
+            valid: bool | None = False
+        elif rp in self.ldb.get_prev_applied():
+            valid = True
+        else:
+            valid = None
+        return {"tag": "IsValid", "valid": valid}
+
+    async def step(self, s: dict[str, Any]) -> list[tuple[str, Any, Any]]:  # type: ignore[override]
+        """Run one command; return the ``(kind, vibe's answer, Haskell's)`` it checks."""
+        cmd, resp = s["cmd"], s["resp"]
+        name = cmd["cmd"]
+        failed = "error" in resp
+        out: list[tuple[str, Any, Any]] = []
+        if name in FOLLOWER_COMMANDS or name in ITERATOR_COMMANDS:
+            res = await Replay.step(self, {**s, "chain": None, "imm_db": None})
+            assert res is not None
+            out.append((name, res[0], res[1]))
+        elif name == "AddBlock":
+            blk = self.blocks.add(cmd["block"])
+            self.meta.add(blk, cmd["block"])
+            got = {"error": "ClosedDBError"} if not self.gen.open else await self._add_block(blk)
+            out.append((name, got, resp))
+        elif name in ("GetCurrentChain", "GetTipPoint", "GetTipBlock", "GetIsValid"):
+            got = {"error": "ClosedDBError"} if not self.gen.open else self._query(name, cmd)
+            out.append((name, got, resp))
+        elif name == "Close":
+            self._close()
+        elif name in ("Reopen", "WipeVolatileDB"):
+            assert not failed, resp
+            self._close()
+            if name == "WipeVolatileDB":
+                self.vol_fs = SimHasFS()
+            self.vol = self._open_vol()
+            self.gen = self._open()
+            self.iterators.clear()
+            if name == "WipeVolatileDB":
+                out.append((name, self._query("GetTipPoint", cmd), resp))
+        if s["imm_db"] is not None and s["imm_db"] != self.imm_chain:
+            assert name in ("PersistBlks", "PersistBlksThenGC"), name
+            self.copy_to_immutable(s["imm_db"], gc=name == "PersistBlksThenGC")
+        elif name == "PersistBlksThenGC" and not failed and self.imm_chain:
+            self.copy_to_immutable(self.imm_chain, gc=True)
+        if self.gen.open:
+            self._sync_chain()
+        if s["chain"] is not None:
+            out.append(("chain", self.chain, s["chain"]))
+        return out
+
+
+async def replay_chain_sel(case: sm.Case) -> list[tuple[int, str, Any, Any]]:
+    """Every checked ``(step, kind, vibe's answer, Haskell's)`` of a case under :class:`ChainSelReplay`."""
+    r = ChainSelReplay(case.header)
+    out: list[tuple[int, str, Any, Any]] = []
+    for s in case.steps:
+        for kind, got, want in await r.step(s):
+            out.append((s["step"], kind, got, want))
+    return out

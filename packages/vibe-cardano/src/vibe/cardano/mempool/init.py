@@ -8,8 +8,9 @@ Haskell: ``vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensu
 :class:`~vibe.cardano.mempool.internal_state.MempoolEnv`, and forks the
 watcher that syncs it on every LedgerDB tip change. TxSubmission reads and
 writes it through :mod:`vibe.cardano.mempool.tx_submission` (m7.8.7b). The
-node does not use it yet: wiring it into the node kernel (in place of the
-legacy ``vibe.cardano.mempool.mempool``) is m7.8.7c.
+node opens it with the Cardano instances of
+:mod:`vibe.cardano.mempool.node_ledger` (m7.8.7c), which reject every
+transaction until the Cardano ledger rules land (M7.8.9).
 """
 
 from __future__ import annotations
