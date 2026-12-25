@@ -655,7 +655,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** `get_language_view` encodes `null` for a missing cost model. The cardano-ledger `golden/tx.cbor` files cannot verify any of this: their `scriptIntegrityHash` is `mkDummySafeHash 42`, not a computed hash. The evidence is `Golden.hs` (`exampleLangDepViewPV1/PV2`) and the oracle's `PPViewHashesDontMatch` answers for crafted V1/V2/V3 transactions (`packages/vibe-cardano/tests/plutus/test_cost_models_haskell.py`).
 
-**Our status:** Ported (m7.5.8); the Golden.hs vectors and seven oracle hashes match. `hashScriptIntegrity` with the transaction's original redeemer and datum bytes is module 1.10's (SER-11).
+**Our status:** Ported (m7.5.8); the Golden.hs vectors and seven oracle hashes match. `hashScriptIntegrity` over the transaction's original redeemer and datum bytes is ported too (m7.1.10a, SER-11): see the serialization gap "the script integrity hash is over the witness set's original redeemer and datum bytes".
 
 **Discovered during:** M7 rework, module 5.8 (cost models and language views)
 

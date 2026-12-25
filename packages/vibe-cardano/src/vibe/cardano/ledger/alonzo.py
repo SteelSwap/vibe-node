@@ -44,6 +44,7 @@ from pycardano import (
 )
 from pycardano.witness import TransactionWitnessSet
 
+from vibe.cardano.binary.decoding import Version
 from vibe.cardano.ledger.allegra_mary import (
     Timelock,
     ValidityInterval,
@@ -62,9 +63,11 @@ from vibe.cardano.ledger.alonzo_types import (
     Prices,
     Redeemer,
     RedeemerTag,
-    compute_script_integrity_hash,
+    as_cost_models,
 )
+from vibe.cardano.ledger.core.plutus.cost_models import get_language_view
 from vibe.cardano.ledger.core.plutus.ex_units import point_wise_ex_units, txscriptfee
+from vibe.cardano.ledger.eras.alonzo.script_integrity import hash_script_integrity
 from vibe.cardano.ledger.shelley import (
     _output_lovelace,
     shelley_min_fee,
@@ -243,6 +246,84 @@ def _ex_units_too_big(
 # ---------------------------------------------------------------------------
 
 
+def _encode_constructed_redeemers(redeemers: list[Redeemer]) -> bytes:
+    """The bytes of a ``Redeemers`` built from values at Alonzo's version (5).
+
+    The legacy validator gets decoded redeemers, not their original bytes, so it
+    builds them as Haskell's ``pattern Redeemers`` does for a constructed value
+    (``mkMemoizedEra``, Alonzo/TxWits.hs:208-216; ``EncCBOR (RedeemersRaw era)``
+    below version 9, :162-174): ``encodeFoldableEncoder`` of ``Map.toAscList``,
+    each ``[tag, index, data, [mem, steps]]``. A decoded transaction is hashed
+    over its original bytes instead (:mod:`vibe.cardano.ledger.eras.alonzo.script_integrity`).
+    Removed with this module.
+    """
+    from vibe.cardano.binary.encoder import encode_foldable_encoder, serialize_encoding
+
+    by_ptr = {(r.tag.value, r.index): r for r in redeemers}  # Map.fromList: the last one wins
+
+    def entry(e, r: Redeemer) -> None:
+        e.encode_list_len(4)
+        e.encode_word8(r.tag.value)
+        e.encode_word32(r.index)
+        e.encode_pre_encoded(r.data)
+        e.encode_list_len(2)
+        e.encode_natural(r.ex_units.mem)
+        e.encode_natural(r.ex_units.steps)
+
+    items = [by_ptr[k] for k in sorted(by_ptr)]
+    return serialize_encoding(
+        Version(_ALONZO_PV_MAJOR), lambda e: encode_foldable_encoder(e, entry, items)
+    )
+
+
+def _encode_constructed_datums(datums: list[bytes]) -> bytes | None:
+    """The bytes of a ``TxDats`` built from datum bytes at version 5; ``None`` when empty.
+
+    Haskell: ``pattern TxDats`` (``mkMemoizedEra``, Alonzo/TxWits.hs:316-319) and
+    ``EncCBOR (TxDatsRaw era)`` (:313-314): ``encodeWithSetTag . Map.elems`` of
+    the map keyed by ``hashData`` (no tag below version 9; ``encodeList``).
+    Each datum keeps its own bytes. Removed with this module.
+    """
+    import hashlib
+
+    from vibe.cardano.binary.encoder import encode_list, serialize_encoding
+
+    by_hash = {hashlib.blake2b(d, digest_size=32).digest(): d for d in datums}
+    if not by_hash:
+        return None
+    elems = [by_hash[h] for h in sorted(by_hash)]
+    return serialize_encoding(
+        Version(_ALONZO_PV_MAJOR),
+        lambda e: encode_list(e, lambda e, d: e.encode_pre_encoded(d), elems),
+    )
+
+
+def constructed_script_integrity_hash(
+    redeemers: list[Redeemer],
+    datums: list[bytes],
+    cost_models: CostModels | Mapping[Language, Sequence[int]],
+    languages_used: set[Language],
+) -> bytes:
+    """``hashScriptIntegrity`` of redeemers and datums given as values (the legacy validator's input).
+
+    The redeemer and datum bytes are the ones Haskell's constructors build
+    (:func:`_encode_constructed_redeemers`, :func:`_encode_constructed_datums`);
+    the hash itself is
+    :func:`vibe.cardano.ledger.eras.alonzo.script_integrity.hash_script_integrity`.
+    Removed with this module.
+    """
+    cms = as_cost_models(cost_models)
+    views = {get_language_view(_ALONZO_PV_MAJOR, cms, lang) for lang in languages_used}
+    return bytes(
+        hash_script_integrity(
+            _encode_constructed_redeemers(redeemers),
+            _encode_constructed_datums(datums),
+            views,
+            era_version=Version(_ALONZO_PV_MAJOR),
+        )
+    )
+
+
 def _script_integrity_hash_mismatch(
     tx_body_script_integrity_hash: bytes | None,
     redeemers: list[Redeemer],
@@ -288,8 +369,8 @@ def _script_integrity_hash_mismatch(
         else:
             # The legacy validator has no protocol version; the language-view
             # bytes of these types do not depend on it (Alonzo is major 5).
-            computed = compute_script_integrity_hash(
-                redeemers, datums, cost_models, languages_used, _ALONZO_PV_MAJOR
+            computed = constructed_script_integrity_hash(
+                redeemers, datums, cost_models, languages_used
             )
             if computed != tx_body_script_integrity_hash:
                 errors.append(

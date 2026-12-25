@@ -120,7 +120,7 @@ flowchart LR
     Q -- PlutusV2+ --> V2["tag = 01, 02, 03<br/>params = definite list"]
     Q -- no cost model --> N["params = null (f6)"]
     V1 & V2 & N --> M["encodeLangViews: definite map,<br/>keys shortest first, then bytewise"]
-    M --> H["hashScriptIntegrity<br/>(redeemers ‖ datums ‖ views), module 1.10"]
+    M --> H["hashScriptIntegrity<br/>(redeemers ‖ datums ‖ views), module 1.10a"]
 ```
 
 The evaluation context is plutus-ledger-api's (module 5.7, the uplc fork's `mk_evaluation_context` through the core-types facade). plutus 1.71's `mkEvaluationContext` checks the parameter count only to record warnings (too few values are padded with `maxBound`), so a cost model never fails because of its length; `applyCostModelParams` is the only place a `CostModelApplyError` can come from. As in Haskell (`fst <$> runWriterT`), the ledger drops the warnings. `CostModel.evaluation_context` starts unbuilt and is built the first time `get_cost_model_evaluation_context` asks for it (or at once by `mk_cost_model`), as Haskell's lazy `cmEvaluationContext` field is: building it applies the parameters to every semantics variant's cost model, which takes several milliseconds per language, and a decoded `PParams` whose cost models never evaluate a script should not pay that.
