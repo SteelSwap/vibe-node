@@ -65,7 +65,7 @@ flowchart LR
   E -->|ERA_NAMES| S["era name<br/>(era-mismatch errors)"]
 ```
 
-vibe-node keeps exactly one copy of this numbering, in `vibe.cardano.consensus.hardfork.cardano.eras`, and every decoder, the forge and the node-to-client codecs convert through it. A Dijkstra index raises `UnsupportedEra` instead of being treated as Conway (the storage adapter still reads a stored tag-8 block with the Conway layout, a recorded gap until the Dijkstra upgrade), and a Byron block or header raises `ByronBlockNotSupported` instead of being misread, until the node registers the Byron codec (it exists since m7.2.13a; the node wires it in part b). The numbers are checked against the Haskell node's own golden files and against its live decoders: Haskell rejects exactly the tags and indices that vibe calls unknown.
+vibe-node keeps exactly one copy of this numbering, in `vibe.cardano.consensus.hardfork.cardano.eras`, and every decoder, the forge and the node-to-client codecs convert through it. A Dijkstra index raises `UnsupportedEra` instead of being treated as Conway (the storage adapter still reads a stored tag-8 block with the Conway layout, a recorded gap until the Dijkstra upgrade), and a Byron block is decoded by the Byron codec (m7.2.13a) with the epoch size the node takes from its Byron genesis at boot (m7.2.13b); a path that has no epoch size raises `ByronBlockNotSupported` instead of misreading it. The numbers are checked against the Haskell node's own golden files and against its live decoders: Haskell rejects exactly the tags and indices that vibe calls unknown.
 
 ## Era Envelopes
 
