@@ -48,7 +48,10 @@
 # and the slot's DOCKER_HOST, DOCKER_CONTEXT and DOCKER_CONFIG, as they are
 # when the slot starts, as VIBE_SHORT_SLOT_DOCKER_* ("set:VALUE" or "unset");
 # a volume or network a short run creates carries the run's prefix, so the
-# sweep below removes it (follow-ups part 4).
+# sweep below removes it (follow-ups part 4). The teardown, in both slots,
+# also removes the containers, networks and volumes that carry the run's own
+# compose project label (or a sub-project's), whatever their names (follow-ups
+# part 4, last item: own_objects, below).
 #
 # Lock descriptors (m7.0.6b follow-ups): fd 9 holds the long lock, fd 7 the
 # short lock, and fd 8 a slot's QUEUE.lock while a queue edit runs. Only this
@@ -73,7 +76,8 @@
 # short run with VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 runs <repo>:<commit12> of
 # those two (compose reads VIBE_DEVNET_IMAGE_TAG) and refuses unless both
 # carry the shipped commit; the init image is not part of that check.
-# Never touches anything not named with the slot's prefix; never prunes; no sudo.
+# Never touches anything not named with the slot's prefix or labelled with the
+# run's own compose project (or a sub-project of it); never prunes; no sudo.
 set -euo pipefail
 
 D="$1" PROJECT="$2" PROFILE="$3" SESSION="$4" BRANCH="$5" PURPOSE="$6" DURATION="$7" NOWAIT="$8"
@@ -344,16 +348,22 @@ fi
 slot_names() {
     if [ "$1" = short ]; then nofd grep "^$SHORT_PREFIX" || true; else nofd grep "^$LONG_PREFIX" || true; fi
 }
-# sweep SLOT: remove the slot's stale resources (only while holding its lock).
-# One name per line, never split into words (adversarial review of follow-ups
-# part 4: a network called "<prefix>a b" made this remove a network "b").
-# Containers go with their anonymous volumes (-v), whose random names no name
-# sweep would find afterwards.
-sweep() {
-    local slot="$1" sd r l c=() v=() n=()
-    sd="$(slot_dir "$slot")"
-    while IFS= read -r l; do c+=("$l"); done < <(dk ps -a --format '{{.Names}}' | slot_names "$slot")
+# sweep_containers SLOT, sweep_rest SLOT: remove the slot's stale resources by
+# name (only while holding its lock): its containers, then its volumes,
+# networks and the run directories of dead runs. One name per line, never
+# split into words (adversarial review of follow-ups part 4: a network called
+# "<prefix>a b" made this remove a network "b"). Containers go with their
+# anonymous volumes (-v), whose random names no name sweep would find
+# afterwards.
+sweep_containers() {
+    local l c=()
+    while IFS= read -r l; do c+=("$l"); done < <(dk ps -a --format '{{.Names}}' | slot_names "$1")
     [ ${#c[@]} -eq 0 ] || dk rm -f -v "${c[@]}" >/dev/null
+    return 0
+}
+sweep_rest() {
+    local slot="$1" sd r l v=() n=()
+    sd="$(slot_dir "$slot")"
     while IFS= read -r l; do v+=("$l"); done < <(dk volume ls --format '{{.Name}}' | slot_names "$slot")
     [ ${#v[@]} -eq 0 ] || dk volume rm "${v[@]}" >/dev/null
     while IFS= read -r l; do n+=("$l"); done < <(dk network ls --format '{{.Name}}' | slot_names "$slot")
@@ -368,9 +378,92 @@ sweep() {
     done
     return 0
 }
+
+# The sweep by compose project label (follow-ups part 4, last item; Elder,
+# 2026-12-24). A name sweep misses what a run makes under a name without its
+# prefix but with its compose project label: a compose file's name: (volumes,
+# networks) and container_name:, and objects a command stamped with the label
+# through the real docker. So the teardown, in both slots, also removes the
+# containers (with -v), networks and volumes whose com.docker.compose.project
+# label is the run's own project or a sub-project "$PROJECT-<suffix>" (as
+# tipmon-check.sh's TIPMON_SUFFIX makes; the short-slot docker's is_own). The
+# label is read by docker's own label filter and format, never from a name: a
+# list filtered to objects that carry the label, each line the object's ID (a
+# volume's name: volumes have no ID, and docker allows no space in one) and
+# the label as JSON, so a label value with a newline or a space stays on its
+# line and is compared whole. Never another project's object or one without
+# the label; never --force on a network or a volume; never a prune. Only the
+# run's own project: the long and short prefixes never match each other's
+# projects, and each slot runs one run at a time.
+LABEL_PROJECT="com.docker.compose.project"
+OWN_FMT="{{json (.Label \"$LABEL_PROJECT\")}}"
+# own_objects KIND: the objects of KIND (container, network or volume) with
+# the run's own project label, one ID (a volume: its name) per line.
+own_objects() {
+    local line
+    case "$1" in
+        container) set -- ps -a --no-trunc --filter "label=$LABEL_PROJECT" --format "{{.ID}} $OWN_FMT" ;;
+        network) set -- network ls --no-trunc --filter "label=$LABEL_PROJECT" --format "{{.ID}} $OWN_FMT" ;;
+        volume) set -- volume ls --filter "label=$LABEL_PROJECT" --format "{{.Name}} $OWN_FMT" ;;
+    esac
+    while IFS= read -r line; do
+        case "${line#* }" in
+            "\"$PROJECT\"" | "\"$PROJECT-"?*\") printf '%s\n' "${line%% *}" ;;
+        esac
+    done < <(dk "$@" 2>/dev/null || true)
+    return 0
+}
+# own_remove KIND: remove KIND's objects with the run's own label. An object
+# gone since the list (another client removed it) or one docker will not
+# remove (a volume another project's container uses) is no error: docker
+# removes the others, and own_report counts what is left. Docker's messages
+# are dropped: they name objects, which own_report does not.
+OWN_FOUND=0
+own_remove() {
+    local l o=()
+    while IFS= read -r l; do o+=("$l"); done < <(own_objects "$1")
+    [ ${#o[@]} -gt 0 ] || return 0
+    OWN_FOUND=$((OWN_FOUND + ${#o[@]}))
+    case "$1" in
+        container) dk rm -f -v "${o[@]}" >/dev/null 2>&1 ;;
+        *) dk "$1" rm "${o[@]}" >/dev/null 2>&1 ;;
+    esac
+    return 0
+}
+# own_report: what the label sweep removed and what docker left, as counts.
+own_report() {
+    local k l left=0
+    [ "$OWN_FOUND" -gt 0 ] || return 0
+    for k in container network volume; do
+        while IFS= read -r l; do left=$((left + 1)); done < <(own_objects "$k")
+    done
+    if [ "$left" -lt "$OWN_FOUND" ]; then
+        echo "devnet-run: removed by the run's compose project label: $((OWN_FOUND - left)) object(s) (containers, networks, volumes)"
+    fi
+    case "$left" in
+        0) ;;
+        1) echo "devnet-run: 1 object with the run's compose project label is left: docker would not remove it (not forced)" ;;
+        *) echo "devnet-run: $left objects with the run's compose project label are left: docker would not remove them (not forced)" ;;
+    esac
+    return 0
+}
+
+# sweep_all [teardown]: the name sweep of each slot this run holds:
+# containers, then volumes and networks. At the teardown the label sweep joins
+# in, once for the run's project: its containers after the name sweep's (a
+# labelled container may use a volume named with the slot's prefix, which the
+# name sweep can remove only once the container is gone), then its networks
+# and volumes after the name sweep's.
 sweep_all() {
     local s
-    for s in $SLOTS; do sweep "$s"; done
+    for s in $SLOTS; do sweep_containers "$s"; done
+    [ "${1:-}" != teardown ] || own_remove container
+    for s in $SLOTS; do sweep_rest "$s"; done
+    if [ "${1:-}" = teardown ]; then
+        own_remove network
+        own_remove volume
+        own_report
+    fi
 }
 
 # sortable TIME: an RFC 3339 time as docker prints .Created (UTC "Z" or a
@@ -538,7 +631,7 @@ teardown() {
             --profile vibe-relay down -v --remove-orphans >/dev/null 2>&1)
     fi
     tag_images
-    sweep_all
+    sweep_all teardown
     count_dangling
     nofd rm -rf "$RUN_DIR"
     release_holders

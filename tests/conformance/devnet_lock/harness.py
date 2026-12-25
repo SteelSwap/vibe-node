@@ -51,6 +51,19 @@ with stubs first on PATH:
   no source of a container they keep, which ``rm -v`` removes with it.
   docker's own options before the subcommand (``-D``, ``--debug``, ``-l X``,
   ``--log-level=X``) are recorded and skipped.
+  The label sweep (follow-ups part 4, last item): ``ps``, ``volume ls`` and
+  ``network ls`` take ``--filter label=K`` (the label present) or
+  ``label=K=V`` (that value), as docker's filters do, and render
+  ``{{.Names}}``, ``{{.Name}}``, ``{{.ID}}`` and ``{{json (.Label "K")}}`` (a
+  missing label as ``""``) one object per line. ``rm`` and ``network rm``
+  find an object by name or ID prefix, ``volume rm`` by name; a missing one
+  is reported on stderr and the rest still go (exit 1, but 0 for ``rm -f``,
+  as docker 28 does), and ``volume rm`` of a volume a container still uses
+  is refused (``objects.json``'s ``uses``). An object marked ``vanish`` is
+  listed once, by the first list with a label filter, although it is gone (another client removed it between the
+  list and the removal). ``compose up``/``create`` also make the objects of
+  ``compose-extra.json`` ([kind, name] each) under the project's label, as a
+  compose file's ``name:`` and ``container_name:`` make them.
 * ``ssh`` records its argv and how many bytes it read (for ``devnet-run``).
 * fd probes (``Host.probe()``, for the tests that ask): a wrapper in front of
   each program host-run.sh starts (``PROBED``, docker aside) that appends
@@ -165,11 +178,82 @@ def objects():
     p = state / "objects.json"
     return json.loads(p.read_text()) if p.exists() else {}
 
-def label_object(kind, name, project):
+def ident_of(kind, name):
+    return (objects().get(kind, {}).get(name) or {}).get("id") or hashlib.sha256(
+        f"{kind}:{name}".encode()
+    ).hexdigest()
+
+def label_object(kind, name, project, uses=()):
     o = objects()
     ident = hashlib.sha256(f"{kind}:{name}".encode()).hexdigest()
-    o.setdefault(kind, {})[name] = {"id": ident, "project": project}
+    o.setdefault(kind, {})[name] = {"id": ident, "project": project, "uses": list(uses)}
     (state / "objects.json").write_text(json.dumps(o))
+
+def resolve_ref(kind, ref):
+    # The name docker finds for REF: an exact name, else a unique ID prefix
+    # (a volume is known by its name only); None if there is none.
+    known = names(kind)
+    ref = ref.removeprefix("/") if kind == "containers" else ref
+    if ref in known:
+        return ref
+    if kind == "volumes" or not ref:
+        return None
+    hits = [n for n in known if ident_of(kind, n).startswith(ref)]
+    return hits[0] if len(hits) == 1 else None
+
+LS_LABEL = re.compile(r"\{\{json \(\.Label \"([^\"]+)\"\)\}\}")
+
+def listing(kind, args):
+    # ps -a / volume ls / network ls: docker's label filters and the format.
+    fmt = args[args.index("--format") + 1] if "--format" in args else "{{.Name}}"
+    filters = [args[i + 1] for i, a in enumerate(args[:-1]) if a == "--filter"]
+    filters += [a.partition("=")[2] for a in args if a.startswith("--filter=")]
+    o = objects()
+    info = o.get(kind, {})
+    # A vanished object shows up once, in a list by label (the label sweep's).
+    labelled = any(f.startswith("label=") for f in filters)
+    rows = names(kind) + [
+        n for n, i in info.items() if labelled and i.get("vanish") and n not in names(kind)
+    ]
+    out = []
+    for n in rows:
+        entry = info.get(n) or {}
+        labels = {PROJECT_LABEL: entry["project"]} if entry.get("project") is not None else {}
+        keep = True
+        for f in filters:
+            key, _, rest = f.partition("=")
+            if key == "label":
+                k, eq, v = rest.partition("=")
+                keep = keep and k in labels and (not eq or labels[k] == v)
+        if not keep:
+            continue
+        line = fmt.replace("{{.Names}}", n).replace("{{.Name}}", n).replace("{{.ID}}", ident_of(kind, n))
+        out.append(LS_LABEL.sub(lambda mo: json.dumps(labels.get(mo.group(1), "")), line))
+        if labelled and entry.get("vanish"):
+            entry.pop("vanish")
+    (state / "objects.json").write_text(json.dumps(o))
+    print("\n".join(out))
+
+def remove(kind, refs, force=False):
+    # docker's rm, volume rm, network rm: each REF on its own; a missing one
+    # is reported and the rest still go.
+    rc, gone = 0, []
+    for ref in refs:
+        n = resolve_ref(kind, ref)
+        if n is None:
+            what = {"containers": "container", "volumes": "volume", "networks": "network"}[kind]
+            print(f"Error response from daemon: No such {what}: {ref}", file=sys.stderr)
+            rc = rc if force else 1
+            continue
+        if kind == "volumes":
+            users = [c for c in names("containers") if n in (objects().get("containers", {}).get(c) or {}).get("uses", [])]
+            if users:
+                print(f"Error response from daemon: remove {n}: volume is in use - [{ident_of('containers', users[0])}]", file=sys.stderr)
+                rc = 1
+                continue
+        gone.append(n)
+    put(kind, [n for n in names(kind) if n not in gone])
+    return rc, gone
 
 def find_object(kind, ref):
     # docker's lookup: an exact name, else a unique ID prefix (a volume is
@@ -307,14 +391,23 @@ def compose(args):
             label_object("containers", f"{project}-{s}-1", project)
         label_object("volumes", f"{project}_env", project)
         label_object("networks", f"{project}_default", project)
+        # A compose file's name: and container_name: (compose-extra.json).
+        p = state / "compose-extra.json"
+        for kind, name in json.loads(p.read_text()) if p.exists() else []:
+            if name not in names(kind):
+                put(kind, names(kind) + [name])
+            label_object(kind, name, project)
     elif sub == "down":
         own = lambda n: n.startswith(project + "-") or n.startswith(project + "_")
         # compose removes its own containers (they carry a service label), not
         # a docker run container that only carries the project label.
         plain = set(names("plain-containers"))
         put("containers", [n for n in names("containers") if not own(n) or n in plain])
+        # Its volumes and networks are the compose file's, <project>_<key>:
+        # not a volume docker run made under the run's prefix (follow-ups
+        # part 4, last item).
         for kind in ("volumes", "networks"):
-            put(kind, [n for n in names(kind) if not own(n)])
+            put(kind, [n for n in names(kind) if not n.startswith(project + "_")])
     elif sub == "logs":
         print("stub logs")
 
@@ -339,7 +432,7 @@ def auto_volumes(args):
         elif a.startswith("--mount="):
             specs.append(("--mount", a.partition("=")[2]))
         i += 1
-    anonymous = 0
+    anonymous, named = 0, []
     for flag, spec in specs:
         if flag == "--mount":
             f = dict(p.strip('"').split("=", 1) for p in spec.split(",") if "=" in p)
@@ -356,7 +449,9 @@ def auto_volumes(args):
         if src and src not in names("volumes"):
             put("volumes", names("volumes") + [src])
             label_object("volumes", src, None)
-    return anonymous
+        if src:
+            named.append(src)
+    return anonymous, named
 
 def add_anonymous(container, count):
     # An anonymous volume: a random 64-hex name, unlabelled, tied to its
@@ -386,19 +481,21 @@ if not argv:
     sys.exit(0)
 cmd = argv[0]
 if cmd == "ps":
-    print("\n".join(names("containers")))
+    listing("containers", argv[1:])
 elif cmd in ("volume", "network") and argv[1] == "ls":
-    print("\n".join(names(cmd + "s")))
+    listing(cmd + "s", argv[2:])
 elif cmd == "rm" or argv[:2] in (["container", "rm"], ["container", "remove"]):
     rest = argv[1:] if cmd == "rm" else argv[2:]
-    gone = set(a for a in rest if not a.startswith("-"))
-    put("containers", [n for n in names("containers") if n not in gone])
+    short = [a for a in rest if a.startswith("-") and not a.startswith("--")]
+    force = "--force" in rest or any("f" in a for a in short)
+    rc, gone = remove("containers", [a for a in rest if not a.startswith("-")], force)
     # -v (--volumes): the containers' anonymous volumes go too.
-    if any(a == "--volumes" or (a.startswith("-") and not a.startswith("--") and "v" in a) for a in rest):
+    if "--volumes" in rest or any("v" in a for a in short):
         remove_anonymous(gone)
-elif cmd in ("volume", "network") and argv[1] == "rm":
-    gone = set(argv[2:])
-    put(cmd + "s", [n for n in names(cmd + "s") if n not in gone])
+    sys.exit(rc)
+elif cmd in ("volume", "network") and argv[1] in ("rm", "remove"):
+    rc, _ = remove(cmd + "s", [a for a in argv[2:] if not a.startswith("-")])
+    sys.exit(rc)
 elif cmd in KINDS and len(argv) > 1 and argv[1] == "inspect":
     info = find_object(KINDS[cmd], argv[-1])
     if info is None:
@@ -487,12 +584,12 @@ elif cmd in ("volume", "network") and argv[1:2] == ["create"]:
 elif cmd == "compose":
     compose(argv[1:])
 elif cmd in ("run", "create"):
-    anonymous = auto_volumes(argv[1:])
+    anonymous, named = auto_volumes(argv[1:])
     if "--name" in argv and ("-d" in argv or cmd == "create"):
         name = argv[argv.index("--name") + 1]
         put("containers", names("containers") + [name])
         marks = [a for a in argv if a.startswith(PROJECT_LABEL + "=")]
-        label_object("containers", name, marks[-1].partition("=")[2] if marks else None)
+        label_object("containers", name, marks[-1].partition("=")[2] if marks else None, named)
         add_anonymous(name, anonymous)
         put("plain-containers", names("plain-containers") + [name])
 """
@@ -722,16 +819,31 @@ class Host:
         m[ident] = {"created": created, "revision": revision, "tagged": tagged}
         (self.state / "image-meta.json").write_text(json.dumps(m))
 
-    def add_object(self, kind: str, name: str, project: str | None = None) -> str:
+    def add_object(
+        self,
+        kind: str,
+        name: str,
+        project: str | None = None,
+        *,
+        uses: list[str] | None = None,
+        vanish: bool = False,
+    ) -> str:
         """A container, volume or network (``kind`` plural) named ``name``,
         labelled ``com.docker.compose.project=project`` (None: unlabelled).
-        Returns its ID (a volume's is never used: docker knows it by name).
+        A container ``uses`` the named volumes listed (``volume rm`` refuses
+        them while it exists). With ``vanish`` the object is already gone but
+        listed once (removed between a list and a removal). Returns its ID (a
+        volume's is never used: docker knows it by name).
         """
-        self.put(kind, self.names(kind) + [name])
+        if not vanish:
+            self.put(kind, self.names(kind) + [name])
         p = self.state / "objects.json"
         o = json.loads(p.read_text()) if p.exists() else {}
         ident = hashlib.sha256(f"{kind}:{name}".encode()).hexdigest()
-        o.setdefault(kind, {})[name] = {"id": ident, "project": project}
+        entry = {"id": ident, "project": project, "uses": list(uses or [])}
+        if vanish:
+            entry["vanish"] = True
+        o.setdefault(kind, {})[name] = entry
         p.write_text(json.dumps(o))
         return ident
 

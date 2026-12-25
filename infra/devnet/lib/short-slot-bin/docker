@@ -83,7 +83,8 @@
 #   the --mount read as docker's CSV) must carry the same prefix unless it
 #   already exists. A new name has only docker's name characters
 #   [A-Za-z0-9_.-], so the sweep reads it as one name; docker compose run
-#   --name keeps "$project-", as docker run --name does; and docker rm (and
+#   --name keeps "$project-", as docker run --name does, and a new named
+#   volume of its -v/--volume the run's prefix, as docker run's; and docker rm (and
 #   container rm/remove) of the run's own container gets -v, so its anonymous
 #   volumes, which no name sweep finds, go with it (adversarial review);
 # * everything else goes to the real docker unchanged, docker image inspect
@@ -502,7 +503,10 @@ create_named() {
 # anonymous volumes (no source) are not named volumes. Scanned through every
 # argument, the container's command included, so it errs on refusing; in a
 # cluster of short options (-itv NAME:PATH) d, i, P, q and t take no value,
-# and the first letter that takes one (v among them) takes the rest.
+# and the first letter that takes one (v among them) takes the rest. docker
+# compose run's -v/--volume go through it too (VOL_WHAT="compose run"):
+# docker makes such a volume without compose's project label, so the label
+# sweep would miss it as well (follow-ups part 4, last item).
 run_volumes() {
     local a want="" rest c
     NEWBAD=""
@@ -533,7 +537,7 @@ run_volumes() {
                 ;;
         esac
     done
-    [ -z "$NEWBAD" ] || stop "docker run/create: ${NEWBAD#, } does not exist, so docker would create it" \
+    [ -z "$NEWBAD" ] || stop "docker ${VOL_WHAT:-run/create}: ${NEWBAD#, } does not exist, so docker would create it" \
         "under a name the teardown's sweep does not remove: a new volume's name starts with $project- or" \
         "${project}_ (an existing volume, a bind mount and an anonymous volume are not affected)."
 }
@@ -889,6 +893,7 @@ case "$sub" in
                 esac
             done
         fi
+        if [ "$sub" = run ]; then VOL_WHAT="compose run" run_volumes "$@"; fi
         services="$(positionals "$@")"
         [ "$sub" != run ] || services="$(echo "$services" | head -1)"
         # shellcheck disable=SC2086
