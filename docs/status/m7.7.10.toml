@@ -1,0 +1,17 @@
+module = "m7.7.10"
+vnode = "VNODE-547"
+state = "verified"
+closes = []
+summary = "The Praos block-fetch decision is ported, pure, from ouroboros-network BlockFetch.Decision and BlockFetch.DeltaQ (f4bf3dd0, the 2.1.1.0 that 11.2.4 links) in network/blockfetch_decision.py: fetchDecisions and every stage (plausible candidates, fork suffixes, not already fetched, not in flight with this peer, prioritisePeerChains, not in flight with other peers, fetchRequestDecisions with fetchRequestDecision and selectBlocksUpToLimits), FetchDecline, FetchDecisionPolicy with the node's defaults (one peer at a time in both Praos modes, 100 requests per peer, 10 ms Praos interval), comparePeerGSV, the bytes-in-flight watermarks and the two response estimates. Times are Pico picoseconds and sizes Word32, as in Haskell. The sorts and groupings are GHC base's, step for step, because comparePeerGSV is not transitive, and the peer tiebreak hash is hashable 1.5.1.0's Int instance. The pure ClientState records are in network/blockfetch_client_state.py. consensus_interface.py gains PraosChainComparison (readChainComparison, over the new consensus/util/anchored_fragment.py ports of compareAnchoredFragments and preferAnchoredCandidate, with an empty Peras snapshot) and readFetchModeDefault with mkReadFetchMode. A new exporter image of our own, fetch-decision-traces (pinned, reproducible), runs Haskell's own fetchDecisions and each stage on 720 generated inputs: 600 mixed ones, and 120 with 6 to 12 peers whose G values lie within 5% of each other, which a sort other than GHC's sortBy gets wrong. Every stage, decline, watermark, estimate, hash, GSV order and chain comparison agrees. The unit tests transcribe prop_comparePeerGSV and prop_comparePeerGSVEq with Haskell's PeerGSVT generator, every guard of fetchRequestDecision, the stage filters, readFetchModeDefault and the fragment comparisons. The Genesis decision and the Peras branches are not ported (not used by 11.2.4). Nothing calls the decision yet. Pending: the decision loop and the wiring into the node, which replace PeerManager's range queues (m7.7.12, VNODE-567), and the live differential of those decisions on a devnet with two Haskell nodes."
+
+[[evidence]]
+label = "Haskell-computed fetch decisions (720 cases, every stage), pinned fetch-decision-traces image"
+url = "https://github.com/SteelSwap/vibe-node/tree/m7.7.10-blockfetch-decision/tests/conformance/vectors/network/fetch-decision"
+
+[[evidence]]
+label = "replay of every stage, decline and helper against network/blockfetch_decision.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.7.10-blockfetch-decision/tests/conformance/network/test_fetch_decision_vectors.py"
+
+[[evidence]]
+label = "prop_comparePeerGSV / prop_comparePeerGSVEq and the transcribed decision branches"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.7.10-blockfetch-decision/packages/vibe-cardano/tests/network/test_blockfetch_decision.py"

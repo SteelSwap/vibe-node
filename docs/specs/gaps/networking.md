@@ -1569,6 +1569,46 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## Networking — block-fetch plausibility is Praos chain preference, not "longer", and one peer fetches at a time
+
+**Spec reference:** Ouroboros network design, "Initial selection of plausible chains" (`docs/specs/networking/network-design.md`, the consensus and network layers section) and "Block Fetch Component". Haskell: `fetchDecisions` and `filterPlausibleCandidates` (ouroboros-network f4bf3dd0, `ouroboros-network/lib/Ouroboros/Network/BlockFetch/Decision.hs:251-318`, `:405-417`), `plausibleCandidateChain` (ouroboros-consensus 88ae3dbc, `MiniProtocol/BlockFetch/ClientInterface.hs:258-286`), `defaultBlockFetchConfiguration` (cardano-diffusion `Configuration.hs:89-99`).
+
+**Era:** all
+
+**Spec says:** the block-fetch logic looks for candidate chains longer than the current chain and picks one or more to download, prioritising the longest chain, the available network resources and the expected ability to meet deadlines.
+
+**Haskell does:** a candidate is plausible when it intersects our chain and `preferAnchoredCandidate` says to switch: longer, or as long and preferred by the Praos tiebreaker (VRF, restricted to 5 slots in Conway, and the opcert issue number). The 11.2.4 node fetches from one peer at a time in both Praos modes (`maxConcurrencyBulkSync = maxConcurrencyDeadline = 1`). The peers that have the best G (within 5%, a salted hash breaks the tie) may start a request even at that limit.
+
+**Delta:** the design document's "longer" is a simplification. An equally long chain that wins the tiebreak is fetched too. "One or more chains" is one peer at a time at the node's default configuration.
+
+**Implications:** `network/blockfetch_decision.py` follows Haskell, and `test_fetch_decision_vectors.py` checks it against Haskell's own `fetchDecisions` on 720 inputs. Nothing changes on a running node until m7.7.12 wires the decision in.
+
+**Status:** ported in m7.7.10 (VNODE-547). Wiring in and the live check against two Haskell nodes: m7.7.12 (VNODE-567).
+
+**Discovered during:** m7.7.10 (VNODE-547)
+
+---
+
+## Networking — the m7.7.10 fetch decision is not yet the node's decision, and ports no Genesis or Peras branch
+
+**Spec reference:** Haskell: `fetchDecisionsForStateSnapshot` (ouroboros-network f4bf3dd0, `ouroboros-network/lib/Ouroboros/Network/BlockFetch/State.hs:204-280`, which calls the Genesis decision only in `GenesisFetchMode`), `compareAnchoredFragments` and `preferAnchoredCandidate` (ouroboros-consensus 88ae3dbc, `ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/AnchoredFragment.hs:101-149`, `:167-213`, which take a Peras weight snapshot).
+
+**Era:** all
+
+**Spec says:** nothing on Genesis fetch or Peras weights for the 11.2.4 node.
+
+**Haskell does:** the 11.2.4 node runs in Praos mode, where the fetch mode is always `PraosFetchMode` and the Genesis decision (`Decision/Genesis.hs`) is never called. The block-fetch interface passes an empty Peras weight snapshot, so the comparisons always take their `isEmptyPerasWeightSnapshot` branch.
+
+**Delta:** only the Praos decision and the empty-snapshot branches are ported. `read_fetch_mode_default` still returns `GenesisFetchMode` in Genesis mode, as `mkReadFetchMode` does, but there is no decision for it. The node still fetches through `PeerManager`'s range queues (`_RangeTracker`). The pure decision has no caller yet.
+
+**Implications:** none until a Genesis-mode or Peras-enabled node is the target. Then the Genesis decision and the weighted comparisons must be ported. Until m7.7.12, the block-fetch gaps above (the range queues, the unbounded initiator budget) still apply.
+
+**Status:** open, assigned: m7.7.12 (VNODE-567) wires the decision loop in and replaces `_RangeTracker`. Genesis and Peras: not scheduled (not in 11.2.4).
+
+**Discovered during:** m7.7.10 (VNODE-547)
+
+---
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). The thread and event-loop model is recorded in the [gap analysis](../gap-analysis.md#runtime-os-threads-with-asyncio-event-loops-instead-of-ghc-lightweight-threads).
@@ -1650,5 +1690,25 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept, documented here. The m7.7.1 brief asks for a finger-tree-like or other persistent O(log n) structure; there is no separate decision.
 
 **Discovered during:** M7.7.1 network API types (VNODE-441)
+
+---
+
+## Networking — the fetch decision's peer tiebreak hashes through a hook, with hashable's `Int` instance as the default
+
+**Spec reference:** none. Haskell: `comparePeerGSV` (ouroboros-network f4bf3dd0, `ouroboros-network/lib/Ouroboros/Network/BlockFetch/DeltaQ.hs:38-67`), `Salt` (`ouroboros-network/framework/lib/Ouroboros/Network/Hashable.hs`), hashable 1.5.1.0 `hashInt` and `mixHash` (`Data/Hashable/LowLevel.hs:63-64`, `Data/Hashable/Mix.hs`); the node's salt is drawn at startup (cardano-diffusion `Configuration.hs:89-99`, `defaultBlockFetchConfiguration salt`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** when two peers' G values are within 5%, `hashWithSalt salt peer` orders them. The node's peer type is its connection address, hashed by that type's `Hashable` instance, with a random salt per node.
+
+**Delta:** `FetchDecisionPolicy.peer_hash` supplies the hash. Its default, `hash_with_salt`, is hashable 1.5.1.0's `Int` instance, checked against Haskell's own `hashWithSalt` in the fetch-decision vectors. It rejects any other peer type. The node's peer type gets its own hash when m7.7.12 wires the decision in. That hash need not be bit-for-bit Haskell's address instance.
+
+**Implications:** none that another node can see. Which of two tied peers is asked first depends on a salt that no other node knows, so no observer can tell one hash from another. The vectors pin the decision itself for every tie.
+
+**Status:** kept, documented here.
+
+**Discovered during:** m7.7.10 (VNODE-547)
 
 ---

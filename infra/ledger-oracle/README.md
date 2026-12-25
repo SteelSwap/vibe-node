@@ -1279,6 +1279,77 @@ coverage of every result kind and trace event, the JSON form).
 `tests/conformance/test_mempool_traces.py` (default CI, no Docker) replays
 every step on vibe's mempool over the Python port of the mock ledger.
 
+## Fetch-decision traces (m7.7.10)
+
+The `fetch-decision-traces` image runs **Haskell's own Praos block-fetch
+decision**: ouroboros-network 2.1.1.0's `fetchDecisions`
+(`BlockFetch/Decision.hs:251-318`) and each of its exported stages, the
+DeltaQ helpers (`calculatePeerFetchInFlightLimits`, `comparePeerGSV`,
+`comparePeerGSV'`, the two response estimates), `hashWithSalt` and the
+consensus fragment comparison (`compareAnchoredFragments`,
+`preferAnchoredCandidate`, ouroboros-consensus 5.5.0.0). It reads decision
+inputs as JSON lines and writes Haskell's answers. It is the acceptance
+source for `network/blockfetch_decision.py`
+(`tests/conformance/network/test_fetch_decision_vectors.py`).
+
+Design:
+
+- **Its own image.** `fetch-decision-traces/` has its own Dockerfile, cabal
+  file and project file and builds `FROM` the cached
+  `vibe-node/ledger-oracle-deps:11.2.4-m7010` image.
+  `fetch-decision-traces.project` imports `cabal.project` and
+  `cabal.project.freeze`, so the libraries are the ones cardano-node 11.2.4
+  links. No other image changes.
+- **Haskell's code, unchanged.** The exporter calls the library functions
+  themselves. The build checks by SHA-256 the CHaP tarballs' copies of the
+  sources whose behaviour the vectors record: `Decision.hs`, `DeltaQ.hs`,
+  `ClientState.hs`, the network `DeltaQ.hs`, `Hashable.hs`,
+  `ConsensusInterface.hs`, `AnchoredSeq.hs`, `AnchoredFragment.hs`, and the
+  consensus `Util/AnchoredFragment.hs` and `ClientInterface.hs`. The hashes
+  are `vibe.tools.oracle.fetch_decision_traces.HASKELL_SOURCES`, checked
+  again against `vendor/` by the replay test. The build also prints
+  hashable 1.5.1.0's `hashInt` and `Mix.hs`, the peer tiebreak's hash.
+- **What the exporter adds.** `app/Main.hs` defines a test header (an `Int`
+  hash, slot, block number, issuer, opcert number, VRF output and size) with
+  `BlockProtocol = Praos StandardCrypto`. Its `tiebreakerView` builds a
+  `PraosTiebreakerView` as the Shelley block does (the issuer is the
+  Ed25519 key of a fixed seed, the VRF output `mkTestOutputVRF n`), and
+  `projectChainOrderConfig` gives the VRF tiebreaker flavor of the case. Its `ChainComparison` repeats `readChainComparison`
+  (`ClientInterface.hs:235-293`) with an empty Peras weight snapshot. A
+  second comparison that calls every candidate plausible reaches
+  `FetchDeclineChainIntersectionTooDeep`. GSVs are
+  `ballisticGSV g s (degenerateDistribution v)`. The inputs are generated
+  in Python, from fixed seeds (`generate_case`), and record the policy
+  (requests, concurrency and salt) per case.
+
+```bash
+# from the repository root; reuses the cached deps image
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  -f infra/ledger-oracle/fetch-decision-traces/Dockerfile \
+  --output type=image,name=vibe-node/fetch-decision-traces:11.2.4-m7710,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/fetch-decision-traces:11.2.4-m7710   # compare with the pin below
+python -m vibe.tools.oracle.fetch_decision_traces            # write the vectors (pinned image only)
+python -m vibe.tools.oracle.fetch_decision_traces --check    # regenerate and compare byte for byte
+```
+
+As above, the `rewrite-timestamp` / `unpack` error ends the build after the
+image is named; compare the image ID. Three builds that each compiled the
+exporter from scratch gave the same IDs.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+| --- | --- | --- |
+| arm64 | `sha256:f6a484489275c02dca110300b435c7a761eb5b37963e0b0ac1fdcaf8b056144d` | `sha256:309021971da03fef700ab9853b53a4af8b3f40bdeb85f8abfa5b8c7f9b6625c6` |
+
+The same IDs are `vibe.tools.oracle.fetch_decision_traces.PINNED_IMAGES`.
+The vectors are `tests/conformance/vectors/network/fetch-decision/`:
+600 mixed cases in four part files (`decisions_*.jsonl`) and 120
+peer-order cases (`gsv-order_00.jsonl`: 6 to 12 peers whose G values lie
+within 5% of each other, so that the order depends on GHC's `sortBy`),
+each batch with a `.meta.json` (image ID, linked package versions, source
+hashes, the generation rule, file hashes and the coverage of every decline
+and stage).
+
 ## Header generator (gen-header, m7.0.10c)
 
 Module 3.9 (Praos header validation) is checked against headers that
