@@ -37,24 +37,10 @@ raises = ["UnsupportedEra"]
 note = "cardano/disk/ChainDepState Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ExtLedgerState_Babbage]"
-finding = "CPH-10"
-owner_branch = "m7.3.14-snapshot-header-state"
-raises = ["NotImplementedError"]
-note = "cardano/disk/ExtLedgerState babbage: decode_disk_ext_ledger_state/encode_disk_ext_ledger_state are stubs (Extended.hs:440-453, 507-520); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ExtLedgerState_Conway]"
-finding = "CPH-10"
-owner_branch = "m7.3.14-snapshot-header-state"
-raises = ["NotImplementedError"]
-note = "cardano/disk/ExtLedgerState conway: decode_disk_ext_ledger_state/encode_disk_ext_ledger_state are stubs (Extended.hs:440-453, 507-520); the NewEpochState inside round-trips (m7.4.4 test_ledger_state_golden.py)"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/ExtLedgerState_Dijkstra]"
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
-raises = ["NotImplementedError"]
+raises = ["UnsupportedEra"]
 note = "cardano/disk/ExtLedgerState Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 [[divergence]]
@@ -68,60 +54,18 @@ note = "cardano/disk/LedgerState Dijkstra: Dijkstra is UnsupportedEra in vibe (e
 # infra/cddl sidecar (docs/reference/testing.md, "CDDL lane").
 
 [[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_ext_ledger_state_validates[disk/ExtLedgerState_Allegra]"
-finding = "CPH-10"
-owner_branch = "m7.3.14-snapshot-header-state"
-raises = ["NotImplementedError"]
-note = "vibe's encodeDiskExtLedgerState/decodeDiskExtLedgerState are contract stubs (consensus/ledger/extended.py)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_ext_ledger_state_validates[disk/ExtLedgerState_Alonzo]"
-finding = "CPH-10"
-owner_branch = "m7.3.14-snapshot-header-state"
-raises = ["NotImplementedError"]
-note = "vibe's encodeDiskExtLedgerState/decodeDiskExtLedgerState are contract stubs (consensus/ledger/extended.py)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_ext_ledger_state_validates[disk/ExtLedgerState_Babbage]"
-finding = "CPH-10"
-owner_branch = "m7.3.14-snapshot-header-state"
-raises = ["NotImplementedError"]
-note = "vibe's encodeDiskExtLedgerState/decodeDiskExtLedgerState are contract stubs (consensus/ledger/extended.py)"
-
-[[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_ext_ledger_state_validates[disk/ExtLedgerState_Byron]"
-finding = "CPH-10"
-owner_branch = "m7.3.14-snapshot-header-state"
+finding = "BHFC-2"
+owner_branch = "m7.4.27-byron-ledger-pbft"
 raises = ["NotImplementedError"]
-note = "vibe's encodeDiskExtLedgerState/decodeDiskExtLedgerState are contract stubs (consensus/ledger/extended.py)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_ext_ledger_state_validates[disk/ExtLedgerState_Conway]"
-finding = "CPH-10"
-owner_branch = "m7.3.14-snapshot-header-state"
-raises = ["NotImplementedError"]
-note = "vibe's encodeDiskExtLedgerState/decodeDiskExtLedgerState are contract stubs (consensus/ledger/extended.py)"
+note = "disk/ExtLedgerState Byron: the Byron AnnTip (TipInfoIsEBB) and ledger codecs are DEFER-LOW (ByronBlockNotSupported)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_ext_ledger_state_validates[disk/ExtLedgerState_Dijkstra]"
-finding = "CPH-10"
-owner_branch = "m7.3.14-snapshot-header-state"
-raises = ["NotImplementedError"]
-note = "vibe's encodeDiskExtLedgerState/decodeDiskExtLedgerState are contract stubs (consensus/ledger/extended.py)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_ext_ledger_state_validates[disk/ExtLedgerState_Mary]"
-finding = "CPH-10"
-owner_branch = "m7.3.14-snapshot-header-state"
-raises = ["NotImplementedError"]
-note = "vibe's encodeDiskExtLedgerState/decodeDiskExtLedgerState are contract stubs (consensus/ledger/extended.py)"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_ext_ledger_state_validates[disk/ExtLedgerState_Shelley]"
-finding = "CPH-10"
-owner_branch = "m7.3.14-snapshot-header-state"
-raises = ["NotImplementedError"]
-note = "vibe's encodeDiskExtLedgerState/decodeDiskExtLedgerState are contract stubs (consensus/ledger/extended.py)"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["UnsupportedEra"]
+note = "disk/ExtLedgerState Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
 
 # M7.3.7 (VNODE-510): genesis loading against cardano-node 11.2.4 goldens
 # (tests/conformance/vectors/node/genesis/errors.json). Every other recorded

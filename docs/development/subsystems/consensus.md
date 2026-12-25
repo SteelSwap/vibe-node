@@ -236,6 +236,53 @@ Left for m7.3.8c: the block wrappers (`mk_shelley_block`, `get_header`),
 `blockMatchesHeader` and `verify_block_integrity`. Byron's `TipInfoIsEBB`
 rules are DEFER-LOW (gap entry in `docs/specs/gaps/consensus.md`).
 
+## The extended ledger state (m7.3.13b, m7.3.14a)
+
+`consensus/ledger/extended.py` ports `Ouroboros.Consensus.Ledger.Extended`:
+`apply_chain_tick` (the hard fork ledger tick after `extendToSlot`, the
+`protocolLedgerView` of the ticked ledger, the hard fork protocol tick with
+`align`), `apply_block`/`reapply_block` (`applyHelper`: ledger rules, then
+`validateHeader`, then the Peras certificate step, a no-op in 11.2.4),
+`tick_then_apply`/`tick_then_reapply` and their `LedgerResult` forms, and the
+generic `ExtLedgerState` codec (three fields written, two or three read).
+Each era's ledger comes from the `era_ledger` registry of
+`hardfork/combinator/ledger.py`, which is empty until m7.4.25; tests install
+`ReapplyOnlyEraLedger` with `with_era_ledgers`. Nothing on a live path calls
+any of it before m7.6.9.
+
+`consensus/ledger/snapshot.py` (m7.3.14a) is the Cardano disk codec of it:
+`decode_header_state`/`encode_header_state` (`[WithOrigin AnnTip,
+ChainDepState]` with the hard fork `AnnTip` and `ChainDepState` disk codecs),
+`decode_disk_ext_ledger_state`/`encode_disk_ext_ledger_state`, and
+`decode_ext_ledger_state` for a whole LedgerDB snapshot `state` file
+(`readExtLedgerState`: the `[1, ext]` envelope or the pre-versioned
+`[tip, chainLength, ext]`, any other version an explicit
+`UnknownSnapshotEncodingVersion`, the envelope code reused from
+`storage/ledger_db/snapshots.py`). It can stream the `NewEpochState` into a
+`StateStore`. The contract functions in `extended.py` delegate to it.
+
+Evidence:
+
+- `cardano/disk/ExtLedgerState_{Shelley..Conway}` and
+  `shelley/disk/ExtLedgerState` decode and re-encode byte for byte (golden
+  adapter), and each one's header state is the `ChainDepState_<era>` golden
+  with an `Origin` tip; a header state with the `AnnTip_Conway` golden as its
+  tip round-trips;
+- the encoded `ExtLedgerState_{Shelley..Conway}` validate against the
+  ouroboros-consensus disk CDDL (CDDL lane, `test_vibe_ext_ledger_state_validates`);
+- the `state` file `db-analyser` 11.2.4 wrote on the Conway devnet decodes to
+  the snapshot's tip (ledger tip, `AnnTip` and `PraosState` last slot all slot
+  1349 and its hash) and re-encodes byte for byte; the ledger lane's reader
+  (`shelley/snapshot_codec.py`) reads the same ledger and `ChainDepState`
+  values from it;
+- `tick_then_reapply` replays real preview Conway headers to the
+  `PraosState` a Haskell node wrote, inside epoch 1038 and across the
+  1038/1039 boundary (`tests/consensus/test_ext_ledger_tick_apply.py`).
+
+Left: starting the node from the snapshot's `HeaderState` and deleting the
+block-replay nonce bootstrap (M7.3.14b); the devnet wrong-era block check
+(M7.3.13c).
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

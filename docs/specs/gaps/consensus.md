@@ -1642,6 +1642,26 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 ---
 
+## Consensus — the snapshot `ExtLedgerState` codec takes no `CodecConfig` and reads the state file in memory
+
+**Spec reference:** none (storage format). Haskell: `encodeDiskExtLedgerState`/`decodeDiskExtLedgerState` (`Ledger/Extended.hs:440-453, 507-520`), `encodeHeaderState`/`decodeHeaderState` (`HeaderValidation.hs:728-750`), `readExtLedgerState`/`writeExtLedgerState` and `decodeLBackwardsCompatible` (`Storage/LedgerDB/Snapshots.hs:383-414, 461-512`), `readIncremental` (`Util/CBOR.hs:198-232`).
+
+**Era:** Shelley to Conway (Byron's `AnnTip` and ledger state are DEFER-LOW; Dijkstra is `UnsupportedEra`)
+
+**Spec says:** nothing.
+
+**Haskell does:** decodes the `state` file incrementally from disk with `decodeDiskExtLedgerState ccfg`, the Cardano `CodecConfig` passed down to every era's disk decoder (only Byron's ledger decoder reads it, for the epoch slots). A decoder failure is `ReadFailed` with the file offset; unconsumed bytes are `TrailingBytes`; an envelope of another version is `UnknownVersion`.
+
+**Delta:** `consensus.ledger.snapshot` reads the whole file from a `bytes` or `mmap` (the LedgerDB's reader maps the file; the large `NewEpochState` maps can stream into the `StateStore`), and takes no `CodecConfig`: no Shelley-based disk decoder reads it and Byron's ledger state is kept undecoded. The contract functions `extended.decode_disk_ext_ledger_state(codec_cfg, data)` and `encode_disk_ext_ledger_state(codec_cfg, st)` accept it and ignore it. The failures map onto Haskell's: `DecoderErrorDeserialiseFailure` with the empty label and the offset (`ReadFailed`), `DecoderErrorLeftover` (`TrailingBytes`), `UnknownSnapshotEncodingVersion` (`UnknownVersion`), `InvalidSnapshotStart` (a file that starts with neither envelope). The ledger lane's `shelley/snapshot_codec.py` (M7.4.19) still has its own `ExtLedgerState` strip that keeps the `AnnTip` and `PerasState` as opaque terms (the two `test_mithril_nes.py` divergences in `ledger-state.toml`); it becomes a consumer of this module in that lane.
+
+**Implications:** a byte-level match with Haskell on every Shelley-based golden and on a db-analyser 11.2.4 devnet snapshot. Nothing starts the node from it yet: that, and deleting the block-replay nonce bootstrap, is M7.3.14b.
+
+**Status:** open; closes with M7.3.14b (live use) and the ledger lane's switch of `snapshot_codec` to this module.
+
+**Discovered during:** M7.3.14a (VNODE-681)
+
+---
+
 ## Consensus — the hard-fork clock is an asyncio task with a non-STM summary cache and float sleeps
 
 **Spec reference:** none. Haskell: `hardForkBlockchainTime` (`Ouroboros/Consensus/BlockchainTime/WallClock/HardFork.hs:68-176`), `runWithCachedSummary` (`HardFork/History/Caching.hs:37-58`) and `realHeaderInFutureCheck` (`MiniProtocol/ChainSync/Client/InFutureCheck.hs:134-176`) at ouroboros-consensus 5.5.0.0.
