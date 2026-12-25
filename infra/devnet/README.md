@@ -156,6 +156,12 @@ infra/devnet/devnet-run --purpose "m7.7.4b N2N both ways" --duration 80m \
 # deleted on the host and only the extracted payload hex is kept):
 infra/devnet/devnet-run --purpose "m7.7.8 chain-sync client pcap" --duration 20m \
     -- infra/devnet/scripts/chainsync_pcap.sh
+
+# The M7.2.11b metrics scrape (PrometheusSimple on 127.0.0.1:12798 in every
+# node's container; Mem.resident against the process's RSS around each scrape,
+# for haskell-node-1 and vibe-node):
+infra/devnet/devnet-run --purpose "M7.2.11b metrics scrape" --duration 20m \
+    -- infra/devnet/scripts/metrics_scrape.sh
 ```
 
 ```mermaid
