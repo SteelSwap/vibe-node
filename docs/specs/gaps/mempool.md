@@ -200,9 +200,9 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Delta:** the spec's "twice the max block size" leaves out the 1024-byte reservation, the per-tx 4 bytes, the ExUnits and reference-script dimensions, the override's rounding to whole units and its overflow case. The pre-M7 vibe mempool used a flat `2 × 90112 = 180224` bytes (finding MEMP-6).
 
-**Implications:** `vibe.cardano.mempool.capacity` and `vibe.cardano.consensus.shelley.mempool` follow Haskell, and the byte capacity is checked against a live node (`tests/conformance/vectors/mempool/capacity.json`). The ExUnits and reference-script components are checked against the formula only until LocalTxMonitor `GetMeasures` (M7.8.2) can read them from the node. The running node keeps the flat 180224 bytes until M7.8.7 replaces the pre-M7 mempool.
+**Implications:** `vibe.cardano.mempool.capacity` and `vibe.cardano.consensus.shelley.mempool` follow Haskell, and the byte capacity is checked against a live node (`tests/conformance/vectors/mempool/capacity.json`). The ExUnits and reference-script components are checked against the bytes of a live node's LocalTxMonitor `MsgReplyGetMeasures` (M7.8.3b): without an override against the frozen devnet session, `2 × (62000000, 20000000000)` ExUnits and `2 × 1 MiB` of reference scripts; the override cases wait for the devnet capture `tests/conformance/mempool_oracle/capture_mempool_measures.py`. No divergence was found. The running node keeps the flat 180224 bytes until M7.8.7 replaces the pre-M7 mempool.
 
-**Our status:** library done (M7.8.3); live in the node with M7.8.7.
+**Our status:** library done and every component checked against a live node without an override (M7.8.3); override measures pending the devnet capture; live in the node with M7.8.7.
 
 **Discovered during:** M7.8.3 (TxSeq and capacity)
 
