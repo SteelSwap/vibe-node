@@ -19,6 +19,13 @@ whose genesis files give the translation contexts. Byron's ledger state
 (a non-empty Byron UTxO, m7.4.27) and Conway→Dijkstra (decision D1) are not
 asked: the README's "Inputs that cannot be checked with these ops".
 
+Two helpers check vibe against each ``translate_era`` answer beyond its bytes
+(the E3 review's checks, VNODE-530): :func:`vibe_translation_diff` gives the
+UTxO table diff vibe's translation implies, to compare with the answer's
+``diff_inserts`` / ``diff_deletes``, and :func:`undecoded_terms` lists the
+``UndecodedTerm`` values left in a translated state, which must be none (an
+undecoded term would be written back at the source era's version).
+
 Usage (needs a pinned oracle image with both ops)::
 
     python -m vibe.tools.oracle.era_translation_vectors          # write
@@ -30,7 +37,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import fields, is_dataclass
 from pathlib import Path
+from typing import Any
 
 from vibe.tools.oracle.ledger import DEFAULT_IMAGE, SubprocessLedgerOracle, require_freezable
 
@@ -44,6 +53,85 @@ OUT = OUT_DIR / "vectors.json"
 LEDGER_ERAS = ("Shelley", "Allegra", "Mary", "Alonzo", "Babbage")
 CHAIN_DEP_ERAS = ("Byron", "Shelley", "Allegra", "Mary", "Alonzo", "Babbage")
 OPS = ("translate_era", "translate_chain_dep_state")
+
+
+def _stash_size(stash: Any) -> int:
+    """The number of outputs in Shelley's ``stashedAVVMAddresses`` (``()`` after Shelley)."""
+    from vibe.cardano.ledger.core.state.utxo import UTxO
+    from vibe.cardano.ledger.core.state_codec import UndecodedTerm
+
+    if stash is None:
+        return 0
+    if isinstance(stash, UTxO):
+        return len(stash.un_utxo)
+    if isinstance(stash, UndecodedTerm):
+        import cbor2
+
+        return len(cbor2.loads(bytes(stash.raw)))
+    raise TypeError(f"stashedAVVMAddresses: {type(stash).__name__}")
+
+
+def vibe_translation_diff(from_era: str, before: Any, after: Any) -> tuple[int, int]:
+    """``(inserts, deletes)`` of the UTxO table diff of one ledger translation.
+
+    Haskell's diffs (``Ouroboros/Consensus/Cardano/CanHardFork.hs`` at 88ae3dbc):
+
+    * Byron→Shelley (``translateLedgerStateByronToShelleyWrapper``, :342-367):
+      ``valuesAsDiffs . unstowLedgerTables`` of the translated state, an insert
+      for every output of the translated ``utxosUtxo`` (``after``'s);
+    * Shelley→Allegra (``translateLedgerStateShelleyToAllegraWrapper``, :481-545):
+      ``avvmsAsDeletions``, a delete for every output of
+      ``shelleyToAllegraAVVMsToDelete`` (``before``'s ``stashedAVVMAddresses``);
+    * every other boundary (:560-711): ``noNewTickingDiffs``, no diff. vibe's
+      translation must then leave the state's tables as they were.
+    """
+    if from_era == "byron":
+        nes = after.shelley_ledger_state
+        return len(nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo), 0
+    if from_era == "shelley":
+        return 0, _stash_size(before.shelley_ledger_state.stashed_avvm_addresses)
+    if after.shelley_ledger_tables is not before.shelley_ledger_tables:
+        raise AssertionError(f"{from_era}: noNewTickingDiffs, but vibe changed the tables")
+    return 0, 0
+
+
+def _slots(cls: type) -> tuple[str, ...]:
+    s = cls.__dict__.get("__slots__", ())
+    return (s,) if isinstance(s, str) else tuple(s)
+
+
+def undecoded_terms(value: Any, path: str = "state") -> list[tuple[str, Any]]:
+    """Every ``UndecodedTerm`` reachable from ``value``, with the path to it.
+
+    Walks dataclass fields, ``__slots__`` and ``__dict__`` attributes, mappings
+    (keys and values) and sequences; bytes, strings and numbers are leaves.
+    """
+    from vibe.cardano.ledger.core.state_codec import UndecodedTerm
+
+    found: list[tuple[str, Any]] = []
+    seen: set[int] = set()
+    stack: list[tuple[str, Any]] = [(path, value)]
+    while stack:
+        p, x = stack.pop()
+        if isinstance(x, (bytes, bytearray, memoryview, str, int, float, type(None))):
+            continue
+        if id(x) in seen:
+            continue
+        seen.add(id(x))
+        if isinstance(x, UndecodedTerm):
+            found.append((p, x))
+        elif is_dataclass(x) and not isinstance(x, type):
+            stack.extend((f"{p}.{f.name}", getattr(x, f.name)) for f in fields(x))
+        elif isinstance(x, dict):
+            for k, v in x.items():
+                stack.extend(((f"{p}[key]", k), (f"{p}[{k!r}]", v)))
+        elif isinstance(x, (list, tuple, set, frozenset)):
+            stack.extend((f"{p}[{i}]", v) for i, v in enumerate(x))
+        elif not isinstance(x, type):
+            slots = [s for c in type(x).__mro__ for s in _slots(c)]
+            stack.extend((f"{p}.{s}", getattr(x, s)) for s in slots if hasattr(x, s))
+            stack.extend((f"{p}.{k}", v) for k, v in getattr(x, "__dict__", {}).items())
+    return sorted(found, key=lambda t: t[0])
 
 
 def _ledger_epoch(data: bytes) -> int:

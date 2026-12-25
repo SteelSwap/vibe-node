@@ -501,6 +501,13 @@ Wave H (M7.1.12a, M7.3.8c, M7.3.13b, M7.3.14a on vibe; M7.1.4d and M7.1.4e on th
 | Conway (and pre-Conway pool-margin) tag-30 rationals accept bignums that `decodeInteger` refuses (non-minimal tag head, or indefinite bytes); oracle-confirmed on Conway and Babbage pool margins. Validity risk in the current era | M7.1.4d (cbor2 tag-30 work) | VNODE-686 | VNODE-686 comment; pycardano PR #18 body | M7.1.4d's tag-30 decoder refuses non-`decodeInteger` bignums, or `check_cborg_integer` runs at every rational |
 | Drop pycardano PR #18's local byte check on update-proposal rationals (`check_update_integers`) once the row above lands; keep the MIR `DeltaCoin` check | M7.1.4d (cbor2 fork) | VNODE-686 | `update.py` `check_update_integers`; VNODE-687 and VNODE-686 comments | the row above merges |
 
+Wave I, M7.3.15 era-translation checks (VNODE-530; BHFC-5, BHFC-9).
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| Devnet: the `PraosState` at slot 0 equals `cardano-cli query protocol-state`, and the Babbage-to-Conway `NewEpochState` equals the oracle dump after the devnet fork epoch; then `docs/status/m7.3.15.toml` | devnet lane M7.0.6, with M7.3.16's capture | VNODE-530 | `development/subsystems/consensus.md` S3b 3.15 row; `gaps/consensus.md` "vibe's era translations return no table diff" | a devnet run with M7.3.16's capture |
+| The golden `LedgerState_Byron` row of `translate_era` (Byron to Shelley, the only row with `diff_inserts`): its Byron CVS holds a non-empty UTxO, so vibe raises `ByronUTxONotTranslated` | M7.4.27 byron-ledger-pbft (DEFER-LOW) | VNODE-584 | `gaps/consensus.md` "the Byron to Shelley translation handles only an empty Byron UTxO"; `infra/ledger-oracle/README.md` "Inputs that cannot be checked" | the Byron ledger codec lands |
+
 ---
 
 ## Acceptance Criteria
