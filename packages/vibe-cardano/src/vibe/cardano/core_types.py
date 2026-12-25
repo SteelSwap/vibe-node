@@ -85,6 +85,13 @@ libs/cardano-ledger-core/src/Cardano/Ledger):
 | `TxIn` | `data TxIn = TxIn !TxId !TxIx` (LC/TxIn.hs:70-71) | `pycardano.transaction.TransactionInput` |
 | `Address` | the wire form of `Addr` and its strict parser: `decodeAddrStateLenientT` (libs/cardano-ledger-core/src/Cardano/Ledger/Address.hs:655-675) with the `fromCborBothAddr` version gates (:459-476); vibe keeps its own `Addr` records and the compact bytes | `pycardano.address.Address` |
 | `Tx` | `newtype Tx l ConwayEra = MkConwayTx (AlonzoTx l ConwayEra)` (eras/conway/impl/src/Cardano/Ledger/Conway/Tx.hs:64-67); `Tx.from_cbor(raw, protocol_version=...)` is the decoder (decision 2) | `pycardano.transaction.Transaction` |
+| `TxBody` | `data TxBody l ConwayEra = MkConwayTxBody (MemoBytes (ConwayTxBodyRaw l ConwayEra))` (eras/conway/impl/src/Cardano/Ledger/Conway/TxBody.hs:322); its outputs are `Sized (TxOut era)` (`ctbrOutputs`, `ctbrCollateralReturn`, :129-130) | `pycardano.transaction.TransactionBody` |
+| `TxOut` | `data BabbageTxOut era` (eras/babbage/impl/src/Cardano/Ledger/Babbage/TxOut.hs:134-160), `TxOut ConwayEra = BabbageTxOut ConwayEra`; decoded by `decodeBabbageTxOut` (:555-616) and, before version 7, the legacy array of `ShelleyTxOut`/`AlonzoTxOut`; keeps its original bytes | `pycardano.transaction.TransactionOutput` |
+| `Value` | `data MaryValue = MaryValue !Coin !MultiAsset` (eras/mary/impl/src/Cardano/Ledger/Mary/Value.hs:193), `decodeMaryValue` (:299-322) | `pycardano.transaction.Value` |
+| `MultiAsset` | `newtype MultiAsset = MultiAsset (Map PolicyID (Map AssetName Integer))` (Mary/Value.hs:163), `decodeMultiAsset` (:331-352) | `pycardano.transaction.MultiAsset` |
+| `TxWits` | `newtype AlonzoTxWits era = MkAlonzoTxWits (MemoBytes (AlonzoTxWitsRaw era))` (eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxWits.hs:271), `TxWits ConwayEra = AlonzoTxWits ConwayEra` | `pycardano.witness.TransactionWitnessSet` |
+| `TxAuxData` | `newtype AlonzoTxAuxData era = MkAlonzoTxAuxData (MemoBytes (AlonzoTxAuxDataRaw era))` (eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxAuxData.hs:329), `TxAuxData ConwayEra = AlonzoTxAuxData ConwayEra` | `pycardano.metadata.AuxiliaryData` |
+| `original_cbor` | the bytes a `MemoBytes` value was decoded from (`originalBytes`, LC/MemoBytes/Internal.hs:200), or `None` for a value built in Python | `pycardano.serialization.original_cbor` |
 | `WitVKey` | `data WitVKey kr` (LC/Keys/WitVKey.hs:54-61, codec :100-108) | `pycardano.witness.VerificationKeyWitness` |
 | `BootstrapWitness` | `data BootstrapWitness` (LC/Keys/Bootstrap.hs:87-92, codec :100-113) | `pycardano.witness.BootstrapWitness` |
 | `decode_context` | the decoder's protocol version (`decodeFull'` at a `Version`) | `pycardano._strict.decode_context` |
@@ -124,9 +131,15 @@ from pycardano.hash import ScriptHash
 from pycardano.hash import TransactionId as TxId
 from pycardano.hash import VerificationKeyHash as KeyHash
 from pycardano.hash import VrfKeyHash as VRFVerKeyHash
+from pycardano.metadata import AuxiliaryData as TxAuxData
+from pycardano.serialization import original_cbor
+from pycardano.transaction import MultiAsset, Value
 from pycardano.transaction import Transaction as Tx
+from pycardano.transaction import TransactionBody as TxBody
 from pycardano.transaction import TransactionInput as TxIn
+from pycardano.transaction import TransactionOutput as TxOut
 from pycardano.witness import BootstrapWitness
+from pycardano.witness import TransactionWitnessSet as TxWits
 from pycardano.witness import VerificationKeyWitness as WitVKey
 from uplc.ast import (
     PlutusByteString,
@@ -225,6 +238,7 @@ __all__ = [
     "KeyHash",
     "MajorProtocolVersion",
     "MaxBounds",
+    "MultiAsset",
     "PlcVersion",
     "PlutusByteString",
     "PlutusConstr",
@@ -238,10 +252,15 @@ __all__ = [
     "ScriptHash",
     "ScriptIntegrityHash",
     "Tx",
+    "TxAuxData",
     "TxAuxDataHash",
+    "TxBody",
     "TxId",
     "TxIn",
+    "TxOut",
+    "TxWits",
     "VRFVerKeyHash",
+    "Value",
     "VerboseMode",
     "WitVKey",
     "allegra_pv",
@@ -267,6 +286,7 @@ __all__ = [
     "memory_usage",
     "mk_evaluation_context",
     "newest_pv",
+    "original_cbor",
     "param_names",
     "plc_versions_available_in",
     "plc_versions_introduced_in",

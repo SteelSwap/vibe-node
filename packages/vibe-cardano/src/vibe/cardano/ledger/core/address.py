@@ -226,6 +226,48 @@ def from_cbor_both_addr(d: Decoder) -> tuple[Addr, bytes]:
     return addr, raw
 
 
+def _bytes_consumed(raw: bytes, addr: Addr) -> int:
+    """How many bytes of ``raw`` the lenient ``decodeAddrStateLenientT True True`` read.
+
+    A Byron address takes its whole buffer (``decodeBootstrapAddress``, A:700-703); a
+    Shelley one its header, the 28-byte payment hash and its stake reference: a 28-byte
+    hash, nothing, or the three ``decodeVariableLengthWord64`` groups of a pointer
+    (``decodePtrLenient``, A:780-788), each ending at a byte without the high bit.
+    """
+    if isinstance(addr, AddrBootstrap):
+        return len(raw)
+    n = 1 + 28
+    if isinstance(addr.stake, StakeRefBase):
+        return n + 28
+    if isinstance(addr.stake, StakeRefPtr):
+        for _ in range(3):
+            while raw[n] & 0x80:
+                n += 1
+            n += 1
+    return n
+
+
+def from_cbor_backwards_both_addr(d: Decoder) -> tuple[Addr, bytes]:
+    """Decode a CBOR address the pre-Babbage way and return the bytes it consumed.
+
+    The ledger state's ``TxOut`` decoder uses it at every version
+    (``decShareCBOR`` of ``BabbageTxOut``, Babbage/TxOut.hs:534-541): a pointer is read
+    as three ``Word64`` and normalised to ``Ptr 0 0 0`` when one is out of range, and
+    bytes after the address are ignored and dropped (``sbsCropped``). Unlike
+    ``fromCborBothAddr`` the compact bytes are not re-serialised for a pointer: they are
+    the consumed prefix of the original bytes as they are.
+
+    Haskell: ``fromCborBackwardsBothAddr`` (A:495-503) =
+    ``decodeAddrStateLenientT True True`` (A:655-675) over ``decCBOR @ShortByteString``.
+    """
+    raw = d.decode_byte_array()
+    try:
+        addr = _decode(raw, 2)  # the fork's gates below 7 are exactly the lenient ones
+    except DecoderErrorCustom as e:
+        d.fail(e.message)
+    return addr, raw[: _bytes_consumed(raw, addr)]
+
+
 def serialise_account_address(acct: AccountAddress) -> bytes:
     """Haskell: ``serialiseAccountAddress`` (A:146-148), ``putAccountAddress`` (A:306-316)."""
     cred = acct.account_id.credential

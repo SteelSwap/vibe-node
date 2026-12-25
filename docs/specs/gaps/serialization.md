@@ -1012,3 +1012,69 @@ Held for later, each with its owner:
 **Status:** kept, documented here. Held for later. No card owns it yet; see the S1 "Held for later" table on the [serialization subsystem page](../../development/subsystems/serialization.md#held-for-later-s1).
 
 **Discovered during:** M7.1.4b and M7.1.4c reviews (pycardano fork PRs #15 and #16)
+
+---
+
+## Serialization — the pycardano fork has no MultiAsset size bound and takes PlutusV3 reference scripts in Babbage
+
+**Spec reference:** Mary CDDL `multiasset<a> = {+ policy_id => {+ asset_name => a}}` (`vendor/cardano-ledger/eras/conway/impl/cddl/data/conway.cddl`); Haskell: `decodeMultiAsset` and `isMultiAssetSmallEnough` (`vendor/cardano-ledger/eras/mary/impl/src/Cardano/Ledger/Mary/Value.hs:331-341, 743-745`); Babbage `mkPlutusScript` (`vendor/cardano-ledger/eras/babbage/impl/src/Cardano/Ledger/Babbage/Scripts.hs:65-69`), reached from `decodePlutusScript` (`vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Scripts.hs:728-756`).
+
+**Era:** Mary to Conway (the bound); Babbage (the reference script)
+
+**Spec says:** a multi-asset map has any number of policies and assets. A `script_ref` holds any `script`, which includes `[3, plutus_v3_script]`.
+
+**Haskell does:**
+
+- `decodeMultiAsset` fails with "MultiAsset is too big to compact" when `44 * assets + 28 * policies > 65535`. The compact representation keeps 16-bit offsets. The check runs at every version, after zeros and empty maps are pruned, for output values and for the mint field.
+- Babbage's `mkPlutusScript` refuses PlutusV3 with "PlutusV3 isn't supported in the Babbage era". The check runs after the script bytes are decoded.
+
+**Delta:**
+
+- The pinned fork (and fork main at 049db84) has no size bound. The 11.2.4 oracle accepts 1488 assets under one policy and refuses 1489, at versions 7 and 9, in an output and in the mint. The fork accepts both. A 1489-asset mint is about 6 KB, so it fits in a 16 KiB transaction.
+- The fork's `_Script` accepts `[3, bytes]` at version 7.
+
+**Implications:** both are validity disagreements. vibe would accept a transaction that Haskell refuses at decode, and so would forge or accept a block that the Haskell node refuses. Fork branch `m7.1.8-multiasset-compact-bound` (fac103f) adds the bound and the version-7 refusal, with 11 fork tests, and the full fork suite passes. With that branch the 253-row differential agrees on every row. Until the repin, the 9 rows are strict xfails in `tests/conformance/divergences/serialization.toml`.
+
+**Status:** open. Fork branch pushed, PR not opened. The repin is owned by VNODE-686 (M7.1.4d).
+
+**Discovered during:** M7.1.8 (value-txout), the 11.2.4 oracle differential over outputs and mint maps.
+
+---
+
+## Serialization — a TxOut decode failure is reported at the output's start, not where Haskell stopped
+
+**Spec reference:** none (failure offsets are not specified). Haskell: cborg's `DeserialiseFailure offset`, as cardano-ledger-binary wraps it.
+
+**Era:** Shelley to Conway
+
+**Spec says:** nothing.
+
+**Haskell does:** reports the byte offset at which its decoder stopped, inside the output. For example, offset 116 for a zero quantity in an output that starts at 41.
+
+**Delta:** vibe decodes an output with the pycardano fork (design D-I1), and the fork tracks no offsets. `decode_babbage_tx_out` raises `DecoderErrorDeserialiseFailure` at the output's own start offset, with the fork's message. The test checks that every refused oracle row has Haskell's offset inside the output, so the verdict is the output's.
+
+**Implications:** this is text only. The verdict agrees on every row the fork decodes as Haskell does. A decode failure on N2C local tx-submission closes the connection without a `MsgRejectTx`, so the offset reaches traces only.
+
+**Status:** kept and documented here. Held for the pycardano fork lane (VNODE-686 comment): the fork's decoders would have to carry offsets.
+
+**Discovered during:** M7.1.8 (value-txout)
+
+---
+
+## Serialization — a ledger state's CBOR TxOut reads its address leniently at every version
+
+**Spec reference:** none (ledger-state serialisation is not in the CDDL). Haskell: `DecShareCBOR (BabbageTxOut era)` = `decodeBabbageTxOut fromCborBackwardsBothAddr` (`vendor/cardano-ledger/eras/babbage/impl/src/Cardano/Ledger/Babbage/TxOut.hs:526-541`), and `fromCborBackwardsBothAddr` (`vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Address.hs:495-503`).
+
+**Era:** Babbage, Conway (ledger states and snapshot tables only)
+
+**Spec says:** nothing.
+
+**Haskell does:** inside a ledger state, a `TxOut` that is not MemPack bytes is decoded with the backwards-compatible address decoder at every version. A pointer is not range-checked, bytes after the address are dropped, and the `CompactAddr` is the consumed prefix as it is, not re-serialised. A transaction's outputs use the version-gated `fromCborBothAddr`.
+
+**Delta:** none in behaviour. vibe reads the address with `from_cbor_backwards_both_addr` and keeps its cropped bytes. It then lets the fork decode the rest of the output, giving it the address's canonical serialisation where the two differ (only to skip the fork's strict address check). The tests check that an output with a trailing address byte and one with a 2^33 pointer slot decode in a state with the consumed bytes as `CompactAddr`, and that both are refused in a transaction.
+
+**Implications:** a pre-UTxO-HD snapshot, or a Haskell table entry in CBOR form, loads the way Haskell loads it. Allegra, Mary and Alonzo states with a CBOR `TxOut` raise `NotImplementedError` (M7.1.15, DEFER-LOW).
+
+**Status:** done (M7.1.8).
+
+**Discovered during:** M7.1.8 (value-txout)
