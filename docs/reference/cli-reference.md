@@ -46,7 +46,7 @@ is an error (exit status 1), as with optparse-applicative.
 | Flag | Default | Meaning | vibe-node |
 |------|---------|---------|-----------|
 | `--config FILEPATH` | `configuration/cardano/mainnet-config.json` | The node configuration, either dialect (below) | supported |
-| `--topology FILEPATH` | `configuration/cardano/mainnet-topology.json` | The peer topology | parsed; read by the topology module (M7.2.10), until then peers come from `VIBE_PEERS` |
+| `--topology FILEPATH` | `configuration/cardano/mainnet-topology.json` | The peer topology | supported: read at start-up as `readTopologyFileOrError` does, after the genesis files and before the database opens (a refused file exits 1 with Haskell's text); the node dials its local roots, public roots and `bootstrapPeers` (SRV entries are skipped with a warning). See the [networking subsystem](../development/subsystems/networking.md#the-node-reads-it-m7210b-vnode-588) |
 | `--database-path FILEPATH` | `mainnet/db/` (or the config's `DatabasePath`) | One directory for all databases | supported |
 | `--immutable-database-path FILEPATH` + `--volatile-database-path FILEPATH` | | Split database directories | refused |
 | `--validate-db` | off | Validate every on-disk block at startup | refused |
@@ -185,7 +185,6 @@ read, each by the module that owns it, until that module replaces it:
 
 | Variable | Read by | Until |
 |----------|---------|-------|
-| `VIBE_PEERS` | the entry point (outbound peers, `host:port,...`) | M7.2.10 reads `--topology` |
 | `VIBE_MITHRIL_SNAPSHOT_PATH` | the entry point (Mithril bootstrap) | its owner's rework |
 | `VIBE_USE_LEGACY_PRAOS_ORACLE`, `VIBE_LEDGER_ORACLE_CONFIG`, `VIBE_STRICT_SYNC`, `VIBE_ERROR_LOG` | run loop and sync | their owners' rework |
 | `VIBE_METRICS_PORT`, `VIBE_LOG_FORMAT` | metrics and logging | |

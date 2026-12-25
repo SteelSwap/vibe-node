@@ -1623,13 +1623,33 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** discovers peers from the topology, the ledger and peer sharing; reuses one duplex connection per peer pair; applies idle and time-wait timeouts and accept limits (hard 512, soft 384, delay 5 s); resolves DNS names (A, AAAA and SRV) to one peer per address and re-resolves on TTL expiry. The 11.2.4 mainnet topology has empty roots and relies on `bootstrapPeers` plus ledger peers.
 
-**Delta:** vibe-node connects to a static list of peers with exponential backoff and never churns. Under D1 the list comes from `topology.json` (`localRoots`, `publicRoots` and `bootstrapPeers`) instead of `VIBE_PEERS`. Ledger peers, `useLedgerAfterSlot` and `peerSnapshotFile` are parsed but not acted on. Each peer pair uses two TCP connections (one each way); inbound connections are not limited or idled out; names are resolved by the OS once per connect, with no SRV (CIP-155) lookup. The PeerSharing client sends no requests and the server shares only advertisable addresses.
+**Delta:** vibe-node connects to a static list of peers with exponential backoff and never churns. Under D1 the list comes from `topology.json`, read by `readTopologyFileOrError` at start-up (M7.2.10b; `vibe.cardano.node.__main__.topology_peers`): every local-root group's access points, the public roots and, with `UseBootstrapPeers`, the bootstrap peers, each once under Haskell's `Eq RelayAccessPoint`. Valencies and trustable flags are kept on `NodeConfig.topology` but not acted on. Local roots with `behindFirewall` are dialled, where Haskell only reuses their inbound connection: `behindFirewall` gives the root `Provenance` `Inbound` (ouroboros-network `orphan-instances/Ouroboros/Network/OrphanInstances.hs:152-156`), the governor passes it to the connection manager (`localRootConnectionProvenance`, `PeerSelection/Governor/EstablishedPeers.hs:221-227`), and `acquireOutboundConnectionImpl` refuses to open a new connection for it (`InboundConnectionNotFound`, `ConnectionManager/Core.hs:1390-1397`). vibe has no duplex-connection reuse, so without the dial it could never run the initiator protocols with such a peer. Bootstrap peers are dialled for the whole run, where Haskell uses them only while the ledger is `TooOld` (`requiresBootstrapPeers`, cardano-diffusion `Cardano/Network/PeerSelection/Bootstrap.hs:44-46`). Ledger peers, `useLedgerAfterSlot` and `peerSnapshotFile` are parsed but not acted on. Each peer pair uses two TCP connections (one each way); inbound connections are not limited or idled out. Names are resolved by the OS resolver once per connect, where Haskell queries DNS itself with the `dns` library (ouroboros-network `RootPeersDNS/DNSActions.hs:237`, `:295`, `:564`) and so never reads `/etc/hosts`. vibe dials a domain without aeson's trailing `.`, because glibc's resolver does not match `/etc/hosts` names that end in one (measured in a Debian 12 container, glibc 2.36: `getent ahosts` finds an `extra_hosts` name only without the dot); a name without the dot may also go through the resolver's search list. There is no SRV (CIP-155) lookup: an SRV access point, which Haskell accepts, is skipped with a warning. The PeerSharing client sends no requests and the server shares only advertisable addresses.
 
 **Implications:** block and transaction validity and tip selection are unaffected, and the devnet works with static roots. On public networks vibe-node never discovers or churns peers, which raises eclipse and isolation risk over 10 days; a stock Haskell topology gives few or no peers unless `bootstrapPeers` or explicit roots are set, so the run instructions must ship explicit roots. Unlimited, never-idled inbound connections expose RSS (criterion 6) to connection floods during adversarial testing.
 
 **Status:** kept by decision (NEW item NET-15 in the rework plan); D1 adds `bootstrapPeers`.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
+
+---
+
+## Networking — topology: the start-up peer-snapshot checks and the `SIGHUP` re-read are not ported
+
+**Spec reference:** none. Haskell: `runNode` (cardano-node 20629111, `cardano-node/src/Cardano/Node/Run.hs:388-395`) calls `updateLedgerPeerSnapshot` (`:742-790`) with `isStartup = True` after reading the topology; `installSigHUPHandler` re-reads it with `updateTopologyConfiguration` (`:436-444`, `:710-738`).
+
+**Era:** all (node start-up)
+
+**Spec says:** nothing.
+
+**Haskell does:** with `useLedgerAfterSlot` set and a `peerSnapshotFile`, reads the snapshot at start-up. It stops the node (`error`, exit 1) when the snapshot's network magic differs from the node's, when its point is `GenesisPoint`, or, in Genesis mode, when the file cannot be read. It throws `LedgerPeerSnapshotTooOld` when the snapshot's slot is older than `useLedgerAfterSlot` (measured on 11.2.4: the stock mainnet topology in Genesis mode stops with `The ledger peer snapshot slot SlotNo 125714040 is older than the 'useLedgerAfterSlot' entry in the topology file: SlotNo 200620811.`, the `mainnet-genesis` case of `tests/conformance/vectors/node/topology/network_config.json`). In Praos mode an unreadable snapshot is only a `NetworkConfigUpdateError` trace. On `SIGHUP` it reads the topology again and replaces the roots, the ledger-peer setting and the bootstrap peers.
+
+**Delta:** vibe-node reads the topology once (`read_topology_file_or_error`, M7.2.10b) and never opens the peer snapshot, so it starts where 11.2.4 refuses a stale or wrong-network snapshot. `SIGHUP` does not re-read the topology.
+
+**Implications:** start-up and connectivity only: no block, transaction or tip verdict depends on them. Vibe does not use ledger peers, so the snapshot has nothing to feed. An operator whose snapshot 11.2.4 would refuse gets a running vibe-node. A topology change needs a restart.
+
+**Status:** open, held off (start-up only). The snapshot belongs with ledger peers, under the static-peers entry above (NET-15). The `SIGHUP` re-read needs root-peer variables that a governor reads.
+
+**Discovered during:** M7.2.10b (VNODE-588)
 
 ---
 
