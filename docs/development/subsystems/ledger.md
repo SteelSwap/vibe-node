@@ -2792,6 +2792,42 @@ Open questions (continuing from 38):
      does (22, 25 and 32 pairs; a registry `Thread` keeps its body's exception for
      `wait_thread`). Both are recorded in the gap entry, with their owners.
 
+  *Adversarial review of the final follow-ups (2026-12-24).* Each fix was mutation-tested:
+  putting the writer's restore back in the masked cleanup brings back 65 residual cases on
+  the staging file (150, 65, 35, as on 78db443d); removing the hand-back in `_swap_in`'s
+  `finally` fails the three swap cases; keeping the redo's `landed` local fails the cursor
+  test at its first pair; a `@contextmanager` around `building`'s lock fails the contextlib
+  sweep for a build, a bulk section and mapped reads. Nested sections (a bulk section
+  around mapped reads and back, a fresh load with two builds or a bulk section), an
+  ordinary error then a throw in a bulk section and in mapped reads, and the contextlib
+  sweep on a plain worker thread leave nothing held. Found and fixed:
+
+  - *The new mark's pools transaction.* `snap_shot_from_instant_stake` (SNAP's new mark,
+    every epoch boundary) writes the per-pool snapshots in a transaction of its own after
+    the build. Its `BEGIN IMMEDIATE` was before the `try` and its `COMMIT` after it, the
+    shape the review of part b fixed in `building` and `_in_place_load`. A throw at the
+    `BEGIN`'s return left the write transaction open, and the `finally`'s
+    `_release_bulk_pages` then raised "database table is locked" in place of the throw, so
+    the cancel was lost; a failed `COMMIT` left the transaction open too. Both are now
+    inside the `try`, with the rollback in the redo pattern, masked.
+    `test_a_throw_at_every_point_of_the_new_marks_pools_transaction_ends_it` and
+    `test_an_error_then_a_throw_in_the_new_marks_pools_transaction_never_leaves_it_open`
+    failed on f2d257f1 (the `BEGIN`'s return; the `COMMIT` failing).
+  - *Decision 2's tests.* With the hand-back removed only the three targeted cases failed:
+    the "WAL busy" path, whose hand-back decision 2 moved into the `finally`, was unpinned.
+    `test_a_wal_busy_swap_resumes_the_old_stores_maintenance` pins it, and
+    `test_an_error_then_a_throw_in_a_fresh_load_never_drops_the_old_stores_backlog` fails
+    each step of a fresh load in turn with a throw at every point after it, on a store
+    with a backlog and a driver (40 steps, 1,418 pairs): whenever the old store is kept,
+    its backlog is pending and a step folds it.
+
+  Two older cases the sweeps reached, not changed (both on 78db443d too): an ordinary error
+  in `_mapped_reads`'s unmap (`PRAGMA mmap_size=0`) leaves the writer mapped, as a failed
+  `ROLLBACK` leaves a transaction open (an error in the cleanup itself goes up); and a group
+  built inside a top-level in-place load stays in `_groups` if the load rolls back. No
+  caller builds inside an in-place load: `_joined` builds inside one only when it joins an
+  enclosing fresh load, whose generation the rollback abandons.
+
   *Deferred, each with its owner* (Elder, 2026-12-24: every deferral names its owner):
 
   | Item | Owner | Where it stands |
@@ -2802,6 +2838,8 @@ Open questions (continuing from 38):
   | Traceback-held cursors: an exception the caller keeps | The ledger store (lane S4) | Accepted; the gap entry |
   | One lock hold per read (the read path's nested holds) | The ledger store, `store.py` and `views.py` (lane S4) | Not now, no card; revisit only if a store or sync benchmark shows lock overhead (follow-up 3 above) |
   | Question 44, `close` and leased connections | VNODE-597 (pinned, paged reads; M7.6.3) | Open; recorded under follow-up 7 below |
+  | An ordinary error in `_mapped_reads`'s unmap leaves the writer mapped | The ledger store, `vibe.cardano.ledger.state_store.snapshots` (lane S4) | Open for Elder; the review above |
+  | A group built inside a top-level in-place load stays registered after its rollback (no caller does this) | The ledger store, `StateStore.building` (lane S4) | Open for Elder; the review above |
 * **40. The stale-driver bound grows with the flush rate.** It is the hand-over size,
   plus 256 MiB, plus 10 s of flushes. That is about one flush at one flush per block, but
   while syncing it could be a hundred or more of about 22 MiB each. A flush-count window

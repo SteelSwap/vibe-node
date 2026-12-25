@@ -40,6 +40,11 @@ and ``with lock.masked():`` is ``withMVarMasked``. Part b puts the store's ``_lo
   body as a function now); a failed swap that keeps the old store resumes its maintenance;
   the two-throw residual never leaves the writer on the staging file; a dropped exception
   leaves no writer cursor alive. Each failed first on 78db443d.
+* The adversarial review of the final follow-ups (2026-12-24): a throw at every point of
+  the new mark's pools transaction (``snap_shot_from_instant_stake``), and an error then a
+  throw there, failed first on f2d257f1 (the transaction left open, the throw replaced by
+  "database table is locked"); decision 2 on the "WAL busy" path and on every failure path
+  of a fresh load with a backlog.
 """
 
 from __future__ import annotations
@@ -77,7 +82,7 @@ from vibe.core.resource_registry import (
     with_registry,
 )
 
-from .test_state_store import _cred
+from .test_state_store import _cred, _needs_devnet
 
 _PROGRAM = Path(__file__).with_name("_store_lock_stress.py")
 EXIT_BOUND_S = 2.0  # plan module 8.16: a crashed node thread ends the process within 2 s
@@ -1750,3 +1755,239 @@ def test_a_rollback_redone_after_a_throw_leaves_no_cursor_alive_once_dropped(
     finally:
         store.close()
     assert pairs >= 100, (pairs, deferred)
+
+
+# -- adversarial review of the final follow-ups (2026-12-24) ---------------------------------
+
+
+@pytest.mark.timeout(120)
+def test_a_wal_busy_swap_resumes_the_old_stores_maintenance(tmp_path: Path) -> None:
+    """Review of the final follow-ups: the "WAL busy" path still hands the backlog back.
+
+    Decision 2 moved its ``_begin_maintenance`` from the busy branch into ``_swap_in``'s
+    ``finally``; no test failed when that ``finally`` was removed (the review's mutation M2
+    failed only the three cases of
+    ``test_a_failed_swap_that_keeps_the_old_store_resumes_its_maintenance``), so the path the
+    hand-back was first written for went unpinned.
+    """
+    store = _with_backlog(tmp_path, 31)
+    driver = store._attach_maintenance_driver()
+    other = sqlite3.connect(store.path, isolation_level=None)
+    try:
+        gen = store._file_gen
+        other.execute("BEGIN")
+        other.execute(f"SELECT count(*) FROM {INSTANT_STAKE.name}").fetchone()
+        m = store.anchor_map(INSTANT_STAKE).copy()
+        m[_cred(random.Random(7))] = CompactCoin(7)
+        store.flush([m], label=b"pinned")  # a frame the pinned reader keeps in the WAL
+        with pytest.raises(RuntimeError, match="WAL busy"):
+            store.loading(
+                lambda: store.load_map(INSTANT_STAKE, [(b"\x03" * 29, CompactCoin(3))]), fresh=True
+            )
+        other.close()
+        assert store._file_gen == gen and store.label == b"pinned", "the old store was not kept"
+        assert store.maintenance_pending, "the old store's backlog was dropped"
+        assert store._db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 0
+        assert store.maintain() is True, "a step did not fold the backlog"
+        assert not store.maintenance_pending
+    finally:
+        other.close()
+        store._detach_maintenance_driver(driver)
+        store.close()
+
+
+@pytest.mark.timeout(900)
+def test_an_error_then_a_throw_in_a_fresh_load_never_drops_the_old_stores_backlog(
+    tmp_path: Path,
+) -> None:
+    """Review of the final follow-ups: decision 2 on every failure path, not three of them.
+
+    Each SQLite or file-system step of a fresh load (its swap included) fails in turn, and a
+    throw lands at every point after it (``_error_sweep``), on a store with a backlog and a
+    driver attached. Whenever the old store is kept its backlog must be pending again, the
+    writer's automatic checkpoint off, and a step must fold it; a store swapped in has none.
+    Passes on the final follow-ups (40 steps, 1,418 pairs measured); fails with the review's
+    mutation M2 (no hand-back in ``_swap_in``'s ``finally``).
+    """
+    cur: dict[str, Any] = {}
+    n = 0
+
+    def run(inj: _ErrorThenThrow) -> None:
+        nonlocal n
+        n += 1
+        store = _with_backlog(tmp_path / f"s{n}", 31)
+        cur.update(store=store, driver=store._attach_maintenance_driver(), gen=store._file_gen)
+        inj.go()
+        store.loading(
+            lambda: store.load_map(INSTANT_STAKE, [(b"\x03" * 29, CompactCoin(3))]), fresh=True
+        )
+
+    def check(inj: _ErrorThenThrow) -> None:
+        store = cur["store"]
+        try:
+            if store._file_gen == cur["gen"]:  # the old store kept
+                assert store.maintenance_pending, "the old store's backlog was dropped"
+                assert store._db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 0
+                assert store.maintain() is True, "a step did not fold the backlog"
+            else:
+                assert not store.maintenance_pending, "the new store has a backlog"
+        finally:
+            store._detach_maintenance_driver(cur["driver"])
+            store.close()
+
+    steps, pairs = _error_sweep(run, check)
+    assert steps >= 30 and pairs >= 1_000, (steps, pairs)
+
+
+def _writer_can_begin(store: StateStore) -> None:
+    """A write transaction can start on the writer (a flush would move the version SNAP reads)."""
+    store._db.execute("BEGIN IMMEDIATE")
+    store._db.execute("ROLLBACK")
+
+
+def _in_frame_of(fn: Callable[..., Any]) -> Callable[[], bool]:
+    """A gate: whether the point is in ``fn``'s own frame (not in what it calls)."""
+    code = fn.__code__
+    here = __file__
+
+    def gate() -> bool:
+        f: Any = sys._getframe(1)
+        while f is not None and f.f_code.co_filename == here:
+            f = f.f_back
+        return f is not None and f.f_code is code
+
+    return gate
+
+
+@_needs_devnet
+@pytest.mark.timeout(600)
+def test_a_throw_at_every_point_of_the_new_marks_pools_transaction_ends_it(
+    tmp_path: Path,
+) -> None:
+    """Review of the final follow-ups: the new mark's step 3 is a section too.
+
+    ``snap_shot_from_instant_stake`` (SNAP's new mark, every epoch boundary) holds ``_lock``,
+    builds the group in ``_mapped_reads(store, building(...))``, then writes the per-pool
+    snapshots in a transaction of its own. That transaction's ``BEGIN IMMEDIATE`` was before
+    its ``try``, and its ``ROLLBACK`` unmasked and not redone, the shape the review of part b
+    fixed in ``building`` and ``_in_place_load``. A throw at the ``BEGIN``'s return left the
+    write transaction open, and the ``finally``'s ``_release_bulk_pages`` then raised
+    ``sqlite3.OperationalError`` ("database table is locked") in place of the throw: the
+    cancel was lost and every later ``BEGIN IMMEDIATE`` on the writer failed. Failed on
+    f2d257f1 at point 3 (``C_RETURN Connection.execute``, the ``BEGIN``). The throw lands at
+    every point of the function's own frame (the build's points are swept by the other
+    tests), masks kept, and the state is checked with the exception kept alive.
+    """
+    from .test_stake_snapshot_adversarial import _world
+
+    w, _ = _world(tmp_path, 21, 2)
+    store, s = w.store, w.sys[-1]
+    kept: list[BaseException] = []
+    try:
+
+        def run(k: int) -> None:
+            try:
+                _snapshots_mod.rotate_snapshots(
+                    store, s.nes_es.es_snapshots, s.nes_es.es_l_state, 101
+                )
+            except AsyncCancelled as e:
+                kept.append(e)
+                raise
+            except BaseException as e:
+                raise AssertionError(f"the throw was replaced by {e!r}") from e
+
+        def check(fired: bool, where: str) -> None:
+            assert not store._lock.locked(), "_lock left held"
+            assert not store._db.in_transaction, "the transaction was left open"
+            assert store._db.execute("PRAGMA mmap_size").fetchone()[0] == 0, "left mapped"
+            assert store._defer_release == 0
+            kept.clear()
+            gc.collect()  # the tracebacks hold cursors (``_error_sweep``)
+            _writer_can_begin(store)
+
+        gate = _in_frame_of(_snapshots_mod.snap_shot_from_instant_stake)
+        assert _sweep(run, check, gate=gate) >= 6
+    finally:
+        kept.clear()
+        gc.collect()
+        store.close()
+
+
+class _StepsIn(_ErrorThenThrow):
+    """``_ErrorThenThrow`` whose failing steps are only those made from ``codes``' frames."""
+
+    def __init__(self, codes: frozenset[Any]) -> None:
+        super().__init__()
+        self.codes = codes
+
+    def _call(self, code: Any, offset: int, f: Any, arg0: Any) -> None:
+        if code in self.codes:
+            super()._call(code, offset, f, arg0)
+
+
+@_needs_devnet
+@pytest.mark.timeout(600)
+def test_an_error_then_a_throw_in_the_new_marks_pools_transaction_never_leaves_it_open(
+    tmp_path: Path,
+) -> None:
+    """Review of the final follow-ups: step 3's rollback is redone, as ``building``'s is.
+
+    Each SQLite step of ``snap_shot_from_instant_stake``'s own frame and of ``_write_pools``
+    fails in turn (the checkpoint, the ``BEGIN``, the pools' insert, the ``COMMIT``), then a
+    throw lands at every point after it. The throw (else the error) must surface, with no
+    transaction left open and the next flush working.
+    """
+    from .test_stake_snapshot_adversarial import _world
+
+    w, _ = _world(tmp_path, 21, 2)
+    store, s = w.store, w.sys[-1]
+    codes = frozenset(
+        {
+            _snapshots_mod.snap_shot_from_instant_stake.__code__,
+            _snapshots_mod._write_pools.__code__,
+        }
+    )
+    inj = _StepsIn(codes)
+    me = threading.get_ident()
+    pairs = 0
+    try:
+        with inj.installed():
+            for j in range(1, 100):
+                for k in range(1, 100_000):
+                    inj.arm_error(j, k)
+                    raised: BaseException | None = None
+                    try:
+                        inj.go()
+                        _snapshots_mod.rotate_snapshots(
+                            store, s.nes_es.es_snapshots, s.nes_es.es_l_state, 101
+                        )
+                    except BaseException as e:
+                        raised = e
+                    finally:
+                        inj.disarm()
+                    if inj.steps < j:
+                        assert raised is None, raised
+                        break
+                    at = f"step {j} ({inj.error_where}), point {k} ({inj.where or '-'})"
+                    assert _deferred.pop(me, None) is None, f"{at}: left deferred"
+                    assert not _rr_mod._mask_depth.get(me), f"{at}: left masked"
+                    if inj.fired:
+                        ok = isinstance(raised, AsyncCancelled)
+                    else:
+                        ok = raised is not None and _caused_by(raised, inj.error)
+                    verdict = f"{at}: raised {raised!r}"
+                    inj.error = None
+                    del raised
+                    gc.collect()
+                    assert ok, verdict
+                    assert not store._db.in_transaction, f"{at}: the transaction was left open"
+                    assert not store._lock.locked(), f"{at}: _lock left held"
+                    _writer_can_begin(store)
+                    if not inj.fired:
+                        break
+                    pairs += 1
+                if inj.steps < j:
+                    break
+    finally:
+        store.close()
+    assert j >= 4 and pairs >= 20, (j, pairs)

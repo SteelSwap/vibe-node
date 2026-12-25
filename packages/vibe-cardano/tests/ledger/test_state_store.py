@@ -1323,7 +1323,6 @@ def test_a_wal_pinned_outside_the_store_keeps_the_old_store(tmp_path: Path) -> N
         m[_cred(rng)] = CompactCoin(1)
 
         def fill(group):
-            pass
             return group
 
         group = store.building("stake", STAKE_DDL, fill)

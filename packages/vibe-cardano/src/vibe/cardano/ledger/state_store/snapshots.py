@@ -1057,14 +1057,36 @@ def snap_shot_from_instant_stake(
             store._db.execute("PRAGMA wal_checkpoint(PASSIVE)")
             nz = _coin_non_zero(total)
             pools = _reset_stake_pools_snap_shot(store, g, pstate.ps_stake_pools, nz)
-            # 3. the per-pool snapshots, so that the group is self-contained
-            store._db.execute("BEGIN IMMEDIATE")
+            # 3. the per-pool snapshots, so that the group is self-contained. Review of the
+            #    final follow-ups of m7.8.16b part b (VNODE-660): ``BEGIN`` and ``COMMIT``
+            #    inside the ``try`` and the rollback in the redo pattern, masked, as
+            #    ``StateStore.building``'s. With the ``BEGIN`` before the ``try`` a throw at
+            #    its return left the transaction open, and the ``finally``'s release then
+            #    raised "database table is locked" in place of the throw.
             try:
+                store._db.execute("BEGIN IMMEDIATE")
                 _write_pools(store, g, pools)
+                store._db.execute("COMMIT")
             except BaseException:
-                store._db.execute("ROLLBACK")
+                landed: BaseException | None = None  # the redo pattern (``state_store.store``)
+                while True:
+                    try:
+                        with store._lock.masked():  # a ``bracket`` release
+                            if store._db.in_transaction:
+                                store._db.execute("ROLLBACK")
+                    except Exception:
+                        if landed is None:
+                            raise
+                    except BaseException as e:
+                        landed = e
+                        continue
+                    break
+                if landed is not None:
+                    try:
+                        raise landed
+                    finally:
+                        landed = None  # no cycle through this frame (the redo pattern)
                 raise
-            store._db.execute("COMMIT")
         finally:
             store._release_bulk_pages()
     return SnapShot(ActiveStake(FrozenMap(g, ACTIVE, n)), nz, pools)
