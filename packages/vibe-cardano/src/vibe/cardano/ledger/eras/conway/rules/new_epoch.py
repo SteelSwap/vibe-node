@@ -201,8 +201,8 @@ class NEWEPOCH(STS):
 
     Environment ``()``; state :class:`NewEpochState`; signal ``EpochNo``; ``BaseM``
     ``ShelleyBase`` (the base passed to ``apply_sts`` is the ``Globals``);
-    ``PredicateFailure`` is ``Void`` (:115): the rule never fails. ``initialRules``
-    (:118-129, an epoch-0 state of defaults) is not ported: no caller starts a chain
+    ``PredicateFailure`` is ``Void`` (:116): the rule never fails. ``initialRules``
+    (:119-129, an epoch-0 state of defaults) is not ported: no caller starts a chain
     from it.
     """
 

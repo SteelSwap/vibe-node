@@ -24,7 +24,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Mapping, Set
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.ledger.core.coin import Coin, add_delta_coin
 from vibe.cardano.ledger.core.state.account import (
@@ -109,6 +109,23 @@ def filter_all_rewards(
     return FilteredRewards(registered, shelley_ignored, unregistered, total_unregistered)
 
 
+def _pp_protocol_version(pp: Any) -> ProtVer:
+    """``pp ^. ppProtocolVersionL`` for any era's ``PParams`` record.
+
+    The Shelley-to-Babbage records (``PParamsRecord``) mark their version field in
+    ``ERA_PPARAMS`` (``prot_ver``: ``spp_``, ``app_``, ``bpp_protocol_version``); Conway's
+    record has no such table and names it ``cpp_protocol_version``.
+
+    Haskell: ``ppProtocolVersionL``, a method of ``EraPParams``
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Core/PParams.hs:495-497).
+    """
+    era_pparams = getattr(type(pp), "ERA_PPARAMS", None)
+    if era_pparams is None:
+        return pp.cpp_protocol_version
+    (attr,) = (p.attr for p in era_pparams if p.prot_ver)
+    return getattr(pp, attr)
+
+
 def apply_r_upd_filtered(ru: RewardUpdate, es: EpochState) -> tuple[EpochState, FilteredRewards]:
     """Apply ``ru`` to ``es``, returning the new epoch state and the filtered rewards.
 
@@ -116,8 +133,8 @@ def apply_r_upd_filtered(ru: RewardUpdate, es: EpochState) -> tuple[EpochState, 
     ``casReserves = addDeltaCoin R deltaR`` (``Integer`` coins), ``utxosFees +=
     deltaF``, ``addToBalanceAccounts (aggregateCompactRewards pv frRegistered)`` and
     ``esNonMyopic = nonMyopic ru`` (replaced, not merged); the snapshots are not
-    touched. ``pv`` is the protocol version of ``es``'s previous pparams. The input is
-    not modified.
+    touched. ``pv`` is the protocol version of ``es``'s previous pparams, read from any
+    era's ``PParams`` record (:func:`_pp_protocol_version`). The input is not modified.
 
     The ``curPParamsEpochStateL``/``prevPParamsEpochStateL`` re-sets at :106-107 write
     back the values ``es`` already holds, so they are no-ops and are not ported.
@@ -138,7 +155,7 @@ def apply_r_upd_filtered(ru: RewardUpdate, es: EpochState) -> tuple[EpochState, 
     cert_state = ls.ls_cert_state
     d_state = cert_state.dstate
     # prevProVer = es ^. prevPParamsEpochStateL . ppProtocolVersionL
-    prev_pro_ver = utxo_state.utxos_gov_state.prev_pparams.cpp_protocol_version
+    prev_pro_ver = _pp_protocol_version(utxo_state.utxos_gov_state.prev_pparams)
     filtered_rewards = filter_all_rewards(ru.rs, prev_pro_ver, d_state)
     # registeredAggregated = aggregateCompactRewards prevProVer frRegistered
     registered_aggregated = aggregate_compact_rewards(prev_pro_ver, filtered_rewards.fr_registered)

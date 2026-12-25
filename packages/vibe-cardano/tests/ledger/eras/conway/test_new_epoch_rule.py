@@ -342,6 +342,17 @@ def test_boundary_with_a_pulsing_reward_update_raises_first(
     assert nes0.nes_ru is ru and nes0.nes_es is es0 and nes0.nes_el == E_L
 
 
+def test_boundary_with_an_unknown_reward_update_raises(epoch: _Epoch) -> None:
+    """``data PulsingRewUpdate = Pulsing .. | Complete ..`` (eras/shelley/impl/src/
+    Cardano/Ledger/Shelley/RewardUpdate.hs:341-343), matched at NewEpoch.hs:168-174:
+    anything else is a ``TypeError`` before EPOCH runs.
+    """
+    nes0 = _nes(nes_ru=object())
+    with pytest.raises(TypeError, match="not a PulsingRewUpdate"):
+        new_epoch_transition(GLOBALS, nes0, E_L + 1)
+    assert epoch.calls == []
+
+
 def test_boundary_is_only_the_next_epoch(epoch: _Epoch) -> None:
     """``succ eL`` exactly: one boundary per call, so ``eL + 2`` runs no EPOCH."""
     nes0 = _nes()

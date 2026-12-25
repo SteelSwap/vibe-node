@@ -20,6 +20,7 @@ Every case checks the pre-state is unchanged afterwards (encoded bytes before an
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -29,6 +30,8 @@ from vibe.cardano.ledger.core.coin import Coin, DeltaCoin
 from vibe.cardano.ledger.core.credential import Credential, KeyHashObj
 from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.core.rewards import Reward, RewardType, reward_set_from_list
+from vibe.cardano.ledger.eras.alonzo.pparams import AlonzoPParams
+from vibe.cardano.ledger.eras.babbage.pparams import BabbagePParams
 from vibe.cardano.ledger.eras.conway.state.account import ConwayAccounts, ConwayAccountState
 from vibe.cardano.ledger.eras.shelley.incremental_stake import (
     FilteredRewards,
@@ -37,7 +40,9 @@ from vibe.cardano.ledger.eras.shelley.incremental_stake import (
 )
 from vibe.cardano.ledger.eras.shelley.ledger_state import EpochState, encode_new_epoch_state
 from vibe.cardano.ledger.eras.shelley.pool_rank import NonMyopic
+from vibe.cardano.ledger.eras.shelley.pparams import ShelleyPParams
 from vibe.cardano.ledger.eras.shelley.reward_update import RewardUpdate
+from vibe.cardano.ledger.eras.shelley.rules.pool_reap import with_cert_state
 
 from ._boundary import base_nes, with_ledger
 
@@ -277,3 +282,78 @@ def test_apply_r_upd_filtered_on_conway_accounts_type() -> None:
     nes = _es()
     es1, _ = _apply(nes, _ru(_rewards()))
     assert isinstance(es1.es_l_state.ls_cert_state.dstate.ds_accounts, ConwayAccounts)
+
+
+@pytest.mark.parametrize(
+    ("prev_pparams", "delivered"),
+    [
+        (ShelleyPParams.empty(2), 100),  # Shelley: only the minimum (the leader reward)
+        (ShelleyPParams.empty(3), 107),  # Allegra
+        (AlonzoPParams.empty(), 107),
+        (BabbagePParams.empty(), 107),
+    ],
+    ids=["shelley", "allegra", "alonzo", "babbage"],
+)
+def test_apply_r_upd_filtered_reads_any_eras_protocol_version(
+    prev_pparams: Any, delivered: int
+) -> None:
+    """``ppProtocolVersionL`` is era-generic (``EraPParams``,
+    libs/cardano-ledger-core/src/Cardano/Ledger/Core/PParams.hs:495-497): a pre-Conway
+    ``PParams`` record's version drives the filter just as Conway's does.
+    """
+    nes = _es()
+    us = nes.nes_es.es_l_state.ls_utxo_state
+    gov = dataclasses.replace(us.utxos_gov_state, cgs_prev_pparams=prev_pparams)
+    ls = dataclasses.replace(
+        nes.nes_es.es_l_state, ls_utxo_state=dataclasses.replace(us, utxos_gov_state=gov)
+    )
+    es1, _ = apply_r_upd_filtered(_ru(_rewards()), dataclasses.replace(nes.nes_es, es_l_state=ls))
+    assert _balance(es1, REG1) == 10 + delivered
+
+
+def test_apply_r_upd_filtered_on_a_store_backed_accounts_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ``SqliteStateMap`` of accounts gets the top-up as one ``with_delta``: the result
+    stays store-backed, the pre-state's version of the map is not changed.
+    """
+    from vibe.cardano.ledger.state_store import StateStore
+    from vibe.cardano.ledger.state_store.rows import ACCOUNTS
+    from vibe.cardano.ledger.state_store.views import SqliteStateMap
+
+    store = StateStore(tmp_path / "s.sqlite")
+    try:
+        accounts = ConwayAccounts(store.empty_map(ACCOUNTS)).with_delta(
+            {REG1: acct(10), REG2: acct(0)}
+        )
+        nes = _es()
+        cs = nes.nes_es.es_l_state.ls_cert_state
+        nes = dataclasses.replace(
+            nes,
+            nes_es=dataclasses.replace(
+                nes.nes_es,
+                es_l_state=dataclasses.replace(
+                    nes.nes_es.es_l_state,
+                    ls_cert_state=with_cert_state(
+                        cs, dstate=dataclasses.replace(cs.dstate, ds_accounts=accounts)
+                    ),
+                ),
+            ),
+        )
+        calls: list[Any] = []
+        with_delta = ConwayAccounts.with_delta
+
+        def spy(self: ConwayAccounts, delta: Any) -> ConwayAccounts:
+            calls.append(dict(delta))
+            return with_delta(self, delta)
+
+        monkeypatch.setattr(ConwayAccounts, "with_delta", spy)
+        es1, _ = _apply(nes, _ru(_rewards()))
+        assert len(calls) == 1 and set(calls[0]) == {REG1, REG2}
+        out = es1.es_l_state.ls_cert_state.dstate.ds_accounts
+        assert isinstance(out.ca_states, SqliteStateMap)
+        assert _balance(es1, REG1) == 10 + 107 and _balance(es1, REG2) == 5
+        assert _balance(es1, UNREG) is None
+        assert _balance(nes.nes_es, REG1) == 10 and _balance(nes.nes_es, REG2) == 0
+    finally:
+        store.close()
