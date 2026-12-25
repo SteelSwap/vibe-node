@@ -60,9 +60,9 @@ from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import UTXO_SCHEMA, LedgerDB
 
 __all__ = [
+    "bootstrap_ext_ledger_state",
     "bootstrap_praos_nonce",
     "bootstrap_protocol_params",
-    "bootstrap_stake_distribution",
     "import_mithril_snapshot",
     "parse_immutable_chunks",
     "read_mithril_anchor",
@@ -1397,8 +1397,8 @@ def bootstrap_delegation_state(
     pool_owners, relays, pool_metadata)``. ``pools_map`` carries a real
     PoolParams per pool; we reconstruct it with
     ``pycardano.certificate.PoolParams.from_primitive`` so downstream code
-    (``snap.build_pool_info_map``) can read the real ``vrf_keyhash`` and
-    ``operator`` instead of an empty dict (VNODE-416 silent VRF VK bug).
+    (``snap.mark_pool_distr``) can read the real ``vrf_keyhash`` instead of
+    an empty dict (VNODE-416 silent VRF VK bug).
 
     Returns:
         Tuple of (delegations, rewards, pool_ids, cred_stakes, pool_params):
@@ -1475,8 +1475,8 @@ def bootstrap_delegation_state(
         # Each pools_raw value is the CBOR-decoded 9-element PoolParams array;
         # pycardano.PoolParams.from_primitive reconstructs the typed dataclass.
         # A pool that fails to decode is SKIPPED entirely — not populated as
-        # an empty dict, which would silently surface as PoolInfo.vrf_vk == b""
-        # in build_pool_info_map and corrupt header validation (VNODE-416).
+        # an empty dict, which would silently surface as an empty VRF key hash
+        # in the boundary hook's mark_pool_distr (VNODE-416).
         pool_ids: set[bytes] = set()
         pool_params: dict[bytes, PoolParams] = {}
         pool_decode_failures = 0
@@ -1494,8 +1494,8 @@ def bootstrap_delegation_state(
         if pool_decode_failures:
             logger.warning(
                 "Skipped %d pools whose PoolParams CBOR could not be decoded "
-                "(downstream PoolInfo.vrf_vk would be empty); inbound header "
-                "validation for those pools will fail loud rather than silent",
+                "(their VRF key hash would be empty); those pools are left out "
+                "rather than seeded empty",
                 pool_decode_failures,
             )
 
@@ -1537,94 +1537,52 @@ def bootstrap_delegation_state(
         return empty
 
 
-def bootstrap_stake_distribution(
-    snapshot_dir: Path,
-) -> tuple[dict[bytes, int], int]:
-    """Extract the pool stake distribution from the Mithril ledger state.
+def bootstrap_ext_ledger_state(snapshot_dir: Path) -> Any:
+    """Read the ``ExtLedgerState`` of the Mithril snapshot's ledger snapshot.
 
-    Reads ``nesPd`` (pool distribution) from the ``NewEpochState`` in the
-    Mithril ledger snapshot. This is the authoritative stake distribution
-    used by the Haskell node for VRF leader election.
+    The snapshot to read is the one ``defaultListSnapshots`` lists first: the
+    highest ``<slot>[_<suffix>]`` number among the names that parse (a numeric
+    order, not the directory names' lexicographic one). Its ``state`` file is
+    decoded by ``decode_ext_ledger_state`` (``readExtLedgerState``, plan module
+    3.14a), so the node holds the snapshot's own ``NewEpochState``: ``nesPd``,
+    the stake snapshots and the protocol parameters the ledger view reads
+    (M7.3.11b). The ``tables`` file (the UTxO) is not read here.
 
-    The ``nesPd`` field is ``[pool_dist_map, compact_total_stake]`` where:
-
-    - ``pool_dist_map``: pool_key_hash → ``[relative_stake_fraction,
-      absolute_stake_lovelace, vrf_hash]``
-    - ``compact_total_stake``: total **registered** stake (matches Haskell's
-      ``Stake`` snapshot total — includes credentials whose owners delegated
-      to no pool). This is the correct divisor for sigma; summing the
-      per-pool absolute stakes is wrong because it excludes undelegated
-      registered credentials and gives sigmas ~2.4× too high on preview.
+    Haskell: ``defaultListSnapshots`` (ouroboros-consensus
+    Storage/LedgerDB/Snapshots.hs:317-323) and ``readExtLedgerState``
+    (Snapshots.hs:400-414).
 
     Args:
-        snapshot_dir: Root of the Mithril snapshot (contains ledger/).
+        snapshot_dir: Root of the Mithril snapshot (contains ``ledger/``).
 
     Returns:
-        Tuple of (pool_stakes, total_stake) where pool_stakes maps
-        pool_key_hash (28 bytes) → stake in lovelace, and total_stake is
-        the network-wide registered total (``compact_total_stake``).
-        Returns ({}, 0) if the ledger state cannot be decoded.
+        The ``CardanoExtLedgerState``, or ``None`` when there is no ledger
+        snapshot or it does not decode (logged): the node then holds no
+        ledger view and forges nothing.
     """
+    from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
+    from vibe.cardano.storage.ledger_db.snapshots import snapshot_from_path
+
     ledger_dir = snapshot_dir / "ledger"
     if not ledger_dir.is_dir():
-        logger.warning("No ledger directory in snapshot — no stake distribution")
-        return {}, 0
-
-    state_dirs = sorted(ledger_dir.iterdir())
-    if not state_dirs:
-        return {}, 0
-
-    state_file = state_dirs[-1] / "state"
-    if not state_file.exists():
-        return {}, 0
-
-    try:
-        raw = state_file.read_bytes()
-        decoded = legacy_cbor.loads(raw)
-
-        # NewEpochState at decoded[1][0][6][1][1][1]
-        nes = decoded[1][0][6][1][1][1]
-
-        # nesPd (pool distribution) = nes[5]
-        # Format: [pool_dist_map, compact_total_stake]
-        nespd = nes[5]
-        if isinstance(nespd, (list, tuple)) and len(nespd) >= 2:
-            pool_dist_map = nespd[0]
-            compact_total_stake = nespd[1] if isinstance(nespd[1], int) else 0
-        else:
-            pool_dist_map = nespd
-            compact_total_stake = 0
-
-        if not isinstance(pool_dist_map, dict):
-            logger.warning("Unexpected nesPd format: %s", type(pool_dist_map).__name__)
-            return {}, 0
-
-        # Extract pool_hash → lovelace
-        result: dict[bytes, int] = {}
-        pool_total = 0
-        for pool_hash, entry in pool_dist_map.items():
-            if not isinstance(pool_hash, bytes) or len(pool_hash) != 28:
-                continue
-            # entry = [relative_stake_fraction, absolute_stake_lovelace, vrf_hash]
-            if isinstance(entry, (list, tuple)) and len(entry) >= 2:
-                lovelace = entry[1]
-                if isinstance(lovelace, int):
-                    result[pool_hash] = lovelace
-                    pool_total += lovelace
-
-        logger.info(
-            "Stake distribution from ledger state: %d pools, pool-delegated=%d ADA, "
-            "compact_total_stake=%d ADA (ratio=%.3f)",
-            len(result),
-            pool_total // 1_000_000,
-            compact_total_stake // 1_000_000,
-            (pool_total / compact_total_stake) if compact_total_stake > 0 else 0.0,
-        )
-        return result, compact_total_stake
-
-    except Exception as exc:
-        logger.warning("Could not decode stake distribution from ledger state: %s", exc)
-        return {}, 0
+        logger.warning("No ledger directory in the Mithril snapshot: no ledger view")
+        return None
+    names = sorted(p.name for p in ledger_dir.iterdir())
+    parsed = [(ds, name) for name in names if (ds := snapshot_from_path(name)) is not None]
+    parsed.sort(key=lambda pair: -pair[0].ds_number)
+    for _ds, name in parsed:
+        state_file = ledger_dir / name / "state"
+        if not state_file.is_file():
+            continue
+        try:
+            ext = decode_ext_ledger_state(state_file.read_bytes())
+        except Exception as exc:
+            logger.warning("Could not decode the ledger snapshot %s: %s", name, exc)
+            return None
+        logger.info("Ledger state read from the Mithril ledger snapshot %s", name)
+        return ext
+    logger.warning("No ledger snapshot with a state file in the Mithril snapshot")
+    return None
 
 
 async def _flush_chunk_batch(

@@ -3286,10 +3286,12 @@ taken at a boundary still holds a pool that retires there, with its old paramete
 re-registered, and without the deposit refund. A reaped pool stays in `nesPd` for one
 more epoch, and in the go snapshot for two more. The Imp `SnapSpec` checks the same.
 
-**Not wired.** Nothing on the live path calls these yet. The kernel's snapshot ring
-(`node/kernel.py`, `consensus/snap.py`) still runs until M7.8.18. The consensus readers
-of `nesPd` come with M7.3.11b, forecasting with M7.4.24, and the whole NEWEPOCH with
-M7.4.23. The legacy `consensus/epoch_boundary.py` keeps only `StakeSnapshot` for that
+**Not wired.** The live path calls only `calculatePoolDistr` and `mkStakePoolSnapShot`
+yet. The kernel's snapshot ring (`node/kernel.py`, `consensus/snap.py`) still runs until
+M7.8.18; since M7.3.11b its boundary hook turns the ring's mark into an exact `PoolDistr`
+with them (`snap.mark_pool_distr`), and the forge loop's leader check reads `nesPd` of the
+held `ExtLedgerState` through `NodeKernel.ledger_view`. Forecasting comes with M7.4.24,
+and the whole NEWEPOCH with M7.4.23. The legacy `consensus/epoch_boundary.py` keeps only `StakeSnapshot` for that
 ring. Its own boundary processing is deleted, along with its tests.
 
 **Verification.**

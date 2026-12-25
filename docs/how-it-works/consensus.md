@@ -165,7 +165,26 @@ flowchart LR
 
 Sigma, a pool's share of the stake, stays an exact fraction from the ledger's pool distribution all the way into the leader check; it is never a floating-point number.
 
-This is the Praos instance of the Haskell node's `LedgerSupportsProtocol` (`Ouroboros.Consensus.Shelley.Ledger.SupportsProtocol`) and `Ouroboros.Consensus.Forecast` (module 3.11a). The ledger view it reads from a ledger snapshot a Haskell node wrote is the same as the pool distribution and parameters the Haskell node reports for that snapshot, and its stability window is the one in the Haskell node's era history. The view at a later slot needs the ledger's own tick across epoch boundaries and the pool-distribution calculation, which come with module 3.11b. Haskell's own answers at the edge of the range are waiting for a new oracle build. Nothing in the running node calls this code yet.
+This is the Praos instance of the Haskell node's `LedgerSupportsProtocol` (`Ouroboros.Consensus.Shelley.Ledger.SupportsProtocol`) and `Ouroboros.Consensus.Forecast` (module 3.11a). The ledger view it reads from a ledger snapshot a Haskell node wrote is the same as the pool distribution and parameters the Haskell node reports for that snapshot, and its stability window and its "outside the forecast range" answers are the Haskell node's.
+
+### The stake a pool leads with
+
+A pool's chance in an epoch comes from the stake it had **two epochs back**. At each epoch boundary the ledger takes a snapshot of who delegates how much to whom (the *mark*). That snapshot waits one epoch, and at the next boundary it becomes the **pool distribution** the lottery reads for the whole epoch that follows. So the stake you delegate during epoch 10 is counted at the end of epoch 10 and makes your pool win blocks in epoch 12. Each pool's share is its stake divided by all the stake that is delegated to a pool, as an exact fraction.
+
+```mermaid
+flowchart LR
+  E10["epoch 10:<br/>you delegate"] --> B11["boundary 10/11:<br/>snapshot taken (mark)"]
+  B11 --> B12["boundary 11/12:<br/>it becomes the pool distribution"]
+  B12 --> E12["epoch 12:<br/>the lottery reads it"]
+```
+
+### The leader check in the running node
+
+When vibe-node checks whether it may make a block in a slot, it asks its **node kernel** for the ledger view of that slot, as the Haskell node's forge loop does (`getLedgerView`). The kernel holds one full ledger state, today the one of the Mithril snapshot the node started from. From it, the pool's share is read exactly as the Haskell node reads it, and the leader check compares the slot's lottery ticket against it. There is no separate stake file, no hand-copied stake from a Haskell node, and no floating-point share any more (module 3.11b).
+
+The kernel can answer exactly for two epochs from that one state: the snapshot's own epoch (its pool distribution) and the next one (the mark it already holds, which the next boundary installs). For later epochs it uses the stake the node has counted at each epoch boundary since, turned into the same exact pool distribution; that count is only as good as the node's own bookkeeping until the ledger applies every block itself (modules 4.23a, 4.25 and 6.9). For an epoch it has no pool distribution for, the kernel answers "no ledger view" and the node makes no block in that slot, as the Haskell node does when it cannot get a ledger view.
+
+One difference from the Haskell node remains, recorded in the gap analysis: the Haskell node reads the ledger view from the ledger state at the block it builds on, while vibe-node's kernel keeps one state, so it does not stop answering 3k/f slots after that state's tip. The forge loop still applies the Haskell bound against the block it builds on, so it never forges a slot the Haskell node would skip for that reason. A node started from an empty database holds no ledger state yet, so it makes no blocks until module 3.16 gives the kernel the genesis state.
 
 ## Following a Peer's Chain
 
