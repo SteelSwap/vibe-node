@@ -429,7 +429,7 @@ Status values:
 
 **Haskell does:** tunes its GC for a predictable RSS.
 
-**Delta:** vibe-node does no `gc` tuning. `node/resource_limits.py` exists but production code does not import it (`node/memory_tracker.py`, a peak-RSS ring buffer, was deleted in M7.2.11a). Only measurement is planned or in place: the external sampler (M7.0.13), the node's own current-RSS tracer (`node/resources.py`, M7.2.11) and the C2 memory gate.
+**Delta:** vibe-node does no `gc` tuning. `node/resource_limits.py`, a soft-limit `gc.collect()` monitor that production code never imported, was deleted in M7.2.11b, after `node/memory_tracker.py`, a peak-RSS ring buffer, in M7.2.11a. Only measurement is in place: the external sampler (M7.0.13), the node's own current-RSS tracer (`node/resources.py`, started by the run shell since M7.2.11b) and the C2 memory gate.
 
 **Implications:** this bears directly on criterion 6. CPython object overhead and heap fragmentation are unmanaged until measurement shows what to tune.
 
@@ -823,9 +823,17 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Haskell does:** as above.
 
-**Delta:** `node/logging_config.py` uses Python's `logging` with ad-hoc event keys and ignores `TraceOptions`. `node/metrics.py` serves `vibe_node_*` metrics on port 9100 and is not started by `run.py`. Its RSS gauge no longer reads the peak (`ru_maxrss`): since M7.2.11a it holds the current RSS that the resource tracer (`node/resources.py`, a port of `startResourceTracer`) sets, and part M7.2.11b starts the tracer and the endpoint and exposes the gauge under Haskell's name.
+**Delta:** `node/logging_config.py` uses Python's `logging` with ad-hoc event keys and ignores the severities, detail levels, frequency limiters and backends of `TraceOptions`. Of trace-dispatcher, M7.2.11b ports only what the memory metric needs. `node/trace_config.py` reads the root namespace's `PrometheusSimple` backend, `TraceOptionMetricsPrefix` and `TraceOptionResourceFrequency` as 11.2.4 reads them, in both configuration dialects, and refuses the configurations 11.2.4 refuses: an invalid `PrometheusSimple` string in any namespace, a frequency that is not an integer, a legacy file with no `TraceOptions`, and an envelope `HermodTracing` with no `TraceOptions`. These were measured on the 11.2.4 binary (`tests/conformance/vectors/node/resources/prometheus_simple.json`, recorded by `vibe.tools.oracle.metrics_exposition_oracle`). The run shell starts `node/metrics.py` at that backend's host and port, `127.0.0.1` when it names none. With no such backend, as in the devnet configuration, it starts no endpoint. `Mem.resident` is served as `cardano_node_metrics_Mem_resident_int`: `# TYPE … gauge`, no `# HELP` line, an integer sample, and `# EOF` at the end. The name follows the prefix and `nosuffix`, and the content type is `text/plain;version=0.0.4;charset=utf-8`. What still differs:
 
-**Implications:** not visible to consensus. Haskell-oriented dashboards, scrapers and tip monitors get nothing; the memory comparison uses an external sampler.
+- vibe-node serves none of cardano-node's other metrics (`rts_gc_*`, the other `cardano_node_metrics_*` names). It serves its own `vibe_node_*` metrics there instead, and a vibe-only `/health` route, where 11.2.4 answers 404.
+- vibe-node answers with HTTP/1.0 and closes the connection. 11.2.4 answers with HTTP/1.1, keeps the connection open, adds a `Date` header and offers OpenMetrics by `Accept`.
+- vibe-node accepts a backend string it does not know, where 11.2.4 refuses it. trace-dispatcher 2.13.0's list of backends is not vendored, and a false refusal would stop the node.
+- vibe-node refuses an envelope whose `HermodTracing` is a file path. That case is not measured.
+- vibe-node logs no `Resources` trace message. The official configurations silence it.
+
+The source trace-dispatcher 2.11.1 (the last copy in the cardano-node tree) differs from the 11.2.4 binary in two places, and vibe-node follows the binary. A `PrometheusSimple` backend under the namespace `Cardano` starts nothing: 2.11.1 strips a leading `Cardano` and would treat it as the root. An envelope with no `TraceOptionMetricsPrefix` has no prefix: the legacy dialect takes `defaultCardanoConfig`'s `cardano.node.metrics.` there.
+
+**Implications:** not visible to consensus. A scraper finds `Mem.resident` on both nodes, under the same name and at the same address. Dashboards that read cardano-node's other metrics find nothing on vibe-node. The devnet needs a `PrometheusSimple` backend in its configuration before both nodes can be scraped.
 
 **Status:** kept by decision (trace-dispatcher alignment is a NEW item in the rework plan).
 
@@ -845,7 +853,7 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Implications:** the RSS that criterion 6 compares is the same quantity on both nodes on the Linux evaluation host: vibe reads the same `/proc/self/stat` field as cardano-node, and a Linux check (`packages/vibe-cardano/tests/node/linux_rss_check.py`) finds vibe's figure within one page of that field read independently around it. `VmRSS` agrees with it to within the kernel's per-CPU counter error: newer kernels sum every CPU's part for `/proc/<pid>/status` (`get_mm_counter_sum`) but read only the global count for `/proc/<pid>/stat` (`get_mm_rss`), so the field can trail `VmRSS` by up to one batch (`max(32, 2 × CPUs)` pages) per CPU for each of the three RSS counters. A CI runner measured it 51 pages under `VmRSS` once. On the devnet host, M7.0.13 found `VmRSS` equal to cardano-node's own `Resources` RSS for 361 of 361 pairs. The other fourteen metrics are absent, and vibe-node on macOS or Windows reports no RSS.
 
-**Status:** kept (Elder, 2026-12-24): RSS only, read on Linux as Haskell reads it. Part b of M7.2.11 (VNODE-589) wires the tracer into the node; a macOS or Windows reader, or Haskell's other fourteen fields, would be new work under VNODE-589.
+**Status:** kept (Elder, 2026-12-24): RSS only, read on Linux as Haskell reads it. Since M7.2.11b (VNODE-589) the run shell starts the tracer, as `initTraceDispatcher` does (Run.hs:248-257). `run_node` forks it on a registry that the main thread owns around the whole run shell, at `TraceOptionResourceFrequency` (1000 when unset), so it runs while the ChainDB opens and its failure ends the node. A macOS or Windows reader, or Haskell's other fourteen fields, would be new work under VNODE-589.
 
 **Discovered during:** M7.2.11a (VNODE-666)
 

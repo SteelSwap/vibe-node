@@ -1,0 +1,18 @@
+module = "m7.2.11"
+vnode = "VNODE-589"
+pr = [259]
+state = "merged"
+closes = ["RUN-15"]
+summary = "The node reports its current RSS as cardano-node 11.2.4 does. Part a (VNODE-666) ported readResourceStats on Linux (/proc/self/stat field 24 × 4096) and startResourceTracer on the ResourceRegistry, and deleted the peak-RSS reads (memory_tracker.py, ru_maxrss). Part b starts the tracer and the endpoint from the run shell, as initTraceDispatcher does: run_node forks both as linked threads of a registry around run_shell, before the ChainDB opens. The tracer runs at TraceOptionResourceFrequency (1000 when unset; 0 starts nothing). node/trace_config.py reads the root PrometheusSimple backend and TraceOptionMetricsPrefix in both configuration dialects, and refuses what 11.2.4 refuses. The endpoint (node/metrics.py) is served only at that backend's host and port (127.0.0.1:12798 in the official configurations). Mem.resident is served as cardano_node_metrics_Mem_resident_int (TYPE gauge, no HELP, an integer sample, # EOF at the end), and the name follows the prefix and nosuffix. VIBE_METRICS_PORT, port 9100 and node/resource_limits.py are deleted. Verified against the 11.2.4 binary: 21 configurations (both dialects, suffix and nosuffix, custom and missing prefixes, frequency 0, no backend, invalid backends and frequencies) give the same resident-memory lines, content type and start or refusal on vibe-node. The one exception, kept on purpose, is an unknown backend string, which vibe-node accepts and 11.2.4 refuses. Pending on the devnet: scrape vibe-node and an 11.2.4 node under the devnet lock (the devnet configuration needs a PrometheusSimple backend). The metric name and unit must match, and vibe's Mem.resident must equal the Python process's VmRSS sampled at the same moment, within the kernel's per-CPU error, compared with the M7.0.13 memsampler series."
+
+[[evidence]]
+label = "11.2.4 PrometheusSimple exposition goldens (21 configurations)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/node/resources/prometheus_simple.json"
+
+[[evidence]]
+label = "capture script (the 11.2.4 binary from the pinned haskell-oracle image)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-tools/src/vibe/tools/oracle/metrics_exposition_oracle.py"
+
+[[evidence]]
+label = "offline tests: reader, tracer, run-shell wiring, tracing settings, exposition against the goldens"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/node/test_resources.py"

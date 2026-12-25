@@ -1,0 +1,250 @@
+{
+ "meta": {
+  "producer": "vibe.tools.oracle.metrics_exposition_oracle",
+  "cardano_node": "11.2.4 (git rev 206291115de9cc2c6661827e60748468062f421b)",
+  "image": "vibe-node/haskell-oracle:11.2.4",
+  "image_id": "sha256:66690566d32fb64989f0a1747fa7db48222e9764daf6ff72b5bab7bd3a3c5496",
+  "port_base": 12700,
+  "base_configs": {
+   "envelope": "infra/preview-deploy/haskell-preview/config/config.json",
+   "legacy": "vendor/cardano-node/cardano-node/test/cardano-config-compare/config/config.json"
+  }
+ },
+ "cases": {
+  "envelope-suffix": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "envelope-nosuffix": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident gauge",
+    "cardano_node_metrics_Mem_resident <n>"
+   ],
+   "eof": true
+  },
+  "envelope-port-only": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "envelope-host-port": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "envelope-custom-prefix": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE vibe_test_prefix_x_Mem_resident_int gauge",
+    "vibe_test_prefix_x_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "envelope-no-prefix": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE Mem_resident_int gauge",
+    "Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "envelope-frequency-0": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [],
+   "eof": true
+  },
+  "envelope-no-frequency": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "envelope-no-backend": {
+   "node": "running",
+   "listening": false
+  },
+  "envelope-unknown-backend": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  },
+  "envelope-invalid-port": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  },
+  "envelope-invalid-modifier": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  },
+  "envelope-ns-invalid-backend": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  },
+  "envelope-frequency-string": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  },
+  "envelope-no-trace-options": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  },
+  "legacy-suffix": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "legacy-nosuffix-no-prefix": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident gauge",
+    "cardano_node_metrics_Mem_resident <n>"
+   ],
+   "eof": true
+  },
+  "legacy-cardano-root": {
+   "node": "running",
+   "listening": false
+  },
+  "legacy-invalid-port": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  },
+  "envelope-no-tracing": {
+   "node": "running",
+   "listening": false
+  },
+  "legacy-no-trace-options": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  }
+ }
+}

@@ -121,6 +121,9 @@ class NodeConfig:
         peer_sharing: the ``PeerSharing`` setting offered in every N2N
             handshake (``ncPeerSharing``; when config.json sets none it is
             enabled unless block-producer keys are configured, POM.hs).
+        trace_config: the tracing settings the metrics use
+            (:class:`vibe.cardano.node.trace_config.TraceConfig`); ``None``
+            means none (no metrics endpoint).
     """
 
     network_magic: int
@@ -142,6 +145,7 @@ class NodeConfig:
     mithril_snapshot_path: Path | None = None
     cardano_protocol_params: Any = None
     peer_sharing: bool = True
+    trace_config: Any = None
 
     @property
     def is_block_producer(self) -> bool:

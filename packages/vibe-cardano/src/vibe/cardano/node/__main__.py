@@ -256,6 +256,11 @@ def runtime_config(nc: NodeConfiguration, files: Any, params: Any = None) -> Nod
 
     sock = nc.socket_config
     mithril = os.environ.get("VIBE_MITHRIL_SNAPSHOT_PATH")
+    # initTraceDispatcher reads the tracing settings after the protocol is
+    # instantiated (Run.hs:234-257); a refusal there ends start-up.
+    from vibe.cardano.node.trace_config import read_trace_config
+
+    trace_config = read_trace_config(nc.config_file)
     return NodeConfig(
         network_magic=network_magic,
         slot_length=slot_length,
@@ -276,6 +281,7 @@ def runtime_config(nc: NodeConfiguration, files: Any, params: Any = None) -> Nod
         cardano_protocol_params=params,
         mithril_snapshot_path=Path(mithril) if mithril else None,
         peer_sharing=nc.peer_sharing,
+        trace_config=trace_config,
     )
 
 
