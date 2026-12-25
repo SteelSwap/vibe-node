@@ -1078,3 +1078,43 @@ Held for later, each with its owner:
 **Status:** done (M7.1.8).
 
 **Discovered during:** M7.1.8 (value-txout)
+
+---
+
+## Serialization — an empty `PParamsUpdate` in a `ParameterChange` decodes, and GOV refuses it
+
+**Spec reference:** Conway CDDL `parameter_change_action = (0, gov_action_id/ nil, protocol_param_update, policy_hash/ nil)` and `protocol_param_update = { ? 0 : coin, ... }` (`vendor/cardano-ledger/eras/conway/impl/cddl/data/conway.cddl:661`, every key optional). Haskell: `DecCBOR (GovAction era)` (`Conway/Governance/Procedures.hs:935`), the `PParamsUpdate` `decodeSparseKeyed` decoder, `ppuWellFormed` (`Conway/PParams.hs:936-954`, the `ppu /= emptyPParamsUpdate` clause) and `actionWellFormed` in the GOV rule (`Conway/Rules/Gov.hs:393-398`, `MalformedProposal`).
+
+**Era:** Conway (protocol versions 9 to 11)
+
+**Spec says:** the update map may be empty: every key is optional.
+
+**Haskell does:** decodes `[0, null, {}, null]` as a `ParameterChange` with an empty update. The verdict comes from the GOV rule, which refuses the proposal with `MalformedProposal` because `ppuWellFormed` requires a non-empty update (and non-zero sizes, deposits and, from version 11, `nOpt`).
+
+**Delta:** none in vibe. m7.1.9's `decode_gov_action` accepts the empty update, as Haskell does; the oracle rows `proposal parameter change empty update` (versions 9, 10 and 11, both the `txbody` and `tx` kinds) say so. The M7.1.9 brief had listed it as a decode refusal; the oracle says otherwise, so the decoder follows the oracle.
+
+**Implications:** a decoder that refused it would reject the transaction at decode time, where Haskell accepts the bytes and refuses the proposal in GOV with a predicate failure. Over N2C local tx-submission those two outcomes differ: a decode failure closes the connection (VNODE-545), while a GOV failure returns `MsgRejectTx`. The GOV rule owns `ppuWellFormed` (S4, the Conway GOV rule module).
+
+**Status:** matched; checked by `packages/vibe-cardano/tests/ledger/eras/conway/test_certs_governance.py`.
+
+**Discovered during:** M7.1.9 certs-governance (VNODE-514), the oracle differential
+
+---
+
+## Serialization — Conway certificate, vote and proposal decode failures: same verdict and offset, some texts differ
+
+**Spec reference:** none (failure text is not specified). Haskell: `DecCBOR (ConwayTxCert era)` (`Conway/TxCert.hs:720-778`), `DecCBOR Voter`, `VotingProcedures`, `VotingProcedure`, `ProposalProcedure`, `GovAction` (`Conway/Governance/Procedures.hs:384, 447, 495, 567, 935`), `decodeStakePoolParamsFlat` (`cardano-ledger-core` `State/StakePool.hs:731`), as answered by the 11.2.4 ledger oracle's `decode` op.
+
+**Era:** Conway (protocol versions 9 to 11)
+
+**Spec says:** nothing.
+
+**Haskell does:** names each failure: `Genesis delegation certificates are no longer supported`, `Script objects are not allowed for StakePool votes`, `VotingProcedures require votes, but Voter: ... didn't have any`, `invalidKey`'s `(Int,(ConwayTxCert ConwayEra))` / `(Int,Voter)` / `(Int,(GovAction ConwayEra))` / `(Int,DRep)`, `decodeRecordSum`'s size text, and `decodeHash`'s `Number of bytes mismatch. Expected N number of bytes, but got M`.
+
+**Delta:** m7.1.9's decoders give Haskell's verdict and failure offset on all 363 decode rows of `packages/vibe-cardano/tests/ledger/golden/certs_governance.oracle.jsonl` (121 cases at versions 9, 10 and 11; 64 cases accepted, 57 refused; each answered through both the `txbody` and `tx` kinds), and Haskell's whole text on all but the rows in the test's `TEXT_ONLY` table. Those texts come from leaf decoders other modules own: a fixed-size hash of the wrong length (m7.1.1's `decode_fixed_sized`, `expected N bytes, got M`), the `Url`/`DnsName` size text (m7.4.1), the `BoundedRatio` and `ProtVer` texts (m7.4.1), the `PParamsUpdate` `decodeSparseKeyed` texts (m7.4.2), and a credential's role-named unknown-key text (m7.1.4).
+
+**Implications:** no verdict and no offset depends on them. A decode failure on N2C local tx-submission closes the connection and sends no `MsgRejectTx` (VNODE-545), so these texts reach traces only.
+
+**Status:** kept, documented here; the S1/S3/S5 table in the [M7 milestones](../../development/milestones.md#s1s3s5) holds each text with its owner.
+
+**Discovered during:** M7.1.9 certs-governance (VNODE-514)
