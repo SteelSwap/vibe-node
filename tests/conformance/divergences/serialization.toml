@@ -1282,3 +1282,71 @@ owner_branch = "m7.1.4d-refuse-like-haskell"
 raises = ["AssertionError"]
 match = "vibe accepts, Haskell"
 note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+# --- wave I review of m7.1.11: a null under an optional map key (probes added to
+# conway_tx.oracle.jsonl). The pinned fork reads it as an absent field. Fixed on fork
+# branch m7.1.8-multiasset-compact-bound (c277475); the repin (VNODE-686) deletes them.
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[body key 7 null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "body key 7 (auxiliary data hash) is null: Haskell runs the field decoder on it (\"expected bytes\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[body key 11 null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "body key 11 (script data hash) is null: Haskell runs the field decoder on it (\"expected bytes\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[body key 15 null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "body key 15 (network id) is null: Haskell runs the field decoder on it (\"expected word8\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[body key 16 null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "body key 16 (collateral return) is null: Haskell runs the TxOut decoder on it (\"expected list len or indef\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[collateral return datum null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "the collateral return's key 2 (datum) is null: Haskell runs the Datum decoder on it (\"expected list len or indef\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[aux alonzo key 2 null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "Alonzo auxiliary data key 2 (PlutusV1 scripts) is null: Haskell refuses (\"expected list len or indef\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[aux alonzo key 3 null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "Alonzo auxiliary data key 3 (PlutusV2 scripts) is null: Haskell refuses (\"expected list len or indef\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[aux alonzo key 4 null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "Alonzo auxiliary data key 4 (PlutusV3 scripts) is null: Haskell refuses (\"expected list len or indef\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"

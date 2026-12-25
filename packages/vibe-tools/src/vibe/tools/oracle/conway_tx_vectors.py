@@ -335,6 +335,17 @@ def probe_cases() -> list[tuple[str, bytes]]:
         ("aux alonzo form key 5", tx(aux=tag(259, cmap((uint(5), arr()))))),
         ("aux alonzo plutus v3", tx(aux=tag(259, cmap((uint(4), arr(bstr(b"\x01"))))))),
         ("aux as an int", tx(aux=uint(0))),
+        # A null under an optional key is not an absent field: Haskell runs the field's
+        # decoder on it (SparseKeyed, Coders.hs:545-592; wave I review).
+        *[(f"body key {k} null", tx(body((uint(k), NULL)))) for k in (7, 11, 15, 16)],
+        (
+            "collateral return datum null",
+            tx(body((uint(16), cmap((uint(0), bstr(ADDR)), (uint(1), uint(5)), (uint(2), NULL))))),
+        ),
+        *[
+            (f"aux alonzo key {k} null", tx(aux=tag(259, cmap((uint(k), NULL)))))
+            for k in (2, 3, 4)
+        ],
         *tag_cases(),
     ]
 

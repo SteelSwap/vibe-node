@@ -212,7 +212,7 @@
     "target": "cardano-node 11.2.4"
   },
   "preview": 418,
-  "probes": 312,
+  "probes": 320,
   "regenerate": "python -m vibe.tools.oracle.conway_tx_vectors",
-  "rows": 1730
+  "rows": 1738
 }

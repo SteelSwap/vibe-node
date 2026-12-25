@@ -327,18 +327,21 @@ Checked by `packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py` ag
 11.2.4 ledger oracle wrote (`python -m vibe.tools.oracle.conway_tx_vectors`; `--check`
 regenerates identically):
 
-- **Probes:** 312 encodings, all at version 9. They cover the review's probe list, the
+- **Probes:** 320 encodings, all at version 9. They cover the review's probe list, the
   transaction forms, `PlutusCore.Data` rules in the four places a transaction holds
   data (inline datum, witness datum, redeemer list and map; PLU-M3), the witness set and
-  auxiliary data, and five tags around six ledger values.
+  auxiliary data, and five tags around six ledger values. The wave I review added 8: a
+  null under an optional body, collateral-return or auxiliary-data key.
 - **Mutations:** 1000 distinct mutations of 51 Haskell-written transactions, drawn by
   Hypothesis from a fixed seed. Byte edits, tx-level edits and body-key edits.
 - **Preview:** the 418 Conway transactions of the preview chunks 30380-30382.
 
 Every accepted row has Haskell's TxId, re-encoding, `sizeTxF` and auxiliary-data hash,
-and every refused row is refused. At the fork pin 45 rows are strict xfails, each one a
-fork defect ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-refuses-deep-plutus-data-and-takes-tags-cbor2-resolves-itself)).
-On fork branch `m7.1.11-data-nesting-depth` all 1730 rows agree. Also checked: the
+and every refused row is refused. At the fork pin 53 rows are strict xfails, each one a
+fork defect ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-refuses-deep-plutus-data-and-takes-tags-cbor2-resolves-itself);
+the review's 8 null-key rows: [gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-read-a-null-under-an-optional-map-key-as-an-absent-field)).
+On fork branch `m7.1.11-data-nesting-depth` all 1730 build rows agree; the 8 review
+rows need `m7.1.8-multiasset-compact-bound` (c277475). Also checked: the
 fork's 1500 frozen verdicts (400 accepted and 923 refused Conway rows agree, with
 TxIds; 177 pre-Conway rows are M7.1.15's), m7.1.6's 127 Conway rows (of its 151) wrapped in a transaction,
 the Conway `GenTx` golden whose TxId is `GenTxId_Conway`, the typed body of the
