@@ -3314,7 +3314,7 @@ ring. Its own boundary processing is deleted, along with its tests.
 | M7.4.16's split | M7.4.16a here; M7.4.16b (RATIFY inside `finishDRepPulser`, the `RatifyState` half of `DRComplete`, needs M7.4.17) is its own part card, VNODE-662. |
 | Haskell's #5014 Imp specs (SPO voting stake lags DRep voting stake) | Added to M7.4.23's acceptance. |
 | A deposit pot above 2^64 | A one-line note in gap entry 106. |
-| Stale references to the deleted ppm-tolerance NES test in 4 legacy files | Cleaned in the next S4 wave, as housekeeping. |
+| Stale references to the deleted ppm-tolerance NES test in 4 legacy files | Cleaned in the S4 wave with M7.4.20 and M7.4.10: `stake_credential.py` now cites Conway's `StakeRefBase`-only instant stake for pointer addresses, the replay test and benchmark no longer name the deleted test, and `vnode-416-phase-2b.md` already recorded the deletion. `ledger_state.py`'s forward references are typed imports. |
 | A store-loaded `StoredPulserGovState` cannot feed `fresh_drep_pulser` | Rolled into M7.4.3, the typed gov-state codec. |
 
 ### The reward update in the state: `nesRu` codecs (m7.4.15a)

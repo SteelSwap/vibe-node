@@ -342,15 +342,28 @@ a doc line naming its owner.
 | `StateStore.close()` also closing leased scan connections (Q44) | VNODE-597, S4 | VNODE-597 | ledger record | VNODE-597's pinned, paged reads |
 | A node-to-client state-query decode kind in the ledger oracle | M7.0.8, S0a | VNODE-661 | [oracle README](https://github.com/SteelSwap/vibe-node/blob/main/infra/ledger-oracle/README.md), "Decode kinds" | Low priority; the next oracle image after it is asked for |
 | `predictFuturePParams` | M7.4.24, S4b (asked: move to M7.4.23a) | VNODE-581 | ledger record, wave F decisions | M7.4.23 |
-| The three `state_query.py` contract functions | M7.4.20, S4b | VNODE-572 | ledger record, wave F decisions | In progress |
-| PoolRank query-side ranking for `GetNonMyopicMemberRewards` | M7.4.20, S4b | VNODE-572 | ledger record, wave F decisions | In progress |
+| Gov-state queries on a snapshot-loaded state (`queryGovState`, `queryConstitution(Hash)`, the DRep, SPO and registered-DRep stake distributions, the committee query, `queryProposals`, `queryRatifyState`) raise `NotImplementedError` | M7.4.3, S4b (needs M7.1.4, S1) | VNODE-572 (comment) | ledger record (M7.4.20, Open) | The typed gov hook in the `NewEpochState` codec |
+| `queryRatifyState`, and the committee query when it needs the next committee, on a still-pulsing pulser (runs RATIFY) | M7.4.17, S4b | VNODE-662 | ledger record (M7.4.20, Open) | RATIFY is ported |
+| `queryProposals`/`queryRatifyState` golden bytes; the `queryGovState`/`queryProposals`/`queryRatifyState` decode round trips (strict xfails) | M7.1.4, M7.1.9, S1 | VNODE-572 (comment) | divergence register; ledger record (M7.4.20, Open) | `serialise_account_address`, `decode_credential`, `decode_proposal_procedure` |
+| `GetNonMyopicMemberRewards` end to end over LSQ on the devnet (the function is checked against Haskell's) | M7.8.12, M7.8.13, S8a | VNODE-572 (comment) | [ledger gaps](../specs/gaps/ledger.md), `GetNonMyopicMemberRewards` | S8a's N2C codecs |
+| `updateDormantDRepExpiry` lives in the query module | M7.4.11, S4 | VNODE-572 (comment) | ledger gaps, `updateDormantDRepExpiry` | M7.4.11 exports it from CERTS |
+| The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) | M7.4.20 for now, S4b (asked: new card, S8a or keep) | VNODE-572 (comment) | divergence register; ledger record (M7.4.20, Open) | Elder's owner call |
+| `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools`, `GetRewardProvenance` (`Wallet.hs`, answered by consensus) | none yet (asked: new card, VNODE-572 or S8a) | VNODE-572 (comment) | ledger record (M7.4.20, Open) | Elder's owner call |
 | The M7.4.17 stubs (`default_stake_pool_vote`, `get_ratify_state`) | M7.4.16b, S4b | VNODE-662 | ledger record, wave F decisions | M7.4.17 |
 | Haskell's #5014 Imp specs | M7.4.23, S4b | VNODE-577 | ledger record, wave F decisions | M7.4.23 |
 | A store-loaded `StoredPulserGovState` feeding `fresh_drep_pulser` | M7.4.3, S4b | VNODE-491 | ledger record, wave F decisions | The typed gov-state codec (needs M7.1.4 and M7.1.9) |
 | Leios committee selection with a non-zero size | 11.3 watch list | VNODE-598 | [ledger gaps](../specs/gaps/ledger.md), `selectLeiosCommittee` | The Dijkstra planning pass |
 | M7.4.14's pledge-influence term (a0 > 0) | M7.4.15, S4b | VNODE-539 | ledger record, wave F decisions | M7.4.15's end-to-end reward balances |
 | A `Complete` reward update produced by Haskell's own pulser, and the memory of a decoded pulser balance | M7.4.15b, S4b | VNODE-539 (part card asked) | ledger record (M7.4.15a) | M7.4.15b |
-| Stale references to the deleted ppm-tolerance NES test; the "Forward references (not on main yet)" list in `ledger_state.py`'s docstring, which names types now on `main` | next S4 wave, S4 | none, housekeeping by decision | ledger record, wave F decisions; this row | Next S4 wave |
+| Stale references to the deleted ppm-tolerance NES test; the "Forward references (not on main yet)" list in `ledger_state.py`'s docstring | done in this S4 wave (M7.4.20/M7.4.10 integration) | none, housekeeping by decision | ledger record, wave F decisions | Done |
+| CERTS/CERT dispatch and GOVCERT (DELEG and POOL run under a test-only stand-in) | M7.4.11, S4 | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.4.11 |
+| LEDGER/MEMPOOL failure nesting; `ShelleyProtocolParams` and the legacy validators | M7.4.21, S4 (asked: confirm, or M7.4.26) | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.4.21 |
+| The certificate decoder (the vectors hand-encode certificates), including the decode-stage rejection of two byte-identical certificates | M7.1.9, S1 | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.1.9 |
+| The live certificate path (`ledger/delegation.py`, lenient) and the rest of `shelley_delegation.py` | M7.4.26, S4 | VNODE-513 (comment) | ledger record (M7.4.10, "Not wired") | M7.4.26 |
+| Untranscribed Imp cases: Conway DelegSpec "unregistered and reregistered DRep" (M7.4.11, M7.4.17), "Delegate vote and unregister after hardfork" (M7.4.17, M7.4.23, M7.4.15), "Transition creates the delegations" (M7.4.18); Shelley PoolSpec "owner w/o a vkey witness" (M7.4.8); "Two Pools" and Babbage PoolSpec (M7.4.15) | as named, S4 | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | Each owner module |
+| Pre-Conway DELEGS/DELPL and Shelley DELEG | DEFER-LOW | VNODE-513 (comment) | [ledger gaps](../specs/gaps/ledger.md), entry 108 | Pre-Conway validation is scheduled |
+| EPOCH-M1's other half: CERTS (`Certs.hs:219-225`) and the live verdict | M7.4.11, M7.4.26, S4 (asked: split or move) | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | Elder's call |
+| Freezing the PV 9 (bootstrap) DELEG/POOL vectors: 84 transactions agree, about 220 KB | M7.4.10, S4 (asked) | VNODE-513 (comment) | ledger record (M7.4.10, Verification) | Elder's call |
 
 ---
 

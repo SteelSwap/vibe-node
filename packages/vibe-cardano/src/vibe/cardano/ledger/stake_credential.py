@@ -35,13 +35,12 @@ def extract_stake_credential(address: Any) -> bytes | None:
     Returns None for any address that does not carry a Shelley-style
     stake credential (enterprise, pointer, Byron, malformed, reward).
 
-    Phase 2B note (VNODE-416):
-        ``StakeRefPtr`` (pointer-credential) addresses currently return
-        None. UTxOs at pointer addresses are silently dropped from
-        ``_cred_stakes`` bookkeeping. This is intentional for Phase 2B
-        and accounted for by the Layer 3 conformance tolerance
-        (max(1 lovelace, 100 ppm per pool)). Tracked in
-        ``docs/specs/gaps/vnode-416-phase-2b.md``.
+    Pointer addresses (``StakeRefPtr``) return None, so their outputs add no
+    stake. That is Conway's rule: ``applyUTxOConwayInstantStake`` counts only
+    ``StakeRefBase`` outputs (vendor/cardano-ledger/eras/conway/impl/src/
+    Cardano/Ledger/Conway/State/Stake.hs:114-120 at 8af7a3a9). Pre-Conway eras
+    count pointers; the node validates Conway only. This is the legacy
+    ``_cred_stakes`` path (VNODE-416), not ``ConwayInstantStake``.
 
     Args:
         address: A pycardano ``Address`` instance, or a string in bech32

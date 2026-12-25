@@ -21,18 +21,7 @@ sets; the small maps are plain mappings.
 Haskell: Cardano.Ledger.Shelley.LedgerState.Types, re-exported by
 Cardano.Ledger.Shelley.LedgerState
 (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs).
-
-Forward references (not on ``main`` yet; named in annotations only, never imported):
-``Coin`` (m7.4.0a ``ledger.core.coin``); ``BlocksMade`` (m7.4.0a
-``ledger.core.base_types``); ``NonMyopic`` (m7.4.14, ``Cardano.Ledger.Shelley.PoolRank``);
-``PulsingRewUpdate`` (m7.4.15a, ``Cardano.Ledger.Shelley.RewardUpdate``:
-``ledger.eras.shelley.reward_update``);
-``ConwayInstantStake`` (m7.4.4, ``ledger.eras.conway.state.stake``);
-``ConwayCertState`` (m7.4.4, ``ledger.eras.conway.state.cert_state``).
-``UTxOTables`` (m7.4.4, ``consensus.ledger.tables``; not a contract module).
 """
-
-# ruff: noqa: F821
 
 from __future__ import annotations
 
@@ -45,10 +34,17 @@ from vibe.cardano.ledger.core.state.snapshots import SnapShots
 from vibe.cardano.ledger.core.state.utxo import UTxO
 
 if TYPE_CHECKING:
+    from vibe.cardano.consensus.ledger.tables import UTxOTables
+    from vibe.cardano.ledger.core.base_types import BlocksMade
+    from vibe.cardano.ledger.core.coin import Coin
     from vibe.cardano.ledger.core.state.cert_state import Obligations
     from vibe.cardano.ledger.core.state.governance import FuturePParams
     from vibe.cardano.ledger.eras.conway.governance.state import ConwayGovState
     from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+    from vibe.cardano.ledger.eras.conway.state.cert_state import ConwayCertState
+    from vibe.cardano.ledger.eras.conway.state.stake import ConwayInstantStake
+    from vibe.cardano.ledger.eras.shelley.pool_rank import NonMyopic
+    from vibe.cardano.ledger.eras.shelley.reward_update import PulsingRewUpdate
 
 __haskell_api__ = "Cardano.Ledger.Shelley.LedgerState"
 
