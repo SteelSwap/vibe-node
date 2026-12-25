@@ -31,6 +31,7 @@ TABLE = {
     # Alonzo Utxow.hs:296 (checkScriptIntegrityHash)
     "alonzo_script_integrity_mismatch_reports_expected_bytes": (False, False, True, True),
     "conway_deleg_preserve_incorrect_delegation": (True, False, False, False),  # Deleg.hs:291
+    "restrict_pool_metadata_hash": (True, True, True, True),  # Shelley/SoftForks.hs:14
 }
 
 

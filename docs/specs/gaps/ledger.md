@@ -1,6 +1,6 @@
 # Ledger — Critical Gap Analysis
 
-**107 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**108 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -37,7 +37,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must include a check that the target pool (dpool(c)) is registered in the pool parameters, not just that the delegator credential is registered. Failing to implement this will allow delegations to non-existent pools, diverging from the Haskell ledger behavior. The DelegateeNotRegisteredDELEG error with mkKeyHash 1 serves as a golden test vector for this failure case.
 
-**Our status:** TODO
+**Our status:** matched for Conway (M7.4.10, `ledger/eras/conway/rules/deleg.py`). Conway DELEG checks the delegatee before the account (`checkStakeDelegateeRegistered`, Deleg.hs:218-234, 283): `DelegateeStakePoolNotRegisteredDELEG` for a pool not in the registry, `DelegateeDRepNotRegisteredDELEG` for an unregistered DRep credential outside the bootstrap phase (PV 9). Checked against the 11.2.4 ledger oracle at PV 10 and 11 (cases d19, d20, d22, tests/conformance/vectors/ledger/deleg-pool) and by the Conway and Shelley Imp `DelegSpec` transcriptions. The pre-Conway DELEGS/DELPL forms are DEFER-LOW (the node validates Conway blocks only). See entry 108.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -379,7 +379,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must decide whether to include the pool operator key hash as a separate field (following Haskell) or omit it (following spec). Field ordering in constructors/serialization must be carefully matched to whichever convention is chosen. The relay type needs to accommodate StakePoolRelay (which can be IP addresses, DNS names, etc.) rather than just URLs. Serialization and deserialization code must account for all 9 Haskell fields if interoperability with the chain is needed.
 
-**Our status:** TODO
+**Our status:** matched (M7.4.4 `PoolParams` / `StakePoolParams`, `ledger/core/state/stake_pool.py`): Haskell's nine fields in Haskell's order with the operator key hash first. M7.4.10's POOL rule reads and stores them; the test tooling hand-encodes them in `RegPool` certificates (decoder: M7.1.9). See entry 108.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -469,7 +469,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must account for era-dependent checks beyond the four base failures. For Conway era, VRF key uniqueness must be enforced. For Alonzo+, network ID validation on pool reward account is required. Metadata hash size validation is also needed. The retirement epoch range check uses strict lower bound (cepoch < e) and inclusive upper bound (e <= cepoch + emax).
 
-**Our status:** TODO
+**Our status:** matched (M7.4.10, `ledger/eras/shelley/rules/pool.py`). All six live `ShelleyPoolPredFailure` constructors in Haskell's order and CBOR tags (Pool.hs:91-114, 153-170; tag 2, `WrongCertificateTypePOOL`, was removed): the reward-account network check from Alonzo (`hardforkAlonzoValidatePoolAccountAddressNetID`), the metadata-hash size once the version is above 4.0 (`restrictPoolMetadataHash`, SoftForks.hs:11-14), the duplicate VRF key from PV 11 (`hardforkConwayDisallowDuplicatedVRFKeys`), and the retirement bound `cEpoch < e <= cEpoch + eMax`. Every failure was checked byte for byte against the 11.2.4 ledger oracle at PV 10 and 11 (cases p01-p28). See entry 108.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -577,7 +577,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must handle all 16 failure cases, not just the 10 from the spec. StakeDelegationImpossible must check the delegator credential is registered (not the pool), and DelegateeNotRegisteredDELEG must check the target pool is registered. MIR transfer validation requires five distinct failure types beyond what the spec enumerates. Mapping spec names to code names requires care.
 
-**Our status:** TODO
+**Our status:** superseded for Conway (M7.4.10). Conway DELEG has its own eight-constructor `ConwayDelegPredFailure` (Deleg.hs:106-115; the MIR and genesis failures are gone with their certificates), ported in Haskell's order with its CBOR tags 1-8 and checked byte for byte against the 11.2.4 ledger oracle. The Shelley `ShelleyDelegPredFailure` is DEFER-LOW; only the shared `AccountAlreadyRegistered` check (Shelley Deleg.hs:84-109) is ported (`ledger/eras/shelley/rules/deleg.py`). See entry 108.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -631,7 +631,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must ensure: (1) DELPL correctly dispatches pool certificates to the POOL sub-transition, (2) only (slot, pp) are passed as environment to POOL (not ptr or acnt), (3) dstate is preserved unchanged when a pool certificate is processed, (4) pool and delegation certificates are mutually exclusive in dispatch. The existing Haskell test golden vector (DelegateeNotRegisteredDELEG with mkKeyHash 1) should be replicated for the delegation failure path.
 
-**Our status:** TODO
+**Our status:** superseded for Conway: Conway has no DELPL. CERT dispatches a pool certificate to POOL and a delegation certificate to DELEG (Conway Cert.hs). M7.4.10 ports DELEG and POOL; the test tooling runs them through a CERTS/CERT stand-in that copies the dispatch and the failure nesting (`vibe.tools.oracle.certs_standin`, checked against the 11.2.4 ledger oracle's `ApplyTxError` bytes). The real CERTS/CERT rules are M7.4.11's. See entry 108.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1941,6 +1941,26 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## 108. Conway DELEG and POOL: the formal spec's preconditions against Haskell's checks
+
+**Spec reference:** formal-ledger-specs 91d06676, `Ledger.Certs` (src/Ledger/Certs.lagda: DELEG `DELEG-delegate`, `DELEG-dereg`, `DELEG-reg` :426-449; POOL `POOL-regpool`, `POOL-retirepool` :465-473)
+
+**Era:** conway (POOL is Shelley's, used unchanged by Conway, Conway/Era.hs)
+
+**Spec says:** DELEG has three cases. `delegate` registers the credential when it is not registered (`d ≡ keyDeposit`), and otherwise needs `d ≡ 0`. The vote delegatee must be a registered DRep or one of the two predefined options, and the stake delegatee a registered pool. `dereg` needs a zero reward balance and does not look at the refund field. `reg` needs an unregistered credential and `d ≡ keyDeposit ⊎ d ≡ 0`. POOL `regpool` needs `kh ∉ dom pools`, so the spec has no re-registration case, and it has no cost, network, metadata or VRF check. `retirepool` has no precondition at all.
+
+**Haskell does:** Conway DELEG (Deleg.hs:182-304, cardano-ledger 8af7a3a9) has four certificates: `ConwayRegCert`, `ConwayUnRegCert`, `ConwayDelegCert` and `ConwayRegDelegCert`. A supplied deposit or refund must equal the parameter or stored deposit. From PV 11 a mismatch fails with `DepositIncorrectDELEG`/`RefundIncorrectDELEG` and a `Mismatch`; at PV 10 it fails with `IncorrectDepositDELEG` (`hardforkConwayDELEGIncorrectDepositsAndRefunds`, Deleg.hs:205-217, 253-262). A refund is not judged when the credential is unregistered (:247-248). The delegatee is checked before the account (:283, 299), and the DRep check is skipped in the bootstrap phase (:228). At PV 9 a re-delegation leaves the old DRep's reverse set stale (`pvMajor pv < 10`, :291, 301; ledger issue 4772). POOL (Pool.hs:208-324) checks cost, the reward-account network (Alonzo onwards), the metadata-hash size (above version 4.0) and, from PV 11, VRF-key uniqueness. A new pool is registered at once. A re-registration is staged in the future parameters and cancels a pending retirement. A retirement needs a registered pool and `cEpoch < e <= cEpoch + eMax`. Failures accumulate in rule order. Through MEMPOOL > LEDGER > CERTS > CERT, the `ApplyTxError` lists them newest first, as the 11.2.4 ledger oracle shows.
+
+**Delta:** The spec folds registration into `delegate` and has no separate register-and-delegate certificate, no deposit or refund mismatch failures, and no PV gates. Its POOL has none of Haskell's checks and no re-registration staging. It keeps no reverse delegation sets (the pools' `spsDelegators`, the DReps' `drepDelegs`), and Haskell updates them point by point.
+
+**Implications:** We follow Haskell. `ledger/eras/conway/rules/deleg.py` and `ledger/eras/shelley/rules/pool.py` port the rules, their failure types in constructor order and their CBOR. Every delegator-set change is one `set_with_delta` element, matching Haskell's `Set.insert` at Deleg.hs:346, 368 and the removals through `unDelegReDelegStakePool`/`unDelegReDelegDRep` at Deleg.hs:280-281, 347, 373. The golden test fails if a store-backed state's delegator set stops being a store set, which would mean the set had been rewritten whole. A spec-only POOL would accept transactions the Haskell node rejects (low cost, wrong network, duplicate VRF, out-of-range retirement).
+
+**Our status:** matches Haskell (M7.4.10). 67 certificate transactions run through the 11.2.4 ledger oracle's `applyTx` at PV 9 (the Conway bootstrap phase), PV 10 and PV 11, 201 cases in all. Every verdict, every post-state `CertState` and every predicate-failure byte agree (tests/conformance/vectors/ledger/deleg-pool, `deleg_pool_vectors --check`), and the Haskell Imp `DelegSpec` (Conway, Shelley) and `PoolSpec` (Shelley) transcriptions pass. The rules are not on the live path yet. CERTS/CERT dispatch and GOVCERT are M7.4.11's, the LEDGER/MEMPOOL nesting M7.4.21's, the live certificate path (`ledger/delegation.py`) M7.4.26's, and the certificate decoder M7.1.9's.
+
+**Discovered during:** M7.4.10 (VNODE-513)
+
+---
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review).
@@ -2015,11 +2035,11 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** computes them in IEEE `Double` with GHC's `log` and `**` (the C library's `log` and `pow`) and stores single-precision `Float`s (`realToFrac`, `double2Float` under `-O`) in the ledger state, so the encoded ledger state (and `DebugNewEpochState`) depends on the C library's last-bit rounding.
 
-**Delta:** `ledger/eras/shelley/pool_rank.py` (M7.4.14) does the same in Python `float`, rounding every `Float` result to single precision; `+`, `-` and `*` of singles are exact under that emulation. `log` and `**` are the platform's. The ranking only the `GetNonMyopicMemberRewards` query reads (`percentile`, `calcStakePoolDesirability`, `getTopRankedPools`, `nonMyopicStake`, `calcNonMyopicMemberReward`) is not ported yet.
+**Delta:** `ledger/eras/shelley/pool_rank.py` (M7.4.14) does the same in Python `float`, rounding every `Float` result to single precision; `+`, `-` and `*` of singles are exact under that emulation. `log` and `**` are the platform's. The ranking that only the `GetNonMyopicMemberRewards` query reads is ported too (M7.4.20): `posteriorDistribution`, `normalize`, `percentile`, `percentile'`, `calcStakePoolDesirability`, `getTopRankedPools`, `nonMyopicStake` and `calcNonMyopicMemberReward`. `percentile'` equals Haskell's bit for bit on 163 likelihoods, and the query's answers equal Haskell's on 60 requests (`tests/conformance/vectors/ledger/state_query/`, next entry).
 
 **Implications:** no block, transaction or tip decision reads these values. They appear in the ledger state's bytes and in one query. The 6 devnet pools of `tests/conformance/vectors/ledger/reward_info/` agree with the 11.2.4 oracle bit for bit on all 600 weights, computed with the local C library; a C library that rounds `log` or `pow` differently could change a weight's last bit, which would also be true of the Haskell node built against it.
 
-**Status:** kept (Haskell's own semantics); the query-side ranking is open and goes with M7.4.20 (Elder, 2026-12-24).
+**Status:** kept (Haskell's own semantics). The query-side ranking is ported (M7.4.20) and agrees with Haskell's (next entry).
 
 **Discovered during:** M7.4.14 reward calc (VNODE-533)
 
@@ -2131,3 +2151,43 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 **Implications:** a Conway state vibe builds by translating a Babbage state whose reward update is pulsing does not have Haskell's bytes, so its hash and any snapshot written from it differ. Within one era the bytes round-trip exactly. A generic re-encode cannot fix it: whether a term gets the tag depends on its Haskell type.
 **Status:** closed by M7.4.15a (VNODE-678). `nesRu` is now typed: `PulsingRewUpdate` (`Pulsing`/`Complete`), `RewardSnapShot`, `FreeVars`, the `RSLP` pulser, `RewardAns` and `RewardUpdate` have their Haskell codecs in `vibe.cardano.ledger.eras.shelley.reward_update`, and `dec_new_epoch_state`/`enc_new_epoch_state` read and write `nesRu` through them at the era's version. Evidence: the golden `LedgerState_{Shelley..Conway}` states (`Pulsing`; the Conway one carries `d9 0102 80`) and the oracle's ticked devnet states (`Pulsing` with pools, likelihoods, leader rewards and delegators) decode into the typed values and re-encode byte for byte; `translate_era` of `LedgerState_Babbage` at epoch 1 now equals the e3 oracle's 3917 bytes; `tests/conformance/vectors/consensus/era-translation/vectors.json` is frozen from the pinned image and all eleven rows agree (`tests/conformance/test_era_translation_vectors.py`). No Haskell golden at the pins holds a `Complete` update, so the adversarial review added 41 probes (`tests/conformance/vectors/consensus/era-translation/nes_ru_probes.json`, `python -m vibe.tools.oracle.nes_ru_probe_vectors`): the golden `LedgerState_Babbage` with its `nesRu` replaced by `Complete` updates, non-empty and unsorted maps and sets, duplicates, indefinite and wrong-length records, an unknown tag and out-of-range numbers, each through the oracle's `translate_era`. Haskell accepts 23 and vibe writes the same Conway bytes for each, including Haskell's own version 9 encoding of `Complete`; Haskell refuses 18 and vibe refuses each at the same byte (`tests/conformance/test_nes_ru_probe_vectors.py`).
 **Discovered during:** the wave-E3 ledger-oracle image build (M7.3.15's `translate_era`)
+
+---
+
+## Ledger — `GetNonMyopicMemberRewards`: Haskell-computed answers, no Haskell test
+
+**Spec reference:** Shelley delegation design spec §5.6 (non-myopic desirability, stake and member reward). Haskell (cardano-ledger 8af7a3a9): `eras/shelley/impl/src/Cardano/Ledger/Shelley/API/Wallet.hs:217-267`, `PoolRank.hs:180-430`; ouroboros-consensus `Shelley/Ledger/Query.hs:367-369`.
+
+**Era:** Shelley onwards
+
+**Spec says:** the ranking and the non-myopic reward as real-valued formulas.
+
+**Haskell does:** computes them in `Float`/`Double` (see the previous entry). No cardano-ledger test or golden covers `getNonMyopicMemberRewards` or the ranking. The only golden is consensus's `Result_Conway_NonMyopicMemberRewards`, which encodes a fixed example map.
+
+**Delta:** none found. vibe ports the functions line for line (M7.4.20). Beyond the result-codec golden and the hand-worked cases, `query-vectors` (infra/ledger-oracle/README.md, "State-query vectors") runs Haskell's own `queryNonMyopicMemberRewards` and `percentile'` from cardano-ledger-api 1.15.0.0 and cardano-ledger-shelley 1.20.0.1, the 11.2.4 build. It covers 30 states with delegating pools, self-delegating owners, pledges at, below and above the owners' stake, `nOpt` from 0 to 500, and decayed likelihoods: 60 requests with coin and credential keys, most paying non-zero rewards. It also runs 163 likelihoods through `percentile'`, including empty, short and over-long ones. vibe's answers are byte-identical (`tests/ledger/api/test_query_vectors.py`). The review found that an empty likelihood made vibe raise where Haskell answers 1.0, and fixed it.
+
+**Implications:** a query only; no block, transaction or tip decision reads it. The `Double` results depend on the C library's `exp` and `log`, as Haskell's do (previous entry). The vectors were computed with the C library of the oracle image.
+
+**Status:** checked against Haskell's functions. What is still owed is the end-to-end answer over LSQ on the devnet, once S8a's N2C codecs land (M7.8.12, M7.8.13).
+
+**Discovered during:** M7.4.20 state queries (VNODE-572)
+
+---
+
+## Ledger — `updateDormantDRepExpiry` is ported in the query module until CERTS owns it
+
+**Spec reference:** Conway ledger spec, DRep activity (dormant epochs). Haskell (cardano-ledger 8af7a3a9): `eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Certs.hs:287-307`, called by `queryDRepState` (`libs/cardano-ledger-api/src/Cardano/Ledger/Api/State/Query.hs:191-205`).
+
+**Era:** Conway
+
+**Spec says:** a DRep's expiry is extended by the number of dormant epochs.
+
+**Haskell does:** `updateDormantDRepExpiry` is defined and exported by the CERTS rule module; `queryDRepState` applies it to the `VState` it reads. The addition is `Word64` (`binOpEpochNo (+)`), and an expiry is updated only if the sum is at least the current epoch.
+
+**Delta:** vibe's CERTS rule module does not export it yet. `ledger/api/state_query.py` holds a port (`update_dormant_drep_expiry`, including the `Word64` wrap), so the function lives in a different module from Haskell's.
+
+**Implications:** none for the answers. The function should move to the CERTS module when that module lands, so there is one copy.
+
+**Status:** structural; moves to the CERTS rule module, M7.4.11 (certs-govcert).
+
+**Discovered during:** M7.4.20 state queries (VNODE-572)

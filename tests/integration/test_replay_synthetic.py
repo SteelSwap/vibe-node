@@ -35,9 +35,10 @@ async def test_synthetic_replay_produces_expected_state() -> None:
     tested at the unit layer in
     ``packages/vibe-cardano/tests/consensus/test_snap_rotation.py``
     and ``...tests/node/test_cred_stakes_rollback.py``. The end-to-end
-    flow is exercised once the conformance test
-    ``tests/conformance/test_nespd_matches_haskell.py`` is wired to a
-    Haskell relay.
+    flow has no test against Haskell: the placeholder that was meant to
+    be one was deleted in m7.0.3, and its replacement belongs to the
+    ledger-state system (docs/specs/gaps/vnode-416-phase-2b.md, "Layer 3
+    conformance bar").
 
     Until then, this test verifies the public surface of the replay
     module is importable and the checkpoint file format matches the
