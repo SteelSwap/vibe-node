@@ -436,6 +436,24 @@ def test_expired_gov_actions(pv: int) -> None:
 
 
 @pytest.mark.parametrize("pv", PVS)
+def test_a_vote_in_the_action_s_last_epoch_is_not_expired(pv: int) -> None:
+    """The boundary of GovSpec.hs:798-810: ``checkVotesAreNotForExpiredActions`` allows
+    ``curEpoch <= gasExpiresAfter`` (Gov.hs:356-362), so two epochs on (``gasExpiresAfter
+    = proposedIn + 2``) the vote is still accepted; one epoch later it is expired.
+    """
+    w = World(pv)
+    w.pp = dataclasses.replace(w.pp, cpp_gov_action_lifetime=EpochInterval(2))
+    drep = w.register_drep("drep")
+    ga_id = w.submit_gov_action(InfoAction())
+    w.epoch += 2
+    assert w.vote(DRepVoter(drep), ga_id) == []
+    w.epoch += 1
+    assert w.vote(DRepVoter(drep), ga_id) == [
+        VotingOnExpiredGovAction(((DRepVoter(drep), ga_id),))
+    ]
+
+
+@pytest.mark.parametrize("pv", PVS)
 def test_non_existent_gov_actions(pv: int) -> None:
     """GovSpec.hs:811-818."""
     w = World(pv)
