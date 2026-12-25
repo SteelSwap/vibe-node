@@ -2018,9 +2018,7 @@ def test_the_new_marks_pools_transaction_never_rolls_back_a_transaction_it_did_n
     monkeypatch.setattr(_snapshots_mod, "_reset_stake_pools_snap_shot", opening)
     try:
         with pytest.raises(RuntimeError, match="already open"):
-            _snapshots_mod.rotate_snapshots(
-                store, s.nes_es.es_snapshots, s.nes_es.es_l_state, 101
-            )
+            _snapshots_mod.rotate_snapshots(store, s.nes_es.es_snapshots, s.nes_es.es_l_state, 101)
         assert store._db.in_transaction, "a transaction step 3 did not begin was rolled back"
         store._db.execute("ROLLBACK")
     finally:
