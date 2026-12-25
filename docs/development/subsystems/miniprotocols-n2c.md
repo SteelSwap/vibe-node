@@ -201,6 +201,80 @@ the mux ingress limit is `0xffffffff` bytes per protocol; see the [N2C gap entri
 The flat pre-M7 modules `network/local_txsubmission*.py`, `local_txmonitor*.py` and `local_statequery*.py` still back
 the running servers; the server modules m7.8.10-12 switch to the new codecs and delete them.
 
+## LocalTxSubmission server and the `ApplyTxErr` codec (m7.8.10a)
+
+Part a (library only, not yet wired into the N2C mux) ports the server and the reply payload. A client sends
+`MsgSubmitTx [0, gentx]`. The server adds the transaction to the mempool on behalf of a local client and answers
+`MsgAcceptTx [1]` or `MsgRejectTx [2, ApplyTxErr]`. The rejection is the structured hard fork `ApplyTxErr`, never an
+exception text. A transaction that does not decode is not a rejection: the codec fails, the run ends with
+`DecoderFailure`, the mux closes the connection and no reply is sent. A live 11.2.4 node does exactly this with a
+63-byte signature (`tests/conformance/vectors/ledger/n2c_submit.jsonl`).
+
+```mermaid
+sequenceDiagram
+  participant C as N2C client
+  participant P as local_tx_submission_server_peer<br/>(runPeer + localTxSubmissionServerPeer)
+  participant S as local_tx_submission_server<br/>(consensus)
+  participant T as registry thread<br/>(call_in_registry_thread)
+  participant M as Mempool
+  C->>P: MsgSubmitTx [0, [era, tag 24 (tx)]]
+  Note over P: GenTx decode fails → DecoderFailure,<br/>connection closed, no reply
+  P->>S: recvMsgSubmitTx tx
+  S->>S: trace TraceReceivedTx tx
+  S->>T: addLocalTxs mempool [tx]
+  T->>M: addTx AddTxForLocalClient tx (blocks while full)
+  M-->>T: MempoolTxAdded | MempoolTxRejected tx err
+  T-->>S: result (event loop kept running)
+  S-->>P: SubmitSuccess | SubmitFail err
+  P->>C: MsgAcceptTx [1] | MsgRejectTx [2, [[era, err]] or [[i, name], [j, name]]]
+```
+
+| Module (`packages/vibe-cardano/src/vibe/cardano/…`) | Haskell counterpart (11.2.4 pins) |
+|---|---|
+| `network/node_to_client/local_tx_submission/server.py`: `LocalTxSubmissionServer`, `local_tx_submission_server_peer` | `Ouroboros.Network.Protocol.LocalTxSubmission.Server` (`Server.hs:36-70`) run by `Ouroboros.Network.Driver.Simple.runPeer` (no limits, `DecoderFailure` on a decode failure) |
+| `consensus/miniprotocol/local_tx_submission/server.py`: `local_tx_submission_server`, `TraceReceivedTx` | `Ouroboros.Consensus.MiniProtocol.LocalTxSubmission.Server` (`Server.hs:21-54`), `addLocalTxs` (`Mempool/API.hs:362-375`) |
+| `consensus/miniprotocol/local_tx_submission/codec.py`: `default_codec_local_tx_submission` | `cTxSubmissionCodec` of `defaultCodecs` (`Ouroboros/Consensus/Network/NodeToClient.hs:183-213`) |
+| `consensus/hardfork/combinator/serialise_node_to_client.py`: `dispatch_encoder`/`dispatch_decoder`, `dispatch_encoder_err`/`dispatch_decoder_err`, `encode_hard_fork_apply_tx_err`/`decode_hard_fork_apply_tx_err`, the era hooks | `dispatchEncoder`/`dispatchDecoder`/`dispatchEncoderErr`/`dispatchDecoderErr` and the `HardForkApplyTxErr xs` instance (`SerialiseNodeToClient.hs:224-322, 380-388`), `encodeEitherMismatch`/`decodeEitherMismatch` (`Serialisation/Common.hs:534-584`) |
+
+The `ApplyTxErr` on the wire, at `CardanoNodeToClientVersion19`: `HardForkApplyTxErrFromEra` is `[[era, payload]]`,
+and `HardForkApplyTxErrWrongEra` is `[[i, "TxEra"], [j, "LedgerEra"]]`. The `Left` never runs an era encoder, so it
+is written even for an era disabled at the version. Every version branch is ported, including a disabled era
+(`HardForkEncoderDisabledEra`, and its `show` as the decoder failure) and the HFC-disabled forms
+(`HardForkEncoderFutureEra`, for the later era of a mismatch). The era payload is a hook. Shelley through Conway
+call the ledger's `ApplyTxError.to_cbor`/`from_cbor` at the era's `eraProtVerLow`. Both are stubs until m7.4.21
+and raise `NotImplementedError`. Byron raises `ByronBlockNotSupported` (DEFER-LOW) and Dijkstra `UnsupportedEra`.
+The `GenTx` codec is m7.1.13's (`serialization/gentx.py`, still a stub) and is injected into the codec.
+
+**The thread bridge.** `addTx` blocks its thread while the mempool is full. So each submission's add runs in a
+thread of the caller's `ResourceRegistry` through m7.8.7b's `call_in_registry_thread`. The reply waits until the
+add returns, and the event loop keeps serving everything else. Cancelling the server (the connection going down)
+cancels the add and frees the mempool's FIFOs.
+
+**Evidence.** All of it is in `packages/vibe-cardano/tests/network/node_to_client/test_local_tx_submission_server.py`,
+plus the golden harness and the CDDL lane:
+
+* `ApplyTxErr_WrongEraByron` and `ApplyTxErr_WrongEraShelley` decode to `exampleApplyTxErrWrongEra{Byron,Shelley}`
+  (`Cardano/Examples.hs:439-454`) and re-encode byte for byte, here and in the golden harness. Their strict xfails
+  are gone. The six Shelley-to-Conway goldens read the envelope and stop at the 4.21 hook (`NotImplementedError`).
+  Byron stops at `ByronBlockNotSupported`, Dijkstra at `UnsupportedEra`.
+* All 275 ledger rejections of `apply_tx.jsonl` and both `reason_hex` of the live node decode to `Right`, era 6 and
+  the ledger's bytes, and re-encode identically.
+* Through the consensus server, the three frames the live node answered produce its exact `answer_hex`
+  (`8101`, `8202…`).
+* All 12 frozen `MsgSubmitTx` frames decode to era 6, tag 24 and the row's tx bytes. The `GenTx` envelope decoder
+  is injected here, because the 1.13 codec is a stub.
+* `prop_channel` (ouroboros-network `LocalTxSubmission/Test.hs:153-176`) passes, as do the decoder-failure,
+  end-of-input and `MsgDone`-with-trailing-bytes cases.
+* Every local `addTx` in the 60 Haskell mempool scripts (8.7a's vectors) goes through the server: 94 accepted,
+  216 rejected with Haskell's error, and 2 still blocked when the connection ends. A full mempool holds the reply
+  while other coroutines run, until a sync frees room.
+* The CDDL lane validates every frame the server writes against `local-tx-submission.cddl`.
+
+Still open (m7.8.10b): wiring into the N2C responder, deleting `network/local_txsubmission*.py` and
+`_validate_and_add_tx`, flipping the `n2c_submit` xfail once m7.1.13/m7.1.10 decode the `GenTx`, and the
+devnet runs: the `cardano-cli transaction submit` differential, the short-signature probe, full-mempool blocking
+against a live node and the `MempoolTxTooSlow` soft-timeout rejection.
+
 ## LocalStateQuery `Query` codec (m7.8.6a, m7.8.6b)
 
 A query on the wire has three nested layers, each its own Haskell codec. vibe answers for the Cardano block,

@@ -39,6 +39,17 @@ names the example's query from the file name.
   ``NotImplementedError`` until m7.8.13 ports ``encodeShelleyResult`` (and
   Dijkstra ``UnsupportedEra``). ``Result_Byron`` stays a missing codec: vibe has
   no Byron result codec (DEFER-LOW, byron-deferred.toml).
+
+LocalTxSubmission ``ApplyTxErr`` goldens (m7.8.10a) are ``encodeNodeToClient``
+of a ``HardForkApplyTxErr`` at ``CardanoNodeToClientVersion19``
+(``dispatchEncoderErr``, SerialiseNodeToClient.hs:293-322, 380-388;
+``vibe.cardano.consensus.hardfork.combinator.serialise_node_to_client``).
+
+* ``cardano/n2c/ApplyTxErr``: ``ApplyTxErr_WrongEraByron`` and
+  ``ApplyTxErr_WrongEraShelley`` (``HardForkApplyTxErrWrongEra``) pass. The
+  per-era ones reach the era payload hook: ``ApplyTxError.from_cbor`` raises
+  ``NotImplementedError`` for Shelley to Conway until m7.4.21, Byron raises
+  ``ByronBlockNotSupported`` (DEFER-LOW) and Dijkstra ``UnsupportedEra``.
 """
 
 from __future__ import annotations
@@ -205,6 +216,27 @@ register_codec(
         enc=lambda value, case: hfc_result.encode_block_query_result(
             value.query,  # type: ignore[attr-defined]
             value.result,  # type: ignore[attr-defined]
+            _block_version(case),  # type: ignore[arg-type]
+        ),
+    )
+)
+
+
+# ---------------------------------------------------------------------------
+# LocalTxSubmission ApplyTxErr (m7.8.10a)
+# ---------------------------------------------------------------------------
+
+register_codec(
+    Adapter(
+        kinds=frozenset({"cardano/n2c/ApplyTxErr"}),
+        dec=lambda case: decode_full(
+            0,
+            "ApplyTxErr",
+            lambda d: hfc_n2c.decode_hard_fork_apply_tx_err(d, _block_version(case)),  # type: ignore[arg-type]
+            case.data,
+        ),
+        enc=lambda value, case: hfc_n2c.encode_hard_fork_apply_tx_err(
+            value,  # type: ignore[arg-type]
             _block_version(case),  # type: ignore[arg-type]
         ),
     )
