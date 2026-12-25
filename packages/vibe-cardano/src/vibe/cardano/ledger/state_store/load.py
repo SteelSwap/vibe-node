@@ -74,7 +74,7 @@ class InputRelease:
     """Drops a mapped snapshot's pages from the page cache behind the decoder.
 
     ``advance(offset)`` is called with the decoder's offset after every batch a fresh
-    load writes (``StateStore.loading(consumed=...)``). Once the page-aligned offset is
+    load writes (``StateStore.loading(body, consumed=...)``). Once the page-aligned offset is
     ``step`` past the last drop, the range in between is dropped; ``finish`` drops the
     rest of the file. The ranges are contiguous, increasing and page-aligned (the last
     ends at the file's size).
@@ -154,7 +154,7 @@ def release_behind(
 ) -> Iterator[InputRelease]:
     """An ``InputRelease`` for ``data`` (``mapped(path)``); the rest is dropped on exit.
 
-    Pass its ``advance`` as ``StateStore.loading(fresh=True, consumed=...)``.
+    Pass its ``advance`` as ``StateStore.loading(body, fresh=True, consumed=...)``.
     """
     rel = InputRelease(path, data, mode=mode, step=step)
     try:
@@ -178,12 +178,10 @@ def load_new_epoch_state(
     """
     from vibe.cardano.ledger.eras.shelley.ledger_state_codec import decode_new_epoch_state
 
-    with (
-        mapped(path) as data,
-        release_behind(path, data, step=step) as rel,
-        store.loading(fresh=True, consumed=rel.advance),
-    ):
-        return decode_new_epoch_state(data, era, store)  # its fresh load joins this one
+    with mapped(path) as data, release_behind(path, data, step=step) as rel:
+        return store.loading(  # the decoder's fresh load joins this one
+            lambda: decode_new_epoch_state(data, era, store), fresh=True, consumed=rel.advance
+        )
 
 
 def dec_map_into_store(
@@ -194,15 +192,21 @@ def dec_map_into_store(
     decode_value: Callable[[VersionedDecoder, bytes], Any],
 ) -> SqliteStateMap[Any, Any]:
     """``decodeMap`` of ``table``'s entries into ``store``; the flushed version's view."""
-    with store.loading(fresh=False, position=d.offset):
+
+    def load() -> SqliteStateMap[Any, Any]:
         decode_map_into(d, decode_key, decode_value, lambda it: store.load_map(table, it))
         return store.anchor_map(table)
+
+    return store.loading(load, fresh=False, position=d.offset)
 
 
 def dec_set_into_store(
     d: VersionedDecoder, store: StateStore, table: SetTable, owner: bytes
 ) -> SqliteStateSet[Any]:
     """``decodeSet`` of credentials into ``owner``'s rows of ``table``; its view."""
-    with store.loading(fresh=False, position=d.offset):
+
+    def load() -> SqliteStateSet[Any]:
         decode_set_into(d, dec_credential_key, lambda it: store.load_set(table, owner, it))
         return store.anchor_set(table, owner)
+
+    return store.loading(load, fresh=False, position=d.offset)

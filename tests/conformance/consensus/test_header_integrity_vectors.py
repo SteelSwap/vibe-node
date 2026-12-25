@@ -20,7 +20,7 @@ verdict tells what Haskell's ``verifyHeaderIntegrity`` returns:
 
 The other three mutations stop before the KES check, so their verdicts say
 nothing about it; the ``verify_header_integrity`` oracle op answers those
-(``test_envelope_oracle.py``, skipped until its image is built).
+(``test_envelope_oracle.py``, live against the pinned e3 image).
 """
 
 from __future__ import annotations

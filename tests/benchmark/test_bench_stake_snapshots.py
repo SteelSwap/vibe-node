@@ -41,6 +41,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -99,8 +100,12 @@ def _load(work: Path) -> tuple[Any, Path, tuple[Any, ...]]:
     store = StateStore.open(d)
     src = work / "components.cbor"
     with mapped(src) as raw, release_behind(src, raw) as rel:
-        with store.loading(fresh=True, consumed=rel.advance):
+
+        def load():
             parts = _decode(raw, store)
+            return parts
+
+        parts = store.loading(load, fresh=True, consumed=rel.advance)
         store.flush([], label=b"loaded")
     return store, d, parts
 
@@ -249,28 +254,32 @@ def phase_epoch(work: Path, case: str, n_blocks: int) -> dict[str, object]:
         dirty = _dirty(a, s)
         wal = Path(f"{db}-wal")
         steps.clear()
-        section = store.bulk_section()  # EPOCH: one page release after both builds
-        section.__enter__()
-        t0 = time.perf_counter()
-        with Peak({"wal_file_mib": wal}) as pk:
-            new = rotate_snapshots(store, sn, _ledger_state(a, s, p), epoch)
-        t_rot = time.perf_counter() - t0
-        rot_steps = {k: round(v, 3) for k, v in steps.items()}
-        steps.clear()
-        t0 = time.perf_counter()
-        pd = calculate_pool_distr(new.ss_stake_mark.ms_snap_shot)
-        t_pd = time.perf_counter() - t0
-        t0 = time.perf_counter()
-        with Peak({"wal_file_mib": wal}) as pk2:
-            pulser = freeze_drep_pulser_inputs(
-                store, a.ca_states, s.cis_credential_stake, vs.vs_dreps
-            )
-        t_pulser = time.perf_counter() - t0
-        pulser_steps = {k: round(v, 3) for k, v in steps.items()}
-        steps.clear()
-        t0 = time.perf_counter()
-        section.__exit__(None, None, None)
-        t_release = time.perf_counter() - t0
+
+        def boundary(sn: Any, a: Any, s: Any, p: Any) -> tuple[Any, ...]:  # EPOCH: one release
+            t0 = time.perf_counter()
+            with Peak({"wal_file_mib": wal}) as pk:
+                new = rotate_snapshots(store, sn, _ledger_state(a, s, p), epoch)
+            t_rot = time.perf_counter() - t0
+            rot_steps = {k: round(v, 3) for k, v in steps.items()}
+            steps.clear()
+            t0 = time.perf_counter()
+            pd = calculate_pool_distr(new.ss_stake_mark.ms_snap_shot)
+            t_pd = time.perf_counter() - t0
+            t0 = time.perf_counter()
+            with Peak({"wal_file_mib": wal}) as pk2:
+                pulser = freeze_drep_pulser_inputs(
+                    store, a.ca_states, s.cis_credential_stake, vs.vs_dreps
+                )
+            t_pulser = time.perf_counter() - t0
+            pulser_steps = {k: round(v, 3) for k, v in steps.items()}
+            steps.clear()
+            built = (new, pk, t_rot, rot_steps, pd, t_pd, pk2, pulser, t_pulser, pulser_steps)
+            return (*built, time.perf_counter())
+
+        (new, pk, t_rot, rot_steps, pd, t_pd, pk2, pulser, t_pulser, pulser_steps, t0) = (
+            store.bulk_section(partial(boundary, sn, a, s, p))
+        )
+        t_release = time.perf_counter() - t0  # the section's end: the one page release
         after = sample(f"epoch {epoch}: after the boundary's builds", base, d)
         chain[-1] = (a, s, p, new)
         sn = ss = None  # the previous SnapShots: its go is no version's any more

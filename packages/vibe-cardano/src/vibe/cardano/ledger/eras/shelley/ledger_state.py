@@ -25,7 +25,8 @@ Cardano.Ledger.Shelley.LedgerState
 Forward references (not on ``main`` yet; named in annotations only, never imported):
 ``Coin`` (m7.4.0a ``ledger.core.coin``); ``BlocksMade`` (m7.4.0a
 ``ledger.core.base_types``); ``NonMyopic`` (m7.4.14, ``Cardano.Ledger.Shelley.PoolRank``);
-``PulsingRewUpdate`` (m7.4.15, ``Cardano.Ledger.Shelley.LedgerState.PulsingReward``);
+``PulsingRewUpdate`` (m7.4.15a, ``Cardano.Ledger.Shelley.RewardUpdate``:
+``ledger.eras.shelley.reward_update``);
 ``ConwayInstantStake`` (m7.4.4, ``ledger.eras.conway.state.stake``);
 ``ConwayCertState`` (m7.4.4, ``ledger.eras.conway.state.cert_state``).
 ``UTxOTables`` (m7.4.4, ``consensus.ledger.tables``; not a contract module).

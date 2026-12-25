@@ -1,0 +1,16 @@
+$ devnet-run --purpose "m7.0.6b follow-ups 4: long run holds objects while a short run creates" --duration 6m --no-wait -- bash -c "<script: docker run -d of a sleep on the init image named <project>-hold, volume create <project>-keep, network create <project>-keepnet; their state; sleep 150 s while the short run goes; their state again>"
+# caller's clock: devnet-run started 19:59:07Z
+devnet-run: project vibe-devnet-<session>-20261224t195907-4ea6, profile conway, commit ea93ec4f387d
+devnet lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@ea93ec4f387d purpose="m7.0.6b follow-ups 4: long run holds objects while a short run creates" start=2026-12-24T19:59:16Z duration=6m project=vibe-devnet-<session>-20261224t195907-4ea6
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:453344268989 revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit ea93ec4f387d)
+devnet-run: vibe-devnet-tests:local = sha256:2bddaa87046f revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit ea93ec4f387d)
+== long command start 19:59:16Z
+long: holds container vibe-devnet-<session>-20261224t195907-4ea6-hold, volume vibe-devnet-<session>-20261224t195907-4ea6-keep, network vibe-devnet-<session>-20261224t195907-4ea6-keepnet
+long: container running started 2026-12-24T19:59:16.83870728Z restarts 0
+long: after the wait 20:01:47Z: container running started 2026-12-24T19:59:16.83870728Z restarts 0, volume present, network present
+== long command end 20:01:47Z
+devnet-run: tearing down vibe-devnet-<session>-20261224t195907-4ea6 (exit 0)
+devnet-run: 79 untagged vibe-devnet-* images on the host (not pruned): vibe-devnet-vibe-node 12, vibe-devnet-tests 23, vibe-devnet-init 44
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/logs/vibe-devnet-<session>-20261224t195907-4ea6.log
+exit 0

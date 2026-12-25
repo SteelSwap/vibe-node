@@ -132,7 +132,7 @@ def _active_stake(store: StateStore, an: Node, sn: Node) -> Iterator[tuple[Any, 
             over.append((kb, total, pools.setdefault(pool, pool)))
         if alin.fresh:
             return _merge_stake(iter(()), over, dirty, pools, None)
-        db = store._reader()
+        lease, db = store._lease()  # masked: the pop and its lease (m7.8.16b part b)
         try:
             db.execute("BEGIN")
             if slin.fresh:
@@ -149,10 +149,10 @@ def _active_stake(store: StateStore, an: Node, sn: Node) -> Iterator[tuple[Any, 
             store._track(db, cur)
             first = cur.fetchmany(4096)
         except BaseException:
-            store._release(db)
+            lease.release()
             raise
     rows = _batches(first, lambda: store._fetch(db, cur, 4096))
-    return _merge_stake(rows, over, dirty, pools, ReaderLease(store, db))
+    return _merge_stake(rows, over, dirty, pools, lease)
 
 
 def _batches(first: list[Any], fetch: Callable[[], list[Any]]) -> Iterator[Any]:

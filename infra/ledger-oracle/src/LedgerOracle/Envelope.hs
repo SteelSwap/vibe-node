@@ -65,7 +65,6 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word16, Word32, Word64)
-import Numeric.Natural (Natural)
 import Ouroboros.Consensus.Config.SecurityParam (SecurityParam (..))
 import Ouroboros.Consensus.Protocol.Praos (
   ConsensusConfig (PraosConfig),
@@ -88,7 +87,7 @@ envelopeChecksOp :: A.Value -> Either Text A.Value
 envelopeChecksOp = parsed $ \o -> do
   hdr <- headerField o
   maxPv <- versionField =<< o .: "max_major_pv"
-  (lvMajor, lvMinor) <- o .: "ledger_protocol_version" :: A.Parser (Word64, Natural)
+  (lvMajor, lvMinor) <- o .: "ledger_protocol_version" :: A.Parser (Word64, Word32)
   lvPv <- versionField lvMajor
   maxHeader <- o .: "max_header_size" :: A.Parser Word16
   maxBody <- o .: "max_body_size" :: A.Parser Word32

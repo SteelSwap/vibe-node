@@ -52,6 +52,7 @@ from vibe.cardano.ledger.core.credential import KeyHashObj
 from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.state_store import FILE_NAME, StateStore
 from vibe.cardano.ledger.state_store.rows import INSTANT_STAKE, cred_key
+from vibe.cardano.ledger.state_store.store import _StoreLock
 from vibe.cardano.storage.ledger_db.api import StateRef
 from vibe.cardano.storage.ledger_db.v2.backend import ABSENT, BaseSupersededError, GenLabel
 from vibe.cardano.storage.ledger_db.v2.reference_store import ReferencePinRegistry, SimulatedCrash
@@ -133,7 +134,8 @@ class _NoTryLockBackend(SqliteTableBackend):
 
     def try_commit(self, base, anchor, overlay_sorted, label):
         st = self._store
-        real, st._lock = st._lock, threading.RLock()
+        # A fresh, unheld store lock: the commit never sees the real one busy.
+        real, st._lock = st._lock, _StoreLock()
         try:
             return self._commit(base, anchor, overlay_sorted, label, blocking=True)
         finally:
@@ -584,8 +586,10 @@ def test_a_fresh_load_that_replaces_the_file_fails_the_backend_closed(tmp_path):
     store, be, base = _small(tmp_path)
     pin = be.pin(base)
     assert base.get_many("utxo", [_txin(1)]) == {_txin(1): b"v1"}  # a pooled reader is open
-    with store.loading(fresh=True):
-        store.load_map(INSTANT_STAKE, [(cred_key(_cred(2)), CompactCoin(7))])
+    store.loading(
+        lambda: store.load_map(INSTANT_STAKE, [(cred_key(_cred(2)), CompactCoin(7))]),
+        fresh=True,
+    )
     store.flush([], label=b"after-load")
     for read in (
         lambda: base.get_many("utxo", [_txin(1)]),

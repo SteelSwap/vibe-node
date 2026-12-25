@@ -1,0 +1,18 @@
+$ devnet-run --slot short --purpose "m7.0.6b follow-ups 4 label sweep: read-only check after both teardowns" --duration 5m --no-wait -- bash -c "<script: read-only: the same outside digest as the short run's; the count of free-ll-* and free-ls-* objects, of vibe-devnet-* and vibe-devshort-* names other than its own, and of objects labelled vibe-devnet-* or vibe-devshort-*>"
+# devnet-run started 03:05:05Z (the time in the project's name)
+devnet-run: project vibe-devshort-<session>-20261225t030505-1846, short slot, profile conway, commit 28730dec3c90
+devnet short-slot lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@28730dec3c90 purpose="m7.0.6b follow-ups 4 label sweep: read-only check after both teardowns" start=2026-12-25T03:05:14Z duration=5m slot=short project=vibe-devshort-<session>-20261225t030505-1846
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:453344268989 revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit 28730dec3c90)
+devnet-run: vibe-devnet-tests:local = sha256:2bddaa87046f revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit 28730dec3c90)
+devnet-run: short slot: limit 900s (KILL 30s after TERM); images already on the host only
+== check start 03:05:14Z
+check: outside-digest b74079a16e0601a5
+check: free-ll-* (the long run's labelled objects): containers 0, volumes 0, networks 0
+check: free-ls-* (the short run's): containers 0, volumes 0, networks 0
+check: names vibe-devnet-* or vibe-devshort-*, other than this run's: 0 containers, 0 volumes, 0 networks
+check: labels vibe-devnet-* or vibe-devshort-*: containers 0, volumes 0, networks 0
+== check end 03:05:14Z
+devnet-run: tearing down vibe-devshort-<session>-20261225t030505-1846 (exit 0)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/short/logs/vibe-devshort-<session>-20261225t030505-1846.log
+exit 0

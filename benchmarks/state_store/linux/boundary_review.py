@@ -218,8 +218,12 @@ def main_probe(work: Path, case: str, n_blocks: int, epochs: int, release: bool)
     # the switch only when it is off: a tree from before it existed runs the default
     store = StateStore.open(d) if release else StateStore.open(d, release_bulk_pages=False)
     with mapped(src) as raw, release_behind(src, raw) as rel:
-        with store.loading(fresh=True, consumed=rel.advance):
+
+        def load():
             acc, ist, vs, ps = b._decode(raw, store)
+            return acc, ist, ps, vs
+
+        acc, ist, ps, vs = store.loading(load, fresh=True, consumed=rel.advance)
         store.flush([], label=b"loaded")
     t_load = time.perf_counter() - t0
     _drop(src)  # the generator's input is not the node's memory
@@ -274,7 +278,8 @@ def main_probe(work: Path, case: str, n_blocks: int, epochs: int, release: bool)
         pk0, load0 = _peak(), os.getloadavg()[0]
         tb0, c0 = time.perf_counter(), time.process_time()
         _label(f"e{epoch}:snap")
-        with store.bulk_section():
+
+        def builds():
             new = rotate_snapshots(store, sn, b._ledger_state(a, s, p), epoch)
             tb1, c1 = time.perf_counter(), time.process_time()
             _label(f"e{epoch}:pulser")
@@ -283,6 +288,9 @@ def main_probe(work: Path, case: str, n_blocks: int, epochs: int, release: bool)
             )
             tb2, c2 = time.perf_counter(), time.process_time()
             _label(f"e{epoch}:release")
+            return c1, c2, new, pulser, tb1, tb2
+
+        c1, c2, new, pulser, tb1, tb2 = store.bulk_section(builds)
         tb3, c3 = time.perf_counter(), time.process_time()
         _label(f"e{epoch}:after")
         after = res(_now())
@@ -414,8 +422,12 @@ def main_statements(work: Path, reps: int) -> int:
     src = work / "components.cbor"
     store = StateStore.open(d)
     with mapped(src) as raw, release_behind(src, raw) as rel:
-        with store.loading(fresh=True, consumed=rel.advance):
+
+        def load():
             _acc, _ist, _vs, ps = b._decode(raw, store)
+            return ps
+
+        ps = store.loading(load, fresh=True, consumed=rel.advance)
         store.flush([], label=b"loaded")
     _drop(src)
     db = store._db

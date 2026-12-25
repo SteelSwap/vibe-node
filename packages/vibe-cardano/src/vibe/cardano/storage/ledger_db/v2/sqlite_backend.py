@@ -50,11 +50,15 @@ diffs (handle-style note §3).
   inside the transaction, on every commit, pinned or not (the reconciliation
   of 2026-12-22).
 * **Try-lock.** :meth:`SqliteTableBackend.try_commit` takes #200's store
-  lock (``StateStore._lock``, ``store.py:534``) without waiting; while
-  another holder has it (a commit, or 4.4c's epoch-boundary SNAP) it returns
-  ``None`` having written nothing, and the next fold catches up. The lock is
-  an ``RLock``, so a non-blocking acquire would succeed on the thread that
-  already holds it; ``try_commit`` treats that as busy too.
+  lock (``StateStore._lock``, a re-entrant ``_StoreLock``, ``store.py:366``)
+  without waiting, with its ``try_acquire`` probe (``tryTakeMVar``), and
+  undoes the hold in a ``finally`` with ``release_to``; a blocking
+  :meth:`~SqliteTableBackend.commit` takes it with ``with``, its masked
+  ``withMVar``. While another holder has it (a commit, or 4.4c's
+  epoch-boundary SNAP) ``try_commit`` returns ``None`` having written
+  nothing, and the next fold catches up. The lock re-enters for its holder,
+  so a non-blocking acquire would succeed on the thread that already holds
+  it; ``try_commit`` treats that as busy too.
 * **Reads never take the store lock.** :class:`TableBase` reads run on this
   backend's own pool of reader connections (#200's reader pragmas:
   ``_READER_CACHE_KIB``, ``query_only=1``, ``store.py:163``, :761-762), at
@@ -571,41 +575,57 @@ class SqliteTableBackend:
         self._hook("before_begin")
         # StateStore internal: public seam in VNODE-597
         lock = self._store._lock
-        # StateStore internal: public seam in VNODE-597
-        if not blocking and lock._is_owned():  # an RLock re-enters for its holder: busy
+        if blocking:
+            # ``withMVar``: the acquire and the release are masked (PR #263's ``_StoreLock``).
+            with lock:
+                return self._commit_locked(base, anchor, overlay_sorted, label)
+        # ``tryTakeMVar``: the store lock re-enters for its holder, so a holder is busy.
+        if lock.owned():
             return None
-        if not lock.acquire(blocking=blocking):
-            return None
+        start = lock.held()
         try:
-            self._check_file()
-            # The base check, before flush: flush writes #200's maps before its
-            # callback runs, and a map forked from a superseded base fails there
-            # with StaleVersionError. Every writer holds the store lock, so the
-            # label cannot change between this read and BEGIN IMMEDIATE; the
-            # callback checks it again inside the transaction.
-            self._check_base(self._store.label, base.gen_label, label)
-            parts = self._state_parts(anchor.state)
-            rows: collections.Counter[str] = collections.Counter(base.rows)
-            by_table: dict[str, dict[bytes, bytes | None]] = {}
-            for table, k, v in itertools.chain(overlay_sorted, parts.rows):
-                by_table.setdefault(table, {})[k] = v
-            base_enc = base.gen_label.encode()
-            g = label.gen_no
-
-            def write(db: sqlite3.Connection) -> None:
-                raw = db.execute(_LABEL_SQL).fetchone()
-                self._check_base(None if raw is None else raw[0], base.gen_label, label, base_enc)
-                for table, changes in by_table.items():
-                    self._write_table(db, table, changes, rows, g)
-                self._write_meta(db, rows)
-                self._hook("before_commit")
-
-            self._flush(parts, write, label)
-            with ordered(LockLevel.L3_LEAF, self._pins_lock):
-                self._newest = label  # the bookkeeping, still under the store lock
-            return _Base(self, label, rows)
+            if not lock.try_acquire():
+                return None
+            return self._commit_locked(base, anchor, overlay_sorted, label)
         finally:
-            lock.release()
+            # Bare probe: undo the hold whatever lands, even right after the acquire.
+            lock.release_to(start)
+
+    def _commit_locked(
+        self,
+        base: TableBase,
+        anchor: StateRef[Any],
+        overlay_sorted: Iterable[tuple[str, bytes, bytes | None]],
+        label: GenLabel,
+    ) -> TableBase:
+        """The commit, with the store lock held."""
+        self._check_file()
+        # The base check, before flush: flush writes #200's maps before its
+        # callback runs, and a map forked from a superseded base fails there
+        # with StaleVersionError. Every writer holds the store lock, so the
+        # label cannot change between this read and BEGIN IMMEDIATE; the
+        # callback checks it again inside the transaction.
+        self._check_base(self._store.label, base.gen_label, label)
+        parts = self._state_parts(anchor.state)
+        rows: collections.Counter[str] = collections.Counter(base.rows)
+        by_table: dict[str, dict[bytes, bytes | None]] = {}
+        for table, k, v in itertools.chain(overlay_sorted, parts.rows):
+            by_table.setdefault(table, {})[k] = v
+        base_enc = base.gen_label.encode()
+        g = label.gen_no
+
+        def write(db: sqlite3.Connection) -> None:
+            raw = db.execute(_LABEL_SQL).fetchone()
+            self._check_base(None if raw is None else raw[0], base.gen_label, label, base_enc)
+            for table, changes in by_table.items():
+                self._write_table(db, table, changes, rows, g)
+            self._write_meta(db, rows)
+            self._hook("before_commit")
+
+        self._flush(parts, write, label)
+        with ordered(LockLevel.L3_LEAF, self._pins_lock):
+            self._newest = label  # the bookkeeping, still under the store lock
+        return _Base(self, label, rows)
 
     @staticmethod
     def _check_base(
