@@ -60,7 +60,7 @@ from vibe.cardano.ledger.eras.conway.state.vstate import DRepState
 from vibe.cardano.ledger.eras.conway.tx_cert import DRepAlwaysAbstain, DRepAlwaysNoConfidence
 
 from ..shelley._boundary import params, pool_state, vrf
-from . import _gov as g
+from . import _ratify as g
 
 pytestmark = pytest.mark.unit
 
