@@ -31,7 +31,7 @@ contract (``vibe.cardano.storage.ledger_db.api.ReadOnlyForker``) is ``async``,
 while the mempool is called from plain threads. The mempool therefore takes a
 synchronous :class:`MempoolForker` with the two fields it uses
 (``roforkerClose``, ``roforkerReadTables``); the bridge onto the LedgerDB is
-the node wiring's (m7.8.7b) and is recorded in ``docs/specs/gaps/mempool.md``.
+the node wiring's (m7.8.7c) and is recorded in ``docs/specs/gaps/mempool.md``.
 """
 
 from __future__ import annotations
