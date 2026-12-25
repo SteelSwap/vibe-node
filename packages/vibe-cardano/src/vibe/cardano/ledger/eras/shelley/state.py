@@ -21,17 +21,16 @@ from vibe.cardano.binary.decoder import (
     decode_null_strict_maybe,
     decode_record_named,
 )
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import Credential, Ptr
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.credential import Ptr, cred_ord
 from vibe.cardano.ledger.core.state.cert_state import DState, Obligations, PState
 from vibe.cardano.ledger.core.state.stake import ActiveStake, StakeWithDelegation
 from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap, as_state_map
 from vibe.cardano.ledger.core.state_codec import (
     Interns,
-    cred_ord,
     dec_compact_coin,
     dec_credential,
     dec_credential_key,

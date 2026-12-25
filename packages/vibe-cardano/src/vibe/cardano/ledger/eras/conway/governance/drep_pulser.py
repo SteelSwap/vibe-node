@@ -58,10 +58,15 @@ from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.binary import decoder as bd
 from vibe.cardano.binary.decoding import Decoder
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin, add_compact_coin
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.credential import (
+    cred_ord,
+    decode_credential,
+    key_hash_obj,
+    script_hash_obj,
+)
 from vibe.cardano.ledger.eras.conway.governance import _wire as w
 from vibe.cardano.ledger.eras.conway.governance.proposals import (
     GovActionState,
@@ -201,7 +206,6 @@ class OrderedAccounts(Mapping[Credential, Any]):
     __slots__ = ("_keys", "_map")
 
     def __init__(self, accounts: Mapping[Credential, Any]) -> None:
-        from vibe.cardano.ledger.core.state_codec import cred_ord
         from vibe.cardano.ledger.state_store.snapshots import DRepPulserAccount
 
         self._map = {
@@ -329,8 +333,8 @@ def _chunk(
 
 def _drep_credential(d: DRepKeyHash | DRepScriptHash) -> Credential:
     if type(d) is DRepKeyHash:
-        return KeyHashObj(d.key_hash)
-    return ScriptHashObj(d.script_hash)  # type: ignore[union-attr]
+        return key_hash_obj(d.key_hash)
+    return script_hash_obj(d.script_hash)  # type: ignore[union-attr]
 
 
 def compute_drep_distr(
@@ -690,7 +694,7 @@ def encode_pulsing_snapshot(ps: PulsingSnapshot) -> bytes:
         b"\x84"
         + w.enc_seq(ps.ps_proposals, encode_gov_action_state)
         + w.enc_map(ps.ps_drep_distr, w.enc_drep, w.enc_compact_coin, w.drep_key)
-        + w.enc_map(ps.ps_drep_state, w.enc_credential, w.enc_drep_state, w.credential_key)
+        + w.enc_map(ps.ps_drep_state, w.enc_credential, w.enc_drep_state, cred_ord)
         + w.enc_map(ps.ps_pool_distr, w.enc_hash, w.enc_compact_coin)
     )
 
@@ -705,7 +709,7 @@ def decode_pulsing_snapshot(d: Decoder) -> PulsingSnapshot:
     def body(d: Decoder) -> PulsingSnapshot:
         proposals = tuple(bd.decode_seq(d, decode_gov_action_state))
         drep_distr = bd.decode_map(d, w.dec_drep, w.dec_compact_coin, w.drep_key)
-        drep_state = bd.decode_map(d, w.dec_credential, w.dec_drep_state, w.credential_key)
+        drep_state = bd.decode_map(d, decode_credential, w.dec_drep_state, cred_ord)
         pool_distr = bd.decode_map(d, w.dec_key_hash, w.dec_compact_coin)
         return PulsingSnapshot(proposals, drep_distr, drep_state, pool_distr)
 

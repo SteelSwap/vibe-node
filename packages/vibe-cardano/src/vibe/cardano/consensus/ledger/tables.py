@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Protocol
 from vibe.cardano.ledger.core.state.utxo import EMPTY_UTXO, UTxO
 
 if TYPE_CHECKING:
-    from vibe.cardano.ledger.core.tx_in import TxIn
+    from vibe.cardano.core_types import TxIn
     from vibe.cardano.ledger.core.tx_out import CompactTxOut
     from vibe.cardano.ledger.eras.shelley.ledger_state import NewEpochState
 

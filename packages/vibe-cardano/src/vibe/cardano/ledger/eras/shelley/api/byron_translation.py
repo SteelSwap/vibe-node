@@ -29,9 +29,10 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core.base_types import BlocksMade, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, DeltaCoin
-from vibe.cardano.ledger.core.keys import GenDelegPair, GenDelegs, KeyHash
+from vibe.cardano.ledger.core.keys import GenDelegPair, GenDelegs
 from vibe.cardano.ledger.core.state.cert_state import DState, InstantaneousRewards, PState
 from vibe.cardano.ledger.core.state.chain_account import ChainAccountState
 from vibe.cardano.ledger.core.state.pool_distr import PoolDistr

@@ -102,4 +102,4 @@ reason = "Python UPLC evaluator (path dependency); removed by m7.5.10."
 
 [[unpinned]]
 path = "vendor/pycardano"
-reason = "Unused fork checkout; removed by m7.4.26 with the pycardano dependency (plan §6)."
+reason = "The pycardano fork, vibe's wire layer through vibe.cardano.core_types; its pin is the pyproject git rev and uv.lock, and the gitlink is the same commit."

@@ -26,9 +26,9 @@ from dataclasses import dataclass
 
 from vibe.cardano.binary.coders import invalid_key
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_rec_d
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.keys import KeyHash
 
 __all__ = [
     "Reward",

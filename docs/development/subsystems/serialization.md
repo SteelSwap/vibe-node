@@ -87,7 +87,7 @@ flowchart TD
 | `crypto/dsign.py` | `Cardano.Crypto.DSIGN.Class` (Ed25519) | 1.2 dsign-libsodium |
 | `crypto/kes.py` | `Cardano.Crypto.KES.Class` (Sum6KES) | implemented; 1.2 moves its Ed25519 leaf onto `dsign` |
 | `crypto/vrf.py` | `Cardano.Crypto.VRF.Class` (PraosVRF) | implemented (native extension, loaded on first use); 1.2 fills the new stubs |
-| `ledger/core/{keys,credential,address,tx_in}.py` | `Cardano.Ledger.{Keys,Credential,Address,TxIn}` | 1.4 ledger-core-types |
+| `ledger/core/{keys,credential,address,tx_in}.py` | `Cardano.Ledger.{Keys,Credential,Address,TxIn}` | 1.4 ledger-core-types (done: the wire types are the pycardano fork's, below) |
 | `protocol/praos/header.py` | `Cardano.Protocol.Praos.BlockHeader`, `Cardano.Protocol.TPraos.OCert` | 1.5 shelley-headers |
 | `protocol/tpraos/header.py` | `Cardano.Protocol.TPraos.BlockHeader` | 1.5b tpraos-headers |
 | `serialization/{ns,cardano_block}.py` | `O.C.HardFork.Combinator.AcrossEras`, `O.C.Cardano.Node` (`SerialiseHFC`) | 1.7 cardano-envelope-codecs |
@@ -96,6 +96,58 @@ flowchart TD
 | `ledger/eras/conway/tx_wits.py` | `Cardano.Ledger.Alonzo.TxWits` | 1.10 txwits-script-integrity |
 | `ledger/eras/conway/{tx_body,tx}.py` | `Cardano.Ledger.Conway.TxBody`, `Cardano.Ledger.Alonzo.Tx` | 1.11 conway-tx |
 | `serialization/gentx.py` | `O.C.Shelley.Ledger.Mempool` (`GenTx`) | 1.13 gentx-codecs |
+
+**Wire types from the pycardano fork (m7.1.4).** The ledger's shared hash, credential,
+input and witness types are the pycardano fork's lean, immutable types, re-exported by
+`vibe.cardano.core_types` under their Haskell names (only that module imports pycardano;
+`tests/contracts/test_core_types_facade.py` enforces it):
+
+| Haskell | vibe name (`vibe.cardano.core_types`) | pycardano fork type |
+|---|---|---|
+| `KeyHash r` (`Keys/Internal.hs:135-137`; the role is a phantom) | `KeyHash` | `VerificationKeyHash` |
+| `ScriptHash` (`Hashes.hs:175-177`) | `ScriptHash` | `ScriptHash` |
+| `TxId`, `DataHash`, `TxAuxDataHash`, `ScriptIntegrityHash`, `VRFVerKeyHash` | same names | `TransactionId`, `DatumHash`, `AuxiliaryDataHash`, `ScriptDataHash`, `VrfKeyHash` |
+| `Credential kr = ScriptHashObj \| KeyHashObj` (`Credential.hs:84-101`) | `Credential`, built with `key_hash_obj`/`script_hash_obj` (`ledger/core/credential.py`) | `StakeCredential` |
+| `TxIn !TxId !TxIx` (`TxIn.hs:76-80`) | `TxIn` | `TransactionInput` |
+| `WitVKey`, `BootstrapWitness` (`Keys/WitVKey.hs`, `Keys/Bootstrap.hs`) | `WitVKey`, `BootstrapWitness` | `VerificationKeyWitness`, `BootstrapWitness` |
+| `Addr` bytes (`decodeAddrStateLenientT`, `Address.hs:655-675`) | `Address` (parser only; vibe keeps its `Addr` records and the compact bytes) | `Address` |
+| `Tx ConwayEra` | `Tx` | `Transaction` |
+
+Semantics vibe relies on (pinned by `packages/vibe-cardano/tests/ledger/core/test_core_types_swap.py`):
+a hash is a `bytes` subclass and equals its raw bytes (decision E3); credentials compare
+role-blind (decision E2), a key hash and a script hash with the same bytes differ, and
+they sort as Haskell's derived `Ord` (script hashes first, `cred_ord`); `TxIn` sorts by
+`(TxId, TxIx)`. In-state standalone hashes stay exact `bytes` (decision E6), so the
+sqlite row encodings and the ledger-state goldens are byte-identical. `decode_credential`
+and `decode_tx_in` are vibe's (`Summands`/`RecordNamed` through `vibe.cardano.binary`),
+building the fork types. `from_cbor_both_addr` and `from_cbor_account_address` read the
+address bytes with `decode_byte_array` (cborg's `decodeByteArray`, `expected string` on
+anything but a definite byte string below version 12). A malformed address fails inside the decoder (`DeserialiseFailure`, Haskell's text and offset); the ledger-state codec's account address uses the same port. The pin is the fork's `main` at
+91a27fc (fork PRs #15 and #16); the
+[dependency audit](../../reference/dependency-audit.md#cbor2-6x-fork) has it.
+
+What the fork's two PRs give vibe, and how it is checked against Haskell
+(`packages/vibe-cardano/tests/ledger/core/test_fork_record_differential.py`, which reads
+the fork's frozen `conway_tx_decode.json`, 1500 verdicts of the 11.2.4 ledger):
+
+| Fork PR | What changed | vibe path checked |
+|---|---|---|
+| #15 | lean, immutable hash, credential and `TxIn` types; Haskell's address decoder and its error texts, Byron attributes included | facade `Tx` on every row; `from_cbor_both_addr`/`from_cbor_account_address` on the 408 refused address rows (Haskell's `DeserialiseFailure`: same text and offset) and on the Byron addresses of the 94 accepted Byron rows; the CIP-19 test vectors |
+| #16 | Haskell's three record decoders (`decodeRecordSum`, `decodeRecordNamed`, `RecD`) on the tx, certificate and governance path, `invalidKey` texts, legacy outputs per era, repeated map keys | facade `Tx`; the mempool admission path (`LedgerTxValidator`, `Mempool.add_tx`) on every Conway row; vibe's `decode_credential`/`decode_tx_in` on the 50 stage-6 record forms (constructor and fields of Haskell's error) |
+
+Held for later (each is in the
+[credential gap entry](../../specs/gaps/serialization.md#serialization-credentials-are-pycardanos-role-blind-records-haskells-roles-are-phantoms)):
+
+- **M7.1.4d (VNODE-686):** the fork accepts indefinite-length byte strings in byte
+  fields other than addresses, and the cbor2 fork decodes `30([n, null])`; Haskell
+  refuses both.
+- **M7.1.4e (VNODE-687):** genesis delegation and MIR certificates (six Babbage rows
+  Haskell accepts and vibe refuses, held as strict checks) and the pre-Conway
+  `PParamsUpdate` inside `Update`.
+- **Texts only:** an unknown credential tag (Haskell's `invalidKey` names the role) and
+  the fork's text gaps listed in fork PR #16; the verdicts agree.
+- **Other systems:** the legacy block-body decoder's tx ids (it hashes a re-encoded body;
+  M7.1.14 removes it) and the mempool's whole-transaction `tx_id` (M7.8.7).
 
 Types owned by other systems appear in these contracts as plain placeholders (`int` for `Coin`, `SlotNo`, `EpochNo` and the network id; `(major, minor)` for `ProtVer`; `object` for `PParamsUpdate`, `StakePoolParams`, `MaryValue`, `Datum`, `Script` and the era blocks) until their owners' contracts merge; each placeholder's docstring names the eventual type and owner.
 

@@ -71,6 +71,7 @@ from vibe.cardano.consensus.protocol.praos import (
 )
 from vibe.cardano.consensus.protocol.praos_common import MaxMajorProtVer
 from vibe.cardano.consensus.shelley.block import mk_shelley_header, validate_view
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.crypto.dsign import SignKeyDSIGN, ed25519_derive_vk
 from vibe.cardano.crypto.vrf import hash_vrf_vkey, vrf_keypair_from_seed
 from vibe.cardano.ledger.core.base_types import (
@@ -82,7 +83,7 @@ from vibe.cardano.ledger.core.base_types import (
     mk_active_slot_coeff,
 )
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.keys import KeyHash, VKey, VRFVerKeyHash, hash_key
+from vibe.cardano.ledger.core.keys import VKey, hash_key
 from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake, PoolDistr
 from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.protocol.praos.header import (
@@ -282,11 +283,11 @@ def vibe_check(
         _cold_key_hash(ctx): IndividualPoolStake(
             individual_pool_stake=Fraction(1),
             individual_total_pool_stake=CompactCoin(1),
-            individual_pool_stake_vrf=VRFVerKeyHash(hash_vrf_vkey(_vrf_vkey(ctx))),
+            individual_pool_stake_vrf=hash_vrf_vkey(_vrf_vkey(ctx)),
             individual_pool_stake_bls=None,
         )
     }
-    counters = {KeyHash(k): v for k, v in ctx.ocert_counters}
+    counters = {k: v for k, v in ctx.ocert_counters}
     # decodeFullAnnotator testVersion "Header" decCBOR (Header.hs:303-307, testVersion :131-132).
     header = decode_full_decoder(MAX_VERSION, "Header", decode_header, sample.header)
     view = view_of(header)
@@ -612,7 +613,7 @@ def _praos_setup(ctx: GeneratorContext) -> tuple[P.PraosConfig, P.TickedPraosSta
     pool = IndividualPoolStake(
         individual_pool_stake=Fraction(1),
         individual_total_pool_stake=CompactCoin(1),
-        individual_pool_stake_vrf=VRFVerKeyHash(hash_vrf_vkey(_vrf_vkey(ctx))),
+        individual_pool_stake_vrf=hash_vrf_vkey(_vrf_vkey(ctx)),
         individual_pool_stake_bls=None,
     )
     lv = P.PraosLedgerView(
@@ -624,9 +625,7 @@ def _praos_setup(ctx: GeneratorContext) -> tuple[P.PraosConfig, P.TickedPraosSta
     nonce = Nonce(ctx.nonce)
     state = P.PraosState(
         praos_state_last_slot=ORIGIN,
-        praos_state_ocert_counters=MappingProxyType(
-            {KeyHash(k): v for k, v in ctx.ocert_counters}
-        ),
+        praos_state_ocert_counters=MappingProxyType({k: v for k, v in ctx.ocert_counters}),
         praos_state_evolving_nonce=nonce,
         praos_state_candidate_nonce=nonce,
         praos_state_epoch_nonce=nonce,

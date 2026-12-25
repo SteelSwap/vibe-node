@@ -76,6 +76,39 @@ The `Encode`/`Decode` coders of `Cardano.Ledger.Binary.Coders`: records (`Rec`/`
       show_source: false
       members_order: source
 
+### Ledger core types (credentials, inputs, keys, addresses)
+
+`Cardano.Ledger.{Credential,TxIn,Keys,Address}`, module m7.1.4. The values are the pycardano fork's lean types, re-exported by `vibe.cardano.core_types` under their Haskell names (`KeyHash`, `ScriptHash`, `Credential`, `TxIn`, `TxId`, `WitVKey`, `BootstrapWitness`); these modules hold vibe's constructors, predicates, Haskell `Ord` keys and CBOR decoders over them, and the address records with their byte codecs.
+
+```mermaid
+flowchart LR
+    W["[0, keyhash28] / [1, scripthash28]"] -->|"decode_credential<br/>(Summands, decodeRecordSum)"| C["Credential<br/>_CODE tag + _raw bytes"]
+    C -->|"cred_ord: (1 - tag, bytes)"| O["Haskell derived Ord<br/>ScriptHashObj first"]
+    T["[txid32, word16]"] -->|"decode_tx_in<br/>(decodeRecordNamed)"| I["TxIn<br/>_txid bytes + index"]
+    A["address bytes"] -->|"decode_addr<br/>(fork's strict parser)"| R["ShelleyAddr / AddrBootstrap"]
+    R -->|"serialise_addr (putAddr)"| A
+```
+
+::: vibe.cardano.ledger.core.credential
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.ledger.core.tx_in
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.ledger.core.keys
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.ledger.core.address
+    options:
+      show_source: false
+      members_order: source
+
 ### Praos block headers
 
 The Babbage and Conway header (`Cardano.Protocol.Praos.BlockHeader`) and the operational certificate (`Cardano.Protocol.TPraos.OCert`), module m7.1.5. A header is memoized: what is *hashed* and what is *KES-signed* are different bytes.

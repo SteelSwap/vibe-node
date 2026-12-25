@@ -16,8 +16,12 @@ slots), ``msgspec`` (Struct frozen, array_like), ``msgspec_nogc`` (same, gc=Fals
 ``packed`` (a ``bytes`` subclass with ``__slots__ = ()`` and property accessors over the
 Haskell byte layout), ``bytes`` (plain ``bytes`` over the same layout, fields read by
 module-level functions: a ``bytes`` subclass is a heap type, so CPython gives it a GC
-header and tracks every instance; plain ``bytes`` is untracked), ``pycardano`` (its own
-class where it has one), ``pydantic`` (reference row only, if importable).
+header and tracks every instance; plain ``bytes`` is untracked), ``pycardano`` (the
+pycardano fork's class where it has one: since m7.1.4 ``txin`` and ``credential`` are the
+fork's lean types as vibe holds them, through ``vibe.cardano.core_types``, which loads
+libsecp256k1 through uplc, so set ``PYSECP_SO`` if it is not on the library path;
+``txout`` is still pycardano's own ``TransactionOutput`` until m7.1.8 puts ``Value``
+and ``TxOut`` behind the facade), ``pydantic`` (reference row only, if importable).
 
 Every (type, candidate) runs in a fresh interpreter. Memory: RSS delta of building N
 instances from the wire bytes (no tracemalloc), then the tracemalloc delta of a second
@@ -435,35 +439,37 @@ def _import_pycardano():
 
 
 def _pycardano(kind: str):
-    pc = _import_pycardano()
-    src = "vendor/pycardano" if "vendor" in pc.__file__ else "installed pycardano"
     if kind == "txin":
-
-        def mk(tx_id, index):
-            return pc.TransactionInput(pc.TransactionId(tx_id), index)
+        from vibe.cardano.core_types import TxIn
+        from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
 
         return (
-            mk,
-            lambda w: mk(w[:32], int.from_bytes(w[32:34], "little")),
-            lambda o: (o.transaction_id.payload, o.index),
+            TxIn,
+            lambda w: TxIn(w[:32], int.from_bytes(w[32:34], "little")),
+            lambda o: (tx_in_id_bytes(o), o.index),
             ".index",
-            f"TransactionInput ({src})",
+            "TxIn (the fork's TransactionInput, vibe.cardano.core_types)",
         )
     if kind == "credential":
+        from vibe.cardano.ledger.core.credential import (
+            credential_hash,
+            is_script_hash_obj,
+            key_hash_obj,
+            script_hash_obj,
+        )
 
         def mk(tag, h):
-            return pc.StakeCredential(pc.VerificationKeyHash(h) if tag == 0 else pc.ScriptHash(h))
+            return key_hash_obj(h) if tag == 0 else script_hash_obj(h)
 
         return (
             mk,
             lambda w: mk(w[0], w[1:29]),
-            lambda o: (
-                0 if isinstance(o.credential, pc.VerificationKeyHash) else 1,
-                o.credential.payload,
-            ),
+            lambda o: (int(is_script_hash_obj(o)), credential_hash(o)),
             ".credential",
-            f"StakeCredential ({src})",
+            "Credential (the fork's StakeCredential, vibe.cardano.core_types)",
         )
+    pc = _import_pycardano()
+    src = "vendor/pycardano" if "vendor" in pc.__file__ else "installed pycardano"
     if kind == "txout":
         from _mempack import address28, unpack_multi_asset
 

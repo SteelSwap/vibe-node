@@ -67,6 +67,43 @@ OWNED_MODULES = ("uplc.data_codec", "uplc.ledger_api")
 #: Keys are (repo-relative path, module, name).
 ALLOWED: dict[tuple[str, str, str], str] = {}
 
+#: Definitions that share a facade name but are a different Haskell type, each with its
+#: reason. Keys are (repo-relative path, name).
+ALLOWED_DEFINITIONS: dict[tuple[str, str], str] = {
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/mempool.py",
+        "TxId",
+    ): "the txid type variable of ouroboros-network's TxSubmissionMempoolReader txid tx idx m",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/mempool.py",
+        "Tx",
+    ): "the tx type variable of ouroboros-network's TxSubmissionMempoolReader txid tx idx m",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_monitor/codec.py",
+        "TxId",
+    ): "the txid type variable of codecLocalTxMonitor (LocalTxMonitor txid tx slot)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_monitor/codec.py",
+        "Tx",
+    ): "the tx type variable of codecLocalTxMonitor (LocalTxMonitor txid tx slot)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_monitor/type.py",
+        "TxId",
+    ): "the txid type variable of LocalTxMonitor txid tx slot",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_monitor/type.py",
+        "Tx",
+    ): "the tx type variable of LocalTxMonitor txid tx slot",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_submission/codec.py",
+        "Tx",
+    ): "the tx type variable of codecLocalTxSubmission (LocalTxSubmission tx reject)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_submission/type.py",
+        "Tx",
+    ): "the tx type variable of LocalTxSubmission tx reject",
+}
+
 # --- the pycardano legacy allowlist (the one place to edit) ---------------------------
 #
 # Elder Millenial's rule (2026-12-23, decision 1): the pycardano fork owns the shared
@@ -140,23 +177,26 @@ PYCARDANO_LEGACY: dict[str, str] = {
     "tests/property/test_cbor_roundtrip.py": "m7.1.14",
     # Records main's pre-m7.1.1c legacy CBOR baseline in the old environment.
     f"{_VT}/serialization/golden/record_legacy_cbor_baseline.py": "m7.1.14",
-    # Measures pycardano's own value types; the facade swap points it at the facade.
-    "benchmarks/value_types/value_types.py": "m7.1.4",
+    # Its txin and credential candidates measure the facade's types since m7.1.4; the
+    # txout candidate still builds pycardano's TransactionOutput and Value until
+    # value-txout puts them behind the facade.
+    "benchmarks/value_types/value_types.py": "m7.1.8",
 }
 PYCARDANO_LEGACY_CEILING = 40
 
 
-def _facade_sources() -> dict[str, str]:
-    """``name -> source module`` for every ``from M import N`` in the facade."""
-    out: dict[str, str] = {}
+def _facade_sources() -> dict[str, tuple[str, str]]:
+    """``name -> (source module, source name)`` for every ``from M import N [as A]``."""
+    out: dict[str, tuple[str, str]] = {}
     for node in ast.parse(FACADE_FILE.read_text()).body:
         if isinstance(node, ast.ImportFrom) and node.module and node.module != "__future__":
             for a in node.names:
-                out[a.asname or a.name] = node.module
+                out[a.asname or a.name] = (node.module, a.name)
     return out
 
 
-SOURCES = _facade_sources()
+SOURCE_NAMES = _facade_sources()
+SOURCES = {name: module for name, (module, _) in SOURCE_NAMES.items()}
 NAMES = frozenset(core_types.__all__)
 
 
@@ -256,6 +296,7 @@ def _import_target(node: ast.Call) -> str | None:
 
 def _import_violations(rel: str, src: str) -> list[str]:
     tree = ast.parse(src, filename=rel)
+    legacy = rel in PYCARDANO_LEGACY
     bound = {"uplc": "uplc", **_uplc_bindings(tree, rel)}
     bad = []
     for node in ast.walk(tree):
@@ -268,6 +309,10 @@ def _import_violations(rel: str, src: str) -> list[str]:
                 elif a.name == "*" and _uplc(module):
                     bad.append(f"{rel}:{node.lineno}: from {module} import *")
                 elif a.name in NAMES and module != FACADE:
+                    # A legacy pycardano importer (PYCARDANO_LEGACY) predates the facade's
+                    # pycardano names; the pycardano guard below holds it to its owner.
+                    if legacy and module.split(".")[0] == "pycardano":
+                        continue
                     if (rel, module, a.name) not in ALLOWED:
                         bad.append(f"{rel}:{node.lineno}: {a.name} from {module}")
         elif isinstance(node, ast.Import):
@@ -295,14 +340,14 @@ def _import_violations(rel: str, src: str) -> list[str]:
 
 def _definition_violations(rel: str, src: str) -> list[str]:
     tree = ast.parse(src, filename=rel)
-    bad = [
-        f"{rel}:{n.lineno}: class {n.name}"
+    found = [
+        (n.lineno, "class", n.name)
         for n in ast.walk(tree)
         if isinstance(n, ast.ClassDef) and n.name in NAMES
     ]
     for n in tree.body:
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in NAMES:
-            bad.append(f"{rel}:{n.lineno}: def {n.name}")
+            found.append((n.lineno, "def", n.name))
         if isinstance(n, ast.Assign):
             targets = n.targets
         elif isinstance(n, ast.AnnAssign):
@@ -311,12 +356,18 @@ def _definition_violations(rel: str, src: str) -> list[str]:
             targets = [n.name]
         else:
             targets = []
-        bad += [
-            f"{rel}:{n.lineno}: {t.id} = ..."
-            for t in targets
-            if isinstance(t, ast.Name) and t.id in NAMES
+        found += [
+            (n.lineno, "=", t.id) for t in targets if isinstance(t, ast.Name) and t.id in NAMES
         ]
-    return bad
+    return [
+        f"{rel}:{line}: class {name}"
+        if kind == "class"
+        else f"{rel}:{line}: def {name}"
+        if kind == "def"
+        else f"{rel}:{line}: {name} = ..."
+        for line, kind, name in found
+        if (rel, name) not in ALLOWED_DEFINITIONS
+    ]
 
 
 # --- the facade itself ----------------------------------------------------------------
@@ -325,8 +376,8 @@ def _definition_violations(rel: str, src: str) -> list[str]:
 def test_facade_names_are_the_source_objects():
     """Each re-export is the very object of the source the facade imports it from."""
     assert SOURCES, "the facade imports nothing"
-    for name, module in SOURCES.items():
-        assert getattr(core_types, name) is getattr(importlib.import_module(module), name), name
+    for name, (module, source) in SOURCE_NAMES.items():
+        assert getattr(core_types, name) is getattr(importlib.import_module(module), source), name
 
 
 def test_facade_exports_what_it_imports():
@@ -346,6 +397,32 @@ def test_plutus_data_comes_from_plutus_core_port():
         assert SOURCES[name] == "uplc.data_codec"
 
 
+#: The ledger's shared wire/state types: the pycardano fork's, under their Haskell names
+#: (decision 1, 2026-12-23; the lean types of fork PR #15).
+LEDGER_CORE_TYPES = {
+    "KeyHash": ("pycardano.hash", "VerificationKeyHash"),
+    "ScriptHash": ("pycardano.hash", "ScriptHash"),
+    "TxId": ("pycardano.hash", "TransactionId"),
+    "DataHash": ("pycardano.hash", "DatumHash"),
+    "TxAuxDataHash": ("pycardano.hash", "AuxiliaryDataHash"),
+    "ScriptIntegrityHash": ("pycardano.hash", "ScriptDataHash"),
+    "VRFVerKeyHash": ("pycardano.hash", "VrfKeyHash"),
+    "Credential": ("pycardano.certificate", "StakeCredential"),
+    "TxIn": ("pycardano.transaction", "TransactionInput"),
+    "Tx": ("pycardano.transaction", "Transaction"),
+    "WitVKey": ("pycardano.witness", "VerificationKeyWitness"),
+    "BootstrapWitness": ("pycardano.witness", "BootstrapWitness"),
+    "decode_context": ("pycardano._strict", "decode_context"),
+    "Address": ("pycardano.address", "Address"),
+}
+
+
+def test_ledger_core_types_come_from_the_pycardano_fork():
+    """Each shared ledger type is the fork's, re-exported under its Haskell name."""
+    for name, source in LEDGER_CORE_TYPES.items():
+        assert SOURCE_NAMES[name] == source, name
+
+
 # --- nobody bypasses the facade -------------------------------------------------------
 
 
@@ -363,6 +440,19 @@ def test_no_vibe_definition_shadows_a_facade_name():
         "vibe defines a name the core-types facade already owns; use the facade's: "
         + "; ".join(bad)
     )
+
+
+def test_definition_allowlist_entries_still_exist():
+    """A stale definition exemption would hide a future second owner."""
+    for path, name in ALLOWED_DEFINITIONS:
+        tree = ast.parse((ROOT / path).read_text())
+        assert any(
+            isinstance(n, ast.Assign)
+            and any(getattr(t, "id", None) == name for t in n.targets)
+            or isinstance(n, (ast.ClassDef, ast.FunctionDef))
+            and n.name == name
+            for n in tree.body
+        ), (path, name)
 
 
 def test_allowlist_entries_still_exist():

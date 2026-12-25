@@ -43,11 +43,10 @@ from vibe.cardano.binary.decoder import (
     decode_set,
     decode_vmap,
 )
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import PositiveUnitInterval, ProtVer, mk_active_slot_coeff
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import Credential
-from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.core.rewards import Reward, RewardSet, dec_reward, reward_ord
 from vibe.cardano.ledger.core.state_codec import Interns, cred_ord, dec_credential, dec_key_hash
 from vibe.cardano.ledger.eras.conway.governance._wire import dec_pparams

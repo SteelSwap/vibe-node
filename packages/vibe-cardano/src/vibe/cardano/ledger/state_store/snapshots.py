@@ -117,11 +117,14 @@ from vibe.cardano.binary.decoder import (
     match_size,
 )
 from vibe.cardano.binary.decoding import DecoderErrorCustom
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import NonZero, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.credential import (
+    cred_ord,
+    key_hash_obj,
+)
 from vibe.cardano.ledger.core.state.leios_committee import EMPTY_LEIOS_COMMITTEE
 from vibe.cardano.ledger.core.state.snapshots import (
     GoSnapShot,
@@ -134,7 +137,6 @@ from vibe.cardano.ledger.core.state.snapshots import (
 from vibe.cardano.ledger.core.state.stake import ActiveStake, StakeWithDelegation
 from vibe.cardano.ledger.core.state.state_map import StateMap, StateSet
 from vibe.cardano.ledger.core.state_codec import (
-    cred_ord,
     dec_anchor,
     dec_compact_coin,
     dec_credential_key,
@@ -333,7 +335,7 @@ def _pulser_account_row(s: Any) -> tuple[Any, ...]:
 
 def _pulser_account_value(_g: FrozenGroup, _k: bytes, r: tuple[Any, ...]) -> DRepPulserAccount:
     return DRepPulserAccount(
-        CompactCoin(to_u64(r[0])), None if r[1] is None else KeyHash(r[1]), _blob_drep(r[2])
+        CompactCoin(to_u64(r[0])), None if r[1] is None else r[1], _blob_drep(r[2])
     )
 
 
@@ -944,8 +946,8 @@ def _reset_stake_pools_snap_shot(
     for pool_id in sorted(stake_pools, key=bytes):
         sps = stake_pools[pool_id]
         stake, n = _pool_stake(store, g, bytes(pool_id), sps.sps_delegators, sums, counts)
-        owners = frozenset(o for o in sps.sps_owners if KeyHashObj(o) in sps.sps_delegators)
-        own = _lookup_stakes(db, name, [cred_key(KeyHashObj(o)) for o in owners])
+        owners = frozenset(o for o in sps.sps_owners if key_hash_obj(o) in sps.sps_delegators)
+        own = _lookup_stakes(db, name, [cred_key(key_hash_obj(o)) for o in owners])
         out[pool_id] = StakePoolSnapShot(
             spss_stake=CompactCoin(stake),
             spss_stake_ratio=Fraction(stake, tot_int),
@@ -1066,7 +1068,7 @@ def stake_pools_snap_shot(g: FrozenGroup) -> dict[KeyHash, StakePoolSnapShot]:
             f"SELECT key, snap FROM {g.tables['pools']} ORDER BY key"
         ).fetchall()
     ix = Interns()
-    return {KeyHash(k): dec_stake_pool_snap_shot(VersionedDecoder(v, 9), ix) for k, v in rows}
+    return {k: dec_stake_pool_snap_shot(VersionedDecoder(v, 9), ix) for k, v in rows}
 
 
 # -- decode (a NewEpochState loaded with a store) --------------------------------------

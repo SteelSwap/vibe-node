@@ -38,7 +38,10 @@ from vibe.cardano.consensus.ledger.tables import (
 )
 from vibe.cardano.ledger.api import query_codec as q
 from vibe.cardano.ledger.core._encoder import Enc
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
+from vibe.cardano.ledger.core.credential import (
+    key_hash_obj,
+    script_hash_obj,
+)
 from vibe.cardano.ledger.core.state_codec import (
     Interns,
     dec_chain_account_state,
@@ -249,7 +252,7 @@ def test_tx_out_mem_pack() -> None:
     built = mk_tx_out(out.compact_addr(), 100, {policy: {b"couttsCoin": 1000}})
     assert built.mempack() == out.mempack()
     assert out.tag == 0 and out.coin() == 100
-    assert out.staking_credential() == KeyHashObj(
+    assert out.staking_credential() == key_hash_obj(
         bytes.fromhex("0d6a577e9441ad8ed9663931906e4d43ece8f82c712b1d0235affb06")  # type: ignore[arg-type]
     )
 
@@ -315,7 +318,7 @@ def test_tx_out_mem_pack_preview() -> None:
         expected = None
         if addr[0] >> 4 <= 3:
             h = addr[29:]
-            expected = ScriptHashObj(h) if addr[0] & 0x20 else KeyHashObj(h)  # type: ignore[arg-type]
+            expected = script_hash_obj(h) if addr[0] & 0x20 else key_hash_obj(h)  # type: ignore[arg-type]
         assert out.staking_credential() == expected, v["case"]
 
 

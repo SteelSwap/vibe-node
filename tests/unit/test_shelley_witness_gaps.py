@@ -467,13 +467,10 @@ class TestPoolMetadataHashSize:
     def test_metadata_hash_wrong_size_rejected(self):
         """Pool registration with a non-32-byte metadata hash is rejected.
 
-        pycardano's PoolMetadataHash enforces [32,32] at construction, so we
-        bypass it to simulate malformed CBOR deserialization where the hash
-        field arrives with the wrong size.
+        pycardano's PoolMetadataHash takes any size, as Haskell's decoder does
+        (``pmHash`` is a ``ByteArray``); the POOL rule is what rejects it.
         """
-        # Create a PoolMetadataHash that bypasses the size check
-        short_hash = PoolMetadataHash.__new__(PoolMetadataHash)
-        object.__setattr__(short_hash, "_payload", b"\xaa" * 16)
+        short_hash = PoolMetadataHash(b"\xaa" * 16)
 
         metadata = PoolMetadata(
             url="https://example.com/pool.json",

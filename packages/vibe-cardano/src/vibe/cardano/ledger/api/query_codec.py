@@ -19,14 +19,13 @@ from vibe.cardano.binary.decoder import (
     decode_record_named,
     enforce_size,
 )
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.api.state_query import QueryPoolStateResult, StakeSnapshot, StakeSnapshots
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import Credential
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.credential import cred_ord
 from vibe.cardano.ledger.core.state.stake_pool import StakePoolParams
 from vibe.cardano.ledger.core.state_codec import (
-    cred_ord,
     dec_coin,
     dec_credential,
     dec_key_hash,

@@ -30,9 +30,8 @@ from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from typing import Any
 
+from vibe.cardano.core_types import Credential, KeyHash, VRFVerKeyHash
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import Credential
-from vibe.cardano.ledger.core.keys import KeyHash, VRFVerKeyHash
 from vibe.cardano.ledger.core.state.account import (
     add_to_balance_accounts,
     is_account_registered,
