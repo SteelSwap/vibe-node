@@ -545,7 +545,12 @@ def test_cancelled_blocked_add_leaves_both_fifos() -> None:
 
 
 def test_closing_the_registry_cancels_a_blocked_add() -> None:
-    """The bridge's thread belongs to the registry: closing it cancels the add (RR ``closeRegistry``) and frees the FIFOs."""
+    """The bridge's thread belongs to the registry: closing it cancels the add (RR ``closeRegistry``) and frees the FIFOs.
+
+    The registry closes while the loop is stopped; when the loop runs again
+    the awaiting coroutine ends with ``CancelledError`` on its own (no
+    ``task.cancel()``), never with the worker's ``AsyncCancelled``.
+    """
     mp = _mempool(override=100)
     for i in range(10):
         mp.add_tx(REMOTE, _spend(i))
@@ -563,11 +568,148 @@ def test_closing_the_registry_cancels_a_blocked_add() -> None:
         assert _bridge_threads() == []
         assert _fifos_free(mp)
         assert len(_ids(mp)) == 10
-        task.cancel()
-        with pytest.raises((asyncio.CancelledError, SystemExit)):
+        with pytest.raises(asyncio.CancelledError):
             loop.run_until_complete(task)
+        assert task.cancelled()
     finally:
         loop.close()
+
+
+def test_closing_the_registry_while_the_loop_runs_ends_only_that_add() -> None:
+    """``closeRegistry`` cancels only the threads the registry owns (RR:1312-1359, ``closeRegistry``).
+
+    In Haskell the thread running ``addTxs`` is the inbound mini-protocol
+    thread itself (NodeKernel.hs:622-623; V1.hs:314), so closing its registry
+    ends that one mini-protocol and every other thread keeps running. Here the
+    registry is closed on the event loop's thread while the loop runs and an
+    unrelated coroutine is active: the bridge's coroutine must end with
+    ``CancelledError``, the bystander must complete, and both FIFOs must be free.
+    """
+    mp = _mempool(override=100)
+    for i in range(10):
+        mp.add_tx(REMOTE, _spend(i))
+
+    async def bystander() -> str:
+        for _ in range(20):
+            await asyncio.sleep(0.005)
+        return "done"
+
+    async def main() -> None:
+        other = asyncio.ensure_future(bystander())
+        with with_registry() as reg:
+            w = get_mempool_writer(mp, INST, reg)
+            task = asyncio.ensure_future(w.mempool_add_txs([_spend(10)]))
+            await _await(lambda: mp.mp_env.mp_env_add_txs_all_fifo._state.value[0])  # noqa: SLF001
+            assert len(_bridge_threads()) == 1
+            assert not other.done()
+        assert _bridge_threads() == []
+        assert _fifos_free(mp)
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 10)
+        assert task.cancelled()
+        assert await other == "done"
+        assert len(_ids(mp)) == 10
+
+    asyncio.run(main())
+
+
+class _GatedRegistry:
+    """A registry whose forked threads wait at a gate before running the given body.
+
+    A cancel that lands at the gate ends the thread before the bridge's body
+    runs (the case where ``forkThread``'s thread is cancelled before its
+    action starts, RR:1312-1359).
+    """
+
+    def __init__(self, reg: ResourceRegistry) -> None:
+        self._reg = reg
+        self.gate = threading.Event()
+
+    def fork_thread(self, label: str, body: Callable[[], Any]) -> Any:
+        def gated() -> Any:
+            while not self.gate.is_set():  # a Python-level wait, so a cancel lands here
+                time.sleep(0.001)
+            return body()
+
+        return self._reg.fork_thread(label, gated)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._reg, name)
+
+
+def test_closing_the_registry_before_the_add_starts_ends_the_coroutine() -> None:
+    """A bridge thread cancelled before its body runs still ends the awaiting coroutine (no hang)."""
+    mp = _mempool()
+
+    async def main() -> None:
+        with with_registry() as reg:
+            gated = _GatedRegistry(reg)
+            w = get_mempool_writer(mp, INST, gated)  # type: ignore[arg-type]
+            task = asyncio.ensure_future(w.mempool_add_txs([_spend(0)]))
+            await _await(lambda: len(_bridge_threads()) == 1)
+        assert _bridge_threads() == []
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 10)
+        assert task.cancelled()
+        assert _ids(mp) == []
+        assert _fifos_free(mp)
+
+    asyncio.run(main())
+
+
+def test_a_second_cancel_still_waits_for_the_thread() -> None:
+    """Cancelling the coroutine again while it waits for its thread does not end it early.
+
+    The Haskell inbound thread unwinds ``withMVar`` before it is gone
+    (Update.hs:98-102); the coroutine standing for it must not finish before
+    the add's thread has released both FIFOs.
+    """
+    mp = _mempool(override=100)
+    for i in range(10):
+        mp.add_tx(REMOTE, _spend(i))
+    release = threading.Event()
+
+    class _SlowCancelRegistry:
+        """Delays each thread's cancel until ``release`` is set."""
+
+        def __init__(self, reg: ResourceRegistry) -> None:
+            self._reg = reg
+
+        def fork_thread(self, label: str, body: Callable[[], Any]) -> Any:
+            inner = self._reg.fork_thread(label, body)
+
+            class _T:
+                thread_label = inner.thread_label
+
+                def cancel_thread(self) -> None:
+                    release.wait(10)
+                    inner.cancel_thread()
+
+                def wait_thread(self) -> Any:
+                    return inner.wait_thread()
+
+            return _T()
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._reg, name)
+
+    async def main(reg: ResourceRegistry) -> None:
+        w = get_mempool_writer(mp, INST, _SlowCancelRegistry(reg))  # type: ignore[arg-type]
+        task = asyncio.ensure_future(w.mempool_add_txs([_spend(10)]))
+        await _await(lambda: mp.mp_env.mp_env_add_txs_all_fifo._state.value[0])  # noqa: SLF001
+        task.cancel()
+        await asyncio.sleep(0.05)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert _bridge_threads() == []
+        assert _fifos_free(mp)
+
+    with with_registry() as reg:
+        asyncio.run(main(reg))
 
 
 def test_empty_batch_adds_nothing() -> None:

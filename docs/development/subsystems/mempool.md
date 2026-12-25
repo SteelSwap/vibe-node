@@ -158,6 +158,10 @@ sequenceDiagram
     I->>T: cancel_thread through the registry (AsyncCancelled)
     T->>M: unwinds: state and FIFOs released
     T-->>I: ended; CancelledError propagates
+  else the registry closes
+    R->>T: cancel_thread (AsyncCancelled)
+    T->>M: unwinds: state and FIFOs released
+    R-->>I: the inbound is cancelled (CancelledError); other coroutines run on
   end
 ```
 
@@ -166,7 +170,7 @@ sequenceDiagram
 * the hard timeout raises `ExnMempoolTimeout` out of `mempoolAddTxs` and stops the batch (Update.hs:284-292, API.hs:360);
 * the timeout ends m7.7.6a's V1 inbound running over a real mempool (V1.hs:310-329), after `TraceTxSubmissionCollected` and before `TraceTxSubmissionProcessed`;
 * a clean inbound session adds the valid txs, only traces the rejection, and does not fetch a tx the mempool already has (`acknowledgeTxIds`, V1.hs:345-402);
-* cancelling two blocked adds (one holding both FIFOs, one queued) frees both FIFOs through the registry, and so does closing the registry;
+* cancelling two blocked adds (one holding both FIFOs, one queued) frees both FIFOs through the registry, and a second cancel does not end the coroutine before its thread; closing the registry frees them too and cancels only the awaiting coroutine (`CancelledError`), while the event loop and an unrelated coroutine keep running (`closeRegistry` ends only the threads it owns, RR:1312-1359), also when the thread is cancelled before its body runs;
 * the reader waits for a writer holding the state (Init.hs:116).
 
 **Not verified here:** the Cardano instance (M7.8.9) and the GenTxId goldens (below). No live behaviour changes, because nothing in the node calls the adapters. Deviations: [adds in a registry thread](../../specs/gaps/mempool.md#mempool-txsubmission-adds-run-in-a-registry-thread-not-in-the-inbounds-own-thread), and [the reader waits on the event loop](../../specs/gaps/mempool.md#mempool-the-txsubmission-reader-waits-on-the-event-loop) (open, to decide before M7.8.7c).

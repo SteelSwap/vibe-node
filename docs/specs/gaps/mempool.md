@@ -332,8 +332,6 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ---
 
----
-
 ## Mempool — TxSubmission adds run in a registry thread, not in the inbound's own thread
 
 **Spec reference:** none. Haskell: ouroboros-consensus 5.5.0.0 `ouroboros-consensus-diffusion/.../Ouroboros/Consensus/NodeKernel.hs:611-634` (`getMempoolWriter`: `mempoolAddTxs = partitionTxIds <$> addTxs mempool txs`); `Ouroboros/Consensus/Mempool/API.hs:354-360` (`addTxs = mapM (addTx mempool AddTxForRemotePeer)`); `Mempool/Update.hs:81-110` (the FIFOs, `withMVar`); ouroboros-network `TxSubmission/Inbound/V1.hs:314-329` (the inbound calls `mempoolAddTxs`).
@@ -344,7 +342,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** the TxSubmission inbound thread calls `mempoolAddTxs` and runs every `addTx` itself: it queues in the FIFOs, waits on a full mempool and validates. When the peer's connection goes down, the mux kills that thread and `withMVar` frees the FIFOs. An `ExnMempoolTimeout` leaves the same thread, the mini-protocol exits with an exception and the mux takes the connection down (ouroboros-network `tracing/Network/Mux/Tracing.hs:356-369` counts such exits as `txsMempoolTimeoutHard`).
 
-**Delta:** vibe's inbound is an asyncio coroutine and the mempool blocks its thread. `vibe.cardano.mempool.tx_submission.MempoolWriter.mempool_add_txs` runs each batch's `add_txs` in a thread forked (not linked) in a `ResourceRegistry` and awaits it. Cancelling the coroutine cancels the thread through the registry and waits for it to end; closing the registry cancels it too. The thread's exception, `ExnMempoolTimeout` included, is raised in the coroutine and ends the inbound. An empty batch forks no thread (`mapM` over `[]` does nothing).
+**Delta:** vibe's inbound is an asyncio coroutine and the mempool blocks its thread. `vibe.cardano.mempool.tx_submission.MempoolWriter.mempool_add_txs` runs each batch's `add_txs` in a thread forked (not linked) in a `ResourceRegistry` and awaits it. Cancelling the coroutine cancels the thread through the registry and waits for it to end, even if it is cancelled again. Closing the registry cancels the thread too and then cancels the coroutine, which ends with `asyncio.CancelledError`, also when the thread was cancelled before its body ran. The worker's `AsyncCancelled` (a `SystemExit`) is never handed to the coroutine, because asyncio would re-raise it out of the event loop and end every coroutine on it; as with `closeRegistry` (resource-registry `forkThread`/`closeRegistry`, RR:1312-1359), only the one inbound ends. The thread's other exceptions, `ExnMempoolTimeout` included, are raised in the coroutine and end the inbound. An empty batch forks no thread (`mapM` over `[]` does nothing).
 
 **Implications:** the same adds in the same order, the same results and the same disconnect. A cancel interrupts the thread at its next Python bytecode, so a long call into C code finishes first. One OS thread is started per non-empty `MsgReplyTxs` batch (at most `maxTxToRequest = 2` txs, V1.hs:150). The registry passed in must allow forks from the event loop's thread.
 

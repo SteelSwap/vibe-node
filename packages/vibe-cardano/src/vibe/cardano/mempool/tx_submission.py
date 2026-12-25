@@ -31,9 +31,15 @@ loop:
 * cancelling the awaiting coroutine cancels the thread through the registry
   (``cancel_thread``, which throws ``AsyncCancelled`` into it) and waits for
   it to end, so the coroutine finishes only once the FIFOs are free; the
-  wait runs on asyncio's default executor so the loop keeps running;
+  wait runs on asyncio's default executor so the loop keeps running, and a
+  second cancel does not cut it short;
 * closing the registry cancels the thread too, as ``closeRegistry`` cancels
-  every thread it owns.
+  every thread it owns (RR:1312-1359), and then *cancels* the awaiting
+  coroutine: it ends with ``asyncio.CancelledError``, even if the thread was
+  cancelled before its body ran. The worker's ``AsyncCancelled`` is a
+  ``SystemExit``, which asyncio re-raises out of the event loop; it is never
+  handed to the coroutine, so only that one inbound ends, as only the
+  inbound thread ends in Haskell.
 
 The registry must be one the event loop's thread may fork in (its owner, or
 a thread it forked). ``AsyncCancelled`` lands at the worker's next Python
@@ -66,7 +72,7 @@ from vibe.cardano.mempool.api import (
     add_txs,
     zero_ticket_no,
 )
-from vibe.core.resource_registry import ResourceRegistry
+from vibe.core.resource_registry import AsyncCancelled, ResourceRegistry
 from vibe.core.stm import BLOCKING, atomically
 
 __haskell_module__ = "Ouroboros.Consensus.NodeKernel"
@@ -253,7 +259,20 @@ async def call_in_registry_thread[A](
     is re-raised here only. If the awaiting coroutine is cancelled, the
     thread is cancelled (``cancel_thread``, at most
     ``vibe.core.resource_registry.THREAD_CANCEL_GRACE_S``) before the
-    ``CancelledError`` propagates.
+    ``CancelledError`` propagates; a further cancel during that wait does not
+    cut it short.
+
+    If the registry closes (or releases everything) first, the awaiting
+    coroutine is *cancelled*: it ends with ``asyncio.CancelledError``. It never
+    sees the worker's ``AsyncCancelled``, a ``SystemExit`` that asyncio would
+    re-raise out of the event loop and so end every coroutine on it; in
+    Haskell ``closeRegistry`` ends only the threads the registry owns
+    (RR:1312-1359), here the one inbound that runs ``addTxs``
+    (NodeKernel.hs:622-623). A resource allocated before the thread, whose
+    release cancels the wait, covers a thread cancelled before its body runs:
+    ``releaseAllBy`` cancels the threads first, then frees the other
+    resources newest first, so the wait is cancelled only once the thread
+    has ended.
     """
     loop = asyncio.get_running_loop()
     done: asyncio.Future[A] = loop.create_future()
@@ -263,6 +282,8 @@ async def call_in_registry_thread[A](
             return
         if ok:
             done.set_result(value)
+        elif value is None or isinstance(value, AsyncCancelled):
+            done.cancel()  # the registry ended the thread: this coroutine is cancelled
         else:
             done.set_exception(value)
 
@@ -281,9 +302,18 @@ async def call_in_registry_thread[A](
         post(True, result)
         return result
 
-    thread = registry.fork_thread(label, body)
+    key, _ = registry.allocate(lambda _rid: None, lambda _r: post(False, None))
     try:
-        return await done
-    except asyncio.CancelledError:
-        await asyncio.shield(asyncio.to_thread(thread.cancel_thread))
-        raise
+        thread = registry.fork_thread(label, body)
+        try:
+            return await done
+        except asyncio.CancelledError:
+            waiter = asyncio.ensure_future(asyncio.to_thread(thread.cancel_thread))
+            while not waiter.done():
+                try:
+                    await asyncio.shield(waiter)
+                except asyncio.CancelledError:
+                    continue  # cancelled again: still wait for the thread to end
+            raise
+    finally:
+        registry.release(key)
