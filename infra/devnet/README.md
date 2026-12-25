@@ -144,6 +144,12 @@ infra/devnet/devnet-run --exclusive --purpose "memory soak" --duration 1h \
 # The M7.2.6 kill cycles (100 SIGKILLs of a keyless vibe-node relay):
 infra/devnet/devnet-run --purpose "m7.2.6 kill cycles" --duration 4h \
     -- infra/devnet/scripts/killcycle.sh
+
+# The M7.7.4b N2N handshake both ways (a keyless vibe-node relay that dials and
+# is dialled by both Haskell nodes for an hour, after the raw handshake and
+# mux-teardown captures against haskell-node-1):
+infra/devnet/devnet-run --purpose "m7.7.4b N2N both ways" --duration 80m \
+    -- infra/devnet/scripts/n2n_both_ways.sh
 ```
 
 ```mermaid
