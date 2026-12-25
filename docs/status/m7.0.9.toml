@@ -1,5 +1,6 @@
 module = "m7.0.9"
 vnode = "VNODE-552"
+pr = [273]
 state = "merged"
 closes = []
 summary = "Tx differential harness: 37 seeded mutation kinds of cardano-cli 11.2.4 transactions (short-signature class first) over a byte-exact CBOR item tree, a four-stage verdict (accepted, ledger_reject, undecodable, timeout), oracle and frozen Haskell sources, and decode, library, mempool and N2C sinks. 444 mutations frozen from the pinned e3 image (60 accepted, 216 ledger_reject, 168 undecodable; e4 gives the same answers). 184 (sink, kind) strict xfails are registered to M7.1.8/9/10/11, M7.4.21, M7.8.9 and M7.8.10; they enable EVID-3, EVID-MISS-1, EVID-MISS-2, LTX-2, LTX-3, LTX-8, LTX-13, LTX-17 and SER-10, which those modules close. The devnet controls (node = node, oracle = node) and the 10k re-signed corpus follow on VNODE-552."
