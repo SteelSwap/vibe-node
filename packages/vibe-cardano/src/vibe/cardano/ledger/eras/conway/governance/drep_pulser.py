@@ -656,10 +656,10 @@ def set_fresh_drep_pulsing_state(
 ) -> EpochState:
     """``setFreshDRepPulsingState``: the epoch state with a fresh pulser in its gov state.
 
-    Haskell then applies ``predictFuturePParams`` (Governance.hs:300-327), a thunk of the
-    pulser's ratify result that nothing forces before ``solidifyNextEpochPParams``; the
-    port computes the potential update when it is solidified (``PotentialPParamsUpdate``),
-    so that step belongs to the TICK/solidify port and is not done here.
+    Haskell then applies ``predictFuturePParams`` (Governance.hs:303-327), a thunk of the
+    pulser's ratify result that nothing forces before ``solidifyNextEpochPParams``. It is
+    not done here: M7.4.23a (VNODE-688) ports it with NEWEPOCH, which calls it
+    (NewEpoch.hs:166) and whose ``PotentialPParamsUpdate`` is encoded in the NES.
 
     Haskell: Governance.hs:462-520; called last in EPOCH (Conway/Rules/Epoch.hs:376).
     """

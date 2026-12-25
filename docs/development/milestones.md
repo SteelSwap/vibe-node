@@ -323,9 +323,8 @@ The tables below are generated at build time from `docs/status/` (one file per m
 
 ### Held off, with owner and tracking
 
-Everything a merged or in-flight M7 module leaves for later, so that nothing
-held off is lost (Elder, 2026-12-24). Each row has a Plane card or comment and
-a doc line naming its owner.
+Everything M7 holds off is listed here, with the module and lane that owns it, its Plane work item, the gap entry or
+doc line that records it, and what it waits for. Each lane keeps its own subsection (Elder, 2026-12-24).
 
 #### S0/S4
 
@@ -337,33 +336,70 @@ a doc line naming its owner.
 | The writer reopen's `busy_timeout=0` sliced retry | M7.8.16b part b, S4 | VNODE-660 | storage gap; ledger record (Q39 part b) | If the residual ever matters in practice |
 | Traceback-held cursors: the registry's deferred raise; an exception a caller keeps | `resource_registry`, S8; S4 | VNODE-660 | storage gap; ledger record | S8 clears its `deferred` locals (asked) |
 | The read path's nested lock holds (about +0.38 µs a pair) | store and views, S4 | none, by decision | ledger record (Q39 follow-ups) | A store or sync benchmark shows lock overhead |
-| An unmap error leaves the writer mapped; a group built inside a top-level in-place load stays registered after its rollback | snapshots and `StateStore.building`, S4 | VNODE-660 | ledger record (final follow-ups) | Asked of Elder: record or fix |
-| The epoch boundary's builds wrapped in `StateStore.bulk_section` (no production caller yet) | M7.4.23, S4b | VNODE-577 | `state_store.snapshots` module docstring | M7.4.23 |
+| An unmap error leaves the writer mapped; a group built inside a top-level in-place load stays registered after its rollback | snapshots and `StateStore.building`, S4 | VNODE-660 | ledger record (final follow-ups) | Recorded by decision (Elder, 2026-12-25); no card |
+| The epoch boundary's builds wrapped in `StateStore.bulk_section` (no production caller yet) | M7.4.23a, S4b | VNODE-688 | `state_store.snapshots` module docstring | M7.4.23 |
 | `StateStore.close()` also closing leased scan connections (Q44) | VNODE-597, S4 | VNODE-597 | ledger record | VNODE-597's pinned, paged reads |
 | A node-to-client state-query decode kind in the ledger oracle | M7.0.8, S0a | VNODE-661 | [oracle README](https://github.com/SteelSwap/vibe-node/blob/main/infra/ledger-oracle/README.md), "Decode kinds" | Low priority; the next oracle image after it is asked for |
-| `predictFuturePParams` | M7.4.24, S4b (asked: move to M7.4.23a) | VNODE-581 | ledger record, wave F decisions | M7.4.23 |
+| `predictFuturePParams` | M7.4.23a, S4b (moved from M7.4.24, Elder 2026-12-25) | VNODE-688; VNODE-581 (comment) | ledger record, wave F decisions | M7.4.23a |
 | Gov-state queries on a snapshot-loaded state (`queryGovState`, `queryConstitution(Hash)`, the DRep, SPO and registered-DRep stake distributions, the committee query, `queryProposals`, `queryRatifyState`) raise `NotImplementedError` | M7.4.3, S4b (needs M7.1.4, S1) | VNODE-572 (comment) | ledger record (M7.4.20, Open) | The typed gov hook in the `NewEpochState` codec |
 | `queryRatifyState`, and the committee query when it needs the next committee, on a still-pulsing pulser (runs RATIFY) | M7.4.17, S4b | VNODE-662 | ledger record (M7.4.20, Open) | RATIFY is ported |
 | `queryProposals`/`queryRatifyState` golden bytes; the `queryGovState`/`queryProposals`/`queryRatifyState` decode round trips (strict xfails) | M7.1.4, M7.1.9, S1 | VNODE-572 (comment) | divergence register; ledger record (M7.4.20, Open) | `serialise_account_address`, `decode_credential`, `decode_proposal_procedure` |
 | `GetNonMyopicMemberRewards` end to end over LSQ on the devnet (the function is checked against Haskell's) | M7.8.12, M7.8.13, S8a | VNODE-572 (comment) | [ledger gaps](../specs/gaps/ledger.md), `GetNonMyopicMemberRewards` | S8a's N2C codecs |
 | `updateDormantDRepExpiry` lives in the query module | M7.4.11, S4 | VNODE-572 (comment) | ledger gaps, `updateDormantDRepExpiry` | M7.4.11 exports it from CERTS |
-| The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) | M7.4.20 for now, S4b (asked: new card, S8a or keep) | VNODE-572 (comment) | divergence register; ledger record (M7.4.20, Open) | Elder's owner call |
-| `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools`, `GetRewardProvenance` (`Wallet.hs`, answered by consensus) | none yet (asked: new card, VNODE-572 or S8a) | VNODE-572 (comment) | ledger record (M7.4.20, Open) | Elder's owner call |
+| The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) | S8a (Elder, 2026-12-25) | VNODE-572 (comment) | divergence register; ledger record (M7.4.20, Open) | S8a's LSQ result codecs |
+| `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools`, `GetRewardProvenance` (`Wallet.hs`, answered by consensus) | M7.4.20b, S4b | VNODE-695 | ledger record (M7.4.20, Open) | M7.4.20b |
 | The M7.4.17 stubs (`default_stake_pool_vote`, `get_ratify_state`) | M7.4.16b, S4b | VNODE-662 | ledger record, wave F decisions | M7.4.17 |
 | Haskell's #5014 Imp specs | M7.4.23, S4b | VNODE-577 | ledger record, wave F decisions | M7.4.23 |
 | A store-loaded `StoredPulserGovState` feeding `fresh_drep_pulser` | M7.4.3, S4b | VNODE-491 | ledger record, wave F decisions | The typed gov-state codec (needs M7.1.4 and M7.1.9) |
 | Leios committee selection with a non-zero size | 11.3 watch list | VNODE-598 | [ledger gaps](../specs/gaps/ledger.md), `selectLeiosCommittee` | The Dijkstra planning pass |
 | M7.4.14's pledge-influence term (a0 > 0) | M7.4.15, S4b | VNODE-539 | ledger record, wave F decisions | M7.4.15's end-to-end reward balances |
-| A `Complete` reward update produced by Haskell's own pulser, and the memory of a decoded pulser balance | M7.4.15b, S4b | VNODE-539 (part card asked) | ledger record (M7.4.15a) | M7.4.15b |
+| A `Complete` reward update produced by Haskell's own pulser, and the memory of a decoded pulser balance | M7.4.15b, S4b | VNODE-692 | ledger record (M7.4.15a) | M7.4.15b |
 | Stale references to the deleted ppm-tolerance NES test; the "Forward references (not on main yet)" list in `ledger_state.py`'s docstring | done in this S4 wave (M7.4.20/M7.4.10 integration) | none, housekeeping by decision | ledger record, wave F decisions | Done |
 | CERTS/CERT dispatch and GOVCERT (DELEG and POOL run under a test-only stand-in) | M7.4.11, S4 | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.4.11 |
-| LEDGER/MEMPOOL failure nesting; `ShelleyProtocolParams` and the legacy validators | M7.4.21, S4 (asked: confirm, or M7.4.26) | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.4.21 |
+| LEDGER/MEMPOOL failure nesting; `ShelleyProtocolParams` and the legacy validators | M7.4.21, S4 (Elder, 2026-12-25) | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.4.21 |
 | The certificate decoder (the vectors hand-encode certificates), including the decode-stage rejection of two byte-identical certificates | M7.1.9, S1 | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.1.9 |
 | The live certificate path (`ledger/delegation.py`, lenient) and the rest of `shelley_delegation.py` | M7.4.26, S4 | VNODE-513 (comment) | ledger record (M7.4.10, "Not wired") | M7.4.26 |
 | Untranscribed Imp cases: Conway DelegSpec "unregistered and reregistered DRep" (M7.4.11, M7.4.17), "Delegate vote and unregister after hardfork" (M7.4.17, M7.4.23, M7.4.15), "Transition creates the delegations" (M7.4.18); Shelley PoolSpec "owner w/o a vkey witness" (M7.4.8); "Two Pools" and Babbage PoolSpec (M7.4.15) | as named, S4 | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | Each owner module |
 | Pre-Conway DELEGS/DELPL and Shelley DELEG | DEFER-LOW | VNODE-513 (comment) | [ledger gaps](../specs/gaps/ledger.md), entry 108 | Pre-Conway validation is scheduled |
-| EPOCH-M1's other half: CERTS (`Certs.hs:219-225`) and the live verdict | M7.4.11, M7.4.26, S4 (asked: split or move) | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | Elder's call |
-| Freezing the PV 9 (bootstrap) DELEG/POOL vectors: 84 transactions agree, about 220 KB | M7.4.10, S4 (asked) | VNODE-513 (comment) | ledger record (M7.4.10, Verification) | Elder's call |
+| EPOCH-M1's CERTS half (`Certs.hs:219-225`) | M7.4.11, S4 (split, Elder 2026-12-25) | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.4.11 |
+| EPOCH-M1's live verdict | M7.4.26, S4 (split, Elder 2026-12-25) | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.4.26 |
+| Freezing the PV 9 (bootstrap) DELEG/POOL vectors | done in this S4 wave (Elder, 2026-12-25) | VNODE-513 (comment) | ledger record (M7.4.10, Verification) | Done |
+
+#### S2/S6/S7/S8
+
+Wave F (PR #259). Gap entries are under [Specifications → Gaps](../specs/gap-analysis.md).
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| Byron decoders at the node's call sites (epoch size from the Byron genesis) | M7.2.13 part b, S2 | VNODE-590 | [serialization gaps](../specs/gaps/serialization.md): "Byron block decoders need the epoch size" | can start now |
+| Byron failure texts from cardano-crypto and cborg, confirmed with the ledger oracle | M7.2.13, S2 | VNODE-590 | [serialization gaps](../specs/gaps/serialization.md): "Byron failure texts … are not verified" | with part b or a follow-up |
+| The node reads `topology.json` instead of `VIBE_PEERS`; devnet dial check | M7.2.10 part b, S2 | VNODE-588 | [networking subsystem](subsystems/networking.md#topology-file-m7210a-vnode-665) | can start now |
+| aeson's JSON syntax-error texts, for topology and genesis files (S4 consumes) | M7.2.10c, S2 | VNODE-677 | [networking gaps](../specs/gaps/networking.md): "topology file: aeson's JSON syntax error texts"; [genesis entry](../specs/gap-analysis.md) | can start now |
+| Resource tracer started by the run shell; `resource_limits.py` deleted | M7.2.11 part b, S2 | VNODE-589 | [preview sync benchmark](preview-sync-benchmark.md) | can start now |
+| RSS reported only on Linux, and none of Haskell's other fourteen resource fields | M7.2.11, S2 (kept) | VNODE-589 | [gap analysis](../specs/gap-analysis.md): "the Resources tracer reports RSS only, and nothing off Linux" | kept by decision (2026-12-24) |
+| ChainDB iterator's copy and GC branches replayed against Haskell's ChainDB model traces | M7.6.5c, S6 | VNODE-676 | [storage gaps](../specs/gaps/storage.md): "ChainDB iterators: one shared `IteratorEnv`" | can start now (6.5a, 6.5b merged) |
+| Forge block context over the pre-port ChainDB fragment (residual 1) | M7.6.9, S6 | VNODE-566 | [block production gaps](../specs/gaps/block_production.md): "the block context comes from `mkCurrentBlockContext`" | ChainDB cutover |
+| Block-fetch initiator queue without Haskell's byte budget | M7.7.10, M7.7.12, S7 | VNODE-547, VNODE-567 | [networking gaps](../specs/gaps/networking.md): "the block-fetch client runs without Haskell's initiator budget" | the fetch decision bounds bytes in flight |
+| Handshake channel left registered after the handshake | M7.7.4 part b, S7 | VNODE-460 | [networking gaps](../specs/gaps/networking.md): "the handshake channel stays registered" | M7.8.1 framework (merged) |
+| N2N V14-V16 version codec (two strict xfails in `network.toml`) | M7.7.4 part b, S7 | VNODE-460 | `tests/conformance/divergences/network.toml` | can start now |
+| Initiators start on demand, not eagerly | M7.7.3, S7 | VNODE-452 | [networking gaps](../specs/gaps/networking.md): same entry | the protocol runner |
+| Shared range queue replaced by a fetch decision | M7.7.10, M7.7.12, S7 | VNODE-547, VNODE-567 | [networking gaps](../specs/gaps/networking.md): "the block-fetch client drops a `MsgNoBlocks` range" | C2 wiring |
+| Transactions pulled over N2N tx-submission are dropped | M7.8.7b, M7.8.9, S8b | VNODE-551, VNODE-573 | [N2N gaps](../specs/gaps/miniprotocols_n2n.md): "transactions pulled over tx-submission do not reach the mempool yet" | the real writer and the `applyTx` mempool |
+| Tx-submission responder on duplex outbound connections; `TxSubmissionInitDelay` and `TxSubmissionLogicVersion` threaded through | M7.7.12, S7 | VNODE-567 | [N2N gaps](../specs/gaps/miniprotocols_n2n.md): "the tx-submission inbound waits 60 s after MsgInit" | C2 wiring |
+| `TxSubmissionLogicV2` (a V2 config runs V1) | M7.7.11, S7 | VNODE-557 | [N2N gaps](../specs/gaps/miniprotocols_n2n.md): same entry | after M7.7.12 |
+| Interim `WireGenTx`/`WireGenTxId` (envelope and TxId only) | M7.1.13, S1 | VNODE-543 | [N2N gaps](../specs/gaps/miniprotocols_n2n.md): "decoded only as far as their envelope and TxId" | the GenTx codecs |
+| NET-18 packet capture, NET-19 `vibe.json` recapture | M7.7.6, S7 | VNODE-474 | [N2N gaps](../specs/gaps/miniprotocols_n2n.md) | a devnet run under the lock |
+| New chain-sync client wired in; strict Shelley-era header decoders registered in production | M7.7.12, S7 | VNODE-567 | [networking gaps](../specs/gaps/networking.md): "the m7.7.8 chain-sync client is not yet the node's client" | C2 wiring |
+| Chain-sync header validation and invalid-block checks | M7.7.13, S7 | VNODE-574 | [networking gaps](../specs/gaps/networking.md): same entry | before M7.7.12 |
+| Devnet checks: chain-sync client (m7.7.8), block-fetch drops (7.4a), tx-submission (7.6a), N2C listener (8.1b), forge block context (8.5b) | lanes S7, S8a, S8b | VNODE-496, VNODE-671, VNODE-672, VNODE-668, VNODE-579 | the gap entries above; `docs/status/m7.7.8.toml` | a devnet run under the lock |
+| LSQ tags 25, 26, 27, 31, 39 (M7.1.9 arguments) | M7.8.6c, S8a | VNODE-675 | [N2C gaps](../specs/gaps/miniprotocols_n2c.md), [N2C subsystem](subsystems/miniprotocols-n2c.md) | M7.1.9 (VNODE-514) |
+| LSQ tags 6 and 15 (`Addr`, `TxIn` elements; two strict xfails in `n2c.toml`) | M7.1.4b, S1 | VNODE-492 | [N2C subsystem](subsystems/miniprotocols-n2c.md) | m7.1.4b |
+| LSQ server over a read-only forker, and the `DebugLedgerConfig` result | M7.8.12 part b, S8a | VNODE-546 | [N2C subsystem](subsystems/miniprotocols-n2c.md#localstatequery-result-codecs-m7812a) | the ChainDB forker |
+| `Result_Byron` and the minimal `ByronGetUpdateInterfaceState` | M7.4.27, S4 (DEFER-LOW) | VNODE-584 | [N2C subsystem](subsystems/miniprotocols-n2c.md#localstatequery-result-codecs-m7812a) | Byron ledger |
+| `serialise` and sop-extras vendored read-only, so the transcribed texts are checked | M7.0.1 follow-up, S0 | VNODE-437 | [N2C gaps](../specs/gaps/miniprotocols_n2c.md): "the LocalStateQuery `result` is `any`" | can start now |
+| Mempool hard timeout judged after validation | M7.8.7, S8b (kept) | VNODE-551 | [mempool gaps](../specs/gaps/mempool.md): "the hard timeout is checked after validation" | kept by decision (2026-12-24) |
+| Mempool state and FIFO locks have an unmasked window; the forker is synchronous | M7.8.7b, S8b | VNODE-551 | [mempool gaps](../specs/gaps/mempool.md) | the node wiring |
+| Forge at a Byron tip in the forge slot (residual 2) | M7.4.27, S4 (DEFER-LOW) | VNODE-584 | [block production gaps](../specs/gaps/block_production.md) | Byron ledger |
 
 ---
 

@@ -42,6 +42,7 @@ from vibe.cardano.crypto.kes import (
     kes_verify,
 )
 from vibe.cardano.crypto.vrf import VRF_OUTPUT_SIZE, VRF_PROOF_SIZE, CertifiedVRF
+from vibe.cardano.forge.api import BlockContext
 from vibe.cardano.forge.block import (
     DEFAULT_PROTOCOL_VERSION,
     ForgedBlock,
@@ -49,6 +50,7 @@ from vibe.cardano.forge.block import (
     _build_header_body,
     forge_block,
 )
+from vibe.cardano.network.block import ORIGIN, Point
 from vibe.cardano.protocol.praos.header import OCert
 
 # ---------------------------------------------------------------------------
@@ -85,8 +87,7 @@ def _sample_tx(size: int = 100) -> bytes:
 
 def _forge_helper(
     slot: int = 1000,
-    prev_block_number: int = 41,
-    prev_header_hash: bytes | None = b"\xaa" * 32,
+    block_context: BlockContext = BlockContext(42, Point(999, b"\xaa" * 32)),
     mempool_txs: list[bytes] | None = None,
     kes_depth: int = 2,
     kes_period: int = 0,
@@ -98,8 +99,7 @@ def _forge_helper(
     return forge_block(
         slot=slot,
         is_leader=_is_leader(),
-        prev_block_number=prev_block_number,
-        prev_header_hash=prev_header_hash,
+        block_context=block_context,
         mempool_txs=mempool_txs or [],
         kes_sk=kes_sk,
         kes_period=kes_period,
@@ -303,8 +303,7 @@ class TestKesIntegration:
         result = forge_block(
             slot=1000,
             is_leader=_is_leader(),
-            prev_block_number=0,
-            prev_header_hash=None,
+            block_context=BlockContext(0, ORIGIN),
             mempool_txs=[],
             kes_sk=kes_sk,
             kes_period=0,
@@ -333,8 +332,7 @@ class TestKesIntegration:
         result = forge_block(
             slot=1000,
             is_leader=_is_leader(),
-            prev_block_number=0,
-            prev_header_hash=None,
+            block_context=BlockContext(0, ORIGIN),
             mempool_txs=[],
             kes_sk=kes_sk,
             kes_period=1,
@@ -364,8 +362,7 @@ class TestKesIntegration:
         result = forge_block(
             slot=1000,
             is_leader=_is_leader(),
-            prev_block_number=0,
-            prev_header_hash=None,
+            block_context=BlockContext(0, ORIGIN),
             mempool_txs=[],
             kes_sk=kes_sk,
             kes_period=last_period,
@@ -426,7 +423,7 @@ class TestEmptyVsNonEmpty:
 
 
 class TestPrevHashChaining:
-    """Sequential blocks chain via prev_header_hash."""
+    """Sequential blocks chain via the context's previous point."""
 
     def test_chain_of_three_blocks(self) -> None:
         """Three blocks chain correctly: block2.prev = hash(block1.header).
@@ -435,20 +432,18 @@ class TestPrevHashChaining:
         block's header, forming the blockchain.
         """
         # Block 1: genesis (no prev_hash).
-        b1 = _forge_helper(slot=100, prev_block_number=0, prev_header_hash=None)
+        b1 = _forge_helper(slot=100, block_context=BlockContext(0, ORIGIN))
 
         # Block 2: prev = block1's header hash.
         b2 = _forge_helper(
             slot=200,
-            prev_block_number=b1.block.block_number,
-            prev_header_hash=b1.block.block_hash,
+            block_context=BlockContext(1, Point(b1.block.slot, b1.block.block_hash)),
         )
 
         # Block 3: prev = block2's header hash.
         b3 = _forge_helper(
             slot=300,
-            prev_block_number=b2.block.block_number,
-            prev_header_hash=b2.block.block_hash,
+            block_context=BlockContext(2, Point(b2.block.slot, b2.block.block_hash)),
         )
 
         # Verify chain.
@@ -606,8 +601,7 @@ class TestDeterminism:
         r1 = forge_block(
             slot=500,
             is_leader=_is_leader(),
-            prev_block_number=10,
-            prev_header_hash=prev_hash,
+            block_context=BlockContext(11, Point(0, prev_hash)),
             mempool_txs=txs,
             kes_sk=kes_sk,
             kes_period=0,
@@ -619,8 +613,7 @@ class TestDeterminism:
         r2 = forge_block(
             slot=500,
             is_leader=_is_leader(),
-            prev_block_number=10,
-            prev_header_hash=prev_hash,
+            block_context=BlockContext(11, Point(0, prev_hash)),
             mempool_txs=txs,
             kes_sk=kes_sk,
             kes_period=0,
@@ -712,37 +705,3 @@ class TestForgedSlot:
         assert result.block.slot == 7777
         header_body = cbor2.loads(result.block.header_cbor)[0]
         assert header_body[1] == 7777
-
-
-# ---------------------------------------------------------------------------
-# 14. Block number edge case: block 1 after genesis
-# ---------------------------------------------------------------------------
-
-
-class TestBlockNumberEdgeCases:
-    """Block numbering edge cases."""
-
-    def test_first_block_after_genesis(self) -> None:
-        """The first block after genesis is block 0: mkCurrentBlockContext
-        gives ``expectedFirstBlockNo`` (BlockNo 0, HeaderValidation.hs:312-313)
-        for an empty chain anchored at genesis (NodeKernel/Forge.hs:212-215).
-        It used to be numbered 1, which Haskell's header validation rejects.
-        """
-        result = _forge_helper(prev_block_number=0, prev_header_hash=None)
-        assert result.block.block_number == 0
-        header_body = cbor2.loads(result.block.header_cbor)[0]
-        assert header_body[0] == 0
-
-    def test_block_after_block_zero_is_block_one(self) -> None:
-        first = _forge_helper(prev_block_number=0, prev_header_hash=None)
-        second = _forge_helper(
-            slot=first.block.slot + 1,
-            prev_block_number=first.block.block_number,
-            prev_header_hash=first.block.block_hash,
-        )
-        assert second.block.block_number == 1
-
-    def test_large_block_number(self) -> None:
-        """Large block numbers are handled correctly."""
-        result = _forge_helper(prev_block_number=10_000_000)
-        assert result.block.block_number == 10_000_001

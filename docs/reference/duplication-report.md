@@ -146,7 +146,6 @@ These modules are not yet wired into production code but have their own tests an
 
 | File | Purpose |
 |------|---------|
-| `node/memory_tracker.py` | RSS monitoring and leak detection (M6.5/M6.6) |
 | `node/resource_limits.py` | FD/memory limit enforcement (M6.5/M6.6) |
 | `node/logging_config.py` | Structured JSON logging (M6.5/M6.6) |
 | `node/metrics.py` | Prometheus-style metrics (M6.5/M6.6) |

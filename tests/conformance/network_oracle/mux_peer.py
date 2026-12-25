@@ -244,6 +244,27 @@ SCRIPTS: tuple[Script, ...] = (
         'SDUDecodeError "short SDU" (Codec.hs:75-83)',
     ),
     Script(
+        "peer-sharing-not-negotiated",
+        # MsgShareRequest [0, 10] (peer-sharing.cddl) after proposing
+        # PeerSharingDisabled: the agreed peerSharing is Disabled
+        # (PeerSharingDisabled <> _, PeerSharing.hs:29-33), so protocol 10 is
+        # not in the connection's bundle (cardano-diffusion NodeToNode.hs:325-333).
+        ((PEER_SHARING, cbor([0, 10]), True),),
+        True,
+        "UnknownMiniProtocol 10: peer sharing not agreed (NodeToNode.hs:325-333, Ingress.hs:130)",
+    ),
+    Script(
+        "initiator-only-reverse-direction",
+        # MsgKeepAliveResponse [1, 7] with the responder bit set, on a
+        # connection that agreed InitiatorOnlyDiffusionMode: the inbound side
+        # of a Unidirectional connection registers only ResponderDirection
+        # (framework Mux.hs:319-327; ntnDataFlow, NodeToNode.hs:606-610), so
+        # the initiator direction of keep-alive is unused.
+        ((KEEP_ALIVE, cbor([1, 7]), False),),
+        True,
+        "InitiatorOnly 8: no initiator direction on an initiator-only connection (Ingress.hs:131-132)",
+    ),
+    Script(
         "keep-alive-ping",
         # MsgKeepAlive [0, cookie] (keep-alive.cddl): a valid message.
         ((KEEP_ALIVE, cbor([0, 7]), True),),

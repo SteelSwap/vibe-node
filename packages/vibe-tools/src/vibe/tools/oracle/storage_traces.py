@@ -30,7 +30,10 @@ each, and summarises their coverage.
 Pass 2, the LedgerDB V2 state-machine traces under
 ``tests/conformance/vectors/storage/ledgerdb-v2/`` (and
 ``ledgerdb-v2-invalid/``), is :mod:`vibe.tools.oracle.ledgerdb_v2_traces`;
-:func:`main` writes both passes from the same pinned image.
+:func:`main` writes both passes from the same pinned image. Pass 3, the
+ChainDB state-machine traces under ``tests/conformance/vectors/storage/chaindb-sm/``
+(m7.6.5b), comes from its own image and is
+:mod:`vibe.tools.oracle.chaindb_sm_traces`; ``--only chaindb-sm`` runs it.
 
 The replay against vibe's ``storage/chain_db/paths.py`` belongs to the
 consumer (PR #214, module 6.2). The offline loader test
@@ -566,10 +569,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--image", default=DEFAULT_IMAGE)
     p.add_argument(
         "--only",
-        choices=("paths", "ledgerdb-v2"),
-        help="one pass only (default: both)",
+        choices=("paths", "ledgerdb-v2", "chaindb-sm"),
+        help="one pass only (default: paths and ledgerdb-v2; chaindb-sm has its own image)",
     )
     args = p.parse_args(argv)
+    if args.only == "chaindb-sm":
+        from vibe.tools.oracle import chaindb_sm_traces
+
+        sm_args = ["--check"] if args.check else []
+        if args.image != DEFAULT_IMAGE:
+            sm_args += ["--image", args.image]
+        return chaindb_sm_traces.main(sm_args)
 
     iid = image_id(args.image)
     if iid is None:

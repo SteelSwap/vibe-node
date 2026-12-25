@@ -115,10 +115,14 @@ def test_chain_hash_round_trip_and_canonical_bytes(h):
 @pytest.mark.property
 @given(st.lists(POINTS, max_size=20), TIPS)
 def test_chainsync_message_codec_agrees_with_point_and_tip_codecs(points, tip):
-    """The chain-sync message encoder embeds exactly ``encodePoint``/``encodeTip``."""
+    """The chain-sync message encoder embeds exactly ``encodePoint``/``encodeTip``.
+
+    The point list is ``encodeList``: ``[]`` when empty, else an indefinite
+    array (ChainSync/Codec.hs:124-125, 204-207).
+    """
     body = b"".join(nb.encode_point(p) for p in points)
-    head = bytes([0x80 + len(points)]) if len(points) < 24 else bytes([0x98, len(points)])
-    assert chainsync.encode_find_intersect(points) == b"\x82\x04" + head + body
+    points_bytes = b"\x80" if not points else b"\x9f" + body + b"\xff"
+    assert chainsync.encode_find_intersect(points) == b"\x82\x04" + points_bytes
     assert chainsync.encode_intersect_not_found(tip) == b"\x82\x06" + nb.encode_tip(tip)
 
 
@@ -366,8 +370,15 @@ def test_chainsync_messages_satisfy_the_cddl(points, point, tip):
 
     def find_intersect(d: CborReader) -> None:
         assert d.decode_list_len() == 2 and d.decode_word() == 4
-        for _ in range(d.decode_list_len()):  # points = [ *point ], definite
-            _valid_point(d)
+        # points = [ *point ]; encodeList writes it definite when empty and
+        # indefinite otherwise (ChainSync/Codec.hs:124-125, 204-207)
+        n = d.decode_list_len_or_indef()
+        if n is None:
+            assert points
+            while not d.decode_break_or():
+                _valid_point(d)
+        else:
+            assert n == 0 and not points
 
     def point_tip(tag: int):
         def check(d: CborReader) -> None:

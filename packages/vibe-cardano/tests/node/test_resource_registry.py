@@ -23,6 +23,7 @@ with status 0 (TopLevel.hs:158-160).
 
 from __future__ import annotations
 
+import contextlib
 import random
 import subprocess
 import sys
@@ -591,6 +592,65 @@ def test_reentrant_masked_lock() -> None:
     assert not lock.locked()
 
 
+@pytest.mark.parametrize("reentrant", [False, True])
+def test_a_masked_lock_in_an_exit_stack_is_refused_before_it_is_taken(reentrant: bool) -> None:
+    """``ExitStack.enter_context`` refuses a ``MaskedLock`` and leaves it free.
+
+    ``enter_context`` looks ``__exit__`` up on the class and calls ``__enter__``
+    before it calls that. With ``__exit__`` a property, the class lookup gave the
+    property object: the lock was taken, and the exit then failed with a
+    ``TypeError`` and left it held. The class lookup now raises
+    ``AttributeError``, which ``enter_context`` turns into its "does not support
+    the context manager protocol" ``TypeError`` before ``__enter__`` runs.
+    """
+    lock = MaskedLock(reentrant=reentrant)
+    with (
+        pytest.raises(TypeError, match="context manager protocol"),
+        contextlib.ExitStack() as stack,
+    ):
+        stack.enter_context(lock)
+    assert not lock.locked()
+    with lock:  # the with statement looks __exit__ up on the instance: unaffected
+        assert lock.locked()
+    assert not lock.locked()
+
+
+def test_masked_lock_probes() -> None:
+    """``try_acquire`` (``tryTakeMVar``), ``release`` and the re-entrant probes.
+
+    ``owned``, ``held`` and ``release_to`` exist for re-entrant locks only (a
+    plain lock has no owner); ``try_acquire`` never waits and, like
+    ``tryTakeMVar``, is not masked, so its caller restores the count itself.
+    """
+    lock = MaskedLock(reentrant=True)
+    assert not lock.owned() and lock.held() == 0
+    assert lock.try_acquire() and lock.try_acquire()
+    assert lock.owned() and lock.held() == 2
+    seen: list[tuple[bool, bool, int]] = []
+
+    def other() -> None:
+        seen.append((lock.try_acquire(), lock.owned(), lock.held()))
+
+    t = threading.Thread(target=other)
+    t.start()
+    t.join()
+    assert seen == [(False, False, 0)], "another thread took or saw itself owning a held lock"
+    with lock:
+        assert lock.held() == 3
+        lock.release_to(1)  # released twice, kept once (the with's own hold)
+        assert lock.held() == 1 and lock.owned()
+    assert not lock.locked() and lock.held() == 0
+
+    plain = MaskedLock()
+    assert plain.try_acquire()
+    assert not plain.try_acquire(), "a plain lock was taken twice"
+    plain.release()
+    assert not plain.locked()
+    for probe in (plain.owned, plain.held, lambda: plain.release_to(0)):
+        with pytest.raises(TypeError, match="reentrant=True"):
+            probe()
+
+
 _REGISTRY_STRESS_PROGRAM = """
     import os, random, sys, threading, time
     from vibe.core.resource_registry import ExceptionInLinkedThread, with_registry
@@ -651,6 +711,115 @@ def test_registry_lock_survives_a_linked_failure_at_any_point(seed: int) -> None
     assert "ExceptionInLinkedThread 'crasher' ZeroDivisionError('boom')" in result.stderr
     worst = float(result.stderr.split("WORST ")[1].split()[0])
     assert worst < EXIT_BOUND_S
+
+
+_ALLOCATE_LEAK_PROGRAM = """
+    import os, random, sys, threading, time
+    from vibe.core.resource_registry import ExceptionInLinkedThread, with_registry
+
+    rng = random.Random({seed})
+    live = set()  # resources made and not yet freed
+    serial = [0]
+
+    def watchdog(deadline):
+        while time.monotonic() < deadline[0]:
+            time.sleep(0.05)
+        print("HUNG", file=sys.stderr, flush=True)
+        os._exit(3)
+
+    deadline = [time.monotonic() + 60]
+    threading.Thread(target=watchdog, args=(deadline,), daemon=True).start()
+
+    def crash(delay):
+        time.sleep(delay)
+        raise ZeroDivisionError("boom")
+
+    def make(_rid):
+        serial[0] += 1
+        r = serial[0]
+        live.add(r)  # made: from here on only its free may drop it
+        for _ in range(200):  # bytecodes: a throw can land in here, unmasked
+            pass
+        return r
+
+    leaked = 0
+    for run in range({runs}):
+        deadline[0] = time.monotonic() + 5
+        try:
+            with with_registry() as registry:
+                registry.fork_linked_thread("crasher", lambda d=rng.uniform(0, 0.004): crash(d))
+                while True:
+                    registry.allocate(make, live.discard)
+        except ExceptionInLinkedThread:
+            pass
+        leaked += len(live)
+        live.clear()
+    deadline[0] = time.monotonic() + 5
+    print(f"LEAKED {{leaked}}", flush=True)
+"""
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_allocate_never_leaks_a_resource_under_a_linked_failure(seed: int) -> None:
+    """``allocateEither`` runs ``alloc`` and the registration under ``mask_`` (RR:1109-1153).
+
+    The owner allocates in a tight loop while a linked thread fails at a
+    random moment; 150 runs per seed. A throw cannot land inside ``alloc`` or
+    between ``alloc`` and the registration, so every resource made is
+    registered and freed when the registry closes: none leaks. Unmasked
+    (before m7.8.16b part c), the failure could land after the resource was
+    made and before it was registered, and nothing would ever free it.
+    """
+    result = _run(_ALLOCATE_LEAK_PROGRAM.format(seed=seed, runs=150))
+    assert "HUNG" not in result.stderr, result.stderr
+    assert result.stdout.strip() == "LEAKED 0", (result.stdout, result.stderr)
+
+
+_THROW_DURING_ALLOC_PROGRAM = """
+    import threading, time
+    from vibe.core.resource_registry import _throw_to, with_registry
+
+    class Stop(BaseException):
+        pass
+
+    me = threading.get_ident()
+    inside, thrown = threading.Event(), threading.Event()
+    freed = []
+
+    def alloc(_rid):
+        inside.set()
+        assert thrown.wait(5)  # the throw is pending while alloc runs
+        time.sleep(0.05)
+        return "res"
+
+    def thrower():
+        inside.wait()
+        _throw_to(me, Stop())
+        thrown.set()
+
+    threading.Thread(target=thrower, daemon=True).start()
+    with with_registry() as registry:
+        try:
+            registry.allocate(alloc, freed.append)
+            print("NOT-DELIVERED", flush=True)
+        except Stop:
+            print("DELIVERED", len(registry._resources), flush=True)
+    print("FREED", freed, flush=True)
+"""
+
+
+def test_a_throw_during_alloc_lands_once_the_resource_is_registered() -> None:
+    """``mask_`` around ``alloc`` and the registration (RR:1127): the throw waits for both.
+
+    The throw arrives while ``alloc`` runs. It lands as ``allocate``
+    returns, with the resource already registered, so closing the registry
+    frees it; nothing is made and lost.
+    """
+    result = _run(_THROW_DURING_ALLOC_PROGRAM)
+    assert result.stdout.split("\n")[:2] == ["DELIVERED 1", "FREED ['res']"], (
+        result.stdout,
+        result.stderr,
+    )
 
 
 _SWALLOWED_THROW_PROGRAM = """

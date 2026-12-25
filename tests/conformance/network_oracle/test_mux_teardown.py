@@ -5,7 +5,12 @@ the connection. What Haskell must do is read off its mux
 (ouroboros-network f4bf3dd0, network-mux/src/Network/Mux/):
 
 * an SDU for a mini-protocol the connection does not run is
-  ``UnknownMiniProtocol`` (Ingress.hs:130);
+  ``UnknownMiniProtocol`` (Ingress.hs:130), and peer sharing (10) is not run
+  unless the handshake agreed ``PeerSharingEnabled``
+  (cardano-diffusion NodeToNode.hs:325-333);
+* an SDU for a direction the connection does not run is ``InitiatorOnly``
+  (Ingress.hs:131-132): an initiator-only connection runs only the
+  responder direction on the inbound side (framework Mux.hs:319-327);
 * an SDU that takes a mini-protocol's ingress queue past its
   ``maximumIngressQueue`` is ``IngressQueueOverRun`` (Ingress.hs:146-161);
   keep-alive's budget is 1,416 bytes (cardano-diffusion NodeToNode.hs:497-500),
@@ -75,12 +80,12 @@ async def test_live_haskell_matches_the_source(haskell_n2n_target, script) -> No
 
 
 async def test_a_vibe_mux_with_the_haskell_keep_alive_budget_tears_down_on_the_flood() -> None:
-    """The flood script against a vibe mux given Haskell's keep-alive budget.
+    """The flood script against a bare vibe mux given Haskell's keep-alive budget.
 
-    vibe-node's own listener sets no ingress budgets yet (M7.7.4 builds the
-    nodeToNodeProtocols table); this target gives keep-alive Haskell's 1,416
-    bytes and shows the mux then fails with IngressQueueOverRun and closes the
-    connection, as Haskell's does.
+    vibe-node's own listener registers the budgets of the nodeToNodeProtocols
+    table (M7.7.4, ``vibe.cardano.network.node_to_node``); this target isolates
+    the mux: given keep-alive's 1,416 bytes, it fails with IngressQueueOverRun
+    and closes the connection, as Haskell's does.
     """
     from vibe.cardano.network.handshake.codec import PeerSharing
     from vibe.cardano.network.handshake_protocol import run_handshake_server
