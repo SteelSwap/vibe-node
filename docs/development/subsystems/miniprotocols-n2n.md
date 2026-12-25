@@ -507,6 +507,67 @@ devnet checks are `tests/conformance/test_chainsync_client_devnet_vectors.py`,
 fed by `tests/conformance/network_oracle/capture_chainsync_client.py`. They
 skip until a run captures their vectors.
 
+## Block-fetch decision (m7.7.10, VNODE-547)
+
+The decision of which blocks to request from which peer is a pure port of
+the Praos branch of ouroboros-network `Ouroboros.Network.BlockFetch.Decision`
+and `BlockFetch.DeltaQ` (pin f4bf3dd0, the 2.1.1.0 that cardano-node 11.2.4
+links). Nothing calls it yet. The loop that calls it every 10 ms
+(`fetchLogicIterations`) and the wiring into the node are m7.7.12.
+
+| vibe module | Haskell |
+|---|---|
+| `network/blockfetch_decision.py` | `fetchDecisions` and its stages (`Decision.hs:251-1186`), `FetchDecline`, `FetchDecisionPolicy`; `comparePeerGSV`, `comparePeerGSV'`, `calculatePeerFetchInFlightLimits`, `estimateResponseDeadlineProbability`, `estimateExpectedResponseDuration` (`DeltaQ.hs`); `defaultBlockFetchConfiguration` (cardano-diffusion `Configuration.hs:89-99`) |
+| `network/blockfetch_client_state.py` | the pure records of `BlockFetch.ClientState`: `PeerFetchStatus`, `IsIdle`, `PeerFetchInFlight`, `PeerFetchInFlightLimits`, `FetchRequest` |
+| `network/blockfetch/consensus_interface.py` | `readChainComparison` (`PraosChainComparison`), `readFetchModeDefault` and `mkReadFetchMode`, `LedgerStateJudgement`, `requiresBootstrapPeers` |
+| `consensus/util/anchored_fragment.py` | `compareAnchoredFragments`, `preferAnchoredCandidate` (consensus `Util/AnchoredFragment.hs`) |
+
+```mermaid
+flowchart TD
+    A["candidate chain per peer"] --> B{"plausibleCandidateChain?<br/>(intersects and preferAnchoredCandidate says switch)"}
+    B -- no --> X1["ChainNotPlausible"]
+    B -- yes --> C{"chainForkSuffix:<br/>intersects our fragment?"}
+    C -- no --> X2["ChainIntersectionTooDeep"]
+    C -- yes --> D{"blocks not yet fetched<br/>(filterWithMaxSlotNo)"}
+    D -- none --> X3["AlreadyFetched"]
+    D -- some --> E{"not in flight with this peer"}
+    E -- none --> X4["InFlightThisPeer"]
+    E -- some --> F["prioritisePeerChains<br/>deadline: GSV, then (band, chain) desc, then interleave peers per head<br/>bulk sync: GSV, then (chain, expected duration)"]
+    F --> G{"bulk sync only:<br/>not in flight with other live peers"}
+    G -- none --> X5["InFlightOtherPeer"]
+    G -- some --> H["fetchRequestDecisions, in priority order:<br/>status, request limit, byte watermarks, busy, concurrency"]
+    H --> I["FetchRequest: one fragment per request,<br/>up to the request and byte limits"]
+```
+
+- **Order matters, so the sorts are GHC's.** `comparePeerGSV` treats two
+  peers whose G is within 5% as tied and breaks the tie with
+  `hashWithSalt salt peer`, so it is not transitive. The decision sorts with
+  GHC base's `sortBy` merge sort, step for step, and groups and transposes as
+  `Data.List` does, so the same peers come out in the same order.
+- **Numbers are Haskell's.** Times are `DiffTime` (`Pico`) held as integer
+  picoseconds, with `Pico`'s flooring `*` and `/`. Byte counts are
+  `SizeInBytes`, a `Word32`, so sums wrap modulo 2^32. The salt hash is
+  hashable 1.5.1.0's `Int` instance (`hashInt`, `mixHash`).
+- **Policy.** One peer at a time in both Praos modes, 100 requests in flight
+  per peer (`blockFetchPipeliningMax`), the byte watermarks from
+  `calculatePeerFetchInFlightLimits` (at least 192 KiB and 384 KiB). The
+  fetch mode is deadline while the chain is fewer than 1000 slots behind the
+  wall clock and bootstrap peers are not required, and bulk sync otherwise.
+- **Not ported.** The Genesis decision (`Decision/Genesis.hs`), which
+  11.2.4's Praos mode never calls, and the Peras branches of the fragment
+  comparisons, which an empty Peras weight snapshot never takes.
+
+Tests: `packages/vibe-cardano/tests/network/test_blockfetch_decision.py`
+(`prop_comparePeerGSV` and `prop_comparePeerGSVEq` with Haskell's
+`PeerGSVT` generator, every guard of `fetchRequestDecision`, the stage
+filters, `readFetchModeDefault` and the fragment comparisons) and
+`tests/conformance/network/test_fetch_decision_vectors.py`. The second
+replays 720 decision inputs through Haskell's own `fetchDecisions` and
+each stage, run by the `fetch-decision-traces` image
+(`infra/ledger-oracle/fetch-decision-traces/`). Every stage, every decline
+and every helper agree. The live check, the same decisions on a devnet with
+two Haskell nodes, comes with m7.7.12.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 
