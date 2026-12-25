@@ -289,6 +289,35 @@ def test_forge_loop_sigma_is_the_snapshots(pinfo: ProtocolInfo, haskell: Any) ->
             assert sigma == hpd.un_pool_distr[pool].individual_pool_stake == Fraction(1, 3)
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "held off (milestones S1/S3/S5, M7.3.16 table): from epoch 2 the epoch-boundary hook "
+        "reads the legacy stake copy, which an empty-DB start never seeds, so the PoolDistr is "
+        "empty; owners M7.4.23a, M7.4.15b, M7.4.25 / M7.6.9 (VNODE-566)"
+    ),
+)
+def test_forge_sigma_from_epoch_2_of_a_genesis_start(pinfo: ProtocolInfo, haskell: Any) -> None:
+    """At slot 1349 (epoch 2) a genesis-started kernel's sigma is Haskell's ``nesPd``: 1/3 each.
+
+    The kernel is fed ``pInfoInitLedger`` as ``run.py`` does on an empty database,
+    then the epoch-boundary hook runs at the starts of epochs 1 and 2 as
+    ``apply_adopted_block`` runs it, on the legacy stake copy the empty-DB path
+    leaves as it is. Nothing was spent before slot 1349 (the UTxO tables are equal),
+    so Haskell's epoch-2 ``nesPd`` is the genesis stake.
+    """
+    import asyncio
+
+    kernel = NodeKernel(chain_db=None)
+    kernel.set_ext_ledger_state(pinfo.pinfo_config.ledger, pinfo.pinfo_init_ledger)
+    asyncio.run(kernel.rotate_snapshots(1))
+    asyncio.run(kernel.rotate_snapshots(2))
+    hpd = _current(haskell).shelley_ledger_state.nes_pd
+    view = kernel.ledger_view(1349)
+    for pool, ips in hpd.un_pool_distr.items():
+        assert leader_sigma(view, pool) == ips.individual_pool_stake == Fraction(1, 3)
+
+
 # ---------------------------------------------------------------------------
 # (3) the direct oracle check
 # ---------------------------------------------------------------------------
