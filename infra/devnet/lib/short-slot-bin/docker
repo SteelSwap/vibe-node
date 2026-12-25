@@ -502,11 +502,15 @@ create_named() {
 # 2026-12-24); bind mounts (a source with a / or starting with .) and
 # anonymous volumes (no source) are not named volumes. Scanned through every
 # argument, the container's command included, so it errs on refusing; in a
-# cluster of short options (-itv NAME:PATH) d, i, P, q and t take no value,
-# and the first letter that takes one (v among them) takes the rest. docker
-# compose run's -v/--volume go through it too (VOL_WHAT="compose run"):
-# docker makes such a volume without compose's project label, so the label
-# sweep would miss it as well (follow-ups part 4, last item).
+# cluster of short options (-itv NAME:PATH) d, i, P, q, t and T take no
+# value (T is compose run's --no-TTY; docker run has no -T, so it refuses
+# that cluster itself), and the first letter that takes one (v among them)
+# takes the rest. docker compose run's -v/--volume go through it too
+# (VOL_WHAT="compose run"): docker makes such a volume without compose's
+# project label, so the label sweep would miss it as well (follow-ups part
+# 4, last item; adversarial review: -Tv NAME:PATH hid the volume). A
+# compose file's volume key is not a volume's name there: the refusal says
+# to give the full name, <project>_<key>.
 run_volumes() {
     local a want="" rest c
     NEWBAD=""
@@ -530,16 +534,20 @@ run_volumes() {
                             if [ -z "$rest" ]; then want=--volume; else vol_arg --volume "${rest#=}"; fi
                             break
                             ;;
-                        [diPqt]) [ "${rest:0:1}" != "=" ] || break ;;
+                        [diPqtT]) [ "${rest:0:1}" != "=" ] || break ;;
                         *) break ;;
                     esac
                 done
                 ;;
         esac
     done
-    [ -z "$NEWBAD" ] || stop "docker ${VOL_WHAT:-run/create}: ${NEWBAD#, } does not exist, so docker would create it" \
+    [ -n "$NEWBAD" ] || return 0
+    local key=""
+    [ -z "${VOL_WHAT:-}" ] \
+        || key="; a compose file's volume key is not a volume's name here: give its full name, ${project}_<key>"
+    stop "docker ${VOL_WHAT:-run/create}: ${NEWBAD#, } does not exist, so docker would create it" \
         "under a name the teardown's sweep does not remove: a new volume's name starts with $project- or" \
-        "${project}_ (an existing volume, a bind mount and an anonymous volume are not affected)."
+        "${project}_ (an existing volume, a bind mount and an anonymous volume are not affected)$key."
 }
 # vol_arg FLAG SPEC: the named volume of one -v/--volume or --mount, checked.
 vol_arg() {
@@ -893,7 +901,14 @@ case "$sub" in
                 esac
             done
         fi
-        if [ "$sub" = run ]; then VOL_WHAT="compose run" run_volumes "$@"; fi
+        # compose run -l/--label adds or overrides a label of its one-off: it
+        # keeps the run's own project, as docker run's --label must, or the
+        # one-off would be another project's to that project's label sweep
+        # (adversarial review of the last item).
+        if [ "$sub" = run ]; then
+            own_label "compose run" "$@"
+            VOL_WHAT="compose run" run_volumes "$@"
+        fi
         services="$(positionals "$@")"
         [ "$sub" != run ] || services="$(echo "$services" | head -1)"
         # shellcheck disable=SC2086

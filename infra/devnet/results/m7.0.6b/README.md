@@ -490,3 +490,28 @@ What it shows:
 4. **Nothing was left behind**: no `vibe-dev*` container, volume or network
    and no `free-*` object after the three runs, and both slots' `HOLDER`
    and `QUEUE` files empty.
+
+## Follow-ups part 4, last item: adversarial review
+
+The review tried to make the label sweep remove another run's object and
+to make it miss one of the run's own. The sweep held: docker's label filter
+matches the key exactly, the value is compared whole as JSON, containers and
+networks go by full ID, and no run's project is `<other project>-<suffix>`
+(a project ends in `-<YYYYMMDD>t<HHMMSS>-<4 hex>`, and a session name is at
+most 16 characters, so no session and run ID can spell another project's
+run ID and a dash). It found three holes in the wrapper's `compose run`
+checks, each closed with Docker-free tests that failed first
+(`tests/conformance/devnet_lock/test_label_sweep.py`, 8 of the new cases
+against the previous wrapper), and no live run was needed (the label
+sweep's own live check is above):
+
+1. `compose run -Tv NAME:PATH`: `-T` (`--no-TTY`) takes no value, but the
+   wrapper read it as taking the rest of the cluster, so a new unprefixed
+   volume passed. `T` now takes no value in a cluster.
+2. `compose run -l com.docker.compose.project=OTHER`: compose's `-l` adds or
+   overrides a label of the one-off, and the wrapper did not check it, so a
+   one-off could be another project's to that project's label sweep. It is
+   now held to the run's own project, as `docker run --label` is.
+3. `compose run -v KEY:PATH` with a compose file's volume key: refused as a
+   new volume called `KEY`, with no hint. The refusal now says to give the
+   full name, `<project>_<key>`.

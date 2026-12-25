@@ -323,3 +323,56 @@ def test_compose_run_with_a_prefixed_existing_bind_or_anonymous_volume_passes(
     host.add_object("volumes", "kept", "vibe-devnet-other")
     r = shim(host, *COMPOSE, *opts, "devnet-init", "true")
     assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("opts", [["-Tv", "free:/x"], ["-Tdv", "free:/x"], ["-Tv=free:/x"]])
+def test_compose_run_s_no_tty_flag_in_a_cluster_does_not_hide_a_volume(
+    host: Host, opts: list[str]
+):
+    """Adversarial review: ``-T`` (``--no-TTY``) is one of compose run's
+    flags without a value, so ``-Tv NAME:PATH`` is ``-T -v NAME:PATH``; the
+    wrapper read the ``T`` as taking the rest and let the volume through.
+    """
+    r = shim(host, *COMPOSE, *opts, "devnet-init", "true")
+    assert r.returncode == 3, (r.stdout, r.stderr)
+    assert "volume free does not exist" in r.stderr, r.stderr
+    assert [c for c in host.calls() if c[:1] == ["compose"] and "run" in c] == []
+
+
+@pytest.mark.parametrize(
+    "opts",
+    [
+        ["-l", f"{LABEL}=vibe-devnet-other"],
+        ["--label", f"{LABEL}=vibe-devnet-other"],
+        [f"--label={LABEL}=vibe-devnet-other"],
+        ["-l", f"{LABEL}={OWN}x"],
+    ],
+)
+def test_compose_run_cannot_label_its_one_off_with_another_project(host: Host, opts: list[str]):
+    """Adversarial review: ``compose run -l`` adds or overrides a label, so a
+    one-off could carry another run's project label and be removed by that
+    run's label sweep. Refused, as ``docker run --label`` is.
+    """
+    r = shim(host, *COMPOSE, *opts, "devnet-init", "true")
+    assert r.returncode == 3, (r.stdout, r.stderr)
+    assert f"{LABEL} is the run's own project" in r.stderr, r.stderr
+    assert [c for c in host.calls() if c[:1] == ["compose"] and "run" in c] == []
+
+
+@pytest.mark.parametrize(
+    "opts", [["-l", f"{LABEL}={OWN}"], ["-l", f"{LABEL}={OWN}-sub"], ["-l", "x=y"]]
+)
+def test_compose_run_may_label_its_one_off_with_its_own_project(host: Host, opts: list[str]):
+    r = shim(host, *COMPOSE, *opts, "devnet-init", "true")
+    assert r.returncode == 0, r.stderr
+
+
+def test_compose_run_names_a_compose_volume_key_in_its_refusal(host: Host):
+    """A compose file's volume key (``env``) is not a volume's name: the
+    refusal says to give the full name ``<project>_<key>``.
+    """
+    r = shim(host, *COMPOSE, "-v", "env:/x", "devnet-init", "true")
+    assert r.returncode == 3, (r.stdout, r.stderr)
+    assert f"give its full name, {OWN}_<key>" in r.stderr, r.stderr
+    r = shim(host, *COMPOSE, "-v", f"{OWN}_env:/x", "devnet-init", "true")
+    assert r.returncode == 0, r.stderr
