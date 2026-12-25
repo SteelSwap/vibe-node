@@ -37,7 +37,7 @@ module LedgerOracle.RealPoint (
 ) where
 
 import Cardano.Protocol.Crypto (StandardCrypto)
-import Cardano.Slotting.Slot (SlotNo (..), WithOrigin (..))
+import Cardano.Slotting.Slot (SlotNo (..), WithOrigin (..)) -- @At@ is consensus's @NotOrigin@ (Block/Abstract.hs:325-326)
 import qualified Codec.CBOR.Read as CBOR
 import qualified Codec.CBOR.Write as CBOR
 import Codec.Serialise (decode, encode)
@@ -81,10 +81,10 @@ encodeReq :: A.Object -> A.Parser A.Value
 encodeReq o = do
   withOrigin <- maybe False id <$> o .:? "with_origin"
   mp <- o .:? "point"
-  wo <- maybe (pure Origin) (fmap NotOrigin . pointField) mp
+  wo <- maybe (pure Origin) (fmap At . pointField) mp
   enc <- case (withOrigin, wo) of
     (True, _) -> pure (encodeWithOrigin (encodeRealPoint @Blk encode) wo)
-    (False, NotOrigin rp) -> pure (encodeRealPoint @Blk encode rp)
+    (False, At rp) -> pure (encodeRealPoint @Blk encode rp)
     (False, Origin) -> fail "a RealPoint is never Origin: give a point, or with_origin"
   pure (A.object ["ok" .= True, "cbor" .= hex (CBOR.toStrictByteString enc)])
 
@@ -97,7 +97,7 @@ decodeReq o = do
   pure $
     if withOrigin
       then answer raw (CBOR.deserialiseFromBytes (decodeWithOrigin (decodeRealPoint @Blk decode)) input) pointJson
-      else answer raw (CBOR.deserialiseFromBytes (decodeRealPoint @Blk decode) input) (pointJson . NotOrigin)
+      else answer raw (CBOR.deserialiseFromBytes (decodeRealPoint @Blk decode) input) (pointJson . At)
 
 -- | @{"cbor": hex}@: the snapshot @state@ file's envelope, up to the ledger state.
 envelopeReq :: A.Object -> A.Parser A.Value
@@ -128,7 +128,7 @@ answer raw r fields = case r of
 pointJson :: WithOrigin (RealPoint Blk) -> [A.Pair]
 pointJson = \case
   Origin -> ["origin" .= True, "point" .= A.Null]
-  NotOrigin (RealPoint (SlotNo s) (OneEraHash h)) ->
+  At (RealPoint (SlotNo s) (OneEraHash h)) ->
     ["origin" .= False, "point" .= A.object ["slot" .= s, "hash" .= hex (SBS.fromShort h)]]
 
 pointField :: A.Value -> A.Parser (RealPoint Blk)

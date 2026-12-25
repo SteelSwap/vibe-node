@@ -2,11 +2,9 @@
 
 Needs Docker and a ledger-oracle image with the ``block_integrity`` op
 (``LedgerOracle.BlockIntegrity``, infra/ledger-oracle/README.md, "Block
-integrity endpoint (m7.3.8c)"), so ``oracle``: never in CI. **No image
-carries this op yet**: the source is in this module's PR (VNODE-646), and its
-build waits in Elder's image order. Every test skips with that reason until
-an image lists the op and is pinned (or a dev build runs with
-``VIBE_LEDGER_ORACLE_IMAGE=<tag>`` and ``VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1``).
+integrity endpoint (m7.3.8c)"), so ``oracle``: never in CI. The op is first in
+the pinned e4 image (``sha256:0d75268a…``, VNODE-646). Without Docker, or
+with an image that does not list the op, the test skips.
 
 Requests, each a disk-encoded Cardano block:
 
@@ -60,7 +58,7 @@ def oracle() -> Iterator[ledger.SubprocessLedgerOracle]:
     if OP not in o.version().get("ops", []):  # type: ignore[operator]
         o.close()
         pytest.skip(
-            f"{ledger.DEFAULT_IMAGE} has no {OP} op: the VNODE-646 oracle image is not built yet"
+            f"{ledger.DEFAULT_IMAGE} has no {OP} op: it is first in the pinned e4 image (VNODE-646)"
         )
     yield o
     o.close()

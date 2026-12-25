@@ -87,8 +87,9 @@ Haskell artifact is VNODE-637's oracle table: the `encode_real_point`,
 (`infra/ledger-oracle/src/LedgerOracle/RealPoint.hs`) answer `encodeRealPoint`,
 `decodeRealPoint`, `encodeWithOrigin` of it, and the LedgerDB snapshot
 envelope whose old format reads the tip with `decodeWithOrigin
-(decodeRealPoint decodeHash)`. The ops are written but not built, so the
-tests that read the table skip until the oracle is re-pinned.
+(decodeRealPoint decodeHash)`. The ops are in the pinned e4 image; the table
+is not recorded yet (held off until the next S3a PR, milestones "Held off"
+S0/S4), so the tests that read it skip.
 
 `block_matches_header`, `verify_block_integrity` and `verify_header_integrity`
 belong to plan module 3.8 (rework plan §2.3 #9), because the storage modules
@@ -253,8 +254,11 @@ of `verifyHeaderIntegrity`, and `verify_block_integrity`. Evidence:
   differ, true when they are equal (empty bodies), which is all Haskell's
   `blockMatchesHeader` compares. The Haskell verdict on them comes from the
   `block_integrity` oracle op (`infra/ledger-oracle/src/LedgerOracle/BlockIntegrity.hs`,
-  `tests/conformance/consensus/test_block_integrity_oracle.py`), written but
-  not built: it skips until its image exists. Devnet verification is pending;
+  `tests/conformance/consensus/test_block_integrity_oracle.py`), first in the
+  pinned e4 ledger-oracle image: vibe gives Haskell's `matches_header` and
+  `integrity` on all 319 requests (the six `disk/Block_*` goldens, 105 preview
+  fixture blocks, the same 105 with a KES-signature byte flipped, 103 swapped
+  bodies). Devnet verification is pending;
 - the m7.1.12a oracle rows whose IsValid indices are unsorted or repeated:
   Haskell throws when it forces the block (its `ShelleyBlock`, `SL.Block` and
   `abbTxs` are strict), so `mk_shelley_block` raises `AlignedValidFlagsError`
