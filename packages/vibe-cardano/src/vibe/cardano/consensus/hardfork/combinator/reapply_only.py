@@ -6,9 +6,10 @@ module 4.25 registers the real ``ShelleyBlock`` ledger of an era, the HFC's
 nothing for it. A test that needs the HFC and ``ExtLedgerState`` tick-then-apply
 paths to run end to end installs this placeholder with
 :func:`~vibe.cardano.consensus.hardfork.combinator.ledger.with_era_ledgers`.
-No module under ``src`` does (``tests/contracts`` checks it). There is no
-per-rule enablement: Conway's real rules replace the placeholder as a whole in
-4.25, and the block path goes live only through plan module 6.9 at C2.
+No module under ``src`` does (``tests/consensus/test_ext_ledger_tick_apply.py``
+checks it). There is no per-rule enablement: Conway's real rules replace the
+placeholder as a whole in 4.25, and the block path goes live only through plan
+module 6.9 at C2.
 
 What it keeps from Haskell is the consensus envelope of the Shelley-based
 ``IsLedger``/``ApplyBlock`` instances; what it drops is the ledger rules:
