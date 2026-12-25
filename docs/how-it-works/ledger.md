@@ -111,8 +111,8 @@ Two checks against the Haskell node: the exact numbers of the Shelley test suite
 PoolLifetime example (Alice's leader reward of 11,654,787,878 lovelace and Bob's member
 reward of 1,038,545,454), and, for six pools on two devnets, the per-pool reward
 information and all 600 likelihood weights the 11.2.4 ledger oracle computed, byte for
-byte. Running the calculation across the epoch and paying the rewards out are the next
-modules (M7.4.15 and M7.4.23).
+byte. Paying a finished reward update out at the epoch boundary is ported (M7.4.23a,
+below). Running the calculation across the epoch is M7.4.15b.
 
 ## The First Ledger State: Genesis
 
@@ -157,22 +157,51 @@ succeed it gives Haskell's pool distribution and mark snapshot exactly.
 
 ## The Epoch Boundary
 
-At the first block of a new epoch, the ledger takes a new stake snapshot, retires the
-pools whose time is up, and carries out governance. Consensus decides who may make blocks
-from the result. vibe runs the same rules as the Haskell ledger, in the same order. Each
-rule is a port of the Haskell rule, with the same name:
+At the first block of a new epoch, the ledger closes the books on the old one. It pays
+out the rewards, takes a new stake snapshot, retires the pools whose time is up, carries
+out the governance decisions of the epoch that ended, and switches to the new protocol
+parameters. Consensus decides who may make blocks from the result. vibe runs the same
+rules as the Haskell ledger, in the same order. Each rule is a port of the Haskell rule,
+with the same name.
+
+The boundary starts in **TICK**, which runs before every block. Once the slot is within two
+stability windows of the end of the epoch, TICK fixes ("solidifies") the parameters
+the next epoch will use. Then it runs **NEWEPOCH** with the epoch of the block's slot.
+NEWEPOCH does the boundary work only when that epoch is the one right after the last
+epoch it saw. At every other tick it does one small step of the DRep pulser (the DRep
+stake count that is spread over the epoch) and renews its prediction of the next
+parameters.
 
 ```mermaid
 flowchart TD
-    T["First block of epoch e"] --> N["NEWEPOCH"]
-    N --> RU["Apply the reward update<br/>(rewards of epoch e-2)"]
-    RU --> E["EPOCH"]
-    E --> S["SNAP<br/>new mark from the instant stake;<br/>mark becomes set, set becomes go"]
-    S --> P["POOLREAP<br/>promote re-registered pool parameters;<br/>retire the pools of epoch e"]
-    P --> G["RATIFY / ENACT results<br/>(governance)"]
-    G --> PD["nesPd = the old mark's pool distribution<br/>(what consensus reads this epoch)"]
+    T["TICK, before each block<br/>solidify next epoch's parameters<br/>once past the point of no return"] --> N{"NEWEPOCH<br/>is epoch e the last epoch + 1?"}
+    N -- "no: same epoch, or a jump" --> NB["One pulse of the DRep pulser,<br/>then predictFuturePParams (lazy)"]
+    N -- "yes" --> RU["Apply the reward update<br/>treasury, reserves, fees, registered balances;<br/>rewards of deregistered accounts to the treasury"]
+    RU --> E1
+    subgraph EPOCH["EPOCH, in Haskell order"]
+        E1["1. SNAP: new mark from the instant stake;<br/>mark becomes set, set becomes go"] --> E2["2. POOLREAP: promote new pool parameters;<br/>retire the pools of epoch e, refund deposits"]
+        E2 --> E3["3. Finish the DRep pulser started a boundary ago:<br/>RATIFY's result says what is enacted"]
+        E3 --> E4["4. Pay enacted treasury withdrawals<br/>to registered accounts"]
+        E4 --> E5["5. Remove enacted, expired<br/>and superseded proposals"]
+        E5 --> E6["6. New committee and constitution;<br/>rotate the parameters: prev = cur, cur = next"]
+        E6 --> E7["7. Refund the removed proposals' deposits<br/>(to the treasury if the account is gone)"]
+        E7 --> E8["8. Dormant-epoch counter;<br/>hot keys kept for committee members only"]
+        E8 --> E9["9. Donations and unclaimed deposits<br/>to the treasury"]
+        E9 --> E10["10. Recompute the deposit pot;<br/>clear the donations"]
+        E10 --> E11["11. HARDFORK if the protocol version changed<br/>(M7.4.23b)"]
+        E11 --> E12["12. Start a fresh DRep pulser,<br/>then predictFuturePParams (lazy)"]
+    end
+    E12 --> PD["nesPd = the previous mark's pool distribution<br/>(what consensus reads this epoch)"]
 ```
 
+- **The reward update** (`updateRewards`, `applyRUpdFiltered`) is the one the reward
+  calculation finished during the epoch. The treasury and reserves move by their
+  deltas, the fee pot by its delta, and each registered account's rewards are added
+  to its balance. Rewards of an account that was deregistered in the meantime go to the
+  treasury. The update is either absent, finished, or still being computed
+  ("pulsing"). vibe applies the first two. A pulsing one needs the reward pulser
+  (M7.4.15b), and vibe stops with an explicit "not implemented" error before touching
+  the state.
 - **SNAP** (`snapTransition`) builds the new *mark* snapshot from every registered,
   delegating credential's stake: its ADA in outputs plus its reward balance. For each pool
   it records the pool's stake and its share of the total, as an exact fraction. The old
@@ -184,17 +213,67 @@ flowchart TD
   Delegations to it are cleared. The snapshot just taken still holds the pool, so it
   keeps its place in the leader schedule for two more epochs. Haskell's tests check the
   same lag.
+- **Governance.** The DRep pulser started at the previous boundary is finished, and
+  its RATIFY result lists what is enacted and what expired. Enacted treasury
+  withdrawals are paid, but only to registered accounts; the rest stays in the
+  treasury. Enacted, expired and superseded proposals leave the proposal tree, and
+  their deposits go back to the return account, or to the treasury if that account is
+  gone. The committee and constitution come from the enacted state. If no proposal can
+  still be voted on, the **dormant-epoch** counter goes up (those epochs are later
+  added to the DReps' expiry, so DReps do not expire while there is nothing to vote on). Hot-key authorizations are kept only for committee
+  members, expired members included; with no committee, all are dropped.
+- **Parameters rotate.** The new current parameters are the solidified update if there
+  is one, else the old current ones; the old current ones become the previous ones; the
+  prediction is reset. The donations of the epoch move to the treasury, and the
+  deposit pot is recomputed from what is owed (stake, pool, DRep and proposal
+  deposits).
+- **A fresh DRep pulser** starts over the new state, to be pulsed one slice of accounts
+  per block during the epoch and finished at the next boundary.
 - **`nesPd`**, the pool distribution consensus uses for the leader check, is the pool
   distribution of the *previous* mark. Stake therefore counts for leader election two
   epochs after the snapshot. A pool appears in it only if someone delegates to it, even
   with zero stake. A pool with no delegators is left out, as in Haskell.
 
-These rules are checked against the 11.2.4 Haskell ledger on five real devnet
-boundaries, three of them in a row on one chain. Vibe's snapshots, pool distribution and
-pool state match Haskell's value for value and byte for byte, with no tolerance
+**Why `nesPd` lags one epoch.** NEWEPOCH reads `nesPd` from the state *before* EPOCH:
+it is the mark SNAP built one boundary earlier, which this boundary's SNAP turns into the
+set snapshot. The specification computes the pool distribution of the new set; Haskell
+keeps the one it already computed for the mark (ADR-7), and its source records that
+the two are equal. vibe takes the same value from the same place.
+
+**The second lag (ledger issue 5014).** The fresh DRep pulser counts stake-pool votes
+with the *new* mark's pool distribution, which SNAP took before POOLREAP refunded the
+retired pools' deposits. Its DRep side reads the accounts after the refunds. So for one
+epoch an account that just got a pool deposit back has it in its DRep voting stake but
+not in its pool's voting stake. Haskell's own test suite reproduces this (the Conway `SnapSpec` cases
+named "Reproduces #5014"), and vibe's transcription of that test gives the same
+difference: exactly one pool deposit.
+
+**The parameter prediction stays lazy.** Through the epoch the ledger holds a guess of
+the next epoch's parameters (`predictFuturePParams`). The guess depends on RATIFY's
+result, and that exists only once the DRep pulser is finished. Haskell stores the guess
+as an unevaluated value: nothing computes it until TICK solidifies it, two stability
+windows before the end of the epoch, or until the state is written to disk. Working it
+out at once would finish the pulser (a walk over every account, then RATIFY) at every
+block, millions of accounts per block on mainnet. vibe's `PotentialPParamsUpdate` is a
+computed-once value in the same way, so the guess is worked out at the same moment as
+in Haskell, and only once.
+
+These rules are checked against the 11.2.4 Haskell ledger on nine boundaries: five real
+devnet boundaries, three of them in a row on one chain, and four edited ones
+(retirements, promotions and refunds, pools with no stake or no delegators, and a
+64-bit wrap-around). Vibe's snapshots, pool distribution and pool state
+match Haskell's value for value and byte for byte, with no tolerance
 ([epoch-boundary vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/epoch-boundary)).
-The reward update, governance and the rest of NEWEPOCH are separate modules (M7.4.14 to
-M7.4.23).
+The whole EPOCH rule reproduces Haskell's post-boundary state on the same nine
+boundaries, in memory and on the state store, except the governance state, whose
+comparison waits for its decoders. Haskell's own epoch-boundary tests are transcribed
+too.
+
+**What is not done yet.** NEWEPOCH, EPOCH and the reward payout are a library
+(M7.4.23a): nothing on the node's live accept/reject path calls them yet. Still to come
+are the pulsing reward update (M7.4.15b), RATIFY and ENACT with proposals (only the
+empty case is ported; M7.4.17), the HARDFORK rule (M7.4.23b) and TICK's own order
+around NEWEPOCH (M7.4.24).
 
 ## Rules Belong to an Era
 

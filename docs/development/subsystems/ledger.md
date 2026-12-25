@@ -1137,7 +1137,8 @@ flowchart LR
    are dropped (`_release_bulk_pages`). The rows are written once and read rarely, and
    `memory.current` counts the page cache. The epoch boundary wraps the mark and the
    pulser's copies in `StateStore.bulk_section(body)`, so this happens once, after both:
-   the copies read the account pages the mark has just cached.
+   the copies read the account pages the mark has just cached. M7.4.23a's EPOCH
+   (`eras.conway.rules.epoch.epoch_transition`) is that caller.
 
 `ssStakeMarkPoolDistr` is `calculatePoolDistr` of the new mark (`:647-667`), in RAM.
 `mkSetSnapShot` with Leios committee size 0 gives the empty committee
@@ -1180,7 +1181,7 @@ and is then written to a group.
 | 4.14 reward calculation | the go snapshot's `FrozenMap` (`ordered_items()` streams in `Ord`), `ss_stake_pools_snap_shot` and `ss_total_active_stake` in RAM; `stake_pools_snap_shot(group)` |
 | 4.15 RUPD pulser | `active_stake_split_at(active, n)` and `FrozenMap.split_at(n)`: `VMap.splitAt` (`RewardUpdate.hs:300-311`); the rest stays a view |
 | 4.16 DRep pulser | `freeze_drep_pulser_inputs(store, accounts, instant_stake, dreps)` → `DRepPulserInputs` (`dp_accounts`, `dp_instant_stake`, `dp_drep_state`, whose `drep_delegs` are `FrozenSet`s) |
-| 4.23 EPOCH | the above inside `store.bulk_section(body)`, then `flush_ledger_state`, which records `ledger_state_groups(nes)` as the anchor's groups |
+| 4.23 EPOCH | done in M7.4.23a: `eras.conway.rules.epoch.epoch_transition` runs the whole rule (SNAP's mark, POOLREAP, the fresh pulser's copies) inside one `store.bulk_section(body)` when the accounts are store-backed, reaching the store through the accounts map's `node.lineage.store`; a protocol-version change raises before any group is built. The caller (the LedgerDB, S6) then runs `flush_ledger_state`, which records `ledger_state_groups(nes)` as the anchor's groups |
 
 **Pinned views (M7.6.3).** A group never changes once built, so a forker that pins a
 version needs only the group handles that version holds. Pinning the version's
@@ -2285,6 +2286,10 @@ What the numbers imply. These are recommendations for Elder Millenial, not decis
   4.23 code exists yet. Recommendation: the reward application in 4.15 / 4.23 should
   stream into the store (or be chunked), not build one in-memory diff of every account.
   The LedgerDB would hold such a diff for k blocks.
+  *Still open after M7.4.23a:* its `apply_r_upd_filtered` adds the rewards with one
+  `with_delta`, as Haskell's `addToBalanceAccounts` does, and changes no store code.
+  Whether a chunked or streamed apply becomes a store card is pending (see the
+  M7.4.23a record below).
 
 **Follow-up 5: S6's maintenance driver, safe under registry cancellation** (PR #208
 questions 34 and 36, 2026-12-23). S6's LedgerDB (M7.6.3) will run `run_maintenance` as a
@@ -3239,7 +3244,19 @@ rule (closing EPOCH-04, EPOCH-12 and EPOCH-13). Line numbers are at cardano-ledg
 | `Shelley.Rules.PoolReap.poolReapTransition` (`PoolReap.hs:131-238`) | `eras.shelley.rules.pool_reap.pool_reap_transition`, `POOLREAP` | Future parameters merged into `psStakePools` with `mkStakePoolState` (deposit and delegators kept), future-only parameters dropped; dangling VRF key hashes (from the pre-promotion state) removed; refunds summed per account (`fromListWith (<>)`), registered accounts credited with one `with_delta`, the rest to the treasury; delegations to the retired pools cleared (`removeStakePoolDelegations`, `Account.hs:368-379`); each retired pool's VRF count decremented (`removeVRFKeyHashOccurrence`, `CertState.hs:513-519`). Emits `RetiredPools`. The two `PostCondition`s (pot equals obligation; account count unchanged) run under `ASSERTIONS_ALL`. |
 | `SnapShots.hs:128-139, 217-258, 496-521, 578-667` | `core.state.snapshots` | `sumStakePerPool`, `mkStakePoolSnapShot`, `mkSetSnapShot`, `mkGoSnapShot`, `emptySnapShot(s)`, `resetStakePoolsSnapShot`, `snapShotFromInstantStake`, `calculatePoolStake` (Word64 sums), `calculatePoolDistr` (the `numDelegators > 0` guard; `IndividualPoolStake` with the snapshot's `Rational` ratio over `ssTotalActiveStake`). |
 | `LeiosCommittee.selectLeiosCommittee` (`LeiosCommittee.hs:58-94`) | `core.state.leios_committee.select_leios_committee` | Size 0 only (`:67`). |
-| Conway `NewEpoch.hs:178-188` | `eras.conway.rules.new_epoch.new_epoch_pool_distr`, `new_epoch_boundary_state` | `nesPd = ssStakeMarkPoolDistr (esSnapshots es0)` and the result record. The rest of NEWEPOCH is m7.4.23's. |
+| Conway `NewEpoch.hs:178-188` | `eras.conway.rules.new_epoch.new_epoch_pool_distr`, `new_epoch_boundary_state` | `nesPd = ssStakeMarkPoolDistr (esSnapshots es0)` and the result record. The rest of NEWEPOCH is m7.4.23a's (rows below). |
+| Conway `NewEpoch.hs:133-188` (`newEpochTransition`), the `STS` instance `:89-131` | `eras.conway.rules.new_epoch.new_epoch_transition`, `NEWEPOCH` | m7.4.23a. `eNo /= succ eL` (`:161`): one `pulseDRepPulsingState`, then `predictFuturePParams` (`:162-166`). Otherwise `nesRu`: `SNothing` gives `es0`, `Complete` gives `update_rewards`, `Pulsing` raises `m7.4.15b-rupd-pulser` (`:168-174`); then EPOCH (`:175`) and the result record. An untyped gov state raises `m7.4.3-conway-gov-types`. `initialRules` (`:119-129`) not ported. |
+| Conway `NewEpoch.hs:198-212` (`updateRewards`) | `eras.conway.rules.new_epoch.update_rewards` | m7.4.23a. `fst (applyRUpdFiltered ru es)`; the `assert` (compiled out of release builds) and the reward events are not state. |
+| Shelley `IncrementalStake.hs:95-128` (`applyRUpdFiltered`), `:130-143` (`FilteredRewards`), `:154-169` (`filterAllRewards'`) | `eras.shelley.incremental_stake.apply_r_upd_filtered`, `FilteredRewards`, `filter_all_rewards` | m7.4.23a. Treasury `+ deltaT + frTotalUnregistered`, reserves `+ deltaR`, fees `+ deltaF` (`Integer` `Coin`s), registered balances `+ aggregateCompactRewards` (`Word64`, one `with_delta`), `esNonMyopic` replaced; the protocol version from the previous pparams of any era (`ppProtocolVersionL`, `Core/PParams.hs:495-497`). |
+| Conway `Epoch.hs:248-376` (`epochTransition`), the `STS` instance `:146-181`, events `:112-126`, `Embed` `:378-421` | `eras.conway.rules.epoch.epoch_transition`, `epoch_transition_rule`, `EPOCH`, `SnapEvent`, `PoolReapEvent`, `GovInfoEvent`, `EpochBoundaryRatifyState` | m7.4.23a. Haskell's step order; `mkConwayCertState` (`Conway/State/CertState.hs:86-89`) is `ConwayCertState(v, p, d)`. The HARDFORK gate (`:371-375`) is checked first (`hard_fork_pending`, raises `m7.4.23b-hardfork`; [gap entry](../../specs/gaps/ledger.md#ledger-epoch-checks-for-a-hard-fork-before-snap-not-after-the-parameter-rotation)). Store-backed accounts: one `bulk_section`. |
+| Conway `Epoch.hs:183-197` (`returnProposalDeposits`) | `eras.conway.rules.epoch.return_proposal_deposits` | m7.4.23a. `foldr'` in descending `GovActionId` order; a registered return account gets the deposit (`Word64`), otherwise it is unclaimed. |
+| Conway `Epoch.hs:201-205` (`updateNumDormantEpochs`) | `eras.conway.rules.epoch.update_num_dormant_epochs` | m7.4.23a. `succ` unless some proposal left has `e <= gasExpiresAfter`. |
+| Conway `Epoch.hs:213-246` (`applyEnactedWithdrawals`) | `eras.conway.rules.epoch.apply_enacted_withdrawals` | m7.4.23a. Registered credentials only; treasury minus their `Word64` sum; the enact state's withdrawals cleared and treasury 0. |
+| Conway `Epoch.hs:423-427` (`updateCommitteeState`) | `eras.conway.rules.epoch.update_committee_state` | m7.4.23a. `Map.intersection` with the members, expired ones kept; no committee wipes every hot key. |
+| Conway `Governance.hs:300-327` (`predictFuturePParams`) | `eras.conway.governance.state.predict_future_pparams` | m7.4.23a. `No`/`Definite` kept; otherwise a lazy `PotentialPParamsUpdate` whose thunk is `newFuturePParams` over `extractDRepPulsingState`. Also applied by `set_fresh_drep_pulsing_state` (`:496-497`). |
+| Conway `Governance.hs:409-424` (`instance EraGov ConwayEra`) | `ConwayGovState.cur_pparams`, `prev_pparams`, `future_pparams`, `obligation_gov_state` | m7.4.23a. The three lenses (`:412-416`) and the proposal deposits as `oblProposal` (`:418-424`). |
+| `State/Governance.hs:90-102` (`PotentialPParamsUpdate`, the lazy field) | `core.state.governance.PotentialPParamsUpdate` (`lazy`, `pparams`, `is_evaluated`) | m7.4.23a. A memoised thunk, forced by `solidify_future_pparams` (`:135-140`) and the encoder (`:150-155`); an erroring thunk raises on every read; `==` forces; unhashable. |
+| Conway `Ratify.hs:309-361` (`ratifyTransition`), base case `:361` | `eras.conway.rules.ratify.ratify_transition` | m7.4.23a: the empty signal only (`ensTreasury = Coin 0`); a non-empty signal raises `m7.4.17-ratify-enact`. |
 
 ```python
 # vibe.cardano.ledger.core.state.snapshots
@@ -3264,8 +3281,8 @@ more epoch, and in the go snapshot for two more. The Imp `SnapSpec` checks the s
 
 **Not wired.** Nothing on the live path calls these yet. The kernel's snapshot ring
 (`node/kernel.py`, `consensus/snap.py`) still runs until M7.8.18. The consensus readers
-of `nesPd` come with M7.3.11b, forecasting with M7.4.24, and the whole NEWEPOCH with
-M7.4.23. The legacy `consensus/epoch_boundary.py` keeps only `StakeSnapshot` for that
+of `nesPd` come with M7.3.11b, forecasting with M7.4.24, and the whole NEWEPOCH, ported
+as a library in M7.4.23a, joins the live path with TICK (M7.4.24). The legacy `consensus/epoch_boundary.py` keeps only `StakeSnapshot` for that
 ring. Its own boundary processing is deleted, along with its tests.
 
 **Verification.**
@@ -3284,8 +3301,9 @@ ring. Its own boundary processing is deleted, along with its tests.
   `python -m vibe.tools.oracle.epoch_boundary_vectors`). Snapshots, `nesPd`, the pool
   state, the deposit pot, the pots and the accounts are equal in value and in bytes
   (`tests/conformance/test_epoch_boundary_matches_haskell.py`). Each pre-boundary state is
-  taken before its epoch's reward-update window. Boundaries with a reward update need
-  `applyRUpd` (M7.4.15/M7.4.23).
+  taken before its epoch's reward-update window. `applyRUpdFiltered` is ported in
+  M7.4.23a; boundaries with a reward update computed by Haskell's own pulser need
+  M7.4.15b.
 * Oracle, edited states: the devnet chains have no transactions, so at their boundaries
   POOLREAP changes nothing and every pool has one delegator. Four more cases edit the
   first boundary's pre-state inside its snapshot file
@@ -3309,10 +3327,10 @@ ring. Its own boundary processing is deleted, along with its tests.
 | M7.4.14's pledge-influence term (a0 > 0), which has no Haskell-computed check yet | Waits for M7.4.15's end-to-end reward balances; no new oracle op. |
 | PoolRank query-side ranking for `GetNonMyopicMemberRewards` | Rolled into M7.4.20 (VNODE-572). |
 | The three functions in `ledger/api/state_query.py` (`_OWNER = "m7.4.20-api-state-query"`) | Kept unchanged as M7.4.20's contract; M7.4.20 (VNODE-572) replaces or verifies them. |
-| `predictFuturePParams` (Conway `Governance.hs`), not ported in M7.4.16a | Moved to M7.4.23a (VNODE-688) with Elder's approval (2026-12-25), since NEWEPOCH calls it (NewEpoch.hs:166); first held for M7.4.24 (VNODE-581). |
+| `predictFuturePParams` (Conway `Governance.hs`), not ported in M7.4.16a | Moved to M7.4.23a (VNODE-688) with Elder's approval (2026-12-25), since NEWEPOCH calls it (NewEpoch.hs:166); first held for M7.4.24 (VNODE-581). *Done in M7.4.23a:* `predict_future_pparams`, lazy as in Haskell (`PotentialPParamsUpdate.lazy`), called by NEWEPOCH outside the boundary and by `set_fresh_drep_pulsing_state`. |
 | The M7.4.17 stubs `default_stake_pool_vote` and `get_ratify_state` | Kept in M7.4.16a; replaced by M7.4.16b (VNODE-662). |
 | M7.4.16's split | M7.4.16a here; M7.4.16b (RATIFY inside `finishDRepPulser`, the `RatifyState` half of `DRComplete`, needs M7.4.17) is its own part card, VNODE-662. |
-| Haskell's #5014 Imp specs (SPO voting stake lags DRep voting stake) | Added to M7.4.23's acceptance. |
+| Haskell's #5014 Imp specs (SPO voting stake lags DRep voting stake) | Added to M7.4.23's acceptance. *In part in M7.4.23a:* the reaped-pool case (`SnapSpec.hs:200-204`) is transcribed and passes; the cases built on an active, expired or enacted proposal (`:168-181`, `:188-198`, `:206-211`, `:213-220`) need RATIFY over proposals and wait on M7.4.17. |
 | A deposit pot above 2^64 | A one-line note in gap entry 106. |
 | Stale references to the deleted ppm-tolerance NES test in 4 legacy files | Cleaned in the next S4 wave, as housekeeping. |
 | A store-loaded `StoredPulserGovState` cannot feed `fresh_drep_pulser` | Rolled into M7.4.3, the typed gov-state codec. |
@@ -3369,6 +3387,97 @@ notice those changes.
 **Memory.** A decoded `Pulsing` update holds the pulser's delegator map in memory, as
 the snapshots' active stake already is; credentials and pool ids share the state's
 interned objects. Streaming the pulser from the store (Q38) belongs to M7.4.15b.
+
+### Conway NEWEPOCH and EPOCH as a library (m7.4.23a)
+
+The rest of the epoch boundary after M7.4.13: Conway's NEWEPOCH and EPOCH rules, the
+reward payout and the pieces of governance they need (VNODE-688; the first part of
+M7.4.23). Line numbers are at cardano-ledger 8af7a3a9; each function's Haskell
+counterpart is a row of the table in the m7.4.13 section above. The plain-language
+walk-through, with the step diagram, is in
+[How it works: the epoch boundary](../../how-it-works/ledger.md#the-epoch-boundary).
+
+**Ported.**
+
+* `eras.conway.rules.new_epoch`: `new_epoch_transition` and `NEWEPOCH` (NewEpoch.hs:89-188),
+  `update_rewards` (:198-212).
+* `eras.shelley.incremental_stake`: `apply_r_upd_filtered`, `filter_all_rewards`,
+  `FilteredRewards` (IncrementalStake.hs:95-169).
+* `eras.conway.rules.epoch`: `epoch_transition` and `EPOCH` (Epoch.hs:146-181, 248-376),
+  `return_proposal_deposits`, `update_num_dormant_epochs`, `apply_enacted_withdrawals`,
+  `update_committee_state` and the four events.
+* `eras.conway.rules.ratify.ratify_transition`: RATIFY's empty-signal base case only
+  (Ratify.hs:361). EPOCH hands it to the fresh DRep pulser; `ratify_unavailable` stays
+  the default elsewhere.
+* `eras.conway.governance.state`: `predict_future_pparams` (Governance.hs:300-327) and the
+  `EraGov` properties of `ConwayGovState` (:409-424), so `next_epoch_pparams` and
+  `total_obligation` take a typed Conway gov state.
+* `core.state.governance.PotentialPParamsUpdate` is now a memoised thunk, as Haskell's
+  lazy field is (State/Governance.hs:90-102). `set_fresh_drep_pulsing_state` now ends
+  with `predict_future_pparams`, as `setFreshDRepPulsingState` does (Governance.hs:496-497).
+
+Three choices are vibe's, none observable in the result: the HARDFORK check runs before
+SNAP ([gap entry](../../specs/gaps/ledger.md#ledger-epoch-checks-for-a-hard-fork-before-snap-not-after-the-parameter-rotation));
+store-backed accounts run the whole rule in one `StateStore.bulk_section`; and the gov
+state must be the typed `ConwayGovState` (an undecoded or store-held one raises
+`m7.4.3-conway-gov-types` before any work). Nothing on the node's live accept/reject
+path calls this code before checkpoint C2.
+
+**Checked so far.** All 123 collected tests pass:
+
+* Unit tests: `tests/ledger/eras/conway/governance/test_predict_future_pparams.py` (13,
+  including the laziness proof: a pulser whose RATIFY raises, and `predict` must not
+  raise until `.pparams` is read), `conway/test_ratify_base_case.py` (4),
+  `conway/test_epoch_rule.py` (50), `conway/test_new_epoch_rule.py` (18) and
+  `shelley/test_apply_r_upd_filtered.py` (17), under `packages/vibe-cardano/`. They cover
+  one test per helper, the step order, the non-boundary branch (`eNo` = `eL`, `eL + 2`,
+  `eL + 7`, `eL - 1`), the `Pulsing` and protocol-version raises, the HARDFORK gate after a
+  hard fork, `Word64` and `Integer` edges, and an unchanged pre-state.
+* Oracle states: `test_epoch_rule.py` runs EPOCH on the nine frozen 11.2.4
+  epoch-boundary pre-states (`tests/conformance/vectors/ledger/epoch-boundary/`), in
+  memory and on the state store, and matches Haskell's post-states in everything but
+  the gov state: snapshots, pots, the recomputed deposit pot, accounts, pool state and
+  VState. On the store, `bulk_section` is entered once per boundary, released after an
+  injected raise, and not entered when the protocol version changes. The genesis gov
+  state stands in for the vectors' own one, which cannot be decoded yet. The committee
+  check is therefore weaker than it looks: it compares against the genesis committee.
+* Haskell's Imp specs, transcribed: Conway `EpochSpec` :339-345, `DelegSpec` :473-539 and
+  the boundary halves of seven Shelley `PoolSpec` cases run in Conway (9 Haskell cases in
+  9 runs, `conway/test_epoch_spec_imp.py`, plus one check that the hand-written pool
+  registration is not vacuous);
+  Shelley `EpochSpec` "Runs basic transaction" (without its transaction) and "Crosses
+  epoch boundaries" (2 cases, 8 runs, each with the real EPOCH and with a stand-in, ending
+  in `passEpoch`'s ADA-preservation check, `shelley/test_epoch_spec_imp.py`); and
+  `SnapSpec`, whose new #5014 reaped-pool case (:200-204) joins M7.4.13's two
+  (`conway/test_snap_spec_imp.py`, 3).
+* Mutations: 23 hand-made mutations of `epoch.py` and 16 of `new_epoch.py` and
+  `incremental_stake.py` (filter inverted, unregistered rewards dropped, non-myopic
+  merged, the current protocol version, `nesPd` from the wrong state, predict before
+  pulse, and others) each fail at least one test. The adversarial reviews found one bug
+  (a pre-Conway gov state raised `AttributeError` reading the previous protocol
+  version; fixed with an era-generic `ppProtocolVersionL`, Core/PParams.hs:495-497) and
+  a few test gaps, all closed with failing-first tests; the new HARDFORK gate test kills
+  the "compare against `prev`" mutant.
+
+**Still pending.**
+
+* The NEWEPOCH oracle vectors (donations, dormant epochs, withdrawals, committee
+  changes, a single reaped pool, a `Complete` reward update, definite updates,
+  non-boundary and skipped epochs, three chained boundaries) and the conformance test
+  that compares vibe's whole `NewEpochState` bytes with the 11.2.4 oracle over devnet
+  boundaries. Both wait on PR #265's `decode_credential` and on Elder's call on the
+  DRepState leaf (the `_wire` DRepState codec stubs, m7.1.0b).
+* The store-loaded gov state: a `StoredPulserGovState` has no typed view, so NEWEPOCH
+  cannot run on a state loaded into the store until M7.4.3 (VNODE-491) types it.
+* The reward-balance memory on the store (item 38 above): `apply_r_upd_filtered` adds
+  every reward in one `with_delta`, faithful to Haskell, but at mainnet size that diff is
+  large. Whether a chunked or streamed apply becomes a store card is Elder's call.
+* The non-identity branch of `predictFuturePParams` is covered by unit tests only: on
+  the devnet genesis, TICK solidifies the prediction before NEWEPOCH runs
+  (Tick.hs:149-156), so the oracle shows only the identity branch.
+* Out of this part's scope: a `Pulsing` `nesRu` (M7.4.15b, VNODE-692), RATIFY and ENACT
+  with proposals (M7.4.17), HARDFORK (M7.4.23b) and TICK's order around NEWEPOCH
+  (M7.4.24). Each raises its owner's `NotImplementedError` today.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
