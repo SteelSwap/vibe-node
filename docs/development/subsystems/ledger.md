@@ -223,9 +223,9 @@ becomes `TxOut_AddrHash28_AdaOnly[_DataHash32]`, anything else keeps its address
 Decoding validates exactly what the era's `unpackM` validates (unknown tags, `VarLen`
 overflow, short or leftover bytes, a native reference script that does not decode).
 
-Two fields are kept as one undecoded CBOR term until their owners land: the governance
-state (m7.4.3, with m7.4.2's protocol parameters) and `nesRu`'s reward pulser (m7.4.15).
-Re-encoding writes the bytes back. A CBOR-form `TxOut` inside `UTxOState` (snapshots
+The governance state is kept as one undecoded CBOR term until its owners land (m7.4.3,
+with m7.4.2's protocol parameters); re-encoding writes the bytes back. `nesRu` is typed
+(m7.4.15a, below). A CBOR-form `TxOut` inside `UTxOState` (snapshots
 written before MemPack) waits for m7.1.8's wire decoder (strict-xfail, finding CDB-16).
 
 **Verification.** `packages/vibe-cardano/tests/ledger/test_ledger_state_golden.py`
@@ -2944,6 +2944,45 @@ ring. Its own boundary processing is deleted, along with its tests.
 | A deposit pot above 2^64 | A one-line note in gap entry 106. |
 | Stale references to the deleted ppm-tolerance NES test in 4 legacy files | Cleaned in the next S4 wave, as housekeeping. |
 | A store-loaded `StoredPulserGovState` cannot feed `fresh_drep_pulser` | Rolled into M7.4.3, the typed gov-state codec. |
+
+### The reward update in the state: `nesRu` codecs (m7.4.15a)
+
+The data types of `Cardano.Ledger.Shelley.RewardUpdate` and their CBOR, so that `nesRu`
+is a typed value read and written at the era's version (VNODE-678; the first part of
+M7.4.15). Line numbers are at cardano-ledger 8af7a3a9,
+`eras/shelley/impl/src/Cardano/Ledger/Shelley/RewardUpdate.hs`.
+
+| Haskell | vibe (`ledger.eras.shelley.reward_update`) | Encoding |
+|---|---|---|
+| `RewardAns` (:89-102) | `RewardAns`, `enc/dec_reward_ans` | `encodeListLen 2`, `decodeRecordNamed`: the accumulated `Map Credential Reward` and the last pulse's `Map Credential (Set Reward)` |
+| `RewardUpdate` (:111-142) | `RewardUpdate`, `enc/dec_reward_update` | `encodeListLen 5`; `deltaR` and `deltaF` written negated (`invert`); `NonMyopic` by `decNoShareCBOR` |
+| `RewardSnapShot` (:161-203) | `RewardSnapShot`, `enc/dec_reward_snap_shot` | `Rec`/`RecD` of 8 fields; likelihoods a `VMap` of `StrictSeq Float` |
+| `FreeVars` (:210-245) | `FreeVars`, `enc/dec_free_vars` | `Rec`/`RecD` of 4; `fvAddrsRew` an `encodeSet` (tag 258 from version 9) |
+| `RewardPulser`'s `RSLP`, `Pulser` (:284-338) | `RewardPulser` (`Pulser`), `enc/dec_pulser` | `Rec`/`RecD` of 4: `Int` pulse size, `FreeVars`, the `VMap Credential StakeWithDelegation` still to reward, `RewardAns` |
+| `PulsingRewUpdate` (:341-355) | `Pulsing` / `Complete`, `enc/dec_pulsing_rew_update` | `Sum`/`Summands`: tag 0 (3 terms), tag 1 (2 terms); another tag is `invalidKey` |
+| `Set Reward` under `Ord Reward` (Rewards.hs:76-83) | `core.rewards.enc/dec_reward_set` | Two rewards of one type from one pool are one element: rejected from version 9, the later wins below |
+
+`dec_new_epoch_state`/`enc_new_epoch_state` use them for `nesRu`
+(`ledger_state_codec`). No input needs the undecoded form any more. The pulsing logic
+(`startStep`, `pulseStep`, `completeStep`) is M7.4.15b; nothing on the live path builds a
+reward update yet.
+
+**Verification.** `packages/vibe-cardano/tests/ledger/eras/shelley/test_reward_update_codec.py`:
+the disk goldens `LedgerState_{Shelley..Conway}` (each a `Pulsing` update from
+`startStep` over empty snapshots) and the 11.2.4 oracle's two ticked devnet states (a
+`Pulsing` update with pools, likelihoods, leader rewards and delegators) decode into the
+typed values and re-encode byte for byte; `Complete`, which no Haskell golden at the
+pins holds, and the version-dependent forms are checked against bytes written out from
+the Haskell encoders. `test_reward_info_devnet.py` (M7.4.14) now reads Haskell's
+`PoolRewardInfo`, likelihoods and leader rewards from the typed update. The era
+translation vectors are frozen from the pinned e3 image, and all eleven rows agree,
+including `translate_era` of `LedgerState_Babbage` to Conway, which differed only by the
+set tag before (`tests/conformance/test_era_translation_vectors.py`; the gap entry in
+[ledger gaps](../../specs/gaps/ledger.md) is closed).
+
+**Memory.** A decoded `Pulsing` update holds the pulser's delegator map in memory, as
+the snapshots' active stake already is; credentials and pool ids share the state's
+interned objects. Streaming the pulser from the store (Q38) belongs to M7.4.15b.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

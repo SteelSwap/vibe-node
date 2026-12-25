@@ -18,17 +18,20 @@ state file), which ``unstow_ledger_tables`` then moves out. Encoding with ``tabl
 writes the table into the ``utxosUtxo`` field while streaming, as
 ``stowLedgerTables`` followed by ``toCBOR`` would, without building a stowed state.
 
-Two fields are carried as one undecoded, well-formed CBOR term until their owners'
-types land (re-encoding writes the same bytes back; decoded with a store, the Conway
-gov state's completed DRep pulser ``psDRepState`` is the exception: it goes to the
-store, the rest of the record stays bytes, ``state_store.snapshots``):
+``nesRu`` is typed: a ``PulsingRewUpdate`` (``Pulsing`` or ``Complete``) with its own
+codecs (``ledger.eras.shelley.reward_update``, m7.4.15a), read and written at the
+era's version like every other field. So an era translation writes it at the new
+era's encoding (a Conway ``Set`` gets tag 258), as Haskell's ``encCBOR`` does.
 
-* the governance state (``ConwayGovState`` / ``ShelleyGovState``): m7.4.3 owns the
-  Conway proposals/committee/constitution types and m7.4.2 the protocol parameters.
-  A typed state (what an era translation builds, m7.3.15) is written with its own
-  codec: ``ShelleyGovState.to_cbor`` (``ledger.eras.shelley.governance``) or
-  ``encode_conway_gov_state``;
-* ``nesRu``'s ``PulsingRewUpdate``: m7.4.15 owns the reward pulser.
+One field is carried as one undecoded, well-formed CBOR term until its owners' types
+land (re-encoding writes the same bytes back; decoded with a store, the Conway gov
+state's completed DRep pulser ``psDRepState`` is the exception: it goes to the store,
+the rest of the record stays bytes, ``state_store.snapshots``): the governance state
+(``ConwayGovState`` / ``ShelleyGovState``). m7.4.3 owns the Conway
+proposals/committee/constitution types and m7.4.2 the protocol parameters. A typed
+state (what an era translation builds, m7.3.15) is written with its own codec:
+``ShelleyGovState.to_cbor`` (``ledger.eras.shelley.governance``) or
+``encode_conway_gov_state``.
 
 Haskell: vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs
 (``EpochState`` codec :128-161, ``UTxOState`` :248-284, ``NewEpochState`` :388-425,
@@ -83,6 +86,10 @@ from vibe.cardano.ledger.eras.shelley.ledger_state import (
     UTxOState,
 )
 from vibe.cardano.ledger.eras.shelley.pool_rank import dec_non_myopic, enc_non_myopic
+from vibe.cardano.ledger.eras.shelley.reward_update import (
+    dec_pulsing_rew_update,
+    enc_pulsing_rew_update,
+)
 
 if TYPE_CHECKING:
     from vibe.cardano.consensus.ledger.tables import UTxOTables
@@ -106,7 +113,6 @@ __all__ = [
 D = VersionedDecoder
 
 _GOV_OWNER = "m7.4.3-conway-gov-types"
-_RU_OWNER = "m7.4.15-rupd-pulser"
 
 
 @dataclass(frozen=True, slots=True)
@@ -391,9 +397,7 @@ def _dec_new_epoch_state(d: D, era: EraCodec, ix: Interns) -> NewEpochState:
         bprev = dec_blocks_made(d)
         bcur = dec_blocks_made(d)
         es = _dec_epoch_state(d, ix, era)
-        ru = decode_strict_maybe(
-            d, lambda d: UndecodedTerm(_RU_OWNER, d.with_slice(lambda d: d.decode_term())[1])
-        )
+        ru = decode_strict_maybe(d, lambda d: dec_pulsing_rew_update(d, ix))
         pd = dec_pool_distr(d, ix)
         if era.stashed_avvm == "null":
             d.decode_null()
@@ -410,7 +414,8 @@ def _dec_new_epoch_state(d: D, era: EraCodec, ix: Interns) -> NewEpochState:
 def enc_new_epoch_state(
     e: Enc, nes: NewEpochState, era: EraCodec, tables: UTxOTables | None = None
 ) -> None:
-    """``EncCBOR NewEpochState`` (Types.hs:388-405).
+    """``EncCBOR NewEpochState`` (Types.hs:388-405); ``nesRu`` is ``encodeStrictMaybe``
+    of ``EncCBOR PulsingRewUpdate`` (RewardUpdate.hs:347-349) at ``e``'s version.
 
     With ``tables`` the ``utxosUtxo`` field is the table (the state's own must be
     empty): the bytes of the stowed state, without building it.
@@ -420,7 +425,7 @@ def enc_new_epoch_state(
     enc_blocks_made(e, nes.nes_bprev)
     enc_blocks_made(e, nes.nes_bcur)
     _enc_epoch_state(e, nes.nes_es, era, tables)
-    e.strict_maybe(nes.nes_ru, enc_undecoded)
+    e.strict_maybe(nes.nes_ru, enc_pulsing_rew_update)
     enc_pool_distr(e, nes.nes_pd)
     if era.stashed_avvm == "null":
         e.null()
