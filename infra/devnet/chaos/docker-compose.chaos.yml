@@ -58,7 +58,6 @@ services:
     image: vibe-devnet-chaos-vibe:${VIBE_DEVNET_IMAGE_TAG:-local}
     environment:
       <<: *lazyfs-env
-      VIBE_PEERS: haskell-node-1:3001,haskell-node-2:3001
       VIBE_TRACE_ADD_BLOCK: "1"
     entrypoint: ["/usr/local/bin/lazyfs-run", "/app/.venv/bin/python", "-m", "vibe.cardano.node"]
     command:
