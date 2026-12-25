@@ -367,7 +367,7 @@ connection to a Haskell peer (findings NET-3, TXSUB-ACK).
 | `network/txsubmission/codec.py` | `Protocol.TxSubmission2.Type` and `.Codec`: states, state tokens, messages, `byteLimitsTxSubmission2`, `timeLimitsTxSubmission2`, `codecTxSubmission2` (`encodeTxSubmission2`, `decodeTxSubmission2`) and the prefix check |
 | `network/txsubmission/cardano_codec.py` | the hard-fork `GenTxId`/`GenTx` `encodeNodeToNode`/`decodeNodeToNode` at `CardanoNodeToNodeVersion2` (interim, until m7.1.13) |
 | `network/txsubmission/inbound_v1.py` | `TxSubmission.Inbound.V1.txSubmissionInbound` under `txSubmissionServerPeerPipelined` |
-| `network/txsubmission/null_mempool.py` | stand-ins for `getMempoolReader`/`getMempoolWriter` until M7.8.7/M7.8.9 |
+| `network/txsubmission/null_mempool.py` | an empty reader and a discarding writer, for tests of the inbound alone |
 | `network/txsubmission_protocol.py` | the client loop the peer manager runs (not yet `txSubmissionOutbound`) |
 
 What the build changed:
@@ -396,10 +396,11 @@ What the build changed:
   is typed-protocols' `Collect (Just k)`: it collects a reply if one is
   there, and otherwise requests more.
 - **No more `mempool.add_tx` of raw bytes.** The responder bundle runs the
-  inbound with a reader whose snapshot is always empty and a writer that
-  keeps nothing. So transactions received over N2N are pulled and
-  acknowledged, but they do not enter vibe's mempool until the validating
-  mempool and its writer land. N2C local tx-submission is unaffected (LTX-MISS-2).
+  inbound with consensus's reader and writer over the node's mempool
+  (`getMempoolReader`/`getMempoolWriter`, M7.8.7c; LTX-MISS-2). The mempool
+  rejects every transaction until the Cardano ledger instance lands
+  (M7.8.9), so transactions received over N2N are pulled, acknowledged and
+  rejected; the inbound only traces rejections, so the connection carries on.
 
 ```mermaid
 sequenceDiagram

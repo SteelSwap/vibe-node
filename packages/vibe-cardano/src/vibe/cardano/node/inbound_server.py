@@ -19,7 +19,6 @@ import contextlib
 import logging
 from typing import Any
 
-from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.network.chainsync import CHAIN_SYNC_N2C_ID
 from vibe.cardano.network.local_statequery import LOCAL_STATE_QUERY_PROTOCOL_ID
 from vibe.cardano.network.local_txmonitor import LOCAL_TX_MONITOR_ID
@@ -401,24 +400,28 @@ def _n2c_responders(
     else:
         logger.warning("N2C local chain-sync: skipped (no ChainDB available)")
 
-    # Local tx-submission server (protocol 6).
-    async def _validate_and_add_tx(era_id: int, tx_bytes: bytes) -> bytes | None:
-        if mempool is not None:
-            try:
-                await mempool.add_tx(tx_bytes)
-                return None  # None = accepted
-            except Exception as exc:
-                return str(exc).encode()  # Error bytes = rejected
-        return b"mempool not available"
+    # Local tx-submission server (protocol 6): addLocalTxs on the node's
+    # mempool (MiniProtocol/LocalTxSubmission/Server.hs:30-36), which rejects
+    # every tx until M7.8.9 (vibe.cardano.mempool.node_ledger). Each run has
+    # its own registry for the thread the blocking add runs in.
+    from vibe.cardano.mempool.node_ledger import TxMonitorSession, submit_local_tx
+    from vibe.core.resource_registry import with_registry
 
-    responders.append(
-        (
-            "n2c-local-txsubmission",
-            lambda: run_local_tx_submission_server(
-                channels[LOCAL_TX_SUBMISSION_ID], validate_tx=_validate_and_add_tx
-            ),
-        )
-    )
+    async def _local_tx_submission() -> None:
+        with with_registry() as registry:
+
+            async def _submit(era_id: int, tx_bytes: bytes) -> bytes | None:
+                if mempool is None:
+                    from vibe.cardano.serialization import legacy_cbor
+
+                    return legacy_cbor.dumps("mempool not available")
+                return await submit_local_tx(mempool, registry, era_id, tx_bytes)
+
+            await run_local_tx_submission_server(
+                channels[LOCAL_TX_SUBMISSION_ID], validate_tx=_submit
+            )
+
+    responders.append(("n2c-local-txsubmission", _local_tx_submission))
 
     # Local state-query server (protocol 7).
     if ledger_db is not None:
@@ -433,49 +436,21 @@ def _n2c_responders(
     else:
         logger.warning("N2C local state-query: skipped (no LedgerDB available)")
 
-    # Local tx-monitor server (protocol 9).
-    _monitor_snapshot = None
-    _monitor_idx = 0
-
-    async def _acquire_snapshot() -> int:
-        nonlocal _monitor_snapshot, _monitor_idx
-        if mempool is not None:
-            _monitor_snapshot = await mempool.get_snapshot()
-            _monitor_idx = 0
-            return _monitor_snapshot.slot if _monitor_snapshot else 0
-        return 0
-
-    async def _get_next_tx() -> tuple[int, bytes] | None:
-        nonlocal _monitor_idx
-        if _monitor_snapshot and _monitor_idx < len(_monitor_snapshot.tickets):
-            ticket = _monitor_snapshot.tickets[_monitor_idx]
-            _monitor_idx += 1
-            # (era index, tx): the mempool holds Conway txs only.
-            return (int(CardanoEra.CONWAY), ticket.validated_tx.tx_cbor)
-        return None
-
-    async def _has_tx(tx_id: bytes) -> bool:
-        if mempool is not None:
-            return await mempool.has_tx(tx_id)
-        return False
-
-    async def _mempool_sizes() -> tuple[int, int, int]:
-        if mempool is not None:
-            return (mempool.size, mempool.total_size_bytes, mempool.capacity_bytes)
-        return (0, 0, 0)
-
-    responders.append(
-        (
-            "n2c-local-txmonitor",
-            lambda: run_local_tx_monitor_server(
+    # Local tx-monitor server (protocol 9): localTxMonitorServer over the
+    # node's mempool (MiniProtocol/LocalTxMonitor/Server.hs:20-100), one
+    # acquired snapshot per run.
+    async def _local_tx_monitor() -> None:
+        with with_registry() as registry:
+            session = TxMonitorSession(mempool, registry)
+            await run_local_tx_monitor_server(
                 channels[LOCAL_TX_MONITOR_ID],
-                acquire_snapshot=_acquire_snapshot,
-                get_next_tx=_get_next_tx,
-                has_tx_in_snapshot=_has_tx,
-                get_mempool_sizes=_mempool_sizes,
-            ),
-        )
-    )
+                acquire_snapshot=session.acquire,
+                get_next_tx=session.next_tx,
+                has_tx_in_snapshot=session.has_tx,
+                get_mempool_sizes=session.sizes,
+            )
+
+    responders.append(("n2c-local-txmonitor", _local_tx_monitor))
     return responders
 
 

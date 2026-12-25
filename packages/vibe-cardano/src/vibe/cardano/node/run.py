@@ -158,8 +158,6 @@ def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbA
     * the Arrow ledger snapshot restore, the Mithril stake, delegation and
       protocol-parameter seeding and the ``replay_cred_stakes`` pass: the
       LedgerDB and ledger systems (M7.6.x, M7.3.16);
-    * the ``Mempool``/``LedgerTxValidator`` construction: the mempool system
-      (M7.8.7, M7.8.9);
     * ``NodeKernel`` construction: M7.8.18.
 
     ``chain_db_args`` carries the validation policies. They are only logged
@@ -615,18 +613,6 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
     else:
         logger.info("ChainDB loaded: empty (starting from genesis)")
 
-    # --- Mempool ---
-    from vibe.cardano.mempool.mempool import Mempool
-    from vibe.cardano.mempool.types import MempoolConfig
-    from vibe.cardano.mempool.validator import LedgerTxValidator
-
-    tx_validator = LedgerTxValidator(ledger_db)
-    mempool = Mempool(
-        config=MempoolConfig(),
-        validator=tx_validator,
-        current_slot=0,
-    )
-
     # --- NodeKernel ---
     node_kernel = NodeKernel(chain_db=chain_db, lock=kernel_lock)
     # The initial nonce is the Shelley genesis hash: genesisHashToPraosNonce
@@ -974,7 +960,6 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         "config": config,
         "chain_db": chain_db,
         "node_kernel": node_kernel,
-        "mempool": mempool,
         "slot_config": slot_config,
         "slot_clock": slot_clock,
         "ledger_db": ledger_db,
@@ -1643,7 +1628,6 @@ def _start_node_threads(config: NodeConfig, components: dict, threads: NodeThrea
     """
     chain_db = components["chain_db"]
     node_kernel = components["node_kernel"]
-    mempool = components["mempool"]
     slot_config = components["slot_config"]
     slot_clock = components["slot_clock"]
     ledger_db = components["ledger_db"]
@@ -1656,6 +1640,14 @@ def _start_node_threads(config: NodeConfig, components: dict, threads: NodeThrea
     from vibe.core.stm import TVar
 
     peer_tip_tvar = TVar(0)
+
+    # Mempool: openMempool in initNodeKernel (NodeKernel.hs:499-506), which
+    # forks forkSyncStateOnTipPointChange as a linked watcher of the node's
+    # registry (Ouroboros/Consensus/Mempool/Init.hs:54-86). It fails closed
+    # until M7.8.9 (vibe.cardano.mempool.node_ledger).
+    from vibe.cardano.mempool.node_ledger import open_node_mempool
+
+    mempool, _mempool_ledger = open_node_mempool(threads.registry, config.protocol_params)
 
     # ChainSel: Haskell's addBlockRunner is a linked thread of the ChainDB's
     # registry (Storage/ChainDB/Impl/Background.hs). The ChainDB cutover
@@ -1680,10 +1672,6 @@ def _start_node_threads(config: NodeConfig, components: dict, threads: NodeThrea
         "vibe-serve",
         lambda: _run_serve_thread(config, chain_db, node_kernel, mempool, shutdown),
     )
-    # Mempool sync: Haskell forks forkSyncStateOnTipPointChange as a linked
-    # watcher when the mempool opens (Ouroboros/Consensus/Mempool/Init.hs:54-86).
-    # The legacy mempool has no sync thread; the mempool port (M7.8.7) forks
-    # it here with fork_linked_watcher(threads.registry, ...).
     if config.is_block_producer:
         threads.fork_linked_thread(
             "vibe-forge",

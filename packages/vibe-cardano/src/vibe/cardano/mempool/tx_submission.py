@@ -45,16 +45,21 @@ The registry must be one the event loop's thread may fork in (its owner, or
 a thread it forked). ``AsyncCancelled`` lands at the worker's next Python
 bytecode, so a blocked add (in a FIFO or on a full mempool) and a validation
 in Python code both end at once; a long call into C code (a native hash, a
-native script evaluator) runs to its end first. The cancel can still land in
-the few bytecodes where the state ``TMVar`` or a FIFO is taken but not yet
-protected (``docs/specs/gaps/mempool.md``, "the state and FIFO locks have an
-unmasked window").
+native script evaluator) runs to its end first. The state ``TMVar`` and the
+FIFOs are brackets (``vibe.core.resource_registry.general_bracket``,
+m7.8.7c), so the cancel frees them whichever bytecode it lands on.
 
-**The reader blocks its caller.** ``mempoolGetSnapshot`` is ``atomically
-(getSnapshot mempool)``, a ``readTMVar`` that waits while an add or a sync
-holds the state. m7.7.0's reader contract is synchronous, so a coroutine that
-calls it stops the event loop for that wait; ``docs/specs/gaps/mempool.md``
-records it ("the TxSubmission reader waits on the event loop").
+**The reader waits off the event loop (m7.8.7c).** ``mempoolGetSnapshot`` is
+``atomically (getSnapshot mempool)``, a ``readTMVar`` that waits while an add
+or a sync holds the state. :meth:`MempoolReader.mempool_get_snapshot` is a
+coroutine: it first tries the read on the loop without waiting (an
+``orElse``-style transaction that answers "would wait" instead of
+``retry``), which is the common case and costs no thread; if the state is
+held, it runs the waiting ``atomically`` in a registry thread
+(:func:`atomically_off_loop`, label :data:`READER_THREAD_LABEL`), so
+other coroutines (keep-alive, chain-sync of other peers) keep running. The
+node's LocalTxMonitor reads the mempool the same way
+(``vibe.cardano.mempool.node_ledger``).
 """
 
 from __future__ import annotations
@@ -73,22 +78,29 @@ from vibe.cardano.mempool.api import (
     zero_ticket_no,
 )
 from vibe.core.resource_registry import AsyncCancelled, ResourceRegistry
-from vibe.core.stm import BLOCKING, atomically
+from vibe.core.stm import BLOCKING, RetryTransaction, atomically
 
 __haskell_module__ = "Ouroboros.Consensus.NodeKernel"
 
 __all__ = [
     "BRIDGE_THREAD_LABEL",
+    "READER_THREAD_LABEL",
     "MempoolReader",
     "MempoolReaderSnapshot",
     "MempoolWriter",
     "TxSubmissionInstances",
+    "atomically_off_loop",
     "call_in_registry_thread",
     "partition_tx_ids",
 ]
 
 #: The label of the thread :meth:`MempoolWriter.mempool_add_txs` forks per batch.
 BRIDGE_THREAD_LABEL = "TxSubmission.mempoolAddTxs"
+
+#: The label of the thread :meth:`MempoolReader.mempool_get_snapshot` forks when it must wait.
+READER_THREAD_LABEL = "TxSubmission.mempoolGetSnapshot"
+
+_WOULD_WAIT = object()
 
 
 class TxSubmissionInstances(Protocol):
@@ -151,27 +163,35 @@ class MempoolReader:
     ``vibe.cardano.network.txsubmission.mempool.TxSubmissionMempoolReader``.
     NodeToNode.hs maps ``txForgetValidated`` over it for both TxSubmission
     sides (``map_tx_submission_mempool_reader``, NodeToNode.hs:345, 373).
+    ``registry`` is vibe-only: the registry a waiting read runs in (module
+    docstring). Building the reader touches neither.
     """
 
-    __slots__ = ("_inst", "_mempool")
+    __slots__ = ("_inst", "_mempool", "_registry")
 
-    def __init__(self, mempool: Mempool, inst: TxSubmissionInstances) -> None:
+    def __init__(
+        self, mempool: Mempool, inst: TxSubmissionInstances, registry: ResourceRegistry
+    ) -> None:
         self._mempool = mempool
         self._inst = inst
+        self._registry = registry
 
     @property
     def mempool_zero_idx(self) -> TicketNo:
         """``mempoolZeroIdx = zeroTicketNo`` (NodeKernel.hs:586)."""
         return zero_ticket_no
 
-    def mempool_get_snapshot(self) -> MempoolReaderSnapshot:
+    async def mempool_get_snapshot(self) -> MempoolReaderSnapshot:
         """``mempoolGetSnapshot = convertSnapshot <$> getSnapshot mempool`` (NodeKernel.hs:587).
 
-        The ``STM`` action runs in its own ``atomically``, which waits without
-        bound while a writer holds the state, as Haskell's ``readTMVar`` does
-        (module docstring).
+        Run in its own ``atomically``, as the inbound does (``Inbound/V1.hs:250``).
+        It waits without bound while a writer holds the state, as Haskell's
+        ``readTMVar`` does, but in a registry thread: the event loop keeps
+        running (module docstring).
         """
-        snap = atomically(self._mempool.get_snapshot, max_retries=BLOCKING)
+        snap = await atomically_off_loop(
+            self._registry, READER_THREAD_LABEL, self._mempool.get_snapshot
+        )
         return MempoolReaderSnapshot(self._inst, snap)
 
 
@@ -248,6 +268,35 @@ class MempoolWriter:
 # ---------------------------------------------------------------------------
 # The bridge (vibe-only)
 # ---------------------------------------------------------------------------
+
+
+async def atomically_off_loop[A](
+    registry: ResourceRegistry, label: str, stm: Callable[[Any], A]
+) -> A:
+    """``atomically stm`` for a coroutine: on the event loop if it need not wait, else in a registry thread.
+
+    The first attempt runs on the loop as ``stm `orElse` pure wouldWait``:
+    a ``retry`` answers "would wait" instead of blocking the loop's thread.
+    Only then is the waiting ``atomically`` (without bound, as Haskell's)
+    run in a thread of ``registry`` (:func:`call_in_registry_thread`, so a
+    cancel of the coroutine or a close of the registry ends it). ``stm``
+    must not write before it can ``retry`` (the mempool's reads do not
+    write at all), as ``orElse`` would roll such writes back and this does
+    not. Vibe-only: the reason is the asyncio inbound (module docstring).
+    """
+
+    def without_waiting(tx: Any) -> Any:
+        try:
+            return stm(tx)
+        except RetryTransaction:
+            return _WOULD_WAIT
+
+    value = atomically(without_waiting)
+    if value is _WOULD_WAIT:
+        value = await call_in_registry_thread(
+            registry, label, lambda: atomically(stm, max_retries=BLOCKING)
+        )
+    return value
 
 
 async def call_in_registry_thread[A](

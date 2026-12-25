@@ -56,6 +56,7 @@ import pytest
 
 from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.consensus.ledger.supports_mempool import ApplyTxErrException, ByteSize32
+from vibe.cardano.mempool import tx_submission
 from vibe.cardano.mempool.api import (
     AddTxOnBehalfOf,
     ExnMempoolTimeout,
@@ -67,7 +68,7 @@ from vibe.cardano.mempool.api import (
 )
 from vibe.cardano.mempool.init import MempoolImpl, open_mempool_without_sync_thread
 from vibe.cardano.mempool.internal_state import MempoolClock, TraceMempoolAttemptingAdd
-from vibe.cardano.mempool.tx_submission import BRIDGE_THREAD_LABEL
+from vibe.cardano.mempool.tx_submission import BRIDGE_THREAD_LABEL, READER_THREAD_LABEL
 from vibe.cardano.network.txsubmission import codec as ts
 from vibe.cardano.network.txsubmission import inbound_v1 as v1
 from vibe.cardano.network.txsubmission.mempool import map_tx_submission_mempool_reader
@@ -139,7 +140,7 @@ def _expected_partition(result: dict[str, Any]) -> tuple[list[bytes], list[tuple
     return [], [(bytes.fromhex(result["rejected"]), ())]
 
 
-def _check_reader_snapshot(
+async def _check_reader_snapshot(
     reader: Any, known: list[m.SimpleGenTx], expected: dict[str, Any], where: str
 ) -> None:
     """``convertSnapshot`` of Haskell's ``getSnapshot`` answer (NodeKernel.hs:590-609).
@@ -151,7 +152,7 @@ def _check_reader_snapshot(
     that ticket (the mock's wire size, module docstring).
     """
     assert reader.mempool_zero_idx == zero_ticket_no == 0, where
-    snap = reader.mempool_get_snapshot()
+    snap = await reader.mempool_get_snapshot()
     by_ticket = {t: (bytes.fromhex(txid), t, size) for txid, t, size in expected["txs"]}
     assert snap.mempool_tx_ids_after(reader.mempool_zero_idx) == list(by_ticket.values()), where
     for n, tickets in enumerate(expected["after"]):
@@ -191,7 +192,7 @@ class _Replay:
             self.events.append,
             MempoolClock(self.clock.get_monotonic_time, self.clock.thread_delay),
         )
-        self.reader = get_mempool_reader(self.mempool, INST)
+        self.reader = get_mempool_reader(self.mempool, INST, registry)
         self.writer = get_mempool_writer(self.mempool, INST, registry)
         self.writer_calls = 0
         self.blocked_cancelled = 0
@@ -240,10 +241,10 @@ class _Replay:
                 ], where
                 i = j
                 continue
-            self._step(step, expected, where)
+            await self._step(step, expected, where)
             i += 1
 
-    def _step(self, step: dict[str, Any], expected: dict[str, Any], where: str) -> None:
+    async def _step(self, step: dict[str, Any], expected: dict[str, Any], where: str) -> None:
         op, mp = step["op"], self.mempool
         tx = _tx(step["tx"]) if "tx" in step else None
         if op == "add":  # a local client's add: not TxSubmission's
@@ -274,7 +275,7 @@ class _Replay:
         elif op == "sync":
             mp.test_sync_with_ledger()
         elif op == "snapshot":
-            _check_reader_snapshot(self.reader, self.known, expected["result"], where)
+            await _check_reader_snapshot(self.reader, self.known, expected["result"], where)
         elif op in ("snapshot_for", "capacity"):
             pass  # no state change; not read by TxSubmission
         else:
@@ -432,27 +433,82 @@ def _timeout_mempool() -> MempoolImpl:
 # --------------------------------------------------------------------------
 
 
+def _reader_threads() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == READER_THREAD_LABEL]
+
+
 def test_reader_waits_for_a_writer_holding_the_state() -> None:
     """``getSnapshot = snapshotFromIS <$> readTMVar istate`` (Init.hs:116) waits while an add holds the state.
 
-    ``mempoolGetSnapshot`` runs it in ``atomically``, which retries without
-    bound; the default retry limit of ``vibe.core.stm.atomically`` must not
-    turn the wait into an error.
+    ``mempoolGetSnapshot`` runs it in ``atomically`` (Inbound/V1.hs:250),
+    which retries without bound; the default retry limit of
+    ``vibe.core.stm.atomically`` must not turn the wait into an error. The
+    wait is the inbound thread's alone: in Haskell every other thread keeps
+    running, so here every other coroutine on the event loop must (m7.8.7c).
     """
     mp = _mempool()
     mp.add_tx(REMOTE, _spend(0))
-    reader = get_mempool_reader(mp, INST)
     var = mp.mp_env.mp_env_state_var
-    held = atomically(lambda t: take_tmvar(t, var))
-    got: list[Any] = []
-    t = threading.Thread(target=lambda: got.append(reader.mempool_get_snapshot()))
-    t.start()
-    time.sleep(0.3)
-    assert got == []
-    atomically(lambda t: put_tmvar(t, var, held))
-    t.join(10)
+
+    async def main(reg: ResourceRegistry) -> tuple[Any, int, int]:
+        reader = get_mempool_reader(mp, INST, reg)
+        held = atomically(lambda t: take_tmvar(t, var))
+        task = asyncio.ensure_future(reader.mempool_get_snapshot())
+        ticks = 0
+        for _ in range(30):  # another coroutine runs while the read waits
+            await asyncio.sleep(0.01)
+            ticks += 1
+        assert not task.done()
+        waiting = len(_reader_threads())
+        atomically(lambda t: put_tmvar(t, var, held))
+        return await asyncio.wait_for(task, 10), ticks, waiting
+
+    with with_registry() as reg:
+        snap, ticks, waiting = asyncio.run(main(reg))
+    assert ticks == 30
+    assert waiting == 1  # the wait ran in a registry thread
     tx = _spend(0)
-    assert got[0].mempool_tx_ids_after(0) == [(tx.simple_gen_tx_id, 1, m.gen_tx_size(tx))]
+    assert snap.mempool_tx_ids_after(0) == [(tx.simple_gen_tx_id, 1, m.gen_tx_size(tx))]
+    assert _reader_threads() == []
+
+
+def test_reader_reads_on_the_loop_when_nothing_holds_the_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the state free the read needs no thread (it does not wait in Haskell either)."""
+    mp = _mempool()
+    mp.add_tx(REMOTE, _spend(1))
+
+    async def no_thread(*_a: Any) -> Any:
+        raise AssertionError("a free state needs no registry thread")
+
+    monkeypatch.setattr(tx_submission, "call_in_registry_thread", no_thread)
+
+    async def main(reg: ResourceRegistry) -> Any:
+        return await get_mempool_reader(mp, INST, reg).mempool_get_snapshot()
+
+    with with_registry() as reg:
+        snap = asyncio.run(main(reg))
+    assert snap.mempool_has_tx(_spend(1).simple_gen_tx_id)
+
+
+def test_cancelling_a_waiting_read_ends_its_thread() -> None:
+    """A peer's connection going down kills its inbound thread, waiting read included (RR:1312-1359)."""
+    mp = _mempool()
+    var = mp.mp_env.mp_env_state_var
+
+    async def main(reg: ResourceRegistry) -> None:
+        held = atomically(lambda t: take_tmvar(t, var))
+        task = asyncio.ensure_future(get_mempool_reader(mp, INST, reg).mempool_get_snapshot())
+        await _await(lambda: len(_reader_threads()) == 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert _reader_threads() == []
+        atomically(lambda t: put_tmvar(t, var, held))
+
+    with with_registry() as reg:
+        asyncio.run(main(reg))
 
 
 def test_mapped_reader_is_what_the_v1_inbound_gets() -> None:
@@ -460,10 +516,15 @@ def test_mapped_reader_is_what_the_v1_inbound_gets() -> None:
     mp = _mempool()
     tx = _spend(3)
     mp.add_tx(REMOTE, tx)
-    reader = map_tx_submission_mempool_reader(
-        INST.tx_forget_validated, get_mempool_reader(mp, INST)
-    )
-    snap = reader.mempool_get_snapshot()
+
+    async def main(reg: ResourceRegistry) -> tuple[Any, Any]:
+        reader = map_tx_submission_mempool_reader(
+            INST.tx_forget_validated, get_mempool_reader(mp, INST, reg)
+        )
+        return reader, await reader.mempool_get_snapshot()
+
+    with with_registry() as reg:
+        reader, snap = asyncio.run(main(reg))
     assert reader.mempool_zero_idx == 0
     assert snap.mempool_tx_ids_after(0) == [(tx.simple_gen_tx_id, 1, m.gen_tx_size(tx))]
     assert snap.mempool_lookup_tx(1) == tx
@@ -761,7 +822,9 @@ def _channel_pair() -> tuple[_End, _End]:
     return _End(a, b), _End(b, a)
 
 
-async def _outbound(channel: _End, codec: Any, out_mempool: MempoolImpl) -> None:
+async def _outbound(
+    channel: _End, codec: Any, out_mempool: MempoolImpl, reg: ResourceRegistry
+) -> None:
     """A scripted outbound peer serving its mempool through the mapped reader (NodeToNode.hs:345).
 
     It announces the txs after the last index it announced, as many as
@@ -769,7 +832,7 @@ async def _outbound(channel: _End, codec: Any, out_mempool: MempoolImpl) -> None
     blocking request it ends the protocol (``MsgDone``).
     """
     reader = map_tx_submission_mempool_reader(
-        INST.tx_forget_validated, get_mempool_reader(out_mempool, INST)
+        INST.tx_forget_validated, get_mempool_reader(out_mempool, INST, reg)
     )
     runner: ProtocolRunner[Any] = ProtocolRunner(
         role=PeerRole.Initiator,
@@ -785,7 +848,7 @@ async def _outbound(channel: _End, codec: Any, out_mempool: MempoolImpl) -> None
         await runner.send_message(ts.MsgInit())
         while True:
             req = await runner.recv_message()
-            snap = reader.mempool_get_snapshot()
+            snap = await reader.mempool_get_snapshot()
             if isinstance(req, ts.MsgRequestTxIds):
                 new = snap.mempool_tx_ids_after(last)[: req.req]
                 if req.blocking and not new:
@@ -811,10 +874,10 @@ async def _inbound_session(
     codec = _codec({})
     traces: list[object] = []
     reader = map_tx_submission_mempool_reader(
-        INST.tx_forget_validated, get_mempool_reader(in_mempool, INST)
+        INST.tx_forget_validated, get_mempool_reader(in_mempool, INST, reg)
     )
     writer = get_mempool_writer(in_mempool, INST, reg)
-    outbound = asyncio.ensure_future(_outbound(out_end, codec, out_mempool))
+    outbound = asyncio.ensure_future(_outbound(out_end, codec, out_mempool, reg))
     inbound = asyncio.ensure_future(
         v1.run_tx_submission_inbound(
             in_end, codec, reader, writer, init_delay=None, tracer=traces.append
