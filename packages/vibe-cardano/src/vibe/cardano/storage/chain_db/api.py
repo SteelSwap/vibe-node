@@ -576,7 +576,11 @@ def get_current_tip(chain_db: ChainDB[Any, Any]) -> Tip:
 
     Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getCurrentTip`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:528-531).
     """
-    raise NotImplementedError("needs the m7.7.0 AnchoredFragment contract (plan module 6.2)")
+    # ``fmap (AF.anchorToTip . AF.headAnchor) . getCurrentChain``: an empty
+    # chain anchored at genesis is ``TipGenesis``, never a zero-hash point.
+    from vibe.cardano.network.anchored_fragment import anchor_to_tip
+
+    return anchor_to_tip(chain_db.get_current_chain().head_anchor())
 
 
 def get_tip_block_no(chain_db: ChainDB[Any, Any]) -> int | None:

@@ -1477,6 +1477,81 @@ each batch with a `.meta.json` (image ID, linked package versions, source
 hashes, the generation rule, file hashes and the coverage of every decline
 and stage).
 
+## N2N server traces (m7.7.7b, m7.7.7c)
+
+The `n2n-server-traces` image runs **Haskell's own chain-sync and
+block-fetch servers**: `immdb-server` (ouroboros-consensus-cardano
+5.5.0.0, `app/immdb-server.hs` with `Cardano.Tools.ImmDBServer`) serves an
+ImmutableDB with consensus's `chainSyncServerForFollower`
+(`MiniProtocol/ChainSync/Server.hs:99-166`) over an ImmutableDB follower and
+`blockFetchServer'` (`MiniProtocol/BlockFetch/Server.hs:72-147`) over
+`ImmutableDB.stream`, with `cChainSyncCodecSerialised` and
+`cBlockFetchCodecSerialised` from `defaultCodecs`. The image also carries
+`db-synthesizer` and `db-immutaliser`, which build the fixture database. It
+is the acceptance source for `network/chainsync_server.py`,
+`network/chainsync_codec.py`, `network/blockfetch_server.py` and
+`network/blockfetch/server_codec.py`
+(`tests/conformance/network/test_chainsync_server_vectors.py`,
+`test_blockfetch_server_vectors.py`).
+
+Design:
+
+- **Its own image.** `n2n-server-traces/` has its own Dockerfile, cabal
+  file and project file and builds `FROM` the cached
+  `vibe-node/ledger-oracle-deps:11.2.4-m7010` image.
+  `n2n-server-traces.project` imports `cabal.project` and
+  `cabal.project.freeze`; every library the three executables need is in
+  the freeze, so no exception is needed. No other image changes.
+- **Haskell's code, unchanged.** The three `app/` mains are compiled from
+  the ouroboros-consensus 5.5.0.0 CHaP tarball (checked against the SHA-256
+  in CHaP's signed index). The build checks by SHA-256 those mains and the
+  library modules whose behaviour the vectors record: `ImmDBServer`'s
+  `MiniProtocols.hs` and `Diffusion.hs`, consensus's ChainSync and
+  BlockFetch `Server.hs`, and network's ChainSync and BlockFetch `Codec.hs`
+  and `Server.hs` (ouroboros-network 2.1.1.0). Each hash equals the
+  vendored file's; the replay tests check them against `vendor/` again.
+- **The fixture.** `db-synthesizer` over the vendored tools-test
+  configuration (`test/tools-test/disk/config`: every era at epoch 0, so
+  Conway blocks, forged with the test credentials `bulk-creds-k2.json`) to
+  slot 21800, then `db-immutaliser`: 1125 blocks, tip slot 21765, the last
+  eight in chunk 1. Two runs gave the same bytes. The six files are
+  `tests/conformance/vectors/network/n2n-servers/immutable/`; no real keys
+  and no network data.
+- **The capture.** `immdb-server` listens on 127.0.0.1 only, so
+  `n2n-server-traces/capture.sh capture` starts it (over the fixture and
+  over an empty database) and runs the stdlib-only
+  `tests/conformance/network_oracle/capture_n2n_servers.py` with the image's
+  python3 in the same container. The script walks the chain once, then runs
+  each chain-sync and block-fetch script on its own connection and records
+  every server message. `immdb-server` stops the whole mux when any
+  mini-protocol ends and never closes the socket (`simpleMuxCallback`,
+  `Socket.hs:558-561`; `Server/Simple.hs:129-155`), so how a connection
+  ended is read from a keep-alive probe and the server's
+  `ConnectionHandlerException` trace: `running`, `ended` or `failed`, with
+  cborg's offset and message for a decoder failure.
+
+```bash
+# from the repository root; reuses the cached deps image
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  -f infra/ledger-oracle/n2n-server-traces/Dockerfile \
+  --output type=image,name=vibe-node/n2n-server-traces:11.2.4-m777b,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/n2n-server-traces:11.2.4-m777b   # compare with the pin below
+infra/ledger-oracle/n2n-server-traces/capture.sh check     # re-synthesize, compare with the committed fixture
+infra/ledger-oracle/n2n-server-traces/capture.sh capture   # write .../n2n-servers/traces.json
+```
+
+As above, the `rewrite-timestamp` / `unpack` error ends the build after the
+image is named; compare the image ID.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+| --- | --- | --- |
+| arm64 | `sha256:d0de8458c6aecf9ded99bf8ce63a03c44049ec5b3e6f5278cf6ecdba5a596b96` | `sha256:9fa86d7ee2b76f6737ffda0845cf52c31d842f7572037b81639dc6ec1f29d786` |
+
+The same IDs, the linked package versions, the source hashes, the
+configuration and fixture hashes and the hash of `traces.json` are
+`tests/conformance/vectors/network/n2n-servers/traces.meta.json`.
+
 ## Header generator (gen-header, m7.0.10c)
 
 Module 3.9 (Praos header validation) is checked against headers that

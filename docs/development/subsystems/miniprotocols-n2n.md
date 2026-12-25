@@ -435,6 +435,169 @@ The CDDL lanes validate the messages against `tx-submission2.cddl`. The
 gaps still open are in
 [the N2N mini-protocol gaps](../../specs/gaps/miniprotocols_n2n.md).
 
+## Chain-sync server (M7.7.7b, VNODE-703)
+
+The node-to-node chain-sync server is a port of consensus's
+`Ouroboros.Consensus.MiniProtocol.ChainSync.Server` (pin 88ae3dbc), run on
+the wire as ouroboros-network's `chainSyncServerPeer` (pin f4bf3dd0), with a
+state-directed port of `codecChainSync`:
+
+| vibe | Haskell |
+|---|---|
+| `network/chainsync_codec.py` `ChainSyncCodec`, `codec_chain_sync_serialised` | `codecChainSync` (`ChainSync/Codec.hs:79-214`), `cChainSyncCodecSerialised` (`NodeToNode.hs:468-475`) |
+| `network/chainsync_server.py` `chain_sync_server_for_follower` | `chainSyncServerForFollower` (`ChainSync/Server.hs:99-166`) under `chainSyncServerPeer` (`Server.hs:97-147`) |
+| `chain_sync_header_server_follower`, `chain_sync_headers_server` | `chainSyncHeaderServerFollower`, `chainSyncHeadersServer` (`ChainSync/Server.hs:46-75`) |
+| `run_chain_sync_headers_server` | `aChainSyncServer` (`NodeToNode.hs:858-883`) |
+| `serialised_header_with_point` | `getSerialisedHeaderWithPoint` (`ChainDB/API.hs:773-782`) |
+| `storage/chain_db/api.py` `get_current_tip` | `getCurrentTip = anchorToTip . headAnchor <$> getCurrentChain` (`ChainDB/API.hs:528-531`) |
+
+```mermaid
+sequenceDiagram
+    participant C as client
+    participant S as chain_sync_server_for_follower
+    participant F as ChainDB follower
+    C->>S: MsgFindIntersect points
+    S->>F: follower_forward(points)
+    F-->>S: first point on the chain, or None
+    S->>C: MsgIntersectFound pt tip / MsgIntersectNotFound tip
+    C->>S: MsgRequestNext
+    S->>F: follower_instruction()
+    alt an update is ready
+        F-->>S: AddBlock / RollBack
+        S->>C: MsgRollForward header tip / MsgRollBackward pt tip
+    else at the head
+        F-->>S: None
+        S->>C: MsgAwaitReply
+        S->>F: follower_instruction_blocking()
+        F-->>S: AddBlock / RollBack
+        S->>C: exactly one MsgRollForward / MsgRollBackward
+    end
+    C->>S: MsgDone
+    S->>F: follower_close() (however the server ends)
+```
+
+- **The server only maps.** Every answer comes from the M7.6.5 follower
+  (`ChainDB.Impl.Follower`): it starts at genesis (so the first
+  `MsgRequestNext` is `MsgRollBackward Origin`), finds intersections in the
+  ImmutableDB as well as in the in-memory chain, and never answers a point
+  that is not on the chain. That closes NET-9/LIVE-6 for the new server:
+  an unknown point gives `MsgIntersectNotFound`, never
+  `MsgIntersectFound Origin`. After `MsgAwaitReply` exactly one update is
+  sent (NET-M1), and `MsgRollForward` carries the stored
+  `SerialisedHeader` (`[era, tag24(raw header)]`, Byron with its context)
+  spliced as stored, never a placeholder (NET-M2). The tip is read after the
+  follower answers.
+- **The codec decodes by state.** `decode stok` is ported case by case:
+  definite outer lists only, any width of head, `decodeList` for the points,
+  32-byte hashes, and every other `(key, len, state)` fails with Haskell's
+  own `fmterr` text (`codecChainSync (ClientHasAgency, SingIdle) unexpected
+  key (1, 1)`). The M7.7.3 prefix check runs the same decoder head by head,
+  so a bad message fails as its first wrong token arrives. The consensus
+  client codec (`ChainSyncClientCodec`) now subclasses this codec.
+- **Limits.** `byteLimitsChainSync` and `timeLimitsChainSync idle
+  IsNotTrustable` (3373 s idle by default), as `aChainSyncServer` runs it.
+- **Chain type.** A parameter. Haskell 11.2.4 serves `TentativeChain` with
+  diffusion pipelining on; vibe has no tentative header yet (block-diffusion
+  pipelining, [consensus gaps](../../specs/gaps/consensus.md)), so the
+  default is `SelectedChain`, which serves the same chain while no
+  tentative header is set.
+- **Not wired yet.** The live node still serves chain-sync from
+  `chainsync_protocol.run_chain_sync_server` and its lenient codec. The C2
+  cutover (M7.6.9, M7.7.12) moves the bundle to
+  `run_chain_sync_headers_server`.
+
+Haskell's own bytes. `immdb-server` (ouroboros-consensus-cardano) runs
+`chainSyncServerForFollower` and `blockFetchServer'` with consensus's codecs
+over an ImmutableDB. The `n2n-server-traces` image
+(infra/ledger-oracle/README.md, "N2N server traces") builds it, with
+`db-synthesizer` and `db-immutaliser`, from the 11.2.4 libraries. A
+1125-block Conway ImmutableDB synthesized from the vendored tools-test
+configuration (`bulk-creds-k2.json`, two chunks) is committed as
+`tests/conformance/vectors/network/n2n-servers/immutable/`.
+`capture_n2n_servers.py` records 20 chain-sync scripts: every
+FindIntersect case (empty list on an empty database, Origin, mid-chain,
+first match of several, right slot with the wrong hash, unknown, the tip,
+twice), RequestNext from genesis and across the chunk boundary, MsgDone,
+and five malformed messages. `test_chainsync_server_vectors.py` replays each
+script on vibe's server over the same blocks and checks the bytes sent
+after every message, how the connection ended, and, for the malformed
+ones, cborg's failure offset and message.
+
+Tests: `packages/vibe-cardano/tests/network/test_chainsync_codec.py`
+(Haskell's encodings, the `decode stok` table in every state, the
+`SerialisedHeader_*` goldens as `MsgRollForward` payloads, and
+`prop_codec`/`splits2`/`splits3`/`valid cbor` through the driver),
+`test_chainsync_server.py` (each arm of `chainSyncServerForFollower`, the
+trace edges, the follower's lifetime, the disk-tag contexts),
+`tests/conformance/network/test_chainsync_server_vectors.py`, and the CDDL
+lane's `test_chain_sync_codec_encoding_validates`.
+
+## Block-fetch server (M7.7.7c, VNODE-704)
+
+The node-to-node block-fetch server is a port of consensus's
+`Ouroboros.Consensus.MiniProtocol.BlockFetch.Server` (pin 88ae3dbc), run on
+the wire as ouroboros-network's `blockFetchServerPeer`, with a
+state-directed port of `codecBlockFetch`:
+
+| vibe | Haskell |
+|---|---|
+| `network/blockfetch/server_codec.py` `codec_block_fetch_serialised` | `codecBlockFetch` (`BlockFetch/Codec.hs:74-145`), `cBlockFetchCodecSerialised` (`NodeToNode.hs:482-487`) |
+| `network/blockfetch_server.py` `block_fetch_server` | `blockFetchServer'` (`BlockFetch/Server.hs:87-146`) under `blockFetchServerPeer` (`Server.hs:52-89`) |
+| `block_fetch_server_for_chain_db` | `blockFetchServer` over `ChainDB.stream` (`BlockFetch/Server.hs:72-85`) |
+| `run_block_fetch_server` | `aBlockFetchServer` (`NodeToNode.hs:918-933`) |
+| `BlockGCed`, `NoGenesisBlock` | `BlockFetchServerException` (`BlockFetch/Server.hs:42-67`) |
+| `serialised_block_with_point` | `getSerialisedBlockWithPoint` (`ChainDB/API.hs:768-771`) |
+
+```mermaid
+stateDiagram-v2
+    [*] --> BFIdle
+    BFIdle --> [*]: MsgClientDone
+    BFIdle --> Failed: a bound is Origin (NoGenesisBlock)
+    BFIdle --> Failed: start after end (InvalidIteratorRange)
+    BFIdle --> BFBusy: MsgRequestRange start end
+    BFBusy --> BFIdle: unknown range, MsgNoBlocks
+    BFBusy --> BFStreaming: an iterator, MsgStartBatch
+    BFStreaming --> BFStreaming: MsgBlock tag24(raw block)
+    BFStreaming --> BFIdle: exhausted, iteratorClose, MsgBatchDone
+    BFStreaming --> Failed: IteratorBlockGCed (BlockGCed)
+```
+
+- **The ChainDB does the work.** `ChainDB.stream` (M7.6.5,
+  `ChainDB.Impl.Iterator`) opens the inclusive range across the
+  ImmutableDB and the VolatileDB and checks both ends, hashes included. An
+  unknown end or a wrong hash is `MissingBlock`, so `MsgNoBlocks`, never a
+  truncated batch (NET-10). Each `MsgBlock` carries the stored block bytes
+  inside `tag24`.
+- **Exceptions end the connection.** `NoGenesisBlock`, `BlockGCed` and
+  `InvalidIteratorRange` propagate out of the server, as in Haskell. The
+  iterator is closed on every path (`withRegistry`).
+- **The codec decodes by state.** `decode stok` case by case, with
+  Haskell's `fmterr` text (`codecBlockFetch (ClientHasAgency, SingBFIdle)
+  unexpected key (2, 1)`), 32-byte hashes, and the M7.7.3 prefix check.
+- **Limits.** `byteLimitsBlockFetch` and `timeLimitsBlockFetch` (idle
+  forever, 60 s busy and streaming), as `aBlockFetchServer` runs it.
+- **Not wired yet.** The live node still serves block-fetch from the legacy
+  `blockfetch_protocol` server and `BlockProvider`. The C2 cutover (M7.6.9,
+  M7.7.12) moves the bundle to `run_block_fetch_server`.
+
+Haskell's own bytes come from the same `immdb-server` capture as the
+chain-sync server (above): 16 block-fetch scripts over the fixture (one
+block, many, across the chunk boundary, two requests, unknown and wrong-hash
+starts and ends, Origin bounds, start after end, `MsgClientDone`, four
+malformed messages). `test_blockfetch_server_vectors.py` replays them on
+vibe's server over `ChainDB.stream` and checks the bytes, the outcome and
+cborg's failure offsets. On start after end, Haskell's ImmutableDB raises
+`ApiMisuse InvalidIteratorRangeError`; vibe's ChainDB raises
+`InvalidIteratorRange`, the same check one layer up, as a node's ChainDB
+does.
+
+Tests: `packages/vibe-cardano/tests/network/test_blockfetch_server_codec.py`
+(encodings, the decode table in every state with Haskell's messages, the
+`SerialisedBlock_*` goldens, the codec properties through the driver),
+`test_blockfetch_server.py` (each arm of `blockFetchServer'`, the iterator's
+lifetime, the limits), `tests/conformance/network/test_blockfetch_server_vectors.py`
+and the CDDL lane's `test_block_fetch_codec_encoding_validates`.
+
 ## Chain-sync client (m7.7.8, VNODE-496)
 
 The consensus side of chain-sync, one client per upstream peer, is a port of
