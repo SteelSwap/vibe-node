@@ -508,7 +508,7 @@ LAZYFS_LINES='^\[[0-9-]+ [0-9:.]+\] \[console\]|^lazyfs-(run|ctl):'
 # LazyFS for its un-fsynced report; then docker kill -s KILL ends the
 # container (and LazyFS, if it still runs, with its un-fsynced pages).
 power_loss_cycle() {
-    local i="$1" sleep_s class cut running=0 kill_at t_cut fault deadline exit_code
+    local i="$1" sleep_s class cut running=0 kill_at t_cut op rgx deadline exit_code
     local tip_before check_out rc=0 bar resync_s unclean=0 tag
     sleep_s="${SLEEPS[$((i - 1))]}" class="${CLASSES[$((i - 1))]}"
     tag="$(printf '%03d' "$i")"
@@ -522,9 +522,10 @@ power_loss_cycle() {
         cut=died
     elif [ "$class" != timed ]; then
         cut=timed-fallback
-        fault="$("${CH[@]}" fault --class "$class")"
-        # shellcheck disable=SC2086 # "OP REGEX": two words, the regex has no space
-        if docker exec "$CID" lazyfs-ctl crash $fault >/dev/null 2>&1; then
+        # "OP REGEX": two words (no pattern has a space); read, never
+        # word-split, so the regex's brackets are not taken for a glob.
+        read -r op rgx <<<"$("${CH[@]}" fault --class "$class")"
+        if docker exec "$CID" lazyfs-ctl crash "$op" "$rgx" >/dev/null 2>&1; then
             deadline=$((SECONDS + ARM_TIMEOUT_S))
             while :; do
                 if log_has "$t_cut" 'Killing LazyFS pid'; then
