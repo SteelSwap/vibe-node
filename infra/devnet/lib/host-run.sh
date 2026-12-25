@@ -44,6 +44,14 @@
 # exclusive run takes the long lock, then the short lock, always in that
 # order, and sweeps both. The short slot runs its command under a hard
 # timeout and never builds or pulls an image (lib/short-slot-bin/docker).
+# For that docker it exports the run's project as VIBE_SHORT_SLOT_PROJECT
+# and the slot's DOCKER_HOST, DOCKER_CONTEXT and DOCKER_CONFIG, as they are
+# when the slot starts, as VIBE_SHORT_SLOT_DOCKER_* ("set:VALUE" or "unset");
+# a volume or network a short run creates carries the run's prefix, so the
+# sweep below removes it (follow-ups part 4). The teardown, in both slots,
+# also removes the containers, networks and volumes that carry the run's own
+# compose project label (or a sub-project's), whatever their names (follow-ups
+# part 4, last item: own_objects, below).
 #
 # Lock descriptors (m7.0.6b follow-ups): fd 9 holds the long lock, fd 7 the
 # short lock, and fd 8 a slot's QUEUE.lock while a queue edit runs. Only this
@@ -61,11 +69,15 @@
 # org.opencontainers.image.revision=<shipped commit> (the compose file's
 # build.labels); its teardown tags each that carries the shipped commit as
 # <repo>:<commit12> too and keeps the 5 newest such tags per repository.
+# A long run's teardown also prints how many untagged (dangling) images built
+# from the tree are on the host (follow-ups part 3), read-only: it never
+# prunes or removes one (count_dangling, below).
 # Every run prints the revision of the vibe-node and test images it uses. A
 # short run with VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 runs <repo>:<commit12> of
 # those two (compose reads VIBE_DEVNET_IMAGE_TAG) and refuses unless both
 # carry the shipped commit; the init image is not part of that check.
-# Never touches anything not named with the slot's prefix; never prunes; no sudo.
+# Never touches anything not named with the slot's prefix or labelled with the
+# run's own compose project (or a sub-project of it); never prunes; no sudo.
 set -euo pipefail
 
 D="$1" PROJECT="$2" PROFILE="$3" SESSION="$4" BRANCH="$5" PURPOSE="$6" DURATION="$7" NOWAIT="$8"
@@ -83,6 +95,11 @@ REPO_IMAGES="vibe-devnet-vibe-node vibe-devnet-tests"
 # run tags each <repo>:<commit12> and trims those tags.
 BUILT_IMAGES="vibe-devnet-vibe-node:local vibe-devnet-tests:local vibe-devnet-init:11.2.4"
 REVISION_LABEL="org.opencontainers.image.revision"
+# The compose services whose builds make those images, with the repository
+# each builds (docker-compose.yml), for the dangling count.
+BUILT_SERVICES="vibe-node:vibe-devnet-vibe-node vibe-relay:vibe-devnet-vibe-node"
+BUILT_SERVICES="$BUILT_SERVICES devnet-tests:vibe-devnet-tests vibe-uv-standin:vibe-devnet-tests"
+BUILT_SERVICES="$BUILT_SERVICES devnet-init:vibe-devnet-init"
 KEEP_TAGS=5
 SHORT_CEILING=900
 GRACE_CEILING=30
@@ -139,6 +156,9 @@ nofd() { "$@" 7>&- 8>&- 9>&-; }
 dk() { nofd docker "$@"; }
 # A bare {{index . "label"}} prints "<no value>" for a missing label; inside
 # {{with}} an absent or empty label prints nothing.
+# The dangling count's read: ID, compose project and service (empty if absent).
+DANGLING_FMT="{{.Id}} p={{with .Config}}{{with .Labels}}{{with index . \"com.docker.compose.project\"}}{{.}}{{end}}{{end}}{{end}}"
+DANGLING_FMT="$DANGLING_FMT s={{with .Config}}{{with .Labels}}{{with index . \"com.docker.compose.service\"}}{{.}}{{end}}{{end}}{{end}}"
 IMAGE_FMT="{{.Id}} {{.Created}} {{json .Metadata.LastTagTime}} {{with .Config}}{{with .Labels}}{{with index . \"$REVISION_LABEL\"}}{{.}}{{end}}{{end}}{{end}}"
 # image_info IMAGE: "ID CREATED "LAST-TAG-TIME" REVISION" (REVISION empty if
 # unlabelled); fails if absent.
@@ -196,6 +216,17 @@ if [ "$SLOT" = short ]; then
     [ "$want" -le "$SHORT_MAX" ] \
         || refuse "--duration $DURATION is over the short slot's limit of ${SHORT_MAX}s; use the long slot"
     command -v timeout >/dev/null || refuse "timeout(1) is not installed on this host; the short slot needs it"
+    # The short-slot docker's own variables (follow-ups part 4): the run's
+    # project, which it never takes from PROJECT or COMPOSE_PROJECT_NAME (a
+    # script may change those, as tipmon-check.sh does), and the docker
+    # client settings as the slot starts, "set:VALUE" or "unset", which it
+    # holds every docker call of the command to. Read-only here; bash cannot
+    # pass that on, so no script in the repo sets a VIBE_SHORT_SLOT_* name.
+    recorded() { if [ -n "$1" ]; then echo "$1"; else echo unset; fi; }
+    readonly VIBE_SHORT_SLOT_PROJECT="$PROJECT"
+    readonly VIBE_SHORT_SLOT_DOCKER_HOST="$(recorded "${DOCKER_HOST+set:$DOCKER_HOST}")"
+    readonly VIBE_SHORT_SLOT_DOCKER_CONTEXT="$(recorded "${DOCKER_CONTEXT+set:$DOCKER_CONTEXT}")"
+    readonly VIBE_SHORT_SLOT_DOCKER_CONFIG="$(recorded "${DOCKER_CONFIG+set:$DOCKER_CONFIG}")"
 else
     case "$PROJECT" in "$LONG_PREFIX"*) ;; *) refuse "project $PROJECT must start with $LONG_PREFIX" ;; esac
 fi
@@ -317,19 +348,26 @@ fi
 slot_names() {
     if [ "$1" = short ]; then nofd grep "^$SHORT_PREFIX" || true; else nofd grep "^$LONG_PREFIX" || true; fi
 }
-# sweep SLOT: remove the slot's stale resources (only while holding its lock).
-sweep() {
-    local slot="$1" sd c v n r
+# sweep_containers SLOT, sweep_rest SLOT: remove the slot's stale resources by
+# name (only while holding its lock): its containers, then its volumes,
+# networks and the run directories of dead runs. One name per line, never
+# split into words (adversarial review of follow-ups part 4: a network called
+# "<prefix>a b" made this remove a network "b"). Containers go with their
+# anonymous volumes (-v), whose random names no name sweep would find
+# afterwards.
+sweep_containers() {
+    local l c=()
+    while IFS= read -r l; do c+=("$l"); done < <(dk ps -a --format '{{.Names}}' | slot_names "$1")
+    [ ${#c[@]} -eq 0 ] || dk rm -f -v "${c[@]}" >/dev/null
+    return 0
+}
+sweep_rest() {
+    local slot="$1" sd r l v=() n=()
     sd="$(slot_dir "$slot")"
-    c="$(dk ps -a --format '{{.Names}}' | slot_names "$slot" || true)"
-    # shellcheck disable=SC2086  # one name per word
-    [ -z "$c" ] || dk rm -f $c >/dev/null
-    v="$(dk volume ls --format '{{.Name}}' | slot_names "$slot" || true)"
-    # shellcheck disable=SC2086
-    [ -z "$v" ] || dk volume rm $v >/dev/null
-    n="$(dk network ls --format '{{.Name}}' | slot_names "$slot" || true)"
-    # shellcheck disable=SC2086
-    [ -z "$n" ] || dk network rm $n >/dev/null
+    while IFS= read -r l; do v+=("$l"); done < <(dk volume ls --format '{{.Name}}' | slot_names "$slot")
+    [ ${#v[@]} -eq 0 ] || dk volume rm "${v[@]}" >/dev/null
+    while IFS= read -r l; do n+=("$l"); done < <(dk network ls --format '{{.Name}}' | slot_names "$slot")
+    [ ${#n[@]} -eq 0 ] || dk network rm "${n[@]}" >/dev/null
     # Run directories of dead runs: the slot's own, not ours, not queued, older
     # than 10 minutes.
     for r in "$sd"/runs/*; do
@@ -340,9 +378,92 @@ sweep() {
     done
     return 0
 }
+
+# The sweep by compose project label (follow-ups part 4, last item; Elder,
+# 2026-12-24). A name sweep misses what a run makes under a name without its
+# prefix but with its compose project label: a compose file's name: (volumes,
+# networks) and container_name:, and objects a command stamped with the label
+# through the real docker. So the teardown, in both slots, also removes the
+# containers (with -v), networks and volumes whose com.docker.compose.project
+# label is the run's own project or a sub-project "$PROJECT-<suffix>" (as
+# tipmon-check.sh's TIPMON_SUFFIX makes; the short-slot docker's is_own). The
+# label is read by docker's own label filter and format, never from a name: a
+# list filtered to objects that carry the label, each line the object's ID (a
+# volume's name: volumes have no ID, and docker allows no space in one) and
+# the label as JSON, so a label value with a newline or a space stays on its
+# line and is compared whole. Never another project's object or one without
+# the label; never --force on a network or a volume; never a prune. Only the
+# run's own project: the long and short prefixes never match each other's
+# projects, and each slot runs one run at a time.
+LABEL_PROJECT="com.docker.compose.project"
+OWN_FMT="{{json (.Label \"$LABEL_PROJECT\")}}"
+# own_objects KIND: the objects of KIND (container, network or volume) with
+# the run's own project label, one ID (a volume: its name) per line.
+own_objects() {
+    local line
+    case "$1" in
+        container) set -- ps -a --no-trunc --filter "label=$LABEL_PROJECT" --format "{{.ID}} $OWN_FMT" ;;
+        network) set -- network ls --no-trunc --filter "label=$LABEL_PROJECT" --format "{{.ID}} $OWN_FMT" ;;
+        volume) set -- volume ls --filter "label=$LABEL_PROJECT" --format "{{.Name}} $OWN_FMT" ;;
+    esac
+    while IFS= read -r line; do
+        case "${line#* }" in
+            "\"$PROJECT\"" | "\"$PROJECT-"?*\") printf '%s\n' "${line%% *}" ;;
+        esac
+    done < <(dk "$@" 2>/dev/null || true)
+    return 0
+}
+# own_remove KIND: remove KIND's objects with the run's own label. An object
+# gone since the list (another client removed it) or one docker will not
+# remove (a volume another project's container uses) is no error: docker
+# removes the others, and own_report counts what is left. Docker's messages
+# are dropped: they name objects, which own_report does not.
+OWN_FOUND=0
+own_remove() {
+    local l o=()
+    while IFS= read -r l; do o+=("$l"); done < <(own_objects "$1")
+    [ ${#o[@]} -gt 0 ] || return 0
+    OWN_FOUND=$((OWN_FOUND + ${#o[@]}))
+    case "$1" in
+        container) dk rm -f -v "${o[@]}" >/dev/null 2>&1 ;;
+        *) dk "$1" rm "${o[@]}" >/dev/null 2>&1 ;;
+    esac
+    return 0
+}
+# own_report: what the label sweep removed and what docker left, as counts.
+own_report() {
+    local k l left=0
+    [ "$OWN_FOUND" -gt 0 ] || return 0
+    for k in container network volume; do
+        while IFS= read -r l; do left=$((left + 1)); done < <(own_objects "$k")
+    done
+    if [ "$left" -lt "$OWN_FOUND" ]; then
+        echo "devnet-run: removed by the run's compose project label: $((OWN_FOUND - left)) object(s) (containers, networks, volumes)"
+    fi
+    case "$left" in
+        0) ;;
+        1) echo "devnet-run: 1 object with the run's compose project label is left: docker would not remove it (not forced)" ;;
+        *) echo "devnet-run: $left objects with the run's compose project label are left: docker would not remove them (not forced)" ;;
+    esac
+    return 0
+}
+
+# sweep_all [teardown]: the name sweep of each slot this run holds:
+# containers, then volumes and networks. At the teardown the label sweep joins
+# in, once for the run's project: its containers after the name sweep's (a
+# labelled container may use a volume named with the slot's prefix, which the
+# name sweep can remove only once the container is gone), then its networks
+# and volumes after the name sweep's.
 sweep_all() {
     local s
-    for s in $SLOTS; do sweep "$s"; done
+    for s in $SLOTS; do sweep_containers "$s"; done
+    [ "${1:-}" != teardown ] || own_remove container
+    for s in $SLOTS; do sweep_rest "$s"; done
+    if [ "${1:-}" = teardown ]; then
+        own_remove network
+        own_remove volume
+        own_report
+    fi
 }
 
 # sortable TIME: an RFC 3339 time as docker prints .Created (UTC "Z" or a
@@ -433,6 +554,47 @@ tag_images() {
         queue_edit "$D/short" retain "$repo"
     done
 }
+# count_dangling: in a long run's teardown, print how many untagged images
+# whose last tag was one of BUILT_IMAGES' repositories are on the host, per
+# repository. Read-only: never prunes, never removes. docker keeps no record
+# of an untagged image's old name (no RepoTags, and a local build has no
+# RepoDigests), so the count goes by the labels compose itself puts on every
+# image it builds: com.docker.compose.project, a long run's vibe-devnet-*
+# (only long runs build, and only under that prefix), and
+# com.docker.compose.service, one of BUILT_SERVICES, which names the
+# repository the build tagged. Not by the revision label: the init image
+# inherits the toolbox image's, and other images carry one too. An image
+# built outside compose, or by another project, is not counted.
+count_dangling() {
+    local ids info id p s svc img repo r c found="" n=0 line=""
+    [ "$SLOT" = long ] || return 0
+    if ! ids="$(dk image ls -q --no-trunc --filter dangling=true 2>/dev/null)"; then
+        echo "devnet-run: could not count untagged images (docker image ls failed)"
+        return 0
+    fi
+    ids="$(printf '%s\n' "$ids" | nofd sort -u | nofd grep . || true)"
+    if [ -n "$ids" ]; then
+        # An image removed meanwhile is left out (its error is dropped).
+        # shellcheck disable=SC2086  # one image ID per word
+        info="$(dk image inspect -f "$DANGLING_FMT" $ids 2>/dev/null || true)"
+        while read -r id p s; do
+            case "$p" in "p=$LONG_PREFIX"?*) ;; *) continue ;; esac
+            for svc in $BUILT_SERVICES; do
+                [ "s=${svc%%:*}" = "$s" ] && found="$found ${svc#*:}"
+            done
+        done <<<"$info"
+    fi
+    for img in $BUILT_IMAGES; do
+        repo="${img%:*}" c=0
+        for r in $found; do [ "$r" != "$repo" ] || c=$((c + 1)); done
+        n=$((n + c)) line="$line, $repo $c"
+    done
+    if [ "$n" = 0 ]; then
+        echo "devnet-run: 0 untagged vibe-devnet-* images on the host (not pruned)"
+    else
+        echo "devnet-run: $n untagged vibe-devnet-* images on the host (not pruned): ${line#, }"
+    fi
+}
 # show_images: the revision of each repo-built image this run uses.
 show_images() {
     local repo img info id created tagged rev note
@@ -469,7 +631,8 @@ teardown() {
             --profile vibe-relay down -v --remove-orphans >/dev/null 2>&1)
     fi
     tag_images
-    sweep_all
+    sweep_all teardown
+    count_dangling
     nofd rm -rf "$RUN_DIR"
     release_holders
     echo "devnet-run: released the lock; logs in $(shown "$LOG_DIR/$PROJECT.log")"
@@ -580,6 +743,7 @@ fi
 VIBE_DEVNET_REAL_DOCKER="$(command -v docker)"
 VIBE_DEVNET_REPO_IMAGES="$REPO_IMAGES"
 export VIBE_DEVNET_SLOT="$SLOT" VIBE_DEVNET_REAL_DOCKER VIBE_DEVNET_REQUIRE_IMAGE_COMMIT="$REQUIRE" VIBE_DEVNET_REPO_IMAGES
+export VIBE_SHORT_SLOT_PROJECT VIBE_SHORT_SLOT_DOCKER_HOST VIBE_SHORT_SLOT_DOCKER_CONTEXT VIBE_SHORT_SLOT_DOCKER_CONFIG
 echo "devnet-run: short slot: limit ${SHORT_MAX}s (KILL ${SHORT_GRACE}s after TERM); images already on the host only"
 started=$SECONDS
 set -m

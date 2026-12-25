@@ -151,13 +151,30 @@ the long slot (the default) runs one devnet at a time with no time limit; the
 short slot (`--slot short`) runs one more next to it, for checks of at most
 15 minutes that use only images already on the host (a larger `--duration`
 is refused and the command is stopped at the limit; its docker wrapper also
-refuses image removals, prunes and compose scaling). `--exclusive` takes
+refuses image removals, prunes and compose scaling, accepts before the
+subcommand only the docker and compose options on its allowlist, and
+removes or controls only containers, volumes and networks labelled with the
+run's own compose project, `compose down -v` included; it leaves docker's
+contexts as they are; a volume or network the run creates is named with
+the run's prefix (in docker's name characters only) and labelled with its
+project, so the teardown removes it, and a container removed by the run or
+the sweep takes its anonymous volumes with it;
+it takes the run's project from a variable of its own,
+`VIBE_SHORT_SLOT_PROJECT`, not from `PROJECT`, and refuses to run if
+`DOCKER_HOST`, `DOCKER_CONTEXT` or `DOCKER_CONFIG` differs from the slot's).
+`--exclusive` takes
 both slots, long first, for runs whose numbers must be quiet, such as memory
 soaks and benchmarks. Each slot sweeps and tears down only its own resources
-(`vibe-devnet-*` for the long slot, `vibe-devshort-*` for the short one). A
+(`vibe-devnet-*` for the long slot, `vibe-devshort-*` for the short one), and
+each run's teardown also removes the containers, networks and volumes
+labelled with its own compose project or a `<project>-<suffix>` sub-project,
+whatever their names (read with docker's label filter, never by name; never
+another project's or an unlabelled object, never a prune). A
 long run labels the vibe-node, test and init images it builds with the
 shipped commit and tags them `<repo>:<commit12>` too (the 5 newest such tags
-per image are kept; the init image keeps `vibe-devnet-init:11.2.4` as well);
+per image are kept; the init image keeps `vibe-devnet-init:11.2.4` as well),
+and its teardown prints how many untagged images of those builds are on
+the host, without pruning them;
 no program the lock script starts, the command included, inherits a lock
 descriptor; every run prints the revision of the images it uses, and a
 short run with `--require-image-commit` uses only the images of its own

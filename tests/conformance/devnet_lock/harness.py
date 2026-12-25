@@ -28,6 +28,42 @@ with stubs first on PATH:
   docker's conflict error (an image a stopped container uses), and
   ``STUB_REPO_REF`` (a format with ``{repo}`` and ``{tag}``) is how a compose
   file names the repo-built images (default ``{repo}:{tag}``).
+  Containers, volumes and networks carry a compose project label
+  (``objects.json``: kind -> name -> ID and project, none for unlabelled):
+  ``compose up``/``create`` label theirs with the project, ``run``/``create
+  --name`` with its ``--label com.docker.compose.project=P``, and
+  ``container``/``volume``/``network inspect -f`` resolve a name, or an ID
+  prefix (containers and networks; volumes have no ID), and render that label
+  (follow-ups part 3). Dangling images (``image-meta.json`` entries marked
+  ``dangling``, with their labels) are listed by ``image ls -q --no-trunc
+  --filter dangling=true`` and read by ``image inspect -f FMT ID...``.
+  ``compose config`` (no ``--images``) prints the normalised model's
+  top-level volumes from ``compose-volumes.json`` ([key, name, external]
+  each, a null name printed without one; by default the project's own
+  ``<project>_env``), as compose prints them, with a decoy ``name:`` label
+  under each, and ``compose config --volumes`` their keys. ``volume create``
+  and ``network create`` make the object under its name (a volume with none
+  gets a random one, as docker gives it), labelled with the last ``--label
+  com.docker.compose.project=P``; ``run``/``create`` make the named volume
+  of each ``-v NAME:PATH`` or ``--mount`` (type volume) ``source=NAME`` that
+  does not exist yet, unlabelled, as docker does (follow-ups part 4), and an
+  anonymous volume (a random name) for each ``-v PATH`` or ``--mount`` with
+  no source of a container they keep, which ``rm -v`` removes with it.
+  docker's own options before the subcommand (``-D``, ``--debug``, ``-l X``,
+  ``--log-level=X``) are recorded and skipped.
+  The label sweep (follow-ups part 4, last item): ``ps``, ``volume ls`` and
+  ``network ls`` take ``--filter label=K`` (the label present) or
+  ``label=K=V`` (that value), as docker's filters do, and render
+  ``{{.Names}}``, ``{{.Name}}``, ``{{.ID}}`` and ``{{json (.Label "K")}}`` (a
+  missing label as ``""``) one object per line. ``rm`` and ``network rm``
+  find an object by name or ID prefix, ``volume rm`` by name; a missing one
+  is reported on stderr and the rest still go (exit 1, but 0 for ``rm -f``,
+  as docker 28 does), and ``volume rm`` of a volume a container still uses
+  is refused (``objects.json``'s ``uses``). An object marked ``vanish`` is
+  listed once, by the first list with a label filter, although it is gone (another client removed it between the
+  list and the removal). ``compose up``/``create`` also make the objects of
+  ``compose-extra.json`` ([kind, name] each) under the project's label, as a
+  compose file's ``name:`` and ``container_name:`` make them.
 * ``ssh`` records its argv and how many bytes it read (for ``devnet-run``).
 * fd probes (``Host.probe()``, for the tests that ask): a wrapper in front of
   each program host-run.sh starts (``PROBED``, docker aside) that appends
@@ -44,6 +80,7 @@ Nothing here needs Docker, SSH or the devnet host.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -63,6 +100,8 @@ LEGACY_HOST_RUN = RECORDED / "host-run.m7.0.6.sh"
 LEGACY_DEVNET_RUN = RECORDED / "devnet-run.m7.0.6"
 ORACLE_ID = "sha256:" + "ab" * 32
 ORACLE_IMAGE = "vibe-node/haskell-oracle:11.2.4"
+# The docker client settings host-run.sh records for the short slot.
+DOCKER_VARS = ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG")
 
 DOCKER = r"""
 import datetime, fcntl, hashlib, json, os, re, sys, time
@@ -132,6 +171,103 @@ def meta():
     p = state / "image-meta.json"
     return json.loads(p.read_text()) if p.exists() else {}
 
+KINDS = {"container": "containers", "volume": "volumes", "network": "networks"}
+PROJECT_LABEL = "com.docker.compose.project"
+
+def objects():
+    p = state / "objects.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+def ident_of(kind, name):
+    return (objects().get(kind, {}).get(name) or {}).get("id") or hashlib.sha256(
+        f"{kind}:{name}".encode()
+    ).hexdigest()
+
+def label_object(kind, name, project, uses=()):
+    o = objects()
+    ident = hashlib.sha256(f"{kind}:{name}".encode()).hexdigest()
+    o.setdefault(kind, {})[name] = {"id": ident, "project": project, "uses": list(uses)}
+    (state / "objects.json").write_text(json.dumps(o))
+
+def resolve_ref(kind, ref):
+    # The name docker finds for REF: an exact name, else a unique ID prefix
+    # (a volume is known by its name only); None if there is none.
+    known = names(kind)
+    ref = ref.removeprefix("/") if kind == "containers" else ref
+    if ref in known:
+        return ref
+    if kind == "volumes" or not ref:
+        return None
+    hits = [n for n in known if ident_of(kind, n).startswith(ref)]
+    return hits[0] if len(hits) == 1 else None
+
+LS_LABEL = re.compile(r"\{\{json \(\.Label \"([^\"]+)\"\)\}\}")
+
+def listing(kind, args):
+    # ps -a / volume ls / network ls: docker's label filters and the format.
+    fmt = args[args.index("--format") + 1] if "--format" in args else "{{.Name}}"
+    filters = [args[i + 1] for i, a in enumerate(args[:-1]) if a == "--filter"]
+    filters += [a.partition("=")[2] for a in args if a.startswith("--filter=")]
+    o = objects()
+    info = o.get(kind, {})
+    # A vanished object shows up once, in a list by label (the label sweep's).
+    labelled = any(f.startswith("label=") for f in filters)
+    rows = names(kind) + [
+        n for n, i in info.items() if labelled and i.get("vanish") and n not in names(kind)
+    ]
+    out = []
+    for n in rows:
+        entry = info.get(n) or {}
+        labels = {PROJECT_LABEL: entry["project"]} if entry.get("project") is not None else {}
+        keep = True
+        for f in filters:
+            key, _, rest = f.partition("=")
+            if key == "label":
+                k, eq, v = rest.partition("=")
+                keep = keep and k in labels and (not eq or labels[k] == v)
+        if not keep:
+            continue
+        line = fmt.replace("{{.Names}}", n).replace("{{.Name}}", n).replace("{{.ID}}", ident_of(kind, n))
+        out.append(LS_LABEL.sub(lambda mo: json.dumps(labels.get(mo.group(1), "")), line))
+        if labelled and entry.get("vanish"):
+            entry.pop("vanish")
+    (state / "objects.json").write_text(json.dumps(o))
+    print("\n".join(out))
+
+def remove(kind, refs, force=False):
+    # docker's rm, volume rm, network rm: each REF on its own; a missing one
+    # is reported and the rest still go.
+    rc, gone = 0, []
+    for ref in refs:
+        n = resolve_ref(kind, ref)
+        if n is None:
+            what = {"containers": "container", "volumes": "volume", "networks": "network"}[kind]
+            print(f"Error response from daemon: No such {what}: {ref}", file=sys.stderr)
+            rc = rc if force else 1
+            continue
+        if kind == "volumes":
+            users = [c for c in names("containers") if n in (objects().get("containers", {}).get(c) or {}).get("uses", [])]
+            if users:
+                print(f"Error response from daemon: remove {n}: volume is in use - [{ident_of('containers', users[0])}]", file=sys.stderr)
+                rc = 1
+                continue
+        gone.append(n)
+    put(kind, [n for n in names(kind) if n not in gone])
+    return rc, gone
+
+def find_object(kind, ref):
+    # docker's lookup: an exact name, else a unique ID prefix (a volume is
+    # known by its name only).
+    known = names(kind)
+    ref = ref.removeprefix("/") if kind == "containers" else ref
+    info = objects().get(kind, {})
+    if ref in known:
+        return info.get(ref, {"id": hashlib.sha256(f"{kind}:{ref}".encode()).hexdigest(), "project": None})
+    if kind == "volumes" or not ref:
+        return None
+    hits = [info.get(n) for n in known if (info.get(n) or {}).get("id", "").startswith(ref)]
+    return hits[0] if len(hits) == 1 else None
+
 LABEL = "org.opencontainers.image.revision"
 TAG = os.environ.get("VIBE_DEVNET_IMAGE_TAG") or "local"
 # The compose file's repo-built services and their repositories.
@@ -187,14 +323,23 @@ def build(services):
 # same inside {{with index ...}} prints nothing.
 BARE_LABEL = re.compile(r"\{\{with \.Config\}\}\{\{with \.Labels\}\}\{\{index \. \"([^\"]+)\"\}\}\{\{end\}\}\{\{end\}\}")
 WITH_LABEL = re.compile(r"\{\{with \.Config\}\}\{\{with \.Labels\}\}\{\{with index \. \"([^\"]+)\"\}\}\{\{\.\}\}\{\{end\}\}\{\{end\}\}\{\{end\}\}")
+# A volume's or network's labels are .Labels, not .Config.Labels.
+TOP_LABEL = re.compile(r"\{\{with \.Labels\}\}\{\{with index \. \"([^\"]+)\"\}\}\{\{\.\}\}\{\{end\}\}\{\{end\}\}")
+
+def render_object(fmt, info):
+    labels = {PROJECT_LABEL: info["project"]} if info.get("project") else {}
+    out = fmt.replace("{{.Id}}", info["id"])
+    out = WITH_LABEL.sub(lambda mo: labels.get(mo.group(1), ""), out)
+    return TOP_LABEL.sub(lambda mo: labels.get(mo.group(1), ""), out)
 
 def render(fmt, ident):
     info = meta().get(ident, {})
     rev = info.get("revision", "")
     out = fmt.replace("{{.Id}}", ident).replace("{{.Created}}", info.get("created", "2026-12-23T00:00:00Z"))
     out = out.replace("{{json .Metadata.LastTagTime}}", json.dumps(info.get("tagged") or "0001-01-01T00:00:00Z"))
-    out = BARE_LABEL.sub(lambda mo: (rev or "<no value>") if mo.group(1) == LABEL else "<no value>", out)
-    return WITH_LABEL.sub(lambda mo: rev if mo.group(1) == LABEL else "", out)
+    labels = {**info.get("labels", {}), **({LABEL: rev} if rev else {})}
+    out = BARE_LABEL.sub(lambda mo: labels.get(mo.group(1)) or "<no value>", out)
+    return WITH_LABEL.sub(lambda mo: labels.get(mo.group(1), ""), out)
 VALUED = {"-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory"}
 
 def compose(args):
@@ -218,31 +363,153 @@ def compose(args):
     elif sub == "config" and "--images" in rest:
         svcs = services or ["devnet-init", "haskell-node-1", "haskell-node-2"]
         print("\n".join(sorted({IMAGES[s] for s in svcs})))
+    elif sub == "config" and "--volumes" in rest:
+        p = state / "compose-volumes.json"
+        vols = json.loads(p.read_text()) if p.exists() else [["env", f"{project}_env", False]]
+        print("\n".join(key for key, _, _ in vols))
+    elif sub == "config":
+        # The normalised model, as compose prints it: only the top-level
+        # volumes matter here. compose-volumes.json lists [key, name,
+        # external] (a null name: printed without one); by default the
+        # project's own env volume.
+        p = state / "compose-volumes.json"
+        vols = json.loads(p.read_text()) if p.exists() else [["env", f"{project}_env", False]]
+        print(f"name: {project}\nservices:\n  x:\n    volumes:\n      - type: volume\n        source: env")
+        print("networks:\n  default:\n    name: " + f"{project}_default")
+        if vols:
+            print("volumes:")
+        for key, name, external in vols:
+            print(f"  {key}:" + (f"\n    name: {name}" if name else "") + "\n    labels:\n      name: decoy")
+            if external:
+                print("    external: true")
     elif sub in ("up", "create"):
         svcs = services or ["haskell-node-1"]
         put("containers", names("containers") + [f"{project}-{s}-1" for s in svcs])
         put("volumes", names("volumes") + [f"{project}_env"])
         put("networks", names("networks") + [f"{project}_default"])
+        for s in svcs:
+            label_object("containers", f"{project}-{s}-1", project)
+        label_object("volumes", f"{project}_env", project)
+        label_object("networks", f"{project}_default", project)
+        # A compose file's name: and container_name: (compose-extra.json).
+        p = state / "compose-extra.json"
+        for kind, name in json.loads(p.read_text()) if p.exists() else []:
+            if name not in names(kind):
+                put(kind, names(kind) + [name])
+            label_object(kind, name, project)
     elif sub == "down":
         own = lambda n: n.startswith(project + "-") or n.startswith(project + "_")
-        for kind in ("containers", "volumes", "networks"):
-            put(kind, [n for n in names(kind) if not own(n)])
+        # compose removes its own containers (they carry a service label), not
+        # a docker run container that only carries the project label.
+        plain = set(names("plain-containers"))
+        put("containers", [n for n in names("containers") if not own(n) or n in plain])
+        # Its volumes and networks are the compose file's, <project>_<key>:
+        # not a volume docker run made under the run's prefix (follow-ups
+        # part 4, last item).
+        for kind in ("volumes", "networks"):
+            put(kind, [n for n in names(kind) if not n.startswith(project + "_")])
     elif sub == "logs":
         print("stub logs")
 
+# The options of volume and network create that take a value.
+CREATE_VALUED = {
+    "-d", "--driver", "--label", "-o", "--opt", "--name", "--scope", "--subnet", "--gateway",
+    "--ip-range", "--ipam-driver", "--ipam-opt", "--aux-address", "--config-from",
+}
+
+def auto_volumes(args):
+    # docker run/create makes a named volume of -v NAME:PATH or --mount
+    # (type volume, the default) source=NAME that does not exist, unlabelled.
+    specs, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-v", "--volume", "--mount") and i + 1 < len(args):
+            specs.append((a, args[i + 1]))
+            i += 2
+            continue
+        if a.startswith("--volume="):
+            specs.append(("-v", a.partition("=")[2]))
+        elif a.startswith("--mount="):
+            specs.append(("--mount", a.partition("=")[2]))
+        i += 1
+    anonymous, named = 0, []
+    for flag, spec in specs:
+        if flag == "--mount":
+            f = dict(p.strip('"').split("=", 1) for p in spec.split(",") if "=" in p)
+            if f.get("type", "volume") != "volume":
+                continue
+            src = f.get("source") or f.get("src")
+            anonymous += not src
+        else:
+            parts = spec.split(":")
+            src = parts[0] if len(parts) > 1 else None
+            anonymous += src is None
+            if src and ("/" in src or src.startswith(".")):
+                src = None
+        if src and src not in names("volumes"):
+            put("volumes", names("volumes") + [src])
+            label_object("volumes", src, None)
+        if src:
+            named.append(src)
+    return anonymous, named
+
+def add_anonymous(container, count):
+    # An anonymous volume: a random 64-hex name, unlabelled, tied to its
+    # container (docker rm -v, or a --rm container's exit, removes it).
+    if not count:
+        return
+    made = [hashlib.sha256(f"{container} {i} {time.time_ns()}".encode()).hexdigest() for i in range(count)]
+    put("volumes", names("volumes") + made)
+    p = state / "anonymous.json"
+    table = json.loads(p.read_text()) if p.exists() else {}
+    table.setdefault(container, []).extend(made)
+    p.write_text(json.dumps(table))
+
+def remove_anonymous(containers):
+    p = state / "anonymous.json"
+    table = json.loads(p.read_text()) if p.exists() else {}
+    gone = [v for c in containers for v in table.pop(c, [])]
+    p.write_text(json.dumps(table))
+    put("volumes", [v for v in names("volumes") if v not in gone])
+
+# docker's own options before the subcommand (the short slot allows these).
+while argv and argv[0] in ("-D", "--debug", "-l", "--log-level") or (
+    argv and argv[0].startswith(("--log-level=", "-l"))
+):
+    argv = argv[2:] if argv[0] in ("-l", "--log-level") else argv[1:]
 if not argv:
     sys.exit(0)
 cmd = argv[0]
 if cmd == "ps":
-    print("\n".join(names("containers")))
+    listing("containers", argv[1:])
 elif cmd in ("volume", "network") and argv[1] == "ls":
-    print("\n".join(names(cmd + "s")))
-elif cmd == "rm":
-    gone = set(a for a in argv[1:] if not a.startswith("-"))
-    put("containers", [n for n in names("containers") if n not in gone])
-elif cmd in ("volume", "network") and argv[1] == "rm":
-    gone = set(argv[2:])
-    put(cmd + "s", [n for n in names(cmd + "s") if n not in gone])
+    listing(cmd + "s", argv[2:])
+elif cmd == "rm" or argv[:2] in (["container", "rm"], ["container", "remove"]):
+    rest = argv[1:] if cmd == "rm" else argv[2:]
+    short = [a for a in rest if a.startswith("-") and not a.startswith("--")]
+    force = "--force" in rest or any("f" in a for a in short)
+    rc, gone = remove("containers", [a for a in rest if not a.startswith("-")], force)
+    # -v (--volumes): the containers' anonymous volumes go too.
+    if "--volumes" in rest or any("v" in a for a in short):
+        remove_anonymous(gone)
+    sys.exit(rc)
+elif cmd in ("volume", "network") and argv[1] in ("rm", "remove"):
+    rc, _ = remove(cmd + "s", [a for a in argv[2:] if not a.startswith("-")])
+    sys.exit(rc)
+elif cmd in KINDS and len(argv) > 1 and argv[1] == "inspect":
+    info = find_object(KINDS[cmd], argv[-1])
+    if info is None:
+        print(f"Error: No such {cmd}: {argv[-1]}", file=sys.stderr)
+        sys.exit(1)
+    print(render_object(argv[3], info) if argv[2] == "-f" else info["id"])
+elif cmd == "image" and argv[1] in ("ls", "list") and "dangling=true" in argv:
+    print("\n".join(i for i, m in meta().items() if m.get("dangling")))
+elif cmd == "image" and argv[1] == "inspect" and argv[2] == "-f" and argv[4:] and all(
+    a.startswith("sha256:") and a in meta() for a in argv[4:]
+):
+    # Images by ID, several at once (the dangling count).
+    for ident in argv[4:]:
+        print(render(argv[3], ident))
 elif cmd == "image" and argv[1] == "inspect":
     img = images().get(resolve(argv[-1]))
     if img is None:
@@ -285,10 +552,46 @@ elif cmd == "image" and argv[1] == "rm":
     if missing:
         print(f"Error: No such image: {missing[0]}", file=sys.stderr)
         sys.exit(1)
+elif cmd in ("volume", "network") and argv[1:2] == ["create"]:
+    # A name (positional or the volume's hidden --name), else a random one as
+    # docker gives an unnamed volume; the last project label wins.
+    kind, rest, pos, name, labels, i, end = cmd + "s", argv[2:], [], None, [], 0, False
+    while i < len(rest):
+        a = rest[i]
+        if not end and a == "--":
+            end = True
+        elif not end and a.startswith("-"):
+            key, eq, val = a.partition("=")
+            if key in CREATE_VALUED and not eq:
+                i += 1
+                val = rest[i]
+            if key == "--name":
+                name = val
+            elif key == "--label":
+                labels.append(val)
+        else:
+            pos.append(a)
+        i += 1
+    name = name or (pos[-1] if pos else hashlib.sha256(str(time.time_ns()).encode()).hexdigest())
+    if cmd == "network" and name in names(kind):
+        print(f"Error response from daemon: network with name {name} already exists", file=sys.stderr)
+        sys.exit(1)
+    if name not in names(kind):
+        put(kind, names(kind) + [name])
+        marks = [v for v in labels if v.startswith(PROJECT_LABEL + "=")]
+        label_object(kind, name, marks[-1].partition("=")[2] if marks else None)
+    print(name)
 elif cmd == "compose":
     compose(argv[1:])
-elif cmd in ("run", "create") and "--name" in argv and ("-d" in argv or cmd == "create"):
-    put("containers", names("containers") + [argv[argv.index("--name") + 1]])
+elif cmd in ("run", "create"):
+    anonymous, named = auto_volumes(argv[1:])
+    if "--name" in argv and ("-d" in argv or cmd == "create"):
+        name = argv[argv.index("--name") + 1]
+        put("containers", names("containers") + [name])
+        marks = [a for a in argv if a.startswith(PROJECT_LABEL + "=")]
+        label_object("containers", name, marks[-1].partition("=")[2] if marks else None, named)
+        add_anonymous(name, anonymous)
+        put("plain-containers", names("plain-containers") + [name])
 """
 
 SSH = r"""
@@ -516,6 +819,40 @@ class Host:
         m[ident] = {"created": created, "revision": revision, "tagged": tagged}
         (self.state / "image-meta.json").write_text(json.dumps(m))
 
+    def add_object(
+        self,
+        kind: str,
+        name: str,
+        project: str | None = None,
+        *,
+        uses: list[str] | None = None,
+        vanish: bool = False,
+    ) -> str:
+        """A container, volume or network (``kind`` plural) named ``name``,
+        labelled ``com.docker.compose.project=project`` (None: unlabelled).
+        A container ``uses`` the named volumes listed (``volume rm`` refuses
+        them while it exists). With ``vanish`` the object is already gone but
+        listed once (removed between a list and a removal). Returns its ID (a
+        volume's is never used: docker knows it by name).
+        """
+        if not vanish:
+            self.put(kind, self.names(kind) + [name])
+        p = self.state / "objects.json"
+        o = json.loads(p.read_text()) if p.exists() else {}
+        ident = hashlib.sha256(f"{kind}:{name}".encode()).hexdigest()
+        entry = {"id": ident, "project": project, "uses": list(uses or [])}
+        if vanish:
+            entry["vanish"] = True
+        o.setdefault(kind, {})[name] = entry
+        p.write_text(json.dumps(o))
+        return ident
+
+    def add_dangling(self, ident: str, labels: dict[str, str]) -> None:
+        """An untagged image: in no name's table entry, with ``labels``."""
+        m = self.meta()
+        m[ident] = {"created": "2026-12-23T00:00:00Z", "labels": labels, "dangling": True}
+        (self.state / "image-meta.json").write_text(json.dumps(m))
+
     def probe(self) -> None:
         """Put the fd probes in front of every program host-run.sh starts."""
         self.probes = self.root / "probe-bin"
@@ -539,7 +876,11 @@ class Host:
         return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
 
     def env(self, **extra: str) -> dict[str, str]:
-        env = {k: v for k, v in os.environ.items() if not k.startswith("VIBE_DEVNET_")}
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("VIBE_DEVNET_", "VIBE_SHORT_SLOT_")) and k not in DOCKER_VARS
+        }
         path = f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}"
         if self.probes is not None:
             path = f"{self.probes}{os.pathsep}{path}"
@@ -553,6 +894,29 @@ class Host:
         )
         env.update(extra)
         return env
+
+    def short_env(self, project: str, **extra: str | None) -> dict[str, str]:
+        """The environment host-run.sh gives a short-slot command, for calling
+        the wrapper directly: the real docker, ``PROJECT`` and
+        ``COMPOSE_PROJECT_NAME``, the wrapper's own ``VIBE_SHORT_SLOT_PROJECT``
+        and the record of ``DOCKER_HOST``, ``DOCKER_CONTEXT`` and
+        ``DOCKER_CONFIG`` (``set:VALUE`` or ``unset``) as they are here. Then
+        ``extra``, applied after the record (None: unset the variable).
+        """
+        e = self.env(
+            VIBE_DEVNET_REAL_DOCKER=str(self.bin / "docker"),
+            PROJECT=project,
+            COMPOSE_PROJECT_NAME=project,
+            VIBE_SHORT_SLOT_PROJECT=project,
+        )
+        for v in DOCKER_VARS:
+            e[f"VIBE_SHORT_SLOT_{v}"] = f"set:{e[v]}" if v in e else "unset"
+        for k, v in extra.items():
+            if v is None:
+                e.pop(k, None)
+            else:
+                e[k] = v
+        return e
 
     # -- runs --------------------------------------------------------------
     def slot_dir(self, slot: str) -> Path:
