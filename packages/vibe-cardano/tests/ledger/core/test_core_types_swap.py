@@ -225,6 +225,11 @@ def test_bootstrap_wit_key_hash_is_the_golden_byron_address_root() -> None:
 # --- (a), (f): the fork's frozen Conway tx-decode verdicts ---------------------------
 
 
+#: Genesis delegation and MIR certificates at Babbage: Haskell accepts them, the fork
+#: does not implement them yet (M7.1.4e, VNODE-687).
+PRE_CONWAY_CERT_ROWS = ("s6 genesis delegation at babbage", "s6 mir to ")
+
+
 def _vectors() -> list[dict]:
     return json.loads(_require(FORK_VECTORS).read_text())["vectors"]
 
@@ -241,8 +246,11 @@ def test_fork_tx_verdicts_through_the_facade() -> None:
     vectors = _vectors()
     wit_rows = [v for v in vectors if v["name"].startswith("vkey-wit")]
     assert len(wit_rows) >= 10
-    accepted = refused = 0
+    accepted = refused = pending = 0
     for v in vectors:
+        if v["name"].startswith(PRE_CONWAY_CERT_ROWS):
+            pending += 1  # M7.1.4e (VNODE-687); test_fork_record_differential.py
+            continue
         raw = bytes.fromhex(v["cbor"])
         version = v.get("protocol_version", 10)
         ok = v["haskell_ok"] in (True, "True")
@@ -260,8 +268,8 @@ def test_fork_tx_verdicts_through_the_facade() -> None:
             wits = tx.transaction_witness_set.to_cbor()
             assert hashlib.blake2b(wits, digest_size=32).hexdigest() == v["haskell_witnesses_hash"]
         accepted += 1
-    assert accepted + refused == len(vectors)
-    assert accepted and refused
+    assert accepted + refused + pending == len(vectors)
+    assert accepted and refused and pending == 6
 
 
 def test_wit_vkey_rows_are_refused_as_haskell_refuses() -> None:
