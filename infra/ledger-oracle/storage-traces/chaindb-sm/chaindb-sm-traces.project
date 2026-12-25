@@ -1,0 +1,19 @@
+-- Build plan of the pass-3 ChainDB state-machine exporter
+-- (storage-traces/chaindb-sm/, ../../README.md "Storage-model traces"). Its
+-- Dockerfile copies this file next to the oracle's cabal.project and freeze
+-- file in /oracle, so the imports below resolve there. Every package the
+-- oracle links resolves to the same version and flags, so the exporter links
+-- the same ouroboros-consensus 5.5.0.0 build as ledger-oracle.
+--
+--   cabal build exe:chaindb-sm-traces --project-file=chaindb-sm-traces.project
+import: cabal.project
+import: cabal.project.freeze
+
+packages: chaindb-sm-traces
+
+-- quickcheck-dynamic is the one library storage-test links that the 11.2.4
+-- freeze does not pin (the node does not link it); the pass-3 modules need
+-- it because Test.Ouroboros.Storage.PerasVoteDB.StateMachine imports it.
+-- Same pin as storage-traces.project: 4.0.1, the newest ^>=4 release at the
+-- oracle's index-state.
+constraints: quickcheck-dynamic ==4.0.1

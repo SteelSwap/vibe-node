@@ -41,6 +41,7 @@ from vibe.cardano.network import (
 )
 from vibe.cardano.network.block import encode_point, read_point
 from vibe.cardano.network.blockfetch import codec as blockfetch
+from vibe.cardano.network.handshake import api as handshake_api
 from vibe.cardano.network.handshake import codec as handshake
 from vibe.cardano.network.node_to_client.local_state_query import codec as lsq_codec
 from vibe.cardano.network.node_to_client.local_state_query import type as lsq
@@ -48,7 +49,10 @@ from vibe.cardano.network.node_to_client.local_tx_monitor import codec as ltm_co
 from vibe.cardano.network.node_to_client.local_tx_monitor import type as ltm
 from vibe.cardano.network.node_to_client.local_tx_submission import codec as lts_codec
 from vibe.cardano.network.node_to_client.local_tx_submission import type as lts
-from vibe.cardano.network.node_to_client.version import NodeToClientVersion
+from vibe.cardano.network.node_to_client.version import (
+    NodeToClientVersion,
+    node_to_client_version_codec,
+)
 from vibe.cardano.network.txsubmission import codec as txsubmission
 from vibe.tools.oracle.cddl import CddlOracle
 
@@ -71,12 +75,20 @@ def _handshake_n2n(data: bytes) -> object:
 
 
 def _handshake_n2c(data: bytes) -> object:
-    term = cbor2.loads(data)
-    if isinstance(term, list) and term and term[0] == 0:
-        raise MissingDecoder("vibe has no N2C MsgProposeVersions decoder")
-    if isinstance(term, list) and term and term[0] == 1:
-        raise MissingDecoder("vibe has no N2C MsgAcceptVersion decoder")
-    return handshake.decode_handshake_response(data)
+    """``nodeToClientHandshakeCodec`` in ``SingPropose`` or ``SingConfirm`` (Main.hs:854-858)."""
+    errors = []
+    for state in (handshake_api.HandshakeState.StPropose, handshake_api.HandshakeState.StConfirm):
+        try:
+            msg, consumed = handshake.decode_handshake_message(
+                node_to_client_version_codec, state, data
+            )
+        except Exception as exc:  # noqa: BLE001 - any decoder failure counts
+            errors.append(f"{state.name}: {exc}")
+            continue
+        if consumed != len(data):
+            raise ValueError(f"{state.name}: {len(data) - consumed} trailing bytes")
+        return msg
+    raise ValueError("; ".join(errors))
 
 
 def _version_data(data: bytes) -> object:
@@ -125,6 +137,28 @@ def _at(decode: Callable[[bytes], object], name: str) -> Callable[[bytes], objec
     return decode
 
 
+_TS = txsubmission.codec_tx_submission2(_raw, _read_raw, _raw, _read_raw)
+
+
+def _ts_decode(stok: txsubmission.TxSubmissionStateToken, data: bytes) -> object:
+    msg, rest = _TS.decode_in(stok, data)
+    if rest:
+        raise ValueError(f"{len(rest)} trailing bytes")
+    return msg
+
+
+#: The agencies of unit_decodeTxSubmission2 (Main.hs:893-903), opaque txids and txs.
+_TST = txsubmission.TxSubmissionStateToken
+TS_DECODERS = tuple(
+    _at(lambda b, s=s: _ts_decode(s, b), f"ts@{s.value}")
+    for s in (
+        _TST.StInit,
+        _TST.StTxIdsBlocking,
+        _TST.StTxIdsNonBlocking,
+        _TST.StTxs,
+        _TST.StIdle,
+    )
+)
 #: The agencies of unit_decodeLocalTxSubmission / unit_decodeLocalTxMonitor /
 #: unit_decodeLocalStateQuery (Main.hs:935-981); the query of SingQuerying is
 #: never looked at, as in Haskell.
@@ -165,7 +199,7 @@ DECODERS: dict[str, tuple[tuple[Callable[[bytes], object], ...], str | None]] = 
         None,
     ),
     "network/tx-submission2": (
-        (txsubmission.decode_client_message, txsubmission.decode_server_message),
+        TS_DECODERS,
         "indefinite-list",
     ),
     "network/keep-alive": ((keepalive.decode_message,), None),

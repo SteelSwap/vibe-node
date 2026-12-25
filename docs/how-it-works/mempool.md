@@ -22,7 +22,7 @@ This "scrubbing" happens every time the chain tip changes, including when the no
 
 ## How It Connects
 
-- Transactions enter the mempool from [**miniprotocols**](miniprotocols.md) — tx-submission (from peers) and local tx-submission (from wallets).
+- Transactions enter the mempool from [**miniprotocols**](miniprotocols.md) — tx-submission (from peers) and local tx-submission (from wallets). In vibe-node today, only local tx-submission feeds the mempool. Transactions from peers are pulled and acknowledged as the Haskell node does, but they are dropped until the validating mempool and its tx-submission writer land.
 - Each incoming transaction is validated by the [**ledger rules**](ledger.md) before being accepted.
 - [**Block production**](block-production.md) selects transactions from the mempool when forging a new block.
 - The mempool is synchronized with [**consensus**](consensus.md) — it knows which chain tip is current and scrubs accordingly.

@@ -24,7 +24,9 @@ from vibe.cardano.crypto.kes import (
     kes_sign,
 )
 from vibe.cardano.crypto.vrf import CertifiedVRF
+from vibe.cardano.forge.api import BlockContext
 from vibe.cardano.forge.block import forge_block
+from vibe.cardano.network.block import Point
 from vibe.cardano.protocol.praos.header import OCert
 from vibe.cardano.serialization import legacy_cbor
 
@@ -181,8 +183,7 @@ class TestForgeEndToEnd:
             args=(
                 1000,  # slot
                 is_leader,
-                100,  # prev_block_number
-                prev_header_hash,
+                BlockContext(101, Point(999, prev_header_hash)),  # block_context
                 [],  # mempool_txs (empty)
                 kes_key,
                 0,  # kes_period
@@ -213,8 +214,7 @@ class TestForgeEndToEnd:
             args=(
                 1000,  # slot
                 is_leader,
-                100,
-                prev_header_hash,
+                BlockContext(101, Point(999, prev_header_hash)),  # block_context
                 sample_txs,
                 kes_key,
                 0,
@@ -252,8 +252,7 @@ class TestForgeEndToEnd:
             args=(
                 1000,  # slot
                 is_leader,
-                100,
-                prev_header_hash,
+                BlockContext(101, Point(999, prev_header_hash)),  # block_context
                 txs,
                 kes_key,
                 0,
@@ -290,8 +289,7 @@ class TestForgeEndToEnd:
             forge_block(
                 1000,  # slot
                 is_leader,
-                100,
-                prev_header_hash,
+                BlockContext(101, Point(999, prev_header_hash)),  # block_context
                 sample_txs,
                 kes_key,
                 0,

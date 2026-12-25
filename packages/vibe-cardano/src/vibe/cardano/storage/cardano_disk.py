@@ -15,9 +15,14 @@ and reads the three header fields storage needs (block number, slot, previous
 hash). The other header fields and the body are skipped as well-formed CBOR
 terms, not decoded, so a block the era decoder would reject still decodes
 here instead of raising Haskell's ``ParseError`` (recorded in
-``docs/specs/gaps/storage.md``). A Byron block (disk tag 0 or 1 on a 3-item
-list) raises ``ByronBlockNotSupported``; preview has none. A Byron tag on any
-other item fails to decode, as the Byron decoder does.
+``docs/specs/gaps/storage.md``).
+
+A Byron block (disk tag 0 or 1) is decoded in full by Byron's own decoders
+(:mod:`vibe.cardano.consensus.byron.serialisation`, m7.2.13a) when the
+caller passes the Byron epoch size (``byron_epoch_slots``, Haskell's
+``CodecConfig ByronBlock``); without it a Byron tag on a 3-item list raises
+``ByronBlockNotSupported`` and on any other item fails to decode, as the
+Byron decoder does. The node passes no epoch size yet (part b of m7.2.13).
 
 Haskell counterparts (``N`` =
 vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs):
@@ -85,9 +90,14 @@ class CardanoNestedCtxt:
 
 @dataclass(frozen=True, slots=True)
 class CardanoDiskHeader:
-    """A Shelley-based header: its original bytes and the fields the
-    ImmutableDB and VolatileDB need. Satisfies the ImmutableDB's
+    """A header: its original bytes and the fields the ImmutableDB and
+    VolatileDB need. Satisfies the ImmutableDB's
     :class:`~vibe.cardano.storage.immutable_db.api.HeaderWithEBB`.
+
+    For Byron, ``raw`` is the header's annotation (what ``encodeDiskDep``
+    writes and ``byronBinaryBlockInfo`` slices), ``hash`` the wrapped header
+    hash (``headerHashAnnotated``/``boundaryHeaderHashAnnotated``), ``block_no``
+    the chain difficulty and ``ebb_epoch`` an EBB's epoch.
     """
 
     disk_tag: int
@@ -96,13 +106,16 @@ class CardanoDiskHeader:
     block_no: int
     hash: bytes
     prev_hash: ChainHash
+    ebb_epoch: int | None = None
 
     def get_header_fields(self) -> HeaderFields:
         return HeaderFields(slot=self.slot, block_no=self.block_no, hash=self.hash)
 
     def header_is_ebb(self) -> int | None:
-        """Shelley-based blocks are never EBBs."""
-        return None
+        """``headerIsEBB``: the epoch of a Byron EBB, else ``None``
+        (Byron/Ledger/Block.hs:183-189; Shelley-based blocks are never EBBs).
+        """
+        return self.ebb_epoch
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,8 +169,42 @@ def _decode_header(d: Decoder, disk_tag: int, data: bytes) -> CardanoDiskHeader:
     )
 
 
-def _tag(d: Decoder) -> int:
-    """The disk tag, then, for Byron tags 0 and 1, the one check of the Byron
+def _byron_header(disk_tag: int, hdr: Any) -> CardanoDiskHeader:
+    """The storage fields of a ``Header ByronBlock`` (``getHeaderFields``,
+    ``headerPrevHash``, ``headerIsEBB``; Byron/Ledger/Block.hs:183-189, 232-246).
+    """
+    fields = hdr.get_header_fields()
+    return CardanoDiskHeader(
+        disk_tag,
+        hdr.annotation,
+        fields.slot,
+        fields.block_no,
+        fields.hash,
+        hdr.prev_hash(),
+        hdr.header_is_ebb(),
+    )
+
+
+def _byron_block(d: Decoder, tag: int, raw: bytes, epoch_slots: int) -> CardanoDiskBlock:
+    """``decodeByronBoundaryBlock``/``decodeByronRegularBlock epochSlots`` after
+    the HFC tag (N:194-196), and ``byronBinaryBlockInfo``'s header offset 3,
+    which ``getHfcBinaryBlockInfo`` does not shift (N:224-248;
+    Byron/Ledger/Serialisation.hs:280-291).
+    """
+    from vibe.cardano.consensus.byron import serialisation as bs
+
+    cfg = bs.ByronCodecConfig(epoch_slots)
+    if tag == 0:
+        blk = bs.decode_byron_boundary_block(cfg, d)
+    else:
+        blk = bs.decode_byron_regular_block(cfg, d)
+    offset, _size = bs.byron_binary_block_info(blk)
+    return CardanoDiskBlock(raw, _byron_header(tag, bs.get_header(blk)), offset)
+
+
+def _tag(d: Decoder, *, byron: bool = False) -> int:
+    """The disk tag. With ``byron``, a Byron tag is returned for the Byron
+    decoder; without, for Byron tags 0 and 1, the one check of the Byron
     decoder that needs no Byron code: its block is a list of exactly 3 items.
 
     A Byron tag on anything else fails with ``DecoderErrorSizeMismatch``, as
@@ -175,6 +222,8 @@ def _tag(d: Decoder) -> int:
     and 326-329).
     """
     tag = d.decode_word()
+    if tag in (0, 1) and byron:
+        return tag
     if tag in (0, 1):
         enforce_size(d, "BoundaryBlock" if tag == 0 else "Block", 3)
         raise ByronBlockNotSupported("disk block", is_ebb=tag == 0)
@@ -185,11 +234,14 @@ def _tag(d: Decoder) -> int:
     return tag
 
 
-def decode_cardano_disk_block(raw: bytes) -> CardanoDiskBlock:
-    """THE adapter: decode the disk encoding of a Shelley-based block far
-    enough for the ImmutableDB and the VolatileDB. Raises the decoder's ``DecoderError``\\ s
-    (``DecoderErrorLeftover`` for trailing bytes) and ``ByronBlockNotSupported``
-    for a Byron block (see :func:`_tag`).
+def decode_cardano_disk_block(
+    raw: bytes, *, byron_epoch_slots: int | None = None
+) -> CardanoDiskBlock:
+    """THE adapter: decode the disk encoding of a block far enough for the
+    ImmutableDB and the VolatileDB. Raises the decoder's ``DecoderError``\\ s
+    (``DecoderErrorLeftover`` for trailing bytes). A Byron block is decoded in
+    full with ``byron_epoch_slots``; without it, it raises
+    ``ByronBlockNotSupported`` (see :func:`_tag`).
 
     Haskell: ``decodeDiskHfcBlock`` (N:181-207) for the envelope;
     ``getHfcBinaryBlockInfo`` (N:224-248) for the header's position: the era
@@ -199,7 +251,10 @@ def decode_cardano_disk_block(raw: bytes) -> CardanoDiskBlock:
 
     def block(d: Decoder) -> CardanoDiskBlock:
         enforce_size(d, "CardanoBlock", 2)
-        tag = _tag(d)
+        tag = _tag(d, byron=byron_epoch_slots is not None)
+        if tag in (0, 1):
+            assert byron_epoch_slots is not None
+            return _byron_block(d, tag, raw, byron_epoch_slots)
         n_items = d.decode_list_len()
         header_offset = d.offset()
         header = _decode_header(d, tag, raw)
@@ -213,19 +268,39 @@ def decode_cardano_disk_block(raw: bytes) -> CardanoDiskBlock:
         era = _era_name_of_tag(raw[1] if len(raw) > 1 else -1)
     except UnknownBlockTag:
         era = "Conway"
-    if era == "Byron":
+    if era == "Byron" and byron_epoch_slots is None:
         era = "Conway"  # Byron fails in ``_tag`` before any version-gated decode
     return decode_full(ERA_PROT_VER_LOW[era], "CardanoBlock", block, raw)
 
 
-def decode_cardano_disk_header(ctxt: CardanoNestedCtxt, raw_header: bytes) -> CardanoDiskHeader:
+def decode_cardano_disk_header(
+    ctxt: CardanoNestedCtxt, raw_header: bytes, *, byron_epoch_slots: int | None = None
+) -> CardanoDiskHeader:
     """Decode a header sliced out of a block (the header half of the adapter).
 
-    Haskell: ``decodeDiskDep`` for ``NestedCtxt Header`` of a Shelley-based
-    era (via the ``CardanoBlock`` HFC instance).
+    A Byron header (the header's annotation) is decoded with
+    ``byron_epoch_slots``; without it, it raises ``ByronBlockNotSupported``.
+
+    Haskell: ``decodeDiskDep`` for ``NestedCtxt Header`` (via the
+    ``CardanoBlock`` HFC instance); Byron's is
+    ``decodeByronRegularHeader``/``decodeByronBoundaryHeader`` with the
+    context's block size as the size hint
+    (Byron/Node/Serialisation.hs:255-276).
     """
     if ctxt.disk_tag in (0, 1):
-        raise ByronBlockNotSupported("disk header", is_ebb=ctxt.disk_tag == 0)
+        if byron_epoch_slots is None:
+            raise ByronBlockNotSupported("disk header", is_ebb=ctxt.disk_tag == 0)
+        from vibe.cardano.consensus.byron import serialisation as bs
+
+        cfg = bs.ByronCodecConfig(byron_epoch_slots)
+        is_ebb = ctxt.disk_tag == 0
+        hdr = decode_full(
+            ERA_PROT_VER_LOW["Byron"],
+            "Header",
+            lambda d: bs.decode_disk_dep(cfg, is_ebb, ctxt.block_size, d),
+            raw_header,
+        )
+        return _byron_header(ctxt.disk_tag, hdr)
     version = ERA_PROT_VER_LOW[_era_name_of_tag(ctxt.disk_tag)]
     return decode_full(
         version,
