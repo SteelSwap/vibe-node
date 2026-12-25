@@ -922,10 +922,10 @@ stateDiagram-v2
 - **CBOR.** All of it is in `vibe.tools.oracle.tipmon_cbor` (`dumps`,
   `loads`, `load_prefix`): a strict standard-library subset (no trailing
   bytes, no floats, no duplicate keys, indefinite lengths only inside header
-  bytes). Elder chooses between this, the cbor2 fork's wheel in the tipmon
-  container, or running the monitor outside the container; either of the
-  other two is a swap of that one module, and its tests are written against
-  the interface and cross-checked with cbor2.
+  bytes). Elder chose it (2026-12-24) over the cbor2 fork's wheel in the
+  tipmon container or running the monitor outside the container; either of
+  those would be a swap of that one module, and its tests are written
+  against the interface and cross-checked with cbor2.
 - **The sampled rule (m7.0.7).** Nodes given as `cli` (`cardano-cli query
   tip` on the node's socket) or `ping` (`cardano-cli ping --mode tip`) are
   sampled and judged as before: per-node tip histories bounded to 2160
@@ -933,7 +933,8 @@ stateDiagram-v2
   match), vibe tips vouched for by a Haskell node. `tipmon replay` judges the
   stored m7.0.7 samples (`results/m7.0.7/`, `samples.jsonl` lines without
   `"format"`) with that rule. The two kinds of node cannot be mixed in one
-  run.
+  run. The `cli` and `ping` modes are removed once the m7.0.7b acceptance
+  pass below has run on the devnet host (VNODE-643, lane S0b).
 - **The verdict needs vibe.** A run in which vibe produced nothing is not
   agreement, even though nothing disagreed. The summary's `verdict` has
   `run` (`vibe`, or `haskell-control`), `vibe_observed` (every monitored vibe
@@ -1009,6 +1010,10 @@ ran:
 - `stop-vibe`: vibe agreed in some round before the stop, and from 10 s after
   it no vibe round agreed and its failures are `unreachable` or `timeout`.
 - `freeze`: the watchdog tripped.
+
+Still owed (VNODE-643, lane S0b): the 2.5 h acceptance pass of all these
+phases on the devnet host, with the 30 s proven-fork bar, after a fresh
+short-slot smoke run with a vibe image built from `main`.
 
 ```bash
 infra/devnet/devnet-run --purpose "tipmon control, stop vibe, freeze" --duration 2h20m \

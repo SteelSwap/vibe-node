@@ -3098,8 +3098,8 @@ reopen of the file in the same process starts with a backlog pending. The connec
 closes when the closed store object is collected, or earlier if a fresh load's swap closes
 it (`_close_readers`). It never leaves a lock held. This is wider than question 41's
 wording ("pinning the WAL until `close`"), which the decision accepted; whether `close`
-should also close leased connections is a new question for Elder (question 44 in PR #208;
-owner VNODE-597, whose pinned, paged reads replace the long-held leases, Elder 2026-12-24).
+should also close leased connections was question 44 in PR #208; Elder rolled it into
+VNODE-597, whose pinned, paged reads replace the long-held leases (2026-12-24).
 
 *Question 42, why sticky.* S6 never restarts a loop on the same store: the LedgerDB stops
 it only to shut down. A loop that must be replaced takes its own `stop` event, which the
@@ -3307,7 +3307,10 @@ ring. Its own boundary processing is deleted, along with its tests.
 | EPOCH-21 | Credited in part: this module deletes the dead boundary code in `consensus/epoch_boundary.py`. It closes when M7.4.26 deletes `StakeSnapshot`. |
 | Leios committee selection with a non-zero size (Dijkstra only, BLS proof-of-possession) | Rolled into the 11.3 watch-list card (VNODE-598), for the Dijkstra planning pass. |
 | M7.4.14's pledge-influence term (a0 > 0), which has no Haskell-computed check yet | Waits for M7.4.15's end-to-end reward balances; no new oracle op. |
-| PoolRank query-side ranking for `GetNonMyopicMemberRewards` | Rolled into M7.4.20. |
+| PoolRank query-side ranking for `GetNonMyopicMemberRewards` | Rolled into M7.4.20 (VNODE-572). |
+| The three functions in `ledger/api/state_query.py` (`_OWNER = "m7.4.20-api-state-query"`) | Kept unchanged as M7.4.20's contract; M7.4.20 (VNODE-572) replaces or verifies them. |
+| `predictFuturePParams` (Conway `Governance.hs`), not ported in M7.4.16a | Held for M7.4.24 (VNODE-581), the TICK/solidify port. The lane has asked Elder to move it into M7.4.23a, since NEWEPOCH calls it. |
+| The M7.4.17 stubs `default_stake_pool_vote` and `get_ratify_state` | Kept in M7.4.16a; replaced by M7.4.16b (VNODE-662). |
 | M7.4.16's split | M7.4.16a here; M7.4.16b (RATIFY inside `finishDRepPulser`, the `RatifyState` half of `DRComplete`, needs M7.4.17) is its own part card, VNODE-662. |
 | Haskell's #5014 Imp specs (SPO voting stake lags DRep voting stake) | Added to M7.4.23's acceptance. |
 | A deposit pot above 2^64 | A one-line note in gap entry 106. |

@@ -628,7 +628,7 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Implications:** start-up only; the node refuses exactly the files Haskell refuses. Registered as strict xfails (`tests/conformance/divergences/consensus.toml`, `*_bad_json`).
 
-**Status:** kept; owner m7.4.18 (genesis initial state).
+**Status:** kept; owner m7.4.18 (genesis initial state). The aeson syntax-error texts themselves come from M7.2.10c (VNODE-677, lane S2), which m7.4.18 consumes.
 
 **Discovered during:** M7.3.7
 
