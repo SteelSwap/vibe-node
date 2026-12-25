@@ -223,9 +223,9 @@ becomes `TxOut_AddrHash28_AdaOnly[_DataHash32]`, anything else keeps its address
 Decoding validates exactly what the era's `unpackM` validates (unknown tags, `VarLen`
 overflow, short or leftover bytes, a native reference script that does not decode).
 
-Two fields are kept as one undecoded CBOR term until their owners land: the governance
-state (m7.4.3, with m7.4.2's protocol parameters) and `nesRu`'s reward pulser (m7.4.15).
-Re-encoding writes the bytes back. A CBOR-form `TxOut` inside `UTxOState` (snapshots
+The governance state is kept as one undecoded CBOR term until its owners land (m7.4.3,
+with m7.4.2's protocol parameters); re-encoding writes the bytes back. `nesRu` is typed
+(m7.4.15a, below). A CBOR-form `TxOut` inside `UTxOState` (snapshots
 written before MemPack) waits for m7.1.8's wire decoder (strict-xfail, finding CDB-16).
 
 **Verification.** `packages/vibe-cardano/tests/ledger/test_ledger_state_golden.py`
@@ -1136,7 +1136,7 @@ flowchart LR
    self-contained. Then the WAL is checkpointed and truncated, and the file's cached pages
    are dropped (`_release_bulk_pages`). The rows are written once and read rarely, and
    `memory.current` counts the page cache. The epoch boundary wraps the mark and the
-   pulser's copies in `StateStore.bulk_section()`, so this happens once, after both:
+   pulser's copies in `StateStore.bulk_section(body)`, so this happens once, after both:
    the copies read the account pages the mark has just cached.
 
 `ssStakeMarkPoolDistr` is `calculatePoolDistr` of the new mark (`:647-667`), in RAM.
@@ -1180,7 +1180,7 @@ and is then written to a group.
 | 4.14 reward calculation | the go snapshot's `FrozenMap` (`ordered_items()` streams in `Ord`), `ss_stake_pools_snap_shot` and `ss_total_active_stake` in RAM; `stake_pools_snap_shot(group)` |
 | 4.15 RUPD pulser | `active_stake_split_at(active, n)` and `FrozenMap.split_at(n)`: `VMap.splitAt` (`RewardUpdate.hs:300-311`); the rest stays a view |
 | 4.16 DRep pulser | `freeze_drep_pulser_inputs(store, accounts, instant_stake, dreps)` → `DRepPulserInputs` (`dp_accounts`, `dp_instant_stake`, `dp_drep_state`, whose `drep_delegs` are `FrozenSet`s) |
-| 4.23 EPOCH | the above inside `store.bulk_section()`, then `flush_ledger_state`, which records `ledger_state_groups(nes)` as the anchor's groups |
+| 4.23 EPOCH | the above inside `store.bulk_section(body)`, then `flush_ledger_state`, which records `ledger_state_groups(nes)` as the anchor's groups |
 
 **Pinned views (M7.6.3).** A group never changes once built, so a forker that pins a
 version needs only the group handles that version holds. Pinning the version's
@@ -2461,7 +2461,15 @@ The one large-case flush-in-flight run per tree spreads 5.8-18 s in both trees, 
 
 Open questions (continuing from 38):
 
-* **39. The same `with` hazard exists wherever an asynchronous exception can land.** The
+* **39. The same `with` hazard exists wherever an asynchronous exception can land.**
+  **Superseded (m7.8.16b part b, VNODE-660, 2026-12-24):** the store's `_lock`,
+  `_maint_lock` and scan locks are now `MaskedLock` locks (part a, VNODE-641: the
+  registry's mask). Their acquire and release are masked and their body is not, as
+  `withMVar` and `RAWLock.withWriteAccess` are, so a linked failure or a cancel can no
+  longer leave one held, on the owner's tip path or on a worker. See the record below the
+  original text.
+
+  *The original record:* the
   registry owner receives `ExceptionInLinkedThread` there: the node's main thread, which
   flushes. A landing just after any `with self._lock:` in the store's tip path leaves the
   lock held by the owner. `_lock` is re-entrant, so the owner's own `close` still works,
@@ -2472,6 +2480,366 @@ Open questions (continuing from 38):
   *Decided (2026-12-24): accepted and recorded here for #208; the registry-wide fix,
   linked-failure delivery masked around lock acquire and release as Haskell's `bracket`
   and `mask` do, is VNODE-641 (M7.8.16b, the #177 lane).*
+
+  *The part b record (VNODE-660).* Haskell's choice is the default. ouroboros-consensus
+  guards LedgerDB and ChainDB state with `RAWLock.withReadAccess` and `withWriteAccess`:
+  a `bracket` and a `generalBracket`, so the acquire and the release are masked and the
+  body runs unmasked (RAWLock.hs:161-165, 189-198 at the parent of 9913ef54b;
+  `implGarbageCollect`, LedgerDB/V2.hs:353, `openStateRef`, V2.hs:614-619,
+  `implForkerCommit`, V2/Forker.hs:161, and `copyToImmutableDB`,
+  ChainDB/Impl/Background.hs:171, at 88ae3dbc). Only `atomically` cannot be cut. So:
+
+  | Section | Kind | Why |
+  |---|---|---|
+  | Point reads, a scan's statements, loads, builds, the flush's writes, the maintenance step's checkpoints | `with lock:` (body unmasked) | Haskell's bodies are ordinary IO; each already undoes itself on an exception (`ROLLBACK`, the redo pattern) |
+  | The flush's `COMMIT` and its move of the anchors | `with lock.masked():` | the in-memory switch is `atomically` in Haskell (the changelog's in `flushLedgerDB`, V1.hs:481-494 at 48e3c4c0d4^; the forker's in `implForkerCommit`). The store commits first, so the commit joins it |
+  | A scan connection's lease-out (the pool's pop and its `ReaderLease`, `_lease`) and its hand-back (`_release`) | `with lock.masked():` | `bracket`'s acquire and release run masked (`withStateRef`, V2.hs:623-633) |
+  | The maintenance step's re-arm and completion; one connection's close in `_close_readers` | `with lock.masked():` | several fields (and the automatic checkpoint) that must change together, as a `TVar` update does |
+
+  A masked body holds only attribute and dict updates and C calls that cannot be
+  interrupted anyway, so it adds only its few bytecodes to an exit. The longest is the
+  anchors' move after a large flush: 0.006 ms after 20 keys, 22 ms after 200,000.
+
+  *Re-entrancy.* `_lock` is re-entered throughout (a view's read takes it, then the
+  lineage's lookup and the anchor read take it again), so it is `MaskedLock(reentrant=True)`
+  (the store's `_StoreLock`). Scan locks too: a lease finalised on the thread that steps its
+  scan releases at once. `_maint_lock` is never re-entered; it is a `_StoreLock` only for
+  `run_maintenance`'s refusal to start under a store lock, which needs an owner probe.
+
+  *Lock order, unchanged:* `_lock` -> `_maint_lock` (`_stop_maintenance`, from `close`
+  and a fresh load's swap); `_lock` -> a scan lock (`_drain_released`, a scan's error path,
+  `_close_readers`). `maintain` takes `_maint_lock` and `_lock` one at a time. `_fetch` and
+  `_read_parallel`'s statements take a scan lock alone. A lease finaliser only tries a scan
+  lock and then `_lock`, never waiting (`_release_nowait`). These are the store's only bare
+  acquires: `MaskedLock` has no no-wait acquire, so they keep follow-up 5's count
+  restoration. Masked sections nest only `_lock` inside `_lock`. `_Wake` keeps its bare
+  `threading.Lock`: it is a flag with no body, released by any thread.
+
+  *Interruptible waits.* A `MaskedLock` acquire that has to wait ends with the failure and
+  without the lock. Three callers wait inside cleanup and were changed to cope. A scan's
+  hand-back that is interrupted queues the connection in `_released`, and the next holder
+  of `_lock` gives it back. A `close` interrupted while it waits for a step is finished by
+  the next `close` (the registry's release of the store); before, the second returned at
+  once and left the writer open. And `_close_readers` closes one connection per masked
+  step. `_release_held` (follow-up 5's undo of a lock left held) is gone from the loop's
+  exit and the step's unwind: nothing can leave one held now.
+
+  *Tests* (`test_state_store_masked_locks.py`, failing first on bfd6004f):
+
+  * The acceptance, `test_a_linked_failure_at_any_point_of_a_store_lock_never_strands_it`
+    (seeds 1-3, 150 runs each, in a subprocess, `_store_lock_stress.py`). Each run is S6's
+    recipe with a backlog pending behind a pinned scan, so the loop steps every few ms. A
+    linked reader loops too, and the owner (main thread or worker) loops over tip-path
+    work. Then a linked thread fails: at random points of every lock (`loop`), while the
+    owner waits for a held `_lock` (`wait-lock`) or scan lock (`wait-scan`), while the loop
+    waits for a held `_maint_lock` (`wait-maint`), and while the owner's `close` waits for
+    a step (`close-waits`). Every run must end with `ExceptionInLinkedThread` within 2 s,
+    with every lock free, no driver and the store closed; the last exits 1. Before, every
+    seed and every phase run alone failed within its first two runs. The failures were
+    hangs, a lock or a maintenance driver left behind (a worker stuck in a wait that
+    could not be interrupted), the writer left open, or
+    `OperationalError('cannot rollback - no transaction is active')` in place of the
+    linked failure. After: 450 of 450, worst 0.004-0.064 s (`loop`), 0.05-0.11 s (waits
+    on `_lock`, `_maint_lock`, `close`), 0.28 s (`wait-scan`, whose release waits out a
+    0.3 s holder).
+  * `test_a_linked_failure_during_a_flush_commit_arrives_after_the_anchors_move`: the
+    failure is deferred, the anchors move, the new version reads. Before, it landed inside.
+  * `test_a_scan_whose_hand_back_is_interrupted_queues_its_connection`: the owner exits in
+    under 1 s, the connection is queued and then drained by `checkpoint`. Before, it stayed
+    blocked for the holder's 5 s.
+  * `test_a_close_interrupted_while_it_waits_for_a_step_is_finished_by_the_next`: before,
+    5 s blocked.
+  * `test_every_store_lock_is_a_reentrant_masked_lock` and
+    `test_run_maintenance_refuses_to_start_under_a_store_lock` (both locks).
+  * The cancellation suite's lock checks now take each lock from another thread (a
+    `MaskedLock` has no `acquire`). It passes unchanged otherwise, including the
+    injection sweeps and question 41's test (both parameters).
+
+  *Overhead* (uncontended, one thread, a 10,000-key store, median of 7 at host load
+  17-30). The table compares the bare `RLock` before with `MaskedLock` after:
+
+  | Operation | Before | After |
+  |---|---|---|
+  | A `with` pair | 0.045 us | 0.42 us |
+  | `next_serial` (one pair) | 0.11 us | 0.48 us |
+  | Point read of the anchor (three nested pairs) | 2.95 us | 4.37 us |
+  | Point read the diff answers (two pairs) | 0.51 us | 1.30 us |
+  | Tip flush, 20 new keys | 250 us | 335 us |
+  | Scan, 10,000 rows | 10.9 ms | 10.9 ms |
+
+  Per pair, it costs 0.38 us more, under the few microseconds the card set as the limit.
+  Nested pairs on the read path add up: the anchor read is 48% slower. Cutting the
+  nesting (one hold per read) was open for Elder; *decided (2026-12-24): not now*, see
+  the follow-ups below.
+
+  *Review of part b (2026-12-24).* A masked section entered from unmasked code
+  is not entered at once: a throw can land at the start of `masked()`, before the mask.
+  Whatever must be undone if the section never runs therefore has to stay inside a `try`
+  that undoes it. A new sweep, `_ThrowInjector`, throws at every eval-breaker point in
+  turn, as `_throw_to` delivers it: deferred where the thread is masked, raised where it is
+  not, with the registry's own points counted. It covers a tip flush, a scan, a group
+  build, an in-place load and the maintenance loop. On 0baa3b39 it found four holes:
+
+  | Where | What the throw left | Fix |
+  |---|---|---|
+  | Between the flush's `try` and its masked commit (`masked()`'s start); this hole is new in part b | The write transaction open. It holds SQLite's write lock, and every later `BEGIN IMMEDIATE` fails | The masked section moves into the `try`; the handler rolls back unless `committed` |
+  | At the return of the flush's and a build's `BEGIN IMMEDIATE`, before the `try` (older than part b) | The same | `BEGIN` moves inside the `try`; the rollback runs only `if in_transaction` |
+  | At the return of an in-place load's `BEGIN` (older than part b) | The same, and `_in_load` set, so every later flush raised "flush during a load" | The same |
+  | At the start of `_release`, after `ReaderLease.release` had cleared the lease, and after `_drain_released` had popped the queue (older than part b) | The connection lost: leased, in its read transaction, pinning the WAL until close | The lease keeps the connection until the masked hand-back (or the queueing) clears it, so its finaliser is the backstop. A drained connection stays queued until the hand-back takes it out; every queued release runs under `_lock` |
+
+  A group build's `COMMIT` raised "cannot rollback" from its handler when the throw landed
+  at the commit's return, as the flush's did. It is now masked together with the group's
+  registration. The finaliser's own start is still a landing point that loses the
+  connection. That is question 41's accepted outcome, pinned by its test, and unchanged.
+  The loop sweep passes on bfd6004f too, whose loop undid a lock left held on its way out;
+  it guards part b's removal of that undo. The micro-benchmark reproduces (load 17-21): a
+  `with` pair 0.068 us (`RLock`) against 0.43 us (`_StoreLock`); three nested pairs 0.15
+  against 1.24 us.
+
+  *Follow-ups to the review (Elder's decisions, 2026-12-24, inside VNODE-660).*
+
+  1. *Fixed: a throw inside a rollback handler's own cleanup.* While an ordinary error was
+     being handled, a throw landing in the handler (at the start of `_abort_flush` or
+     `_forget_pool_names`, say) skipped the `ROLLBACK` and left the write transaction
+     open. Haskell runs such cleanup as a `bracket`'s release: masked, so a `throwTo`
+     during it is delivered when it ends, in place of the exception being handled
+     (`withStateRef`, LedgerDB/V2.hs:629-633, and `withForkerByRollback`, V2.hs:693-697,
+     at 88ae3dbc; `RAWLock.withWriteAccess`'s `generalBracket`, RAWLock.hs:189-198 at the
+     parent of 9913ef54b). The store gets the same outcome with the module's redo pattern
+     and no lock operation: the cleanup is redone if a throw lands in it, then the throw is
+     raised (the ordinary error if none was delivered). It is used in the flush's,
+     the build's and the in-place load's handlers, and in one handler that now covers a
+     fresh load and its swap. The new sweeps (`_ErrorThenThrow`) fail each SQLite or
+     file-system step in turn and, for each, throw at every point after it. On the merged
+     head before the fix (3f635c2e) they found:
+
+     | Where | What it left | Fix |
+     |---|---|---|
+     | Flush, any statement failing, then a throw at `_abort_flush`'s or `_forget_pool_names`'s start | The write transaction open | The rollback in the redo pattern |
+     | Flush, a throw at the `ROLLBACK`'s return | The owner cache (`_owners`) kept the rolled-back owners | The same (the cache is cleared in the redone cleanup) |
+     | Build and in-place load, any statement failing, then a throw at `_forget_pool_names`'s start | The write transaction open | The same |
+     | In-place load, its `COMMIT` failing (no throw needed) | The transaction open: the `COMMIT` was in the `try`'s `else` | The `COMMIT` moves into the `try` |
+     | Fresh load, the staging connect or `_init_schema` failing, with or without a throw in the handler | The staging file left behind (and the connection open) | The connect moves into the `try`; the cleanup in the redo pattern |
+     | Fresh load whose swap fails before the rename ("WAL busy", or any error or throw there) | The new file generation on the old file, so the old file's groups raised `StaleVersionError` (older than part b) | The generation goes back to the old file before the swap and moves to the new one in the same masked section as the rename |
+     | The swap, a throw at the writer's close or the rename's return | The handler cleaned up a store that had been swapped, or left the closed writer in place | The close with its flag, and the rename with the generation, are masked sections; the writer's reopen is redone |
+
+     Each must also raise the throw when it was delivered, and leave no transaction, no
+     load in progress, no staging file, the caches equal to the rows, and the next flush
+     working. `test_a_wal_pinned_outside_the_store_keeps_the_old_store` now also checks the
+     old file's generation and group (it failed before the fix: generation 1, not 0).
+  2. *Fixed: `_read_parallel`'s readers came back mapped.* If one `lease.release()` in its
+     `finally` was interrupted, the other leases went back through their finalisers
+     without `PRAGMA mmap_size=0`. Now the hand-back itself unmaps a connection
+     `_read_parallel` mapped (`StateStore._release`, the finaliser's and a queued one's
+     path included; it stays in `_mapped` until the reset has run), and the `finally`
+     releases every lease in the redo pattern. Question 41's finaliser outcome and its
+     test are unchanged. The new sweep throws at every point of the `finally`; before the
+     fix its first point left all three readers in the pool at `mmap_size` 2147418112.
+  3. *Not now: one lock hold per read.* Cutting the read path's nested holds is not done and
+     gets no card. Measured: 0.38 us more per pair, the anchor point read 2.95 -> 4.37 us.
+     Revisit only if a store or sync benchmark shows lock overhead (Rigor Before Opinions).
+  4. *Accepted: a delivered failure still waits for one fetch step.* A scan whose failure
+     was already delivered waits for its scan lock's holder (one fetch step) before it
+     releases, as a Haskell `bracket` release would.
+
+  Overhead of 1 and 2: no lock operation on any normal path (the redo runs only in
+  handlers). A fresh load's swap takes two short masked sections more, once per load. A
+  scan's hand-back adds one set lookup (0.016 us); a 20-key scan measured 19.2 us before
+  and 19.5-19.7 us after (noise level), `_read_parallel` with one reader 6.4-6.5 us
+  either way.
+
+  *Adversarial review of the follow-ups (2026-12-24).* With one ordinary error and one
+  throw, the redo handlers held at every point in the store's own frames (flush, build,
+  both loads with the swap, close). No `_read_parallel` point returned a reader mapped.
+  Two throws broke the redo. One registry throws at most once to a thread: one
+  `AsyncCancelled` to a worker (`cancel_thread`, `vibe/core/resource_registry.py:940-946`)
+  and only the first linked failure to its owner (`_deliver` keeps `_first_failure`, and
+  one arriving while the registry closes is kept, not thrown, `resource_registry.py:1098-1114`).
+  A second throw still reaches a store thread from module-level `link()`, which throws once
+  per linked thread that fails, with no dedup (`resource_registry.py:1351-1363`); as a
+  worker's `AsyncCancelled` plus a failure from another registry or a `link()`; or from the
+  redelivery helper, which throws again an exception a callback swallowed
+  (`_redelivering_hook`, `resource_registry.py:505-550`). The first throw landed in the
+  cleanup, and the second then landed at the redo's `continue`, a backward jump outside
+  its `try`. That skipped the cleanup and left the write transaction open, or the staging
+  file behind. `test_an_error_then_two_throws_never_leave_a_rollback_half_done` lands the
+  second throw at each of the 12 points after the first. It failed on 25f0225d for every
+  operation: a flush at step 4, a build and an in-place load at step 2, a fresh load at
+  step 1, each with the first throw at the cleanup's start. Fixed: the four rollback
+  cleanups now run as `with self._lock.masked():` inside the redo's `try`, as a
+  `bracket` release runs masked (`withStateRef`, LedgerDB/V2.hs:629-633 at 88ae3dbc).
+  That adds one re-entrant masked hold, on the error path only. A throw during the
+  cleanup now waits for it to end, and each cleanup is attribute stores and C calls that
+  never wait. Two residuals remain and are counted, not failed: a first throw in
+  `MaskedLock.masked()` itself, before the mask holds (registry code), or in the writer's
+  reopen after a swap, followed by a second throw at the jump. The reopen stays unmasked
+  because it can wait in SQLite's busy handler for up to 5 s, past the 2 s exit bound.
+  Each residual needs two throws within a few bytecodes. The sweep counted 95 of them in
+  a flush (of 4,777 pairs), 35 each in a build and an in-place load (of 1,645 and 1,801)
+  and 250 in a fresh load (of 16,491).
+
+  *Decided (Elder, 2026-12-24): the residual is accepted and recorded* (the registry's
+  owners agree), as the gap entry
+  [the ledger store's rollback cleanup cannot run masked from the moment a throw lands](../../specs/gaps/storage.md#storage-the-ledger-stores-rollback-cleanup-cannot-run-masked-from-the-moment-a-throw-lands).
+  Python cannot run an exception handler masked, as GHC runs `catch` handlers. Haskell's
+  `mask $ \restore -> ...` only moves the window in Python, because `restore` has the same
+  few bytecodes before its exit pushes the mask again. A mask pushed as the throw is
+  delivered would have no owner to pop it, could leave the thread masked for good, and
+  the registry's close would then hang. The worst case is no worse than a crash at that
+  point, as long as nothing uses the store again in that process, to read or to write
+  (the thread is ending, and its registry closes the store next):
+
+  | Residual | What it leaves | Why that is safe |
+  |---|---|---|
+  | A flush, a build, an in-place load | The write transaction open, the caches possibly ahead of the rows | Every later `BEGIN IMMEDIATE` fails (reads through the writer still see the failed rows, the readers do not); SQLite rolls the transaction back on close or on the next open |
+  | A fresh load before the rename | The staging file (215 of the 250; until the final follow-ups 65 of them also left the writer on the staging connection, below) | The next open removes the staging file (`StateStore.__init__`), as does the next fresh load (`_staged_load`); the old store's file is untouched, and the writer is on it |
+  | The writer's reopen after the rename | The writer closed | Every later call raises `sqlite3.ProgrammingError`: the node fails stop, nothing is corrupt |
+
+  A later way to close the reopen case, not done now: open the writer with
+  `busy_timeout=0` and retry in short slices under the mask, checking for a deferred
+  throw between slices, as `_acquire_interruptibly` waits for a lock
+  (`resource_registry.py:633-650`).
+
+  *The rename window (the registry owners' review of b1fb3ceb..8a49a681, 2026-12-24).*
+  Their mutation M4 took `os.replace` and `self._file_gen = new_gen` out of `_swap_in`'s
+  masked section, and it survived every test. A throw at the rename's return then left
+  the generation on the old file: `_swap_in`'s `finally` reopened the writer on the new
+  file, and `_staged_load`'s handler, seeing `_file_gen != new_gen`, took "not renamed"
+  and kept the old generation, so the old file's groups read as valid on a file that no
+  longer holds them.
+  `test_a_throw_at_every_point_of_a_fresh_load_keeps_the_generation_on_its_file` throws
+  once at every point of a fresh load (a table and a marked group), masks kept. After
+  each point, the file at the store's path, `_file_gen`, the writer and a reader must all
+  be the old store or all the new one. The anchor's group must pass its check, the
+  writer and a reader must both read its marker row, the other file's group must be
+  stale, and the next flush must work. With M4 applied it fails at point 333 of 363, the
+  throw at `os.replace`'s return ("a new file under the old generation"). On the real
+  code it passes.
+
+  *Final follow-ups (Elder's decisions, 2026-12-24, inside VNODE-660).* The review left
+  one hole open for Elder: `loading` and `building` were `@contextmanager` generators that
+  held `_lock` and the write transaction across their `yield`. contextlib's `__enter__`
+  and `__exit__` are Python frames, so a throw could land at `__exit__`'s start, or as
+  `__enter__`'s `next(gen)` returned, before the generator was resumed or the `with`
+  covered it. The generator then stayed suspended, holding `_lock` and the transaction (an
+  in-place load also left `_in_load` set), for as long as the exception's traceback lived,
+  and a registry thread's exception lives on in its `Thread`. `bulk_section` and
+  `snapshots._mapped_reads` had the same window. Elder's decisions, all built here:
+
+  1. *Fixed: the body is a function, Haskell's shape.* `store.loading(body, fresh=...)`,
+     `store.building(kind, ddl, body)` (`body(group)`), `store.bulk_section(body)` and
+     `_mapped_reads(store, body)` run the body and return its result, as `bracket` takes
+     its body as a continuation (`withStateRef`, LedgerDB/V2.hs:623-633, and
+     `withForkerByRollback`, V2.hs:693-697, at 88ae3dbc). `with self._lock:` takes the
+     lock (its release is the lock's C `__exit__`), and every frame between it and the
+     rollback handler is the store's own and on the stack, so a throw anywhere unwinds
+     through the handler; no library frame and no suspended generator sit between the lock
+     and the cleanup. `bulk_section` lowers its count, and `_mapped_reads` unmaps the
+     writer, in the redo pattern, masked. A caller that needs the group after a build
+     returns it from the body. Call sites changed: the store (`load_map`, `load_set`), the
+     snapshot modules (`snap_shot_from_instant_stake`, `_materialize_snap_shot`,
+     `dec_snap_shot_into_store` with `_joined`, `freeze_drep_pulser_inputs`,
+     `dec_gov_state_into_store`), `load.py` (`load_new_epoch_state`, `dec_map_into_store`,
+     `dec_set_into_store`), the ledger-state codec (`dec_new_epoch_state`,
+     `decode_new_epoch_state`) and the snapshot codec (`decode_snapshot_state`'s store
+     path), plus the tests and benchmarks. The strict `xfail`,
+     `test_a_throw_in_contextlib_frames_of_a_store_section_leaves_nothing_held`, failed on
+     78db443d as before (a build at point 6, `_lock` held; both loads at point 11, the
+     transaction open). It is now a passing test over five sections (both loads, a build,
+     a bulk section, mapped reads) with the throw at every point of the store's modules,
+     the registry, `threading` and contextlib, the exception kept alive while the state is
+     checked. Measured, median of three interleaved runs at host load 11-12, each a median
+     of 7, a 200,000-row store: a fresh load of 200,000 rows 166.6 -> 154.3 ms, an
+     in-place load of 20,000 rows 18.7 -> 15.1 ms, a build of 20,000 rows 18.8 -> 18.2 ms,
+     a 20-key tip flush 239 -> 214 us, a 20,000-key flush 132.8 -> 129.9 ms. All within
+     noise: no cost.
+  2. *Fixed: a failed swap resumes the old store's maintenance.* `_swap_in` stops
+     maintenance before it folds the old WAL back. Only "WAL busy" handed the backlog
+     back; a throw or an error between `_stop_maintenance` and the busy check, or an
+     `OSError` at the directory fsync before the rename, kept the old store with its
+     backlog dropped (no step would fold it or drop its pages). Now `pending` is read
+     before the stop, and `_swap_in`'s `finally`, after the writer's reopen, hands it back
+     (`_begin_maintenance`, masked, idempotent) whenever the old store is kept.
+     `test_a_failed_swap_that_keeps_the_old_store_resumes_its_maintenance` (an error
+     closing the readers, a throw after the stop, the directory fsync) failed on 78db443d
+     in all three cases.
+  3. *Fixed: the writer is put back first.* `_staged_load`'s handler starts with
+     `self._db, self._file_gen = live, live_gen` (when not swapping), plain attribute
+     stores before any point a throw can land at. The two-throw residual of a fresh load
+     no longer leaves the writer on the staging connection: of its 250 cases, 215 leave
+     the staging file only and 35 the writer closed after the rename (on 78db443d: 150,
+     65 with the writer on the staging connection, its reads disagreeing with every
+     reader's, and 35). The sweep now records what each residual case left
+     (`_residual_left`) and fails if any leaves the writer on the staging file. The flush,
+     build and in-place load breakdowns are unchanged: 95 (90 the transaction open, 5 only
+     the caches), 35 (30, 5) and 35 (30, 5).
+  4. *Fixed in part, the rest accepted: traceback-held cursors.* A writer cursor a frame's
+     local holds in a statement not run to its end (the build's `SELECT` of the next group
+     id, `count_rows`, the swap's checkpoint, after an injected `fetchone` failure) lives
+     as long as that frame, and a `DROP TABLE` (a flush's reap) then fails with "database
+     table is locked", a checkpoint is partial. The redo pattern's `landed` local held the
+     exception whose traceback holds its own frame: a cycle, so even after the caller
+     dropped the exception the frames lived until a collection. Each redo now clears
+     `landed` as it raises it (`try: raise landed` / `finally: landed = None`), which costs
+     nothing on the normal path. `test_a_rollback_redone_after_a_throw_leaves_no_cursor_alive_once_dropped`
+     (a build and an in-place load, an error at each step and a throw at each point after
+     it, the collector off) failed on 78db443d at 8 pairs of each and passes now. Left, as
+     measured with an injector that makes no cycle of its own: a throw deferred in a masked
+     section is raised by the registry's `_MaskedSection.__exit__` from its own local
+     (`deferred`), the same cycle outside the store (11 pairs of a build's 153, 14 of an
+     in-place load's 166, 23 of a fresh load's 1,291 on this branch; 19, 22 and 31 on
+     78db443d), and a caller that keeps the exception keeps the frames whatever the store
+     does (22, 25 and 32 pairs; a registry `Thread` keeps its body's exception for
+     `wait_thread`). Both are recorded in the gap entry, with their owners.
+
+  *Adversarial review of the final follow-ups (2026-12-24).* Each fix was mutation-tested:
+  putting the writer's restore back in the masked cleanup brings back 65 residual cases on
+  the staging file (150, 65, 35, as on 78db443d); removing the hand-back in `_swap_in`'s
+  `finally` fails the three swap cases; keeping the redo's `landed` local fails the cursor
+  test at its first pair; a `@contextmanager` around `building`'s lock fails the contextlib
+  sweep for a build, a bulk section and mapped reads. Nested sections (a bulk section
+  around mapped reads and back, a fresh load with two builds or a bulk section), an
+  ordinary error then a throw in a bulk section and in mapped reads, and the contextlib
+  sweep on a plain worker thread leave nothing held. Found and fixed:
+
+  - *The new mark's pools transaction.* `snap_shot_from_instant_stake` (SNAP's new mark,
+    every epoch boundary) writes the per-pool snapshots in a transaction of its own after
+    the build. Its `BEGIN IMMEDIATE` was before the `try` and its `COMMIT` after it, the
+    shape the review of part b fixed in `building` and `_in_place_load`. A throw at the
+    `BEGIN`'s return left the write transaction open, and the `finally`'s
+    `_release_bulk_pages` then raised "database table is locked" in place of the throw, so
+    the cancel was lost; a failed `COMMIT` left the transaction open too. Both are now
+    inside the `try`, with the rollback in the redo pattern, masked.
+    `test_a_throw_at_every_point_of_the_new_marks_pools_transaction_ends_it` and
+    `test_an_error_then_a_throw_in_the_new_marks_pools_transaction_never_leaves_it_open`
+    failed on f2d257f1 (the `BEGIN`'s return; the `COMMIT` failing).
+  - *Decision 2's tests.* With the hand-back removed only the three targeted cases failed:
+    the "WAL busy" path, whose hand-back decision 2 moved into the `finally`, was unpinned.
+    `test_a_wal_busy_swap_resumes_the_old_stores_maintenance` pins it, and
+    `test_an_error_then_a_throw_in_a_fresh_load_never_drops_the_old_stores_backlog` fails
+    each step of a fresh load in turn with a throw at every point after it, on a store
+    with a backlog and a driver (40 steps, 1,418 pairs): whenever the old store is kept,
+    its backlog is pending and a step folds it.
+
+  Two older cases the sweeps reached, not changed (both on 78db443d too): an ordinary error
+  in `_mapped_reads`'s unmap (`PRAGMA mmap_size=0`) leaves the writer mapped, as a failed
+  `ROLLBACK` leaves a transaction open (an error in the cleanup itself goes up); and a group
+  built inside a top-level in-place load stays in `_groups` if the load rolls back. No
+  caller builds inside an in-place load: `_joined` builds inside one only when it joins an
+  enclosing fresh load, whose generation the rollback abandons.
+
+  *Deferred, each with its owner* (Elder, 2026-12-24: every deferral names its owner):
+
+  | Item | Owner | Where it stands |
+  |---|---|---|
+  | The two-throw residual (above) | The ledger store, `vibe.cardano.ledger.state_store.store` (lane S4); its first-throw window inside `MaskedLock.masked()` is the registry's, `vibe.core.resource_registry` (lane S8) | Kept by decision; the gap entry |
+  | The writer's reopen after a swap, opened with `busy_timeout=0` and retried in short slices under the mask | The ledger store, `_swap_in` (lane S4) | Not done; the gap entry |
+  | Traceback-held cursors: the registry's deferred raise (`_MaskedSection.__exit__`'s `deferred` local) | The registry, `vibe.core.resource_registry` (lane S8) | Asked of S8; the gap entry |
+  | Traceback-held cursors: an exception the caller keeps | The ledger store (lane S4) | Accepted; the gap entry |
+  | One lock hold per read (the read path's nested holds) | The ledger store, `store.py` and `views.py` (lane S4) | Not now, no card; revisit only if a store or sync benchmark shows lock overhead (follow-up 3 above) |
+  | Question 44, `close` and leased connections | VNODE-597 (pinned, paged reads; M7.6.3) | Open; recorded under follow-up 7 below |
+  | An ordinary error in `_mapped_reads`'s unmap leaves the writer mapped | The ledger store, `vibe.cardano.ledger.state_store.snapshots` (lane S4) | Recorded by decision, no card (Elder, 2026-12-25); the review above |
+  | A group built inside a top-level in-place load stays registered after its rollback (no caller does this) | The ledger store, `StateStore.building` (lane S4) | Recorded by decision, no card (Elder, 2026-12-25); the review above |
 * **40. The stale-driver bound grows with the flush rate.** It is the hand-over size,
   plus 256 MiB, plus 10 s of flushes. That is about one flush at one flush per block, but
   while syncing it could be a hundred or more of about 22 MiB each. A flush-count window
@@ -2578,7 +2946,7 @@ Open questions (continuing from 41):
 | 22, interning the DRep column (`drep BLOB`, about 30 bytes) like the pool ids | Not now. The pool-id measurements showed the lookups cost about as much time as they save, boundary time is the binding constraint, and the store is on disk, not in memory; revisit only if disk size becomes a problem | No code |
 | 23, orphan instant stake (credentials with instant stake and no account, which mainnet has and the benchmark generator does not) | Add a realistic share of them to the generator at the next store benchmark run (A8); a measurement fix, not a code change | Open, owned by the benchmark lane |
 | 24, `FrozenMap` / `FrozenSet` streams holding one read transaction per stream | Page frozen-snapshot reads by key only when a real long-reading consumer exists: M7.4.14, M7.4.16 or VNODE-597 | No code here |
-| 39, an asynchronous exception landing just after a `with self._lock:` | Accepted and recorded for #208 (above); the registry-wide fix is VNODE-641 (M7.8.16b) | Registry lane |
+| 39, an asynchronous exception landing just after a `with self._lock:` | Accepted and recorded for #208 (above); the registry-wide fix is VNODE-641 (M7.8.16b) | Superseded: the registry's mask (VNODE-641) and the store's locks on it (VNODE-660), question 39 above |
 
 **Follow-up 6: pool ids in `active` only, and Elder's decisions on the open questions**
 (2026-12-23). Elder Millenial decided PR #208's open questions on 2026-12-23:
@@ -2730,7 +3098,8 @@ reopen of the file in the same process starts with a backlog pending. The connec
 closes when the closed store object is collected, or earlier if a fresh load's swap closes
 it (`_close_readers`). It never leaves a lock held. This is wider than question 41's
 wording ("pinning the WAL until `close`"), which the decision accepted; whether `close`
-should also close leased connections is a new question for Elder (question 44 in PR #208).
+should also close leased connections was question 44 in PR #208; Elder rolled it into
+VNODE-597, whose pinned, paged reads replace the long-held leases (2026-12-24).
 
 *Question 42, why sticky.* S6 never restarts a loop on the same store: the LedgerDB stops
 it only to shut down. A loop that must be replaced takes its own `stop` event, which the
@@ -2938,12 +3307,68 @@ ring. Its own boundary processing is deleted, along with its tests.
 | EPOCH-21 | Credited in part: this module deletes the dead boundary code in `consensus/epoch_boundary.py`. It closes when M7.4.26 deletes `StakeSnapshot`. |
 | Leios committee selection with a non-zero size (Dijkstra only, BLS proof-of-possession) | Rolled into the 11.3 watch-list card (VNODE-598), for the Dijkstra planning pass. |
 | M7.4.14's pledge-influence term (a0 > 0), which has no Haskell-computed check yet | Waits for M7.4.15's end-to-end reward balances; no new oracle op. |
-| PoolRank query-side ranking for `GetNonMyopicMemberRewards` | Rolled into M7.4.20. |
+| PoolRank query-side ranking for `GetNonMyopicMemberRewards` | Rolled into M7.4.20 (VNODE-572). |
+| The three functions in `ledger/api/state_query.py` (`_OWNER = "m7.4.20-api-state-query"`) | Kept unchanged as M7.4.20's contract; M7.4.20 (VNODE-572) replaces or verifies them. |
+| `predictFuturePParams` (Conway `Governance.hs`), not ported in M7.4.16a | Moved to M7.4.23a (VNODE-688) with Elder's approval (2026-12-25), since NEWEPOCH calls it (NewEpoch.hs:166); first held for M7.4.24 (VNODE-581). |
+| The M7.4.17 stubs `default_stake_pool_vote` and `get_ratify_state` | Kept in M7.4.16a; replaced by M7.4.16b (VNODE-662). |
 | M7.4.16's split | M7.4.16a here; M7.4.16b (RATIFY inside `finishDRepPulser`, the `RatifyState` half of `DRComplete`, needs M7.4.17) is its own part card, VNODE-662. |
 | Haskell's #5014 Imp specs (SPO voting stake lags DRep voting stake) | Added to M7.4.23's acceptance. |
 | A deposit pot above 2^64 | A one-line note in gap entry 106. |
 | Stale references to the deleted ppm-tolerance NES test in 4 legacy files | Cleaned in the next S4 wave, as housekeeping. |
 | A store-loaded `StoredPulserGovState` cannot feed `fresh_drep_pulser` | Rolled into M7.4.3, the typed gov-state codec. |
+
+### The reward update in the state: `nesRu` codecs (m7.4.15a)
+
+The data types of `Cardano.Ledger.Shelley.RewardUpdate` and their CBOR, so that `nesRu`
+is a typed value read and written at the era's version (VNODE-678; the first part of
+M7.4.15). Line numbers are at cardano-ledger 8af7a3a9,
+`eras/shelley/impl/src/Cardano/Ledger/Shelley/RewardUpdate.hs`.
+
+| Haskell | vibe (`ledger.eras.shelley.reward_update`) | Encoding |
+|---|---|---|
+| `RewardAns` (:89-102) | `RewardAns`, `enc/dec_reward_ans` | `encodeListLen 2`, `decodeRecordNamed`: the accumulated `Map Credential Reward` and the last pulse's `Map Credential (Set Reward)` |
+| `RewardUpdate` (:111-142) | `RewardUpdate`, `enc/dec_reward_update` | `encodeListLen 5`; `deltaR` and `deltaF` written negated (`invert`); `NonMyopic` by `decNoShareCBOR` |
+| `RewardSnapShot` (:161-203) | `RewardSnapShot`, `enc/dec_reward_snap_shot` | `Rec`/`RecD` of 8 fields; likelihoods a `VMap` of `StrictSeq Float` |
+| `FreeVars` (:210-245) | `FreeVars`, `enc/dec_free_vars` | `Rec`/`RecD` of 4; `fvAddrsRew` an `encodeSet` (tag 258 from version 9) |
+| `RewardPulser`'s `RSLP`, `Pulser` (:284-338) | `RewardPulser` (`Pulser`), `enc/dec_pulser` | `Rec`/`RecD` of 4: `Int` pulse size, `FreeVars`, the `VMap Credential StakeWithDelegation` still to reward, `RewardAns` |
+| `PulsingRewUpdate` (:341-355) | `Pulsing` / `Complete`, `enc/dec_pulsing_rew_update` | `Sum`/`Summands`: tag 0 (3 terms), tag 1 (2 terms); another tag is `invalidKey` |
+| `Set Reward` under `Ord Reward` (Rewards.hs:76-83) | `core.rewards.enc/dec_reward_set` | Two rewards of one type from one pool are one element: rejected from version 9, the later wins below |
+
+`dec_new_epoch_state`/`enc_new_epoch_state` use them for `nesRu`
+(`ledger_state_codec`). No input needs the undecoded form any more. The pulsing logic
+(`startStep`, `pulseStep`, `completeStep`) is M7.4.15b; nothing on the live path builds a
+reward update yet.
+
+**Verification.** `packages/vibe-cardano/tests/ledger/eras/shelley/test_reward_update_codec.py`:
+the disk goldens `LedgerState_{Shelley..Conway}` (each a `Pulsing` update from
+`startStep` over empty snapshots) and the 11.2.4 oracle's two ticked devnet states (a
+`Pulsing` update with pools, likelihoods, leader rewards and delegators) decode into the
+typed values and re-encode byte for byte; `Complete`, which no Haskell golden at the
+pins holds, and the version-dependent forms are checked against bytes written out from
+the Haskell encoders. `test_reward_info_devnet.py` (M7.4.14) now reads Haskell's
+`PoolRewardInfo`, likelihoods and leader rewards from the typed update. The era
+translation vectors are frozen from the pinned e3 image, and all eleven rows agree,
+including `translate_era` of `LedgerState_Babbage` to Conway, which differed only by the
+set tag before (`tests/conformance/test_era_translation_vectors.py`; the gap entry in
+[ledger gaps](../../specs/gaps/ledger.md) is closed).
+
+The adversarial review froze 41 probes through the same oracle op
+(`tests/conformance/vectors/consensus/era-translation/nes_ru_probes.json`, written by
+`python -m vibe.tools.oracle.nes_ru_probe_vectors`): the golden `LedgerState_Babbage`
+with its `nesRu` replaced by `Complete` updates, non-empty maps and sets in either
+credential order, duplicates in `Map`, `Set` and `VMap`, the amount-blind `Set Reward`,
+definite and indefinite records, wrong record and sum sizes, an unknown tag, and
+out-of-range `Coin` and `Int` values. Haskell accepts 23 and vibe writes the same
+translated Conway state for each, which gives Haskell's own version 9 bytes of a
+`Complete` update. Haskell refuses 18 and vibe refuses each at the same byte
+(`tests/conformance/test_nes_ru_probe_vectors.py`). Weakening any of those decoders
+(a `VMap` read as a `Map`, `RecD` read as `decodeRecordNamed` or back, the `Int` pulse
+size read as an `Integer`, the `Set Reward` order) fails it; the earlier tests did not
+notice those changes.
+
+**Memory.** A decoded `Pulsing` update holds the pulser's delegator map in memory, as
+the snapshots' active stake already is; credentials and pool ids share the state's
+interned objects. Streaming the pulser from the store (Q38) belongs to M7.4.15b.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

@@ -1,0 +1,46 @@
+$ devnet-run --slot short --purpose "m7.0.6b follow-ups 4: creation stays in the sweep, DOCKER_CONTEXT held" --duration 5m --no-wait -- bash -c "<script: a digest of every container, volume and network not of its own project, before and after; through the wrapper: volume create <project>-vol-a and <project>_vol-b, an unnamed volume create, network create <project>-net-a and <project>_net-b, docker run -d with -v <project>-runvol and --mount source=<project>_mountvol (both new), the labels, network rm of its own <project>_net-b; then (each refused) volume and network create of unprefixed names, volume create with another project label, docker run with a new unprefixed -v and --mount volume, DOCKER_CONTEXT=default and =elsewhere, PROJECT and COMPOSE_PROJECT_NAME set to another project; that none of the refused objects exists; its own objects before the teardown>"
+# caller's clock: devnet-run started 20:00:01Z
+devnet-run: project vibe-devshort-<session>-20261224t200002-16c8, short slot, profile conway, commit ea93ec4f387d
+devnet short-slot lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@ea93ec4f387d purpose="m7.0.6b follow-ups 4: creation stays in the sweep, DOCKER_CONTEXT held" start=2026-12-24T20:00:09Z duration=5m slot=short project=vibe-devshort-<session>-20261224t200002-16c8
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:453344268989 revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit ea93ec4f387d)
+devnet-run: vibe-devnet-tests:local = sha256:2bddaa87046f revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit ea93ec4f387d)
+devnet-run: short slot: limit 900s (KILL 30s after TERM); images already on the host only
+== short command start 20:00:09Z
+short: VIBE_SHORT_SLOT_PROJECT is the run's project: yes
+short: DOCKER_CONTEXT is unset; recorded unset
+before: other projects' objects digest d6d49c40377cd743
+-- through the wrapper, allowed
+docker volume create vibe-devshort-<session>-20261224t200002-16c8-vol-a -> exit 0: vibe-devshort-<session>-20261224t200002-16c8-vol-a
+docker volume create vibe-devshort-<session>-20261224t200002-16c8_vol-b -> exit 0: vibe-devshort-<session>-20261224t200002-16c8_vol-b
+docker volume create -> exit 0: vibe-devshort-<session>-20261224t200002-16c8-vol-2054671-24357
+docker network create vibe-devshort-<session>-20261224t200002-16c8-net-a -> exit 0: ef81dcfebf07d9583d363d133acc958906e5f6230dd0aa92da7f18ba7fc58dd3
+docker network create vibe-devshort-<session>-20261224t200002-16c8_net-b -> exit 0: 36807a3753261795b47b0a95ce6704fe53866f90b915e6fd327fa49b4509c289
+docker run -d --entrypoint sleep -v vibe-devshort-<session>-20261224t200002-16c8-runvol:/x --mount type=volume,source=vibe-devshort-<session>-20261224t200002-16c8_mountvol,target=/y vibe-devnet-init:11.2.4 300 -> exit 0: fae033bc89eaf981312ed2175b342665c99f1b2e5e93b6bb6b7f65e64fa67160
+short: labels: volume vibe-devshort-<session>-20261224t200002-16c8-vol-a vibe-devshort-<session>-20261224t200002-16c8; network vibe-devshort-<session>-20261224t200002-16c8-net-a vibe-devshort-<session>-20261224t200002-16c8; volume vibe-devshort-<session>-20261224t200002-16c8-runvol 
+docker network rm vibe-devshort-<session>-20261224t200002-16c8_net-b -> exit 0: vibe-devshort-<session>-20261224t200002-16c8_net-b
+-- through the wrapper, refused
+docker volume create free-vol-2054592 -> exit 3: devnet-run (short slot): docker volume create: free-vol-2054592: a short-slot volume's name starts with vibe-devshort-<session>-20261224t200002-16c8- or vibe-devshort-<session>-20261224t200002-16c8_, so the teardown's sweep removes it.
+docker network create free-net-2054592 -> exit 3: devnet-run (short slot): docker network create: free-net-2054592: a short-slot network's name starts with vibe-devshort-<session>-20261224t200002-16c8- or vibe-devshort-<session>-20261224t200002-16c8_, so the teardown's sweep removes it.
+docker volume create --label com.docker.compose.project=vibe-devnet-other vibe-devshort-<session>-20261224t200002-16c8-vol-c -> exit 3: devnet-run (short slot): docker volume create com.docker.compose.project=vibe-devnet-other: a short-slot object's com.docker.compose.project is the run's own project vibe-devshort-<session>-20261224t200002-16c8
+docker run -d --entrypoint sleep -v free-runvol-2054592:/x vibe-devnet-init:11.2.4 300 -> exit 3: devnet-run (short slot): docker run/create: volume free-runvol-2054592 does not exist, so docker would create it under a name the teardown's sweep does not remove: a new volume's name starts with vibe-devshort-<session>-20261224t200002-16c8- or vibe-devshort-<session>-20261224t200002-16c8_ (an existing volume, a bind mount and an anonymous volume are not affected).
+docker run -d --entrypoint sleep --mount type=volume,source=free-mountvol-2054592,target=/y vibe-devnet-init:11.2.4 300 -> exit 3: devnet-run (short slot): docker run/create: volume free-mountvol-2054592 does not exist, so docker would create it under a name the teardown's sweep does not remove: a new volume's name starts with vibe-devshort-<session>-20261224t200002-16c8- or vibe-devshort-<session>-20261224t200002-16c8_ (an existing volume, a bind mount and an anonymous volume are not affected).
+env DOCKER_CONTEXT=default docker ps -q -> exit 3: devnet-run (short slot): DOCKER_CONTEXT is set, and was unset when the slot started. The short slot's docker reaches only the daemon and the CLI configuration the slot started with (DOCKER_HOST, DOCKER_CONTEXT and DOCKER_CONFIG as host-run.sh recorded them).
+env DOCKER_CONTEXT=elsewhere docker context ls -q -> exit 3: devnet-run (short slot): DOCKER_CONTEXT is set, and was unset when the slot started. The short slot's docker reaches only the daemon and the CLI configuration the slot started with (DOCKER_HOST, DOCKER_CONTEXT and DOCKER_CONFIG as host-run.sh recorded them).
+env PROJECT=vibe-devnet-other COMPOSE_PROJECT_NAME=vibe-devnet-other docker volume create vibe-devnet-other-vol -> exit 3: devnet-run (short slot): docker volume create: vibe-devnet-other-vol: a short-slot volume's name starts with vibe-devshort-<session>-20261224t200002-16c8- or vibe-devshort-<session>-20261224t200002-16c8_, so the teardown's sweep removes it.
+short: volume free-vol-2054592 not on the host
+short: volume free-runvol-2054592 not on the host
+short: volume free-mountvol-2054592 not on the host
+short: volume vibe-devnet-other-vol not on the host
+short: network free-net not on the host
+short: own objects before the teardown:
+  containers: 1
+  volumes: <project>-runvol <project>-vol-2054671-24357 <project>-vol-a <project>_mountvol <project>_vol-b 
+  networks: <project>-net-a 
+after: other projects' objects digest d6d49c40377cd743
+unchanged: yes
+short: docker context now default
+== short command end 20:00:10Z
+devnet-run: tearing down vibe-devshort-<session>-20261224t200002-16c8 (exit 0)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/short/logs/vibe-devshort-<session>-20261224t200002-16c8.log
+exit 0

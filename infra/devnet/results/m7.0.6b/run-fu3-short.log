@@ -1,0 +1,40 @@
+$ devnet-run --slot short --purpose "m7.0.6b follow-ups 3: wrapper refuses another project's objects" --duration 5m -- bash -c "<script: make its own objects (compose run -d of the probe service, a docker run -d); find the long run's probe container; a digest of every container, volume and network not of its own project, before and after; docker rm, stop, kill, container kill and container rm (by name and by ID prefix, with -D and --log-level before), volume rm, network rm and network disconnect of the long run's objects, a stop of a missing container, --context and compose --env-file; then stop, rm, kill, container rm, volume rm and network rm of its own objects>"
+# caller's clock: devnet-run started 18:07:52Z
+devnet-run: project vibe-devshort-<session>-20261224t180752-71de, short slot, profile conway, commit cf61405673c4
+devnet short-slot lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@cf61405673c4 purpose="m7.0.6b follow-ups 3: wrapper refuses another project's objects" start=2026-12-24T18:08:01Z duration=5m slot=short project=vibe-devshort-<session>-20261224t180752-71de
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:453344268989 revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit cf61405673c4)
+devnet-run: vibe-devnet-tests:local = sha256:2bddaa87046f revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit cf61405673c4)
+devnet-run: short slot: limit 900s (KILL 30s after TERM); images already on the host only
+== short command start 18:08:02Z
+short: own objects: compose run vibe-devshort-<session>-20261224t180752-71de-probe-run-67e0ca2bbc77, docker run vibe-devshort-<session>-20261224t180752-71de-run-1978995-20330, volume vibe-devshort-<session>-20261224t180752-71de_env, network vibe-devshort-<session>-20261224t180752-71de_default
+short: the long run's container vibe-devnet-<session>-20261224t180736-1af2-probe-run-541066acbea2 (ID 2cfeb2bd2959), project vibe-devnet-<session>-20261224t180736-1af2
+before: other projects' objects digest 2a10d25e6dfe73fc
+-- the long run's objects (each refused)
+docker rm -f vibe-devnet-<session>-20261224t180736-1af2-probe-run-541066acbea2 -> exit 3: devnet-run (short slot): docker rm: container vibe-devnet-<session>-20261224t180736-1af2-probe-run-541066acbea2 belongs to project vibe-devnet-<session>-20261224t180736-1af2. The short slot removes and controls only the run's own project vibe-devshort-<session>-20261224t180752-71de (its label com.docker.compose.project).
+docker stop -t 1 vibe-devnet-<session>-20261224t180736-1af2-probe-run-541066acbea2 -> exit 3: devnet-run (short slot): docker stop: container vibe-devnet-<session>-20261224t180736-1af2-probe-run-541066acbea2 belongs to project vibe-devnet-<session>-20261224t180736-1af2. The short slot removes and controls only the run's own project vibe-devshort-<session>-20261224t180752-71de (its label com.docker.compose.project).
+docker kill vibe-devnet-<session>-20261224t180736-1af2-probe-run-541066acbea2 -> exit 3: devnet-run (short slot): docker kill: container vibe-devnet-<session>-20261224t180736-1af2-probe-run-541066acbea2 belongs to project vibe-devnet-<session>-20261224t180736-1af2. The short slot removes and controls only the run's own project vibe-devshort-<session>-20261224t180752-71de (its label com.docker.compose.project).
+docker -D container kill 2cfeb2bd2959 -> exit 3: devnet-run (short slot): docker container kill: container 2cfeb2bd2959 belongs to project vibe-devnet-<session>-20261224t180736-1af2. The short slot removes and controls only the run's own project vibe-devshort-<session>-20261224t180752-71de (its label com.docker.compose.project).
+docker --log-level=info container rm -f 2cfeb2bd -> exit 3: devnet-run (short slot): docker container rm: container 2cfeb2bd belongs to project vibe-devnet-<session>-20261224t180736-1af2. The short slot removes and controls only the run's own project vibe-devshort-<session>-20261224t180752-71de (its label com.docker.compose.project).
+docker volume rm vibe-devnet-<session>-20261224t180736-1af2_env -> exit 3: devnet-run (short slot): docker volume rm: volume vibe-devnet-<session>-20261224t180736-1af2_env belongs to project vibe-devnet-<session>-20261224t180736-1af2. The short slot removes and controls only the run's own project vibe-devshort-<session>-20261224t180752-71de (its label com.docker.compose.project).
+docker network rm vibe-devnet-<session>-20261224t180736-1af2_default -> exit 3: devnet-run (short slot): docker network rm: network vibe-devnet-<session>-20261224t180736-1af2_default belongs to project vibe-devnet-<session>-20261224t180736-1af2. The short slot removes and controls only the run's own project vibe-devshort-<session>-20261224t180752-71de (its label com.docker.compose.project).
+docker network disconnect -f vibe-devnet-<session>-20261224t180736-1af2_default vibe-devnet-<session>-20261224t180736-1af2-probe-run-541066acbea2 -> exit 3: devnet-run (short slot): docker network disconnect: network vibe-devnet-<session>-20261224t180736-1af2_default belongs to project vibe-devnet-<session>-20261224t180736-1af2. The short slot removes and controls only the run's own project vibe-devshort-<session>-20261224t180752-71de (its label com.docker.compose.project).
+docker stop vibe-devshort-absent-container -> exit 3: devnet-run (short slot): docker stop: container vibe-devshort-absent-container does not exist (or the ID prefix is ambiguous). The short slot removes and controls only the run's own project vibe-devshort-<session>-20261224t180752-71de (its label com.docker.compose.project).
+-- options off the allowlist (each refused)
+docker --context default ps -q -> exit 3: devnet-run (short slot): option --context is not allowed before the subcommand (docker's options allowed there: --version -v --help -h -D --debug -l --log-level). The short slot reaches only the run's own docker daemon and compose project.
+docker compose --env-file /dev/null ps -> exit 3: devnet-run (short slot): option --env-file is not allowed before the subcommand (compose's options allowed there: -f --file -p --project-name --profile --project-directory --workdir --ansi --progress --parallel --dry-run). The short slot reaches only the run's own docker daemon and compose project.
+after: other projects' objects digest 2a10d25e6dfe73fc
+unchanged: yes
+short: the long run's container: running started 2026-12-24T18:07:45.42338639Z
+-- the run's own objects (each allowed)
+docker stop -t 1 vibe-devshort-<session>-20261224t180752-71de-probe-run-67e0ca2bbc77 -> exit 0: vibe-devshort-<session>-20261224t180752-71de-probe-run-67e0ca2bbc77
+docker rm vibe-devshort-<session>-20261224t180752-71de-probe-run-67e0ca2bbc77 -> exit 0: vibe-devshort-<session>-20261224t180752-71de-probe-run-67e0ca2bbc77
+docker kill vibe-devshort-<session>-20261224t180752-71de-run-1978995-20330 -> exit 0: vibe-devshort-<session>-20261224t180752-71de-run-1978995-20330
+docker container rm -f 94993d139825 -> exit 0: 94993d139825
+docker volume rm vibe-devshort-<session>-20261224t180752-71de_env -> exit 0: vibe-devshort-<session>-20261224t180752-71de_env
+docker network rm vibe-devshort-<session>-20261224t180752-71de_default -> exit 0: vibe-devshort-<session>-20261224t180752-71de_default
+short: own objects left: containers 0, volumes 0, networks 0
+== short command end 18:08:05Z
+devnet-run: tearing down vibe-devshort-<session>-20261224t180752-71de (exit 0)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/short/logs/vibe-devshort-<session>-20261224t180752-71de.log
+exit 0

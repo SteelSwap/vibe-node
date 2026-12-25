@@ -370,9 +370,11 @@ def test_stop_maintenance_racing_close_and_a_fresh_load(tmp_path: Path) -> None:
         hm.start()
 
         def load_and_close() -> None:
-            with store.loading(fresh=True):
+            def load():
                 store.load_map(INSTANT_STAKE, iter(entries))
                 store.set_label(b"loaded")
+
+            store.loading(load, fresh=True)
             store.close()
 
         _bounded(load_and_close, "the fresh load and close", timeout=10)
