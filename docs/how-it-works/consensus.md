@@ -109,6 +109,12 @@ Re-applying a block or header that was already validated cannot meet the wrong e
 
 The extended ledger state also has a third, **Peras** part, for a future protocol extension that no Cardano era enables in node 11.2.4. Only its placeholder and its bytes exist: vibe decodes and re-encodes it from every Haskell `ExtLedgerState` golden.
 
+### Applying a whole block
+
+What the node stores for every block is the **extended ledger state**: the ledger telescope, the header state (the tip and the protocol telescope) and the Peras part. Applying a block to it takes three steps, always in this order. First the state is **ticked** to the block's slot: the ledger crosses any era boundary and runs its start-of-slot (and start-of-epoch) work, the node reads the **ledger view** (stake distribution, size limits, protocol version) from that ticked ledger, and the protocol state is ticked with it, which is where the nonces rotate on a new epoch. Then the **ledger rules** judge the block body. Only if the ledger accepts the block is its **header** checked (the checks of the next section). So a block that breaks both a ledger rule and a header rule is reported as a ledger error, exactly as the Haskell node reports it.
+
+This is a port of `Ouroboros.Consensus.Ledger.Extended` (`tickThenApply`, `tickThenReapply`) and the combinator's tick (module 3.13b). Replaying real preview headers through it, the protocol state comes out as the one a Haskell node wrote, also across an epoch boundary. The extended state's file format is the Haskell node's: its golden files decode and re-encode byte for byte, and an older two-part state (written before Peras existed) reads with the default Peras part. No era's ledger rules are plugged in yet (Conway's come with module 4.25), so the tests use a stand-in that applies blocks without rules, and nothing in the running node calls this code yet.
+
 ## Checking a Header
 
 A node learns about a new block from its **header** first: a small record with the slot, the block number, the hash of the previous block and the pool's signatures. The node checks the header before it downloads the body, so a bad block costs almost nothing to reject.
