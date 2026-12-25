@@ -93,6 +93,7 @@ import Test.QuickCheck.Gen (unGen)
 import Test.QuickCheck.Random (mkQCGen)
 import qualified Test.Tasty as Tasty
 import LedgerDBV2 (ledgerDBMain, ledgerDBTests, ledgerDBVersions)
+import GcSchedule (gcScheduleMain, gcScheduleTests, gcScheduleVersions)
 
 {-------------------------------------------------------------------------------
   Versions
@@ -476,6 +477,9 @@ usage = do
       , "       storage-traces ledgerdb-v2 (state-machine|negative|forks|invalid) SEED COUNT SIZES"
       , "       storage-traces tasty [TASTY-ARGS]   -- Haskell's own Paths test tree"
       , "       storage-traces tasty-ledgerdb [TASTY-ARGS]   -- Haskell's own LedgerDB StateMachine tree"
+      , "       storage-traces version --json gc-schedule"
+      , "       storage-traces gc-schedule SEED COUNT SIZES"
+      , "       storage-traces tasty-gc-schedule [TASTY-ARGS]   -- Haskell's own GcSchedule tree"
       ]
   exitWith (ExitFailure 64)
 
@@ -495,6 +499,13 @@ main = do
           [ "compiler" .= compilerVersion
           , "packages" .= Map.fromList (linkedVersions <> ledgerDBVersions)
           ]
+    -- pass 4: the packages of pass 1 and those the GC schedule test adds
+    ["version", "--json", "gc-schedule"] ->
+      BSL8.putStrLn . A.encode $
+        A.object
+          [ "compiler" .= compilerVersion
+          , "packages" .= Map.fromList (linkedVersions <> gcScheduleVersions)
+          ]
     ["version", "--json"] ->
       BSL8.putStrLn . A.encode $
         A.object
@@ -510,6 +521,8 @@ main = do
         _ -> usage
       emit mk (read s) (read c) (read z)
     ("ledgerdb-v2" : rest) -> ledgerDBMain rest
+    ("gc-schedule" : rest) -> gcScheduleMain rest
     ("tasty" : rest) -> withArgs rest (Tasty.defaultMain tests)
     ("tasty-ledgerdb" : rest) -> withArgs rest (Tasty.defaultMain ledgerDBTests)
+    ("tasty-gc-schedule" : rest) -> withArgs rest (Tasty.defaultMain gcScheduleTests)
     _ -> usage

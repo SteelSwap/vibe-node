@@ -1058,6 +1058,68 @@ Each file holds, per case, a header line (seed, size, `k`, chunk size,
 each file's SHA-256 and the coverage of commands and responses. A
 `TestHeaderHash` is an `Int`; blocks carry their `EncodeDisk` bytes.
 
+## Storage-model traces, pass 4: the GC schedule (m7.6.7a)
+
+Pass 4 adds storage-test's `Test.Ouroboros.Storage.ChainDB.GcSchedule` to the
+`storage-traces` exporter (`storage-traces/app/GcSchedule.hs`). The test
+models the ChainDB's VolatileDB garbage-collection schedule, and its
+`runGcSchedule` runs the library's real `newGcSchedule`, `scheduleGC`,
+`gcScheduleRunner` and `dumpGcSchedule` (`ChainDB/Impl/Background.hs:564-662`)
+in io-sim. The exporter draws Haskell's own `TestSetup` (`arbitrary`,
+GcSchedule.hs:430-458) from fixed seeds and prints, per case, the real
+schedule's queue after every block and every GC it ran (picoseconds), the
+model's summaries and GCs, and QuickCheck's verdict on the test's four
+properties for that case.
+
+- **Haskell's code, unchanged.** `GcSchedule.hs` comes from the same
+  5.5.0.0 tarball, checked by SHA-256 (`GC_TEST_SHA256`) together with the
+  library module it runs (`GC_LIB_SHA256`, `Impl/Background.hs`). The only
+  edit drops the export list `( example, tests )`; the build compares the
+  diff with the expected one (`cmp`) and fails on any other change. The
+  build then runs the module's own tasty tree (`queueLength`, `overlap`,
+  `unnecessaryOverlap`, `model vs impl`; 1,000 tests each, replay seed
+  20261225). io-sim 1.8.0.1 and time 1.12.2 come from the freeze.
+- **Its own tag.** The pass-4 build is tagged
+  `vibe-node/storage-traces:11.2.4-m767a`; the pass-1/2 pin above
+  (`vibe-node/storage-traces:11.2.4`) stays on its build. The pass-1 vectors
+  regenerate byte for byte from the pass-4 image too (`paths`; checked
+  once at this change), and the `version --json` output that the pass-1/2
+  metas record is unchanged (pass 4 adds `version --json gc-schedule`).
+
+```bash
+# from the repository root; reuses the deps layers (a few minutes warm)
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --target storage-traces \
+  --build-context deps=docker-image://vibe-node/ledger-oracle-deps:11.2.4-m7010 \
+  --output type=image,name=vibe-node/storage-traces:11.2.4-m767a,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/storage-traces:11.2.4-m767a   # compare with the pin below
+python -m vibe.tools.oracle.gc_schedule_vectors            # write the vectors (pinned image only)
+python -m vibe.tools.oracle.gc_schedule_vectors --check    # regenerate and compare byte for byte
+```
+
+As for the other passes, the `rewrite-timestamp` / `unpack` error ends the
+build after the image is named; compare the image ID.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+|------|-----------------------------------------------|------------------------------------------|
+| arm64 | `sha256:4625dfafc5d8b7737b21a200724139187c695f2f55aba4d546d269854f3459ee` | `sha256:d15826f67068ecb023b12b751822f566e48169017d8faedb1877e648697cbf27` |
+
+`vibe.tools.oracle.gc_schedule_vectors.PINNED_IMAGES` holds the same values.
+`storage-traces gc-schedule SEED0 COUNT SIZES` prints case `i` from
+`unGen arbitrary (mkQCGen (SEED0 + i)) (i mod SIZES)`;
+`storage-traces tasty-gc-schedule` runs the module's own tree.
+
+The vectors, in `tests/conformance/vectors/storage/gc-schedule/` (four part
+files, 25 cases each, 5.3 MB): 100 cases from seed 20261225, sizes 0..99
+(49,500 blocks, 2,235 GCs). `model vs impl`, `overlap` and
+`unnecessaryOverlap` hold on all 100; `queueLength` holds on the 37 with
+`gcDelay >= gcInterval` and discards the rest, as its `==>` does. One case
+has a zero delay, where a GC falls due at the arrival time itself. The replay
+is `packages/vibe-cardano/tests/storage/chain_db/test_gc_schedule.py`: vibe's
+`schedule_gc` and `gc_schedule_runner` on a simulated clock must give the
+same queues and the same GCs at the same picosecond times.
+
 ## HFC history vectors (m7.3.4)
 
 The port of `Ouroboros.Consensus.HardFork.History`

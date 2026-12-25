@@ -32,7 +32,10 @@ Python shape, as in :mod:`~vibe.cardano.storage.chain_db.iterator_impl`:
   DBs, ``cdbChain`` (only ``icWithoutTime``: followers never read the
   fragment with times), ``cdbTentativeHeader``, ``cdbFollowers``,
   ``cdbNextFollowerKey``, the tracer and the codec config's
-  ``encodeDiskDep``. Plan module 6.7 keeps one in its ChainDB environment.
+  ``encodeDiskDep``. The ChainDB environment
+  (:class:`~vibe.cardano.storage.chain_db.types.ChainDbEnv`, plan module 6.7)
+  holds one as its ``follower_env`` view, sharing its lock and its one copy
+  of ``cdbChain``.
   The ``atomically`` blocks are sections under ``FollowerEnv.lock``; a
   follower's ``StrictTVar`` state is an attribute holding an immutable
   state value, written whole.
@@ -327,7 +330,8 @@ class FollowerEnv[Blk, Hdr]:
 
     Write ``chain`` and ``tentative_header`` with :meth:`write_chain` and
     :meth:`write_tentative_header`, so blocked ``follower_instruction_blocking``
-    calls wake up.
+    calls wake up. Inside a ChainDB, write ``cdbChain`` with
+    ``ChainDbEnv.write_chain`` instead, which also keeps ``icWithTime`` in step.
 
     Haskell: the fields of ``Ouroboros.Consensus.Storage.ChainDB.Impl.Types.ChainDbEnv`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Types.hs:295-389)
     the follower code reads (``cdbImmutableDB``, ``cdbVolatileDB``,
