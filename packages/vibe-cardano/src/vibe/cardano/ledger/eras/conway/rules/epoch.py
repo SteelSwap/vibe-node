@@ -10,7 +10,8 @@ treasury when the return account is gone); the protocol parameters rotate (``cur
 the dormant-epoch counter and the committee hot keys are updated; the donations and
 unclaimed deposits go to the treasury; the deposit pot is recomputed from the
 obligations; HARDFORK runs when the protocol version changed; and a fresh DRep pulser
-is started over the new state, with ``predictFuturePParams`` on its gov state.
+is started over the new state (``setFreshDRepPulsingState``, which ends with
+``predictFuturePParams`` on its gov state).
 
 Three choices are vibe's, none of them observable in the result:
 
@@ -41,7 +42,7 @@ Haskell (cardano-ledger 8af7a3a9): ``Cardano.Ledger.Conway.Rules.Epoch``
 ``ConwayEpochEvent`` :112-126, the ``STS`` instance :146-181, ``returnProposalDeposits``
 :183-197, ``updateNumDormantEpochs`` :201-205, ``applyEnactedWithdrawals`` :213-246,
 ``epochTransition`` :248-376 (the HARDFORK gate :371-375, ``setFreshDRepPulsingState``
-:376), the ``Embed`` instances :378-420, ``updateCommitteeState`` :423-427.
+:376), the ``Embed`` instances :378-421, ``updateCommitteeState`` :423-427.
 ``mkConwayCertState``: eras/conway/impl/src/Cardano/Ledger/Conway/State/CertState.hs:86-89.
 """
 
@@ -67,10 +68,7 @@ from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
     set_fresh_drep_pulsing_state,
 )
 from vibe.cardano.ledger.eras.conway.governance.proposals import proposals_apply_enactment
-from vibe.cardano.ledger.eras.conway.governance.state import (
-    ConwayGovState,
-    predict_future_pparams,
-)
+from vibe.cardano.ledger.eras.conway.governance.state import ConwayGovState
 from vibe.cardano.ledger.eras.conway.rules.ratify import ratify_transition
 from vibe.cardano.ledger.eras.conway.state.cert_state import ConwayCertState
 from vibe.cardano.ledger.eras.shelley.ledger_state import total_obligation
@@ -141,8 +139,10 @@ class EpochBoundaryRatifyState:
 class GovInfoEvent:
     """``GovInfoEvent``: enacted, removed-by-enactment, expired, unclaimed (Epoch.hs:116-124).
 
-    Haskell's three ``Set (GovActionState era)`` are ``Set.fromList . Map.elems``; here
-    they are the map values in ``GovActionId`` order (an event, not state).
+    Haskell's three ``Set (GovActionState era)`` are ``Set.fromList . Map.elems``. The
+    ``Ord`` of ``GovActionState`` is derived (Governance/Procedures.hs:232-241) and its
+    first field is ``gasId``, unique within each map, so the set's order is the
+    ``GovActionId`` order: the tuples here are in exactly Haskell's order.
     """
 
     enacted: Sequence[GovActionState]
@@ -257,7 +257,9 @@ def hard_fork_pending(gov_state: ConwayGovState) -> bool:
     """Whether EPOCH would run HARDFORK: ``(nextEpochPParams gov).pv /= gov.cur.pv``.
 
     After the rotation ``cur = nextEpochPParams govState0`` and ``prev = curPParams``
-    (Epoch.hs:327-328), so the gate ``curPv /= prevPv`` (:371-375) is this. A
+    (Epoch.hs:327-328), so the gate ``curPv /= prevPv`` (:371-375) is this. The old
+    ``prev`` plays no part: the boundary after a hard fork, where ``prev.pv /= cur.pv``
+    and there is no definite update, does not run HARDFORK again. A
     ``PotentialPParamsUpdate`` is not forced (``nextEpochPParams`` reads only a
     ``DefinitePParamsUpdate``).
     """
@@ -409,19 +411,8 @@ def _epoch_body(r: Rule, epoch_state0: EpochState, e_no: int) -> EpochState:
     # :376: ``setFreshDRepPulsingState`` (Governance.hs:462-520), which ends with
     # ``predictFuturePParams`` on its gov state (:496-497).
     globals_ = r.lift_sts(lambda g: g)
-    epoch_state3 = set_fresh_drep_pulsing_state(
+    return set_fresh_drep_pulsing_state(
         e_no, stake_pool_distr, epoch_state2, globals_, ratify=ratify_transition
-    )
-    ls3 = epoch_state3.es_l_state
-    us3 = ls3.ls_utxo_state
-    return dataclasses.replace(
-        epoch_state3,
-        es_l_state=dataclasses.replace(
-            ls3,
-            ls_utxo_state=dataclasses.replace(
-                us3, utxos_gov_state=predict_future_pparams(us3.utxos_gov_state)
-            ),
-        ),
     )
 
 
@@ -432,7 +423,7 @@ class EPOCH(STS):
     is ``Void`` (EPOCH never fails); ``BaseM`` is ``ShelleyBase`` (pass the ``Globals``
     as ``base``); events, in emission order, :class:`SnapEvent`, :class:`PoolReapEvent`,
     :class:`GovInfoEvent` and :class:`EpochBoundaryRatifyState`. The ``Embed`` instances
-    (Epoch.hs:378-398; RATIFY's and HARDFORK's :399-420): SNAP's and POOLREAP's
+    (Epoch.hs:378-398; RATIFY's and HARDFORK's :399-421): SNAP's and POOLREAP's
     failures are ``Void`` (``wrapFailed = \\case {}``), their events are wrapped in
     :class:`SnapEvent` and :class:`PoolReapEvent`.
     """
@@ -473,7 +464,7 @@ def epoch_transition(globals_: Globals, es1: EpochState, e_no: int) -> EpochStat
     deposit pot, the HARDFORK gate (``cur.pv /= prev.pv``; a change raises
     ``NotImplementedError("m7.4.23b-hardfork")``, checked first so no store group is
     built for nothing) and ``setFreshDRepPulsingState`` with the empty-signal RATIFY
-    (``rules.ratify.ratify_transition``), then ``predictFuturePParams``. Store-backed
+    (``rules.ratify.ratify_transition``), which ends with ``predictFuturePParams``. Store-backed
     accounts run it all in one ``StateStore.bulk_section``. The input is not modified.
 
     Haskell: Cardano.Ledger.Conway.Rules.Epoch.epochTransition (Epoch.hs:248-376).

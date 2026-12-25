@@ -17,7 +17,13 @@ The last tests run EPOCH on the frozen 11.2.4 epoch-boundary pre-states
 and compare everything but the gov state with Haskell's post-states. The typed gov
 state cannot be decoded from those bytes yet (the credential and DRepState leaves,
 m7.1.4 and m7.1.0b), so the genesis gov state stands in for it; the vectors carry no
-proposals, enactments or withdrawals, so it leaves the compared parts unchanged.
+proposals, enactments or withdrawals, so it leaves the compared parts unchanged. The
+stand-in also replaces the pre-state's DRep pulser, whose ``ensCommittee`` becomes
+``cgsCommittee`` and so drives ``updateCommitteeState`` (Epoch.hs:325, :347): the
+``vs_committee_state`` check therefore shows only that Haskell's post equals the
+pre-state's hot keys cut to the *genesis* committee. That holds on these devnet
+vectors, but it is weaker than a check of the vector's own committee; the stand-in
+goes when the typed gov-state decode lands.
 """
 
 from __future__ import annotations
@@ -46,6 +52,7 @@ from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
     DRPulsing,
     PulsingSnapshot,
     finish_pulsing_snapshot,
+    set_fresh_drep_pulsing_state,
 )
 from vibe.cardano.ledger.eras.conway.governance.enact import RatifyState, VotingStakePoolDistr
 from vibe.cardano.ledger.eras.conway.governance.procedures import (
@@ -73,6 +80,7 @@ from vibe.cardano.ledger.eras.conway.rules.epoch import (
     SnapEvent,
     apply_enacted_withdrawals,
     epoch_transition,
+    hard_fork_pending,
     return_proposal_deposits,
     update_committee_state,
     update_num_dormant_epochs,
@@ -253,6 +261,21 @@ def test_return_proposal_deposits_without_refunds_keeps_the_accounts() -> None:
     g = gas(1, cred(12), deposit=3)
     new, unclaimed = return_proposal_deposits({g.gas_id: g}, accounts)
     assert new is accounts and unclaimed == {g.gas_id: Coin(3)}
+
+
+def test_return_proposal_deposits_compact_checks_only_the_refunds() -> None:
+    """``addRefund`` runs ``compactCoinOrError (gasDeposit gas)`` (Epoch.hs:196), which
+    errors on a deposit outside ``Word64``; the unclaimed branch stores the ``Coin`` as it
+    is (:194). Mutation guard: the refund wrapped into a ``CompactCoin`` unchecked.
+    """
+    nes = _world()
+    accounts = nes.nes_es.es_l_state.ls_cert_state.dstate.ds_accounts
+    refunded = gas(1, cred(10), deposit=W64)
+    with pytest.raises(ValueError, match="Invalid ADA value"):
+        return_proposal_deposits({refunded.gas_id: refunded}, accounts)
+    unregistered = gas(2, cred(12), deposit=W64)
+    new, unclaimed = return_proposal_deposits({unregistered.gas_id: unregistered}, accounts)
+    assert new is accounts and unclaimed == {unregistered.gas_id: Coin(W64)}
 
 
 # ---------------------------------------------------------------------------
@@ -577,6 +600,97 @@ def test_a_protocol_version_change_raises_before_any_step(monkeypatch: Any) -> N
     minor = dataclasses.replace(cur, cpp_protocol_version=ProtVer(pv.major, pv.minor + 1))
     with pytest.raises(NotImplementedError, match=HARDFORK_PENDING):
         run(with_gov(nes, cgs_future_pparams=DefinitePParamsUpdate(minor)), 1)
+
+
+def test_unclaimed_deposits_reach_the_treasury_as_an_integer_sum() -> None:
+    """``casTreasuryL <>~ (donation <> fold unclaimed)`` (Epoch.hs:352-354): ``unclaimed``
+    is a ``Map GovActionId Coin``, so its ``fold`` is an ``Integer`` sum. Two expired
+    proposals with unregistered return accounts and deposits of 2^63 each add 2^64.
+    Mutation guard: the sum wrapped as ``Word64``.
+    """
+    half = 2**63
+    g1 = gas(1, cred(12), deposit=half, expires=0)
+    g2 = gas(2, cred(12), deposit=half, expires=0)
+    nes = _world(donation=5)
+    nes = with_gov(
+        nes,
+        cgs_proposals=proposals(g1, g2),
+        cgs_drep_pulsing_state=completed(nes, expired=frozenset({g1.gas_id, g2.gas_id})),
+    )
+    es = run(nes, 1)
+    assert _treasury(es) == _treasury(nes.nes_es) + 5 + W64
+
+
+def _pv_shifted(pp: Any, major: int, minor: int = 0) -> Any:
+    return dataclasses.replace(pp, cpp_protocol_version=ProtVer(major, minor))
+
+
+def test_the_boundary_after_a_hard_fork_does_not_run_hardfork_again() -> None:
+    """After the rotation ``cur = nextEpochPParams gov0`` and ``prev = cur gov0``
+    (Epoch.hs:327-328), and the gate (:371-375) compares those two: the old ``prev``
+    plays no part. With ``prev`` still at the pre-fork major and no definite update, the
+    boundary does not raise, and ``prev`` and ``cur`` both end at the old ``cur``.
+    Mutation guard: the gate comparing against the old ``prev``.
+    """
+    nes = _world()
+    cur = _gov(nes).cgs_cur_pparams
+    pv = cur.cpp_protocol_version
+    nes = with_gov(
+        nes,
+        cgs_prev_pparams=_pv_shifted(cur, pv.major - 1),
+        cgs_future_pparams=PotentialPParamsUpdate(None),
+    )
+    assert not hard_fork_pending(_gov(nes))
+    gov = _ls(run(nes, 1)).ls_utxo_state.utxos_gov_state
+    assert gov.cgs_prev_pparams == cur and gov.cgs_cur_pparams == cur
+
+
+def test_a_definite_update_keeping_the_version_does_not_run_hardfork() -> None:
+    """A definite update that keeps ``cur``'s protocol version, with ``prev`` at another
+    one: ``nextEpochPParams gov0`` and ``cur gov0`` share the version, so no HARDFORK; the
+    update is adopted and ``prev`` is the old ``cur``.
+    """
+    nes = _world()
+    cur = _gov(nes).cgs_cur_pparams
+    pv = cur.cpp_protocol_version
+    definite = dataclasses.replace(cur, cpp_key_deposit=CompactCoin(1))
+    nes = with_gov(
+        nes,
+        cgs_prev_pparams=_pv_shifted(cur, pv.major - 1),
+        cgs_future_pparams=DefinitePParamsUpdate(definite),
+    )
+    assert not hard_fork_pending(_gov(nes))
+    gov = _ls(run(nes, 1)).ls_utxo_state.utxos_gov_state
+    assert gov.cgs_cur_pparams == definite and gov.cgs_prev_pparams == cur
+
+
+class _RatifyBoom(Exception):
+    """Raised by a RATIFY stand-in: shows when a pulser is finished."""
+
+
+def test_set_fresh_drep_pulsing_state_ends_with_predict_future_pparams() -> None:
+    """``setFreshDRepPulsingState`` sets ``predictFuturePParams`` of the gov state with the
+    fresh pulser (Governance.hs:496-497): a potential update becomes a thunk over *that*
+    pulser (reading it runs its RATIFY), and a definite one is kept. Mutation guard: the
+    gov state left with its old future parameters.
+    """
+
+    def boom(*_a: Any) -> Any:
+        raise _RatifyBoom
+
+    nes = _world()
+    es0 = nes.nes_es
+    pd = es0.es_snapshots.ss_stake_mark_pool_distr
+    es0 = with_gov(nes, cgs_future_pparams=PotentialPParamsUpdate(None)).nes_es
+    es = set_fresh_drep_pulsing_state(1, pd, es0, globals_(), ratify=boom)
+    fut = _ls(es).ls_utxo_state.utxos_gov_state.cgs_future_pparams
+    assert isinstance(fut, PotentialPParamsUpdate) and not fut.is_evaluated
+    with pytest.raises(_RatifyBoom):
+        _ = fut.pparams
+    definite = DefinitePParamsUpdate(_gov(nes).cgs_cur_pparams)
+    es0 = with_gov(nes, cgs_future_pparams=definite).nes_es
+    es = set_fresh_drep_pulsing_state(1, pd, es0, globals_(), ratify=boom)
+    assert _ls(es).ls_utxo_state.utxos_gov_state.cgs_future_pparams is definite
 
 
 def test_the_dormant_counter_counts_a_boundary_with_no_proposals() -> None:

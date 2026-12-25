@@ -5,8 +5,8 @@ Sources (cardano-ledger 8af7a3a9, ``eras/*/impl/testlib/Test/Cardano/Ledger/``):
 * Conway/Imp/EpochSpec.hs:339-345 "DRep registration should succeed";
 * Conway/Imp/DelegSpec.hs:473-539 "Delegate, retire and re-register pool";
 * Shelley/Imp/PoolSpec.hs (run in Conway for every Conway protocol version,
-  Shelley/Imp.hs:32-38 via Conway/Imp.hs:54-70): :130-154, :156-188, :248-276,
-  :278-295 (its PV < 11 branch), :394-413 and :416-440.
+  Shelley/Imp.hs:32-38 via Conway/Imp.hs:54-70): :130-154, :156-187, :248-276,
+  :278-295 (its PV < 11 branch), :394-413, :416-424 and :426-437.
 
 The Imp tests submit transactions; vibe's transaction rules are other modules'
 (M7.4.10, M7.4.22), so each step here writes by hand the state the transaction leaves,
@@ -265,7 +265,7 @@ def test_new_pool_parameters_are_adopted_at_the_epoch_boundary_after_re_registra
 
 
 def test_re_register_a_pool_and_change_its_delegations_in_the_same_epoch() -> None:
-    """PoolSpec.hs:156-188: the promotion keeps the delegators as they are at the
+    """PoolSpec.hs:156-187: the promotion keeps the delegators as they are at the
     boundary (``mkStakePoolState e deposit delegators futureParams``, PoolReap.hs:151-166).
     """
     nes = _register_new_pool(_register_new_pool(base_nes(), 1), 2)
@@ -355,8 +355,8 @@ def test_retiring_a_pool_clears_its_delegations() -> None:
 
 @pytest.mark.parametrize("same_key", [True, False], ids=["same-keyhash", "new-keyhash"])
 def test_a_retired_pools_vrf_can_be_registered_again(same_key: bool) -> None:
-    """PoolSpec.hs:416-440 ("re-register a pool with the same keyhash and VRF", "register
-    a pool with the VRF of a retired pool"): reaping removes the pool, its retirement
+    """PoolSpec.hs:416-424 ("re-register a pool with the same keyhash and VRF") and
+    :426-437 ("register a pool with the VRF of a retired pool"): reaping removes the pool, its retirement
     and its VRF occurrence (``removeVRFKeyHashOccurrence``), so the VRF is free again.
     """
     nes = _register_new_pool(base_nes(), 1)

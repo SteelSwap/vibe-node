@@ -656,20 +656,25 @@ def set_fresh_drep_pulsing_state(
 ) -> EpochState:
     """``setFreshDRepPulsingState``: the epoch state with a fresh pulser in its gov state.
 
-    Haskell then applies ``predictFuturePParams`` (Governance.hs:303-327), a thunk of the
-    pulser's ratify result that nothing forces before ``solidifyNextEpochPParams``. It is
-    not done here: M7.4.23a (VNODE-688) ports it with NEWEPOCH, which calls it
-    (NewEpoch.hs:166) and whose ``PotentialPParamsUpdate`` is encoded in the NES.
+    The new gov state is ``predictFuturePParams`` of the old one with the fresh pulser in
+    place (Governance.hs:496-497): a ``PotentialPParamsUpdate`` becomes a thunk over the
+    fresh pulser's ratify result (``eras.conway.governance.state.predict_future_pparams``),
+    which nothing forces before ``solidifyFuturePParams`` or the encoder; a ``No`` or
+    ``Definite`` update is kept.
 
     Haskell: Governance.hs:462-520; called last in EPOCH (Conway/Rules/Epoch.hs:376).
     """
+    from vibe.cardano.ledger.eras.conway.governance.state import predict_future_pparams
+
     ls = epoch_state.es_l_state
     us = ls.ls_utxo_state
-    gov = dataclasses.replace(
-        us.utxos_gov_state,
-        cgs_drep_pulsing_state=DRPulsing(
-            fresh_drep_pulser(epoch_no, stake_pool_distr, epoch_state, globals_, ratify)
-        ),
+    gov = predict_future_pparams(
+        dataclasses.replace(
+            us.utxos_gov_state,
+            cgs_drep_pulsing_state=DRPulsing(
+                fresh_drep_pulser(epoch_no, stake_pool_distr, epoch_state, globals_, ratify)
+            ),
+        )
     )
     return dataclasses.replace(
         epoch_state,
