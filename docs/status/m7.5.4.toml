@@ -1,6 +1,6 @@
 module = "m7.5.4"
 vnode = "VNODE-455"
-pr = 248
+pr = [248, 265]
 state = "verified"
 closes = ["PLU-3"]
 summary = "plutus-core 1.71 costing, ported in the uplc fork (uplc PR #15, fork master 9f95730): Data.SatInt saturation in Haskell's order, the ExMemoryUsage size streams (a pair measures maxBound, a string its characters in chunks of 100, a non-constant 1), CostStream element-wise spending with defaultSlippage 200, every CostingFun.Core form, the plutus 1.71 cost models A-E and CEK machine costs vendored byte-identically with a SHA-256 manifest, and applyCostModelParams with preserveMissing and CMUnknownParamError. The fixed costing reached vibe when PR #256 (module 5.7b) moved vendor/uplc to b683ab15, the uplc#18 merge, which contains 9f95730; that closes PLU-3. Verified on the card's acceptance: the re-serialised models equal Haskell's dump-cost-model for every variant, every costing form matches the Haskell uplc budgets, the SHA-256 manifest matches the plutus 1.71 files (fork tests at 9f95730, an ancestor of the pin), and vibe's strict plutus 1.71 conformance runner passes every budget at the pin in PR #256's CI. Held for later, not in this module's acceptance: the budget differential with negative on-chain cost-model parameters through the 11.2.4 ledger oracle, which 5.10 owns (VNODE-571)."
