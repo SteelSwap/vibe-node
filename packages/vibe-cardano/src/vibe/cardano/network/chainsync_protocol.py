@@ -665,6 +665,11 @@ class ChainSyncCodec:
 class ChainSyncClient:
     """High-level chain-sync client that uses ProtocolRunner.
 
+    Legacy: the driver of :func:`run_chain_sync` and of the server tests. The
+    consensus client (``chainSyncClient``) is
+    :mod:`vibe.cardano.network.chainsync_client`; m7.7.12 moves the node onto
+    it and removes this class with :func:`run_chain_sync`.
+
     Provides ergonomic async methods for the three client-side actions:
     find_intersection, request_next, and done. Handles the AwaitReply
     sub-state internally, blocking until the server provides a real
@@ -809,6 +814,13 @@ async def run_chain_sync(
 ) -> None:
     """Run the chain-sync protocol loop.
 
+    Legacy, for m7.7.12 to replace: the peer manager's chain-sync path
+    (``node/peer_manager.py``) still runs this loop, with points computed
+    once at startup and a fixed ``250 * peers`` pipeline depth. The Haskell
+    client, :func:`vibe.cardano.network.chainsync_client.chain_sync_client`,
+    takes the points from the current chain at every connect, keeps a
+    candidate fragment and pipelines with the 200/300 low/high marks.
+
     This is the main entry point for syncing the chain. It:
     1. Creates a ProtocolRunner with ChainSyncProtocol and codec.
     2. Finds the intersection from known_points.
@@ -900,7 +912,8 @@ async def run_chain_sync(
     #
     # Haskell ref: chainSyncClient pipelines MsgRequestNext
     # (SendMsgRequestNextPipelined / CollectResponse). Its pipelining
-    # decision (low/high marks) is m7.7.8's; this keeps a fixed depth.
+    # decision (low/high marks) is in chainsync_client.py (m7.7.8); this
+    # legacy loop keeps a fixed depth until m7.7.12 retires it.
     pipeline_space = asyncio.Event()
     pipeline_space.set()
     sent = asyncio.Event()

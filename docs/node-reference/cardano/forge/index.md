@@ -15,7 +15,7 @@ Block production — block assembly. The VRF leadership check is `vibe.cardano.c
 
 ### Block context
 
-`mkCurrentBlockContext` and `blockContextFromPrevHeader` (`Ouroboros.Consensus.NodeKernel.Forge`): which block a forged block connects to, from the current chain fragment and the slot. The contract stubs above call these.
+`mkCurrentBlockContext` and `blockContextFromPrevHeader` (`Ouroboros.Consensus.NodeKernel.Forge`): which block a forged block connects to, from the current chain fragment and the slot. The contract stubs above call these, and the forge loop calls them once per slot through `vibe.cardano.node.forge_loop.get_block_context` (`getBlockContext`).
 
 ::: vibe.cardano.forge.block_context
     options:

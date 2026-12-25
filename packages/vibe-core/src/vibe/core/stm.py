@@ -34,11 +34,27 @@ Usage:
 
 from __future__ import annotations
 
+import sys
 import threading
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-__all__ = ["TVar", "Transaction", "atomically", "RetryTransaction", "wake_retrying"]
+__all__ = [
+    "TVar",
+    "Transaction",
+    "atomically",
+    "RetryTransaction",
+    "wake_retrying",
+    "BLOCKING",
+    "TMVar",
+    "check",
+    "is_empty_tmvar",
+    "put_tmvar",
+    "read_tmvar",
+    "take_tmvar",
+    "with_tmvar",
+    "with_tmvar_and",
+]
 
 T = TypeVar("T")
 
@@ -228,3 +244,129 @@ def wake_retrying() -> None:
     """
     with _retry_cond:
         _retry_cond.notify_all()
+
+
+# ---------------------------------------------------------------------------
+# Blocking transactions, TMVar and withTMVar (additions for the mempool, m7.8.7a)
+# ---------------------------------------------------------------------------
+
+BLOCKING = sys.maxsize
+"""``max_retries`` for a transaction that may ``retry`` without bound.
+
+Haskell's ``atomically`` has no retry limit: a transaction that calls
+``retry`` blocks until a ``TVar`` it read changes, however long that takes.
+:func:`atomically` stops after ``max_retries`` attempts (default 1000), and
+every commit anywhere wakes every retrying transaction, so a transaction that
+waits on a busy system would give up. Pass ``max_retries=BLOCKING`` for one
+that must wait like Haskell's (the mempool's ``addTx`` waiting for space, a
+writer waiting for the state ``TMVar``).
+"""
+
+
+def check(condition: bool) -> None:
+    """``check b = if b then return () else retry``.
+
+    Haskell: ``Control.Monad.STM.check`` (stm).
+    """
+    if not condition:
+        raise RetryTransaction
+
+
+class _Empty:
+    """The contents of an empty :class:`TMVar`."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "<empty>"
+
+
+_EMPTY = _Empty()
+
+
+class TMVar:
+    """A transactional ``MVar``: a ``TVar`` that is either empty or holds one value.
+
+    Haskell: ``Control.Concurrent.STM.TMVar`` (``newtype TMVar a = TMVar (TVar (Maybe a))``)
+    and its strict wrapper ``StrictTMVar`` (io-classes ``strict-stm``). Taking
+    an empty one, or putting into a full one, ``retry``-es.
+    """
+
+    __slots__ = ("_tvar",)
+
+    def __init__(self, value: Any = _EMPTY) -> None:
+        """``newTMVarIO value`` (or ``newEmptyTMVarIO`` when no value is given)."""
+        self._tvar = TVar(value)
+
+
+def take_tmvar(tx: Transaction, tmvar: TMVar) -> Any:
+    """``takeTMVar``: the value, leaving the ``TMVar`` empty; ``retry`` if it is empty."""
+    value = tx.read(tmvar._tvar)
+    if value is _EMPTY:
+        raise RetryTransaction
+    tx.write(tmvar._tvar, _EMPTY)
+    return value
+
+
+def put_tmvar(tx: Transaction, tmvar: TMVar, value: Any) -> None:
+    """``putTMVar``: fill an empty ``TMVar``; ``retry`` if it is full."""
+    if tx.read(tmvar._tvar) is not _EMPTY:
+        raise RetryTransaction
+    tx.write(tmvar._tvar, value)
+
+
+def read_tmvar(tx: Transaction, tmvar: TMVar) -> Any:
+    """``readTMVar``: the value, leaving it in place; ``retry`` if it is empty."""
+    value = tx.read(tmvar._tvar)
+    if value is _EMPTY:
+        raise RetryTransaction
+    return value
+
+
+def is_empty_tmvar(tx: Transaction, tmvar: TMVar) -> bool:
+    """``isEmptyTMVar``."""
+    return tx.read(tmvar._tvar) is _EMPTY
+
+
+def with_tmvar_and[A, B, C](
+    tmvar: TMVar,
+    guard: Callable[[Transaction, A], B],
+    action: Callable[[A, B], tuple[C, A]],
+) -> C:
+    """``withTMVarAnd``: take the ``TMVar`` with an extra STM action, run ``action``, put back.
+
+    In one transaction the value is taken and ``guard(tx, value)`` runs (it
+    may ``retry``, for example through :func:`check`); ``action(value,
+    guarded)`` then runs outside any transaction and returns ``(result,
+    new_value)``. ``new_value`` is put back on success; on any exception the
+    original value is put back and the exception propagates. The transaction
+    that takes waits without bound (:data:`BLOCKING`), as Haskell's does.
+
+    Haskell: ``Ouroboros.Consensus.Util.STM.withTMVarAnd`` (ouroboros-consensus
+    ``Ouroboros/Consensus/Util/STM.hs:236-264``), a ``generalBracket``.
+    Haskell's bracket masks asynchronous exceptions between the take and the
+    handler; here an exception thrown into the thread in that window (after
+    the take commits, before the ``try``) would leave the ``TMVar`` empty.
+    The window is a few bytecodes; ``docs/specs/gaps/mempool.md`` records it.
+    """
+
+    def acquire(tx: Transaction) -> tuple[A, B]:
+        value = take_tmvar(tx, tmvar)
+        return value, guard(tx, value)
+
+    original, guarded = atomically(acquire, max_retries=BLOCKING)
+    try:
+        result, new_value = action(original, guarded)
+    except BaseException:
+        atomically(lambda tx: put_tmvar(tx, tmvar, original), max_retries=BLOCKING)
+        raise
+    atomically(lambda tx: put_tmvar(tx, tmvar, new_value), max_retries=BLOCKING)
+    return result
+
+
+def with_tmvar[A, C](tmvar: TMVar, action: Callable[[A], tuple[C, A]]) -> C:
+    """``withTMVar tv f = withTMVarAnd tv (const $ pure ()) (\\a -> const $ f a)``.
+
+    Haskell: ``Ouroboros.Consensus.Util.STM.withTMVar`` (``Util/STM.hs:229-234``).
+    """
+    return with_tmvar_and(tmvar, lambda _tx, _value: None, lambda value, _: action(value))

@@ -14,6 +14,8 @@ import asyncio
 import logging
 from typing import Any
 
+from vibe.cardano.network.txsubmission.inbound_v1 import DEFAULT_TX_SUBMISSION_INIT_DELAY
+
 __all__ = [
     "launch_responder_bundle",
     "launch_initiator_bundle",
@@ -89,6 +91,7 @@ async def launch_responder_bundle(
     *,
     peer_sharing: bool = False,
     failed: asyncio.Event | None = None,
+    tx_submission_init_delay: float | None = DEFAULT_TX_SUBMISSION_INIT_DELAY,
 ) -> list[asyncio.Task[None]]:
     """Start responder-side miniprotocol tasks for an N2N connection.
 
@@ -118,6 +121,10 @@ async def launch_responder_bundle(
             Haskell runs the PeerSharing responder only then (``mkApps``).
         failed: The connection's failure event, set when a responder fails
             (:func:`run_miniprotocol`); ``None`` only logs the failure.
+        tx_submission_init_delay: ``TxSubmissionInitDelay`` in seconds, the
+            tx-submission server's wait after ``MsgInit``; ``None`` is
+            ``NoTxSubmissionInitDelay``. The default is the node's
+            (``defaultTxSubmissionInitDelay``, 60 s).
 
     Returns:
         List of created ``asyncio.Task`` objects.
@@ -129,8 +136,13 @@ async def launch_responder_bundle(
     from vibe.cardano.network.chainsync_protocol import run_chain_sync_server
     from vibe.cardano.network.keepalive import KEEP_ALIVE_PROTOCOL_ID
     from vibe.cardano.network.keepalive_protocol import run_keep_alive_server
+    from vibe.cardano.network.txsubmission.cardano_codec import cardano_codec_tx_submission2
     from vibe.cardano.network.txsubmission.codec import TX_SUBMISSION_N2N_ID
-    from vibe.cardano.network.txsubmission_protocol import run_tx_submission_server
+    from vibe.cardano.network.txsubmission.inbound_v1 import run_tx_submission_inbound
+    from vibe.cardano.network.txsubmission.null_mempool import (
+        DiscardingMempoolWriter,
+        EmptyMempoolReader,
+    )
 
     async def _safe(coro: Any, name: str) -> None:
         """:func:`run_miniprotocol` for this connection's responders."""
@@ -215,33 +227,22 @@ async def launch_responder_bundle(
             )
         )
 
-    # Tx-submission server (pull txs from peer into mempool).
+    # Tx-submission server: the Inbound V1 port pulls txs from the peer.
+    # Its mempool is the stores-nothing fake until the validating mempool
+    # and its TxSubmissionMempoolWriter land (M7.8.7, M7.8.9), so txs
+    # received over N2N are acknowledged but not kept; ``mempool`` only
+    # gates whether the server runs.
     if mempool is not None:
-
-        async def _on_tx_ids(txids: list[tuple[bytes, int]]) -> None:
-            logger.debug("Responder %s: received %d tx IDs", peer_info, len(txids))
-
-        async def _on_txs(txs: list[bytes]) -> None:
-            for tx_cbor in txs:
-                try:
-                    await mempool.add_tx(tx_cbor)
-                    logger.debug(
-                        "Responder %s: added tx to mempool (%d bytes)",
-                        peer_info,
-                        len(tx_cbor),
-                    )
-                except Exception as exc:
-                    logger.debug("Responder %s: tx rejected: %s", peer_info, exc)
-
         tasks.append(
             asyncio.create_task(
                 _safe(
                     _restarting(
-                        lambda: run_tx_submission_server(
+                        lambda: run_tx_submission_inbound(
                             channels[TX_SUBMISSION_N2N_ID],
-                            on_tx_ids_received=_on_tx_ids,
-                            on_txs_received=_on_txs,
-                            stop_event=stop_event,
+                            cardano_codec_tx_submission2(),
+                            EmptyMempoolReader(),
+                            DiscardingMempoolWriter(),
+                            init_delay=tx_submission_init_delay,
                         ),
                         "tx-submission",
                     ),

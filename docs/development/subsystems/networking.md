@@ -36,8 +36,11 @@ pin (f4bf3dd0). Each part maps to a Haskell function:
 
 What is not ported yet is listed in the gap entry
 [M7.7.2: mux pieces not yet ported](../../specs/gaps/networking.md#networking-m772-mux-pieces-not-yet-ported).
-The ingress limits are per channel, and stay unlimited until M7.7.4 registers the
-`nodeToNodeProtocols` budgets.
+The ingress limits are per channel. Since M7.7.4a every node-to-node connection
+registers the `nodeToNodeProtocols` budgets after the handshake
+(`network/node_to_node.py`, see
+[the protocol set of a connection](miniprotocols-n2n.md#the-protocol-set-of-a-connection-m774a-vnode-671));
+the node-to-client registrations still set none.
 
 ### Adversarial-peer harness
 
@@ -46,7 +49,9 @@ only) that handshakes and then writes any SDU bytes. The same scripts run
 against vibe-node's real listener and against a Haskell node:
 
 - `test_mux_teardown.py` runs the scripts (unknown mini-protocol, a keep-alive
-  ingress flood, a zero-length SDU, and a valid keep-alive control) against
+  ingress flood, a zero-length SDU, peer sharing that was not agreed, a
+  responder-direction SDU on an initiator-only connection, and a valid
+  keep-alive control) against
   vibe-node's listener, against vectors recorded from a Haskell 11.2.4 node by
   `capture_mux_teardown.py`, and against a live Haskell node given by
   `VIBE_HASKELL_N2N`.
@@ -55,6 +60,75 @@ against vibe-node's real listener and against a Haskell node:
 
 Later network modules (7.7.3, 7.7.4, 7.7.7, 7.7.9, 7.7.13) add their scripts
 to `mux_peer.SCRIPTS`.
+
+## Topology file (M7.2.10a, VNODE-665)
+
+`vibe.cardano.node.topology` reads `topology.json` as cardano-node 11.2.4
+does. `read_topology_file` ports `readTopologyFile`
+(`cardano-node/src/Cardano/Node/Configuration/TopologyP2P.hs:52-143`) with the
+aeson instances it uses (`FromJSON NetworkTopology`, `LocalRootPeersGroup`,
+`RootConfig`, `RelayAccessPoint`, `PeerAdvertise`, `PeerTrustable`,
+`UseLedgerPeers` and `UseBootstrapPeers`). The instances sit in the
+implementation module `vibe.cardano.node.topology_json`, which the contract
+imports lazily, as Haskell keeps them in its orphan-instances modules. `producer_addresses` ports
+`producerAddresses` (`ouroboros-network/lib/Ouroboros/Network/Diffusion/Topology.hs:94-125`),
+and `is_valid_trusted_peer_configuration` ports
+`isValidTrustedPeerConfiguration`
+(`cardano-diffusion/lib/Cardano/Network/Diffusion/Topology.hs:19-40`).
+
+```mermaid
+flowchart LR
+    file["topology.json"] --> read["read the file<br/>(IOException text)"]
+    read --> decode["eitherDecode<br/>(handlerJSON + aeson error)"]
+    decode --> trusted{"bootstrapPeers: []<br/>and no trustable root?"}
+    trusted -- yes --> refuse["handlerBootstrap"]
+    trusted -- no --> warn["BP and Genesis advice traces"]
+    warn --> adjust["peerSnapshotFile relative<br/>to the topology file"]
+    adjust --> genesis{"Genesis mode and<br/>bootstrap peers?"}
+    genesis -- yes --> drop["warn, DontUseBootstrapPeers"]
+    genesis -- no --> nt["NetworkTopology"]
+    drop --> nt
+    nt --> pa["producer_addresses:<br/>local groups + public roots"]
+```
+
+The 11.2.4 binary shows how it reads a file. Its `NetworkConfig` startup
+trace (`Run.hs:366-376`) is `producerAddresses` of what `readTopologyFile`
+returned. `python -m vibe.tools.oracle.topology_oracle` starts the release
+binary from the `infra/haskell-oracle` image once for each of 89 topologies:
+the mainnet, empty-P2P, preview and devnet files, every field and default,
+and 50 refusals. It freezes the traces and the refusal texts in
+`tests/conformance/vectors/node/topology/network_config.json`.
+`packages/vibe-cardano/tests/node/test_topology.py` rebuilds each file, renders
+vibe's result with the trace's `ToJSON` instances and compares the two field
+for field. The measured behaviour that is easy to get wrong:
+
+- A `port` that is missing, `null`, a string, fractional or outside `Int`
+  does not refuse the file: the access point becomes an SRV domain
+  (`parseMaybe`, `RelayAccessPoint.hs:69-73`). Ports wrap modulo 65536
+  (70000 is 4464, -1 is 65535).
+- Domains get a trailing `.`. An address is read with iproute's `Read IP` on
+  its UTF-8 bytes taken as Latin-1, so `"192.0.2.4 "` is an address, while
+  `"::2"` followed by U+00A0 is a domain.
+- `0.0.0.0` and `::` refuse the file (`is not a valid destination address`).
+- The `localRoots` errors carry no `.localRoots` in their aeson path
+  (`Error in $[0]: ...`). A bad `valency` with no `hotValency` reports
+  `key "hotValency" not found` (`<|>`).
+- The maps follow Haskell's `Ord RelayAccessPoint`: domains, then SRV
+  domains, then addresses. An IPv4 address equals its IPv4-mapped IPv6 form.
+  Within one root, a repeated access point keeps its last spelling. Across
+  public roots the first root wins (`Map` union is left-biased).
+- `useLedgerAfterSlot` 0.25 is `After 0` and 2^64 + 5 is `After 5`. A
+  repeated JSON key keeps its first value.
+- In Genesis mode any `bootstrapPeers` value is dropped with a warning,
+  but only after an empty list with no trustable local root has been refused.
+
+The block-producer advice (`TopologyP2P.hs:66-87`) is checked against
+transcribed expectations only, because the node reads its keys before the
+topology. Three JSON syntax-error texts are strict xfails (gap
+[topology file: aeson's JSON syntax error texts](../../specs/gaps/networking.md#networking-topology-file-aesons-json-syntax-error-texts)).
+Their port is M7.2.10c (VNODE-677). The running node does not read the topology yet. M7.2.10b
+(part of M7.2.10, VNODE-588) replaces `VIBE_PEERS` with the local and public roots, and checks on
+the devnet that vibe dials exactly those.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

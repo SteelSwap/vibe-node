@@ -267,7 +267,6 @@ def test_vibe_verdict_is_haskells(row: dict) -> None:
 
 _PRAOS_ERAS = (CardanoEra.BABBAGE, CardanoEra.CONWAY)
 _TPRAOS_ERAS = (CardanoEra.SHELLEY, CardanoEra.ALLEGRA, CardanoEra.MARY, CardanoEra.ALONZO)
-_SHELLEY_BASED_ERA_NAMES = {ERA_NAMES[e] for e in (*_TPRAOS_ERAS, *_PRAOS_ERAS)}
 
 
 def _praos_header(d, _ctxt):  # type: ignore[no-untyped-def]
@@ -285,32 +284,45 @@ def _register_shelley_based_headers() -> None:
         cb.register_header_decoder(era, _praos_header)
 
 
-ERA_HEADER_PARAMS = [
-    pytest.param(
-        r,
-        id=r["id"],
-        marks=()
-        if r["id"].split("/")[1] in _SHELLEY_BASED_ERA_NAMES
-        else pytest.mark.xfail(
-            strict=True,
-            raises=NotImplementedError,
-            reason="no Byron header decoder is registered yet (m7.2.13a, VNODE-664)",
-        ),
-    )
-    for r in ERA_HEADER_ROWS
-]
+#: ``kEpochSlots dummyK`` (cardano-ledger Test/Cardano/Chain/Genesis/Dummy.hs:67-71),
+#: the epoch size of the Byron goldens' ``codecConfig`` (Byron/Examples.hs:110-111).
+_GOLDEN_BYRON_EPOCH_SLOTS = 100
 
 
-@pytest.mark.parametrize("row", ERA_HEADER_PARAMS)
+def _register_byron(monkeypatch: pytest.MonkeyPatch) -> None:
+    from vibe.cardano.consensus.byron.serialisation import ByronCodecConfig, register_byron_codecs
+
+    monkeypatch.setattr(cb, "_BLOCK_DECODERS", dict(cb._DEFAULT_BLOCK_DECODERS))
+    register_byron_codecs(ByronCodecConfig(_GOLDEN_BYRON_EPOCH_SLOTS))
+
+
+@pytest.mark.parametrize("row", ERA_HEADER_ROWS, ids=[r["id"] for r in ERA_HEADER_ROWS])
 def test_vibe_era_header_verdict_is_haskells(row: dict, monkeypatch: pytest.MonkeyPatch) -> None:
     """The strict header codec with the m7.1.5b TPraos header decoder
-    registered for Shelley to Alonzo and the m7.1.5 Praos one for Babbage and
-    Conway (as the golden adapter registers them) gives Haskell's verdict;
-    Byron still has no decoder.
+    registered for Shelley to Alonzo, the m7.1.5 Praos one for Babbage and
+    Conway (as the golden adapter registers them) and the m7.2.13a Byron
+    ``decodeDiskDep`` gives Haskell's verdict.
     """
     monkeypatch.setattr(cb, "_HEADER_DECODERS", dict(cb._DEFAULT_HEADER_DECODERS))
     _register_shelley_based_headers()
+    _register_byron(monkeypatch)
     _check(row)
+
+
+BYRON_ROWS = [r for r in ROWS if r["id"].split("/")[1].startswith("Byron")]
+
+
+@pytest.mark.parametrize("row", BYRON_ROWS, ids=[r["id"] for r in BYRON_ROWS])
+def test_byron_strict_verdict_is_haskells(row: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every Byron row, envelope layer included, through the strict codecs with
+    Byron's decoders registered (m7.2.13a): the oracle ran Haskell's whole
+    decoder (``decodeDiskHfcBlock``/``decodeNodeToNode``) on each, so the
+    accepted rows (non-shortest list heads and tags among them) must decode in
+    full and the rejected ones fail where and as Haskell's do.
+    """
+    monkeypatch.setattr(cb, "_HEADER_DECODERS", dict(cb._DEFAULT_HEADER_DECODERS))
+    _register_byron(monkeypatch)
+    _check({**row, "layer": "era"})
 
 
 @needs_goldens

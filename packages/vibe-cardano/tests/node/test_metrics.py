@@ -105,12 +105,16 @@ class TestHistogram:
 
 
 async def _http_get(host: str, port: int, path: str) -> tuple[int, dict[str, str], str]:
-    """Minimal HTTP/1.0 GET client -- returns (status_code, headers, body)."""
+    """Minimal HTTP/1.0 GET client -- returns (status_code, headers, body).
+
+    Reads to EOF: the server answers ``Connection: close`` and writes the head and the
+    body separately, so one ``read`` can return the head alone (an empty body).
+    """
     reader, writer = await asyncio.open_connection(host, port)
     try:
         writer.write(f"GET {path} HTTP/1.0\r\nHost: {host}\r\n\r\n".encode())
         await writer.drain()
-        data = await asyncio.wait_for(reader.read(65536), timeout=5.0)
+        data = await asyncio.wait_for(reader.read(), timeout=5.0)
         text = data.decode("utf-8", errors="replace")
         head, _, body = text.partition("\r\n\r\n")
         status_line = head.split("\r\n")[0]
@@ -123,6 +127,29 @@ async def _http_get(host: str, port: int, path: str) -> tuple[int, dict[str, str
     finally:
         writer.close()
         await writer.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_http_get_reads_a_response_split_across_writes() -> None:
+    """The client gets the whole body when the head and the body arrive apart."""
+
+    async def split(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.0 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        await asyncio.sleep(0.05)
+        writer.write(b"body")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(split, "127.0.0.1", 0)
+    try:
+        port = server.sockets[0].getsockname()[1]
+        status, headers, body = await _http_get("127.0.0.1", port, "/")
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert (status, headers["content-length"], body) == (200, "4", "body")
 
 
 @pytest.fixture
