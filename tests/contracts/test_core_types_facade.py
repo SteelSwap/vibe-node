@@ -69,6 +69,13 @@ _LEDGER_DB_TEST_TX = (
     "(storage-test Test/Ouroboros/Storage/LedgerDB/StateMachine/TestBlock.hs:74-79)"
 )
 
+#: The LedgerDB API's table value type, held compact, not the wire TxOut.
+_LEDGER_DB_TXOUT = (
+    "the LedgerDB table value type TxOut (LedgerState blk) (ouroboros-consensus "
+    "Ledger/Tables/Basics.hs:79), held in its compact in-state form "
+    "(ledger.core.tx_out.CompactTxOut), not the wire TxOut"
+)
+
 #: Known imports of a facade *name* from another package, each with its reason.
 #: Keys are (repo-relative path, module, name).
 ALLOWED: dict[tuple[str, str, str], str] = {
@@ -87,6 +94,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "vibe.cardano.testing.ledger_db_test_block",
         "Tx",
     ): _LEDGER_DB_TEST_TX,
+    (
+        "packages/vibe-cardano/src/vibe/cardano/storage/ledger_db/v2/forker.py",
+        "vibe.cardano.storage.ledger_db.api",
+        "TxOut",
+    ): _LEDGER_DB_TXOUT,
 }
 
 #: Definitions that share a facade name but are a different Haskell type, each with its
@@ -137,6 +149,14 @@ ALLOWED_DEFINITIONS: dict[tuple[str, str], str] = {
         "Tx",
     ): "Byron's Cardano.Chain.UTxO.Tx, UnsafeTx (CU/Tx.hs:55-61)",
     (
+        "packages/vibe-cardano/src/vibe/cardano/ledger/eras/byron/chain/utxo.py",
+        "TxOut",
+    ): "Byron's Cardano.Chain.UTxO.TxOut {txOutAddress, txOutValue} (CU/Tx.hs:187-190)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/storage/ledger_db/api.py",
+        "TxOut",
+    ): _LEDGER_DB_TXOUT,
+    (
         "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/codec.py",
         "TxId",
     ): "the txid type variable of ouroboros-network's codecTxSubmission2 (TxSubmission2 txid tx)",
@@ -156,6 +176,10 @@ ALLOWED_DEFINITIONS: dict[tuple[str, str], str] = {
         "packages/vibe-cardano/src/vibe/cardano/testing/mock_ledger.py",
         "TxIn",
     ): "the mock ledger's type TxIn = (TxId, Int) (ouroboros-consensus Mock/Ledger/UTxO.hs)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/testing/mock_ledger.py",
+        "TxOut",
+    ): "the mock ledger's type TxOut = (Addr, Amount) (ouroboros-consensus Mock/Ledger/UTxO.hs:90)",
     (
         "packages/vibe-cardano/tests/mempool/test_mempool_fairness.py",
         "Tx",
@@ -246,9 +270,8 @@ PYCARDANO_LEGACY: dict[str, str] = {
     # Its txin and credential candidates measure the facade's types since m7.1.4; the
     # txout candidate still builds pycardano's TransactionOutput and Value until
     # value-txout puts them behind the facade.
-    "benchmarks/value_types/value_types.py": "m7.1.8",
 }
-PYCARDANO_LEGACY_CEILING = 40
+PYCARDANO_LEGACY_CEILING = 39
 
 
 def _facade_sources() -> dict[str, tuple[str, str]]:
@@ -480,6 +503,13 @@ LEDGER_CORE_TYPES = {
     "BootstrapWitness": ("pycardano.witness", "BootstrapWitness"),
     "decode_context": ("pycardano._strict", "decode_context"),
     "Address": ("pycardano.address", "Address"),
+    "TxBody": ("pycardano.transaction", "TransactionBody"),
+    "TxOut": ("pycardano.transaction", "TransactionOutput"),
+    "Value": ("pycardano.transaction", "Value"),
+    "MultiAsset": ("pycardano.transaction", "MultiAsset"),
+    "TxWits": ("pycardano.witness", "TransactionWitnessSet"),
+    "TxAuxData": ("pycardano.metadata", "AuxiliaryData"),
+    "original_cbor": ("pycardano.serialization", "original_cbor"),
 }
 
 

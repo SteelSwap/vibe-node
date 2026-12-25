@@ -82,8 +82,8 @@ class InputRelease:
     **Never read again.** The streaming decoders read forwards. The only re-read of
     earlier bytes is ``with_slice`` (it slices ``[start, offset)`` when its term ends),
     and every ``with_slice`` in the ledger-state decoders wraps one ``decode_term``
-    (the undecoded gov state, reward update and stashed AVVM addresses; base-type
-    slices): no store load, so no ``advance``, runs inside one, and a range handed to
+    or ``skip_term`` (the undecoded gov state, reward update, a ``TxOut`` in its CBOR
+    form; base-type slices): no store load, so no ``advance``, runs inside one, and a range handed to
     ``advance`` is never read again (``test_input_pages_are_released_behind_the_decoder``
     asserts it at every drop). A re-read would still be correct, only slower: the file
     is read-only, so a dropped page faults back in.

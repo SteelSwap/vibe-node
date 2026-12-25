@@ -596,3 +596,332 @@ finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
 raises = ["MissingCodecError"]
 note = "decodeFullAnnotator of a mainnet Alonzo block at eraProtVerHigh 6, then alonzoMinFeeTx of its first tx = 1006053 (Alonzo/Golden.hs:229-262): no pre-Conway block/tx decoder (DEFER-LOW); the min-fee half is m7.4.5's"
+
+# --- m7.1.8 value-txout (VNODE-511): the 11.2.4 oracle's TxOut and mint verdicts
+# (packages/vibe-cardano/tests/ledger/golden/tx_out.oracle.jsonl) the pinned
+# pycardano fork still gets wrong. Each is a tx validity divergence fixed in the
+# fork; the repin (VNODE-686) deletes these entries. Held-off rows in
+# docs/development/milestones.md (S1/S3/S5, wave I).
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/conway/output/ma_asset_name_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an asset name as indefinite-length bytes: Haskell's ShortByteString decoder refuses it (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/conway/output/ma_compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (44*assets + 28*policies > 65535, isMultiAssetSmallEnough, Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/ma_asset_name_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an asset name as indefinite-length bytes: Haskell's ShortByteString decoder refuses it (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/ma_compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (44*assets + 28*policies > 65535, isMultiAssetSmallEnough, Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/script_plutus_v3]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a PlutusV3 reference script in a Babbage output: Babbage's mkPlutusScript refuses it (\"PlutusV3 isn't supported in the Babbage era\", Babbage Scripts.hs:65-69); the fork's _Script accepts it. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/ma_asset_name_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an asset name as indefinite-length bytes: Haskell's ShortByteString decoder refuses it (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/ma_compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (44*assets + 28*policies > 65535, isMultiAssetSmallEnough, Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/output/ma_asset_name_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an asset name as indefinite-length bytes: Haskell's ShortByteString decoder refuses it (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/output/ma_compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (44*assets + 28*policies > 65535, isMultiAssetSmallEnough, Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/mint/compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a 1489-asset mint: decodeMultiAsset's isMultiAssetSmallEnough bound (Mary Value.hs:331-341, 743-745) applies to mint too; the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/output/ma_asset_name_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an asset name as indefinite-length bytes: Haskell's ShortByteString decoder refuses it (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/output/ma_compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (44*assets + 28*policies > 65535, isMultiAssetSmallEnough, Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/output/script_plutus_v3]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a PlutusV3 reference script in a Babbage output: Babbage's mkPlutusScript refuses it (\"PlutusV3 isn't supported in the Babbage era\", Babbage Scripts.hs:65-69); the fork's _Script accepts it. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/mint/compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a 1489-asset mint: decodeMultiAsset's isMultiAssetSmallEnough bound (Mary Value.hs:331-341, 743-745) applies to mint too; the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[tx/conway/output/ma_asset_name_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an asset name as indefinite-length bytes: Haskell's ShortByteString decoder refuses it (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[tx/conway/output/ma_compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (44*assets + 28*policies > 65535, isMultiAssetSmallEnough, Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+# --- wave I review of m7.1.8: four more output verdicts the pinned fork gets wrong
+# (oracle rows added to tx_out.oracle.jsonl). The repin (VNODE-686) deletes them.
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/conway/output/datum_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 2 (datum) is null: Haskell's SparseKeyed TxOut runs the Datum decoder on it and refuses (\"expected list len or indef\"); the fork's MapCBORSerializable read the null as an absent datum. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/conway/output/datum_inline_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an inline datum whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/conway/output/script_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/conway/output/script_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/datum_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 2 (datum) is null: Haskell's SparseKeyed TxOut runs the Datum decoder on it and refuses (\"expected list len or indef\"); the fork's MapCBORSerializable read the null as an absent datum. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/datum_inline_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an inline datum whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/script_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/script_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/datum_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 2 (datum) is null: Haskell's SparseKeyed TxOut runs the Datum decoder on it and refuses (\"expected list len or indef\"); the fork's MapCBORSerializable read the null as an absent datum. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/datum_inline_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an inline datum whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/script_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/script_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/output/datum_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 2 (datum) is null: Haskell's SparseKeyed TxOut runs the Datum decoder on it and refuses (\"expected list len or indef\"); the fork's MapCBORSerializable read the null as an absent datum. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/output/datum_inline_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an inline datum whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/output/script_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/output/script_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/output/datum_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 2 (datum) is null: Haskell's SparseKeyed TxOut runs the Datum decoder on it and refuses (\"expected list len or indef\"); the fork's MapCBORSerializable read the null as an absent datum. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/output/datum_inline_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an inline datum whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/output/script_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/output/script_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[tx/conway/output/datum_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 2 (datum) is null: Haskell's SparseKeyed TxOut runs the Datum decoder on it and refuses (\"expected list len or indef\"); the fork's MapCBORSerializable read the null as an absent datum. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[tx/conway/output/datum_inline_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an inline datum whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[tx/conway/output/script_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[tx/conway/output/script_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"

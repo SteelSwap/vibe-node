@@ -17,13 +17,6 @@
 # with "Failed" (pytest.fail).
 # A test_id may appear in only one file. See docs/reference/testing.md.
 
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/test_ledger_state_golden.py::test_utxo_state_accepts_cbor_tx_out"
-finding = "CDB-16"
-owner_branch = "m7.1.8-value-txout"
-raises = ["NotImplementedError"]
-note = "UTxOState entries in CBOR TxOut form (pre-MemPack snapshots) need m7.1.8's BabbageTxOut decoder"
-
 # m7.4.3: the typed governance-state golden round trips need leaf decoders that are
 # still stubs (proposal procedures m7.1.9; credentials landed with m7.1.4, protocol
 # parameters with m7.4.2). The same goldens pass today with those leaves opaque

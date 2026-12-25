@@ -91,7 +91,7 @@ flowchart TD
 | `protocol/praos/header.py` | `Cardano.Protocol.Praos.BlockHeader`, `Cardano.Protocol.TPraos.OCert` | 1.5 shelley-headers |
 | `protocol/tpraos/header.py` | `Cardano.Protocol.TPraos.BlockHeader` | 1.5b tpraos-headers |
 | `serialization/{ns,cardano_block}.py` | `O.C.HardFork.Combinator.AcrossEras`, `O.C.Cardano.Node` (`SerialiseHFC`) | 1.7 cardano-envelope-codecs |
-| `ledger/eras/conway/tx_out.py` | `Cardano.Ledger.Babbage.TxOut` | 1.8 value-txout |
+| `ledger/eras/conway/tx_out.py` | `Cardano.Ledger.Babbage.TxOut` | 1.8 value-txout (done: the wire `TxOut` is the pycardano fork's, below) |
 | `ledger/eras/conway/{tx_cert,governance/procedures}.py` | `Cardano.Ledger.Conway.{TxCert,Governance.Procedures}` | 1.9 certs-governance |
 | `ledger/eras/conway/tx_wits.py` | `Cardano.Ledger.Alonzo.TxWits` | 1.10 txwits-script-integrity |
 | `ledger/eras/conway/{tx_body,tx}.py` | `Cardano.Ledger.Conway.TxBody`, `Cardano.Ledger.Alonzo.Tx` | 1.11 conway-tx |
@@ -134,6 +134,25 @@ the fork's frozen `conway_tx_decode.json`, 1500 verdicts of the 11.2.4 ledger):
 |---|---|---|
 | #15 | lean, immutable hash, credential and `TxIn` types; Haskell's address decoder and its error texts, Byron attributes included | facade `Tx` on every row; `from_cbor_both_addr`/`from_cbor_account_address` on the 408 refused address rows (Haskell's `DeserialiseFailure`: same text and offset) and on the Byron addresses of the 94 accepted Byron rows; the CIP-19 test vectors |
 | #16 | Haskell's three record decoders (`decodeRecordSum`, `decodeRecordNamed`, `RecD`) on the tx, certificate and governance path, `invalidKey` texts, legacy outputs per era, repeated map keys | facade `Tx`; the mempool admission path (`LedgerTxValidator`, `Mempool.add_tx`) on every Conway row; vibe's `decode_credential`/`decode_tx_in` on the 50 stage-6 record forms (constructor and fields of Haskell's error) |
+
+**Values and outputs (m7.1.8).** The facade also re-exports the fork's `TxOut`
+(`TransactionOutput`), `Value`, `MultiAsset`, `TxBody`, `TxWits`, `TxAuxData` and
+`original_cbor` (design D-I1). `BabbageTxOut` and `ConwayTxOut` are that `TxOut`;
+`decode_babbage_tx_out` hands the next CBOR item to the fork at the decoder's version
+(`decodeBabbageTxOut fromCborBothAddr`, Babbage `TxOut.hs:555-676`), and
+`SizedTxOut.size` is the item's length (`decodeSized`, `Sized.hs:63-71`). vibe has no
+second output decoder. The in-state form stays `CompactTxOut` (MemPack). The converter
+`tx_out_from_wire` is `mkTxOut` (Babbage `TxOut.hs:436-472`), and it rebuilds every
+shape of a Haskell LedgerDB's entries byte for byte. A ledger state's `TxOut` may also
+be CBOR rather than MemPack (`DecShareCBOR`). The Shelley form is
+`[CompactAddr, CompactForm Coin]`. The Babbage and Conway form is
+`decodeBabbageTxOut fromCborBackwardsBothAddr`, which reads the address leniently at
+every version and keeps the consumed bytes as they are. Shelley's stashed AVVM
+addresses are a typed `UTxO ShelleyEra`. The oracle differential has 265 rows
+(`txbody` and `tx` kinds, Conway at 9 and Babbage at 7). vibe agrees on 244 of them.
+The other 21 are strict xfails that the fork fixes (below): 9 from the build, and 12
+the wave I review added (a null datum or reference script key, and tag 24 over
+indefinite bytes).
 
 Held for later (each is in the
 [credential gap entry](../../specs/gaps/serialization.md#serialization-credentials-are-pycardanos-role-blind-records-haskells-roles-are-phantoms)):
@@ -279,7 +298,11 @@ Work in this lane that is known but held, as of 2026-12-24. Every row names the 
 | 1.10b: `WitVKey`, bootstrap witnesses and the full witness-set decoder, with the LTX-3 strict xfail (`test_vibe_rejects_what_haskell_cannot_decode`: a 63-byte vkey signature must fail `WitVKey`'s fixed 64-byte decode, the shortened-signature class of the challenge) | needs the M7.1.4 core types | no card yet (on VNODE-519) | M7.1.4 merges; 1.10a (VNODE-682) goes first |
 | 1.12b: the Conway tx decode inside block bodies, the TxId gate, the full-preview-history header check (`test_full_preview_history`, skipped) and the three `Block_Conway` golden xfails | needs M7.1.11 and a preview ImmutableDB on the devnet host | no card yet (on VNODE-534) | M7.1.11 (VNODE-526) merges, and the preview data is there |
 | Conway tx (3 strict xfails: the `tx.cbor` golden, the CDDL check and the apply-tx vector TxIds) and GenTx codecs (20 golden xfails) | need M7.1.8 to M7.1.10, then 1.11 | VNODE-526 (M7.1.11), VNODE-543 (M7.1.13), Todo | their dependencies merge |
-| The other strict xfails that wait for S1 modules: m7.1.8 (1: `UTxOState` entries in CBOR `TxOut` form, CDB-16), m7.1.9 (2: the `queryProposals` and `queryRatifyState` gov-state goldens) and m7.1.0b (2: the two Mithril `NewEpochState` typed gov-state checks). The m7.1.4 repin cleared the two genesis `initialFunds` bad-address start-ups and the `queryGovState` golden, and moved the other three m7.1.4 rows to m7.1.9 and m7.1.0b | their decoders are stubs on main (proposal procedures, `DRepState`, CBOR `TxOut`) | M7.1.8 and M7.1.9; m7.1.0b has no `registry.toml` row yet | each module merges and deletes its rows in `tests/conformance/divergences/` |
+| The other strict xfails that wait for S1 modules: m7.1.9 (2: the `queryProposals` and `queryRatifyState` gov-state goldens) and m7.1.0b (2: the two Mithril `NewEpochState` typed gov-state checks). The m7.1.4 repin cleared the two genesis `initialFunds` bad-address start-ups and the `queryGovState` golden, and moved the other three m7.1.4 rows to m7.1.9 and m7.1.0b; m7.1.8 deleted its CDB-16 row (the CBOR `TxOut` in a `UTxOState`) | their decoders are stubs on main (proposal procedures, `DRepState`) | M7.1.9; m7.1.0b has no `registry.toml` row yet | each module merges and deletes its rows in `tests/conformance/divergences/` |
+| 1.8: five output verdicts the pinned fork gets wrong, 21 oracle rows and 40 strict xfails in `serialization.toml` (16 from the build, 24 from the wave I review: (d) a null under output key 2 or 3, fixed on the fork branch at c277475 ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-read-a-null-under-an-optional-map-key-as-an-absent-field)); (e) tag 24 over indefinite bytes in an inline datum or reference script, fixed by fork PR #19). (a) An asset name given as indefinite-length bytes. (b) A multi-asset map over `isMultiAssetSmallEnough` (`44*assets + 28*policies > 65535`, Mary `Value.hs:331-341, 743-745`), in an output or in the mint; 1489 assets under one policy fit in a 16 KiB tx. (c) A PlutusV3 reference script in a Babbage output ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-has-no-multiasset-size-bound-and-takes-plutusv3-reference-scripts-in-babbage)) | the fixes are in the fork: (a) fork PR #19, merged; (b) and (c) fork branch `m7.1.8-multiasset-compact-bound`, whose PR is not opened yet | VNODE-686 (M7.1.4d repin) | the fork PR merges and vibe repins; the 40 entries then XPASS and are deleted |
+| 1.8: failure offsets inside an output. vibe reports the output's start and the fork's text; Haskell reports the offset where cborg stopped ([gap](../../specs/gaps/serialization.md#serialization-a-txout-decode-failure-is-reported-at-the-outputs-start-not-where-haskell-stopped)) | text only, the verdicts agree; the fork tracks no offsets | pycardano fork lane (VNODE-686 comment) | the fork's decoders carry offsets |
+| 1.8: `TxOut.to_cbor()` of a decoded output whose inline datum is a CBOR list raises `TypeError` | encode only; vibe writes outputs from `original_cbor`, and no verdict re-encodes an output | pycardano fork lane | something re-encodes a decoded output |
+| 1.8: a CBOR `TxOut` in an Allegra, Mary or Alonzo `UTxOState` (`ShelleyTxOut` with a Mary value, `AlonzoTxOut`) raises `NotImplementedError` | pre-Babbage states only (DEFER-LOW) | VNODE-561 (M7.1.15) | M7.1.15 |
 | Pre-Conway transaction decoders (49 golden xfails) | DEFER-LOW: Mithril start, no genesis sync | VNODE-561 (M7.1.15), Backlog | Elder's go-ahead after the repair waves |
 | Dijkstra goldens and the draft-13 batch VRF vectors (14 xfails) | not in cardano-node 11.2.4 | upgrade track, VNODE-598 | an 11.3.x becomes the stable release |
 | Devnet verification of M7.1.6 | no devnet slot | VNODE-506 (M7.1.6) | a devnet run |

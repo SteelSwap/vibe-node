@@ -454,8 +454,7 @@ def test_utxo_state_accepts_cbor_tx_out() -> None:
     Haskell: Babbage/TxOut.hs:526-541 (``decodeBabbageTxOut fromCborBackwardsBothAddr``),
     TxIn.hs:138-142. The golden's output written as a Babbage CBOR map
     ``{0: addr, 1: [100, {policy: {"couttsCoin": 1000}}]}`` decodes to the same state,
-    which re-encodes (with MemPack) to the golden bytes. Vibe needs m7.1.8's CBOR
-    ``TxOut`` decoder for this; strict-xfail until then.
+    which re-encodes (with MemPack) to the golden bytes (m7.1.8's CBOR ``TxOut``).
     """
     raw, nes = _conway_nes()
     [out] = nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo.values()
@@ -475,6 +474,138 @@ def test_utxo_state_accepts_cbor_tx_out() -> None:
     assert raw.count(mem_pack_entry) == 1
     variant = raw.replace(mem_pack_entry, cbor_out)
     assert encode_new_epoch_state(decode_new_epoch_state(variant)) == raw
+
+
+def _shelley_nes():  # type: ignore[no-untyped-def]
+    data = (CONSENSUS / "cardano/disk/LedgerState_Shelley").read_bytes()
+    s, e = _nes_in_hfc(data)
+    return data[s:e], nes_codec.decode_new_epoch_state(data[s:e], nes_codec.SHELLEY)
+
+
+def test_shelley_utxo_state_accepts_cbor_tx_out() -> None:
+    """``DecShareCBOR ShelleyTxOut``: a non-bytes entry is ``decCBOR`` (Shelley/TxOut.hs:159-177).
+
+    The golden's output written as ``[addr, coin]`` decodes to the same state. The coin
+    is ``CompactForm Coin`` (``decodeWord64``, Coin.hs:193-194): a Mary-style value
+    array is refused ("expected word").
+    """
+    raw, nes = _shelley_nes()
+    [out] = nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo.values()
+    packed = out.mempack()
+    addr = out.compact_addr()
+    coin = out.coin()
+    entry = b"\x58" + bytes([len(packed)]) + packed
+    assert raw.count(entry) == 1
+    head = b"\x82\x58" + bytes([len(addr)]) + addr
+    word = Enc(2)
+    word.word(coin)
+    variant = raw.replace(entry, head + word.result())
+    assert (
+        nes_codec.encode_new_epoch_state(
+            nes_codec.decode_new_epoch_state(variant, nes_codec.SHELLEY), nes_codec.SHELLEY
+        )
+        == raw
+    )
+    with pytest.raises(DecoderErrorDeserialiseFailure, match="expected word"):
+        nes_codec.decode_new_epoch_state(
+            raw.replace(entry, head + b"\x82" + word.result() + b"\xa0"), nes_codec.SHELLEY
+        )
+
+
+def test_shelley_stashed_avvm_round_trips() -> None:
+    """``StashedAVVMAddresses ShelleyEra = UTxO ShelleyEra`` (LedgerState/Types.hs:350-359).
+
+    Decoded with ``decNoShareCBOR`` (the same entries as ``utxosUtxo``) and written
+    with the derived ``Map TxIn ShelleyTxOut`` codec: ``{[txid, ix]: [addr, coin]}``.
+    The golden's is empty; a one-entry stash round-trips through those bytes.
+    """
+    import dataclasses
+
+    from vibe.cardano.ledger.core.state.utxo import UTxO
+    from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
+
+    raw, nes = _shelley_nes()
+    assert nes.stashed_avvm_addresses == UTxO({})
+    assert nes_codec.encode_new_epoch_state(nes, nes_codec.SHELLEY) == raw
+    [(txin, out)] = nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo.items()
+    stashed = UTxO({txin: out})
+    built = nes_codec.encode_new_epoch_state(
+        dataclasses.replace(nes, stashed_avvm_addresses=stashed), nes_codec.SHELLEY
+    )
+    addr = out.compact_addr()
+    word = Enc(2)
+    word.word(out.coin())
+    expect = (
+        b"\xa1\x82\x58\x20"
+        + tx_in_id_bytes(txin)
+        + bytes([txin.index])
+        + b"\x82\x58"
+        + bytes([len(addr)])
+        + addr
+        + word.result()
+    )
+    assert built.endswith(expect)
+    back = nes_codec.decode_new_epoch_state(built, nes_codec.SHELLEY)
+    assert back.stashed_avvm_addresses == stashed
+
+
+def _conway_variant(cbor_out: bytes) -> bytes:
+    raw, nes = _conway_nes()
+    [out] = nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo.values()
+    packed = out.mempack()
+    entry = b"\x58" + bytes([len(packed)]) + packed
+    return raw.replace(entry, cbor_out)
+
+
+def _conway_state_out(cbor_out: bytes) -> CompactTxOut:
+    nes = decode_new_epoch_state(_conway_variant(cbor_out))
+    [out] = nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo.values()
+    return out
+
+
+def test_state_tx_out_address_is_read_backwards() -> None:
+    """``decodeBabbageTxOut fromCborBackwardsBothAddr`` in the state (Babbage/TxOut.hs:534-541).
+
+    At every version, unlike a transaction's ``fromCborBothAddr`` (Address.hs:459-503):
+    bytes after the address are dropped, and a pointer whose slot is over 32 bits is
+    read as it is; the compact bytes are the consumed prefix, not a re-serialisation.
+    The same outputs in a Conway transaction body are refused (tx_out.oracle.jsonl
+    rows ``addr_trailing_byte`` and ``addr_pointer_slot_2^33``).
+    """
+    from vibe.cardano.core_types import TxOut
+
+    enterprise = b"\x60" + bytes(range(50, 78))
+    trailing = b"\xa2\x00\x58\x1e" + enterprise + b"\x00\x01\x1a\x00\x1e\x84\x80"
+    assert _conway_state_out(trailing).compact_addr() == enterprise
+    pointer = b"\x40" + bytes(range(50, 78)) + b"\xa0\x80\x80\x80\x00\x00\x00"  # slot 2^33
+    ptr_out = b"\xa2\x00\x58" + bytes([len(pointer)]) + pointer + b"\x01\x1a\x00\x1e\x84\x80"
+    assert _conway_state_out(ptr_out).compact_addr() == pointer
+    for out in (trailing, ptr_out):
+        with pytest.raises(Exception):
+            TxOut.from_cbor(out, protocol_version=9)
+    # a reward-account header is no output address in the state either
+    reward = b"\xa2\x00\x58\x1d\xe0" + bytes(range(50, 78)) + b"\x01\x1a\x00\x1e\x84\x80"
+    with pytest.raises(DecoderErrorDeserialiseFailure):
+        _conway_state_out(reward)
+
+
+def test_state_tx_out_refuses_what_the_wire_decoder_refuses() -> None:
+    """Beyond the address the state's decoder is the wire one: a zero quantity at 9 is refused."""
+    raw, nes = _conway_nes()
+    [out] = nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo.values()
+    addr = out.compact_addr()
+    policy = bytes(range(28))
+    zero = b"\xa2\x00\x58\x39" + addr + b"\x01\x82\x18\x64\xa1\x58\x1c" + policy + b"\xa1\x41a\x00"
+    with pytest.raises(DecoderErrorDeserialiseFailure, match="zeros"):
+        decode_new_epoch_state(_conway_variant(zero))
+
+
+@pytest.mark.parametrize("era", [TxOutEra.ALLEGRA, TxOutEra.MARY, TxOutEra.ALONZO])
+def test_pre_babbage_cbor_tx_out_in_state_is_m7_1_15(era: TxOutEra) -> None:
+    """``ShelleyTxOut`` with a Mary value and ``AlonzoTxOut`` in a state: held off to M7.1.15."""
+    d = VersionedDecoder(b"\x82\x41\x00\x00", int(era))
+    with pytest.raises(NotImplementedError, match="M7.1.15"):
+        nes_codec.dec_share_tx_out(d, era)
 
 
 def test_utxo_tables_range_reads() -> None:
