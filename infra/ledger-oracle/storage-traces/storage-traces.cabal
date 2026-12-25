@@ -4,8 +4,9 @@ version: 0.1.0.0
 synopsis: Exports Haskell's own storage-test models as JSONL vectors (cardano-node 11.2.4)
 description:
   Runs the generators and functions of ouroboros-consensus 5.5.0.0's
-  storage-test (Test.Ouroboros.Storage.ChainDB.Paths and
-  Test.Ouroboros.Storage.LedgerDB.StateMachine, compiled from the released
+  storage-test (Test.Ouroboros.Storage.ChainDB.Paths,
+  Test.Ouroboros.Storage.LedgerDB.StateMachine and
+  Test.Ouroboros.Storage.ChainDB.GcSchedule, compiled from the released
   package) and of the library modules they test, with fixed seeds, and
   writes each case as JSON lines. A test oracle for vibe-node, not node
   code. See ../README.md, "Storage-model traces".
@@ -21,7 +22,9 @@ executable storage-traces
   hs-source-dirs: app, storage-test
   main-is: Main.hs
   other-modules:
+    GcSchedule
     LedgerDBV2
+    Test.Ouroboros.Storage.ChainDB.GcSchedule
     Test.Ouroboros.Storage.ChainDB.Paths
     Test.Ouroboros.Storage.LedgerDB.StateMachine
     Test.Ouroboros.Storage.LedgerDB.StateMachine.TestBlock
@@ -33,7 +36,9 @@ executable storage-traces
   -- Pass 2 adds what storage-test's LedgerDB StateMachine and its TestBlock
   -- import (ouroboros-consensus.cabal, test-suite storage-test). The lsm
   -- sublibrary is only linked because StateMachine.hs imports its module;
-  -- the exporter never runs the LSM backend.
+  -- the exporter never runs the LSM backend. Pass 4 (m7.6.7a) adds io-sim
+  -- and time, which storage-test's GcSchedule test imports (its
+  -- runGcSchedule runs the real GcSchedule in io-sim).
   build-depends:
     aeson,
     base,
@@ -50,6 +55,7 @@ executable storage-traces
     fs-sim,
     hashable,
     io-classes,
+    io-sim,
     mempack,
     mtl,
     ouroboros-consensus:{ouroboros-consensus, lsm, unstable-consensus-testlib},
@@ -62,4 +68,5 @@ executable storage-traces
     tasty,
     tasty-quickcheck,
     temporary,
+    time,
     tree-diff,

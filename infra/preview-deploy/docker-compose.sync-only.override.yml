@@ -11,7 +11,9 @@
 #      for it.
 #   2. The ./keys:/keys:ro bind mount is REMOVED (volumes list replaced via !override),
 #      so no key material can be visible inside the container even by accident.
-#   3. VIBE_PEERS: ONLY the local Haskell preview relay on this host (host port 3002).
+#   3. --topology /etc/vibe/sync-only-topology.json (the `sync-only-topology` config
+#      below): ONLY the local Haskell preview relay on this host (host port 3002), as
+#      one trustable local root, in place of the official topology's bootstrap peers.
 #      Single-peer on purpose: with several peers the sync-only shared block-fetch
 #      queue receives blocks out of order and drops a range on MsgNoBlocks or a peer
 #      disconnect, which stalled the ChainDB tip on 2026-12-21 at ~#4,578,387. One
@@ -31,10 +33,29 @@
 #   Mithril path, genesis, ports 30010->3001, restart policy)
 #   is inherited unchanged from the base file.
 
+configs:
+  # A topology.json (cardano-node 11.2.4 format) with one trustable local root.
+  # vibe-node dials host.docker.internal without aeson's trailing dot, so the
+  # extra_hosts entry below resolves it.
+  sync-only-topology:
+    content: |
+      {
+        "bootstrapPeers": null,
+        "localRoots": [
+          {
+            "accessPoints": [{"address": "host.docker.internal", "port": 3002}],
+            "advertise": false,
+            "trustable": true,
+            "valency": 1
+          }
+        ],
+        "publicRoots": [],
+        "useLedgerAfterSlot": -1
+      }
+
 services:
   vibe-node:
     environment:
-      VIBE_PEERS: "host.docker.internal:3002"
       VIBE_STRICT_SYNC: "false"
       PYTHONPATH: /opt/vibe-shim
     # SYNC-ONLY: the base command without the --shelley-* key flags.
@@ -43,13 +64,16 @@ services:
       - --config
       - /genesis/config-praos.json
       - --topology
-      - /genesis/topology.json
+      - /etc/vibe/sync-only-topology.json
       - --database-path
       - /data
       - --host-addr
       - 0.0.0.0
       - --port
       - "3001"
+    configs:
+      - source: sync-only-topology
+        target: /etc/vibe/sync-only-topology.json
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # Replace the base volumes list: identical minus ./keys:/keys:ro

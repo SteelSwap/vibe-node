@@ -128,6 +128,11 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85",
         config_digest="sha256:254d7f27bb1e91f3d6e10f891425f8c8bdbf7e7d52e3991b91cd0f65d1f1c5ab",
     ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+        config_digest="sha256:cc7754fdd61fc673bc5b18deb2cf9a1516e5e5f15018dc44b5ca25876b86714f",
+    ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
 m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
@@ -144,7 +149,10 @@ uplc fork's ``ledger_api_1.71.0.0.golden.json`` records it), then m7.5.7r (m7.5.
 e3 (m7.5.7r plus wave E3's ops: m7.3.8b's ``envelope_checks`` and
 ``verify_header_integrity``, m7.3.11a's ``ledger_view_forecast`` and
 ``protocol_ledger_view``, m7.3.15's ``translate_era`` and ``translate_chain_dep_state``;
-``11.2.4-e3`` and, uncached, ``11.2.4-e3-c``).
+``11.2.4-e3`` and, uncached, ``11.2.4-e3-c``), then e4 (e3 plus m7.3.8c's
+``block_integrity``, VNODE-637's ``encode_real_point``, ``decode_real_point`` and
+``decode_snapshot_envelope``, and VNODE-624's ``map_term`` and ``set_term`` primitive
+decoders; ``11.2.4-e4`` and, uncached, ``11.2.4-e4-c``).
 Each later build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,

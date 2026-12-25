@@ -94,7 +94,7 @@ first_value = 0
 testpaths = ["tests", "packages/vibe-cardano/tests", "packages/vibe-core/tests", "packages/vibe-tools/tests"]
 asyncio_mode = "auto"
 timeout = 300
-addopts = "-m 'not tcp' --import-mode=importlib"
+addopts = "-m 'not tcp' --import-mode=importlib --dist worksteal"
 markers = [
     "unit: Unit tests — isolated function/module correctness",
     "property: Property tests — invariant verification via Hypothesis",

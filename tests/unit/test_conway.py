@@ -1,9 +1,7 @@
-"""Tests for Conway-era governance rules (proposals, voting, DRep delegation).
+"""Tests for Conway-era governance rules (proposals, voting).
 
 Tests cover the Conway governance transition rules:
     - Governance action types and proposal validation
-    - DRep registration, deregistration, update
-    - Vote delegation (DelegVote)
     - Voting procedure validation
     - Ratification threshold checks
     - Proposal expiry
@@ -14,7 +12,9 @@ Spec references:
     - Conway ledger formal spec, Section 6 (Ratification)
     - CIP-1694 (on-chain governance)
     - ``cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Gov.hs``
-    - ``cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/GovCert.hs``
+
+The DRep certificate and vote-delegation tests went with the flat handlers in m7.4.10
+(DELEG: tests/ledger/eras/conway/test_deleg_spec_imp.py; GOVCERT: m7.4.11).
 """
 
 from __future__ import annotations
@@ -31,11 +31,6 @@ from vibe.cardano.ledger.conway import (
     _threshold_met,
     check_ratification,
     expire_proposals,
-    process_conway_certificate,
-    process_deleg_vote,
-    process_drep_deregistration,
-    process_drep_registration,
-    process_drep_update,
     validate_proposal,
     validate_proposals,
     validate_voting_procedures,
@@ -43,12 +38,8 @@ from vibe.cardano.ledger.conway import (
 from vibe.cardano.ledger.conway_types import (
     Anchor,
     ConwayProtocolParams,
-    DelegVote,
     DRep,
-    DRepDeregistration,
-    DRepRegistration,
     DRepType,
-    DRepUpdate,
     GovAction,
     GovActionId,
     GovActionType,
@@ -225,224 +216,6 @@ class TestProposalValidation:
         errors = validate_proposals([good, bad], TEST_PARAMS, state)
         assert len(errors) >= 1
         assert any("Proposal[1]" in e for e in errors)
-
-
-# ---------------------------------------------------------------------------
-# DRep registration tests
-# ---------------------------------------------------------------------------
-
-
-class TestDRepRegistration:
-    """Tests for DRep registration certificate processing."""
-
-    def test_register_new_drep(self):
-        """Registering a new DRep should succeed."""
-        cred = make_credential(1)
-        cert = DRepRegistration(
-            credential=cred,
-            deposit=TEST_PARAMS.drep_deposit,
-            anchor=make_anchor(),
-        )
-        state = GovernanceState()
-        new_state = process_drep_registration(cert, state, TEST_PARAMS)
-        assert cred in new_state.dreps
-        assert new_state.dreps[cred] == TEST_PARAMS.drep_deposit
-
-    def test_register_already_registered_fails(self):
-        """Registering an already-registered DRep should fail."""
-        cred = make_credential(1)
-        state = GovernanceState(dreps={cred: TEST_PARAMS.drep_deposit})
-        cert = DRepRegistration(
-            credential=cred,
-            deposit=TEST_PARAMS.drep_deposit,
-        )
-        with pytest.raises(ConwayGovernanceError, match="DRepAlreadyRegistered"):
-            process_drep_registration(cert, state, TEST_PARAMS)
-
-    def test_wrong_deposit_fails(self):
-        """Registration with wrong deposit amount should fail."""
-        cred = make_credential(1)
-        cert = DRepRegistration(
-            credential=cred,
-            deposit=1_000,  # Wrong
-        )
-        state = GovernanceState()
-        with pytest.raises(ConwayGovernanceError, match="DRepDepositMismatch"):
-            process_drep_registration(cert, state, TEST_PARAMS)
-
-
-# ---------------------------------------------------------------------------
-# DRep deregistration tests
-# ---------------------------------------------------------------------------
-
-
-class TestDRepDeregistration:
-    """Tests for DRep deregistration certificate processing."""
-
-    def test_deregister_registered_drep(self):
-        """Deregistering a registered DRep should succeed."""
-        cred = make_credential(1)
-        state = GovernanceState(dreps={cred: TEST_PARAMS.drep_deposit})
-        cert = DRepDeregistration(
-            credential=cred,
-            deposit_refund=TEST_PARAMS.drep_deposit,
-        )
-        new_state = process_drep_deregistration(cert, state)
-        assert cred not in new_state.dreps
-
-    def test_deregister_unregistered_fails(self):
-        """Deregistering an unregistered DRep should fail."""
-        cred = make_credential(1)
-        cert = DRepDeregistration(
-            credential=cred,
-            deposit_refund=TEST_PARAMS.drep_deposit,
-        )
-        state = GovernanceState()
-        with pytest.raises(ConwayGovernanceError, match="DRepNotRegistered"):
-            process_drep_deregistration(cert, state)
-
-    def test_wrong_refund_amount_fails(self):
-        """Deregistration with wrong refund amount should fail."""
-        cred = make_credential(1)
-        state = GovernanceState(dreps={cred: TEST_PARAMS.drep_deposit})
-        cert = DRepDeregistration(
-            credential=cred,
-            deposit_refund=1_000,
-        )
-        with pytest.raises(ConwayGovernanceError, match="DRepDepositRefundMismatch"):
-            process_drep_deregistration(cert, state)
-
-    def test_deregister_removes_delegations(self):
-        """Deregistering a DRep should clean up delegations to that DRep."""
-        drep_cred = make_credential(1)
-        delegator_cred = make_credential(2)
-        drep = DRep(drep_type=DRepType.KEY_HASH, credential=drep_cred)
-
-        state = GovernanceState(
-            dreps={drep_cred: TEST_PARAMS.drep_deposit},
-            drep_delegations={delegator_cred: drep},
-        )
-        cert = DRepDeregistration(
-            credential=drep_cred,
-            deposit_refund=TEST_PARAMS.drep_deposit,
-        )
-        new_state = process_drep_deregistration(cert, state)
-        assert delegator_cred not in new_state.drep_delegations
-
-
-# ---------------------------------------------------------------------------
-# DRep update tests
-# ---------------------------------------------------------------------------
-
-
-class TestDRepUpdate:
-    """Tests for DRep update certificate processing."""
-
-    def test_update_registered_drep(self):
-        """Updating a registered DRep should succeed (no state change)."""
-        cred = make_credential(1)
-        state = GovernanceState(dreps={cred: TEST_PARAMS.drep_deposit})
-        cert = DRepUpdate(credential=cred, anchor=make_anchor())
-        new_state = process_drep_update(cert, state)
-        assert cred in new_state.dreps
-
-    def test_update_unregistered_fails(self):
-        """Updating an unregistered DRep should fail."""
-        cred = make_credential(1)
-        cert = DRepUpdate(credential=cred)
-        state = GovernanceState()
-        with pytest.raises(ConwayGovernanceError, match="DRepNotRegistered"):
-            process_drep_update(cert, state)
-
-
-# ---------------------------------------------------------------------------
-# Vote delegation tests
-# ---------------------------------------------------------------------------
-
-
-class TestDelegVote:
-    """Tests for DelegVote certificate processing."""
-
-    def test_delegate_to_registered_drep(self):
-        """Delegating to a registered DRep should succeed."""
-        drep_cred = make_credential(1)
-        delegator_cred = make_credential(2)
-
-        state = GovernanceState(dreps={drep_cred: TEST_PARAMS.drep_deposit})
-        drep = DRep(drep_type=DRepType.KEY_HASH, credential=drep_cred)
-        cert = DelegVote(credential=delegator_cred, drep=drep)
-
-        new_state = process_deleg_vote(cert, state, registered_credentials={delegator_cred})
-        assert delegator_cred in new_state.drep_delegations
-        assert new_state.drep_delegations[delegator_cred] == drep
-
-    def test_delegate_unregistered_credential_fails(self):
-        """Delegating with unregistered stake credential should fail."""
-        drep_cred = make_credential(1)
-        delegator_cred = make_credential(2)
-
-        state = GovernanceState(dreps={drep_cred: TEST_PARAMS.drep_deposit})
-        drep = DRep(drep_type=DRepType.KEY_HASH, credential=drep_cred)
-        cert = DelegVote(credential=delegator_cred, drep=drep)
-
-        with pytest.raises(ConwayGovernanceError, match="DelegVoteNotRegistered"):
-            process_deleg_vote(cert, state, registered_credentials=set())
-
-    def test_delegate_to_unregistered_drep_fails(self):
-        """Delegating to an unregistered DRep (key/script) should fail."""
-        drep_cred = make_credential(1)
-        delegator_cred = make_credential(2)
-
-        state = GovernanceState()  # No DReps registered
-        drep = DRep(drep_type=DRepType.KEY_HASH, credential=drep_cred)
-        cert = DelegVote(credential=delegator_cred, drep=drep)
-
-        with pytest.raises(ConwayGovernanceError, match="DRepNotRegistered"):
-            process_deleg_vote(cert, state, registered_credentials={delegator_cred})
-
-    def test_delegate_to_always_abstain(self):
-        """Delegating to AlwaysAbstain should succeed without DRep registration."""
-        delegator_cred = make_credential(2)
-        state = GovernanceState()
-        drep = DRep(drep_type=DRepType.ALWAYS_ABSTAIN)
-        cert = DelegVote(credential=delegator_cred, drep=drep)
-
-        new_state = process_deleg_vote(cert, state, registered_credentials={delegator_cred})
-        assert new_state.drep_delegations[delegator_cred].drep_type == DRepType.ALWAYS_ABSTAIN
-
-    def test_delegate_to_always_no_confidence(self):
-        """Delegating to AlwaysNoConfidence should succeed."""
-        delegator_cred = make_credential(2)
-        state = GovernanceState()
-        drep = DRep(drep_type=DRepType.ALWAYS_NO_CONFIDENCE)
-        cert = DelegVote(credential=delegator_cred, drep=drep)
-
-        new_state = process_deleg_vote(cert, state, registered_credentials={delegator_cred})
-        assert (
-            new_state.drep_delegations[delegator_cred].drep_type == DRepType.ALWAYS_NO_CONFIDENCE
-        )
-
-
-# ---------------------------------------------------------------------------
-# Certificate dispatch tests
-# ---------------------------------------------------------------------------
-
-
-class TestCertificateDispatch:
-    """Tests for process_conway_certificate dispatch."""
-
-    def test_dispatch_drep_registration(self):
-        """Should route DRepRegistration correctly."""
-        cred = make_credential(1)
-        cert = DRepRegistration(credential=cred, deposit=TEST_PARAMS.drep_deposit)
-        state = GovernanceState()
-        new_state = process_conway_certificate(cert, state, TEST_PARAMS)
-        assert cred in new_state.dreps
-
-    def test_dispatch_unknown_type_raises(self):
-        """Unrecognized certificate type should raise TypeError."""
-        with pytest.raises(TypeError, match="Unrecognized"):
-            process_conway_certificate("not_a_cert", GovernanceState(), TEST_PARAMS)  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------

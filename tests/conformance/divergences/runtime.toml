@@ -20,7 +20,8 @@
 # Topology file (m7.2.10a, VNODE-665): packages/vibe-cardano/tests/node/test_topology.py
 # against tests/conformance/vectors/node/topology/network_config.json. These
 # three refusals match Haskell's handler text (test_refusal_prefix_matches_haskell
-# passes); only aeson's syntax-error tail differs.
+# passes); only aeson's syntax-error tail differs. m7.2.10b checks the same
+# refusals through the entry point (test_main_refuses_the_recorded_refusals).
 
 [[divergence]]
 test_id = "packages/vibe-cardano/tests/node/test_topology.py::test_refusal_matches_haskell[syntax-truncated]"
@@ -42,3 +43,24 @@ finding = "VNODE-665"
 owner_branch = "m7.4.18-genesis-initial-state"
 raises = ["AssertionError"]
 note = "JSON syntax error text: aeson's attoparsec messages are not ported (gap 'Networking — topology file: aeson's JSON syntax error texts')"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/node/test_topology.py::test_main_refuses_the_recorded_refusals[syntax-truncated]"
+finding = "VNODE-665"
+owner_branch = "m7.4.18-genesis-initial-state"
+raises = ["AssertionError"]
+note = "the same refusal through the entry point (m7.2.10b): aeson's attoparsec messages are not ported (gap 'Networking — topology file: aeson's JSON syntax error texts')"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/node/test_topology.py::test_main_refuses_the_recorded_refusals[syntax-trailing-comma]"
+finding = "VNODE-665"
+owner_branch = "m7.4.18-genesis-initial-state"
+raises = ["AssertionError"]
+note = "the same refusal through the entry point (m7.2.10b): aeson's attoparsec messages are not ported (gap 'Networking — topology file: aeson's JSON syntax error texts')"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/node/test_topology.py::test_main_refuses_the_recorded_refusals[syntax-nan]"
+finding = "VNODE-665"
+owner_branch = "m7.4.18-genesis-initial-state"
+raises = ["AssertionError"]
+note = "the same refusal through the entry point (m7.2.10b): aeson's attoparsec messages are not ported (gap 'Networking — topology file: aeson's JSON syntax error texts')"

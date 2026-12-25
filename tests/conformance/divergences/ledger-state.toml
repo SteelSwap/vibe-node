@@ -136,340 +136,193 @@ note = "shelley pparams-update.json (encodePretty, JSON.hs:78-87): vibe has type
 # entries its PR turns into XPASS.
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryAccountsDeposits.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryAccountsDeposits (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryChainAccountState.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryChainAccountState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryCommitteeMembersState.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryCommitteeMembersState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryConstitution.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryConstitution (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryConstitutionHash.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryConstitutionHash (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryCurrentEpochNo.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryCurrentEpochNo (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryCurrentPParams.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryCurrentPParams (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryDRepDelegatees.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryDRepDelegatees (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryDRepDelegations.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryDRepDelegations (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryDRepStakeDistr.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryDRepStakeDistr (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryDRepState.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryDRepState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryFuturePParams.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryFuturePParams (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryGovState.cbor]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryGovState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryPoolParameters.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryPoolParameters (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryPoolState.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryPoolState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+owner_branch = "m7.1.4-ledger-core-types"
+raises = ["NotImplementedError"]
+note = "ledger-api conway queryGovState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): ConwayGovState holds committee credentials (decode_credential stub, m7.1.4); every other leaf decodes"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryProposals.cbor]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryProposals (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+owner_branch = "m7.1.9-certs-governance"
+raises = ["NotImplementedError"]
+note = "ledger-api conway queryProposals (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): GovActionState holds ProposalProcedures (decode_proposal_procedure stub, m7.1.9) and credential vote keys (decode_credential stub, m7.1.4)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryRatifyState.cbor]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryRatifyState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryRegisteredDRepStakeDistr.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryRegisteredDRepStakeDistr (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/querySPOStakeDistr.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway querySPOStakeDistr (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/querySetSnapshotStakePoolDistr.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway querySetSnapshotStakePoolDistr (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryStakePoolDefaultVote.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryStakePoolDefaultVote (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryStakePoolDelegsAndRewards.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryStakePoolDelegsAndRewards (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryStakePoolRelays.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryStakePoolRelays (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryStakeSnapshots.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["MissingCodecError"]
-note = "ledger-api conway queryStakeSnapshots (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+owner_branch = "m7.1.4-ledger-core-types"
+raises = ["NotImplementedError"]
+note = "ledger-api conway queryRatifyState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): EnactState holds credentials (decode_credential stub, m7.1.4) and enacted ProposalProcedures (decode_proposal_procedure stub, m7.1.9)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryAccountsDeposits.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryAccountsDeposits (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryAccountsDeposits (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryChainAccountState.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryChainAccountState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryChainAccountState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryCommitteeMembersState.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryCommitteeMembersState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryCommitteeMembersState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryConstitution.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryConstitution (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryConstitution (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryConstitutionHash.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryConstitutionHash (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryConstitutionHash (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryCurrentEpochNo.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryCurrentEpochNo (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryCurrentEpochNo (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryCurrentPParams.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryCurrentPParams (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryCurrentPParams (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryDRepDelegatees.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryDRepDelegatees (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryDRepDelegatees (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryDRepDelegations.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryDRepDelegations (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryDRepDelegations (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryDRepStakeDistr.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryDRepStakeDistr (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryDRepStakeDistr (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryDRepState.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryDRepState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryDRepState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryFuturePParams.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryFuturePParams (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryFuturePParams (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryGovState.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryGovState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryGovState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryPoolParameters.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryPoolParameters (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryPoolParameters (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryPoolState.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryPoolState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryPoolState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryProposals.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryProposals (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryProposals (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryRatifyState.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryRatifyState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryRatifyState (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryRegisteredDRepStakeDistr.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryRegisteredDRepStakeDistr (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryRegisteredDRepStakeDistr (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/querySPOStakeDistr.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway querySPOStakeDistr (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway querySPOStakeDistr (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/querySetSnapshotStakePoolDistr.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway querySetSnapshotStakePoolDistr (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway querySetSnapshotStakePoolDistr (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryStakePoolDefaultVote.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryStakePoolDefaultVote (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryStakePoolDefaultVote (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryStakePoolDelegsAndRewards.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryStakePoolDelegsAndRewards (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryStakePoolDelegsAndRewards (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryStakePoolRelays.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryStakePoolRelays (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryStakePoolRelays (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryStakeSnapshots.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.20-api-state-query"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "ledger-api conway queryStakeSnapshots (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result"
+note = "ledger-api conway queryStakeSnapshots (itGoldenToJSON, QuerySpec.hs:95-101): no vibe codec for the cardano-ledger-api query result; S8a owns the ToJSON goldens (Elder, 2026-12-25)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/dijkstra/cbor/queryAccountsDeposits.cbor]"
@@ -806,3 +659,43 @@ finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
 raises = ["MissingCodecError"]
 note = "ledger-api dijkstra queryStakeSnapshots (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
+
+# --- m7.4.20 state queries: the in-package goldens built from the Examples.hs states.
+# The query answers equal the examples; encoding a GovActionState needs the proposals'
+# return addresses (serialise_account_address stub, m7.1.4), and decoding the
+# governance results needs the m7.1.4 and m7.1.9 leaf decoders.
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/api/test_state_query.py::test_query_proposals"
+finding = "EVID-5"
+owner_branch = "m7.1.4-ledger-core-types"
+raises = ["NotImplementedError"]
+note = "queryProposals golden from the Examples.hs proposals: the ProposalProcedure return address needs serialise_account_address (m7.1.4)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/api/test_state_query.py::test_query_ratify_state"
+finding = "EVID-5"
+owner_branch = "m7.1.4-ledger-core-types"
+raises = ["NotImplementedError"]
+note = "queryRatifyState golden: the enacted GovActionState's return address needs serialise_account_address (m7.1.4)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/api/test_state_query.py::test_query_result_decode_reencode[queryGovState]"
+finding = "EVID-5"
+owner_branch = "m7.1.4-ledger-core-types"
+raises = ["NotImplementedError"]
+note = "ConwayGovState holds committee credentials (decode_credential stub, m7.1.4)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/api/test_state_query.py::test_query_result_decode_reencode[queryProposals]"
+finding = "EVID-5"
+owner_branch = "m7.1.9-certs-governance"
+raises = ["NotImplementedError"]
+note = "GovActionState holds ProposalProcedures (decode_proposal_procedure stub, m7.1.9) and credential vote keys (decode_credential stub, m7.1.4)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/api/test_state_query.py::test_query_result_decode_reencode[queryRatifyState]"
+finding = "EVID-5"
+owner_branch = "m7.1.4-ledger-core-types"
+raises = ["NotImplementedError"]
+note = "EnactState holds credentials (decode_credential stub, m7.1.4) and enacted ProposalProcedures (decode_proposal_procedure stub, m7.1.9)"

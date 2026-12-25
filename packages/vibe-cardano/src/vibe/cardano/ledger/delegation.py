@@ -1,8 +1,8 @@
 """Delegation state tracking — certs, pools, and stake distribution evolution.
 
 This module provides the high-level interface for tracking delegation state
-across the chain. It wraps the per-certificate processing from
-shelley_delegation.py and adds:
+across the chain. It builds on the ``DelegationState`` of shelley_delegation.py and
+adds:
 
 1. Block-level certificate extraction and application
 2. Per-pool stake distribution computation from delegations + UTxO balances
@@ -149,8 +149,9 @@ def apply_block_certs(
     ``applyTx`` over all transactions, with each ``applyTx`` folding
     ``shelleyDelegsTransition`` over the certificate list.
 
-    Unlike the strict shelley_delegation.process_certificate which raises
-    on validation errors, this function is lenient during sync — we log
+    Unlike the ported DELEG and POOL rules (eras/conway/rules/deleg.py,
+    eras/shelley/rules/pool.py), which report predicate failures, this
+    function is lenient during sync — we log
     errors but continue processing. During sync from a trusted source
     (Mithril snapshot or Haskell peer), blocks have already been validated.
 
@@ -193,8 +194,8 @@ def _apply_cert_lenient(
     means we skip precondition checks that would fail during replay
     (e.g., checking if a pool is already registered).
 
-    For strict validation during our own block production, use
-    ``shelley_delegation.process_certificate`` instead.
+    The ported DELEG and POOL rules (eras/conway/rules/deleg.py,
+    eras/shelley/rules/pool.py) judge certificates; M7.4.26 replaces this path.
 
     Args:
         state: Current delegation state.

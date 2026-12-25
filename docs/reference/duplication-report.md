@@ -146,11 +146,14 @@ These modules are not yet wired into production code but have their own tests an
 
 | File | Purpose |
 |------|---------|
-| `node/resource_limits.py` | FD/memory limit enforcement (M6.5/M6.6) |
 | `node/logging_config.py` | Structured JSON logging (M6.5/M6.6) |
-| `node/metrics.py` | Prometheus-style metrics (M6.5/M6.6) |
 | `serialization/eval_pycardano.py` | Standalone evaluation/testing tool |
 | `plutus/context.py` | Plutus ScriptContext building (Plutus evaluation) |
+
+Two former rows are gone (M7.2.11b): `node/resource_limits.py` (FD and memory limit
+monitors and a VolatileDB pruner, never imported by the node) was deleted, and
+`node/metrics.py` is now started by the run shell when the configuration's root
+`TraceOptions` name a `PrometheusSimple` backend, as cardano-node starts its endpoint.
 
 ### Era Enum Redundancy (resolved by M7.3.2)
 

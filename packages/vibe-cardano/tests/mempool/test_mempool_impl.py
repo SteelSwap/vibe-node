@@ -398,24 +398,37 @@ def test_production_add_blocks_until_the_size_changes() -> None:
     assert h.snapshot_ids()[-1] == eleventh.simple_gen_tx_id
 
 
+def _hold(fifo: FifoMVar) -> tuple[threading.Thread, threading.Event]:
+    """Hold ``fifo`` in a thread until the returned event is set."""
+    held = threading.Event()
+    release = threading.Event()
+
+    def holder() -> None:
+        fifo.with_mvar(lambda: (held.set(), release.wait(10)))
+
+    t = threading.Thread(target=holder)
+    t.start()
+    held.wait(5)
+    return t, release
+
+
 def test_fifo_serves_in_arrival_order() -> None:
     """The FIFO ``MVar ()`` serves waiters in arrival order (Update.hs:82-91)."""
     fifo = FifoMVar()
     order: list[int] = []
-    fifo.__enter__()
+    holder, release = _hold(fifo)
     threads = []
     for i in range(5):
 
         def run(i: int = i) -> None:
-            with fifo:
-                order.append(i)
+            fifo.with_mvar(lambda: order.append(i))
 
         t = threading.Thread(target=run)
         t.start()
         threads.append(t)
         _wait(lambda n=i + 1: len(fifo._state.value[1]) == n)  # noqa: SLF001
-    fifo.__exit__(None, None, None)
-    for t in threads:
+    release.set()
+    for t in [holder, *threads]:
         t.join(5)
     assert order == [0, 1, 2, 3, 4]
 
@@ -423,17 +436,16 @@ def test_fifo_serves_in_arrival_order() -> None:
 def test_cancelled_fifo_waiter_leaves_the_queue() -> None:
     """A waiter interrupted by an asynchronous exception does not hold up the FIFO (``withMVar`` is a bracket)."""
     fifo = FifoMVar()
-    fifo.__enter__()
+    holder, release = _hold(fifo)
 
     def waiter() -> None:
-        with fifo:
-            pass
+        fifo.with_mvar(lambda: None)
 
     with_async(waiter, lambda _t: _wait(lambda: len(fifo._state.value[1]) == 1))  # noqa: SLF001
     assert fifo._state.value == (True, ())  # noqa: SLF001
-    fifo.__exit__(None, None, None)
-    with fifo:
-        pass
+    release.set()
+    holder.join(5)
+    assert fifo.with_mvar(lambda: "free") == "free"
 
 
 def test_local_client_overtakes_queued_remote_adds() -> None:

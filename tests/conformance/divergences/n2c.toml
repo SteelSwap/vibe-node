@@ -44,71 +44,57 @@ note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMoni
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Allegra]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
-raises = ["MissingCodecError"]
-note = "cardano/n2c/ApplyTxErr allegra: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
+raises = ["NotImplementedError"]
+note = "cardano/n2c/ApplyTxErr allegra: the m7.8.10a HFC ApplyTxErr codec reads the [[2, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Alonzo]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
-raises = ["MissingCodecError"]
-note = "cardano/n2c/ApplyTxErr alonzo: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
+raises = ["NotImplementedError"]
+note = "cardano/n2c/ApplyTxErr alonzo: the m7.8.10a HFC ApplyTxErr codec reads the [[4, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Babbage]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
-raises = ["MissingCodecError"]
-note = "cardano/n2c/ApplyTxErr babbage: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
+raises = ["NotImplementedError"]
+note = "cardano/n2c/ApplyTxErr babbage: the m7.8.10a HFC ApplyTxErr codec reads the [[5, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Conway]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
-raises = ["MissingCodecError"]
-note = "cardano/n2c/ApplyTxErr conway: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
+raises = ["NotImplementedError"]
+note = "cardano/n2c/ApplyTxErr conway: the m7.8.10a HFC ApplyTxErr codec reads the [[6, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Dijkstra]"
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
-raises = ["MissingCodecError"]
-note = "cardano/n2c/ApplyTxErr Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
+raises = ["UnsupportedEra"]
+note = "cardano/n2c/ApplyTxErr Dijkstra: the m7.8.10a HFC ApplyTxErr codec raises UnsupportedEra for era index 7 (Haskell enables the era at CardanoNodeToClientVersion19); the era is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Mary]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
-raises = ["MissingCodecError"]
-note = "cardano/n2c/ApplyTxErr mary: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
+raises = ["NotImplementedError"]
+note = "cardano/n2c/ApplyTxErr mary: the m7.8.10a HFC ApplyTxErr codec reads the [[3, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Shelley]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
-raises = ["MissingCodecError"]
-note = "cardano/n2c/ApplyTxErr shelley: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_WrongEraByron]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["MissingCodecError"]
-note = "cardano/n2c/ApplyTxErr WrongEraByron: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_WrongEraShelley]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["MissingCodecError"]
-note = "cardano/n2c/ApplyTxErr WrongEraShelley: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
+raises = ["NotImplementedError"]
+note = "cardano/n2c/ApplyTxErr shelley: the m7.8.10a HFC ApplyTxErr codec reads the [[1, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/LedgerConfig]"
 finding = "N2C-07"
 owner_branch = "m7.8.12-lsq-server-forker"
 raises = ["MissingCodecError"]
-note = "cardano/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result)"
+note = "cardano/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result). Held off by m7.8.12b: the Byron PerEraLedgerConfig encoder is DEFER-LOW (M7.4.27), so answer_query raises UnsupportedQuery for DebugLedgerConfig and the connection closes (gap entry: LocalStateQuery fails closed)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Dijkstra_GetAllLedgerPeerSnapshot]"
@@ -731,7 +717,7 @@ test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/Q
 finding = "N2C-07"
 owner_branch = "m7.8.12-lsq-server-forker"
 raises = ["MissingCodecError"]
-note = "shelley/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result)"
+note = "shelley/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result). Held off by m7.8.12b, which answers DebugLedgerConfig with UnsupportedQuery: the Cardano result also needs the Byron encoder (DEFER-LOW, M7.4.27)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_EmptyPParams]"

@@ -6,7 +6,8 @@ to connect to, where to listen, what keys to sign with, and who to talk to.
 Haskell references:
     - Ouroboros.Consensus.Node (NodeArgs)
     - Ouroboros.Consensus.Config (TopLevelConfig)
-    - Cardano.Node.Configuration.Topology (NetworkTopology, NodeAddress)
+    - Cardano.Node.Configuration.TopologyP2P (readTopologyFileOrError's
+      NetworkTopology, kept as ``NodeConfig.topology``)
 
 Spec references:
     - Ouroboros network spec, Chapter 2 -- "Connection Manager"
@@ -23,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from vibe.cardano.crypto.kes import KesSecretKey
     from vibe.cardano.node.protocol.shelley import ShelleyLeaderCredentials
+    from vibe.cardano.node.topology import NetworkTopology
     from vibe.cardano.protocol.praos.header import OCert
 
 
@@ -110,7 +112,8 @@ class NodeConfig:
         socket_path: Unix socket path for N2C clients (e.g. cardano-cli).
             None means no N2C listener.
         pool_keys: Pool operator keys. None means relay-only mode.
-        peers: List of outbound peer addresses.
+        peers: The outbound peers: the topology's local and public roots and
+            bootstrap peers (``vibe.cardano.node.__main__.topology_peers``).
         db_path: Path to the node's data directory (chaindb, ledger, etc.).
         shelley_genesis_hash: blake2b-256 of the Shelley genesis file bytes,
             checked against ``ShelleyGenesisHash``; the initial Praos nonce
@@ -125,6 +128,13 @@ class NodeConfig:
         peer_sharing: the ``PeerSharing`` setting offered in every N2N
             handshake (``ncPeerSharing``; when config.json sets none it is
             enabled unless block-producer keys are configured, POM.hs).
+        topology: the ``NetworkTopology`` ``readTopologyFileOrError`` returned
+            (Run.hs:366-370), with the valencies, trustable flags, ledger-peer
+            setting and snapshot path the peer-selection and diffusion
+            modules read; ``None`` only in tests that build a config by hand.
+        trace_config: the tracing settings the metrics use
+            (:class:`vibe.cardano.node.trace_config.TraceConfig`); ``None``
+            means none (no metrics endpoint).
     """
 
     network_magic: int
@@ -146,6 +156,8 @@ class NodeConfig:
     cardano_protocol_params: Any = None
     protocol_info: Any = None
     peer_sharing: bool = True
+    topology: NetworkTopology | None = None
+    trace_config: Any = None
 
     @property
     def is_block_producer(self) -> bool:

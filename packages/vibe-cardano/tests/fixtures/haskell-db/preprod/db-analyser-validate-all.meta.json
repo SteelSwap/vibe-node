@@ -1,0 +1,5 @@
+{
+  "image": "vibe-node/haskell-oracle:11.2.4",
+  "image_id": "sha256:66690566d32fb64989f0a1747fa7db48222e9764daf6ff72b5bab7bd3a3c5496",
+  "command": "db-analyser --db <case> --config <preprod config.json> --show-slot-block-no --db-validation validate-all-blocks --verbose"
+}

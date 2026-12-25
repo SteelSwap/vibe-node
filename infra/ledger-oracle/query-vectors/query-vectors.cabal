@@ -1,0 +1,34 @@
+cabal-version: 3.0
+name: query-vectors
+version: 0.1.0.0
+synopsis: Runs Haskell's ledger state queries on fixed NewEpochStates (cardano-node 11.2.4)
+description:
+  Decodes Conway NewEpochStates and query arguments with the ledger's own
+  DecCBOR, runs cardano-ledger-api 1.15.0.0's Cardano.Ledger.Api.State.Query
+  functions and cardano-ledger-shelley 1.20.0.1's PoolRank.percentile' on
+  them, and prints each answer's EncCBOR. A test oracle for vibe-node, not
+  node code. See ../README.md, "State-query vectors".
+
+license: AGPL-3.0-only
+author: vibe-node contributors
+build-type: Simple
+
+executable query-vectors
+  hs-source-dirs: app
+  main-is: Main.hs
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -Wno-deprecations -threaded -rtsopts "-with-rtsopts=-N1"
+  -- Versions are pinned by ../cabal.project.freeze (query-vectors.project
+  -- imports it), not here. Every package is one ledger-oracle already links.
+  build-depends:
+    base,
+    base16-bytestring,
+    bytestring,
+    cardano-ledger-api,
+    cardano-ledger-binary,
+    cardano-ledger-conway,
+    cardano-ledger-core,
+    cardano-ledger-shelley,
+    cardano-slotting,
+    cardano-strict-containers,
+    time,

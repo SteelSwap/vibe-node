@@ -8,14 +8,16 @@
   over the mock ImmutableDB and VolatileDB (``initIteratorEnv``, :396-439:
   ``simpleChunkInfo 10``, one block per VolatileDB file); here they run over
   vibe's real ImmutableDB and VolatileDB with the same geometry, storing the
-  ported storage ``TestBlock`` (:mod:`.testblock`). ``runIterator``'s
+  ported storage ``TestBlock`` (:mod:`vibe.cardano.testing.chain_db_test_block`). ``runIterator``'s
   ``consume`` (:378-390) is :func:`_consume`.
 * The other tests cover the remaining branches of ``newIterator`` and
   ``implIteratorNext`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Iterator.hs:239-830).
   Haskell has no unit case for them (its model-based ChainDB test covers them);
   the expected results here are the outcomes the code and its comments in
-  ``Impl/Iterator.hs`` state, cited per test, so they are code-derived, not
-  Haskell-checked. The ChainDB model traces that would check them are deferred.
+  ``Impl/Iterator.hs`` state, cited per test, so they are code-derived. Since
+  m7.6.5c Haskell's ChainDB model traces check most of them as well
+  (``tests/conformance/storage/test_chaindb_iterator_traces.py``, whose
+  docstring names the two branches the traces cannot check).
 * ``test_haskell_written_*`` stream Haskell-written preview blocks (the
   ImmutableDB chunks and the VolatileDB ``blocks-6.dat`` that m7.2.4 and
   m7.2.5 already use) and require the exact block bytes, read independently
@@ -70,12 +72,7 @@ from vibe.cardano.storage.volatile_db.cardano_codec import CardanoVolatileCodec
 from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs
 from vibe.cardano.storage.volatile_db.impl import open_db as open_volatile_db
 from vibe.cardano.storage.volatile_db.types import mk_blocks_per_file
-from vibe.cardano.testing.fakes.fs import SimHasFS
-
-from ..immutable_db.haskell_db import entries_of, fixture_bytes
-from ..immutable_db.imm_db import open_fixture_db
-from ..volatile_db import fixture as vol_fixture
-from .testblock import (
+from vibe.cardano.testing.chain_db_test_block import (
     ImmTestBlockCodec,
     TestBlock,
     TestBody,
@@ -86,6 +83,11 @@ from .testblock import (
     mk_next_block,
     test_block_is_valid,
 )
+from vibe.cardano.testing.fakes.fs import SimHasFS
+
+from ..immutable_db.haskell_db import entries_of, fixture_bytes
+from ..immutable_db.imm_db import open_fixture_db
+from ..volatile_db import fixture as vol_fixture
 
 GET_BLOCK = BlockComponent.GET_BLOCK
 

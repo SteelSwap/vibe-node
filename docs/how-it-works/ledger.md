@@ -25,6 +25,29 @@ When a transaction arrives, the ledger runs it through a gauntlet of checks:
 
 The ledger also handles staking operations (delegation, pool registration), governance actions (votes, proposals), and protocol parameter updates — each with their own set of rules.
 
+Staking certificates go through two of those rules, ported from the Haskell node. **DELEG**
+covers stake keys:
+
+- It registers a key, and the deposit must equal the current key deposit.
+- It unregisters a key. The key must have a zero reward balance, and the refund must equal the deposit the key actually paid.
+- It delegates a key's stake to a registered pool, its vote to a registered DRep (or "always abstain" / "always no confidence"), or both.
+- It can do a registration and a delegation in one certificate.
+
+**POOL** covers stake pools:
+
+- It registers a pool. The cost must be at least the minimum, the reward account must be on the right network, and the metadata hash must be at most 32 bytes. From protocol version 11, the VRF key must not belong to another pool.
+- It re-registers a pool. The new parameters wait for the next epoch, and a pending retirement is cancelled.
+- It schedules a retirement for an epoch after the current one and at most `eMax` epochs ahead.
+
+Every failure is reported exactly as the Haskell node reports it, in the same order and with
+the same bytes. The Haskell ledger also keeps, for each pool and each DRep, the set of
+accounts that delegate to it, and DELEG updates those sets one member at a time, as Haskell
+does. When the sets live on disk, a delegation therefore writes one row, not a whole set.
+201 certificate cases, at protocol versions 9, 10 and 11, give the same verdicts,
+state and error bytes as the Haskell node's ledger. These rules are not yet on the node's
+live path. The certificate dispatch and DRep certificates (M7.4.11) and the live
+certificate path (M7.4.26) come next.
+
 Governance votes are weighed by stake: a DRep's vote counts as much ADA as is delegated
 to it. Adding that up for every stake account at once would make one block slow at the
 epoch boundary, so the Haskell node, and vibe-node with it, spreads the work over the

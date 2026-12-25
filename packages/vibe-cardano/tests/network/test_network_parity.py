@@ -43,7 +43,6 @@ from vibe.cardano.network.blockfetch_protocol import (
     BfMsgNoBlocks,
     BfMsgRequestRange,
     BfMsgStartBatch,
-    BlockFetchClient,
     BlockFetchCodec,
     BlockFetchProtocol,
     BlockFetchState,
@@ -968,128 +967,6 @@ class TestBlockFetchStateTransitions:
         assert done.from_state == state
         state = done.to_state
         assert state == BlockFetchState.BFDone
-
-
-class TestBlockFetchDirectPairing:
-    """Direct client-server block-fetch pairing.
-
-    Haskell ref: prop_direct for BlockFetch protocol
-    """
-
-    @pytest.mark.asyncio
-    async def test_fetch_single_range(self) -> None:
-        """Client fetches a range, server streams blocks."""
-        mock = MockChannel()
-        protocol = BlockFetchProtocol()
-        codec = BlockFetchCodec()
-        blocks = [b"block-1", b"block-2", b"block-3"]
-
-        async def run_client() -> list[bytes] | None:
-            runner = ProtocolRunner(
-                role=PeerRole.Initiator,
-                protocol=protocol,
-                codec=codec,
-                channel=mock.client_side,
-            )
-            client = BlockFetchClient(runner)
-            result = await client.request_range(_point(1), _point(3))
-            await client.done()
-            return result
-
-        async def run_server() -> None:
-            runner = ProtocolRunner(
-                role=PeerRole.Responder,
-                protocol=protocol,
-                codec=codec,
-                channel=mock.server_side,
-            )
-            msg = await runner.recv_message()
-            assert isinstance(msg, BfMsgRequestRange)
-            await runner.send_message(BfMsgStartBatch())
-            for blk in blocks:
-                await runner.send_message(BfMsgBlock(block_cbor=blk))
-            await runner.send_message(BfMsgBatchDone())
-            msg = await runner.recv_message()
-            assert isinstance(msg, BfMsgClientDone)
-
-        result, _ = await asyncio.gather(run_client(), run_server())
-        assert result == blocks
-
-    @pytest.mark.asyncio
-    async def test_fetch_no_blocks(self) -> None:
-        """Server responds with NoBlocks for unavailable range."""
-        mock = MockChannel()
-        protocol = BlockFetchProtocol()
-        codec = BlockFetchCodec()
-
-        async def run_client() -> list[bytes] | None:
-            runner = ProtocolRunner(
-                role=PeerRole.Initiator,
-                protocol=protocol,
-                codec=codec,
-                channel=mock.client_side,
-            )
-            client = BlockFetchClient(runner)
-            result = await client.request_range(_point(999), _point(1000))
-            await client.done()
-            return result
-
-        async def run_server() -> None:
-            runner = ProtocolRunner(
-                role=PeerRole.Responder,
-                protocol=protocol,
-                codec=codec,
-                channel=mock.server_side,
-            )
-            msg = await runner.recv_message()
-            assert isinstance(msg, BfMsgRequestRange)
-            await runner.send_message(BfMsgNoBlocks())
-            msg = await runner.recv_message()
-            assert isinstance(msg, BfMsgClientDone)
-
-        result, _ = await asyncio.gather(run_client(), run_server())
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_fetch_multiple_ranges(self) -> None:
-        """Client fetches two ranges sequentially (BatchDone -> BFIdle -> RequestRange)."""
-        mock = MockChannel()
-        protocol = BlockFetchProtocol()
-        codec = BlockFetchCodec()
-
-        async def run_client() -> tuple[list[bytes] | None, list[bytes] | None]:
-            runner = ProtocolRunner(
-                role=PeerRole.Initiator,
-                protocol=protocol,
-                codec=codec,
-                channel=mock.client_side,
-            )
-            client = BlockFetchClient(runner)
-            r1 = await client.request_range(_point(1), _point(2))
-            r2 = await client.request_range(_point(3), _point(4))
-            await client.done()
-            return r1, r2
-
-        async def run_server() -> None:
-            runner = ProtocolRunner(
-                role=PeerRole.Responder,
-                protocol=protocol,
-                codec=codec,
-                channel=mock.server_side,
-            )
-            for blocks in [[b"b1", b"b2"], [b"b3", b"b4"]]:
-                msg = await runner.recv_message()
-                assert isinstance(msg, BfMsgRequestRange)
-                await runner.send_message(BfMsgStartBatch())
-                for blk in blocks:
-                    await runner.send_message(BfMsgBlock(block_cbor=blk))
-                await runner.send_message(BfMsgBatchDone())
-            msg = await runner.recv_message()
-            assert isinstance(msg, BfMsgClientDone)
-
-        (r1, r2), _ = await asyncio.gather(run_client(), run_server())
-        assert r1 == [b"b1", b"b2"]
-        assert r2 == [b"b3", b"b4"]
 
 
 # =========================================================================

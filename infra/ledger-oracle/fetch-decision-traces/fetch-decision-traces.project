@@ -1,0 +1,13 @@
+-- Build plan of the fetch-decision exporter (fetch-decision-traces/,
+-- ../README.md "Fetch-decision traces", m7.7.10). Its Dockerfile copies this
+-- file next to the oracle's cabal.project and freeze file in /oracle, so the
+-- imports below resolve there. Every package the oracle links resolves to
+-- the same version and flags, so the exporter links the same
+-- ouroboros-network 2.1.1.0 and ouroboros-consensus 5.5.0.0 builds as
+-- ledger-oracle.
+--
+--   cabal build exe:fetch-decision-traces --project-file=fetch-decision-traces.project
+import: cabal.project
+import: cabal.project.freeze
+
+packages: fetch-decision-traces

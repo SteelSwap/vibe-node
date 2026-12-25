@@ -338,8 +338,9 @@ and the block and header codecs of `Byron.Ledger.Serialisation` and `Byron.Node.
 codecs (`decodeDiskDepIx`, `decodeDiskDep`, the `GenDepPair`) and the N2N block and header
 codecs. Every decoder takes a `ByronCodecConfig(epoch_slots)` (`CodecConfig ByronBlock`).
 `register_byron_codecs(cfg)` installs the decoders for disk tags 0 and 1 and the Byron
-header in the HFC's strict codecs (`serialization.cardano_block`); the node does that with
-its Byron genesis's epoch size in part b, so until then the node still refuses Byron blocks.
+header in the HFC's strict codecs (`serialization.cardano_block`); `run_node` does that once at
+boot with its Byron genesis's epoch size (`kEpochSlots`, M7.2.13b), and registers the same
+config with the storage adapter (`storage.cardano_disk.register_byron_codec_config`).
 The ledger-side decoders are `vibe.cardano.ledger.eras.byron.chain` (`Cardano.Chain.Block`,
 `.Common`, `.Delegation`, `.Slotting`, `.Ssc`, `.Update`, `.UTxO`).
 

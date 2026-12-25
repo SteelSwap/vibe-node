@@ -257,8 +257,6 @@ PYCARDANO_LEGACY: dict[str, str] = {
     "tests/unit/test_babbage_audit.py": "m7.4.21",
     "tests/unit/test_byron_rules.py": "m7.4.27",
     "tests/unit/test_byron_types.py": "m7.4.27",
-    # deleg-pool deletes it (ledger-rules brief, module 10).
-    "tests/unit/test_shelley_delegation.py": "m7.4.10",
     "tests/unit/test_shelley_pool_lifecycle.py": "m7.4.21",
     "tests/unit/test_shelley_rules.py": "m7.4.21",
     "tests/unit/test_shelley_witness_gaps.py": "m7.4.21",
