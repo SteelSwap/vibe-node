@@ -3248,7 +3248,9 @@ rule (closing EPOCH-04, EPOCH-12 and EPOCH-13). Line numbers are at cardano-ledg
 | Conway `NewEpoch.hs:133-188` (`newEpochTransition`), the `STS` instance `:89-131` | `eras.conway.rules.new_epoch.new_epoch_transition`, `NEWEPOCH` | m7.4.23a. `eNo /= succ eL` (`:161`): one `pulseDRepPulsingState`, then `predictFuturePParams` (`:162-166`). Otherwise `nesRu`: `SNothing` gives `es0`, `Complete` gives `update_rewards`, `Pulsing` raises `m7.4.15b-rupd-pulser` (`:168-174`); then EPOCH (`:175`) and the result record. An untyped gov state raises `m7.4.3-conway-gov-types`. `initialRules` (`:119-129`) not ported. |
 | Conway `NewEpoch.hs:198-212` (`updateRewards`) | `eras.conway.rules.new_epoch.update_rewards` | m7.4.23a. `fst (applyRUpdFiltered ru es)`; the `assert` (compiled out of release builds) and the reward events are not state. |
 | Shelley `IncrementalStake.hs:95-128` (`applyRUpdFiltered`), `:130-143` (`FilteredRewards`), `:154-169` (`filterAllRewards'`) | `eras.shelley.incremental_stake.apply_r_upd_filtered`, `FilteredRewards`, `filter_all_rewards` | m7.4.23a. Treasury `+ deltaT + frTotalUnregistered`, reserves `+ deltaR`, fees `+ deltaF` (`Integer` `Coin`s), registered balances `+ aggregateCompactRewards` (`Word64`, one `with_delta`), `esNonMyopic` replaced; the protocol version from the previous pparams of any era (`ppProtocolVersionL`, `Core/PParams.hs:495-497`). |
-| Conway `Epoch.hs:248-376` (`epochTransition`), the `STS` instance `:146-181`, events `:112-126`, `Embed` `:378-421` | `eras.conway.rules.epoch.epoch_transition`, `epoch_transition_rule`, `EPOCH`, `SnapEvent`, `PoolReapEvent`, `GovInfoEvent`, `EpochBoundaryRatifyState` | m7.4.23a. Haskell's step order; `mkConwayCertState` (`Conway/State/CertState.hs:86-89`) is `ConwayCertState(v, p, d)`. The HARDFORK gate (`:371-375`) is checked first (`hard_fork_pending`, raises `m7.4.23b-hardfork`; [gap entry](../../specs/gaps/ledger.md#ledger-epoch-checks-for-a-hard-fork-before-snap-not-after-the-parameter-rotation)). Store-backed accounts: one `bulk_section`. |
+| Conway `Epoch.hs:248-376` (`epochTransition`), the `STS` instance `:146-181`, events `:112-126`, `Embed` `:378-421` | `eras.conway.rules.epoch.epoch_transition`, `epoch_transition_rule`, `EPOCH`, `SnapEvent`, `PoolReapEvent`, `GovInfoEvent`, `EpochBoundaryRatifyState` | m7.4.23a. Haskell's step order; `mkConwayCertState` (`Conway/State/CertState.hs:86-89`) is `ConwayCertState(v, p, d)`. HARDFORK (`:371-375`) runs at Haskell's place, after the rotation and before `setFreshDRepPulsingState`, when the new `cur` and `prev` versions differ (m7.4.23b; `HardForkEvent`). Store-backed accounts: one `bulk_section`. |
+| Conway `HardFork.hs:66-118` (`hardforkTransition`, `updateDRepDelegations`, `oldPopulateVRFKeyHashes`), the `STS` instance `:53-64`, `ConwayHardForkEvent` `:47-49` | `eras.conway.rules.hard_fork.hardfork_transition`, `HARDFORK`, `update_drep_delegations`, `old_populate_vrf_key_hashes`, `ConwayHardForkEvent` | m7.4.23b. Selected by `eras.conway.era.hard_fork_state_update` (major 10, 11, else `id`). The DRep sets rebuilt from the accounts, a delegation to an unregistered DRep cleared; store-backed sets updated as deltas. The VRF counts added on top of the existing ones, future parameters counted even when equal (bug-compatible). |
+| `CertState.hs:501-511` (`addVRFKeyHashOccurrence`) | `core.state.cert_state.add_vrf_key_hash_occurrence` | m7.4.23b. `Map.insertWith`, saturating at `maxBound :: Word64`. |
 | Conway `Epoch.hs:183-197` (`returnProposalDeposits`) | `eras.conway.rules.epoch.return_proposal_deposits` | m7.4.23a. `foldr'` in descending `GovActionId` order; a registered return account gets the deposit (`Word64`), otherwise it is unclaimed. |
 | Conway `Epoch.hs:201-205` (`updateNumDormantEpochs`) | `eras.conway.rules.epoch.update_num_dormant_epochs` | m7.4.23a. `succ` unless some proposal left has `e <= gasExpiresAfter`. |
 | Conway `Epoch.hs:213-246` (`applyEnactedWithdrawals`) | `eras.conway.rules.epoch.apply_enacted_withdrawals` | m7.4.23a. Registered credentials only; treasury minus their `Word64` sum; the enact state's withdrawals cleared and treasury 0. |
@@ -3416,8 +3418,8 @@ walk-through, with the step diagram, is in
   lazy field is (State/Governance.hs:90-102). `set_fresh_drep_pulsing_state` now ends
   with `predict_future_pparams`, as `setFreshDRepPulsingState` does (Governance.hs:496-497).
 
-Three choices are vibe's, none observable in the result: the HARDFORK check runs before
-SNAP ([gap entry](../../specs/gaps/ledger.md#ledger-epoch-checks-for-a-hard-fork-before-snap-not-after-the-parameter-rotation));
+Two choices are vibe's, none observable in the result (a third, checking for a hard
+fork before SNAP, went with M7.4.23b, which runs HARDFORK at Haskell's place):
 store-backed accounts run the whole rule in one `StateStore.bulk_section`; and the gov
 state must be the typed `ConwayGovState` (an undecoded or store-held one raises
 `m7.4.3-conway-gov-types` before any work). Nothing on the node's live accept/reject
@@ -3476,8 +3478,55 @@ path calls this code before checkpoint C2.
   the devnet genesis, TICK solidifies the prediction before NEWEPOCH runs
   (Tick.hs:149-156), so the oracle shows only the identity branch.
 * Out of this part's scope: a `Pulsing` `nesRu` (M7.4.15b, VNODE-692), RATIFY and ENACT
-  with proposals (M7.4.17), HARDFORK (M7.4.23b) and TICK's order around NEWEPOCH
-  (M7.4.24). Each raises its owner's `NotImplementedError` today.
+  with proposals (M7.4.17) and TICK's order around NEWEPOCH (M7.4.24). Each raises its
+  owner's `NotImplementedError` today. HARDFORK is M7.4.23b's (next section).
+
+### Conway HARDFORK (m7.4.23b)
+
+`eras.conway.rules.hard_fork` ports `Cardano.Ledger.Conway.Rules.HardFork` (HardFork.hs:47-118)
+and EPOCH runs it where Haskell does (Epoch.hs:371-375): after the parameter rotation,
+signalled with the new `cur` protocol version when it differs from the new `prev`, and
+before `setFreshDRepPulsingState`, which reads the DRep delegations it rebuilds. The
+4.23a pre-check (`hard_fork_pending`, `NotImplementedError("m7.4.23b-hardfork")`) and its
+gap entry are gone.
+
+* Major 10, `updateDRepDelegations` (:80-103): every DRep's `drepDelegs` rebuilt from the
+  accounts; an account delegating to an unregistered DRep credential has its DRep
+  delegation cleared (`Map.updateLookupWithKey` finds nothing); `AlwaysAbstain` and
+  `AlwaysNoConfidence` kept. On the store the changed DReps' sets are `with_delta`s of
+  their old ones and the maps one `copy` + delta each, so nothing is rewritten whole.
+* Major 11, `oldPopulateVRFKeyHashes` (:105-118): one occurrence per registered pool
+  and per future pool parameters, added to the counts already in `psVRFKeyHashes`
+  (`addVRFKeyHashOccurrence`, saturating). Bug-compatible on purpose: nothing is reset,
+  and a future VRF key hash equal to the current one is counted again. At the EPOCH
+  call POOLREAP has already promoted the future parameters, so only the existing counts
+  make a difference there; a minor bump (11.0 -> 11.1) doubles every count, which the
+  11.2.4 oracle confirms.
+* Anything else is `id`, Dijkstra's major 12 included: the Conway rule does nothing, and
+  the hard fork combinator's `Translate` into Dijkstra fails loudly
+  (`consensus.hardfork.cardano.can_hard_fork`).
+
+**Checked.** `packages/vibe-cardano/tests/ledger/eras/conway/test_hard_fork.py` (21) and
+the updated HARDFORK tests in `conway/test_epoch_rule.py` (51 in all):
+
+* Unit tests for each update (dangling, inconsistent and predefined delegations; existing
+  counts, equal future VRF, `Word64` saturation), the version switch (9, 10.0, 10.3,
+  11.0, 11.1, 12), the event and its EPOCH wrapper, the order inside EPOCH (HARDFORK after
+  the rotation, before the fresh pulser), and the store path against memory.
+* Haskell's `HardForkSpec.hs`, transcribed at the boundary: "VRF Keyhashes get populated
+  at v11 HardFork" (:28-52) and the boundary steps of "Retiring a stake pool with a
+  duplicate VRF Keyhash after v11 HardFork" (:54-82). Their certificates and the
+  `HardForkInitiation` vote are the POOL rule's and RATIFY's (M7.4.17), so the PState
+  they leave is written directly.
+* The 11.2.4 ledger oracle (pinned image `sha256:04ad95cf...`): four edited `chain-e1`
+  boundaries (`vibe.tools.oracle.hardfork_vectors`, mutations `hf10`, `hf10-minor`,
+  `hf11`, `hf11-minor` in `epoch_boundary_mutations`), frozen in
+  `tests/conformance/vectors/ledger/epoch-boundary-hardfork/`. vibe's EPOCH gives
+  Haskell's whole cert state byte for byte, and its pots, snapshots and rotated versions,
+  in memory and on the store. The genesis gov state stands in for the undecoded one,
+  carrying the vector's own `cur`, `prev` and `future` parameters. Two mutations of
+  `hard_fork.py` (no reset of the DRep sets; starting the VRF counts from empty) each
+  fail the oracle tests.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

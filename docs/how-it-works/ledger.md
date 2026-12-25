@@ -188,7 +188,7 @@ flowchart TD
         E7 --> E8["8. Dormant-epoch counter;<br/>hot keys kept for committee members only"]
         E8 --> E9["9. Donations and unclaimed deposits<br/>to the treasury"]
         E9 --> E10["10. Recompute the deposit pot;<br/>clear the donations"]
-        E10 --> E11["11. HARDFORK if the protocol version changed<br/>(M7.4.23b)"]
+        E10 --> E11["11. HARDFORK if the protocol version changed:<br/>v10 rebuilds DRep delegations, v11 counts VRF keys"]
         E11 --> E12["12. Start a fresh DRep pulser,<br/>then predictFuturePParams (lazy)"]
     end
     E12 --> PD["nesPd = the previous mark's pool distribution<br/>(what consensus reads this epoch)"]
@@ -227,6 +227,18 @@ flowchart TD
   prediction is reset. The donations of the epoch move to the treasury, and the
   deposit pot is recomputed from what is owed (stake, pool, DRep and proposal
   deposits).
+- **HARDFORK** runs when the rotation changed the protocol version, and only then.
+  Entering version 10 (the end of the bootstrap phase) rebuilds every DRep's list of
+  delegators from the accounts: an account delegating to a DRep that is not registered
+  loses that delegation, and stale entries left by the bootstrap-phase delegation rule
+  are dropped. Entering version 11 records each pool's VRF key in the table that, from
+  then on, stops two pools from sharing one. Haskell 11.2.4 adds these counts on top
+  of whatever the table already holds and counts a pool's pending re-registration key
+  even when it is the same key, and vibe does exactly the same, rather than a
+  "corrected" count that would make a block or transaction verdict differ later. A
+  minor-version bump within 10 or 11 runs the step again. Any other version (the move
+  to the next era, Dijkstra, included) changes nothing here; crossing into Dijkstra
+  stops vibe loudly in the hard fork combinator instead.
 - **A fresh DRep pulser** starts over the new state, to be pulsed one slice of accounts
   per block during the epoch and finished at the next boundary.
 - **`nesPd`**, the pool distribution consensus uses for the leader check, is the pool
@@ -266,14 +278,18 @@ match Haskell's value for value and byte for byte, with no tolerance
 ([epoch-boundary vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/epoch-boundary)).
 The whole EPOCH rule reproduces Haskell's post-boundary state on the same nine
 boundaries, in memory and on the state store, except the governance state, whose
-comparison waits for its decoders. Haskell's own epoch-boundary tests are transcribed
-too.
+comparison waits for its decoders. Four more edited boundaries change the protocol
+version (9 to 10 and 10 to 10.1 over inconsistent DRep delegations, 10 to 11 and 11 to
+11.1 over existing VRF counts); there vibe's whole delegation and pool state equals
+Haskell's byte for byte, the double counting included
+([hard-fork vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/epoch-boundary-hardfork)).
+Haskell's own epoch-boundary and hard-fork tests are transcribed too.
 
-**What is not done yet.** NEWEPOCH, EPOCH and the reward payout are a library
-(M7.4.23a): nothing on the node's live accept/reject path calls them yet. Still to come
-are the pulsing reward update (M7.4.15b), RATIFY and ENACT with proposals (only the
-empty case is ported; M7.4.17), the HARDFORK rule (M7.4.23b) and TICK's own order
-around NEWEPOCH (M7.4.24).
+**What is not done yet.** NEWEPOCH, EPOCH, HARDFORK and the reward payout are a
+library (M7.4.23a and M7.4.23b): nothing on the node's live accept/reject path calls
+them yet. Still to come are the pulsing reward update (M7.4.15b), RATIFY and ENACT with
+proposals (only the empty case is ported; M7.4.17), so the governance vote that
+enacts a hard fork, and TICK's own order around NEWEPOCH (M7.4.24).
 
 ## Rules Belong to an Era
 

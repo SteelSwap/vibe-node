@@ -13,15 +13,13 @@ obligations; HARDFORK runs when the protocol version changed; and a fresh DRep p
 is started over the new state (``setFreshDRepPulsingState``, which ends with
 ``predictFuturePParams`` on its gov state).
 
-Three choices are vibe's, none of them observable in the result:
+HARDFORK (``rules.hard_fork``, M7.4.23b) runs where Haskell runs it: after the
+rotation, when the new ``cur`` and ``prev`` protocol versions differ (Epoch.hs:371-375),
+and before ``setFreshDRepPulsingState``, which reads the DRep delegations HARDFORK
+rebuilds at major 10.
 
-* **HARDFORK is checked first.** Haskell runs HARDFORK after the rotation when
-  ``cur.pv /= prev.pv`` (Epoch.hs:371-375): the new ``cur`` is ``nextEpochPParams
-  govState0`` and the new ``prev`` the old ``cur`` (:327-328), so the condition is
-  ``nextEpochPParams(gov0).pv /= gov0.cur.pv``, known before anything runs. HARDFORK
-  is M7.4.23b's; :func:`epoch_transition_rule` raises
-  ``NotImplementedError("m7.4.23b-hardfork")`` on it before any step runs, so no store
-  group (the new mark, the pulser's copies) is built and then orphaned.
+Two choices are vibe's, neither of them observable in the result:
+
 * **The store's bulk section.** When the accounts are store-backed (a
   ``SqliteStateMap``), the whole rule runs in one ``StateStore.bulk_section``: SNAP's
   mark and the fresh pulser's copies read the same account pages, so the WAL
@@ -69,6 +67,7 @@ from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
 )
 from vibe.cardano.ledger.eras.conway.governance.proposals import proposals_apply_enactment
 from vibe.cardano.ledger.eras.conway.governance.state import ConwayGovState
+from vibe.cardano.ledger.eras.conway.rules.hard_fork import HARDFORK
 from vibe.cardano.ledger.eras.conway.rules.ratify import ratify_transition
 from vibe.cardano.ledger.eras.conway.state.cert_state import ConwayCertState
 from vibe.cardano.ledger.eras.shelley.ledger_state import total_obligation
@@ -91,23 +90,18 @@ if TYPE_CHECKING:
 
 __all__ = [
     "EPOCH",
-    "HARDFORK_PENDING",
     "EpochBoundaryRatifyState",
     "GovInfoEvent",
+    "HardForkEvent",
     "PoolReapEvent",
     "SnapEvent",
     "apply_enacted_withdrawals",
     "epoch_transition",
     "epoch_transition_rule",
-    "hard_fork_pending",
     "return_proposal_deposits",
     "update_committee_state",
     "update_num_dormant_epochs",
 ]
-
-HARDFORK_PENDING = "m7.4.23b-hardfork"
-"""The ``NotImplementedError`` message of a boundary that changes the protocol version."""
-
 
 # ---------------------------------------------------------------------------
 # Events (ConwayEpochEvent, Epoch.hs:112-126)
@@ -133,6 +127,13 @@ class EpochBoundaryRatifyState:
     """``EpochBoundaryRatifyState (RatifyState era)``: the ratify state the boundary applied."""
 
     ratify_state: RatifyState
+
+
+@dataclass(frozen=True, slots=True)
+class HardForkEvent:
+    """``HardForkEvent (Event (EraRule "HARDFORK" era))``: HARDFORK's ``ConwayHardForkEvent``."""
+
+    event: Any
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,20 +254,6 @@ def update_committee_state(committee: Committee | None, cs: CommitteeState) -> C
     return CommitteeState({c: a for c, a in cs.cs_committee_creds.items() if c in members})
 
 
-def hard_fork_pending(gov_state: ConwayGovState) -> bool:
-    """Whether EPOCH would run HARDFORK: ``(nextEpochPParams gov).pv /= gov.cur.pv``.
-
-    After the rotation ``cur = nextEpochPParams govState0`` and ``prev = curPParams``
-    (Epoch.hs:327-328), so the gate ``curPv /= prevPv`` (:371-375) is this. The old
-    ``prev`` plays no part: the boundary after a hard fork, where ``prev.pv /= cur.pv``
-    and there is no definite update, does not run HARDFORK again. A
-    ``PotentialPParamsUpdate`` is not forced (``nextEpochPParams`` reads only a
-    ``DefinitePParamsUpdate``).
-    """
-    new_pv = next_epoch_pparams(gov_state).cpp_protocol_version
-    return new_pv != gov_state.cur_pparams.cpp_protocol_version
-
-
 def _state_store(es: EpochState) -> Any:
     """The ``StateStore`` behind ``es``' accounts, or ``None`` for in-memory accounts."""
     from vibe.cardano.ledger.state_store.views import SqliteStateMap
@@ -286,16 +273,14 @@ def epoch_transition_rule(r: Rule) -> EpochState:
     """``epochTransition`` (Epoch.hs:248-376) as the transition rule of :class:`EPOCH`.
 
     Environment ``()``; state the epoch state after the reward update; signal the epoch
-    being entered; the ``Globals`` come from ``liftSTS``. The HARDFORK pre-check and the
-    store's ``bulk_section`` are described in the module docstring.
+    being entered; the ``Globals`` come from ``liftSTS``. The store's ``bulk_section`` is
+    described in the module docstring.
     """
     ctx = r.judgment_context()
     es0, e_no = ctx.state, ctx.signal
     gov0 = es0.es_l_state.ls_utxo_state.utxos_gov_state
     if not isinstance(gov0, ConwayGovState):
         raise TypeError(f"EPOCH needs a typed ConwayGovState, not {type(gov0).__name__}")
-    if hard_fork_pending(gov0):
-        raise NotImplementedError(HARDFORK_PENDING)
     store = _state_store(es0)
     if store is None:
         return _epoch_body(r, es0, e_no)
@@ -404,9 +389,13 @@ def _epoch_body(r: Rule, epoch_state0: EpochState, e_no: int) -> EpochState:
     )
     r.tell_event(EpochBoundaryRatifyState(ratify_state))
 
-    # :371-375: HARDFORK when ``cur.pv /= prev.pv``. That is ``hard_fork_pending``, which
-    # ``epoch_transition_rule`` raised on before the first step, so here it is ``pure``.
-    epoch_state2 = epoch_state1
+    # :371-375: HARDFORK, signalled with the new ``cur`` version, when it differs from
+    # the new ``prev`` (the old ``cur``); the old ``prev`` plays no part.
+    cur_pv = gov_state1.cgs_cur_pparams.cpp_protocol_version
+    if cur_pv != gov_state1.cgs_prev_pparams.cpp_protocol_version:
+        epoch_state2 = r.trans(HARDFORK, TRC((), epoch_state1, cur_pv))
+    else:
+        epoch_state2 = epoch_state1
 
     # :376: ``setFreshDRepPulsingState`` (Governance.hs:462-520), which ends with
     # ``predictFuturePParams`` on its gov state (:496-497).
@@ -422,10 +411,11 @@ class EPOCH(STS):
     Environment ``()``; state ``EpochState``; signal ``EpochNo``; ``PredicateFailure``
     is ``Void`` (EPOCH never fails); ``BaseM`` is ``ShelleyBase`` (pass the ``Globals``
     as ``base``); events, in emission order, :class:`SnapEvent`, :class:`PoolReapEvent`,
-    :class:`GovInfoEvent` and :class:`EpochBoundaryRatifyState`. The ``Embed`` instances
-    (Epoch.hs:378-398; RATIFY's and HARDFORK's :399-421): SNAP's and POOLREAP's
-    failures are ``Void`` (``wrapFailed = \\case {}``), their events are wrapped in
-    :class:`SnapEvent` and :class:`PoolReapEvent`.
+    :class:`GovInfoEvent`, :class:`EpochBoundaryRatifyState` and, on a protocol-version
+    change, :class:`HardForkEvent`. The ``Embed`` instances (Epoch.hs:378-398; RATIFY's
+    and HARDFORK's :399-421): SNAP's, POOLREAP's and HARDFORK's failures are ``Void``
+    (``wrapFailed = \\case {}`` / ``absurd``), their events are wrapped in
+    :class:`SnapEvent`, :class:`PoolReapEvent` and :class:`HardForkEvent`.
     """
 
     name = "EPOCH"
@@ -437,18 +427,20 @@ class EPOCH(STS):
 
     @classmethod
     def wrap_failed(cls, sub: type[STS], failure: Any) -> Any:
-        """``wrapFailed``: SNAP and POOLREAP have ``Void`` failures, so this never runs."""
-        if sub is SNAP or sub is POOLREAP:
+        """``wrapFailed``: SNAP, POOLREAP and HARDFORK have ``Void`` failures: never runs."""
+        if sub is SNAP or sub is POOLREAP or sub is HARDFORK:
             raise TypeError(f"{sub.name} never fails (Void): {failure!r}")
         return super().wrap_failed(sub, failure)
 
     @classmethod
     def wrap_event(cls, sub: type[STS], event: Any) -> Any:
-        """``wrapEvent``: ``SnapEvent`` and ``PoolReapEvent``."""
+        """``wrapEvent``: ``SnapEvent``, ``PoolReapEvent`` and ``HardForkEvent``."""
         if sub is SNAP:
             return SnapEvent(event)
         if sub is POOLREAP:
             return PoolReapEvent(event)
+        if sub is HARDFORK:
+            return HardForkEvent(event)
         return super().wrap_event(sub, event)
 
 
@@ -461,9 +453,8 @@ def epoch_transition(globals_: Globals, es1: EpochState, e_no: int) -> EpochStat
     ``applyEnactedWithdrawals``, ``proposalsApplyEnactment``, the gov-state rotation,
     ``returnProposalDeposits``, ``mkConwayCertState`` with the dormant-epoch and
     committee updates, donations and unclaimed deposits to the treasury, the recomputed
-    deposit pot, the HARDFORK gate (``cur.pv /= prev.pv``; a change raises
-    ``NotImplementedError("m7.4.23b-hardfork")``, checked first so no store group is
-    built for nothing) and ``setFreshDRepPulsingState`` with the empty-signal RATIFY
+    deposit pot, HARDFORK when ``cur.pv /= prev.pv`` (``rules.hard_fork``) and
+    ``setFreshDRepPulsingState`` with the empty-signal RATIFY
     (``rules.ratify.ratify_transition``), which ends with ``predictFuturePParams``. Store-backed
     accounts run it all in one ``StateStore.bulk_section``. The input is not modified.
 

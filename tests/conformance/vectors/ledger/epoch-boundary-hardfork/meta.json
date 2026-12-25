@@ -1,0 +1,64 @@
+{
+  "oracle": {
+    "image_id": "sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85",
+    "target": "cardano-node 11.2.4"
+  },
+  "cases": [
+    {
+      "name": "chain-e1-hf10",
+      "fixture": "epoch-boundary/chain",
+      "epoch": 1,
+      "tip_slot": 873,
+      "snapshot": "873_db-analyser",
+      "tick_slot": 1000,
+      "mutation": "hf10",
+      "sha256": {
+        "pre.nes.cbor": "9fcdacb47682639fcd449179df0a9a8db064512dde85bf1b6258cc45af23edd6",
+        "post.nes.cbor": "eec5fd80da60d840b7c25691550c28a9ea8f568d5ae3212b10b2e456d3135a4c",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "chain-e1-hf10-minor",
+      "fixture": "epoch-boundary/chain",
+      "epoch": 1,
+      "tip_slot": 873,
+      "snapshot": "873_db-analyser",
+      "tick_slot": 1000,
+      "mutation": "hf10-minor",
+      "sha256": {
+        "pre.nes.cbor": "633e901c6daf894fa1b6003c280508ab89c9f130c4b85e787b6f53a86a91170f",
+        "post.nes.cbor": "e8b1202df255da571b116164fda03ce48f358f43d5c218fdbee92f45d9c6a4f4",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "chain-e1-hf11",
+      "fixture": "epoch-boundary/chain",
+      "epoch": 1,
+      "tip_slot": 873,
+      "snapshot": "873_db-analyser",
+      "tick_slot": 1000,
+      "mutation": "hf11",
+      "sha256": {
+        "pre.nes.cbor": "9fc8b3c0be640ddd8f64f5f9b4a3420f34e1174ea196af9cde41bd7430b4f677",
+        "post.nes.cbor": "7c6f9d8bd217e08a39697ab3fd6daa723556af3a5de4849db111768234264fa4",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "chain-e1-hf11-minor",
+      "fixture": "epoch-boundary/chain",
+      "epoch": 1,
+      "tip_slot": 873,
+      "snapshot": "873_db-analyser",
+      "tick_slot": 1000,
+      "mutation": "hf11-minor",
+      "sha256": {
+        "pre.nes.cbor": "39aa7e1a6ee56c16e6826f1bfc64d0c22379084979eac7419442e4acf1a614c1",
+        "post.nes.cbor": "23fd6e4e20a6d15dabe5a6e51226cb0e0f9628c89bfebbe05057a406f7aeb45c",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    }
+  ]
+}

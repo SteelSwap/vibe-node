@@ -73,18 +73,18 @@ from vibe.cardano.ledger.eras.conway.governance.state import Committee
 from vibe.cardano.ledger.eras.conway.rules import epoch as epoch_mod
 from vibe.cardano.ledger.eras.conway.rules.epoch import (
     EPOCH,
-    HARDFORK_PENDING,
     EpochBoundaryRatifyState,
     GovInfoEvent,
+    HardForkEvent,
     PoolReapEvent,
     SnapEvent,
     apply_enacted_withdrawals,
     epoch_transition,
-    hard_fork_pending,
     return_proposal_deposits,
     update_committee_state,
     update_num_dormant_epochs,
 )
+from vibe.cardano.ledger.eras.conway.rules.hard_fork import ConwayHardForkEvent
 from vibe.cardano.ledger.eras.conway.rules.ratify import ratify_transition
 from vibe.cardano.ledger.eras.conway.state.vstate import DRepState, VState
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
@@ -580,26 +580,73 @@ def test_pparams_rotate_from_next_epoch_pparams_not_the_enact_state() -> None:
     assert (ens.ens_cur_pparams, ens.ens_prev_pparams) == (definite, cur)
 
 
-def test_a_protocol_version_change_raises_before_any_step(monkeypatch: Any) -> None:
-    """HARDFORK (Epoch.hs:371-375) is M7.4.23b's; the gate is checked first, so not even
-    SNAP runs.
+def _events(nes: Any, e: int = 1) -> tuple[Any, list[Any]]:
+    (es, failures), events = apply_sts_opts(EPOCH, OPTS, TRC((), nes.nes_es, e), globals_())
+    assert failures == ()
+    return es, events
+
+
+def test_a_protocol_version_change_runs_hardfork_after_the_rotation() -> None:
+    """HARDFORK (Epoch.hs:371-375) runs after every other step, with the new ``cur``
+    version as its signal, and its event comes last (``HardForkEvent``, :412-421). At
+    major ``cur + 1`` = 11 it adds the pool's VRF key hash to the count already there
+    (``oldPopulateVRFKeyHashes``): 1 -> 2. A minor-version change is a change too
+    (``ProtVer`` equality) and runs it again. Mutation guards: the gate on the old
+    ``prev``; HARDFORK before the rotation (its signal would be the old version).
     """
     nes = _world()
     cur = _gov(nes).cgs_cur_pparams
     pv = cur.cpp_protocol_version
-    bumped = dataclasses.replace(cur, cpp_protocol_version=ProtVer(pv.major + 1, 0))
-    nes = with_gov(nes, cgs_future_pparams=DefinitePParamsUpdate(bumped))
+    assert pv.major == 10
+    bumped = _pv_shifted(cur, 11)
+    es, events = _events(with_gov(nes, cgs_future_pparams=DefinitePParamsUpdate(bumped)))
+    assert [type(e) for e in events] == [
+        SnapEvent,
+        PoolReapEvent,
+        GovInfoEvent,
+        EpochBoundaryRatifyState,
+        HardForkEvent,
+    ]
+    assert events[-1].event == ConwayHardForkEvent(ProtVer(11, 0))
+    gov = _ls(es).ls_utxo_state.utxos_gov_state
+    assert (gov.cgs_cur_pparams, gov.cgs_prev_pparams) == (bumped, cur)
+    vrfs = _ls(es).ls_cert_state.pstate.ps_vrf_key_hashes
+    assert {k: v.un_non_zero for k, v in vrfs.items()} == {vrf(1): 2}
+    minor = _pv_shifted(cur, pv.major, pv.minor + 1)
+    es, events = _events(with_gov(nes, cgs_future_pparams=DefinitePParamsUpdate(minor)))
+    assert events[-1] == HardForkEvent(ConwayHardForkEvent(ProtVer(pv.major, pv.minor + 1)))
 
-    def no_snap(*_a: Any, **_k: Any) -> Any:
-        raise AssertionError("SNAP ran")
 
-    monkeypatch.setattr(epoch_mod.SNAP, "transition_rules", classmethod(lambda cls: (no_snap,)))
-    with pytest.raises(NotImplementedError, match=HARDFORK_PENDING):
-        run(nes, 1)
-    # A minor-version change is a change too (``ProtVer`` equality).
-    minor = dataclasses.replace(cur, cpp_protocol_version=ProtVer(pv.major, pv.minor + 1))
-    with pytest.raises(NotImplementedError, match=HARDFORK_PENDING):
-        run(with_gov(nes, cgs_future_pparams=DefinitePParamsUpdate(minor)), 1)
+def test_hardfork_runs_before_the_fresh_pulser_reads_the_drep_delegations() -> None:
+    """At major 10 HARDFORK rebuilds the DReps' delegator sets (``updateDRepDelegations``)
+    before ``setFreshDRepPulsingState`` (Epoch.hs:375-376), so the fresh pulser's copy
+    of the DRep states has them. 10 delegates to DRep 20, whose set is empty; 11
+    delegates to the unregistered DRep 21 and loses the delegation. Mutation guard:
+    HARDFORK after the fresh pulser.
+    """
+    from vibe.cardano.ledger.eras.conway.tx_cert import DRepKeyHash
+
+    d20 = DRepState(100, None, CompactCoin(DREP_DEPOSIT), frozenset())
+    nes = _world(
+        accounts={
+            cred(10): account(5, kh(1), KEY_DEPOSIT, DRepKeyHash(kh(20))),
+            cred(11): account(0, None, KEY_DEPOSIT, DRepKeyHash(kh(21))),
+        },
+        dreps={cred(20): d20},
+        deposited=2 * KEY_DEPOSIT + POOL_DEPOSIT + DREP_DEPOSIT,
+    )
+    cur = _gov(nes).cgs_cur_pparams
+    nes = with_gov(
+        nes,
+        cgs_cur_pparams=_pv_shifted(cur, 9),
+        cgs_future_pparams=DefinitePParamsUpdate(_pv_shifted(cur, 10)),
+    )
+    es, events = _events(nes)
+    assert events[-1] == HardForkEvent(ConwayHardForkEvent(ProtVer(10, 0)))
+    want = dataclasses.replace(d20, drep_delegs=frozenset({cred(10)}))
+    assert dict(_ls(es).ls_cert_state.vstate.vs_dreps) == {cred(20): want}
+    assert _accounts(es)[cred(11)].drep_delegation is None
+    assert dict(_pulser(es).dp_drep_state) == {cred(20): want}
 
 
 def test_unclaimed_deposits_reach_the_treasury_as_an_integer_sum() -> None:
@@ -629,7 +676,7 @@ def test_the_boundary_after_a_hard_fork_does_not_run_hardfork_again() -> None:
     """After the rotation ``cur = nextEpochPParams gov0`` and ``prev = cur gov0``
     (Epoch.hs:327-328), and the gate (:371-375) compares those two: the old ``prev``
     plays no part. With ``prev`` still at the pre-fork major and no definite update, the
-    boundary does not raise, and ``prev`` and ``cur`` both end at the old ``cur``.
+    boundary runs no HARDFORK, and ``prev`` and ``cur`` both end at the old ``cur``.
     Mutation guard: the gate comparing against the old ``prev``.
     """
     nes = _world()
@@ -640,8 +687,9 @@ def test_the_boundary_after_a_hard_fork_does_not_run_hardfork_again() -> None:
         cgs_prev_pparams=_pv_shifted(cur, pv.major - 1),
         cgs_future_pparams=PotentialPParamsUpdate(None),
     )
-    assert not hard_fork_pending(_gov(nes))
-    gov = _ls(run(nes, 1)).ls_utxo_state.utxos_gov_state
+    es, events = _events(nes)
+    assert not any(isinstance(e, HardForkEvent) for e in events)
+    gov = _ls(es).ls_utxo_state.utxos_gov_state
     assert gov.cgs_prev_pparams == cur and gov.cgs_cur_pparams == cur
 
 
@@ -659,8 +707,9 @@ def test_a_definite_update_keeping_the_version_does_not_run_hardfork() -> None:
         cgs_prev_pparams=_pv_shifted(cur, pv.major - 1),
         cgs_future_pparams=DefinitePParamsUpdate(definite),
     )
-    assert not hard_fork_pending(_gov(nes))
-    gov = _ls(run(nes, 1)).ls_utxo_state.utxos_gov_state
+    es, events = _events(nes)
+    assert not any(isinstance(e, HardForkEvent) for e in events)
+    gov = _ls(es).ls_utxo_state.utxos_gov_state
     assert gov.cgs_cur_pparams == definite and gov.cgs_prev_pparams == cur
 
 
@@ -897,32 +946,29 @@ def test_a_raise_inside_the_rule_releases_the_bulk_section(
         assert store._defer_release == 0
 
 
-def test_a_hard_fork_on_the_store_builds_nothing(
-    tmp_path: Path, monkeypatch: Any, bulk_spy: list[StateStore]
+def test_a_hard_fork_on_the_store_matches_memory(
+    tmp_path: Path, bulk_spy: list[StateStore]
 ) -> None:
+    """A version-changing boundary (major 10 -> 11) on the store runs inside the one bulk
+    section, and its pool state equals the in-memory run's.
+    """
     files = _files(_a_store_case())
-    built: list[str] = []
-    real = StateStore.building
 
-    def spy(self: StateStore, kind: str, *a: Any, **k: Any) -> Any:
-        built.append(kind)
-        return real(self, kind, *a, **k)
-
-    with StateStore.open(tmp_path) as store:
-        pre = _typed(nes_codec.decode_new_epoch_state(files["pre.nes.cbor"], CONWAY, store))
-        cur = _gov(pre).cgs_cur_pparams
+    def bump(nes: Any) -> Any:
+        cur = _gov(nes).cgs_cur_pparams
         pv = cur.cpp_protocol_version
-        bumped = dataclasses.replace(cur, cpp_protocol_version=ProtVer(pv.major + 1, 0))
-        pre = with_gov(pre, cgs_future_pparams=DefinitePParamsUpdate(bumped))
-        monkeypatch.setattr(StateStore, "building", spy)  # after the load's own builds
-        with pytest.raises(NotImplementedError, match=HARDFORK_PENDING):
-            epoch_transition(globals_(), pre.nes_es, pre.nes_el + 1)
-        assert bulk_spy == [] and built == []
-        assert store._defer_release == 0
-        # The control: without the bump the same boundary builds the mark and the
-        # pulser's copies, inside its one bulk section.
-        epoch_transition(globals_(), _typed(pre).nes_es, pre.nes_el + 1)
-        assert bulk_spy == [store] and "stake" in built and "drep_pulser" in built
+        return with_gov(
+            nes, cgs_future_pparams=DefinitePParamsUpdate(_pv_shifted(cur, pv.major + 1))
+        )
+
+    mem = bump(_typed(nes_codec.decode_new_epoch_state(files["pre.nes.cbor"], CONWAY)))
+    want = epoch_transition(globals_(), mem.nes_es, mem.nes_el + 1)
+    with StateStore.open(tmp_path) as store:
+        pre = bump(_typed(nes_codec.decode_new_epoch_state(files["pre.nes.cbor"], CONWAY, store)))
+        es = epoch_transition(globals_(), pre.nes_es, pre.nes_el + 1)
+        assert bulk_spy == [store] and store._defer_release == 0
+        assert _ls(es).ls_cert_state.pstate == _ls(want).ls_cert_state.pstate
+        assert _ls(es).ls_cert_state.pstate.ps_vrf_key_hashes  # populated at major 11
 
 
 def test_the_vectors_are_present_and_not_vacuous() -> None:
