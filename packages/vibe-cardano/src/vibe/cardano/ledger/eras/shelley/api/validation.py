@@ -18,7 +18,8 @@ vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway.hs:59-62).
 ``NewEpochState`` is S4b's type (m7.4.0b,
 ``vibe.cardano.ledger.eras.shelley.ledger_state``); the block is the
 serialization system's Conway block view (m7.1). Implementations: TICK in
-m7.4.24, BBODY/LEDGERS in m7.4.22; here the entry points are stubs.
+m7.4.24 (``apply_tick``, ``apply_tick_no_events``), BBODY/LEDGERS in m7.4.22 (the
+block entry points are still stubs).
 """
 
 from __future__ import annotations
@@ -131,13 +132,35 @@ def chain_checks(
 def apply_tick(
     events_policy: EventPolicy, globals_: Globals, nes: Any, slot: int
 ) -> tuple[Any, tuple[Any, ...]]:
-    """``applyTick``: TICK under ``ValidateNone``; returns ``(nes', events)`` (Validation.hs:55-86)."""
-    raise NotImplementedError("apply_tick lands in m7.4.24")
+    """``applyTick``: TICK under ``ValidateNone``; returns ``(nes', events)`` (Validation.hs:55-86).
+
+    ``ApplySTSOpts {asoAssertions = globalAssertionPolicy, asoValidation =
+    ValidateNone, asoEvents = eventsPolicy}`` and ``applySTSOptsResult @(EraRule
+    "TICK" era)`` with ``globals_`` as the reader; the result's state and events
+    (none under ``EVENT_POLICY_DISCARD``). TICK is
+    ``eras.shelley.rules.tick.TICK`` (Conway's ``EraRule "TICK"`` is Shelley's, with
+    Conway's NEWEPOCH). Raises ``NotImplementedError("m7.4.15b-rupd-pulser")`` inside
+    the reward-update window, where RUPD would start or step the reward pulser.
+    """
+    from vibe.cardano.ledger.eras.shelley.rules.tick import TICK
+    from vibe.cardano.ledger.small_steps import (
+        GLOBAL_ASSERTION_POLICY,
+        TRC,
+        VALIDATE_NONE,
+        ApplySTSOpts,
+        apply_sts_opts_result,
+    )
+
+    opts = ApplySTSOpts(GLOBAL_ASSERTION_POLICY, VALIDATE_NONE, events_policy)
+    res = apply_sts_opts_result(TICK, opts, TRC((), nes, slot), globals_)
+    return res.state, res.events
 
 
 def apply_tick_no_events(globals_: Globals, nes: Any, slot: int) -> Any:
-    """``applyTickNoEvents`` (Validation.hs:186-193)."""
-    raise NotImplementedError("apply_tick_no_events lands in m7.4.24")
+    """``applyTickNoEvents``: ``fst $ applyTick EPDiscard globals nes slot`` (Validation.hs:186-193)."""
+    from vibe.cardano.ledger.small_steps import EventPolicy
+
+    return apply_tick(EventPolicy.EVENT_POLICY_DISCARD, globals_, nes, slot)[0]
 
 
 def apply_block(

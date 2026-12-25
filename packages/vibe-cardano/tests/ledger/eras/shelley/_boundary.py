@@ -125,6 +125,50 @@ def _load(name: str) -> Any:
     return a.loads((ENV / name).read_bytes())
 
 
+def hfc_epoch_info(
+    env: Path, ledger_tip: int | None, transitions: Sequence[int], n_shelley_eras: int = 6
+) -> Any:
+    """The HFC ``EpochInfo`` a ledger state at ``ledger_tip`` sees, from a config directory.
+
+    ``summaryToEpochInfo (summarize tip shape transitions)`` (EpochInfo.hs:22-23,
+    Summary.hs:400-459): Byron's ``byronEraParams`` from ``byron-genesis.json`` (``k``
+    and ``slotDuration``), then ``n_shelley_eras`` eras of ``shelleyEraParams`` from
+    ``shelley-genesis.json``; the last known era ends one safe zone past the tip, so
+    a slot beyond that raises ``PastHorizonException`` as in Haskell.
+    """
+    import json
+    from types import SimpleNamespace
+
+    from vibe.cardano.consensus.byron.ledger import byron_era_params
+    from vibe.cardano.consensus.hardfork.history.epoch_info import summary_to_epoch_info
+    from vibe.cardano.consensus.hardfork.history.summary import Shape, Transitions, summarize
+    from vibe.cardano.consensus.shelley.ledger import shelley_era_params
+
+    byron = json.loads((env / "byron-genesis.json").read_text())
+    shelley = shelley_genesis_from_json(a.loads((env / "shelley-genesis.json").read_bytes()))
+    eras = (
+        byron_era_params(
+            SimpleNamespace(
+                k=byron["protocolConsts"]["k"],
+                slot_duration_ms=int(byron["blockVersionData"]["slotDuration"]),
+            )
+        ),
+        *(shelley_era_params(shelley, i) for i in range(1, n_shelley_eras + 1)),
+    )
+    summary = summarize(ledger_tip, Shape(eras), Transitions(tuple(transitions)))
+    return summary_to_epoch_info(summary)
+
+
+def devnet_globals(ledger_tip: int | None) -> Globals:
+    """:func:`globals_` with the devnet's HFC ``EpochInfo`` at ``ledger_tip``: every era
+    from epoch 0 (Byron's ends at slot 0), epochs of 500 slots, the horizon a safe zone
+    (300 slots) past the tip, rounded up to an epoch boundary.
+    """
+    return dataclasses.replace(
+        globals_(), epoch_info=hfc_epoch_info(ENV, ledger_tip, (0, 0, 0, 0, 0, 0))
+    )
+
+
 @functools.cache
 def globals_() -> Globals:
     """``mkShelleyGlobals`` of the devnet genesis (k = 5); the ``EpochInfo`` is unused."""

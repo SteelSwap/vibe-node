@@ -1,0 +1,122 @@
+{
+  "oracle": {
+    "image_id": "sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85",
+    "target": "cardano-node 11.2.4"
+  },
+  "cases": [
+    {
+      "name": "devnet-conway-t1350",
+      "fixture": "devnet-conway",
+      "snapshot": "1349_db-analyser",
+      "tip_slot": 1349,
+      "tick_slot": 1350,
+      "sha256": {
+        "pre.nes.cbor": "7fe4b00174f97f94594c2e3a155e3b9fe0b31681850bf7c2489cbf199f752f95",
+        "post.nes.cbor": "7fe4b00174f97f94594c2e3a155e3b9fe0b31681850bf7c2489cbf199f752f95",
+        "post.pd.cbor": "513a2e34b6206d5689293f7ee19a3204989a0f3f9bc18acef275c461308b0335"
+      }
+    },
+    {
+      "name": "devnet-conway-t1400",
+      "fixture": "devnet-conway",
+      "snapshot": "1349_db-analyser",
+      "tip_slot": 1349,
+      "tick_slot": 1400,
+      "sha256": {
+        "pre.nes.cbor": "7fe4b00174f97f94594c2e3a155e3b9fe0b31681850bf7c2489cbf199f752f95",
+        "post.nes.cbor": "7fe4b00174f97f94594c2e3a155e3b9fe0b31681850bf7c2489cbf199f752f95",
+        "post.pd.cbor": "513a2e34b6206d5689293f7ee19a3204989a0f3f9bc18acef275c461308b0335"
+      }
+    },
+    {
+      "name": "devnet-conway-t1900",
+      "fixture": "devnet-conway",
+      "snapshot": "1349_db-analyser",
+      "tip_slot": 1349,
+      "tick_slot": 1900,
+      "sha256": {
+        "pre.nes.cbor": "7fe4b00174f97f94594c2e3a155e3b9fe0b31681850bf7c2489cbf199f752f95",
+        "post.nes.cbor": "4c0b084f6a13987ac40fbcdbb123beb6746f1da28eb3c10456d412c4ab9e0fdf",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "chain-e1-potential-t874",
+      "fixture": "epoch-boundary/chain",
+      "snapshot": "873_db-analyser",
+      "tip_slot": 873,
+      "tick_slot": 874,
+      "mutation": "potential",
+      "sha256": {
+        "pre.nes.cbor": "73609c7f2e1e22d271853a1d489aa2b6557847003a3866f4b63648e735aaaced",
+        "post.nes.cbor": "31f6644f9d6d023016f5c4537f462911bd01cdecfc10284c24754bd090a4ceba",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "chain-e1-potential-t1000",
+      "fixture": "epoch-boundary/chain",
+      "snapshot": "873_db-analyser",
+      "tip_slot": 873,
+      "tick_slot": 1000,
+      "mutation": "potential",
+      "sha256": {
+        "pre.nes.cbor": "73609c7f2e1e22d271853a1d489aa2b6557847003a3866f4b63648e735aaaced",
+        "post.nes.cbor": "843a05119aec1b392f2b5a3a59627d632a94891fdeed7a53afa97eb8791fa16e",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "chain-e1-potential-none-t874",
+      "fixture": "epoch-boundary/chain",
+      "snapshot": "873_db-analyser",
+      "tip_slot": 873,
+      "tick_slot": 874,
+      "mutation": "potential-none",
+      "sha256": {
+        "pre.nes.cbor": "475f15b2978b4c6c12a4bddec32621161707f0984d3456f9096c640589eb48b1",
+        "post.nes.cbor": "58830c7f137ed685972afa9a4fdff32e75b79c82e659349948ebb6e05fa5b974",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "chain-e1-gendelegs-t880",
+      "fixture": "epoch-boundary/chain",
+      "snapshot": "873_db-analyser",
+      "tip_slot": 873,
+      "tick_slot": 880,
+      "mutation": "gendelegs",
+      "sha256": {
+        "pre.nes.cbor": "a8ed028e7541669ac12f6322c8278cb6c0ba227d6fba272c977c246678ad169d",
+        "post.nes.cbor": "d04f6ef7a0dfc1f8b1af3a12f39e91dbbfbd88d61a24f846a34f8cc87dd87709",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "chain-e1-gendelegs-t900",
+      "fixture": "epoch-boundary/chain",
+      "snapshot": "873_db-analyser",
+      "tip_slot": 873,
+      "tick_slot": 900,
+      "mutation": "gendelegs",
+      "sha256": {
+        "pre.nes.cbor": "a8ed028e7541669ac12f6322c8278cb6c0ba227d6fba272c977c246678ad169d",
+        "post.nes.cbor": "4d928a85a3dd1870f41ad877dbf2f366d5add3880783fa674ac91e0fe4dcc423",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "chain-e1-gendelegs-t1000",
+      "fixture": "epoch-boundary/chain",
+      "snapshot": "873_db-analyser",
+      "tip_slot": 873,
+      "tick_slot": 1000,
+      "mutation": "gendelegs",
+      "sha256": {
+        "pre.nes.cbor": "a8ed028e7541669ac12f6322c8278cb6c0ba227d6fba272c977c246678ad169d",
+        "post.nes.cbor": "254fbe2b795cc412b71ef03b630f19e7a56769d0afe6534cfd5a54c8d226c9f2",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    }
+  ]
+}

@@ -3251,6 +3251,12 @@ rule (closing EPOCH-04, EPOCH-12 and EPOCH-13). Line numbers are at cardano-ledg
 | Conway `Epoch.hs:248-376` (`epochTransition`), the `STS` instance `:146-181`, events `:112-126`, `Embed` `:378-421` | `eras.conway.rules.epoch.epoch_transition`, `epoch_transition_rule`, `EPOCH`, `SnapEvent`, `PoolReapEvent`, `GovInfoEvent`, `EpochBoundaryRatifyState` | m7.4.23a. Haskell's step order; `mkConwayCertState` (`Conway/State/CertState.hs:86-89`) is `ConwayCertState(v, p, d)`. HARDFORK (`:371-375`) runs at Haskell's place, after the rotation and before `setFreshDRepPulsingState`, when the new `cur` and `prev` versions differ (m7.4.23b; `HardForkEvent`). Store-backed accounts: one `bulk_section`. |
 | Conway `HardFork.hs:66-118` (`hardforkTransition`, `updateDRepDelegations`, `oldPopulateVRFKeyHashes`), the `STS` instance `:53-64`, `ConwayHardForkEvent` `:47-49` | `eras.conway.rules.hard_fork.hardfork_transition`, `HARDFORK`, `update_drep_delegations`, `old_populate_vrf_key_hashes`, `ConwayHardForkEvent` | m7.4.23b. Selected by `eras.conway.era.hard_fork_state_update` (major 10, 11, else `id`). The DRep sets rebuilt from the accounts, a delegation to an unregistered DRep cleared; store-backed sets updated as deltas. The VRF counts added on top of the existing ones, future parameters counted even when equal (bug-compatible). |
 | `CertState.hs:501-511` (`addVRFKeyHashOccurrence`) | `core.state.cert_state.add_vrf_key_hash_occurrence` | m7.4.23b. `Map.insertWith`, saturating at `maxBound :: Word64`. |
+| Shelley `Tick.hs:244-278` (`bheadTransition`), `:158-181` (`validatingTickTransition`), the `STS` instance `:85-109`, events `:66-68`, `Embed` `:280-297` | `eras.shelley.rules.tick.TICK`, `bhead_transition`, `validating_tick_transition`, `TickNewEpochEvent`, `TickRupdEvent` | m7.4.24. Solidify, NEWEPOCH with `epochInfoEpoch` of the slot, `adoptGenesisDelegs`, then RUPD with `RupdEnv bprev es` of the *input* state. The sub-rules are class attributes (`newepoch`, Conway's NEWEPOCH by default; `rupd`), so M7.4.15b plugs in the pulsing RUPD. Conway's `EraRule "TICK"` is this rule (`Conway/Era.hs:251`). |
+| Shelley `Tick.hs:111-139` (`adoptGenesisDelegs`), `:141-156` (`solidifyNextEpochPParams`) | `eras.shelley.rules.tick.adopt_genesis_delegs`, `solidify_next_epoch_pparams` | m7.4.24. Due means `s <= slot`; the latest slot per genesis key wins; `Map.union` keeps the old pairs of other keys. `solidifyFuturePParams` at `slot >= slotOfNoReturn`; `No`/`Definite` are fixed points. |
+| Shelley `Rupd.hs:65-152` (`RupdEnv`, `RupdEvent`, `determineRewardTiming`, `rupdTransition`) | `eras.shelley.rules.tick.RUPD`, `rupd_transition`, `determine_reward_timing` | m7.4.24, the branches without reward work: too early (`s <= first + 4k/f`) gives `SNothing` whatever was there; a `Complete` update is kept. Starting, pulsing or completing (`startStep`, `pulseStep`, `completeStep`) raises `NotImplementedError("m7.4.15b-rupd-pulser")`. |
+| `Slot.hs:63-64` (`*-`), `:102-114` (`getTheSlotOfNoReturn`) | `core.slot.slot_minus_duration`, `get_the_slot_of_no_return` | m7.4.24. `epochInfoFirst (succ e) *- 2 * stabilityWindow`, saturating at 0; through `Globals.epoch_info` only. |
+| Conway `Tickf.hs:20-66` (`TICKF`) | `eras.conway.rules.tickf.TICKF`, `tickf_transition` | m7.4.24. Solidify; at `succ nesEL` only `nesPd = ssStakeMarkPoolDistr` and `cur = nextEpochPParams`, `prev = cur`, `future = NoPParamsUpdate`; `nesEL` unchanged. |
+| `API/Forecast.hs:84-95` (`futureForecast`), `API/Validation.hs:55-86, 186-193` (`applyTick`, `applyTickNoEvents`) | `eras.shelley.api.forecast.future_forecast`, `eras.shelley.api.validation.apply_tick`, `apply_tick_no_events` | m7.4.24. `applySTS @TICKF` then `mkForecast`; TICK under `globalAssertionPolicy`, `ValidateNone` and the caller's event policy. `Globals.epoch_info` is typed as the `EpochInfo` protocol (`BaseTypes.hs:768-801`). |
 | Conway `Epoch.hs:183-197` (`returnProposalDeposits`) | `eras.conway.rules.epoch.return_proposal_deposits` | m7.4.23a. `foldr'` in descending `GovActionId` order; a registered return account gets the deposit (`Word64`), otherwise it is unclaimed. |
 | Conway `Epoch.hs:201-205` (`updateNumDormantEpochs`) | `eras.conway.rules.epoch.update_num_dormant_epochs` | m7.4.23a. `succ` unless some proposal left has `e <= gasExpiresAfter`. |
 | Conway `Epoch.hs:213-246` (`applyEnactedWithdrawals`) | `eras.conway.rules.epoch.apply_enacted_withdrawals` | m7.4.23a. Registered credentials only; treasury minus their `Word64` sum; the enact state's withdrawals cleared and treasury 0. |
@@ -3283,8 +3289,9 @@ more epoch, and in the go snapshot for two more. The Imp `SnapSpec` checks the s
 
 **Not wired.** Nothing on the live path calls these yet. The kernel's snapshot ring
 (`node/kernel.py`, `consensus/snap.py`) still runs until M7.8.18. The consensus readers
-of `nesPd` come with M7.3.11b, forecasting with M7.4.24, and the whole NEWEPOCH, ported
-as a library in M7.4.23a, joins the live path with TICK (M7.4.24). The legacy `consensus/epoch_boundary.py` keeps only `StakeSnapshot` for that
+of `nesPd` come with M7.3.11b. NEWEPOCH (M7.4.23a), TICK and the forecast (M7.4.24) are
+libraries; they join the live path through the Shelley ledger glue (M7.4.25) and the
+HFC ledger (M7.3.13). The legacy `consensus/epoch_boundary.py` keeps only `StakeSnapshot` for that
 ring. Its own boundary processing is deleted, along with its tests.
 
 **Verification.**
@@ -3477,9 +3484,9 @@ path calls this code before checkpoint C2.
 * The non-identity branch of `predictFuturePParams` is covered by unit tests only: on
   the devnet genesis, TICK solidifies the prediction before NEWEPOCH runs
   (Tick.hs:149-156), so the oracle shows only the identity branch.
-* Out of this part's scope: a `Pulsing` `nesRu` (M7.4.15b, VNODE-692), RATIFY and ENACT
-  with proposals (M7.4.17) and TICK's order around NEWEPOCH (M7.4.24). Each raises its
-  owner's `NotImplementedError` today. HARDFORK is M7.4.23b's (next section).
+* Out of this part's scope: a `Pulsing` `nesRu` (M7.4.15b, VNODE-692) and RATIFY and
+  ENACT with proposals (M7.4.17). Each raises its owner's `NotImplementedError` today.
+  HARDFORK is M7.4.23b's and TICK M7.4.24's (next sections).
 
 ### Conway HARDFORK (m7.4.23b)
 
@@ -3527,6 +3534,66 @@ the updated HARDFORK tests in `conway/test_epoch_rule.py` (51 in all):
   carrying the vector's own `cur`, `prev` and `future` parameters. Two mutations of
   `hard_fork.py` (no reset of the DRep sets; starting the VRF counts from empty) each
   fail the oracle tests.
+
+### TICK, TICKF and the forecast (m7.4.24)
+
+`eras.shelley.rules.tick` ports Shelley's TICK (Tick.hs:66-297) with RUPD's two
+branches that do no reward work (Rupd.hs:101-152); `eras.conway.rules.tickf` ports
+Conway's TICKF (Tickf.hs:20-66); `core.slot` ports `getTheSlotOfNoReturn` and `*-`
+(Slot.hs:63-114). `future_forecast`, `apply_tick` and `apply_tick_no_events` fill the
+contract stubs (closing EPOCH-03, EPOCH-15 and EPOCH-18).
+
+* **Order.** Solidify (two stability windows, `3k/f`, before the next epoch's first
+  slot, at 0 if that is before slot 0), NEWEPOCH with the slot's epoch, adopt the due
+  genesis delegations on NEWEPOCH's result, then RUPD. RUPD's environment is the
+  *input* state's `nesBprev` and `nesEs` (Tick.hs:260, :275), not NEWEPOCH's;
+  the unit test checks it with stand-in sub-rules.
+* **Epochs.** Every slot/epoch conversion goes through `Globals.epoch_info`, now typed
+  as the HFC `EpochInfo` protocol; `test_no_epoch_arithmetic.py` keeps `// epoch_length`
+  out of the ledger. On the devnet (epochs of 500, `3k/f = 300`) the point of no return
+  is before the epoch's first slot, so every tick solidifies. Past the summary's horizon
+  the `EpochInfo` raises `PastHorizonException`, as Haskell's tick does
+  (`epochInfoPure`).
+* **RUPD.** Too early (`s <= first + 4k/f`): `SNothing`, also over a `Complete` update.
+  After that a `Complete` update is kept, and anything else (start, pulse, complete)
+  raises `NotImplementedError("m7.4.15b-rupd-pulser")`. `TICK.rupd` is the plug-in
+  point for M7.4.15b.
+* **TICKF.** At `succ nesEL` the mark's `PoolDistr` becomes `nesPd` and the parameters
+  rotate; SNAP, POOLREAP, governance, HARDFORK, RUPD and the genesis delegations are
+  skipped, and `nesEL` is not advanced. Solidifying looks at the signal's epoch, so a
+  potential update that is not yet solid at that slot is dropped (Haskell's order; a
+  unit test pins it).
+* **Not wired.** No live call site. Consensus's `ledger_view_forecast_at` reaches
+  `future_forecast` only from `forecast_across_shelley`, which nothing on the running
+  node calls yet.
+
+**Checked.** `packages/vibe-cardano/tests/ledger/eras/shelley/test_tick_rule.py` (35)
+and `conway/test_tick_vectors.py` (29):
+
+* Unit tests: `*-` and the slot of no return on fixed, devnet and preprod `EpochInfo`s
+  (Byron epochs of 21600 slots, Shelley of 432000, the point of no return saturating
+  in the last Byron epoch), the horizon; `adoptGenesisDelegs` (nothing due, latest per
+  key, union); solidify before and at the point; `determineRewardTiming` and every RUPD
+  branch; TICK's order, environment and event wrapping with stand-in sub-rules; TICKF
+  inside the epoch, at the boundary, two epochs ahead, and with an unsolidified update.
+* The 11.2.4 ledger oracle (pinned image `sha256:04ad95cf...`), with the devnet's HFC
+  `EpochInfo` built from the genesis files (`summarize` at the state's tip, as the
+  oracle's is): nine ticks at chosen slots (`vibe.tools.oracle.tick_vectors`, frozen in
+  `tests/conformance/vectors/ledger/tick/`: inside the epoch, the last slot before the
+  reward window, across the boundary to the last too-early slot of the next epoch, and
+  the `potential`, `potential-none` and `gendelegs` mutations of `chain-e1`); the nine
+  epoch-boundary and four hard-fork boundaries through the whole TICK; and the frozen
+  `ledger-view-forecast` vectors: every future slot (`futureForecast`, directly and
+  through `ledger_view_forecast_at`) and the `protocolLedgerView` of Haskell's ticks at
+  1350/1359 and 1500 equal Haskell's, with 1499 raising M7.4.15b's error. A tick to
+  slot 2000 from the state at 1349 fails with `PastHorizon` in the oracle and in vibe.
+  Mutations (no adoption; earliest instead of latest delegation; no solidify) each fail
+  the oracle tests.
+* Compared: `nesEL`, both `BlocksMade`, `nesRu`, `nesPd` (value and bytes), the
+  snapshots, the pots, the whole cert state's bytes, the deposit pot, the fees and the
+  `cur`/`prev` parameters; `future` too except across a boundary, where it is EPOCH's
+  fresh prediction from the genesis stand-in's DRep pulser. NEWEPOCH's events are not
+  produced yet (it runs EPOCH as a function), so TICK's event list is empty.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

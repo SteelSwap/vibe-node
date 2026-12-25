@@ -53,6 +53,19 @@ new protocol version, so EPOCH runs HARDFORK (Conway Rules/HardFork.hs:66-118):
   dangling), and a stray count of 5 stays.
 * ``hf11-minor``: PV 11.0 -> 11.1 with every pool counted once: the counts double
   (bug-compatible, nothing is reset).
+
+The tick mutations (module m7.4.24, :data:`TICK_MUTATIONS`) give TICK's own steps
+something to do (Shelley Rules/Tick.hs:111-156); ``vibe.tools.oracle.tick_vectors``
+ticks them to slots inside the epoch and across the boundary:
+
+* ``potential``: ``futurePParams = PotentialPParamsUpdate (Just pp)`` with ``pp`` the
+  current parameters with ``maxBHSize`` one larger: past the point of no return TICK
+  solidifies it into a ``DefinitePParamsUpdate`` (and at the boundary EPOCH adopts it).
+* ``potential-none``: ``PotentialPParamsUpdate Nothing``, which solidifies into
+  ``NoPParamsUpdate``.
+* ``gendelegs``: four future genesis delegations, two for the same genesis key at slots
+  880 and 890, one at 950 and one at 1200: ``adoptGenesisDelegs`` adopts those at or
+  before the tick's slot, the latest per key.
 """
 
 from __future__ import annotations
@@ -65,7 +78,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-__all__ = ["HARDFORK_MUTATIONS", "MUTATIONS", "write_mutated_snapshot"]
+__all__ = ["HARDFORK_MUTATIONS", "MUTATIONS", "TICK_MUTATIONS", "write_mutated_snapshot"]
 
 _NEW_VRF = b"\x77" * 32
 _HF_VRF = b"\x88" * 32
@@ -394,6 +407,88 @@ HARDFORK_MUTATIONS: dict[str, Callable[[Any], Any]] = {
 }
 
 
+# -- tick mutations (m7.4.24) -------------------------------------------------------------
+
+
+def _gov_future(nes: Any, future: Callable[[Any], Any]) -> Any:
+    """``nes`` with its gov state's ``futurePParams`` set to ``future(curPParams)``."""
+    from vibe.cardano.binary.reader import CborReader
+    from vibe.cardano.ledger.core.state.governance import encode_future_pparams
+    from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY, UndecodedGovState
+
+    es = nes.nes_es
+    ls = es.es_l_state
+    us = ls.ls_utxo_state
+    gov = us.utxos_gov_state
+    if not isinstance(gov, UndecodedGovState):
+        raise TypeError(f"expected an undecoded gov state, not {type(gov).__name__}")
+    raw = gov.raw
+    r = CborReader(raw)
+    if r.decode_list_len() != 7:
+        raise ValueError("ConwayGovState is a record of 7 fields")
+    items = []
+    for _ in range(7):
+        start = r.offset()
+        r.skip_term()
+        items.append(raw[start : r.offset()])
+    if not r.at_end():
+        raise ValueError("trailing bytes after ConwayGovState")
+    pp = ConwayPParams.from_cbor(items[3], CONWAY.version)
+    items[5] = encode_future_pparams(future(pp), lambda p: p.to_cbor())
+    gov2 = UndecodedGovState(gov.owner, b"\x87" + b"".join(items))
+    us2 = dc.replace(us, utxos_gov_state=gov2)
+    return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_utxo_state=us2)))
+
+
+def _potential(nes: Any) -> Any:
+    from vibe.cardano.ledger.core.state.governance import PotentialPParamsUpdate
+
+    return _gov_future(
+        nes,
+        lambda pp: PotentialPParamsUpdate(
+            dc.replace(pp, cpp_max_b_h_size=pp.cpp_max_b_h_size + 1)
+        ),
+    )
+
+
+def _potential_none(nes: Any) -> Any:
+    from vibe.cardano.ledger.core.state.governance import PotentialPParamsUpdate
+
+    return _gov_future(nes, lambda _pp: PotentialPParamsUpdate(None))
+
+
+def _gendelegs(nes: Any) -> Any:
+    from vibe.cardano.ledger.core.keys import GenDelegPair, KeyHash, VRFVerKeyHash
+    from vibe.cardano.ledger.core.state.cert_state import FutureGenDeleg
+
+    es, ls, cs, _ps = _parts(nes)
+    ds = cs.dstate
+    g = sorted(ds.ds_gen_delegs.gen_delegs, key=bytes)
+    if len(g) != 3 or ds.ds_future_gen_delegs:
+        raise ValueError("expected chain-e1's three genesis keys and no future delegations")
+
+    def pair(n: int) -> Any:
+        return GenDelegPair(KeyHash(bytes([0xA0 + n]) * 28), VRFVerKeyHash(bytes([0xB0 + n]) * 32))
+
+    future = {
+        FutureGenDeleg(880, g[0]): pair(1),
+        FutureGenDeleg(890, g[0]): pair(2),
+        FutureGenDeleg(950, g[1]): pair(3),
+        FutureGenDeleg(1200, g[2]): pair(4),
+    }
+    ds2 = dc.replace(ds, ds_future_gen_delegs=future)
+    cs2 = dc.replace(cs, conway_cert_d_state=ds2)
+    return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_cert_state=cs2)))
+
+
+TICK_MUTATIONS: dict[str, Callable[[Any], Any]] = {
+    "potential": _potential,
+    "potential-none": _potential_none,
+    "gendelegs": _gendelegs,
+}
+
+
 def write_mutated_snapshot(src: Path, dst: Path, mutation: str) -> Path:
     """``src``'s snapshot with its current ``NewEpochState`` edited by ``mutation``.
 
@@ -412,7 +507,7 @@ def write_mutated_snapshot(src: Path, dst: Path, mutation: str) -> Path:
         raise ValueError(f"{src}: the state file does not round-trip")
     cur = st.ledger_state.current
     sls = cur.current_state
-    edit = {**MUTATIONS, **HARDFORK_MUTATIONS}[mutation]
+    edit = {**MUTATIONS, **HARDFORK_MUTATIONS, **TICK_MUTATIONS}[mutation]
     sls2 = dc.replace(sls, shelley_ledger_state=edit(sls.shelley_ledger_state))
     ledger = dc.replace(st.ledger_state, current=dc.replace(cur, current_state=sls2))
     new = encode_snapshot_state(dc.replace(st, ledger_state=ledger))

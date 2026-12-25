@@ -170,7 +170,20 @@ the next epoch will use. Then it runs **NEWEPOCH** with the epoch of the block's
 NEWEPOCH does the boundary work only when that epoch is the one right after the last
 epoch it saw. At every other tick it does one small step of the DRep pulser (the DRep
 stake count that is spread over the epoch) and renews its prediction of the next
-parameters.
+parameters. After NEWEPOCH, TICK adopts the genesis delegations whose slot has come
+(the latest one per genesis key), and last it runs **RUPD**, the reward-update step.
+RUPD waits until the randomness stabilisation window (4k/f slots) of the epoch has
+passed, then spreads the reward calculation over the remaining blocks of the epoch.
+
+"Two stability windows before the end of the epoch" is the *point of no return*:
+the first slot of the next epoch less 2 × 3k/f slots, never below slot 0. The epoch
+of a slot, and the first slot of an epoch, always come from the hard fork
+combinator's era history (`EpochInfo`), never from dividing by one epoch length: on
+preprod and mainnet the Byron epochs are a different size from the Shelley ones. On
+a devnet with short epochs two stability windows can reach back before the start of
+the epoch, so there every slot is past the point of no return. A tick further ahead
+than the era history knows fails, in vibe as in Haskell, with a "past the horizon"
+error.
 
 ```mermaid
 flowchart TD
@@ -192,6 +205,11 @@ flowchart TD
         E11 --> E12["12. Start a fresh DRep pulser,<br/>then predictFuturePParams (lazy)"]
     end
     E12 --> PD["nesPd = the previous mark's pool distribution<br/>(what consensus reads this epoch)"]
+    PD --> AG["Adopt the genesis delegations that are due"]
+    NB --> AG
+    AG --> RP{"RUPD: past the first 4k/f slots of the epoch?"}
+    RP -- "no" --> RN["No reward update yet"]
+    RP -- "yes" --> RW["Start or step the reward calculation<br/>(the reward pulser, M7.4.15b)"]
 ```
 
 - **The reward update** (`updateRewards`, `applyRUpdFiltered`) is the one the reward
@@ -285,11 +303,33 @@ Haskell's byte for byte, the double counting included
 ([hard-fork vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/epoch-boundary-hardfork)).
 Haskell's own epoch-boundary and hard-fork tests are transcribed too.
 
-**What is not done yet.** NEWEPOCH, EPOCH, HARDFORK and the reward payout are a
-library (M7.4.23a and M7.4.23b): nothing on the node's live accept/reject path calls
-them yet. Still to come are the pulsing reward update (M7.4.15b), RATIFY and ENACT with
-proposals (only the empty case is ported; M7.4.17), so the governance vote that
-enacts a hard fork, and TICK's own order around NEWEPOCH (M7.4.24).
+TICK as a whole is checked on all of those boundaries and on nine more ticks the
+11.2.4 ledger made at chosen slots: inside an epoch, at the last slot before the
+reward window, across a boundary deep into the next epoch, and on edited states where
+a pending parameter update is solidified (to new parameters, or to none) and where
+four future genesis delegations, two for one key, come due at three different slots
+([tick vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/tick)).
+A tick two epochs ahead of the devnet state at slot 1349 fails in Haskell's ledger
+with "past the horizon", and in vibe's too.
+
+**Forecasting the ledger view (TICKF).** To check the headers of blocks that are
+ahead of its ledger, consensus needs the pool distribution and the protocol
+parameters at a later slot. TICKF is a reduced tick for that: it solidifies the
+parameters at the point of no return, and at the next epoch's boundary it only
+installs the mark's pool distribution as `nesPd` and rotates the parameters. It skips
+SNAP, POOLREAP, governance, HARDFORK, the reward update and the genesis delegations,
+because the ledger view reads none of their results. A block that relied on a wrong
+forecast would still fail in TICK when it is applied. vibe's forecast of the devnet
+ledger view at every slot of the recorded range, before and after the boundary,
+equals the Haskell node's `ledgerViewForecastAt`.
+
+**What is not done yet.** TICK, TICKF, NEWEPOCH, EPOCH, HARDFORK and the reward payout
+are a library (M7.4.23a, M7.4.23b and M7.4.24): nothing on the node's live
+accept/reject path calls them yet. Still to come are the pulsing reward update
+(M7.4.15b; inside the reward window TICK stops with an explicit "not implemented"
+error), RATIFY and ENACT with proposals (only the empty case is ported; M7.4.17), so
+the governance vote that enacts a hard fork, and the forecast out of Byron and the
+TPraos eras (M7.3.18).
 
 ## Rules Belong to an Era
 
