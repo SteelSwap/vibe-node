@@ -543,3 +543,86 @@ def test_vibe_encoding_validates(
     overrides = cardano_overrides(cddl.spec_text(spec))
     v = cddl.check(spec, data, rule, overrides)
     assert v.valid, f"{data.hex()} is not {rule}: {v.message[:1500]}"
+
+
+# ---------------------------------------------------------------------------
+# m7.8.10a: the LocalTxSubmission server's own messages
+# ---------------------------------------------------------------------------
+
+
+def _lts_server_frames() -> list[bytes]:
+    """Run the m7.8.10a server peer and return every frame it writes.
+
+    The codec is the CDDL suite's instantiation (opaque ``any`` txs, an
+    ``Int`` reject; Codec/CDDL.hs in ouroboros-network protocols/tests-lib),
+    the server the network library's example (``localTxSubmissionServer p``,
+    LocalTxSubmission/Examples.hs:45-59): odd tx bytes accepted, even ones
+    rejected with a negative and a positive reason.
+    """
+    import asyncio
+
+    from vibe.cardano.network.node_to_client.local_tx_submission import server as lts_server
+    from vibe.core.protocols.runner import ChannelReader
+
+    def read_term(d: object) -> bytes:
+        _, raw = d.with_slice(lambda d_: d_.skip_term())  # type: ignore[attr-defined]
+        return bytes(raw)
+
+    codec = lts_codec.codec_local_tx_submission(_raw, read_term, _int, lambda d: d.decode_int())
+    reasons = {b"\x02": -5, b"\x04": 1 << 40}
+
+    def p(tx: bytes) -> object:
+        return lts.SubmitFail(reasons[tx]) if tx in reasons else lts.SubmitSuccess()
+
+    def server() -> object:
+        async def recv(tx: bytes) -> tuple[object, object]:
+            return p(tx), server()
+
+        return lts_server.LocalTxSubmissionServer(recv_msg_submit_tx=recv, recv_msg_done=None)
+
+    class End:
+        def __init__(self, out: asyncio.Queue, inn: asyncio.Queue) -> None:
+            self.out, self.inn, self.sent = out, inn, []
+
+        async def send(self, data: bytes) -> None:
+            self.sent.append(data)
+            await self.out.put(data)
+
+        async def recv(self) -> bytes | None:
+            return await self.inn.get()
+
+    async def main() -> list[bytes]:
+        c2s: asyncio.Queue = asyncio.Queue()
+        s2c: asyncio.Queue = asyncio.Queue()
+        client, srv_end = End(c2s, s2c), End(s2c, c2s)
+
+        async def ready() -> object:
+            return server()
+
+        task = asyncio.ensure_future(
+            lts_server.local_tx_submission_server_peer(codec, srv_end, ready())  # type: ignore[arg-type]
+        )
+        reader = ChannelReader(client)
+        for tx in (b"\x01", b"\x02", b"\x03", b"\x04"):
+            await client.send(codec.encode(lts.MsgSubmitTx(tx)))
+            await reader.read(lts.StBusy)
+        await client.send(codec.encode(lts.MsgDone()))
+        await task
+        return srv_end.sent
+
+    return asyncio.run(main())
+
+
+def test_lts_server_messages_validate(cddl: CddlOracle) -> None:
+    """Every message the LocalTxSubmission server writes is ``msgAcceptTx`` or ``msgRejectTx``.
+
+    local-tx-submission.cddl (cardano-diffusion/protocols/cddl/specs):
+    ``msgAcceptTx = [1]``, ``msgRejectTx = [2, rejectReason]``.
+    """
+    frames = _lts_server_frames()
+    assert [f[:2].hex() for f in frames] == ["8101", "8202", "8101", "8202"]
+    overrides = cardano_overrides(cddl.spec_text(LTS))
+    for frame in frames:
+        rule = "msgAcceptTx" if frame == b"\x81\x01" else "msgRejectTx"
+        v = cddl.check(LTS, frame, rule, overrides)
+        assert v.valid, f"{frame.hex()} is not {rule}: {v.message[:1500]}"
