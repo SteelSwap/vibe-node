@@ -185,8 +185,19 @@ sequenceDiagram
 
 The devnet's vibe services (`vibe-node`, `vibe-uv-standin`, `vibe-relay`) all
 pass `--topology /env/node-data/node3/topology.json`, whose two local roots are
-`haskell-node-1:3001` and `haskell-node-2:3001`. The check that vibe dials
-exactly those on the devnet is pending.
+`haskell-node-1:3001` and `haskell-node-2:3001`. The devnet runs of
+2026-12-25 checked it:
+
+- **Pool 3** (`run_f_one.sh`): vibe dialled only those two roots and
+  connected once to each. It retried with backoff while the Haskell nodes
+  came up. `test_devnet_topology_dial.py` passes on its log, and both
+  Haskell nodes adopted pool 3's blocks as their tip (73 and 76 times).
+- **The stand-in** (`memsoak.sh STANDIN=1`, 15 minutes): it connected to
+  both roots, and tipmon saw it agree with them as often as they agree with
+  each other: 974 of 990 rounds against the control's 976. The only rounds
+  not shared with the control are two at start-up. Both classes miss
+  tipmon's strict all-rounds rule, for the same reasons: start-up rounds
+  past its 10 s grace, and three fork races.
 
 Not ported, all start-up or connectivity only:
 
