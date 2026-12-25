@@ -69,6 +69,7 @@ from vibe.cardano.binary.encoder import SET_TAG, Encoder, encode_maybe, encode_s
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_name
 from vibe.cardano.consensus.ledger.query import QueryFootprint
 from vibe.cardano.consensus.shelley.network_protocol_version import ShelleyNodeToClientVersion
+from vibe.cardano.core_types import Credential, TxIn
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import (
     Addr,
@@ -79,13 +80,12 @@ from vibe.cardano.ledger.core.address import (
 )
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.credential import (
-    Credential,
     StakeRefBase,
     StakeReference,
     StakeRefPtr,
 )
 from vibe.cardano.ledger.core.state_codec import cred_ord, dec_credential, enc_credential
-from vibe.cardano.ledger.core.tx_in import TxIn, decode_tx_in, tx_in_id_bytes
+from vibe.cardano.ledger.core.tx_in import decode_tx_in, tx_in_id_bytes
 
 __all__ = [
     "DebugChainDepState",

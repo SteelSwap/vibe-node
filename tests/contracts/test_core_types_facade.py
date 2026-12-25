@@ -65,7 +65,13 @@ OWNED_MODULES = ("uplc.data_codec", "uplc.ledger_api")
 
 #: Known imports of a facade *name* from another package, each with its reason.
 #: Keys are (repo-relative path, module, name).
-ALLOWED: dict[tuple[str, str, str], str] = {}
+ALLOWED: dict[tuple[str, str, str], str] = {
+    (
+        "packages/vibe-cardano/src/vibe/cardano/ledger/eras/byron/chain/utxo.py",
+        "vibe.cardano.ledger.eras.byron.chain.common",
+        "Address",
+    ): "Byron's Cardano.Chain.Common.Address (CC/Address.hs:141-147), not the Shelley-based Addr",
+}
 
 #: Definitions that share a facade name but are a different Haskell type, each with its
 #: reason. Keys are (repo-relative path, name).
@@ -102,6 +108,46 @@ ALLOWED_DEFINITIONS: dict[tuple[str, str], str] = {
         "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_submission/type.py",
         "Tx",
     ): "the tx type variable of LocalTxSubmission tx reject",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/ledger/eras/byron/chain/common.py",
+        "Address",
+    ): "Byron's Cardano.Chain.Common.Address (CC/Address.hs:141-147), not the Shelley-based Addr",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/ledger/eras/byron/chain/utxo.py",
+        "TxIn",
+    ): "Byron's Cardano.Chain.UTxO.TxIn, TxInUtxo TxId Word16 (CU/Tx.hs:140-143)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/ledger/eras/byron/chain/utxo.py",
+        "Tx",
+    ): "Byron's Cardano.Chain.UTxO.Tx, UnsafeTx (CU/Tx.hs:55-61)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/codec.py",
+        "TxId",
+    ): "the txid type variable of ouroboros-network's codecTxSubmission2 (TxSubmission2 txid tx)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/codec.py",
+        "Tx",
+    ): "the tx type variable of ouroboros-network's codecTxSubmission2 (TxSubmission2 txid tx)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/inbound_v1.py",
+        "TxId",
+    ): "the txid type variable of ouroboros-network's txSubmissionInbound (TxSubmission2 txid tx)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/inbound_v1.py",
+        "Tx",
+    ): "the tx type variable of ouroboros-network's txSubmissionInbound (TxSubmission2 txid tx)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/testing/mock_ledger.py",
+        "TxIn",
+    ): "the mock ledger's type TxIn = (TxId, Int) (ouroboros-consensus Mock/Ledger/UTxO.hs)",
+    (
+        "packages/vibe-cardano/tests/mempool/test_mempool_fairness.py",
+        "Tx",
+    ): "the mempool test block's Tx {txNumber, txSize} (TestBlock.hs:55-57)",
+    (
+        "packages/vibe-cardano/tests/network/test_txsubmission_inbound.py",
+        "Tx",
+    ): "the tx-submission test protocol's Tx txid (Test/Ouroboros/Network/TxSubmission/Types.hs:76-93)",
 }
 
 # --- the pycardano legacy allowlist (the one place to edit) ---------------------------
@@ -446,9 +492,14 @@ def test_definition_allowlist_entries_still_exist():
     """A stale definition exemption would hide a future second owner."""
     for path, name in ALLOWED_DEFINITIONS:
         tree = ast.parse((ROOT / path).read_text())
+        # The same top-level forms the definition scanner reports.
         assert any(
             isinstance(n, ast.Assign)
             and any(getattr(t, "id", None) == name for t in n.targets)
+            or isinstance(n, ast.AnnAssign)
+            and getattr(n.target, "id", None) == name
+            or isinstance(n, ast.TypeAlias)
+            and n.name.id == name
             or isinstance(n, (ast.ClassDef, ast.FunctionDef))
             and n.name == name
             for n in tree.body
@@ -458,8 +509,13 @@ def test_definition_allowlist_entries_still_exist():
 def test_allowlist_entries_still_exist():
     """A stale allowlist entry would hide a future bypass, so each must still match."""
     for path, module, name in ALLOWED:
-        src = (ROOT / path).read_text()
-        assert f"from {module} import {name}" in src, (path, module, name)
+        tree = ast.parse((ROOT / path).read_text())
+        assert any(
+            isinstance(n, ast.ImportFrom)
+            and n.module == module
+            and any(a.name == name for a in n.names)
+            for n in ast.walk(tree)
+        ), (path, module, name)
 
 
 def test_the_scanner_sees_a_bypass():
