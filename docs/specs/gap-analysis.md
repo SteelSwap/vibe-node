@@ -43,21 +43,22 @@ The full gap analysis is split by subsystem — see [gaps/index.md](gaps/index.m
 These gaps cause our forged blocks to be structurally wrong. They work on devnet (empty blocks, same CBOR library) but will fail with real transactions.
 
 ### Body hash uses wrong algorithm
-**Status:** MISSING
-**Our code:** `forge/block.py` — `blake2b(body_cbor)` (simple hash of entire body)
+**Status:** FIXED for received and stored blocks (M7.1.12a, commit COMMIT_REF); the forge moves onto it in M7.8.8
+**Was:** `forge/block.py` — `blake2b(body_cbor)` (simple hash of entire body)
 **Haskell:** `hashShelleySegWits` — merkle bonsai: `hash(hash(tx_bodies) || hash(witnesses) || hash(aux_data))` (3 parts for Shelley-Mary, 4 for Alonzo+)
-**Impact:** Every forged block has wrong body_hash in header.
+**Now:** `hash_shelley_seg_wits` / `hash_alonzo_seg_wits` (`ledger/eras/{shelley,alonzo}/block_body.py`) over the segments' original bytes; equal to the header's body hash on all 892 Haskell-adopted fixture blocks and the ledger goldens. The forge already hashes per segment, but over a body it builds itself (`_build_block_body`); M7.8.8 replaces that builder with `mk_alonzo_block_body`.
 
 ### Re-serialized CBOR for hash computation
-**Status:** MISSING
-**Our code:** `serialization/block.py` — re-encodes via `cbor2.dumps()` then hashes
+**Status:** FIXED for block bodies (M7.1.12a, commit COMMIT_REF); the legacy decoder is deleted by M7.1.14
+**Was:** `serialization/block.py` — re-encodes via `cbor2.dumps()` then hashes
 **Haskell:** Preserves original bytes via `MemoBytes`/`Annotator` pattern
-**Impact:** CBOR has multiple valid encodings. Re-serialization changes bytes, changing hashes. Works only while the generic codec (now `legacy_cbor` on the cbor2 6.x fork, formerly cbor2pure) happens to produce the same bytes for our simple blocks.
+**Now:** the body decoders take each segment's bytes with `with_slice` and hash those; nothing is re-encoded. 26 of the 460 adopted Conway blocks in the fixture spell their segments with indefinite lengths, which a re-encoding would change. `serialization/block.py` has no remaining role in the body hash and goes with M7.1.14.
 
 ### Forged block body not segregated
 **Status:** PARTIAL
 **Our code:** `forge/block.py` `_build_block_body` — builds 4 arrays but tx_bodies contains raw CBOR blobs instead of extracted body maps; witnesses always empty
 **Haskell:** Block body = `[tx_bodies, witnesses, aux_data_map, invalid_txs]` (parallel arrays)
+**Next:** the Haskell constructor is ported (`mk_alonzo_block_body` over `AlonzoSegWitTx.from_tx_bytes`, M7.1.12a, commit COMMIT_REF) and reproduces the bytes of every Haskell-written fixture body with definite segments; M7.8.8 builds the forged body with it.
 
 ### Era tag wrapper missing on forged blocks
 **Status:** MISSING
