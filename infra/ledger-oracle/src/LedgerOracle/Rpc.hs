@@ -26,6 +26,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word64)
+import LedgerOracle.BlockIntegrity (blockIntegrityOp)
 import LedgerOracle.Coders (encodePrimitiveNames, encodePrimitiveOp)
 import LedgerOracle.Decode
 import LedgerOracle.Encode
@@ -101,6 +102,7 @@ respond rid val = case A.parseEither parseOp val of
     "check_is_leader" -> either (errorObject rid) (withId rid) (checkIsLeaderOp val)
     "envelope_checks" -> either (errorObject rid) (withId rid) (envelopeChecksOp val)
     "verify_header_integrity" -> either (errorObject rid) (withId rid) (verifyHeaderIntegrityOp val)
+    "block_integrity" -> either (errorObject rid) (withId rid) (blockIntegrityOp val)
     _ | op `elem` plutusOps -> either (errorObject rid) (withId rid) (plutusOp op val)
     _ | op `elem` realPointOps -> either (errorObject rid) (withId rid) (realPointOp op val)
     "decode_primitive" -> case A.parseEither parsePrimitive val of
@@ -174,7 +176,7 @@ versionJson =
     , "primitive_decoders" .= primitiveDecoderNames
     , "encode_types" .= encodeTypeNames
     , "primitive_encoders" .= encodePrimitiveNames
-    , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "encode_primitive", "update_cost_models", "leader_value", "check_is_leader", "envelope_checks", "verify_header_integrity"] <> ledgerOps <> translateOps <> plutusOps <> realPointOps)
+    , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "encode_primitive", "update_cost_models", "leader_value", "check_is_leader", "envelope_checks", "verify_header_integrity", "block_integrity"] <> ledgerOps <> translateOps <> plutusOps <> realPointOps)
     ]
 
 errorObject :: A.Value -> Text -> A.Value

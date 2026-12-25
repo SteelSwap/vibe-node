@@ -67,8 +67,8 @@ flowchart LR
 | `consensus/protocol/hotkey.py` | `Ouroboros.Consensus.Protocol.Ledger.HotKey` | m7.3.10 |
 | `consensus/header_validation.py` | `Ouroboros.Consensus.HeaderValidation`, `Ouroboros.Consensus.HeaderStateHistory` | m7.3.8a |
 | `consensus/hardfork/combinator/block.py` | `Ouroboros.Consensus.HardFork.Combinator.Block` (`OneEraTipInfo`, `distribAnnTip`, `BasicEnvelopeValidation (HardForkBlock xs)`) | m7.3.8a |
-| `consensus/shelley/block.py` | `Ouroboros.Consensus.Shelley.Ledger.Block` (+ `.Ledger.Protocol`, `.Protocol.Praos`, `.Protocol.EnvelopeChecks`) | m7.3.5 (views), m7.3.8a (header accessors and fields), m7.3.8b (`EnvelopeError`, `envelopeCheck`, `envelopeChecks`, `additionalEnvelopeChecks`), m7.3.8c (block wrappers, `blockMatchesHeader`) |
-| `consensus/shelley/integrity.py` | `Ouroboros.Consensus.Shelley.Ledger.Integrity` (+ `verifyHeaderIntegrity` of `.Protocol.Praos`) | m7.3.8b (`verifyHeaderIntegrity`), m7.3.8c (`verifyBlockIntegrity`) |
+| `consensus/shelley/block.py` | `Ouroboros.Consensus.Shelley.Ledger.Block` (+ `.Ledger.Protocol`, `.Protocol.Praos`, `.Protocol.EnvelopeChecks`) | m7.3.5 (views), m7.3.8a (header accessors and fields), m7.3.8b (`EnvelopeError`, `envelopeCheck`, `envelopeChecks`, `additionalEnvelopeChecks`), m7.3.8c (block wrappers, `pHeaderHash`, `pHeaderBodyHash`, `blockMatchesHeader`) |
+| `consensus/shelley/integrity.py` | `Ouroboros.Consensus.Shelley.Ledger.Integrity` (+ `verifyHeaderIntegrity` of `.Protocol.Praos`) | m7.3.8b (`verifyHeaderIntegrity`, Praos), m7.3.8c (`verifyBlockIntegrity`, the TPraos `verifyHeaderIntegrity`) |
 | `consensus/hardfork/combinator/basics.py` | `Ouroboros.Consensus.HardFork.Combinator.Basics` (`completeConsensusConfig'`, `completeLedgerConfig'`, `distribTopLevelConfig`) | m7.3.8b |
 | `consensus/forecast.py` | `Ouroboros.Consensus.Forecast`, `LedgerSupportsProtocol` (Praos instance) | m7.3.11a (`Forecast` and its bounds, `crossEraForecastBound`, `protocolLedgerView`, the view at the tip), m7.3.11b (the view at a later slot) |
 | `protocol/tpraos/api.py` | `Cardano.Protocol.TPraos.API` (`TPraosLedgerView`) | m7.3.11a |
@@ -232,9 +232,36 @@ re-serialised header body. Evidence for 3.8b
   `tests/conformance/consensus/test_envelope_oracle.py`), written but not built:
   they skip until their image exists. Devnet verification is pending.
 
-Left for m7.3.8c: the block wrappers (`mk_shelley_block`, `get_header`),
-`blockMatchesHeader` and `verify_block_integrity`. Byron's `TipInfoIsEBB`
-rules are DEFER-LOW (gap entry in `docs/specs/gaps/consensus.md`).
+m7.3.8c (VNODE-646) adds the block wrappers (`mk_shelley_block`,
+`get_header`, with `pHeaderHash` and `pHeaderBodyHash` for both protocol
+headers), `blockMatchesHeader` over m7.1.12a's body hash, the TPraos instance
+of `verifyHeaderIntegrity`, and `verify_block_integrity`. Evidence:
+
+- primary: the 892 Shelley-based blocks of the Haskell-written preview
+  ImmutableDB fixture (432 Alonzo, 460 Conway): `getHeader`'s hash is the
+  secondary index's, and `blockMatchesHeader` and `verify_block_integrity`
+  (129600 slots per KES period) are true on every one, as they were for the
+  Haskell node that adopted them;
+- the `disk/Block_*` and Alonzo `block.cbor` goldens: `blockMatchesHeader`
+  true; `verify_block_integrity` true for the TPraos examples (test globals'
+  20 slots per KES period) and false for Babbage and Conway, whose example
+  header carries the TPraos signature over a different body
+  (`translateHeader`, `Test/Consensus/Shelley/Examples.hs:258-276`); an 11.2.4
+  dev build of the `verify_header_integrity` op answered false for both;
+- swapped bodies (header N, body N+1): false whenever the two bodies' hashes
+  differ, true when they are equal (empty bodies), which is all Haskell's
+  `blockMatchesHeader` compares. The Haskell verdict on them comes from the
+  `block_integrity` oracle op (`infra/ledger-oracle/src/LedgerOracle/BlockIntegrity.hs`,
+  `tests/conformance/consensus/test_block_integrity_oracle.py`), written but
+  not built: it skips until its image exists. Devnet verification is pending;
+- the m7.1.12a oracle rows whose IsValid indices are unsorted or repeated:
+  Haskell throws when it forces the block (its `ShelleyBlock`, `SL.Block` and
+  `abbTxs` are strict), so `mk_shelley_block` raises `AlignedValidFlagsError`
+  there instead of letting the checks answer (gap entry in
+  `docs/specs/gaps/serialization.md`).
+
+Byron's `TipInfoIsEBB` rules are DEFER-LOW (gap entry in
+`docs/specs/gaps/consensus.md`).
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

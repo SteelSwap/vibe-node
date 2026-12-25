@@ -366,8 +366,15 @@ consensus fields of the header in this order, stopping at the first failure
    `consensus.shelley.integrity.verify_header_integrity`, m7.3.8b): the body
    re-serialised at its own protocol major (`getSignableRepresentation`), at
    evolution `slot div slotsPerKESPeriod - ocertKESPeriod` (0 if negative).
-   The ImmutableDB and VolatileDB use it, with `blockMatchesHeader`
-   (m7.3.8c), as `verifyBlockIntegrity`.
+   The ImmutableDB and VolatileDB use it, with `blockMatchesHeader`, as
+   `verifyBlockIntegrity` (`Shelley/Ledger/Integrity.hs:15-22`; ported as
+   `consensus.shelley.integrity.verify_block_integrity`, m7.3.8c): the KES
+   check first, then the hash of the body's original segment bytes
+   (`hashBlockBody`, m7.1.12a) against the header's `hbBodyHash`
+   (`blockMatchesHeader`, `Shelley/Ledger/Block.hs:218-223`). The same KES
+   check of a TPraos header (Shelley to Alonzo,
+   `Shelley/Protocol/TPraos.hs:79-98`) signs the TPraos body. Nothing on a
+   live path calls it yet: the storage modules (M7.2.2, M7.2.7) wire it.
 4. **Opcert counter** — the last counter seen for the issuer, or 0 for a pool
    in the stake distribution, else `NoCounterForKeyHashOCERT`; then
    `m <= n` (`CounterTooSmallOCERT m n`) and `n <= m + 1`, a `Word64` sum
