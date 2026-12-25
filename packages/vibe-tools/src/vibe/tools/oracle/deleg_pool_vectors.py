@@ -616,6 +616,33 @@ CASES: list[tuple[str, list[list[Any]]]] = [
     ("p20-retire-unregistered-bad-epoch", [["retire", "q9", E]]),
     ("p21-retire-then-rereg", [["retire", "p2", E + 3], _rp("p2")]),
     ("p22-retire-again", [["retire", "p3", E + 7]]),
+    # Adversarial review: a failed certificate still changes the state the next one is
+    # judged against (every check is ``?!``, Deleg.hs:236-304, Pool.hs:229-324).
+    ("d33-bad-reg-then-unreg", [["reg", "n1", K + 1], ["unreg", "n1", K]]),
+    ("d34-bad-reg-then-bad-unreg", [["reg", "n1", K + 1], ["unreg", "n1", K + 1]]),
+    (
+        "d35-failures-across-certs",
+        [["reg", "s3", K + 1], ["deleg", "s3", ["stake", "q9"]], ["unreg", "s2", 1]],
+    ),
+    (
+        "m01-pool-and-deleg-failures",
+        [
+            _rp("q1", vrf="p2", cost=1, network=1, metadata=40),
+            ["retire", "q9", E],
+            ["reg", "s3", 1],
+            ["unreg", "s2", 9],
+        ],
+    ),
+    # Adversarial review: POOL boundaries and VRF bookkeeping inside one transaction.
+    ("p23-cost-exact-min", [_rp("q1", cost=MIN_POOL_COST)]),
+    ("p24-retire-max-word", [["retire", "p2", 2**64 - 1]]),
+    ("p25-reregpool-retiring-cost-too-low", [_rp("p3", cost=1)]),
+    ("p26-reregpool-retiring-pools-vrf", [_rp("p1", vrf="p3")]),
+    (
+        "p27-reregpool-same-fresh-vrf-twice",
+        [_rp("p1", vrf="v5"), _rp("p1", vrf="v5", cost=MIN_POOL_COST + 1)],
+    ),
+    ("p28-regpool-reregistered-pools-fresh-vrf", [_rp("p1", vrf="v6"), _rp("q1", vrf="v6")]),
 ]
 
 

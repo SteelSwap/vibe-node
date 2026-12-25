@@ -9,15 +9,17 @@ here is parametrised over PV 9 (bootstrap), 10 and 11. The harness is ``_certs.p
 Transcribed: 16 of the 20 cases, 4 of them in part (the part named in each docstring).
 Not transcribed, with their owners:
 
-* "Twice the same certificate in the same transaction" (DelegSpec.hs:70-79): the
+* "Twice the same certificate in the same transaction" (DelegSpec.hs:69-77): the
   certificates' ``OSet`` drops the duplicate when the body is built (``certsTxBodyL``);
-  that is the transaction body's (M7.1.9).
+  that is the transaction body's (M7.1.9). On the wire, the 11.2.4 oracle's ``applyTx``
+  rejects a certificate set holding two byte-identical certificates at the decode
+  stage (PV 9, 10 and 11; m7.4.10 adversarial review).
 * "Delegate stake to a DRep that is unregistered and reregistered in the same
-  transaction" (DelegSpec.hs:225-252): proved by treasury withdrawals that are or are
+  transaction" (DelegSpec.hs:230-252): proved by treasury withdrawals that are or are
   not ratified: GOVCERT (M7.4.11), RATIFY and ENACT (M7.4.17).
-* "Delegate vote and unregister after hardfork" (DelegSpec.hs:401-447): a hard fork
+* "Delegate vote and unregister after hardfork" (DelegSpec.hs:396-444): a hard fork
   enacted by governance (M7.4.17, M7.4.23) and a reward (M7.4.15).
-* "Transition creates the delegations correctly" (DelegSpec.hs:577-596):
+* "Transition creates the delegations correctly" (DelegSpec.hs:595-612):
   ``injectStakeCredentials`` of the Shelley genesis staking (M7.4.18).
 """
 
@@ -70,7 +72,7 @@ def _drep(c: object) -> DRepKeyHash:
 
 
 def _expect_delegated_vote(imp: Imp, cred: object, drep: object) -> None:
-    """``expectDelegatedVote`` (DelegSpec.hs:598-617)."""
+    """``expectDelegatedVote`` (DelegSpec.hs:614-632)."""
     assert imp.delegated_vote(cred) == drep  # type: ignore[arg-type]
     if isinstance(drep, DRepKeyHash):
         from vibe.cardano.ledger.core.credential import KeyHashObj
@@ -84,13 +86,13 @@ def _expect_delegated_vote(imp: Imp, cred: object, drep: object) -> None:
 
 
 def _expect_not_delegated_vote(imp: Imp, cred: object) -> None:
-    """``expectNotDelegatedVote`` (DelegSpec.hs:619-627)."""
+    """``expectNotDelegatedVote`` (DelegSpec.hs:634-642)."""
     assert imp.delegated_vote(cred) is None  # type: ignore[arg-type]
     assert all(cred not in st.drep_delegs for st in imp.dreps.values())
 
 
 def _expect_reverse(imp: Imp, cred: object, drep: object, expected: bool) -> None:
-    """``expecteReverseDRepDelegation`` (DelegSpec.hs:644-655)."""
+    """``expecteReverseDRepDelegation`` (DelegSpec.hs:644-653)."""
     delegs = imp.drep_delegs(drep)  # type: ignore[arg-type]
     assert (cred in delegs) == expected if delegs is not None else expected is False
 
@@ -136,7 +138,7 @@ def _make_pool_deposit_reward(imp: Imp, cred: object) -> None:
 
 @PVS
 def test_register_with_correct_deposit(pv: int) -> None:
-    """DelegSpec.hs:61-68."""
+    """DelegSpec.hs:60-67."""
     imp = Imp(pv)
     cred = imp.fresh_cred()
     imp.submit(ConwayRegCert(cred, KEY_DEPOSIT))
@@ -146,7 +148,7 @@ def test_register_with_correct_deposit(pv: int) -> None:
 @PVS
 @pytest.mark.parametrize("n", [1, 1_000_000])
 def test_register_with_incorrect_deposit(pv: int, n: int) -> None:
-    """DelegSpec.hs:80-102 (``Positive n``)."""
+    """DelegSpec.hs:78-101 (``Positive n``)."""
     imp = Imp(pv)
     wrong = Coin(KEY_DEPOSIT + n)
     cred = imp.fresh_cred()
@@ -165,7 +167,7 @@ def test_register_with_incorrect_deposit(pv: int, n: int) -> None:
 @PVS
 @pytest.mark.parametrize("n", [1, 77])
 def test_unregister_with_incorrect_refund(pv: int, n: int) -> None:
-    """DelegSpec.hs:105-131 (a Plutus script credential; the script is irrelevant to DELEG)."""
+    """DelegSpec.hs:104-133 (a Plutus script credential; the script is irrelevant to DELEG)."""
     imp = Imp(pv)
     cred = ScriptHashObj(ScriptHash(b"\x5c" * 28))
     imp.submit(ConwayRegCert(cred, KEY_DEPOSIT))
@@ -182,7 +184,7 @@ def test_unregister_with_incorrect_refund(pv: int, n: int) -> None:
 @PVS
 @pytest.mark.parametrize("with_refund", [False, True])
 def test_deregistering_returns_the_deposit(pv: int, with_refund: bool) -> None:
-    """DelegSpec.hs:133-164, the DELEG part.
+    """DelegSpec.hs:135-173, the DELEG part.
 
     Key deposit 2, both accounts registered and delegated by ``RegDepositDelegTxCert``;
     the other account gets a balance of 3 (in Haskell an expired proposal's deposit,
@@ -236,7 +238,7 @@ def _set_pparams(imp: Imp, pp: object) -> None:
 
 @PVS
 def test_delegate_to_unregistered_pool(pv: int) -> None:
-    """DelegSpec.hs:167-182."""
+    """DelegSpec.hs:176-191."""
     imp = Imp(pv)
     cred = imp.fresh_cred()
     imp.submit(ConwayRegCert(cred, None))
@@ -253,7 +255,7 @@ def test_delegate_to_unregistered_pool(pv: int) -> None:
 
 @PVS
 def test_delegate_vote_of_registered_credentials_to_registered_drep(pv: int) -> None:
-    """DelegSpec.hs:185-222, up to the bootstrap repopulation.
+    """DelegSpec.hs:194-228, up to the bootstrap repopulation.
 
     In bootstrap the case goes on to enact a hard fork whose ``updateDRepDelegations``
     rebuilds ``drepDelegs`` from the accounts (HARDFORK, M7.4.23; ratification M7.4.17).
@@ -300,7 +302,7 @@ def test_delegate_vote_of_registered_credentials_to_unregistered_drep(pv: int) -
 
 @PVS
 def test_delegate_vote_of_unregistered_credentials(pv: int) -> None:
-    """DelegSpec.hs:299-310."""
+    """DelegSpec.hs:299-309."""
     imp = Imp(pv)
     cred, drep = imp.fresh_cred(), imp.register_drep()
     imp.submit_failing(
@@ -311,7 +313,7 @@ def test_delegate_vote_of_unregistered_credentials(pv: int) -> None:
 
 @PVS
 def test_redelegate_vote(pv: int) -> None:
-    """DelegSpec.hs:312-350: in bootstrap the old DRep keeps the reverse delegation (#4772)."""
+    """DelegSpec.hs:311-347: in bootstrap the old DRep keeps the reverse delegation (#4772)."""
     imp = Imp(pv)
     cred, drep = imp.fresh_cred(), imp.register_drep()
     imp.submit(ConwayRegDelegCert(cred, DelegVote(_drep(drep)), KEY_DEPOSIT))
@@ -332,7 +334,7 @@ def test_redelegate_vote(pv: int) -> None:
 @PVS
 @pytest.mark.parametrize("predefined", [DRepAlwaysAbstain(), DRepAlwaysNoConfidence()])
 def test_redelegate_vote_to_a_predefined_drep(pv: int, predefined: object) -> None:
-    """DelegSpec.hs:352-382."""
+    """DelegSpec.hs:349-376."""
     imp = Imp(pv)
     cred, drep = imp.fresh_cred(), imp.register_drep()
     imp.submit(ConwayRegDelegCert(cred, DelegVote(_drep(drep)), KEY_DEPOSIT))
@@ -347,7 +349,7 @@ def test_redelegate_vote_to_a_predefined_drep(pv: int, predefined: object) -> No
 
 @PVS
 def test_delegate_vote_and_unregister_stake_credentials(pv: int) -> None:
-    """DelegSpec.hs:384-397."""
+    """DelegSpec.hs:378-395."""
     imp = Imp(pv)
     cred, drep = imp.fresh_cred(), imp.register_drep()
     imp.submit(ConwayRegDelegCert(cred, DelegVote(_drep(drep)), KEY_DEPOSIT))
@@ -359,7 +361,7 @@ def test_delegate_vote_and_unregister_stake_credentials(pv: int) -> None:
 
 @PVS
 def test_delegate_vote_and_undelegate_after_delegating_to_some_stake_pools(pv: int) -> None:
-    """DelegSpec.hs:448-469. ``setupPoolWithStake`` is a registered pool here (its stake is
+    """DelegSpec.hs:445-471. ``setupPoolWithStake`` is a registered pool here (its stake is
     for rewards, M7.4.15); the withdrawal of the pool-deposit reward is LEDGER's (M7.4.21),
     written as the zero balance it leaves.
     """
@@ -383,7 +385,7 @@ def test_delegate_vote_and_undelegate_after_delegating_to_some_stake_pools(pv: i
 
 @PVS
 def test_delegate_retire_and_re_register_pool(pv: int) -> None:
-    """DelegSpec.hs:471-534."""
+    """DelegSpec.hs:473-539."""
     imp = Imp(pv)
     cred, pool = imp.fresh_cred(), imp.fresh_key_hash()
     addr = imp.register_account_address()
@@ -422,7 +424,7 @@ def test_delegate_retire_and_re_register_pool(pv: int) -> None:
 
 @PVS
 def test_delegate_and_unregister_credentials(pv: int) -> None:
-    """DelegSpec.hs:536-555."""
+    """DelegSpec.hs:541-564."""
     imp = Imp(pv)
     cred, pool = imp.fresh_cred(), imp.fresh_key_hash()
     imp.register_pool(pool)
@@ -438,7 +440,7 @@ def test_delegate_and_unregister_credentials(pv: int) -> None:
 
 @PVS
 def test_delegate_to_drep_and_spo_and_change_delegation_to_a_different_spo(pv: int) -> None:
-    """DelegSpec.hs:557-575."""
+    """DelegSpec.hs:566-593."""
     imp = Imp(pv)
     cred, pool = imp.fresh_cred(), imp.fresh_key_hash()
     imp.register_pool(pool)

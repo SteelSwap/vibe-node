@@ -43,7 +43,7 @@ Every failure is reported exactly as the Haskell node reports it, in the same or
 the same bytes. The Haskell ledger also keeps, for each pool and each DRep, the set of
 accounts that delegate to it, and DELEG updates those sets one member at a time, as Haskell
 does. When the sets live on disk, a delegation therefore writes one row, not a whole set.
-108 certificate transactions, at protocol versions 10 and 11, give the same verdicts,
+128 certificate transactions, at protocol versions 10 and 11, give the same verdicts,
 state and error bytes as the Haskell node's ledger. These rules are not yet on the node's
 live path. The certificate dispatch and DRep certificates (M7.4.11) and the live
 certificate path (M7.4.26) come next.

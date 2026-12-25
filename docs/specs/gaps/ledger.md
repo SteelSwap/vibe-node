@@ -1,6 +1,6 @@
 # Ledger — Critical Gap Analysis
 
-**107 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**108 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -469,7 +469,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must account for era-dependent checks beyond the four base failures. For Conway era, VRF key uniqueness must be enforced. For Alonzo+, network ID validation on pool reward account is required. Metadata hash size validation is also needed. The retirement epoch range check uses strict lower bound (cepoch < e) and inclusive upper bound (e <= cepoch + emax).
 
-**Our status:** matched (M7.4.10, `ledger/eras/shelley/rules/pool.py`). All six live `ShelleyPoolPredFailure` constructors in Haskell's order and CBOR tags (Pool.hs:91-114, 153-170; tag 2, `WrongCertificateTypePOOL`, was removed): the reward-account network check from Alonzo (`hardforkAlonzoValidatePoolAccountAddressNetID`), the metadata-hash size once the version is above 4.0 (`restrictPoolMetadataHash`, SoftForks.hs:11-14), the duplicate VRF key from PV 11 (`hardforkConwayDisallowDuplicatedVRFKeys`), and the retirement bound `cEpoch < e <= cEpoch + eMax`. Every failure was checked byte for byte against the 11.2.4 ledger oracle at PV 10 and 11 (cases p01-p22). See entry 108.
+**Our status:** matched (M7.4.10, `ledger/eras/shelley/rules/pool.py`). All six live `ShelleyPoolPredFailure` constructors in Haskell's order and CBOR tags (Pool.hs:91-114, 153-170; tag 2, `WrongCertificateTypePOOL`, was removed): the reward-account network check from Alonzo (`hardforkAlonzoValidatePoolAccountAddressNetID`), the metadata-hash size once the version is above 4.0 (`restrictPoolMetadataHash`, SoftForks.hs:11-14), the duplicate VRF key from PV 11 (`hardforkConwayDisallowDuplicatedVRFKeys`), and the retirement bound `cEpoch < e <= cEpoch + eMax`. Every failure was checked byte for byte against the 11.2.4 ledger oracle at PV 10 and 11 (cases p01-p28). See entry 108.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1955,7 +1955,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** We follow Haskell. `ledger/eras/conway/rules/deleg.py` and `ledger/eras/shelley/rules/pool.py` port the rules, their failure types in constructor order and their CBOR. Every delegator-set change is one `set_with_delta` element, matching Haskell's `Set.insert` at Deleg.hs:346, 368 and the removals through `unDelegReDelegStakePool`/`unDelegReDelegDRep` at Deleg.hs:280-281, 347, 373. The golden test fails if a store-backed state's delegator set stops being a store set, which would mean the set had been rewritten whole. A spec-only POOL would accept transactions the Haskell node rejects (low cost, wrong network, duplicate VRF, out-of-range retirement).
 
-**Our status:** matches Haskell (M7.4.10). 54 certificate transactions run through the 11.2.4 ledger oracle's `applyTx` at PV 10 and at PV 11, 108 cases in all. Every verdict, every post-state `CertState` and every predicate-failure byte agree (tests/conformance/vectors/ledger/deleg-pool, `deleg_pool_vectors --check`), and the Haskell Imp `DelegSpec` (Conway, Shelley) and `PoolSpec` (Shelley) transcriptions pass. The rules are not on the live path yet. CERTS/CERT dispatch and GOVCERT are M7.4.11's, the LEDGER/MEMPOOL nesting M7.4.21's, the live certificate path (`ledger/delegation.py`) M7.4.26's, and the certificate decoder M7.1.9's.
+**Our status:** matches Haskell (M7.4.10). 64 certificate transactions run through the 11.2.4 ledger oracle's `applyTx` at PV 10 and at PV 11, 128 cases in all. Every verdict, every post-state `CertState` and every predicate-failure byte agree (tests/conformance/vectors/ledger/deleg-pool, `deleg_pool_vectors --check`), and the Haskell Imp `DelegSpec` (Conway, Shelley) and `PoolSpec` (Shelley) transcriptions pass. The rules are not on the live path yet. CERTS/CERT dispatch and GOVCERT are M7.4.11's, the LEDGER/MEMPOOL nesting M7.4.21's, the live certificate path (`ledger/delegation.py`) M7.4.26's, and the certificate decoder M7.1.9's.
 
 **Discovered during:** M7.4.10 (VNODE-513)
 

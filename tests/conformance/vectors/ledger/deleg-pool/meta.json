@@ -62,22 +62,32 @@
     "p19-retire-unregistered",
     "p20-retire-unregistered-bad-epoch",
     "p21-retire-then-rereg",
-    "p22-retire-again"
+    "p22-retire-again",
+    "d33-bad-reg-then-unreg",
+    "d34-bad-reg-then-bad-unreg",
+    "d35-failures-across-certs",
+    "m01-pool-and-deleg-failures",
+    "p23-cost-exact-min",
+    "p24-retire-max-word",
+    "p25-reregpool-retiring-cost-too-low",
+    "p26-reregpool-retiring-pools-vrf",
+    "p27-reregpool-same-fresh-vrf-twice",
+    "p28-regpool-reregistered-pools-fresh-vrf"
   ],
   "summary": {
     "pv10": {
-      "accepted": 30,
-      "rejected": 24
+      "accepted": 34,
+      "rejected": 30
     },
     "pv11": {
-      "accepted": 27,
-      "rejected": 27
+      "accepted": 28,
+      "rejected": 36
     }
   },
   "sha256": {
     "pv10/pre.nes.cbor": "d5a6bb19835017fc08beb71377a2d6f5060d25da01fedaea7698dc219d2ecd25",
-    "pv10/cases.jsonl": "98e5765abbdd703a423a0e1a7446d268deeed64386dd85d94da24e405ef4416f",
+    "pv10/cases.jsonl": "2263e72d5303868eb510c3b1ddd75487eeb89fbd66bdc2e4b689a83f6ac0d2fc",
     "pv11/pre.nes.cbor": "a42e8ab083af4479f5fd677edbe060c2d2b7a1ec74a68a1f4f92e48610f584ce",
-    "pv11/cases.jsonl": "dcf1ddf43f1a2099055cf8272c7145275dae1edf68869fcda4317933d505db91"
+    "pv11/cases.jsonl": "eff7c957a2424a8fed9b3841802f4a45b39c46216fa8e9b7535d89fe1c7e830a"
   }
 }

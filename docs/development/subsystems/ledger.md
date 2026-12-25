@@ -2994,14 +2994,15 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 
 **Verification.**
 
-* Oracle: 54 certificate transactions, each at PV 10 and at PV 11, applied with the
+* Oracle: 64 certificate transactions, each at PV 10 and at PV 11, applied with the
   11.2.4 ledger oracle's `applyTx` (the `apply_tx` op) to a devnet state with three pools,
-  a DRep and accounts in every interesting state. All 108 cases agree with vibe: verdict,
+  a DRep and accounts in every interesting state. All 128 cases agree with vibe: verdict,
   post-state `CertState` bytes and `ApplyTxError` bytes. The cases cover:
   - DELEG: wrong deposits, refund mismatches, a refund against an older deposit, non-zero balances, delegation to an unregistered pool or DRep, and the reg+deleg combinations;
-  - POOL: every failure, alone and all at once, duplicate VRF keys within one transaction and across pools, re-registration and retirement.
+  - POOL: every failure, alone and all at once, duplicate VRF keys within one transaction and across pools, re-registration and retirement;
+  - from the adversarial review (10 cases): a failed certificate whose state change decides the next certificate's failures (a wrong-deposit registration then an unregistration; failures from DELEG and POOL in one transaction), the cost at exactly the minimum, a retirement epoch of `2^64 - 1`, a retiring pool re-registered with a cost too low or with another retiring pool's VRF key, and a fresh VRF key used twice in one transaction.
 
-  At PV 10 30 are accepted and 24 rejected; at PV 11 27 and 27. The vectors are frozen in
+  At PV 10 34 are accepted and 30 rejected; at PV 11 28 and 36. The review also probed, without freezing them, the same cases at PV 9 (the bootstrap phase: no DRep check, the stale reverse delegation of ledger issue 4772): 84 transactions, all agreeing. The vectors are frozen in
   `tests/conformance/vectors/ledger/deleg-pool`, compared offline by
   `tests/conformance/test_deleg_pool_matches_haskell.py` (in memory and on the store), and
   re-checked against the pinned image by `python -m vibe.tools.oracle.deleg_pool_vectors
@@ -3025,7 +3026,7 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 | The certificate decoder (the hand encoder in the test tooling) | M7.1.9 |
 | The live certificate path and the rest of `shelley_delegation.py` | M7.4.26 |
 | `ShelleyProtocolParams` and the legacy validators | M7.4.21 |
-| Conway `DelegSpec` "Twice the same certificate" (`OSet` in the body) | M7.1.9 |
+| Conway `DelegSpec` "Twice the same certificate" (`OSet` in the body). Through the oracle's `applyTx`, a body whose certificate set holds two byte-identical certificates fails at the decode stage at PV 9, 10 and 11; two different certificates with the same effect reach DELEG/POOL and agree with vibe. | M7.1.9 |
 | Conway `DelegSpec` "unregistered and reregistered DRep" (treasury withdrawals ratified) | M7.4.11, M7.4.17 |
 | Conway `DelegSpec` "Delegate vote and unregister after hardfork" | M7.4.17, M7.4.23, M7.4.15 |
 | Conway `DelegSpec` "Transition creates the delegations" | M7.4.18 |
