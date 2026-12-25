@@ -28,9 +28,6 @@ from hypothesis import strategies as st
 from vibe.cardano.ledger.conway import (
     ConwayGovernanceError,
     ConwayValidationError,
-    _threshold_met,
-    check_ratification,
-    expire_proposals,
     process_conway_certificate,
     process_deleg_vote,
     process_drep_deregistration,
@@ -54,7 +51,6 @@ from vibe.cardano.ledger.conway_types import (
     GovActionType,
     GovernanceState,
     ProposalProcedure,
-    RatificationThresholds,
     Vote,
     Voter,
     VoterRole,
@@ -544,137 +540,6 @@ class TestVotingValidation:
 
 
 # ---------------------------------------------------------------------------
-# Ratification tests
-# ---------------------------------------------------------------------------
-
-
-class TestRatification:
-    """Tests for governance action ratification."""
-
-    def test_info_action_auto_ratified(self):
-        """InfoAction should be automatically ratified."""
-        state, action_ids = make_gov_state_with_proposals(1)
-        # Proposal is already an INFO_ACTION by default
-        assert check_ratification(action_ids[0], state, TEST_PARAMS)
-
-    def test_nonexistent_proposal(self):
-        """Non-existent proposal should not be ratified."""
-        state = GovernanceState()
-        bad_id = make_gov_action_id(999)
-        assert not check_ratification(bad_id, state, TEST_PARAMS)
-
-    def test_threshold_met(self):
-        """When threshold is met, ratification should return True."""
-        assert _threshold_met(2, 3, (2, 3))  # 2/3 >= 2/3
-        assert _threshold_met(3, 3, (2, 3))  # 3/3 >= 2/3
-
-    def test_threshold_not_met(self):
-        """When threshold is not met, should return False."""
-        assert not _threshold_met(1, 3, (2, 3))  # 1/3 < 2/3
-
-    def test_threshold_zero_total(self):
-        """Zero total voters should not meet threshold."""
-        assert not _threshold_met(0, 0, (2, 3))
-
-    def test_drep_threshold_check(self):
-        """Ratification with DRep threshold should check votes."""
-        # Create a parameter change proposal
-        proposal = make_proposal(
-            action_type=GovActionType.PARAMETER_CHANGE,
-        )
-        action_id = make_gov_action_id(0)
-
-        # 3 DReps registered, 2 vote yes
-        drep1 = make_credential(1)
-        drep2 = make_credential(2)
-        drep3 = make_credential(3)
-
-        # Need at least committee_min_size (7) CC members for ratification
-        cc_members = {make_credential(10 + i): 1000 for i in range(7)}
-
-        state = GovernanceState(
-            proposals={action_id: proposal},
-            dreps={drep1: 500_000_000, drep2: 500_000_000, drep3: 500_000_000},
-            committee=cc_members,
-        )
-
-        # 2 of 3 DReps vote yes, all CC members vote yes
-        state.votes[action_id] = {
-            Voter(VoterRole.DREP, drep1): VotingProcedure(vote=Vote.YES),
-            Voter(VoterRole.DREP, drep2): VotingProcedure(vote=Vote.YES),
-            Voter(VoterRole.DREP, drep3): VotingProcedure(vote=Vote.NO),
-        }
-        for cc_cred in cc_members:
-            state.votes[action_id][Voter(VoterRole.CONSTITUTIONAL_COMMITTEE, cc_cred)] = (
-                VotingProcedure(vote=Vote.YES)
-            )
-
-        assert check_ratification(action_id, state, TEST_PARAMS)
-
-    def test_custom_thresholds(self):
-        """Custom thresholds should override defaults."""
-        proposal = make_proposal(action_type=GovActionType.PARAMETER_CHANGE)
-        action_id = make_gov_action_id(0)
-
-        drep1 = make_credential(1)
-        state = GovernanceState(
-            proposals={action_id: proposal},
-            dreps={drep1: 500_000_000},
-        )
-        state.votes[action_id] = {
-            Voter(VoterRole.DREP, drep1): VotingProcedure(vote=Vote.YES),
-        }
-
-        # 100% threshold — 1/1 should pass
-        thresholds = RatificationThresholds(
-            drep_threshold=(1, 1),
-        )
-        assert check_ratification(action_id, state, TEST_PARAMS, thresholds)
-
-
-# ---------------------------------------------------------------------------
-# Proposal expiry tests
-# ---------------------------------------------------------------------------
-
-
-class TestProposalExpiry:
-    """Tests for governance proposal expiry."""
-
-    def test_expired_proposal_removed(self):
-        """Proposals past govActionLifetime should be removed."""
-        state, action_ids = make_gov_state_with_proposals(1)
-        proposal_epochs = {action_ids[0]: 0}  # Proposed at epoch 0
-
-        # Current epoch = 10, lifetime = 6 => epoch 0 + 6 < 10 => expired
-        new_state = expire_proposals(state, 10, proposal_epochs, TEST_PARAMS)
-        assert action_ids[0] not in new_state.proposals
-
-    def test_active_proposal_kept(self):
-        """Proposals within govActionLifetime should be kept."""
-        state, action_ids = make_gov_state_with_proposals(1)
-        proposal_epochs = {action_ids[0]: 5}  # Proposed at epoch 5
-
-        # Current epoch = 10, lifetime = 6 => epoch 5 + 6 = 11 > 10 => active
-        new_state = expire_proposals(state, 10, proposal_epochs, TEST_PARAMS)
-        assert action_ids[0] in new_state.proposals
-
-    def test_expired_votes_also_removed(self):
-        """Votes on expired proposals should also be removed."""
-        state, action_ids = make_gov_state_with_proposals(1)
-
-        # Add a vote
-        drep_cred = make_credential(1)
-        voter = Voter(VoterRole.DREP, drep_cred)
-        state.votes[action_ids[0]] = {
-            voter: VotingProcedure(vote=Vote.YES),
-        }
-
-        proposal_epochs = {action_ids[0]: 0}
-        new_state = expire_proposals(state, 10, proposal_epochs, TEST_PARAMS)
-        assert action_ids[0] not in new_state.votes
-
-
-# ---------------------------------------------------------------------------
 # DRep type validation tests
 # ---------------------------------------------------------------------------
 
@@ -744,23 +609,6 @@ class TestErrorTypes:
 
 class TestConwayProperties:
     """Property-based tests for Conway governance invariants."""
-
-    @given(
-        yes=st.integers(min_value=0, max_value=1000),
-        total=st.integers(min_value=1, max_value=1000),
-        num=st.integers(min_value=1, max_value=100),
-        denom=st.integers(min_value=1, max_value=100),
-    )
-    @settings(max_examples=200)
-    def test_threshold_monotonic_in_yes_votes(self, yes: int, total: int, num: int, denom: int):
-        """More yes votes should never reduce threshold satisfaction."""
-        if yes >= total:
-            return  # Skip invalid cases
-        met_at_yes = _threshold_met(yes, total, (num, denom))
-        met_at_yes_plus = _threshold_met(yes + 1, total, (num, denom))
-        # If met at yes, should also be met at yes+1
-        if met_at_yes:
-            assert met_at_yes_plus
 
     @given(
         action_types=st.lists(

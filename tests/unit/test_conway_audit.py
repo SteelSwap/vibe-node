@@ -1,18 +1,17 @@
-"""Conway-era audit gap tests — 6 tests from the Haskell test audit.
+"""Conway-era audit gap tests from the Haskell test audit.
 
-Tests cover missing governance validation and property checks:
-    9.  Stake-weighted DRep voting
+Tests cover missing governance validation:
     10. SPO voting role
-    11. Committee quorum (committeeMinSize)
     12. Hard fork initiation validation
     13. Treasury withdrawal validation
-    14. No confidence effects
+
+Stake-weighted voting, committee quorum and no-confidence effects (items 9, 11
+and 14) are the RATIFY and ENACT rules' (M7.4.17), tested in
+packages/vibe-cardano/tests/ledger/eras/conway/test_ratify_*.py.
 
 Spec references:
     - Conway ledger formal spec, Section 5 (Governance)
-    - Conway ledger formal spec, Section 6 (Ratification)
     - CIP-1694 (on-chain governance)
-    - ``cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Ratify.hs``
     - ``cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Gov.hs``
 """
 
@@ -21,8 +20,6 @@ from __future__ import annotations
 import hashlib
 
 from vibe.cardano.ledger.conway import (
-    apply_no_confidence,
-    check_ratification,
     validate_hard_fork_initiation,
     validate_spo_vote,
     validate_treasury_withdrawals,
@@ -104,147 +101,6 @@ def make_proposal(
 
 
 # ---------------------------------------------------------------------------
-# Test 9: Stake-weighted DRep voting
-# ---------------------------------------------------------------------------
-
-
-class TestStakeWeightedDRepVoting:
-    """Test that ratification weights DRep votes by delegated stake,
-    not just counts them.
-
-    Spec ref: Conway formal spec, Section 6 — DRep votes are weighted
-    by delegated stake.
-    Haskell ref: ``ratifyAction`` DRep stake calculation in
-        ``Cardano.Ledger.Conway.Rules.Ratify``
-    """
-
-    def test_large_stake_outweighs_many_small(self):
-        """DRep with 1M stake voting Yes should outweigh 10 DReps with 1000 stake voting No.
-
-        This demonstrates that ratification is stake-weighted, not head-count.
-        """
-        # Create a parameter change proposal (requires 2/3 DRep threshold)
-        action_id = make_gov_action_id(0)
-        proposal = make_proposal(action_type=GovActionType.PARAMETER_CHANGE)
-
-        # 1 big DRep with 1M stake
-        big_drep = make_credential(100)
-
-        # 10 small DReps with 1000 stake each
-        small_dreps = [make_credential(i) for i in range(10)]
-
-        dreps_registry = {big_drep: 500_000_000}
-        drep_stake = {big_drep: 1_000_000}  # 1M lovelace
-        for sd in small_dreps:
-            dreps_registry[sd] = 500_000_000
-            drep_stake[sd] = 1_000  # 1000 lovelace each
-
-        # Total stake: 1M + 10*1K = 1,010,000
-        # big_drep votes YES (1M), small_dreps vote NO (10K total)
-        # YES stake ratio = 1M / 1,010,000 ~ 99% >> 2/3
-
-        # CC members to satisfy CC threshold (need >= committee_min_size=7)
-        committee = {make_credential(200 + i): 1000 for i in range(7)}
-
-        state = GovernanceState(
-            proposals={action_id: proposal},
-            dreps=dreps_registry,
-            drep_stake=drep_stake,
-            committee=committee,
-            votes={action_id: {}},
-        )
-
-        # Big DRep votes YES
-        state.votes[action_id][Voter(VoterRole.DREP, big_drep)] = VotingProcedure(vote=Vote.YES)
-
-        # All small DReps vote NO
-        for sd in small_dreps:
-            state.votes[action_id][Voter(VoterRole.DREP, sd)] = VotingProcedure(vote=Vote.NO)
-
-        # All CC members vote YES
-        for cc_cred in committee:
-            state.votes[action_id][Voter(VoterRole.CONSTITUTIONAL_COMMITTEE, cc_cred)] = (
-                VotingProcedure(vote=Vote.YES)
-            )
-
-        # Should pass because 1M YES >> 10K NO in stake weight
-        assert check_ratification(action_id, state, TEST_PARAMS)
-
-    def test_many_small_cannot_override_stake(self):
-        """10 small-stake DReps voting Yes should not outweigh 1 large-stake DRep voting No."""
-        action_id = make_gov_action_id(0)
-        proposal = make_proposal(action_type=GovActionType.PARAMETER_CHANGE)
-
-        big_drep = make_credential(100)
-        small_dreps = [make_credential(i) for i in range(10)]
-
-        dreps_registry = {big_drep: 500_000_000}
-        drep_stake = {big_drep: 1_000_000}
-        for sd in small_dreps:
-            dreps_registry[sd] = 500_000_000
-            drep_stake[sd] = 1_000
-
-        committee = {make_credential(200 + i): 1000 for i in range(7)}
-
-        state = GovernanceState(
-            proposals={action_id: proposal},
-            dreps=dreps_registry,
-            drep_stake=drep_stake,
-            committee=committee,
-            votes={action_id: {}},
-        )
-
-        # Big DRep votes NO
-        state.votes[action_id][Voter(VoterRole.DREP, big_drep)] = VotingProcedure(vote=Vote.NO)
-
-        # All small DReps vote YES
-        for sd in small_dreps:
-            state.votes[action_id][Voter(VoterRole.DREP, sd)] = VotingProcedure(vote=Vote.YES)
-
-        # All CC members vote YES
-        for cc_cred in committee:
-            state.votes[action_id][Voter(VoterRole.CONSTITUTIONAL_COMMITTEE, cc_cred)] = (
-                VotingProcedure(vote=Vote.YES)
-            )
-
-        # Only 10K YES out of 1,010,000 total = ~1% — not enough for 2/3
-        assert not check_ratification(action_id, state, TEST_PARAMS)
-
-    def test_fallback_to_count_without_stake_data(self):
-        """Without drep_stake, ratification should fall back to count-based."""
-        action_id = make_gov_action_id(0)
-        proposal = make_proposal(action_type=GovActionType.PARAMETER_CHANGE)
-
-        drep1 = make_credential(1)
-        drep2 = make_credential(2)
-        drep3 = make_credential(3)
-
-        # Need >= committee_min_size (7) CC members
-        committee = {make_credential(10 + i): 1000 for i in range(7)}
-
-        state = GovernanceState(
-            proposals={action_id: proposal},
-            dreps={drep1: 500_000_000, drep2: 500_000_000, drep3: 500_000_000},
-            committee=committee,
-            votes={action_id: {}},
-        )
-
-        # 2 of 3 DReps vote YES (2/3 threshold)
-        state.votes[action_id] = {
-            Voter(VoterRole.DREP, drep1): VotingProcedure(vote=Vote.YES),
-            Voter(VoterRole.DREP, drep2): VotingProcedure(vote=Vote.YES),
-            Voter(VoterRole.DREP, drep3): VotingProcedure(vote=Vote.NO),
-        }
-        # All CC members vote YES
-        for cc_cred in committee:
-            state.votes[action_id][Voter(VoterRole.CONSTITUTIONAL_COMMITTEE, cc_cred)] = (
-                VotingProcedure(vote=Vote.YES)
-            )
-
-        assert check_ratification(action_id, state, TEST_PARAMS)
-
-
-# ---------------------------------------------------------------------------
 # Test 10: SPO voting role
 # ---------------------------------------------------------------------------
 
@@ -256,48 +112,6 @@ class TestSPOVotingRole:
     Spec ref: Conway formal spec, Section 6 — SPO voting thresholds.
     Haskell ref: SPO vote handling in ``Cardano.Ledger.Conway.Rules.Ratify``
     """
-
-    def test_spo_vote_on_hard_fork(self):
-        """SPOs should be able to vote on HardForkInitiation."""
-        action_id = make_gov_action_id(0)
-        proposal = make_proposal(
-            action_type=GovActionType.HARD_FORK_INITIATION,
-            payload=(10, 0),
-        )
-
-        spo1 = make_credential(1)
-        spo2 = make_credential(2)
-        drep1 = make_credential(10)
-        drep2 = make_credential(11)
-        drep3 = make_credential(12)
-
-        # Need >= committee_min_size (7) CC members
-        committee = {make_credential(50 + i): 1000 for i in range(7)}
-
-        state = GovernanceState(
-            proposals={action_id: proposal},
-            dreps={drep1: 500_000_000, drep2: 500_000_000, drep3: 500_000_000},
-            registered_pools={spo1, spo2},
-            pool_stake={spo1: 500_000, spo2: 500_000},
-            committee=committee,
-            votes={action_id: {}},
-        )
-
-        # SPOs vote YES (1/2 threshold for hard fork)
-        state.votes[action_id][Voter(VoterRole.STAKE_POOL, spo1)] = VotingProcedure(vote=Vote.YES)
-        state.votes[action_id][Voter(VoterRole.STAKE_POOL, spo2)] = VotingProcedure(vote=Vote.YES)
-
-        # DReps vote YES
-        state.votes[action_id][Voter(VoterRole.DREP, drep1)] = VotingProcedure(vote=Vote.YES)
-        state.votes[action_id][Voter(VoterRole.DREP, drep2)] = VotingProcedure(vote=Vote.YES)
-
-        # All CC members vote YES
-        for cc_cred in committee:
-            state.votes[action_id][Voter(VoterRole.CONSTITUTIONAL_COMMITTEE, cc_cred)] = (
-                VotingProcedure(vote=Vote.YES)
-            )
-
-        assert check_ratification(action_id, state, TEST_PARAMS)
 
     def test_unregistered_spo_vote_rejected(self):
         """SPO not in registered_pools should fail validation."""
@@ -334,84 +148,6 @@ class TestSPOVotingRole:
 
         errors = validate_voting_procedures(procedures, state, 0, TEST_PARAMS)
         assert any("VoterNotAuthorized" in e for e in errors)
-
-
-# ---------------------------------------------------------------------------
-# Test 11: Committee quorum (committeeMinSize)
-# ---------------------------------------------------------------------------
-
-
-class TestCommitteeQuorum:
-    """Test that ratification checks fail if fewer than committeeMinSize
-    CC members exist.
-
-    Spec ref: Conway formal spec, ``committeeMinSize`` parameter.
-    Haskell ref: ``ratifyAction`` committee size check in
-        ``Cardano.Ledger.Conway.Rules.Ratify``
-    """
-
-    def test_insufficient_committee_size_fails(self):
-        """Ratification should fail when committee has fewer than committeeMinSize members."""
-        action_id = make_gov_action_id(0)
-        proposal = make_proposal(action_type=GovActionType.PARAMETER_CHANGE)
-
-        drep1 = make_credential(1)
-        drep2 = make_credential(2)
-        drep3 = make_credential(3)
-
-        # Only 3 CC members, but committeeMinSize is 7
-        cc1 = make_credential(10)
-        cc2 = make_credential(11)
-        cc3 = make_credential(12)
-
-        state = GovernanceState(
-            proposals={action_id: proposal},
-            dreps={drep1: 500_000_000, drep2: 500_000_000, drep3: 500_000_000},
-            committee={cc1: 1000, cc2: 1000, cc3: 1000},
-            votes={action_id: {}},
-        )
-
-        # All DReps vote YES
-        state.votes[action_id] = {
-            Voter(VoterRole.DREP, drep1): VotingProcedure(vote=Vote.YES),
-            Voter(VoterRole.DREP, drep2): VotingProcedure(vote=Vote.YES),
-            Voter(VoterRole.DREP, drep3): VotingProcedure(vote=Vote.YES),
-            Voter(VoterRole.CONSTITUTIONAL_COMMITTEE, cc1): VotingProcedure(vote=Vote.YES),
-            Voter(VoterRole.CONSTITUTIONAL_COMMITTEE, cc2): VotingProcedure(vote=Vote.YES),
-            Voter(VoterRole.CONSTITUTIONAL_COMMITTEE, cc3): VotingProcedure(vote=Vote.YES),
-        }
-
-        # Should fail: only 3 CC members, need 7
-        assert not check_ratification(action_id, state, TEST_PARAMS)
-
-    def test_sufficient_committee_size_passes(self):
-        """Ratification should pass when committee has enough members."""
-        action_id = make_gov_action_id(0)
-        proposal = make_proposal(action_type=GovActionType.PARAMETER_CHANGE)
-
-        dreps = {make_credential(i): 500_000_000 for i in range(3)}
-
-        # 7 CC members (matches committeeMinSize)
-        committee = {make_credential(100 + i): 1000 for i in range(7)}
-
-        state = GovernanceState(
-            proposals={action_id: proposal},
-            dreps=dreps,
-            committee=committee,
-            votes={action_id: {}},
-        )
-
-        # All DReps vote YES
-        for cred in dreps:
-            state.votes[action_id][Voter(VoterRole.DREP, cred)] = VotingProcedure(vote=Vote.YES)
-
-        # All CC members vote YES (need 2/3 = 5 of 7)
-        for cred in committee:
-            state.votes[action_id][Voter(VoterRole.CONSTITUTIONAL_COMMITTEE, cred)] = (
-                VotingProcedure(vote=Vote.YES)
-            )
-
-        assert check_ratification(action_id, state, TEST_PARAMS)
 
 
 # ---------------------------------------------------------------------------
@@ -549,71 +285,6 @@ class TestTreasuryWithdrawalValidation:
         )
         errors = validate_treasury_withdrawals(action)
         assert errors == []
-
-
-# ---------------------------------------------------------------------------
-# Test 14: No confidence effects
-# ---------------------------------------------------------------------------
-
-
-class TestNoConfidenceEffects:
-    """Test that when NoConfidence passes, the constitutional committee
-    is dissolved and CC-required actions cannot be ratified.
-
-    Spec ref: Conway formal spec, NoConfidence enactment.
-    Haskell ref: ``enactNoConfidence`` in
-        ``Cardano.Ledger.Conway.Rules.Enact``
-    """
-
-    def test_no_confidence_dissolves_committee(self):
-        """After NoConfidence, the committee should be empty."""
-        cc1 = make_credential(10)
-        cc2 = make_credential(11)
-        cc3 = make_credential(12)
-
-        state = GovernanceState(
-            committee={cc1: 1000, cc2: 1000, cc3: 1000},
-        )
-
-        new_state = apply_no_confidence(state)
-        assert len(new_state.committee) == 0
-
-    def test_cc_required_action_fails_after_no_confidence(self):
-        """After NoConfidence, actions requiring CC approval should not ratify."""
-        # Create a ParameterChange (requires CC threshold)
-        action_id = make_gov_action_id(0)
-        proposal = make_proposal(action_type=GovActionType.PARAMETER_CHANGE)
-
-        dreps = {make_credential(i): 500_000_000 for i in range(3)}
-
-        state = GovernanceState(
-            proposals={action_id: proposal},
-            dreps=dreps,
-            committee={},  # No committee (dissolved by NoConfidence)
-            votes={action_id: {}},
-        )
-
-        # All DReps vote YES
-        for cred in dreps:
-            state.votes[action_id][Voter(VoterRole.DREP, cred)] = VotingProcedure(vote=Vote.YES)
-
-        # Should fail: ParameterChange needs CC, but committee is empty
-        # (committeeMinSize check fails: 0 < 7)
-        assert not check_ratification(action_id, state, TEST_PARAMS)
-
-    def test_no_confidence_does_not_affect_dreps(self):
-        """NoConfidence should only dissolve the committee, not DReps."""
-        drep_cred = make_credential(1)
-        cc_cred = make_credential(10)
-
-        state = GovernanceState(
-            dreps={drep_cred: 500_000_000},
-            committee={cc_cred: 1000},
-        )
-
-        new_state = apply_no_confidence(state)
-        assert drep_cred in new_state.dreps
-        assert len(new_state.committee) == 0
 
 
 # ---------------------------------------------------------------------------

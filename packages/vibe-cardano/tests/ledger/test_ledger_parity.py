@@ -69,8 +69,6 @@ from vibe.cardano.ledger.allegra_mary import (
 )
 from vibe.cardano.ledger.conway import (
     ConwayGovernanceError,
-    check_ratification,
-    expire_proposals,
     process_conway_certificate,
     process_drep_deregistration,
     process_drep_registration,
@@ -1201,42 +1199,6 @@ class TestConwayVotingProcedures:
         assert any("VoterExpired" in e for e in errors)
 
 
-class TestConwayProposalExpiry:
-    """Haskell: processProposals at epoch boundary.
-    Spec: Conway formal spec, proposal expiry after govActionLifetime.
-    """
-
-    def test_proposals_within_lifetime_kept(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        action_id = GovActionId(tx_id=b"\xaa" * 32, gov_action_index=0)
-        gov_state.proposals[action_id] = ProposalProcedure(
-            deposit=params.gov_action_deposit,
-            return_addr=b"\xe1" + b"\xaa" * 28,
-            gov_action=GovAction(action_type=GovActionType.INFO_ACTION),
-            anchor=_make_anchor(),
-        )
-        proposal_epochs = {action_id: 5}
-        # lifetime=6, current=10, proposed=5 -> age=5 <= 6 -> not expired
-        new_state = expire_proposals(gov_state, 10, proposal_epochs, params)
-        assert action_id in new_state.proposals
-
-    def test_proposals_beyond_lifetime_expired(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        action_id = GovActionId(tx_id=b"\xaa" * 32, gov_action_index=0)
-        gov_state.proposals[action_id] = ProposalProcedure(
-            deposit=params.gov_action_deposit,
-            return_addr=b"\xe1" + b"\xaa" * 28,
-            gov_action=GovAction(action_type=GovActionType.INFO_ACTION),
-            anchor=_make_anchor(),
-        )
-        proposal_epochs = {action_id: 1}
-        # lifetime=6, current=10, proposed=1 -> age=9 > 6 -> expired
-        new_state = expire_proposals(gov_state, 10, proposal_epochs, params)
-        assert action_id not in new_state.proposals
-
-
 class TestConwayHardForkValidation:
     """Haskell: HardForkInitiation validation in Conway.Rules.Gov.
     Spec: Conway formal spec, hard fork initiation rules.
@@ -1371,30 +1333,6 @@ class TestConwayDelegVote:
         )
         new_state = process_conway_certificate(cert, gov_state, params, registered)
         assert new_state.drep_delegations[CRED_A].credential == CRED_B
-
-
-class TestConwayInfoActionRatification:
-    """Haskell: ratifyAction — InfoAction is auto-ratified.
-    Spec: Conway formal spec, Section 6 — InfoAction has no thresholds.
-    """
-
-    def test_info_action_auto_ratified(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        action_id = GovActionId(tx_id=b"\xaa" * 32, gov_action_index=0)
-        gov_state.proposals[action_id] = ProposalProcedure(
-            deposit=params.gov_action_deposit,
-            return_addr=b"\xe1" + b"\xaa" * 28,
-            gov_action=GovAction(action_type=GovActionType.INFO_ACTION),
-            anchor=_make_anchor(),
-        )
-        assert check_ratification(action_id, gov_state, params) is True
-
-    def test_nonexistent_proposal_not_ratified(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        action_id = GovActionId(tx_id=b"\xff" * 32, gov_action_index=0)
-        assert check_ratification(action_id, gov_state, params) is False
 
 
 # ===========================================================================

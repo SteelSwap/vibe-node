@@ -170,7 +170,10 @@ def test_mixed_enact_effects() -> None:
     ada = rv.ADA
     # tw1 to X, then tw3: X twice (testnet 5, mainnet 7: ``Map.mapKeys`` keeps the
     # greater address, mainnet) and Z (tw3, then tw6)
-    assert dict(ens.ens_withdrawals) == {rv.X: Coin(3_000_000 * ada + 7 * ada), rv.Z: Coin(3 * ada)}
+    assert dict(ens.ens_withdrawals) == {
+        rv.X: Coin(3_000_000 * ada + 7 * ada),
+        rv.Z: Coin(3 * ada),
+    }
     pp = ens.ens_cur_pparams
     assert (pp.cpp_key_deposit.un_compact_coin, pp.cpp_n_opt, pp.cpp_max_b_h_size) == (
         500_000,

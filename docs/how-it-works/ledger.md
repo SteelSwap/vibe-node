@@ -269,11 +269,78 @@ boundaries, in memory and on the state store, except the governance state, whose
 comparison waits for its decoders. Haskell's own epoch-boundary tests are transcribed
 too.
 
+### Ratification: which proposals pass
+
+When the DRep pulser finishes, it runs **RATIFY** over every live proposal, in a fixed
+order: no-confidence motions first, then committee updates, new constitutions, hard
+forks, parameter changes, treasury withdrawals and info actions last; proposals of the
+same kind keep the order they were submitted in. RATIFY walks that list once, carrying
+an *enact state* (the committee, constitution, parameters, treasury and the last
+enacted proposal of each kind). Each proposal is checked against the enact state as it
+stands at that point, so a parameter change enacted earlier in the list changes the
+thresholds the later ones are measured against.
+
+```mermaid
+flowchart TD
+    S["Next proposal in priority order"] --> P{"Does it build on the last<br/>enacted proposal of its kind?"}
+    P -- no --> X
+    P -- yes --> T{"New committee terms within<br/>committeeMaxTermLength?"}
+    T -- no --> X
+    T -- yes --> D{"Has a delaying action<br/>already been enacted?"}
+    D -- yes --> X
+    D -- no --> W{"Withdrawals fit<br/>in the treasury?"}
+    W -- no --> X
+    W -- yes --> V{"Committee, DReps and pools<br/>each meet their threshold?"}
+    V -- no --> X
+    V -- yes --> E["ENACT: apply it to the enact state<br/>(parameters, version, committee,<br/>constitution, withdrawals)"]
+    E --> DL["Delaying action? (no-confidence, committee,<br/>constitution, hard fork): stop enacting this epoch"]
+    DL --> S
+    X{"Expired?<br/>gasExpiresAfter < current epoch"} -- yes --> EX["Record as expired"] --> S
+    X -- no --> K["Keep for a later epoch"] --> S
+```
+
+- **The three voting bodies.** The committee counts members, not stake: a yes vote
+  over the members that did not abstain, where a member with no hot key, a resigned
+  member or one past its term counts as abstaining, and several members can share one
+  hot key. The committee can approve only while enough members are active
+  (`committeeMinSize`), except during the bootstrap phase (protocol version 9). DReps
+  and pools count stake. A DRep whose activity has lapsed does not count;
+  `AlwaysAbstain` stake abstains and `AlwaysNoConfidence` stake votes yes on a
+  no-confidence motion and no on everything else. A pool that did not vote counts as
+  no on a hard fork; otherwise it abstains during the bootstrap phase and, after it,
+  follows the DRep its reward account delegates to (`AlwaysAbstain`: abstain,
+  `AlwaysNoConfidence`: yes on a no-confidence motion), else no.
+- **Who votes on what.** Each kind of proposal has its own threshold per body; some
+  bodies cannot vote on some kinds (the committee on a committee change, the pools on
+  a constitution), and a threshold of zero passes without any vote. A parameter change
+  needs the highest threshold among the parameter groups it touches, and the pools
+  only vote on it when it touches a security-relevant parameter. During the bootstrap
+  phase every DRep threshold is zero.
+- **Delaying actions.** Once a no-confidence motion, committee update, constitution or
+  hard fork is enacted, nothing else is enacted at that boundary; the rest waits for
+  the next one, and expires if its time runs out while it waits.
+- **ENACT.** A parameter change updates the parameters, a hard fork the protocol
+  version, a committee update adds and removes members and sets the new threshold, a
+  no-confidence motion removes the committee, a constitution replaces it, and a
+  treasury withdrawal takes its total from the treasury and adds it to the withdrawals
+  EPOCH pays out. Each records itself as the last enacted proposal of its kind.
+- **Exact arithmetic.** Ratios are exact fractions (`0` when nothing counts), and the
+  DRep and pool sums wrap at 2^64 as Haskell's do.
+
+vibe's RATIFY and ENACT (M7.4.17) are checked against the 11.2.4 Haskell ledger on
+thirteen edited devnet states covering every kind of proposal, committees with
+expired, resigned, key-less and key-sharing members, the bootstrap phase, zero
+thresholds and the 2^64 wrap. In each, Haskell's ratification result, as it writes it
+into the ledger state after a tick, is reproduced byte for byte
+([ratify vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/ratify)).
+Haskell's ratification property specs (committee, DRep and pool ratios) and its RATIFY
+and ENACT scenario specs are transcribed too.
+
 **What is not done yet.** NEWEPOCH, EPOCH and the reward payout are a library
 (M7.4.23a): nothing on the node's live accept/reject path calls them yet. Still to come
-are the pulsing reward update (M7.4.15b), RATIFY and ENACT with proposals (only the
-empty case is ported; M7.4.17), the HARDFORK rule (M7.4.23b) and TICK's own order
-around NEWEPOCH (M7.4.24).
+are the pulsing reward update (M7.4.15b), RATIFY inside the DRep pulser's own
+completion (M7.4.16b), the HARDFORK rule (M7.4.23b) and TICK's own order around
+NEWEPOCH (M7.4.24).
 
 ## Rules Belong to an Era
 
