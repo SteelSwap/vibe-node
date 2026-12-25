@@ -501,6 +501,17 @@ Wave H (M7.1.12a, M7.3.8c, M7.3.13b, M7.3.14a on vibe; M7.1.4d and M7.1.4e on th
 | Conway (and pre-Conway pool-margin) tag-30 rationals accept bignums that `decodeInteger` refuses (non-minimal tag head, or indefinite bytes); oracle-confirmed on Conway and Babbage pool margins. Validity risk in the current era | M7.1.4d (cbor2 tag-30 work) | VNODE-686 | VNODE-686 comment; pycardano PR #18 body | M7.1.4d's tag-30 decoder refuses non-`decodeInteger` bignums, or `check_cborg_integer` runs at every rational |
 | Drop pycardano PR #18's local byte check on update-proposal rationals (`check_update_integers`) once the row above lands; keep the MIR `DeltaCoin` check | M7.1.4d (cbor2 fork) | VNODE-686 | `update.py` `check_update_integers`; VNODE-687 and VNODE-686 comments | the row above merges |
 
+Wave I (M7.1.8 value-txout on vibe; the fork branch `m7.1.8-multiasset-compact-bound` on pycardano).
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| Verdict: the pinned fork has no `isMultiAssetSmallEnough` bound (1489 assets under one policy, in an output or the mint, decode; Haskell refuses them), and it takes a PlutusV3 reference script in a Babbage output. Fixed on fork branch `m7.1.8-multiasset-compact-bound` (fac103f, PR not opened yet); 10 of the 16 strict xfails | pycardano fork lane, then the M7.1.4d repin | VNODE-686 | `gaps/serialization.md` "no MultiAsset size bound"; `divergences/serialization.toml` (m7.1.8 block); serialization S1 "Held for later" | the fork PR merges and vibe repins; the entries then XPASS and are deleted |
+| Verdict: an asset name given as indefinite-length bytes (Haskell: "expected string"). Already fixed on fork main by PR #19; the other 6 of the 16 strict xfails | M7.1.4d repin | VNODE-686 | `divergences/serialization.toml` (m7.1.8 block) | vibe repins onto fork main |
+| Text only: the fork reports a TxOut failure at the output's start with its own message, not at the byte where cborg stopped | pycardano fork lane | VNODE-686 comment | `gaps/serialization.md` "reported at the output's start"; `conway/tx_out.py` `decode_tx_out_bytes` docstring | the fork's decoders carry offsets |
+| Encode only: `TxOut.to_cbor()` of a decoded output whose inline datum is a CBOR list raises `TypeError` (vibe writes outputs from `original_cbor`) | pycardano fork lane | none (no verdict) | `test_tx_out.py` `_check_accepted` docstring; serialization S1 "Held for later" | something re-encodes a decoded output |
+| In-state memory of decoded transient TxOuts | none expected: the UTxO keeps `CompactTxOut` (MemPack bytes); a decoded `TxOut` lives only as long as its transaction | none | `benchmarks/value_types` (the `pycardano` txout row is now the facade `TxOut`) | a memory soak shows otherwise |
+| Pre-Babbage output forms in a ledger state: a CBOR `TxOut` in an Allegra, Mary or Alonzo `UTxOState` raises `NotImplementedError`; pre-Conway txs decode through the fork at their version | M7.1.15 pre-conway-tx-decoders | VNODE-561 | `ledger_state_codec._dec_cbor_tx_out`; serialization S1 "Held for later" | M7.1.15 |
+
 ---
 
 ## Acceptance Criteria
