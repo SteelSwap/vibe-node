@@ -167,6 +167,44 @@ Sigma, a pool's share of the stake, stays an exact fraction from the ledger's po
 
 This is the Praos instance of the Haskell node's `LedgerSupportsProtocol` (`Ouroboros.Consensus.Shelley.Ledger.SupportsProtocol`) and `Ouroboros.Consensus.Forecast` (module 3.11a). The ledger view it reads from a ledger snapshot a Haskell node wrote is the same as the pool distribution and parameters the Haskell node reports for that snapshot, and its stability window is the one in the Haskell node's era history. The view at a later slot needs the ledger's own tick across epoch boundaries and the pool-distribution calculation, which come with module 3.11b. Haskell's own answers at the edge of the range are waiting for a new oracle build. Nothing in the running node calls this code yet.
 
+## Following a Peer's Chain
+
+A node learns other chains from its peers, one header at a time, over
+chain-sync. For each peer it keeps a **candidate**: that peer's chain from
+the point where it meets the node's own chain up to the peer's newest
+header. Chain selection later compares the candidates with its own chain.
+
+The candidate has to start somewhere both nodes agree on. On every connect
+the client offers points from its own chain: its tip, the blocks 1, 2, 3, 5
+and 8 behind it, and so on along the Fibonacci numbers, out to *k* blocks
+back (2160 on mainnet). The peer answers with the newest point it also has.
+A peer whose chain shares none of these points forked more than *k* blocks
+ago, and the node could never switch to it, so the client stops following
+that peer and leaves the rest of the connection up. The points come from the
+node's chain at that moment, never from a list kept from an earlier
+connection.
+
+```mermaid
+sequenceDiagram
+    participant C as our client
+    participant S as peer
+    C->>S: MsgFindIntersect [tip, tip-1, tip-2, tip-3, tip-5, …, tip-k]
+    S-->>C: MsgIntersectFound P
+    Note over C: candidate = our chain cut back to P
+    loop up to 300 requests in flight
+        C->>S: MsgRequestNext
+        S-->>C: MsgRollForward header (append) or MsgRollBackward Q (cut back to Q)
+    end
+    Note over C: a rollback past the candidate's start ends the client
+```
+
+The client does not wait for each answer before it asks again. It keeps up
+to 300 requests in flight. After reaching 300 it waits until only 200 are
+left before it asks again, so it sends in bursts instead of one request per
+reply. These are the Haskell node's numbers. vibe-node's client is a port of
+its `ChainSync.Client` module (rework module 7.7.8). The node switches to
+it in module 7.7.12, and header validation is added in 7.7.13.
+
 ## Forks and Chain Selection
 
 Sometimes two pools win the same slot and produce competing blocks. This creates a temporary **fork** — two versions of the chain that diverge at one point. The network resolves forks with a simple rule: **the longest chain wins**. Since each pool builds on the chain it knows about, the fork typically resolves within a few slots as one branch naturally gets more blocks added to it.

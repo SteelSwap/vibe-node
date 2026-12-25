@@ -32,8 +32,10 @@ CBOR-in-CBOR" included). The envelope-only codecs are the split Haskell has
 between ``Serialised``/``SerialisedHeader`` (bytes plus nested context) and
 the decoded block. Until an era's decoder is registered, the strict codecs
 raise ``NotImplementedError`` naming the module that will register it; Byron
-raises ``ByronBlockNotSupported`` (module 2.13) and Dijkstra ``UnsupportedEra``
-(upgrade track). Nothing here is wired into the network, mempool or storage
+raises ``ByronBlockNotSupported`` until
+``vibe.cardano.consensus.byron.serialisation.register_byron_codecs`` installs
+its decoders for an epoch size (m7.2.13a; the node does so in part b), and
+Dijkstra ``UnsupportedEra`` (upgrade track). Nothing here is wired into the network, mempool or storage
 paths (rework plan §2.5: 2.6, 2.7, 6.9, 7.8, 7.12).
 
 Encoding follows what Haskell *writes*, which is not always what it read:
@@ -286,7 +288,13 @@ _HEADER_OWNER = "m7.1.5 shelley-headers"
 
 
 def _byron_block(is_ebb: bool) -> BlockDecoder:
-    """Until module 2.13: the one Byron check that needs no Byron code, then stop.
+    """Until ``register_byron_codecs`` runs: the one Byron check that needs no
+    Byron code, then stop.
+
+    Byron's decoders need the epoch size (``CodecConfig ByronBlock``), which
+    this registry does not hold; ``register_byron_codecs(ByronCodecConfig(...))``
+    (vibe.cardano.consensus.byron.serialisation, m7.2.13a) replaces this default
+    with ``decodeByronBoundaryBlock``/``decodeByronRegularBlock epochSlots``.
 
     Byron's decoders start with ``enforceSize "BoundaryBlock" 3`` /
     ``enforceSize "Block" 3`` (``decCBORABoundaryBlock``/``decCBORABlock``,
@@ -592,7 +600,8 @@ def decode_disk_block_strict(d: Decoder) -> tuple[CardanoBlock, Any]:
     :attr:`CardanoBlock.raw` is what the era decoder consumed) and the era
     decoder's value. Raises ``NotImplementedError`` (naming the owning
     module) while the era has no decoder, ``ByronBlockNotSupported`` for a
-    3-item Byron list until module 2.13, ``UnsupportedEra`` for Dijkstra.
+    3-item Byron list until ``register_byron_codecs`` runs, ``UnsupportedEra``
+    for Dijkstra.
     Needs a ``VersionedDecoder`` (any ``decode_full``).
 
     Haskell: ``decodeDiskHfcBlock`` (N:181-207): ``enforceSize "CardanoBlock"

@@ -65,7 +65,7 @@ flowchart LR
   E -->|ERA_NAMES| S["era name<br/>(era-mismatch errors)"]
 ```
 
-vibe-node keeps exactly one copy of this numbering, in `vibe.cardano.consensus.hardfork.cardano.eras`, and every decoder, the forge and the node-to-client codecs convert through it. A Dijkstra index raises `UnsupportedEra` instead of being treated as Conway (the storage adapter still reads a stored tag-8 block with the Conway layout, a recorded gap until the Dijkstra upgrade), and a Byron block or header raises `ByronBlockNotSupported` instead of being misread, until the Byron codec lands. The numbers are checked against the Haskell node's own golden files and against its live decoders: Haskell rejects exactly the tags and indices that vibe calls unknown.
+vibe-node keeps exactly one copy of this numbering, in `vibe.cardano.consensus.hardfork.cardano.eras`, and every decoder, the forge and the node-to-client codecs convert through it. A Dijkstra index raises `UnsupportedEra` instead of being treated as Conway (the storage adapter still reads a stored tag-8 block with the Conway layout, a recorded gap until the Dijkstra upgrade), and a Byron block or header raises `ByronBlockNotSupported` instead of being misread, until the node registers the Byron codec (it exists since m7.2.13a; the node wires it in part b). The numbers are checked against the Haskell node's own golden files and against its live decoders: Haskell rejects exactly the tags and indices that vibe calls unknown.
 
 ## Era Envelopes
 
@@ -92,7 +92,7 @@ flowchart TB
   D -.->|"reconstruct_nested_ctxt (first 2 bytes)"| B
 ```
 
-The envelope codecs decode only the envelope. The era's block or header stays as the exact bytes received (a slice of the input). The strict codecs then run the era's decoder, looked up in a per-era registry that the era's own module fills: the Shelley-family headers (m7.1.5, m7.1.5b), the Shelley-based blocks with their body segments (m7.1.12a), the transactions inside them (Conway m7.1.12b, the earlier eras m7.1.15) and Byron (m7.2.13). Until an era's transaction decoders are registered, a block with transactions stops at its first transaction part with an error naming the owner; the body hash and size never need them, because they are computed from the segments' original bytes. They run it exactly where the Haskell node does: right after the tag on disk, and inside the tag-24 wrapper on the wire, so an error is reported at the same byte offset. Until an era's decoder is registered, the strict codecs raise an error that names the module that will provide it. A Dijkstra envelope decodes, but its payload raises `UnsupportedEra`.
+The envelope codecs decode only the envelope. The era's block or header stays as the exact bytes received (a slice of the input). The strict codecs then run the era's decoder, looked up in a per-era registry that the era's own module fills: the Shelley-family headers (m7.1.5, m7.1.5b), the Shelley-based blocks with their body segments (m7.1.12a), the transactions inside them (Conway m7.1.12b, the earlier eras m7.1.15) and Byron (m7.2.13a, installed with `register_byron_codecs` for one epoch size, because a Byron decoder must know how many slots an epoch has to turn `[epoch, slot]` into a slot number). Until an era's transaction decoders are registered, a block with transactions stops at its first transaction part with an error naming the owner; the body hash and size never need them, because they are computed from the segments' original bytes. They run it exactly where the Haskell node does: right after the tag on disk, and inside the tag-24 wrapper on the wire, so an error is reported at the same byte offset. Until an era's decoder is registered, the strict codecs raise an error that names the module that will provide it. A Dijkstra envelope decodes, but its payload raises `UnsupportedEra`.
 
 Writing follows what the Haskell node writes, which is not always what it read. Headers and Byron blocks are written from the bytes received. A Shelley-era block, though, keeps no bytes of its own in Haskell: its list head is written fresh, in the shortest form. So a block that arrives with a padded or indefinite-length list head is stored and passed on with a one-byte head, by Haskell and by vibe-node alike.
 
@@ -103,6 +103,17 @@ All of this is checked against the Haskell node:
 - every block and header golden of the Cardano HFC decodes to the era its file names and re-encodes byte for byte, Byron and Dijkstra included;
 - 201 mutated envelopes (wrong list lengths, unknown tags and indices, non-shortest heads, trailing bytes, a missing tag 24, padded or indefinite era list heads) get the verdict, the error and the failure offset that the 11.2.4 node's `decodeDiskHfcBlock` and node-to-node decoders give, and the blocks Haskell accepts are written back byte for byte as the 11.2.4 ledger re-encodes them;
 - on the Haskell-written preview ImmutableDB chunks, the header position vibe computes is the one in the secondary index that Haskell wrote, and the header bytes hash to the index's header hash.
+
+### Byron blocks
+
+A Byron block is decoded in full, as the Haskell node decodes it: the header (protocol magic, previous hash, body proof, `[epoch, slot]`, the block issuer's key, the chain difficulty, the delegation signature, the protocol and software versions) and the body (transactions with their witnesses, the deprecated shared-seed payload, which is checked and dropped, delegation certificates, update proposals and votes). Nothing is verified: Haskell's decoders do not check a signature either; that is the Byron ledger's job. The decoders live in `vibe.cardano.ledger.eras.byron.chain` (one module per Haskell `Cardano.Chain.*` module) and the consensus view of the block (its slot, its hash and the header with the block-size hint) in `vibe.cardano.consensus.byron.serialisation`.
+
+Two things are particular to Byron:
+
+- **The hash is not of the header alone.** A Byron header hash is Blake2b-256 of `0x82 0x01` (or `0x82 0x00` for an EBB) followed by the header's bytes: the hash of the `[1, header]` pair the original Byron node hashed.
+- **A slot needs the epoch size.** A main block stores `[epoch, slot in epoch]` and an EBB only its epoch, so decoding needs the number of slots per epoch (`10 * k` of the Byron genesis), which Haskell takes from the codec config.
+
+Checked against Haskell: the Byron consensus goldens (disk, node-to-node and node-to-client blocks, headers and serialised forms) decode and re-encode byte for byte and give the example's slot, block number and hash; every Byron ledger golden of a block part decodes in full; and all 101 Byron rows of the envelope oracle table (padded list heads and tags included) get the 11.2.4 node's verdict, offset and error when the whole decoder runs.
 
 ## How It Connects
 

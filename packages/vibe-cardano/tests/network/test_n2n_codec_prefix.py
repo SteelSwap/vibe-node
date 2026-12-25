@@ -39,8 +39,14 @@ from vibe.cardano.network import chainsync_protocol as csp
 from vibe.cardano.network import txsubmission_protocol as tsp
 from vibe.cardano.network.blockfetch_protocol import BlockFetchState
 from vibe.cardano.network.chainsync_protocol import ChainSyncStateToken
-from vibe.cardano.network.txsubmission.codec import encode_init
-from vibe.cardano.network.txsubmission_protocol import TxSubmissionStateToken
+from vibe.cardano.network.txsubmission import codec as tsc
+from vibe.cardano.network.txsubmission import inbound_v1
+from vibe.cardano.network.txsubmission.cardano_codec import cardano_codec_tx_submission2
+from vibe.cardano.network.txsubmission.codec import TxSubmissionStateToken
+from vibe.cardano.network.txsubmission.null_mempool import (
+    DiscardingMempoolWriter,
+    EmptyMempoolReader,
+)
 from vibe.core.protocols.limits import DecoderFailure
 from vibe.core.protocols.runner import ChannelReader
 
@@ -157,7 +163,7 @@ GRID = [(key, ln) for key in range(9) for ln in range(5)]
     [
         (CS_CODEC, "key len stok", CS_TOKENS, csp.chain_sync_prefix_check),
         (BF_CODEC, "stok key len", BF_TOKENS, bfp.block_fetch_prefix_check),
-        (TX_CODEC, "stok len key", TX_TOKENS, tsp.tx_submission_prefix_check),
+        (TX_CODEC, "stok len key", TX_TOKENS, tsc.tx_submission_prefix_check),
     ],
     ids=["chain-sync", "block-fetch", "tx-submission"],
 )
@@ -188,7 +194,7 @@ async def test_key_and_length_follow_the_haskell_case_table(path, order, tokens,
     [
         (csp.chain_sync_prefix_check, ChainSyncStateToken.StIdle),
         (bfp.block_fetch_prefix_check, BlockFetchState.BFIdle),
-        (tsp.tx_submission_prefix_check, TxSubmissionStateToken.StInit),
+        (tsc.tx_submission_prefix_check, TxSubmissionStateToken.StInit),
     ],
 )
 async def test_a_message_is_a_definite_list(check, token) -> None:
@@ -209,7 +215,7 @@ async def test_an_empty_list_waits_for_the_key_then_fails() -> None:
 
 
 CS = csp.chain_sync_prefix_check
-TS = tsp.tx_submission_prefix_check
+TS = tsc.tx_submission_prefix_check
 BF = bfp.block_fetch_prefix_check
 T = ChainSyncStateToken
 X = TxSubmissionStateToken
@@ -325,6 +331,20 @@ async def _noop(*_a) -> None:
     pass
 
 
+def _tx_inbound(feed: Feed):
+    """The node's tx-submission server, with no init delay."""
+    return inbound_v1.run_tx_submission_inbound(
+        feed,
+        cardano_codec_tx_submission2(),
+        EmptyMempoolReader(),
+        DiscardingMempoolWriter(),
+        init_delay=None,
+    )
+
+
+ENCODED_INIT = cardano_codec_tx_submission2().encode(tsc.MsgInit())
+
+
 async def test_chain_sync_server_bad_key_in_idle_fails_at_once() -> None:
     """StIdle waits 3373 s; a wrong key does not wait for it."""
     with pytest.raises(DecoderFailure) as info:
@@ -344,15 +364,15 @@ async def test_block_fetch_server_bad_key_in_idle_fails_at_once() -> None:
 async def test_tx_submission_server_bad_key_in_init_fails_at_once() -> None:
     """StInit is waitForever (TxSubmission2/Codec.hs:83)."""
     with pytest.raises(DecoderFailure) as info:
-        await asyncio.wait_for(tsp.run_tx_submission_server(Feed(BAD_KEY), _noop, _noop), 2)
+        await asyncio.wait_for(_tx_inbound(Feed(BAD_KEY)), 2)
     assert info.value.state is TxSubmissionStateToken.StInit
 
 
 async def test_tx_submission_server_bad_key_in_blocking_txids_fails_at_once() -> None:
     """StTxIds StBlocking is waitForever (TxSubmission2/Codec.hs:84)."""
-    feed = Feed(encode_init(), BAD_KEY)
+    feed = Feed(ENCODED_INIT, BAD_KEY)
     with pytest.raises(DecoderFailure) as info:
-        await asyncio.wait_for(tsp.run_tx_submission_server(feed, _noop, _noop), 2)
+        await asyncio.wait_for(_tx_inbound(feed), 2)
     assert info.value.state is TxSubmissionStateToken.StTxIdsBlocking
 
 

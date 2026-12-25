@@ -681,6 +681,40 @@ async def test_collect_needs_an_outstanding_send() -> None:
         await r.collect()
 
 
+async def test_try_collect_is_collect_just() -> None:
+    """``Collect (Just k') k`` polls with ``tryReadTQueue``: ``None`` while the
+    reply has not arrived, the message once it has (typed-protocols
+    Driver.hs:315-322); a reply of two messages completes on the second.
+    """
+    feed = Feed()
+    r = awaiting_client(feed)
+    with pytest.raises(ProtocolError, match="nothing outstanding"):
+        r.try_collect()
+    await r.send_pipelined(MsgReq(b""))
+    assert r.try_collect() is None
+    assert r.outstanding == 1
+    feed.push(CODEC.encode(MsgAwait()))
+    await asyncio.sleep(0.05)
+    assert isinstance(r.try_collect(), MsgAwait)
+    assert r.outstanding == 1
+    assert r.try_collect() is None
+    feed.push(RESP)
+    await asyncio.sleep(0.05)
+    assert isinstance(r.try_collect(), MsgResp)
+    assert r.outstanding == 0
+    await r.aclose()
+
+
+async def test_try_collect_raises_a_receiver_failure() -> None:
+    feed = Feed(b"\x1c")
+    r = awaiting_client(feed)
+    await r.send_pipelined(MsgReq(b""))
+    await asyncio.sleep(0.05)
+    with pytest.raises(DecoderFailure):
+        r.try_collect()
+    await r.aclose()
+
+
 async def test_send_pipelined_checks_agency() -> None:
     r = ProtocolRunner(PeerRole.Responder, ReqResp(), CODEC, Feed())
     with pytest.raises(ProtocolError, match="does not have agency"):

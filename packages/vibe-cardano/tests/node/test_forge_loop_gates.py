@@ -25,6 +25,7 @@ from types import SimpleNamespace
 from vibe.cardano.consensus.slot_arithmetic import SlotConfig, wall_clock_to_slot
 from vibe.cardano.node.config import NodeConfig
 from vibe.cardano.node.forge_loop import forge_loop
+from vibe.cardano.storage.chaindb import FragmentEntry
 
 from .test_node import _make_pool_keys
 
@@ -44,6 +45,16 @@ class _TrailingTip:
     def value(self) -> SimpleNamespace:
         slot = wall_clock_to_slot(datetime.now(UTC), self._sc) - self._lag
         return SimpleNamespace(slot=slot, block_hash=b"\x11" * 32, block_number=7)
+
+
+class _TrailingFragment(_TrailingTip):
+    """The ChainDB fragment ending at that tip, with its parent a slot before."""
+
+    @property
+    def value(self) -> tuple[list[FragmentEntry], dict[bytes, int]]:
+        slot = wall_clock_to_slot(datetime.now(UTC), self._sc) - self._lag
+        parent = FragmentEntry(slot - 1, b"\x10" * 32, 6, b"\x0f" * 32, None)
+        return [parent, FragmentEntry(slot, b"\x11" * 32, 7, b"\x10" * 32, None)], {}
 
 
 class _Lock:
@@ -86,6 +97,8 @@ def _forged_with_lag(
 
     chain_db = SimpleNamespace(
         tip_tvar=_TrailingTip(sc, lag),
+        fragment_tvar=_TrailingFragment(sc, lag),
+        immutable_db=SimpleNamespace(get_tip_hash=lambda: None, get_tip_slot=lambda: None),
         praos_nonce_tvar=SimpleNamespace(value=b"\x00" * 32),
         praos_state_tvar=None,
         _lock=_Lock(),

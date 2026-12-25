@@ -1,0 +1,67 @@
+cabal-version: 3.0
+name: chaindb-sm-traces
+version: 0.1.0.0
+synopsis: Exports Haskell's own ChainDB state machine as JSONL traces (cardano-node 11.2.4)
+description:
+  storage-traces pass 3 (m7.6.5b). Runs the generator, model and real
+  ChainDB of ouroboros-consensus 5.5.0.0's storage-test
+  Test.Ouroboros.Storage.ChainDB.StateMachine (compiled from the released
+  package) with fixed seeds, and writes each command, the model's response
+  and the model's chain after it as JSON lines. A test oracle for
+  vibe-node, not node code. See ../../README.md, "Storage-model traces".
+
+license: AGPL-3.0-only
+author: vibe-node contributors
+build-type: Simple
+
+executable chaindb-sm-traces
+  -- storage-test/ is filled by Dockerfile (this directory) from the
+  -- ouroboros-consensus 5.5.0.0 tarball the library is built from; it is
+  -- not in the repository.
+  hs-source-dirs: app, storage-test
+  main-is: Main.hs
+  other-modules:
+    Test.Ouroboros.Storage.ChainDB.Model
+    Test.Ouroboros.Storage.ChainDB.StateMachine
+    Test.Ouroboros.Storage.Orphans
+    Test.Ouroboros.Storage.PerasCertDB.Model
+    Test.Ouroboros.Storage.PerasVoteDB.Model
+    Test.Ouroboros.Storage.PerasVoteDB.StateMachine
+  -- storage-test's own settings (ouroboros-consensus.cabal, common-test).
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -threaded -rtsopts "-with-rtsopts=-N1"
+  -- Versions are pinned by ../../cabal.project.freeze (the project file
+  -- imports it). The list is storage-test's own build-depends
+  -- (ouroboros-consensus.cabal, test-suite storage-test) for the modules
+  -- above, plus aeson for the output.
+  build-depends:
+    aeson,
+    base,
+    bifunctors,
+    bytestring,
+    cardano-crypto-class,
+    cardano-ledger-binary:testlib,
+    cardano-ledger-core,
+    cardano-slotting:{cardano-slotting, testlib},
+    containers,
+    contra-tracer,
+    fs-api,
+    fs-sim,
+    generics-sop,
+    hashable,
+    io-classes:{io-classes, si-timers, strict-stm},
+    mtl,
+    nonempty-containers,
+    nothunks,
+    ouroboros-consensus:{ouroboros-consensus, unstable-consensus-testlib},
+    ouroboros-network:{api, api-tests-lib, protocols-tests-lib},
+    QuickCheck,
+    quickcheck-dynamic,
+    quickcheck-state-machine:no-vendored-treediff,
+    resource-registry,
+    serialise,
+    splitmix,
+    tasty,
+    tasty-quickcheck,
+    time,
+    tree-diff,
