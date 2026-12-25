@@ -596,7 +596,7 @@ if slot - tip_val.slot > 10:
 - allocation (`allocate` runs the user's `alloc` unmasked);
 - STM commits (`vibe.core.stm.atomically`);
 - code that raises from a signal handler;
-- any lock that is not a `MaskedLock`. The ledger store's locks move over in a follow-up to #208.
+- any lock that is not a `MaskedLock`. The ledger store's locks (`_lock`, `_maint_lock`, the scan locks) are `MaskedLock`s since M7.8.16b part b (VNODE-660): their acquire and release are masked, and the store's loads and builds take their body as a function, as Haskell's `bracket` does, so no `@contextmanager` frame sits between a store lock and its cleanup (see [the ledger store's rollback cleanup cannot run masked from the moment a throw lands](storage.md#storage-the-ledger-stores-rollback-cleanup-cannot-run-masked-from-the-moment-a-throw-lands)).
 
 Closing defers instead of masking: once its owner starts closing a registry, failures of its linked threads are recorded, not thrown, and `with_registry` raises the first one after closing (see the two entries above for the 1 s cancel limit and the re-raise on close). Inside a masked section only a `MaskedLock` acquire that has to wait is interruptible. It waits in 50 ms slices (`_ACQUIRE_POLL_S`), so the failure arrives up to 50 ms later than in GHC. The bookkeeping relies on the GIL, so it needs a GIL build of CPython.
 
@@ -604,7 +604,7 @@ A throw that lands in a callback is not lost. CPython does not propagate an exce
 
 **Implications:** a linked failure or a cancel can no longer leave a `MaskedLock` held, or the registry's own lock. Before this change, a failure landing just after the registry lock's acquire left that lock held and hung the close (two of three 150-run stress seeds on the old code). With a bare lock, the owner's lock was left held in 8 of 200 tight-loop runs. Outside these locks an exception can still land in Python code that Haskell would run masked, for example between two `TVar` writes of an `atomically` commit, so state left by an interrupted owner must not be persisted on the way out. Power-loss recovery depends on the ChainDB reopening correctly, not on clean cancellation.
 
-**Status:** kept by decision (C1: keep #177 as it is); narrowed by m7.8.16b (VNODE-641).
+**Status:** kept by decision (C1: keep #177 as it is); narrowed by m7.8.16b (VNODE-641) and by its part b (VNODE-660, the ledger store's locks).
 
 **Discovered during:** M7 kept-divergence review (2026-12-21); narrowed during M7.8.16b (VNODE-641)
 

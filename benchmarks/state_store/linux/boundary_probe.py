@@ -55,6 +55,7 @@ import subprocess
 import sys
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -243,8 +244,12 @@ def phase_boundary(
     store = StateStore.open(d) if release else StateStore.open(d, release_bulk_pages=False)
     src = work / "components.cbor"
     with mapped(src) as raw, release_behind(src, raw) as rel:
-        with store.loading(fresh=True, consumed=rel.advance):
+
+        def load():
             acc, ist, vs, ps = b._decode(raw, store)
+            return acc, ist, ps, vs
+
+        acc, ist, ps, vs = store.loading(load, fresh=True, consumed=rel.advance)
         store.flush([], label=b"loaded")
     t_load = time.perf_counter() - t0
     peak_after_load = _peak()
@@ -309,7 +314,8 @@ def phase_boundary(
         load0 = os.getloadavg()[0]
         with Sampler(wal) as smp:
             t0 = time.perf_counter()
-            with store.bulk_section():
+
+            def builds(a, s, p):
                 new = rotate_snapshots(store, sn, b._ledger_state(a, s, p), epoch)
                 t_rot = time.perf_counter() - t0
                 pulser = freeze_drep_pulser_inputs(
@@ -317,6 +323,9 @@ def phase_boundary(
                 )
                 t_pul = time.perf_counter() - t0 - t_rot
                 t_rel0 = time.perf_counter()
+                return new, pulser, t_pul, t_rel0, t_rot
+
+            new, pulser, t_pul, t_rel0, t_rot = store.bulk_section(partial(builds, a, s, p))
             t_rel = time.perf_counter() - t_rel0
             t_boundary = time.perf_counter() - t0
         peak1 = _peak()
@@ -451,8 +460,12 @@ def phase_walpin(work: Path, limit: int) -> dict[str, Any]:
     store = StateStore.open(d)
     src = work / "components.cbor"
     with mapped(src) as raw, release_behind(src, raw) as rel:
-        with store.loading(fresh=True, consumed=rel.advance):
+
+        def load():
             acc, ist, vs, ps = b._decode(raw, store)
+            return acc, ist, ps, vs
+
+        acc, ist, ps, vs = store.loading(load, fresh=True, consumed=rel.advance)
         store.flush([], label=b"loaded")
     db, wal = d / FILE_NAME, d / f"{FILE_NAME}-wal"
     from vibe.cardano.ledger.core.base_types import unsafe_non_zero
@@ -483,11 +496,15 @@ def phase_walpin(work: Path, limit: int) -> dict[str, Any]:
         _drop(f)
     gc.collect()
     samples = [{"at": "before the boundary, a scan open", **snap(wal)}]
-    with store.bulk_section():
+
+    def builds():
         new = rotate_snapshots(store, ss, b._ledger_state(acc, ist, ps), 1)
         pulser = freeze_drep_pulser_inputs(
             store, acc.ca_states, ist.cis_credential_stake, vs.vs_dreps
         )
+        return new, pulser
+
+    new, pulser = store.bulk_section(builds)
     samples.append({"at": "after the release, the scan still open", **snap(wal)})
     n = 1 + sum(1 for _ in rows)
     samples.append({"at": "the scan finished", **snap(wal)})
