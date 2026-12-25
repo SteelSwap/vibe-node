@@ -397,6 +397,79 @@ def test_apply_chain_tick_derives_the_view_from_the_ticked_ledger() -> None:
     assert ticked.ticked_peras_state == st.peras_state
 
 
+EPOCH_1039 = 89769600
+"""The first slot of preview epoch 1039: 1039 * 86400 (preview Shelley genesis
+``epochLength``; the eras before Conway are bounded by the Haskell snapshot's
+telescope). The Haskell ``PraosState`` of slot 89771093 is past it."""
+
+
+@pytest.mark.parametrize(("slot", "rotated"), [(EPOCH_1039 - 1, False), (EPOCH_1039, True)])
+def test_header_state_tick_rotates_the_nonces_exactly_at_the_epoch_boundary(
+    slot: int, rotated: bool
+) -> None:
+    """``tickHeaderState`` at the tick's own slot (Extended.hs:240-245), with the
+    ``EpochInfo`` of the ledger view (Protocol.hs:198-240): the last slot of epoch
+    1038 leaves the ``PraosState`` as it is, the first slot of 1039 rotates it
+    (``tickChainDepState``, Praos.hs:442-468).
+    """
+    era = CardanoEra.CONWAY
+    blk = _blocks(era, "headers_89765263_89771093.cbor")[-1]
+    st = _ext_state(era, _praos_state("praos_state_89766608.cbor"), blk, 89766608)
+    with hfl.with_era_ledgers({era: ReapplyOnlyEraLedger(era.name)}):
+        ticked = apply_chain_tick(EVS, _preview_cfg(), slot, st).lr_result
+    before = st.header_state.header_state_chain_dep.current.current_state
+    after = ticked.ticked_header_state.ticked_header_state_chain_dep.per_era.current.current_state
+    after_state = after.ticked_praos_state_chain_dep_state
+    if rotated:
+        assert after_state.praos_state_previous_epoch_nonce == before.praos_state_epoch_nonce
+        assert after_state.praos_state_last_epoch_block_nonce == before.praos_state_lab_nonce
+    else:
+        assert after_state == before
+
+
+def test_hfc_tick_aligns_the_protocol_telescope_before_ticking() -> None:
+    """The HFC ``tick`` is ``State.align`` with the ledger view, then the era's tick
+    (Protocol.hs:198-240, State/Infra.hs:133-188): a protocol telescope still in
+    Babbage, ticked with a Conway ledger view, comes out in Conway with the view's
+    bounds (Haskell's preview snapshot) and ticked as the Conway telescope is
+    (Praos to Praos is the identity, ShelleyHFC.hs:272-287).
+    """
+    era = CardanoEra.CONWAY
+    blk = _blocks(era, "headers_89765263_89771093.cbor")[-1]
+    st = _ext_state(era, _praos_state("praos_state_89766608.cbor"), blk, 89766608)
+    slot = blk.get_header().get_header_fields().slot
+    cfg = _preview_cfg()
+    with hfl.with_era_ledgers({era: ReapplyOnlyEraLedger(era.name)}):
+        ticked = apply_chain_tick(EVS, cfg, slot, st).lr_result
+    view = ticked.ledger_view
+    past = view.per_era.past
+    praos = st.header_state.header_state_chain_dep.current.current_state
+    behind = HardForkState(
+        past[: CardanoEra.BABBAGE], Current(past[CardanoEra.BABBAGE].past_start, praos)
+    )
+    got = hfp.tick(cfg.top_level_config.protocol, view, slot, behind)
+    assert got.per_era.past == past
+    assert got.per_era == ticked.ticked_header_state.ticked_header_state_chain_dep.per_era
+
+
+def test_the_peras_state_is_carried_through_the_tick_and_the_block() -> None:
+    """11.2.4 keeps the Peras state on a tick (the resolver tick is commented out,
+    "HOTFIX: disabled for now", Extended.hs:248-257), and a block without a Peras
+    certificate keeps the ticked one (``reapplyBlockLedgerResult``, Extended.hs:386-405;
+    ``applyHelper``'s ``Nothing`` branch, :305-333).
+    """
+    era = CardanoEra.CONWAY
+    blk = _blocks(era, "headers_89765263_89771093.cbor")[-1]
+    st = _ext_state(era, _praos_state("praos_state_89766608.cbor"), blk, 89766608)
+    peras = replace(DEFAULT_PERAS_STATE, latest_peras_cert_on_chain_round=7)
+    st = replace(st, peras_state=peras)
+    cfg = _preview_cfg()
+    with hfl.with_era_ledgers({era: ReapplyOnlyEraLedger(era.name)}):
+        slot = blk.get_header().get_header_fields().slot
+        assert apply_chain_tick(EVS, cfg, slot, st).lr_result.ticked_peras_state == peras
+        assert tick_then_reapply(EVS, cfg, blk, st).peras_state == peras
+
+
 # ---------------------------------------------------------------------------
 # applyHelper: the ledger first, then the header
 # ---------------------------------------------------------------------------
