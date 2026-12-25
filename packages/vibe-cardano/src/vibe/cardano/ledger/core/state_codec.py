@@ -218,7 +218,8 @@ def _slice(d: D) -> bytes:
 
 
 def dec_unit_interval(d: D) -> UnitInterval:
-    return UnitInterval.from_cbor(_slice(d), d.version)
+    """``decCBOR @UnitInterval`` on ``d`` itself, so a failure has the stream's offset."""
+    return UnitInterval.decode(d)
 
 
 def enc_unit_interval(e: Enc, u: UnitInterval) -> None:
@@ -226,7 +227,8 @@ def enc_unit_interval(e: Enc, u: UnitInterval) -> None:
 
 
 def dec_url(d: D) -> Url:
-    return Url.from_cbor(_slice(d), d.version)
+    """``decCBOR @Url`` (``textDecCBOR 128`` from v9) on ``d`` itself."""
+    return Url.decode(d)
 
 
 def enc_url(e: Enc, u: Url) -> None:
@@ -495,7 +497,7 @@ def _dec_port(d: D) -> Port:
 
 
 def _dec_dns(d: D) -> DnsName:
-    return DnsName.from_cbor(_slice(d), d.version)
+    return DnsName.decode(d)
 
 
 def dec_relay(d: D) -> StakePoolRelay:
@@ -595,37 +597,42 @@ def enc_stake_pool_state(e: Enc, s: StakePoolState) -> None:
 
 
 def dec_stake_pool_params(d: D) -> StakePoolParams:
-    """``DecCBOR StakePoolParams``: the flat record (StakePool.hs:727-760).
+    """``DecCBOR StakePoolParams``: the flat record (StakePool.hs:727-729).
 
     From v12 a BLS key (or ``null``) may follow the VRF hash, making it 10 fields.
     """
+    return decode_record_named(d, "StakePoolParams", lambda r: r[0], dec_stake_pool_params_flat)[1]
 
-    def body(d: D) -> tuple[int, StakePoolParams]:
-        pool_id = dec_key_hash(d)
-        vrf = d.decode_fixed_sized(_HASH32)
-        extra, bls = 0, None
-        if d.version >= _V12:
-            t = d.peek_token_type()
-            if t in (TokenType.LIST_LEN, TokenType.LIST_LEN64, TokenType.LIST_LEN_INDEF):
-                extra, bls = 1, dec_bls_key(d)
-            elif t is TokenType.NULL:
-                d.decode_null()
-                extra = 1
-        params = StakePoolParams(
-            spp_id=pool_id,
-            spp_vrf=vrf,
-            spp_bls_key=bls,
-            spp_pledge=dec_coin(d),
-            spp_cost=dec_coin(d),
-            spp_margin=dec_unit_interval(d),
-            spp_account_address=dec_account_address(d),
-            spp_owners=decode_set(d, lambda d: dec_key_hash(d)),
-            spp_relays=tuple(decode_seq(d, dec_relay)),
-            spp_metadata=decode_null_strict_maybe(d, dec_pool_metadata),
-        )
-        return 9 + extra, params
 
-    return decode_record_named(d, "StakePoolParams", lambda r: r[0], body)[1]
+def dec_stake_pool_params_flat(d: D) -> tuple[int, StakePoolParams]:
+    """``decodeStakePoolParamsFlat``: the fields without the array, and how many they are.
+
+    The pool registration certificate puts them in its own array after the tag
+    (``poolTxCertDecoder``, Shelley/TxCert.hs:557-561). Haskell: StakePool.hs:731-760.
+    """
+    pool_id = dec_key_hash(d)
+    vrf = d.decode_fixed_sized(_HASH32)
+    extra, bls = 0, None
+    if d.version >= _V12:
+        t = d.peek_token_type()
+        if t in (TokenType.LIST_LEN, TokenType.LIST_LEN64, TokenType.LIST_LEN_INDEF):
+            extra, bls = 1, dec_bls_key(d)
+        elif t is TokenType.NULL:
+            d.decode_null()
+            extra = 1
+    params = StakePoolParams(
+        spp_id=pool_id,
+        spp_vrf=vrf,
+        spp_bls_key=bls,
+        spp_pledge=dec_coin(d),
+        spp_cost=dec_coin(d),
+        spp_margin=dec_unit_interval(d),
+        spp_account_address=dec_account_address(d),
+        spp_owners=decode_set(d, lambda d: dec_key_hash(d)),
+        spp_relays=tuple(decode_seq(d, dec_relay)),
+        spp_metadata=decode_null_strict_maybe(d, dec_pool_metadata),
+    )
+    return 9 + extra, params
 
 
 def enc_stake_pool_params(e: Enc, p: StakePoolParams) -> None:
