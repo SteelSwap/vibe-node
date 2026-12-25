@@ -249,10 +249,10 @@ era)`), as Haskell's `encodeShelleyQuery` does through its `era` type index. Cre
 codec's interim `dec_credential`/`enc_credential` (`ledger/core/state_codec.py`) until m7.1.4's `decode_credential`
 lands. `TxIn` (15) and `Addr` (6) go through m7.1.4's `decode_tx_in`, `from_cbor_both_addr` and `serialise_addr`,
 which are still stubs on `main`: those two tags raise `NotImplementedError` as soon as an element is read (strict
-xfails owned by `m7.1.4b-core-types-swap`). Encoding a `GetUTxOByAddress` set with two Byron addresses also raises,
+xfails owned by `m7.1.4b-core-types-swap`, VNODE-492). Encoding a `GetUTxOByAddress` set with two Byron addresses also raises,
 because their order is `Ord Byron.Address` (Byron ledger, DEFER-LOW). The 5 tags whose argument is an M7.1.9 type
 (25, 26, 27, 31, 39: `DRep`, `MemberStatus`, `GovActionId`) are part c: past the gate they raise
-`NotImplementedError` naming m7.8.6c. The spec-vs-Haskell gap is
+`NotImplementedError` naming m7.8.6c (VNODE-675). The spec-vs-Haskell gap is
 [N2C gap: the LocalStateQuery `query`](../../specs/gaps/miniprotocols_n2c.md).
 
 **Evidence.** The vendored `Query_*` goldens are `encodeNodeToClient` of a `SomeBlockQuery`, the hard fork or
@@ -280,7 +280,7 @@ every result function takes the query. Part a (VNODE-670) ports the top-level an
 inside a `QueryIfCurrent` reach a hook that raises `NotImplementedError` until m7.8.13 ports
 `encodeShelleyResult`. Byron's raises `ByronBlockNotSupported` (DEFER-LOW) and Dijkstra's `UnsupportedEra`.
 Part b is the LSQ server over a read-only forker and the `DebugLedgerConfig` result, which still raises
-`NotImplementedError` naming m7.8.12b.
+`NotImplementedError` naming m7.8.12b (part of M7.8.12, VNODE-546).
 
 ```mermaid
 flowchart TB
@@ -317,7 +317,7 @@ example era parameters (the dummy Byron genesis and `testShelleyGenesis`), never
 `MsgResult` payloads of the live 11.2.4 capture, `GetSystemStart` (step 1) and `GetChainPoint` (step 2), decode
 and re-encode exactly, alone and through the LocalStateQuery codec. The per-era `Result_<Era>_*` goldens stay
 strict xfails: `NotImplementedError` for Shelley to Conway (m7.8.13), `UnsupportedEra` for Dijkstra, and a missing
-codec for `Result_Byron` (DEFER-LOW).
+codec for `Result_Byron` (DEFER-LOW, M7.4.27, VNODE-584).
 
 ## Module Decomposition
 - Handshake (shared framework with N2N) and the N2C version

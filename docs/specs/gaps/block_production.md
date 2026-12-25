@@ -688,6 +688,6 @@ Since m7.8.16b part c (VNODE-663), `allocate` runs `alloc` and the registration 
 
 **Implications:** a same-slot election after another leader's block now gives a sibling, as Haskell's does, instead of a child in its parent's slot that Haskell's `validateEnvelope` rejects as `UnexpectedSlotNo` (`minimumNextSlotNo` is `succ`, `HeaderValidation.hs:333-342`). Point (1) can only cost a slot on a ChainDB whose selected chain has lost its predecessor; point (2) matters only when the tip is a Byron header in the current slot, which no target network has.
 
-**Status:** closed for FORGE-3 by M7.8.5b (offline: the 460 Haskell-forged preview blocks replayed through the node's ChainDB, `packages/vibe-cardano/tests/node/test_forge_loop_block_context.py`); residual (1) goes with the ChainDB rework (M7.2), residual (2) with Byron (DEFER-LOW). The devnet same-slot check (no `UnexpectedBlockNo` or `UnexpectedSlotNo` in the Haskell logs) is M7.8.15's.
+**Status:** closed for FORGE-3 by M7.8.5b (offline: the 460 Haskell-forged preview blocks replayed through the node's ChainDB, `packages/vibe-cardano/tests/node/test_forge_loop_block_context.py`); residual (1) goes with the ChainDB cutover, M7.6.9 (VNODE-566), when the node's current chain becomes Haskell's `AnchoredFragment`; residual (2) with Byron, M7.4.27 (VNODE-584, DEFER-LOW). The devnet same-slot check (no `UnexpectedBlockNo` or `UnexpectedSlotNo` in the Haskell logs) is M7.8.15's.
 
 **Discovered during:** M7.8.5a (block context port, 2026-12-24); updated by M7.8.5b (call sites, 2026-12-24)

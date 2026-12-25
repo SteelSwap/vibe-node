@@ -770,6 +770,8 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Discovered during:** M7 docs bookkeeping, the review of m7.1.1's verification evidence (2026-12-24)
 
+---
+
 ## Serialization — Byron block decoders need the epoch size, which the HFC codec registry takes once per process
 
 **Spec reference:** byron.cddl (`block`, `mainblock`, `ebblock`) gives the shapes only. Haskell: ouroboros-consensus-cardano `Ouroboros.Consensus.Byron.Ledger.Config` (`CodecConfig ByronBlock = ByronCodecConfig { getByronEpochSlots }`, Config.hs:72-81), `Ouroboros.Consensus.Byron.Ledger.Serialisation` (`decodeByronRegularBlock`/`decodeByronBoundaryBlock epochSlots`, Serialisation.hs:209-242), `Ouroboros.Consensus.Cardano.Node` (`decodeDiskHfcBlock`, Node.hs:181-207).
@@ -784,9 +786,11 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** a process that served two networks with different Byron epoch sizes would need two registries; the node serves one. The golden adapter and tests register the goldens' epoch size (100, `dummyK = 10`).
 
-**Status:** kept, documented here; the node call site is part b of m7.2.13.
+**Status:** kept, documented here; the node call site is part b of m7.2.13 (VNODE-590).
 
 **Discovered during:** M7.2.13a (byron-block-decode)
+
+---
 
 ## Serialization — Byron's header offset is 3 even when the block's list head is not one byte
 
@@ -806,6 +810,8 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Discovered during:** M7.2.13a (byron-block-decode)
 
+---
+
 ## Serialization — Byron failure texts from cardano-crypto and cborg are not verified
 
 **Spec reference:** none. Haskell: cardano-ledger `Cardano.Crypto.Signing.VerificationKey`/`Signature` (`fromCBORXPub`, `CC.xpub`, `CC.xsignature` from cardano-crypto's `Cardano.Crypto.Wallet`, not vendored), cborg `Codec.CBOR.Read` (`decodeWord8Canonical`, `decodeWord32Canonical`, `decodeBytesCanonical`, not vendored), cardano-ledger `Cardano.Chain.Common.CBOR.decodeCrcProtected` (the `typeOf (Proxy :: Proxy a)` label, CBOR.hs:120-140).
@@ -820,7 +826,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** no verdict or offset depends on it; the text matters only where a Byron decoder error is shown or compared. Confirm against the oracle (a Byron block with a 63-byte key, a non-canonical address type) before Byron decoding is marked Haskell-verified.
 
-**Status:** open; owned by m7.2.13 (part b or a follow-up).
+**Status:** open; owned by m7.2.13 (VNODE-590), in part b or a follow-up that confirms the texts with the ledger oracle.
 
 **Discovered during:** M7.2.13a (byron-block-decode)
 

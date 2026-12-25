@@ -909,7 +909,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** none observable in what a stream yields: the same plan for each range, the same `UnknownRange`, the same switches between the DBs and the same trace events, checked on Haskell's eight iterator unit cases over the real DBs and on Haskell-written preview blocks (`packages/vibe-cardano/tests/storage/chain_db/test_iterator.py`). As in Haskell, a `next` racing a `close` of the same iterator is not serialised. A coroutine that reads a block blocks its event loop for the read; whether 6.7 moves reads to a thread is its call. The copy and garbage-collection branches (`InImmutableDBRetry`, `IteratorBlockGCed`) have no Haskell unit case: their tests take their expected results from the code and comments of `Impl/Iterator.hs`, and the ChainDB model traces that would check them against Haskell are deferred with the follower half.
 
-**Status:** kept, documented here.
+**Status:** kept, documented here. Checking the copy and garbage-collection branches against Haskell's ChainDB model traces is M7.6.5c (VNODE-676).
 
 **Discovered during:** M7.6.5a (VNODE-652), ChainDB iterator port
 

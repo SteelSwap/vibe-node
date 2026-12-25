@@ -1343,7 +1343,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** the tip no longer freezes on a `MsgNoBlocks`, and an undecodable block now costs its peer the connection. A peer that answers the same range with `MsgNoBlocks` again and again is asked again once per round trip, as Haskell asks again when its decision picks the same blocks.
 
-**Status:** interim repair in M7.7.4a (VNODE-671); devnet verification pending. `packages/vibe-cardano/tests/node/test_outbound_n2n_connection.py` runs both cases over a real outbound connection, using the vendored ouroboros-consensus N2N goldens as block vectors. M7.7.10 (the fetch decision) replaces `_RangeTracker` and the shared queues.
+**Status:** interim repair in M7.7.4a (VNODE-671); devnet verification pending. `packages/vibe-cardano/tests/node/test_outbound_n2n_connection.py` runs both cases over a real outbound connection, using the vendored ouroboros-consensus N2N goldens as block vectors. M7.7.10 (VNODE-547, the fetch decision), wired in by M7.7.12 (VNODE-567), replaces `_RangeTracker` and the shared queues.
 
 **Discovered during:** live preview sync (LIVE-1); M7 card comments (LIVE-10).
 
@@ -1363,7 +1363,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** a malicious responder on an outbound connection can stream more block-fetch data than vibe asked for without the connection failing. Its bytes stay queued in memory until the connection ends. Honest peers are unaffected.
 
-**Status:** open, kept until the fetch decision (M7.7.10) bounds the bytes in flight. Then the budget applies like the others.
+**Status:** kept (Elder, 2026-12-24) until the fetch decision, M7.7.10 (VNODE-547), wired in by M7.7.12 (VNODE-567), bounds the bytes in flight. Then the budget applies like the others.
 
 **Discovered during:** M7.7.4a (VNODE-671), while setting the budgets.
 
@@ -1383,7 +1383,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** a peer that sends SDUs on protocol 0 after the handshake is not disconnected, and its bytes stay queued. An unexpected reply to an idle initiator is queued, not `UnexpectedIngress`.
 
-**Status:** open. The handshake on the bearer comes with the M7.8.1 handshake framework (part b of M7.7.4), and the start modes with the protocol runner (M7.7.3).
+**Status:** open. The handshake on the bearer comes with part b of M7.7.4 (VNODE-460), on the M7.8.1 handshake framework, and the start modes with the protocol runner, M7.7.3 (VNODE-452).
 
 **Discovered during:** M7.7.4a (VNODE-671).
 
@@ -1463,7 +1463,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** start-up only. The node refuses exactly the files Haskell refuses, and only the explanatory tail differs. The three cases are strict xfails (`tests/conformance/divergences/runtime.toml`, `test_refusal_matches_haskell[syntax-*]`). This is the same unported parser as [Genesis files: JSON syntax error messages](../gap-analysis.md#genesis-files-json-syntax-error-messages).
 
-**Status:** kept. Porting aeson's parser messages in `vibe.cardano.ledger.core._aeson` would close both entries.
+**Status:** kept. Porting aeson's parser messages in `vibe.cardano.ledger.core._aeson` is M7.2.10c (VNODE-677), which closes both entries.
 
 **Discovered during:** M7.2.10a (VNODE-665).
 
@@ -1563,7 +1563,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** nothing changes on a running node until m7.7.12 wires the client in. Before then, m7.7.13 must supply the real `HeaderChecks`, and the header decoders must be registered in production.
 
-**Status:** open, assigned: m7.7.12 (wiring, retiring the legacy loop and the peer-manager callbacks) and m7.7.13 (header validation, the invalid-block checks).
+**Status:** open, assigned: m7.7.12 (VNODE-567: wiring, retiring the legacy loop and the peer-manager callbacks, and registering the strict Shelley-era header decoders in production) and m7.7.13 (VNODE-574: header validation, the invalid-block checks).
 
 **Discovered during:** m7.7.8 (VNODE-496)
 

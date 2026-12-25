@@ -844,7 +844,7 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Implications:** the RSS that criterion 6 compares is the same quantity on both nodes on the Linux evaluation host: vibe reads the same `/proc/self/stat` field as cardano-node, and a Linux check (`packages/vibe-cardano/tests/node/linux_rss_check.py`) finds vibe's figure within one page of that field read independently around it. `VmRSS` agrees with it to within the kernel's per-CPU counter error: newer kernels sum every CPU's part for `/proc/<pid>/status` (`get_mm_counter_sum`) but read only the global count for `/proc/<pid>/stat` (`get_mm_rss`), so the field can trail `VmRSS` by up to one batch (`max(32, 2 × CPUs)` pages) per CPU for each of the three RSS counters. A CI runner measured it 51 pages under `VmRSS` once. On the devnet host, M7.0.13 found `VmRSS` equal to cardano-node's own `Resources` RSS for 361 of 361 pairs. The other fourteen metrics are absent, and vibe-node on macOS or Windows reports no RSS.
 
-**Status:** kept, documented here.
+**Status:** kept (Elder, 2026-12-24): RSS only, read on Linux as Haskell reads it. Part b of M7.2.11 (VNODE-589) wires the tracer into the node; a macOS or Windows reader, or Haskell's other fourteen fields, would be new work under VNODE-589.
 
 **Discovered during:** M7.2.11a (VNODE-666)
 

@@ -266,7 +266,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** the verdict is the same: a remote peer is disconnected, a local client gets the soft rejection, nothing is added. A validation that never returns would hang the add instead of failing it, and the duration in the exception and in the rejection text is longer than Haskell's. A `MempoolTxTooSlow` text is not compared byte for byte by anything downstream (LocalTxSubmission sends the error, whose text a client only prints).
 
-**Status:** kept, documented here.
+**Status:** kept (Elder, 2026-12-24), documented here; reviewed again when the node wiring, M7.8.7b (VNODE-551), lands.
 
 **Discovered during:** M7.8.7a (generic mempool)
 
@@ -286,7 +286,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** only a cancel that lands exactly in that window can deadlock the mempool. `vibe.core.resource_registry` offers a masked lock (`MaskedLock`) built on `threading.Lock`; the mempool's locks are STM-based so that a blocked add can be interrupted, and a masked STM take is not available yet.
 
-**Status:** kept, documented here; to revisit with the node wiring (M7.8.7b) if the registry gains a masked STM section.
+**Status:** kept, documented here; to revisit with the node wiring (M7.8.7b, VNODE-551) if the registry gains a masked STM section.
 
 **Discovered during:** M7.8.7a (generic mempool)
 
@@ -306,7 +306,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** the node wiring (M7.8.7b) must bridge the async forker onto the mempool's threads (and keep `chainDBLedgerInterface`'s semantics: a forker at the exact tip read, or `GetForkerError`). Until then the library is exercised over the mock LedgerDB only.
 
-**Status:** kept, documented here; the bridge is M7.8.7b.
+**Status:** kept, documented here; the bridge is M7.8.7b (VNODE-551).
 
 **Discovered during:** M7.8.7a (generic mempool)
 

@@ -126,8 +126,9 @@ The block-producer advice (`TopologyP2P.hs:66-87`) is checked against
 transcribed expectations only, because the node reads its keys before the
 topology. Three JSON syntax-error texts are strict xfails (gap
 [topology file: aeson's JSON syntax error texts](../../specs/gaps/networking.md#networking-topology-file-aesons-json-syntax-error-texts)).
-The running node does not read the topology yet. M7.2.10b replaces
-`VIBE_PEERS` with the local and public roots.
+Their port is M7.2.10c (VNODE-677). The running node does not read the topology yet. M7.2.10b
+(part of M7.2.10, VNODE-588) replaces `VIBE_PEERS` with the local and public roots, and checks on
+the devnet that vibe dials exactly those.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
