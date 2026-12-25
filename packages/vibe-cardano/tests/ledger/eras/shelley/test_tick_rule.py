@@ -394,6 +394,10 @@ def test_tickf_at_the_next_epoch_rotates_the_parameters_and_installs_the_mark() 
     old = _gov(nes).cgs_cur_pparams
     pp = _pp(nes, cpp_max_b_h_size=99)
     nes = _with_future(nes, DefinitePParamsUpdate(pp))
+    # An old ``prev`` unlike ``cur``, so ``prev = cur`` is distinguishable from keeping it.
+    old_prev = _pp(nes, cpp_max_b_h_size=77)
+    nes = with_ledger(nes, gov=dataclasses.replace(_gov(nes), cgs_prev_pparams=old_prev))
+    assert old_prev != old
     out = apply_sts(TICKF, TRC((), nes, 1000), g)
     gov = _gov(out)
     assert (gov.cgs_cur_pparams, gov.cgs_prev_pparams) == (pp, old)
