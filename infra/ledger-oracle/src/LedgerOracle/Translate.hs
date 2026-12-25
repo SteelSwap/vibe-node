@@ -29,8 +29,7 @@
 -- The input is the disk encoding of the hard-fork value (what the golden
 -- files @ouroboros-consensus-cardano/golden/cardano/disk/LedgerState_<Era>@
 -- and @ChainDepState_<Era>@ hold), decoded with the node configuration's
--- codec config. Not built yet: written with the op spec, built after the
--- images already queued (README, "Era translation").
+-- codec config. First built in the wave-E3 image (README, "Pinned image").
 module LedgerOracle.Translate (
   translateOps,
   translateOp,
@@ -43,6 +42,7 @@ import Cardano.Slotting.EpochInfo (fixedEpochInfo)
 import Cardano.Slotting.Slot (EpochNo (..), EpochSize (..))
 import qualified Cardano.Tools.DBAnalyser.Block.Cardano as DBA
 import Cardano.Tools.DBAnalyser.HasAnalysis (mkProtocolInfo)
+import Codec.CBOR.Decoding (Decoder)
 import qualified Codec.CBOR.Read as CBOR
 import qualified Codec.CBOR.Write as CBOR
 import Codec.Serialise (Serialise, serialise)
@@ -60,6 +60,7 @@ import Data.SOP.Strict (NS (..), hcmap)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
+import Data.Word (Word64)
 import Ouroboros.Consensus.Block (BlockProtocol)
 import Ouroboros.Consensus.BlockchainTime (slotLengthFromSec)
 import Ouroboros.Consensus.Cardano.Block (CardanoBlock, CardanoEras)
@@ -122,7 +123,7 @@ translateOp op val = case A.parseEither parseReq val of
       "translate_chain_dep_state" -> translateChainDepOp top cbor (EpochNo epoch)
       other -> Left ("unknown op: " <> other)
 
-parseReq :: A.Value -> A.Parser (FilePath, BS.ByteString, Word)
+parseReq :: A.Value -> A.Parser (FilePath, BS.ByteString, Word64)
 parseReq = A.withObject "translate request" $ \o -> do
   configPath <- o .: "config"
   cborHex <- o .: "cbor"
@@ -130,7 +131,7 @@ parseReq = A.withObject "translate request" $ \o -> do
   epoch <- o .: "epoch"
   pure (configPath, cbor, epoch)
 
-decodeWith :: (forall s. CBOR.Decoder s a) -> BS.ByteString -> Either Text a
+decodeWith :: (forall s. Decoder s a) -> BS.ByteString -> Either Text a
 decodeWith dec bs = case CBOR.deserialiseFromBytes dec (BSL.fromStrict bs) of
   Left err -> Left ("decode: " <> T.pack (show err))
   Right (rest, a)
