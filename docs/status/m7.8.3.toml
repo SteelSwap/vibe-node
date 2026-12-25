@@ -1,0 +1,18 @@
+module = "m7.8.3"
+vnode = "VNODE-485"
+pr = [254, 268]
+state = "merged"
+closes = []
+summary = "Mempool TxSeq, capacity and the Conway measure, as libraries for the 8.7 mempool. Part a (VNODE-657, PR #254) ported Mempool.TxSeq (vibe.cardano.mempool.txseq), computeMempoolCapacity (vibe.cardano.mempool.capacity: 2 units by default, an override rounded up to whole units at Word32 and down when the sum overflows, at least 1, every component multiplied) and the Conway TxMeasure of Shelley.Ledger.Mempool (vibe.cardano.consensus.shelley.mempool: one unit is maxBlockBodySize - 1024 bytes, maxBlockExUnits and 1 MiB of reference scripts; a tx costs its size plus 4 bytes), with prop_TxSeq_* and prop_Mempool_getCapacity ported from Test.Consensus.Mempool; the byte capacity matches capacityInBytes from a live cardano-node 11.2.4 in twelve cases (the devnet profile and preview's body size, overrides on every branch of unitCount) and the devnet node's capacityInBytes against its own protocol parameters. Part b (VNODE-694) checks the ExUnits and reference-script components against the bytes of a live node's LocalTxMonitor MsgReplyGetMeasures, built as mkMeasuresMap builds it (Server.hs:105-152): with no override against the frozen m7.8.2a devnet session (2 x 64512 bytes, 2 x (62000000, 20000000000) ExUnits, 2 x 1 MiB), whose protocol parameters are shown from the repo to be those of capacity_devnet.json (the same init_env.py conway profile, the same genesis limits, a db-synthesizer chain with no transactions, the same capacityInBytes). No divergence was found and capacity.py is unchanged. The running node keeps its pre-M7 flat 180224-byte capacity until 8.7 wires these in, so MEMP-6 stays open. Devnet capture pending: the override cases (1, 300000, 2^32 - 64511 and 2^32 - 1 bytes, the last two where the reference-script bytes wrap at Word32) are recorded with their sizes, measures and protocol parameters in one node run per case by tests/conformance/mempool_oracle/capture_mempool_measures.py through infra/devnet/devnet-run; the comparison skips until measures_devnet.json is committed."
+
+[[evidence]]
+label = "every capacity component against a live 11.2.4 node: GetSizes capacityInBytes (twelve cases), the frozen devnet GetMeasures reply byte for byte, and the override GetMeasures cases (skipped until captured)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/mempool/test_capacity.py"
+
+[[evidence]]
+label = "the devnet capture of sizes, measures and protocol parameters in one run per case, with and without MempoolCapacityBytesOverride"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/mempool_oracle/capture_mempool_measures.py"
+
+[[evidence]]
+label = "the frozen 11.2.4 LocalTxMonitor session (GetSizes and GetMeasures at the devnet conway profile)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/network/n2c_sessions.jsonl"

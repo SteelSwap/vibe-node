@@ -17,6 +17,9 @@ the connection. What Haskell must do is read off its mux
   so one 4,098-byte SDU of valid pings overruns it (valid, so that only the
   budget, not a decoder failure, can end the connection);
 * a zero-length SDU is ``SDUDecodeError "short SDU"`` (Codec.hs:75-83);
+* the handshake ran on the bearer before the mux existed, so after it an SDU
+  on mini-protocol 0 is ``UnknownMiniProtocol`` too (framework
+  ConnectionHandler.hs:455-458);
 
 and each fails the whole mux (Mux.hs:637-660), after which the connection
 handler closes the socket. A valid keep-alive message keeps the connection.

@@ -141,7 +141,7 @@ sequenceDiagram
     participant R as remote node
     participant M as vibe mux
     participant T as node_to_node
-    Note over M: only the handshake (0) is registered
+    Note over M: the handshake runs on the bearer first (M7.7.4b)
     R->>M: MsgProposeVersions
     M->>R: MsgAcceptVersion (agreed version data)
     M->>T: node_to_node_protocols(agreed peerSharing, perasSupport)
@@ -194,6 +194,88 @@ The fetch decision of M7.7.10 replaces both:
   Before, the shared processor logged the block and dropped it. A Byron or Dijkstra
   block is not a peer error: vibe cannot decode it yet, though Haskell can. It is
   logged and dropped, as before.
+
+## The handshake on the bearer (M7.7.4b, VNODE-691)
+
+Both N2N entry points now run the handshake the way the Haskell connection
+handler does (ouroboros-network f4bf3dd0, framework `ConnectionHandler.hs`):
+straight on the socket bearer, before any mux exists, on the M7.8.1 handshake
+framework that the N2C listener already uses. The mux is built only after an
+agreed version, from the negotiated protocol set, so mini-protocol 0 is not in
+it.
+
+```mermaid
+sequenceDiagram
+    participant C as initiator
+    participant B as bearer (no mux yet)
+    participant S as responder
+    C->>B: MsgProposeVersions {14, 15[, 16]} (one SDU on 0)
+    B->>S: SDU payloads until the proposal decodes (10 s limit)
+    alt agreed, query = False
+        S->>C: MsgAcceptVersion v agreed
+        Note over C,S: both build the mux from node_to_node_protocols(agreed)
+        C->>S: SDU on 0 again
+        S-->>C: UnknownMiniProtocol 0, connection torn down
+    else agreed, query = True
+        S->>C: MsgQueryReply (the responder's own table)
+        Note over S: no mux; waits 20 s, then closes
+    else magic differs / no common version / bad data
+        S->>C: MsgRefuse (Refused / VersionMismatch / HandshakeDecodeError)
+        Note over S: closes
+    end
+```
+
+| vibe module | Haskell |
+|---|---|
+| `network/handshake/node_to_node_version.py` | `Cardano.Network.NodeToNode.Version`: `NodeToNodeV_14`/`_15`/`_16`, `nodeToNodeVersionCodec`, the 4- and 5-field `nodeToNodeCodecCBORTerm`, `acceptableVersion`, `queryVersion`, `isValidNtnVersionDataForVersion`, `getLocalPerasSupport`; `DiffusionMode`, `PerasSupport`, the `PeerSharing` semigroup |
+| `network/handshake/node_to_node_versions.py` | `supportedNodeToNodeVersions` (14, 15, 16), `latestReleasedNodeVersion` (15), `limitToLatestReleasedVersion`, `stdVersionDataNTN`, `daApplicationInitiatorResponderMode` (`Ouroboros.Consensus.Cardano.Node`, `Ouroboros.Consensus.Node`) |
+| `network/handshake/server.py` `run_n2n_handshake_server` | `runHandshakeServer` with `daNtnHandshakeArguments` (`cardano-diffusion/lib/Cardano/Network/Diffusion.hs:82-91`) |
+| `network/handshake/client.py` | `handshakeClientPeer` (`Handshake/Client.hs:118-172`) and `runHandshakeClient` (`Protocol/Handshake.hs:158-176`) |
+
+What changed on the wire:
+
+- **V16 decodes.** A proposal with a 5-field V16 entry, as `cardano-cli ping`
+  and a Haskell node with in-development versions send, decodes. The node still
+  offers V14 and V15 only, as an 11.2.4 node does without in-development
+  versions (gap entry "V16, TxSubmission inbound V2, Peras object diffusion and
+  Leios are not offered").
+- **Version queries.** A proposal whose agreed data have `query` set gets
+  `MsgQueryReply` with the node's own table. The node then runs no mux, waits
+  20 s and closes. It used to answer `MsgAcceptVersion` and start the mux.
+- **Refusals carry Haskell's text.** A magic mismatch is
+  `Refused v "version data mismatch: <show local> /= <show remote>"`. It used to
+  be a `VersionMismatch` listing the local versions. A version-data entry that
+  does not decode is `HandshakeDecodeError v "<Haskell's message>"`. A proposal
+  that does not decode at all gets no reply.
+- **Limits.** The proposal may arrive in several SDUs. More than 5,760 bytes,
+  or no complete message within 10 s, closes the connection with no reply.
+- **No handshake channel after the handshake.** An SDU on mini-protocol 0 after the accept
+  is `UnknownMiniProtocol`, as in Haskell (`handshake-after-handshake` in
+  `tests/conformance/network_oracle/mux_peer.py`).
+- **Outbound.** The client applies `acceptableVersion` again to the accepted
+  data, so an accept for a version it did not propose is `NotRecognisedVersion`,
+  and an accept with another magic is `InvalidServerSelection`. A query reply
+  ends the connection too.
+
+The tests are `packages/vibe-cardano/tests/network/n2n/test_n2n_handshake_golden.py`
+(every branch of the ported functions, and Haskell's three `Version` properties
+from `cardano-diffusion/api/tests/Test/Cardano/Network/NodeToNode/Version.hs`)
+and `test_n2n_handshake_on_bearer.py` (both entry points over a socket). The
+CDDL lane checks the encoders and decoders against `handshake-node-to-node-v14.cddl`,
+`node-to-node-version-data-v14.cddl` and `-v16.cddl`.
+
+`cardano-cli` 11.2.4 `ping` was run against vibe's listener, and its exchanges
+are frozen in `tests/conformance/vectors/network/n2n_ping.json` by
+`tests/conformance/network_oracle/capture_n2n_ping.py`. The proposals in that file are Haskell-written bytes,
+a 5-field V16 entry included. The printed tables and errors show that Haskell
+decodes vibe's query reply, accept and refusal. `tests/conformance/test_n2n_ping_vectors.py`
+checks the file. What a Haskell server answers to the same and to malformed
+proposals is the devnet capture `capture_n2n_handshake.py`, which
+`tests/conformance/test_n2n_handshake_vectors.py` compares byte for byte once
+it has run.
+
+Not in this part, and still on VNODE-460: the port of `mkApps` (`n2n_apps.py`)
+and the per-connection `TaskGroup` runner, held off to 7.7.4c or M7.7.12.
 
 ## Keep-alive and peer sharing (M7.7.5a, VNODE-653)
 
@@ -424,6 +506,68 @@ outcome checks, and the vendored `Header_*` goldens through the codec),
 devnet checks are `tests/conformance/test_chainsync_client_devnet_vectors.py`,
 fed by `tests/conformance/network_oracle/capture_chainsync_client.py`. They
 skip until a run captures their vectors.
+
+## Block-fetch decision (m7.7.10, VNODE-547)
+
+The decision of which blocks to request from which peer is a pure port of
+the Praos branch of ouroboros-network `Ouroboros.Network.BlockFetch.Decision`
+and `BlockFetch.DeltaQ` (pin f4bf3dd0, the 2.1.1.0 that cardano-node 11.2.4
+links). Nothing calls it yet. The loop that calls it every 10 ms
+(`fetchLogicIterations`) and the wiring into the node are m7.7.12.
+
+| vibe module | Haskell |
+|---|---|
+| `network/blockfetch_decision.py` | `fetchDecisions` and its stages (`Decision.hs:251-1186`), `FetchDecline`, `FetchDecisionPolicy`; `comparePeerGSV`, `comparePeerGSV'`, `calculatePeerFetchInFlightLimits`, `estimateResponseDeadlineProbability`, `estimateExpectedResponseDuration` (`DeltaQ.hs`); `defaultBlockFetchConfiguration` (cardano-diffusion `Configuration.hs:89-99`) |
+| `network/blockfetch_client_state.py` | the pure records of `BlockFetch.ClientState`: `PeerFetchStatus`, `IsIdle`, `PeerFetchInFlight`, `PeerFetchInFlightLimits`, `FetchRequest` |
+| `consensus/miniprotocol/blockfetch/client_interface.py` | `readChainComparison` (`PraosChainComparison`) and `readFetchModeDefault`, from `mkBlockFetchConsensusInterface` (consensus `MiniProtocol/BlockFetch/ClientInterface.hs`) |
+| `network/blockfetch/consensus_interface.py` (a contract) | `mkReadFetchMode`, `LedgerStateJudgement`, `requiresBootstrapPeers` (cardano-diffusion api) |
+| `consensus/util/anchored_fragment.py` | `compareAnchoredFragments`, `preferAnchoredCandidate` (consensus `Util/AnchoredFragment.hs`) |
+
+```mermaid
+flowchart TD
+    A["candidate chain per peer"] --> B{"plausibleCandidateChain?<br/>(intersects and preferAnchoredCandidate says switch)"}
+    B -- no --> X1["ChainNotPlausible"]
+    B -- yes --> C{"chainForkSuffix:<br/>intersects our fragment?"}
+    C -- no --> X2["ChainIntersectionTooDeep"]
+    C -- yes --> D{"blocks not yet fetched<br/>(filterWithMaxSlotNo)"}
+    D -- none --> X3["AlreadyFetched"]
+    D -- some --> E{"not in flight with this peer"}
+    E -- none --> X4["InFlightThisPeer"]
+    E -- some --> F["prioritisePeerChains<br/>deadline: GSV, then (band, chain) desc, then interleave peers per head<br/>bulk sync: GSV, then (chain, expected duration)"]
+    F --> G{"bulk sync only:<br/>not in flight with other live peers"}
+    G -- none --> X5["InFlightOtherPeer"]
+    G -- some --> H["fetchRequestDecisions, in priority order:<br/>status, request limit, byte watermarks, busy, concurrency"]
+    H --> I["FetchRequest: one fragment per request,<br/>up to the request and byte limits"]
+```
+
+- **Order matters, so the sorts are GHC's.** `comparePeerGSV` treats two
+  peers whose G is within 5% as tied and breaks the tie with
+  `hashWithSalt salt peer`, so it is not transitive. The decision sorts with
+  GHC base's `sortBy` merge sort, step for step, and groups and transposes as
+  `Data.List` does, so the same peers come out in the same order.
+- **Numbers are Haskell's.** Times are `DiffTime` (`Pico`) held as integer
+  picoseconds, with `Pico`'s flooring `*` and `/`. Byte counts are
+  `SizeInBytes`, a `Word32`, so sums wrap modulo 2^32. The salt hash is
+  hashable 1.5.1.0's `Int` instance (`hashInt`, `mixHash`).
+- **Policy.** One peer at a time in both Praos modes, 100 requests in flight
+  per peer (`blockFetchPipeliningMax`), the byte watermarks from
+  `calculatePeerFetchInFlightLimits` (at least 192 KiB and 384 KiB). The
+  fetch mode is deadline while the chain is fewer than 1000 slots behind the
+  wall clock and bootstrap peers are not required, and bulk sync otherwise.
+- **Not ported.** The Genesis decision (`Decision/Genesis.hs`), which
+  11.2.4's Praos mode never calls, and the Peras branches of the fragment
+  comparisons, which an empty Peras weight snapshot never takes.
+
+Tests: `packages/vibe-cardano/tests/network/test_blockfetch_decision.py`
+(`prop_comparePeerGSV` and `prop_comparePeerGSVEq` with Haskell's
+`PeerGSVT` generator, every guard of `fetchRequestDecision`, the stage
+filters, `readFetchModeDefault` and the fragment comparisons) and
+`tests/conformance/network/test_fetch_decision_vectors.py`. The second
+replays 720 decision inputs through Haskell's own `fetchDecisions` and
+each stage, run by the `fetch-decision-traces` image
+(`infra/ledger-oracle/fetch-decision-traces/`). Every stage, every decline
+and every helper agree. The live check, the same decisions on a devnet with
+two Haskell nodes, comes with m7.7.12.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

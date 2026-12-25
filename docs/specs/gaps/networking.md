@@ -1253,7 +1253,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** this is reachable from a node path, so it is a **defect**. Measured in the M7.3 devnet runs of 2026-12-23: the two Haskell block producers tore down vibe-node's connections 8 times in run `20261223t211054-42ef` and 6 times in run `20261223t213008-5da2` (16 and 12 trace lines: each teardown logs one MuxErrored and one ConnectionHandler.Error line), each with `UnknownMiniProtocol (MiniProtocolNum 10)`. While a connection is down, vibe-node's blocks do not reach Haskell. At slots 68, 69 and 140 of the first run, vibe-node's selected tip differed from both Haskell nodes. vibe-node's own blocks had the lower VRF value and it chose correctly, but those blocks never reached the Haskell nodes. It does not change which blocks vibe-node accepts. It does decide whether vibe-node's blocks propagate at all, and so whether vibe-node and Haskell agree on the tip.
 
-**Status:** repaired in M7.7.4 (VNODE-460); devnet verification pending. `accept_n2n_version_data` (`network/handshake_protocol.py`) ports `acceptableVersion`: `peerSharing local <> remote`, `query local || remote`, the initiator-only mode if either side asks for it, and a refusal on a magic mismatch. The server applies it to the client's proposal and the client applies it again to the server's accepted data (`Handshake/Client.hs:161-172`), rejecting a version it did not propose. Both ends offer the node's `PeerSharing` setting (`ncPeerSharing`) instead of a hard-coded `PeerSharingEnabled`. The peer-sharing responder starts only when the agreed value is `PeerSharingEnabled`. No peer-sharing client runs, because Haskell's client sends a request only when the peer-selection governor asks (`peerSharingClient`, `ouroboros-network/lib/Ouroboros/Network/PeerSharing.hs:112-133`) and vibe-node has no governor. On an agreed initiator-only connection, the inbound side starts no initiators and the outbound side starts no responders. Since M7.7.4a (VNODE-671) mini-protocol 10 is not even registered unless peer sharing was agreed: both N2N entry points register the protocol set of `node_to_node_protocols` (`network/node_to_node.py`) after the handshake, so a peer that sends on 10 gets `UnknownMiniProtocol 10` from vibe as from Haskell (`peer-sharing-not-negotiated` in `tests/conformance/network_oracle/mux_peer.py`). The rest of M7.7.4 (`n2n_apps.py` on the M7.8.1 handshake framework, the per-connection `TaskGroup`) is still open.
+**Status:** repaired in M7.7.4 (VNODE-460); devnet verification pending. `accept_n2n_version_data` (`network/handshake_protocol.py`, the pre-M7.7.4b path, now used only by test peers) ported `acceptableVersion`: `peerSharing local <> remote`, `query local || remote`, the initiator-only mode if either side asks for it, and a refusal on a magic mismatch. The server applies it to the client's proposal and the client applies it again to the server's accepted data (`Handshake/Client.hs:161-172`), rejecting a version it did not propose. Both ends offer the node's `PeerSharing` setting (`ncPeerSharing`) instead of a hard-coded `PeerSharingEnabled`. The peer-sharing responder starts only when the agreed value is `PeerSharingEnabled`. No peer-sharing client runs, because Haskell's client sends a request only when the peer-selection governor asks (`peerSharingClient`, `ouroboros-network/lib/Ouroboros/Network/PeerSharing.hs:112-133`) and vibe-node has no governor. On an agreed initiator-only connection, the inbound side starts no initiators and the outbound side starts no responders. Since M7.7.4a (VNODE-671) mini-protocol 10 is not even registered unless peer sharing was agreed: both N2N entry points register the protocol set of `node_to_node_protocols` (`network/node_to_node.py`) after the handshake, so a peer that sends on 10 gets `UnknownMiniProtocol 10` from vibe as from Haskell (`peer-sharing-not-negotiated` in `tests/conformance/network_oracle/mux_peer.py`). Since M7.7.4b (VNODE-691) the handshake itself is the M7.8.1 framework port: `acceptableVersion` lives in `network/handshake/node_to_node_version.py` and runs on the bearer at both entry points. The rest of M7.7.4 (`n2n_apps.py`, the per-connection `TaskGroup`) is still open (7.7.4c or M7.7.12).
 
 **Discovered during:** fidelity review (NET-4); measured in the M7.3.6 devnet runs R2a (2026-12-23).
 
@@ -1379,11 +1379,11 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Haskell does:** after the handshake, mini-protocol 0 is not in the mux, so an SDU on it is `UnknownMiniProtocol 0`. An eagerly started initiator that receives data while it is not running is `UnexpectedIngress`.
 
-**Delta:** vibe runs the handshake on mux channel 0 and keeps that channel registered, with no budget, after the handshake. vibe's runners do not mark a channel running, so the initiators are registered `StartOnDemand`, which queues their ingress the same way.
+**Delta:** vibe's runners do not mark a channel running, so the initiators are registered `StartOnDemand`, which queues their ingress. Until M7.7.4b vibe also ran the handshake on mux channel 0 and kept that channel registered, with no budget, after the handshake.
 
-**Implications:** a peer that sends SDUs on protocol 0 after the handshake is not disconnected, and its bytes stay queued. An unexpected reply to an idle initiator is queued, not `UnexpectedIngress`.
+**Implications:** an unexpected reply to an idle initiator is queued, not `UnexpectedIngress`.
 
-**Status:** open. The handshake on the bearer comes with part b of M7.7.4 (VNODE-460), on the M7.8.1 handshake framework, and the start modes with the protocol runner, M7.7.3 (VNODE-452).
+**Status:** the handshake half is repaired in M7.7.4b (VNODE-691); devnet verification pending. Both N2N entry points (`run_n2n_server` and `PeerManager._connect_peer`) run the handshake on the bearer (`network/handshake/server.py` `run_n2n_handshake_server`, `network/handshake/client.py` `run_n2n_handshake_client_on_bearer`) and build the mux only after an agreed version, so an SDU on protocol 0 is `UnknownMiniProtocol 0` (`handshake-after-handshake` in `tests/conformance/network_oracle/mux_peer.py`; `packages/vibe-cardano/tests/network/n2n/test_n2n_handshake_on_bearer.py`). The start modes are still open; they come with the protocol runner, M7.7.3 (VNODE-452).
 
 **Discovered during:** M7.7.4a (VNODE-671).
 
@@ -1569,6 +1569,46 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## Networking — block-fetch plausibility is Praos chain preference, not "longer", and one peer fetches at a time
+
+**Spec reference:** Ouroboros network design, "Initial selection of plausible chains" (`docs/specs/networking/network-design.md`, the consensus and network layers section) and "Block Fetch Component". Haskell: `fetchDecisions` and `filterPlausibleCandidates` (ouroboros-network f4bf3dd0, `ouroboros-network/lib/Ouroboros/Network/BlockFetch/Decision.hs:251-318`, `:405-417`), `plausibleCandidateChain` (ouroboros-consensus 88ae3dbc, `MiniProtocol/BlockFetch/ClientInterface.hs:258-286`), `defaultBlockFetchConfiguration` (cardano-diffusion `Configuration.hs:89-99`).
+
+**Era:** all
+
+**Spec says:** the block-fetch logic looks for candidate chains longer than the current chain and picks one or more to download, prioritising the longest chain, the available network resources and the expected ability to meet deadlines.
+
+**Haskell does:** a candidate is plausible when it intersects our chain and `preferAnchoredCandidate` says to switch: longer, or as long and preferred by the Praos tiebreaker (VRF, restricted to 5 slots in Conway, and the opcert issue number). The 11.2.4 node fetches from one peer at a time in both Praos modes (`maxConcurrencyBulkSync = maxConcurrencyDeadline = 1`). The peers that have the best G (within 5%, a salted hash breaks the tie) may start a request even at that limit.
+
+**Delta:** the design document's "longer" is a simplification. An equally long chain that wins the tiebreak is fetched too. "One or more chains" is one peer at a time at the node's default configuration.
+
+**Implications:** `network/blockfetch_decision.py` follows Haskell, and `test_fetch_decision_vectors.py` checks it against Haskell's own `fetchDecisions` on 720 inputs. Nothing changes on a running node until m7.7.12 wires the decision in.
+
+**Status:** ported in m7.7.10 (VNODE-547). Wiring in and the live check against two Haskell nodes: m7.7.12 (VNODE-567).
+
+**Discovered during:** m7.7.10 (VNODE-547)
+
+---
+
+## Networking — the m7.7.10 fetch decision is not yet the node's decision, and ports no Genesis or Peras branch
+
+**Spec reference:** Haskell: `fetchDecisionsForStateSnapshot` (ouroboros-network f4bf3dd0, `ouroboros-network/lib/Ouroboros/Network/BlockFetch/State.hs:204-280`, which calls the Genesis decision only in `GenesisFetchMode`), `compareAnchoredFragments` and `preferAnchoredCandidate` (ouroboros-consensus 88ae3dbc, `ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/AnchoredFragment.hs:101-149`, `:167-213`, which take a Peras weight snapshot).
+
+**Era:** all
+
+**Spec says:** nothing on Genesis fetch or Peras weights for the 11.2.4 node.
+
+**Haskell does:** the 11.2.4 node runs in Praos mode, where the fetch mode is always `PraosFetchMode` and the Genesis decision (`Decision/Genesis.hs`) is never called. The block-fetch interface passes an empty Peras weight snapshot, so the comparisons always take their `isEmptyPerasWeightSnapshot` branch.
+
+**Delta:** only the Praos decision and the empty-snapshot branches are ported. `read_fetch_mode_default` still returns `GenesisFetchMode` in Genesis mode, as `mkReadFetchMode` does, but there is no decision for it. The node still fetches through `PeerManager`'s range queues (`_RangeTracker`). The pure decision has no caller yet.
+
+**Implications:** none until a Genesis-mode or Peras-enabled node is the target. Then the Genesis decision and the weighted comparisons must be ported. Until m7.7.12, the block-fetch gaps above (the range queues, the unbounded initiator budget) still apply.
+
+**Status:** open, assigned: m7.7.12 (VNODE-567) wires the decision loop in and replaces `_RangeTracker`. Genesis and Peras: not scheduled (not in 11.2.4).
+
+**Discovered during:** m7.7.10 (VNODE-547)
+
+---
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). The thread and event-loop model is recorded in the [gap analysis](../gap-analysis.md#runtime-os-threads-with-asyncio-event-loops-instead-of-ghc-lightweight-threads).
@@ -1650,5 +1690,25 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept, documented here. The m7.7.1 brief asks for a finger-tree-like or other persistent O(log n) structure; there is no separate decision.
 
 **Discovered during:** M7.7.1 network API types (VNODE-441)
+
+---
+
+## Networking — the fetch decision's peer tiebreak hashes through a hook, with hashable's `Int` instance as the default
+
+**Spec reference:** none. Haskell: `comparePeerGSV` (ouroboros-network f4bf3dd0, `ouroboros-network/lib/Ouroboros/Network/BlockFetch/DeltaQ.hs:38-67`), `Salt` (`ouroboros-network/framework/lib/Ouroboros/Network/Hashable.hs`), hashable 1.5.1.0 `hashInt` and `mixHash` (`Data/Hashable/LowLevel.hs:63-64`, `Data/Hashable/Mix.hs`); the node's salt is drawn at startup (cardano-diffusion `Configuration.hs:89-99`, `defaultBlockFetchConfiguration salt`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** when two peers' G values are within 5%, `hashWithSalt salt peer` orders them. The node's peer type is its connection address, hashed by that type's `Hashable` instance, with a random salt per node.
+
+**Delta:** `FetchDecisionPolicy.peer_hash` supplies the hash. Its default, `hash_with_salt`, is hashable 1.5.1.0's `Int` instance, checked against Haskell's own `hashWithSalt` in the fetch-decision vectors. It rejects any other peer type. The node's peer type gets its own hash when m7.7.12 wires the decision in. That hash need not be bit-for-bit Haskell's address instance.
+
+**Implications:** none that another node can see. Which of two tied peers is asked first depends on a salt that no other node knows, so no observer can tell one hash from another. The vectors pin the decision itself for every tie.
+
+**Status:** kept, documented here.
+
+**Discovered during:** m7.7.10 (VNODE-547)
 
 ---

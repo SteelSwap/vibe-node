@@ -16,9 +16,9 @@ Part of ouroboros-consensus (5.5.0.0 for cardano-node 11.2.4), under `Ouroboros/
 | `Mempool.API` | the `Mempool` record, results, snapshot, measures, timeouts | `vibe.cardano.mempool.api` (contract) | 8.0b |
 | `Ledger.SupportsMempool` | `LedgerSupportsMempool`, `TxLimits`, `TxMeasure`, `ByteSize32` | `vibe.cardano.consensus.ledger.supports_mempool` (contract) | 8.0b |
 | `Mempool.TxSeq`, `Mempool.Capacity` | ticketed tx sequence; capacity from the ticked ledger | `vibe.cardano.mempool.{txseq,capacity}` | 8.3 |
-| `Mempool.Impl.Common`, `Update`, `Init`, `Query` | `InternalState`, `addTx` with two FIFOs, ledger sync watcher, `getSnapshotFor` | `vibe.cardano.mempool.{internal_state,update,query,init}` | 8.7a (library), 8.7b (node wiring) |
+| `Mempool.Impl.Common`, `Update`, `Init`, `Query` | `InternalState`, `addTx` with two FIFOs, ledger sync watcher, `getSnapshotFor` | `vibe.cardano.mempool.{internal_state,update,query,init}` | 8.7a (library), 8.7c (node wiring) |
 | `Shelley.Ledger.Mempool`, `HardFork.Combinator.Mempool` | the Cardano/Conway `LedgerSupportsMempool` instance and HFC dispatch | (ledger glue) | 8.9 |
-| `NodeKernel.getMempoolReader` / `getMempoolWriter` | the mempool as seen by N2N TxSubmission | `vibe.cardano.node.kernel_api` (contract) | 8.0b → 8.7 |
+| `NodeKernel.getMempoolReader` / `getMempoolWriter` | the mempool as seen by N2N TxSubmission | `vibe.cardano.node.kernel_api` (contract), `vibe.cardano.mempool.tx_submission` | 8.0b → 8.7b |
 
 ## Contract (M7.8.0b)
 The contract copies the Haskell records and classes field by field, in order; `packages/vibe-cardano/tests/mempool/test_contract_haskell_records.py` checks every field, method, constructor and export against the vendored Haskell sources.
@@ -59,10 +59,12 @@ flowchart LR
   N -- "x bytes" --> NX["max 1 (ceil (x / unit bytes))<br/>floor if x + unit overflows Word32"]
   N2 --> C["capacity = stimes unitCount unit"]
   NX --> C
-  C --> G["getCapacity / LocalTxMonitor GetSizes capacityInBytes"]
+  C --> G["getCapacity / LocalTxMonitor GetSizes capacityInBytes<br/>and GetMeasures (every component)"]
 ```
 
-**Verified against Haskell.** The byte capacity matches `capacityInBytes` from a live cardano-node 11.2.4 (`cardano-cli conway query tx-mempool info`) in twelve cases: the default at the devnet `conway` profile and at preview's `maxBlockBodySize`, and overrides on every branch of `unitCount`. The capture is `python -m vibe.tools.oracle.mempool_capacity_vectors` (a peerless node in a network-less container of the oracle image), the frozen answers are `tests/conformance/vectors/mempool/capacity.json`, and `packages/vibe-cardano/tests/mempool/test_capacity.py` compares. The TxSeq tests port `prop_TxSeq_*` from `Test.Consensus.Mempool`, and the capacity tests port `prop_Mempool_getCapacity`. **Not yet verified live:** the ExUnits and reference-script components of the capacity, which need LocalTxMonitor `GetMeasures` (8.2), and the running conway devnet (its Haskell node's `capacityInBytes` against its own `query protocol-parameters`), captured by `infra/ledger-oracle/scripts/mempool_capacity_devnet.sh` under the devnet lock and compared by `test_capacity_in_bytes_matches_devnet_node`, which skips until that capture is committed.
+**Verified against Haskell.** The byte capacity matches `capacityInBytes` from a live cardano-node 11.2.4 (`cardano-cli conway query tx-mempool info`) in twelve cases: the default at the devnet `conway` profile and at preview's `maxBlockBodySize`, and overrides on every branch of `unitCount`. The capture is `python -m vibe.tools.oracle.mempool_capacity_vectors` (a peerless node in a network-less container of the oracle image), the frozen answers are `tests/conformance/vectors/mempool/capacity.json`, and `packages/vibe-cardano/tests/mempool/test_capacity.py` compares. The devnet node's `capacityInBytes` matches too, against its own `query protocol-parameters` (`capacity_devnet.json`, from `infra/ledger-oracle/scripts/mempool_capacity_devnet.sh`). The TxSeq tests port `prop_TxSeq_*` from `Test.Consensus.Mempool`, and the capacity tests port `prop_Mempool_getCapacity`.
+
+**Every component, against `GetMeasures` (M7.8.3b).** The ExUnits and reference-script components are checked against the bytes of a live node's LocalTxMonitor `MsgReplyGetMeasures`, built the way `mkMeasuresMap` builds it (`MiniProtocol/LocalTxMonitor/Server.hs:105-152`) and encoded with vibe's codec. Without an override the node is the frozen m7.8.2a devnet session (`tests/conformance/vectors/network/n2c_sessions.jsonl`, step 2): `transaction_bytes` 129024, `ex_units_memory` 124000000, `ex_units_steps` 40000000000 and `reference_scripts_bytes` 2097152, two units of the `conway` profile's 65536-byte body, `(62000000, 20000000000)` ExUnits and 1 MiB. That session records no protocol parameters, so the test first shows from the repo that they are those of `capacity_devnet.json`: both captures run `init_env.py --profile conway`, the frozen `devnet-conway` genesis carries the same limits, the session's chain comes from `db-synthesizer`, which forges no transactions (`genTxs _ _ _ _ = pure []`), so no governance action can change a parameter, and both nodes report the same `capacityInBytes`. The comparison fails on a capacity that multiplies only the byte size. **Pending (devnet):** the override cases. `tests/conformance/mempool_oracle/capture_mempool_measures.py`, run with `infra/devnet/devnet-run`, records in one node run per case `MsgReplyGetSizes`, `MsgReplyGetMeasures` and `query protocol-parameters`, with no override (the environment's own configuration and a legacy one) and with overrides of 1, 300000, 2^32 - 64511 and 2^32 - 1 bytes. The last two round down to 66575 and 66576 units, where the reference-script bytes wrap at `Word32` and the ExUnits do not. `test_every_capacity_component_matches_cardano_node` compares them and skips until `tests/conformance/vectors/mempool/measures_devnet.json` is committed.
 
 ```mermaid
 flowchart LR
@@ -76,7 +78,7 @@ flowchart LR
 ```
 
 ## The generic mempool (M7.8.7a)
-Four modules port `Mempool.Impl.Common`, `Update`, `Query` and `Init` function by function, for any block type. Each docstring names its Haskell function and lines. The node does not use them yet: wiring them into the node kernel in place of the pre-M7 `vibe.cardano.mempool.mempool` is 8.7b.
+Four modules port `Mempool.Impl.Common`, `Update`, `Query` and `Init` function by function, for any block type. Each docstring names its Haskell function and lines. The node does not use them yet: wiring them into the node kernel in place of the pre-M7 `vibe.cardano.mempool.mempool` is 8.7c.
 
 | Haskell | vibe | Notes |
 |---|---|---|
@@ -128,10 +130,57 @@ sequenceDiagram
   end
 ```
 
-**Verified against Haskell.** A new exporter image, `vibe-node/mempool-traces:11.2.4-m787a` (`infra/ledger-oracle/mempool-traces`, README "Mempool traces"), runs ouroboros-consensus 5.5.0.0's own mempool (`openMempoolWithoutSyncThread`) over the mock UTxO ledger and consensus-test's mocked LedgerDB, in `IOSim`, on 60 scripts (2,365 steps: production and test adds from local and remote, removals, ledger moves, syncs, snapshots, `getSnapshotFor`, capacity, capacity overrides, size limits, soft and hard timeouts, a blocked production add). `tests/conformance/test_mempool_traces.py` replays every step on the Python port and requires every result, every trace event in order, every snapshot field and the tx bytes to equal Haskell's (`python -m vibe.tools.oracle.mempool_trace_vectors` regenerates the vectors; `--check` compares). The concurrent paths a script cannot reach (a production add blocking on its retry guard, the FIFO order and the local client's priority, the sync's off-lock delta loop, its retries when the tip moves, when a removal races it or when the forker cannot be opened, the capacity-change trace, the forker swap, the watcher) are unit tests in `packages/vibe-cardano/tests/mempool/test_mempool_impl.py`, each citing the Haskell lines it derives from, plus a Hypothesis port of `prop_Mempool_timeout`. `test_mempool_fairness.py` ports consensus-test's `Mempool.Fairness` (small vs large txs within 20%); it fails without the FIFOs. **Not yet verified:** the Cardano instance (8.9) and the node wiring (8.7b); `TraceMempoolCapacityChanged` and `TraceMempoolTipMovedBetweenSTMBlocks` never occur over the mock ledger, so those are checked against the Haskell code only. Deviations are in the [mempool gap entries](../../specs/gaps/mempool.md#mempool-the-hard-timeout-is-checked-after-validation-not-enforced-by-interruption).
+**Verified against Haskell.** A new exporter image, `vibe-node/mempool-traces:11.2.4-m787a` (`infra/ledger-oracle/mempool-traces`, README "Mempool traces"), runs ouroboros-consensus 5.5.0.0's own mempool (`openMempoolWithoutSyncThread`) over the mock UTxO ledger and consensus-test's mocked LedgerDB, in `IOSim`, on 60 scripts (2,365 steps: production and test adds from local and remote, removals, ledger moves, syncs, snapshots, `getSnapshotFor`, capacity, capacity overrides, size limits, soft and hard timeouts, a blocked production add). `tests/conformance/test_mempool_traces.py` replays every step on the Python port and requires every result, every trace event in order, every snapshot field and the tx bytes to equal Haskell's (`python -m vibe.tools.oracle.mempool_trace_vectors` regenerates the vectors; `--check` compares). The concurrent paths a script cannot reach (a production add blocking on its retry guard, the FIFO order and the local client's priority, the sync's off-lock delta loop, its retries when the tip moves, when a removal races it or when the forker cannot be opened, the capacity-change trace, the forker swap, the watcher) are unit tests in `packages/vibe-cardano/tests/mempool/test_mempool_impl.py`, each citing the Haskell lines it derives from, plus a Hypothesis port of `prop_Mempool_timeout`. `test_mempool_fairness.py` ports consensus-test's `Mempool.Fairness` (small vs large txs within 20%); it fails without the FIFOs. **Not yet verified:** the Cardano instance (8.9) and the node wiring (8.7c); `TraceMempoolCapacityChanged` and `TraceMempoolTipMovedBetweenSTMBlocks` never occur over the mock ledger, so those are checked against the Haskell code only. Deviations are in the [mempool gap entries](../../specs/gaps/mempool.md#mempool-the-hard-timeout-is-checked-after-validation-not-enforced-by-interruption).
+
+## TxSubmission's reader and writer (M7.8.7b)
+`vibe.cardano.mempool.tx_submission` ports the "TxSubmission integration" section of `Ouroboros.Consensus.NodeKernel` (NodeKernel.hs:576-634, ouroboros-consensus 5.5.0.0), and `vibe.cardano.node.kernel_api.get_mempool_reader(mempool, inst)` / `get_mempool_writer(mempool, inst, registry)` return its two adapters. Both are generic: `inst` carries the block's `txForgetValidated`, `txId` and `txWireSize` (`TxSubmissionInstances`). No Cardano `GenTxId` is involved. The node does not use them yet (library only); M7.8.7c wires them.
+
+| Haskell | vibe | Notes |
+|---|---|---|
+| `getMempoolReader`: `mempoolZeroIdx = zeroTicketNo`, `mempoolGetSnapshot = convertSnapshot <$> getSnapshot mempool` | `MempoolReader`, `MempoolReaderSnapshot` | `mempoolTxIdsAfter` gives `(txId, ticket, txWireSize)` of each `snapshotTxsAfter` entry; lookups and `snapshotHasTx` are passed through. NodeToNode.hs maps `txForgetValidated` over it (`map_tx_submission_mempool_reader`) |
+| `getMempoolWriter`: `txId`, `mempoolAddTxs = partitionTxIds <$> addTxs mempool txs` | `MempoolWriter`, `partition_tx_ids` | `addTxs` adds for a remote peer, one tx after another; a rejection keeps only its id (`(txid, ())`) |
+| the inbound thread itself runs `addTxs` | `call_in_registry_thread` (vibe-only) | each batch runs in a thread of a `ResourceRegistry`, awaited without blocking the event loop |
+
+```mermaid
+sequenceDiagram
+  participant I as TxSubmission inbound (coroutine)
+  participant W as MempoolWriter
+  participant R as ResourceRegistry
+  participant T as add thread
+  participant M as MempoolImpl
+  I->>W: mempool_add_txs(txs)
+  W->>R: fork_thread (not linked)
+  R->>T: start
+  T->>M: add_tx(remote) for each tx (FIFOs, may block)
+  alt all added or rejected
+    T-->>I: results, then partitionTxIds
+  else ExnMempoolTimeout (hard limit)
+    T-->>I: exception: the inbound ends, the connection goes down
+  else the inbound is cancelled (peer gone)
+    I->>T: cancel_thread through the registry (AsyncCancelled)
+    T->>M: unwinds: state and FIFOs released
+    T-->>I: ended; CancelledError propagates
+  else the registry closes
+    R->>T: cancel_thread (AsyncCancelled)
+    T->>M: unwinds: state and FIFOs released
+    R-->>I: the inbound is cancelled (CancelledError); other coroutines run on
+  end
+```
+
+**Verified against Haskell.** `packages/vibe-cardano/tests/mempool/test_mempool_reader_writer.py` replays 8.7a's 60 Haskell scripts (`tests/conformance/vectors/mempool/traces.jsonl`, from `vibe-node/mempool-traces:11.2.4-m787a`, ouroboros-consensus's own mempool over the mock ledger). Every remote production add goes through the writer: 119 added, 227 rejected, once one at a time and once in batches, which checks the `mapM` order. Every one of the 141 `getSnapshot` steps is read through the reader. The writer's partition must equal Haskell's `addTx` results. The reader must give, for every ticket, the `(txId, ticket, txWireSize)` triples, lookups and `snapshotHasTx` answers of Haskell's snapshot. For the mock block the wire size is the measured size Haskell's snapshot records (`Mock/Ledger/Block.hs:636, 644-647, 709-710`, `State.hs:148-155`). Haskell's one blocked remote add (`fill_then_block`) is sent through the writer, must still be blocked after Haskell's trace, and is then cancelled; the cancel must leave both FIFOs free. Further tests, with expectations transcribed from the Haskell code:
+
+* the hard timeout raises `ExnMempoolTimeout` out of `mempoolAddTxs` and stops the batch (Update.hs:284-292, API.hs:360);
+* the timeout ends m7.7.6a's V1 inbound running over a real mempool (V1.hs:310-329), after `TraceTxSubmissionCollected` and before `TraceTxSubmissionProcessed`;
+* a clean inbound session adds the valid txs, only traces the rejection, and does not fetch a tx the mempool already has (`acknowledgeTxIds`, V1.hs:345-402);
+* cancelling two blocked adds (one holding both FIFOs, one queued) frees both FIFOs through the registry, and a second cancel does not end the coroutine before its thread; closing the registry frees them too and cancels only the awaiting coroutine (`CancelledError`), while the event loop and an unrelated coroutine keep running (`closeRegistry` ends only the threads it owns, RR:1312-1359), also when the thread is cancelled before its body runs;
+* the reader waits for a writer holding the state (Init.hs:116).
+
+**Not verified here:** the Cardano instance (M7.8.9) and the GenTxId goldens (below). No live behaviour changes, because nothing in the node calls the adapters. Deviations: [adds in a registry thread](../../specs/gaps/mempool.md#mempool-txsubmission-adds-run-in-a-registry-thread-not-in-the-inbounds-own-thread), and [the reader waits on the event loop](../../specs/gaps/mempool.md#mempool-the-txsubmission-reader-waits-on-the-event-loop) (open, to decide before M7.8.7c).
+
+**Decisions (Elder, 2026-12-25).** When M7.8.7c opens the M7 mempool in the node, it **fails closed**: it rejects every transaction until the Cardano instance, M7.8.9 (VNODE-573), lands. This replaces the rework plan's rule that the node rejects nothing before the validation cutover. Owner: M7.8.7c, VNODE-551. The GenTxId goldens of VNODE-551's acceptance move to M7.8.7c or M7.8.9, once the GenTx codecs (M7.1.13) land. See the [gap entry](../../specs/gaps/mempool.md#mempool-the-m7-mempool-fails-closed-in-the-node-until-the-cardano-instance-lands).
 
 ## Test Strategy
-The contract is checked field by field against the vendored Haskell records. 8.3 is checked against a live 11.2.4 node's `capacityInBytes` and the ported Haskell properties (section above). The generic mempool (8.7a) is replayed against Haskell's own mempool over the mock ledger and checked against ports of Haskell's mempool tests (section above). The Cardano instance (8.9) is to be verified against the 11.2.4 oracle (identical verdicts and `ApplyTxErr` bytes). `FakeMempool` (allow-list) in `vibe.cardano.testing.fakes.mempool` is for consumer unit tests only and never counts as Haskell verification.
+The contract is checked field by field against the vendored Haskell records. 8.3 is checked against a live 11.2.4 node's `capacityInBytes` and the ported Haskell properties (section above). The generic mempool (8.7a) is replayed against Haskell's own mempool over the mock ledger and checked against ports of Haskell's mempool tests (section above); TxSubmission's reader and writer (8.7b) are checked over the same Haskell scripts (section above). The Cardano instance (8.9) is to be verified against the 11.2.4 oracle (identical verdicts and `ApplyTxErr` bytes). `FakeMempool` (allow-list) in `vibe.cardano.testing.fakes.mempool` is for consumer unit tests only and never counts as Haskell verification.
 
 ## Phase Assignment
 **Implementation Phase:** 4; repaired in M7 (lane M7.8b).

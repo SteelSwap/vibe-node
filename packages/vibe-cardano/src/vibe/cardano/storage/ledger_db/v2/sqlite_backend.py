@@ -588,8 +588,26 @@ class SqliteTableBackend:
                 return None
             return self._commit_locked(base, anchor, overlay_sorted, label)
         finally:
-            # Bare probe: undo the hold whatever lands, even right after the acquire.
-            lock.release_to(start)
+            # Bare probe: undo the hold whatever lands, even right after the acquire or
+            # inside the release. The store's redo pattern (state_store/store.py, top of the
+            # module; ``_release_nowait``): ``release_to`` is idempotent, so an asynchronous
+            # exception that lands in it runs it again, and is raised once the hold is undone.
+            landed: BaseException | None = None
+            while True:
+                try:
+                    lock.release_to(start)
+                except Exception:
+                    if landed is None:
+                        raise
+                except BaseException as e:
+                    landed = e
+                    continue
+                break
+            if landed is not None:
+                try:
+                    raise landed
+                finally:
+                    landed = None  # no cycle through this frame (the redo pattern)
 
     def _commit_locked(
         self,

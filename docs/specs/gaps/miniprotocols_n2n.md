@@ -94,7 +94,7 @@ The entry below comes from the kept-divergence review of 2026-12-21. The status 
 
 **Haskell does:** offers V16 and the experimental protocols when `ExperimentalProtocolsEnabled: true`, which the 11.2.4 `testnet-template-config.json` sets.
 
-**Delta:** `network/handshake/codec.py` offers only V14 and V15. Module 7.4 decodes V16 but never offers it. There is no TxSubmission V2, ObjectDiffusion or Leios code.
+**Delta:** the node offers only V14 and V15 (`network/handshake/node_to_node_versions.py`: `limit_to_latest_released_version` with in-development versions off, as `limitToLatestReleasedVersion` without `ExperimentalProtocolsEnabled`). Since M7.7.4b (VNODE-691) it decodes a 5-field V16 entry, so a Haskell peer that offers V16 negotiates V15 with it; the table can include V16 (`enable_in_development_versions=True`), but nothing sets that. There is no TxSubmission V2, ObjectDiffusion or Leios code.
 
 **Implications:** Haskell negotiates down to V15, so interoperation works. But the challenge requires every mini-protocol the Haskell node implements at claim time, and the default testnet configuration turns experimental protocols on, so the upgrade track must add whatever the target release needs.
 

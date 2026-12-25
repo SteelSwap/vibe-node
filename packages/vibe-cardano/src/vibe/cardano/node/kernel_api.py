@@ -3,9 +3,11 @@
 Contract module (M7 rework plan §2.2, S8b row). :class:`NodeKernel` copies
 the Haskell ``NodeKernel`` record field by field and :class:`NodeKernelArgs`
 copies ``NodeKernelArgs``. m7.8.18 rewrites ``vibe.cardano.node.kernel`` as
-this record (built by :func:`init_node_kernel`); m7.8.7 implements
-:func:`get_mempool_reader`/:func:`get_mempool_writer`, which N2N
-TxSubmission (m7.7.6, m7.7.11) consumes.
+this record (built by :func:`init_node_kernel`); m7.8.7b implements
+:func:`get_mempool_reader`/:func:`get_mempool_writer` (in
+``vibe.cardano.mempool.tx_submission``, imported lazily: a contract imports
+no implementation at import time), which N2N TxSubmission (m7.7.6, m7.7.11)
+consumes.
 
 Haskell: ``Ouroboros.Consensus.NodeKernel``
 (vendor/ouroboros-consensus/ouroboros-consensus-diffusion/src/
@@ -230,29 +232,42 @@ def to_consensus_mode(loe_and_gdd_config: Any) -> Any:
     raise NotImplementedError("to_consensus_mode: Genesis mode is NEW (plan §7.2)")
 
 
-def get_mempool_reader(mempool: Mempool) -> Any:
+def get_mempool_reader(mempool: Mempool, inst: Any) -> Any:
     """``getMempoolReader``: the mempool as TxSubmission's ``TxSubmissionMempoolReader``.
 
     ``mempoolZeroIdx = zeroTicketNo``; ``mempoolGetSnapshot`` maps
     ``snapshotTxsAfter`` to ``(txId, ticket, txWireSize)`` and forwards
     ``snapshotLookupTx`` and ``snapshotHasTx``. The reader type is m7.7.0's
-    (``vibe.cardano.network.txsubmission.mempool``).
+    (``vibe.cardano.network.txsubmission.mempool``). ``inst`` carries the
+    block's ``txForgetValidated``, ``txId`` and ``txWireSize``, the class
+    constraints of the Haskell signature
+    (``vibe.cardano.mempool.tx_submission.TxSubmissionInstances``).
 
-    Haskell: NodeKernel.hs:576-609. Implemented by m7.8.7.
+    Haskell: NodeKernel.hs:576-609. Implemented by m7.8.7b in
+    ``vibe.cardano.mempool.tx_submission.MempoolReader``.
     """
-    raise NotImplementedError("get_mempool_reader lands in m7.8.7-mempool-impl")
+    from vibe.cardano.mempool.tx_submission import MempoolReader
+
+    return MempoolReader(mempool, inst)
 
 
-def get_mempool_writer(mempool: Mempool) -> Any:
+def get_mempool_writer(mempool: Mempool, inst: Any, registry: Any) -> Any:
     """``getMempoolWriter``: the mempool as TxSubmission's ``TxSubmissionMempoolWriter``.
 
     ``txId`` is the ledger's ``txId``; ``mempoolAddTxs`` adds on behalf of a
     remote peer (``addTxs``) and partitions the results into accepted ids
-    and ``(rejected id, ())`` pairs. The writer type is m7.7.0's.
+    and ``(rejected id, ())`` pairs. The writer type is m7.7.0's. ``inst``
+    is as for :func:`get_mempool_reader`. ``registry`` (vibe-only) is the
+    ``vibe.core.resource_registry.ResourceRegistry`` whose threads run the
+    blocking adds for the asyncio inbound; cancelling the inbound cancels
+    its add through it.
 
-    Haskell: NodeKernel.hs:611-634. Implemented by m7.8.7.
+    Haskell: NodeKernel.hs:611-634. Implemented by m7.8.7b in
+    ``vibe.cardano.mempool.tx_submission.MempoolWriter``.
     """
-    raise NotImplementedError("get_mempool_writer lands in m7.8.7-mempool-impl")
+    from vibe.cardano.mempool.tx_submission import MempoolWriter
+
+    return MempoolWriter(mempool, inst, registry)
 
 
 def get_peers_from_current_ledger(

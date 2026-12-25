@@ -25,7 +25,7 @@ import pytest
 from cddl_helpers import cardano_overrides
 
 from vibe.cardano.binary.decoding import MIN_VERSION
-from vibe.cardano.binary.encoder import Encoder
+from vibe.cardano.binary.encoder import Encoder, encode_term
 from vibe.cardano.network import (
     chainsync,
     keepalive,
@@ -36,6 +36,17 @@ from vibe.cardano.network.block import ORIGIN, Point, Tip, encode_point, read_po
 from vibe.cardano.network.blockfetch import codec as blockfetch
 from vibe.cardano.network.handshake import api as handshake_api
 from vibe.cardano.network.handshake import codec as handshake
+from vibe.cardano.network.handshake.node_to_node_version import (
+    DiffusionMode,
+    NodeToNodeVersionData,
+    PerasSupport,
+    node_to_node_version_codec,
+    node_to_node_version_data_codec,
+)
+from vibe.cardano.network.handshake.node_to_node_version import (
+    NodeToNodeVersion as N2NVersion,
+)
+from vibe.cardano.network.handshake.node_to_node_versions import node_to_node_versions
 from vibe.cardano.network.node_to_client import versions as n2c_versions
 from vibe.cardano.network.node_to_client.local_state_query import codec as lsq_codec
 from vibe.cardano.network.node_to_client.local_state_query import type as lsq
@@ -74,11 +85,22 @@ HEADER = cbor2.dumps([6, cbor2.CBORTag(24, b"\x82\x00\x00")])
 BLOCK = cbor2.dumps(cbor2.CBORTag(24, b"\x82\x07\x80"))
 TX = b"\x84\xa0\xa0\xf5\xf6"
 
-N2N_VD = handshake.NodeToNodeVersionData(
+# The node's N2N table at the preview magic (node_to_node_versions: V14 and V15,
+# InitiatorAndResponder, PeerSharingEnabled, query False) and
+# nodeToNodeHandshakeCodec (codecHandshake nodeToNodeVersionCodec, the codec
+# Main.hs:168-170 validates).
+N2N_LOCAL = node_to_node_versions(handshake.PREVIEW_NETWORK_MAGIC, lambda _v, _d: None)
+N2N_TABLE = handshake_api.encode_versions(node_to_node_version_data_codec.encode_data, N2N_LOCAL)
+N2N_V15 = N2NVersion.NodeToNodeV_15
+N2N_VD = N2N_LOCAL.get_versions[N2N_V15].version_data
+# A V16 entry as cardano-cli ping offers it (InitiatorOnly, PeerSharingDisabled,
+# PerasSupported; cardano-diffusion/ping/Cardano/Network/Ping.hs:1240-1257).
+N2N_VD16 = NodeToNodeVersionData(
     network_magic=handshake.PREVIEW_NETWORK_MAGIC,
-    initiator_only_diffusion_mode=False,
-    peer_sharing=handshake.PeerSharing.ENABLED,
-    query=False,
+    diffusion_mode=DiffusionMode.InitiatorOnlyDiffusionMode,
+    peer_sharing=handshake.PeerSharing.DISABLED,
+    query=True,
+    peras_support=PerasSupport.PerasSupported,
 )
 # The node's N2C table (local_responder_versions, NodeToClientV_23 only) and
 # nodeToClientHandshakeCodec (codecHandshake nodeToClientVersionCodec, the
@@ -92,6 +114,17 @@ N2C_VERSION = max(N2C_LOCAL.get_versions)
 
 def _n2c(msg: handshake_api.HandshakeMessage) -> Callable[[], bytes]:
     return lambda: handshake.encode_handshake_message(node_to_client_version_codec, msg)
+
+
+def _n2n(msg: handshake_api.HandshakeMessage) -> Callable[[], bytes]:
+    return lambda: handshake.encode_handshake_message(node_to_node_version_codec, msg)
+
+
+def _term_bytes(term: object) -> bytes:
+    """The bytes of a ``CBOR.Term`` (``encodeTerm``), as Haskell's encoder test writes them."""
+    e = Encoder(MIN_VERSION)
+    encode_term(e, term)  # type: ignore[arg-type]
+    return e.result()
 
 
 def _raw(b: bytes) -> bytes:
@@ -147,51 +180,60 @@ LSQ = "network/local-state-query"
 
 #: id -> (spec, message rule, encoder thunk)
 CASES: dict[str, tuple[str, str, Callable[[], bytes]]] = {
-    # Handshake N2N (v14+), Main.hs:168-170
+    # Handshake N2N (v14+), Main.hs:168-170: nodeToNodeHandshakeCodec over the
+    # node's V14/V15 table (node_to_node_versions), the messages the node sends.
     "handshake-n2n/propose-versions": (
         HS_N2N,
         "msgProposeVersions",
-        lambda: handshake.encode_propose_versions(
-            handshake.build_version_table(handshake.PREVIEW_NETWORK_MAGIC)
-        ),
+        _n2n(handshake_api.MsgProposeVersions(N2N_TABLE)),
     ),
     "handshake-n2n/accept-version": (
         HS_N2N,
         "msgAcceptVersion",
-        lambda: handshake.encode_accept_version(
-            handshake.MsgAcceptVersion(handshake.N2N_V14, N2N_VD)
+        _n2n(handshake_api.MsgAcceptVersion(N2N_V15, N2N_TABLE[N2N_V15])),
+    ),
+    "handshake-n2n/accept-version-v16": (
+        HS_N2N,
+        "msgAcceptVersion",
+        _n2n(
+            handshake_api.MsgAcceptVersion(
+                N2NVersion.NodeToNodeV_16,
+                node_to_node_version_data_codec.encode_data(N2NVersion.NodeToNodeV_16, N2N_VD16),
+            )
         ),
     ),
     "handshake-n2n/refuse-version-mismatch": (
         HS_N2N,
         "msgRefuse",
-        lambda: handshake.encode_refuse(
-            handshake.MsgRefuse(
-                handshake.RefuseReasonVersionMismatch([handshake.N2N_V14, handshake.N2N_V15])
-            )
-        ),
+        _n2n(handshake_api.MsgRefuse(handshake_api.VersionMismatch(tuple(sorted(N2N_TABLE)), ()))),
     ),
     "handshake-n2n/refuse-decode-error": (
         HS_N2N,
         "msgRefuse",
-        lambda: handshake.encode_refuse(
-            handshake.MsgRefuse(
-                handshake.RefuseReasonHandshakeDecodeError(handshake.N2N_V14, "bad data")
-            )
-        ),
+        _n2n(handshake_api.MsgRefuse(handshake_api.HandshakeDecodeError(N2N_V15, "bad data"))),
     ),
     "handshake-n2n/refuse-refused": (
         HS_N2N,
         "msgRefuse",
-        lambda: handshake.encode_refuse(
-            handshake.MsgRefuse(handshake.RefuseReasonRefused(handshake.N2N_V15, "no"))
-        ),
+        _n2n(handshake_api.MsgRefuse(handshake_api.Refused(N2N_V15, "no"))),
     ),
-    "handshake-n2n/query-reply": (HS_N2N, "msgQueryReply", missing("N2N MsgQueryReply")),
+    "handshake-n2n/query-reply": (
+        HS_N2N,
+        "msgQueryReply",
+        _n2n(handshake_api.MsgQueryReply(N2N_TABLE)),
+    ),
+    # NodeToNodeVersionData V14 to V15 / V16 to Last, Main.hs:200-203
     "node-to-node-version-data-v14": (
         "network/node-to-node-version-data-v14",
         "nodeToNodeVersionData",
-        lambda: cbor2.dumps(handshake._encode_version_data(N2N_VD)),
+        lambda: _term_bytes(node_to_node_version_data_codec.encode_data(N2N_V15, N2N_VD)),
+    ),
+    "node-to-node-version-data-v16": (
+        "network/node-to-node-version-data-v16",
+        "nodeToNodeVersionData",
+        lambda: _term_bytes(
+            node_to_node_version_data_codec.encode_data(N2NVersion.NodeToNodeV_16, N2N_VD16)
+        ),
     ),
     # Handshake N2C, Main.hs:171-179
     "handshake-n2c/propose-versions": (
