@@ -1961,6 +1961,26 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## 109. Conway UTXO — reference inputs overlapping spending inputs
+
+**Spec reference:** formal-ledger-specs, `Ledger.Conway.Specification.Utxo` (src/Ledger/Conway/Specification/Utxo.lagda.md, the UTXO premises: only `txIns ∪ refInputs ∪ collateralInputs ⊆ dom utxo`) and `Ledger.Conway.Specification.Utxow` (src/Ledger/Conway/Specification/Utxow.lagda.md:136: an overlap only takes PlutusV3 out of the allowed languages)
+
+**Era:** Conway
+
+**Spec says:** UTXO has no disjointness predicate between the spending inputs and the reference inputs.
+
+**Haskell does:** `disjointRefInputs` (Babbage/Rules/Utxo.hs:214-229, cardano-ledger 8af7a3a9; run by `babbageUtxoValidation`, Babbage/Rules/Utxo.hs:371, which the Conway UTXO rule calls, Conway/Rules/Utxo.hs:253) fails with `BabbageNonDisjointRefInputs`, carrying the overlap in `Set` order, when `eraProtVerHigh @BabbageEra < pvMajor < 11`, that is at protocol versions 9 and 10.
+
+**Delta:** at PV 9 and 10 Haskell rejects a transaction whose reference inputs overlap its spending inputs, which the spec accepts; from PV 11 they agree.
+
+**Implications:** we follow Haskell: `disjoint_ref_inputs` in `vibe.cardano.ledger.eras.conway.rules.utxo` runs the check behind the existing `babbage_check_disjoint_ref_inputs` gate (`eras/conway/era.py`). The frozen apply_tx corpus has no overlapping transaction yet; an oracle case at PV 10 against PV 11 is one of S4a's held-off "new apply_tx oracle cases".
+
+**Our status:** matches Haskell in the library (M7.4.6, VNODE-463); not on the live path.
+
+**Discovered during:** M7.4.6 Conway UTXO (VNODE-463)
+
+---
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review).
