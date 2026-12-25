@@ -552,6 +552,12 @@ def _expected_peers(name: str, mode: str) -> list[tuple[str, int]]:
     ``bootstrapPeers``. SRV access points (no ``port``) cannot be dialled.
     Each peer once, first occurrence kept. A domain is dialled without aeson's
     trailing ``.`` (the OS resolver misses ``/etc/hosts`` names that end in one).
+
+    The access points come from Haskell's trace, but the list is vibe's static
+    stand-in for the governor (NET-15), not something Haskell computes. In
+    particular it keeps the ``behindFirewall`` local roots, which Haskell never
+    dials (``InboundConnectionNotFound``, ConnectionManager/Core.hs:1390-1397);
+    see ``test_behind_firewall_roots_are_dialled_and_recorded``.
     """
     data = CASES[name]["traces"][-1]["data"]
     aps = [ap for _, _, group in data["localRoots"] for ap, _ in group]
@@ -587,6 +593,8 @@ def test_outbound_peers_are_the_recorded_roots(
     """For every topology 11.2.4 accepted, the peers vibe dials are the access
     points of its recorded ``NetworkConfig`` trace, in order, once each, plus
     the bootstrap peers (none in Genesis mode, where readTopologyFile drops them).
+    ``behindFirewall`` roots included: a recorded divergence (NET-15), as
+    Haskell only reuses their inbound connection (Core.hs:1390-1397).
     """
     from vibe.cardano.node.__main__ import topology_peers
 
@@ -594,6 +602,55 @@ def test_outbound_peers_are_the_recorded_roots(
     assert not isinstance(result, str), result
     peers = [(p.host, p.port) for p in topology_peers(result)]
     assert peers == _expected_peers(name, oracle.CASES[name].mode)
+
+
+_BEHIND_FIREWALL_RECORD = (
+    "Local roots with `behindFirewall` are dialled, where Haskell only reuses "
+    "their inbound connection"
+)
+
+
+@pytest.mark.parametrize("name", ["rich", "rich-genesis"])
+def test_behind_firewall_roots_are_dialled_and_recorded(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A local root with ``behindFirewall: true`` has ``Provenance`` ``Inbound``
+    (ouroboros-network orphan-instances/Ouroboros/Network/OrphanInstances.hs:
+    152-156). The governor hands that provenance to the connection manager
+    (``localRootConnectionProvenance``, PeerSelection/Governor/
+    EstablishedPeers.hs:221-227), and ``acquireOutboundConnectionImpl`` will not
+    open a new connection for it (``InboundConnectionNotFound``, framework/lib/
+    Ouroboros/Network/ConnectionManager/Core.hs:1390-1397): Haskell only reuses
+    the peer's own inbound connection. vibe has no duplex-connection reuse, so
+    it dials these roots too: a recorded part of the static-peers divergence
+    (NET-15). This test pins both halves: the roots 11.2.4 traced as
+    ``behindFirewall`` are among the peers vibe dials, and the gap entry and the
+    networking page say so.
+    """
+    from vibe.cardano.node.__main__ import topology_peers
+
+    data = CASES[name]["traces"][-1]["data"]
+    firewalled = [
+        (ap["address"], ap["port"])
+        for _, _, group in data["localRoots"]
+        for ap, cfg in group
+        if cfg["behindFirewall"] and "port" in ap
+    ]
+    assert firewalled, "the recorded case has no behindFirewall root"
+    result, _, _ = _run_vibe(name, tmp_path, monkeypatch)
+    assert not isinstance(result, str), result
+    dialled = {(p.host, p.port) for p in topology_peers(result)}
+    # ``::ffff:192.0.2.1`` equals ``192.0.2.1`` under ``Eq IP``; it is dialled
+    # once, under whichever spelling came first.
+    for host, port in firewalled:
+        ip = ipaddress.ip_address(host)
+        alt = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) else None
+        spellings = {host} | ({str(alt)} if alt else set())
+        assert any((s, port) in dialled for s in spellings), (host, port)
+    for doc in ("docs/specs/gaps/networking.md", "docs/development/subsystems/networking.md"):
+        text = " ".join((ROOT / doc).read_text().split())
+        assert _BEHIND_FIREWALL_RECORD in text, doc
+        assert "Core.hs:1390-1397" in text, doc
 
 
 def test_devnet_node3_dials_both_haskell_nodes(

@@ -324,7 +324,13 @@ def topology_peers(nt: NetworkTopology) -> list[PeerAddress]:
     targets with valencies and uses bootstrap peers only while the ledger is
     ``TooOld`` (``requiresBootstrapPeers``, Bootstrap.hs:44-46). vibe dials them
     all for the whole run, the kept static-peers divergence (gap "no
-    peer-selection governor ... static peers only", NET-15).
+    peer-selection governor ... static peers only", NET-15). The same gap
+    covers local roots with ``behindFirewall`` (``Provenance`` ``Inbound``):
+    vibe dials them, where Haskell's connection manager opens no outbound
+    connection for them and only reuses the peer's inbound one
+    (``InboundConnectionNotFound``, ouroboros-network framework/lib/Ouroboros/
+    Network/ConnectionManager/Core.hs:1390-1397), because vibe has no
+    duplex-connection reuse.
 
     An address is dialled as ``show ip``; a domain without aeson's trailing
     ``.`` (``fullyQualified``, RelayAccessPoint.hs:85-87): the OS resolver

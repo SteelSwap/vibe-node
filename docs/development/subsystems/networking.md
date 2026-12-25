@@ -174,8 +174,11 @@ sequenceDiagram
   domain is dialled without aeson's trailing `.`, because glibc's resolver does
   not match `/etc/hosts` names (Docker `extra_hosts`) that end in one
   (measured in a Debian 12 container, glibc 2.36). SRV access points are
-  skipped with a warning. A stock preview or mainnet topology has empty roots,
-  so its bootstrap peers are the only peers.
+  skipped with a warning. Local roots with `behindFirewall` are dialled, where
+  Haskell only reuses their inbound connection (`InboundConnectionNotFound`,
+  ouroboros-network `ConnectionManager/Core.hs:1390-1397`); vibe has no
+  duplex-connection reuse (same gap). A stock preview or mainnet topology has
+  empty roots, so its bootstrap peers are the only peers.
 - `NodeConfig.topology` keeps the `NetworkTopology` (valencies, trustable
   flags, ledger-peer setting, snapshot path) for the diffusion and peer
   modules.
