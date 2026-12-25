@@ -300,12 +300,13 @@ Five behaviours to know:
   `TxIn` may be MemPack bytes or CBOR `[txid, ix]`; in the `tables` file only MemPack
   is accepted (`decodeMemPack`). A Byron tip has an empty map.
 * **The governance state stays undecoded by default.** `typed_gov=True` decodes the
-  Conway `ConwayGovState` into m7.4.3's types and writes it back with its encoder. Three
-  leaves are still stubs (credentials m7.1.4, `DRepState` m7.1.0b, proposal procedures
-  m7.1.9), so on a real snapshot the typed decode is a strict xfail until they land.
-  The devnet tests use stand-ins for them. On preview, which has live proposals, that
-  does not work: `mkProposals` reads each proposal's purpose from its `GovAction`, so
-  the typed preview decode needs m7.1.9 itself.
+  Conway `ConwayGovState` into m7.4.3's types and writes it back with its encoder.
+  Credentials (m7.1.4) and proposal procedures (m7.1.9, `decode_proposal_procedure`
+  and `decode_gov_action`) decode; one leaf is still a stub (`DRepState`, m7.1.0b), so
+  on a real snapshot the typed decode is a strict xfail until it lands. The devnet
+  tests use a stand-in for it. `mkProposals` reads each proposal's purpose from its
+  `GovAction`, which m7.1.9 now decodes, so the `queryProposals` and `queryRatifyState`
+  goldens decode and re-encode byte for byte.
 
 Until module 3.14 replaces the `ExtLedgerState` strip, three positions accept any
 well-formed CBOR term where 11.2.4 checks the structure: the `WithOrigin AnnTip`, the

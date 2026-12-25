@@ -57,6 +57,8 @@ GUARDED = (
     "ledger/core/tx_in.py",
     "ledger/core/keys.py",
     "ledger/core/plutus/data.py",
+    "ledger/core/state",  # m7.1.9: StakePoolParams, the pool certificate's payload
+    "ledger/core/state_codec.py",  # m7.1.9: the certificate decoder's pool-params leaf
     "ledger/eras/allegra",
     "ledger/eras/alonzo",
     "ledger/eras/block.py",
