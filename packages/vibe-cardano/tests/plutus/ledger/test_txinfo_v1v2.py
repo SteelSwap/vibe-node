@@ -99,7 +99,7 @@ def _translatable() -> list[Instance]:
 
 
 def _translate(inst: Instance, lti: object | None = None, lang: Language | None = None) -> object:
-    """vibe's ``toPlutusTxInfo`` for the instance: the ``TxInfo`` or the ``ContextError``."""
+    """Vibe's ``toPlutusTxInfo`` for the instance: the ``TxInfo`` or the ``ContextError``."""
     lti = ledger_tx_info(inst) if lti is None else lti
     lang = inst.language if lang is None else lang
     if inst.era == "conway":
@@ -143,7 +143,7 @@ def test_golden_counts_and_pins() -> None:
 
 @pytest.mark.parametrize("inst", _translatable(), ids=lambda i: f"{i.key}-{i.version}")
 def test_tx_info_bytes_match_haskell(inst: Instance) -> None:
-    """vibe's ``TxInfo`` ``toData`` bytes are Haskell's ``serialise (toData tiResult)``."""
+    """Vibe's ``TxInfo`` ``toData`` bytes are Haskell's ``serialise (toData tiResult)``."""
     info = _translate(inst)
     assert hasattr(info, "to_data"), info
     expected = ledger_api_v1.TxInfo if inst.language == Language.PlutusV1 else ledger_api_v2.TxInfo
@@ -362,7 +362,8 @@ def _outputs_plus(tx: Tx, extra: bytes) -> bytes:
 
 def _babbage_v1_cases() -> Iterator[tuple[str, Instance, Tx, dict]]:
     """Every Babbage V1/V2 instance as a V1 transaction: as is, without reference inputs,
-    and with its first input missing from the UTxO."""
+    and with its first input missing from the UTxO.
+    """
     for inst in _v1v2("babbage"):
         tx = _tx(inst)
         yield "as-is", inst, tx, inst.utxo
@@ -558,7 +559,8 @@ PROPOSALS = bytes.fromhex(
 @pytest.mark.parametrize("lang", [Language.PlutusV1, Language.PlutusV2])
 def test_conway_features_refused_in_order(add: dict, expect: tuple, lang: Language) -> None:
     """``guardConwayFeaturesForPlutusV1V2`` (Conway/TxInfo.hs:375-404): votes, proposals,
-    donation, treasury, first one wins, before anything else is translated."""
+    donation, treasury, first one wins, before anything else is translated.
+    """
     inst = _v1v2("conway")[0]
     tx = _tx(inst, add=add)
     # A missing input would fail later: the guard must come first.

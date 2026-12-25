@@ -14,7 +14,11 @@ wire. These tests pin each such rule to the Haskell source:
 * ``transWithdrawals`` re-keys by ``StakingCredential`` (later wins) and orders by
   plutus-ledger-api's ``Ord`` (Alonzo/Plutus/TxInfo.hs:352-356);
 * the redeemers are ``Map.toList`` of a ``Map`` keyed by ``PlutusPurpose AsIx``
-  (last entry wins), inputs and signers are ``Set.toList``;
+  (last entry wins), inputs, reference inputs and signers are ``Set.toList``, the
+  witness datums ``Map.toList`` by ``DataHash``;
+* ``redeemerPointerInverse`` indexes the ascending inputs, policy ids and
+  ``AccountAddress``es (Conway/TxBody.hs:734-751), and ``getBabbageSpendingDatum``
+  takes the inline datum, else the witness datum (Babbage/UTxO.hs:88-102);
 * certificates and purposes the V1/V2 types cannot carry are
   ``CertificateNotSupported`` / ``PlutusPurposeNotSupported`` (Conway's own
   constructors in Conway, Alonzo's wrapped in Babbage);
@@ -108,7 +112,8 @@ class _PastHorizonEpochInfo:
 
 def test_past_horizon_is_injected_per_era() -> None:
     """``TimeTranslationPastHorizon``: in Babbage ``AlonzoContextError``-wrapped, in Conway
-    through ``BabbageContextError`` (Babbage/TxInfo.hs:257-258, Conway/TxInfo.hs:224-228)."""
+    through ``BabbageContextError`` (Babbage/TxInfo.hs:257-258, Conway/TxInfo.hs:224-228).
+    """
     ei = _PastHorizonEpochInfo()
     inner = alonzo.TimeTranslationPastHorizon("PastHorizon slotToWallclock")
     with pytest.raises(alonzo.ContextFailure) as b:
@@ -153,7 +158,8 @@ def _b(x: bytes) -> object:
 
 def test_value_puts_ada_first_and_keeps_a_zero_coin() -> None:
     """``transValue (MaryValue c m) = transCoinToValue c <> transMultiAsset m``: AssocMap union
-    keeps the left map first (PlutusLedgerApi/V1/Value.hs)."""
+    keeps the left map first (PlutusLedgerApi/V1/Value.hs).
+    """
     v = alonzo.trans_value(0, [(b"\x00" * 28, [(b"", 1)])])
     keys = [k for k, _ in v.get_value.un_map]
     assert keys == [PV1.CurrencySymbol(b""), PV1.CurrencySymbol(b"\x00" * 28)]
@@ -171,7 +177,8 @@ def _acct(net: Network, cred: object) -> AccountAddress:
 
 def test_withdrawals_rekeyed_later_wins_and_plutus_order() -> None:
     """``Map.foldlWithKey'`` over ascending ``AccountAddress`` (network, then ``ScriptHashObj``
-    first); the ``StakingCredential`` map is ``PubKeyCredential`` first."""
+    first); the ``StakingCredential`` map is ``PubKeyCredential`` first.
+    """
     ascending = [
         (_acct(Network.TESTNET, script_hash_obj(SH)), 1),
         (_acct(Network.TESTNET, key_hash_obj(KH)), 2),
@@ -202,12 +209,120 @@ def test_inputs_and_signers_are_set_to_list() -> None:
 
 
 @dataclass
+class _RefBody:
+    reference_inputs: list
+
+
+def test_reference_inputs_are_set_to_list() -> None:
+    """``Set.toList (txBody ^. referenceInputsTxBodyL)``: ascending, whatever the wire order."""
+    a, b = TxIn(b"\x02" * 32, 0), TxIn(b"\x01" * 32, 5)
+    c = TxIn(b"\x01" * 32, 1)
+    assert alonzo.reference_inputs_tx_body(_RefBody([a, b, c, a])) == [c, b, a]  # type: ignore[arg-type]
+
+
+@dataclass
 class _Tx:
     transaction_witness_set: object
 
 
 def _wits(redeemers_hex: str) -> _Tx:
     return _Tx(TxWits.from_cbor(bytes.fromhex("a105" + redeemers_hex), protocol_version=9))
+
+
+def test_witness_datums_ascending_by_hash() -> None:
+    """``Map.toList (unTxDats ...)``: ascending ``DataHash``, not the witness order.
+
+    ``hashData (I 1)`` is ``ee15...``, ``hashData (I 2)`` is ``bb30...``.
+    """
+    tx = _Tx(TxWits.from_cbor(bytes.fromhex("a104820102"), protocol_version=9))
+    got = alonzo.dats_tx_wits(tx, c12.CONWAY_ERA)
+    assert [d for _, d in got] == [PlutusInteger(2), PlutusInteger(1)]
+    assert [h for h, _ in got] == sorted(h for h, _ in got)
+
+
+@dataclass
+class _PtrBody:
+    inputs: list
+    mint: dict
+    withdraws: dict
+
+
+def _reward(header: int, h: bytes) -> bytes:
+    return bytes([header]) + h
+
+
+def test_redeemer_pointer_inverse_indexes_the_ascending_items() -> None:
+    """``conwayRedeemerPointerInverse`` (Conway/TxBody.hs:734-751): ``fromIndex`` over
+    ``Set.toList`` of the inputs and the minted policy ids, ``Map.keys`` of the
+    withdrawals (``AccountAddress`` order: the network, then ``ScriptHashObj`` first);
+    out of range is ``SNothing``.
+    """
+    a, b = TxIn(b"\x02" * 32, 0), TxIn(b"\x01" * 32, 5)
+    p_hi, p_lo = b"\x07" * 28, b"\x03" * 28
+    key_main = _reward(0xE1, KH)  # key-hash reward account, mainnet
+    script_test = _reward(0xF0, SH)  # script-hash reward account, testnet
+    key_test = _reward(0xE0, KH)  # key-hash reward account, testnet
+    body = _PtrBody(
+        [a, b],
+        {p_hi: {b"x": 1}, p_lo: {b"y": -1}},
+        {key_main: 1, key_test: 2, script_test: 3},
+    )
+
+    def item(tag: PurposeTag, ix: int) -> object:
+        r = alonzo.redeemer_pointer_inverse(body, c12.CONWAY_ERA, PlutusPurpose(tag, ix))  # type: ignore[arg-type]
+        return None if r is None else r.item
+
+    assert [item(PurposeTag.SPENDING, i) for i in range(3)] == [b, a, None]
+    assert [item(PurposeTag.MINTING, i) for i in range(3)] == [p_lo, p_hi, None]
+    rewarding = [item(PurposeTag.REWARDING, i) for i in range(4)]
+    assert rewarding[3] is None
+    assert [
+        (int(r.network_id), r.account_id.credential)
+        for r in rewarding[:3]  # type: ignore[union-attr]
+    ] == [
+        (int(Network.TESTNET), script_hash_obj(SH)),
+        (int(Network.TESTNET), key_hash_obj(KH)),
+        (int(Network.MAINNET), key_hash_obj(KH)),
+    ]
+
+
+_ADDR = bytes.fromhex("581d61") + b"\x05" * 28  # enterprise key-hash address, CBOR bytes
+_COIN = bytes.fromhex("1a000f4240")
+
+
+def _out(datum_hex: str | None) -> object:
+    from vibe.cardano.ledger.eras.conway.tx_out import decode_tx_out_bytes
+
+    fields = b"\x00" + _ADDR + b"\x01" + _COIN
+    if datum_hex is None:
+        return decode_tx_out_bytes(b"\xa2" + fields, 9)
+    return decode_tx_out_bytes(b"\xa3" + fields + b"\x02" + bytes.fromhex(datum_hex), 9)
+
+
+def test_spending_datum_inline_or_from_the_witnesses() -> None:
+    """``getBabbageSpendingDatum`` (Babbage/UTxO.hs:88-102): the inline datum, else the
+    witness datum with the output's hash; ``Nothing`` without either, for an input not
+    in the UTxO, and for any other purpose.
+    """
+    import hashlib
+
+    h3 = hashlib.blake2b(b"\x03", digest_size=32).digest()
+    inline, hashed, bare = TxIn(b"\x01" * 32, 0), TxIn(b"\x01" * 32, 1), TxIn(b"\x01" * 32, 2)
+    utxo = {
+        inline: _out("8201d8184107"),  # [1, #6.24(I 7)]
+        hashed: _out("8200" + "5820" + h3.hex()),  # [0, hash (I 3)]
+        bare: _out(None),
+    }
+    tx = _Tx(TxWits.from_cbor(bytes.fromhex("a1048103"), protocol_version=9))
+
+    def datum(tag: PurposeTag, item: object) -> object:
+        return alonzo.get_spending_datum(utxo, tx, c12.CONWAY_ERA, PlutusPurpose(tag, None, item))  # type: ignore[arg-type]
+
+    assert datum(PurposeTag.SPENDING, inline) == PlutusInteger(7)
+    assert datum(PurposeTag.SPENDING, hashed) == PlutusInteger(3)
+    assert datum(PurposeTag.SPENDING, bare) is None
+    assert datum(PurposeTag.SPENDING, TxIn(b"\x09" * 32, 0)) is None
+    assert datum(PurposeTag.MINTING, b"\x01" * 28) is None
 
 
 def test_redeemers_ascending_last_wins_list_form() -> None:
@@ -265,7 +380,8 @@ def test_conway_tx_cert_v1v2(cert: object, expected: object) -> None:
 
 def test_conway_only_certificate_is_not_supported() -> None:
     """A vote delegation has no V1/V2 ``DCert``: Conway's own ``CertificateNotSupported``;
-    in Babbage's instance the Alonzo error wrapped (``AlonzoContextError``)."""
+    in Babbage's instance the Alonzo error wrapped (``AlonzoContextError``).
+    """
     cert = tc.ConwayDelegCert(CRED, tc.DelegVote(tc.DRepAlwaysAbstain()))
     with pytest.raises(alonzo.ContextFailure) as c:
         c12.trans_tx_cert_v1v2(cert)
