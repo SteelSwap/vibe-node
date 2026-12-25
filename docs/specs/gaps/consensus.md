@@ -1696,7 +1696,7 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Implications:** a chain that starts in Byron with an empty Byron genesis UTxO crosses as Haskell does (since m7.4.13). A Byron genesis with non-AVVM balances cannot cross yet. The repo's Conway devnet vector (`tests/conformance/vectors/ledger/devnet-conway/env/byron-genesis.json`) has three, so a node started from that genesis needs the Byron UTxO translation (Byron addresses in `TxOut`, m7.1.8 and m7.4.27). Mainnet and preprod from genesis cannot cross either, and they need the Byron ledger anyway. A Mithril-started Conway node never crosses.
 
-**Status:** kept (DEFER-LOW, m7.4.27, VNODE-584). The empty-snapshot step is closed by m7.4.13.
+**Status:** kept (DEFER-LOW, m7.4.27, VNODE-584). The empty-snapshot step is closed by m7.4.13. Since the M7.3.15 checks (VNODE-530) the table diff these two boundaries produce is compared with Haskell's: the Shelley → Allegra row of `translate_era` reports `diff_deletes` 0 for the golden `LedgerState_Shelley` (an empty stash), and vibe's count, the outputs of the input state's `stashedAVVMAddresses`, is the same (`test_translation_diff_counts_match_haskell` in `tests/conformance/test_era_translation_vectors.py`; a mutation with a two-output stash gives 2). The Byron → Shelley inserts (the translated UTxO) have no Haskell row: the golden `LedgerState_Byron` holds a non-empty Byron UTxO, which needs the Byron ledger codec (m7.4.27), so that row is held off in `docs/development/milestones.md` (S1/S3/S5).
 
 **Discovered during:** M7.3.15 (VNODE-530)
 
@@ -1717,5 +1717,25 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 **Implications:** header validation across an era boundary from a node in the earlier era cannot use a forecast yet. A Conway node has no later era to forecast into.
 
 **Status:** open; closes with m7.3.18 (TPraos forecast, VNODE-585, DEFER-LOW), part 3.11b (on VNODE-583), m7.4.24 (TICKF, VNODE-581), and the typed pre-Conway gov state in the ledger view.
+
+**Discovered during:** M7.3.15 (VNODE-530)
+
+---
+
+## Consensus — vibe's era translations return no table diff; the diff is derived and checked against Haskell's
+
+**Spec reference:** none (consensus, UTxO-HD). Haskell: `translateLedgerStateWith` of `TranslateLedgerState` returns `LedgerState blk' DiffMK` (`HardFork/Combinator/State/Types.hs`); `translateLS` in `extendToSlot` (`HardFork/Combinator/State.hs:327-330`); `translateLedgerStateByronToShelleyWrapper` (`valuesAsDiffs . unstowLedgerTables`, `Cardano/CanHardFork.hs:342-367`), `translateLedgerStateShelleyToAllegraWrapper` (`avvmsAsDeletions`, :481-545), the Allegra … Conway wrappers (`noNewTickingDiffs`, :560-711).
+
+**Era:** every boundary
+
+**Spec says:** nothing (the ledger specs have no tables).
+
+**Haskell does:** each translation returns the new era's state with a UTxO table diff: inserts for every output of the translated Byron UTxO, deletes for every stashed AVVM output at Shelley → Allegra, and an empty diff at every other boundary. `upgradeTxOut` keeps every output's compact constructor and memoised bytes (`upgradeAlonzoTxOut`, `upgradeBabbageTxOut`, `translateDatum`, `translateTimelock`).
+
+**Delta:** `consensus.hardfork.cardano.can_hard_fork` returns the translated `ShelleyLedgerState` alone; the table diff is the LedgerDB's to apply (plan module 6.3), and `upgradeTxOut` is the identity on vibe's `CompactTxOut` (its MemPack bytes). The diff is checked rather than carried: `vibe.tools.oracle.era_translation_vectors.vibe_translation_diff` derives vibe's counts from the input and output states (Byron → Shelley: the output's UTxO, counted in its `NewEpochState` and in its `shelley_ledger_tables`, where M7.3.16's Byron → Shelley translation unstows the genesis UTxO; Shelley → Allegra: the input's stash; otherwise none, and the state's tables must be unchanged). Evidence on the pinned e3 image: the counts equal `diff_inserts` / `diff_deletes` on all five `translate_era` rows of `vectors.json` and on the 11 accepted rows of `datum_memo_probes.json`; no translated state of the 11 rows of `vectors.json` or the 11 accepted probes holds an `UndecodedTerm` (`undecoded_terms`, which walks every `Mapping`, including the `MappingProxyType` maps the states are built from); and the 18 probes (inline datums with non-canonical CBOR, a datum that is not `Data`, datum hashes, native and Plutus reference scripts, and 7 refused inputs) give Haskell's translated bytes or Haskell's refusal offset (`tests/conformance/test_datum_memo_probe_vectors.py`). Mutations: a two-output AVVM stash gives 2 deletes, a translation that touches the tables is refused, an `UndecodedTerm` put back into a translated state, as a field or inside a read-only map, is found at its path, the translated UTxO moved into the tables still counts as inserts, and a canonically re-encoded inline datum no longer equals Haskell's bytes.
+
+**Implications:** none for verdicts while the derived counts agree. When the LedgerDB applies a Byron → Shelley or Shelley → Allegra translation with a non-empty UTxO or stash (m7.4.27, DEFER-LOW), it has to produce these diffs itself; the check above then compares them.
+
+**Status:** kept (structural: vibe's LedgerDB, not the translation, owns the tables). Checked since M7.3.15 (VNODE-530; closes BHFC-5 and BHFC-9 together with the devnet items held off in `docs/development/milestones.md`).
 
 **Discovered during:** M7.3.15 (VNODE-530)

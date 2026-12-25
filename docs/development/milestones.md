@@ -555,6 +555,14 @@ Wave I (M7.1.10a, the script integrity hash over the original redeemer and datum
 | `legacy_cbor`'s deep-encode comments and test docstring still give `compute_script_integrity_hash` as a reason for the deep stacks | M7.1.14 legacy-serialization-removal (S1) | VNODE-553 | `serialization/legacy_cbor.py` comment; `tests/serialization/test_legacy_cbor_deep_encode.py` docstring | 1.14 removes `legacy_cbor` |
 | Exception type only: the pycardano fork refuses a tag-258 list of redeemers with a `TypeError`, not `DeserializeException` (Haskell: "expected list len or indef"; the verdict agrees) | pycardano fork lane | none yet (nearest: VNODE-686) | `_vibe_accepts` in `tests/ledger/eras/alonzo/test_script_integrity.py`; row `tagged_list_form` | the fork's redeemer decoder raises `DeserializeException` |
 | The hash in an Alonzo or Babbage ledger (the empty redeemers `80`, an empty datum list left out) is checked against the Haskell source only; the oracle has no pre-Conway snapshot | ledger-oracle snapshots (S0a) | none | `gaps/serialization.md` entry above; `test_empty_redeemers_follow_the_era`, `test_empty_datum_list_is_omitted` | a pre-Conway snapshot for the oracle's `apply_tx` |
+
+Wave I, M7.3.15 era-translation checks (VNODE-530; BHFC-5, BHFC-9).
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| Devnet: the `PraosState` at slot 0 equals `cardano-cli query protocol-state`, and the Babbage-to-Conway `NewEpochState` equals the oracle dump after the devnet fork epoch; then `docs/status/m7.3.15.toml` | devnet lane M7.0.6, with M7.3.16's capture | VNODE-530 | `development/subsystems/consensus.md` S3b 3.15 row; `gaps/consensus.md` "vibe's era translations return no table diff" | a devnet run with M7.3.16's capture |
+| The golden `LedgerState_Byron` row of `translate_era` (Byron to Shelley, the only row with `diff_inserts`): its Byron CVS holds a non-empty UTxO, so vibe raises `ByronUTxONotTranslated` | M7.4.27 byron-ledger-pbft (DEFER-LOW) | VNODE-584 | `gaps/consensus.md` "the Byron to Shelley translation handles only an empty Byron UTxO"; `infra/ledger-oracle/README.md` "Inputs that cannot be checked" | the Byron ledger codec lands |
+
 ---
 
 ## Acceptance Criteria
