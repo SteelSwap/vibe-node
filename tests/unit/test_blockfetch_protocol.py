@@ -1,7 +1,8 @@
 """Tests for Block-Fetch miniprotocol typed protocol FSM, codec, and client.
 
 Covers state machine transitions, agency assignments, codec roundtrips,
-size/time limits, and BlockFetchClient methods.
+size/time limits. The client is ``vibe.cardano.network.blockfetch_client``
+(packages/vibe-cardano/tests/network/test_blockfetch_client.py).
 
 Derived from test specifications:
 - test_block_fetch_state_machine_idle_to_busy_transition
@@ -15,7 +16,6 @@ Derived from test specifications:
 - test_block_fetch_idle_state_has_no_timeout
 - test_block_fetch_busy_state_timeout_is_60s
 - test_block_fetch_streaming_state_timeout_is_60s
-- test_block_fetch_all_requested_blocks_delivered
 - test_block_fetch_client_server_round_trip_empty_range
 - test_block_fetch_client_server_round_trip_with_blocks
 - test_block_fetch_any_message_respects_state_limit
@@ -25,8 +25,6 @@ Haskell reference: Ouroboros/Network/Protocol/BlockFetch/Type.hs
 """
 
 from __future__ import annotations
-
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -47,7 +45,6 @@ from vibe.cardano.network.blockfetch_protocol import (
     BfMsgNoBlocks,
     BfMsgRequestRange,
     BfMsgStartBatch,
-    BlockFetchClient,
     BlockFetchCodec,
     BlockFetchProtocol,
     BlockFetchState,
@@ -55,7 +52,7 @@ from vibe.cardano.network.blockfetch_protocol import (
 from vibe.cardano.network.chainsync import (
     Point,
 )
-from vibe.core.protocols.agency import Agency, Message, ProtocolError
+from vibe.core.protocols.agency import Agency, Message
 from vibe.core.protocols.codec import CodecError
 
 # ---------------------------------------------------------------------------
@@ -369,125 +366,6 @@ class TestTypedMessageProperties:
     def test_client_done_inner(self) -> None:
         msg = BfMsgClientDone()
         assert msg.inner.msg_id == 1
-
-
-# ---------------------------------------------------------------------------
-# Client -- mocked runner tests
-# ---------------------------------------------------------------------------
-
-
-class TestBlockFetchClient:
-    """Test BlockFetchClient with mocked ProtocolRunner."""
-
-    def _make_client(self) -> tuple[BlockFetchClient, AsyncMock]:
-        runner = AsyncMock()
-        runner.state = BlockFetchState.BFIdle
-        runner.is_done = False
-        client = BlockFetchClient(runner)
-        return client, runner
-
-    @pytest.mark.asyncio
-    async def test_request_range_with_blocks(self) -> None:
-        """test_block_fetch_client_server_round_trip_with_blocks:
-        Client requests a range, server responds with StartBatch,
-        blocks, then BatchDone.
-        """
-        client, runner = self._make_client()
-
-        block1 = b"block1"
-        block2 = b"block2"
-        block3 = b"block3"
-
-        runner.recv_message.side_effect = [
-            BfMsgStartBatch(),
-            BfMsgBlock(block_cbor=block1),
-            BfMsgBlock(block_cbor=block2),
-            BfMsgBlock(block_cbor=block3),
-            BfMsgBatchDone(),
-        ]
-
-        blocks = await client.request_range(SAMPLE_POINT, SAMPLE_POINT_ALT)
-        assert blocks is not None
-        assert len(blocks) == 3
-        assert blocks == [block1, block2, block3]
-
-        # Verify send_message was called with the right type
-        sent = runner.send_message.call_args[0][0]
-        assert isinstance(sent, BfMsgRequestRange)
-        assert sent.point_from == SAMPLE_POINT
-        assert sent.point_to == SAMPLE_POINT_ALT
-
-    @pytest.mark.asyncio
-    async def test_request_range_no_blocks(self) -> None:
-        """test_block_fetch_client_server_round_trip_empty_range:
-        Client requests a range, server responds with NoBlocks.
-        """
-        client, runner = self._make_client()
-        runner.recv_message.return_value = BfMsgNoBlocks()
-
-        blocks = await client.request_range(SAMPLE_POINT, SAMPLE_POINT_ALT)
-        assert blocks is None
-
-    @pytest.mark.asyncio
-    async def test_request_range_unexpected_response(self) -> None:
-        """Unexpected response to RequestRange raises ProtocolError."""
-        client, runner = self._make_client()
-        runner.recv_message.return_value = BfMsgBatchDone()
-
-        with pytest.raises(ProtocolError, match="Unexpected response"):
-            await client.request_range(SAMPLE_POINT, SAMPLE_POINT_ALT)
-
-    @pytest.mark.asyncio
-    async def test_streaming_unexpected_message(self) -> None:
-        """Unexpected message during streaming raises ProtocolError."""
-        client, runner = self._make_client()
-        runner.recv_message.side_effect = [
-            BfMsgStartBatch(),
-            BfMsgNoBlocks(),  # Wrong -- should be Block or BatchDone
-        ]
-
-        with pytest.raises(ProtocolError, match="Unexpected message during streaming"):
-            await client.request_range(SAMPLE_POINT, SAMPLE_POINT_ALT)
-
-    @pytest.mark.asyncio
-    async def test_done(self) -> None:
-        """Client.done() sends BfMsgClientDone."""
-        client, runner = self._make_client()
-        await client.done()
-        sent = runner.send_message.call_args[0][0]
-        assert isinstance(sent, BfMsgClientDone)
-
-    def test_state_property(self) -> None:
-        client, runner = self._make_client()
-        runner.state = BlockFetchState.BFBusy
-        assert client.state == BlockFetchState.BFBusy
-
-    def test_is_done_property(self) -> None:
-        client, runner = self._make_client()
-        runner.is_done = True
-        assert client.is_done is True
-
-    @pytest.mark.asyncio
-    async def test_all_requested_blocks_delivered(self) -> None:
-        """test_block_fetch_all_requested_blocks_delivered:
-        For a list of blocks, client receives exactly those blocks in
-        order via MsgBlock messages before MsgBatchDone.
-        """
-        client, runner = self._make_client()
-
-        expected_blocks = [f"block_{i}".encode() for i in range(50)]
-
-        responses = [BfMsgStartBatch()]
-        for b in expected_blocks:
-            responses.append(BfMsgBlock(block_cbor=b))
-        responses.append(BfMsgBatchDone())
-
-        runner.recv_message.side_effect = responses
-
-        blocks = await client.request_range(SAMPLE_POINT, SAMPLE_POINT_ALT)
-        assert blocks is not None
-        assert len(blocks) == 50
-        assert blocks == expected_blocks
 
 
 # ---------------------------------------------------------------------------

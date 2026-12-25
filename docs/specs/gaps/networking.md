@@ -1293,7 +1293,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** a defect on a node path: fetches fail and connections close whenever a peer rolls back while headers are queued, which happens at every fork switch. It does not change which blocks vibe-node accepts.
 
-**Status:** repaired in M7.7.9 (VNODE-536). The rollback is queued as a marker, and headers after its point are dropped from the batch, so every range lies on the peer's current candidate (`_fetch_ranges`). The rest of M7.7.9 (`blockMatchesHeader`, order and count checks) and the fetch decision of M7.7.10 are still open.
+**Status:** repaired in M7.7.9 (VNODE-536). The rollback is queued as a marker, and headers after its point are dropped from the batch, so every range lies on the peer's current candidate (`_fetch_ranges`). M7.7.9b (VNODE-705) ports Haskell's own client (`network/blockfetch_client.py`): one range per fragment of a `FetchRequest`, from `AF.last` to `AF.head` (Client.hs:159-166), with the point, `blockMatchesHeader`, too-few and too-many checks, replayed against Haskell's `blockFetchClient` in io-sim. The fetch decision is M7.7.10's. Both become the node's path in M7.7.12, which deletes the peer manager's range builder; until then the node still fetches through `_fetch_ranges`.
 
 **Discovered during:** M7.7 wave D devnet verification (2026-12-24).
 
@@ -1710,5 +1710,65 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept, documented here.
 
 **Discovered during:** m7.7.10 (VNODE-547)
+
+---
+
+## Networking — block-fetch client: Byron and Dijkstra pairs fail closed
+
+**Spec reference:** Haskell: `blockMatchesHeader` of `instance CanHardFork xs => GetHeader (HardForkBlock xs)` (ouroboros-consensus 88ae3dbc, `ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Block.hs:62-71`); Byron's `blockMatchesHeader` (`ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Ledger/Block.hs`); `estimateHfcBlockSize` (`HardFork/Combinator/Serialisation/Common.hs:313-319`) over `byronHeaderBlockSizeHint`.
+
+**Era:** Byron, Dijkstra
+
+**Spec says:** nothing on the fetch client's body check.
+
+**Haskell does:** answers for every era. The `blockfetch-client-traces` exporter records `True` for the Byron regular and EBB goldens (`CardanoNodeToNodeVersion2`), `False` for a Byron header over a Shelley block and the other way round, and 869 and 94 bytes for the Byron goldens' `estimateBlockSize`.
+
+**Delta:** vibe has no Byron or Dijkstra consensus block. `hard_fork_block` (so `read_cardano_block`, the client's `MsgBlock` decoder), the combinator's `block_matches_header` for a Byron pair, and `estimate_block_size` of a Byron header raise `ByronBlockNotSupported`; Dijkstra raises `UnsupportedEra`. A cross-era pair still answers `False` first, as `matchNS` does.
+
+**Implications:** a Byron block fetched over block-fetch fails the receive (a decoder failure, which ends the connection), where Haskell would store it. A node that has to fetch Byron blocks from its peers (a sync from genesis) cannot until M7.2.13. No verdict is given that Haskell might not give.
+
+**Status:** open until M7.2.13 (Byron) and the Dijkstra upgrade track; `tests/conformance/network/test_blockfetch_client_vectors.py` checks the fail-closed answers against Haskell's for every Byron pair.
+
+**Discovered during:** M7.7.9b (VNODE-705)
+
+---
+
+## Networking — block-fetch client: a block whose IsValid indices are not ascending fails the decode
+
+**Spec reference:** Haskell: `alignedValidFlags` and the Alonzo block-body decoder (cardano-ledger 8af7a3a9, `eras/alonzo/impl/src/Cardano/Ledger/Alonzo/BlockBody/Internal.hs:222-291`); `decodeNodeToNode` of `CardanoBlock` at `CardanoNodeToNodeVersion2` (`HardFork/Combinator/Serialisation/SerialiseNodeToNode.hs:118-123`). The `gaps/serialization.md` IsValid entry and the milestones held-off row on `alignedValidFlags` name M7.7.9 as one of the modules that measure Haskell's reaction.
+
+**Era:** Alonzo, Babbage, Conway
+
+**Spec says:** the IsValid list holds the indices of the phase-2-invalid transactions; it says nothing about unsorted or repeated indices.
+
+**Haskell does:** measured with the `blockfetch-client-traces` exporter on a Conway block of the preview fixture with two transactions, its IsValid list replaced by `[1, 0]` and by `[0, 0]`: `decodeNodeToNode` throws `ErrorCall` ("replicate takes a nonnegative integer argument") when its result is evaluated, before any `blockPoint` or `blockMatchesHeader`. The decoder builds the transactions with `StrictSeq.forceToStrict` inside the `Annotator` (Internal.hs:248-252), so the flags are forced by the decode. In the client this happens in the driver's decode of `MsgBlock`, so the connection ends with the `ErrorCall` and nothing is stored.
+
+**Delta:** `read_cardano_block` builds the `HardForkBlock` at decode, and `mk_shelley_block` raises `AlignedValidFlagsError` there; the codec turns it into a `CodecError` and the driver into `DecoderFailure`. Same step, same outcome (the connection ends, no block is stored, the in-flight state is left to the registry); the exception type differs (`DecoderFailure` against `ErrorCall`).
+
+**Implications:** none that a peer or the chain can see: in both nodes the peer's block-fetch client ends with an exception and the connection closes.
+
+**Status:** measured; the M7.7.9 half of the held-off row is done. The vectors' `fixture/7/is-valid-unsorted` and `is-valid-duplicate` rows pin it.
+
+**Discovered during:** M7.7.9b (VNODE-705)
+
+---
+
+## Networking — block-fetch client: the sender takes requests at once, and waits on the control message by polling
+
+**Spec reference:** Haskell: `blockFetchClient` (ouroboros-network f4bf3dd0, `ouroboros-network/lib/Ouroboros/Network/BlockFetch/Client.hs:94-194`), `acknowledgeFetchRequest` over `timeoutWithControlMessage` (`BlockFetch/ClientState.hs:543-558`, `api/lib/Ouroboros/Network/ControlMessage.hs:43-55`); typed-protocols' pipelined driver (`runPipelinedPeerReceiverQueue`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** `senderIdle (Succ n)` is `Collect (Just (senderAwait …))`: the driver collects a reply when one has arrived, and otherwise blocks in one STM transaction on both the request variable and the control message. Which happens first is up to the scheduler. Under `connectPipelined []` (the exporter's runs) every reply is collected before the next request is taken.
+
+**Delta:** vibe's sender is an asyncio task that takes a request as soon as one is posted, while its reader task collects the replies. With nothing to take it waits on the request variable's notification and re-reads the control message every 50 ms (`CONTROL_MESSAGE_POLL`), since the control message is a plain callable, not a `TVar`. So a `Terminate` is seen up to 50 ms late, and the client may take a request, send its ranges and trace `AcknowledgedFetchRequest`, `SendFetchRequest` and `ClientTerminating` earlier than the exporter's runs do.
+
+**Implications:** the bytes on the wire are a valid interleaving of Haskell's own (more requests may be in flight sooner), and the receive side, the stored blocks, the in-flight state and the outcome are Haskell's: the vectors compare those exactly, and the sender's events as a prefix (equal on every normal run). No validity verdict depends on it.
+
+**Status:** kept. M7.7.12 may hand the client a `TVar` control message, which would remove the poll.
+
+**Discovered during:** M7.7.9b (VNODE-705)
 
 ---
