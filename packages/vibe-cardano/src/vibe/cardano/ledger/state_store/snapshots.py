@@ -55,10 +55,12 @@ every page and would stall one flush for seconds. Crash safety is the store's: a
 group's ``active`` table and registry row commit together, or not at all; an orphan
 (built, never recorded by a flush) is retired at the next open.
 
-**The epoch boundary** wraps its builds in ``StateStore.bulk_section(body)``: the WAL is
-checkpointed and truncated, and the store file's cached pages dropped, once at the end
-(cgroup ``memory.current`` counts the page cache), not between the mark and the
-pulser's copies, which read the same account pages.
+**The epoch boundary's builds** are meant to run in ``StateStore.bulk_section(body)``: the
+WAL is checkpointed and truncated, and the store file's cached pages dropped, once at the
+end (cgroup ``memory.current`` counts the page cache), not between the mark and the
+pulser's copies, which read the same account pages. No production code calls it yet (only
+the benchmarks and tests do); the boundary's caller, the EPOCH/NEWEPOCH port (M7.4.23),
+is to wrap its builds in it.
 
 **Pinned views (M7.6.3).** A group never changes, so a forker that pins a version needs
 nothing beyond the group handles that version holds: pinning the version's
@@ -1062,7 +1064,12 @@ def snap_shot_from_instant_stake(
             #    inside the ``try`` and the rollback in the redo pattern, masked, as
             #    ``StateStore.building``'s. With the ``BEGIN`` before the ``try`` a throw at
             #    its return left the transaction open, and the ``finally``'s release then
-            #    raised "database table is locked" in place of the throw.
+            #    raised "database table is locked" in place of the throw. The handler
+            #    rolls back whatever transaction is open, so none may be open before the
+            #    ``BEGIN`` (none can be today: this runs under ``_lock``, outside loads,
+            #    after ``building`` committed its own).
+            if store._db.in_transaction:
+                raise RuntimeError("a transaction is already open on the store's writer")
             try:
                 store._db.execute("BEGIN IMMEDIATE")
                 _write_pools(store, g, pools)
