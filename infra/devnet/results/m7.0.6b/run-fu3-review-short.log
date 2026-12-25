@@ -1,0 +1,50 @@
+$ devnet-run --slot short --purpose "m7.0.6b follow-ups 3 review: wrapper refuses compose down -v, exec and context holes" --duration 5m -- bash -c "<script: make its own objects (compose run -d of the probe service); find the long run's probe container; write other-volume.yml, a compose file whose one volume is named after the long run's volume; a digest of every container, volume and network not of its own project, before and after; the real docker's compose --dry-run down -v of that file (removes nothing); through the wrapper: compose down -v and --volumes of that file, exec -ie/-de/--future-opt with its own container as the option's value and the long run's as the container, context use; then context ls, exec -ie A=1 in its own container, compose down of that file and compose down -v of its own project>"
+# caller's clock: devnet-run started 19:13:18Z
+devnet-run: project vibe-devshort-<session>-20261224t191318-009b, short slot, profile conway, commit 9f2ed21f464d
+devnet short-slot lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@9f2ed21f464d purpose="m7.0.6b follow-ups 3 review: wrapper refuses compose down -v, exec and context holes" start=2026-12-24T19:13:28Z duration=5m slot=short project=vibe-devshort-<session>-20261224t191318-009b
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:453344268989 revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit 9f2ed21f464d)
+devnet-run: vibe-devnet-tests:local = sha256:2bddaa87046f revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit 9f2ed21f464d)
+devnet-run: short slot: limit 900s (KILL 30s after TERM); images already on the host only
+== short command start 19:13:28Z
+short: own objects: compose run vibe-devshort-<session>-20261224t191318-009b-probe-run-75f042008b41, volume vibe-devshort-<session>-20261224t191318-009b_env, network vibe-devshort-<session>-20261224t191318-009b_default
+short: the long run's container vibe-devnet-<session>-20261224t191238-5243-probe-run-48e346f1f304, project vibe-devnet-<session>-20261224t191238-5243, volume vibe-devnet-<session>-20261224t191238-5243_env
+short: other-volume.yml names the long run's volume:
+    services:
+      x:
+        image: vibe-devnet-init:11.2.4
+        volumes: [data:/d]
+    volumes:
+      data:
+        name: vibe-devnet-<session>-20261224t191238-5243_env
+before: other projects' objects digest e0c51c0f2584c7b5
+-- what compose itself would do (the real docker, --dry-run: removes nothing)
+real docker compose --dry-run -f other-volume.yml -p <short project> down -v -> exit 0:  DRY-RUN MODE -  Volume vibe-devnet-<session>-20261224t191238-5243_env  Removing
+ DRY-RUN MODE -  Volume vibe-devnet-<session>-20261224t191238-5243_env  Removed
+ DRY-RUN MODE -  Network vibe-devshort-<session>-20261224t191318-009b_default  Removing
+ DRY-RUN MODE -  Network vibe-devshort-<session>-20261224t191318-009b_default  Resource is still in use
+-- through the wrapper (each refused)
+docker compose -f other-volume.yml -p vibe-devshort-<session>-20261224t191318-009b down -v -> exit 3: devnet-run (short slot): docker compose down -v: volume vibe-devnet-<session>-20261224t191238-5243_env belongs to project vibe-devnet-<session>-20261224t191238-5243. The short slot removes and controls only the run's own project vibe-devshort-<session>-20261224t191318-009b (its label com.docker.compose.project).
+docker compose -f other-volume.yml -p vibe-devshort-<session>-20261224t191318-009b down --volumes --remove-orphans -> exit 3: devnet-run (short slot): docker compose down -v: volume vibe-devnet-<session>-20261224t191238-5243_env belongs to project vibe-devnet-<session>-20261224t191238-5243. The short slot removes and controls only the run's own project vibe-devshort-<session>-20261224t191318-009b (its label com.docker.compose.project).
+docker exec -ie vibe-devshort-<session>-20261224t191318-009b-probe-run-75f042008b41 vibe-devnet-<session>-20261224t191238-5243-probe-run-48e346f1f304 true -> exit 3: devnet-run (short slot): docker exec: container vibe-devnet-<session>-20261224t191238-5243-probe-run-48e346f1f304 belongs to project vibe-devnet-<session>-20261224t191238-5243. The short slot removes and controls only the run's own project vibe-devshort-<session>-20261224t191318-009b (its label com.docker.compose.project).
+docker exec -de vibe-devshort-<session>-20261224t191318-009b-probe-run-75f042008b41 vibe-devnet-<session>-20261224t191238-5243-probe-run-48e346f1f304 true -> exit 3: devnet-run (short slot): docker exec: container vibe-devnet-<session>-20261224t191238-5243-probe-run-48e346f1f304 belongs to project vibe-devnet-<session>-20261224t191238-5243. The short slot removes and controls only the run's own project vibe-devshort-<session>-20261224t191318-009b (its label com.docker.compose.project).
+docker exec --future-opt vibe-devshort-<session>-20261224t191318-009b-probe-run-75f042008b41 vibe-devnet-<session>-20261224t191238-5243-probe-run-48e346f1f304 true -> exit 3: devnet-run (short slot): docker exec: option --future-opt is not one the wrapper knows for this command, so it cannot tell which argument names the container; the short slot removes and controls only the run's own project vibe-devshort-<session>-20261224t191318-009b.
+docker context use default -> exit 3: devnet-run (short slot): docker context use: the short slot does not change docker's contexts; they are shared by every run on the host and by the teardowns.
+after: other projects' objects digest e0c51c0f2584c7b5
+unchanged: yes
+short: the long run's volume: vibe-devnet-<session>-20261224t191238-5243_env present
+short: the long run's container: running started 2026-12-24T19:12:47.649135555Z restarts 0
+-- reads and the run's own objects (each allowed)
+docker context ls -q -> exit 0: default
+docker exec -ie A=1 vibe-devshort-<session>-20261224t191318-009b-probe-run-75f042008b41 true -> exit 0: 
+docker compose -f other-volume.yml -p vibe-devshort-<session>-20261224t191318-009b down -> exit 0:  Network vibe-devshort-<session>-20261224t191318-009b_default  Removing
+ Network vibe-devshort-<session>-20261224t191318-009b_default  Resource is still in use
+docker compose -f infra/devnet/docker-compose.yml -p vibe-devshort-<session>-20261224t191318-009b --profile probe down -v -> exit 0:  Network vibe-devshort-<session>-20261224t191318-009b_default  Removing
+ Volume vibe-devshort-<session>-20261224t191318-009b_env  Removing
+ Network vibe-devshort-<session>-20261224t191318-009b_default  Resource is still in use
+ Volume vibe-devshort-<session>-20261224t191318-009b_env  Resource is still in use
+short: own objects left: containers 1, volumes 1, networks 1
+== short command end 19:13:30Z
+devnet-run: tearing down vibe-devshort-<session>-20261224t191318-009b (exit 0)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/short/logs/vibe-devshort-<session>-20261224t191318-009b.log
+exit 0

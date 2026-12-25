@@ -1,0 +1,21 @@
+$ devnet-run --purpose "m7.0.6b follow-ups 4 review: the short teardown leaves nothing the review's probes made" --duration 10m --no-wait -- bash -c "<script: wait until the short run has written its list of objects and released the short lock; then, for each object on that list (its two anonymous volumes, the volume made through docker's CSV reading of --mount, the network with a space in its name, its detached container), whether it is still on the host; the count of vibe-devshort-* objects; the short HOLDER and QUEUE>"
+# devnet-run started 21:33:27Z (the time in the project's name)
+devnet-run: project vibe-devnet-<session>-20261224t213327-3e87, profile conway, commit 02e856d0e29f
+devnet lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@02e856d0e29f purpose="m7.0.6b follow-ups 4 review: the short teardown leaves nothing the review's probes made" start=2026-12-24T21:33:34Z duration=10m project=vibe-devnet-<session>-20261224t213327-3e87
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:453344268989 revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit 02e856d0e29f)
+devnet-run: vibe-devnet-tests:local = sha256:2bddaa87046f revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit 02e856d0e29f)
+== long command start 21:33:34Z
+long: the short run has ended and released its lock at 21:33:59Z
+long: volume 28274ea89363...: gone
+long: volume 5f519323c907...: gone
+long: volume <project>-csv: gone
+long: network <project>-sp <project>-sq: gone
+long: container <project>-anon1: gone
+long: vibe-devshort-* objects: containers 0, volumes 0, networks 0
+long: short HOLDER empty, short QUEUE empty
+== long command end 21:33:59Z
+devnet-run: tearing down vibe-devnet-<session>-20261224t213327-3e87 (exit 0)
+devnet-run: 79 untagged vibe-devnet-* images on the host (not pruned): vibe-devnet-vibe-node 12, vibe-devnet-tests 23, vibe-devnet-init 44
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/logs/vibe-devnet-<session>-20261224t213327-3e87.log
+exit 0

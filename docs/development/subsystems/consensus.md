@@ -225,12 +225,13 @@ re-serialised header body. Evidence for 3.8b
   answer Haskell's verdicts imply for the four mutations whose verdict comes at
   or after the KES check (`NoMutation`, the two counter mutations: true;
   `MutateKESKey`: false);
-- supporting only: crafted limits and protocol versions (constructor and
-  fields), the hard fork per-era wrapping. The Haskell verdicts for them are
-  the `envelope_checks` and `verify_header_integrity` ledger-oracle ops
-  (`infra/ledger-oracle/src/LedgerOracle/Envelope.hs`,
-  `tests/conformance/consensus/test_envelope_oracle.py`), written but not built:
-  they skip until their image exists. Devnet verification is pending.
+- Haskell-computed, live: crafted limits and protocol versions (constructor
+  and fields) and `verify_header_integrity` against the
+  `envelope_checks` and `verify_header_integrity` ledger-oracle ops
+  (`infra/ledger-oracle/src/LedgerOracle/Envelope.hs`) of the pinned e3 image,
+  in `tests/conformance/consensus/test_envelope_oracle.py` (marker `oracle`,
+  never in CI); the hard fork per-era wrapping stays supporting only. Devnet
+  verification is pending.
 
 m7.3.8c (VNODE-646) adds the block wrappers (`mk_shelley_block`,
 `get_header`, with `pHeaderHash` and `pHeaderBodyHash` for both protocol

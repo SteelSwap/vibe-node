@@ -256,10 +256,13 @@ _CHILD = textwrap.dedent(
     acc, ist = ls.ls_cert_state.dstate.ds_accounts, ls.ls_utxo_state.utxos_instant_stake
     vs = ls.ls_cert_state.vstate
     ss = nes.nes_es.es_snapshots
-    with store.bulk_section():
+    def builds(ss):
         for epoch in (7, 8, 9):  # every decoded group leaves mark, set and go
             ss = sn.rotate_snapshots(store, ss, ls, epoch)
         sn.freeze_drep_pulser_inputs(store, acc.ca_states, ist.cis_credential_stake, vs.vs_dreps)
+        return ss
+
+    ss = store.bulk_section(lambda: builds(ss))
     nes1 = dc.replace(nes, nes_es=dc.replace(nes.nes_es, es_snapshots=ss))
     say("v1", nes1)
     del nes, ls
@@ -318,10 +321,12 @@ def test_sigkill_at_every_phase_leaves_one_anchor_and_its_groups(
         snaps = [stored_snap_shot(store.open_group(int(g))) for g in gids]
         got = ",".join(hashlib.sha256(_enc(x)).hexdigest()[:16] for x in snaps)
         assert got == digest
+
         # the next build gets fresh table names, and every retired table is reaped
-        with store.building("stake", sn.STAKE_DDL) as g:
+        def fill(g):
             assert not set(g.tables.values()) & set(store.dead_tables())
-        del g
+
+        store.building("stake", sn.STAKE_DDL, fill)  # the handle is dropped with it
         gc.collect()
         _reap_all(store, want.encode())
         live = {t for gid in store.group_ids() for t in _registry_tables(store, gid)}
@@ -472,8 +477,12 @@ def test_a_reader_across_a_bulk_build_does_not_leave_the_wal_at_the_builds_size(
         small = _materialize_snap_shot(store, active(50), {})
         rows = small.ss_active_stake.un_active_stake.ordered_rows()
         first = next(rows)  # a reader's read transaction pins the WAL
-        with store.bulk_section():
+
+        def builds():
             big = _materialize_snap_shot(store, active(80_000), {})
+            return big
+
+        big = store.bulk_section(builds)
         assert wal.stat().st_size > 4 * limit  # the checkpoint could not truncate
         assert [first, *rows][-1] is not None  # the reader ends
         store.flush([], label=b"tip")  # a tip flush leaves the backlog to maintenance
@@ -524,9 +533,13 @@ def test_a_reader_across_the_release_neither_blocks_it_nor_keeps_its_pages(
         drops: list[Path] = []
         monkeypatch.setattr(store_mod, "_drop_cached", drops.append)
         big_rows = active(20_000)
-        with store.bulk_section():
+
+        def builds():
             _materialize_snap_shot(store, big_rows, {})
             t0 = time.perf_counter()
+            return t0
+
+        t0 = store.bulk_section(builds)
         released = time.perf_counter() - t0
         assert released < 1.0, released  # the release did not wait for the reader
         assert wal.stat().st_size > 0  # the checkpoint was partial
@@ -574,9 +587,12 @@ def test_the_bulk_page_drop_is_a_constructor_switch(
     kw = {} if release else {"release_bulk_pages": False}
     with StateStore.open(tmp_path, **kw) as store:
         wal = Path(f"{store.path}-wal")
-        with store.bulk_section():
+
+        def builds():
             _materialize_snap_shot(store, active, {})
             _materialize_snap_shot(store, active, {})
+
+        store.bulk_section(builds)
         assert wal.stat().st_size == 0  # checkpointed and truncated either way
         assert drops == ([store.path] if release else [])
         store.flush([], label=b"after")
@@ -625,8 +641,9 @@ def test_a_stream_across_a_fresh_load_never_reads_its_pool_ids_in_the_new_file(
         assert dict(store._db.execute("SELECT pool, id FROM pool_ids")) == {a: 1, b: 2, c: 3}
         items = snap.ss_active_stake.un_active_stake.ordered_items()
         got = [next(items)]
-        with store.loading(fresh=True):  # the new file knows only c, as id 1
-            _materialize_snap_shot(store, _pooled_active([c], 5, 32), {})
+        store.loading(
+            lambda: _materialize_snap_shot(store, _pooled_active([c], 5, 32), {}), fresh=True
+        )
         assert dict(store._db.execute("SELECT pool, id FROM pool_ids")) == {c: 1}
         try:
             got.extend(items)
@@ -653,17 +670,24 @@ def test_a_rollback_never_empties_the_pool_names_a_reader_is_using(tmp_path: Pat
         assert bytes(store.pool_name(1)) == a
         names = store._pool_names[1]
         x, y = b"\x0d" * 28, b"\x0e" * 28
-        with pytest.raises(RuntimeError, match="boom"), store.building("stake", sn.STAKE_DDL):
-            store.assign_pool_ids([x])
-            raise RuntimeError("boom")
+        with pytest.raises(RuntimeError, match="boom"):
+
+            def fill(g):
+                store.assign_pool_ids([x])
+                raise RuntimeError("boom")
+
+            store.building("stake", sn.STAKE_DDL, fill)
         assert set(names) == {1, 2}  # the reader's dictionary is untouched by the rollback
         assert bytes(names[1]) == a and bytes(names[2]) == b
         # an id read back inside a build that rolls back is forgotten with it
-        with pytest.raises(RuntimeError, match="boom"), store.building("stake", sn.STAKE_DDL):
-            store.assign_pool_ids([x])
-            assert bytes(store.pool_name(3)) == x
-            raise RuntimeError("boom")
-        with store.building("stake", sn.STAKE_DDL):
-            store.assign_pool_ids([y])  # SQLite gives y the id x had
+        with pytest.raises(RuntimeError, match="boom"):
+
+            def fill(g):
+                store.assign_pool_ids([x])
+                assert bytes(store.pool_name(3)) == x
+                raise RuntimeError("boom")
+
+            store.building("stake", sn.STAKE_DDL, fill)
+        store.building("stake", sn.STAKE_DDL, lambda g: store.assign_pool_ids([y]))
         assert bytes(store.pool_name(3)) == y
         assert [bytes(v.swd_delegation) for v in snap.ss_active_stake.un_active_stake.values()]

@@ -1,0 +1,39 @@
+$ devnet-run --slot short --purpose "m7.0.6b follow-ups 4 review: names, --mount CSV, compose run --name, anonymous volumes, refusal text" --duration 5m --no-wait -- bash -c "<script: a digest of every container, volume and network whose name is not of a short project, before and after; through the wrapper (refused): network create and volume create of names with a space, docker run --mount src=<unprefixed>,\"dst=/x,type=bind\", compose run --name <unprefixed>, docker -H<value> ps; through the wrapper (allowed): compose run --name <project>-cr, docker run -d -v /data (an anonymous volume) left running, docker create -v /data then docker rm; through the real docker, names with the run's prefix, left for the teardown: network create of a name with a space, docker run --rm --mount src=<project>-csv,\"dst=/x,type=bind\"; its own objects before the teardown>"
+# devnet-run started 21:33:44Z (the time in the project's name)
+devnet-run: project vibe-devshort-<session>-20261224t213344-03b3, short slot, profile conway, commit 02e856d0e29f
+devnet short-slot lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@02e856d0e29f purpose="m7.0.6b follow-ups 4 review: names, --mount CSV, compose run --name, anonymous volumes, refusal text" start=2026-12-24T21:33:51Z duration=5m slot=short project=vibe-devshort-<session>-20261224t213344-03b3
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:453344268989 revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit 02e856d0e29f)
+devnet-run: vibe-devnet-tests:local = sha256:2bddaa87046f revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit 02e856d0e29f)
+devnet-run: short slot: limit 900s (KILL 30s after TERM); images already on the host only
+== short command start 21:33:51Z
+short: VIBE_SHORT_SLOT_PROJECT is the run's project: yes
+before: other projects' objects digest d29f31f220aef7f3
+-- through the wrapper, refused (the review's holes)
+docker network create vibe-devshort-<session>-20261224t213344-03b3-sp vibe-devshort-<session>-20261224t213344-03b3-sq -> exit 3: devnet-run (short slot): docker network create: vibe-devshort-<session>-20261224t213344-03b3-sp vibe-devshort-<session>-20261224t213344-03b3-sq: a short-slot network's name starts with vibe-devshort-<session>-20261224t213344-03b3- or vibe-devshort-<session>-20261224t213344-03b3_, and has only the characters [A-Za-z0-9_.-], so the teardown's sweep removes it.
+docker volume create vibe-devshort-<session>-20261224t213344-03b3-a b -> exit 3: devnet-run (short slot): docker volume create: vibe-devshort-<session>-20261224t213344-03b3-a b: a short-slot volume's name starts with vibe-devshort-<session>-20261224t213344-03b3- or vibe-devshort-<session>-20261224t213344-03b3_, and has only the characters [A-Za-z0-9_.-], so the teardown's sweep removes it.
+docker run -d --entrypoint true --mount src=free-mq-2112718,"dst=/x,type=bind" vibe-devnet-init:11.2.4 -> exit 3: devnet-run (short slot): docker run/create: volume free-mq-2112718 does not exist, so docker would create it under a name the teardown's sweep does not remove: a new volume's name starts with vibe-devshort-<session>-20261224t213344-03b3- or vibe-devshort-<session>-20261224t213344-03b3_ (an existing volume, a bind mount and an anonymous volume are not affected).
+docker compose -f infra/devnet/docker-compose.yml -p vibe-devshort-<session>-20261224t213344-03b3 run --rm --no-deps --name free-cr-2112718 --entrypoint true devnet-init -> exit 3: devnet-run (short slot): docker compose run --name free-cr-2112718: a short-slot container's name starts with vibe-devshort-<session>-20261224t213344-03b3-, so the teardown's sweep removes it
+docker -Hssh://nobody@example.invalid ps -> exit 3: devnet-run (short slot): option -H is not allowed before the subcommand (docker's options allowed there: --version -v --help -h -D --debug -l --log-level). The short slot reaches only the run's own docker daemon and compose project.
+-- through the wrapper, allowed
+docker compose -f infra/devnet/docker-compose.yml -p vibe-devshort-<session>-20261224t213344-03b3 run --rm --no-deps --name vibe-devshort-<session>-20261224t213344-03b3-cr --entrypoint true devnet-init -> exit 0: devnet-run (short slot): vibe-devnet-init:11.2.4 = sha256:3efa1f7cbccb185b4c310a00718366be7727b0336313b0da902c6441b662c6ac created 2026-12-23T16:11:02.035233797-05:00 (on the host; not rebuilt)  Network vibe-devshort-<session>-20261224t213344-03b3_default  Creating  Network vibe-devshort-<session>-20261224t213344-03b3_default  Created  Volume "vibe-devshort-<session>-20261224t213344-03b3_env"  Creating 
+docker run -d --name vibe-devshort-<session>-20261224t213344-03b3-anon1 --entrypoint sleep -v /data vibe-devnet-init:11.2.4 600 -> exit 0: 74034dc94d65ba6f904195f2aaa3d477f61c97fe104514b7ee2ebc653c7fab1d
+short: vibe-devshort-<session>-20261224t213344-03b3-anon1's anonymous volume: 28274ea89363... (64 hex: 1)
+docker create --name vibe-devshort-<session>-20261224t213344-03b3-anon2 --entrypoint true -v /data vibe-devnet-init:11.2.4 -> exit 0: 1d7d2b77fe64c3f829867264e5bab143bffd3c51ee106288d0c7d6975e882c04
+docker rm vibe-devshort-<session>-20261224t213344-03b3-anon2 -> exit 0: vibe-devshort-<session>-20261224t213344-03b3-anon2
+short: vibe-devshort-<session>-20261224t213344-03b3-anon2's anonymous volume 5f519323c907... removed with it
+-- docker's own reading, through the real docker, names with the run's prefix (left for the teardown)
+"$VIBE_DEVNET_REAL_DOCKER" network create vibe-devshort-<session>-20261224t213344-03b3-sp vibe-devshort-<session>-20261224t213344-03b3-sq -> exit 0: e1a9fc627cbb5976a2a857b093b0fd8a31cb667b908fc9d06e0078eaa90ec9de
+"$VIBE_DEVNET_REAL_DOCKER" run --rm --entrypoint true --mount src=vibe-devshort-<session>-20261224t213344-03b3-csv,"dst=/x,type=bind" vibe-devnet-init:11.2.4 -> exit 0: 
+short: volume vibe-devshort-<session>-20261224t213344-03b3-csv exists: docker read type=bind as part of the target
+short: refused objects on the host: 0 (expected: 0)
+short: own objects before the teardown:
+  containers: 1
+  volumes: <project>-csv <project>_env 
+  networks: <project>-sp vibe-devshort-<session>-20261224t213344-03b3-sq|<project>_default|
+after: other projects' objects digest b7189aefa2d8cb68
+== short command end 21:33:54Z
+devnet-run: tearing down vibe-devshort-<session>-20261224t213344-03b3 (exit 0)
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/short/logs/vibe-devshort-<session>-20261224t213344-03b3.log
+exit 0
+# read afterwards on the devnet host (21:34:11Z, read-only, the same digest as the script's): d29f31f220aef7f3, as before the run; the script's own "after" differs because the run's anonymous volume 28274ea89363... was on the host then: its name has no vibe-devshort- in it, and the teardown removed it (run-fu4r-long.log)

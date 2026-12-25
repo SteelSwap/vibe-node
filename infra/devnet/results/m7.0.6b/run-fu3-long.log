@@ -1,0 +1,22 @@
+$ devnet-run --purpose "m7.0.6b follow-ups 3: long run holding own objects" --duration 15m -- bash -c "<script: compose run -d of the probe service (sleep 840), so the project has a container, a volume and a network; print their labels; wait until a short run's container has come and gone; print the state of its own three objects>"
+# caller's clock: devnet-run started 18:07:36Z
+devnet-run: project vibe-devnet-<session>-20261224t180736-1af2, profile conway, commit cf61405673c4
+devnet lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@cf61405673c4 purpose="m7.0.6b follow-ups 3: long run holding own objects" start=2026-12-24T18:07:44Z duration=15m project=vibe-devnet-<session>-20261224t180736-1af2
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:453344268989 revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit cf61405673c4)
+devnet-run: vibe-devnet-tests:local = sha256:2bddaa87046f revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit cf61405673c4)
+== long command start 18:07:45Z
+long: started container vibe-devnet-<session>-20261224t180736-1af2-probe-run-541066acbea2 (ID 2cfeb2bd2959), label vibe-devnet-<session>-20261224t180736-1af2
+long: volume vibe-devnet-<session>-20261224t180736-1af2_env label vibe-devnet-<session>-20261224t180736-1af2
+long: network vibe-devnet-<session>-20261224t180736-1af2_default label vibe-devnet-<session>-20261224t180736-1af2
+long: waiting for a short run's container to come and go (at most 780 s)
+long: a short run's container appeared at 18:08:03Z
+long: the short run's containers are gone at 18:08:05Z
+long: own container vibe-devnet-<session>-20261224t180736-1af2-probe-run-541066acbea2: running started 2026-12-24T18:07:45.42338639Z restarts 0
+long: own volume vibe-devnet-<session>-20261224t180736-1af2_env present
+long: own network vibe-devnet-<session>-20261224t180736-1af2_default present, containers 1
+== long command end 18:08:06Z
+devnet-run: tearing down vibe-devnet-<session>-20261224t180736-1af2 (exit 0)
+devnet-run: 79 untagged vibe-devnet-* images on the host (not pruned): vibe-devnet-vibe-node 12, vibe-devnet-tests 23, vibe-devnet-init 44
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/logs/vibe-devnet-<session>-20261224t180736-1af2.log
+exit 0

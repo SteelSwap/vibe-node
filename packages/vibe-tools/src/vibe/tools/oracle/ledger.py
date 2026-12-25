@@ -123,6 +123,11 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:60b91defdec2f1d17af63328d6a69f54485777afbd4a42d362223fcfc862510e",
         config_digest="sha256:bacd49319d7d4c2978b93fe86453528adebe6029573a758fbf0cd466dca886e6",
     ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85",
+        config_digest="sha256:254d7f27bb1e91f3d6e10f891425f8c8bdbf7e7d52e3991b91cd0f65d1f1c5ab",
+    ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
 m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
@@ -135,7 +140,11 @@ then m7.5.7 (m7.0.10c plus the ``plutus.*`` ledger-API endpoints, with ghcup pin
 URL and SHA-256 in the toolchain stage; ``vibe-node/ledger-oracle:11.2.4-m757``; the
 uplc fork's ``ledger_api_1.71.0.0.golden.json`` records it), then m7.5.7r (m7.5.7 with
 ``plutus.tx_info_to_data`` in m7.5.9a's request and answer shape and m7.5.9a's
-``plutus.ledger_api_from_data``; ``11.2.4-m757r`` and, uncached, ``11.2.4-m757r-c``).
+``plutus.ledger_api_from_data``; ``11.2.4-m757r`` and, uncached, ``11.2.4-m757r-c``), then
+e3 (m7.5.7r plus wave E3's ops: m7.3.8b's ``envelope_checks`` and
+``verify_header_integrity``, m7.3.11a's ``ledger_view_forecast`` and
+``protocol_ledger_view``, m7.3.15's ``translate_era`` and ``translate_chain_dep_state``;
+``11.2.4-e3`` and, uncached, ``11.2.4-e3-c``).
 Each later build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,

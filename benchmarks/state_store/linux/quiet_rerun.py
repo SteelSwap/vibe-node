@@ -57,6 +57,7 @@ import subprocess
 import sys
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -322,13 +323,17 @@ def phase_boundary(store_dir: Path, case: str, variant: str, n_blocks: int) -> d
         pk0, load0 = bp._peak(), os.getloadavg()[0]
         t0, c0 = time.perf_counter(), time.process_time()
         _label(f"{tag}:snap")
-        with store.bulk_section():
+
+        def builds(sn):
             new = rotate_snapshots(store, sn, b._ledger_state(a, s, p), epoch)
             t1, c1 = time.perf_counter(), time.process_time()
             _label(f"{tag}:pulser")
             pulser = freeze_drep_pulser_inputs(store, a.ca_states, s.cis_credential_stake, dreps)
             t2 = time.perf_counter()
             _label(f"{tag}:release")
+            return c1, new, pulser, t1, t2
+
+        c1, new, pulser, t1, t2 = store.bulk_section(partial(builds, sn))
         t3, c3 = time.perf_counter(), time.process_time()
         _label(f"{tag}:after")
         r.update(
