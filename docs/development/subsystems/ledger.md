@@ -3573,6 +3573,46 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 | EPOCH-M1's other half, split (Elder, 2026-12-25): its CERTS half (`Certs.hs:219-225`) | M7.4.11 |
 | EPOCH-M1's live verdict | M7.4.26 |
 
+### Fees and minimum UTxO (m7.4.5)
+
+Pure arithmetic that the UTXO rule (m7.4.6), the mempool and the forge call. Each
+function is a port of one Haskell function at the 11.2.4 pins:
+
+| vibe | Haskell |
+|---|---|
+| `eras.alonzo.tx.size_alonzo_tx(body, wits, aux)` | `sizeAlonzoTxF` / `toCBORForSizeComputation` (Alonzo/Tx.hs:377-385, 485-496) |
+| `eras.alonzo.tx.alonzo_min_fee_tx(pp, size, ex_units)` | `alonzoMinFeeTx` (Alonzo/Tx.hs:498-508) |
+| `eras.conway.tx_fee.tier_ref_script_fee` | `tierRefScriptFee` (Conway/Tx.hs:126-145) |
+| `eras.conway.tx_fee.get_conway_min_fee_tx` | `getConwayMinFeeTx` (Conway/Tx.hs:105-122) |
+| `eras.conway.utxo.tx_non_distinct_ref_scripts_size` | `txNonDistinctRefScriptsSize` (Conway/UTxO.hs:160-170) |
+| `eras.conway.utxo.get_conway_min_fee_tx_utxo` | `getConwayMinFeeTxUtxo` (Conway/UTxO.hs:149-158) |
+| `eras.babbage.tx_out.babbage_min_utxo_value(pp, size)` | `babbageMinUTxOValue` = `getMinCoinSizedTxOut` (Babbage/TxOut.hs:231, 678-701) |
+
+```mermaid
+flowchart LR
+    S["original bytes:<br/>0x83 + body + wits + aux/null"] --> A["alonzoMinFeeTx:<br/>size x a + b + script fee (ceil)"]
+    R["reference inputs ∪ inputs:<br/>original script sizes"] --> T["tierRefScriptFee:<br/>x1.2 every 25,600 bytes,<br/>floor once"]
+    A --> F["getConwayMinFeeTx"]
+    T --> F
+```
+
+The size is always taken from the parts' original bytes, with the is-valid flag left
+out; nothing is re-encoded. The reference-script fee keeps exact rationals across the
+tiers and floors once. Until the typed transaction (m7.1.11) and the redeemers decoder
+(m7.1.10) land, the functions take the size and the total execution units, and the
+reference-script size of an output comes through a caller's accessor (the in-state
+`CompactTxOut` does not expose its script yet).
+
+Evidence: the Haskell test table and linearity property of `tierRefScriptFee`
+(Conway impl/test/Main.hs:57-63), the Conway Imp `Reference scripts` cases
+(Imp/UtxoSpec.hs:143-185), and the values in the 500 frozen apply_tx vectors: every
+`MaxTxSizeUTxO` size (10), every `FeeTooSmallUTxO` expected fee (25), every
+`BabbageOutputTooSmallUTxO` minimum coin (20 transactions), and the fee and outputs of
+every accepted transaction (218) clear vibe's minimums
+(`packages/vibe-cardano/tests/ledger/eras/conway/test_fees.py`). The corpus has no
+redeemers, reference inputs, multi-asset or inline-datum outputs; those need new oracle
+cases.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 
