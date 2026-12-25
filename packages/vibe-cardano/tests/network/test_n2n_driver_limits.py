@@ -30,6 +30,8 @@ import asyncio
 import logging
 import random
 import re
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -39,6 +41,7 @@ from hypothesis import strategies as st
 from vibe.cardano.network import blockfetch_protocol as bfp
 from vibe.cardano.network import chainsync_protocol as csp
 from vibe.cardano.network import txsubmission_protocol as tsp
+from vibe.cardano.network.block import HeaderFields
 from vibe.cardano.network.blockfetch.codec import (
     encode_batch_done,
     encode_block,
@@ -483,10 +486,82 @@ async def test_block_fetch_server_waits_forever_in_idle(monkeypatch) -> None:
 RANGE = (Point(slot=1, hash=b"\xaa" * 32), Point(slot=2, hash=b"\xbb" * 32))
 
 
+@dataclass(frozen=True, slots=True)
+class _Hdr:
+    """A header with just a point (``HasHeader``)."""
+
+    slot: int
+    hash: bytes
+
+    def get_header_fields(self) -> HeaderFields:
+        return HeaderFields(slot=self.slot, block_no=self.slot, hash=self.hash)
+
+
+@dataclass(frozen=True, slots=True)
+class _Blk:
+    """A block: the bytes inside ``MsgBlock``'s tag 24, for the one header."""
+
+    header: _Hdr
+    data: bytes
+
+    def get_header_fields(self) -> HeaderFields:
+        return self.header.get_header_fields()
+
+
+HDR = _Hdr(RANGE[0].slot, RANGE[0].hash)
+
+
+async def _client(feed: Feed, got: list[bytes] | None = None) -> None:
+    """``blockFetchClient`` asked for the one-block range of :data:`HDR`; it
+    terminates once the request is taken (the control message turns to
+    ``Terminate``), so a normal run sends ``MsgClientDone`` after the batch.
+    """
+    from vibe.cardano.network.anchored_fragment import AnchoredFragment, AnchorGenesis
+    from vibe.cardano.network.blockfetch_client import block_fetch_client
+    from vibe.cardano.network.blockfetch_client_state import (
+        AcknowledgedFetchRequest,
+        FetchClientContext,
+        FetchClientPolicy,
+        FetchRequest,
+        add_new_fetch_request,
+        new_fetch_client_state_vars,
+    )
+    from vibe.cardano.network.chainsync_client import ControlMessage
+    from vibe.cardano.network.peer_gsv import GSV, PeerGSV
+    from vibe.cardano.serialization.cardano_block import decode_serialised
+
+    ctrl = [ControlMessage.CONTINUE]
+
+    def tracer(e: object) -> None:
+        if isinstance(e, AcknowledgedFetchRequest):
+            ctrl[0] = ControlMessage.TERMINATE
+
+    async def add(_p: Point, b: _Blk) -> None:
+        if got is not None:
+            got.append(b.data)
+
+    vars_ = new_fetch_client_state_vars()
+    policy = FetchClientPolicy(
+        block_fetch_size=lambda _h: 1_000_000,
+        block_matches_header=lambda _h, b: b,
+        add_fetched_block=add,
+        header_forge_utc_time=lambda _h: datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    gsv = PeerGSV(0, GSV(10**10, 2 * 10**6, 0), GSV(10**10, 2 * 10**6, 0))
+    req = FetchRequest((AnchoredFragment.from_oldest_first(AnchorGenesis(), [HDR]),))
+    add_new_fetch_request(tracer, policy.block_fetch_size, req, gsv, vars_)
+    await block_fetch_client(
+        FetchClientContext(policy=policy, state_vars=vars_, tracer=tracer),
+        feed,
+        control_message=lambda: ctrl[0],
+        read_block=lambda d: _Blk(HDR, decode_serialised(d)),
+    )
+
+
 async def test_block_fetch_client_busy_long_wait(monkeypatch) -> None:
     monkeypatch.setitem(bfp.BLOCK_FETCH_TIME_LIMITS, BlockFetchState.BFBusy, 0.1)
     with pytest.raises(ExceededTimeLimit) as info:
-        await asyncio.wait_for(bfp.run_block_fetch(Feed(), [RANGE], _noop), 5)
+        await asyncio.wait_for(_client(Feed()), 5)
     assert info.value.state is BlockFetchState.BFBusy
 
 
@@ -497,12 +572,9 @@ async def test_block_fetch_client_streams_a_large_block() -> None:
     feed = Feed(encode_start_batch(), *[msg[i : i + 12288] for i in range(0, len(msg), 12288)])
     feed.push(encode_batch_done())
     got: list[bytes] = []
-
-    async def on_block(b: bytes) -> None:
-        got.append(b)
-
-    await asyncio.wait_for(bfp.run_block_fetch(feed, [RANGE], on_block), 10)
-    assert len(got) == 1
+    await asyncio.wait_for(_client(feed, got), 10)
+    assert got == [block]
+    assert feed.sent[-1] == b"\x81\x01"  # MsgClientDone
 
 
 async def test_block_fetch_client_busy_cannot_grow() -> None:
@@ -511,8 +583,15 @@ async def test_block_fetch_client_busy_cannot_grow() -> None:
     """
     feed = Feed(huge_bytes(b"", SMALL_BYTE_LIMIT + 1))
     with pytest.raises(DecoderFailure) as info:
-        await asyncio.wait_for(bfp.run_block_fetch(feed, [RANGE], _noop), 5)
+        await asyncio.wait_for(_client(feed), 5)
     assert info.value.state is BlockFetchState.BFBusy
+
+
+async def test_block_fetch_client_streaming_byte_limit() -> None:
+    feed = Feed(encode_start_batch(), oversize(bf_streaming, LARGE_BYTE_LIMIT))
+    with pytest.raises(ExceededSizeLimit) as info:
+        await asyncio.wait_for(_client(feed), 10)
+    assert info.value.state is BlockFetchState.BFStreaming
 
 
 async def _pipelined(feed: Feed, failure: type[Exception], caplog) -> Exception:

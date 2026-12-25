@@ -594,7 +594,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** no ledger decoder uses `Term` keys. A codec that re-encodes or folds over such a map needed the order first.
 
-**Status:** repaired in M7.1.1 (VNODE-624). `Term` carries the derived `Eq` and `Ord` (`binary/term.py`: `compare_term`, `_term_eq`, and the rich comparisons built on them), and `_map_from_list` no longer falls back to wire order. `tests/binary/term_ord_corpus.py` holds 25 cases (`map_term`, `set_term`) whose expectations come from the cborg and ledger-binary source; vibe passes all of them (`test_term_ord.py`). The ledger-oracle op that answers them (`decode_primitive` decoders `map_term`, `set_term` in `LedgerOracle.Primitive`) is written but not in the pinned image, so the oracle half of `test_term_ord.py` skips until the image is rebuilt. A NaN key at version 2 or later is a separate entry below.
+**Status:** repaired in M7.1.1 (VNODE-624). `Term` carries the derived `Eq` and `Ord` (`binary/term.py`: `compare_term`, `_term_eq`, and the rich comparisons built on them), and `_map_from_list` no longer falls back to wire order. `tests/binary/term_ord_corpus.py` holds 25 cases (`map_term`, `set_term`) whose expectations come from the cborg and ledger-binary source; vibe passes all of them (`test_term_ord.py`). The ledger-oracle op that answers them (`decode_primitive` decoders `map_term`, `set_term` in `LedgerOracle.Primitive`) is in the pinned e4 image; recording its table is held off (`docs/development/milestones.md`, "Held off, with owner and tracking", S0/S4), so the oracle half of `test_term_ord.py` skips. A NaN key at version 2 or later is a separate entry below.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
@@ -818,11 +818,11 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** every Byron block and header decoder takes the epoch size from the `CodecConfig` passed to each call (`CardanoCodecConfig` holds Byron's), and turns the encoded `EpochAndSlotCount` into a flat `SlotNumber` (`toSlotNumber`) and an EBB's epoch into its slot (`boundaryBlockSlot`) as it decodes.
 
-**Delta:** `vibe.cardano.consensus.byron.serialisation` takes a `ByronCodecConfig(epoch_slots)` on every decoder, as Haskell does, but the HFC's strict codecs (`vibe.cardano.serialization.cardano_block`) dispatch through a process-wide registry with no codec config, so `register_byron_codecs(cfg)` installs the Byron decoders bound to one epoch size, once. The storage adapter (`storage/cardano_disk.py`) takes the epoch size as a keyword argument (`byron_epoch_slots`) and, without it, still raises `ByronBlockNotSupported` for a Byron block. Until the node registers its Byron genesis's epoch size (part b of m7.2.13), the node's paths keep refusing Byron blocks.
+**Delta:** `vibe.cardano.consensus.byron.serialisation` takes a `ByronCodecConfig(epoch_slots)` on every decoder, as Haskell does, but the HFC's strict codecs (`vibe.cardano.serialization.cardano_block`) dispatch through a process-wide registry with no codec config, so `register_byron_codecs(cfg)` installs the Byron decoders bound to one epoch size, once. The storage adapter (`storage/cardano_disk.py`) does the same with `register_byron_codec_config(cfg)`; a caller may still pass `byron_epoch_slots` (the ImmutableDB and VolatileDB codecs take it as their codec config, Haskell's `immCodecConfig`/`volCodecConfig`), and with neither the adapter raises `ByronBlockNotSupported`. Since m7.2.13b, `node/run.py` `run_node` makes both registrations once at boot with `kEpochSlots` of the node's Byron genesis (`mkByronCodecConfig`'s `configEpochSlots`), before the ChainDB opens, so every node path decodes Byron blocks with it. It is in `run_node`, not the storage opener, because Haskell's `CodecConfig` is built once from `protocolInfo` and shared by the ChainDB and the network codecs, and the storage opener does not see the genesis.
 
-**Implications:** a process that served two networks with different Byron epoch sizes would need two registries; the node serves one. The golden adapter and tests register the goldens' epoch size (100, `dummyK = 10`).
+**Implications:** a process that served two networks with different Byron epoch sizes would need two registries; the node serves one. The golden adapter and tests register the goldens' epoch size (100, `dummyK = 10`) or reset the registries with `monkeypatch`. A node configuration built without genesis files (`NodeConfig(cardano_protocol_params=None)`, tests only) registers nothing and keeps refusing Byron blocks. Evidence: after `run_node` with the preprod genesis (`kEpochSlots` 21,600), all 46 preprod Byron blocks decode through the adapter and the strict HFC codec, with no epoch size passed, to the block number, slot and hash db-analyser 11.2.4 shows (`packages/vibe-cardano/tests/node/test_byron_codec_boot.py`).
 
-**Status:** kept, documented here; the node call site is part b of m7.2.13 (VNODE-590).
+**Status:** kept (the process-wide registration), documented here; the node call site landed in m7.2.13b (VNODE-690).
 
 **Discovered during:** M7.2.13a (byron-block-decode)
 
@@ -848,7 +848,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ---
 
-## Serialization — Byron failure texts from cardano-crypto and cborg are not verified
+## Serialization — Byron failure texts from cardano-crypto and cborg are partly verified
 
 **Spec reference:** none. Haskell: cardano-ledger `Cardano.Crypto.Signing.VerificationKey`/`Signature` (`fromCBORXPub`, `CC.xpub`, `CC.xsignature` from cardano-crypto's `Cardano.Crypto.Wallet`, not vendored), cborg `Codec.CBOR.Read` (`decodeWord8Canonical`, `decodeWord32Canonical`, `decodeBytesCanonical`, not vendored), cardano-ledger `Cardano.Chain.Common.CBOR.decodeCrcProtected` (the `typeOf (Proxy :: Proxy a)` label, CBOR.hs:120-140).
 
@@ -856,13 +856,13 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Spec says:** nothing.
 
-**Haskell does:** a verification key or signature that is not 64 bytes fails with cardano-crypto's error text; a non-canonical `Word8`/`Word32`/byte string where Byron asks for the canonical form fails with cborg's text; a nested-CBOR failure inside `decodeCrcProtected` is labelled with GHC's `typeOf` rendering of the payload type.
+**Haskell does:** a verification key or signature that is not 64 bytes fails with cardano-crypto's error text; a non-canonical `Word8`/`Word32`/byte string where Byron asks for the canonical form fails with cborg's text; a nested-CBOR failure inside `decodeCrcProtected` is labelled with GHC's `typeOf` rendering of the payload type. Measured on the 11.2.4 node (db-analyser `--verbose` on corrupted preprod Byron chunks, m7.2.13b): a key of the wrong length fails with `error: xprv needs to be 64 bytes: got 65 bytes` (cardano-crypto's `xpub` says `xprv`), a signature with `error: xsignature needs to be 64 bytes: got 65 bytes`.
 
-**Delta:** vibe gives the same verdict (the length and canonicity checks are ported) but its text for these failures (`error: xpub need to be 64 bytes: got N bytes`, `error: xsignature need to be 64 bytes`, the canonical-primitive messages, `decodeCrcProtected: Proxy * (AbstractHash Blake2b_224 Address',Attributes AddrAttributes,AddrType)`) is written from memory of the libraries' conventions and has not been compared with source or the oracle.
+**Delta:** vibe gives the same verdict (the length and canonicity checks are ported). Since m7.2.13b the key and signature texts are the measured ones (they were `error: xpub need to be 64 bytes: got N bytes` and `error: xsignature need to be 64 bytes`, written from memory); the 12 corpus cases that reach those checks give Haskell's text and offset (`test_byron_chunks.py::test_key_and_signature_failure_texts_are_haskells`). The canonical-primitive messages and the `decodeCrcProtected` label (`decodeCrcProtected: Proxy * (AbstractHash Blake2b_224 Address',Attributes AddrAttributes,AddrType)`) are still unverified: no corrupted preprod block reached them.
 
-**Implications:** no verdict or offset depends on it; the text matters only where a Byron decoder error is shown or compared. Confirm against the oracle (a Byron block with a 63-byte key, a non-canonical address type) before Byron decoding is marked Haskell-verified.
+**Implications:** no verdict or offset depends on it; the text matters only where a Byron decoder error is shown or compared. The remaining texts need an oracle case each (a non-canonical address type, a nested-CBOR failure inside an address) before Byron decoding is marked Haskell-verified. The other Byron decoder texts (`Size mismatch when decoding Block.\nExpected 3, but found 4.` and the like) are the `Buildable DecoderError` rendering of the gap "cardano-ledger-binary failure messages are worded differently from Haskell's" above, and the storage path frames a block as one CBOR item before decoding it, so a bumped length head fails there with the framing walker's text (gap "ImmutableDB block codec is a temporary adapter", docs/specs/gaps/storage.md).
 
-**Status:** open; owned by m7.2.13 (VNODE-590), in part b or a follow-up that confirms the texts with the ledger oracle.
+**Status:** partly closed by m7.2.13b (key and signature texts); the canonical-primitive and `decodeCrcProtected` texts stay open, owned by m7.2.13 (VNODE-590) in a follow-up.
 
 **Discovered during:** M7.2.13a (byron-block-decode)
 

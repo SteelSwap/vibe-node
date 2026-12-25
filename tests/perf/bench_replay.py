@@ -43,9 +43,9 @@ def _run_benchmark(
       4. Return median/p99/peak_rss + bulk_load_from_replay duration.
     """
     raise NotImplementedError(
-        "Benchmark harness wiring is left to follow-up; see "
-        "tests/conformance/test_nespd_matches_haskell.py for the "
-        "container-only test that exercises the full path.",
+        "Benchmark harness wiring is left to follow-up; no test runs the "
+        "full replay path against Haskell yet (see "
+        "docs/specs/gaps/vnode-416-phase-2b.md, 'Layer 3 conformance bar').",
     )
 
 

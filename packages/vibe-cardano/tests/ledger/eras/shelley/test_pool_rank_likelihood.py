@@ -86,6 +86,20 @@ def test_semigroup_normalizes_and_mempty_is_an_identity_under_eq() -> None:
     assert not P.likelihood_eq(a, b)
 
 
+def test_empty_likelihood_normalizes_to_empty() -> None:
+    """``normalizeLikelihood`` of an empty sequence is empty, not an error.
+
+    Haskell's result is ``(\\x -> x - m) <$> xs`` (PoolRank.hs:121-124): over an empty
+    ``StrictSeq`` the ``fmap`` never evaluates ``m = minimum xs``. The same holds for the
+    ``Semigroup`` (``zipWith`` stops at the shorter side) and so for ``Eq``.
+    """
+    a = P.likelihood(2, 0.02, 100)
+    assert P.normalize_likelihood(()) == ()
+    assert P.likelihood_append((), a) == ()
+    assert P.likelihood_eq((), ())
+    assert not P.likelihood_eq((), a)
+
+
 def test_apply_decay_is_single_precision() -> None:
     decay = P.float32_from_rational(Fraction(9, 10))  # decayFactor = 0.9 :: Float
     assert decay == struct.unpack("<f", struct.pack("<f", 0.9))[0]

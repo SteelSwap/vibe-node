@@ -45,6 +45,7 @@ __all__ = [
     "hardfork_conway_disallow_duplicated_vrf_keys",
     "hardfork_conway_disallow_unelected_committee_from_voting",
     "ppu_well_formed_checks_n_opt",
+    "restrict_pool_metadata_hash",
 ]
 
 #: ``ProtVerHigh BabbageEra`` (Definition/Era.hs:125).
@@ -80,6 +81,14 @@ def hardfork_babbage_forgo_reward_prefilter(pv: ProtVer) -> bool:
 def hardfork_conway_disallow_duplicated_vrf_keys(pv: ProtVer) -> bool:
     """``pvMajor pv > 10`` (Shelley/Era.hs:259-262)."""
     return pv.major > 10
+
+
+def restrict_pool_metadata_hash(pv: ProtVer) -> bool:
+    """``restrictPoolMetadataHash pv = pv > ProtVer 4 0`` (Shelley/SoftForks.hs:11-14).
+
+    A soft fork, so it compares the whole ``ProtVer``: PV 4.1 already restricts.
+    """
+    return pv > ProtVer(4, 0)
 
 
 # -- Conway/Era.hs ------------------------------------------------------------

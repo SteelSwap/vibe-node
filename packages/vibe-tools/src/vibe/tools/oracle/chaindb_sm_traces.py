@@ -1,4 +1,4 @@
-"""Freeze Haskell's own ChainDB state machine as JSONL traces (m7.0.10b pass 3, m7.6.5b).
+"""Freeze Haskell's own ChainDB state machine as JSONL traces (m7.0.10b pass 3, m7.6.5b, m7.6.5c).
 
 Pass 3 of the storage-model traces (:mod:`vibe.tools.oracle.storage_traces`
 is passes 1 and 2). The ``chaindb-sm-traces`` image
@@ -20,18 +20,26 @@ Choices (the meta records them):
   ``suchThat``): 11.2.4 runs neither. Block bodies still carry the mock
   Peras certificates ``genBody`` puts in a fifth of them; with no cert in
   the Peras DB they weigh nothing.
-* Two batches: ``all`` keeps every non-empty case of 200, for the chain
+* Three batches: ``all`` keeps every non-empty case of 200, for the chain
   selection and ChainDB consumers (plan modules 6.6, 6.7); ``followers``
   keeps, of 3000 cases, those with a ``FollowerInstruction`` or
   ``FollowerForward`` that does not fail, since Haskell's generator rarely
-  reaches a follower (plan module 6.5b).
+  reaches a follower (plan module 6.5b); ``iterators`` keeps, of
+  :data:`ITERATOR_CASES` cases, those where an iterator may read a block
+  that a VolatileDB garbage collection removed (:func:`iterator_relevant`),
+  cut after their last iterator command, since only that reaches the GC
+  and retry branches of ``implIteratorNext`` and Haskell's generator rarely
+  does (plan module 6.5c). The image's generator arguments (seed, count,
+  sizes) are all that differs between the batches.
 
-The replay is ``tests/conformance/storage/test_chaindb_follower_traces.py``.
+The replays are ``tests/conformance/storage/test_chaindb_follower_traces.py``
+and ``tests/conformance/storage/test_chaindb_iterator_traces.py``.
 
 Usage (needs the pinned ``vibe-node/chaindb-sm-traces:11.2.4-m765b`` image)::
 
     python -m vibe.tools.oracle.chaindb_sm_traces           # write the traces
     python -m vibe.tools.oracle.chaindb_sm_traces --check   # regenerate, compare bytes
+    python -m vibe.tools.oracle.chaindb_sm_traces --batch iterators   # one batch only
 """
 
 from __future__ import annotations
@@ -43,7 +51,8 @@ import os
 import subprocess
 import sys
 from collections import Counter
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -56,9 +65,12 @@ __all__ = [
     "HASKELL_MODULES",
     "OUT_DIR",
     "PINNED_IMAGES",
+    "ITERATOR_CASES",
+    "ITERATOR_MODULES",
     "Batch",
     "coverage",
     "is_pinned",
+    "iterator_relevant",
     "load",
     "main",
     "split",
@@ -108,9 +120,33 @@ HASKELL_MODULES: dict[str, str] = {
     ),
 }
 
+#: Library modules the ``iterators`` batch also records (the iterator and the
+#: VolatileDB's garbage collection), at the same pin; the image does not
+#: check them (its Dockerfile predates the batch), the replay test checks the
+#: vendored copies, which are the 5.5.0.0 release's (vendor/pins.toml).
+ITERATOR_MODULES: dict[str, str] = {
+    f"{_S}/Iterator.hs": "3327fe3ac19f1a493ba1e6853492db11c82a54c37afc4079c1702e18235d21cb",
+    "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/VolatileDB/Impl.hs": (
+        "9d3d19e58482f9f285962c65f078bd06625affe555c73c5e2751fe77ceb36c8f"
+    ),
+}
+
 #: Follower commands; a case is follower-relevant if one of the first two
 #: succeeds.
 FOLLOWER_QUERIES = ("FollowerInstruction", "FollowerForward")
+
+ITERATOR_COMMANDS = ("Stream", "IteratorNext", "IteratorNextGCed", "IteratorClose")
+
+#: Cases the ``iterators`` batch draws (seeds ``seed0`` to ``seed0 + ITERATOR_CASES - 1``).
+ITERATOR_CASES = 240_000
+
+#: How the ``iterators`` batch's seed window was chosen (recorded in its meta).
+ITERATOR_WINDOW = (
+    "seeds 545600000-546199999 (600,000 cases, size i mod 100) were searched with this keep "
+    "rule; 545840000-546079999 is a window of 240,000 that holds the rarest cases found: a "
+    "block in neither database (BlockGCedFromVolatileDB, seed 545975162) and a switch back "
+    "to the VolatileDB after copied blocks (SwitchBackToVolatileDB, seed 546060299)"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,9 +157,15 @@ class Batch:
     seed0: int
     count: int
     sizes: int
-    keep: str  # "non-empty" or "followers"
+    keep: str  # "non-empty", "followers" or "iterators"
     #: Cases ``[i * part, (i + 1) * part)`` go to part file ``i``.
     part: int
+    #: The replay test that reads the batch.
+    replay: str = "tests/conformance/storage/test_chaindb_follower_traces.py"
+    #: Haskell modules beyond :data:`HASKELL_MODULES` whose behaviour the batch records.
+    modules: dict[str, str] = field(default_factory=dict)
+    #: How the seeds were chosen, if not up front.
+    window: str | None = None
 
     @property
     def meta_path(self) -> Path:
@@ -136,6 +178,17 @@ class Batch:
 BATCHES: tuple[Batch, ...] = (
     Batch(name="all", seed0=545_400_000, count=200, sizes=100, keep="non-empty", part=100),
     Batch(name="followers", seed0=545_410_000, count=3000, sizes=100, keep="followers", part=500),
+    Batch(
+        name="iterators",
+        seed0=545_840_000,
+        count=ITERATOR_CASES,
+        sizes=100,
+        keep="iterators",
+        part=60_000,
+        replay="tests/conformance/storage/test_chaindb_iterator_traces.py",
+        modules=ITERATOR_MODULES,
+        window=ITERATOR_WINDOW,
+    ),
 )
 
 
@@ -157,6 +210,20 @@ def _docker(iid: str, *args: str) -> bytes:
     return proc.stdout
 
 
+def _docker_lines(iid: str, *args: str) -> Iterator[bytes]:
+    """The exporter's output line by line (a batch of many cases does not fit in memory)."""
+    with subprocess.Popen(
+        ["docker", "run", "--rm", "--network", "none", iid, *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    ) as proc:
+        assert proc.stdout is not None and proc.stderr is not None
+        yield from proc.stdout
+        err = proc.stderr.read()
+    if proc.returncode != 0:
+        raise RuntimeError(f"chaindb-sm-traces {' '.join(args)} failed: {err.decode()}")
+
+
 @dataclass(frozen=True, slots=True)
 class Case:
     """One case: its header line and its step lines, as bytes and parsed."""
@@ -166,24 +233,27 @@ class Case:
     data: bytes
 
 
-def split(out: bytes) -> list[Case]:
-    """The exporter's output, one :class:`Case` per header line."""
-    cases: list[Case] = []
+def iter_cases(lines: Iterable[bytes]) -> Iterator[Case]:
+    """Lines of the exporter's output, one :class:`Case` per header line."""
     head: dict[str, Any] | None = None
     steps: list[dict[str, Any]] = []
-    lines: list[bytes] = []
-    for line in out.splitlines(keepends=True):
+    buf: list[bytes] = []
+    for line in lines:
         obj = json.loads(line)
         if "case" in obj:
             if head is not None:
-                cases.append(Case(head, steps, b"".join(lines)))
-            head, steps, lines = obj, [], [line]
+                yield Case(head, steps, b"".join(buf))
+            head, steps, buf = obj, [], [line]
         else:
             steps.append(obj)
-            lines.append(line)
+            buf.append(line)
     if head is not None:
-        cases.append(Case(head, steps, b"".join(lines)))
-    return cases
+        yield Case(head, steps, b"".join(buf))
+
+
+def split(out: bytes) -> list[Case]:
+    """The exporter's output, one :class:`Case` per header line."""
+    return list(iter_cases(out.splitlines(keepends=True)))
 
 
 def load(data: bytes) -> list[Case]:
@@ -198,9 +268,54 @@ def follower_relevant(case: Case) -> bool:
     )
 
 
+def iterator_relevant(case: Case) -> bool:
+    """An ``IteratorNextGCed`` that does not fail or exhaust, after a ``PersistBlksThenGC`` that
+    followed the ``Stream`` of its iterator in the same opened ChainDB.
+
+    Haskell's generator issues ``IteratorNextGCed`` exactly when the model
+    says the iterator's next block may have been garbage-collected
+    (``garbageCollectableIteratorNext``, StateMachine.hs:1464-1475,
+    Model.hs:1194-1204); a VolatileDB garbage collection (only
+    ``PersistBlksThenGC`` runs one, StateMachine.hs:553-559) while the
+    iterator was open is what can then remove that block. This is a
+    necessary condition for every branch of ``implIteratorNext`` that finds
+    a block missing from the VolatileDB (Iterator.hs:645-705, :735-792).
+    ``Close`` and ``WipeVolatileDB`` close every iterator.
+    """
+    opened: set[int] = set()
+    gc_after: set[int] = set()
+    for s in case.steps:
+        cmd, resp = s["cmd"]["cmd"], s["resp"]
+        if cmd in ("Close", "Reopen", "WipeVolatileDB"):
+            opened.clear()
+            gc_after.clear()
+        elif cmd == "Stream" and resp.get("tag") == "Iter":
+            opened.add(resp["iterator"])
+            gc_after.discard(resp["iterator"])
+        elif cmd == "PersistBlksThenGC" and "error" not in resp:
+            gc_after |= opened
+        elif (
+            cmd == "IteratorNextGCed"
+            and "error" not in resp
+            and s["cmd"]["iterator"] in gc_after
+            and resp["result"]["tag"] != "IteratorExhausted"
+        ):
+            return True
+    return False
+
+
+def cut_after_last_iterator_command(case: Case) -> Case:
+    """The case up to and including its last iterator command (what the iterator replay reads)."""
+    last = max(i for i, s in enumerate(case.steps) if s["cmd"]["cmd"] in ITERATOR_COMMANDS)
+    lines = case.data.splitlines(keepends=True)
+    return Case(case.header, case.steps[: last + 1], b"".join(lines[: last + 2]))
+
+
 def kept(batch: Batch, case: Case) -> bool:
     if not case.steps:
         return False
+    if batch.keep == "iterators":
+        return iterator_relevant(case)
     return batch.keep == "non-empty" or follower_relevant(case)
 
 
@@ -270,6 +385,19 @@ FIELDS = {
 }
 
 
+KEEP_RULES = {
+    "non-empty": "every case with at least one command",
+    "followers": "cases with a FollowerInstruction or FollowerForward that does not fail",
+    "iterators": (
+        "cases with an IteratorNextGCed that neither fails nor is IteratorExhausted, after a "
+        "PersistBlksThenGC that followed its iterator's Stream with no Close, Reopen or "
+        "WipeVolatileDB between (iterator_relevant); each is cut after its last Stream, "
+        "IteratorNext, IteratorNextGCed or IteratorClose, so its header's steps counts "
+        "the generated commands and the file holds fewer"
+    ),
+}
+
+
 def meta_for(
     batch: Batch,
     kept_cases: list[Case],
@@ -279,6 +407,20 @@ def meta_for(
     image: str,
 ) -> dict[str, Any]:
     """The ``.meta.json`` of one batch."""
+    meta = _meta_for(batch, kept_cases, files, iid, version, image)
+    if batch.window is not None:
+        meta["generation"]["window"] = batch.window
+    return meta
+
+
+def _meta_for(
+    batch: Batch,
+    kept_cases: list[Case],
+    files: dict[str, bytes],
+    iid: str,
+    version: dict[str, Any],
+    image: str,
+) -> dict[str, Any]:
     return {
         "exporter": {
             "image": image,
@@ -293,7 +435,7 @@ def meta_for(
             "target": "cardano-node 11.2.4",
             "package": "ouroboros-consensus-5.5.0.0",
             "ouroboros_consensus_commit": CONSENSUS_COMMIT,
-            "modules": HASKELL_MODULES,
+            "modules": {**HASKELL_MODULES, **batch.modules},
             "generator": (
                 "generateCommands (smUnused LoEDisabled k chunkInfo) Nothing "
                 f"({_T}/ChainDB/StateMachine.hs:1118-1494, :2364-2378), "
@@ -310,11 +452,7 @@ def meta_for(
                 "case i (from 0): seed = seed0 + i, size = i mod sizes, "
                 "(k, chunkInfo, cmds) = unGen genCase (mkQCGen seed) size"
             ),
-            "keep": (
-                "every case with at least one command"
-                if batch.keep == "non-empty"
-                else "cases with a FollowerInstruction or FollowerForward that does not fail"
-            ),
+            "keep": KEEP_RULES[batch.keep],
             "part_files": f"case i goes to part i // {batch.part}",
             "deviations": [
                 "LoE disabled (LoEDisabled), as 11.2.4 runs",
@@ -327,7 +465,7 @@ def meta_for(
         "coverage": coverage(kept_cases),
         "json_form": JSON_FORM,
         "fields": FIELDS,
-        "replay": "tests/conformance/storage/test_chaindb_follower_traces.py",
+        "replay": batch.replay,
         "regenerate": "python -m vibe.tools.oracle.chaindb_sm_traces",
     }
 
@@ -340,10 +478,14 @@ def batch_files(batch: Batch) -> list[Path]:
     return sorted(OUT_DIR.glob(f"{batch.name}_*.jsonl"))
 
 
-def _build(batch: Batch, out: bytes) -> tuple[list[Case], dict[str, bytes]]:
-    cases = split(out)
-    assert len(cases) == batch.count, (batch.name, len(cases))
-    keep = [c for c in cases if kept(batch, c)]
+def _build(batch: Batch, lines: Iterable[bytes]) -> tuple[list[Case], dict[str, bytes]]:
+    n = 0
+    keep: list[Case] = []
+    for c in iter_cases(lines):
+        n += 1
+        if kept(batch, c):
+            keep.append(cut_after_last_iterator_command(c) if batch.keep == "iterators" else c)
+    assert n == batch.count, (batch.name, n)
     files: dict[str, list[bytes]] = {}
     for c in keep:
         files.setdefault(batch.file_name(c.header["case"] // batch.part), []).append(c.data)
@@ -354,6 +496,12 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--check", action="store_true", help="regenerate and compare with the files")
     p.add_argument("--image", default=DEFAULT_IMAGE)
+    p.add_argument(
+        "--batch",
+        action="append",
+        choices=[b.name for b in BATCHES],
+        help="only this batch (repeatable; default: every batch)",
+    )
     args = p.parse_args(argv)
 
     iid = image_id(args.image)
@@ -367,8 +515,12 @@ def main(argv: list[str] | None = None) -> int:
     version = json.loads(_docker(iid, "version", "--json"))
     status = 0
     for batch in BATCHES:
-        out = _docker(iid, "chaindb-sm", str(batch.seed0), str(batch.count), str(batch.sizes))
-        keep, want = _build(batch, out)
+        if args.batch and batch.name not in args.batch:
+            continue
+        lines = _docker_lines(
+            iid, "chaindb-sm", str(batch.seed0), str(batch.count), str(batch.sizes)
+        )
+        keep, want = _build(batch, lines)
         meta = dump(meta_for(batch, keep, want, iid, version, DEFAULT_IMAGE))
         if args.check:
             have = {f.name: f.read_bytes() for f in batch_files(batch)}

@@ -124,8 +124,8 @@ note = "cardano/disk/LedgerState Byron: Byron ledger/PBFT codecs are DEFER-LOW"
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Byron]"
 finding = "BHFC-2"
 owner_branch = "m7.4.27-byron-ledger-pbft"
-raises = ["MissingCodecError"]
-note = "cardano/n2c/ApplyTxErr Byron: Byron ledger/PBFT codecs are DEFER-LOW"
+raises = ["NotImplementedError"]
+note = "cardano/n2c/ApplyTxErr Byron: Byron ledger/PBFT codecs are DEFER-LOW; the m7.8.10a HFC ApplyTxErr codec raises ByronBlockNotSupported for era 0 (encodeByronApplyTxError, Byron/Node/Serialisation.hs:189-192)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Byron]"

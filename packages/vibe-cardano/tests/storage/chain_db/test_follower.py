@@ -84,9 +84,7 @@ from vibe.cardano.storage.immutable_db.impl import open_db as open_immutable_db
 from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs
 from vibe.cardano.storage.volatile_db.impl import open_db as open_volatile_db
 from vibe.cardano.storage.volatile_db.types import mk_blocks_per_file
-from vibe.cardano.testing.fakes.fs import SimHasFS
-
-from .testblock import (
+from vibe.cardano.testing.chain_db_test_block import (
     ImmTestBlockCodec,
     TestBlock,
     TestBody,
@@ -100,6 +98,7 @@ from .testblock import (
     mk_next_block,
     test_block_is_valid,
 )
+from vibe.cardano.testing.fakes.fs import SimHasFS
 
 GET_BLOCK = BlockComponent.GET_BLOCK
 #: ``k`` of the unit tests (Unit.hs:380).

@@ -265,10 +265,14 @@ token-level CBOR reader, keeps the block bytes as they are, and finds the header
 its block number, slot and previous hash. It handles every well-formed Shelley-based block;
 behind a Byron tag, a list of other than 3 items fails to decode as the Byron decoder does,
 and a 3-item list raises `ByronBlockNotSupported` (a `NotImplementedError`), also when validation meets one,
-unless the caller passes the Byron epoch size (`byron_epoch_slots`, M7.2.13a): then the block is
-decoded in full by Byron's decoders, with Haskell's header offset 3, the header's annotation,
-its wrapped hash, the chain difficulty as block number and `headerIsEBB`. No node path passes it
-yet (part b). The rest of the
+unless a Byron epoch size is known: then the block is decoded in full by Byron's decoders
+(M7.2.13a), with Haskell's header offset 3, the header's annotation, its wrapped hash, the chain
+difficulty as block number and `headerIsEBB`. The epoch size is the codec config
+(`CardanoImmutableCodec(byron_epoch_slots)`, Haskell's `immCodecConfig`) or, by default, the one
+`run_node` registers at boot from the Byron genesis (`register_byron_codec_config`, M7.2.13b), so
+the node validates Byron chunks as Haskell does: on corrupted preprod chunks it truncates and
+rewrites exactly where `db-analyser --db-validation validate-all-blocks` 11.2.4 does
+(`tests/storage/immutable_db/test_byron_chunks.py`). For a Shelley-based block the rest of the
 header and the body are skipped as CBOR terms, not decoded, so a block the era decoder would
 reject is not reported as a `ParseError` until M7.1.7 (see the gap analysis).
 
@@ -1010,8 +1014,9 @@ Cardano integrity check (`cardano_check_integrity`) fails closed until M7.3.8.
 
 `garbage_collect` deletes whole files whose blocks all have a slot strictly below the given
 slot, never the file being written (VolatileDB/Impl.hs:440-505), so a block can stay in
-`volatile/` a while after it was copied to `immutable/`. `node/resource_limits.py`
-`VolatilePruner` calls it with `max_slot - k`.
+`volatile/` a while after it was copied to `immutable/`. The ChainDB is its only caller:
+the unwired `VolatilePruner` of `node/resource_limits.py`, which called it with
+`max_slot - k`, was deleted in M7.2.11b.
 
 ```mermaid
 sequenceDiagram

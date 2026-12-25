@@ -164,9 +164,33 @@ class V2LedgerDB[L, Blk, Hdr]:
         return self._volatile(self._get_env()).get_past_ledger_at(point)
 
     def get_header_state_history(self) -> Any:
-        """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.implGetHeaderStateHistory`` (V2.hs:286-308)."""
-        raise NotImplementedError(
-            "needs the ExtLedgerState header state and the HFC summary (m7.3.13)"
+        """The volatile sequence's header states, anchor included, each with its tip's slot time.
+
+        The times come from one ``hardForkSummary`` of the current (tip) state's
+        ledger state, which covers every tip slot of the sequence (Property 17.1
+        of the Consensus report, as the Haskell comment says). The ledger config
+        is the ``ExtLedgerCfg``'s ``configLedger``, which the V2 LedgerDB holds in
+        its ``ApplyBlock`` dictionary (``ext_ledger_cfg``, :mod:`..ext_ledger`).
+        Only an ``ExtLedgerState`` LedgerDB has header states.
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.implGetHeaderStateHistory`` (V2.hs:286-308).
+        """
+        from vibe.cardano.consensus.hardfork.combinator.ledger import hard_fork_summary
+        from vibe.cardano.consensus.header_validation import (
+            HeaderStateHistory,
+            mk_header_state_with_time_from_summary,
+        )
+
+        env = self._get_env()
+        lseq = self._volatile(env)
+        ledger_cfg = env.ops.ext_ledger_cfg.top_level_config.ledger  # type: ignore[attr-defined]
+        summary = hard_fork_summary(ledger_cfg, lseq.current().ledger_state)  # type: ignore[attr-defined]
+
+        def with_time(st: Any) -> Any:
+            return mk_header_state_with_time_from_summary(summary, st.header_state)
+
+        return HeaderStateHistory(
+            with_time(lseq.anchor()), tuple(with_time(r.state) for r in lseq.refs)
         )
 
     def get_prev_applied(self) -> AbstractSet[RealPoint]:

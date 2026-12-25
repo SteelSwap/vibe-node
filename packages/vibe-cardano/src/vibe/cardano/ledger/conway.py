@@ -8,11 +8,8 @@ Governance rules:
     - **ProposalExpired**: Proposals expire after govActionLifetime epochs
     - **DuplicateGovActionId**: No duplicate governance action IDs in a tx
 
-DRep rules:
-    - **DRepAlreadyRegistered**: Cannot register an already-registered DRep
-    - **DRepNotRegistered**: Cannot deregister/update an unregistered DRep
-    - **DRepDepositMismatch**: DRep deposit must match drepDeposit param
-    - **DelegVoteNotRegistered**: Delegator credential must be registered
+The flat DRep and vote-delegation certificate handlers were deleted in m7.4.10:
+Conway DELEG is eras/conway/rules/deleg.py; DRep certificates are GOVCERT's (m7.4.11).
 
 Voting rules:
     - **VoterNotAuthorized**: Voter must be authorized for their role
@@ -33,7 +30,6 @@ Spec references:
 Haskell references:
     * ``conwayGovTransition`` in ``Cardano.Ledger.Conway.Rules.Gov``
     * ``ConwayGovPredFailure``: ProposalDepositIncorrect, etc.
-    * ``conwayGovCertTransition`` in ``Cardano.Ledger.Conway.Rules.GovCert``
 """
 
 from __future__ import annotations
@@ -43,14 +39,9 @@ from dataclasses import dataclass
 
 from vibe.cardano.ledger.conway_types import (
     DEFAULT_RATIFICATION_THRESHOLDS,
-    ConwayCertificate,
     ConwayProtocolParams,
-    DelegVote,
     DRep,
-    DRepDeregistration,
-    DRepRegistration,
     DRepType,
-    DRepUpdate,
     GovAction,
     GovActionId,
     GovActionType,
@@ -142,196 +133,6 @@ def validate_proposals(
         for err in prop_errors:
             errors.append(f"Proposal[{i}]: {err}")
     return errors
-
-
-# ---------------------------------------------------------------------------
-# DRep certificate processing
-# ---------------------------------------------------------------------------
-
-
-def process_drep_registration(
-    cert: DRepRegistration,
-    gov_state: GovernanceState,
-    params: ConwayProtocolParams,
-) -> GovernanceState:
-    """Process a DRep registration certificate.
-
-    Spec (GOVCERT rule, RegDRep case):
-        - Precondition: credential not in dom dreps (not already registered)
-        - Precondition: deposit == drepDeposit pp
-        - Effect: dreps' = dreps union {credential -> deposit}
-
-    Haskell ref: ``conwayGovCertTransition`` RegDRep case in
-        ``Cardano.Ledger.Conway.Rules.GovCert``
-
-    Raises:
-        ConwayGovernanceError: DRepAlreadyRegistered, DRepDepositMismatch
-    """
-    if cert.credential in gov_state.dreps:
-        raise ConwayGovernanceError(
-            f"DRepAlreadyRegistered: credential {cert.credential.hex()[:16]}... "
-            f"is already registered"
-        )
-
-    if cert.deposit != params.drep_deposit:
-        raise ConwayGovernanceError(
-            f"DRepDepositMismatch: deposit={cert.deposit}, required={params.drep_deposit}"
-        )
-
-    new_state = deepcopy(gov_state)
-    new_state.dreps[cert.credential] = cert.deposit
-    return new_state
-
-
-def process_drep_deregistration(
-    cert: DRepDeregistration,
-    gov_state: GovernanceState,
-) -> GovernanceState:
-    """Process a DRep deregistration certificate.
-
-    Spec (GOVCERT rule, UnRegDRep case):
-        - Precondition: credential in dom dreps (must be registered)
-        - Precondition: deposit_refund == dreps[credential]
-        - Effect: dreps' = dreps \\ {credential}
-
-    Haskell ref: ``conwayGovCertTransition`` UnRegDRep case in
-        ``Cardano.Ledger.Conway.Rules.GovCert``
-
-    Raises:
-        ConwayGovernanceError: DRepNotRegistered, DRepDepositRefundMismatch
-    """
-    if cert.credential not in gov_state.dreps:
-        raise ConwayGovernanceError(
-            f"DRepNotRegistered: credential {cert.credential.hex()[:16]}... is not registered"
-        )
-
-    if cert.deposit_refund != gov_state.dreps[cert.credential]:
-        raise ConwayGovernanceError(
-            f"DRepDepositRefundMismatch: refund={cert.deposit_refund}, "
-            f"expected={gov_state.dreps[cert.credential]}"
-        )
-
-    new_state = deepcopy(gov_state)
-    del new_state.dreps[cert.credential]
-    # Remove delegations pointing to this DRep
-    new_state.drep_delegations = {
-        k: v
-        for k, v in new_state.drep_delegations.items()
-        if not (v.credential == cert.credential)
-    }
-    return new_state
-
-
-def process_drep_update(
-    cert: DRepUpdate,
-    gov_state: GovernanceState,
-) -> GovernanceState:
-    """Process a DRep update certificate (metadata update).
-
-    Spec (GOVCERT rule, UpdateDRep case):
-        - Precondition: credential in dom dreps (must be registered)
-        - Effect: no state change (metadata is off-chain via anchor)
-
-    Haskell ref: ``conwayGovCertTransition`` UpdateDRep case in
-        ``Cardano.Ledger.Conway.Rules.GovCert``
-
-    Raises:
-        ConwayGovernanceError: DRepNotRegistered
-    """
-    if cert.credential not in gov_state.dreps:
-        raise ConwayGovernanceError(
-            f"DRepNotRegistered: credential {cert.credential.hex()[:16]}... "
-            f"is not registered — cannot update"
-        )
-
-    # DRep update is a no-op on-chain (metadata is off-chain)
-    return gov_state
-
-
-def process_deleg_vote(
-    cert: DelegVote,
-    gov_state: GovernanceState,
-    registered_credentials: set[bytes],
-) -> GovernanceState:
-    """Process a vote delegation certificate.
-
-    Spec (GOVCERT rule, DelegVote case):
-        - Precondition: credential in dom rewards (stake cred must be registered)
-        - Precondition: if DRep is key/script, it must be registered
-        - Effect: drep_delegations' = drep_delegations union {credential -> drep}
-
-    Haskell ref: ``conwayGovCertTransition`` DelegVote case in
-        ``Cardano.Ledger.Conway.Rules.GovCert``
-
-    Args:
-        cert: The delegation certificate.
-        gov_state: Current governance state.
-        registered_credentials: Set of registered stake credential hashes.
-
-    Raises:
-        ConwayGovernanceError: DelegVoteNotRegistered, DRepNotRegistered
-    """
-    if cert.credential not in registered_credentials:
-        raise ConwayGovernanceError(
-            f"DelegVoteNotRegistered: stake credential "
-            f"{cert.credential.hex()[:16]}... is not registered"
-        )
-
-    # For key/script DReps, the DRep must be registered
-    if cert.drep.drep_type in (DRepType.KEY_HASH, DRepType.SCRIPT_HASH):
-        if cert.drep.credential not in gov_state.dreps:
-            raise ConwayGovernanceError(
-                f"DRepNotRegistered: DRep {cert.drep.credential.hex()[:16]}... "  # type: ignore[union-attr]
-                f"is not registered — cannot delegate to it"
-            )
-
-    new_state = deepcopy(gov_state)
-    new_state.drep_delegations[cert.credential] = cert.drep
-    return new_state
-
-
-# ---------------------------------------------------------------------------
-# Certificate dispatch
-# ---------------------------------------------------------------------------
-
-
-def process_conway_certificate(
-    cert: ConwayCertificate,
-    gov_state: GovernanceState,
-    params: ConwayProtocolParams,
-    registered_credentials: set[bytes] | None = None,
-) -> GovernanceState:
-    """Process a single Conway governance certificate.
-
-    Routes to the appropriate handler based on certificate type.
-
-    Args:
-        cert: The certificate to process.
-        gov_state: Current governance state.
-        params: Conway protocol parameters.
-        registered_credentials: Set of registered stake credential hashes
-            (needed for DelegVote validation).
-
-    Returns:
-        New GovernanceState with the certificate applied.
-
-    Raises:
-        ConwayGovernanceError: If the certificate violates any rule.
-        TypeError: If the certificate type is not recognized.
-    """
-    if registered_credentials is None:
-        registered_credentials = set()
-
-    if isinstance(cert, DRepRegistration):
-        return process_drep_registration(cert, gov_state, params)
-    elif isinstance(cert, DRepDeregistration):
-        return process_drep_deregistration(cert, gov_state)
-    elif isinstance(cert, DRepUpdate):
-        return process_drep_update(cert, gov_state)
-    elif isinstance(cert, DelegVote):
-        return process_deleg_vote(cert, gov_state, registered_credentials)
-    else:
-        raise TypeError(f"Unrecognized Conway certificate type: {type(cert).__name__}")
 
 
 # ---------------------------------------------------------------------------
@@ -988,9 +789,6 @@ class ConwayTx:
     voting_procedures: VotingProcedures = None  # type: ignore[assignment]
     """Votes cast in this transaction."""
 
-    certificates: list[ConwayCertificate] = None  # type: ignore[assignment]
-    """Governance certificates (DRep reg/dereg, delegation)."""
-
     tx_id: bytes = b""
     """Transaction ID (32 bytes)."""
 
@@ -999,8 +797,6 @@ class ConwayTx:
             self.proposals = []
         if self.voting_procedures is None:
             self.voting_procedures = {}
-        if self.certificates is None:
-            self.certificates = []
 
 
 def apply_conway_tx(
@@ -1008,14 +804,12 @@ def apply_conway_tx(
     gov_state: GovernanceState,
     params: ConwayProtocolParams,
     current_epoch: int,
-    registered_credentials: set[bytes] | None = None,
 ) -> GovernanceState:
-    """Apply a Conway transaction's governance effects to the state.
+    """Apply a Conway transaction's proposals and votes to the governance state.
 
-    Processes proposals, votes, and certificates in order, updating the
-    governance state. Proposals are validated and added to the active set.
-    Votes are validated and recorded. Certificates are dispatched to their
-    handlers.
+    Proposals are validated and added to the active set; votes are validated and
+    recorded. Certificates are not handled here (m7.4.10 deleted the flat handlers;
+    Conway DELEG is eras/conway/rules/deleg.py, CERTS and GOVCERT are m7.4.11's).
 
     Spec ref: Conway formal spec, ``GOV`` and ``GOVCERT`` transition rules.
     Haskell ref: ``conwayGovTransition`` in
@@ -1026,18 +820,13 @@ def apply_conway_tx(
         gov_state: Current governance state.
         params: Conway protocol parameters.
         current_epoch: Current epoch number.
-        registered_credentials: Set of registered stake credentials.
 
     Returns:
         New GovernanceState with the transaction's effects applied.
 
     Raises:
         ConwayValidationError: If proposals or votes fail validation.
-        ConwayGovernanceError: If certificates fail processing.
     """
-    if registered_credentials is None:
-        registered_credentials = set()
-
     new_state = deepcopy(gov_state)
 
     # --- Validate and add proposals ---
@@ -1070,15 +859,6 @@ def apply_conway_tx(
                 if action_id not in new_state.votes:
                     new_state.votes[action_id] = {}
                 new_state.votes[action_id][voter] = procedure
-
-    # --- Process certificates ---
-    for cert in tx.certificates:
-        new_state = process_conway_certificate(
-            cert,
-            new_state,
-            params,
-            registered_credentials,
-        )
 
     return new_state
 

@@ -26,8 +26,9 @@ Python shape:
 * ``IteratorEnv`` is built once and shared (Haskell's ``fromChainDbEnv``
   copies the ``StrictTVar`` references of the ``ChainDbEnv`` into a new record
   each time; here the record itself holds the map of open iterators and the
-  next key, so plan module 6.7 keeps one ``IteratorEnv`` in its ChainDB
-  environment). The ``atomically`` blocks over the shared map and key are
+  next key, so the ChainDB environment,
+  :class:`~vibe.cardano.storage.chain_db.types.ChainDbEnv` (plan module 6.7),
+  keeps one as its ``iterator_env`` view). The ``atomically`` blocks over the shared map and key are
   sections under ``IteratorEnv.lock``; an iterator's ``StrictTVar`` state is
   an attribute holding an immutable state value, written whole.
 * ``getItEnv`` (``forall r. (IteratorEnv m blk -> m r) -> m r``) is a function

@@ -43,7 +43,6 @@ tests/unit/test_block_header.py
 tests/unit/test_blockfetch_messages.py
 tests/unit/test_blockfetch_pipelined.py
 tests/unit/test_blockfetch_protocol.py
-tests/unit/test_blockfetch_scheduling.py
 tests/unit/test_byron_gaps.py
 tests/unit/test_byron_rules.py
 tests/unit/test_byron_types.py
@@ -72,7 +71,6 @@ tests/unit/test_mux_timeout.py
 tests/unit/test_protocol_runner.py
 tests/unit/test_search.py
 tests/unit/test_segment.py
-tests/unit/test_shelley_delegation.py
 tests/unit/test_shelley_pool_lifecycle.py
 tests/unit/test_shelley_rules.py
 tests/unit/test_shelley_witness_gaps.py

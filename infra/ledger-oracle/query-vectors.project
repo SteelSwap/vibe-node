@@ -1,0 +1,12 @@
+-- Build plan of the state-query vector exporter (query-vectors/, README.md
+-- "State-query vectors"): the ledger oracle's own project (repository,
+-- index-state, the 11.2.4 constraints and flags) and its freeze file, plus
+-- the exporter package. Every package resolves to the version and flags the
+-- oracle links, so the exporter runs the same cardano-ledger-api 1.15.0.0 and
+-- cardano-ledger-shelley 1.20.0.1 builds.
+--
+--   cabal build exe:query-vectors --project-file=query-vectors.project
+import: cabal.project
+import: cabal.project.freeze
+
+packages: query-vectors

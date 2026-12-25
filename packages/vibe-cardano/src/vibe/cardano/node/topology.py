@@ -31,10 +31,13 @@ refusal texts, for 89 topologies
 ``vibe.tools.oracle.topology_oracle``).
 
 M7.2.10a implements :func:`read_topology_file`, :func:`producer_addresses` and
-:func:`is_valid_trusted_peer_configuration`. Nothing in the running node reads
-the topology yet (M7.2.10b wires the roots in place of ``VIBE_PEERS``); ledger
-peers, bootstrap peers, valencies and the snapshot path are parsed and kept
-for the peer-selection governor, which vibe does not have (NEW).
+:func:`is_valid_trusted_peer_configuration`; M7.2.10b adds
+:func:`read_topology_file_or_error`, which the node's entry point
+(:mod:`vibe.cardano.node.__main__`) calls where ``runNode`` does and whose roots
+and bootstrap peers it dials. Ledger peers, valencies and the snapshot path
+are parsed and kept for the peer-selection governor, which vibe does not have
+(gap "no peer-selection governor ... static peers only",
+docs/specs/gaps/networking.md).
 """
 
 from __future__ import annotations
@@ -76,11 +79,13 @@ __all__ = [
     "RelayAccessDomain",
     "RelayAccessSRVDomain",
     "RootConfig",
+    "TopologyFileError",
     "UseBootstrapPeers",
     "UseLedgerPeers",
     "is_valid_trusted_peer_configuration",
     "producer_addresses",
     "read_topology_file",
+    "read_topology_file_or_error",
     "relative_to_topology",
     "show_ip",
 ]
@@ -591,6 +596,36 @@ def read_topology_file(
         peer_snapshot_path=None if snap is None else relative_to_topology(path, snap),
         extra_config=extra,
     )
+
+
+class TopologyFileError(Exception):
+    """The ``ErrorCall`` that ``readTopologyFileOrError`` raises with Haskell's
+    ``error`` (TopologyP2P.hs:145-150). GHC's top-level handler prints it after
+    the program name and exits 1; vibe's entry point does the same
+    (``vibe-node: <message>``). GHC's ``CallStack`` lines are not reproduced.
+    """
+
+
+_OR_ERROR_PREFIX = "Cardano.Node.Configuration.TopologyP2P.readTopologyFile: "
+"""The prefix ``readTopologyFileOrError`` puts before the ``Left`` text (TopologyP2P.hs:148)."""
+
+
+def read_topology_file_or_error(
+    nc: NodeConfiguration, tracer: Callable[[TopologyTrace], None] | None = None
+) -> NetworkTopology:
+    """:func:`read_topology_file`, raising :class:`TopologyFileError` on a ``Left``.
+
+    The message is ``Cardano.Node.Configuration.TopologyP2P.readTopologyFile: ``
+    followed by the ``Left`` text, which itself starts with ``createMsg``'s
+    ``...Topology.readTopologyFile: `` for an I/O error (measured: the
+    ``file-missing`` golden has both prefixes).
+
+    Haskell: ``readTopologyFileOrError`` (TopologyP2P.hs:145-150).
+    """
+    result = read_topology_file(nc, tracer)
+    if isinstance(result, str):
+        raise TopologyFileError(_OR_ERROR_PREFIX + result)
+    return result
 
 
 def is_valid_trusted_peer_configuration(topology: NetworkTopology) -> bool:

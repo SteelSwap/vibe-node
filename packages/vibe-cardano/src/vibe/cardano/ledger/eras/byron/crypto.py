@@ -79,18 +79,28 @@ def decode_protocol_magic_id(d: Decoder) -> int:
 
 
 def decode_verification_key(d: Decoder) -> bytes:
-    """``decCBORXPub = toCborError . CC.xpub =<< decodeBytesCanonical`` (VerificationKey.hs:96-97)."""
+    """``decCBORXPub = toCborError . CC.xpub =<< decodeBytesCanonical`` (VerificationKey.hs:96-97).
+
+    cardano-crypto's ``xpub`` (not vendored) fails with ``xprv`` in its text;
+    the text is the 11.2.4 node's (db-analyser on a preprod Byron block with
+    a 65-byte and a 16-byte key, ``tests/fixtures/haskell-db/preprod``).
+    """
     bs = decode_bytes_canonical(d)
     if len(bs) != VERIFICATION_KEY_SIZE:
-        d.fail(f"error: xpub need to be 64 bytes: got {len(bs)} bytes")
+        d.fail(f"error: xprv needs to be 64 bytes: got {len(bs)} bytes")
     return bs
 
 
 def decode_signature(d: Decoder) -> bytes:
-    """``decCBORXSignature = toCborError . CC.xsignature =<< decCBOR`` (Signature.hs:129-130)."""
+    """``decCBORXSignature = toCborError . CC.xsignature =<< decCBOR`` (Signature.hs:129-130).
+
+    cardano-crypto's ``xsignature`` text, as the 11.2.4 node gives it
+    (db-analyser on a preprod Byron block with a 65-byte signature,
+    ``tests/fixtures/haskell-db/preprod``).
+    """
     bs = d.decode_bytes()
     if len(bs) != SIGNATURE_SIZE:
-        d.fail("error: xsignature need to be 64 bytes")
+        d.fail(f"error: xsignature needs to be 64 bytes: got {len(bs)} bytes")
     return bytes(bs)
 
 
