@@ -15,12 +15,12 @@ Haskell references:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from typing import Any
 
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.network.chainsync import CHAIN_SYNC_N2C_ID
-from vibe.cardano.network.handshake.codec import HANDSHAKE_PROTOCOL_ID
 from vibe.cardano.network.local_statequery import LOCAL_STATE_QUERY_PROTOCOL_ID
 from vibe.cardano.network.local_txmonitor import LOCAL_TX_MONITOR_ID
 from vibe.cardano.network.local_txsubmission import LOCAL_TX_SUBMISSION_ID
@@ -132,20 +132,33 @@ async def run_n2n_server(
 ) -> None:
     """Run the TCP listener for inbound N2N peer connections.
 
-    For each incoming connection:
-    1. Wrap in a Bearer + Multiplexer with only the handshake registered
-    2. Run handshake responder on channel 0
-    3. Register the negotiated protocol set with Haskell's ingress budgets
-       (:func:`~vibe.cardano.network.node_to_node.node_to_node_protocols`)
-    4. Launch chain-sync server, keep-alive server, block-fetch server
-    5. Run until disconnect or shutdown
+    For each incoming connection (Haskell: ``inboundConnectionHandler``,
+    ouroboros-network f4bf3dd0,
+    ``framework/lib/Ouroboros/Network/ConnectionHandler.hs:427-479``):
+
+    1. the handshake runs on the bearer, before any mux exists
+       (``runHandshakeServer`` with the node-to-node arguments:
+       ``nodeToNodeHandshakeCodec``, ``acceptableVersion``, ``queryVersion``
+       and ``timeLimitsHandshake``, 10 s in ``StPropose``;
+       :func:`~vibe.cardano.network.handshake.server.run_n2n_handshake_server`
+       over the node's V14/V15 table,
+       :func:`~vibe.cardano.network.handshake.node_to_node_versions.node_to_node_versions`);
+    2. on an agreed version the mux is built from the negotiated protocol set
+       only (``mkMiniProtocolInfos Inbound``, ConnectionHandler.hs:455-458;
+       :func:`~vibe.cardano.network.node_to_node.node_to_node_protocols`), so
+       mini-protocol 0 is not in it and an SDU on 0 is
+       ``UnknownMiniProtocol``; then the responders (and, on a duplex
+       connection, the initiators) run until disconnect or shutdown;
+    3. a version query (the agreed data have ``query`` set) is answered with
+       ``MsgQueryReply``; the handler then waits
+       ``handshake_QUERY_SHUTDOWN_DELAY`` (20 s) and the socket closes
+       (ConnectionHandler.hs:475-479);
+    4. a refusal, a decoder failure, the size limit or the time limit ends
+       the handler and the socket closes.
 
     Haskell ref:
         ``Ouroboros.Network.Server2.run`` -- the server side of the
-        connection manager that accepts inbound connections; the inbound
-        connection handler builds the mux from ``mkMiniProtocolInfos
-        Inbound`` of the negotiated bundle (ouroboros-network f4bf3dd0,
-        ``framework/lib/Ouroboros/Network/ConnectionHandler.hs:455-458``).
+        connection manager that accepts inbound connections.
 
     Args:
         host: Bind address.
@@ -156,14 +169,21 @@ async def run_n2n_server(
             handshake. The PeerSharing responder runs on a connection only
             when the agreed value is ``PeerSharingEnabled``.
     """
-    from vibe.cardano.network.handshake.codec import PeerSharing
-    from vibe.cardano.network.handshake_protocol import (
-        HandshakeError,
-        peer_sharing_enabled,
-        run_handshake_server,
-    )
+    from vibe.cardano.network.handshake import api as hs_api
+    from vibe.cardano.network.handshake import server as hs_server
+    from vibe.cardano.network.handshake.node_to_node_version import PeerSharing
+    from vibe.cardano.network.handshake.node_to_node_versions import node_to_node_versions
+    from vibe.cardano.network.handshake_protocol import peer_sharing_enabled
 
     offered = PeerSharing.ENABLED if peer_sharing else PeerSharing.DISABLED
+    # daApplicationInitiatorResponderMode: the inbound side runs the table as
+    # it is (forkConnectionHandler id, ConnectionManager/Core.hs:871).
+    versions = node_to_node_versions(
+        network_magic, lambda _v, agreed: agreed, peer_sharing=offered
+    )
+
+    def answer(data: bytes) -> hs_server.HandshakeServerRun:
+        return hs_server.run_n2n_handshake_server(data, versions)
 
     conn_tasks: list[asyncio.Task[None]] = []
 
@@ -185,46 +205,66 @@ async def run_n2n_server(
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
 
         bearer = Bearer(reader, writer)
-        mux = Multiplexer(bearer, is_initiator=False)
-
-        # Only the handshake runs before the handshake: the other protocols
-        # are registered from what it agreed (node_to_node_protocols), as the
-        # Haskell connection handler builds the mux from the negotiated
-        # bundle (ConnectionHandler.hs:455-458).
-        hs_channel = mux.add_protocol(HANDSHAKE_PROTOCOL_ID)
-
-        # Start the mux in background.
-        mux_task = asyncio.create_task(mux.run(), name=f"mux-inbound-{peer_info}")
+        mux: Multiplexer | None = None
+        mux_task: asyncio.Task[None] | None = None
         stop = asyncio.Event()
         # Set when a mini-protocol fails; the connection is then torn down.
         failed = asyncio.Event()
 
         try:
-            # Run handshake responder on channel 0.
-            result = await run_handshake_server(hs_channel, network_magic, peer_sharing=offered)
-            # No await between the accept and the registration (see
-            # register_node_to_node_protocols): every other protocol, each
-            # direction with Haskell's ingress budget. Peer sharing only when
-            # the agreed value is PeerSharingEnabled, so an SDU on protocol 10
-            # otherwise is UnknownMiniProtocol; on an initiator-only
-            # connection only the responder directions (Unidirectional).
-            ps_enabled = peer_sharing_enabled(result.version_data)
-            duplex = not result.version_data.initiator_only_diffusion_mode
+            run = await hs_server.run_handshake_server_on_bearer(
+                bearer, answer, time_limit=hs_api.SHORT_WAIT_S
+            )
+            outcome = run.outcome
+            if isinstance(outcome, hs_api.HandshakeQueryResult):
+                logger.info(
+                    "Peer %s: N2N handshake version query answered",
+                    peer_info,
+                    extra={"event": "peer.handshake.query", "peer": str(peer_info)},
+                )
+                # Wait 20 s for the client to read the reply and close
+                # (handshake_QUERY_SHUTDOWN_DELAY, Protocol/Handshake.hs:279-283);
+                # a node shutdown kills the handler sooner.
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(
+                        shutdown_event.wait(), hs_server.HANDSHAKE_QUERY_SHUTDOWN_DELAY_S
+                    )
+                return
+            if not isinstance(outcome, hs_api.HandshakeNegotiationResult):
+                logger.info(
+                    "N2N inbound %s: handshake failed: %s",
+                    peer_info,
+                    outcome,
+                    extra={"event": "peer.handshake.failed", "peer": str(peer_info)},
+                )
+                return
+            agreed = outcome.version_data
+            # The mux exists only now, with the negotiated protocol set
+            # (ConnectionHandler.hs:455-458): every protocol and direction with
+            # Haskell's ingress budget, no handshake channel. Peer sharing only
+            # when the agreed value is PeerSharingEnabled, so an SDU on
+            # protocol 10 otherwise is UnknownMiniProtocol; on an
+            # initiator-only connection only the responder directions
+            # (Unidirectional). Registered before the mux reads its first SDU.
+            mux = Multiplexer(bearer, is_initiator=False)
+            ps_enabled = peer_sharing_enabled(agreed)
+            duplex = not agreed.initiator_only_diffusion_mode
             init_channels, resp_channels = register_node_to_node_protocols(
                 mux,
                 node_to_node_protocols(DEFAULT_MINI_PROTOCOL_PARAMETERS, peer_sharing=ps_enabled),
                 outbound=False,
                 duplex=duplex,
             )
+            mux_task = asyncio.create_task(mux.run(), name=f"mux-inbound-{peer_info}")
             logger.info(
                 "Peer %s handshake accepted (inbound, v%d)",
                 peer_info,
-                result.version_number,
+                outcome.version_number,
                 extra={
                     "event": "peer.handshake",
                     "peer": str(peer_info),
                     "direction": "inbound",
-                    "version": result.version_number,
+                    "version": int(outcome.version_number),
                 },
             )
 
@@ -256,19 +296,26 @@ async def run_n2n_server(
             # fail, or shutdown.
             await _wait_mux_or_shutdown(mux_task, shutdown_event, failed)
 
-        except (HandshakeError, ConnectionError, MuxClosedError) as exc:
+        except (
+            ConnectionError,
+            asyncio.IncompleteReadError,
+            BearerClosedError,
+            MuxClosedError,
+        ) as exc:
             logger.info("N2N inbound %s: %s (%s)", peer_info, exc, type(exc).__name__)
         except Exception as exc:
             logger.debug("N2N inbound %s ended: %s", peer_info, exc)
         finally:
             stop.set()
-            await mux.close()
-            if not mux_task.done():
+            if mux is not None:
+                await mux.close()
+            if mux_task is not None and not mux_task.done():
                 mux_task.cancel()
                 try:
                     await mux_task
                 except asyncio.CancelledError, Exception:
                     pass
+            await bearer.close()
 
     try:
         server = await asyncio.start_server(handle_connection, host, port)

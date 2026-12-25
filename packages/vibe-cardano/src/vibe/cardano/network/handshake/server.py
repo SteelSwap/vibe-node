@@ -19,11 +19,14 @@ Two layers, both without I/O:
   ``bearerAsChannel`` (vendor/ouroboros-network/network-mux/src/Network/Mux/Types.hs:507-530)
   before any mux exists, and writes the reply as one SDU. The running N2C
   listener (:func:`vibe.cardano.node.inbound_server.run_n2c_server`) calls it
-  with :func:`run_n2c_handshake_server`.
+  with :func:`run_n2c_handshake_server`, the N2N listener
+  (:func:`vibe.cardano.node.inbound_server.run_n2n_server`, m7.7.4b) with
+  :func:`run_n2n_handshake_server` and the 10 s ``timeLimitsHandshake``.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Generic
@@ -61,6 +64,7 @@ __all__ = [
     "HANDSHAKE_QUERY_SHUTDOWN_DELAY_S",
     "DecodeFailure",
     "ExceededSizeLimit",
+    "ExceededTimeLimit",
     "HandshakeServerRun",
     "NeedMoreInput",
     "ServerStep",
@@ -68,6 +72,7 @@ __all__ = [
     "run_handshake_server",
     "run_handshake_server_on_bearer",
     "run_n2c_handshake_server",
+    "run_n2n_handshake_server",
 ]
 
 
@@ -158,6 +163,21 @@ class ExceededSizeLimit:
 
 
 @dataclass(frozen=True, slots=True)
+class ExceededTimeLimit:
+    """No complete message within the state's time limit.
+
+    Haskell: ``runPeerWithLimits`` throws ``ExceededTimeLimit`` (a
+    ``ProtocolLimitFailure``, .../Ouroboros/Network/Driver/Limits.hs) when the
+    message of a state with a time limit does not arrive in time; the
+    handshake fails with ``HandshakeProtocolLimit`` and nothing is written.
+    Node-to-node runs both states with ``shortWait`` (10 s,
+    ``timeLimitsHandshake``, Handshake/Codec.hs:80-88).
+    """
+
+    seconds: float
+
+
+@dataclass(frozen=True, slots=True)
 class NeedMoreInput:
     """The bytes end inside the proposal and are within the limit.
 
@@ -177,6 +197,7 @@ type HandshakeServerOutcome = (
     | HandshakeError
     | DecodeFailure
     | ExceededSizeLimit
+    | ExceededTimeLimit
     | NeedMoreInput
 )
 
@@ -259,8 +280,38 @@ def run_n2c_handshake_server(
     )
 
 
+def run_n2n_handshake_server(
+    data: bytes, versions: Versions[VNumber, VData, R]
+) -> HandshakeServerRun:
+    """:func:`run_handshake_server` with the node-to-node arguments.
+
+    Haskell: ``daNtnHandshakeArguments``
+    (vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/Diffusion.hs:82-91):
+    ``nodeToNodeHandshakeCodec`` (``codecHandshake nodeToNodeVersionCodec``),
+    ``nodeToNodeVersionDataCodec``, ``acceptableVersion`` and ``queryVersion``
+    of ``NodeToNodeVersionData``. Its ``timeLimitsHandshake`` is the
+    ``time_limit`` of :func:`run_handshake_server_on_bearer`.
+    """
+    from vibe.cardano.network.handshake.node_to_node_version import (
+        node_to_node_version_codec,
+        node_to_node_version_data_codec,
+    )
+
+    return run_handshake_server(
+        data,
+        versions,
+        version_number_codec=node_to_node_version_codec,
+        version_data_codec=node_to_node_version_data_codec,
+        accept_version=lambda local, remote: local.acceptable_version(remote),
+        query_version=lambda d: d.query_version(),
+    )
+
+
 async def run_handshake_server_on_bearer(
-    bearer: object, answer: Callable[[bytes], HandshakeServerRun]
+    bearer: object,
+    answer: Callable[[bytes], HandshakeServerRun],
+    *,
+    time_limit: float | None = None,
 ) -> HandshakeServerRun:
     """Run the server side of the handshake on a bearer, before the mux starts.
 
@@ -280,7 +331,11 @@ async def run_handshake_server_on_bearer(
       mini-protocol 0, whatever its length (``wrap blob``, Types.hs:520-530);
     * the node-to-client arguments carry ``noTimeLimitsHandshake``
       (vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/Diffusion.hs:92-100),
-      so the read waits as long as the client keeps the connection.
+      so the read waits as long as the client keeps the connection
+      (``time_limit=None``); the node-to-node ones ``timeLimitsHandshake``
+      (Diffusion.hs:82-91), ``shortWait`` in ``StPropose``: with
+      ``time_limit=SHORT_WAIT_S`` a proposal not complete in 10 s ends the
+      handshake with :class:`ExceededTimeLimit` and no reply.
 
     ``answer`` is the pure server for the protocol, e.g.
     ``lambda data: run_n2c_handshake_server(data, versions)``. Returns the
@@ -291,13 +346,23 @@ async def run_handshake_server_on_bearer(
     from vibe.core.multiplexer.bearer import timestamp_now
     from vibe.core.multiplexer.segment import MuxSegment
 
-    data = b""
-    while True:
-        segment = await bearer.read_segment()  # type: ignore[attr-defined]
-        data += segment.payload
-        run = answer(data)
-        if not isinstance(run.outcome, NeedMoreInput):
-            break
+    async def read_proposal() -> HandshakeServerRun:
+        data = b""
+        while True:
+            segment = await bearer.read_segment()  # type: ignore[attr-defined]
+            data += segment.payload
+            run = answer(data)
+            if not isinstance(run.outcome, NeedMoreInput):
+                return run
+
+    if time_limit is None:
+        run = await read_proposal()
+    else:
+        try:
+            async with asyncio.timeout(time_limit):
+                run = await read_proposal()
+        except TimeoutError:
+            return HandshakeServerRun(None, ExceededTimeLimit(time_limit))
     if run.reply is not None:
         await bearer.write_segment(  # type: ignore[attr-defined]
             MuxSegment(

@@ -25,8 +25,13 @@ framework, following the Haskell reference implementation:
     calls ``acceptVersion`` to merge the version data from both sides.
     If no common version exists, it sends ``MsgRefuse(VersionMismatch)``.
 
-This is the pre-M7 node-to-node handshake (m7.7.4 ports it). The
-node-to-client handshake is the port in :mod:`vibe.cardano.network.handshake.server`,
+This is the pre-M7 node-to-node handshake. Since m7.7.4b the node runs the
+port for N2N as well (:mod:`vibe.cardano.network.handshake.node_to_node_version`,
+:func:`vibe.cardano.network.handshake.server.run_n2n_handshake_server`,
+:func:`vibe.cardano.network.handshake.client.run_n2n_handshake_client_on_bearer`),
+on the bearer before the mux; the runners here are left only for test peers
+and tools. :func:`peer_sharing_enabled` works on either version-data type.
+The node-to-client handshake is the port in :mod:`vibe.cardano.network.handshake.server`,
 which the N2C listener runs (m7.8.1 part b deleted the N2C runner here).
 """
 
