@@ -1,16 +1,23 @@
-"""A Conway ledger state to drive SNAP, POOLREAP and the ``nesPd`` step in tests.
+"""A Conway ledger state to drive the epoch boundary (EPOCH and the ``nesPd`` step) in tests.
 
-``boundary`` runs the parts of an epoch boundary that M7.4.13 ports, in Haskell's
-order (Conway ``newEpochTransition``, NewEpoch.hs:154-188, and ``epochTransition``,
-Epoch.hs:289-294): SNAP over the ledger state, POOLREAP, then the result record with
-``nesPd = ssStakeMarkPoolDistr (esSnapshots es0)``. The reward update, governance
-and the DRep pulser (M7.4.15, M7.4.17, M7.4.16; NEWEPOCH as a whole is M7.4.23) are
-not run, so a test sets the balances a reward update would have produced itself.
+``boundary`` runs Conway's EPOCH rule (``rules.epoch.EPOCH``, ``epochTransition``,
+Epoch.hs:248-376: SNAP, POOLREAP, the governance half, the recomputed deposit pot and a
+fresh DRep pulser) on the ``NewEpochState``'s epoch state, then NEWEPOCH's result
+record with ``nesPd = ssStakeMarkPoolDistr (esSnapshots es0)`` (NewEpoch.hs:167-188).
+The reward update is not applied (``es1 = es0``, as for ``nesRu = SNothing``,
+NewEpoch.hs:169), so a test sets the balances a reward update would have produced
+itself. Once NEWEPOCH as a whole (``rules.new_epoch.new_epoch_transition``) lands, this
+becomes that call.
+
+The returned events are SNAP's and POOLREAP's own (unwrapped from EPOCH's
+``SnapEvent``/``PoolReapEvent``) followed by EPOCH's ``GovInfoEvent`` and
+``EpochBoundaryRatifyState``.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import functools
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from pathlib import Path
@@ -18,10 +25,16 @@ from typing import Any
 
 from vibe.cardano.ledger.core import _aeson as a
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
-from vibe.cardano.ledger.core.base_types import UnitInterval, unsafe_non_zero
+from vibe.cardano.ledger.core.base_types import (
+    Globals,
+    UnitInterval,
+    mk_shelley_globals,
+    unsafe_non_zero,
+)
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import Credential, KeyHashObj
 from vibe.cardano.ledger.core.keys import KeyHash, VRFVerKeyHash
+from vibe.cardano.ledger.core.state.cert_state import CommitteeState
 from vibe.cardano.ledger.core.state.stake_pool import (
     StakePoolParams,
     StakePoolState,
@@ -30,6 +43,7 @@ from vibe.cardano.ledger.core.state.stake_pool import (
 from vibe.cardano.ledger.eras.alonzo.genesis import alonzo_genesis_from_json
 from vibe.cardano.ledger.eras.conway import _transition as T
 from vibe.cardano.ledger.eras.conway.genesis import conway_genesis_from_json
+from vibe.cardano.ledger.eras.conway.rules.epoch import EPOCH, PoolReapEvent, SnapEvent
 from vibe.cardano.ledger.eras.conway.rules.new_epoch import new_epoch_boundary_state
 from vibe.cardano.ledger.eras.conway.state.account import ConwayAccounts, ConwayAccountState
 from vibe.cardano.ledger.eras.conway.state.stake import ConwayInstantStake
@@ -41,13 +55,13 @@ from vibe.cardano.ledger.eras.shelley.rules.pool_reap import (
     ShelleyPoolreapState,
     with_cert_state,
 )
-from vibe.cardano.ledger.eras.shelley.rules.snap import SNAP, SnapEnv
 from vibe.cardano.ledger.small_steps import (
     TRC,
     VALIDATE_ALL,
     ApplySTSOpts,
     AssertionPolicy,
     EventPolicy,
+    apply_sts,
     apply_sts_opts,
 )
 
@@ -101,16 +115,25 @@ def pool_state(
     return mk_stake_pool_state(epoch, CompactCoin(deposit), frozenset(delegators), spp)
 
 
-def account(balance: int, pool: KeyHash | None, deposit: int = 0) -> ConwayAccountState:
-    return ConwayAccountState(CompactCoin(balance), CompactCoin(deposit), pool, None)
+def account(
+    balance: int, pool: KeyHash | None, deposit: int = 0, drep: Any = None
+) -> ConwayAccountState:
+    return ConwayAccountState(CompactCoin(balance), CompactCoin(deposit), pool, drep)
+
+
+def _load(name: str) -> Any:
+    return a.loads((ENV / name).read_bytes())
+
+
+@functools.cache
+def globals_() -> Globals:
+    """``mkShelleyGlobals`` of the devnet genesis (k = 5); the ``EpochInfo`` is unused."""
+    return mk_shelley_globals(shelley_genesis_from_json(_load("shelley-genesis.json")), None)
 
 
 def base_nes() -> NewEpochState:
     """``createInitialState`` of the 11.2.4 devnet genesis (no funds, no pools)."""
-
-    def load(name: str) -> Any:
-        return a.loads((ENV / name).read_bytes())
-
+    load = _load
     tc = mk_transition_config(
         shelley_genesis_from_json(load("shelley-genesis.json")),
         alonzo_genesis_from_json(load("alonzo-genesis.json")),
@@ -131,8 +154,17 @@ def with_ledger(
     fees: int | None = None,
     deposited: int | None = None,
     treasury: int | None = None,
+    donation: int | None = None,
+    dreps: Mapping[Credential, Any] | None = None,
+    committee_creds: Mapping[Credential, Any] | None = None,
+    dormant: int | None = None,
+    gov: Any = None,
 ) -> NewEpochState:
-    """``nes`` with the named parts of its ledger state replaced."""
+    """``nes`` with the named parts of its ledger state replaced.
+
+    ``dreps`` (``vsDReps``), ``committee_creds`` (``vsCommitteeState``) and ``dormant``
+    (``vsNumDormantEpochs``) edit the VState; ``gov`` replaces the whole gov state.
+    """
     es = nes.nes_es
     ls = es.es_l_state
     us = ls.ls_utxo_state
@@ -159,7 +191,21 @@ def with_ledger(
         us_changes["utxos_fees"] = Coin(fees)
     if deposited is not None:
         us_changes["utxos_deposited"] = Coin(deposited)
+    if donation is not None:
+        us_changes["utxos_donation"] = Coin(donation)
+    if gov is not None:
+        us_changes["utxos_gov_state"] = gov
     us = dataclasses.replace(us, **us_changes)
+    vs = cs.vstate
+    vs_changes: dict[str, Any] = {}
+    if dreps is not None:
+        vs_changes["vs_dreps"] = dict(dreps)
+    if committee_creds is not None:
+        vs_changes["vs_committee_state"] = CommitteeState(dict(committee_creds))
+    if dormant is not None:
+        vs_changes["vs_num_dormant_epochs"] = dormant
+    if vs_changes:
+        cs = dataclasses.replace(cs, conway_cert_v_state=dataclasses.replace(vs, **vs_changes))
     cas = es.es_chain_account_state
     if treasury is not None:
         cas = dataclasses.replace(cas, cas_treasury=Coin(treasury))
@@ -172,20 +218,20 @@ def with_ledger(
 
 
 def boundary(nes: NewEpochState, e_no: int | None = None) -> tuple[NewEpochState, list[Any]]:
-    """SNAP, POOLREAP and ``nesPd`` at the boundary into ``e_no`` (default: the next epoch)."""
+    """EPOCH and ``nesPd`` at the boundary into ``e_no`` (default: the next epoch)."""
     e = nes.nes_el + 1 if e_no is None else e_no
     es0 = nes.nes_es
+    (es2, failures), events = apply_sts_opts(EPOCH, OPTS, TRC((), es0, e), globals_())
+    assert failures == ()
+    flat = [ev.event if isinstance(ev, (SnapEvent, PoolReapEvent)) else ev for ev in events]
+    return new_epoch_boundary_state(nes, e, es0, es2), flat
+
+
+def pool_reap(nes: NewEpochState, e_no: int) -> ShelleyPoolreapState:
+    """POOLREAP alone on ``nes``' epoch state (Epoch.hs:292-294), for checks of its own
+    output that EPOCH overwrites later (``utxosDeposited`` is recomputed, :357).
+    """
+    es0 = nes.nes_es
     ls0 = es0.es_l_state
-    pp = ls0.ls_utxo_state.utxos_gov_state.cgs_cur_pparams
-    (snapshots1, f1), ev1 = apply_sts_opts(SNAP, OPTS, TRC(SnapEnv(ls0, pp), es0.es_snapshots, e))
     pr0 = ShelleyPoolreapState(ls0.ls_utxo_state, es0.es_chain_account_state, ls0.ls_cert_state)
-    (pr1, f2), ev2 = apply_sts_opts(POOLREAP, OPTS, TRC((), pr0, e))
-    assert f1 == () and f2 == ()
-    ls1 = dataclasses.replace(ls0, ls_utxo_state=pr1.pr_utxo_st, ls_cert_state=pr1.pr_cert_state)
-    es2 = dataclasses.replace(
-        es0,
-        es_snapshots=snapshots1,
-        es_l_state=ls1,
-        es_chain_account_state=pr1.pr_chain_account_state,
-    )
-    return new_epoch_boundary_state(nes, e, es0, es2), [*ev1, *ev2]
+    return apply_sts(POOLREAP, TRC((), pr0, e_no))
