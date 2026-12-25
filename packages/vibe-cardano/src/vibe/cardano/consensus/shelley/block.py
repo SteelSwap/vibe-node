@@ -71,11 +71,9 @@ from vibe.cardano.consensus.protocol.praos_common import (
 
 if TYPE_CHECKING:
     from vibe.cardano.consensus.ledger.extended import TopLevelConfig
-    from vibe.cardano.ledger.eras.block import Block
     from vibe.cardano.ledger.eras.shelley.api.validation import ChainChecksPParams
     from vibe.cardano.network.block import ChainHash, HeaderFields
     from vibe.cardano.protocol.praos.header import Header
-    from vibe.cardano.protocol.tpraos.header import BHeader
 
 __haskell_api__ = "Ouroboros.Consensus.Shelley.Ledger.Block"
 
@@ -130,7 +128,7 @@ class ShelleyBlock:
     shelley_block_header_hash: bytes
 
 
-def mk_shelley_block(raw: Block) -> ShelleyBlock:
+def mk_shelley_block(raw: object) -> ShelleyBlock:
     """Wrap a ledger block, caching ``pHeaderHash`` of its header.
 
     ``raw`` is a ``vibe.cardano.ledger.eras.block.Block`` (``SL.Block h era``)
@@ -140,12 +138,16 @@ def mk_shelley_block(raw: Block) -> ShelleyBlock:
     Haskell: ``mkShelleyBlock`` (B:172-180).
     """
     return ShelleyBlock(
-        shelley_block_raw=raw, shelley_block_header_hash=p_header_hash(raw.block_header)
+        shelley_block_raw=raw,
+        shelley_block_header_hash=p_header_hash(raw.block_header),  # type: ignore[attr-defined]
     )
 
 
-def p_header_hash(raw: Header | BHeader) -> bytes:
+def p_header_hash(raw: object) -> bytes:
     """Blake2b-256 of the protocol header's original bytes.
+
+    ``raw`` is a Praos ``Header`` or a TPraos ``BHeader`` (annotated
+    ``object``: the TPraos header module is not a contract module).
 
     Haskell: ``pHeaderHash`` of ``ProtocolHeaderSupportsHeader``: TPraos
     ``ShelleyHash . unHashHeader . bhHash``
@@ -161,13 +163,13 @@ def p_header_hash(raw: Header | BHeader) -> bytes:
     return bytes(praos_header_hash(raw))
 
 
-def p_header_body_hash(raw: Header | BHeader) -> bytes:
+def p_header_body_hash(raw: object) -> bytes:
     """The body hash the protocol header claims.
 
     Haskell: ``pHeaderBodyHash``: TPraos ``SL.bhash . SL.bhbody`` (TPraos.hs:58),
     Praos ``hbBodyHash body`` (PP:51).
     """
-    return raw.body.body_hash  # type: ignore[no-any-return]
+    return raw.body.body_hash  # type: ignore[attr-defined, no-any-return]
 
 
 @dataclass(frozen=True, slots=True)

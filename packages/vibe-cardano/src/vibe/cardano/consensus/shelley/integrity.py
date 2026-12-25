@@ -30,14 +30,13 @@ from vibe.cardano.consensus.shelley.block import ShelleyBlock
 
 if TYPE_CHECKING:
     from vibe.cardano.protocol.praos.header import Header
-    from vibe.cardano.protocol.tpraos.header import BHeader
 
 __haskell_api__ = "Ouroboros.Consensus.Shelley.Ledger.Integrity"
 
 __all__ = ["verify_block_integrity", "verify_header_integrity"]
 
 
-def verify_header_integrity(slots_per_kes_period: int, raw: Header | BHeader) -> bool:
+def verify_header_integrity(slots_per_kes_period: int, raw: Header) -> bool:
     """Verify the header's KES signature with the opcert's hot key.
 
     The evolution is ``t = slot // slots_per_kes_period - ocertKESPeriod``,
@@ -50,7 +49,8 @@ def verify_header_integrity(slots_per_kes_period: int, raw: Header | BHeader) ->
     only ``verifySignedKES``.
 
     ``raw`` is either protocol header: a Praos ``Header`` (Babbage, Conway)
-    or a TPraos ``BHeader`` (Shelley to Alonzo). The two instances are the
+    or a TPraos ``BHeader`` (Shelley to Alonzo; annotated ``Header`` only,
+    because the TPraos header module is not a contract module). The two instances are the
     same computation over their own body type, so one function serves both,
     as the class method does in Haskell.
 
