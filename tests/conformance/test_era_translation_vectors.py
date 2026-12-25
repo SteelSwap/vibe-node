@@ -131,6 +131,13 @@ def test_translation_diff_mutations() -> None:
     n = len(with_utxo.shelley_ledger_state.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo)
     assert n == 1
     assert vibe_translation_diff("byron", None, with_utxo) == (1, 0)
+    # The same UTxO unstowed into the tables (what 3.16's Byron→Shelley returns)
+    # is still one insert.
+    from vibe.cardano.consensus.ledger.tables import unstow_ledger_tables
+
+    emptied, tables = unstow_ledger_tables(with_utxo.shelley_ledger_state)
+    unstowed = replace(with_utxo, shelley_ledger_state=emptied, shelley_ledger_tables=tables)
+    assert vibe_translation_diff("byron", None, unstowed) == (1, 0)
     assert vibe_translation_diff("shelley", before, after) == (0, 0)
     empty = replace(before, shelley_ledger_state=replace(nes, stashed_avvm_addresses=UTxO({})))
     assert vibe_translation_diff("shelley", empty, after) == (0, 0)
@@ -182,6 +189,24 @@ def test_undecoded_walk_mutation() -> None:
     found = undecoded_terms(replace(after, shelley_ledger_state=nes2))
     assert [p for p, _ in found] == [
         "state.shelley_ledger_state.nes_es.es_l_state.ls_utxo_state.utxos_gov_state"
+    ]
+    # A term held in a read-only map (the ``MappingProxyType`` maps the state is
+    # built from) is found too: a walk over ``dict`` only would miss it.
+    from types import MappingProxyType
+
+    from vibe.cardano.ledger.core.state.utxo import UTxO
+    from vibe.cardano.ledger.core.state_codec import UndecodedTerm
+
+    term = UndecodedTerm("m7.1.8-value-txout", b"\x80")
+    utxo = UTxO(MappingProxyType({**dict(us.utxos_utxo.un_utxo), "probe": term}))
+    us3 = replace(us, utxos_utxo=utxo)
+    nes3 = replace(
+        nes,
+        nes_es=replace(nes.nes_es, es_l_state=replace(nes.nes_es.es_l_state, ls_utxo_state=us3)),
+    )
+    found = undecoded_terms(replace(after, shelley_ledger_state=nes3))
+    assert [p for p, _ in found] == [
+        "state.shelley_ledger_state.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo['probe']"
     ]
 
 

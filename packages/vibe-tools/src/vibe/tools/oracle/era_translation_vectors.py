@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import fields, is_dataclass
 from pathlib import Path
 from typing import Any
@@ -78,7 +79,9 @@ def vibe_translation_diff(from_era: str, before: Any, after: Any) -> tuple[int, 
 
     * Byron→Shelley (``translateLedgerStateByronToShelleyWrapper``, :342-367):
       ``valuesAsDiffs . unstowLedgerTables`` of the translated state, an insert
-      for every output of the translated ``utxosUtxo`` (``after``'s);
+      for every output of the translated ``utxosUtxo``: ``after``'s, whether it
+      is still in the ``NewEpochState`` or already unstowed into
+      ``shelley_ledger_tables`` (plan module 3.16 unstows it);
     * Shelley→Allegra (``translateLedgerStateShelleyToAllegraWrapper``, :481-545):
       ``avvmsAsDeletions``, a delete for every output of
       ``shelleyToAllegraAVVMsToDelete`` (``before``'s ``stashedAVVMAddresses``);
@@ -86,8 +89,13 @@ def vibe_translation_diff(from_era: str, before: Any, after: Any) -> tuple[int, 
       translation must then leave the state's tables as they were.
     """
     if from_era == "byron":
+        from vibe.cardano.consensus.ledger.tables import iter_tables
+
         nes = after.shelley_ledger_state
-        return len(nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo), 0
+        in_state = len(nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo)
+        tables = after.shelley_ledger_tables
+        in_tables = 0 if tables is None else sum(1 for _ in iter_tables(tables))
+        return in_state + in_tables, 0
     if from_era == "shelley":
         return 0, _stash_size(before.shelley_ledger_state.stashed_avvm_addresses)
     if after.shelley_ledger_tables is not before.shelley_ledger_tables:
@@ -104,7 +112,9 @@ def undecoded_terms(value: Any, path: str = "state") -> list[tuple[str, Any]]:
     """Every ``UndecodedTerm`` reachable from ``value``, with the path to it.
 
     Walks dataclass fields, ``__slots__`` and ``__dict__`` attributes, mappings
-    (keys and values) and sequences; bytes, strings and numbers are leaves.
+    (keys and values; any ``Mapping``, so the ``MappingProxyType`` maps the
+    ledger state holds are walked too) and sequences and sets; bytes, strings
+    and numbers are leaves.
     """
     from vibe.cardano.ledger.core.state_codec import UndecodedTerm
 
@@ -122,10 +132,10 @@ def undecoded_terms(value: Any, path: str = "state") -> list[tuple[str, Any]]:
             found.append((p, x))
         elif is_dataclass(x) and not isinstance(x, type):
             stack.extend((f"{p}.{f.name}", getattr(x, f.name)) for f in fields(x))
-        elif isinstance(x, dict):
+        elif isinstance(x, Mapping):
             for k, v in x.items():
                 stack.extend(((f"{p}[key]", k), (f"{p}[{k!r}]", v)))
-        elif isinstance(x, (list, tuple, set, frozenset)):
+        elif isinstance(x, (Sequence, Set)):
             stack.extend((f"{p}[{i}]", v) for i, v in enumerate(x))
         elif not isinstance(x, type):
             slots = [s for c in type(x).__mro__ for s in _slots(c)]
