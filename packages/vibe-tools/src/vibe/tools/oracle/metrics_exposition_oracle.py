@@ -18,7 +18,7 @@ What it exercises, in cardano-node 11.2.4 (git rev ``20629111``): the
 (``Cardano/Node/Tracing/API.hs:174-198``), the resource tracer and its
 frequency (``API.hs:107-109``, ``Tracers/Resources.hs:19-37``) and the metrics
 prefix default (``Tracing/DefaultTraceConfig.hs:14``). The name rendering and
-the backend string parse are trace-dispatcher's (2.13.0 in 11.2.4, from CHaP;
+the backend string parse are trace-dispatcher's (2.13.4 in 11.2.4, from CHaP;
 the last copy in the cardano-node tree, 2.11.1 at commit ``9d33717d``, is
 ``src/Cardano/Logging/Prometheus/Exposition.hs:32-98`` and
 ``src/Cardano/Logging/Types.hs``, ``parsePrometheusString``). The goldens are
@@ -37,6 +37,7 @@ exposition from it.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import shutil
@@ -94,6 +95,14 @@ class Case:
     ``(namespace, backend string)`` to another namespace's backends.
     ``scrape_port`` scrapes that port instead of the case's own: such cases run
     one at a time, after the others.
+
+    ``edits`` are applied, in order, to the tracing object after all of the
+    above: ``("move", a, b)`` renames key ``a`` to ``b``; ``("set", k, v)`` and
+    ``("pop", k, None)`` set and remove a key; ``("copy", a, b)`` puts a deep
+    copy of ``a``'s value under ``b``; ``("add_backend", k, s)`` appends the
+    backend string ``s`` (``{port}`` replaced) to the root backends of the
+    options under ``k``. They write trace-dispatcher 2.13's newer keys
+    (``Options``, ``MetricsPrefix``, ...) that the legacy-key fields do not.
     """
 
     dialect: str = "envelope"
@@ -106,9 +115,14 @@ class Case:
     no_trace_options: bool = False
     ns_backend: tuple[str, str] | None = None
     scrape_port: int | None = None
+    edits: tuple[tuple[str, str, Any], ...] = ()
 
 
 ABSENT: Any = _ABSENT
+
+_TO_OPTIONS = ("move", "TraceOptions", "Options")
+_COPY_OPTIONS = ("copy", "TraceOptions", "Options")
+_OPTIONS_BACKEND = ("add_backend", "Options", "PrometheusSimple suffix 127.0.0.1 {port}")
 
 CASES: dict[str, Case] = {
     "envelope-suffix": Case(),
@@ -136,6 +150,99 @@ CASES: dict[str, Case] = {
     "legacy-no-trace-options": Case(
         dialect="legacy", backend=None, no_tracing=True, scrape_port=12798
     ),
+    # trace-dispatcher 2.13's newer keys. 11.2.4 reads either the legacy set
+    # (TraceOptions, TraceOptionMetricsPrefix, ...) or, when that fails, the
+    # newer one (Options, MetricsPrefix, ...); never a mix of the two.
+    "legacy-options": Case(
+        dialect="legacy", prefix=ABSENT, edits=(_TO_OPTIONS, ("set", "MetricsPrefix", "vibe.new."))
+    ),
+    "envelope-options": Case(
+        prefix=ABSENT, edits=(_TO_OPTIONS, ("set", "MetricsPrefix", "vibe.new."))
+    ),
+    "legacy-options-legacy-prefix": Case(
+        dialect="legacy", prefix="vibe.old.", edits=(_TO_OPTIONS,)
+    ),
+    "envelope-options-legacy-prefix": Case(prefix="vibe.old.", edits=(_TO_OPTIONS,)),
+    "legacy-trace-options-new-prefix": Case(
+        dialect="legacy", prefix=ABSENT, edits=(("set", "MetricsPrefix", "vibe.new."),)
+    ),
+    "envelope-trace-options-new-prefix": Case(
+        prefix=ABSENT, edits=(("set", "MetricsPrefix", "vibe.new."),)
+    ),
+    "legacy-options-legacy-frequency-0": Case(dialect="legacy", frequency=0, edits=(_TO_OPTIONS,)),
+    "envelope-options-legacy-frequency-0": Case(frequency=0, edits=(_TO_OPTIONS,)),
+    "legacy-options-resource-frequency-0": Case(
+        dialect="legacy",
+        frequency=ABSENT,
+        edits=(_TO_OPTIONS, ("set", "ResourceFrequency", 0)),
+    ),
+    "legacy-both-trace-options-win": Case(
+        dialect="legacy", backend=None, edits=(_COPY_OPTIONS, _OPTIONS_BACKEND)
+    ),
+    "envelope-both-trace-options-win": Case(backend=None, edits=(_COPY_OPTIONS, _OPTIONS_BACKEND)),
+    "legacy-both-invalid-trace-options": Case(
+        dialect="legacy",
+        backend=None,
+        edits=(
+            _COPY_OPTIONS,
+            _OPTIONS_BACKEND,
+            ("add_backend", "TraceOptions", "PrometheusSimple 0"),
+        ),
+    ),
+    "legacy-both-legacy-frequency-string": Case(
+        dialect="legacy", backend=None, frequency="1000", edits=(_COPY_OPTIONS, _OPTIONS_BACKEND)
+    ),
+    "legacy-both-trace-options-not-object": Case(
+        dialect="legacy",
+        backend=None,
+        edits=(_COPY_OPTIONS, _OPTIONS_BACKEND, ("set", "TraceOptions", 5)),
+    ),
+    "legacy-both-options-not-object": Case(dialect="legacy", edits=(("set", "Options", 5),)),
+    "legacy-both-ledger-frequency-string": Case(
+        dialect="legacy",
+        backend=None,
+        edits=(
+            _COPY_OPTIONS,
+            _OPTIONS_BACKEND,
+            ("set", "TraceOptionLedgerMetricsFrequency", "x"),
+        ),
+    ),
+    "legacy-options-invalid-port": Case(
+        dialect="legacy", backend="PrometheusSimple 0", edits=(_TO_OPTIONS,)
+    ),
+    "legacy-options-not-object": Case(
+        dialect="legacy",
+        backend=None,
+        edits=(("pop", "TraceOptions", None), ("set", "Options", 5)),
+    ),
+    "legacy-options-prefix-not-text": Case(
+        dialect="legacy", edits=(_TO_OPTIONS, ("set", "MetricsPrefix", 5))
+    ),
+    "legacy-trace-options-new-prefix-not-text": Case(
+        dialect="legacy", edits=(("set", "MetricsPrefix", 5),)
+    ),
+    "legacy-options-forwarder-string": Case(
+        dialect="legacy", edits=(_TO_OPTIONS, ("set", "Forwarder", "x"))
+    ),
+    "legacy-options-prometheus-run-object": Case(
+        dialect="legacy", edits=(_TO_OPTIONS, ("set", "PrometheusSimpleRun", {}))
+    ),
+    "legacy-options-prometheus-run-null": Case(
+        dialect="legacy", edits=(_TO_OPTIONS, ("set", "PrometheusSimpleRun", None))
+    ),
+    "legacy-options-prometheus-run-bool": Case(
+        dialect="legacy", edits=(_TO_OPTIONS, ("set", "PrometheusSimpleRun", True))
+    ),
+    "legacy-forwarder-string": Case(
+        dialect="legacy", edits=(("set", "TraceOptionForwarder", "x"),)
+    ),
+    "legacy-prometheus-run-string": Case(
+        dialect="legacy", edits=(("set", "TracePrometheusSimpleRun", "x"),)
+    ),
+    "legacy-ledger-frequency-string": Case(
+        dialect="legacy", edits=(("set", "TraceOptionLedgerMetricsFrequency", "x"),)
+    ),
+    "legacy-node-name-number": Case(dialect="legacy", edits=(("set", "TraceOptionNodeName", 5),)),
 }
 """Every case, by name; case ``i`` (in this order) uses port ``PORT_BASE + i``."""
 
@@ -186,6 +293,19 @@ def case_config(case: Case, port: int) -> dict[str, Any]:
             tracing.pop(key, None)
         elif value is not None:
             tracing[key] = value
+    for op, key, arg in case.edits:
+        if op == "move":
+            tracing[arg] = tracing.pop(key)
+        elif op == "set":
+            tracing[key] = copy.deepcopy(arg)
+        elif op == "pop":
+            tracing.pop(key, None)
+        elif op == "copy":
+            tracing[arg] = copy.deepcopy(tracing[key])
+        elif op == "add_backend":
+            tracing[key][""]["backends"].append(arg.format(port=port))
+        else:
+            raise ValueError(f"unknown edit {op!r}")
     return cfg
 
 

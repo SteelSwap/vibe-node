@@ -17,7 +17,7 @@ Every expectation comes from the Haskell sources or from the 11.2.4 binary, cite
   ``src/Cardano/Logging/Resources/Types.hs`` (``asMetrics``, ``Mem.resident``,
   line 130) and ``test/trace-resources-test.hs`` (``traceIt`` 40-48);
 * ``TD/<path>`` = trace-dispatcher 2.11.1, the last copy in the cardano-node
-  tree (commit ``9d33717d``; 11.2.4 builds 2.13.0 from CHaP, not vendored):
+  tree (commit ``9d33717d``; 11.2.4 builds 2.13.4 from CHaP, not vendored):
   ``src/Cardano/Logging/Types.hs`` (``parsePrometheusString``, 405-423),
   ``src/Cardano/Logging/Prometheus/Exposition.hs`` (names, 41-98),
   ``src/Cardano/Logging/Tracer/EKG.hs`` (store names, 60-78);
@@ -499,6 +499,57 @@ def test_aeson_refusals(value: Any) -> None:
         trace_config_from_value(value)
 
 
+def test_the_newer_keys_are_read_only_when_the_legacy_keys_fail() -> None:
+    """GOLDEN ``legacy-options``, ``*-options-legacy-*``, ``legacy-both-*``: trace-dispatcher
+    2.13.4 reads ``Options``/``MetricsPrefix`` (cardano-testnet Testnet/Defaults.hs:368-377)
+    only when the legacy-key parse fails, and never mixes the two key sets.
+    """
+    opts = {"": {"backends": ["EKGBackend", "PrometheusSimple 5"]}}
+    ps = PrometheusSimple(False, None, 5)
+    newer = {
+        "Options": opts,
+        "MetricsPrefix": "new.",
+        "TraceOptionMetricsPrefix": "old.",
+        "TraceOptionResourceFrequency": 0,
+    }
+    assert trace_config_from_value(newer) == TraceConfig(ps, "new.", None)
+    del newer["MetricsPrefix"]
+    assert trace_config_from_value(newer) == TraceConfig(ps, DEFAULT_METRICS_PREFIX, None)
+    envelope = {"Configuration": {"HermodTracing": {"Options": opts, "MetricsPrefix": "new."}}}
+    assert trace_config_from_value(envelope) == TraceConfig(ps, "new.", None)
+    # TraceOptions parses: Options is not looked at, even when it is not an object.
+    both = {"TraceOptions": {"": {"backends": []}}, "Options": opts, "MetricsPrefix": 5}
+    assert trace_config_from_value(both).prometheus_simple is None
+    # A legacy key that does not parse falls back to the newer keys.
+    for bad in (
+        {"TraceOptionNodeName": 5},
+        {"TraceOptionLedgerMetricsFrequency": "x"},
+        {"TraceOptionForwarder": "x"},
+        {"TracePrometheusSimpleRun": "x"},
+        {"TraceOptionResourceFrequency": "1000"},
+        {"TraceOptions": 5},
+    ):
+        value = {"TraceOptions": {"": {"backends": []}}, "Options": opts} | bad
+        assert trace_config_from_value(value).prometheus_simple == ps, bad
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"Options": 5},
+        {"Options": {}, "MetricsPrefix": 5},
+        {"Options": {}, "Forwarder": "x"},
+        {"Options": {}, "PrometheusSimpleRun": True},
+        {"Options": {"": {"backends": ["PrometheusSimple 0"]}}},
+        {"TraceOptions": {}, "TraceOptionNodeName": 5},
+    ],
+)
+def test_newer_key_refusals_report_the_newer_parse(value: Any) -> None:
+    """GOLDEN ``legacy-options-*`` refusals: 11.2.4 reports the newer parse's error."""
+    with pytest.raises(TraceConfigError, match="Options|MetricsPrefix|Forwarder|PrometheusSimple"):
+        trace_config_from_value(value)
+
+
 oracle = pytest.importorskip("vibe.tools.oracle.metrics_exposition_oracle")
 
 
@@ -509,7 +560,7 @@ def _golden() -> dict[str, Any]:
 
 
 VIBE_ACCEPTS = {"envelope-unknown-backend"}
-"""Cases 11.2.4 refuses and vibe runs: trace-dispatcher 2.13.0's backend list is
+"""Cases 11.2.4 refuses and vibe runs: trace-dispatcher 2.13.4's backend list is
 not vendored, so vibe refuses no backend string it does not know (trace_config
 module docstring; gap entry "Observability — tracing")."""
 

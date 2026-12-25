@@ -19,7 +19,8 @@ Haskell sources. The node at the cardano-node pin ``20629111``:
 (``defaultCardanoConfig``, the prefix ``cardano.node.metrics.``) and
 ``Configuration/CardanoConfigResolve.hs:149-163,196-214`` (an envelope's
 tracing settings are its ``Configuration.HermodTracing`` object, resolved by
-cardano-config). trace-dispatcher is 2.13.0 in 11.2.4, from CHaP, and is not
+cardano-config). trace-dispatcher is 2.13.4 in 11.2.4 (``^>= 2.13.0`` in
+cardano-node.cabal:182; the freeze in infra/ledger-oracle), from CHaP, and is not
 vendored; the last copy in the cardano-node tree is 2.11.1, at commit
 ``9d33717d`` (``git show 9d33717d:trace-dispatcher/<path>``):
 ``src/Cardano/Logging/ConfigurationParser.hs:30-153``
@@ -40,12 +41,25 @@ Where 11.2.4's behaviour differs from that 2.11.1 source, the behaviour wins;
   with no ``TraceOptions``;
 * an invalid ``PrometheusSimple`` string in any namespace, an unknown backend
   string, or a ``TraceOptionResourceFrequency`` that is not a number, refuse
-  the configuration.
+  the configuration;
+* trace-dispatcher 2.13 reads two formats of the same settings, in both
+  dialects: the legacy keys (``TraceOptions``, ``TraceOptionMetricsPrefix``,
+  ``TraceOptionResourceFrequency``, ``TraceOptionLedgerMetricsFrequency``,
+  ``TraceOptionNodeName``, ``TraceOptionForwarder``,
+  ``TracePrometheusSimpleRun``) and, only when the legacy-key parse fails, the
+  newer keys it renders (``Options``, ``MetricsPrefix``, ``Forwarder``,
+  ``PrometheusSimpleRun``; cardano-testnet ``Testnet/Defaults.hs:368-377``).
+  The two never mix: with ``Options`` the ``TraceOption*`` keys are not read,
+  and no newer key sets the resource frequency, so it is the default; with a
+  ``TraceOptions`` that parses, ``Options`` is not looked at. When both fail,
+  the newer parse's error is reported (``key "Options" not found``).
 
 Not ported (gap entry "Observability — tracing", docs/specs/gap-analysis.md):
 severities, detail levels, frequency limiters and the other backends.
 vibe-node does not refuse an unknown backend string, because trace-dispatcher
-2.13.0's list of backends is not vendored.
+2.13's list of backends is not vendored. Of the forwarder and
+``PrometheusSimpleRun`` settings, only their being objects is checked, not
+their fields.
 """
 
 from __future__ import annotations
@@ -187,39 +201,112 @@ def _maybe_text(obj: dict[str, Any], key: str) -> str | None:
     return v
 
 
-def _parse_representation(obj: Any) -> tuple[bool, TraceConfig]:
-    """``parseRepresentation`` (ConfigurationParser.hs:122-153) of a decoded object.
+def _maybe_object(obj: dict[str, Any], key: str) -> None:
+    """``obj .:? key`` at a record type: absent or null is Nothing, else it must be an object.
 
-    ``TraceOptions`` is required (``.:``) and must map namespaces to objects;
-    every ``backends`` list is parsed. Returns whether the options map is
+    The record's own fields are not checked (module docstring).
+    """
+    v = obj.get(key)
+    if v is not None and not isinstance(v, dict):
+        raise TraceConfigError(f"{key}: expected Object")
+
+
+@dataclass(frozen=True, slots=True)
+class _KeySet:
+    """The top-level keys of one of the two configuration formats trace-dispatcher reads."""
+
+    options: str
+    metrics_prefix: str
+    resource_frequency: str | None
+    ints: tuple[str, ...]
+    texts: tuple[str, ...]
+    objects: tuple[str, ...]
+
+
+_LEGACY_KEYS = _KeySet(
+    options="TraceOptions",
+    metrics_prefix="TraceOptionMetricsPrefix",
+    resource_frequency="TraceOptionResourceFrequency",
+    ints=("TraceOptionLedgerMetricsFrequency",),
+    texts=("TraceOptionNodeName",),
+    objects=("TraceOptionForwarder", "TracePrometheusSimpleRun"),
+)
+"""ConfigurationParser.hs:42-51 at 2.11.1, plus ``TracePrometheusSimpleRun``
+(``tcPrometheusSimpleRun``, API.hs:180), as measured on 11.2.4."""
+
+_NEW_KEYS = _KeySet(
+    options="Options",
+    metrics_prefix="MetricsPrefix",
+    resource_frequency=None,
+    ints=(),
+    texts=(),
+    objects=("Forwarder", "PrometheusSimpleRun"),
+)
+"""trace-dispatcher 2.13's newer keys (the ones its ``ToJSON`` renders,
+cardano-testnet ``Testnet/Defaults.hs:368-377``), as measured on 11.2.4: no key
+of this format sets the resource frequency."""
+
+
+def _parse_keys(obj: dict[str, Any], keys: _KeySet) -> tuple[bool, TraceConfig]:
+    """One format's ``ConfigRepresentation`` parse of a decoded object.
+
+    The options key is required (``.:``) and must map namespaces to objects;
+    every ``backends`` list is parsed. The other keys are optional (``.:?``)
+    and refuse a value of the wrong type. Returns whether the options map is
     non-empty (``readConfigurationWithDefault``'s test, :112) and the config.
     """
-    if not isinstance(obj, dict):
-        raise TraceConfigError("parsing ConfigRepresentation failed, expected Object")
-    options = obj.get("TraceOptions")
-    if "TraceOptions" not in obj:
-        raise TraceConfigError('key "TraceOptions" not found')
+    if keys.options not in obj:
+        raise TraceConfigError(f'key "{keys.options}" not found')
+    options = obj[keys.options]
     if not isinstance(options, dict):
-        raise TraceConfigError("TraceOptions: expected Object")
+        raise TraceConfigError(f"{keys.options}: expected Object")
     root: PrometheusSimple | None = None
     for ns, rep in options.items():
         if not isinstance(rep, dict):
-            raise TraceConfigError(f"TraceOptions.{ns}: expected Object")
+            raise TraceConfigError(f"{keys.options}.{ns}: expected Object")
         backends = rep.get("backends")
         if backends is None:
             continue
         if not isinstance(backends, list):
-            raise TraceConfigError(f"TraceOptions.{ns}.backends: expected Array")
+            raise TraceConfigError(f"{keys.options}.{ns}.backends: expected Array")
         for b in backends:
             ps = _backend(b)
             # API.hs:189-195: the root namespace's first PrometheusSimple backend.
             if ns == "" and root is None and ps is not None:
                 root = ps
+    for key in keys.ints:
+        _maybe_int(obj, key)
+    for key in keys.texts:
+        _maybe_text(obj, key)
+    for key in keys.objects:
+        _maybe_object(obj, key)
+    frequency = None
+    if keys.resource_frequency is not None:
+        frequency = _maybe_int(obj, keys.resource_frequency)
     return bool(options), TraceConfig(
         prometheus_simple=root,
-        metrics_prefix=_maybe_text(obj, "TraceOptionMetricsPrefix"),
-        resource_frequency=_maybe_int(obj, "TraceOptionResourceFrequency"),
+        metrics_prefix=_maybe_text(obj, keys.metrics_prefix),
+        resource_frequency=frequency,
     )
+
+
+def _parse_representation(obj: Any) -> tuple[bool, TraceConfig]:
+    """``ConfigRepresentation``'s ``parseJSON`` as 11.2.4 runs it: the legacy keys, else the newer.
+
+    The whole legacy-key parse is tried first; only when it fails is the
+    newer-key parse tried, and its failure is the one reported (an Aeson
+    ``<|>`` of the two record parses). So a file with both ``TraceOptions`` and
+    ``Options`` uses ``TraceOptions`` and the other ``TraceOption*`` keys, unless
+    one of those does not parse, and the keys of the two formats never mix
+    (GOLDEN ``legacy-both-*``, ``*-options-legacy-*``,
+    ``*-trace-options-new-prefix``).
+    """
+    if not isinstance(obj, dict):
+        raise TraceConfigError("parsing ConfigRepresentation failed, expected Object")
+    try:
+        return _parse_keys(obj, _LEGACY_KEYS)
+    except TraceConfigError:
+        return _parse_keys(obj, _NEW_KEYS)
 
 
 def trace_config_from_value(value: Any) -> TraceConfig:

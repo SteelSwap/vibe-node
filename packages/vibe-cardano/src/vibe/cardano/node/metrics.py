@@ -16,7 +16,7 @@ drops that suffix under ``nosuffix`` and turns ``.``, ``-`` and space into
 (``Prometheus/Exposition.hs:41-53``), so ``cardano_node_metrics_Mem_resident_int``
 with the official prefix. A sample is ``# TYPE <name> gauge`` then
 ``<name> <decimal>``, with no ``# HELP`` line, and the body ends with
-``# EOF`` (Exposition.hs:60-98). trace-dispatcher is 2.13.0 in 11.2.4 and not
+``# EOF`` (Exposition.hs:60-98). trace-dispatcher is 2.13.4 in 11.2.4 and not
 vendored; those citations are 2.11.1, the last copy in the cardano-node tree
 (``git show 9d33717d:trace-dispatcher/src/Cardano/Logging/<path>``), and the
 lines and headers are checked against what the 11.2.4 binary served

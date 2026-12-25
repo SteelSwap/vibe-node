@@ -245,6 +245,366 @@
    "lines": [
     "cardano-node: Aeson exception:"
    ]
+  },
+  "legacy-options": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE vibe_new_Mem_resident_int gauge",
+    "vibe_new_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "envelope-options": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE vibe_new_Mem_resident_int gauge",
+    "vibe_new_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "legacy-options-legacy-prefix": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "envelope-options-legacy-prefix": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE Mem_resident_int gauge",
+    "Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "legacy-trace-options-new-prefix": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "envelope-trace-options-new-prefix": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE Mem_resident_int gauge",
+    "Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "legacy-options-legacy-frequency-0": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "envelope-options-legacy-frequency-0": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE Mem_resident_int gauge",
+    "Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "legacy-options-resource-frequency-0": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "legacy-both-trace-options-win": {
+   "node": "running",
+   "listening": false
+  },
+  "envelope-both-trace-options-win": {
+   "node": "running",
+   "listening": false
+  },
+  "legacy-both-invalid-trace-options": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "legacy-both-legacy-frequency-string": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "legacy-both-trace-options-not-object": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "legacy-both-options-not-object": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "legacy-both-ledger-frequency-string": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "legacy-options-invalid-port": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  },
+  "legacy-options-not-object": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  },
+  "legacy-options-prefix-not-text": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  },
+  "legacy-trace-options-new-prefix-not-text": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "legacy-options-forwarder-string": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  },
+  "legacy-options-prometheus-run-object": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "legacy-options-prometheus-run-null": {
+   "node": "running",
+   "listening": true,
+   "metrics": {
+    "status": "HTTP/1.1 200 OK",
+    "content_type": "text/plain;version=0.0.4;charset=utf-8"
+   },
+   "health": {
+    "status": "HTTP/1.1 404",
+    "content_type": "text/plain;charset=utf-8"
+   },
+   "resident": [
+    "# TYPE cardano_node_metrics_Mem_resident_int gauge",
+    "cardano_node_metrics_Mem_resident_int <n>"
+   ],
+   "eof": true
+  },
+  "legacy-options-prometheus-run-bool": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  },
+  "legacy-forwarder-string": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  },
+  "legacy-prometheus-run-string": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  },
+  "legacy-ledger-frequency-string": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
+  },
+  "legacy-node-name-number": {
+   "node": 1,
+   "listening": false,
+   "lines": [
+    "cardano-node: Aeson exception:"
+   ]
   }
  }
 }
