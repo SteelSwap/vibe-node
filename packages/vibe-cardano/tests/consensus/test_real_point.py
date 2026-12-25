@@ -36,8 +36,9 @@ ops (``infra/ledger-oracle/src/LedgerOracle/RealPoint.hs``): Haskell's bytes
 for ``encodeRealPoint`` and ``encodeWithOrigin`` of it, its verdict and the
 bytes it read for ``decodeRealPoint``, and for the LedgerDB snapshot envelope
 (``decodeLBackwardsCompatible``, whose old format reads the tip with
-``decodeWithOrigin (decodeRealPoint decodeHash)``). No pinned image carries
-those ops yet, so those tests skip until the oracle is re-pinned.
+``decodeWithOrigin (decodeRealPoint decodeHash)``). The ops are in the pinned
+e4 image; the table is not recorded yet (held off until the next S3a PR), so
+those tests skip.
 """
 
 from __future__ import annotations
@@ -380,8 +381,9 @@ def test_cbor_round_trip(slot, h):
 ORACLE_VECTORS = Path(__file__).parent / "golden/real_point.oracle.jsonl"
 ORACLE_PENDING = (
     "VNODE-637: RealPoint oracle vectors not frozen: the ledger oracle's encode_real_point, "
-    "decode_real_point and decode_snapshot_envelope ops (LedgerOracle.RealPoint) need a new "
-    "pinned image; then run python -m vibe.tools.oracle.real_point_vectors"
+    "decode_real_point and decode_snapshot_envelope ops (LedgerOracle.RealPoint) are in the "
+    "pinned e4 image; python -m vibe.tools.oracle.real_point_vectors is held off until the "
+    "next S3a PR"
 )
 ORACLE_ROWS: list[dict[str, Any]] = (
     [json.loads(line) for line in ORACLE_VECTORS.read_text().splitlines()]

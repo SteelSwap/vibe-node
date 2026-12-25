@@ -44,8 +44,9 @@ pytestmark = [pytest.mark.serialization, pytest.mark.golden]
 
 GOLDEN = Path(__file__).parent / "golden" / "term_ord.oracle.jsonl"
 PENDING = (
-    "the pinned ledger-oracle image has no map_term/set_term decode_primitive "
-    "decoders yet (infra/ledger-oracle LedgerOracle.Primitive, VNODE-624)"
+    "VNODE-624: term_ord oracle table not recorded: the map_term/set_term decode_primitive "
+    "decoders are in the pinned e4 ledger-oracle image, and the table is held off "
+    "(docs/development/milestones.md, held off, S0/S4)"
 )
 
 
