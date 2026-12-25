@@ -63,6 +63,12 @@ SKIP_PARTS = {".venv", "vendor", "node_modules", "__pycache__", "site"}
 #: Modules the facade owns as a whole: nothing in vibe imports them directly.
 OWNED_MODULES = ("uplc.data_codec", "uplc.ledger_api")
 
+#: The LedgerDB state-machine test block's payload, not the ledger's Tx.
+_LEDGER_DB_TEST_TX = (
+    "the LedgerDB state-machine test block's Tx {consumed, produced} "
+    "(storage-test Test/Ouroboros/Storage/LedgerDB/StateMachine/TestBlock.hs:74-79)"
+)
+
 #: Known imports of a facade *name* from another package, each with its reason.
 #: Keys are (repo-relative path, module, name).
 ALLOWED: dict[tuple[str, str, str], str] = {
@@ -71,6 +77,16 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "vibe.cardano.ledger.eras.byron.chain.common",
         "Address",
     ): "Byron's Cardano.Chain.Common.Address (CC/Address.hs:141-147), not the Shelley-based Addr",
+    (
+        "packages/vibe-cardano/tests/storage/ledger_db_v2/test_v2_forker.py",
+        "vibe.cardano.testing.ledger_db_test_block",
+        "Tx",
+    ): _LEDGER_DB_TEST_TX,
+    (
+        "tests/conformance/storage/test_ledger_db_v2_haskell_traces.py",
+        "vibe.cardano.testing.ledger_db_test_block",
+        "Tx",
+    ): _LEDGER_DB_TEST_TX,
 }
 
 #: Definitions that share a facade name but are a different Haskell type, each with its
@@ -148,6 +164,10 @@ ALLOWED_DEFINITIONS: dict[tuple[str, str], str] = {
         "packages/vibe-cardano/tests/network/test_txsubmission_inbound.py",
         "Tx",
     ): "the tx-submission test protocol's Tx txid (Test/Ouroboros/Network/TxSubmission/Types.hs:76-93)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/testing/ledger_db_test_block.py",
+        "Tx",
+    ): _LEDGER_DB_TEST_TX,
 }
 
 # --- the pycardano legacy allowlist (the one place to edit) ---------------------------

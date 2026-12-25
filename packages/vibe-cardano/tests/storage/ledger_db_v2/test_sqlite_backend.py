@@ -48,8 +48,7 @@ from typing import Any
 import pytest
 
 from vibe.cardano.ledger.core.coin import CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.credential import key_hash_obj
 from vibe.cardano.ledger.state_store import FILE_NAME, StateStore
 from vibe.cardano.ledger.state_store.rows import INSTANT_STAKE, cred_key
 from vibe.cardano.ledger.state_store.store import _StoreLock
@@ -194,7 +193,7 @@ def test_crash_points_cover_every_write_of_a_commit(harness):
 
 
 def _cred(i: int) -> Any:
-    return KeyHashObj(KeyHash(bytes([i]) * 28))
+    return key_hash_obj(bytes([i]) * 28)
 
 
 def _durable_instant_stake(path: Path) -> dict[bytes, int]:
