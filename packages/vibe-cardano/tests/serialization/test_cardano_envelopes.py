@@ -294,7 +294,7 @@ ERA_HEADER_PARAMS = [
         else pytest.mark.xfail(
             strict=True,
             raises=NotImplementedError,
-            reason="no Byron (m7.2.13) header decoder is registered yet",
+            reason="no Byron header decoder is registered yet (m7.2.13a, VNODE-664)",
         ),
     )
     for r in ERA_HEADER_ROWS

@@ -91,14 +91,17 @@ commit = "4493962e3f79e2b0b0024fd055cc308c6fcc729f"
 packages = { "typed-protocols/typed-protocols.cabal" = "1.2.2.0" }
 note = "Read-only reference for the protocol drivers (Network.TypedProtocol.Peer, .Driver, .Codec). The 11.2.4 freeze has typed-protocols ==1.2.2.0 from Hackage (index-state 2026-09-29), not CHaP. No release tag: this is the commit that sets 1.2.2.0, and its typed-protocols/ tree matches the Hackage 1.2.2.0 sdist (which adds a README and leaves out stateful/Network/TypedProtocol.hs)."
 
-# Not Haskell sources; kept as they are.
+# Not Haskell sources. An entry with a commit has its gitlink and .gitmodules URL
+# checked too (test_unpinned_commit_matches_gitlink).
 [[unpinned]]
 path = "vendor/libsodium-iog"
 reason = "IOG libsodium fork used to build the VRF extension."
 
 [[unpinned]]
 path = "vendor/uplc"
-reason = "Python UPLC evaluator (path dependency); removed by m7.5.10."
+repo = "https://github.com/theeldermillenial/uplc.git"
+commit = "b683ab15d7b7c5d1dd07677f13d4904dc2bd5d8a"
+reason = "Elder's uplc fork, the Python Plutus evaluator (an editable path dependency in pyproject.toml; vibe reaches it only through vibe.cardano.core_types). Not a Haskell source, so it has no .cabal check; the commit is the fork's master at the uplc#18 merge (module 5.7b, PR #256), which holds uplc#14, #15, #16 and #17. Tracks the fork's master: the next repin also picks up uplc#21. The fork stays (decision B5); m7.5.10 no longer removes it."
 
 [[unpinned]]
 path = "vendor/pycardano"

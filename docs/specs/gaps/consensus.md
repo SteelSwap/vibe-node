@@ -1400,7 +1400,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** none for a node started from a Conway Mithril snapshot. Syncing Byron from genesis needs the Byron block (m7.4.27). No live call site validates headers with this code before the ChainDB cutover.
 
-**Status:** Byron EBB paths kept (DEFER-LOW). Which part of M7.3.8 covers what: 3.8a the generic `HeaderValidation` and the HFC header instances; 3.8b (VNODE-645) the Praos envelope checks, the per-era hook and `verifyHeaderIntegrity`; 3.8c (VNODE-646) `blockMatchesHeader` and `verifyBlockIntegrity`, after the body hash of M7.1.12.
+**Status:** Byron EBB paths kept (DEFER-LOW, m7.4.27, VNODE-584). Which part of M7.3.8 covers what: 3.8a the generic `HeaderValidation` and the HFC header instances; 3.8b (VNODE-645) the Praos envelope checks, the per-era hook and `verifyHeaderIntegrity`; 3.8c (VNODE-646, In Progress) `blockMatchesHeader` and `verifyBlockIntegrity`, after the body hash of M7.1.12a (VNODE-679).
 
 **Discovered during:** M7.3.8a (VNODE-570)
 
@@ -1420,7 +1420,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** a node whose ledger reaches a protocol version above its max rejects every following header until the operator upgrades, as Haskell does. Haskell-computed verdicts for crafted limits and versions are the ledger oracle's `envelope_checks` op (`infra/ledger-oracle/src/LedgerOracle/Envelope.hs`), which waits in the oracle image queue; until it runs, the crafted cases are supporting evidence, and the Haskell-adopted ImmutableDB chain passing the whole `validateEnvelope` is the direct evidence. Devnet verification (crafted oversize headers against a live 11.2.4 node) is pending.
 
-**Status:** ported (M7.3.8b, VNODE-645). Oracle verdicts and devnet check pending.
+**Status:** ported (M7.3.8b, VNODE-645). Oracle verdicts and devnet check pending. The oracle ops (`envelope_checks`, `verify_header_integrity`) are written but not in a pinned ledger-oracle image, so `tests/conformance/consensus/test_envelope_oracle.py` skips. No card owns the image rebuild yet (see the S3 "Held for later" table).
 
 **Discovered during:** M7.3.8b (VNODE-645)
 
@@ -1440,7 +1440,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** off-by-one slots at exact sub-slot boundaries on fractional-slot devnets, which can misplace a forge or a future-block check by one slot. Mainnet's 1 s slots are exact. Module 3.17 reroutes conversions through the HFC summary and deletes `slot_arithmetic.py`; it should use exact (fixed-point or `Fraction`) time.
 
-**Status:** kept, documented here, until part 3.17b. Part 3.17a (VNODE-650) added the exact replacement: `blockchain_time.hard_fork_blockchain_time` and `in_future_check.real_header_in_future_check` compute with `Fraction` time over the HFC `Summary` and are checked against Haskell's `wallclockToSlot`/`slotToWallclock` answers, including 0.1 s devnet slots (0.3 s is slot 3). Part 3.17b replaces `SlotClock` with them and deletes `slot_arithmetic.py`, which closes this entry.
+**Status:** kept, documented here, until part 3.17b. Part 3.17a (VNODE-650) added the exact replacement: `blockchain_time.hard_fork_blockchain_time` and `in_future_check.real_header_in_future_check` compute with `Fraction` time over the HFC `Summary` and are checked against Haskell's `wallclockToSlot`/`slotToWallclock` answers, including 0.1 s devnet slots (0.3 s is slot 3). Part 3.17b (VNODE-684, Backlog until M7.3.14 and M7.3.16 merge) replaces `SlotClock` with them and deletes `slot_arithmetic.py`, which closes this entry.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
@@ -1520,7 +1520,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** selection only, so no new rejection before checkpoint C2. The bridge goes when ChainSel moves to typed headers (decision of 2026-12-23: its deletion folds into modules 3.14 and 6.9), which should also take the initial selection through `prefer_candidate_select_view` and add an HFC cross-era vector.
 
-**Status:** interim, until modules 3.14 and 6.9.
+**Status:** interim, until part 3.14b (no card yet; the work stays on VNODE-523) and module 6.9 (VNODE-566).
 
 **Discovered during:** M7.3.5 (VNODE-554)
 
@@ -1540,7 +1540,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** none for a node started from a Conway Mithril snapshot, which only ever asks the Conway question. Replaying pre-Conway history with protocol-version triggers (mainnet and preprod from genesis) stops with a typed error instead of guessing an era boundary. The projection reads the same parameters Haskell reads from a term the snapshot load already accepted, but it does not re-validate the skipped fields.
 
-**Status:** kept until m7.4.3 types the gov state in the `NewEpochState` codec and the ledger ports `ShelleyGovState` (then the projection in `ledger_state._gov_state_pparams` goes away). The same projection feeds the ledger view (`getPParams`, `mkBabbageForecast`): see the m7.3.11a entry below.
+**Status:** kept until m7.4.3 (VNODE-491) types the gov state in the `NewEpochState` codec and the ledger ports `ShelleyGovState` (then the projection in `ledger_state._gov_state_pparams` goes away). The same projection feeds the ledger view (`getPParams`, `mkBabbageForecast`): see the m7.3.11a entry below.
 
 **Evidence (preview, run 2026-12-23):** a preview relay snapshot at slot 131397079, written after cardano-node 10.7 (`meta`: backend `utxohd-mem`, `tablesCodecVersion` 1; `state` 50,420,608 bytes, SHA-256 `84ae9b59…9f5529`; `tables` 673,564,115 bytes). The pinned ledger oracle (`sha256:e3949e62817bb893123dc6d908d567ddceb18f27827cf80e5bf0f7bfe4f5d9ae`, cardano-node 11.2.4 code) loaded it twice with the preview `config.json`: once with the real `tables` (V2 `loadSnapshot`, which checks `crcOfConcat` of the two files against `meta`, ouroboros-consensus 5.5.0.0 `Storage/LedgerDB/V2/InMemory.hs:231-275`), once with the `state` alone beside an empty table (the `hfc_summary_vectors --preview-state` layout). vibe decoded the same `state` through `serialise_disk.decode_disk_ledger_state_from` and `decode_disk_chain_dep_state_from` and computed `encode_interpreter(mk_interpreter(hard_fork_summary(cfg, st)))` with the `HardForkLedgerConfig` built from the same file. Every field agrees:
 
@@ -1576,7 +1576,7 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Implications:** none for a Conway chain. Syncing from genesis through Byron needs the Byron ledger (m7.4.27).
 
-**Status:** kept (DEFER-LOW) for the Byron ledger state; the protocol-state part is closed by M7.3.15 (VNODE-530).
+**Status:** kept (DEFER-LOW, m7.4.27, VNODE-584) for the Byron ledger state; the protocol-state part is closed by M7.3.15 (VNODE-530).
 
 **Discovered during:** M7.3.12 (VNODE-512)
 
@@ -1596,7 +1596,7 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Implications:** none on a live path: nothing in the running node calls the ledger view yet (the forge loop and chain-sync still use the interim float-sigma sources, replaced by 3.11b with the rest of CPH-7/CPH-12). On a Haskell-written Conway devnet snapshot the view at the tip matches Haskell's `nesPd` and current parameters exactly, and the stability window matches Haskell's era history.
 
-**Status:** open; closed by plan module 3.11b (future branch, PoolDistr check against Haskell for epoch e+1, float-sigma cleanup) and module 3.13 (HFC forecast). Haskell's own `forecastFor` verdicts (`OutsideForecastRange` fields, view at the tip, `protocolLedgerView` of Haskell's ticks) wait for the ledger oracle's `ledger_view_forecast` / `protocol_ledger_view` image (written on this branch, unbuilt; image queue 5.7, 3.8a, then 3.11); `tests/conformance/consensus/test_ledger_view_forecast_vectors.py` skips until then.
+**Status:** open; closed by part 3.11b (no card yet; the work stays on VNODE-583; future branch, PoolDistr check against Haskell for epoch e+1, float-sigma cleanup) and module 3.13 (HFC forecast). Haskell's own `forecastFor` verdicts (`OutsideForecastRange` fields, view at the tip, `protocolLedgerView` of Haskell's ticks) wait for the ledger oracle's `ledger_view_forecast` / `protocol_ledger_view` image (written on this branch, unbuilt; image queue 5.7, 3.8a, then 3.11); `tests/conformance/consensus/test_ledger_view_forecast_vectors.py` skips until then.
 
 **Discovered during:** M7.3.11a (VNODE-648)
 
@@ -1616,7 +1616,7 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Implications:** a wrong-era block or header, and a transaction across the Byron/Shelley boundary, gets Haskell's verdict and error value now; a transaction tagged with another Shelley-based era waits for m7.1.13; a matched one gets a verdict only when its era's step lands. m7.8.9 must reconcile the two `Except` conventions when it wires the HFC instance into the mempool. Nothing in the running node calls this code before the ChainDB cutover (6.9), chain-sync header validation (7.13) and the mempool cutover (8.9).
 
-**Status:** open; closes with the rest of M7.3.13 (3.13b) and the era steps' owners.
+**Status:** open; closes with the rest of M7.3.13: 3.13b (VNODE-680, the tick-then-apply library), 3.13c (the devnet wrong-era block check; no card yet, the work stays on VNODE-516) and the era steps' owners.
 
 **Discovered during:** M7.3.13a (VNODE-649)
 
@@ -1656,7 +1656,7 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Implications:** a chain that starts in Byron with an empty Byron genesis UTxO crosses as Haskell does (since m7.4.13). A Byron genesis with non-AVVM balances cannot cross yet. The repo's Conway devnet vector (`tests/conformance/vectors/ledger/devnet-conway/env/byron-genesis.json`) has three, so a node started from that genesis needs the Byron UTxO translation (Byron addresses in `TxOut`, m7.1.8 and m7.4.27). Mainnet and preprod from genesis cannot cross either, and they need the Byron ledger anyway. A Mithril-started Conway node never crosses.
 
-**Status:** kept (DEFER-LOW). The empty-snapshot step is closed by m7.4.13.
+**Status:** kept (DEFER-LOW, m7.4.27, VNODE-584). The empty-snapshot step is closed by m7.4.13.
 
 **Discovered during:** M7.3.15 (VNODE-530)
 
@@ -1676,6 +1676,6 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Implications:** header validation across an era boundary from a node in the earlier era cannot use a forecast yet. A Conway node has no later era to forecast into.
 
-**Status:** open; closes with m7.3.18 (TPraos forecast), m7.3.11b and m7.4.24 (TICKF), and the typed pre-Conway gov state in the ledger view.
+**Status:** open; closes with m7.3.18 (TPraos forecast, VNODE-585, DEFER-LOW), part 3.11b (on VNODE-583), m7.4.24 (TICKF, VNODE-581), and the typed pre-Conway gov state in the ledger view.
 
 **Discovered during:** M7.3.15 (VNODE-530)

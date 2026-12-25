@@ -313,6 +313,76 @@ From the kickoff (#155) to #219 (00:41 UTC on 2026-12-23), 60 PRs merged. Follow
 
 **Validation is not on yet.** Until checkpoint C2 the node never rejects a block, header or transaction on ledger or header grounds; the merged modules are libraries and storage under the old live path.
 
+### Split parts and held work (2026-12-24)
+
+Since 2026-12-24 a module may be split into parts (`a`, `b`, ...), each with its own Plane card and each checked against Haskell on its own; the module is done only when every part is ([rework plan](rework-plan.md), rule 4). Parts get no `registry.toml` row and no status file, so the generated tables below do not show them. This list does. States are Plane's on 2026-12-24.
+
+| Card | Part or follow-up | Lane | State |
+|---|---|---|---|
+| VNODE-640 | M7.1.5b TPraos block headers (Shelley to Alonzo) | S1 | In Progress (merged, #252) |
+| VNODE-674 | M7.1.4c fork decoders accept what Haskell accepts (pycardano fork #16, merged on the fork) | S1 | In Progress |
+| VNODE-686 | M7.1.4d fork decoders refuse what Haskell refuses (indefinite bytes, `30([n, null])`) | S1 | In Progress |
+| VNODE-687 | M7.1.4e pre-Conway decode coverage in the fork (genesis delegation, MIR, `PParamsUpdate`) | S1 | In Progress |
+| VNODE-682 | M7.1.10a script integrity hash over the original bytes | S1 | Todo |
+| VNODE-679 | M7.1.12a block-body segments and the body hash for every Shelley-based era | S1 | In Progress |
+| VNODE-685 | M7.1.1 follow-up: `Term`-keyed maps with a NaN key | S1 | Todo (low) |
+| VNODE-645 | M7.3.8b Praos envelope checks | S3a | In Progress |
+| VNODE-646 | M7.3.8c block-body integrity checks | S3a | In Progress (needs M7.1.12a) |
+| VNODE-647 | M7.3.9a Praos header crypto checks | S3a | In Progress |
+| VNODE-683 | M7.3.9b real-chain and live-node evidence for the header checks | S3a | Backlog (blocked) |
+| VNODE-648 | M7.3.11a protocol ledger view and forecast bounds | S3a | In Progress |
+| VNODE-649 | M7.3.13a HFC `WrongEra` handling and the `PerasState` codec | S3b | In Progress |
+| VNODE-680 | M7.3.13b `ExtLedgerState` tick-then-apply as a library | S3b | In Progress |
+| VNODE-681 | M7.3.14a `decode_ext_ledger_state` as a library | S3b | In Progress |
+| VNODE-650 | M7.3.17a hard-fork blockchain time and the in-future check (library) | S3b | In Progress |
+| VNODE-684 | M7.3.17b hard-fork time wiring at the call sites | S3b | Backlog (after 3.14 and 3.16) |
+| VNODE-642 | M7.0.6b short devnet slot | S0b | In Progress |
+| VNODE-643 | M7.0.7b chain-sync follower for the tip monitor | S0b | In Progress |
+| VNODE-664 | M7.2.13a Byron block, header and EBB codecs | S2 | In Progress |
+| VNODE-665 | M7.2.10a topology file parsing | S2 | In Progress |
+| VNODE-677 | M7.2.10c aeson's JSON syntax-error texts | S2 | Todo (low) |
+| VNODE-666 | M7.2.11a resource stats and the resource tracer | S2 | In Progress |
+| VNODE-678 | M7.4.15a typed `nesRu` codecs | S4b | In Progress |
+| VNODE-662 | M7.4.16b DRep pulser, ratification half | S4b | Backlog |
+| VNODE-651 | M7.6.4a LedgerDB snapshot container | S6 | In Progress |
+| VNODE-652 | M7.6.5a ChainDB iterator | S6 | In Progress |
+| VNODE-667 | M7.6.5b ChainDB follower | S6 | In Progress |
+| VNODE-676 | M7.6.5c iterator replay against Haskell's ChainDB traces | S6 | Todo |
+| VNODE-671 | M7.7.4a negotiated mini-protocols and ingress budgets | S7 | In Progress |
+| VNODE-653 | M7.7.5a peer-sharing codec, keep-alive limits, PeerGSV | S7 | In Progress |
+| VNODE-672 | M7.7.6a TxSubmission2 codec and inbound V1 | S7 | In Progress |
+| VNODE-644 | M7.7 NET-15a sync over inbound duplex connections | S7 | Backlog |
+| VNODE-654 | M7.8.1a N2C V23 handshake framework and codecs | S8a | In Progress |
+| VNODE-668 | M7.8.1b the N2C socket server on V23 | S8a | In Progress |
+| VNODE-655 | M7.8.2a parametric N2C protocol ports | S8a | In Progress |
+| VNODE-656 | M7.8.6a LSQ query codec, top level and HFC | S8a | In Progress |
+| VNODE-669 | M7.8.6b Shelley `BlockQuery` tags with M7.1.4 arguments | S8a | In Progress |
+| VNODE-675 | M7.8.6c Conway `BlockQuery` tags with M7.1.9 arguments | S8a | Todo |
+| VNODE-670 | M7.8.12a result codecs for the top-level and hard-fork queries | S8a | In Progress |
+| VNODE-657 | M7.8.3a `TxSeq`, tx measures and mempool capacity | S8b | In Progress |
+| VNODE-658 | M7.8.5a `mkCurrentBlockContext` as pure functions | S8b | In Progress |
+| VNODE-659 | M7.8.5b block context call sites | S8b | In Progress |
+| VNODE-673 | M7.8.7a Mempool `Impl` core as a library | S8b | In Progress |
+| VNODE-641 | M7.8.16b masked lock delivery in the thread supervisor | S8b | In Progress |
+| VNODE-660 | M7.8.16b part b: the ledger store's locks | S8b | In Progress |
+| VNODE-663 | M7.8.16b part c: `ResourceRegistry.allocate()` masked | S8b | In Progress |
+
+**Planned parts with no card yet.** Each stays on its parent's card until Elder files it:
+
+| Part | Parent card | What it holds |
+|---|---|---|
+| M7.1.10b | VNODE-519 (M7.1.10) | `WitVKey`, bootstrap witnesses and the full witness-set decoder, after M7.1.4 |
+| M7.1.12b | VNODE-534 (M7.1.12) | the Conway tx decode inside bodies, the TxId gate, the full preview-history check, after M7.1.11 |
+| M7.3.11b | VNODE-583 (M7.3.11) | `PoolDistr` for epoch e+1 against Haskell, the float-sigma cleanup, after M7.4.13 and M7.4.23 |
+| M7.3.13c | VNODE-516 (M7.3.13) | the devnet wrong-era block check, at the `m7.int.c2` rehearsal |
+| M7.3.14b | VNODE-523 (M7.3.14) | the Mithril nonce-bootstrap deletions and the live protocol-state comparison, after M7.2.7 and M7.8.7 |
+
+**Held for later.** The lanes audited on 2026-12-24 keep a "Held for later" table on their subsystem page, with the reason, the owner card and what unblocks each item: [S1](subsystems/serialization.md#held-for-later-s1), [S3a and S3b](subsystems/consensus.md#held-for-later-s3a-and-s3b), [S5](subsystems/plutus.md#held-for-later-s5). Two items span lanes:
+
+- **The ledger-oracle image queue.** Several oracle ops are written in `infra/ledger-oracle` but are not in a pinned image, so the tests that need them skip with a reason: `map_term`/`set_term` (VNODE-624), the `RealPoint` ops (VNODE-637), `envelope_checks`/`verify_header_integrity` (M7.3.8b), `ledger_view_forecast`/`protocol_ledger_view` (M7.3.11a) and `translate_era`/`translate_chain_dep_state` (M7.3.15). Elder decides the build order. No card owns the rebuild and re-pin yet; the nearest card, VNODE-612, covers second builds of the existing images for the devnet host, not new ops.
+- **Backlog and blocked cards.** VNODE-683 (3.9b, blocked on ops data and 3.11b), VNODE-684 (3.17b, after 3.14 and 3.16), VNODE-644 (NET-15a), VNODE-662 (4.16b), VNODE-685 (NaN `Term` keys, low), VNODE-661 (an `n2c-query` decode kind for the oracle, low), VNODE-639 (KES agent and mlocked KES memory, NEW, low), VNODE-595 (native CEK plan, B6, low) and VNODE-620 (the plutus-oracle sidecar in the toolbox, low).
+- **Untriaged Phase 1 gaps.** The numbered critical gaps at the top of the per-subsystem gap pages that still say `Our status: TODO` (25 serialization, 70 consensus, 24 Plutus in the audited lanes) have no owner card.
+
 The tables below are generated at build time from `docs/status/` (one file per merged module).
 
 <!-- m7:summary-table -->

@@ -641,7 +641,7 @@ Held for later, each with its owner:
 
 **Implications:** none today: no ledger decoder uses `Term` keys, and a NaN map key in CBOR is legal but has no ledger use. The Haskell trace above has not been run through the oracle: the corpus leaves NaN keys out at version 2 and later. Matching it exactly would mean porting `Data.Map`'s `insert`, `link` and `fromList` balancing.
 
-**Status:** kept, documented here (VNODE-624 found it).
+**Status:** kept, documented here (VNODE-624 found it). Owner: VNODE-685 (M7.1.1 follow-up, low priority). It is held until a codec folds over or re-encodes a `Term`-keyed map, or until S1 has a free slot. Its oracle half needs the `map_term`/`set_term` decoders in a rebuilt ledger-oracle image.
 
 **Discovered during:** M7.1.1 (VNODE-624), porting `Ord Term`
 
@@ -793,7 +793,7 @@ Held for later, each with its owner:
 
 **Implications:** no accept or reject verdict and no offset depends on it. It matters wherever the text of a decoder error leaves the node or is compared with Haskell's. The fix is to port the `Buildable DecoderError` rendering and compare the whole text for every decoder in that test. Until then the binary decoder (m7.1.1) stays *merged*, not *Haskell-verified*.
 
-**Status:** open; owned by the binary decoder (module 1.1, `binary/decoding.py`).
+**Status:** open; owned by the binary decoder (module 1.1, VNODE-465, `binary/decoding.py`). This is why m7.1.1's status file says *merged*, not *verified*.
 
 **Discovered during:** M7 docs bookkeeping, the review of m7.1.1's verification evidence (2026-12-24)
 
@@ -814,3 +814,103 @@ Held for later, each with its owner:
 **Status:** kept (Haskell's behaviour as observed), documented here.
 
 **Discovered during:** VNODE-628 (m7.1.2 follow-up), the cardano-cli 11.2.4 opcert verdicts (2026-12-24)
+
+---
+
+## Serialization — the pycardano fork accepts indefinite-length byte strings in hash and bytes fields
+
+**Spec reference:** RFC 8949 §3.2.3 (indefinite-length byte strings); Conway CDDL `hash28 = bytes .size 28` and `hash32 = bytes .size 32` (`vendor/cardano-ledger/eras/conway/impl/cddl/data/conway.cddl:191, 80`). Haskell: `decodeBytes`, `decodeBytesDefinite` and `decodeFixedSized` in cardano-ledger-binary (`vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Decoder.hs:353-366`), and cborg's `decodeBytes`.
+
+**Era:** Shelley to Conway (every transaction decoded below protocol version 12)
+
+**Spec says:** a CDDL `bytes` may be written as a definite string or as indefinite-length chunks.
+
+**Haskell does:** below version 12, `decodeBytes` is `decodeBytesDefinite`, which is cborg's definite-only `decodeBytes`. So every hash, key hash and fixed-size field (`decodeFixedSized` reads through `decodeBytes`) refuses an indefinite-length string with `expected bytes`. `decodeBytesDefOrIndef` is used only from `natVersion @12`.
+
+**Delta:** the pycardano fork, which decodes transactions for vibe (`vibe.cardano.core_types`), refuses indefinite-length address bytes since fork PR #15 (3076dc27). It still accepts them in the other byte fields. A transaction input id, a required signer and a pool operator were checked against the 11.2.4 ledger oracle's `decode` op, and very likely every hash and bytes field is affected.
+
+**Implications:** this is a validity disagreement. vibe would accept a transaction, and a block that carries it, that the Haskell node refuses. The fix is one version-gated check in the fork's decode plan for every bytes-typed field, mirroring `decodeBytes`, plus the vibe repin and a differential against the oracle.
+
+**Status:** open; owner VNODE-686 (M7.1.4d), In Progress.
+
+**Discovered during:** M7.1.4b review (pycardano fork PR #15), sweeping 7,186 crafted transactions through the 11.2.4 ledger oracle.
+
+---
+
+## Serialization — the cbor2 fork decodes a tag-30 rational with a null denominator
+
+**Spec reference:** RFC 8949 tag 30 (rational number, IANA CBOR tag registry); Conway CDDL `unit_interval = #6.30([uint, uint])` and `nonnegative_interval = #6.30([uint, positive_int])` (`conway.cddl:472, 696`). Haskell: `decodeRational` and `decodeRationalWithoutTag` in cardano-ledger-binary (`Decoder.hs:464-526` at the pin).
+
+**Era:** Conway (tag 30 is accepted from protocol version 9)
+
+**Spec says:** both elements of a tag-30 rational are integers.
+
+**Haskell does:** from version 9, `decodeRational` is `allowTag 30 >> decodeRationalWithoutTag`. That decodes the list's elements with `decodeInteger` and refuses a zero denominator. `30([n, null])` fails in cborg with `expected integer`.
+
+**Delta:** the cbor2 fork's Rust decoder turns `30([n, null])` into `Fraction(n, None)`, which reads as `n`, so the value is accepted. It was the only verdict disagreement left in about 20,000 fuzzed transactions sent to the oracle during the M7.1.4c review, apart from the genesis delegation and MIR rows below.
+
+**Implications:** this is a validity disagreement wherever a rational is decoded through the fork: pool margins, voting thresholds and protocol-parameter ratios. The fix belongs in the cbor2 fork (Rust and Python paths). Then all three forks are bumped together, because they share the cbor2 release index.
+
+**Status:** open; owner VNODE-686 (M7.1.4d), In Progress.
+
+**Discovered during:** M7.1.4c review (pycardano fork PR #16), fuzzing against the 11.2.4 ledger oracle.
+
+---
+
+## Serialization — the pycardano fork does not decode genesis delegation or MIR certificates
+
+**Spec reference:** Shelley ledger spec, delegation certificates (`DCert`: `DCertGen`, `DCertMir`); Babbage CDDL `genesis_delegation_cert = (5, genesis_hash, genesis_delegate_hash, vrf_keyhash)` and `move_instantaneous_rewards_cert = (6, move_instantaneous_reward)` (`vendor/cardano-ledger/eras/babbage/impl/cddl/data/babbage.cddl:454-460`). Haskell: `GenesisDelegCert` and `MIRCert` (`vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/TxCert.hs:294, 396`) and the tag 5 and tag 6 branches of `DecCBOR (ShelleyTxCert era)` (:529-537).
+
+**Era:** Shelley to Babbage (protocol versions 2 to 8; Conway refuses both tags)
+
+**Spec says:** tags 5 and 6 are valid certificates before Conway.
+
+**Haskell does:** decodes both certificates, with their fields, before version 9.
+
+**Delta:** the fork has no class for either certificate, so it refuses a pre-Conway transaction that carries one. The fork's `PENDING_VERDICT` table holds 6 strict xfails for them.
+
+**Implications:** pre-Conway transactions with these certificates are in real preview and mainnet history. A genesis sync, or any differential over historical blocks, would refuse them where Haskell accepts. Live Conway validity is unaffected.
+
+**Status:** open; owner VNODE-687 (M7.1.4e), In Progress. Related: the DEFER-LOW pre-Conway transaction decoders (M7.1.15, VNODE-561).
+
+**Discovered during:** M7.1.4c (pycardano fork PR #16)
+
+---
+
+## Serialization — the pycardano fork does not decode the `PParamsUpdate` inside a pre-Conway `Update`
+
+**Spec reference:** Shelley ledger spec, the `PPUP` rule and the update proposal field; Babbage CDDL `update = [proposed_protocol_parameter_updates, epoch]` (`babbage.cddl:476-478`). Haskell: `Update` and `ProposedPPUpdates` (`vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/PParams.hs:250-251, 292-293`) and each era's `PParamsUpdate` decoder.
+
+**Era:** Shelley to Babbage (body key 6, protocol versions 2 to 8)
+
+**Spec says:** the field holds a map from genesis key hashes to parameter updates, and an epoch.
+
+**Haskell does:** decodes the whole `Update`, including every `PParamsUpdate` with that era's decoder, and refuses a malformed one.
+
+**Delta:** since fork PR #16 the fork checks the `RecD Update` shape (a definite array of two with an `EpochNo`), but it does not decode the proposed updates, so a malformed `PParamsUpdate` inside it is accepted.
+
+**Implications:** the same reach as the entry above: historical pre-Conway transactions only. Conway has no key 6.
+
+**Status:** open; owner VNODE-687 (M7.1.4e), In Progress.
+
+**Discovered during:** M7.1.4c review (pycardano fork PR #16)
+
+---
+
+## Serialization — some pycardano fork decode failures are worded differently from Haskell's (the verdicts agree)
+
+**Spec reference:** none (failure text is not specified). Haskell: the cardano-ledger-binary `DecoderError` texts and cborg's messages, as returned by the 11.2.4 ledger oracle's `decode` op.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** names the decoder and the failing token in each refusal. Examples: `expected word` for a bad withdrawal amount, a credential's role (`(Int,(Credential Staking))`) in an unknown-key text, and the next item of the enclosing structure when an array is short.
+
+**Delta:** after fork PRs #15 and #16 these texts still differ, with the same verdict and the same refusal: a bad withdrawal amount reads `Withdrawal amount: expected an unsigned integer...` (the open `<what>:` prefix); credential unknown keys do not name the role; texts nested inside script refs and tag-30 rationals; short arrays; and legacy outputs with an extra item. On the vibe side, `from_cbor_both_addr` and `from_cbor_account_address` read with `Decoder.decode_bytes`, so they say `expected bytes` where Haskell says `expected string`.
+
+**Implications:** no verdict depends on these texts. A decode failure on N2C local tx-submission closes the connection with a codec `DeserialiseFailure` and sends no `MsgRejectTx` (VNODE-545), so these texts reach traces only. They matter if a test compares whole texts, or if a later N2C reply carries one.
+
+**Status:** kept, documented here. Held for later. No card owns it yet; see the S1 "Held for later" table on the [serialization subsystem page](../../development/subsystems/serialization.md#held-for-later-s1).
+
+**Discovered during:** M7.1.4b and M7.1.4c reviews (pycardano fork PRs #15 and #16)
