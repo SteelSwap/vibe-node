@@ -3478,6 +3478,96 @@ of exactly 0.5.
 | `updateDormantDRepExpiry` lives in the query module (gap entry) | M7.4.11 |
 | `queryRatifyState`, and `queryCommitteeMembersState` whenever it needs the next committee, must finish a still-pulsing pulser, which runs RATIFY. Until RATIFY is ported, `dp_ratify` is `ratify_unavailable`, so these raise `NotImplementedError("m7.4.17-ratify-enact")` for most of each epoch. The stake queries never force RATIFY. | M7.4.17 |
 
+### Staking certificates: Conway DELEG and Shelley POOL (m7.4.10)
+
+The two certificate rules below the Conway CERT rule, on `vibe.cardano.ledger.small_steps`,
+over M7.4.4's `CertState`/`ConwayAccounts`, M7.4.1's protocol-version gates and M7.4.2's
+`PParams`, judging the typed certificates of `eras/conway/tx_cert.py`. This closes EPOCH-20;
+EPOCH-M1 is credited in part (below). Line numbers are at cardano-ledger 8af7a3a9.
+
+| Haskell | vibe | Notes |
+|---|---|---|
+| Conway `Rules/Deleg.hs:182-304` `conwayDelegTransition` | `eras.conway.rules.deleg.conway_deleg_transition`, `DELEG` | `ConwayRegCert`, `ConwayUnRegCert`, `ConwayDelegCert`, `ConwayRegDelegCert`. Deposit and refund mismatches are `DepositIncorrectDELEG`/`RefundIncorrectDELEG` from PV 11 and `IncorrectDepositDELEG` before (`hardforkConwayDELEGIncorrectDepositsAndRefunds`, `:205-217, 253-262`); no refund check for an unregistered credential (`:247-248`); delegatee checked before the account (`:283, 299`); no DRep check in the bootstrap phase (`:228`). |
+| `Deleg.hs:308-380` `processDelegation`, `processDelegationInternal` | `process_delegation`, `process_delegation_internal` | The PV 9 stale reverse DRep delegation kept (`pvMajor pv < 10`, `:291, 301`; ledger issue 4772). |
+| `Deleg.hs:106-158` `ConwayDelegPredFailure` and its CBOR | the eight failure dataclasses, `enc_conway_deleg_pred_failure` | Constructor order and tags 1-8. |
+| Shelley `Rules/Deleg.hs:84-109` `AccountAlreadyRegistered`, `checkAccountAlreadyRegistered` | `eras.shelley.rules.deleg` | The only part of Shelley DELEG that Conway uses; the rest is DEFER-LOW. |
+| Shelley `Rules/Pool.hs:208-324` `poolTransition` | `eras.shelley.rules.pool.pool_transition`, `POOL` | Cost, reward-account network (`hardforkAlonzoValidatePoolAccountAddressNetID`), metadata-hash size (`restrictPoolMetadataHash`, `SoftForks.hs:11-14`, new gate `restrict_pool_metadata_hash` in `eras/conway/era.py`), VRF-key uniqueness from PV 11 (`hardforkConwayDisallowDuplicatedVRFKeys`, reference counts in `psVRFKeyHashes`), retirement bounds `cEpoch < e <= cEpoch + eMax`. Re-registration is staged in the future parameters and cancels a retirement. Emits `RegisterPool`/`ReregisterPool`. |
+| `Pool.hs:91-114, 153-170` `ShelleyPoolPredFailure` and its CBOR | the six failure dataclasses, `enc_shelley_pool_pred_failure` | Tags 0, 1, 3-6 (tag 2 was removed). |
+
+**Point updates.** Every change to the accounts, the pools and the DReps is one entry per
+Haskell `Map.insert`/`Map.adjust`/`Map.delete`, and every delegator-set change is one
+`set_with_delta` element per `Set.insert`/`Set.delete` (`Deleg.hs:346, 368`; the removals
+through `unDelegReDelegStakePool`/`unDelegReDelegDRep`, `State/VState.hs:120`, at
+`Deleg.hs:280-281, 347, 373`). Recording-map unit tests check the writes. The golden test
+runs every accepted oracle case on a store-backed state and fails if a delegator set of an
+existing pool or DRep stops being a store set, which is what a whole-set rewrite would do.
+
+**Test tooling.** The certificate decoder is a stub until M7.1.9, so the vector generator
+hand-encodes the Conway certificates (`vibe.tools.oracle.deleg_pool_vectors.enc_cert`).
+The CERTS > CERT dispatch and the MEMPOOL > LEDGER failure nesting are test-only stand-ins
+(`vibe.tools.oracle.certs_standin`). The real rules are M7.4.11's (CERTS, CERT, GOVCERT)
+and M7.4.21's (LEDGER, MEMPOOL). The stand-ins copy Haskell's order: the `ApplyTxError`
+lists one certificate's failures newest first.
+
+**Not wired.** Nothing on the live path calls DELEG or POOL. The live certificate path
+(`ledger/delegation.py`, lenient) stays until M7.4.26, which also deletes what is left of
+`ledger/shelley_delegation.py` (`DelegationState`, `promote_future_pools`,
+`apply_pending_rewards`, the hash helpers, still imported by `consensus/snap.py`,
+`node/kernel.py` and `ledger/delegation.py`).
+
+**Cleanup.** Nothing on the live path (node/, consensus/, network/, mempool, forge)
+imported any of these, which grep confirmed before each deletion. Deleted:
+
+- the strict certificate path of `ledger/shelley_delegation.py` (`DelegationError`, the `_process_*` handlers, `process_certificate(s)`, `compute_certificate_deposits`);
+- the flat DRep and vote-delegation handlers of `ledger/conway.py` (`process_drep_registration`, `process_drep_deregistration`, `process_drep_update`, `process_deleg_vote`, `process_conway_certificate`) and the certificate step of `apply_conway_tx`;
+- `tests/unit/test_shelley_delegation.py`;
+- the certificate tests of `test_shelley_pool_lifecycle.py`, `test_shelley_witness_gaps.py`, `test_shelley_rules.py`, `test_ledger_parity.py`, `test_conway.py`, `test_conway_enact_drep.py` and `test_conway_reorder_ledger.py`.
+
+`ShelleyProtocolParams` (`ledger/shelley.py`) stays: the legacy validators (`allegra_mary.py`, `alonzo.py`, `babbage.py`) build on it, and they go with M7.4.21.
+
+**Verification.**
+
+* Oracle: 64 certificate transactions, each at PV 10 and at PV 11, applied with the
+  11.2.4 ledger oracle's `applyTx` (the `apply_tx` op) to a devnet state with three pools,
+  a DRep and accounts in every interesting state. All 128 cases agree with vibe: verdict,
+  post-state `CertState` bytes and `ApplyTxError` bytes. The cases cover:
+  - DELEG: wrong deposits, refund mismatches, a refund against an older deposit, non-zero balances, delegation to an unregistered pool or DRep, and the reg+deleg combinations;
+  - POOL: every failure, alone and all at once, duplicate VRF keys within one transaction and across pools, re-registration and retirement;
+  - from the adversarial review (10 cases): a failed certificate whose state change decides the next certificate's failures (a wrong-deposit registration then an unregistration; failures from DELEG and POOL in one transaction), the cost at exactly the minimum, a retirement epoch of `2^64 - 1`, a retiring pool re-registered with a cost too low or with another retiring pool's VRF key, and a fresh VRF key used twice in one transaction.
+
+  At PV 10 34 are accepted and 30 rejected; at PV 11 28 and 36. The review also probed, without freezing them, the same cases at PV 9 (the bootstrap phase: no DRep check, the stale reverse delegation of ledger issue 4772): 84 transactions, all agreeing. The vectors are frozen in
+  `tests/conformance/vectors/ledger/deleg-pool`, compared offline by
+  `tests/conformance/test_deleg_pool_matches_haskell.py` (in memory and on the store), and
+  re-checked against the pinned image by `python -m vibe.tools.oracle.deleg_pool_vectors
+  --check` (`tests/conformance/test_deleg_pool_oracle.py`, marked `oracle`).
+* Haskell's Imp specs, transcribed, each case citing its `DelegSpec.hs`/`PoolSpec.hs` line:
+  - Conway `DelegSpec`: 16 of 20 cases, 4 of them in part, each at PV 9, 10 and 11;
+  - Shelley `DelegSpec`: 11 of 11, each at PV 9/10/11 with and without the deposit field;
+  - Shelley `PoolSpec`: 23 of 25, plus its events test;
+  - Babbage `PoolSpec`: 0 of 1.
+
+  The untranscribed cases and their owners are listed below.
+* Unit: the CBOR of all 14 failures, the gates, failure order, and the point updates
+  (`tests/ledger/eras/conway/test_deleg_pool_rules.py`).
+
+**Deferred, with owners.**
+
+| What | Owner |
+|---|---|
+| CERTS/CERT dispatch, GOVCERT (DRep and committee certificates) | M7.4.11 |
+| LEDGER/MEMPOOL failure nesting (the stand-in's other half) | M7.4.21 |
+| The certificate decoder (the hand encoder in the test tooling) | M7.1.9 |
+| The live certificate path and the rest of `shelley_delegation.py` | M7.4.26 |
+| `ShelleyProtocolParams` and the legacy validators | M7.4.21 |
+| Conway `DelegSpec` "Twice the same certificate" (`OSet` in the body). Through the oracle's `applyTx`, a body whose certificate set holds two byte-identical certificates fails at the decode stage at PV 9, 10 and 11; two different certificates with the same effect reach DELEG/POOL and agree with vibe. | M7.1.9 |
+| Conway `DelegSpec` "unregistered and reregistered DRep" (treasury withdrawals ratified) | M7.4.11, M7.4.17 |
+| Conway `DelegSpec` "Delegate vote and unregister after hardfork" | M7.4.17, M7.4.23, M7.4.15 |
+| Conway `DelegSpec` "Transition creates the delegations" | M7.4.18 |
+| Shelley `PoolSpec` "owner w/o a vkey witness" (UTXOW) | M7.4.8 |
+| Shelley `PoolSpec` "Two Pools", Babbage `PoolSpec` "Pool to pool member rewards" (reward events) | M7.4.15 |
+| Pre-Conway DELEGS/DELPL/Shelley DELEG | DEFER-LOW |
+| EPOCH-M1's other half: CERTS (`Certs.hs:219-225`) and the live verdict | M7.4.11, M7.4.26 (Elder's call) |
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

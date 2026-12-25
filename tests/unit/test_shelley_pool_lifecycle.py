@@ -1,44 +1,33 @@
-"""End-to-end pool lifecycle and extended Shelley witness/validation tests.
+"""Extended Shelley witness/validation tests.
 
-Modeled after the Haskell ``PoolLifetime.hs`` conformance test suite:
-    * Register pool -> delegate (the reward formulas are M7.4.14's, tested in
-      packages/vibe-cardano/tests/ledger/eras/shelley/test_rewards.py against
-      PoolLifetime's numbers and the 11.2.4 ledger oracle)
-    * Retire pool (the reaping at the epoch boundary is POOLREAP's, tested in
-      packages/vibe-cardano/tests/ledger/eras/shelley/test_pool_reap.py and the
-      PoolLifetime transcription test_pool_lifetime_example.py)
-    * Extended witness validation: bootstrap, script, extraneous, network, metadata, VRF
+The pool-lifecycle certificate cases (register, delegate, retire, reward-account
+network, two pools' VRF keys) ran against the strict certificate path deleted in
+m7.4.10. POOL and DELEG are now eras/shelley/rules/pool.py and
+eras/conway/rules/deleg.py, tested by the Imp transcriptions under
+packages/vibe-cardano/tests/ledger/eras and the ledger-oracle vectors
+(tests/conformance/vectors/ledger/deleg-pool). The reward formulas are M7.4.14's
+(test_rewards.py) and the reaping POOLREAP's (test_pool_reap.py,
+test_pool_lifetime_example.py).
+
+What is left: bootstrap, missing and extraneous witnesses, metadata URL, TTL.
 
 Spec references:
-    - Shelley ledger formal spec, Section 8 (Delegation/POOL)
     - Shelley ledger formal spec, Section 9-10 (UTXO/UTXOW)
     - ``cardano-ledger/eras/shelley/test/Test/Cardano/Ledger/Shelley/Examples/PoolLifetime.hs``
 
 Haskell references:
-    - ``shelleyPoolTransition`` in ``Cardano.Ledger.Shelley.Rules.Pool``
     - ``shelleyWitsVKeyNeeded`` in ``Cardano.Ledger.Shelley.Rules.Utxow``
 """
 
 from __future__ import annotations
 
 import hashlib
-from fractions import Fraction
 
 from pycardano import TransactionBody, TransactionInput, TransactionOutput
 from pycardano.address import Address
-from pycardano.certificate import (
-    PoolParams,
-    PoolRegistration,
-    PoolRetirement,
-    StakeCredential,
-    StakeDelegation,
-    StakeRegistration,
-)
 from pycardano.hash import (
-    PoolKeyHash,
     PoolMetadataHash,
     TransactionId,
-    VerificationKeyHash,
 )
 from pycardano.key import PaymentSigningKey, PaymentVerificationKey
 from pycardano.network import Network
@@ -50,11 +39,6 @@ from vibe.cardano.ledger.shelley import (
     validate_shelley_utxo,
     validate_shelley_witnesses,
 )
-from vibe.cardano.ledger.shelley_delegation import (
-    DelegationState,
-    process_certificate,
-    process_certificates,
-)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -64,35 +48,6 @@ from vibe.cardano.ledger.shelley_delegation import (
 def _fake_hash(prefix: int, size: int = 28) -> bytes:
     """Create a deterministic fake hash for testing."""
     return bytes([prefix] * size)
-
-
-def _stake_credential(prefix: int = 0xAA) -> StakeCredential:
-    return StakeCredential(VerificationKeyHash(_fake_hash(prefix)))
-
-
-def _pool_key_hash(prefix: int = 0xBB) -> PoolKeyHash:
-    return PoolKeyHash(_fake_hash(prefix))
-
-
-def _pool_params(
-    operator_prefix: int = 0xBB,
-    pledge: int = 100_000_000,
-    cost: int = 340_000_000,
-    margin: Fraction = Fraction(1, 100),
-    vrf_prefix: int = 0xCC,
-) -> PoolParams:
-    """Create test PoolParams with controllable fields."""
-    return PoolParams(
-        operator=PoolKeyHash(_fake_hash(operator_prefix)),
-        vrf_keyhash=_fake_hash(vrf_prefix, size=32),
-        pledge=pledge,
-        cost=cost,
-        margin=margin,
-        reward_account=_fake_hash(0xDD, size=29),
-        pool_owners=[VerificationKeyHash(_fake_hash(operator_prefix))],
-        relays=None,
-        pool_metadata=None,
-    )
 
 
 def _make_signing_key(seed: int = 0) -> PaymentSigningKey:
@@ -132,62 +87,6 @@ TEST_PARAMS = ShelleyProtocolParams(
     pool_deposit=500_000_000,
     min_pool_cost=340_000_000,
 )
-
-
-# ===========================================================================
-# Pool lifecycle end-to-end (PoolLifetime.hs equivalent)
-# ===========================================================================
-
-
-class TestPoolLifecycleEndToEnd:
-    """Pool lifecycle certificates: register -> delegate -> retire.
-
-    Modeled after Haskell ``Test.Cardano.Ledger.Shelley.Examples.PoolLifetime``.
-    """
-
-    # -- 1. Register a pool with valid parameters --
-
-    def test_register_pool_with_valid_params(self):
-        """Register a pool with valid PoolParams — pool appears in state."""
-        pp = _pool_params(0xBB)
-        cert = PoolRegistration(pp)
-        state = DelegationState()
-        new_state = process_certificate(cert, state, TEST_PARAMS, current_epoch=10)
-
-        pool_hash = _fake_hash(0xBB)
-        assert pool_hash in new_state.pools
-        assert new_state.pools[pool_hash].pledge == 100_000_000
-        assert new_state.pools[pool_hash].cost == 340_000_000
-        assert new_state.pools[pool_hash].margin == Fraction(1, 100)
-
-    # -- 2. Delegate stake to the pool --
-
-    def test_delegate_stake_to_pool(self):
-        """Register key, register pool, delegate — delegation recorded."""
-        certs = [
-            PoolRegistration(_pool_params(0xBB)),
-            StakeRegistration(_stake_credential(0xAA)),
-            StakeDelegation(_stake_credential(0xAA), _pool_key_hash(0xBB)),
-        ]
-        state = DelegationState()
-        new_state = process_certificates(certs, state, TEST_PARAMS, current_epoch=10)
-
-        assert new_state.delegations[_fake_hash(0xAA)] == _fake_hash(0xBB)
-        assert _fake_hash(0xAA) in new_state.rewards
-
-    # -- 7. Retire the pool --
-
-    def test_retire_pool_schedules_future_epoch(self):
-        """Pool retirement schedules removal at a future epoch."""
-        pool_hash = _fake_hash(0xBB)
-        state = DelegationState(pools={pool_hash: _pool_params(0xBB)})
-
-        cert = PoolRetirement(_pool_key_hash(0xBB), epoch=15)
-        new_state = process_certificate(cert, state, TEST_PARAMS, current_epoch=10)
-
-        assert new_state.retiring[pool_hash] == 15
-        # Pool still exists until epoch boundary
-        assert pool_hash in new_state.pools
 
 
 # ===========================================================================
@@ -300,38 +199,6 @@ class TestShelleyWitnessGaps:
 
     # -- 15. Pool wrong network ID --
 
-    def test_pool_registration_wrong_network_reward_account(self):
-        """Pool registration with a reward account for the wrong network.
-
-        The Shelley spec requires that the pool's reward account network
-        matches the transaction's network. We test that the pool can be
-        registered (the network check is done at a higher level in the
-        Haskell node — the POOL rule itself doesn't check network ID,
-        it's checked in POOLREAP/NEWEPOCH).
-
-        For now, we verify our POOL rule accepts valid parameters
-        regardless of reward account encoding.
-        """
-        # Mainnet reward account (header 0xe1)
-        mainnet_reward = bytes([0xE1]) + _fake_hash(0xDD)
-        pp = PoolParams(
-            operator=PoolKeyHash(_fake_hash(0xBB)),
-            vrf_keyhash=_fake_hash(0xCC, size=32),
-            pledge=100_000_000,
-            cost=340_000_000,
-            margin=Fraction(1, 100),
-            reward_account=mainnet_reward,
-            pool_owners=[VerificationKeyHash(_fake_hash(0xBB))],
-        )
-        cert = PoolRegistration(pp)
-        state = DelegationState()
-
-        # The POOL rule doesn't check network — it should succeed
-        new_state = process_certificate(cert, state, TEST_PARAMS, current_epoch=10)
-        assert _fake_hash(0xBB) in new_state.pools
-
-    # -- 16. Pool metadata URL too long --
-
     def test_pool_metadata_url_max_length(self):
         """Pool metadata URL has a max length of 64 bytes per the Shelley spec.
 
@@ -363,29 +230,6 @@ class TestShelleyWitnessGaps:
         # at the serialization layer (CDDL: tstr .size (0..64))
 
     # -- 17. VRF key uniqueness --
-
-    def test_two_pools_different_vrf_keys(self):
-        """Two pools can register with different VRF keys — both succeed.
-
-        Spec: Each pool has its own VRF key for leader election.
-        Haskell: No two pools should share a VRF key (checked in POOL rule
-        via ``vrfKeyAlreadyRegistered``).
-        """
-        pp1 = _pool_params(0xB1, vrf_prefix=0xC1)
-        pp2 = _pool_params(0xB2, vrf_prefix=0xC2)
-
-        state = DelegationState()
-        state = process_certificate(PoolRegistration(pp1), state, TEST_PARAMS, current_epoch=10)
-        state = process_certificate(PoolRegistration(pp2), state, TEST_PARAMS, current_epoch=10)
-
-        assert _fake_hash(0xB1) in state.pools
-        assert _fake_hash(0xB2) in state.pools
-        # Verify different VRF keys
-        assert (
-            state.pools[_fake_hash(0xB1)].vrf_keyhash != state.pools[_fake_hash(0xB2)].vrf_keyhash
-        )
-
-    # -- 18. Tx validity across epoch boundary --
 
     def test_ttl_validity_across_epoch_boundary(self):
         """A tx with TTL spanning an epoch boundary is valid as long as

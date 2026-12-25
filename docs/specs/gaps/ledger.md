@@ -1,6 +1,6 @@
 # Ledger — Critical Gap Analysis
 
-**107 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
+**108 critical gaps** where the spec and Haskell diverge in consensus-affecting ways.
 Each gap must be matched to Haskell behavior exactly.
 
 **Severity:** critical = must match Haskell behavior exactly (consensus-affecting)
@@ -37,7 +37,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must include a check that the target pool (dpool(c)) is registered in the pool parameters, not just that the delegator credential is registered. Failing to implement this will allow delegations to non-existent pools, diverging from the Haskell ledger behavior. The DelegateeNotRegisteredDELEG error with mkKeyHash 1 serves as a golden test vector for this failure case.
 
-**Our status:** TODO
+**Our status:** matched for Conway (M7.4.10, `ledger/eras/conway/rules/deleg.py`). Conway DELEG checks the delegatee before the account (`checkStakeDelegateeRegistered`, Deleg.hs:218-234, 283): `DelegateeStakePoolNotRegisteredDELEG` for a pool not in the registry, `DelegateeDRepNotRegisteredDELEG` for an unregistered DRep credential outside the bootstrap phase (PV 9). Checked against the 11.2.4 ledger oracle at PV 10 and 11 (cases d19, d20, d22, tests/conformance/vectors/ledger/deleg-pool) and by the Conway and Shelley Imp `DelegSpec` transcriptions. The pre-Conway DELEGS/DELPL forms are DEFER-LOW (the node validates Conway blocks only). See entry 108.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -379,7 +379,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must decide whether to include the pool operator key hash as a separate field (following Haskell) or omit it (following spec). Field ordering in constructors/serialization must be carefully matched to whichever convention is chosen. The relay type needs to accommodate StakePoolRelay (which can be IP addresses, DNS names, etc.) rather than just URLs. Serialization and deserialization code must account for all 9 Haskell fields if interoperability with the chain is needed.
 
-**Our status:** TODO
+**Our status:** matched (M7.4.4 `PoolParams` / `StakePoolParams`, `ledger/core/state/stake_pool.py`): Haskell's nine fields in Haskell's order with the operator key hash first. M7.4.10's POOL rule reads and stores them; the test tooling hand-encodes them in `RegPool` certificates (decoder: M7.1.9). See entry 108.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -469,7 +469,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must account for era-dependent checks beyond the four base failures. For Conway era, VRF key uniqueness must be enforced. For Alonzo+, network ID validation on pool reward account is required. Metadata hash size validation is also needed. The retirement epoch range check uses strict lower bound (cepoch < e) and inclusive upper bound (e <= cepoch + emax).
 
-**Our status:** TODO
+**Our status:** matched (M7.4.10, `ledger/eras/shelley/rules/pool.py`). All six live `ShelleyPoolPredFailure` constructors in Haskell's order and CBOR tags (Pool.hs:91-114, 153-170; tag 2, `WrongCertificateTypePOOL`, was removed): the reward-account network check from Alonzo (`hardforkAlonzoValidatePoolAccountAddressNetID`), the metadata-hash size once the version is above 4.0 (`restrictPoolMetadataHash`, SoftForks.hs:11-14), the duplicate VRF key from PV 11 (`hardforkConwayDisallowDuplicatedVRFKeys`), and the retirement bound `cEpoch < e <= cEpoch + eMax`. Every failure was checked byte for byte against the 11.2.4 ledger oracle at PV 10 and 11 (cases p01-p28). See entry 108.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -577,7 +577,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must handle all 16 failure cases, not just the 10 from the spec. StakeDelegationImpossible must check the delegator credential is registered (not the pool), and DelegateeNotRegisteredDELEG must check the target pool is registered. MIR transfer validation requires five distinct failure types beyond what the spec enumerates. Mapping spec names to code names requires care.
 
-**Our status:** TODO
+**Our status:** superseded for Conway (M7.4.10). Conway DELEG has its own eight-constructor `ConwayDelegPredFailure` (Deleg.hs:106-115; the MIR and genesis failures are gone with their certificates), ported in Haskell's order with its CBOR tags 1-8 and checked byte for byte against the 11.2.4 ledger oracle. The Shelley `ShelleyDelegPredFailure` is DEFER-LOW; only the shared `AccountAlreadyRegistered` check (Shelley Deleg.hs:84-109) is ported (`ledger/eras/shelley/rules/deleg.py`). See entry 108.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -631,7 +631,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must ensure: (1) DELPL correctly dispatches pool certificates to the POOL sub-transition, (2) only (slot, pp) are passed as environment to POOL (not ptr or acnt), (3) dstate is preserved unchanged when a pool certificate is processed, (4) pool and delegation certificates are mutually exclusive in dispatch. The existing Haskell test golden vector (DelegateeNotRegisteredDELEG with mkKeyHash 1) should be replicated for the delegation failure path.
 
-**Our status:** TODO
+**Our status:** superseded for Conway: Conway has no DELPL. CERT dispatches a pool certificate to POOL and a delegation certificate to DELEG (Conway Cert.hs). M7.4.10 ports DELEG and POOL; the test tooling runs them through a CERTS/CERT stand-in that copies the dispatch and the failure nesting (`vibe.tools.oracle.certs_standin`, checked against the 11.2.4 ledger oracle's `ApplyTxError` bytes). The real CERTS/CERT rules are M7.4.11's. See entry 108.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1938,6 +1938,26 @@ Each gap must be matched to Haskell behavior exactly.
 **Our status:** Matches Haskell for the distributions (m7.4.16; Haskell's `DRComplete` after a tick across a boundary reproduced byte for byte by vibe's pulser at every pulse count, `tests/conformance/test_ledger_drep_pulser_vectors.py`; ledger-api goldens `queryDRepStakeDistr`/`queryRegisteredDRepStakeDistr` byte for byte). RATIFY inside `finishDRepPulser` waits on m7.4.17.
 
 **Discovered during:** M7.4.16 (VNODE-544)
+
+---
+
+## 108. Conway DELEG and POOL: the formal spec's preconditions against Haskell's checks
+
+**Spec reference:** formal-ledger-specs 91d06676, `Ledger.Certs` (src/Ledger/Certs.lagda: DELEG `DELEG-delegate`, `DELEG-dereg`, `DELEG-reg` :426-449; POOL `POOL-regpool`, `POOL-retirepool` :465-473)
+
+**Era:** conway (POOL is Shelley's, used unchanged by Conway, Conway/Era.hs)
+
+**Spec says:** DELEG has three cases. `delegate` registers the credential when it is not registered (`d ≡ keyDeposit`), and otherwise needs `d ≡ 0`. The vote delegatee must be a registered DRep or one of the two predefined options, and the stake delegatee a registered pool. `dereg` needs a zero reward balance and does not look at the refund field. `reg` needs an unregistered credential and `d ≡ keyDeposit ⊎ d ≡ 0`. POOL `regpool` needs `kh ∉ dom pools`, so the spec has no re-registration case, and it has no cost, network, metadata or VRF check. `retirepool` has no precondition at all.
+
+**Haskell does:** Conway DELEG (Deleg.hs:182-304, cardano-ledger 8af7a3a9) has four certificates: `ConwayRegCert`, `ConwayUnRegCert`, `ConwayDelegCert` and `ConwayRegDelegCert`. A supplied deposit or refund must equal the parameter or stored deposit. From PV 11 a mismatch fails with `DepositIncorrectDELEG`/`RefundIncorrectDELEG` and a `Mismatch`; at PV 10 it fails with `IncorrectDepositDELEG` (`hardforkConwayDELEGIncorrectDepositsAndRefunds`, Deleg.hs:205-217, 253-262). A refund is not judged when the credential is unregistered (:247-248). The delegatee is checked before the account (:283, 299), and the DRep check is skipped in the bootstrap phase (:228). At PV 9 a re-delegation leaves the old DRep's reverse set stale (`pvMajor pv < 10`, :291, 301; ledger issue 4772). POOL (Pool.hs:208-324) checks cost, the reward-account network (Alonzo onwards), the metadata-hash size (above version 4.0) and, from PV 11, VRF-key uniqueness. A new pool is registered at once. A re-registration is staged in the future parameters and cancels a pending retirement. A retirement needs a registered pool and `cEpoch < e <= cEpoch + eMax`. Failures accumulate in rule order. Through MEMPOOL > LEDGER > CERTS > CERT, the `ApplyTxError` lists them newest first, as the 11.2.4 ledger oracle shows.
+
+**Delta:** The spec folds registration into `delegate` and has no separate register-and-delegate certificate, no deposit or refund mismatch failures, and no PV gates. Its POOL has none of Haskell's checks and no re-registration staging. It keeps no reverse delegation sets (the pools' `spsDelegators`, the DReps' `drepDelegs`), and Haskell updates them point by point.
+
+**Implications:** We follow Haskell. `ledger/eras/conway/rules/deleg.py` and `ledger/eras/shelley/rules/pool.py` port the rules, their failure types in constructor order and their CBOR. Every delegator-set change is one `set_with_delta` element, matching Haskell's `Set.insert` at Deleg.hs:346, 368 and the removals through `unDelegReDelegStakePool`/`unDelegReDelegDRep` at Deleg.hs:280-281, 347, 373. The golden test fails if a store-backed state's delegator set stops being a store set, which would mean the set had been rewritten whole. A spec-only POOL would accept transactions the Haskell node rejects (low cost, wrong network, duplicate VRF, out-of-range retirement).
+
+**Our status:** matches Haskell (M7.4.10). 64 certificate transactions run through the 11.2.4 ledger oracle's `applyTx` at PV 10 and at PV 11, 128 cases in all. Every verdict, every post-state `CertState` and every predicate-failure byte agree (tests/conformance/vectors/ledger/deleg-pool, `deleg_pool_vectors --check`), and the Haskell Imp `DelegSpec` (Conway, Shelley) and `PoolSpec` (Shelley) transcriptions pass. The rules are not on the live path yet. CERTS/CERT dispatch and GOVCERT are M7.4.11's, the LEDGER/MEMPOOL nesting M7.4.21's, the live certificate path (`ledger/delegation.py`) M7.4.26's, and the certificate decoder M7.1.9's.
+
+**Discovered during:** M7.4.10 (VNODE-513)
 
 ---
 

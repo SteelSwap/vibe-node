@@ -72,7 +72,6 @@ tests/unit/test_mux_timeout.py
 tests/unit/test_protocol_runner.py
 tests/unit/test_search.py
 tests/unit/test_segment.py
-tests/unit/test_shelley_delegation.py
 tests/unit/test_shelley_pool_lifecycle.py
 tests/unit/test_shelley_rules.py
 tests/unit/test_shelley_witness_gaps.py

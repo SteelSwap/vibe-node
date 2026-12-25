@@ -1,4 +1,4 @@
-"""Tests for Conway enactment effects and DRep certificate lifecycle.
+"""Tests for Conway enactment effects and governance bookkeeping.
 
 Covers two major areas of Conway governance:
 
@@ -14,12 +14,8 @@ Covers two major areas of Conway governance:
     - Re-election after no confidence
     - CC member hot key credential mapping
 
-**DRep certificates + Conway delegation**:
-    - DRep registration/deregistration/re-registration lifecycle
+**Governance bookkeeping**:
     - Committee member resignation and re-registration
-    - Simultaneous DRep + SPO delegation (Conway-style)
-    - Idempotent re-delegation
-    - Delegation to unregistered DRep
     - Proposal survival and expiry across epoch boundaries
     - DRep activity tracking and inactivity expiry
     - Governance action ordering (prior action dependency)
@@ -31,7 +27,9 @@ Spec references:
     - CIP-1694 (on-chain governance)
     - ``Cardano.Ledger.Conway.Rules.Enact``
     - ``Cardano.Ledger.Conway.Rules.Epoch`` (proposal processing at epoch boundary)
-    - ``Cardano.Ledger.Conway.Rules.GovCert``
+
+The DRep certificate lifecycle and vote-delegation tests went with the flat handlers in
+m7.4.10 (DELEG: tests/ledger/eras/conway/test_deleg_spec_imp.py; GOVCERT: m7.4.11).
 """
 
 from __future__ import annotations
@@ -39,16 +37,10 @@ from __future__ import annotations
 import hashlib
 from copy import deepcopy
 
-import pytest
-
 from vibe.cardano.ledger.conway import (
-    ConwayGovernanceError,
     apply_no_confidence,
     check_ratification,
     expire_proposals,
-    process_deleg_vote,
-    process_drep_deregistration,
-    process_drep_registration,
     validate_hard_fork_initiation,
     validate_treasury_withdrawals,
     validate_voting_procedures,
@@ -56,11 +48,6 @@ from vibe.cardano.ledger.conway import (
 from vibe.cardano.ledger.conway_types import (
     Anchor,
     ConwayProtocolParams,
-    DelegVote,
-    DRep,
-    DRepDeregistration,
-    DRepRegistration,
-    DRepType,
     GovAction,
     GovActionId,
     GovActionType,
@@ -550,80 +537,6 @@ class TestCCMemberCredentials:
         assert errors == []
 
 
-# ---------------------------------------------------------------------------
-# DRep certificate + Conway delegation tests
-# ---------------------------------------------------------------------------
-
-
-class TestDRepLifecycle:
-    """Tests for DRep registration, deregistration, and re-registration.
-
-    Spec ref: Conway formal spec, GOVCERT rule — RegDRep, UnRegDRep.
-    Haskell ref: ``Cardano.Ledger.Conway.Rules.GovCert``
-    """
-
-    def test_drep_registration_deposit_taken(self):
-        """DRep registration should record the deposit.
-
-        Spec: dreps' = dreps union {credential -> deposit}
-        """
-        cred = _cred(1)
-        cert = DRepRegistration(
-            credential=cred,
-            deposit=TEST_PARAMS.drep_deposit,
-            anchor=_anchor(),
-        )
-        state = GovernanceState()
-        new_state = process_drep_registration(cert, state, TEST_PARAMS)
-        assert cred in new_state.dreps
-        assert new_state.dreps[cred] == TEST_PARAMS.drep_deposit
-
-    def test_drep_deregistration_deposit_returned(self):
-        """DRep deregistration should remove DRep and return deposit.
-
-        Spec: dreps' = dreps \\ {credential}
-        The deposit_refund must match the stored deposit.
-        """
-        cred = _cred(1)
-        state = GovernanceState(dreps={cred: TEST_PARAMS.drep_deposit})
-        cert = DRepDeregistration(
-            credential=cred,
-            deposit_refund=TEST_PARAMS.drep_deposit,
-        )
-        new_state = process_drep_deregistration(cert, state)
-        assert cred not in new_state.dreps
-
-    def test_drep_re_registration_after_deregistration(self):
-        """A DRep should be able to re-register after deregistration.
-
-        Spec: After UnRegDRep, the credential is no longer in dreps,
-        so a fresh RegDRep with the same credential should succeed.
-        """
-        cred = _cred(1)
-
-        # Register
-        state = GovernanceState()
-        reg_cert = DRepRegistration(
-            credential=cred,
-            deposit=TEST_PARAMS.drep_deposit,
-        )
-        state = process_drep_registration(reg_cert, state, TEST_PARAMS)
-        assert cred in state.dreps
-
-        # Deregister
-        dereg_cert = DRepDeregistration(
-            credential=cred,
-            deposit_refund=TEST_PARAMS.drep_deposit,
-        )
-        state = process_drep_deregistration(dereg_cert, state)
-        assert cred not in state.dreps
-
-        # Re-register
-        state = process_drep_registration(reg_cert, state, TEST_PARAMS)
-        assert cred in state.dreps
-        assert state.dreps[cred] == TEST_PARAMS.drep_deposit
-
-
 class TestCommitteeMemberResignation:
     """Tests for CC member resignation and re-registration.
 
@@ -660,76 +573,6 @@ class TestCommitteeMemberResignation:
         state.committee[member] = 300
         assert member in state.committee
         assert state.committee[member] == 300
-
-
-class TestConwayDelegation:
-    """Tests for Conway-style delegation (DRep + SPO simultaneously).
-
-    Spec ref: Conway formal spec — Conway introduces combined delegation
-    certificates that delegate to both a DRep (for governance) and an SPO
-    (for block production rewards) in one operation.
-    """
-
-    def test_delegate_to_drep_and_spo_simultaneously(self):
-        """Conway delegation should support DRep + SPO in same transaction.
-
-        Spec: ConwayDelegCert allows delegating to both a DRep and an SPO
-        simultaneously. Here we simulate by processing both delegations
-        from the same stake credential.
-        """
-        delegator = _cred(10)
-        drep_cred = _cred(1)
-        spo_pool_id = _cred(50)
-
-        state = GovernanceState(
-            dreps={drep_cred: TEST_PARAMS.drep_deposit},
-            registered_pools={spo_pool_id},
-        )
-
-        # Delegate vote to DRep
-        drep = DRep(drep_type=DRepType.KEY_HASH, credential=drep_cred)
-        vote_cert = DelegVote(credential=delegator, drep=drep)
-        state = process_deleg_vote(vote_cert, state, registered_credentials={delegator})
-
-        assert delegator in state.drep_delegations
-        assert state.drep_delegations[delegator].credential == drep_cred
-
-    def test_redelegate_vote_to_same_drep_idempotent(self):
-        """Re-delegating to the same DRep should be a no-op.
-
-        Spec: drep_delegations' = drep_delegations union {cred -> drep}
-        Since it's a map update, re-delegating to the same target
-        produces the same state.
-        """
-        delegator = _cred(10)
-        drep_cred = _cred(1)
-
-        drep = DRep(drep_type=DRepType.KEY_HASH, credential=drep_cred)
-        state = GovernanceState(
-            dreps={drep_cred: TEST_PARAMS.drep_deposit},
-            drep_delegations={delegator: drep},
-        )
-
-        # Re-delegate to same DRep
-        cert = DelegVote(credential=delegator, drep=drep)
-        new_state = process_deleg_vote(cert, state, registered_credentials={delegator})
-
-        assert new_state.drep_delegations[delegator] == drep
-
-    def test_delegate_to_unregistered_drep_fails(self):
-        """Delegating to an unregistered key-hash DRep should fail.
-
-        Spec: DRep must be in dom(dreps) for KEY_HASH/SCRIPT_HASH types.
-        """
-        delegator = _cred(10)
-        unregistered = _cred(99)
-
-        drep = DRep(drep_type=DRepType.KEY_HASH, credential=unregistered)
-        state = GovernanceState()  # No DReps registered
-        cert = DelegVote(credential=delegator, drep=drep)
-
-        with pytest.raises(ConwayGovernanceError, match="DRepNotRegistered"):
-            process_deleg_vote(cert, state, registered_credentials={delegator})
 
 
 class TestProposalLifecycle:
