@@ -44,6 +44,11 @@ The plutus 1.71.0.0 conformance corpus is tier 1 for Plutus: every `.uplc` and
 `.flat` case, its result and its budget at semantics variant G with cost model
 E, with no skips and no expected failures, as in plutus-conformance's own
 Haskell runner (see the [Test Matrix](test-matrix.md#plutus-conformance-corpus)).
+The tx differential (m7.0.9) is tier 4 for transactions: seeded mutations of
+real cardano-cli transactions judged by the oracle and by four vibe sinks
+(decoder, ledger `MEMPOOL` rule, mempool, N2C), compared on the stage, the
+TxId and the `ApplyTxErr` (see the
+[Testing Guide](../reference/testing.md#tx-differential-m709)).
 Tiers that need a running Haskell node (fresh oracle runs, devnets, soaks)
 run only on the devnet host, where `--require-oracles` makes a missing oracle
 fail instead of skip.
