@@ -1546,7 +1546,11 @@ def bootstrap_ext_ledger_state(snapshot_dir: Path) -> Any:
     decoded by ``decode_ext_ledger_state`` (``readExtLedgerState``, plan module
     3.14a), so the node holds the snapshot's own ``NewEpochState``: ``nesPd``,
     the stake snapshots and the protocol parameters the ledger view reads
-    (M7.3.11b). The ``tables`` file (the UTxO) is not read here.
+    (M7.3.11b). The ``tables`` file (the UTxO) is not read here. A snapshot
+    that does not decode ends the search (``None``): Haskell's ``initialize``
+    goes on to the next one (``tryNewestFirst``, LedgerDB/API.hs:559-637), which
+    vibe-node cannot follow while the legacy stake copy is read from its own
+    snapshot (held off in ``docs/development/milestones.md``, S1/S3/S5).
 
     Haskell: ``defaultListSnapshots`` (ouroboros-consensus
     Storage/LedgerDB/Snapshots.hs:317-323) and ``readExtLedgerState``
