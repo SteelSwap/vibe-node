@@ -2191,3 +2191,42 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 **Status:** structural; moves to the CERTS rule module, M7.4.11 (certs-govcert).
 
 **Discovered during:** M7.4.20 state queries (VNODE-572)
+
+---
+
+## Ledger — before PV 11, votes by unelected committee members are refused by MEMPOOL only, with a text failure
+
+**Spec reference:** formal-ledger-specs, `Ledger.Conway.Specification.Gov` (`isRegistered`, src/Ledger/Conway/Specification/Gov.lagda.md:250-255; GOV-Vote :506)
+**Era:** Conway, protocol versions 9 and 10
+**Spec says:** a committee voter is registered only if its hot key is in the range of `CCHotKeysOf` restricted to the *current committee's* cold credentials, so GOV refuses a vote by a hot key of a cold credential that is not (or no longer) a member, at every protocol version.
+**Haskell does:** GOV checks only that some cold credential authorized the hot key (`internVoter` against `authorizedHotCommitteeCredentials`, `VotersDoNotExist`, Conway Rules/Gov.hs:474, 593-604); the committee membership check moves into GOV at PV 11 (`hardforkConwayDisallowUnelectedCommitteeFromVoting`, `UnelectedCommitteeVoters`, Gov.hs:478-481). Before PV 11, MEMPOOL alone refuses such a vote, before it runs LEDGER: `ConwayMempoolFailure` (LEDGER failure tag 7) with the text `"Unelected committee members are not allowed to cast votes: "` and Haskell's `show` of the credential list (Conway Rules/Mempool.hs:126-140). The check is mempool-only: a block carrying such a vote is valid before PV 11.
+**Delta:** the spec refuses the vote everywhere; Haskell refuses it at PV 9 and 10 only when the transaction enters the mempool, as a free-text failure, and accepts it in a block. The 11.2.4 oracle shows both halves: at PV 9 and 10 a vote by `h3` (authorized by a non-member) gives only the `ConwayMempoolFailure`, and a vote by an unknown hot key gives `VotersDoNotExist` plus the same text (`tests/conformance/vectors/ledger/gov/`, cases `v11`, `v12`, `v19`); at PV 11 both are GOV failures.
+**Implications:** we follow Haskell: vibe's GOV (`vibe.cardano.ledger.eras.conway.rules.gov`) runs the membership check only from PV 11. The MEMPOOL text check is M7.4.21's (the test stand-in `vibe.tools.oracle.gov_standin` reproduces it, bytes included); block validation must not run it.
+**Status:** GOV matches Haskell (M7.4.12, VNODE-521); MEMPOOL's half is M7.4.21's.
+**Discovered during:** M7.4.12 GOV rule (VNODE-521)
+
+---
+
+## Ledger — `pvCanFollow`'s minor version is a `Word32` that wraps
+
+**Spec reference:** formal-ledger-specs, `Ledger.Core.Specification.ProtocolVersion` (`pvCanFollowMinor`, src/Ledger/Core/Specification/ProtocolVersion.lagda.md:33-40); `validHFAction` (src/Ledger/Conway/Specification/Gov.lagda.md:257-270)
+**Era:** Shelley onwards (the Conway GOV rule's hard-fork check)
+**Spec says:** versions are pairs of naturals; `(m, n + 1)` follows `(m, n)`, and `(m + 1, 0)` follows `(m, n)`.
+**Haskell does:** `pvCanFollow` (Shelley PParams.hs:332-345) compares `(curMajor, curMinor + 1)` with the new version, and `pvMinor` is a `Word32` (BaseTypes.hs:212), so `(m, 0)` follows `(m, 2^32 - 1)`. The next major is `succVersion`, which fails above `MaxVersion` (13, Version.hs:63, 153-157). GOV's `preceedingHardFork` compares a proposal whose major is more than one above the current version with the current version, not its parent (Gov.hs:667-695), which gives the spec's `validHFAction` answer.
+**Delta:** a `HardForkInitiation` to `(m, 0)` after one to `(m, 2^32 - 1)` is accepted by Haskell, refused by the spec.
+**Implications:** we follow Haskell: `pv_can_follow` in `vibe.cardano.ledger.eras.shelley.pparams` wraps the minor at `Word32` and stops at `MaxVersion` (unit tests in packages/vibe-cardano/tests/ledger/eras/conway/test_gov_rule.py).
+**Status:** matches Haskell (M7.4.12, VNODE-521). Closes the pvCanFollow half of LTX-15.
+**Discovered during:** M7.4.12 GOV rule (VNODE-521)
+
+---
+
+## Ledger — a hard-fork proposal two majors ahead of the era is refused by the transaction decoder, not by GOV
+
+**Spec reference:** formal-ledger-specs, `validHFAction` (src/Ledger/Conway/Specification/Gov.lagda.md:257-270)
+**Era:** Conway
+**Spec says:** a `TriggerHardFork` proposal whose version cannot follow fails GOV's `validHFAction` premise, like any other.
+**Haskell does:** `HardForkInitiation`'s version is read with `decodeProtVer`, which fails when the major exceeds `succVersion (ProtVerHigh era)`, 12 for Conway (`ProtVerHigh ConwayEra = 11`, Internal/Definition/Era.hs:133; BaseTypes.hs:254-264). Such a transaction is not a Conway transaction at all: it is refused while decoding, before any rule runs. The 11.2.4 oracle refuses `HardForkInitiation (13, 0)` at PV 11 at the decode stage (case `a20` of `tests/conformance/vectors/ledger/gov/pv11/`); the same proposal shape at PV 9 and 10 (majors 11 and 12) decodes and fails GOV with `ProposalCantFollow`.
+**Delta:** the spec gives a GOV failure; Haskell gives a decoder failure, so the transaction's id and its failure bytes never exist.
+**Implications:** vibe's `ProposalProcedure` decoder must apply the bound (M7.1.9); the vector case is a strict xfail owned by M7.1.9 until then.
+**Status:** open, M7.1.9.
+**Discovered during:** M7.4.12 GOV rule (VNODE-521)

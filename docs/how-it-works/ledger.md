@@ -48,6 +48,31 @@ state and error bytes as the Haskell node's ledger. These rules are not yet on t
 live path. The certificate dispatch and DRep certificates (M7.4.11) and the live
 certificate path (M7.4.26) come next.
 
+Proposals and votes go through the **GOV** rule, a port of the Haskell node's
+`Conway.Rules.Gov`. Each proposal must pay exactly the governance-action deposit, return
+it to a registered stake account on the right network, be well formed (no empty or
+out-of-range parameter change, no zero treasury withdrawal), carry the constitution's
+guardrails script hash when it changes parameters or withdraws from the treasury, and
+point at the right parent: the last enacted action of its kind or a pending one of the
+same kind. A hard fork must step to the next version (the next minor, or the next major
+with minor 0). Each vote must come from a known voter (a committee hot key, a registered
+DRep or a registered pool), name a live action, and be one that voter may cast: pools
+do not vote on a new constitution or treasury withdrawals, the committee does not vote
+on its own replacement or on no-confidence. In the bootstrap phase (protocol version 9)
+only parameter changes, hard forks and info actions may be proposed, the committee and
+pools vote only on those, and DReps only on info actions. The failures, their order and their bytes are checked against the Haskell node's
+`applyTx` at protocol versions 9, 10 and 11 (59 transactions at each, frozen in
+`tests/conformance/vectors/ledger/gov/`), and the Haskell node's own GOV tests are
+transcribed.
+
+```mermaid
+flowchart TD
+    T["transaction:<br/>proposals + votes"] --> U{"PV 11+:<br/>unelected committee voters?"}
+    U --> P["each proposal in order:<br/>bootstrap, hard-fork step, well-formed,<br/>accounts, deposit, network,<br/>guardrails, parent"]
+    P --> V["votes: voters exist?<br/>actions exist? bootstrap?<br/>expired? allowed?"]
+    V --> A["add proposals and votes;<br/>drop votes of DReps<br/>unregistered by this tx"]
+```
+
 Governance votes are weighed by stake: a DRep's vote counts as much ADA as is delegated
 to it. Adding that up for every stake account at once would make one block slow at the
 epoch boundary, so the Haskell node, and vibe-node with it, spreads the work over the
