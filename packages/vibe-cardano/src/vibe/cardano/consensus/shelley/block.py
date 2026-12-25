@@ -25,9 +25,13 @@ Haskell sources (ouroboros-consensus-cardano, cardano-node 11.2.4):
 * ``EC`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Protocol/EnvelopeChecks.hs;
 * ``SP`` = vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Block/SupportsProtocol.hs.
 
-Python representation: only the Praos protocol header is modelled (TPraos
-headers, Shelley to Alonzo, are DEFER-LOW; plan module 3.18). ``era`` is not a
-type parameter: the raw block is the era's ledger block value.
+Python representation: the Praos views and envelope checks read only the
+Praos protocol header (TPraos validation, Shelley to Alonzo, is DEFER-LOW;
+plan module 3.18). The block functions of 3.8c (``mkShelleyBlock``,
+``getHeader``, ``blockMatchesHeader``, ``pHeaderHash``, ``pHeaderBodyHash``)
+take either protocol header, as Haskell's ``ShelleyProtocolHeader proto``
+does. ``era`` is not a type parameter: the raw block is the era's ledger
+block value (``vibe.cardano.ledger.eras.block.Block``).
 
 Types named only in annotations are imported under ``TYPE_CHECKING``:
 ``Header`` (the Praos protocol header, ``protocol.praos.header``),
@@ -44,9 +48,10 @@ into three parts (2026-12-24):
 * 3.8b (``m7.3.8b-envelope-checks``): ``EnvelopeError``, ``envelopeCheck``,
   the Praos ``envelopeChecks`` and the ``ValidateEnvelope`` instance's
   ``additionalEnvelopeChecks``;
-* 3.8c (``m7.3.8c-block-integrity``, after the body hash of plan module 1.12):
-  ``mkShelleyBlock``, ``getHeader`` and ``blockMatchesHeader``, which storage
-  2.2/2.7 wait on (rework plan §2.3 #9).
+* 3.8c (``m7.3.8c-block-integrity``, after the body hash of plan module 1.12a):
+  ``mkShelleyBlock``, ``getHeader`` and ``blockMatchesHeader``, with the
+  ``pHeaderHash`` and ``pHeaderBodyHash`` they read for both protocol
+  headers, which storage 2.2/2.7 wait on (rework plan §2.3 #9).
 """
 
 from __future__ import annotations
@@ -66,13 +71,13 @@ from vibe.cardano.consensus.protocol.praos_common import (
 
 if TYPE_CHECKING:
     from vibe.cardano.consensus.ledger.extended import TopLevelConfig
+    from vibe.cardano.ledger.eras.block import Block
     from vibe.cardano.ledger.eras.shelley.api.validation import ChainChecksPParams
     from vibe.cardano.network.block import ChainHash, HeaderFields
     from vibe.cardano.protocol.praos.header import Header
+    from vibe.cardano.protocol.tpraos.header import BHeader
 
 __haskell_api__ = "Ouroboros.Consensus.Shelley.Ledger.Block"
-
-_BLOCK = "m7.3.8c-block-integrity"
 
 __all__ = [
     "BlockSizeTooLarge",
@@ -92,6 +97,8 @@ __all__ = [
     "header_slot",
     "mk_shelley_block",
     "mk_shelley_header",
+    "p_header_body_hash",
+    "p_header_hash",
     "p_tie_break_vrf_value",
     "protocol_header_view",
     "select_view",
@@ -123,9 +130,44 @@ class ShelleyBlock:
     shelley_block_header_hash: bytes
 
 
-def mk_shelley_block(raw: object) -> ShelleyBlock:
-    """Haskell: ``mkShelleyBlock`` (B:172-180)."""
-    raise NotImplementedError(_BLOCK)
+def mk_shelley_block(raw: Block) -> ShelleyBlock:
+    """Wrap a ledger block, caching ``pHeaderHash`` of its header.
+
+    ``raw`` is a ``vibe.cardano.ledger.eras.block.Block`` (``SL.Block h era``)
+    whose header is the era's protocol header: a TPraos ``BHeader`` for
+    Shelley to Alonzo, a Praos ``Header`` for Babbage and Conway.
+
+    Haskell: ``mkShelleyBlock`` (B:172-180).
+    """
+    return ShelleyBlock(
+        shelley_block_raw=raw, shelley_block_header_hash=p_header_hash(raw.block_header)
+    )
+
+
+def p_header_hash(raw: Header | BHeader) -> bytes:
+    """Blake2b-256 of the protocol header's original bytes.
+
+    Haskell: ``pHeaderHash`` of ``ProtocolHeaderSupportsHeader``: TPraos
+    ``ShelleyHash . unHashHeader . bhHash``
+    (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Protocol/TPraos.hs:56),
+    Praos ``ShelleyHash $ headerHash hdr`` (PP:49).
+    """
+    from vibe.cardano.protocol.tpraos.header import BHeader, bh_hash
+
+    if isinstance(raw, BHeader):
+        return bytes(bh_hash(raw))
+    from vibe.cardano.protocol.praos.header import header_hash as praos_header_hash
+
+    return bytes(praos_header_hash(raw))
+
+
+def p_header_body_hash(raw: Header | BHeader) -> bytes:
+    """The body hash the protocol header claims.
+
+    Haskell: ``pHeaderBodyHash``: TPraos ``SL.bhash . SL.bhbody`` (TPraos.hs:58),
+    Praos ``hbBodyHash body`` (PP:51).
+    """
+    return raw.body.body_hash  # type: ignore[no-any-return]
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,18 +274,39 @@ def mk_shelley_header(raw: Header) -> ShelleyHeader:
 
 
 def get_header(block: ShelleyBlock) -> ShelleyHeader:
-    """Haskell: ``getHeader`` of ``instance GetHeader (ShelleyBlock proto era)`` (B:211-216)."""
-    raise NotImplementedError(_BLOCK)
+    """The block's protocol header with the block's cached hash (not recomputed).
+
+    For a Shelley to Alonzo block ``shelley_header_raw`` is the TPraos
+    ``BHeader``: the header fields, :func:`p_header_hash` and
+    :func:`block_matches_header` read it, but the Praos views
+    (:func:`validate_view`, :func:`tiebreaker_view`) and the envelope checks do
+    not (TPraos is plan module 3.18).
+
+    Haskell: ``getHeader`` of ``instance GetHeader (ShelleyBlock proto era)`` (B:211-216).
+    """
+    return ShelleyHeader(
+        shelley_header_raw=block.shelley_block_raw.block_header,  # type: ignore[attr-defined]
+        shelley_header_hash=block.shelley_block_header_hash,
+    )
 
 
 def block_matches_header(hdr: ShelleyHeader, block: ShelleyBlock) -> bool:
     """``SL.hashBlockBody body == pHeaderBodyHash header``.
 
+    The body hash is the era's ``hashBlockBody`` over the body's original
+    segment bytes (``hashShelleySegWits`` / ``hashAlonzoSegWits``, plan module
+    1.12a); nothing is re-encoded. Only the header's claimed hash is compared:
+    the body size and the header hash are not looked at.
+
     Haskell: ``blockMatchesHeader`` of ``instance GetHeader (ShelleyBlock proto era)``
     (B:218-223); class method at
-    vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Block/Abstract.hs:162-169.
+    vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Block/Abstract.hs:162-169;
+    ``hashBlockBody`` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Core.hs:665).
     """
-    raise NotImplementedError(_BLOCK)
+    from vibe.cardano.ledger.eras.block import hash_block_body
+
+    body = block.shelley_block_raw.block_body  # type: ignore[attr-defined]
+    return hash_block_body(body) == p_header_body_hash(hdr.shelley_header_raw)
 
 
 def header_hash(hdr: ShelleyHeader) -> bytes:
