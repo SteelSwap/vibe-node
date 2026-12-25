@@ -1014,8 +1014,9 @@ Cardano integrity check (`cardano_check_integrity`) fails closed until M7.3.8.
 
 `garbage_collect` deletes whole files whose blocks all have a slot strictly below the given
 slot, never the file being written (VolatileDB/Impl.hs:440-505), so a block can stay in
-`volatile/` a while after it was copied to `immutable/`. `node/resource_limits.py`
-`VolatilePruner` calls it with `max_slot - k`.
+`volatile/` a while after it was copied to `immutable/`. The ChainDB is its only caller:
+the unwired `VolatilePruner` of `node/resource_limits.py`, which called it with
+`max_slot - k`, was deleted in M7.2.11b.
 
 ```mermaid
 sequenceDiagram

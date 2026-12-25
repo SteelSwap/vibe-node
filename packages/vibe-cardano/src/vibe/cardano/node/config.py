@@ -128,6 +128,9 @@ class NodeConfig:
             (Run.hs:366-370), with the valencies, trustable flags, ledger-peer
             setting and snapshot path the peer-selection and diffusion
             modules read; ``None`` only in tests that build a config by hand.
+        trace_config: the tracing settings the metrics use
+            (:class:`vibe.cardano.node.trace_config.TraceConfig`); ``None``
+            means none (no metrics endpoint).
     """
 
     network_magic: int
@@ -150,6 +153,7 @@ class NodeConfig:
     cardano_protocol_params: Any = None
     peer_sharing: bool = True
     topology: NetworkTopology | None = None
+    trace_config: Any = None
 
     @property
     def is_block_producer(self) -> bool:

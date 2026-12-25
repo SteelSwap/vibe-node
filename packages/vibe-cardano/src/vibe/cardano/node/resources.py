@@ -37,7 +37,7 @@ tracer reports RSS only, and nothing off Linux", ``docs/specs/gap-analysis.md``)
   on macOS through ``task_info`` and on Windows through the process memory
   counters; vibe-node has no binding for either (psutil is not a dependency),
   and the node is evaluated on Linux.
-* Only ``rRSS`` is carried. The other fourteen ``Resources`` fields are GHC
+* Only ``rRSS`` is carried, as the ``Mem.resident`` metric. The other fourteen ``Resources`` fields are GHC
   runtime figures or kernel CPU, I/O and thread counters that no consumer of
   vibe-node reads yet.
 
@@ -197,10 +197,13 @@ def start_resource_tracer(
 def metrics_tracer(stats: ResourceStats) -> None:
     """The metrics half of ``resourcesTracer``: ``asMetrics`` (Types.hs:121-130).
 
-    Sets the ``Mem.resident`` gauge (:data:`vibe.cardano.node.metrics.MEMORY_RSS`)
+    Sets the ``Mem.resident`` metric (:data:`vibe.cardano.node.metrics.MEM_RESIDENT`)
     to ``rRSS``; the endpoint serves the last value set, as the Haskell
-    node's metrics store does.
+    node's metrics store does. The ``Resources`` trace message itself is not
+    logged: the official configurations silence it (``Resources: severity
+    Silence``, cardano-node configuration/cardano/mainnet-config.json) and
+    vibe-node does not port trace severities (gap entry "Observability").
     """
-    from vibe.cardano.node.metrics import MEMORY_RSS
+    from vibe.cardano.node.metrics import MEM_RESIDENT
 
-    MEMORY_RSS.set(stats.rss)
+    MEM_RESIDENT.set(stats.rss)

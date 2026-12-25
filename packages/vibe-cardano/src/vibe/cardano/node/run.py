@@ -1704,6 +1704,9 @@ def run_node(config: NodeConfig) -> NoReturn:
     ``Ouroboros.Consensus.Node.run``. Like ``runNode`` (Run.hs:188), the
     ``SIGTERM`` handler is installed first; ``__main__`` installs it before
     it reads the configuration, which ``runNode`` does after this point.
+    The metrics endpoint and the resource tracer start before the shell, as
+    ``initTraceDispatcher`` starts them before ``handleSimpleNode``
+    (Run.hs:248-269), from ``config.trace_config``.
     """
     install_sig_term_handler()
     # Every thread the node starts (receive, serve, chain selection, the storage
@@ -1730,9 +1733,38 @@ def run_node(config: NodeConfig) -> NoReturn:
         byron_cfg = ByronCodecConfig(genesis.epoch_slots)
         register_byron_codecs(byron_cfg)
         register_byron_codec_config(byron_cfg)
-    run_shell(
-        config.db_path,
-        config.network_magic,
-        ChainDbArgs(),
-        lambda chain_db_args: _open_node(config, chain_db_args),
+    # initTraceDispatcher (Run.hs:248-257), after the protocol and before the
+    # node opens anything: the PrometheusSimple endpoint when the root
+    # namespace names one (kickoffPrometheusSimple, Tracing/API.hs:105,174-182),
+    # then the resource tracer (API.hs:107-109). Both are linked threads of a
+    # registry the main thread owns around the whole run, as Haskell links
+    # them to its main thread (Tracers/Resources.hs:25-26): a failure in
+    # either ends the node, during the ChainDB open too.
+    from vibe.cardano.node.metrics import start_prometheus_simple
+    from vibe.cardano.node.resources import (
+        DEFAULT_RESOURCE_FREQUENCY_MS,
+        metrics_tracer,
+        start_resource_tracer,
     )
+    from vibe.cardano.node.trace_config import NO_TRACE_CONFIG
+
+    trace_config = config.trace_config or NO_TRACE_CONFIG
+    with with_registry() as trace_registry:
+        if trace_config.prometheus_simple is not None:
+            start_prometheus_simple(
+                trace_registry,
+                trace_config.prometheus_simple,
+                trace_config.metrics_prefix or "",
+            )
+        frequency = trace_config.resource_frequency
+        start_resource_tracer(
+            trace_registry,
+            metrics_tracer,
+            DEFAULT_RESOURCE_FREQUENCY_MS if frequency is None else frequency,
+        )
+        run_shell(
+            config.db_path,
+            config.network_magic,
+            ChainDbArgs(),
+            lambda chain_db_args: _open_node(config, chain_db_args),
+        )
