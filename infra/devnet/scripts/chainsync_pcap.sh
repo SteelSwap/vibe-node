@@ -11,7 +11,11 @@
 # the in-flight bounds of the vector test need) and records haskell-node-1's
 # outbound N2N connections, and haskell-node-2 starts again. haskell-node-1's
 # chain-sync client then redials it and finds the intersection on a fresh
-# connection, the only one the capture holds.
+# connection, the only one the capture holds. Both ends of a connection between
+# two Haskell nodes use port 3001 (outbound sockets are bound to the listening
+# address), so the extract tells the client by its address (--client-addr,
+# never written out), and the connection is duplex, so it keeps only
+# haskell-node-1's chain-sync client instance and the replies to it.
 # tests/conformance/network_oracle/capture_chainsync_client.py extracts that
 # connection's chain-sync messages (payload hex only) into
 # $DEVNET_LOG_DIR/$PROJECT.pcap/chainsync_client_haskell.jsonl. That file is
@@ -100,7 +104,7 @@ docker stop -t 2 "$SIDECAR" >/dev/null
 sleep 1
 
 python3 tests/conformance/network_oracle/capture_chainsync_client.py "$PCAP" \
-    --server-port 3001 --client haskell --k "$K" --node-version "$NODE_VERSION" \
+    --server-port 3001 --client-addr "$ip1" --client haskell --k "$K" --node-version "$NODE_VERSION" \
     --out "$OUT/chainsync_client_haskell.jsonl"
 rm -f "$PCAP"
-ls -la "$OUT"
+ls "$OUT"
