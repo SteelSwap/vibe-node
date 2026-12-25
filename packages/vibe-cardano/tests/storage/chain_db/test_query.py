@@ -64,10 +64,7 @@ from vibe.cardano.storage.volatile_db.api import (
 from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs
 from vibe.cardano.storage.volatile_db.impl import open_db as open_volatile_db
 from vibe.cardano.storage.volatile_db.types import BlockValidationPolicy, mk_blocks_per_file
-from vibe.cardano.testing.fakes.fs import SimHasFS
-from vibe.core.resource_registry import with_registry
-
-from .testblock import (
+from vibe.cardano.testing.chain_db_test_block import (
     ImmTestBlockCodec,
     TestBlock,
     TestBody,
@@ -79,6 +76,8 @@ from .testblock import (
     mk_next_block,
     test_block_is_valid,
 )
+from vibe.cardano.testing.fakes.fs import SimHasFS
+from vibe.core.resource_registry import with_registry
 
 K = 2
 S = bg.PICOSECONDS_PER_SECOND
