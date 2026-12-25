@@ -2838,8 +2838,8 @@ Open questions (continuing from 38):
   | Traceback-held cursors: an exception the caller keeps | The ledger store (lane S4) | Accepted; the gap entry |
   | One lock hold per read (the read path's nested holds) | The ledger store, `store.py` and `views.py` (lane S4) | Not now, no card; revisit only if a store or sync benchmark shows lock overhead (follow-up 3 above) |
   | Question 44, `close` and leased connections | VNODE-597 (pinned, paged reads; M7.6.3) | Open; recorded under follow-up 7 below |
-  | An ordinary error in `_mapped_reads`'s unmap leaves the writer mapped | The ledger store, `vibe.cardano.ledger.state_store.snapshots` (lane S4) | Open for Elder; the review above |
-  | A group built inside a top-level in-place load stays registered after its rollback (no caller does this) | The ledger store, `StateStore.building` (lane S4) | Open for Elder; the review above |
+  | An ordinary error in `_mapped_reads`'s unmap leaves the writer mapped | The ledger store, `vibe.cardano.ledger.state_store.snapshots` (lane S4) | Recorded by decision, no card (Elder, 2026-12-25); the review above |
+  | A group built inside a top-level in-place load stays registered after its rollback (no caller does this) | The ledger store, `StateStore.building` (lane S4) | Recorded by decision, no card (Elder, 2026-12-25); the review above |
 * **40. The stale-driver bound grows with the flush rate.** It is the hand-over size,
   plus 256 MiB, plus 10 s of flushes. That is about one flush at one flush per block, but
   while syncing it could be a hundred or more of about 22 MiB each. A flush-count window
@@ -3309,7 +3309,7 @@ ring. Its own boundary processing is deleted, along with its tests.
 | M7.4.14's pledge-influence term (a0 > 0), which has no Haskell-computed check yet | Waits for M7.4.15's end-to-end reward balances; no new oracle op. |
 | PoolRank query-side ranking for `GetNonMyopicMemberRewards` | Rolled into M7.4.20 (VNODE-572). |
 | The three functions in `ledger/api/state_query.py` (`_OWNER = "m7.4.20-api-state-query"`) | Kept unchanged as M7.4.20's contract; M7.4.20 (VNODE-572) replaces or verifies them. |
-| `predictFuturePParams` (Conway `Governance.hs`), not ported in M7.4.16a | Held for M7.4.24 (VNODE-581), the TICK/solidify port. The lane has asked Elder to move it into M7.4.23a, since NEWEPOCH calls it. |
+| `predictFuturePParams` (Conway `Governance.hs`), not ported in M7.4.16a | Moved to M7.4.23a (VNODE-688) with Elder's approval (2026-12-25), since NEWEPOCH calls it (NewEpoch.hs:166); first held for M7.4.24 (VNODE-581). |
 | The M7.4.17 stubs `default_stake_pool_vote` and `get_ratify_state` | Kept in M7.4.16a; replaced by M7.4.16b (VNODE-662). |
 | M7.4.16's split | M7.4.16a here; M7.4.16b (RATIFY inside `finishDRepPulser`, the `RatifyState` half of `DRComplete`, needs M7.4.17) is its own part card, VNODE-662. |
 | Haskell's #5014 Imp specs (SPO voting stake lags DRep voting stake) | Added to M7.4.23's acceptance. |

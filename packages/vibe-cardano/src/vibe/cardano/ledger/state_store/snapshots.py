@@ -59,7 +59,7 @@ group's ``active`` table and registry row commit together, or not at all; an orp
 WAL is checkpointed and truncated, and the store file's cached pages dropped, once at the
 end (cgroup ``memory.current`` counts the page cache), not between the mark and the
 pulser's copies, which read the same account pages. No production code calls it yet (only
-the benchmarks and tests do); the boundary's caller, the EPOCH/NEWEPOCH port (M7.4.23),
+the benchmarks and tests do); the boundary's caller, the EPOCH/NEWEPOCH port (M7.4.23a, VNODE-688),
 is to wrap its builds in it.
 
 **Pinned views (M7.6.3).** A group never changes, so a forker that pins a version needs
