@@ -3,11 +3,9 @@
 Needs Docker and a ledger-oracle image with the ``envelope_checks`` and
 ``verify_header_integrity`` ops (``LedgerOracle.Envelope``,
 infra/ledger-oracle/README.md, "Envelope endpoints (m7.3.8b)"), so
-``oracle``: never in CI. **No image carries these ops yet**: the source is on
-this branch, and its image build waits in Elder's image order. Every test
-here skips with that reason until the image exists and is pinned (or a dev
-build runs with ``VIBE_LEDGER_ORACLE_IMAGE=<tag>`` and
-``VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1``).
+``oracle``: never in CI. The pinned e3 image is the first to carry these ops
+(README, "Pinned image"); where Docker, the image or the ops are absent every
+test here skips.
 
 Envelope oracle requests: the first ``N`` Conway headers an 11.2.4 node wrote
 (``packages/vibe-cardano/tests/fixtures/haskell-db/preview/immutable/30380``),
@@ -86,7 +84,7 @@ def oracle() -> Iterator[ledger.SubprocessLedgerOracle]:
     if not all(op in ops for op in OPS):  # type: ignore[operator]
         o.close()
         pytest.skip(
-            f"{ledger.DEFAULT_IMAGE} has no {'/'.join(OPS)} op: the m7.3.8b oracle image is not built yet"
+            f"{ledger.DEFAULT_IMAGE} has no {'/'.join(OPS)} op: build the pinned e3 oracle image (infra/ledger-oracle/README.md)"
         )
     yield o
     o.close()

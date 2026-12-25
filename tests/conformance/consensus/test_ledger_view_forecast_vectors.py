@@ -3,10 +3,9 @@
 ``tests/conformance/vectors/consensus/ledger-view-forecast/forecast.oracle.jsonl``
 holds the ledger oracle's ``ledger_view_forecast`` and ``protocol_ledger_view``
 answers (generator: ``python -m vibe.tools.oracle.ledger_view_forecast_vectors``)
-for the db-analyser 11.2.4 V2 snapshots of the Conway devnet. The ops are
-written (infra/ledger-oracle/src/LedgerOracle/Ledger.hs) but their image is not
-built yet (image queue: 5.7, 3.8a, then 3.11), so until the vectors are frozen
-every test here skips.
+for the db-analyser 11.2.4 V2 snapshots of the Conway devnet, written with the
+pinned e3 image (infra/ledger-oracle/README.md, "Pinned image"). Without the
+vector file every test here skips.
 
 Checked by plan module 3.11a: ``forecast_at``; every ``OutsideForecastRange``
 (``at``, ``max_for``, ``for``); the view at the tip; ``protocolLedgerView`` of
@@ -39,19 +38,32 @@ from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr
 from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.node.cardano_config import build_node_configuration
-from vibe.tools.oracle.ledger_view_forecast_vectors import OUT, VECTORS
+from vibe.tools.oracle.ledger import PINNED_IMAGES
+from vibe.tools.oracle.ledger_view_forecast_vectors import META, OUT, VECTORS
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 PENDING = (
-    "ledger-view-forecast vectors not frozen: the ledger oracle's ledger_view_forecast "
-    "and protocol_ledger_view ops need a new pinned image (image queue: 5.7, 3.8a, then 3.11)"
+    "ledger-view-forecast vectors not frozen: run "
+    "python -m vibe.tools.oracle.ledger_view_forecast_vectors with the pinned e3 image"
 )
 ROWS: list[dict[str, Any]] = (
     [json.loads(line) for line in OUT.read_text().splitlines()] if OUT.exists() else []
 )
 CONWAY = 6
 EPOCH_LENGTH = 500  # the devnet's shelley-genesis epochLength
+
+
+def test_meta_records_a_pinned_image() -> None:
+    """The frozen answers name the pinned image that wrote them (README, "Pinned image")."""
+    if not META.exists():
+        pytest.skip(PENDING)
+    meta = json.loads(META.read_text())
+    pins = {d for p in PINNED_IMAGES for d in (p.manifest_digest, p.config_digest)}
+    assert meta["oracle"]["image_id"] in pins
+    assert meta["oracle"]["target"] == "cardano-node 11.2.4"
+    assert meta["oracle"]["ops"] == ["ledger_view_forecast", "protocol_ledger_view"]
+    assert meta["cases"] == len(ROWS)
 
 
 def _rows() -> list[Any]:

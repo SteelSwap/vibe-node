@@ -355,8 +355,10 @@ The pre-Conway parameter records (`ShelleyPParams`, `AlonzoPParams`,
 (`ledger.eras.{shelley,alonzo,babbage}.pparams`,
 `ledger.eras.shelley.governance`). Haskell's own translation is
 checked by the ledger oracle's `translate_era` and `translate_chain_dep_state`
-ops (infra/ledger-oracle/README.md, "Era translation"), which are written but
-not built yet.
+ops (infra/ledger-oracle/README.md, "Era translation") of the pinned e3
+oracle image. Their vectors are not frozen yet: vibe's Babbage to Conway
+ledger translation differs from Haskell's in one set encoding (the README's
+"Era translation" says where).
 
 ::: vibe.cardano.consensus.hardfork.cardano.can_hard_fork
     options:
