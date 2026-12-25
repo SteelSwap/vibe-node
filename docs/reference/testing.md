@@ -1024,3 +1024,24 @@ uv run pytest "packages/vibe-cardano/tests/consensus/test_praos_contracts.py::te
 | **pytest-benchmark** | Benchmarks | `--benchmark-enable` (off by default) |
 | **pytest-sugar** | Pretty output | disabled in CI with `-p no:sugar` |
 | **pytest-timeout** | Prevent hangs | 300 s default, 60 s in CI |
+
+### Long sweeps under xdist
+
+CI runs the suite with `-n auto`, and xdist's default `load` scheduling hands
+each test (each parametrized case) to one worker. Two rules keep a long sweep
+from becoming the job's tail:
+
+* **Shard it.** Parametrize the sweep over shards, where shard *s* of *n* takes
+  every *n*-th landing point. Together the shards cover every point, and they
+  run on different workers. The ledger store's injection sweeps do this
+  (`_SHARDS` in `packages/vibe-cardano/tests/ledger/test_state_store_masked_locks.py`),
+  and every shard still returns the sweep's full totals, so the count
+  assertions do not change.
+* **Give a sweep that collects garbage its own process.** `gc.collect()` costs
+  as much as the heap, and an xdist worker's heap holds every test it ran
+  before. A sweep that collects after every run took about 45 minutes on one
+  CI worker, against 7 minutes for its whole file run alone. Mark such a test
+  `@pytest.mark.fresh_heap` (`packages/vibe-cardano/tests/ledger/conftest.py`):
+  it then runs as `python -m pytest <node id>` in a child process, with the
+  same parameters and timeout marker, and the child's failure or skip is the
+  test's.

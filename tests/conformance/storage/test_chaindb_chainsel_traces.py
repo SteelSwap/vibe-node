@@ -1,0 +1,97 @@
+"""Replay Haskell's ChainDB state-machine traces with vibe's chain selection deciding the chain (m7.6.6a).
+
+The traces (``tests/conformance/vectors/storage/chaindb-sm/``, pass 3 of the
+storage-model traces, :mod:`vibe.tools.oracle.chaindb_sm_traces`) are command
+sequences from Haskell's own ChainDB q-s-m generator
+(``Test.Ouroboros.Storage.ChainDB.StateMachine``, ouroboros-consensus
+5.5.0.0), with the response Haskell's real ChainDB was checked to give
+(``real_ok``) and the model's selected chain after each step.
+``chaindb_sm_replay.ChainSelReplay`` (next to this file) runs them with
+vibe's ``ChainSel`` (``storage/chain_db/chain_sel.py``) putting blocks in
+the VolatileDB, validating them in a V2 LedgerDB over the TestBlock's
+``ExtLedgerState`` and switching ``cdbChain`` and the followers; its comment
+block says how.
+
+Every one of these responses must equal Haskell's:
+
+* each ``AddBlock`` tip point (``blockProcessed``, StateMachine.hs:521-527);
+* each ``GetCurrentChain``, ``GetTipPoint`` and ``GetTipBlock``;
+* each ``GetIsValid`` under ``Eq IsValidResult`` (StateMachine.hs:676-692):
+  a real "unknown" matches anything, a real answer must be the model's;
+* each ``WipeVolatileDB`` tip, which is ``initialChainSelection`` from the
+  ImmutableDB tip over an empty VolatileDB (STOR-IV-8);
+* each follower and iterator response (the 6.5b/6.5c checks, now over the
+  chain vibe selected), and the model's selected chain after every step.
+
+Findings: CDB-01 (the running node's ChainDB is not Haskell's ChainSel),
+CDB-11, CDB-14, STOR-IV-8.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import Counter
+
+import pytest
+from storage.chaindb_sm_replay import (
+    CHAIN_SEL_COMMANDS,
+    is_valid_result_eq,
+    iterator_result_gced_eq,
+    replay_chain_sel,
+)
+from storage.chaindb_sm_replay import cases as load_cases
+
+from vibe.tools.oracle import chaindb_sm_traces as sm
+
+_FILES = sorted(sm.OUT_DIR.glob("*.jsonl")) if sm.OUT_DIR.exists() else []
+pytestmark = pytest.mark.skipif(not _FILES, reason="pass-3 traces not generated")
+_CASES = load_cases(_FILES)
+
+#: Responses per command and tag over every case (``all``, ``followers`` and
+#: ``iterators``), as counted when the traces were exported.
+EXPECTED_RESPONSES = {
+    "AddBlock Point": 10048,
+    "AddBlock ClosedDBError": 4111,
+    "GetCurrentChain Chain": 878,
+    "GetIsValid IsValid": 847,
+    "GetTipBlock MbBlock": 850,
+    "GetTipPoint Point": 858,
+    "WipeVolatileDB Point": 725,
+}
+
+
+def _eq(kind: str, got: object, want: object) -> bool:
+    if kind == "GetIsValid":
+        return is_valid_result_eq(got, want)  # type: ignore[arg-type]
+    if kind == "IteratorNextGCed":
+        return iterator_result_gced_eq(got, want)  # type: ignore[arg-type]
+    return got == want
+
+
+@pytest.mark.parametrize(("case"), [c for _, c in _CASES], ids=[i for i, _ in _CASES])
+def test_chain_selection_responses_equal_haskell(case: sm.Case) -> None:
+    """Every checked response of the case equals Haskell's, with vibe's ChainSel selecting.
+
+    Every ChainSel-facing command of the case is checked (none is skipped).
+    """
+    assert case.header["real_ok"], case.header
+    checked: Counter[str] = Counter()
+    for step, kind, got, want in asyncio.run(replay_chain_sel(case)):
+        assert _eq(kind, got, want), (case.header["seed"], step, kind, got, want)
+        checked[kind] += 1
+    in_case = Counter(s["cmd"]["cmd"] for s in case.steps)
+    for kind in CHAIN_SEL_COMMANDS:
+        assert checked[kind] == in_case[kind], (kind, checked[kind], in_case[kind])
+
+
+def test_traces_hold_every_chain_selection_response() -> None:
+    """The files hold the response counts the batches' coverage records (no truncation)."""
+    resps: Counter[str] = Counter()
+    for _, case in _CASES:
+        for s in case.steps:
+            name = s["cmd"]["cmd"]
+            if name in CHAIN_SEL_COMMANDS:
+                tag = s["resp"].get("tag", s["resp"].get("error"))
+                resps[f"{name} {tag}"] += 1
+    for kind, n in EXPECTED_RESPONSES.items():
+        assert resps[kind] == n, (kind, resps[kind], n)

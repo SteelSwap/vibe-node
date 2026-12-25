@@ -37,6 +37,7 @@ Implementation: plan modules 6.5 (followers, iterators), 6.6 (ChainSel,
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -179,11 +180,30 @@ class PeerSentAnInvalidBlockException(Exception):
 
 
 def mk_punish_this_thread() -> InvalidBlockPunishment:
-    """A punishment that kills the calling (peer) thread or task.
+    """A punishment that kills the calling (peer) thread.
 
-    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.Types.InvalidBlockPunishment.mkPunishThisThread`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:48-56).
+    The calling thread's id is taken now (``myThreadId``); enacting throws a
+    new :class:`PeerSentAnInvalidBlockException` to that thread
+    (``throwTo``), whichever thread enacts it (the chain-selection thread).
+    The throw is the resource registry's asynchronous exception
+    (``vibe.core.resource_registry``, m7.8.16): it honours that module's
+    masks, a throw to a thread that has ended does nothing, and a throw to
+    the calling thread itself raises at once, as in GHC. The whole thread is
+    the target, as Haskell's peer threads are; a caller on an asyncio event
+    loop shared with other peers must therefore run its block fetch client in
+    a thread of its own.
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.Types.InvalidBlockPunishment.mkPunishThisThread`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:48-53).
     """
-    raise NotImplementedError("plan module 6.6 (m7.6.6-chainsel)")
+    tid = threading.get_ident()
+
+    async def _enact(_invalidity: Invalidity) -> None:
+        # Lazy: a contract imports only the standard library and contracts at import time.
+        from vibe.core.resource_registry import _throw_to
+
+        _throw_to(tid, PeerSentAnInvalidBlockException())
+
+    return _Punishment(_enact)
 
 
 # --- Adding a block ------------------------------------------------------------------
@@ -556,7 +576,11 @@ def get_current_tip(chain_db: ChainDB[Any, Any]) -> Tip:
 
     Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getCurrentTip`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:528-531).
     """
-    raise NotImplementedError("needs the m7.7.0 AnchoredFragment contract (plan module 6.2)")
+    # ``fmap (AF.anchorToTip . AF.headAnchor) . getCurrentChain``: an empty
+    # chain anchored at genesis is ``TipGenesis``, never a zero-hash point.
+    from vibe.cardano.network.anchored_fragment import anchor_to_tip
+
+    return anchor_to_tip(chain_db.get_current_chain().head_anchor())
 
 
 def get_tip_block_no(chain_db: ChainDB[Any, Any]) -> int | None:
@@ -630,9 +654,23 @@ def get_point() -> BlockComponent[Point]:
 def get_serialised_block_with_point() -> BlockComponent[WithPoint[Any]]:
     """The raw block bytes with the block's point (BlockFetch and local chain-sync servers).
 
-    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getSerialisedBlockWithPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:768-771).
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getSerialisedBlockWithPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:768-771):
+    ``WithPoint <$> (Serialised <$> GetRawBlock) <*> getPoint``, with
+    ``getPoint = BlockPoint <$> GetSlot <*> GetHash`` (API.hs:765-766).
+    ``Serialised blk`` is the raw bytes themselves (m7.8.14a).
     """
-    raise NotImplementedError("needs the m7.2.0 BlockComponent contract (plan module 6.5)")
+    from vibe.cardano.network.block import Point as _Point
+    from vibe.cardano.storage.immutable_db.api import BlockComponent as _Component
+    from vibe.cardano.storage.immutable_db.api import GetApply, GetPure
+
+    block_point = GetApply(
+        GetApply(GetPure(lambda s: lambda h: _Point(slot=s, hash=h)), _Component.GET_SLOT),
+        _Component.GET_HASH,
+    )
+    return GetApply(
+        GetApply(GetPure(lambda raw: lambda p: WithPoint(raw, p)), _Component.GET_RAW_BLOCK),
+        block_point,
+    )
 
 
 def get_serialised_header_with_point() -> BlockComponent[WithPoint[Any]]:

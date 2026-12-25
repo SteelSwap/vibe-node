@@ -41,7 +41,21 @@ __all__ = [
 class CardanoImmutableCodec:
     """The :class:`~.impl.ImmutableDbCodec` of Cardano blocks, over the
     adapter above.
+
+    ``byron_epoch_slots`` is the Byron part of the codec config
+    (``immCodecConfig``, whose Byron entry is ``ByronCodecConfig
+    getByronEpochSlots``, Byron/Ledger/Config.hs:72-81). ``None`` decodes
+    Byron blocks with the process's registered epoch size
+    (:func:`~vibe.cardano.storage.cardano_disk.register_byron_codec_config`,
+    which the node sets at boot), and refuses them if none is registered.
+    Chunk validation (``parseChunkFile ccfg``, Parser.hs:95-175) and every
+    read decode through it.
     """
+
+    __slots__ = ("byron_epoch_slots",)
+
+    def __init__(self, byron_epoch_slots: int | None = None) -> None:
+        self.byron_epoch_slots = byron_epoch_slots
 
     def encode_disk(self, blk: CardanoDiskBlock) -> bytes:
         """The original bytes (``encodeDiskHfcBlock``, N:159-180, re-emits them)."""
@@ -52,7 +66,8 @@ class CardanoImmutableCodec:
         return BinaryBlockInfo(blk.header_offset, len(blk.header.raw))
 
     def decode_disk(self, raw: bytes) -> CardanoDiskBlock:
-        return decode_cardano_disk_block(raw)
+        """Haskell: ``decodeDisk ccfg`` (``decodeDiskHfcBlock``, N:181-207)."""
+        return decode_cardano_disk_block(raw, byron_epoch_slots=self.byron_epoch_slots)
 
     def reconstruct_prefix_len(self) -> int:
         """Haskell: ``reconstructHfcPrefixLen _ = PrefixLen 2`` (N:209)."""
@@ -71,7 +86,9 @@ class CardanoImmutableCodec:
 
     def decode_disk_dep(self, ctxt: object, raw_header: bytes) -> CardanoDiskHeader:
         assert isinstance(ctxt, CardanoNestedCtxt)
-        return decode_cardano_disk_header(ctxt, raw_header)
+        return decode_cardano_disk_header(
+            ctxt, raw_header, byron_epoch_slots=self.byron_epoch_slots
+        )
 
     def disk_block_size(self, buf: Any, offset: int) -> int:
         """The size of the block whose disk encoding starts at ``offset`` of

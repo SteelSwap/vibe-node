@@ -201,6 +201,80 @@ the mux ingress limit is `0xffffffff` bytes per protocol; see the [N2C gap entri
 The flat pre-M7 modules `network/local_txsubmission*.py`, `local_txmonitor*.py` and `local_statequery*.py` still back
 the running servers; the server modules m7.8.10-12 switch to the new codecs and delete them.
 
+## LocalTxSubmission server and the `ApplyTxErr` codec (m7.8.10a)
+
+Part a (library only, not yet wired into the N2C mux) ports the server and the reply payload. A client sends
+`MsgSubmitTx [0, gentx]`. The server adds the transaction to the mempool on behalf of a local client and answers
+`MsgAcceptTx [1]` or `MsgRejectTx [2, ApplyTxErr]`. The rejection is the structured hard fork `ApplyTxErr`, never an
+exception text. A transaction that does not decode is not a rejection: the codec fails, the run ends with
+`DecoderFailure`, the mux closes the connection and no reply is sent. A live 11.2.4 node does exactly this with a
+63-byte signature (`tests/conformance/vectors/ledger/n2c_submit.jsonl`).
+
+```mermaid
+sequenceDiagram
+  participant C as N2C client
+  participant P as local_tx_submission_server_peer<br/>(runPeer + localTxSubmissionServerPeer)
+  participant S as local_tx_submission_server<br/>(consensus)
+  participant T as registry thread<br/>(call_in_registry_thread)
+  participant M as Mempool
+  C->>P: MsgSubmitTx [0, [era, tag 24 (tx)]]
+  Note over P: GenTx decode fails → DecoderFailure,<br/>connection closed, no reply
+  P->>S: recvMsgSubmitTx tx
+  S->>S: trace TraceReceivedTx tx
+  S->>T: addLocalTxs mempool [tx]
+  T->>M: addTx AddTxForLocalClient tx (blocks while full)
+  M-->>T: MempoolTxAdded | MempoolTxRejected tx err
+  T-->>S: result (event loop kept running)
+  S-->>P: SubmitSuccess | SubmitFail err
+  P->>C: MsgAcceptTx [1] | MsgRejectTx [2, [[era, err]] or [[i, name], [j, name]]]
+```
+
+| Module (`packages/vibe-cardano/src/vibe/cardano/…`) | Haskell counterpart (11.2.4 pins) |
+|---|---|
+| `network/node_to_client/local_tx_submission/server.py`: `LocalTxSubmissionServer`, `local_tx_submission_server_peer` | `Ouroboros.Network.Protocol.LocalTxSubmission.Server` (`Server.hs:36-70`) run by `Ouroboros.Network.Driver.Simple.runPeer` (no limits, `DecoderFailure` on a decode failure) |
+| `consensus/miniprotocol/local_tx_submission/server.py`: `local_tx_submission_server`, `TraceReceivedTx` | `Ouroboros.Consensus.MiniProtocol.LocalTxSubmission.Server` (`Server.hs:21-54`), `addLocalTxs` (`Mempool/API.hs:362-375`) |
+| `consensus/miniprotocol/local_tx_submission/codec.py`: `default_codec_local_tx_submission` | `cTxSubmissionCodec` of `defaultCodecs` (`Ouroboros/Consensus/Network/NodeToClient.hs:183-213`) |
+| `consensus/hardfork/combinator/serialise_node_to_client.py`: `dispatch_encoder`/`dispatch_decoder`, `dispatch_encoder_err`/`dispatch_decoder_err`, `encode_hard_fork_apply_tx_err`/`decode_hard_fork_apply_tx_err`, the era hooks | `dispatchEncoder`/`dispatchDecoder`/`dispatchEncoderErr`/`dispatchDecoderErr` and the `HardForkApplyTxErr xs` instance (`SerialiseNodeToClient.hs:224-322, 380-388`), `encodeEitherMismatch`/`decodeEitherMismatch` (`Serialisation/Common.hs:534-584`) |
+
+The `ApplyTxErr` on the wire, at `CardanoNodeToClientVersion19`: `HardForkApplyTxErrFromEra` is `[[era, payload]]`,
+and `HardForkApplyTxErrWrongEra` is `[[i, "TxEra"], [j, "LedgerEra"]]`. The `Left` never runs an era encoder, so it
+is written even for an era disabled at the version. Every version branch is ported, including a disabled era
+(`HardForkEncoderDisabledEra`, and its `show` as the decoder failure) and the HFC-disabled forms
+(`HardForkEncoderFutureEra`, for the later era of a mismatch). The era payload is a hook. Shelley through Conway
+call the ledger's `ApplyTxError.to_cbor`/`from_cbor` at the era's `eraProtVerLow`. Both are stubs until m7.4.21
+and raise `NotImplementedError`. Byron raises `ByronBlockNotSupported` (DEFER-LOW) and Dijkstra `UnsupportedEra`.
+The `GenTx` codec is m7.1.13's (`serialization/gentx.py`, still a stub) and is injected into the codec.
+
+**The thread bridge.** `addTx` blocks its thread while the mempool is full. So each submission's add runs in a
+thread of the caller's `ResourceRegistry` through m7.8.7b's `call_in_registry_thread`. The reply waits until the
+add returns, and the event loop keeps serving everything else. Cancelling the server (the connection going down)
+cancels the add and frees the mempool's FIFOs.
+
+**Evidence.** All of it is in `packages/vibe-cardano/tests/network/node_to_client/test_local_tx_submission_server.py`,
+plus the golden harness and the CDDL lane:
+
+* `ApplyTxErr_WrongEraByron` and `ApplyTxErr_WrongEraShelley` decode to `exampleApplyTxErrWrongEra{Byron,Shelley}`
+  (`Cardano/Examples.hs:439-454`) and re-encode byte for byte, here and in the golden harness. Their strict xfails
+  are gone. The six Shelley-to-Conway goldens read the envelope and stop at the 4.21 hook (`NotImplementedError`).
+  Byron stops at `ByronBlockNotSupported`, Dijkstra at `UnsupportedEra`.
+* All 275 ledger rejections of `apply_tx.jsonl` and both `reason_hex` of the live node decode to `Right`, era 6 and
+  the ledger's bytes, and re-encode identically.
+* Through the consensus server, the three frames the live node answered produce its exact `answer_hex`
+  (`8101`, `8202…`).
+* All 12 frozen `MsgSubmitTx` frames decode to era 6, tag 24 and the row's tx bytes. The `GenTx` envelope decoder
+  is injected here, because the 1.13 codec is a stub.
+* `prop_channel` (ouroboros-network `LocalTxSubmission/Test.hs:153-176`) passes, as do the decoder-failure,
+  end-of-input and `MsgDone`-with-trailing-bytes cases.
+* Every local `addTx` in the 60 Haskell mempool scripts (8.7a's vectors) goes through the server: 94 accepted,
+  216 rejected with Haskell's error, and 2 still blocked when the connection ends. A full mempool holds the reply
+  while other coroutines run, until a sync frees room.
+* The CDDL lane validates every frame the server writes against `local-tx-submission.cddl`.
+
+Still open (m7.8.10b): wiring into the N2C responder, deleting `network/local_txsubmission*.py` and
+`_validate_and_add_tx`, flipping the `n2c_submit` xfail once m7.1.13/m7.1.10 decode the `GenTx`, and the
+devnet runs: the `cardano-cli transaction submit` differential, the short-signature probe, full-mempool blocking
+against a live node and the `MempoolTxTooSlow` soft-timeout rejection.
+
 ## LocalStateQuery `Query` codec (m7.8.6a, m7.8.6b)
 
 A query on the wire has three nested layers, each its own Haskell codec. vibe answers for the Cardano block,
@@ -279,8 +353,9 @@ A result has no tag of its own: its codec is chosen by the query it answers (`en
 every result function takes the query. Part a (VNODE-670) ports the top-level and hard-fork layers. The era results
 inside a `QueryIfCurrent` reach a hook that raises `NotImplementedError` until m7.8.13 ports
 `encodeShelleyResult`. Byron's raises `ByronBlockNotSupported` (DEFER-LOW) and Dijkstra's `UnsupportedEra`.
-Part b is the LSQ server over a read-only forker and the `DebugLedgerConfig` result, which still raises
-`NotImplementedError` naming m7.8.12b (part of M7.8.12, VNODE-546).
+Part b (below) is the LSQ server over a read-only forker. The `DebugLedgerConfig` result encoder still raises
+`NotImplementedError`, but nothing reaches it: part b answers `DebugLedgerConfig` with `UnsupportedQuery`
+(DEFER-LOW, M7.4.27).
 
 ```mermaid
 flowchart TB
@@ -318,6 +393,153 @@ example era parameters (the dummy Byron genesis and `testShelleyGenesis`), never
 and re-encode exactly, alone and through the LocalStateQuery codec. The per-era `Result_<Era>_*` goldens stay
 strict xfails: `NotImplementedError` for Shelley to Conway (m7.8.13), `UnsupportedEra` for Dijkstra, and a missing
 codec for `Result_Byron` (DEFER-LOW, M7.4.27, VNODE-584).
+
+## Local chain-sync server (m7.8.14a)
+
+N2C chain-sync is the node-to-node protocol with whole blocks instead of headers. Haskell has one chain-sync
+server, `chainSyncServerForFollower`, over a ChainDB follower; the N2C side only chooses the follower, the codec
+arguments and the per-connection bracket. Part a ports that N2C side as a library in
+`packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_chain_sync/server.py`. It is not wired into the
+N2C mux yet. The generic server, `chainSyncServerPeer` and the state-directed `codecChainSync` belong to m7.7.7, and
+this module does not copy them. Part b (m7.8.14b) builds `chainSyncBlocksServer` from them, registers it as
+mini-protocol 5 in place of the pre-M7 `network/local_chainsync.py` and `local_chainsync_protocol.py`, and deletes those.
+
+```mermaid
+sequenceDiagram
+  participant C as N2C client
+  participant S as chain-sync server (m7.7.7)
+  participant F as follower (m7.6.5)
+  participant DB as ImmutableDB / VolatileDB
+  Note over S,F: aChainSyncServer: private registry,<br/>SelectedChain follower of getSerialisedBlockWithPoint
+  C->>S: MsgRequestNext
+  S->>F: followerInstruction
+  F-->>S: RollBack Origin (FollowerInit)
+  S-->>C: MsgRollBackward Origin tip
+  C->>S: MsgFindIntersect [p, q, ...]
+  S->>F: followerForward
+  F-->>S: first point on the chain, or Nothing
+  S-->>C: MsgIntersectFound p tip / MsgIntersectNotFound tip
+  C->>S: MsgRequestNext
+  S->>F: followerInstruction
+  F->>DB: GetRawBlock
+  F-->>S: AddBlock (WithPoint bytes point)
+  S-->>C: MsgRollForward #6.24(bytes) tip
+  Note over S,F: at the tip: Nothing, MsgAwaitReply,<br/>then followerInstructionBlocking
+  Note over S,F: connection ends (any way): followerClose
+```
+
+| Piece (`network/node_to_client/local_chain_sync/server.py`) | Haskell counterpart (11.2.4 pins) |
+|---|---|
+| `chain_sync_block_server_follower(chain_db, registry)` | `chainSyncBlockServerFollower` (`MiniProtocol/ChainSync/Server.hs:54-59`): `newFollower chainDB registry SelectedChain getSerialisedBlockWithPoint` |
+| `encode_serialised_block`, `decode_serialised_block` | `encodeNodeToClient`/`decodeNodeToClient` at `Serialised (HardForkBlock xs)` = `Serialise.encode`/`decode` (`SerialiseNodeToClient.hs:351-356`; `Ouroboros/Network/Block.hs:495-504`) |
+| `N2C_CHAIN_SYNC_CODEC_ARGS` (`ChainSyncCodecArgs`, in `codecChainSync`'s argument order) | `cChainSyncCodec` of `defaultCodecs` (`Network/NodeToClient.hs:199-208`): the block, then `encodePoint`/`decodePoint` and `encodeTip`/`decodeTip` over the raw hash |
+| `a_chain_sync_server(chain_db, run_peer)` | `aChainSyncServer` (`Network/NodeToClient.hs:438-453`): `bracketWithPrivateRegistry` around the follower, `followerClose` on every exit |
+| `storage/chain_db/api.py` `get_serialised_block_with_point` (stub filled here) | `getSerialisedBlockWithPoint = WithPoint <$> (Serialised <$> GetRawBlock) <*> getPoint` (`ChainDB/API.hs:765-771`) |
+
+The block is never decoded: the payload is `tag 24` of the bytes the ChainDB holds, Byron blocks included (the note at
+`NodeToClient.hs:178-181`). These are the follower answers a session gets, as Haskell's server maps them to
+messages (`Server.hs:99-166`): the first `MsgRequestNext` of a connection is `MsgRollBackward Origin`, because a new
+follower is `FollowerInit`. An unknown intersection leaves the follower where it was. A known one makes the
+rollback to it the next instruction. At the tip, `MsgAwaitReply` is followed by the blocking update, and a fork
+switch gives one rollback and then the new blocks.
+
+**Evidence.** `packages/vibe-cardano/tests/network/node_to_client/test_local_chain_sync_server.py`:
+
+- The follower runs over the Haskell-written preview ImmutableDB chunks and a VolatileDB and in-memory chain made
+  of the next Haskell-written blocks. Every block arrives as exactly the bytes the 11.2.4 node wrote, read
+  independently from the secondary indexes.
+- A real fork of the Haskell-written VolatileDB file `blocks-6.dat` gives one rollback to the fork block, and then
+  the other branch.
+- The `SerialisedBlock_*` goldens (9 eras) are the payload for the example bytes. The N2C `Block_*` goldens
+  (8 eras) are the payload of the disk `Block_*` goldens.
+- The follower is closed when the peer returns, raises or is cancelled, and none is left after many connections.
+
+`tests/conformance/cddl/test_encode_network.py` validates each server message against `chain-sync.cddl`, with the
+`tag 24` disk-golden payloads. The live session runs on the devnet: `n2c_session_capture.py` now also records
+the `local-chain-sync` and `local-chain-sync-await` sessions (mini-protocol 5).
+`tests/conformance/test_n2c_session_vectors.py` replays them. It checks that every reply decodes with the N2C
+codec arguments and re-encodes exactly, that Haskell answers as above, and that the capture plan's bytes are what
+a Haskell client writes. The sessions were captured on the devnet on 2026-12-25 (11.2.4, `NodeToClientV_23`, tip
+slot 1326, block 70) and all nine tests pass on them. m7.8.14b adds the byte differential of
+vibe's server against the same chain. See the [gap entry](../../specs/gaps/miniprotocols_n2c.md).
+
+## LocalStateQuery server (m7.8.12b)
+
+Part b (VNODE-708) ports the node's LocalStateQuery server and the answers that need no era code. The server is
+one loop over the m7.8.2a type and codec, in the style of the M7 node-to-node servers: in each state it awaits
+the client's message, runs the handler and sends the reply. As in Haskell (`Stateful.runPeer`, no
+`runPeerWithLimits`), there are no byte or time limits. The handlers come from the consensus
+`localStateQueryServer`, whose `getView` is `ChainDB.allocInRegistryReadOnlyForkerAtPoint` in the registry of the
+connection's thread.
+
+```mermaid
+stateDiagram-v2
+  [*] --> StIdle
+  StIdle --> StAcquiring: MsgAcquire target<br/>getView target
+  StAcquiring --> StAcquired: MsgAcquired<br/>(registry key, read-only forker)
+  StAcquiring --> StIdle: MsgFailure [2,0] PointTooOld<br/>MsgFailure [2,1] PointNotOnChain
+  StAcquired --> StQuerying: MsgQuery q
+  StQuerying --> StAcquired: MsgResult (answerQuery cfg forker q)
+  StAcquired --> StAcquiring: MsgReAcquire target<br/>release key, then getView
+  StAcquired --> StIdle: MsgRelease<br/>release key
+  StIdle --> StDone: MsgDone
+  StDone --> [*]
+  note right of StQuerying
+    UnsupportedQuery (DebugLedgerConfig, an era's own answer)
+    ends the server: the connection closes, no reply
+  end note
+```
+
+`answerQuery` dispatches on the query. A `BlockQuery` goes to the hard fork `BlockSupportsLedgerQuery` instance,
+which splits again:
+
+- `QueryHardFork`: `GetInterpreter` is `mkInterpreter (hardForkSummary cfg st)`, and `GetCurrentEra` is the
+  telescope's era.
+- `QueryAnytime GetEraStart`: `situate` places the era against the telescope. A past era returns its start, the
+  current era its start, and the next era the current era's `mkUpperBound` at `singleEraTransition`, if known. A
+  later era returns `Nothing`.
+- `QueryIfCurrent`: a pure query from another era than the ledger's returns the `Left` mismatch. A lookup or
+  traverse query returns it only when its era is later than the ledger's; for an earlier era Haskell still runs
+  that era's table answer. When an era must answer, it reaches an era hook that raises `UnsupportedQuery`
+  until m7.8.13 ports the Shelley `answerPureBlockQuery` and `BlockSupportsHFLedgerQuery`.
+
+`distribExtLedgerState`'s `mustMatchNS` checks run exactly where Haskell's pattern matches force them, with
+Haskell's `"HeaderState from wrong era"` and `"AnnTip from wrong era"` errors, and the per-era configs are built
+only for an era that answers. `GetSystemStart` is `getSystemStart` of the block config: for the Cardano block the
+first era's, Byron's genesis `startTime` (`getSameConfigValue`, whose equality check is compiled out of a release
+build). `GetChainBlockNo` and `GetChainPoint` read the forker's header state.
+
+| Module (`packages/vibe-cardano/src/vibe/cardano/…`) | Haskell counterpart (11.2.4 pins) |
+|---|---|
+| `network/node_to_client/local_state_query/server.py`: `ServerStIdle`, `SendMsgAcquired`/`SendMsgFailure`, `ServerStAcquired`, `SendMsgResult`, `LocalStateQueryServer`, `run_local_state_query_server_peer` | `Ouroboros.Network.Protocol.LocalStateQuery.Server` (`Server.hs:26-146`), run as `Stateful.runPeer` (`ouroboros-consensus-diffusion/.../Network/NodeToClient.hs:471-481`) |
+| `consensus/miniprotocol/local_state_query/server.py`: `local_state_query_server`, `chain_db_get_view`, `ledger_db_target` | `Ouroboros.Consensus.MiniProtocol.LocalStateQuery.Server.localStateQueryServer` (`Server.hs:25-81`); `hStateQueryServer` (`NodeToClient.hs:142-144`) |
+| `consensus/ledger/query.py`: `answer_query`, `UnsupportedQuery` | `answerQuery` (`Ledger/Query.hs:250-276`); `UnsupportedQuery` has no counterpart (gap entry) |
+| `consensus/hardfork/combinator/query_answer.py`: `answer_pure_block_query`, `answer_block_query_lookup`/`_traverse`, `distrib_ext_ledger_state`, `distrib_header_state`, `interpret_query_if_current*`, `interpret_query_anytime`, `answer_query_anytime`, `interpret_query_hard_fork` | `BlockSupportsLedgerQuery (HardForkBlock xs)` and its helpers (`HardFork/Combinator/Ledger/Query.hs:211-551`) |
+| `consensus/hardfork/combinator/state.py`: `Situated*`, `situate` | `Situated`, `situate` (`HardFork/Combinator/State/Infra.hs:109-127`) |
+| `consensus/config/supports_node.py`: `ConfigSupportsNode`, `ByronBlockConfig`, `ShelleyBlockConfig`, `get_system_start`, `get_network_magic` | `ConfigSupportsNode` (`Config/SupportsNode.hs`), the Byron and Shelley instances (`Byron/Node.hs:292-299`, `Shelley/Node/Common.hs:93-95`), `getSameConfigValue` (`HardFork/Combinator/Node.hs:36-56`) |
+
+The node still runs the pre-M7 server. The ChainDB cutover wires this one into the N2C mux and deletes the old
+`local_statequery*` modules.
+
+**Evidence.**
+
+- `packages/vibe-cardano/tests/network/n2c/test_lsq_server.py` transcribes `prop_localStateQueryServer`
+  (`Test/Consensus/MiniProtocol/LocalStateQuery/Server.hs:97-185`). A random `BlockTree` (`mkTree 0.2`) has its
+  preferred chain pushed into the real V2 LedgerDB with `k` from 1 to 100. The Examples client acquires and queries
+  a permutation of `VolatileTip`, `ImmutableTip` and every block's `SpecificPoint`, and `checkOutcome` is applied
+  verbatim. The ouroboros-network `prop_connect` (`LocalStateQuery/Test.hs:193-224`) runs the Examples client and
+  server through vibe's loop and codec.
+- The same file replays rows 0-10 of the live 11.2.4 session (`n2c_sessions.jsonl`: tip slot 1326, block 70,
+  `k = 5`), and every reply is the Haskell node's byte for byte: `8101` for each acquire, the `GetSystemStart` and
+  `GetChainPoint` results, `820201` for the bogus point and `820200` for Origin. It also checks that every forker
+  is closed after a re-acquire, a release, or a failed query.
+- `packages/vibe-cardano/tests/network/n2c/test_lsq_answer_hfc.py` answers on the Haskell-written devnet
+  snapshots. `GetInterpreter` gives the ledger oracle's `hardForkSummary` bytes for all six configurations,
+  including the four with a Dijkstra epoch. `GetEraStart` for every era index matches that summary's era starts,
+  with `Nothing` past its last era. `GetChainPoint` matches `chain.json`, and `GetCurrentEra` is Conway. A
+  `QueryIfCurrent` of every other era gives the `Left` mismatch in the `Result_EraMismatch*` golden layout.
+- The deferred devnet check runs `cardano-cli query tip` and `query era-history` against vibe and a Haskell node,
+  and expects identical results once the server is wired.
 
 ## Module Decomposition
 - Handshake (shared framework with N2N) and the N2C version

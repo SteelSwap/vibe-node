@@ -549,11 +549,11 @@ All **298 IDs** (the review's 289 findings, 269 in its system sections and 20 in
 | S4b | 20 |
 | S5 | 17 |
 | S6 | 36 |
-| S7 | 28 |
+| S7 | 27 |
 | S8a | 26 |
-| S8b | 28 |
+| S8b | 29 |
 
-Reconciled 2026-12-24: CRYPTO-15 closes with m7.8.15 (S8b), not m7.1.2 (S1); PLU-M3 with m7.1.11 (S1), not m7.5.2 (S5); NET-19 (found after the review) with m7.7.6 (S7). Reconciled 2026-12-25: BHFC-1 closes with m7.1.14 (S1), the network path; m7.2.13 (S2) closed its decode and storage half.
+Reconciled 2026-12-24: CRYPTO-15 closes with m7.8.15 (S8b), not m7.1.2 (S1); PLU-M3 with m7.1.11 (S1), not m7.5.2 (S5); NET-19 (found after the review) with m7.7.6 (S7). Reconciled 2026-12-25: BHFC-1 closes with m7.1.14 (S1), the network path; m7.2.13 (S2) closed its decode and storage half. Reconciled 2026-12-25 (later): LTX-MISS-2 closes with m7.8.7 (S8b), whose 8.7c swaps the bundle from null_mempool to the 8.7b reader/writer, not m7.7.6 (S7).
 
 **Residual risk:** library work and the module that makes a fix live are different PRs. The closing PR must cite the library modules' Haskell evidence; the library PR must not claim the finding.
 

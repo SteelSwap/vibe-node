@@ -629,6 +629,38 @@ def test_try_commit_skips_while_its_own_thread_holds_the_store_lock(tmp_path):
     store.close()
 
 
+class _InterruptedOnceLock(_StoreLock):
+    """A store lock whose first ``release_to`` is interrupted, as a ``KeyboardInterrupt`` would."""
+
+    __slots__ = ("calls",)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
+
+    def release_to(self, keep: int) -> None:
+        self.calls += 1
+        if self.calls == 1:
+            raise KeyboardInterrupt
+        super().release_to(keep)
+
+
+def test_try_commit_undoes_its_hold_when_an_interrupt_lands_in_the_release(tmp_path):
+    """The redo pattern: an interrupt inside ``release_to`` runs it again, then is raised."""
+    store, be, base = _small(tmp_path)
+    real, store._lock = store._lock, _InterruptedOnceLock()
+    lock = store._lock
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            be.try_commit(base, StateRef(None, None), [], GenLabel(1, b"", 1))
+        assert lock.calls == 2
+        assert lock.held() == 0 and not lock.locked()  # nothing left held, on any thread
+    finally:
+        store._lock = real
+    be.close()
+    store.close()
+
+
 def test_a_reader_connect_does_not_hold_the_pool_lock(tmp_path, monkeypatch):
     """A new reader connects outside the pool lock: a slow connect stalls no other checkout or checkin."""
     import vibe.cardano.storage.ledger_db.v2.sqlite_backend as sb

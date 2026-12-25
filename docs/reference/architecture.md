@@ -66,6 +66,33 @@ ledger glue (module 4.25) fills. Until then the library runs only in tests,
 over a reapply-only placeholder, and nothing on a live path calls it before the
 ChainDB cutover (module 6.9).
 
+## The ChainDB: ImmutableDB, VolatileDB, LedgerDB
+
+Haskell's ChainDB is one environment (`ChainDbEnv`, `Ouroboros.Consensus.Storage.ChainDB.Impl.Types`) over three databases and the selected chain, `cdbChain`, whose anchor is always the ImmutableDB's tip. vibe's new ChainDB has the same shape (`vibe.cardano.storage.chain_db.types.ChainDbEnv`, module 6.7a): the followers and iterators work on views of it, its queries are `chain_db/query.py` and its two storage threads are `chain_db/background.py`.
+
+```mermaid
+graph TD
+    SEL["ChainSel (6.6)"] -->|"write cdbChain"| ENV
+    subgraph ENV["ChainDbEnv"]
+        CHAIN["cdbChain<br/>(InternalChain, anchored at the ImmutableDB tip)"]
+        INV["cdbInvalid"]
+        FOL["followers (FollowerEnv view)"]
+        ITS["iterators (IteratorEnv view)"]
+    end
+    CHAIN --> COPY["copyToImmutableDBRunner<br/>(linked thread)"]
+    COPY -->|"appendBlock (selected chain only)"| IMM["ImmutableDB"]
+    COPY -->|"scheduleGC: now + 60 s, rounded to 10 s"| GC["gcScheduleRunner<br/>(linked thread)"]
+    GC -->|"garbageCollect slot"| VOL["VolatileDB"]
+    GC -->|"forget older invalid blocks"| INV
+    COPY -->|"LedgerDbTasksTrigger"| LDB["LedgerDB (6.3, 6.4)"]
+    Q["queries (Query.hs)"] --> CHAIN
+    Q --> IMM
+    Q --> VOL
+    Q --> LDB
+```
+
+The running node still uses the legacy ChainDB until the cutover (module 6.9).
+
 ## Design Principles
 
 - **Correctness first.** The Haskell node is the oracle. If we disagree, we're wrong.

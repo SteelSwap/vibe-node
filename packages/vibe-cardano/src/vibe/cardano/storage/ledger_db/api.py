@@ -552,22 +552,66 @@ def read_only_forker[L](forker: Forker[L]) -> ReadOnlyForker[L]:
     return _ReadOnlyView(forker)
 
 
-def forker_current_point[L](forker: Forker[L]) -> Point:
-    """The point of the forker's tip (STM read).
+def _ext_get_tip(state: Any) -> Point:
+    """``getTip`` of an ``ExtLedgerState`` (the LedgerDB's ``l``), imported lazily."""
+    from vibe.cardano.storage.ledger_db.ext_ledger import ext_get_tip
+
+    return ext_get_tip(state)
+
+
+def forker_current_point[L](
+    forker: Forker[L], get_tip: Callable[[L], Point] | None = None
+) -> Point:
+    """The point of the forker's tip: ``castPoint . getTip <$> forkerGetLedgerState``.
+
+    ``get_tip`` is the ``GetTip l`` instance, ``ExtLedgerState``'s by default
+    (``castPoint . getTip . ledgerState``, Ledger/Extended.hs:164-165).
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.forkerCurrentPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:194-202).
     """
-    raise NotImplementedError("needs GetTip on ExtLedgerState (m7.3.13-hfc-apply-ext-ledger)")
+    return (get_tip or _ext_get_tip)(forker.forker_get_ledger_state())
+
+
+class _LedgerStateView:
+    """Adapter behind :func:`ledger_state_read_only_forker`: every field as given, the
+    ledger state projected out of the ``ExtLedgerState``.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.ledgerStateReadOnlyForker`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:204-221).
+    """
+
+    __slots__ = ("_frk",)
+
+    def __init__(self, frk: ReadOnlyForker[Any]) -> None:
+        self._frk = frk
+
+    def roforker_close(self) -> None:
+        self._frk.roforker_close()
+
+    def roforker_read_tables(self, keys: Collection[TxIn]) -> Mapping[TxIn, TxOut]:
+        return self._frk.roforker_read_tables(keys)
+
+    def roforker_range_read_tables(
+        self, prev: RangeQueryPrevious
+    ) -> tuple[Mapping[TxIn, TxOut], TxIn | None]:
+        return self._frk.roforker_range_read_tables(prev)
+
+    def roforker_get_ledger_state(self) -> LedgerState:
+        return self._frk.roforker_get_ledger_state().ledger_state  # type: ignore[no-any-return]
+
+    def roforker_read_statistics(self) -> Statistics:
+        return self._frk.roforker_read_statistics()
 
 
 def ledger_state_read_only_forker(frk: ReadOnlyForker[Any]) -> ReadOnlyForker[LedgerState]:
     """View an ``ExtLedgerState`` read-only forker as a ``LedgerState`` one.
 
+    The tables, the statistics and ``close`` are the forker's own (the tables
+    of an ``ExtLedgerState`` are its ledger state's, Ledger/Extended.hs:528-545);
+    the state read is ``ledgerState`` of the forker's.
+
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.ledgerStateReadOnlyForker`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:204-221).
     """
-    raise NotImplementedError(
-        "needs ExtLedgerState tables projection (m7.3.13-hfc-apply-ext-ledger)"
-    )
+    return _LedgerStateView(frk)
 
 
 @dataclass(frozen=True, slots=True)
@@ -901,12 +945,16 @@ class LedgerDB[L, Blk, Hdr](Protocol):
         ...
 
 
-def current_point(ldb: LedgerDB[Any, Any, Any]) -> Point:
-    """The point of the volatile tip (STM read).
+def current_point[L](
+    ldb: LedgerDB[L, Any, Any], get_tip: Callable[[L], Point] | None = None
+) -> Point:
+    """The point of the volatile tip: ``castPoint . getTip <$> getVolatileTip ldb``.
+
+    ``get_tip`` is the ``GetTip l`` instance, ``ExtLedgerState``'s by default.
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.currentPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:360-364).
     """
-    raise NotImplementedError("needs GetTip on ExtLedgerState (m7.3.13-hfc-apply-ext-ledger)")
+    return (get_tip or _ext_get_tip)(ldb.get_volatile_tip())
 
 
 class WhereToTakeSnapshot(Enum):
@@ -974,9 +1022,23 @@ class LedgerDbCfg:
 def config_ledger_db(config: Any, evs: ComputeLedgerEvents) -> LedgerDbCfg:
     """The LedgerDB configuration from the node's ``TopLevelConfig``.
 
+    ``ledgerDbCfgSecParam = configSecurityParam config`` (the consensus
+    protocol's ``protocolSecurityParam``: ``hardForkConsensusConfigK`` for the
+    hard fork protocol, HardFork/Combinator/Protocol.hs:133; Config.hs:117-120),
+    ``ledgerDbCfg = ExtLedgerCfg config``, here as the ``ExtLedgerState``
+    ``ApplyBlock`` dictionary closed over it (the V2 LedgerDB takes the
+    dictionary in that field), and ``evs``.
+
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.configLedgerDb`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:404-414).
     """
-    raise NotImplementedError("needs the m7.3.0b TopLevelConfig contract (plan module 6.4)")
+    from vibe.cardano.consensus.ledger.extended import ExtLedgerCfg
+    from vibe.cardano.storage.ledger_db.ext_ledger import ExtLedgerApplyBlock
+
+    return LedgerDbCfg(
+        ledger_db_cfg_sec_param=config.protocol.k,
+        ledger_db_cfg=ExtLedgerApplyBlock(ExtLedgerCfg(config)),
+        ledger_db_cfg_compute_ledger_events=evs,
+    )
 
 
 class LedgerDbError(Exception):

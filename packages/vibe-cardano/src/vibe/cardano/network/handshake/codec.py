@@ -19,8 +19,10 @@ Version data encoding (N2N V14+):
 
 The message types and encoders before the port are the pre-M7 N2N codec,
 moved here unchanged from ``network/handshake.py`` when the handshake
-contract package (:mod:`.api`) was created; m7.7.4 (N2N) replaces them with
-the port. The pre-M7 N2C helpers (the V16-V20 table and its encoders) were
+contract package (:mod:`.api`) was created. Since m7.7.4b the node runs the
+port for N2N too (:mod:`.node_to_node_version`, :mod:`.server`,
+:mod:`.client`); the pre-M7 N2N types stay only for the test peers and tools
+that still use them, and ``PeerSharing`` is shared with the port. The pre-M7 N2C helpers (the V16-V20 table and its encoders) were
 deleted in the N2C cut-over (m7.8.1 part b).
 
 The port is at the end of this module (m7.8.1a):

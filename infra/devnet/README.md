@@ -51,8 +51,8 @@ To select another profile (see below), run `PROFILE=conway-experimental docker c
 vibe-node joins as pool 3 with `--profile vibe`. It starts with the same
 `run` flags, `configuration.yaml`, `topology.json` and pool keys as the Haskell
 nodes (`init_env.py` makes every key file 0600, which the node checks for its
-VRF key as cardano-node does). Until m7.2.10 reads peers from `topology.json`,
-the `VIBE_PEERS` variable in the compose file lists its outbound peers.
+VRF key as cardano-node does). It dials the local roots of its `--topology`
+file (node 3's: `haskell-node-1` and `haskell-node-2`), as do the two relays below.
 The `vibe-uv-standin` relay (profile `standin`) uses the same `run` flags
 without keys, on its own `standin` volume. The `vibe-relay` service (profile
 `vibe-relay`) is the keyless vibe-node for the kill cycles below: the vibe-node
@@ -144,6 +144,24 @@ infra/devnet/devnet-run --exclusive --purpose "memory soak" --duration 1h \
 # The M7.2.6 kill cycles (100 SIGKILLs of a keyless vibe-node relay):
 infra/devnet/devnet-run --purpose "m7.2.6 kill cycles" --duration 4h \
     -- infra/devnet/scripts/killcycle.sh
+
+# The M7.7.4b N2N handshake both ways (a keyless vibe-node relay that dials and
+# is dialled by both Haskell nodes for an hour, after the raw handshake and
+# mux-teardown captures against haskell-node-1):
+infra/devnet/devnet-run --purpose "m7.7.4b N2N both ways" --duration 80m \
+    -- infra/devnet/scripts/n2n_both_ways.sh
+
+# The m7.7.8 chain-sync client pcap (Haskell as the client; a tcpdump sidecar,
+# vibe-devnet-tcpdump:local, in haskell-node-1's namespace; the raw pcap is
+# deleted on the host and only the extracted payload hex is kept):
+infra/devnet/devnet-run --purpose "m7.7.8 chain-sync client pcap" --duration 20m \
+    -- infra/devnet/scripts/chainsync_pcap.sh
+
+# The M7.2.11b metrics scrape (PrometheusSimple on 127.0.0.1:12798 in every
+# node's container; Mem.resident against the process's RSS around each scrape,
+# for haskell-node-1 and vibe-node):
+infra/devnet/devnet-run --purpose "M7.2.11b metrics scrape" --duration 20m \
+    -- infra/devnet/scripts/metrics_scrape.sh
 
 # The m7.0.14 power-loss cycles: the Haskell control first, then vibe (LazyFS):
 infra/devnet/devnet-run --purpose "m7.0.14 power loss" --duration 4h \

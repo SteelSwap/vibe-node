@@ -43,7 +43,6 @@ tests/unit/test_block_header.py
 tests/unit/test_blockfetch_messages.py
 tests/unit/test_blockfetch_pipelined.py
 tests/unit/test_blockfetch_protocol.py
-tests/unit/test_blockfetch_scheduling.py
 tests/unit/test_byron_gaps.py
 tests/unit/test_byron_rules.py
 tests/unit/test_byron_types.py

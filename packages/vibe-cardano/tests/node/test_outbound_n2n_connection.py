@@ -156,8 +156,10 @@ async def test_outbound_registers_the_negotiated_set_with_haskell_budgets(connec
     _pm, peer, _remote = await connect(_silent)
     channels = peer.mux._channels
     # PeerSharingDisabled agreed: no protocol 10 (NodeToNode.hs:332-333);
-    # Duplex: both directions of the rest (Mux.hs:323-327).
-    assert set(channels) == {(0, True)} | {(n, d) for n in (2, 3, 4, 8) for d in (True, False)}
+    # Duplex: both directions of the rest (Mux.hs:323-327). The handshake ran
+    # on the bearer before the mux existed, so 0 is not in it
+    # (ConnectionHandler.hs:380-385).
+    assert set(channels) == {(n, d) for n in (2, 3, 4, 8) for d in (True, False)}
     defaults = n2n.DEFAULT_MINI_PROTOCOL_PARAMETERS
     for num, fn in (
         (2, n2n.chain_sync_protocol_limits),

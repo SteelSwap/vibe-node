@@ -2,7 +2,9 @@
 # n2n_limits_devnet.sh: the N2N driver-limits differential (module m7.7.3,
 # VNODE-452). Runs n2n_limits_probe.py against haskell-node-1 and vibe-node on
 # the devnet's compose network, from the devnet-init image (the `probe`
-# service). Run it only through the devnet lock:
+# service). vibe-node runs as the keyless relay (compose profile vibe-relay:
+# no key flag, no key mount), so it never forges. Run it only through the
+# devnet lock:
 #
 #   infra/devnet/devnet-run --purpose "m7.7.3 N2N driver-limits differential" \
 #       --duration 30m -- infra/ledger-oracle/scripts/n2n_limits_devnet.sh
@@ -18,20 +20,20 @@ set -euo pipefail
 HOLD_S="${HOLD_S:-60}"
 WARMUP_S="${WARMUP_S:-90}"
 
-C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT" --profile vibe --profile probe)
+C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT" --profile vibe-relay --profile probe)
 out="$DEVNET_LOG_DIR/$PROJECT-n2n-limits"
 mkdir -p "$out"
 
-"${C[@]}" build -q devnet-init vibe-node
+"${C[@]}" build -q devnet-init vibe-relay
 "${C[@]}" run --rm -T devnet-init
 MAGIC="$("${C[@]}" run --rm --no-deps --entrypoint cat probe /env/devnet.json \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["testnet_magic"])')"
-"${C[@]}" up -d --no-deps haskell-node-1 haskell-node-2 vibe-node
+"${C[@]}" up -d --no-deps haskell-node-1 haskell-node-2 vibe-relay
 # devnet-run saves the logs and tears the project down.
 echo "n2n_limits_devnet: waiting ${WARMUP_S}s for the nodes to listen"
 sleep "$WARMUP_S"
 
-for target in haskell-node-1:haskell vibe-node:vibe; do
+for target in haskell-node-1:haskell vibe-relay:vibe; do
     host="${target%%:*}" label="${target##*:}"
     "${C[@]}" run --rm -T --no-deps --user "$(id -u):$(id -g)" \
         -v "$PWD/infra/ledger-oracle/scripts:/scripts:ro" -v "$out:/out" \
@@ -40,4 +42,4 @@ for target in haskell-node-1:haskell vibe-node:vibe; do
 done
 
 echo "n2n_limits_devnet: results in $out"
-ls -la "$out"
+ls "$out"
