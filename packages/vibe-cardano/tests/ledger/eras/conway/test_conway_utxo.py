@@ -263,6 +263,18 @@ def test_too_many_collateral_inputs() -> None:
     ]
 
 
+def test_the_collateral_count_is_a_word16() -> None:
+    """``numColl = fromIntegral (Set.size collateralInputs) :: Word16``
+    (Alonzo/Rules/Utxo.hs:481-492): the count wraps modulo 2^16 before the compare.
+    """
+    limit = PP.cpp_max_collateral_inputs
+    ins = [TxIn(TxId(i.to_bytes(32, "big")), 0) for i in range(2**16 + limit + 1)]  # type: ignore[arg-type]
+    assert U.validate_too_many_collateral_inputs(PP, ins[: 2**16]) == []
+    assert U.validate_too_many_collateral_inputs(PP, ins) == [
+        U.TooManyCollateralInputs(limit + 1, limit)
+    ]
+
+
 def test_wrong_network_in_tx_body() -> None:
     assert U.validate_wrong_network_in_tx_body(Network.TESTNET, None) == []
     assert U.validate_wrong_network_in_tx_body(Network.TESTNET, Network.TESTNET) == []
@@ -282,6 +294,11 @@ def test_collateral_over_coins() -> None:
     assert U.validate_insufficient_collateral(PP, Coin(266), bal) == []
     assert U.validate_insufficient_collateral(PP, Coin(267), bal) == [
         U.InsufficientCollateral(bal, Coin(401))
+    ]
+    # The comparison is ``>=`` (Alonzo/Rules/Utxo.hs:356): 100 × 300 = 150 × 200 passes.
+    assert U.validate_insufficient_collateral(PP, Coin(200), DeltaCoin(300)) == []
+    assert U.validate_insufficient_collateral(PP, Coin(201), DeltaCoin(300)) == [
+        U.InsufficientCollateral(DeltaCoin(300), Coin(302))
     ]
     assert U.validate_collateral_eq_balance(bal, None) == []
     assert U.validate_collateral_eq_balance(bal, Coin(400)) == []
