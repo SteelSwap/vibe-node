@@ -1552,6 +1552,81 @@ The same IDs, the linked package versions, the source hashes, the
 configuration and fixture hashes and the hash of `traces.json` are
 `tests/conformance/vectors/network/n2n-servers/traces.meta.json`.
 
+## Block-fetch client traces (m7.7.9b)
+
+The `blockfetch-client-traces` image runs **Haskell's own block-fetch
+client and the checks it calls**: ouroboros-network 2.1.1.0's
+`blockFetchClient` (`BlockFetch/Client.hs:72-296`) with
+`addNewFetchRequest` and the `ClientState` actions, and ouroboros-consensus
+5.5.0.0's `blockMatchesHeader` (the hard fork combinator's,
+`HardFork/Combinator/Block.hs:62-71`) and `estimateBlockSize`. It reads
+cases as JSON lines and writes what Haskell does. It is the acceptance
+source for `network/blockfetch_client.py` and the block-fetch half of
+`consensus/miniprotocol/blockfetch/client_interface.py`
+(`tests/conformance/network/test_blockfetch_client_vectors.py`).
+
+Design:
+
+- **Its own image.** `blockfetch-client-traces/` has its own Dockerfile,
+  cabal file and project file and builds `FROM` the cached
+  `vibe-node/ledger-oracle-deps:11.2.4-m7010` image (io-sim 1.8.0.1 and
+  typed-protocols 1.2.2.0 are in its store). The project file imports
+  `cabal.project` and `cabal.project.freeze`. No other image changes.
+- **Haskell's code, unchanged.** The build checks by SHA-256 the CHaP
+  tarballs' copies of `Client.hs`, `ClientState.hs`, `BlockFetch/DeltaQ.hs`,
+  `TMergeVar.hs`, `ControlMessage.hs`, the combinator's `Block.hs` and
+  `Serialisation/Common.hs`, `ClientInterface.hs`, and Shelley's
+  `Ledger/Block.hs` and `Node/Serialisation.hs`. The hashes are
+  `vibe.tools.oracle.blockfetch_client_traces.HASKELL_SOURCES`, checked again
+  against `vendor/` by the replay test.
+- **`client` mode.** `app/Main.hs` defines a header (`Int` hash, slot,
+  block number, size, and the body it names) and a block (a header and a
+  body); its `blockMatchesHeader` compares the bodies, as Shelley's compares
+  the body hash. A scripted server (typed-protocols `Server`) answers each
+  `MsgRequestRange` with the case's next reply. The client runs in io-sim,
+  joined by `connectPipelined []`. Requests are posted with
+  `addNewFetchRequest`, before the start or from the tracer after a given
+  receiver event; the control message turns to `Terminate` once the last
+  request is acknowledged. Every `TraceFetchClientState` event is written
+  with the state it carries, then every `addFetchedBlock` call, the outcome
+  (`done` or the `BlockFetchProtocolFailure` constructor) and the final
+  state.
+- **`golden` mode.** Each case is an N2N header and block
+  (`CardanoNodeToNodeVersion2`). The exporter decodes both with
+  `decodeNodeToNode` and forces, one at a time, `blockPoint` of each,
+  `blockMatchesHeader` and `estimateBlockSize`, reporting a value or the
+  exception (and whether it is an `ErrorCall`), so a value that is bottom is
+  reported where it throws.
+
+```bash
+# from the repository root; reuses the cached deps image
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  -f infra/ledger-oracle/blockfetch-client-traces/Dockerfile \
+  --output type=image,name=vibe-node/blockfetch-client-traces:11.2.4-m779b,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/blockfetch-client-traces:11.2.4-m779b   # compare with the pin below
+python -m vibe.tools.oracle.blockfetch_client_traces            # write the vectors (pinned image only)
+python -m vibe.tools.oracle.blockfetch_client_traces --check    # regenerate and compare byte for byte
+```
+
+As above, the `rewrite-timestamp` / `unpack` error ends the build after the
+image is named; compare the image ID. Two builds that each compiled the
+exporter from scratch gave the same IDs.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+| --- | --- | --- |
+| arm64 | `sha256:34542e0af22804f809d61d417fe5aabf0b6129173e89ff839bcbae956731ce02` | `sha256:11291b116dca27d8f008016dd6038da3191866d9a370db6fd0014ed5b1904f29` |
+
+The same IDs are `vibe.tools.oracle.blockfetch_client_traces.PINNED_IMAGES`.
+The vectors are `tests/conformance/vectors/network/blockfetch-client/`:
+`client.jsonl` (323 runs: one scenario per receive branch and status
+transition, then 300 seeded random ones), `golden.jsonl` (114 pairs: the
+vendored goldens, every cross-era pair, and preview ImmutableDB fixture pairs
+with the next block, the next block's body, and IsValid lists made
+`[1, 0]` and `[0, 0]`; the bytes are kept by hash and rebuilt by
+`golden_cases()`), and `blockfetch-client.meta.json` (image ID, linked
+package versions, source hashes, file hashes and the coverage).
+
 ## Header generator (gen-header, m7.0.10c)
 
 Module 3.9 (Praos header validation) is checked against headers that

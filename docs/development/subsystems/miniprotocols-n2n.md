@@ -675,6 +675,100 @@ devnet checks are `tests/conformance/test_chainsync_client_devnet_vectors.py`,
 fed by `tests/conformance/network_oracle/capture_chainsync_client.py`. They
 skip until a run captures their vectors.
 
+## Block-fetch client (m7.7.9b, VNODE-705)
+
+The per-peer block-fetch client is a port of ouroboros-network
+`Ouroboros.Network.BlockFetch.Client` and the state-changing half of
+`BlockFetch.ClientState` (pin f4bf3dd0), with the consensus checks it calls
+from ouroboros-consensus (pin 88ae3dbc):
+
+| vibe module | Haskell |
+|---|---|
+| `network/blockfetch_client.py` | `blockFetchClient` (`senderIdle`, `senderAwait`, `senderActive`, `senderTerminate`, `receiverBusy`, `receiverStreaming`), `BlockFetchProtocolFailure`, the client half of `codecBlockFetch` |
+| `network/blockfetch_client_state.py` | `FetchClientStateVars`, `TFetchRequestVar` (a `TMergeVar`), `addNewFetchRequest`, `acknowledgeFetchRequest`, `startedFetchBatch`, `completeBlockDownload`, `completeFetchBatch`, `rejectedFetchBatch`, `addHeadersInFlight`, the watermark rules, `FetchClientPolicy`, `FetchClientContext`, `TraceFetchClientState` |
+| `consensus/miniprotocol/blockfetch/client_interface.py` | `blockMatchesHeader` over `HeaderWithTime`, `blockFetchSize` (`estimateBlockSize`), the `addFetchedBlock` signature, `HardForkBlock` |
+| `consensus/hardfork/combinator/block.py` | the hard fork combinator's `blockMatchesHeader` (`HardFork/Combinator/Block.hs:62-71`) |
+
+```mermaid
+sequenceDiagram
+    participant D as fetch decision (m7.7.12)
+    participant V as FetchClientStateVars
+    participant S as client sender
+    participant R as client receiver
+    participant P as peer (server)
+    participant C as ChainDB
+    D->>V: addNewFetchRequest (merge into TMergeVar, add to in flight, busy at the high mark)
+    S->>V: acknowledgeFetchRequest (Terminate first, else take the request)
+    loop one per fragment
+        S->>P: MsgRequestRange (AF.last, AF.head), pipelined
+    end
+    alt the peer has none
+        P->>R: MsgNoBlocks
+        R->>V: rejectedFetchBatch (range leaves in flight)
+    else a batch
+        P->>R: MsgStartBatch
+        R->>V: startedFetchBatch
+        loop each header of the fragment, oldest first
+            P->>R: MsgBlock
+            R->>R: point = header's point? else WrongBlock
+            R->>R: blockMatchesHeader? else InvalidBody
+            R->>C: addFetchedBlock
+            R->>V: completeBlockDownload (ready at the low mark)
+        end
+        P->>R: MsgBatchDone (headers left: TooFew; a block too many: TooMany)
+        R->>V: completeFetchBatch (idle when no request is left)
+    end
+    S->>S: control message Terminate: collect every outstanding reply
+    S->>P: MsgClientDone
+```
+
+- **Order of the checks is Haskell's.** The point first
+  (`BlockFetchProtocolFailureWrongBlock`), then the body
+  (`BlockFetchProtocolFailureInvalidBody`), then `addFetchedBlock`, then the
+  in-flight update, so the decision never sees a block in neither set
+  (Client.hs:255-282). A failure is raised out of the client, which ends
+  the connection; nothing after the failing block is stored.
+- **The body check.** For Cardano, `blockMatchesHeader` is the hard fork
+  combinator's: `False` across eras, otherwise the era's check, which for
+  the Shelley-based eras compares the body hash only. The body size is the
+  BBODY rule's (M7.4.22). Byron and Dijkstra fail closed: vibe raises
+  rather than answers, because it has no consensus block for either yet.
+- **Decoding.** `MsgBlock` goes through `decode_n2n_block_strict` inside the
+  codec, and the `HardForkBlock` is built there. An Alonzo-family body whose
+  IsValid indices are not strictly ascending fails that decode, as Haskell's
+  decode is bottom there (measured, below).
+- **Pipelining.** One `MsgRequestRange` per fragment, sent before any reply is
+  read; a reader task collects the replies in order, as typed-protocols'
+  receiver thread does. Haskell's sender only takes the next request after
+  the replies it is waiting for; vibe's takes it as soon as it is posted.
+  What the peer sees and what is stored is the same; the order of the
+  client's own trace events differs (see the gaps page).
+- **Not wired yet.** The node still fetches with
+  `blockfetch_protocol.run_block_fetch_pipelined` from the peer manager.
+  The fetch logic that registers a client per peer and posts the decision's
+  requests (`blockFetchLogic`, `FetchClientRegistry`), the binding of
+  `addFetchedBlock` to `ChainDB.addBlockAsync`, and the deletion of the
+  interim client are m7.7.12.
+
+Tests: `packages/vibe-cardano/tests/network/test_blockfetch_client.py` (the
+codec bytes, every sender and receiver branch, the `FetchRequest`
+semigroup, `addHeadersInFlight`, the watermark rules, and the vendored
+`CardanoNodeToNodeVersion2` goldens through the HFC check and
+`estimateBlockSize`), `test_blockfetch_consensus.py` (the client half of
+consensus's `prop_blockFetch`) and the block-fetch cases of
+`test_n2n_driver_limits.py`. `tests/conformance/network/test_blockfetch_client_vectors.py`
+replays 323 runs of Haskell's own `blockFetchClient` in io-sim against
+scripted servers (honest, `MsgNoBlocks`, wrong order, wrong block, too few,
+too many, swapped body, merged and late requests, watermark crossings), and
+Haskell's `blockMatchesHeader` and `estimateBlockSize` on 114 Cardano pairs
+(the goldens, every cross-era pair, preview fixture pairs with swapped
+bodies, and IsValid lists made non-ascending), all from the
+`blockfetch-client-traces` image (`infra/ledger-oracle/blockfetch-client-traces/`).
+The devnet checks (an adversarial server against both clients, and the
+client against two Haskell peers) read files written by
+`tests/conformance/network_oracle/capture_blockfetch_client.py`; they skip
+until a run captures them.
+
 ## Block-fetch decision (m7.7.10, VNODE-547)
 
 The decision of which blocks to request from which peer is a pure port of
