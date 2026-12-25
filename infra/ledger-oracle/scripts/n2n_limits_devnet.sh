@@ -42,4 +42,4 @@ for target in haskell-node-1:haskell vibe-relay:vibe; do
 done
 
 echo "n2n_limits_devnet: results in $out"
-ls -la "$out"
+ls "$out"
