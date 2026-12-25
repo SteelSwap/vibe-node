@@ -135,7 +135,7 @@ snapshots (`tests/conformance/storage/test_ledger_snapshot_container.py`); see
 [Ledger Database](../../specs/storage/ledgerdb.md#vibe-node-the-snapshot-container-m764a).
 The `StateRef` operations, `initialize` and replay (part 2) wait for 6.3.
 
-Module 6.5 is half implemented (m7.6.5a, VNODE-652): `chain_db/iterator_impl.py` ports all of
+Module 6.5 is implemented in three parts. The iterator half is m7.6.5a (VNODE-652): `chain_db/iterator_impl.py` ports all of
 `ChainDB.Impl.Iterator` (`newIterator`, `implIteratorNext`, `implIteratorClose`,
 `closeAllIterators`, `computePathVolatileDB`) and the iterator parts of `ChainDB.Impl.Types`
 (`IteratorKey`, `TraceIteratorEvent`) over the M7.2 ImmutableDB and VolatileDB. It sits next
@@ -165,6 +165,22 @@ acceptance source for chain selection (6.6) and the ChainDB (6.7). Not done yet:
 `fromChainDbEnv` / `ChainDB.stream` / `ChainDB.newFollower` wiring (6.7), the switch of the
 chain-sync servers from the legacy `chain_follower.py` (6.9), and the live check of a Haskell
 node block-fetching across the boundary (6.9).
+
+m7.6.5c (VNODE-676) checks the iterators against the same traces. The replay, shared with the
+followers (`tests/conformance/storage/chaindb_sm_replay.py`), now also stores a block only when
+`chainSelSync` would (not when it is no newer than the anchor of `getCurrentChain`), closes the
+VolatileDB on `Close` and reopens it from its files on `Reopen`, so later garbage collections see
+Haskell's file layout. A third batch, `iterators`, comes from the same image with other generator
+arguments: of 240,000 generated cases it keeps the 164 where an iterator may read a block that a
+VolatileDB garbage collection removed, cut after their last iterator command (2.6 MB). Over all
+three batches (386 cases) every `Stream` (645), `IteratorNext` (71), `IteratorNextGCed` (302) and
+`IteratorClose` (20) answer equals Haskell's, compared as Haskell's `postcondition` does
+(`tests/conformance/storage/test_chaindb_iterator_traces.py`), including 20 VolatileDB misses
+retried from the ImmutableDB and one switch back to the VolatileDB. No difference was found, so
+`iterator_impl.py` did not change. Two branches stay code-checked only (see the gap entry
+"ChainDB iterators" in [storage gaps](../../specs/gaps/storage.md)): an `IteratorBlockGCed`
+answer, which Haskell's own comparison accepts loosely, and the retry iterator reaching the
+ImmutableDB tip with points left, which no trace reaches.
 
 ```mermaid
 stateDiagram-v2
