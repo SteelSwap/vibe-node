@@ -23,6 +23,12 @@ node logs; the checker reads that trace as the harness does. Then:
 * an empty trace fails: nothing would have been checked;
 * the checker never writes to its input: a read-only tree, unchanged (names,
   sizes, modes, mtimes and SHA-256) after the check.
+
+``--mode power-loss`` (m7.0.14) on the same data: a killed database passes; a
+VolatileDB file whose tail a power cut took passes with the lost blocks
+counted (``lost_adopted``), not failed; a clean-shutdown marker that
+survived the cut fails; no trace is fine, no database fails; the input is
+never written.
 """
 
 from __future__ import annotations
@@ -39,7 +45,7 @@ from pathlib import Path
 import pytest
 
 from vibe.tools.devnet import killcheck
-from vibe.tools.devnet.killcheck import StorageParams, check_process_kill
+from vibe.tools.devnet.killcheck import StorageParams, check_power_loss, check_process_kill
 from vibe.tools.devnet.killcycle import GENESIS_PREV, read_events, replay
 
 from .test_chaindb_sigkill import (
@@ -206,9 +212,62 @@ def test_cli(killed_db: dict, capsys: pytest.CaptureFixture[str]) -> None:
     ]
     assert killcheck.main(["--mode", "process-kill", *args]) == 0
     assert json.loads(capsys.readouterr().out)["verdict"] == "pass"
-    # The power-loss extension point exists and refuses to pretend.
-    assert killcheck.main(["--mode", "power-loss", *args]) == 2
-    assert "m7.0.14" in json.loads(capsys.readouterr().out)["error"]
+    assert killcheck.main(["--mode", "power-loss", *args]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["verdict"] == "pass" and out["mode"] == "power-loss"
+
+
+# ---- --mode power-loss (m7.0.14) ------------------------------------------
+
+
+def test_power_loss_passes_a_killed_database(killed_db: dict) -> None:
+    result = check_power_loss(killed_db["killed"], killed_db["killed_events"], PARAMS)
+    assert result["verdict"] == "pass", result["problems"]
+    assert result["lost_adopted"] == 0 and result["census"]["clean_marker"] is False
+    assert result["census"]["classes"]["volatile-block"]["files"] >= 1
+    assert result["restored_tip"] is not None
+
+
+def test_power_loss_counts_lost_blocks_without_failing(killed_db: dict, tmp_path: Path) -> None:
+    """A power cut that took the tail of the VolatileDB file (LazyFS had not
+    written it back): the torn block is truncated on open, the blocks after it
+    are lost, and that is counted, not failed.
+    """
+    cut = tmp_path / "cut"
+    shutil.copytree(killed_db["done"], cut)
+    blocks = max((cut / "volatile").glob("blocks-*.dat"), key=lambda p: p.stat().st_size)
+    with blocks.open("r+b") as fh:
+        fh.truncate(blocks.stat().st_size // 2)
+    result = check_power_loss(cut, killed_db["done_events"], PARAMS)
+    assert result["verdict"] == "pass", result["problems"]
+    assert result["lost_adopted"] > 0 and result["lost"]
+    assert result["volatile_truncations"], "the torn block is truncated and reported"
+    assert result["restored_behind_trace_tip_by"] > 0
+
+
+def test_power_loss_fails_a_surviving_clean_marker(killed_db: dict, tmp_path: Path) -> None:
+    db = tmp_path / "db"
+    shutil.copytree(killed_db["killed"], db)
+    (db / "clean").write_bytes(b"")
+    result = check_power_loss(db, killed_db["killed_events"], PARAMS)
+    assert result["verdict"] == "fail"
+    assert any("clean-shutdown marker" in p for p in result["problems"])
+
+
+def test_power_loss_without_a_trace_or_a_database(killed_db: dict, tmp_path: Path) -> None:
+    no_trace = check_power_loss(killed_db["killed"], tmp_path / "absent.log", PARAMS)
+    assert no_trace["verdict"] == "pass" and no_trace["trace_events"] == 0
+    missing = check_power_loss(tmp_path / "nope", tmp_path / "absent.log", PARAMS)
+    assert missing["verdict"] == "fail" and "no database directory" in missing["problems"][0]
+
+
+def test_power_loss_never_writes_its_input(killed_db: dict, tmp_path: Path) -> None:
+    ro = tmp_path / "ro"
+    shutil.copytree(killed_db["killed"], ro)
+    before = _listing(ro)
+    result = check_power_loss(ro, killed_db["killed_events"], PARAMS)
+    assert result["verdict"] == "pass", result["problems"]
+    assert _listing(ro) == before
 
 
 def test_missing_database_fails(tmp_path: Path) -> None:

@@ -34,9 +34,29 @@
 # Haskell nodes' tips (scripts/probe_tip.py, the same N2N question to all
 # three), with a bounded wait, and vibe must still be running.
 #
+# MODE=power-loss (m7.0.14, Plane VNODE-482) cuts the power instead: the
+# service's database is on LazyFS (infra/devnet/chaos/docker-compose.chaos.yml,
+# infra/devnet/chaos/README.md), which writes file data to the volume only on
+# fsync or at its writeback checkpoint. Each cycle draws a file class from the
+# seeded schedule (vibe.tools.oracle.chaos): immutable-chunk, volatile-block
+# or ledger-snapshot arms a LazyFS crash before the next write to that class
+# (LazyFS logs what it holds un-fsynced and kills itself, so nothing later
+# lands), timed cuts at the scheduled time; then docker kill -s KILL ends the
+# container, LazyFS's un-fsynced pages with it. A targeted write that does not
+# come within ARM_TIMEOUT_S is cut by the clock (timed-fallback). The checker
+# reads what the volume holds: the census (no clean-shutdown marker may
+# survive) and, for vibe, the node-code open of killcheck --mode power-loss.
+# Blocks may be lost (nothing is fsynced, as in Haskell). The restart must
+# trace LastShutdownUnclean (Recovery.hs:82, vibe's node/recovery.py) and
+# resync past the pre-cut tip (the probe's, else the trace's) or onto a
+# Haskell tip; the final comparison is the same. SERVICE may be vibe-relay or
+# the Haskell control haskell-relay (cardano-node 11.2.4, keyless, the same
+# role and schedule): run the control first; it must pass every cycle before
+# a vibe result counts. Output goes to $PROJECT.powerloss-$SERVICE/.
+#
 # Keyless only: vibe-node must never forge on the devnet. SERVICE must be
-# vibe-relay or vibe-uv-standin (exit 2 otherwise, before any docker call, dry
-# run included). The container is created without starting it, and the harness
+# vibe-relay or vibe-uv-standin, or in power-loss mode vibe-relay or
+# haskell-relay (exit 2 otherwise, before any docker call, dry run included). The container is created without starting it, and the harness
 # aborts before its first start if its argv names a key (--shelley-*,
 # --bulk-credentials-file); after the start, before the first kill, it aborts
 # unless vibe's startup line is the one without the forge thread.
@@ -48,7 +68,14 @@
 #   MIN_S=10 MAX_S=60         sync time before each kill, uniform, from SEED
 #   SEED                      schedule seed (default: random; printed, recorded)
 #   SIGNAL=KILL               the signal (docker kill --signal)
-#   MODE=process-kill         the checker's mode (power-loss is m7.0.14's)
+#   MODE=process-kill         process-kill or power-loss (see above)
+#   WEIGHTS                   power-loss: the file-class weights,
+#                             NAME=WEIGHT,... (default immutable-chunk=3,
+#                             volatile-block=3,ledger-snapshot=2,timed=2)
+#   ARM_TIMEOUT_S=60          power-loss: how long an armed fault may wait for
+#                             its write before the cut goes by the clock
+#   LAZYFS_WRITEBACK_S=30     power-loss: LazyFS's writeback checkpoint period
+#                             in the service (0: never; lazyfs-run)
 #   CHECK                     the checker command (default: the built-in
 #                             killcheck run). Trusted operator code: it runs
 #                             after the forge guard with full docker access,
@@ -78,7 +105,10 @@
 #   adoptions.log  the adoption trace of every run of vibe
 #   checks/        each cycle's checker output (and stderr)
 #   final.json     the final tip comparison
-#   vibe.log       the end of vibe's log (IPv4 addresses masked)
+#   vibe.log       the end of vibe's log (IPv4 addresses masked; in
+#                  power-loss mode $SERVICE.log)
+#   checks/cycle-NNN.lazyfs.log   power-loss: LazyFS's lines of the run the
+#                  cycle's cut ended (fault armed and fired, un-fsynced report)
 # Nothing written names the host; load averages are the only host figures.
 set -euo pipefail
 
@@ -102,13 +132,24 @@ else
     : "${PROJECT:?run through infra/devnet/devnet-run}" "${PROFILE:?}" "${DEVNET_LOG_DIR:?}"
 fi
 SERVICE="${SERVICE:-vibe-relay}"
-# The keyless vibe services only. vibe-node is the keyed pool-3 producer and
-# haskell-node-* are the oracle: killing either is never this harness's job.
-case "$SERVICE" in
-    vibe-relay) SERVICE_PROFILE=vibe-relay ;;
-    vibe-uv-standin) SERVICE_PROFILE=standin ;;
+MODE="${MODE:-process-kill}"
+case "$MODE" in
+    process-kill | power-loss) ;;
     *)
-        echo "killcycle: SERVICE=$SERVICE is not allowed: only vibe-relay or vibe-uv-standin (keyless) may be killed" >&2
+        echo "killcycle: MODE must be process-kill or power-loss, not '$MODE'" >&2
+        exit 2
+        ;;
+esac
+# The keyless relays only. vibe-node is the keyed pool-3 producer and
+# haskell-node-* are the oracle's producers: killing either is never this
+# harness's job. haskell-relay, the keyless Haskell control, exists only in
+# the chaos override (power-loss).
+case "$MODE:$SERVICE" in
+    *:vibe-relay) SERVICE_PROFILE=vibe-relay IS_VIBE=1 ;;
+    process-kill:vibe-uv-standin) SERVICE_PROFILE=standin IS_VIBE=1 ;;
+    power-loss:haskell-relay) SERVICE_PROFILE=chaos IS_VIBE=0 ;;
+    *)
+        echo "killcycle: SERVICE=$SERVICE is not allowed in $MODE mode: only vibe-relay or vibe-uv-standin (process-kill), vibe-relay or haskell-relay (power-loss), all keyless, may be killed" >&2
         exit 2
         ;;
 esac
@@ -116,8 +157,10 @@ CYCLES="${CYCLES:-100}"
 MIN_S="${MIN_S:-10}"
 MAX_S="${MAX_S:-60}"
 SIGNAL="${SIGNAL:-KILL}"
-MODE="${MODE:-process-kill}"
 CHECK="${CHECK:-}"
+WEIGHTS="${WEIGHTS:-}"
+ARM_TIMEOUT_S="${ARM_TIMEOUT_S:-60}"
+export LAZYFS_WRITEBACK_S="${LAZYFS_WRITEBACK_S:-30}"
 RESTART_TIMEOUT_S="${RESTART_TIMEOUT_S:-600}"
 FINAL_TIMEOUT_S="${FINAL_TIMEOUT_S:-600}"
 STOP_TIMEOUT_S="${STOP_TIMEOUT_S:-60}"
@@ -129,29 +172,49 @@ PYTHON="${PYTHON:-python3}"
 
 export PYTHONPATH="$ROOT/packages/vibe-tools/src${PYTHONPATH:+:$PYTHONPATH}"
 KC=("$PYTHON" -m vibe.tools.devnet.killcycle)
+CH=("$PYTHON" -m vibe.tools.oracle.chaos)
 "$PYTHON" -c 'import sys; assert sys.version_info >= (3, 10), sys.version'
 "${KC[@]}" signum --signal "$SIGNAL" >/dev/null
 SEED="${SEED:-$("${KC[@]}" new-seed)}"
 echo "killcycle: seed $SEED (SEED=$SEED reproduces this kill schedule)"
 echo "killcycle: $CYCLES cycles of $SERVICE, sync ${MIN_S}-${MAX_S}s, signal $SIGNAL, mode $MODE"
 
-SLEEPS=()
-while IFS= read -r s; do SLEEPS+=("$s"); done < <(
-    "${KC[@]}" schedule --seed "$SEED" --cycles "$CYCLES" --min "$MIN_S" --max "$MAX_S")
+SLEEPS=() CLASSES=()
+if [ "$MODE" = power-loss ]; then
+    [ "$SIGNAL" = KILL ] || { echo "killcycle: power-loss cuts with KILL only, not SIGNAL=$SIGNAL" >&2; exit 2; }
+    sched="$("${CH[@]}" schedule --seed "$SEED" --cycles "$CYCLES" --min "$MIN_S" --max "$MAX_S" \
+        ${WEIGHTS:+--weights "$WEIGHTS"})" || { echo "killcycle: bad power-loss schedule" >&2; exit 2; }
+    while read -r s c; do SLEEPS+=("$s") CLASSES+=("$c"); done <<<"$sched"
+    [ -n "$sched" ] || SLEEPS=() CLASSES=()
+else
+    while IFS= read -r s; do SLEEPS+=("$s"); done < <(
+        "${KC[@]}" schedule --seed "$SEED" --cycles "$CYCLES" --min "$MIN_S" --max "$MAX_S")
+fi
 [ "${#SLEEPS[@]}" = "$CYCLES" ] || { echo "killcycle: schedule has ${#SLEEPS[@]} entries" >&2; exit 2; }
 
 # The profile is named, not left to compose enabling it for a service named on
 # the command line; profiles only add services, so "up --no-deps" of the
 # Haskell nodes still starts only them.
 C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT" --profile vibe-relay)
-[ "$SERVICE_PROFILE" = vibe-relay ] || C+=(--profile "$SERVICE_PROFILE")
-OUT="$DEVNET_LOG_DIR/$PROJECT.killcycle"
+# C0: the base file alone, which builds the vibe-node image the chaos vibe
+# image is built FROM (power-loss).
+C0=("${C[@]}")
+if [ "$MODE" = power-loss ]; then
+    C=(docker compose -f infra/devnet/docker-compose.yml -f infra/devnet/chaos/docker-compose.chaos.yml
+        -p "$PROJECT" --profile vibe-relay --profile chaos)
+    OUT="$DEVNET_LOG_DIR/$PROJECT.powerloss-$SERVICE"
+else
+    [ "$SERVICE_PROFILE" = vibe-relay ] || C+=(--profile "$SERVICE_PROFILE")
+    OUT="$DEVNET_LOG_DIR/$PROJECT.killcycle"
+fi
 NODES=(haskell-node-1:3001 haskell-node-2:3001 "$SERVICE:3001")
 REPORT_PARAMS=(--param "seed=$SEED" --param "cycles=$CYCLES" --param "min_s=$MIN_S"
     --param "max_s=$MAX_S" --param "signal=$SIGNAL" --param "mode=$MODE"
     --param "service=$SERVICE" --param "restart_timeout_s=$RESTART_TIMEOUT_S"
     --param "final_timeout_s=$FINAL_TIMEOUT_S" --param "warmup_blocks=$WARMUP_BLOCKS"
     --param "profile=$PROFILE" --param "project=$PROJECT" --param "check=${CHECK:-killcheck}")
+[ "$MODE" != power-loss ] || REPORT_PARAMS+=(--param "weights=${WEIGHTS:-default}"
+    --param "arm_timeout_s=$ARM_TIMEOUT_S" --param "lazyfs_writeback_s=$LAZYFS_WRITEBACK_S")
 
 # The forge guard. Credential flags (parsers.py, CliArgs.hs:445-532): any of
 # them makes vibe a block producer.
@@ -170,7 +233,18 @@ STARTED_RELAY_RE="( INFO |\"message\": \")$STARTED_RELAY(\$|\")"
 # The built-in checker for cycle $1: vibe.tools.devnet.killcheck in the stopped
 # container's own image, its /data volume read-only, no network, named so that
 # the devnet-run sweep (vibe-devnet-*) removes it if the harness is aborted.
+# The Haskell control (power-loss) has no python: its checker is the census
+# (vibe.tools.oracle.chaos, standard library only) in the devnet-init image,
+# the tools tree mounted read-only as the tip monitor mounts it.
 set_check_argv() {
+    if [ "$IS_VIBE" = 0 ]; then
+        CK=(docker run --rm --network none --name "$PROJECT-killcheck-$1"
+            -v "$DATA_VOL:/vol:ro" -v "$ROOT/packages/vibe-tools/src:/opt/vibe-tools:ro"
+            -e PYTHONPATH=/opt/vibe-tools -e PYTHONDONTWRITEBYTECODE=1
+            --entrypoint python3 vibe-devnet-init:11.2.4 -m vibe.tools.oracle.chaos
+            census --db /vol/db)
+        return
+    fi
     CK=(docker run --rm --network none --name "$PROJECT-killcheck-$1"
         -v "$DATA_VOL:/vol:ro" -v "$ENV_VOL:/env:ro"
         --mount "type=bind,src=$OUT/adoptions.log,dst=/in/adoptions.log,readonly"
@@ -182,17 +256,45 @@ set_check_argv() {
 if [ "$DRY_RUN" = 1 ]; then
     DATA_VOL="<data volume>" ENV_VOL="<env volume>" IMAGE="<vibe image>"
     echo "killcycle: DRY_RUN=1, nothing is run"
-    echo "+ ${C[*]} build devnet-init $SERVICE"
+    if [ "$MODE" = power-loss ]; then
+        [ "$IS_VIBE" = 0 ] || echo "+ ${C0[*]} build devnet-init $SERVICE"
+        echo "+ ${C[*]} build devnet-init $SERVICE"
+    else
+        echo "+ ${C[*]} build devnet-init $SERVICE"
+    fi
     echo "+ ${C[*]} run --rm -T devnet-init"
     echo "+ ${C[*]} up -d --no-deps haskell-node-1 haskell-node-2"
     echo "+ wait for both Haskell tips at block >= $WARMUP_BLOCKS (probe_tip.py ${NODES[*]})"
     echo "+ ${C[*]} up --no-start --no-deps $SERVICE"
     echo "+ require no ${KEY_FLAGS[*]} in the Path, Args, Config.Entrypoint and Config.Cmd of <$SERVICE container> (not started yet)"
     echo "+ docker start <$SERVICE container>"
-    echo "+ require the startup line '$STARTED_RELAY', never '$STARTED_FORGE' (<= ${STARTUP_TIMEOUT_S}s)"
-    echo "+ require VIBE_TRACE_ADD_BLOCK=1 in the environment of <$SERVICE container>"
+    if [ "$IS_VIBE" = 1 ]; then
+        echo "+ require the startup line '$STARTED_RELAY', never '$STARTED_FORGE' (<= ${STARTUP_TIMEOUT_S}s)"
+        echo "+ require VIBE_TRACE_ADD_BLOCK=1 in the environment of <$SERVICE container>"
+    fi
     for i in $(seq 1 "$CYCLES"); do
         set_check_argv "$i"
+        if [ "$MODE" = power-loss ]; then
+            class="${CLASSES[$((i - 1))]}"
+            echo "cycle $i sleep ${SLEEPS[$((i - 1))]} class $class"
+            echo "+ sleep ${SLEEPS[$((i - 1))]}"
+            echo "+ probe the tips; require <$SERVICE container> running"
+            if [ "$class" != timed ]; then
+                echo "+ docker exec <$SERVICE container> lazyfs-ctl crash $("${CH[@]}" fault --class "$class")"
+                echo "+ wait for 'Killing LazyFS pid' in its log (<= ${ARM_TIMEOUT_S}s, else cut by the clock)"
+            else
+                echo "+ docker exec <$SERVICE container> lazyfs-ctl report"
+            fi
+            echo "+ docker kill --signal=KILL <$SERVICE container>"
+            echo "+ docker logs --since <start> <$SERVICE container> | LazyFS lines > $OUT/checks/cycle-$(printf '%03d' "$i").lazyfs.log"
+            if [ -n "$CHECK" ]; then
+                echo "+ KC_CYCLE=$i KC_NAME=$PROJECT-killcheck-$i ... bash -c $(printf '%q' "$CHECK")"
+            else
+                echo "+ ${CK[*]}"
+            fi
+            echo "+ docker start <$SERVICE container>; poll probe_tip.py until past max(pre-cut tip, restored tip) or at a Haskell tip (<= ${RESTART_TIMEOUT_S}s); require LastShutdownUnclean in its log"
+            continue
+        fi
         echo "cycle $i sleep ${SLEEPS[$((i - 1))]}"
         echo "+ sleep ${SLEEPS[$((i - 1))]}"
         echo "+ require <$SERVICE container> running"
@@ -242,7 +344,9 @@ run_log() {  # vibe's adoption lines since its last start
 }
 
 write_report() {  # report.json from cycles.jsonl and final.json; extra args: more --param
-    "${KC[@]}" report --cycles "$OUT/cycles.jsonl" --final "$OUT/final.json" \
+    local rep=("${KC[@]}")
+    [ "$MODE" != power-loss ] || rep=("${CH[@]}")
+    "${rep[@]}" report --cycles "$OUT/cycles.jsonl" --final "$OUT/final.json" \
         --out "$OUT/report.json" "${REPORT_PARAMS[@]}" "$@"
 }
 
@@ -254,6 +358,8 @@ write_report() {  # report.json from cycles.jsonl and final.json; extra args: mo
 # marked aborted, with ABORT_REASON when set, so the run is never mistaken for
 # a pass.
 ABORT_REASON=""
+NODE_LOG=vibe.log
+[ "$MODE" != power-loss ] || NODE_LOG="$SERVICE.log"
 abort() {  # abort "reason": stop here, no report.json ok (the EXIT trap writes it)
     ABORT_REASON="$1"
     echo "killcycle: $1" >&2
@@ -264,7 +370,7 @@ on_exit() {
     set +e
     if [ -n "$CID" ]; then
         docker logs --tail 3000 "$CID" 2>&1 \
-            | sed -E 's/[0-9]{1,3}(\.[0-9]{1,3}){3}/<ipv4>/g' >"$OUT/vibe.log"
+            | sed -E 's/[0-9]{1,3}(\.[0-9]{1,3}){3}/<ipv4>/g' >"$OUT/$NODE_LOG"
         docker rm -f "$CID" >/dev/null 2>&1
     fi
     if [ ! -s "$OUT/report.json" ]; then
@@ -337,6 +443,8 @@ wait_resync() {
 }
 
 echo "killcycle: building images"
+# power-loss, vibe: the chaos vibe image is built FROM the base vibe-relay image.
+[ "$MODE" != power-loss ] || [ "$IS_VIBE" = 0 ] || "${C0[@]}" build devnet-init "$SERVICE"
 "${C[@]}" build devnet-init "$SERVICE"
 "${C[@]}" run --rm -T devnet-init
 MAGIC="$("${C[@]}" run --rm --no-deps --entrypoint cat probe /env/devnet.json \
@@ -355,11 +463,15 @@ create_vibe
 guard_argv
 start_vibe
 t_started="$(now_s)"
-guard_startup
-vibe_env="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CID")"
-if ! grep -qx 'VIBE_TRACE_ADD_BLOCK=1' <<<"$vibe_env"; then
-    echo "killcycle: $SERVICE does not set VIBE_TRACE_ADD_BLOCK=1: no adoption trace to check" >&2
-    exit 1
+# The Haskell control has no forge thread to look for: keyless by its argv
+# (guard_argv), it has no credentials to forge with.
+if [ "$IS_VIBE" = 1 ]; then
+    guard_startup
+    vibe_env="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CID")"
+    if ! grep -qx 'VIBE_TRACE_ADD_BLOCK=1' <<<"$vibe_env"; then
+        echo "killcycle: $SERVICE does not set VIBE_TRACE_ADD_BLOCK=1: no adoption trace to check" >&2
+        exit 1
+    fi
 fi
 DATA_VOL="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$CID")"
 ENV_VOL="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/env"}}{{.Name}}{{end}}{{end}}' "$CID")"
@@ -375,7 +487,108 @@ fi
 cp "$OUT/resync.json" "$OUT/run-start.json"
 echo "killcycle: $SERVICE first adopted a block after ${initial_sync_s}s"
 
+is_running() { [ "$(docker inspect -f '{{.State.Running}}' "$CID")" = true ]; }
+# log_has SINCE TEXT: the node's log since SINCE holds TEXT. Read whole, not
+# piped into grep -q (under pipefail a grep that exits first fails the pipe).
+log_has() {
+    local l
+    l="$(docker logs --since "$1" "$CID" 2>&1 || true)"
+    grep -qF -e "$2" <<<"$l"
+}
+# LazyFS's own log lines (spdlog, "[date time] [console] ...") and the
+# chaos scripts' lines, from the run since its last start.
+LAZYFS_LINES='^\[[0-9-]+ [0-9:.]+\] \[console\]|^lazyfs-(run|ctl):'
+
+# One power-loss cycle ($1): sync, cut, check what the volume holds, restart,
+# resync. The cut: arm a LazyFS crash on the cycle's file class and wait for
+# it to fire (LazyFS kills itself before the write, its un-fsynced pages lost),
+# or, for a timed cut or a write that does not come in ARM_TIMEOUT_S, ask
+# LazyFS for its un-fsynced report; then docker kill -s KILL ends the
+# container (and LazyFS, if it still runs, with its un-fsynced pages).
+power_loss_cycle() {
+    local i="$1" sleep_s class cut running=0 kill_at t_cut fault deadline exit_code
+    local tip_before check_out rc=0 bar resync_s unclean=0 tag
+    sleep_s="${SLEEPS[$((i - 1))]}" class="${CLASSES[$((i - 1))]}"
+    tag="$(printf '%03d' "$i")"
+    sleep "$sleep_s"
+    probe "$OUT/probe.json"
+    tip_before="$("${CH[@]}" node-tip --probe "$OUT/probe.json" --node "$SERVICE")"
+    is_running && running=1
+    kill_at="$(utc_now)" t_cut="$(now_s)"
+    cut=timed
+    if [ "$running" = 0 ]; then
+        cut=died
+    elif [ "$class" != timed ]; then
+        cut=timed-fallback
+        fault="$("${CH[@]}" fault --class "$class")"
+        # shellcheck disable=SC2086 # "OP REGEX": two words, the regex has no space
+        if docker exec "$CID" lazyfs-ctl crash $fault >/dev/null 2>&1; then
+            deadline=$((SECONDS + ARM_TIMEOUT_S))
+            while :; do
+                if log_has "$t_cut" 'Killing LazyFS pid'; then
+                    cut=fault
+                    break
+                fi
+                is_running || { cut=died; break; }
+                [ "$SECONDS" -lt "$deadline" ] || break
+                sleep 0.2
+            done
+        fi
+    fi
+    # A node that stopped after LazyFS fired (its file system gone) was cut.
+    if [ "$cut" = died ] && [ "$running" = 1 ] \
+        && log_has "$t_cut" 'Killing LazyFS pid'; then
+        cut=fault
+    fi
+    if [ "$cut" = timed ] || [ "$cut" = timed-fallback ]; then
+        docker exec "$CID" lazyfs-ctl report >/dev/null 2>&1 || true
+        sleep 0.5  # LazyFS writes the report from its fault thread
+    fi
+    docker kill --signal=KILL "$CID" >/dev/null 2>&1 || true
+    while is_running; do sleep 0.2; done
+    exit_code="$(docker inspect -f '{{.State.ExitCode}}' "$CID")"
+
+    docker logs --since "$LAST_START" "$CID" 2>&1 | grep -E "$LAZYFS_LINES" \
+        >"$OUT/checks/cycle-$tag.lazyfs.log" || true
+    run_log >"$OUT/ended-run.log"
+    cat "$OUT/ended-run.log" >>"$OUT/adoptions.log"
+    if [ "$tip_before" = null ] && [ "$IS_VIBE" = 1 ]; then
+        tip_before="$("${KC[@]}" log-tip --events "$OUT/adoptions.log")"
+    fi
+
+    check_out="$OUT/checks/cycle-$tag.json"
+    if [ -n "$CHECK" ]; then
+        KC_DATA_VOLUME="$DATA_VOL" KC_ENV_VOLUME="$ENV_VOL" KC_EVENTS="$OUT/adoptions.log" \
+            KC_IMAGE="$IMAGE" KC_CYCLE="$i" KC_MODE="$MODE" KC_NAME="$PROJECT-killcheck-$i" \
+            bash -c "$CHECK" >"$check_out" 2>"${check_out%.json}.err" || rc=$?
+    else
+        set_check_argv "$i"
+        "${CK[@]}" >"$check_out" 2>"${check_out%.json}.err" || rc=$?
+    fi
+    bar="$("${KC[@]}" resync-bar --before "$tip_before" --check "$check_out")"
+
+    start_vibe
+    resync_s="$(wait_resync "$bar")"
+    # The restart saw the missing clean-shutdown marker: Haskell's
+    # TraceLastShutdownUnclean (Recovery.hs:82; ChainDB.LastShutdownUnclean in
+    # its log), vibe's "TraceLastShutdownUnclean" (node/recovery.py).
+    log_has "$LAST_START" 'LastShutdownUnclean' && unclean=1
+
+    "${CH[@]}" cycle --cycle "$i" --sleep "$sleep_s" --cut-class "$class" --cut "$cut" \
+        --kill-at "$kill_at" --exit-code "$exit_code" --running-at-cut "$running" \
+        --tip-before "$tip_before" --resync-bar "$bar" \
+        --lazyfs-log "$OUT/checks/cycle-$tag.lazyfs.log" \
+        --check "$check_out" --check-rc "$rc" --unclean-traced "$unclean" \
+        --resync-s "$resync_s" --resync "$OUT/resync.json" >>"$OUT/cycles.jsonl"
+    cp "$OUT/resync.json" "$OUT/run-start.json"
+    echo "killcycle: cycle $i/$CYCLES slept ${sleep_s}s, class $class, cut $cut, exit $exit_code, check rc $rc, unclean traced $unclean, resync ${resync_s}s"
+}
+
 for i in $(seq 1 "$CYCLES"); do
+    if [ "$MODE" = power-loss ]; then
+        power_loss_cycle "$i"
+        continue
+    fi
     sleep_s="${SLEEPS[$((i - 1))]}"
     sleep "$sleep_s"
 
