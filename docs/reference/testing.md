@@ -634,6 +634,7 @@ repository as `golden` vectors, each with the command that regenerates it:
 | `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl`: the oracle's `decodeFullDecoder` verdict on all 769 (case, version) rows of the m7.1.1 primitive corpus | `decode_primitive` | `packages/vibe-cardano/tests/binary/test_decoder_oracle.py`: the corpus's own expectations and vibe's decoder both equal it | `python -m vibe.tools.oracle.primitive_table` (`--check` to compare) |
 | `tests/conformance/vectors/ledger/apply_tx.jsonl` + `apply_tx.meta.json` + `devnet-conway/`: 500 devnet transactions, each accepted (with its TxId) or rejected (with the `ApplyTxErr` text and N2C CBOR, or the decoder failure), from a real 11.2.4 ledger snapshot ticked to `S + 1` | `load_snapshot`, `tick`, `apply_tx` in order, and a live cardano-node 11.2.4 answering `cardano-cli transaction submit` at the same tip; nothing is frozen unless the two agree on every transaction | `tests/conformance/test_ledger_apply_tx_vectors.py` | `infra/ledger-oracle/README.md`, "Ledger-rule vectors" |
 | `tests/conformance/vectors/ledger/n2c_submit.jsonl` + `n2c_submit.meta.json` + `devnet-conway-n2c/`: the short-signature case over raw N2C. The seven 63-byte-signature corpus transactions and five controls, sent as `MsgSubmitTx` to a live 11.2.4 node: its answer (connection closed by a codec failure, `MsgAcceptTx`, or `MsgRejectTx` with reason bytes), trace lines, mempool and tip | a live cardano-node 11.2.4 (`infra/ledger-oracle/scripts/n2c_submit.py`) and the oracle's `n2c-gentx`, `apply_tx` and `n2c-apply-tx-err`; frozen only because they agree on all 12 steps | `tests/conformance/test_ledger_n2c_submit_vectors.py` (vibe's N2C codec: strict xfail, N2C-SUBMIT-CODEC, m7.8.10) | `infra/ledger-oracle/README.md`, "Raw N2C submission" |
+| `tests/conformance/differential/tx/vectors/mutations.jsonl.gz` + `mutations.meta.json`: the tx differential's mutation corpus, 444 seeded edits (37 kinds, 12 each) of the transactions Haskell accepted in the m7.0.10 corpus, each with Haskell's verdict (accepted with its TxId, rejected with the `ApplyTxErr` CBOR and constructor classes, or undecodable) and the N2C GenTx codec's answer | the pinned oracle image `11.2.4-e3` (`sha256:04ad95cf…`): `load_snapshot`, `tick`, the corpus threaded, then `apply_tx` of each mutation against the state before its base, `decode` (`tx`, `n2c-gentx`) | `tests/conformance/differential/tx/test_tx_differential.py` (pin, counts, seed reproducibility, the short-signature class; vibe's four sinks are strict xfails) | `python -m vibe.tools.conformance.txdiff --freeze` (`--check` replays and compares) |
 | `packages/vibe-cardano/tests/ledger/golden/encode.oracle.jsonl` + meta: 86 Haskell encodings around the 23-entry threshold (`BlocksMade` at versions 1/2/9/10, `PParams`, `PParamsUpdate`, committee and DRep vote maps, `VotingProcedures`, `CostModels`, `updateCostModels` cases) | `encode`, `update_cost_models` | `packages/vibe-cardano/tests/ledger/core/test_encode_oracle.py` (`BlocksMade`; the rest wait for m7.4.2 and m7.4.3) | `python -m vibe.tools.oracle.encode_vectors` (`--check` to compare) |
 | `tests/conformance/vectors/consensus/gen-header/` (`contexts.jsonl`, `samples.jsonl.gz`, `invalid.jsonl`, each with a meta): 7,000 Praos headers, 1,000 per `Mutation`, drawn by Haskell's `genSample` from seeds 0 to 103 (104 batches of 100), with the context each was made in and Haskell's verdict: every `NoMutation` header accepted, every mutated one rejected with `expectedError`'s `PraosValidationErr` constructor, none `Invalid` | the pinned oracle image `11.2.4-m7010c` (`sha256:df7a7c36…`): `gen-header-seeded`, then Haskell's `gen-header validate` | `tests/conformance/consensus/test_genheader_vectors.py` (files, metas, pin, seeds and verdicts; vibe's header decode of all 7,000 passes; vibe's Praos checks (m7.3.9a) give all 7,000 Haskell's verdict through the product `validate_view` (m7.3.5)) | `python -m vibe.tools.oracle.genheader_vectors --run` (`--check` regenerates from the seeds and re-validates) |
 | `tests/conformance/vectors/consensus/gen-header-crafted/` (`verdicts.jsonl.gz` + meta): 23,000 edits of the frozen gen-header samples, each labelled `NoMutation`, with Haskell's verdict and its `show` of every rejection (all eleven `PraosValidationErr` constructors with their fields) | the same pinned image: Haskell's `gen-header validate` on the samples `vibe.tools.oracle.genheader_crafted` builds | `tests/conformance/consensus/test_genheader_vectors.py` (meta, the SHA-256 of every rebuilt sample, and vibe's error rendered as Haskell's `show`, equal on every row) | `python -m vibe.tools.oracle.genheader_crafted --run` (`--check` rebuilds, re-validates, compares) |
@@ -650,6 +651,68 @@ minimum, the wrong network, oversized transactions, resubmissions, and
 side of these checks is registered as strict-xfail entries in
 `tests/conformance/divergences/ledger-tx.toml`, owned by the modules that
 implement the Conway transaction decoder and the mempool rule.
+
+### Tx differential (m7.0.9)
+
+The same transaction bytes go to Haskell and to vibe, and the verdicts are
+compared (`vibe.tools.conformance.txdiff`). A verdict has four outcomes, not
+two: `accepted`, `ledger_reject` (`MsgRejectTx` with the `ApplyTxErr`),
+`undecodable` and `timeout`. `undecodable` is what Haskell does with a GenTx
+its codec cannot read: over N2C the codec failure ends the connection and the
+client sees EOF, with no `MsgRejectTx` (the live run in `n2c_submit.jsonl`).
+
+```mermaid
+flowchart LR
+    C["apply_tx.jsonl<br/>500 cardano-cli txs"] --> M["mutations.py<br/>37 kinds, seed 9"]
+    M --> X["TxCase bytes"]
+    C --> X
+    X --> H["Haskell: OracleVerdicts<br/>(frozen: FrozenVerdicts)"]
+    X --> V["vibe: decode / library /<br/>mempool / n2c sinks"]
+    H --> K{"compare"}
+    V --> K
+    K --> R["stage, TxId,<br/>ApplyTxErr bytes or class"]
+```
+
+**Mutations** (`vibe.tools.conformance.mutations`) edit a byte-exact item
+tree, so what a mutation does not touch keeps its bytes and its TxId. Nothing
+is re-signed (the devnet keys never leave the devnet host): a mutation either
+leaves the body alone or changes it, and then Haskell also reports the broken
+witnesses. The short-signature class (signature 63/65 bytes, vkey 31/33)
+comes first, then what the decoders check (duplicate keys, trailing bytes,
+empty sets with and without tag 258, indefinite containers, non-minimal
+integers, the is-valid flag, 3- and 5-element transactions, a 31-byte pool
+metadata hash, a negative fee) and ledger cases that need no keys (wrong
+network, a duplicated or missing input, TTL and validity-start edges, a
+transaction of exactly `maxTxSize` and one byte over, an out-of-range
+redeemer index). Haskell's answers, frozen from the pinned image:
+
+| Haskell verdict | Kinds |
+|---|---|
+| undecodable | the short-signature class, duplicate body or witness keys, a trailing byte, empty certificates (tagged or not), an empty tagged vkey-witness set, a duplicated input, a negative fee, an integer is-valid flag, a 5-element transaction |
+| accepted (the base's TxId) | an indefinite transaction array or witness set, a non-minimal witness-set key or length, the 3-element form without the flag |
+| ledger_reject | everything else, including the 31-byte pool metadata hash (it decodes, and gets the same classes as the 32-byte control) and `maxTxSize + 1` (`MaxTxSizeUTxO` at `txMeasurePhase1`) |
+
+**Sinks.** `decode` (the Conway `Tx` decoder; decodability and TxId),
+`library` (the ledger's `MEMPOOL` entry point; only cases that reach
+Haskell's `applyTx`), `mempool` (`MempoolImpl` over the fail-closed ledger,
+which rejects every transaction until M7.8.9) and `n2c` (LocalTxSubmission,
+a skeleton until M7.8.10 gives vibe a server). Each `(sink, kind)` pair is one
+test, `test_vibe_matches_haskell[<sink>-<kind>]`, registered as a strict xfail
+in the owning system's file (serialization, ledger-tx, mempool-forge, n2c).
+A decoder or rule module plugs in by deleting the entries its PR flips.
+
+**Comparison.** The stage, then an accepted case's TxId and a rejection's
+`ApplyTxErr`: byte-equal when both sides have the N2C bytes, else the
+constructor classes parsed from Haskell's `show` text (until
+`ApplyTxError.to_cbor` lands). An undecodable case compares the stage only.
+Each vibe verdict carries `elapsed_ns`, the timing column; it is never
+compared or frozen.
+
+```bash
+# Freeze (pinned image only), or replay and compare
+python -m vibe.tools.conformance.txdiff --freeze
+python -m vibe.tools.conformance.txdiff --check
+```
 
 ### Haskell storage-model traces (m7.0.10b)
 

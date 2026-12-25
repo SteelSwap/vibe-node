@@ -338,7 +338,7 @@ consensus N2C goldens (`GenTx`, `GenTxId`, `ApplyTxErr`, `SlotNo`, `Query`, `Res
 every vibe-encoded message against the Haskell CDDL and decodes seeded generated instances at every agency
 (`tests/conformance/cddl/test_{encode,decode}_network.py`); and raw sessions against a live 11.2.4 node, frozen in
 `tests/conformance/vectors/network/n2c_sessions.jsonl` by `infra/ledger-oracle/scripts/n2c_session_capture.py` and
-replayed by `tests/conformance/test_n2c_session_vectors.py` (skips until the vectors are captured on the devnet). Codec and server modules are verified on the
+replayed by `tests/conformance/test_n2c_session_vectors.py` (skips until the vectors are captured on the devnet). The LocalTxSubmission server (8.10) plugs into the tx differential (m7.0.9) as its `n2c` sink: one `MsgSubmitTx` per mutation or corpus case, compared with Haskell's accept, `MsgRejectTx` bytes, or closed connection for an undecodable GenTx (strict xfails owned by M7.8.10 in `tests/conformance/divergences/n2c.toml`; see the [Testing Guide](../../reference/testing.md#tx-differential-m709)). Codec and server modules are verified on the
 `CardanoNodeToClientVersion19` golden corpus, the CDDL specs and byte diffs against a live 11.2.4 socket.
 
 ## Phase Assignment
