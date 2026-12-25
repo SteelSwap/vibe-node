@@ -930,6 +930,12 @@ stateDiagram-v2
   to reach them. Under the window judgement `unconfirmed` is a diagnostic
   count (`window.classes.vibe.unconfirmed`): such a vibe head is within the
   window, and whether its block was valid is the differentials' question.
+  A vibe tip no Haskell node adopts is still a tip disagreement, allowed at
+  most the window: an unconfirmed episode (consecutive rounds of a vibe
+  node with an unconfirmed head, ended only by a confirmed one) longer than
+  2160 slots of Haskell tip growth fails that node's pairs as
+  `unconfirmed_too_long`; `window.unconfirmed_episodes` has each vibe
+  node's count, `max_slots` and `max_seconds`.
   Both judgements are always computed: `summary.json` keeps every strict
   count at the top level (`classes`, `pairs`, `spans`, `diverged_evidence`,
   `forks`), adds the window counts under `window` and the verdict under each

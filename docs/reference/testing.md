@@ -256,7 +256,12 @@ counts under `window` and both verdicts under `verdicts`; `verdict_rule`
 says which decided `verdict` and the exit status. Under strict a vibe head
 must also reach a Haskell node's followed chain within 10 s (`unconfirmed`
 otherwise); under the window judgement that count is kept as a diagnostic,
-since the validity of vibe's blocks is the differentials' question. vibe is
+since the validity of vibe's blocks is the differentials' question, but a
+tip no Haskell node adopts may last at most the window: once a vibe node's
+head has been unconfirmed, round after round, while the Haskell tip grew
+more than 2160 slots, its pairs fail as `unconfirmed_too_long`
+(`window.unconfirmed_episodes` gives each vibe node's episode count and
+longest episode in slots and seconds). vibe is
 checked against each Haskell node, and the two Haskell nodes against each
 other as the control. It fails closed: a node that cannot be followed is a
 classified failure (`unreachable`, `timeout`, `handshake`, `protocol`,

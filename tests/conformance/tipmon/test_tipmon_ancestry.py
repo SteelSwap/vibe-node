@@ -1049,3 +1049,152 @@ def test_run_passes_the_rule_and_the_startup_timeout(tmp_path, monkeypatch):
     with pytest.raises(Stop):
         tipmon.main(argv)
     assert seen["verdict_rule"] == "strict" and seen["startup_timeout_s"] == 7.0
+
+
+# ---------------------------------------------------------------------------
+# The window rule: an unconfirmed vibe head may last at most the window
+# ---------------------------------------------------------------------------
+
+
+def hchain(slots, start=None, fork="a"):
+    """A Haskell chain with its blocks at the given slots."""
+    out, prev = [], start
+    for s in slots:
+        b = Blk(0 if prev is None else prev.block + 1, s, prev, fork)
+        out.append(b)
+        prev = b
+    return out
+
+
+def junk_on(b):
+    """A block on top of ``b`` that no Haskell node adopts (rejected, or garbage)."""
+    return Blk(b.block + 1, b.slot + 1, b, "junk")
+
+
+def held(haskell):
+    """Each round, vibe keeps a block the Haskell nodes never adopt on top of their tip."""
+    return [{"haskell-node-1": h, "haskell-node-2": h, "vibe": junk_on(h)} for h in haskell]
+
+
+def episodes(d):
+    return d["window"]["unconfirmed_episodes"]
+
+
+def test_an_unconfirmed_vibe_head_confirmed_within_the_window_agrees():
+    """For 2000 slots vibe's head is unconfirmed, then the Haskell nodes adopt its block."""
+    h = hchain([1, 501, 1001, 1501, 2001])
+    rows = held(h)
+    j = junk_on(h[-1])
+    rows += [{"haskell-node-1": j, "haskell-node-2": j, "vibe": j}]
+    run = Run()
+    for heads in rows:
+        run.round(heads)
+    out = run.finish()
+    assert wkinds(out, PAIRS[1]) == wkinds(out, PAIRS[2]) == ["agree"] * 6
+    assert kinds(out, PAIRS[1]) == ["unconfirmed"] * 5 + ["agree"]
+    d, _ = _verdicts(rows)
+    assert d["verdict"]["ok"] is True
+    assert d["window"]["classes"]["vibe"]["unconfirmed"] == 5
+    assert episodes(d) == {"vibe": {"count": 1, "max_slots": 2000, "max_seconds": 4.0}}
+
+
+def test_a_block_held_on_top_of_the_haskell_tip_past_2160_slots_fails_under_window():
+    """The review gap: vibe always one rejected block ahead "agrees" forever without the episode rule."""
+    h = hchain([1, 1001, 2161, 2162, 3000])  # 0, 1000, 2160, 2161, 2999 slots in
+    rows = held(h)
+    run = Run()
+    for heads in rows:
+        run.round(heads)
+    out = run.finish()
+    expect = ["agree"] * 3 + ["unconfirmed_too_long"] * 2
+    assert wkinds(out, PAIRS[1]) == wkinds(out, PAIRS[2]) == expect
+    assert wkinds(out, PAIRS[0]) == ["agree"] * 5
+    assert all(e.window[PAIRS[1]].unconfirmed for e in out)
+    # Strict is unchanged: every round of the held block is ``unconfirmed``.
+    assert kinds(out, PAIRS[1]) == kinds(out, PAIRS[2]) == ["unconfirmed"] * 5
+    assert "unconfirmed_too_long" in tipmon.FAILURE_KINDS
+    d, _ = _verdicts(rows)
+    assert d["verdict_rule"] == "window" and d["verdict"]["ok"] is False
+    assert d["window"]["classes"]["vibe"]["failures"] == {"unconfirmed_too_long": 2}
+    assert d["verdict"]["reasons"] == ["vibe: 2 of 5 rounds did not agree"]
+    assert d["classes"]["vibe"]["failures"] == {"unconfirmed": 5}
+    assert d["verdicts"]["strict"]["ok"] is False
+    assert episodes(d) == {"vibe": {"count": 1, "max_slots": 2999, "max_seconds": 4.0}}
+
+
+def test_an_unconfirmed_episode_of_exactly_2160_slots_agrees():
+    h = hchain([7, 2167])
+    run = Run()
+    for heads in held(h):
+        run.round(heads)
+    assert wkinds(run.finish(), PAIRS[1]) == ["agree", "agree"]
+    d, _ = _verdicts(held(h))
+    assert d["verdict"]["ok"] is True
+    assert episodes(d)["vibe"]["max_slots"] == 2160
+
+
+def test_an_unconfirmed_episode_that_ends_and_restarts_is_measured_afresh():
+    h = hchain([1, 1001, 2001, 2002, 3002, 4002])
+    rows = held(h[:3])
+    rows += [{"haskell-node-1": h[3], "haskell-node-2": h[3], "vibe": h[3]}]  # confirmed
+    rows += held(h[4:])
+    run = Run()
+    for heads in rows:
+        run.round(heads)
+    out = run.finish()
+    assert wkinds(out, PAIRS[1]) == ["agree"] * 6
+    d, _ = _verdicts(rows)
+    assert d["verdict"]["ok"] is True
+    assert episodes(d) == {"vibe": {"count": 2, "max_slots": 2000, "max_seconds": 2.0}}
+
+
+def test_a_round_without_a_vibe_head_does_not_end_an_unconfirmed_episode():
+    """Dropping the connection is no way out: the episode runs on until a confirmed head."""
+    h = hchain([1, 1001, 2001, 2201])
+    rows = held(h)
+    rows[2]["vibe"] = NodeSample(None, "unreachable", "connection refused")
+    run = Run()
+    for heads in rows:
+        run.round(heads)
+    out = run.finish()
+    assert wkinds(out, PAIRS[1]) == ["agree", "agree", "unreachable", "unconfirmed_too_long"]
+
+
+def test_the_episode_is_measured_on_the_latest_haskell_tip():
+    """The latest Haskell tip is the highest Haskell head of the round."""
+    h = hchain([1, 1001, 2162])
+    rows = held(h[:2])
+    rows += [{"haskell-node-1": h[1], "haskell-node-2": h[2], "vibe": junk_on(h[2])}]
+    run = Run()
+    for heads in rows:
+        run.round(heads)
+    out = run.finish()
+    assert out[2].window[PAIRS[1]].depth == 1162  # within the window of haskell-node-1
+    assert wkinds(out, PAIRS[1])[2] == wkinds(out, PAIRS[2])[2] == "unconfirmed_too_long"
+
+
+def test_runs_without_an_unconfirmed_head_are_unaffected():
+    c = blocks(200)  # 4000 slots
+    d, _ = _verdicts(
+        [{"haskell-node-1": b, "haskell-node-2": b} for b in c],
+        nodes=[H1, H2],
+        haskell_control=True,
+    )
+    assert d["verdict"]["ok"] is True and episodes(d) == {}
+    d, _ = _verdicts([{"haskell-node-1": b, "haskell-node-2": b, "vibe": b} for b in c])
+    assert d["verdict"]["ok"] is True
+    assert episodes(d) == {"vibe": {"count": 0, "max_slots": 0, "max_seconds": 0.0}}
+
+
+def test_replay_judges_unconfirmed_episodes_as_the_live_monitor_did(tmp_path):
+    h = hchain([1, 1001, 2001, 2002, 3002, 4002, 4500])
+    rows = held(h[:3])
+    rows += [{"haskell-node-1": h[3], "haskell-node-2": h[3], "vibe": h[3]}]
+    rows += held(h[3:])  # restarts at 2002, 2498 slots by 4500
+    d, rounds = _verdicts(rows)
+    assert d["verdict"]["ok"] is False
+    assert d["window"]["classes"]["vibe"]["failures"] == {"unconfirmed_too_long": 1}
+    lines = [r.to_json() for r in rounds]
+    again = replay(read_rounds(lines), NODES, grace_s=0.0)
+    assert again["window"] == d["window"] and again["verdicts"] == d["verdicts"]
+    assert again["verdict"] == d["verdict"]

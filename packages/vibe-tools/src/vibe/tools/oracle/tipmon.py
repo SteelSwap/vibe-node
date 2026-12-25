@@ -62,9 +62,19 @@ failure. A node that is never reachable, or first reachable only after the
 timeout, fails the run (the verdict's ``startup:`` reasons). After a node's
 first reachable round every failure counts as under the strict judgement
 (``unreachable``, ``timeout``, ...). ``unconfirmed`` (below) is reported as a
-diagnostic count only: a vibe head on top of the Haskell chain that no
-Haskell node adopted is within the window, and whether that block was valid
-is the 0.9/0.11 differentials' question.
+diagnostic count: a vibe head on top of the Haskell chain that no Haskell
+node adopted is within the window, and whether that block was valid is the
+0.9/0.11 differentials' question. But a vibe tip no Haskell node adopts is a
+tip disagreement, allowed to last at most the window: per vibe node, an
+unconfirmed episode runs from its first round with an unconfirmed head
+through every later round until one whose head is confirmed (a round with
+no vibe head neither begins nor ends it), and its length is the latest
+Haskell tip slot (the highest Haskell head of the round) minus that slot
+when the episode began. While an episode is longer than ``window_slots``
+(2160 still within) every pair of that vibe node fails as
+``unconfirmed_too_long``, so a vibe node that keeps one block the Haskell
+nodes rejected on top of their tip fails once their chain has grown 2160
+slots past it.
 
 The strict judgement (``--rule strict``; a diagnostic)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -201,8 +211,8 @@ time; keep-alive every second with ``--probe-timeout`` to answer, so a paused
 node is a timeout within seconds), ``handshake``, ``protocol``,
 ``invalid_header``, ``rollback``, ``no_intersection``, ``syncing`` and
 ``lagging``; a pair of read heads fails as ``diverged``, ``slot_distance`` or
-``unconfirmed`` (strict) and as ``outside_window`` or ``unknown_ancestry``
-(window). vibe is the node under test and may fail chain-sync in any
+``unconfirmed`` (strict) and as ``outside_window``, ``unknown_ancestry`` or
+``unconfirmed_too_long`` (window). vibe is the node under test and may fail chain-sync in any
 of these ways: each is a classified failure of its rounds, and the follower
 reconnects, so it never stops the monitor. ``missing`` (below) applies too.
 Under the sampled rule the kinds are:
@@ -298,8 +308,9 @@ or switched to a block that does not descend from the previous head).
 judgement's ``startup`` (first round, timeout, each node's first reachable
 round in seconds after it), ``classes``, ``pairs`` (each with
 ``not_started``, ``unconfirmed`` and ``max_depth``, the deepest common
-ancestor in slots below a head), ``failures_by_kind``, ``spans`` and
-``windows``. The top-level ``classes``, ``pairs``, ``spans``, ``windows``,
+ancestor in slots below a head), ``failures_by_kind``,
+``unconfirmed_episodes`` (per vibe node: ``count``, ``max_slots`` and
+``max_seconds`` of its unconfirmed episodes), ``spans`` and ``windows``. The top-level ``classes``, ``pairs``, ``spans``, ``windows``,
 ``forks`` and ``diverged_evidence`` stay the strict judgement's counts.
 ``replay`` recomputes a summary from a ``samples.jsonl``, optionally for a
 time range, with the rule its lines were written for (``format`` 1 lines:
@@ -407,6 +418,9 @@ FAILURE_KINDS = (
     # or a header on the walk never reached the monitor.
     "outside_window",
     "unknown_ancestry",
+    # The window rule: a vibe node's head has been unconfirmed for longer than
+    # ``window_slots`` slots of the Haskell tip (one unconfirmed episode).
+    "unconfirmed_too_long",
 )
 #: A pair of the window judgement whose node has not had its first reachable
 #: round yet (before the start-up timeout): not judged, never a failure kind.
@@ -902,6 +916,21 @@ class PairResult:
 
 
 @dataclass(frozen=True, slots=True)
+class _Episode:
+    """A vibe node's unconfirmed episode (window rule; module docstring).
+
+    ``base_slot`` is the latest Haskell tip slot of the round it began in;
+    ``slots`` and ``seconds`` are its length so far (the largest latest
+    Haskell tip slot minus ``base_slot``, and seconds since ``start_ts``).
+    """
+
+    start_ts: float
+    base_slot: int
+    slots: int = 0
+    seconds: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
 class Evaluated:
     """A round with its pair verdicts. ``missing_before`` rounds were skipped just before it.
 
@@ -1176,6 +1205,15 @@ class AncestryEvaluator(Evaluator):
         self.by_height: dict[int, set[str]] = {}
         self.forks: list[dict[str, object]] = []
         self.fork_count = 0
+        self.vibe = [n.name for n in nodes if n.kind != "haskell"]
+        #: The window rule's unconfirmed episodes, as of the last judged round:
+        #: vibe node -> its open episode, and the latest Haskell tip slot
+        #: (carried over a round with no Haskell head; genesis before any).
+        self.episodes: dict[str, _Episode] = {}
+        self.haskell_tip_slot = 0
+        self.episode_stats: dict[str, dict[str, float]] = {
+            v: {"count": 0, "max_slots": 0, "max_seconds": 0.0} for v in self.vibe
+        }
 
     def _record(self, rnd: Round) -> None:
         if self.first_ts is None:
@@ -1307,7 +1345,11 @@ class AncestryEvaluator(Evaluator):
         return self.first_ts is not None and ts >= self.first_ts + self.startup_timeout_s
 
     def decide_window(
-        self, rnd: Round, limit: float, window_slots: int | None = None
+        self,
+        rnd: Round,
+        limit: float,
+        window_slots: int | None = None,
+        episodes: Mapping[str, _Episode] | None = None,
     ) -> dict[tuple[str, str], PairResult]:
         """The window judgement of ``rnd`` (criterion 7; module docstring).
 
@@ -1318,9 +1360,14 @@ class AncestryEvaluator(Evaluator):
         fails its pairs as under the strict judgement; a walk that meets an
         unknown header is ``unknown_ancestry``; a common ancestor deeper than
         the window is ``outside_window``. ``unconfirmed`` is kept as a
-        diagnostic only.
+        diagnostic, but a vibe node whose unconfirmed episode is longer than
+        the window fails its pairs as ``unconfirmed_too_long``. ``episodes``
+        are the episodes as of ``rnd`` (:meth:`_episode_step`); without them
+        they are stepped from the last judged round's, without recording.
         """
         window = self.window_slots if window_slots is None else window_slots
+        if episodes is None:
+            episodes = self._episode_step(rnd, limit)[1]
         out = {}
         for a, b in self.pairs:
             if not (self.started(a, rnd.ts) and self.started(b, rnd.ts)):
@@ -1355,6 +1402,11 @@ class AncestryEvaluator(Evaluator):
                 match = "ancestor"
             else:
                 match = "fork"  # two chains, both within the window of their ancestor
+            if any(n in episodes and episodes[n].slots > window for n in (a, b)):
+                out[(a, b)] = PairResult(
+                    False, "unconfirmed_too_long", dist, match, depth=depth, unconfirmed=True
+                )
+                continue
             out[(a, b)] = PairResult(
                 True, "agree", dist, match, depth=depth, unconfirmed=unconfirmed
             )
@@ -1365,7 +1417,48 @@ class AncestryEvaluator(Evaluator):
         if rnd.tail:
             return None  # tail rounds only provide lookahead
         limit = rnd.ts + self.grace_s
-        return Evaluated(rnd, self.decide(rnd, limit), missing, self.decide_window(rnd, limit))
+        hs, episodes = self._episode_step(rnd, limit)
+        for v, ep in episodes.items():
+            st = self.episode_stats[v]
+            if v not in self.episodes:
+                st["count"] += 1
+            st["max_slots"] = max(st["max_slots"], ep.slots)
+            st["max_seconds"] = max(st["max_seconds"], round(ep.seconds, 3))
+        self.episodes, self.haskell_tip_slot = episodes, hs
+        return Evaluated(
+            rnd, self.decide(rnd, limit), missing, self.decide_window(rnd, limit, None, episodes)
+        )
+
+    def _episode_step(self, rnd: Round, limit: float) -> tuple[int, dict[str, _Episode]]:
+        """The latest Haskell tip slot and the vibe nodes' open episodes after ``rnd``.
+
+        Pure: steps the episodes of the last judged round (rounds are judged
+        in order, so ``replay`` steps them as the live monitor did). A vibe
+        head that is not confirmed (:meth:`_confirmed`) begins an episode or
+        continues the open one; a confirmed head ends it. A round with no
+        vibe head (a failure, judged as such) neither begins nor ends one,
+        so a vibe node cannot leave an episode by dropping its connection.
+        The latest Haskell tip slot is the highest Haskell head of the round.
+        """
+        slots = [rnd.samples[n].tip.slot for n in self.haskell if rnd.samples[n].tip is not None]  # type: ignore[union-attr]
+        hs = max(slots) if slots else self.haskell_tip_slot
+        out: dict[str, _Episode] = {}
+        for v in self.vibe:
+            tip = rnd.samples[v].tip
+            if tip is not None and self._confirmed(tip, v, limit):
+                continue  # the episode, if any, ends here
+            ep = self.episodes.get(v)
+            if ep is None:
+                if tip is None:
+                    continue
+                ep = _Episode(rnd.ts, hs)
+            out[v] = _Episode(
+                ep.start_ts,
+                ep.base_slot,
+                max(ep.slots, hs - ep.base_slot),
+                max(ep.seconds, rnd.ts - ep.start_ts),
+            )
+        return hs, out
 
     def _confirmed(self, tip: Tip, node: str, limit: float) -> bool:
         """A vibe head counts only once it is on a Haskell node's followed chain (by ``limit``)."""
@@ -1521,7 +1614,8 @@ class _WindowBook:
     Rounds whose pairs are all ``not_started`` are not judged: they are
     counted as ``not_started`` and nothing else. ``unconfirmed`` counts the
     judged rounds with a vibe head no Haskell node's chain held (a diagnostic
-    under this rule), ``max_depth`` the deepest common ancestor seen.
+    under this rule; its episodes are the evaluator's ``episode_stats``),
+    ``max_depth`` the deepest common ancestor seen.
     """
 
     def __init__(
@@ -1640,6 +1734,7 @@ class _WindowBook:
                 for c, t in self.class_tally.items()
             },
             "failures_by_kind": dict(sorted(failures.items())),
+            "unconfirmed_episodes": {v: dict(st) for v, st in self.ev.episode_stats.items()},
             "spans": {c: [s.to_dict() for s in spans] for c, spans in self.spans.items()},
             "spans_dropped": self.spans_dropped,
             "windows": [
@@ -2224,7 +2319,8 @@ class TipMon:
     def agreement(self, window_slots: int = WINDOW_SLOTS) -> TipAgreementReport:
         """The latest round's verdict under the verdict rule, no lookahead; fails closed.
 
-        A pair whose node has not started yet (window rule) is not agreement either.
+        A pair whose node has not started yet (window rule) is not agreement
+        either; unconfirmed episodes are stepped from the last judged round's.
         """
         rnd = self.latest
         if rnd is None:
