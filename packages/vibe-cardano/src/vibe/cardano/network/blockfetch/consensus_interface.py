@@ -14,12 +14,12 @@ Haskell: ``Ouroboros.Network.BlockFetch.ConsensusInterface``
 STM reads (``STM m x``) are synchronous methods returning a consistent
 snapshot; monadic actions (``m ()``) are coroutines.
 
-Two pieces of ``mkBlockFetchConsensusInterface``
-(vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/BlockFetch/ClientInterface.hs,
-``CI`` below) are implemented here for the fetch decision (m7.7.10):
-:class:`PraosChainComparison` (``readChainComparison``, CI:235-293) and
-:func:`read_fetch_mode_default` (``readFetchModeDefault``, CI:86-129, over
-``mkReadFetchMode``, cardano-diffusion/api/lib/Cardano/Network/FetchMode.hs:19-32).
+Three cardano-diffusion api pieces that the fetch mode reads are here too
+(m7.7.10): :class:`LedgerStateJudgement`, :func:`requires_bootstrap_peers` and
+:func:`mk_read_fetch_mode`. They use only the standard library. The
+consensus side of ``mkBlockFetchConsensusInterface`` (``readChainComparison``
+and ``readFetchModeDefault``) is an implementation, not a contract:
+:mod:`vibe.cardano.consensus.miniprotocol.blockfetch.client_interface`.
 """
 
 from __future__ import annotations
@@ -30,18 +30,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from typing import Generic, NewType, Protocol, TypeVar
 
-from vibe.cardano.consensus.protocol.abstract import (
-    ChainOrder,
-    compare_select_view,
-    prefer_candidate_select_view,
-    should_switch,
-)
-from vibe.cardano.consensus.util.anchored_fragment import (
-    compare_anchored_fragments,
-    prefer_anchored_candidate,
-)
 from vibe.cardano.network.anchored_fragment import AnchoredFragment
-from vibe.cardano.network.block import MaxSlotNo, Origin, PointOrOrigin
+from vibe.cardano.network.block import MaxSlotNo, PointOrOrigin
 
 __haskell_api__ = "Ouroboros.Network.BlockFetch.ConsensusInterface"
 
@@ -56,13 +46,10 @@ __all__ = [
     "Fingerprint",
     "GenesisFetchMode",
     "LedgerStateJudgement",
-    "PraosChainComparison",
     "PraosFetchMode",
     "WithFingerprint",
     "initial_with_fingerprint",
     "mk_read_fetch_mode",
-    "praos_fetch_mode",
-    "read_fetch_mode_default",
     "requires_bootstrap_peers",
 ]
 
@@ -72,9 +59,6 @@ Header = TypeVar("Header")
 Block = TypeVar("Block")
 MatchedBlock = TypeVar("MatchedBlock")
 H_contra = TypeVar("H_contra", contravariant=True)
-SV = TypeVar("SV")
-Cfg = TypeVar("Cfg")
-Reason = TypeVar("Reason")
 
 
 # ---------------------------------------------------------------------------
@@ -219,69 +203,6 @@ class ChainComparison(Protocol[H_contra]):
         ...
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class PraosChainComparison(Generic[Header, SV, Cfg, Reason]):
-    """The ``ChainComparison`` consensus hands block fetch, with no Peras weights.
-
-    ``plausible_candidate_chain ours cand`` is ``False`` when the fragments do
-    not intersect (our chain may have moved since chain-sync checked the
-    candidate), else ``shouldSwitch (preferAnchoredCandidate bcfg weights ours
-    cand)``. ``compare_candidate_chains`` is ``compareAnchoredFragments bcfg
-    weights``: the total ``Ord`` of the tips' select views.
-
-    ``select_view`` is ``selectView bcfg . getHeader1``, ``tiebreaker_order``
-    and ``chain_order_config`` are the ``ChainOrder`` instance of the
-    tiebreaker view and ``projectChainOrderConfig bcfg`` (for Praos
-    :data:`~vibe.cardano.consensus.protocol.praos_common.PRAOS_CHAIN_ORDER` and
-    the era's ``VRFTiebreakerFlavor``), ``compare_tiebreaker`` the tiebreaker
-    view's ``Ord`` (for Praos
-    :func:`~vibe.cardano.consensus.protocol.praos_common.compare_tiebreaker_views`).
-    The Peras weight snapshot is always empty at 11.2.4 (see
-    :mod:`vibe.cardano.consensus.util.anchored_fragment`).
-
-    Haskell: ``readChainComparison`` / ``mkChainComparison``,
-    ``plausibleCandidateChain`` and ``compareCandidateChains`` in
-    ``mkBlockFetchConsensusInterface`` (CI:235-293).
-    """
-
-    select_view: Callable[[Header], SV]
-    tiebreaker_order: ChainOrder[object, Cfg, Reason]
-    chain_order_config: Cfg
-    compare_tiebreaker: Callable[[object, object], int]
-
-    def _prefer(self, ours: object, cand: object) -> object:
-        return prefer_candidate_select_view(
-            self.tiebreaker_order,
-            self.chain_order_config,
-            ours,  # type: ignore[arg-type]
-            cand,  # type: ignore[arg-type]
-        )
-
-    def _compare(self, a: object, b: object) -> int:
-        return compare_select_view(self.compare_tiebreaker, a, b)  # type: ignore[arg-type]
-
-    def plausible_candidate_chain(
-        self, current: AnchoredFragment[Header], candidate: AnchoredFragment[Header]
-    ) -> bool:
-        """``plausibleCandidateChain`` (CI:258-286)."""
-        if current.intersection_point(candidate) is None:
-            return False
-        return should_switch(
-            prefer_anchored_candidate(self.select_view, self._prefer, current, candidate)  # type: ignore[arg-type]
-        )
-
-    def compare_candidate_chains(
-        self, a: AnchoredFragment[Header], b: AnchoredFragment[Header]
-    ) -> int:
-        """``compareCandidateChains = compareAnchoredFragments bcfg`` (CI:288-293)."""
-        return compare_anchored_fragments(self.select_view, self._compare, a, b)
-
-
-# ---------------------------------------------------------------------------
-# Fetch mode (readFetchModeDefault)
-# ---------------------------------------------------------------------------
-
-
 class LedgerStateJudgement(enum.Enum):
     """Whether the node is caught up or fell too far behind.
 
@@ -309,38 +230,6 @@ def requires_bootstrap_peers(
     return bootstrap_peers_enabled
 
 
-#: ``maxSlotsBehind = 1000`` (CI:123).
-MAX_SLOTS_BEHIND: int = 1000
-
-_WORD64 = (1 << 64) - 1
-
-
-def praos_fetch_mode(
-    using_bootstrap_peers: bool,
-    current_slot: int | None,
-    current_chain_head_slot: int | Origin,
-) -> PraosFetchMode:
-    """The Praos fetch mode: deadline within 1000 slots of now, else bulk sync.
-
-    Bulk sync when bootstrap peers are required or the current slot is
-    unknown (``current_slot`` is ``None``, ``CurrentSlotUnknown``). Otherwise
-    ``slotsBehind`` is ``curSlot + 1`` for an empty chain and
-    ``curSlot - headSlot`` otherwise, in ``Word64`` (a chain head after the
-    current slot wraps to a huge number, hence bulk sync, as in Haskell).
-
-    Haskell: ``praosFetchMode`` in ``readFetchModeDefault`` (CI:102-129).
-    """
-    if using_bootstrap_peers or current_slot is None:
-        return PraosFetchMode.FetchModeBulkSync
-    if isinstance(current_chain_head_slot, Origin):
-        slots_behind = (current_slot + 1) & _WORD64
-    else:
-        slots_behind = (current_slot - current_chain_head_slot) & _WORD64
-    if slots_behind < MAX_SLOTS_BEHIND:
-        return PraosFetchMode.FetchModeDeadline
-    return PraosFetchMode.FetchModeBulkSync
-
-
 def mk_read_fetch_mode(
     genesis_mode: bool,
     judgement: Callable[[], LedgerStateJudgement],
@@ -359,32 +248,6 @@ def mk_read_fetch_mode(
             return PraosFetchMode.FetchModeDeadline
         return GENESIS_FETCH_MODE
     return praos_mode()
-
-
-def read_fetch_mode_default(
-    genesis_mode: bool,
-    current_slot: int | None,
-    current_chain_head_slot: int | Origin,
-    bootstrap_peers_enabled: bool,
-    judgement: LedgerStateJudgement,
-) -> FetchMode:
-    """``readFetchModeDefault``, as one read of its inputs.
-
-    ``genesis_mode`` is ``consensusMode == GenesisMode``
-    (:class:`vibe.cardano.node.configuration.ConsensusMode`); the node runs
-    Praos mode.
-
-    Haskell: ``readFetchModeDefault`` (CI:86-129).
-    """
-    return mk_read_fetch_mode(
-        genesis_mode,
-        lambda: judgement,
-        lambda: praos_fetch_mode(
-            requires_bootstrap_peers(bootstrap_peers_enabled, judgement),
-            current_slot,
-            current_chain_head_slot,
-        ),
-    )
 
 
 # ---------------------------------------------------------------------------

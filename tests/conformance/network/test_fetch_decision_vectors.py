@@ -22,6 +22,9 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
+    PraosChainComparison,
+)
 from vibe.cardano.consensus.protocol.abstract import SelectView, should_switch
 from vibe.cardano.consensus.protocol.praos_common import (
     PRAOS_CHAIN_ORDER,
@@ -34,10 +37,7 @@ from vibe.cardano.consensus.util.anchored_fragment import prefer_anchored_candid
 from vibe.cardano.ledger.core.keys import VKey
 from vibe.cardano.network.anchored_fragment import Anchor, AnchoredFragment, AnchorGenesis
 from vibe.cardano.network.block import NO_MAX_SLOT_NO, HeaderFields, MaxSlotNo, Point
-from vibe.cardano.network.blockfetch.consensus_interface import (
-    PraosChainComparison,
-    PraosFetchMode,
-)
+from vibe.cardano.network.blockfetch.consensus_interface import PraosFetchMode
 from vibe.cardano.network.blockfetch_client_state import (
     PEER_FETCH_STATUS_ABERRANT,
     PEER_FETCH_STATUS_BUSY,

@@ -29,7 +29,8 @@ from typing import Generic, TypeVar
 from vibe.cardano.network.anchored_fragment import AnchoredFragment
 from vibe.cardano.network.block import NO_MAX_SLOT_NO, HasHeader, MaxSlotNo, Point
 
-__haskell_api__ = "Ouroboros.Network.BlockFetch.ClientState"
+# Haskell counterpart: Ouroboros.Network.BlockFetch.ClientState. An implementation module, not a
+# §2.2 contract, so no ``__haskell_api__`` marker.
 
 __all__ = [
     "INITIAL_PEER_FETCH_IN_FLIGHT",

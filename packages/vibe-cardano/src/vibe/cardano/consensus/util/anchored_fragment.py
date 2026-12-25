@@ -14,7 +14,7 @@ are :func:`vibe.cardano.consensus.protocol.abstract.compare_select_view` over
 and :func:`vibe.cardano.consensus.protocol.abstract.prefer_candidate_select_view`
 over :data:`vibe.cardano.consensus.protocol.praos_common.PRAOS_CHAIN_ORDER`
 with the era's ``VRFTiebreakerFlavor``
-(:class:`vibe.cardano.network.blockfetch.consensus_interface.PraosChainComparison`
+(:class:`vibe.cardano.consensus.miniprotocol.blockfetch.client_interface.PraosChainComparison`
 wires them for block fetch).
 
 Not ported, with the reason:
@@ -50,7 +50,8 @@ from vibe.cardano.network.anchored_fragment import (
 )
 from vibe.cardano.network.block import HasHeader, block_no, block_point
 
-__haskell_api__ = "Ouroboros.Consensus.Util.AnchoredFragment"
+# Haskell counterpart: Ouroboros.Consensus.Util.AnchoredFragment. An implementation module, not a
+# §2.2 contract, so no ``__haskell_api__`` marker.
 
 __all__ = ["compare_anchored_fragments", "prefer_anchored_candidate"]
 

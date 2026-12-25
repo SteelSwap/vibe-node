@@ -90,7 +90,8 @@ from vibe.cardano.network.blockfetch_client_state import (
 )
 from vibe.cardano.network.peer_gsv import PICO, PeerGSV, gsv_trailing_edge_arrive
 
-__haskell_api__ = "Ouroboros.Network.BlockFetch.Decision"
+# Haskell counterpart: Ouroboros.Network.BlockFetch.Decision. An implementation module, not a
+# §2.2 contract, so no ``__haskell_api__`` marker.
 
 __all__ = [
     "CandidateFragments",
