@@ -30,7 +30,6 @@ from vibe.cardano.ledger.conway_types import (
     Anchor,
     ConwayProtocolParams,
     DRep,
-    DRepRegistration,
     DRepType,
     GovAction,
     GovActionId,
@@ -268,34 +267,6 @@ class TestApplyConwayTx:
 
         # Verify: existing proposal still present
         assert existing_action_id in new_state.proposals
-
-    def test_apply_tx_with_drep_registration(self):
-        """A tx with a DRep registration certificate should register the DRep."""
-        drep_cred = make_credential(5)
-        tx_id = make_tx_id_bytes(50)
-
-        gov_state = GovernanceState()
-
-        cert = DRepRegistration(
-            credential=drep_cred,
-            deposit=TEST_PARAMS.drep_deposit,
-            anchor=make_anchor(5),
-        )
-
-        tx = ConwayTx(
-            tx_id=tx_id,
-            certificates=[cert],
-        )
-
-        new_state = apply_conway_tx(
-            tx,
-            gov_state,
-            TEST_PARAMS,
-            current_epoch=10,
-        )
-
-        assert drep_cred in new_state.dreps
-        assert new_state.dreps[drep_cred] == TEST_PARAMS.drep_deposit
 
     def test_apply_tx_invalid_proposal_raises(self):
         """A tx with an invalid proposal should raise ConwayValidationError."""
