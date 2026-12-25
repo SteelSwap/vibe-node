@@ -1400,7 +1400,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** none for a node started from a Conway Mithril snapshot. Syncing Byron from genesis needs the Byron block (m7.4.27). No live call site validates headers with this code before the ChainDB cutover.
 
-**Status:** Byron EBB paths kept (DEFER-LOW, m7.4.27, VNODE-584). Which part of M7.3.8 covers what: 3.8a the generic `HeaderValidation` and the HFC header instances; 3.8b (VNODE-645) the Praos envelope checks, the per-era hook and `verifyHeaderIntegrity`; 3.8c (VNODE-646, Backlog) `blockMatchesHeader` and `verifyBlockIntegrity`, after the body hash of M7.1.12a (VNODE-679).
+**Status:** Byron EBB paths kept (DEFER-LOW, m7.4.27, VNODE-584). Which part of M7.3.8 covers what: 3.8a the generic `HeaderValidation` and the HFC header instances; 3.8b (VNODE-645) the Praos envelope checks, the per-era hook and `verifyHeaderIntegrity`; 3.8c (VNODE-646, In Progress) `blockMatchesHeader` and `verifyBlockIntegrity`, after the body hash of M7.1.12a (VNODE-679).
 
 **Discovered during:** M7.3.8a (VNODE-570)
 

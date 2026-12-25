@@ -321,13 +321,13 @@ Since 2026-12-24 a module may be split into parts (`a`, `b`, ...), each with its
 |---|---|---|---|
 | VNODE-640 | M7.1.5b TPraos block headers (Shelley to Alonzo) | S1 | In Progress (merged, #252) |
 | VNODE-674 | M7.1.4c fork decoders accept what Haskell accepts (pycardano fork #16, merged on the fork) | S1 | In Progress |
-| VNODE-686 | M7.1.4d fork decoders refuse what Haskell refuses (indefinite bytes, `30([n, null])`) | S1 | Todo |
+| VNODE-686 | M7.1.4d fork decoders refuse what Haskell refuses (indefinite bytes, `30([n, null])`) | S1 | In Progress |
 | VNODE-687 | M7.1.4e pre-Conway decode coverage in the fork (genesis delegation, MIR, `PParamsUpdate`) | S1 | In Progress |
 | VNODE-682 | M7.1.10a script integrity hash over the original bytes | S1 | Todo |
 | VNODE-679 | M7.1.12a block-body segments and the body hash for every Shelley-based era | S1 | In Progress |
 | VNODE-685 | M7.1.1 follow-up: `Term`-keyed maps with a NaN key | S1 | Todo (low) |
 | VNODE-645 | M7.3.8b Praos envelope checks | S3a | In Progress |
-| VNODE-646 | M7.3.8c block-body integrity checks | S3a | Backlog (after M7.1.12a) |
+| VNODE-646 | M7.3.8c block-body integrity checks | S3a | In Progress (needs M7.1.12a) |
 | VNODE-647 | M7.3.9a Praos header crypto checks | S3a | In Progress |
 | VNODE-683 | M7.3.9b real-chain and live-node evidence for the header checks | S3a | Backlog (blocked) |
 | VNODE-648 | M7.3.11a protocol ledger view and forecast bounds | S3a | In Progress |
@@ -379,8 +379,9 @@ Since 2026-12-24 a module may be split into parts (`a`, `b`, ...), each with its
 
 **Held for later.** The lanes audited on 2026-12-24 keep a "Held for later" table on their subsystem page, with the reason, the owner card and what unblocks each item: [S1](subsystems/serialization.md#held-for-later-s1), [S3a and S3b](subsystems/consensus.md#held-for-later-s3a-and-s3b), [S5](subsystems/plutus.md#held-for-later-s5). Two items span lanes:
 
-- **The ledger-oracle image queue.** Several oracle ops are written in `infra/ledger-oracle` but are not in a pinned image, so the tests that need them skip with a reason: `map_term`/`set_term` (VNODE-624), the `RealPoint` ops (VNODE-637), `envelope_checks`/`verify_header_integrity` (M7.3.8b), `ledger_view_forecast`/`protocol_ledger_view` (M7.3.11a) and `translate_era`/`translate_chain_dep_state` (M7.3.15). Elder decides the build order. No card owns the rebuild and re-pin yet.
-- **Backlog and blocked cards.** VNODE-646 (3.8c, after M7.1.12a), VNODE-683 (3.9b, blocked on ops data and 3.11b), VNODE-684 (3.17b, after 3.14 and 3.16), VNODE-644 (NET-15a), VNODE-662 (4.16b), VNODE-685 (NaN `Term` keys, low) and VNODE-661 (an `n2c-query` decode kind for the oracle, low).
+- **The ledger-oracle image queue.** Several oracle ops are written in `infra/ledger-oracle` but are not in a pinned image, so the tests that need them skip with a reason: `map_term`/`set_term` (VNODE-624), the `RealPoint` ops (VNODE-637), `envelope_checks`/`verify_header_integrity` (M7.3.8b), `ledger_view_forecast`/`protocol_ledger_view` (M7.3.11a) and `translate_era`/`translate_chain_dep_state` (M7.3.15). Elder decides the build order. No card owns the rebuild and re-pin yet; the nearest card, VNODE-612, covers second builds of the existing images for the devnet host, not new ops.
+- **Backlog and blocked cards.** VNODE-683 (3.9b, blocked on ops data and 3.11b), VNODE-684 (3.17b, after 3.14 and 3.16), VNODE-644 (NET-15a), VNODE-662 (4.16b), VNODE-685 (NaN `Term` keys, low), VNODE-661 (an `n2c-query` decode kind for the oracle, low), VNODE-639 (KES agent and mlocked KES memory, NEW, low), VNODE-595 (native CEK plan, B6, low) and VNODE-620 (the plutus-oracle sidecar in the toolbox, low).
+- **Untriaged Phase 1 gaps.** The numbered critical gaps at the top of the per-subsystem gap pages that still say `Our status: TODO` (25 serialization, 70 consensus, 24 Plutus in the audited lanes) have no owner card.
 
 The tables below are generated at build time from `docs/status/` (one file per merged module).
 

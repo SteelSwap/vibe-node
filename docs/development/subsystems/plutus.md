@@ -224,6 +224,7 @@ Work in this lane that is known but held, as of 2026-12-24. Every row names the 
 | libsecp256k1 0.3.2 in CI and the node images ([gap](../../specs/gaps/plutus.md#plutus-ci-and-the-node-images-use-the-distributions-libsecp256k1-not-the-pinned-032)) | belongs to the CI and image owners | VNODE-490 (M7.0.15) | 0.15 builds 0.3.2 |
 | The random-term differential against the 1.71 sidecar under E and G | not done | VNODE-479 (M7.5.6) | it is run; 5.6 stays *merged* until then |
 | The timing gate on the devnet host | no devnet; the benchmark is theeldermillenial/uplc#20, still open | VNODE-479 (M7.5.6); the faster CEK, M7.5.12 (VNODE-578, Backlog), only if the gate fails | a devnet run |
+| A plan for a native CEK machine in Rattle or Rust (decision B6): design note, Python binding, platform matrix, verification plan | plan only, not scheduled | VNODE-595 (M7.5.12b), Backlog (low) | Elder schedules it |
 | 5.9a's ledger translation half, and the fork half (theeldermillenial/uplc#19, open) | needs the M7.1.4 core types | VNODE-555 (M7.5.9a), In Progress | M7.1.4 merges |
 | 5.9b: Conway `TxInfo` and `ScriptContext` (the Conway `translations.cbor` xfail) | needs 5.9a, M7.1.11 and M7.4.3 | VNODE-564 (M7.5.9b), Todo | those merge |
 | 5.10: the ledger's `PlutusEvaluator`, the devnet `script_data_hash` check (strict xfail), the lazily rendered `PlutusFailure` text, the live battery for the printer, `collectPlutusScriptsWithContext`'s merge order, and no default `eval` | needs 5.7 and 5.9b | VNODE-571 (M7.5.10), Todo; the items are in its comments | 5.9b merges |
@@ -232,3 +233,5 @@ Work in this lane that is known but held, as of 2026-12-24. Every row names the 
 | How the Haskell node bounds a deep `PlutusFailure` text in an N2C reply | not measured | no card yet; it belongs with M7.8.10 (VNODE-531) | it is measured |
 | The LIVE-9 golden from the preview block with the 500-deep redeemer | needs the preview block bytes | VNODE-619, Backlog | ops data |
 | The uplc fork hygiene (uplc#21, merged on the fork) | `vendor/uplc` is pinned at b683ab15, before it | VNODE-621, In Progress | the next uplc repin |
+| The plutus-oracle sidecar (`infra/plutus-oracle`, uplc 1.71.0.0) as a plug-in of the oracle toolbox, pinned by image ID like the others | the toolbox had not landed when 5.0 merged | VNODE-620, Backlog (low) | the next oracle toolbox change |
+| The 24 numbered critical gaps at the top of the [Plutus gap page](../../specs/gaps/plutus.md) still marked `Our status: TODO` (Phase 1 pipeline, M6.10 audit) | never triaged against the M7 modules | no card yet | each is closed, given an owner, or marked not applicable |

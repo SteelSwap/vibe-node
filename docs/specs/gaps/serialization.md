@@ -804,7 +804,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** this is a validity disagreement. vibe would accept a transaction, and a block that carries it, that the Haskell node refuses. The fix is one version-gated check in the fork's decode plan for every bytes-typed field, mirroring `decodeBytes`, plus the vibe repin and a differential against the oracle.
 
-**Status:** open; owner VNODE-686 (M7.1.4d), Todo.
+**Status:** open; owner VNODE-686 (M7.1.4d), In Progress.
 
 **Discovered during:** M7.1.4b review (pycardano fork PR #15), sweeping 7,186 crafted transactions through the 11.2.4 ledger oracle.
 
@@ -824,7 +824,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** this is a validity disagreement wherever a rational is decoded through the fork: pool margins, voting thresholds and protocol-parameter ratios. The fix belongs in the cbor2 fork (Rust and Python paths). Then all three forks are bumped together, because they share the cbor2 release index.
 
-**Status:** open; owner VNODE-686 (M7.1.4d), Todo.
+**Status:** open; owner VNODE-686 (M7.1.4d), In Progress.
 
 **Discovered during:** M7.1.4c review (pycardano fork PR #16), fuzzing against the 11.2.4 ledger oracle.
 

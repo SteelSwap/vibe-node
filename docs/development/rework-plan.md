@@ -451,7 +451,7 @@ Each item is deleted by exactly one module.
 | Dead strict cert path `ledger/shelley_delegation.py:202-609` | 4.10 |
 | Dead `epoch_boundary.py` parts; `consensus/rewards.py` | 4.13; 4.14 |
 | `ledger/{delegation,shelley_delegation,stake_credential}.py`, `consensus/{snap,epoch_boundary,journal}.py`, Mithril positional ledger decoders, the pycardano and cbor2 submodules once nothing imports them (D2; 0.1 removes cbor2 earlier if it is already unused). The pycardano *dependency* stays: vibe-node builds on Elder's pycardano fork (B3) | 4.26 |
-| `vendor/uplc` (replaced by Elder's uplc fork as the evaluator, B5), `plutus/evaluate.py` glue, uplc#35 property test | 5.10 |
+| `plutus/evaluate.py` glue, uplc#35 property test. (`vendor/uplc` stays: decision B5 made it Elder's uplc fork, the evaluator, and dropped its removal; VNODE-571 comment of 2026-12-22) | 5.10 |
 | `plutus/cost_model.py` (5.3 tables, 5.8 types), `plutus/context.py` (5.9a/5.9b), duplicate Plutus types in `alonzo_types.py` (5.8 shim), `PYSECP_SO` crutch in `conftest.py` (5.5b), `VIBE_NODE_ROOT` hack (5.6) | as listed |
 | `VC/security.py`, `test_cardano_type_roundtrips` | 1.1 |
 | Three Ed25519 backends collapsed to one: PyNaCl (libsodium) for Ed25519 and KES after a differential test against Haskell; the native extension is VRF-only (B4) | 1.2 (1.10 drops its last caller) |
