@@ -28,24 +28,3 @@ finding = "NET-15"
 owner_branch = "m7.7.12-n2n-diffusion-wiring"
 raises = ["AssertionError"]
 note = "no connection manager: Haskell releases an inbound connection none of whose responders has started after ProtocolIdleTimeout (defaultProtocolIdleTimeout = 5, ConnectionManager/Core.hs:279-280; measured 5.001 s); vibe keeps it open"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2n_limits_differential.py::test_vibe_waits_as_long_before_its_first_tx_request[txsub-txids-blocking-bad-key]"
-finding = "NET-19"
-owner_branch = "m7.7.6-txsubmission-inbound"
-raises = ["AssertionError"]
-note = "TxSubmissionInitDelay is applied since m7.7.6a (txsubmission/inbound_v1.py) but vibe.json predates it; recorded run: Haskell's tx-submission server sends its first MsgRequestTxIds 60 s after MsgInit (defaultTxSubmissionInitDelay, TxSubmission/Inbound/V2/Types.hs:856-857; threadDelay at V2.hs:160; measured 60.04 s), vibe at once (0.05 s)"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2n_limits_differential.py::test_vibe_waits_as_long_before_its_first_tx_request[txsub-txids-blocking-silent]"
-finding = "NET-19"
-owner_branch = "m7.7.6-txsubmission-inbound"
-raises = ["AssertionError"]
-note = "TxSubmissionInitDelay is applied since m7.7.6a (txsubmission/inbound_v1.py) but vibe.json predates it; recorded run: Haskell's tx-submission server sends its first MsgRequestTxIds 60 s after MsgInit (defaultTxSubmissionInitDelay, TxSubmission/Inbound/V2/Types.hs:856-857; threadDelay at V2.hs:160; measured 60.04 s), vibe at once (0.05 s)"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2n_limits_differential.py::test_vibe_waits_as_long_before_its_first_tx_request[txsub-after-reply-silent]"
-finding = "NET-19"
-owner_branch = "m7.7.6-txsubmission-inbound"
-raises = ["AssertionError"]
-note = "TxSubmissionInitDelay is applied since m7.7.6a (txsubmission/inbound_v1.py) but vibe.json predates it; recorded run: Haskell's tx-submission server sends its first MsgRequestTxIds 60 s after MsgInit (defaultTxSubmissionInitDelay, TxSubmission/Inbound/V2/Types.hs:856-857; threadDelay at V2.hs:160; measured 60.04 s), vibe at once (0.05 s)"
