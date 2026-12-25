@@ -3370,6 +3370,114 @@ notice those changes.
 the snapshots' active stake already is; credentials and pool ids share the state's
 interned objects. Streaming the pulser from the store (Q38) belongs to M7.4.15b.
 
+### Ledger state queries (m7.4.20)
+
+Local state query answers most ledger queries with a pure function over the
+`NewEpochState`: `Cardano.Ledger.Api.State.Query` and its `Account` and `Governance`
+re-exports (Plane VNODE-572). M7.4.20 ports all of them into `ledger/api/state_query.py`,
+their result codecs into `ledger/api/query_codec.py`, and the wallet's
+`getNonMyopicMemberRewards`, with PoolRank's query-side ranking, into
+`eras/shelley/api/wallet.py` and `eras/shelley/pool_rank.py`. The query GADT, the HFC
+wrapping and the N2C codecs belong to the LSQ modules (S8a). Line numbers are at
+cardano-ledger 8af7a3a9.
+
+```mermaid
+flowchart LR
+    LSQ["LocalStateQuery<br/>(answerPureBlockQuery)"] --> Q["ledger.api.state_query<br/>query_*"]
+    Q --> NES["NewEpochState"]
+    Q --> W["eras.shelley.api.wallet<br/>get_non_myopic_member_rewards"]
+    W --> PR["eras.shelley.pool_rank<br/>percentile', getTopRankedPools,<br/>calcNonMyopicMemberReward"]
+    Q --> C["ledger.api.query_codec<br/>QUERY_RESULT_CODECS"]
+```
+
+| Haskell (`Query.hs` unless named) | vibe `query_*` | Reads |
+|---|---|---|
+| `queryCurrentEpochNo` :713-714, `queryChainAccountState` :717-720 | `current_epoch_no`, `chain_account_state` | `nesEL`, `esChainAccountState` |
+| `queryStakePoolDelegsAndRewards` :162-175 | `stake_pool_delegs_and_rewards` | accounts, restricted as given (no "empty means all") |
+| `queryConstitution(Hash)` :177-185, `queryGovState` :187-189, `queryCurrentPParams`/`queryFuturePParams` :406-420 | `constitution(_hash)`, `gov_state`, `current_pparams`, `future_pparams` | the gov state; `PotentialPParamsUpdate Nothing` answers `Nothing` |
+| `queryDRepState` :191-205 | `drep_state` | `vsDReps` after `updateDormantDRepExpiry` (Conway `Certs.hs:287-307`, `Word64` add) |
+| `queryDRepDelegations` :207-244 | `drep_delegations` | `drepDelegs` of the registered DReps when only credentials are asked, else a fold over the accounts |
+| `queryDRepStakeDistr` :246-259, `querySPOStakeDistr` :287-299, `queryRegisteredDRepStakeDistr` :261-285 | `drep_stake_distr`, `spo_stake_distr`, `registered_drep_stake_distr` | the finished pulser's snapshot (M7.4.16a) |
+| `queryCommitteeMembersState` :301-395 | `committee_members_state` | committee, committee state, and the next epoch's committee from the ratify state |
+| `queryProposals` :422-438, `queryRatifyState` :440-442 | `proposals`, `ratify_state` | the pulser's proposals, its ratify state |
+| `queryStakePoolDefaultVote` :453-461 | `stake_pool_default_vote` | the pool's reward account's DRep |
+| `mkQueryPoolStateResult`/`queryPoolState`/`queryPoolParameters` :496-535 | `pool_state`, `pool_parameters` | `PState`; deposits from the same pools as the parameters |
+| `queryStakeSnapshots` :655-710 | `stake_snapshots` | mark/set/go; before PV 11 by delegator count, from 11 by stake |
+| `queryStakePoolRelays` :730-746 | `stake_pool_relays` | `nesPd` pools, current then future relays |
+| `querySetSnapshotStakePoolDistr` :830-838 | `set_snapshot_stake_pool_distr` | `nesPd`, no BLS key before Dijkstra |
+| `queryNonMyopicMemberRewards` :854-861; `Wallet.hs:217-267` | `non_myopic_member_rewards` | the current snapshot from the instant stake, `NonMyopic`, `circulation` |
+| `Query/Account.hs:20-51` | `accounts_deposits`, `drep_delegatees` | accounts |
+
+**Floating point.** The ranking keeps PoolRank's types: `LogWeight` is `Float`, rounded
+after every operation (`_f32`), and the rest is `Double`. `sum` is a left fold from 0.
+`percentile`'s CDF is `scanl (+) 0` of the weights, not scaled by the 0.01 width,
+zipped with the 100 sample positions; when the likelihood is shorter, the
+`zipWith` result has one more CDF entry than weights. The top pools are sorted with a
+stable descending sort over ascending pool ids.
+
+**Evidence.** The cardano-ledger-api Conway goldens are `serialize 11 [examples]`
+(`QuerySpec.hs:92-151`). `tests/ledger/api/test_state_query.py` builds, for each
+example, a `NewEpochState` that holds the transcribed values where the Haskell query
+reads them, runs the query and encodes the answers. 22 of the 24 match byte for byte.
+`queryProposals` and `queryRatifyState` answer with the example values, but encoding a
+`GovActionState` needs M7.1.4's `serialise_account_address`, so they are strict xfails
+owned by M7.1.4. Two examples are values no state can produce through their query:
+
+- `queryDRepDelegations` maps `DRepAlwaysNoConfidence` to an empty set, which the
+  account fold never yields.
+- `queryPoolState` keys the deposits by `mkKeyHash 1` while the registered pool is
+  `sppId exampleStakePoolParams`.
+
+For these two, the golden is checked against the transcribed value and the query
+against the nearest reachable state. In the golden corpus (`ledger-api/cbor`), 21
+Conway cases now decode and re-encode. The rest wait for the M7.1.4 credential decoder
+(`queryGovState`, `queryRatifyState`) and the M7.1.9 procedure decoder
+(`queryProposals`). The Dijkstra cases stay with the upgrade track. The non-myopic
+result codec matches consensus's `Result_Conway_NonMyopicMemberRewards` golden.
+
+**Haskell vectors (adversarial review).** The goldens fix one or two example states per
+query, and a mutation run showed that they leave the boundaries unchecked: the PV 11
+selection of `queryStakeSnapshots` and its `Word64` sum, `updateDormantDRepExpiry` at
+`expiry + dormant == epoch`, the `Expired` boundary, the non-myopic pledge check, the
+ranking's likelihood filter, and the proposal deposits of the registered-DRep stake all
+survived as mutants. `query-vectors` (infra/ledger-oracle/README.md, "State-query
+vectors") now runs Haskell's own query functions, the 11.2.4 build, on 67 states that
+vibe builds and encodes: 7 aimed at those boundaries, 30 random, and 30 with delegating
+pools for `getNonMyopicMemberRewards`. That is 1,392 queries over 19 functions and 163
+`percentile'` likelihoods. `tests/ledger/api/test_query_vectors.py` requires every
+answer byte for byte. The registered-DRep proposal deposits have a hand test, because no
+state with proposals can be encoded before M7.1.4.
+
+The review found and fixed:
+
+| Hole | Haskell | Fix |
+|---|---|---|
+| `percentile'` of an empty likelihood raised `ValueError` | 1.0: `normalize` is an `fmap` over the empty sequence, so `maximum` is never evaluated (vector) | `normalize_histogram` returns `()` |
+| `normalizeLikelihood` (M7.4.14) of an empty likelihood raised `ValueError` | empty, for the same reason; no live caller | `normalize_likelihood` returns `()` |
+| The parameter queries crashed with `AttributeError` on a state decoded from a snapshot (`UndecodedGovState`) | `curPParamsEpochStateL` / `futurePParamsEpochStateL` | `queryCurrentPParams`, `queryFuturePParams`, `queryStakeSnapshots` and the wallet read through `cur_pparams_epoch_state` / `future_pparams_epoch_state`, so they answer on a loaded state |
+| The other gov-state queries crashed with `AttributeError` on such a state | (typed state) | they raise `NotImplementedError("m7.4.3-conway-gov-types")` |
+| `queryCommitteeMembersState` always finished the pulser (ran RATIFY) | `nextComMembers` is lazy: forced only when a member is built or the `Unrecognized` branch reads its keys | `next_com_members()` is computed on first use |
+
+Four mutants survive and are equivalent: `fTilde <= cost` read as `<` (both give 0),
+dropping `expiringCurrent` from `nextEpochChange` (when it alone holds, the
+`TermAdjusted` guard already fired), ignoring the status filter in the
+`Unrecognized` branch (the per-member status filter drops the same members), and not
+rounding `x - m` to `Float` in `normalize` (no vector moves the chosen sample
+position). `percentile`'s `fx > p` against `>=` is untested: it needs a CDF partial sum
+of exactly 0.5.
+
+**Open.**
+
+| Item | Owner |
+|---|---|
+| `queryGovState`, `queryConstitution(Hash)`, `queryDRepStakeDistr`, `querySPOStakeDistr`, `queryRegisteredDRepStakeDistr`, `queryCommitteeMembersState`, `queryProposals` and `queryRatifyState` need a typed gov state. A state decoded from a snapshot holds it undecoded until the typed hook lands in the `NewEpochState` codec (gap entry "the Shelley genesis keeps its own parameter record", item 2). That hook needs M7.1.4's `decode_credential`, and the stored-pulser form needs M7.4.4c. | M7.4.3 (typed gov hook), with M7.1.4 |
+| `queryProposals`/`queryRatifyState` golden bytes, and the `queryGovState`/`queryProposals`/`queryRatifyState` decode round trips (strict xfails) | M7.1.4, M7.1.9 |
+| `GetNonMyopicMemberRewards` end to end over LSQ on the devnet. The function itself is checked against Haskell's (vectors above). | S8a (M7.8.12, M7.8.13) |
+| The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON` | still M7.4.20 in the divergence register; owner question raised |
+| Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`, and no module ports them yet. | none yet; owner question raised |
+| `updateDormantDRepExpiry` lives in the query module (gap entry) | M7.4.11 |
+| `queryRatifyState`, and `queryCommitteeMembersState` whenever it needs the next committee, must finish a still-pulsing pulser, which runs RATIFY. Until RATIFY is ported, `dp_ratify` is `ratify_unavailable`, so these raise `NotImplementedError("m7.4.17-ratify-enact")` for most of each epoch. The stake queries never force RATIFY. | M7.4.17 |
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

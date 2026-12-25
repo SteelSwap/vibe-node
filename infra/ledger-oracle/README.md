@@ -1105,6 +1105,52 @@ selects another tag of the `deps` stage. Two runs gave the same file.
 replays every step against vibe's hot key and requires the same result, error
 message and state.
 
+## State-query vectors (m7.4.20)
+
+vibe's ledger state queries (`vibe.cardano.ledger.api.state_query`, with the
+wallet's `getNonMyopicMemberRewards` and PoolRank's query-side ranking) are
+checked against what **Haskell's own query functions** answer for the same
+`NewEpochState`. `query-vectors/` (`exe:query-vectors`) links
+cardano-ledger-api 1.15.0.0 and cardano-ledger-shelley 1.20.0.1. It decodes
+each Conway `NewEpochState` and each argument with the ledger's `DecCBOR` at
+Conway's `eraProtVerHigh` (11), calls the
+`Cardano.Ledger.Api.State.Query` function named by the request (or
+`PoolRank.percentile'`), and prints the hex of the answer's `EncCBOR`.
+Nothing re-implements a query: `app/Main.hs` only parses the request.
+
+- **Same build plan, no network.** `query-vectors.project` imports
+  `cabal.project` and `cabal.project.freeze`, and the script compiles the
+  exporter inside the oracle's `deps` image with `--network none`, as for the
+  HotKey vectors. It adds no Dockerfile stage and changes no pinned image.
+- **The inputs are vibe's.**
+  `packages/vibe-cardano/tests/ledger/api/query_vector_cases.py` builds the
+  states from one seed and encodes them with vibe's `NewEpochState` codec.
+  Haskell decoding them is itself a check of that encoder. The states are 67:
+  7 aimed at boundaries Haskell decides (the PV 11 change of
+  `queryStakeSnapshots` with a `Word64` wrap, `updateDormantDRepExpiry` at
+  `expiry + dormant == epoch` and past `Word64`, committee terms ending this
+  epoch), 30 random ones for every query, and 30 with delegating pools and
+  self-delegating owners for `getNonMyopicMemberRewards`. That makes 1,392
+  queries over 19 query functions, plus 163 `percentile'` likelihoods (empty,
+  short, over-long, extreme, and real decayed ones). No state holds proposals,
+  because encoding a `GovActionState` waits for m7.1.4.
+
+```bash
+# from the repository root, after uv sync: the oracle's deps stage (cached), then the vectors
+docker buildx build --target deps -t vibe-node/ledger-oracle-deps:11.2.4 infra/ledger-oracle
+infra/ledger-oracle/scripts/gen-query-vectors.sh           # write the vectors
+infra/ledger-oracle/scripts/gen-query-vectors.sh --check   # regenerate and compare byte for byte
+```
+
+The script writes `tests/conformance/vectors/ledger/state_query/query.json`
+(states, requests and Haskell's answers) and `query.meta.json` (the `deps`
+image ID, GHC, the freeze-file, exporter and cases-module hashes, the counts,
+and the SHA-256 of the raw output and of the file). It stops if Haskell fails
+any request. `packages/vibe-cardano/tests/ledger/api/test_query_vectors.py`
+(default CI, no Docker) rebuilds the states and requires them to encode to the
+stored bytes. It then requires every vibe answer to equal Haskell's byte for
+byte, and every `percentile'` to match bit for bit.
+
 ## Consensus traces: Praos chain order (m7.3.5)
 
 vibe's Praos chain order (`comparePraos`, `preferCandidate` on `SelectView`,
