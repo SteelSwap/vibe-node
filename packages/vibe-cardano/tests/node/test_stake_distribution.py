@@ -1,78 +1,11 @@
-"""Tests for StakeDistribution and NodeKernel stake integration.
+"""Tests for the entry point's genesis staking parser (``initial_pool_stakes``).
 
-Validates:
-- StakeDistribution.relative_stake() arithmetic
-- NodeKernel.init_stake_distribution() / .stake_distribution property
-- Zero-stake edge cases
-- Genesis staking parser (_parse_genesis_stake)
+The float ``StakeDistribution`` the kernel used to publish is gone (M7.3.11b): the
+leader check reads the exact ``PoolDistr`` of the kernel's ledger view
+(``tests/node/test_kernel_ledger_view.py``).
 """
 
 from __future__ import annotations
-
-import hashlib
-
-from vibe.cardano.node.kernel import StakeDistribution
-
-# ---------------------------------------------------------------------------
-# StakeDistribution unit tests
-# ---------------------------------------------------------------------------
-
-
-class TestStakeDistribution:
-    """Direct tests on the StakeDistribution dataclass."""
-
-    def test_relative_stake_single_pool(self) -> None:
-        pool_id = b"\x01" * 28
-        dist = StakeDistribution(pool_stakes={pool_id: 1_000_000}, total_stake=1_000_000)
-        assert dist.relative_stake(pool_id) == 1.0
-
-    def test_relative_stake_equal_pools(self) -> None:
-        pools = {bytes([i]) * 28: 500_000 for i in range(3)}
-        total = sum(pools.values())
-        dist = StakeDistribution(pool_stakes=pools, total_stake=total)
-        for pid in pools:
-            assert abs(dist.relative_stake(pid) - 1.0 / 3.0) < 1e-12
-
-    def test_relative_stake_unequal(self) -> None:
-        pool_a = b"\xaa" * 28
-        pool_b = b"\xbb" * 28
-        dist = StakeDistribution(
-            pool_stakes={pool_a: 750_000, pool_b: 250_000},
-            total_stake=1_000_000,
-        )
-        assert dist.relative_stake(pool_a) == 0.75
-        assert dist.relative_stake(pool_b) == 0.25
-
-    def test_unknown_pool_returns_zero(self) -> None:
-        pool_id = b"\x01" * 28
-        unknown = b"\xff" * 28
-        dist = StakeDistribution(pool_stakes={pool_id: 1_000}, total_stake=1_000)
-        assert dist.relative_stake(unknown) == 0.0
-
-    def test_zero_total_stake_returns_zero(self) -> None:
-        dist = StakeDistribution(pool_stakes={}, total_stake=0)
-        assert dist.relative_stake(b"\x01" * 28) == 0.0
-
-    def test_empty_pools(self) -> None:
-        dist = StakeDistribution(pool_stakes={}, total_stake=0)
-        assert dist.relative_stake(b"\x00" * 28) == 0.0
-
-    def test_pool_id_is_blake2b_224(self) -> None:
-        """Verify that pool_id = Blake2b-224(cold_vk) matches 28 bytes."""
-        cold_vk = b"\xab" * 32  # Fake 32-byte cold verification key
-        pool_id = hashlib.blake2b(cold_vk, digest_size=28).digest()
-        assert len(pool_id) == 28
-
-        dist = StakeDistribution(
-            pool_stakes={pool_id: 42_000_000},
-            total_stake=42_000_000,
-        )
-        assert dist.relative_stake(pool_id) == 1.0
-
-
-# ---------------------------------------------------------------------------
-# NodeKernel stake distribution integration
-# ---------------------------------------------------------------------------
 
 
 class TestParseGenesisStake:

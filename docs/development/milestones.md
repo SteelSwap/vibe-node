@@ -381,14 +381,13 @@ Since 2026-12-24 a module may be split into parts (`a`, `b`, ...), each with its
 |---|---|---|
 | M7.1.10b | VNODE-519 (M7.1.10) | `WitVKey`, bootstrap witnesses and the full witness-set decoder, after M7.1.4 |
 | M7.1.12b | VNODE-534 (M7.1.12) | the Conway tx decode inside bodies, the TxId gate, the full preview-history check, after M7.1.11 |
-| M7.3.11b | VNODE-583 (M7.3.11) | `PoolDistr` for epoch e+1 against Haskell, the float-sigma cleanup, after M7.4.13 and M7.4.23 |
 | M7.3.13c | VNODE-516 (M7.3.13) | the devnet wrong-era block check, at the `m7.int.c2` rehearsal |
 | M7.3.14b | VNODE-523 (M7.3.14) | the Mithril nonce-bootstrap deletions and the live protocol-state comparison, after M7.2.7 and M7.8.7 |
 
 **Held for later.** The lanes audited on 2026-12-24 keep a "Held for later" table on their subsystem page, with the reason, the owner card and what unblocks each item: [S1](subsystems/serialization.md#held-for-later-s1), [S3a and S3b](subsystems/consensus.md#held-for-later-s3a-and-s3b), [S5](subsystems/plutus.md#held-for-later-s5). Two items span lanes:
 
 - **The ledger-oracle image queue.** The e3 image (pinned by PR #263) holds `envelope_checks`/`verify_header_integrity` (M7.3.8b), `ledger_view_forecast`/`protocol_ledger_view` (M7.3.11a) and `translate_era`/`translate_chain_dep_state` (M7.3.15). Two groups of ops are still written in `infra/ledger-oracle` but not in a pinned image, so the tests that need them skip with a reason: `map_term`/`set_term` (VNODE-624) and the `RealPoint` ops (VNODE-637). Elder decides the build order. No card owns that rebuild and re-pin yet; the nearest card, VNODE-612, covers second builds of the existing images for the devnet host, not new ops.
-- **Backlog and blocked cards.** VNODE-683 (3.9b, blocked on ops data and 3.11b), VNODE-684 (3.17b, after 3.14 and 3.16), VNODE-644 (NET-15a), VNODE-662 (4.16b), VNODE-685 (NaN `Term` keys, low), VNODE-661 (an `n2c-query` decode kind for the oracle, low), VNODE-639 (KES agent and mlocked KES memory, NEW, low), VNODE-595 (native CEK plan, B6, low) and VNODE-620 (the plutus-oracle sidecar in the toolbox, low).
+- **Backlog and blocked cards.** VNODE-683 (3.9b, blocked on ops data; its 3.11b side is unblocked by VNODE-709), VNODE-684 (3.17b, after 3.14 and 3.16), VNODE-644 (NET-15a), VNODE-662 (4.16b), VNODE-685 (NaN `Term` keys, low), VNODE-661 (an `n2c-query` decode kind for the oracle, low), VNODE-639 (KES agent and mlocked KES memory, NEW, low), VNODE-595 (native CEK plan, B6, low) and VNODE-620 (the plutus-oracle sidecar in the toolbox, low).
 - **Untriaged Phase 1 gaps.** The numbered critical gaps at the top of the per-subsystem gap pages that still say `Our status: TODO` (25 serialization, 70 consensus, 24 Plutus in the audited lanes) have no owner card.
 
 ### Held off, with owner and tracking
@@ -501,6 +500,17 @@ Wave H (M7.1.12a, M7.3.8c, M7.3.13b, M7.3.14a on vibe; M7.1.4d and M7.1.4e on th
 | Conway (and pre-Conway pool-margin) tag-30 rationals accept bignums that `decodeInteger` refuses (non-minimal tag head, or indefinite bytes); oracle-confirmed on Conway and Babbage pool margins. Validity risk in the current era | M7.1.4d (cbor2 tag-30 work) | VNODE-686 | VNODE-686 comment; pycardano PR #18 body | M7.1.4d's tag-30 decoder refuses non-`decodeInteger` bignums, or `check_cborg_integer` runs at every rational |
 | Drop pycardano PR #18's local byte check on update-proposal rationals (`check_update_integers`) once the row above lands; keep the MIR `DeltaCoin` check | M7.1.4d (cbor2 fork) | VNODE-686 | `update.py` `check_update_integers`; VNODE-687 and VNODE-686 comments | the row above merges |
 
+Wave I, M7.3.11b (VNODE-709, branch `m7.3.11b-ledger-view-live`): the forge loop's live ledger view.
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| The future-branch slots of `test_ledger_view_forecast_vectors.py` (the library's `futureForecast`, TICKF) and the TICKF pparams half of the kernel's next-epoch view | M7.4.24 tick-tickf-forecast (ledger lane) | VNODE-581 | `gaps/consensus.md` "the Praos ledger view is checked at the ledger tip only" and "the forge loop's ledger view comes from one held ledger state" | M7.4.24 lands TICKF |
+| The kernel's range exit (`TraceNoLedgerView` past `maxFor` of a ledger state block application advances; interim D-I2 answers from the one held state, the forge loop applies the bound against `bcPrevPoint`) | M7.4.25 shelley-ledger-glue, M7.6.9 ChainDB cutover | M7.4.25 card, VNODE-566 | `gaps/consensus.md` "the forge loop's ledger view comes from one held ledger state" | the held `ExtLedgerState` is the forker's at `bcPrevPoint` |
+| Exactness of the leader-check stake from the second epoch after the held state (the boundary hook's input is the legacy stake copy) | M7.4.23a epoch-newepoch-core, M7.4.15b, per-block application (M7.4.25, M7.6.9) | M7.4.23a card, M7.4.15b card, VNODE-566 | same gap entry; `consensus/snap.mark_pool_distr` docstring | the ledger's own NEWEPOCH runs on applied blocks |
+| The chain-sync client's ledger view (header validation of peer headers reads no ledger view yet) | M7.7.13 (S7) | M7.7.13 card | same gap entry; `development/subsystems/consensus.md` S3a held row | M7.7.13 calls the forecast |
+| Cross-era ledger views (the kernel refuses a non-Praos held state and assumes no later era) | M7.3.18 tpraos-validation (S3a) | VNODE-585 | `gaps/consensus.md` cross-era entry | M7.3.18 lands |
+| The empty-DB start feeds the kernel the genesis `ExtLedgerState` (until then it holds no view and forges nothing; `NodeConfig.initial_pool_stakes` is now unread, its parser stays for 3.16 to delete); the f < 1 devnet election rate (acceptance 4 and 5) | M7.3.16 cardano-initial-state (S3b) | VNODE-540 | `gaps/block_production.md` leader-check entry; `node/run.py` comment | M7.3.16 calls `NodeKernel.set_ext_ledger_state` |
+| 3.9b's 3.11b side is unblocked: `NodeKernel.ledger_view` gives the exact `PoolDistr` with VRF key hashes 3.9a's checks read; EPOCH-M2 stays open (live inbound header use M7.6.9 / M7.7.13, the counters) | M7.3.9b (S3a) | VNODE-683 | `development/subsystems/consensus.md` S3a held row | the preview and preprod ops data exist |
 ---
 
 ## Acceptance Criteria

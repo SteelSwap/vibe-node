@@ -25,7 +25,9 @@ from datetime import UTC, datetime
 from fractions import Fraction
 from typing import Any
 
+from vibe.cardano.consensus.forecast import OutsideForecastRange
 from vibe.cardano.consensus.hardfork.cardano.eras import ByronBlockNotSupported, CardanoEra
+from vibe.cardano.consensus.protocol.praos import PraosConfig, PraosLedgerView
 from vibe.cardano.forge.api import BlockContext, TraceBlockFromFuture, TraceSlotIsImmutable
 from vibe.cardano.forge.block_context import mk_current_block_context
 from vibe.cardano.network.anchored_fragment import (
@@ -34,11 +36,18 @@ from vibe.cardano.network.anchored_fragment import (
     AnchoredFragment,
     AnchorOrGenesis,
 )
-from vibe.cardano.network.block import HeaderFields, Point
+from vibe.cardano.network.block import ORIGIN, HeaderFields, Point
 
 from .config import NodeConfig
+from .kernel import NoHeldLedgerView
 
-__all__ = ["current_chain", "forge_loop", "get_block_context"]
+__all__ = [
+    "current_chain",
+    "forge_loop",
+    "get_block_context",
+    "leader_check_config",
+    "leader_sigma",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -188,6 +197,81 @@ def _trace_no_block_context(event: TraceSlotIsImmutable | TraceBlockFromFuture) 
         )
 
 
+def _trace_no_ledger_view(slot: int, err: OutsideForecastRange | NoHeldLedgerView) -> None:
+    """Log ``TraceNoLedgerView slot err`` with Haskell's text and severity (``Error``).
+
+    Haskell: ``forHuman``/``severityFor`` of ``TraceNoLedgerView``
+    (vendor/ouroboros-consensus/tracing/Ouroboros/Consensus/Tracing/Consensus.hs:
+    1594-1595, 1745). A :class:`NoHeldLedgerView` is vibe-node's interim exit
+    (decision D-I2); its reason is appended.
+    """
+    logger.error(
+        "Could not obtain ledger view for slot %d (%s)",
+        slot,
+        err,
+        extra={"event": "forge.no_ledger_view", "slot": slot},
+    )
+
+
+def leader_check_config(config: NodeConfig, leader_f: Any) -> PraosConfig:
+    """The ``ConsensusConfig (Praos c)`` the leader check is given.
+
+    ``meetsLeaderThreshold`` reads only ``praosLeaderF`` of it (Praos.hs:548-561).
+    With the node's ``CardanoProtocolParams`` the rest is the Conway
+    ``praosParams`` of ``protocolInfoCardano`` (``mk_praos_params``: the genesis
+    KES parameters and ``MaxMajorProtVer``); without them (a test configuration)
+    those fields, which nothing here reads, are the node configuration's or 0.
+
+    Haskell: the ``praosParams`` binding of ``protocolInfoCardano``
+    (ouroboros-consensus-cardano Ouroboros/Consensus/Cardano/Node.hs:627-641).
+    """
+    from vibe.cardano.consensus.blockchain_time import SlotLength
+    from vibe.cardano.consensus.hardfork.history.epoch_info import fixed_epoch_info
+    from vibe.cardano.consensus.protocol.abstract import SecurityParam
+    from vibe.cardano.consensus.protocol.praos import PraosParams, mk_praos_params
+    from vibe.cardano.consensus.protocol.praos_common import MaxMajorProtVer
+    from vibe.cardano.ledger.core.base_types import compute_randomness_stabilisation_window
+
+    epoch_info = fixed_epoch_info(
+        config.epoch_length, SlotLength(Fraction(str(config.slot_length)))
+    )
+    params = config.cardano_protocol_params
+    if params is not None:
+        from vibe.cardano.consensus.hardfork.cardano.protocol_params import max_major_prot_ver
+
+        genesis = params.cardano_ledger_transition_config.shelley_genesis
+        praos_params = mk_praos_params(
+            CardanoEra.CONWAY,
+            slots_per_kes_period=genesis.sg_slots_per_kes_period,
+            active_slots_coeff=leader_f,
+            security_param=genesis.sg_security_param,
+            max_kes_evolutions=genesis.sg_max_kes_evolutions,
+            max_major_pv=MaxMajorProtVer(max_major_prot_ver(params)),
+        )
+    else:
+        praos_params = PraosParams(
+            praos_slots_per_kes_period=config.slots_per_kes_period,
+            praos_leader_f=leader_f,
+            praos_security_param=SecurityParam(config.security_param),
+            praos_max_kes_evo=0,
+            praos_max_major_pv=MaxMajorProtVer(0),
+            praos_randomness_stabilisation_window=compute_randomness_stabilisation_window(
+                config.security_param, leader_f
+            ),
+        )
+    return PraosConfig(praos_params=praos_params, praos_epoch_info=epoch_info)
+
+
+def leader_sigma(ledger_view: PraosLedgerView, pool_id: bytes) -> Fraction:
+    """The pool's relative stake in the view: ``maybe 0 individualPoolStake``.
+
+    What ``meetsLeaderThreshold`` compares against (Praos.hs:558-561), an exact
+    ``Rational``; for logs and checks only.
+    """
+    entry = ledger_view.plv_pool_distr.un_pool_distr.get(pool_id)
+    return entry.individual_pool_stake if entry is not None else Fraction(0)
+
+
 def forge_loop(
     config: NodeConfig,
     slot_config: Any,
@@ -213,7 +297,7 @@ def forge_loop(
 
     import hashlib
 
-    from vibe.cardano.consensus.protocol.leader import check_leader_value, mk_input_vrf
+    from vibe.cardano.consensus.protocol.leader import meets_leader_threshold, mk_input_vrf
     from vibe.cardano.consensus.protocol.praos import PraosIsLeader
     from vibe.cardano.consensus.slot_arithmetic import (
         slot_to_wall_clock,
@@ -222,7 +306,6 @@ def forge_loop(
     from vibe.cardano.crypto.kes import kes_derive_vk, kes_update
     from vibe.cardano.crypto.vrf import (
         CertifiedVRF,
-        vrf_leader_value,
         vrf_proof_to_hash,
         vrf_prove,
     )
@@ -245,27 +328,18 @@ def forge_loop(
     kes_vk = kes_derive_vk(kes_sk)
     ocert = pool_keys.ocert
 
-    # The epoch nonce comes only from the kernel's chain-dependent state; there
-    # is no stand-in value to forge with.
+    # The epoch nonce comes only from the kernel's chain-dependent state, and the
+    # ledger view (the stake) only from the kernel's ledger state; there is no
+    # stand-in value to forge with.
     if node_kernel is None:
-        raise ValueError("forge_loop needs the node kernel: it holds the epoch nonce")
+        raise ValueError(
+            "forge_loop needs the node kernel: it holds the epoch nonce and the ledger view"
+        )
     epoch_nonce = node_kernel.epoch_nonce.value
 
+    # hashKey praosCanBeLeaderColdVerKey (Praos.hs:422): the pool's key hash in
+    # plvPoolDistr.
     pool_id = hashlib.blake2b(pool_keys.cold_vk, digest_size=28).digest()
-    if node_kernel.stake_distribution:
-        pool_stake = node_kernel.stake_distribution.get(pool_id, 0)
-        total_stake = sum(node_kernel.stake_distribution.values())
-        relative_stake = (
-            Fraction(pool_stake) / Fraction(total_stake) if total_stake > 0 else Fraction(0)
-        )
-    else:
-        # No stake distribution available yet. On devnets with genesis
-        # delegates, this is seeded at init. On public testnets, the
-        # delegation tracking populates it at epoch boundaries.
-        # Default to 0 — don't forge until we know our real stake.
-        # The forge loop is never elected (sigma 0) until
-        # stake_tvar is populated.
-        relative_stake = Fraction(0)
 
     # praosLeaderF: the genesis activeSlotsCoeff as a PositiveUnitInterval
     # (mkActiveSlotCoeff, BaseTypes.hs:742-756). Interim: the config holds a
@@ -275,6 +349,7 @@ def forge_loop(
     if f_bounded is None:
         raise ValueError(f"activeSlotsCoeff {config.active_slot_coeff} is not in (0, 1]")
     leader_f = mk_active_slot_coeff(f_bounded)
+    praos_cfg = leader_check_config(config, leader_f)
 
     # KES evolution
     slots_per_kes = config.slots_per_kes_period
@@ -297,14 +372,13 @@ def forge_loop(
     last_checked_slot = -1  # Track last slot we checked to avoid duplicates
 
     logger.info(
-        "Forge loop started (stake=%.2f%%, kes_period=%d)",
-        float(relative_stake) * 100,
+        "Forge loop started (pool=%s, kes_period=%d)",
+        pool_id.hex(),
         _current_kes_period,
         extra={
             "event": "forge.started",
             "vrf_vk": pool_keys.vrf_vk.hex()[:16],
             "kes_vk": kes_vk.hex()[:16],
-            "relative_stake_pct": float(relative_stake) * 100,
             "kes_period": _current_kes_period,
         },
     )
@@ -413,15 +487,16 @@ def forge_loop(
         # The ledger view is forecast from the ledger state at bcPrevPoint
         # (getLedgerView on the forker at bcPrevPoint, Forge.hs:91-100, 327-356),
         # whose tip slot is bcPrevPoint's.
+        prev_at = prev_point.slot if isinstance(prev_point, Point) else ORIGIN
         max_for = stability_window + (prev_point.slot + 1 if isinstance(prev_point, Point) else 0)
         if slot >= max_for:
-            continue  # TraceNoLedgerView: outside the forecast range
+            _trace_no_ledger_view(slot, OutsideForecastRange(prev_at, max_for, slot))
+            continue
         if tip_snap is not None:
             # NOT in Haskell (FORGE-6 gates 3 and 4, kept on purpose): Haskell
-            # ticks the chain-dependent state and forecasts the ledger view
-            # across the boundary. This loop has neither, as its stake snapshot
-            # and nonce are the tip epoch's, so forging past the boundary
-            # could make an invalid block. M7.8.15's forge port (VNODE-579) deletes this.
+            # ticks the chain-dependent state across the boundary. This loop
+            # does not (its nonce is the tip epoch's), so forging past the
+            # boundary could make an invalid block. M7.8.15's forge port (VNODE-579) deletes this.
             # Epoch boundary guard: if the forge slot is in a newer epoch
             # than the tip AND the nonce hasn't been updated yet, the
             # epoch boundary block is still queued. Skip this slot.
@@ -473,24 +548,14 @@ def forge_loop(
                         epoch_nonce = ps.candidate_nonce
                     else:
                         epoch_nonce = ps.epoch_nonce
-        stake_snap = node_kernel.stake_tvar.value
-        if stake_snap:
-            entry = stake_snap.get(pool_id)
-            if entry is None:
-                pass  # Pool not in snapshot; retain prior relative_stake.
-            elif hasattr(entry, "relative_stake"):
-                # Post-B-1 contract: stake_tvar carries dict[bytes, PoolInfo]
-                # (published by NodeKernel.rotate_snapshots via
-                # build_pool_info_map). relative_stake is precomputed.
-                relative_stake = Fraction(entry.relative_stake)
-            else:
-                # Legacy dict[bytes, int] (bootstrap_snapshots_from_mithril
-                # shim publishes raw lovelace before the first rotate_snapshots
-                # fires). Sum int values to compute relative stake.
-                total_stake = sum(v for v in stake_snap.values() if isinstance(v, (int, float)))
-                relative_stake = (
-                    Fraction(entry) / Fraction(total_stake) if total_stake > 0 else relative_stake
-                )
+        # getLedgerView (Forge.hs:97, 325-352): the ledger view for the slot,
+        # from the one ledger state the kernel holds (M7.3.11b). No view:
+        # TraceNoLedgerView, forge nothing (exitEarly).
+        try:
+            ledger_view = node_kernel.ledger_view(slot)
+        except (OutsideForecastRange, NoHeldLedgerView) as err:
+            _trace_no_ledger_view(slot, err)
+            continue
 
         # --- VRF leader check (pure computation, no shared state) ---
         logger.debug(
@@ -500,24 +565,23 @@ def forge_loop(
             len(epoch_nonce),
         )
         # checkIsLeader (Praos.hs:408-430): rho = evalCertified () (mkInputVRF
-        # slot eta0) vrfSK, leader iff checkLeaderNatValue (vrfLeaderValue rho)
-        # sigma f. vrfLeaderValue's 32-byte hash read with checkLeaderValue's
-        # 2^(8 * 32) bound is the same BoundedNatural. Interim: sigma and eta0
-        # come from the stake and nonce TVars above; plan module 3.11 swaps
-        # this for leader.check_is_leader on a TickedPraosState whose ledger
-        # view comes from ledgerViewForecastAt.
+        # slot eta0) vrfSK, leader iff meetsLeaderThreshold (Praos.hs:541-561):
+        # sigma = individualPoolStake of the pool in plvPoolDistr, an exact
+        # Rational (0 if absent), and checkLeaderNatValue (vrfLeaderValue rho)
+        # sigma f. Interim: eta0 comes from the nonce TVars above (the ticked
+        # chain-dependent state is M7.8.15's forge port).
         # The nonce TVars hold raw bytes; empty bytes are NeutralNonce (nothing
         # appended to the slot, as the bytes-concatenating code did before).
         eta0 = Nonce(epoch_nonce) if epoch_nonce else NEUTRAL_NONCE
         vrf_proof = vrf_prove(pool_keys.vrf_sk, mk_input_vrf(slot, eta0))
         rho = CertifiedVRF(output=vrf_proof_to_hash(vrf_proof), proof=vrf_proof)
-        if not check_leader_value(vrf_leader_value(rho.output), relative_stake, leader_f):
+        if not meets_leader_threshold(praos_cfg, ledger_view, pool_id, rho):
             continue
         is_leader = PraosIsLeader(praos_is_leader_vrf_res=rho)
         logger.info(
-            "Elected leader for slot %d (stake=%.4f%%)",
+            "Elected leader for slot %d (stake=%s)",
             slot,
-            float(relative_stake) * 100,
+            leader_sigma(ledger_view, pool_id),
             extra={"event": "forge.elected", "slot": slot},
         )
 

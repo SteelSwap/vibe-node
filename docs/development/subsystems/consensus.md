@@ -70,7 +70,8 @@ flowchart LR
 | `consensus/shelley/block.py` | `Ouroboros.Consensus.Shelley.Ledger.Block` (+ `.Ledger.Protocol`, `.Protocol.Praos`, `.Protocol.EnvelopeChecks`) | m7.3.5 (views), m7.3.8a (header accessors and fields), m7.3.8b (`EnvelopeError`, `envelopeCheck`, `envelopeChecks`, `additionalEnvelopeChecks`), m7.3.8c (block wrappers, `pHeaderHash`, `pHeaderBodyHash`, `blockMatchesHeader`) |
 | `consensus/shelley/integrity.py` | `Ouroboros.Consensus.Shelley.Ledger.Integrity` (+ `verifyHeaderIntegrity` of `.Protocol.Praos`) | m7.3.8b (`verifyHeaderIntegrity`, Praos), m7.3.8c (`verifyBlockIntegrity`, the TPraos `verifyHeaderIntegrity`) |
 | `consensus/hardfork/combinator/basics.py` | `Ouroboros.Consensus.HardFork.Combinator.Basics` (`completeConsensusConfig'`, `completeLedgerConfig'`, `distribTopLevelConfig`) | m7.3.8b |
-| `consensus/forecast.py` | `Ouroboros.Consensus.Forecast`, `LedgerSupportsProtocol` (Praos instance) | m7.3.11a (`Forecast` and its bounds, `crossEraForecastBound`, `protocolLedgerView`, the view at the tip), m7.3.11b (the view at a later slot) |
+| `consensus/forecast.py` | `Ouroboros.Consensus.Forecast`, `LedgerSupportsProtocol` (Praos instance) | m7.3.11a (`Forecast` and its bounds, `crossEraForecastBound`, `protocolLedgerView`, the view at the tip) |
+| `node/kernel.py` (`NodeKernel.ledger_view`, `set_ext_ledger_state`) | `Ouroboros.Consensus.NodeKernel.Forge.getLedgerView` | m7.3.11b (the live ledger view of the forge loop, on one held `ExtLedgerState`; interim D-I2 for later slots) |
 | `protocol/tpraos/api.py` | `Cardano.Protocol.TPraos.API` (`TPraosLedgerView`) | m7.3.11a |
 
 Consumers unit-test against `FakeHeaderValidator`
@@ -110,9 +111,13 @@ Python names differ from Haskell in two places. `HeaderError`'s constructor
 `ShouldSwitchOutcome`, and `ShouldSwitch` the constructor keeps its name. The
 KES agent (`PraosCredentialsAgent`, `mkDynamicHotKey`) is NEW and not mirrored.
 
-`PoolInfo`, the interim stake entry the node publishes to `stake_tvar`, now
-lives in `consensus/snap.py`; the ledger's `PoolDistr` replaces it when
-m7.3.8 wires header validation.
+The leader check reads the ledger's `PoolDistr` through
+`NodeKernel.ledger_view(slot)` (`node/kernel.py`, `getLedgerView` of
+`Ouroboros.Consensus.NodeKernel.Forge`, m7.3.11b). The float `PoolInfo` map,
+`stake_tvar`, `NodeKernel.stake_distribution` and the `stake_oracle.json` read
+are deleted. The epoch-boundary hook (`NodeKernel.rotate_snapshots`) turns the
+legacy stake copy into an exact `PoolDistr` with `calculatePoolDistr`
+(`consensus/snap.mark_pool_distr`) for the epochs after the held state.
 
 ## PraosState (m7.3.3)
 
@@ -330,8 +335,8 @@ Work in the two consensus lanes that is known but held, as of 2026-12-24. Every 
 |---|---|---|---|
 | 3.8b: the devnet check (crafted oversize headers against a live 11.2.4 node). Haskell's verdicts for crafted envelopes (`envelope_checks`, `verify_header_integrity`) agree on the e3 image pinned by PR #263 | no devnet | VNODE-645 (M7.3.8b), In Progress | a devnet run |
 | 3.8c: `block_matches_header` and `verify_block_integrity` | needs the body hash and body bytes | VNODE-646 (M7.3.8c), In Progress (branch `m7.3.8c-block-integrity`) | M7.1.12a (VNODE-679) merges |
-| 3.9b: every header of the last 3 or more preview epochs against `db-analyser --store-ledger`, crafted mutations against a live 11.2.4 node, and the 3.9 cleanup | blocked on ops data and on 3.11b | VNODE-683 (M7.3.9b), Backlog | the preview and preprod data exist, and 3.11b lands |
-| 3.11b: `PoolDistr` for epoch e+1 against Haskell, the float-sigma cleanup, and the future-branch slots of `test_ledger_view_forecast_vectors.py` (the tip cases compare offline with vectors frozen from the e3 image, PR #263) | needs M7.4.13 and M7.4.23 | no card yet (on VNODE-583) | M7.4.13 (VNODE-527) and M7.4.23 (VNODE-577) merge |
+| 3.9b: every header of the last 3 or more preview epochs against `db-analyser --store-ledger`, crafted mutations against a live 11.2.4 node, and the 3.9 cleanup | blocked on ops data; the 3.11b side is unblocked (`NodeKernel.ledger_view` gives the exact `PoolDistr` with VRF key hashes 3.9a's checks read) | VNODE-683 (M7.3.9b), Backlog | the preview and preprod data exist |
+| 3.11b's held remainder. Built (branch `m7.3.11b-ledger-view-live`, VNODE-709): the kernel's `ledger_view` on one held `ExtLedgerState`, the Mithril boot feeding it, the exact `PoolDistr` of epoch e+1 (compared with Haskell's `ledgerViewForecastAt` and `protocolLedgerView` on the devnet snapshots) and the float-sigma cleanup. Held: (1) the future-branch slots of `test_ledger_view_forecast_vectors.py` (TICKF); (2) exactness from the second epoch after the held state (the boundary hook's input is the legacy stake copy); (3) the range exit of a ledger state that block application advances (decision D-I2, [gap](../../specs/gaps/consensus.md#consensus-the-forge-loops-ledger-view-comes-from-one-held-ledger-state)); (4) the chain-sync client's ledger view; (5) cross-era forecasts; (6) the empty-DB feed | (1) M7.4.24; (2) M7.4.23a, M7.4.15b, per-block application; (3) M7.4.25 / M7.6.9; (4) M7.7.13; (5) M7.3.18; (6) M7.3.16 | (1) M7.4.24 (VNODE-581); (2) M7.4.23a, M7.4.15b, M7.4.25, M7.6.9 (VNODE-566); (3) M7.4.25, M7.6.9 (VNODE-566); (4) M7.7.13; (5) VNODE-585; (6) VNODE-540 | each owner lands |
 | The KES agent client (`PraosCredentialsAgent`, `mkDynamicHotKey`), mlocked and explicitly erased KES key memory, and the erased key Haskell keeps when `updateKES` fails | NEW items, not part of the M7 repair; kept as gaps | VNODE-639, Backlog (low) | the planning pass for NEW items, or earlier if the Haskell node at claim time needs the agent |
 | CPH-14 and FORGE-5: the forge loop's KES-expiry exit and early forging | the hot key (3.10) is a library until the forge port calls it | VNODE-580 (M7.3.10) with M7.8.15 (VNODE-579) | 8.15 calls the hot key, and a devnet KES-period run |
 | The live node's switch to the new `PraosState`, and deleting the legacy nonce code (with `test_preview_epoch_1318_nonce_matches_haskell`, skipped) | after checkpoint C2 | VNODE-638, Backlog | C2 |
