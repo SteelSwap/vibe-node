@@ -1,10 +1,11 @@
-"""Tests for Conway-era governance rules (proposals, voting, DRep delegation).
+"""Tests for the legacy Conway rules (DRep delegation, ratification, expiry).
 
-Tests cover the Conway governance transition rules:
-    - Governance action types and proposal validation
+Proposal and vote validation is the GOV rule's now, tested by its GovSpec
+transcription (packages/vibe-cardano/tests/ledger/eras/conway/test_gov_spec_imp.py).
+Tests cover:
+    - Governance action types
     - DRep registration, deregistration, update
     - Vote delegation (DelegVote)
-    - Voting procedure validation
     - Ratification threshold checks
     - Proposal expiry
     - Hypothesis property tests
@@ -36,9 +37,6 @@ from vibe.cardano.ledger.conway import (
     process_drep_deregistration,
     process_drep_registration,
     process_drep_update,
-    validate_proposal,
-    validate_proposals,
-    validate_voting_procedures,
 )
 from vibe.cardano.ledger.conway_types import (
     Anchor,
@@ -162,69 +160,6 @@ class TestGovActionTypes:
 # ---------------------------------------------------------------------------
 # Proposal validation tests
 # ---------------------------------------------------------------------------
-
-
-class TestProposalValidation:
-    """Tests for governance proposal validation."""
-
-    def test_valid_proposal(self):
-        """Well-formed proposal should pass."""
-        proposal = make_proposal()
-        state = GovernanceState()
-        errors = validate_proposal(proposal, TEST_PARAMS, state)
-        assert errors == []
-
-    def test_wrong_deposit(self):
-        """Proposal with wrong deposit should fail."""
-        proposal = make_proposal(deposit=1_000)
-        state = GovernanceState()
-        errors = validate_proposal(proposal, TEST_PARAMS, state)
-        assert any("ProposalDepositMismatch" in e for e in errors)
-
-    def test_invalid_return_addr(self):
-        """Proposal with wrong-size return address should fail."""
-        proposal = ProposalProcedure(
-            deposit=TEST_PARAMS.gov_action_deposit,
-            return_addr=b"\x00" * 10,  # Wrong size
-            gov_action=GovAction(action_type=GovActionType.INFO_ACTION),
-            anchor=make_anchor(),
-        )
-        state = GovernanceState()
-        errors = validate_proposal(proposal, TEST_PARAMS, state)
-        assert any("ProposalReturnAddrInvalid" in e for e in errors)
-
-    def test_empty_anchor_url(self):
-        """Proposal with empty anchor URL should fail."""
-        proposal = ProposalProcedure(
-            deposit=TEST_PARAMS.gov_action_deposit,
-            return_addr=make_reward_addr(),
-            gov_action=GovAction(action_type=GovActionType.INFO_ACTION),
-            anchor=Anchor(url="", data_hash=b"\x00" * 32),
-        )
-        state = GovernanceState()
-        errors = validate_proposal(proposal, TEST_PARAMS, state)
-        assert any("ProposalAnchorEmpty" in e for e in errors)
-
-    def test_invalid_anchor_hash(self):
-        """Proposal with wrong-size anchor hash should fail."""
-        proposal = ProposalProcedure(
-            deposit=TEST_PARAMS.gov_action_deposit,
-            return_addr=make_reward_addr(),
-            gov_action=GovAction(action_type=GovActionType.INFO_ACTION),
-            anchor=Anchor(url="https://example.com", data_hash=b"\x00" * 16),
-        )
-        state = GovernanceState()
-        errors = validate_proposal(proposal, TEST_PARAMS, state)
-        assert any("ProposalAnchorHashInvalid" in e for e in errors)
-
-    def test_validate_multiple_proposals(self):
-        """Multiple proposals should be validated independently."""
-        good = make_proposal(seed=0)
-        bad = make_proposal(seed=1, deposit=0)
-        state = GovernanceState()
-        errors = validate_proposals([good, bad], TEST_PARAMS, state)
-        assert len(errors) >= 1
-        assert any("Proposal[1]" in e for e in errors)
 
 
 # ---------------------------------------------------------------------------
@@ -450,99 +385,6 @@ class TestCertificateDispatch:
 # ---------------------------------------------------------------------------
 
 
-class TestVotingValidation:
-    """Tests for voting procedure validation."""
-
-    def test_valid_drep_vote(self):
-        """DRep voting on an existing proposal should pass."""
-        drep_cred = make_credential(1)
-        state, action_ids = make_gov_state_with_proposals(1)
-        state.dreps[drep_cred] = TEST_PARAMS.drep_deposit
-
-        voter = Voter(role=VoterRole.DREP, credential=drep_cred)
-        procedures = {
-            voter: {action_ids[0]: VotingProcedure(vote=Vote.YES)},
-        }
-
-        errors = validate_voting_procedures(procedures, state, 0, TEST_PARAMS)
-        assert errors == []
-
-    def test_unregistered_drep_vote_fails(self):
-        """Unregistered DRep voting should fail."""
-        drep_cred = make_credential(1)
-        state, action_ids = make_gov_state_with_proposals(1)
-        # drep_cred is NOT in state.dreps
-
-        voter = Voter(role=VoterRole.DREP, credential=drep_cred)
-        procedures = {
-            voter: {action_ids[0]: VotingProcedure(vote=Vote.YES)},
-        }
-
-        errors = validate_voting_procedures(procedures, state, 0, TEST_PARAMS)
-        assert any("VoterNotAuthorized" in e for e in errors)
-
-    def test_cc_member_vote(self):
-        """CC member voting should pass when in committee."""
-        cc_cred = make_credential(10)
-        state, action_ids = make_gov_state_with_proposals(1)
-        state.committee[cc_cred] = 100  # expires at epoch 100
-
-        voter = Voter(role=VoterRole.CONSTITUTIONAL_COMMITTEE, credential=cc_cred)
-        procedures = {
-            voter: {action_ids[0]: VotingProcedure(vote=Vote.YES)},
-        }
-
-        errors = validate_voting_procedures(procedures, state, 0, TEST_PARAMS)
-        assert errors == []
-
-    def test_expired_cc_member_vote_fails(self):
-        """Expired CC member should fail."""
-        cc_cred = make_credential(10)
-        state, action_ids = make_gov_state_with_proposals(1)
-        state.committee[cc_cred] = 5  # expired at epoch 5
-
-        voter = Voter(role=VoterRole.CONSTITUTIONAL_COMMITTEE, credential=cc_cred)
-        procedures = {
-            voter: {action_ids[0]: VotingProcedure(vote=Vote.YES)},
-        }
-
-        errors = validate_voting_procedures(
-            procedures,
-            state,
-            10,
-            TEST_PARAMS,  # current epoch 10 > expiry 5
-        )
-        assert any("VoterExpired" in e for e in errors)
-
-    def test_cc_not_in_committee_fails(self):
-        """CC member not in committee should fail."""
-        cc_cred = make_credential(10)
-        state, action_ids = make_gov_state_with_proposals(1)
-        # cc_cred NOT in state.committee
-
-        voter = Voter(role=VoterRole.CONSTITUTIONAL_COMMITTEE, credential=cc_cred)
-        procedures = {
-            voter: {action_ids[0]: VotingProcedure(vote=Vote.NO)},
-        }
-
-        errors = validate_voting_procedures(procedures, state, 0, TEST_PARAMS)
-        assert any("VoterNotAuthorized" in e for e in errors)
-
-    def test_vote_on_nonexistent_proposal_fails(self):
-        """Voting on a proposal that doesn't exist should fail."""
-        drep_cred = make_credential(1)
-        state = GovernanceState(dreps={drep_cred: TEST_PARAMS.drep_deposit})
-
-        bad_action_id = make_gov_action_id(999)
-        voter = Voter(role=VoterRole.DREP, credential=drep_cred)
-        procedures = {
-            voter: {bad_action_id: VotingProcedure(vote=Vote.YES)},
-        }
-
-        errors = validate_voting_procedures(procedures, state, 0, TEST_PARAMS)
-        assert any("GovActionIdNotFound" in e for e in errors)
-
-
 # ---------------------------------------------------------------------------
 # Ratification tests
 # ---------------------------------------------------------------------------
@@ -761,28 +603,3 @@ class TestConwayProperties:
         # If met at yes, should also be met at yes+1
         if met_at_yes:
             assert met_at_yes_plus
-
-    @given(
-        action_types=st.lists(
-            st.sampled_from(list(GovActionType)),
-            min_size=1,
-            max_size=7,
-        ),
-    )
-    @settings(max_examples=50)
-    def test_governance_action_validity_independent_of_ordering(
-        self, action_types: list[GovActionType]
-    ):
-        """Validating proposals should not depend on their order.
-
-        Each proposal is validated independently — reordering the list
-        should produce the same set of errors.
-        """
-        proposals = [make_proposal(seed=i, action_type=at) for i, at in enumerate(action_types)]
-        state = GovernanceState()
-
-        errors_forward = validate_proposals(proposals, TEST_PARAMS, state)
-        errors_reverse = validate_proposals(list(reversed(proposals)), TEST_PARAMS, state)
-
-        # Same number of errors regardless of order
-        assert len(errors_forward) == len(errors_reverse)
