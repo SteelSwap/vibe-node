@@ -2980,6 +2980,20 @@ including `translate_era` of `LedgerState_Babbage` to Conway, which differed onl
 set tag before (`tests/conformance/test_era_translation_vectors.py`; the gap entry in
 [ledger gaps](../../specs/gaps/ledger.md) is closed).
 
+The adversarial review froze 41 probes through the same oracle op
+(`tests/conformance/vectors/consensus/era-translation/nes_ru_probes.json`, written by
+`python -m vibe.tools.oracle.nes_ru_probe_vectors`): the golden `LedgerState_Babbage`
+with its `nesRu` replaced by `Complete` updates, non-empty maps and sets in either
+credential order, duplicates in `Map`, `Set` and `VMap`, the amount-blind `Set Reward`,
+definite and indefinite records, wrong record and sum sizes, an unknown tag, and
+out-of-range `Coin` and `Int` values. Haskell accepts 23 and vibe writes the same
+translated Conway state for each, which gives Haskell's own version 9 bytes of a
+`Complete` update. Haskell refuses 18 and vibe refuses each at the same byte
+(`tests/conformance/test_nes_ru_probe_vectors.py`). Weakening any of those decoders
+(a `VMap` read as a `Map`, `RecD` read as `decodeRecordNamed` or back, the `Int` pulse
+size read as an `Integer`, the `Set Reward` order) fails it; the earlier tests did not
+notice those changes.
+
 **Memory.** A decoded `Pulsing` update holds the pulser's delegator map in memory, as
 the snapshots' active stake already is; credentials and pool ids share the state's
 interned objects. Streaming the pulser from the store (Q38) belongs to M7.4.15b.

@@ -570,6 +570,15 @@ differed: vibe kept `nesRu` as the undecoded Babbage bytes, so the empty
 The typed `nesRu` codecs (`ledger/eras/shelley/reward_update.py`) now write it at
 the new era's version (`docs/specs/gaps/ledger.md`).
 
+`python -m vibe.tools.oracle.nes_ru_probe_vectors` (`--check` compares) writes
+`tests/conformance/vectors/consensus/era-translation/nes_ru_probes.json`: 41 probes, each
+the golden `LedgerState_Babbage` with its `nesRu` replaced (a `Complete` update,
+non-empty and unsorted maps and sets, duplicates, indefinite and wrong-length
+records, an unknown tag, out-of-range numbers), sent to `translate_era` at epoch 1.
+Each row keeps Haskell's translated state or its decode error.
+`tests/conformance/test_nes_ru_probe_vectors.py` checks that vibe gives the same state,
+or refuses at the same byte.
+
 Inputs that cannot be checked with these ops:
 
 - **A non-empty Byron UTxO.** The golden `LedgerState_Byron` has one. vibe

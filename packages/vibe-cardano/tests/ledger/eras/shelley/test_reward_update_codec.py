@@ -14,7 +14,9 @@ No Haskell golden at the pins holds a ``Complete`` update (``exampleNewEpochStat
 is the only ``NewEpochState`` golden, and the oracle vectors stop at ``startStep``),
 so ``Complete`` is checked by construction: its bytes are built by hand from
 ``EncCBOR PulsingRewUpdate``/``RewardUpdate`` (RewardUpdate.hs:126-133, :347-349)
-and must decode and re-encode.
+and must decode and re-encode. Haskell's own version 9 bytes of ``Complete`` updates,
+and its refusals of malformed terms, are the oracle probes of
+tests/conformance/test_nes_ru_probe_vectors.py.
 
 Haskell: vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/RewardUpdate.hs
 at cardano-ledger 8af7a3a9.
