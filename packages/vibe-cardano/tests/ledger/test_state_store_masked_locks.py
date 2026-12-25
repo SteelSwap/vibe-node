@@ -35,6 +35,11 @@ and ``with lock.masked():`` is ``withMVarMasked``. Part b puts the store's ``_lo
   fresh load, the file at the store's path, the file generation, the writer and a reader
   checked to agree after each. It fails with the review's mutation M4 (the rename and the
   generation's move outside ``_swap_in``'s masked section) at the rename's return.
+* Elder's final follow-ups (2026-12-24): a throw at every point of each store section,
+  contextlib's frames included, with the exception kept alive (the sections take their
+  body as a function now); a failed swap that keeps the old store resumes its maintenance;
+  the two-throw residual never leaves the writer on the staging file; a dropped exception
+  leaves no writer cursor alive. Each failed first on 78db443d.
 """
 
 from __future__ import annotations
@@ -43,6 +48,7 @@ import contextlib
 import errno
 import gc
 import inspect
+import json
 import random
 import sqlite3
 import subprocess
@@ -440,7 +446,12 @@ def _in_finaliser() -> bool:
 def _in_finally_of(fn: Callable[..., Any]) -> Callable[[], bool]:
     """A gate: whether this thread is in ``fn``'s ``finally`` (in it, or in what it calls)."""
     lines, start = inspect.getsourcelines(fn)
-    first = start + max(i for i, ln in enumerate(lines) if ln.strip() == "finally:")
+    # the function body's own ``finally`` (the outermost; a redo inside it has its own)
+    at = [
+        (len(ln) - len(ln.lstrip()), i) for i, ln in enumerate(lines) if ln.strip() == "finally:"
+    ]
+    outer = min(d for d, _i in at)
+    first = start + max(i for d, i in at if d == outer)
     code = fn.__code__
 
     def gate() -> bool:
@@ -598,8 +609,7 @@ def test_a_throw_at_every_point_of_a_build_or_an_in_place_load_ends_its_transact
         def run(k: int) -> None:
             try:
                 if what == "building":
-                    with store.building("stake", _snapshots_mod.STAKE_DDL):
-                        pass
+                    store.building("stake", _snapshots_mod.STAKE_DDL, lambda g: None)
                 else:
                     store.load_map(INSTANT_STAKE, [(kb, CompactCoin(k)) for kb in blobs])
             except AsyncCancelled:
@@ -904,12 +914,14 @@ def test_an_error_then_a_throw_in_its_handler_never_leaves_a_build_half_done(
     store, _m, keys = _seeded(tmp_path, 10)
     try:
 
+        def fill(g: Any) -> None:
+            store._db.execute(
+                f"INSERT INTO {g.tables['pools']} VALUES (?, ?)", (b"\x02" * 28, b"s")
+            )
+
         def run(inj: _ErrorThenThrow) -> None:
             inj.go()
-            with store.building("stake", _snapshots_mod.STAKE_DDL) as g:
-                store._db.execute(
-                    f"INSERT INTO {g.tables['pools']} VALUES (?, ?)", (b"\x02" * 28, b"s")
-                )
+            store.building("stake", _snapshots_mod.STAKE_DDL, fill)
 
         def check(inj: _ErrorThenThrow) -> None:
             _assert_writer_consistent(store)
@@ -971,8 +983,11 @@ def test_an_error_then_a_throw_in_its_handler_never_leaves_a_fresh_load_half_don
     state: dict[str, Any] = {"n": 0}
 
     def anchor_group() -> Any:
-        with store.building("stake", _snapshots_mod.STAKE_DDL) as g:
+        def fill(g):
             pass
+            return g
+
+        g = store.building("stake", _snapshots_mod.STAKE_DDL, fill)
         store.flush([], groups=[g.gid])
         return g
 
@@ -986,10 +1001,12 @@ def test_an_error_then_a_throw_in_its_handler_never_leaves_a_fresh_load_half_don
             state["gen"] = store._file_gen
             state["loaded"] = {kb: n for kb in blobs}
             inj.go()
-            with store.loading(fresh=True):
+
+            def load():
                 store.load_map(INSTANT_STAKE, [(kb, CompactCoin(n)) for kb in blobs])
-                with store.building("stake", _snapshots_mod.STAKE_DDL):
-                    pass
+                store.building("stake", _snapshots_mod.STAKE_DDL, lambda g: None)
+
+            store.loading(load, fresh=True)
 
         def check(inj: _ErrorThenThrow) -> None:
             store._db.execute("SELECT 1")  # the writer is open
@@ -1098,8 +1115,11 @@ def test_a_throw_at_every_point_of_a_fresh_load_keeps_the_generation_on_its_file
     state: dict[str, Any] = {"n": 0}
 
     def anchored_group(mark: bytes) -> None:
-        with store.building("stake", _snapshots_mod.STAKE_DDL) as g:
+        def fill(g):
             store._db.execute(f"INSERT INTO {g.tables['pools']} VALUES (?, ?)", (_MARK_KEY, mark))
+            return g
+
+        g = store.building("stake", _snapshots_mod.STAKE_DDL, fill)
         store.flush([], groups=[g.gid])
         state["group"], state["mark"] = g, mark
 
@@ -1115,13 +1135,19 @@ def test_a_throw_at_every_point_of_a_fresh_load_keeps_the_generation_on_its_file
 
         def run(k: int) -> None:
             n = state["n"]
-            with store.loading(fresh=True):
+
+            def load():
                 store.load_map(INSTANT_STAKE, [(kb, CompactCoin(n)) for kb in blobs])
-                with store.building("stake", _snapshots_mod.STAKE_DDL) as g:
+
+                def fill(g):
                     state["new"] = g
                     store._db.execute(
                         f"INSERT INTO {g.tables['pools']} VALUES (?, ?)", (_MARK_KEY, b"new%d" % n)
                     )
+
+                store.building("stake", _snapshots_mod.STAKE_DDL, fill)
+
+            store.loading(load, fresh=True)
 
         def check(fired: bool, where: str) -> None:
             store._db.execute("SELECT 1")  # the writer is open
@@ -1215,8 +1241,8 @@ def _repair(store: StateStore) -> None:
 
     An open transaction, a staging file, the writer closed, or the writer left on the
     staging file under the new generation (a fresh load whose cleanup never put the old
-    writer back): the next open has the file at the store's path open, under a generation
-    of its own.
+    writer back; on 78db443d only, the sweep now fails on it): the next open has the file at
+    the store's path open, under a generation of its own.
     """
     try:
         writer_file = Path(store._db.execute("PRAGMA database_list").fetchone()[2])
@@ -1285,6 +1311,14 @@ def test_an_error_then_two_throws_never_leave_a_rollback_half_done(
     on the staging file, 40 of them committed; repaired, 65, none committed). Every other
     pair must leave the writer consistent and surface a throw.
 
+    Elder's decision 3 (2026-12-24): a fresh load's handler puts the old writer and its
+    generation back first, with plain attribute stores, so no residual case may leave the
+    writer on the staging file any more. The sweep records what each case left
+    (``_residual_left``) and fails on one that does. Measured: a flush 95 of 4,777 pairs
+    (90 the transaction open, 5 only the caches), a build 35 of 1,645 (30, 5), an in-place
+    load 35 of 1,801 (30, 5), a fresh load 250 of 16,491 (215 the staging file only, 35 the
+    writer closed after the rename; on 78db443d 150, 65 the writer on the staging file, 35).
+
     Each run ends with a collection (the tracebacks hold cursors), so the sweep runs in a
     subprocess, as the lock stress does. A collection costs as much as the heap, and an
     xdist worker's heap is a whole suite's.
@@ -1292,7 +1326,8 @@ def test_an_error_then_two_throws_never_leave_a_rollback_half_done(
     code = (
         "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
         "import ledger.test_state_store_masked_locks as t; "
-        "print('RESULT', *t._two_throw_sweep(Path(sys.argv[2]), sys.argv[3]))"
+        "import json; p, r, left = t._two_throw_sweep(Path(sys.argv[2]), sys.argv[3]); "
+        "print('RESULT', p, r, json.dumps(left))"
     )
     tests = str(Path(__file__).parents[1])
     result = subprocess.run(
@@ -1302,12 +1337,38 @@ def test_an_error_then_two_throws_never_leave_a_rollback_half_done(
         timeout=850,
     )
     assert result.returncode == 0, (result.stdout + result.stderr)[-6000:]
-    pairs, residual = (int(x) for x in result.stdout.split("RESULT")[1].split())
-    assert pairs >= 40, (pairs, residual)
+    out = result.stdout.split("RESULT")[1].split(None, 2)
+    pairs, residual, left = int(out[0]), int(out[1]), json.loads(out[2])
+    assert pairs >= 40, (pairs, residual, left)
+    assert sum(left.values()) == residual, left
+    # Elder's decision 3 (2026-12-24): the handler puts the old writer back first, with plain
+    # attribute stores, so no residual leaves the writer on the staging file (65 of 250 did)
+    assert not left.get(_ON_STAGING), (pairs, residual, left)
 
 
-def _two_throw_sweep(tmp_path: Path, what: str) -> tuple[int, int]:
-    """The sweep of ``test_an_error_then_two_throws_never_leave_a_rollback_half_done``."""
+_ON_STAGING = "the writer on the staging file, its transaction open"
+
+
+def _residual_left(store: StateStore) -> str:
+    """What a residual case left, before ``_repair`` undoes it (the gap entry's breakdown)."""
+    try:
+        writer_file = Path(store._db.execute("PRAGMA database_list").fetchone()[2])
+    except sqlite3.ProgrammingError:
+        return "the writer closed after the rename"
+    if writer_file.name != store._path.name:
+        return _ON_STAGING
+    if store._staging_path.exists():
+        return "the staging file" + (", the transaction open" if store._db.in_transaction else "")
+    if store._db.in_transaction:
+        return "the transaction open"
+    return "only the caches"
+
+
+def _two_throw_sweep(tmp_path: Path, what: str) -> tuple[int, int, dict[str, int]]:
+    """The sweep of ``test_an_error_then_two_throws_never_leave_a_rollback_half_done``.
+
+    Returns the pairs checked, the residual cases and what each left (``_residual_left``).
+    """
     store, m, keys = _seeded(tmp_path, 15)
     blobs = [r[0] for r in store._db.execute(f"SELECT key FROM {INSTANT_STAKE.name} LIMIT 5")]
     owner = b"\x01" * 28
@@ -1323,19 +1384,21 @@ def _two_throw_sweep(tmp_path: Path, what: str) -> tuple[int, int]:
                 [new], {POOL_DELEGATORS: {owner: set(keys[: 1 + n % 4])}}, label=b"n%d" % n
             )
         elif what == "build":
-            with store.building("stake", _snapshots_mod.STAKE_DDL):
-                pass
+            store.building("stake", _snapshots_mod.STAKE_DDL, lambda g: None)
         elif what == "in-place load":
             store.load_map(INSTANT_STAKE, [(kb, CompactCoin(n)) for kb in blobs])
         else:
-            with store.loading(fresh=True):
+
+            def load():
                 store.load_map(INSTANT_STAKE, [(kb, CompactCoin(n)) for kb in blobs])
-                with store.building("stake", _snapshots_mod.STAKE_DDL):
-                    pass
+                store.building("stake", _snapshots_mod.STAKE_DDL, lambda g: None)
+
+            store.loading(load, fresh=True)
 
     inj = _TwoThrows()
     me = threading.get_ident()
     pairs = residual = 0
+    left: dict[str, int] = {}
     try:
         with inj.installed():
             for j in range(1, 10_000):
@@ -1366,6 +1429,8 @@ def _two_throw_sweep(tmp_path: Path, what: str) -> tuple[int, int]:
                         first_in_entry = inj.where.split(" in ")[-1].split(" (")[0] in _RESIDUAL
                         if inj.second and first_in_entry and inj.where2.startswith("JUMP"):
                             residual += 1
+                            kind = _residual_left(store)
+                            left[kind] = left.get(kind, 0) + 1
                             _repair(store)
                             try:
                                 _assert_on_the_store_file(store)
@@ -1387,82 +1452,301 @@ def _two_throw_sweep(tmp_path: Path, what: str) -> tuple[int, int]:
                     break
     finally:
         store.close()
-    return pairs, residual
+    return pairs, residual, left
 
 
 # -- adversarial review of the follow-ups (2026-12-24): a throw in contextlib's frames -------
 
 _CONTEXTLIB_FILES = frozenset({contextlib.__file__})
+_SECTIONS = ["in-place load", "fresh load", "build", "bulk section", "mapped reads"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "open for Elder (adversarial review of the VNODE-660 follow-ups): the store's "
-        "@contextmanager sections (loading, building) hold _lock and the transaction across "
-        "their yield, and contextlib's __enter__/__exit__ are Python frames a throw can land "
-        "in before the generator is resumed"
-    ),
-)
 @pytest.mark.timeout(600)
-@pytest.mark.parametrize("what", ["in-place load", "fresh load", "build"])
+@pytest.mark.parametrize("what", _SECTIONS)
 def test_a_throw_in_contextlib_frames_of_a_store_section_leaves_nothing_held(
     tmp_path: Path, what: str
 ) -> None:
-    """A throw at every point of contextlib's frames around a load or a build, kept alive.
+    """A throw at every point of a store section, contextlib's frames included, kept alive.
 
-    ``loading`` and ``building`` are ``@contextmanager`` generators that hold ``_lock`` and
-    the write transaction across their ``yield``. ``_GeneratorContextManager.__enter__``
-    and ``__exit__`` are Python frames: a throw can land at ``__exit__``'s start, or as
-    ``__enter__``'s ``next(gen)`` returns, before the generator is resumed or the ``with``
-    covers it. The generator then stays suspended, holding all of it, for as long as the
-    exception's traceback lives (it holds ``__exit__``'s frame, whose ``self`` holds the
-    generator), and a registry thread's exception lives on in its ``Thread`` (``_run``
-    keeps it for ``wait_thread``). Kept here as the registry keeps it, the state is read
-    first, then the exception dropped (the collector closes the generator, whose handler
-    then cleans up). Haskell's ``bracket`` (``withStateRef``, ``withForkerByRollback``,
-    LedgerDB/V2.hs:629-633, 693-697 at 88ae3dbc) takes the body as a continuation, so no
-    such frame exists between its masked acquire, the body and its masked release.
+    Until Elder's decision 1 (2026-12-24) ``loading``, ``building``, ``bulk_section`` and
+    ``snapshots._mapped_reads`` were ``@contextmanager`` generators that held ``_lock`` (and
+    the write transaction, the raised count, the writer's map) across their ``yield``.
+    ``_GeneratorContextManager.__enter__`` and ``__exit__`` are Python frames: a throw could
+    land at ``__exit__``'s start, or as ``__enter__``'s ``next(gen)`` returned, before the
+    generator was resumed or the ``with`` covered it. The generator then stayed suspended,
+    holding all of it, for as long as the exception's traceback lived (it holds
+    ``__exit__``'s frame, whose ``self`` holds the generator), and a registry thread's
+    exception lives on in its ``Thread`` (``_run`` keeps it for ``wait_thread``). On a
+    registry worker the lock was then held by a thread that had ended, and a flush on any
+    other thread waited for good. Haskell's ``bracket`` (``withStateRef``,
+    LedgerDB/V2.hs:623-633, and ``withForkerByRollback``, V2.hs:693-697, at 88ae3dbc) takes
+    the body as a continuation, so no such frame exists between its masked acquire, the body
+    and its masked release; the store now takes the body as a function the same way.
 
-    Fails on 25f0225d: a build at point 6 (``next``'s return in ``__enter__``), ``_lock``
-    held; both loads at point 11, the transaction open and ``_in_load`` set. On a registry worker the lock is then held by a
-    thread that has ended, and a flush on any other thread waits for good.
+    The throw lands at every point of the store's modules, the registry, ``threading`` and
+    contextlib (``_SWEEP_FILES`` plus contextlib), masks kept, and the exception is kept as
+    the registry keeps it while the state is read: no lock held, no transaction open, no
+    load in progress, no staging, the bulk count back to zero, the writer unmapped and on
+    the store's file. Only then is the exception dropped and the next flush run. Failed on
+    25f0225d and on 78db443d (the same code), where this test was a strict xfail swept over
+    contextlib's frames only: a build at point 6 (``next``'s return in ``__enter__``),
+    ``_lock`` held; both loads at point 11, the transaction open and ``_in_load`` set.
     """
     store, _m, keys = _seeded(tmp_path, 14)
     blobs = [r[0] for r in store._db.execute(f"SELECT key FROM {INSTANT_STAKE.name} LIMIT 5")]
     kept: list[BaseException] = []
     try:
 
+        def build() -> None:
+            store.building("stake", _snapshots_mod.STAKE_DDL, lambda g: None)
+
         def run(k: int) -> None:
             try:
                 if what == "in-place load":
                     store.load_map(INSTANT_STAKE, [(kb, CompactCoin(k)) for kb in blobs])
                 elif what == "fresh load":
-                    with store.loading(fresh=True):
-                        store.load_map(INSTANT_STAKE, [(kb, CompactCoin(k)) for kb in blobs])
+                    store.loading(
+                        lambda: store.load_map(
+                            INSTANT_STAKE, [(kb, CompactCoin(k)) for kb in blobs]
+                        ),
+                        fresh=True,
+                    )
+                elif what == "build":
+                    build()
+                elif what == "bulk section":
+                    store.bulk_section(build)
                 else:
-                    with store.building("stake", _snapshots_mod.STAKE_DDL):
-                        pass
+                    _snapshots_mod._mapped_reads(store, build)
             except AsyncCancelled as e:
                 kept.append(e)  # as ``Thread._run`` keeps a registry thread's exception
                 raise
 
         def check(fired: bool, where: str) -> None:
-            held = store._lock.locked()
-            txn = store._db.in_transaction
-            loading = store._in_load
-            staging = store._staging
+            assert not store._lock.locked(), "_lock left held"
+            assert not store._db.in_transaction, "the transaction was left open"
+            assert not store._in_load, "the load was left in progress"
+            assert not store._staging, "the store was left staging"
+            assert not store._staging_path.exists(), "the staging file was left behind"
+            assert store._defer_release == 0, "the bulk section's count was left raised"
+            assert store._db.execute("PRAGMA mmap_size").fetchone()[0] == 0, "left mapped"
+            _assert_on_the_store_file(store)
             kept.clear()
-            gc.collect()  # closes a suspended generator: its handler cleans up
-            assert not held, "_lock left held"
-            assert not txn, "the transaction was left open"
-            assert not loading, "the load was left in progress"
-            assert not staging, "the store was left staging"
+            gc.collect()  # the tracebacks hold cursors (``_error_sweep``)
             _next_flush_works(store, keys)
 
-        assert _sweep(run, check, files=_CONTEXTLIB_FILES) >= 4
+        assert _sweep(run, check, files=_SWEEP_FILES | _CONTEXTLIB_FILES) >= 10
     finally:
         kept.clear()
         gc.collect()
         store.close()
+
+
+# -- Elder's final follow-ups of part b (2026-12-24) -----------------------------------------
+
+
+def _with_backlog(tmp_path: Path, seed: int) -> StateStore:
+    """A store whose boundary release a reader made partial: a backlog for ``maintain``.
+
+    The reader (a connection of its own, in a read transaction) is gone afterwards, so a
+    step can fold the backlog.
+    """
+    rng = random.Random(seed)
+    store, _m, _keys = _seeded(tmp_path, seed)
+    reader = sqlite3.connect(store.path, isolation_level=None)
+    reader.execute("BEGIN")
+    reader.execute(f"SELECT count(*) FROM {INSTANT_STAKE.name}").fetchone()  # pins the WAL
+
+    def fill(g: Any) -> None:
+        store._db.executemany(
+            f"INSERT INTO {g.tables['pools']} VALUES (?, ?)",
+            ((rng.randbytes(28), b"s" * 64) for _ in range(2_000)),
+        )
+
+    try:
+        store.bulk_section(lambda: store.building("stake", _snapshots_mod.STAKE_DDL, fill))
+    finally:
+        reader.close()
+    assert store.maintenance_pending, "the boundary release was not handed to maintenance"
+    return store
+
+
+def _swap_failures() -> dict[str, Callable[[pytest.MonkeyPatch, StateStore], type[BaseException]]]:
+    def close_readers_error(mp: pytest.MonkeyPatch, store: StateStore) -> type[BaseException]:
+        def fail() -> None:
+            raise _InjectedError("injected at _close_readers")
+
+        mp.setattr(store, "_close_readers", fail)
+        return _InjectedError
+
+    def throw_after_the_stop(mp: pytest.MonkeyPatch, store: StateStore) -> type[BaseException]:
+        real = store._stop_maintenance
+
+        def stop() -> bool:
+            real()
+            raise AsyncCancelled()  # lands as the stop returns, before the busy check
+
+        mp.setattr(store, "_stop_maintenance", stop)
+        return AsyncCancelled
+
+    def dir_fsync_before_the_rename(
+        mp: pytest.MonkeyPatch, store: StateStore
+    ) -> type[BaseException]:
+        real = _store_mod._fsync_path
+
+        def fsync(path: Path, *, directory: bool = False) -> None:
+            if directory and store._staging_path.exists():
+                raise _InjectedOSError(errno.EIO, "injected at the directory fsync")
+            real(path, directory=directory)
+
+        mp.setattr(_store_mod, "_fsync_path", fsync)
+        return _InjectedOSError
+
+    return {
+        "close-readers error": close_readers_error,
+        "throw after the stop": throw_after_the_stop,
+        "dir fsync before the rename": dir_fsync_before_the_rename,
+    }
+
+
+@pytest.mark.parametrize("where", list(_swap_failures()))
+def test_a_failed_swap_that_keeps_the_old_store_resumes_its_maintenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """Elder's decision 2 (2026-12-24): every failed swap that keeps the old store restarts
+    the old store's maintenance, as the "WAL busy" path does.
+
+    ``_swap_in`` stops maintenance (``_stop_maintenance``: the step's token invalidated, the
+    backlog no longer pending) before it folds the old WAL back. On 78db443d only the "WAL
+    busy" path handed the backlog back (``_begin_maintenance``); an error closing the
+    readers, a throw after the stop, or an ``OSError`` at the directory fsync before the
+    rename kept the old store with its backlog dropped: no step would ever fold it or drop
+    its pages, and with a driver attached the writer's automatic checkpoint stayed as the
+    stop left it. After each failure here: the old store, its backlog pending again with
+    the automatic checkpoint off (a driver is attached), and a step folds it.
+    """
+    store = _with_backlog(tmp_path, 31)
+    driver = store._attach_maintenance_driver()
+    try:
+        gen, label = store._file_gen, store.label
+        assert store._db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 0
+        raised = _swap_failures()[where](monkeypatch, store)
+        with pytest.raises(raised):
+            store.loading(
+                lambda: store.load_map(INSTANT_STAKE, [(b"\x03" * 29, CompactCoin(3))]), fresh=True
+            )
+        monkeypatch.undo()
+        assert store._file_gen == gen and store.label == label, "the old store was not kept"
+        assert not store._staging_path.exists()
+        assert store.maintenance_pending, "the old store's backlog was dropped"
+        assert store._db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 0
+        assert store.maintain() is True, "a step did not fold the backlog"
+        assert not store.maintenance_pending
+    finally:
+        store._detach_maintenance_driver(driver)
+        store.close()
+
+
+class _NoCycleThrows(_ErrorThenThrow):
+    """``_ErrorThenThrow`` without cycles of its own.
+
+    Its ``_hit`` and ``_call`` raise from a frame that holds the exception in a local
+    (``exc``, ``err``), a cycle a real ``_throw_to`` (a C call) and a real failing statement
+    do not make. Here the traceback is cut below the injector's frame.
+    """
+
+    def _hit(self, code: Any, kind: str, offset: int) -> None:
+        try:
+            super()._hit(code, kind, offset)
+        except BaseException as e:
+            raise e.with_traceback(None) from None
+
+    def _call(self, code: Any, offset: int, f: Any, arg0: Any) -> None:
+        try:
+            super()._call(code, offset, f, arg0)
+        except BaseException as e:
+            self.error = e
+            raise e.with_traceback(None) from None
+
+
+def _drop_and_checkpoint_work(store: StateStore) -> bool:
+    """A ``DROP TABLE`` and a ``TRUNCATE`` checkpoint on the writer (a statement in progress
+    on it makes the first fail with "database table is locked", the second partial).
+    """
+    try:
+        store._db.execute("CREATE TABLE IF NOT EXISTS _probe (x)")
+        store._db.execute("DROP TABLE _probe")
+        return not store._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+    except sqlite3.OperationalError:
+        return False
+
+
+@pytest.mark.timeout(600)
+@pytest.mark.parametrize("what", ["build", "in-place load"])
+def test_a_rollback_redone_after_a_throw_leaves_no_cursor_alive_once_dropped(
+    tmp_path: Path, what: str
+) -> None:
+    """Elder's decision 4 (2026-12-24): the redo's local no longer keeps the frames alive.
+
+    An ordinary error at each step (one at a cursor's ``fetchone`` leaves that cursor's
+    statement in progress, in a local of the failing frame), then a throw at each point
+    after it. Once the caller has dropped what the store raised, with the collector off, a
+    ``DROP TABLE`` and a checkpoint on the writer must work. On 78db443d they failed
+    wherever the throw landed in the rollback's redo before its mask held (8 pairs for each
+    operation: the build's ``SELECT`` of the next group id, the in-place load's
+    ``count_rows``): the redo's ``landed`` local held the exception whose traceback holds
+    the frame, a cycle, so the frames and their cursors lived until a collection.
+
+    Left, recorded with its owner (docs/specs/gaps/storage.md, "the ledger store's rollback
+    cleanup cannot run masked from the moment a throw lands"): a throw deferred in a masked
+    section is raised by the registry's ``_MaskedSection.__exit__`` from a local of its own
+    frame (``deferred``), the same cycle, outside the store (``vibe.core.resource_registry``,
+    the S8 lane's); and a caller that keeps the exception keeps the frames whatever the store
+    does. Those pairs are counted, not failed.
+    """
+    store, _m, keys = _seeded(tmp_path, 17)
+    blobs = [r[0] for r in store._db.execute(f"SELECT key FROM {INSTANT_STAKE.name} LIMIT 5")]
+    inj = _NoCycleThrows()
+    me = threading.get_ident()
+    pairs = deferred = 0
+    try:
+        with inj.installed():
+            for j in range(1, 10_000):
+                for k in range(1, 100_000):
+                    inj.arm_error(j, k)
+                    raised: BaseException | None = None
+                    try:
+                        inj.go()
+                        if what == "build":
+                            store.building("stake", _snapshots_mod.STAKE_DDL, lambda g: None)
+                        else:
+                            store.load_map(INSTANT_STAKE, [(kb, CompactCoin(k)) for kb in blobs])
+                    except BaseException as e:
+                        raised = e
+                    finally:
+                        inj.disarm()
+                    if inj.steps < j:
+                        break
+                    at = f"step {j} ({inj.error_where}), point {k} ({inj.where or '-'})"
+                    assert _deferred.pop(me, None) is None, f"{at}: left deferred"
+                    fired, where = inj.fired, inj.where
+                    inj.error = None
+                    gc.disable()
+                    try:
+                        del raised
+                        ok = _drop_and_checkpoint_work(store)
+                    finally:
+                        gc.enable()
+                    if fired and "(deferred: masked)" in where:
+                        deferred += 0 if ok else 1
+                    else:
+                        assert ok, f"{at}: a cursor outlived the dropped exception"
+                    pairs += 1
+                    gc.collect()
+                    _next_flush_works(store, keys)
+                    if not fired:
+                        break
+                if inj.steps < j:
+                    break
+    finally:
+        store.close()
+    assert pairs >= 100, (pairs, deferred)

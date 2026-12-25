@@ -111,8 +111,7 @@ def _backlog(store: StateStore, rng: random.Random) -> Iterator[Any]:
     }
     pin = store.anchor_map(INSTANT_STAKE).ordered_items()
     next(pin)  # a reader's read transaction pins the WAL
-    with store.bulk_section():
-        _materialize_snap_shot(store, active, {})
+    store.bulk_section(lambda: _materialize_snap_shot(store, active, {}))
     if not store.maintenance_pending:
         _broken("the boundary left no backlog")
     return pin

@@ -115,8 +115,12 @@ def _backlog(store: StateStore, rng: random.Random, rows: int) -> tuple[Any, Ite
     small = _materialize_snap_shot(store, _active(rng, 50), {})
     scan = small.ss_active_stake.un_active_stake.ordered_rows()
     next(scan)  # a reader's read transaction pins the WAL
-    with store.bulk_section():
+
+    def builds():
         big = _materialize_snap_shot(store, _active(rng, rows), {})
+        return big
+
+    big = store.bulk_section(builds)
     assert store.maintenance_pending
     return (big, small), scan
 

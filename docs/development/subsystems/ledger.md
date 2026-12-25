@@ -1136,7 +1136,7 @@ flowchart LR
    self-contained. Then the WAL is checkpointed and truncated, and the file's cached pages
    are dropped (`_release_bulk_pages`). The rows are written once and read rarely, and
    `memory.current` counts the page cache. The epoch boundary wraps the mark and the
-   pulser's copies in `StateStore.bulk_section()`, so this happens once, after both:
+   pulser's copies in `StateStore.bulk_section(body)`, so this happens once, after both:
    the copies read the account pages the mark has just cached.
 
 `ssStakeMarkPoolDistr` is `calculatePoolDistr` of the new mark (`:647-667`), in RAM.
@@ -1180,7 +1180,7 @@ and is then written to a group.
 | 4.14 reward calculation | the go snapshot's `FrozenMap` (`ordered_items()` streams in `Ord`), `ss_stake_pools_snap_shot` and `ss_total_active_stake` in RAM; `stake_pools_snap_shot(group)` |
 | 4.15 RUPD pulser | `active_stake_split_at(active, n)` and `FrozenMap.split_at(n)`: `VMap.splitAt` (`RewardUpdate.hs:300-311`); the rest stays a view |
 | 4.16 DRep pulser | `freeze_drep_pulser_inputs(store, accounts, instant_stake, dreps)` → `DRepPulserInputs` (`dp_accounts`, `dp_instant_stake`, `dp_drep_state`, whose `drep_delegs` are `FrozenSet`s) |
-| 4.23 EPOCH | the above inside `store.bulk_section()`, then `flush_ledger_state`, which records `ledger_state_groups(nes)` as the anchor's groups |
+| 4.23 EPOCH | the above inside `store.bulk_section(body)`, then `flush_ledger_state`, which records `ledger_state_groups(nes)` as the anchor's groups |
 
 **Pinned views (M7.6.3).** A group never changes once built, so a forker that pins a
 version needs only the group handles that version holds. Pinning the version's
@@ -2692,7 +2692,7 @@ Open questions (continuing from 38):
   | Residual | What it leaves | Why that is safe |
   |---|---|---|
   | A flush, a build, an in-place load | The write transaction open, the caches possibly ahead of the rows | Every later `BEGIN IMMEDIATE` fails (reads through the writer still see the failed rows, the readers do not); SQLite rolls the transaction back on close or on the next open |
-  | A fresh load before the rename | The staging file, and in 65 of the 250 the writer left on the staging connection, its transaction open, under the new generation (its reads see the half-loaded staging file, the readers the old store) | The next open removes the staging file (`store.py:660`), as does the next fresh load (`store.py:1280`); the old store's file is untouched |
+  | A fresh load before the rename | The staging file (215 of the 250; until the final follow-ups 65 of them also left the writer on the staging connection, below) | The next open removes the staging file (`StateStore.__init__`), as does the next fresh load (`_staged_load`); the old store's file is untouched, and the writer is on it |
   | The writer's reopen after the rename | The writer closed | Every later call raises `sqlite3.ProgrammingError`: the node fails stop, nothing is corrupt |
 
   A later way to close the reopen case, not done now: open the writer with
@@ -2716,24 +2716,92 @@ Open questions (continuing from 38):
   throw at `os.replace`'s return ("a new file under the old generation"). On the real
   code it passes.
 
-  One more hole is left, open for Elder: `loading` and
-  `building` are `@contextmanager` generators that hold `_lock` and the write
-  transaction across their `yield`. contextlib's `__enter__` and `__exit__` are Python
-  frames, so a throw can land at `__exit__`'s start, or as `__enter__`'s `next(gen)`
-  returns, before the generator is resumed or the `with` covers it. The generator then
-  stays suspended, holding `_lock` and the transaction (an in-place load also leaves
-  `_in_load` set), for as long as the exception's traceback lives. A registry thread's
-  exception lives on in its `Thread`. On a worker cancelled this way, `_lock` stays held
-  by a thread that has ended, and a flush on another thread did not finish within 3 s.
-  `test_a_throw_in_contextlib_frames_of_a_store_section_leaves_nothing_held` pins it
-  (strict `xfail`; it fails at its first point that holds anything). Haskell's `bracket`
-  takes the body as a continuation (`withStateRef`, `withForkerByRollback`,
-  LedgerDB/V2.hs:629-633, 693-697 at 88ae3dbc), so no such frame sits between the masked
-  acquire, the body and the masked release. The same shape here would be
-  `store.building(kind, ddl, body)` and `store.loading(..., body)`, with the redo
-  handler inline. That is about 40 call sites, in the store, the snapshot modules,
-  `load.py` and the ledger and snapshot codecs. `bulk_section` and `_mapped_reads` have
-  the same window.
+  *Final follow-ups (Elder's decisions, 2026-12-24, inside VNODE-660).* The review left
+  one hole open for Elder: `loading` and `building` were `@contextmanager` generators that
+  held `_lock` and the write transaction across their `yield`. contextlib's `__enter__`
+  and `__exit__` are Python frames, so a throw could land at `__exit__`'s start, or as
+  `__enter__`'s `next(gen)` returned, before the generator was resumed or the `with`
+  covered it. The generator then stayed suspended, holding `_lock` and the transaction (an
+  in-place load also left `_in_load` set), for as long as the exception's traceback lived,
+  and a registry thread's exception lives on in its `Thread`. `bulk_section` and
+  `snapshots._mapped_reads` had the same window. Elder's decisions, all built here:
+
+  1. *Fixed: the body is a function, Haskell's shape.* `store.loading(body, fresh=...)`,
+     `store.building(kind, ddl, body)` (`body(group)`), `store.bulk_section(body)` and
+     `_mapped_reads(store, body)` run the body and return its result, as `bracket` takes
+     its body as a continuation (`withStateRef`, LedgerDB/V2.hs:623-633, and
+     `withForkerByRollback`, V2.hs:693-697, at 88ae3dbc). `with self._lock:` takes the
+     lock (its release is the lock's C `__exit__`), and every frame between it and the
+     rollback handler is the store's own and on the stack, so a throw anywhere unwinds
+     through the handler; no library frame and no suspended generator sit between the lock
+     and the cleanup. `bulk_section` lowers its count, and `_mapped_reads` unmaps the
+     writer, in the redo pattern, masked. A caller that needs the group after a build
+     returns it from the body. Call sites changed: the store (`load_map`, `load_set`), the
+     snapshot modules (`snap_shot_from_instant_stake`, `_materialize_snap_shot`,
+     `dec_snap_shot_into_store` with `_joined`, `freeze_drep_pulser_inputs`,
+     `dec_gov_state_into_store`), `load.py` (`load_new_epoch_state`, `dec_map_into_store`,
+     `dec_set_into_store`), the ledger-state codec (`dec_new_epoch_state`,
+     `decode_new_epoch_state`) and the snapshot codec (`decode_snapshot_state`'s store
+     path), plus the tests and benchmarks. The strict `xfail`,
+     `test_a_throw_in_contextlib_frames_of_a_store_section_leaves_nothing_held`, failed on
+     78db443d as before (a build at point 6, `_lock` held; both loads at point 11, the
+     transaction open). It is now a passing test over five sections (both loads, a build,
+     a bulk section, mapped reads) with the throw at every point of the store's modules,
+     the registry, `threading` and contextlib, the exception kept alive while the state is
+     checked. Measured, median of three interleaved runs at host load 11-12, each a median
+     of 7, a 200,000-row store: a fresh load of 200,000 rows 166.6 -> 154.3 ms, an
+     in-place load of 20,000 rows 18.7 -> 15.1 ms, a build of 20,000 rows 18.8 -> 18.2 ms,
+     a 20-key tip flush 239 -> 214 us, a 20,000-key flush 132.8 -> 129.9 ms. All within
+     noise: no cost.
+  2. *Fixed: a failed swap resumes the old store's maintenance.* `_swap_in` stops
+     maintenance before it folds the old WAL back. Only "WAL busy" handed the backlog
+     back; a throw or an error between `_stop_maintenance` and the busy check, or an
+     `OSError` at the directory fsync before the rename, kept the old store with its
+     backlog dropped (no step would fold it or drop its pages). Now `pending` is read
+     before the stop, and `_swap_in`'s `finally`, after the writer's reopen, hands it back
+     (`_begin_maintenance`, masked, idempotent) whenever the old store is kept.
+     `test_a_failed_swap_that_keeps_the_old_store_resumes_its_maintenance` (an error
+     closing the readers, a throw after the stop, the directory fsync) failed on 78db443d
+     in all three cases.
+  3. *Fixed: the writer is put back first.* `_staged_load`'s handler starts with
+     `self._db, self._file_gen = live, live_gen` (when not swapping), plain attribute
+     stores before any point a throw can land at. The two-throw residual of a fresh load
+     no longer leaves the writer on the staging connection: of its 250 cases, 215 leave
+     the staging file only and 35 the writer closed after the rename (on 78db443d: 150,
+     65 with the writer on the staging connection, its reads disagreeing with every
+     reader's, and 35). The sweep now records what each residual case left
+     (`_residual_left`) and fails if any leaves the writer on the staging file. The flush,
+     build and in-place load breakdowns are unchanged: 95 (90 the transaction open, 5 only
+     the caches), 35 (30, 5) and 35 (30, 5).
+  4. *Fixed in part, the rest accepted: traceback-held cursors.* A writer cursor a frame's
+     local holds in a statement not run to its end (the build's `SELECT` of the next group
+     id, `count_rows`, the swap's checkpoint, after an injected `fetchone` failure) lives
+     as long as that frame, and a `DROP TABLE` (a flush's reap) then fails with "database
+     table is locked", a checkpoint is partial. The redo pattern's `landed` local held the
+     exception whose traceback holds its own frame: a cycle, so even after the caller
+     dropped the exception the frames lived until a collection. Each redo now clears
+     `landed` as it raises it (`try: raise landed` / `finally: landed = None`), which costs
+     nothing on the normal path. `test_a_rollback_redone_after_a_throw_leaves_no_cursor_alive_once_dropped`
+     (a build and an in-place load, an error at each step and a throw at each point after
+     it, the collector off) failed on 78db443d at 8 pairs of each and passes now. Left, as
+     measured with an injector that makes no cycle of its own: a throw deferred in a masked
+     section is raised by the registry's `_MaskedSection.__exit__` from its own local
+     (`deferred`), the same cycle outside the store (11 pairs of a build's 153, 14 of an
+     in-place load's 166, 23 of a fresh load's 1,291 on this branch; 19, 22 and 31 on
+     78db443d), and a caller that keeps the exception keeps the frames whatever the store
+     does (22, 25 and 32 pairs; a registry `Thread` keeps its body's exception for
+     `wait_thread`). Both are recorded in the gap entry, with their owners.
+
+  *Deferred, each with its owner* (Elder, 2026-12-24: every deferral names its owner):
+
+  | Item | Owner | Where it stands |
+  |---|---|---|
+  | The two-throw residual (above) | The ledger store, `vibe.cardano.ledger.state_store.store` (lane S4); its first-throw window inside `MaskedLock.masked()` is the registry's, `vibe.core.resource_registry` (lane S8) | Kept by decision; the gap entry |
+  | The writer's reopen after a swap, opened with `busy_timeout=0` and retried in short slices under the mask | The ledger store, `_swap_in` (lane S4) | Not done; the gap entry |
+  | Traceback-held cursors: the registry's deferred raise (`_MaskedSection.__exit__`'s `deferred` local) | The registry, `vibe.core.resource_registry` (lane S8) | Asked of S8; the gap entry |
+  | Traceback-held cursors: an exception the caller keeps | The ledger store (lane S4) | Accepted; the gap entry |
+  | One lock hold per read (the read path's nested holds) | The ledger store, `store.py` and `views.py` (lane S4) | Not now, no card; revisit only if a store or sync benchmark shows lock overhead (follow-up 3 above) |
+  | Question 44, `close` and leased connections | VNODE-597 (pinned, paged reads; M7.6.3) | Open; recorded under follow-up 7 below |
 * **40. The stale-driver bound grows with the flush rate.** It is the hand-over size,
   plus 256 MiB, plus 10 s of flushes. That is about one flush at one flush per block, but
   while syncing it could be a hundred or more of about 22 MiB each. A flush-count window
@@ -2992,7 +3060,8 @@ reopen of the file in the same process starts with a backlog pending. The connec
 closes when the closed store object is collected, or earlier if a fresh load's swap closes
 it (`_close_readers`). It never leaves a lock held. This is wider than question 41's
 wording ("pinning the WAL until `close`"), which the decision accepted; whether `close`
-should also close leased connections is a new question for Elder (question 44 in PR #208).
+should also close leased connections is a new question for Elder (question 44 in PR #208;
+owner VNODE-597, whose pinned, paged reads replace the long-held leases, Elder 2026-12-24).
 
 *Question 42, why sticky.* S6 never restarts a loop on the same store: the LedgerDB stops
 it only to shut down. A loop that must be replaced takes its own `stop` event, which the

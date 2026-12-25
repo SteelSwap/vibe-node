@@ -55,7 +55,7 @@ every page and would stall one flush for seconds. Crash safety is the store's: a
 group's ``active`` table and registry row commit together, or not at all; an orphan
 (built, never recorded by a flush) is retired at the next open.
 
-**The epoch boundary** wraps its builds in ``StateStore.bulk_section()``: the WAL is
+**The epoch boundary** wraps its builds in ``StateStore.bulk_section(body)``: the WAL is
 checkpointed and truncated, and the store file's cached pages dropped, once at the end
 (cgroup ``memory.current`` counts the page cache), not between the mark and the
 pulser's copies, which read the same account pages.
@@ -102,7 +102,6 @@ import os
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping, Set
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
@@ -678,12 +677,14 @@ def _read_parallel(store: StateStore, queries: list[tuple[str, tuple[Any, ...]]]
                 continue
             break
         if landed is not None:
-            raise landed
+            try:
+                raise landed
+            finally:
+                landed = None  # no cycle through this frame (the redo pattern)
 
 
-@contextmanager
-def _mapped_reads(store: StateStore) -> Iterator[None]:
-    """Read the store file through ``mmap`` while a boundary aggregation runs.
+def _mapped_reads[T](store: StateStore, body: Callable[[], T]) -> T:
+    """Run ``body()`` (a boundary aggregation) with the store file read through ``mmap``.
 
     The joins of an aggregation touch every page of the account, instant-stake and
     delegator tables, in key order but not sequentially; with SQLite's 16 MiB page
@@ -694,14 +695,35 @@ def _mapped_reads(store: StateStore) -> Iterator[None]:
     every statement on its connection. Approved with the parallel readers
     (``_read_parallel``) by Elder Millenial on 2026-12-22: store-internal and bounded by
     the build it wraps.
+
+    A function, not a ``@contextmanager`` (Elder's decision 1, 2026-12-24;
+    ``StateStore.loading``): a throw in contextlib's frames left the generator suspended
+    holding ``_lock``, the writer mapped. The map is set inside the ``try`` and reset in the
+    redo pattern, masked, so no throw leaves the writer mapped.
     """
     with store._lock:
         db = store._db
-        db.execute(f"PRAGMA mmap_size={_MMAP_BYTES}")
         try:
-            yield
+            db.execute(f"PRAGMA mmap_size={_MMAP_BYTES}")
+            return body()
         finally:
-            db.execute("PRAGMA mmap_size=0")
+            landed: BaseException | None = None  # the redo pattern (``state_store.store``)
+            while True:
+                try:
+                    with store._lock.masked():
+                        db.execute("PRAGMA mmap_size=0")
+                except Exception:
+                    if landed is None:
+                        raise
+                except BaseException as e:
+                    landed = e
+                    continue
+                break
+            if landed is not None:
+                try:
+                    raise landed
+                finally:
+                    landed = None  # no cycle through this frame (the redo pattern)
 
 
 def _lookup_stakes(db: sqlite3.Connection, table: str, kbs: list[bytes]) -> dict[bytes, int]:
@@ -1017,13 +1039,18 @@ def snap_shot_from_instant_stake(
         # 1. the active stake, committed with the group's registry row: the parallel
         #    readers of step 2 see only committed rows. A crash before the flush that
         #    records the group leaves an orphan, which the next open drops.
-        with _mapped_reads(store), store.building("stake", STAKE_DDL, release=False) as g:
+        def fill(g: FrozenGroup) -> tuple[FrozenGroup, int, int]:
             _fill_active_stake(store, g, instant_stake, accounts, pstate.ps_stake_pools)
             total, n, ok = _total_active_stake(store, g)
             if not ok:
                 _repair_overflows(store, g, instant_stake, accounts)
                 total, n, ok = _total_active_stake(store, g)
             store.set_group_totals(g.gid, total, n)
+            return g, total, n
+
+        g, total, n = _mapped_reads(
+            store, lambda: store.building("stake", STAKE_DDL, fill, release=False)
+        )
         try:
             # 2. the rows into the database file (a mapped reader maps the file, not the
             #    WAL), then the per-pool sums on parallel readers
@@ -1049,7 +1076,8 @@ def _materialize_snap_shot(
     pools: Mapping[KeyHash, StakePoolSnapShot],
 ) -> SnapShot:
     """An in-memory snapshot's rows written into a new ``stake`` group."""
-    with store.building("stake", STAKE_DDL) as g:
+
+    def fill(g: FrozenGroup) -> tuple[FrozenGroup, int, int]:
         _insert_pooled(
             store,
             ACTIVE,
@@ -1059,6 +1087,9 @@ def _materialize_snap_shot(
         total, n, _ok = _total_active_stake(store, g)
         store.set_group_totals(g.gid, total, n)
         _write_pools(store, g, pools)
+        return g, total, n
+
+    g, total, n = store.building("stake", STAKE_DDL, fill)
     return SnapShot(ActiveStake(FrozenMap(g, ACTIVE, n)), _coin_non_zero(total), pools)
 
 
@@ -1093,11 +1124,11 @@ def stake_pools_snap_shot(g: FrozenGroup) -> dict[KeyHash, StakePoolSnapShot]:
 # -- decode (a NewEpochState loaded with a store) --------------------------------------
 
 
-def _joined(store: StateStore, d: Any) -> Any:
-    """Join the enclosing load (input progress for its staged commits); else no load."""
+def _joined[T](store: StateStore, d: Any, body: Callable[[], T]) -> T:
+    """``body()`` joining the enclosing load (input progress for its staged commits), if any."""
     if store._in_load:
-        return store.loading(fresh=False, position=d.offset)
-    return nullcontext()
+        return store.loading(body, fresh=False, position=d.offset)
+    return body()
 
 
 def dec_snap_shot_into_store(d: VersionedDecoder, ix: Interns) -> SnapShot:
@@ -1115,7 +1146,8 @@ def dec_snap_shot_into_store(d: VersionedDecoder, ix: Interns) -> SnapShot:
     store: StateStore = ix.store
     n = d.decode_list_len()
     if n == 2:
-        with _joined(store, d), store.building("stake", STAKE_DDL) as g:
+
+        def fill(g: FrozenGroup) -> SnapShot:
             name = g.tables["active"]
             sql = ACTIVE.insert_sql(name, "INSERT OR REPLACE")
 
@@ -1130,11 +1162,12 @@ def dec_snap_shot_into_store(d: VersionedDecoder, ix: Interns) -> SnapShot:
             total, _n, _ok = _total_active_stake(store, g)
             store.set_group_totals(g.gid, total, size)
             _write_pools(store, g, pools)
-        return SnapShot(ActiveStake(FrozenMap(g, ACTIVE, size)), _coin_non_zero(total), pools)
+            return SnapShot(ActiveStake(FrozenMap(g, ACTIVE, size)), _coin_non_zero(total), pools)
+
+        return _joined(store, d, lambda: store.building("stake", STAKE_DDL, fill))
     if n == 3:
         active, pools = dec_snap_shot_old_fields(d, ix)
-        with _joined(store, d):
-            return _materialize_snap_shot(store, active, pools)
+        return _joined(store, d, lambda: _materialize_snap_shot(store, active, pools))
     d.fail(f"Expected 2 or 3 fields for SnapShot, got {n}")
     raise AssertionError("unreachable")
 
@@ -1268,7 +1301,8 @@ def freeze_drep_pulser_inputs(
     ``vsDReps``. Copies of the version given (a store map's anchor rows by SQL plus its
     in-memory diff), so the pulser reads the boundary's values all epoch.
     """
-    with _mapped_reads(store), store.building("drep_pulser", PULSER_DDL) as g:
+
+    def fill(g: FrozenGroup) -> DRepPulserInputs:
         na, _ = _copy_map(store, g, P_ACCOUNTS, ACCOUNTS, accounts)
         ni, _ = _copy_map(store, g, P_INSTANT_STAKE, INSTANT_STAKE, instant_stake)
         nd, dirty = _copy_map(store, g, P_DREPS, DREPS, dreps)
@@ -1290,9 +1324,13 @@ def freeze_drep_pulser_inputs(
                 f"INSERT OR IGNORE INTO {dl} VALUES (?, ?)",
                 sorted((kb, cred_key(c)) for c in v.drep_delegs),
             )
-    return DRepPulserInputs(
-        FrozenMap(g, P_ACCOUNTS, na), FrozenMap(g, P_INSTANT_STAKE, ni), FrozenMap(g, P_DREPS, nd)
-    )
+        return DRepPulserInputs(
+            FrozenMap(g, P_ACCOUNTS, na),
+            FrozenMap(g, P_INSTANT_STAKE, ni),
+            FrozenMap(g, P_DREPS, nd),
+        )
+
+    return _mapped_reads(store, lambda: store.building("drep_pulser", PULSER_DDL, fill))
 
 
 def drep_pulser_page(
@@ -1472,8 +1510,13 @@ def dec_gov_state_into_store(d: VersionedDecoder, store: StateStore) -> StoredPu
         return n
 
     n, head = d.with_slice(before)
-    with _joined(store, d), store.building("pulsing_snapshot", PULSING_SNAPSHOT_DDL) as g:
-        size = _dec_drep_state_into_group(d, store, g)
+
+    def fill(g: FrozenGroup) -> tuple[FrozenGroup, int]:
+        return g, _dec_drep_state_into_group(d, store, g)
+
+    g, size = _joined(
+        store, d, lambda: store.building("pulsing_snapshot", PULSING_SNAPSHOT_DDL, fill)
+    )
 
     def after(d: VersionedDecoder) -> None:
         d.decode_term()  # psPoolDistr

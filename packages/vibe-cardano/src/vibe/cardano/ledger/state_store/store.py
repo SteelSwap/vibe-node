@@ -23,7 +23,7 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   snapshot written after it.
 * **Loading.** A ``NewEpochState`` decoded with a store streams the big maps into it
   (``load_map``/``load_set``); no full map is built in memory. A *fresh* load (the
-  whole state, ``loading(fresh=True)``) is written to a staging file next to the store
+  whole state, ``loading(body, fresh=True)``) is written to a staging file next to the store
   (``<store>.loading``: no journal, no fsync, a commit every ``LOAD_CHUNK_ROWS`` rows,
   so neither a WAL nor SQLite's dirty pages grow with the state). Only after the whole
   input decoded is the staging file fsynced, renamed over the store and the directory
@@ -143,6 +143,17 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   connection ``snapshots._read_parallel`` mapped is unmapped by its hand-back, whichever
   path gives it back (``_mapped``).
 
+  Final follow-ups (Elder's decisions, 2026-12-24): the sections that hold ``_lock`` across
+  their caller's work take that work as a function, ``loading(body, ...)``,
+  ``building(kind, ddl, body)``, ``bulk_section(body)`` (and ``snapshots._mapped_reads``),
+  as Haskell's ``bracket`` takes its body as a continuation. As ``@contextmanager``
+  generators a throw in contextlib's own frames left the generator suspended with the lock
+  held and the transaction open (``loading``). A fresh load's failed swap that keeps the
+  old store hands its maintenance backlog back on every path, not only "WAL busy"
+  (``_swap_in``); the load's handler puts the old writer back before any point a throw can
+  land at (``_staged_load``); and the redo pattern no longer keeps the exception in a cycle
+  with its own frame (below).
+
   Lock order, unchanged: ``_lock`` -> ``_maint_lock`` (``_stop_maintenance``, from
   ``close`` and a fresh load's swap); ``_lock`` -> a scan lock (``_drain_released`` and a
   scan's error path into ``_release``, ``_close_readers``); ``maintain`` takes
@@ -196,7 +207,7 @@ import time
 import weakref
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import Any
 
@@ -417,7 +428,20 @@ class _StoreLock(MaskedLock):
 #             continue
 #         break
 #     if landed is not None:
-#         raise landed
+#         try:
+#             raise landed
+#         finally:
+#             landed = None      # no cycle: this frame is in ``landed``'s traceback
+#
+# Without the last ``finally`` the local held the exception whose traceback holds this frame,
+# a cycle: once the caller dropped the exception, the frames below stayed alive until a
+# collection, and with them any writer cursor a frame's local held in a statement not run to
+# its end, so a ``DROP TABLE`` (a flush's reap) failed with "database table is locked" (VNODE-660
+# final follow-ups, Elder's decision 4, 2026-12-24). Two cases stay, recorded with their
+# owners in the gap entry named below: a throw deferred in a masked section is raised by the
+# registry's ``_MaskedSection.__exit__`` from a local of its own frame, the same cycle (the
+# registry's, lane S8); and a caller that keeps the exception (a registry ``Thread`` keeps its
+# body's for ``wait_thread``) keeps those frames alive whatever this does (accepted).
 #
 # One registry throws at most once to a thread. ``_OSThread.cancel_thread`` throws one
 # ``AsyncCancelled`` (``_cancel_requested``, vibe/core/resource_registry.py:940-946), and
@@ -437,7 +461,13 @@ class _StoreLock(MaskedLock):
 # attribute stores and C calls that never wait (``ROLLBACK``, a close, an unlink). What is
 # left needs a first throw before the mask holds (in ``MaskedLock.masked()`` itself), then
 # a second at the ``continue``. The writer's reopen in ``_swap_in`` stays unmasked, because
-# it can wait in SQLite's busy handler. Both are accepted and recorded (the gap entry
+# it can wait in SQLite's busy handler. Measured by the two-throw sweep
+# (``test_state_store_masked_locks``): 95 such cases in a flush, 35 in a build, 35 in an in-place
+# load, each leaving the write transaction open or only the caches ahead; 250 in a fresh
+# load, 215 leaving the staging file and 35 the writer closed after the rename. A fresh
+# load's handler puts the old writer back first, with plain attribute stores
+# (``_staged_load``), so none leaves the writer on the staging file (65 did before the
+# final follow-ups, Elder's decision 3, 2026-12-24). Both are accepted and recorded (the gap entry
 # "the ledger store's rollback cleanup cannot run masked from the moment a throw lands",
 # docs/specs/gaps/storage.md): Python cannot run a handler masked, as GHC runs ``catch``
 # handlers, and the worst they leave is what a crash at that point leaves, as long as
@@ -1116,7 +1146,10 @@ class StateStore:
                     continue
                 break
             if landed is not None:
-                raise landed
+                try:
+                    raise landed
+                finally:
+                    landed = None  # no cycle through this frame (the redo pattern)
 
     def _restore_held(self, slock: _StoreLock | None, keep_scan: int, keep: int) -> None:
         self._lock.release_to(keep)
@@ -1176,57 +1209,67 @@ class StateStore:
 
     # -- loading (snapshot decode) -------------------------------------------------------
 
-    @contextmanager
-    def loading(
+    def loading[T](
         self,
+        body: Callable[[], T],
         *,
         fresh: bool,
         position: Callable[[], int] | None = None,
         consumed: Callable[[int], None] | None = None,
-    ) -> Iterator[None]:
-        """A snapshot load, atomic: it replaces the store only if the block completes.
+    ) -> T:
+        """Run ``body()`` as a snapshot load, atomic: it replaces the store only if ``body`` returns.
 
-        ``fresh``: the whole state is loaded into an empty store, written to the staging
-        file and swapped in at the end (see the module docstring); the label is cleared.
-        Otherwise (one table or one owner's set replaced in place) it is one transaction
-        on the store. Nested ``loading`` blocks join the outer load. Any failure leaves
-        the store as it was; every view made before the load is invalidated either way.
+        Returns what ``body`` returns. ``fresh``: the whole state is loaded into an empty
+        store, written to the staging file and swapped in at the end (see the module
+        docstring); the label is cleared. Otherwise (one table or one owner's set replaced in
+        place) it is one transaction on the store. A ``loading`` inside ``body`` joins the
+        outer load. Any failure leaves the store as it was; every view made before the load
+        is invalidated either way.
 
         Input progress (a fresh load only): ``position`` (the decoder's ``offset``, given
-        by the streaming decoders for their block) is read after every batch written to
+        by the streaming decoders for their body) is read after every batch written to
         the staging file and passed to ``consumed`` (given by whoever owns the input,
         ``load.release_behind``: it drops the snapshot's pages the decoder has passed).
-        Both hold for their block only.
+        Both hold for their body only.
+
+        The body is a function, not a ``with`` block (m7.8.16b part b, Elder's decision 1,
+        2026-12-24): Haskell's shape, a ``bracket`` whose body is a continuation
+        (``withStateRef``, LedgerDB/V2.hs:623-633, and ``withForkerByRollback``,
+        V2.hs:693-697, at 88ae3dbc). As a ``@contextmanager`` the load held ``_lock`` and its
+        transaction across a ``yield``, and contextlib's ``__enter__``/``__exit__`` are Python
+        frames a throw can land in before the generator is resumed: the generator then stayed
+        suspended with the lock held (by a thread that may have ended) and the transaction
+        open until it was collected. Now ``with self._lock:`` takes the lock (its release is
+        the lock's C ``__exit__``) and every frame between it and the rollback handler is the
+        store's own and on the stack, so a throw anywhere unwinds through the handler.
         """
         with self._lock:
             self._check_open()
             joined = self._in_load > 0
             saved = self._position, self._consumed
-            if position is not None:
-                self._position = position
-            if consumed is not None:
-                self._consumed = consumed
             try:
+                if position is not None:
+                    self._position = position
+                if consumed is not None:
+                    self._consumed = consumed
                 if joined:
                     self._in_load += 1
                     try:
-                        yield
+                        result = body()
                     finally:
                         self._in_load -= 1
                 elif fresh:
-                    with self._staged_load():
-                        yield
+                    result = self._staged_load(body)
                 else:
-                    with self._in_place_load():
-                        yield
+                    result = self._in_place_load(body)
             finally:
                 self._position, self._consumed = saved
         if not joined and not fresh:
             self.checkpoint()
+        return result
 
-    @contextmanager
-    def _in_place_load(self) -> Iterator[None]:
-        """One table or one owner's set replaced in one transaction on the store.
+    def _in_place_load[T](self, body: Callable[[], T]) -> T:
+        """One table or one owner's set replaced in one transaction on the store (under ``_lock``).
 
         Follow-up 1 (Elder, 2026-12-24): the ``COMMIT`` is inside the ``try`` too (in the
         ``else`` a failed one left the transaction open), and the rollback is redone if an
@@ -1240,7 +1283,7 @@ class StateStore:
             # later flush raised "flush during a load"
             self._db.execute("BEGIN IMMEDIATE")
             self._invalidate()
-            yield
+            result = body()
             self._db.execute("COMMIT")
         except BaseException:
             landed: BaseException | None = None  # the redo pattern (top of the module)
@@ -1259,14 +1302,17 @@ class StateStore:
                     continue
                 break
             if landed is not None:
-                raise landed
+                try:
+                    raise landed
+                finally:
+                    landed = None  # no cycle through this frame (the redo pattern)
             raise
         finally:
             self._in_load = 0
+        return result
 
-    @contextmanager
-    def _staged_load(self) -> Iterator[None]:
-        """A fresh load into the staging file, swapped in only if the block completes.
+    def _staged_load[T](self, body: Callable[[], T]) -> T:
+        """A fresh load into the staging file, swapped in only if ``body`` returns (under ``_lock``).
 
         Follow-up 1 (Elder, 2026-12-24): one handler covers the load and the swap, redone if
         an asynchronous exception lands in it (the redo pattern). Unless the file was
@@ -1276,6 +1322,14 @@ class StateStore:
         The swap moves the generation to the new file in the same masked section as the
         rename (``_swap_in``), so "renamed" is exactly ``self._file_gen == new_gen`` once the
         generation is back on the old file (``swapping``).
+
+        Elder's decision 3 (2026-12-24): the handler's first statement puts the old writer
+        and its generation back, with plain attribute stores, before any point a throw can
+        land at (a C call's return, a function's start, a backward jump), so even a cleanup
+        that two throws cut short (the residual, the module comment above ``_Wake``) leaves
+        the writer on the store's file. On 78db443d that store was in the masked cleanup, and
+        65 of the 250 residual cases of the fresh-load sweep left the writer on the staging
+        connection, its reads disagreeing with every reader's.
         """
         stage = self._staging_path
         _remove_db_files(stage)
@@ -1293,7 +1347,7 @@ class StateStore:
             self._file_gen, self._next_file_gen = new_gen, new_gen + 1
             self._in_load = 1
             self._invalidate()
-            yield
+            result = body()
             # every group this load built is part of the loaded state: the anchor's
             gids = [r[0] for r in sdb.execute("SELECT gid FROM frozen_groups ORDER BY gid")]
             self._set_anchor_groups(gids)
@@ -1303,13 +1357,15 @@ class StateStore:
             swapping = True
             self._swap_in(sdb, stage, new_gen)
         except BaseException:
+            # decision 3: the old writer back first, with no point before it (once swapping,
+            # ``_swap_in`` keeps the writer)
+            if not swapping:
+                self._db, self._file_gen = live, live_gen
             if not (swapping and self._file_gen == new_gen):  # not renamed: the old store
                 landed: BaseException | None = None  # the redo pattern (top of the module)
                 while True:
                     try:
                         with self._lock.masked():  # a ``bracket`` release (the redo pattern)
-                            if not swapping:  # once swapping, ``_swap_in`` keeps the writer
-                                self._db, self._file_gen = live, live_gen
                             self._forget_pool_names()
                             if sdb is not None:
                                 sdb.close()
@@ -1323,11 +1379,15 @@ class StateStore:
                         continue
                     break
                 if landed is not None:
-                    raise landed
+                    try:
+                        raise landed
+                    finally:
+                        landed = None  # no cycle through this frame (the redo pattern)
             raise
         finally:
             self._in_load = 0
             self._staging = False
+        return result
 
     def _swap_in(self, sdb: sqlite3.Connection, stage: Path, new_gen: int) -> None:
         """Make the complete staging file the store: fsync, rename, fsync the directory.
@@ -1346,22 +1406,28 @@ class StateStore:
         call's return) made the caller clean up a store that had been swapped, or left the
         closed writer in place. The writer's reopen is redone if a throw lands in it (the
         redo pattern): skipped, every later call failed on a closed connection.
+
+        Elder's decision 2 (2026-12-24): every failure that keeps the old store hands its
+        pending backlog back to maintenance (``_begin_maintenance``), in the ``finally``
+        after the reopen. On 78db443d only "WAL busy" did; a throw or an error between
+        ``_stop_maintenance`` and the busy check, or an ``OSError`` at the directory fsync
+        before the rename, kept the old store with its backlog dropped (no step would fold it
+        or drop its pages). ``pending`` is read before the stop, which clears it.
         """
-        sdb.execute("PRAGMA journal_mode=WAL")  # the store's mode, kept in the header
-        sdb.close()
-        for suffix in _SIDE_FILES:
-            Path(f"{stage}{suffix}").unlink(missing_ok=True)
-        _fsync_path(stage)
-        _drop_cached(stage)
-        # the old file's pending maintenance goes with it: its WAL is folded back below
-        pending = self._stop_maintenance()
-        self._close_readers()
+        pending = self._maint_pending
         live, closed = self._db, False
         try:
+            sdb.execute("PRAGMA journal_mode=WAL")  # the store's mode, kept in the header
+            sdb.close()
+            for suffix in _SIDE_FILES:
+                Path(f"{stage}{suffix}").unlink(missing_ok=True)
+            _fsync_path(stage)
+            _drop_cached(stage)
+            # the old file's pending maintenance goes with it: its WAL is folded back below
+            self._stop_maintenance()
+            self._close_readers()
             busy = live.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
             if busy:  # a reader outside this store pins the WAL: keep the old store
-                if pending:
-                    self._begin_maintenance()
                 raise RuntimeError(f"{self._path}: WAL busy, the load was not swapped in")
             with self._lock.masked():
                 live.close()
@@ -1391,6 +1457,12 @@ class StateStore:
                 try:
                     if closed and self._db is live:
                         self._db = _connect(self._path, _PAGE_CACHE_KIB)
+                    # decision 2: the old store kept and its backlog stopped: hand it back
+                    # (idempotent: once handed back it is pending)
+                    if pending and self._file_gen != new_gen and not self._maint_pending:
+                        with self._lock.masked():
+                            if not self._maint_pending:
+                                self._begin_maintenance()
                 except Exception:
                     if landed is None:
                         raise
@@ -1399,7 +1471,10 @@ class StateStore:
                     continue
                 break
             if landed is not None:
-                raise landed
+                try:
+                    raise landed
+                finally:
+                    landed = None  # no cycle through this frame (the redo pattern)
 
     def _invalidate(self) -> None:
         self._epoch += 1
@@ -1414,22 +1489,28 @@ class StateStore:
         cols = len(table.columns)
         to_row = table.to_row
         sql = f"INSERT OR REPLACE INTO {table.name} VALUES (?{', ?' * cols})"
-        with self.loading(fresh=False):
+
+        def load() -> int:
             self._db.execute(f"DELETE FROM {table.name}")
             self._insert_rows(sql, ((kb, *to_row(v)) for kb, v in entries))
             if table.nested is not None:
                 self._owners.pop(table.nested.name, None)
             return self.count_rows(table, b"")
 
+        return self.loading(load, fresh=False)
+
     def load_set(self, table: SetTable, owner: bytes, members: Iterable[bytes]) -> int:
         """Replace ``owner``'s rows of ``table`` with ``members``; return the number kept."""
-        with self.loading(fresh=False):
+
+        def load() -> int:
             self._db.execute(f"DELETE FROM {table.name} WHERE owner = ?", (owner,))
             n = self._insert_rows(
                 f"INSERT OR IGNORE INTO {table.name} VALUES (?, ?)", ((owner, m) for m in members)
             )
             self._owners.pop(table.name, None)
             return n if n >= 0 else self.count_rows(table, owner)
+
+        return self.loading(load, fresh=False)
 
     def _insert_rows(self, sql: str, rows: Iterable[tuple[Any, ...]]) -> int:
         """``executemany``; in a fresh load, committed every ``LOAD_CHUNK_ROWS`` rows.
@@ -1561,7 +1642,10 @@ class StateStore:
                             continue
                         break
                     if landed is not None:
-                        raise landed
+                        try:
+                            raise landed
+                        finally:
+                            landed = None  # no cycle through this frame (the redo pattern)
                 raise
             # The boundary's WAL backlog is folded here only when no maintenance driver will
             # (none attached, or the WAL grew past ``MAINTENANCE_WAL_GROWTH``: ``_tip_fold``);
@@ -1785,35 +1869,69 @@ class StateStore:
         with self._lock:
             return [r[0] for r in self._db.execute("SELECT name FROM dead_tables ORDER BY name")]
 
-    @contextmanager
-    def bulk_section(self) -> Iterator[None]:
-        """Defer ``_release_bulk_pages`` to the end of a run of bulk builds.
+    def bulk_section[T](self, body: Callable[[], T]) -> T:
+        """Run ``body()`` with ``_release_bulk_pages`` deferred to its end; return its result.
 
         The epoch boundary builds the new mark and the DRep pulser's copies back to
         back; the second reads the pages (accounts, instant stake) the first had cached,
-        so the WAL checkpoint and the page-cache drop happen once, at the end.
+        so the WAL checkpoint and the page-cache drop happen once, at the end. ``body``
+        runs without ``_lock`` (its builds take it).
+
+        A function, not a ``@contextmanager`` (Elder's decision 1, 2026-12-24; ``loading``):
+        a throw in contextlib's frames left the generator suspended and the count raised,
+        so no later build released its pages. The count is lowered in the redo pattern,
+        masked, so a throw landing as the body ends cannot skip it.
         """
-        with self._lock:
-            self._defer_release += 1
+        entered = False
         try:
-            yield
-        finally:
             with self._lock:
-                self._defer_release -= 1
+                self._defer_release += 1
+                entered = True
+            return body()
+        finally:
+            landed: BaseException | None = None  # the redo pattern (top of the module)
+            while True:
+                try:
+                    with self._lock.masked():
+                        if entered:
+                            self._defer_release -= 1
+                            entered = False
+                except Exception:
+                    if landed is None:
+                        raise
+                except BaseException as e:
+                    landed = e
+                    continue
+                break
+            if landed is not None:
+                try:
+                    raise landed
+                finally:
+                    landed = None  # no cycle through this frame (the redo pattern)
+            with self._lock:
                 if self._defer_release == 0 and self._release_pending:
                     self._release_pending = False
                     self._release_bulk_pages()
 
-    @contextmanager
-    def building(
-        self, kind: str, ddl: Mapping[str, str], *, release: bool = True
-    ) -> Iterator[Any]:
-        """Create one frozen group's tables and yield its handle while they are filled.
+    def building[T](
+        self,
+        kind: str,
+        ddl: Mapping[str, str],
+        body: Callable[[Any], T],
+        *,
+        release: bool = True,
+    ) -> T:
+        """Create one frozen group's tables and run ``body(group)`` to fill them; its result.
 
         ``ddl``: table name suffix -> column definitions (``g<gid>_<suffix>``). One
         transaction (or the enclosing load's): a failure leaves no trace of the group.
         ``release``: afterwards, checkpoint the WAL and drop the file's cached pages
         (``_release_bulk_pages``); a caller that reads the new rows next does it later.
+        A caller that needs the group afterwards returns it from ``body``.
+
+        A function, not a ``@contextmanager`` (Elder's decision 1, 2026-12-24; ``loading``):
+        a throw as contextlib's ``__enter__`` returned from the generator left ``_lock`` held
+        and the build's transaction open (point 6 of the contextlib sweep on 25f0225d).
         """
         from vibe.cardano.ledger.state_store.snapshots import FrozenGroup
 
@@ -1848,7 +1966,7 @@ class StateStore:
                     (gid, kind, " ".join(names.values())),
                 )
                 g = FrozenGroup(self, gid, kind, self._file_gen, names)
-                yield g
+                result = body(g)
                 with self._lock.masked():
                     if own:
                         self._db.execute("COMMIT")
@@ -1873,10 +1991,14 @@ class StateStore:
                             continue
                         break
                     if landed is not None:
-                        raise landed
+                        try:
+                            raise landed
+                        finally:
+                            landed = None  # no cycle through this frame (the redo pattern)
                 raise
             if own and release:
                 self._release_bulk_pages()
+        return result
 
     def _release_bulk_pages(self) -> None:
         """After a bulk transaction (a group built or dropped): checkpoint the WAL into the
@@ -2319,7 +2441,10 @@ class StateStore:
                     continue
                 break
             if landed is not None:
-                raise landed from None
+                try:
+                    raise landed from None
+                finally:
+                    landed = None  # no cycle through this frame (the redo pattern)
             raise
 
     def _unwind_step(self) -> None:
@@ -2485,7 +2610,10 @@ class StateStore:
                     continue
                 break
             if landed is not None:
-                raise landed
+                try:
+                    raise landed
+                finally:
+                    landed = None  # no cycle through this frame (the redo pattern)
 
     def _maintenance_runs(self, stop: threading.Event | None) -> bool:
         return not self._closed and not self._maint_stopped and (stop is None or not stop.is_set())

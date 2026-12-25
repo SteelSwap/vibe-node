@@ -380,8 +380,7 @@ def dec_new_epoch_state(d: D, era: EraCodec, store: Any = None) -> NewEpochState
     """
     ix = Interns(store)
     if store is not None:
-        with store.loading(fresh=True):
-            return _dec_new_epoch_state(d, era, ix)
+        return store.loading(lambda: _dec_new_epoch_state(d, era, ix), fresh=True)
     return _dec_new_epoch_state(d, era, ix)
 
 
@@ -449,10 +448,12 @@ def decode_new_epoch_state(
         return decode_full(
             era.version, "NewEpochState", lambda d: dec_new_epoch_state(d, era), data
         )
-    with store.loading(fresh=True):
-        return decode_full(
+    return store.loading(
+        lambda: decode_full(
             era.version, "NewEpochState", lambda d: dec_new_epoch_state(d, era, store), data
-        )
+        ),
+        fresh=True,
+    )
 
 
 def encode_new_epoch_state(
