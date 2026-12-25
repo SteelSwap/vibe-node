@@ -592,6 +592,7 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
             logger.warning("Mithril bootstrap failed: %s", exc)
 
     tip = await chain_db.get_tip()
+    _db_empty = tip is None
     # Ledger restore
     snapshot_dir = db_path / "ledger-snapshots"
     if snapshot_dir.exists():
@@ -926,14 +927,21 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
 
     # The ledger view's source (M7.3.11b): the Mithril snapshot's ExtLedgerState,
     # whose nesPd is the exact leader-check stake (getLedgerView). An empty DB
-    # with no snapshot holds no ledger state here, so the forge loop traces
-    # TraceNoLedgerView, until M7.3.16 feeds the genesis ExtLedgerState.
+    # with no snapshot starts from ``pInfoInitLedger`` (M7.3.16): the genesis
+    # ExtLedgerState ``protocolInfoCardano`` built at start-up, which the
+    # LedgerDB starts from on an empty database (``initialize`` falling back to
+    # ``initFromGenesis``, LedgerDB/API.hs:532-658; that path is plan module 6.4's).
+    # Its nesPd is the genesis staking, so the node leads from slot 0 as the
+    # Haskell nodes do.
     if _mithril_ext_ledger_state is not None and config.cardano_protocol_params is not None:
         from vibe.cardano.consensus.hardfork.cardano.node import cardano_ledger_config
 
         node_kernel.set_ext_ledger_state(
             cardano_ledger_config(config.cardano_protocol_params), _mithril_ext_ledger_state
         )
+    elif _db_empty and config.protocol_info is not None:
+        pinfo = config.protocol_info
+        node_kernel.set_ext_ledger_state(pinfo.pinfo_config.ledger, pinfo.pinfo_init_ledger)
     _final_params = (
         _mithril_protocol_params if _mithril_protocol_params else config.protocol_params
     )

@@ -6,20 +6,25 @@ previous, the genesis delegations, ``maxLovelaceSupply`` minus the UTxO in
 the reserves, and the redeem (AVVM) outputs stashed for the Shelley/Allegra
 boundary.
 
-vibe holds no Byron ledger or Byron address type (DEFER-LOW, plan module
-4.27), so only an empty Byron UTxO is translated: a Byron genesis with
-neither non-AVVM nor AVVM balances. A non-empty Byron UTxO raises
-:class:`ByronUTxONotTranslated` (gap "the Byron to Shelley translation
-handles only an empty Byron UTxO and an empty AVVM stash",
-docs/specs/gaps/consensus.md).
+The Byron UTxO translated is the genesis one (``genesisUtxo``,
+:mod:`vibe.cardano.ledger.eras.byron.chain.genesis_utxo`, plan module 3.16):
+the only Byron UTxO vibe builds, since the Byron ledger rules are DEFER-LOW
+(plan module 4.27). Each output keeps its ``TxIn`` bytes and becomes a
+Shelley ``TxOutCompact`` with the bootstrap address bytes; zero outputs are
+dropped. Redeem (AVVM) outputs are stashed; the Shelley/Allegra translation
+of a non-empty stash still raises :class:`ByronUTxONotTranslated` (gap "the
+Byron to Shelley translation handles the genesis UTxO but not AVVM
+balances", docs/specs/gaps/consensus.md).
 
 Haskell: ``Cardano.Ledger.Shelley.API.ByronTranslation``
 (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/API/ByronTranslation.hs):
-``translateToShelleyLedgerState``, ``translateToShelleyLedgerStateFromUtxo``;
+``translateUTxOByronToShelley`` (:43-90), ``translateToShelleyLedgerState``,
+``translateToShelleyLedgerStateFromUtxo``;
 ``FromByronTranslationContext`` and ``toFromByronTranslationContext``
 (.../Shelley/API/Types.hs, Genesis.hs).
 
-Created by plan module 3.15 (m7.3.15-hfc-era-translations).
+Created by plan module 3.15 (m7.3.15-hfc-era-translations); the non-empty UTxO
+by plan module 3.16 (m7.3.16-cardano-initial-state).
 """
 
 from __future__ import annotations
@@ -60,6 +65,7 @@ __all__ = [
     "shelley_pparams_from_genesis",
     "to_from_byron_translation_context",
     "translate_to_shelley_ledger_state_from_utxo",
+    "translate_utxo_byron_to_shelley",
 ]
 
 BYRON_OWNER = "m7.4.27-byron-ledger-pbft"
@@ -124,23 +130,62 @@ def to_from_byron_translation_context(sg: Any) -> FromByronTranslationContext:
     )
 
 
+def translate_utxo_byron_to_shelley(utxo_byron: Mapping[Any, Any]) -> UTxO:
+    """``translateUTxOByronToShelley``: the Byron UTxO as a Shelley one.
+
+    ``utxo_byron`` maps a Byron ``TxIn`` (``tx_id``, ``index``) to a Byron
+    ``CompactTxOut`` (the serialized address and the lovelace). The ``TxId``
+    bytes carry over (both are Blake2b-256, ``translateTxIdByronToShelley``),
+    the output becomes ``TxOutCompact (fromBoostrapCompactAddress addr)
+    (CompactCoin lovelace)``, and an output of zero lovelace is dropped
+    ("In some testnets there are a few TxOuts with zero values").
+
+    Haskell: ``translateUTxOByronToShelley`` (ByronTranslation.hs:43-90).
+    """
+    from vibe.cardano.core_types import TxIn
+    from vibe.cardano.ledger.core.tx_out import TxOutEra, mk_tx_out
+
+    entries: dict[Any, Any] = {}
+    for txin, txout in utxo_byron.items():
+        if txout.lovelace == 0:
+            continue
+        shelley_in = TxIn(txin.tx_id, txin.index)  # type: ignore[arg-type]
+        entries[shelley_in] = mk_tx_out(txout.address, txout.lovelace, era=TxOutEra.SHELLEY)
+    return UTxO(MappingProxyType(entries))
+
+
+def _bootstrap_redeemers(utxo: UTxO) -> UTxO:
+    """``Map.filter (maybe False isBootstrapRedeemer . view bootAddrTxOutF)``.
+
+    Every translated output holds a bootstrap address; a redeem one (``ATRedeem``)
+    is stashed for the Shelley/Allegra boundary.
+    """
+    from vibe.cardano.ledger.eras.byron.chain.genesis_utxo import is_redeem_address
+
+    kept = {k: v for k, v in utxo.un_utxo.items() if is_redeem_address(v.compact_addr())}
+    return UTxO(MappingProxyType(kept))
+
+
 def translate_to_shelley_ledger_state_from_utxo(
     ctx: FromByronTranslationContext, epoch_no: int, utxo_byron: Mapping[Any, Any]
 ) -> NewEpochState:
-    """``translateToShelleyLedgerStateFromUtxo`` for an empty Byron UTxO.
+    """``translateToShelleyLedgerStateFromUtxo``.
 
     ``nesEL = epochNo``; no blocks made; ``nesRu = SNothing``; ``nesPd = def``;
-    reserves ``maxLovelaceSupply - sumCoinUTxO utxo``, treasury 0;
-    ``emptySnapShots``; ``NonMyopic def``; the gov state ``emptyGovState``
-    with the genesis parameters as current and previous; ``utxosInstantStake
-    = mempty``; ``DState`` of the genesis delegations; ``mkShelleyCertState
-    def dState``; the stashed AVVM addresses are the redeem outputs of the
-    (empty) UTxO.
+    the UTxO is :func:`translate_utxo_byron_to_shelley`; reserves
+    ``maxLovelaceSupply - sumCoinUTxO utxo``, treasury 0; ``emptySnapShots``;
+    ``NonMyopic def``; the gov state ``emptyGovState`` with the genesis
+    parameters as current and previous; ``utxosInstantStake = mempty`` (a
+    bootstrap address has no stake anyway); ``DState`` of the genesis
+    delegations; ``mkShelleyCertState def dState``; the stashed AVVM addresses
+    are the redeem outputs of the translated UTxO.
+
+    ``utxo_byron`` that is not a mapping of Byron outputs (an AVVM genesis
+    vibe cannot build, ``UnbuiltGenesisUTxO``) raises on first read, as
+    Haskell's lazy ``genesisUtxo`` would only be forced here.
     """
-    if utxo_byron:
-        raise ByronUTxONotTranslated("translateUTxOByronToShelley of a non-empty Byron UTxO")
     empty: Mapping[Any, Any] = MappingProxyType({})
-    utxo = UTxO(empty)
+    utxo = translate_utxo_byron_to_shelley(utxo_byron)
     pp = ctx.fbtc_protocol_params
     gov = ShelleyGovState(empty, empty, pp, pp, _no_update())
     d_state = DState(
@@ -149,7 +194,10 @@ def translate_to_shelley_ledger_state_from_utxo(
         ds_gen_delegs=GenDelegs(MappingProxyType(dict(ctx.fbtc_gen_delegs))),
         ds_i_rewards=InstantaneousRewards(empty, empty, DeltaCoin(0), DeltaCoin(0)),
     )
-    reserves = Coin(ctx.fbtc_max_lovelace_supply)  # minus sumCoinUTxO of the empty UTxO
+    from vibe.cardano.ledger.core.state.utxo import sum_coin_utxo
+
+    # ``word64ToCoin maxLovelaceSupply <-> sumCoinUTxO utxoShelley`` (Integer, no wrap).
+    reserves = Coin(ctx.fbtc_max_lovelace_supply - sum_coin_utxo(utxo).un_coin)
     return NewEpochState(
         nes_el=epoch_no,
         nes_bprev=BlocksMade(),
@@ -176,7 +224,7 @@ def translate_to_shelley_ledger_state_from_utxo(
         nes_ru=None,
         # def :: PoolDistr = PoolDistr mempty (knownNonZeroCoin @1).
         nes_pd=PoolDistr(empty, unsafe_non_zero(Coin(1))),
-        stashed_avvm_addresses=utxo,
+        stashed_avvm_addresses=_bootstrap_redeemers(utxo),
     )
 
 

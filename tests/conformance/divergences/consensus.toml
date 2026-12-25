@@ -103,20 +103,6 @@ raises = ["AssertionError"]
 note = "canonical-json syntax error text: Parsec's positions and expectations are not ported (gap 'Byron genesis: canonical-JSON parse error messages')"
 
 [[divergence]]
-test_id = "tests/conformance/test_genesis_oracle_goldens.py::test_startup_matches_haskell[env/shelley_initialfunds_neg_coin]"
-finding = "VNODE-510"
-owner_branch = "m7.3.16-cardano-initial-state"
-raises = ["AssertionError"]
-note = "vibe's start-up does not build the initial ledger state yet (protocol_info_cardano, m7.3.16): Haskell's mkBasicTxOut refuses a negative Coin there ('Illegal value in TxOut'); m7.4.18's register_initial_funds refuses it too, once start-up calls it (gap 'Genesis files: initialFunds coins are checked only at injection')"
-
-[[divergence]]
-test_id = "tests/conformance/test_genesis_oracle_goldens.py::test_startup_matches_haskell[leg/shelley_initialfunds_neg_coin]"
-finding = "VNODE-510"
-owner_branch = "m7.3.16-cardano-initial-state"
-raises = ["AssertionError"]
-note = "vibe's start-up does not build the initial ledger state yet (protocol_info_cardano, m7.3.16): Haskell's mkBasicTxOut refuses a negative Coin there ('Illegal value in TxOut'); m7.4.18's register_initial_funds refuses it too, once start-up calls it (gap 'Genesis files: initialFunds coins are checked only at injection')"
-
-[[divergence]]
 test_id = "tests/conformance/test_genesis_oracle_goldens.py::test_startup_matches_haskell[env/byron_avvm_bad]"
 finding = "VNODE-510"
 owner_branch = "m7.4.27-byron-ledger-pbft"
