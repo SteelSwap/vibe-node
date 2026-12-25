@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -102,6 +103,18 @@ def test_chain_json_lists_the_immutable_db(chain: list[ChainBlock]) -> None:
     assert len(chain) == 109
     for s in listed["snapshots"]:
         assert (CHAIN / "snapshot" / s["snapshot"] / "state").is_file()
+
+
+def test_read_immutable_refuses_a_changed_chunk(tmp_path: Path) -> None:
+    """A chunk whose bytes changed fails its secondary-index CRC before any verdict is read."""
+    imm = tmp_path / "immutable"
+    shutil.copytree(CHAIN / "immutable", imm)
+    chunk = imm / "00001.chunk"
+    raw = bytearray(chunk.read_bytes())
+    raw[len(raw) // 2] ^= 0x01
+    chunk.write_bytes(bytes(raw))
+    with pytest.raises(ValueError, match="00001.chunk entry .*: CRC mismatch"):
+        read_immutable(imm)
 
 
 def test_every_case_rebuilds_its_block(
