@@ -421,6 +421,33 @@ def test_query_committee_members_state_filters() -> None:
     assert set(unrec.cs_committee) == {script(3)}
 
 
+def test_query_committee_members_state_runs_ratify_only_when_haskell_does() -> None:
+    """``nextComMembers`` is a lazy binding (Query.hs:319): Haskell finishes the pulser (runs
+    RATIFY) only if a member is built or the ``Unrecognized`` branch asks for its keys.
+
+    With a still-pulsing pulser that cannot finish here (RATIFY is m7.4.17's), an
+    ``Active``-only query of a state with no current committee member answers without
+    finishing it, as in Haskell; one with a member has to finish it.
+    """
+
+    class Unfinishable:
+        def __getattr__(self, name: str) -> Any:
+            raise NotImplementedError("m7.4.17-ratify-enact")
+
+    pulsing = with_gov(
+        dataclasses.replace(def_nes(), nes_el=10),
+        cgs_drep_pulsing_state=DRPulsing(Unfinishable()),  # type: ignore[arg-type]
+    )
+    active = {sq.MemberStatus.ACTIVE}
+    empty = sq.query_committee_members_state(NONE, NONE, active, pulsing)
+    assert empty.cs_committee == {} and empty.cs_epoch_no == 10
+    with_member = with_gov(pulsing, cgs_committee=Committee({key(1): 20}, unit(1, 2)))
+    with pytest.raises(NotImplementedError, match="m7.4.17"):
+        sq.query_committee_members_state(NONE, NONE, active, with_member)
+    with pytest.raises(NotImplementedError, match="m7.4.17"):
+        sq.query_committee_members_state(NONE, NONE, NONE, pulsing)
+
+
 def test_query_spo_stake_distr() -> None:
     """``querySPOStakeDistrExamples`` (E:232-240): the finished pulser's ``psPoolDistr``."""
     distr = {
@@ -732,6 +759,46 @@ def test_query_registered_drep_stake_distr() -> None:
         sq.query_registered_drep_stake_distr(nes, NONE),
     ]
     assert_golden("queryRegisteredDRepStakeDistr", results, q.enc_registered_drep_stake_distr)
+
+
+def test_query_registered_drep_stake_distr_adds_proposal_deposits() -> None:
+    """``stakeAndDeposits`` (Query.hs:283-285): a delegator's instant stake ``<>`` the
+    deposits of the proposals returning to it, either alone, or 0 with neither.
+
+    No golden has proposals (the Haskell example state has none) and the Haskell vectors
+    cannot hold any until m7.1.4, so this pins the deposit side by hand: K0 is the return
+    account of two example proposals (1,000 ADA each) and has instant stake, K10 has only
+    stake, K12 has neither.
+    """
+    from vibe.cardano.ledger.eras.conway.governance.proposals import empty_proposals
+
+    props = example_proposals()
+    one, two = props[0], props[2]
+    assert one.gas_proposal_procedure.return_addr.account_id.credential == key(0)
+    proposals = dataclasses.replace(empty_proposals(), p_props={one.gas_id: one, two.gas_id: two})
+    nes = with_vstate(
+        def_nes(),
+        vs_dreps={
+            key(1): DRepState(5, None, CompactCoin(0), frozenset({key(0), key(10)})),
+            script(2): DRepState(5, None, CompactCoin(0), frozenset({key(12)})),
+        },
+    )
+    nes = with_utxo_state(
+        nes,
+        utxos_instant_stake=ConwayInstantStake(
+            {key(0): CompactCoin(7), key(10): CompactCoin(600_000_000)}
+        ),
+    )
+    nes = with_gov(nes, cgs_proposals=proposals)
+    assert sq.query_registered_drep_stake_distr(nes, NONE) == {
+        key(1): Coin(7 + 2 * 1_000_000_000 + 600_000_000),
+        script(2): Coin(0),
+    }
+    # Only the deposits: a delegator with no instant stake still counts its deposits.
+    no_stake = with_utxo_state(nes, utxos_instant_stake=ConwayInstantStake({}))
+    assert sq.query_registered_drep_stake_distr(no_stake, {key(1)}) == {
+        key(1): Coin(2 * 1_000_000_000)
+    }
 
 
 def _pool_parameters_examples() -> dict[KeyHash, Any]:

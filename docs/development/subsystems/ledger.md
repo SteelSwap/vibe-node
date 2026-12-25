@@ -3010,13 +3010,48 @@ Conway cases now decode and re-encode. The rest wait for the M7.1.4 credential d
 (`queryProposals`). The Dijkstra cases stay with the upgrade track. The non-myopic
 result codec matches consensus's `Result_Conway_NonMyopicMemberRewards` golden.
 
+**Haskell vectors (adversarial review).** The goldens fix one or two example states per
+query, and a mutation run showed that they leave the boundaries unchecked: the PV 11
+selection of `queryStakeSnapshots` and its `Word64` sum, `updateDormantDRepExpiry` at
+`expiry + dormant == epoch`, the `Expired` boundary, the non-myopic pledge check, the
+ranking's likelihood filter, and the proposal deposits of the registered-DRep stake all
+survived as mutants. `query-vectors` (infra/ledger-oracle/README.md, "State-query
+vectors") now runs Haskell's own query functions, the 11.2.4 build, on 67 states that
+vibe builds and encodes: 7 aimed at those boundaries, 30 random, and 30 with delegating
+pools for `getNonMyopicMemberRewards`. That is 1,392 queries over 19 functions and 163
+`percentile'` likelihoods. `tests/ledger/api/test_query_vectors.py` requires every
+answer byte for byte. The registered-DRep proposal deposits have a hand test, because no
+state with proposals can be encoded before M7.1.4.
+
+The review found and fixed:
+
+| Hole | Haskell | Fix |
+|---|---|---|
+| `percentile'` of an empty likelihood raised `ValueError` | 1.0: `normalize` is an `fmap` over the empty sequence, so `maximum` is never evaluated (vector) | `normalize_histogram` returns `()` |
+| `normalizeLikelihood` (M7.4.14) of an empty likelihood raised `ValueError` | empty, for the same reason; no live caller | `normalize_likelihood` returns `()` |
+| The parameter queries crashed with `AttributeError` on a state decoded from a snapshot (`UndecodedGovState`) | `curPParamsEpochStateL` / `futurePParamsEpochStateL` | `queryCurrentPParams`, `queryFuturePParams`, `queryStakeSnapshots` and the wallet read through `cur_pparams_epoch_state` / `future_pparams_epoch_state`, so they answer on a loaded state |
+| The other gov-state queries crashed with `AttributeError` on such a state | (typed state) | they raise `NotImplementedError("m7.4.3-conway-gov-types")` |
+| `queryCommitteeMembersState` always finished the pulser (ran RATIFY) | `nextComMembers` is lazy: forced only when a member is built or the `Unrecognized` branch reads its keys | `next_com_members()` is computed on first use |
+
+Four mutants survive and are equivalent: `fTilde <= cost` read as `<` (both give 0),
+dropping `expiringCurrent` from `nextEpochChange` (when it alone holds, the
+`TermAdjusted` guard already fired), ignoring the status filter in the
+`Unrecognized` branch (the per-member status filter drops the same members), and not
+rounding `x - m` to `Float` in `normalize` (no vector moves the chosen sample
+position). `percentile`'s `fx > p` against `>=` is untested: it needs a CDF partial sum
+of exactly 0.5.
+
 **Open.**
 
-- `GetNonMyopicMemberRewards` answers have not yet been compared with the 11.2.4
-  node's for several stake amounts and pools. The ledger oracle has no query op yet
-  (gap entry below).
-- The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe
-  `ToJSON` yet.
+| Item | Owner |
+|---|---|
+| `queryGovState`, `queryConstitution(Hash)`, `queryDRepStakeDistr`, `querySPOStakeDistr`, `queryRegisteredDRepStakeDistr`, `queryCommitteeMembersState`, `queryProposals` and `queryRatifyState` need a typed gov state. A state decoded from a snapshot holds it undecoded until the typed hook lands in the `NewEpochState` codec (gap entry "the Shelley genesis keeps its own parameter record", item 2). That hook needs M7.1.4's `decode_credential`, and the stored-pulser form needs M7.4.4c. | M7.4.3 (typed gov hook), with M7.1.4 |
+| `queryProposals`/`queryRatifyState` golden bytes, and the `queryGovState`/`queryProposals`/`queryRatifyState` decode round trips (strict xfails) | M7.1.4, M7.1.9 |
+| `GetNonMyopicMemberRewards` end to end over LSQ on the devnet. The function itself is checked against Haskell's (vectors above). | S8a (M7.8.12, M7.8.13) |
+| The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON` | still M7.4.20 in the divergence register; owner question raised |
+| Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`, and no module ports them yet. | none yet; owner question raised |
+| `updateDormantDRepExpiry` lives in the query module (gap entry) | M7.4.11 |
+| `queryRatifyState`, and `queryCommitteeMembersState` whenever it needs the next committee, must finish a still-pulsing pulser, which runs RATIFY. Until RATIFY is ported, `dp_ratify` is `ratify_unavailable`, so these raise `NotImplementedError("m7.4.17-ratify-enact")` for most of each epoch. The stake queries never force RATIFY. | M7.4.17 |
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

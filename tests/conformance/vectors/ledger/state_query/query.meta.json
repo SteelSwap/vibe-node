@@ -1,0 +1,17 @@
+{
+  "cases": 1392,
+  "cases_module": "packages/vibe-cardano/tests/ledger/api/query_vector_cases.py",
+  "cases_module_sha256": "d39657334afa164c68789d72c94c942d705775e1e0fd46598a82228be91ba309",
+  "deps_image": "vibe-node/ledger-oracle-deps:11.2.4",
+  "deps_image_id": "sha256:82d04f69d5ac28452942870adf07b453efdd060011256f398859a7d5301d826c",
+  "exporter": "infra/ledger-oracle/query-vectors/app/Main.hs",
+  "exporter_sha256": "2c3475e447cef8bcb97660de65295c6804b5fb8ffb2613745bf1af165f3387c4",
+  "file_sha256": "8b18f6ae2f53037fa317b715a39bd00e2c8130d6225a0a52420c934987faf56d",
+  "freeze_sha256": "ba711ddcec349692c41dbcb45fc2c1caa60c43a5e93e936116c2aebfd4426103",
+  "generator": "infra/ledger-oracle/scripts/gen-query-vectors.sh",
+  "ghc": "9.6.7",
+  "haskell": "cardano-ledger-api 1.15.0.0, cardano-ledger-shelley 1.20.0.1 (cardano-node 11.2.4): Cardano.Ledger.Api.State.Query, Cardano.Ledger.Shelley.PoolRank.percentile'",
+  "percentile_cases": 163,
+  "raw_output_sha256": "a9d443d8cead381b71dfed1f939c2d09cde1c9a87c8e11bf3b987c5ddc753cbc",
+  "states": 67
+}

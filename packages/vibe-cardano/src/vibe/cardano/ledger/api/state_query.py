@@ -19,6 +19,13 @@ Filters follow Haskell exactly: some queries read an empty set as "all"
 are read through the ``Mapping`` interface only (a lookup per requested key, a scan for
 "all").
 
+A state decoded from a snapshot still holds its gov state undecoded until m7.4.3's
+typed hook lands in the ``NewEpochState`` codec. The parameter queries
+(``queryCurrentPParams``, ``queryFuturePParams``, ``queryStakeSnapshots``'s version,
+the wallet's ``pp``) read through ``curPParamsEpochStateL`` (``cur_pparams_epoch_state``),
+as Haskell does, and so answer on such a state. The other gov-state queries raise
+``NotImplementedError`` naming that owner.
+
 Haskell: Cardano.Ledger.Api.State.Query
 (vendor/cardano-ledger/libs/cardano-ledger-api/src/Cardano/Ledger/Api/State/Query.hs),
 Cardano.Ledger.Api.State.Query.Governance (``.../Query/Governance.hs``) and
@@ -284,8 +291,18 @@ def _all_or_restrict[K, V](m: Mapping[K, V], keys: Set[K]) -> Mapping[K, V]:
 
 
 def _gov(nes: NewEpochState) -> ConwayGovState:
-    """``nesEpochStateL . epochStateGovStateL``: the UTxO state's governance state."""
-    return nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+    """``nesEpochStateL . epochStateGovStateL``: the UTxO state's governance state.
+
+    It must be a typed ``ConwayGovState``. A state decoded from bytes still holds it
+    undecoded (``UndecodedGovState``, or ``StoredPulserGovState`` over a store) until
+    m7.4.3's typed hook lands in the ``NewEpochState`` codec; then this raises
+    ``NotImplementedError`` with that owner. The parameter queries do not come here
+    (``cur_pparams_epoch_state``).
+    """
+    gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+    if not hasattr(gov, "cgs_drep_pulsing_state"):
+        raise NotImplementedError(getattr(gov, "owner", type(gov).__name__))
+    return gov
 
 
 def _accounts_map(nes: NewEpochState) -> Mapping[Credential, object]:
@@ -471,7 +488,7 @@ def query_registered_drep_stake_distr(
     ls = nes.nes_es.es_l_state
     registered = _all_or_restrict(ls.ls_cert_state.vstate.vs_dreps, creds)
     instant = ls.ls_utxo_state.utxos_instant_stake.cis_credential_stake
-    deposits = proposals_deposits(ls.ls_utxo_state.utxos_gov_state.cgs_proposals)
+    deposits = proposals_deposits(_gov(nes).cgs_proposals)
     zero = CompactCoin(0)
     out: dict[Credential, Coin] = {}
     for cred, state in registered.items():
@@ -525,7 +542,15 @@ def query_committee_members_state(
     com_members: Mapping[Credential, int] = (
         {} if committee is None else committee.committee_members
     )
-    next_com_members = get_next_epoch_committee_members(nes)
+    # ``nextComMembers`` is a lazy binding in Haskell: the pulser is finished (RATIFY run)
+    # only when a member is built or the ``Unrecognized`` branch asks for its keys.
+    next_cache: list[Mapping[Credential, int]] = []
+
+    def next_com_members() -> Mapping[Credential, int]:
+        if not next_cache:
+            next_cache.append(get_next_epoch_committee_members(nes))
+        return next_cache[0]
+
     com_state_members = (
         nes.nes_es.es_l_state.ls_cert_state.vstate.vs_committee_state.cs_committee_creds
     )
@@ -535,7 +560,7 @@ def query_committee_members_state(
 
     if not statuses or MemberStatus.UNRECOGNIZED in statuses:
         relevant_cold = with_filtered_cold_creds(
-            set(com_members) | set(com_state_members) | set(next_com_members)
+            set(com_members) | set(com_state_members) | set(next_com_members())
         )
     else:
         relevant_cold = with_filtered_cold_creds(set(com_members))
@@ -552,7 +577,7 @@ def query_committee_members_state(
 
     def next_epoch_change(ck: Credential) -> NextEpochChange:
         cur = com_members.get(ck)
-        nxt = next_com_members.get(ck)
+        nxt = next_com_members().get(ck)
         in_current, in_next = cur is not None, nxt is not None
         expiring_current = cur == current_epoch
         expiring_next = nxt == current_epoch
@@ -605,8 +630,14 @@ def get_next_epoch_committee_members(nes: NewEpochState) -> Mapping[Credential, 
 
 
 def query_current_pparams(nes: NewEpochState) -> ConwayPParams:
-    """``curPParamsGovStateL``. Haskell: ``queryCurrentPParams`` (Query.hs:406-410)."""
-    return _gov(nes).cgs_cur_pparams
+    """``curPParamsGovStateL`` of the gov state. Haskell: ``queryCurrentPParams`` (Query.hs:406-410).
+
+    Read with ``cur_pparams_epoch_state`` (``curPParamsEpochStateL``, the same lens path),
+    which also answers for a gov state still undecoded after a snapshot load.
+    """
+    from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
+
+    return cur_pparams_epoch_state(nes.nes_es)
 
 
 def query_future_pparams(nes: NewEpochState) -> ConwayPParams | None:
@@ -621,8 +652,9 @@ def query_future_pparams(nes: NewEpochState) -> ConwayPParams | None:
         DefinitePParamsUpdate,
         PotentialPParamsUpdate,
     )
+    from vibe.cardano.ledger.eras.shelley.ledger_state import future_pparams_epoch_state
 
-    future = _gov(nes).cgs_future_pparams
+    future = future_pparams_epoch_state(nes.nes_es)
     if isinstance(future, (PotentialPParamsUpdate, DefinitePParamsUpdate)):
         return future.pparams
     return None
@@ -774,7 +806,10 @@ def query_stake_snapshots(nes: NewEpochState, pools: Set[KeyHash] | None) -> Sta
     set_ = snaps.ss_stake_set.ss_snap_shot
     go = snaps.ss_stake_go.gs_snap_shot
     views = [s.ss_stake_pools_snap_shot for s in (mark, set_, go)]
-    version = _gov(nes).cgs_cur_pparams.cpp_protocol_version.major
+    from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
+
+    # ``nesEsL . curPParamsEpochStateL . ppProtocolVersionL`` (Query.hs:689)
+    version = cur_pparams_epoch_state(nes.nes_es).cpp_protocol_version.major
     if pools is None:
         pool_ids: set[KeyHash] = set()
         for v in views:

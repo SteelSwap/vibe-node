@@ -2015,11 +2015,11 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** computes them in IEEE `Double` with GHC's `log` and `**` (the C library's `log` and `pow`) and stores single-precision `Float`s (`realToFrac`, `double2Float` under `-O`) in the ledger state, so the encoded ledger state (and `DebugNewEpochState`) depends on the C library's last-bit rounding.
 
-**Delta:** `ledger/eras/shelley/pool_rank.py` (M7.4.14) does the same in Python `float`, rounding every `Float` result to single precision; `+`, `-` and `*` of singles are exact under that emulation. `log` and `**` are the platform's. The ranking that only the `GetNonMyopicMemberRewards` query reads is ported too (M7.4.20): `posteriorDistribution`, `normalize`, `percentile`, `percentile'`, `calcStakePoolDesirability`, `getTopRankedPools`, `nonMyopicStake` and `calcNonMyopicMemberReward`. It is checked by hand-worked cases, and the result codec against the consensus golden.
+**Delta:** `ledger/eras/shelley/pool_rank.py` (M7.4.14) does the same in Python `float`, rounding every `Float` result to single precision; `+`, `-` and `*` of singles are exact under that emulation. `log` and `**` are the platform's. The ranking that only the `GetNonMyopicMemberRewards` query reads is ported too (M7.4.20): `posteriorDistribution`, `normalize`, `percentile`, `percentile'`, `calcStakePoolDesirability`, `getTopRankedPools`, `nonMyopicStake` and `calcNonMyopicMemberReward`. `percentile'` equals Haskell's bit for bit on 163 likelihoods, and the query's answers equal Haskell's on 60 requests (`tests/conformance/vectors/ledger/state_query/`, next entry).
 
 **Implications:** no block, transaction or tip decision reads these values. They appear in the ledger state's bytes and in one query. The 6 devnet pools of `tests/conformance/vectors/ledger/reward_info/` agree with the 11.2.4 oracle bit for bit on all 600 weights, computed with the local C library; a C library that rounds `log` or `pow` differently could change a weight's last bit, which would also be true of the Haskell node built against it.
 
-**Status:** kept (Haskell's own semantics). The query-side ranking is ported (M7.4.20). Its answers have not yet been compared with the 11.2.4 node's: that needs a ledger-oracle query op or devnet LSQ (next entry).
+**Status:** kept (Haskell's own semantics). The query-side ranking is ported (M7.4.20) and agrees with Haskell's (next entry).
 
 **Discovered during:** M7.4.14 reward calc (VNODE-533)
 
@@ -2121,7 +2121,7 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 
 ---
 
-## Ledger — `GetNonMyopicMemberRewards` has no Haskell-computed check yet
+## Ledger — `GetNonMyopicMemberRewards`: Haskell-computed answers, no Haskell test
 
 **Spec reference:** Shelley delegation design spec §5.6 (non-myopic desirability, stake and member reward). Haskell (cardano-ledger 8af7a3a9): `eras/shelley/impl/src/Cardano/Ledger/Shelley/API/Wallet.hs:217-267`, `PoolRank.hs:180-430`; ouroboros-consensus `Shelley/Ledger/Query.hs:367-369`.
 
@@ -2129,13 +2129,13 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 
 **Spec says:** the ranking and the non-myopic reward as real-valued formulas.
 
-**Haskell does:** computes them in `Float`/`Double` (see the previous entry). No cardano-ledger test or golden covers `getNonMyopicMemberRewards` or the ranking. The only golden is consensus's `Result_Conway_NonMyopicMemberRewards`, which is the encoding of a fixed example map.
+**Haskell does:** computes them in `Float`/`Double` (see the previous entry). No cardano-ledger test or golden covers `getNonMyopicMemberRewards` or the ranking. The only golden is consensus's `Result_Conway_NonMyopicMemberRewards`, which encodes a fixed example map.
 
-**Delta:** vibe ports the functions line for line (M7.4.20). The checks are the result codec against that golden and hand-worked cases from the Haskell definitions: the unscaled CDF, the short-histogram CDF entry, desirability, the stable top-pool sort, `nonMyopicStake`, and `%?` at zero circulation. No answer has been compared with the 11.2.4 node's. The ledger oracle (`vibe.tools.oracle.ledger`) has no query op, and the devnet LSQ path needs the N2C codecs (S8a).
+**Delta:** none found. vibe ports the functions line for line (M7.4.20). Beyond the result-codec golden and the hand-worked cases, `query-vectors` (infra/ledger-oracle/README.md, "State-query vectors") runs Haskell's own `queryNonMyopicMemberRewards` and `percentile'` from cardano-ledger-api 1.15.0.0 and cardano-ledger-shelley 1.20.0.1, the 11.2.4 build. It covers 30 states with delegating pools, self-delegating owners, pledges at, below and above the owners' stake, `nOpt` from 0 to 500, and decayed likelihoods: 60 requests with coin and credential keys, most paying non-zero rewards. It also runs 163 likelihoods through `percentile'`, including empty, short and over-long ones. vibe's answers are byte-identical (`tests/ledger/api/test_query_vectors.py`). The review found that an empty likelihood made vibe raise where Haskell answers 1.0, and fixed it.
 
-**Implications:** this is a query only. No block, transaction or tip decision reads it, but a wallet or the evaluator could compare the answers. The required check is: answers equal the 11.2.4 node's, over LSQ on the devnet or through the ledger oracle, for several stake amounts and pools.
+**Implications:** a query only; no block, transaction or tip decision reads it. The `Double` results depend on the C library's `exp` and `log`, as Haskell's do (previous entry). The vectors were computed with the C library of the oracle image.
 
-**Status:** open. Waits for a ledger-oracle query op (needs a new oracle image) or for the devnet LSQ codecs (S8a); question raised with M7.4.20.
+**Status:** checked against Haskell's functions. What is still owed is the end-to-end answer over LSQ on the devnet, once S8a's N2C codecs land (M7.8.12, M7.8.13).
 
 **Discovered during:** M7.4.20 state queries (VNODE-572)
 

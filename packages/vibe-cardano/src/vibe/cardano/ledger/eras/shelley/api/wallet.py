@@ -71,6 +71,7 @@ def get_non_myopic_member_rewards(
 
     A key's result map is built in ascending pool-id order; the keys are the given set.
     """
+    from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
     from vibe.cardano.ledger.eras.shelley.pool_rank import (
         calc_non_myopic_member_reward,
         get_top_ranked_pools,
@@ -86,7 +87,7 @@ def get_non_myopic_member_rewards(
     def to_share(x: int) -> Fraction:
         return Fraction(0) if total_stake == 0 else Fraction(x, total_stake)
 
-    pp = es.es_l_state.ls_utxo_state.utxos_gov_state.cgs_cur_pparams
+    pp = cur_pparams_epoch_state(es)  # ``es ^. curPParamsEpochStateL`` (Wallet.hs:236)
     ls = es.es_non_myopic.likelihoods_nm
     r_pot = es.es_non_myopic.reward_pot_nm
     snap = current_snapshot(nes)

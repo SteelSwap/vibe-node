@@ -198,7 +198,12 @@ def apply_decay(decay: float, lk: Likelihood) -> Likelihood:
 
 
 def normalize_likelihood(lk: Likelihood) -> Likelihood:
-    """``normalizeLikelihood`` (PoolRank.hs:121-124): subtract the minimum, in ``Float``."""
+    """``normalizeLikelihood`` (PoolRank.hs:121-124): subtract the minimum, in ``Float``.
+
+    Empty stays empty: the ``fmap`` over an empty sequence never evaluates ``minimum``.
+    """
+    if not lk:
+        return ()
     m = min(lk)
     return tuple(_f32(x - m) for x in lk)
 
@@ -260,7 +265,13 @@ def normalize_histogram(values: Histogram) -> Histogram:
 
     The shifts are ``Float`` subtractions; the area is a ``Double`` Riemann sum of the
     exponentials with width 0.01.
+
+    An empty histogram stays empty: Haskell's result is an ``fmap`` over the (strict, but
+    empty) sequence, so neither ``maximum`` nor the area is ever evaluated. ``percentile``
+    of an empty likelihood is therefore 1, not an error.
     """
+    if not values:
+        return ()
     m = max(values)
     shifted = tuple(_f32(x - m) for x in values)
     log_area = _to_log_weight(_reimann_sum(0.01, [_from_log_weight(x) for x in shifted]))

@@ -6,8 +6,9 @@ HFC-wrapped encoding of Shelley's ``exampleNonMyopicRewards``
 (vendor/cardano-ledger/eras/shelley/impl/testlib/Test/Cardano/Ledger/Shelley/Examples.hs:291-297).
 The ranking (PoolRank.hs:180-430) and ``getNonMyopicMemberRewards`` (Wallet.hs:217-253)
 have no Haskell test or golden; the cases here are worked by hand from the Haskell
-definitions. Agreement with the 11.2.4 Haskell node over several stake amounts and pools
-is still owed (docs/specs/gaps/ledger.md, "GetNonMyopicMemberRewards").
+definitions. Agreement with Haskell's own functions (the 11.2.4 build) over 60 requests on
+30 states, and of ``percentile'`` over 163 likelihoods, is ``test_query_vectors``
+(docs/specs/gaps/ledger.md, "GetNonMyopicMemberRewards").
 """
 
 from __future__ import annotations
