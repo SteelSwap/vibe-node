@@ -922,6 +922,77 @@ The offline test `tests/conformance/storage/test_ledger_db_v2_vectors.py`
 It does **not** run vibe's code. The replay belongs to PR #209 (module 6.3,
 `tests/conformance/storage/test_ledger_db_v2_haskell_traces.py`).
 
+## Storage-model traces, pass 3: the ChainDB state machine (m7.6.5b)
+
+Pass 3 freezes **Haskell's own ChainDB q-s-m model**
+(`Test.Ouroboros.Storage.ChainDB.StateMachine` and `.Model`, storage-test of
+ouroboros-consensus 5.5.0.0) as JSONL traces: command sequences from
+Haskell's own generator, the model's response to each (the response the
+real ChainDB is checked to give, by the q-s-m postcondition), and the model
+after each step: its selected chain, its ImmutableDB and the tip of its
+immutable prefix. It is the acceptance source for the followers (6.5b,
+`tests/conformance/storage/test_chaindb_follower_traces.py`) and for chain
+selection and the ChainDB (6.6, 6.7).
+
+Design:
+
+- **Its own image.** `storage-traces/chaindb-sm/` has its own Dockerfile,
+  cabal file and project file, and builds `FROM` the cached
+  `vibe-node/ledger-oracle-deps:11.2.4-m7010` image (whose `cabal.project`
+  and freeze equal this directory's). Neither the ledger oracle nor the
+  pass 1/2 `storage-traces` image changes. `chaindb-sm-traces.project`
+  imports `cabal.project` and `cabal.project.freeze` and pins
+  quickcheck-dynamic 4.0.1 as pass 2 does.
+- **Haskell's code, unchanged but for one line.** The six storage-test
+  modules come from the CHaP tarball the library is built from, checked by
+  SHA-256 together with the library modules whose behaviour the traces
+  record (`Impl/Follower.hs`, `Impl/ChainSel.hs`, `Impl/Background.hs`,
+  the testlib's storage `TestBlock`). The hashes are
+  `vibe.tools.oracle.chaindb_sm_traces.HASKELL_MODULES`, checked again
+  against `vendor/ouroboros-consensus` by the replay test. The only edit
+  replaces `StateMachine.hs`'s export list (lines 33-80) with `where`; the
+  build fails if the diff is anything else. The build then runs Haskell's
+  own `prop_sequential` tree (200 tests, fixed replay seed).
+- **What the exporter adds.** `app/Main.hs` generates
+  `(genSecurityParam, arbitrary SmallChunkInfo, generateCommands (smUnused LoEDisabled k chunkInfo))`
+  from `mkQCGen seed`, walks the model with `lockstep` / `toMock`, runs the
+  same commands against the real ChainDB as `runCmdsLockstep` does
+  (`real_ok`), and writes JSON. **Choices:** LoE disabled, and
+  `AddPerasCert`, `AddPerasVote` and `GetLatestPerasCertOnChainRound`
+  removed from the generator with `suchThat`, because 11.2.4 runs neither
+  (block bodies may still carry a mock Peras certificate from `genBody`).
+
+```bash
+# from the repository root; reuses the cached deps image
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  -f infra/ledger-oracle/storage-traces/chaindb-sm/Dockerfile \
+  --output type=image,name=vibe-node/chaindb-sm-traces:11.2.4-m765b,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/chaindb-sm-traces:11.2.4-m765b   # compare with the pin below
+python -m vibe.tools.oracle.chaindb_sm_traces            # write the traces (pinned image only)
+python -m vibe.tools.oracle.chaindb_sm_traces --check    # regenerate and compare byte for byte
+```
+
+As above, the `rewrite-timestamp` / `unpack` error ends the build after the
+image is named; compare the image ID.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+| --- | --- | --- |
+| arm64 | `sha256:e87cc6327c697ec498fea74e7d451ca67cf942788c4fd66cd478bfa331856172` | `sha256:afc5d0cc3dea7704e7a4a94290484149a3a99051789949954678c7d9d5680765` |
+
+The same IDs are `vibe.tools.oracle.chaindb_sm_traces.PINNED_IMAGES`.
+
+| Batch | Files | Cases kept | Seeds | Kept |
+| --- | --- | --- | --- | --- |
+| `all` | `all_00.jsonl`, `all_01.jsonl` | 187 of 200 | 545400000 + i, size i mod 100 | every case with a command |
+| `followers` | `followers_00.jsonl` … `followers_05.jsonl` | 531 of 3000 | 545410000 + i, size i mod 100 | cases with a `FollowerInstruction` or `FollowerForward` that does not fail (Haskell's generator rarely reaches a follower) |
+
+Each file holds, per case, a header line (seed, size, `k`, chunk size,
+`real_ok`) and one line per command; `all.meta.json` and
+`followers.meta.json` record the image, the generation rule, the JSON form,
+each file's SHA-256 and the coverage of commands and responses. A
+`TestHeaderHash` is an `Int`; blocks carry their `EncodeDisk` bytes.
+
 ## HFC history vectors (m7.3.4)
 
 The port of `Ouroboros.Consensus.HardFork.History`
@@ -1124,6 +1195,89 @@ versions, seeds, counts, the file's SHA-256, a coverage summary (every
 the window, `Ord`-less-but-no-switch cases) and the JSON form.
 `tests/conformance/consensus/test_chain_order_vectors.py` (default CI, no
 Docker) replays every case against vibe's code.
+
+## Mempool traces (m7.8.7a)
+
+vibe's generic mempool (`vibe.cardano.mempool.{internal_state,update,query,init}`)
+is checked against Haskell's own mempool, step by step. `mempool-traces/`
+(`exe:mempool-traces`) opens ouroboros-consensus 5.5.0.0's mempool with
+`openMempoolWithoutSyncThread` over the `unstable-mock-block` UTxO ledger
+and a mocked `LedgerInterface`, exactly as consensus-test's
+`withTestMempoolWithTimeoutConfig` does (`Test/Consensus/Mempool.hs:780-817`),
+and runs each input script in `IOSim` (`runSimOrThrow`), so the injected
+durations of `testTryAddTx` are exact and every answer is deterministic.
+
+- **Its own Dockerfile and image.** `mempool-traces/Dockerfile` builds
+  `FROM` the oracle's `deps` stage (a local tag, `DEPS_IMAGE`); the
+  ledger-oracle image and the other exporters are not changed.
+  `mempool-traces.project` imports `cabal.project` and
+  `cabal.project.freeze` and adds the exporter; the extra libraries
+  (`unstable-mock-block`, `unstable-consensus-testlib`, `io-sim`,
+  QuickCheck) come from the same 11.2.4 plan.
+- **Haskell's code, unchanged.** consensus-test's
+  `Test.Consensus.Mempool.Util` (the test block `SimpleBftBlock
+  SimpleMockCrypto BftMockCrypto`, `testInitLedger`, `mkTestLedgerConfig`,
+  `applyTxToLedger`, `bumpTip`) is copied from the `ouroboros-consensus-5.5.0.0`
+  CHaP tarball the library is built from; the build checks its SHA-256
+  (`b91ce9f8…`, the same as `vendor/ouroboros-consensus` at `88ae3dbc`,
+  checked again by the replay test) and those of the library modules under
+  test (`Mempool/{API,Capacity,Init,Query,TxSeq,Update,Impl/Common}.hs`,
+  `Ledger/SupportsMempool.hs`, `Mock/Ledger/{Block,State,UTxO,Address}.hs`).
+  `app/Main.hs` only parses scripts, calls the `Mempool` record's fields and
+  writes JSON.
+
+```bash
+# from the repository root; needs the local deps tag (DEPS_IMAGE)
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  -f infra/ledger-oracle/mempool-traces/Dockerfile \
+  --output type=image,name=vibe-node/mempool-traces:11.2.4-m787a,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/mempool-traces:11.2.4-m787a   # compare with the pin below
+python -m vibe.tools.oracle.mempool_trace_vectors            # write the vectors (pinned image only)
+python -m vibe.tools.oracle.mempool_trace_vectors --check    # regenerate and compare byte for byte
+```
+
+As above, the build ends with the `rewrite-timestamp` / `unpack` error after
+naming the image. Two builds that recompiled the exporter gave the same ID.
+The build used `DEPS_IMAGE=vibe-node/ledger-oracle-deps:11.2.4-m7010`, image ID
+`sha256:3989755b0321da8c9115f2f9ec4d9fa3be1d61b1fe63786b504c568bf392a15a`
+(its `cabal.project` and freeze file are the repository's; its
+`ledger-oracle.cabal` predates later endpoint additions). A deps stage built
+from today's Dockerfile differs in that layer, so the image ID differs too;
+the exporter's answers do not depend on it, and `--check` is the test.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+|------|-----------------------------------------------|------------------------------------------|
+| arm64 | `sha256:c68645a3a051fea2e2969a0e1f0656354041e7f0ce3891549efbcfd0d1f716c5` | `sha256:c1275feea3139ec9acb8a73ef3b923f2bd262ca9429a28ebad7140a93484d425` |
+
+`vibe.tools.oracle.mempool_trace_vectors.PINNED_IMAGES` holds the same
+values; `VIBE_MEMPOOL_TRACES_ALLOW_UNPINNED=1` allows `--check` against a
+development build.
+
+Commands: `run` reads one script per stdin line, `{"name", "max_tx_size",
+"capacity_override", "timeouts_ms": null | [soft, hard, capacity], "steps"}`.
+Steps: `add` (production `addTx`, under a one-hour simulated `timeout`, so a
+tx that does not fit answers `"blocked"`), `try_add` (`testTryAddTx` with
+`dt_ms`), `remove` (`removeTxsEvenIfValid`), `apply_to_ledger`
+(`applyTxToLedger` on the mocked LedgerDB tip), `bump_tip`, `sync`
+(`testSyncWithLedger`), `snapshot` (`getSnapshot`), `snapshot_for`
+(`getSnapshotFor` the tip ticked to the slot after it plus an offset) and
+`capacity` (`getCapacity`). Txs are `{"expiry": null | slot, "ins": [[txid,
+ix]], "outs": [[addr, amount]]}`, built with `mkSimpleGenTx`. Each step
+answers its result, every trace event in order and the LedgerDB tip; a
+snapshot is every `MempoolSnapshot` field (txs with tickets and sizes,
+`snapshotTxsAfter` and `snapshotLookupTx` for every ticket up to two past
+the newest, `snapshotHasTx` for every tx named so far, size, slot, state
+hash, point, `snapshotPartition` at eight block limits). Each script also
+answers the `serialise` bytes of every tx it named. `--version` and
+`version --json` print the library versions.
+
+The vectors are `tests/conformance/vectors/mempool/traces.jsonl` (60
+scripts, 2,365 steps: 12 named scripts for the branches, then 48 seeded
+random walks) with `traces.meta.json` (image ID, versions, seed, SHA-256,
+coverage of every result kind and trace event, the JSON form).
+`tests/conformance/test_mempool_traces.py` (default CI, no Docker) replays
+every step on vibe's mempool over the Python port of the mock ledger.
 
 ## Header generator (gen-header, m7.0.10c)
 

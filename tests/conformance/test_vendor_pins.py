@@ -11,8 +11,13 @@ m7.0.1). These tests check that:
   commit, equals the version in the 11.2.4 release notes' package table.
 
 The ``.cabal`` check needs the submodules' objects. A missing checkout is an
-error, not a skip: run ``git submodule update --init <path>`` (see
-packages/vibe-cardano/CONVENTIONS.md for the shared-object-store setup).
+error, not a skip. Check it out with the URL given on the command line,
+``git -c submodule.<path>.url=<url> submodule update --init <path>`` (the
+failure message spells it out), so that nothing is written to the
+repository's shared git config: in a worktree, a plain ``submodule update
+--init`` records the URL there, and a local path recorded there breaks every
+other worktree. See packages/vibe-cardano/CONVENTIONS.md for the
+shared-object-store setup.
 """
 
 from __future__ import annotations
@@ -39,6 +44,16 @@ def _gitmodules() -> dict[str, str]:
     cp = configparser.ConfigParser()
     cp.read_string((ROOT / ".gitmodules").read_text())
     return {cp[s]["path"]: cp[s]["url"] for s in cp.sections()}
+
+
+def _checkout_command(path: str) -> str:
+    """The checkout for a missing submodule, with its URL given per command.
+
+    ``-c submodule.<path>.url`` keeps ``submodule update --init`` from
+    writing the URL into the repository's shared git config.
+    """
+    url = _gitmodules()[path]
+    return f"git -c submodule.{path}.url={url} submodule update --init {path}"
 
 
 def _norm(url: str) -> str:
@@ -89,8 +104,8 @@ def test_cabal_version_at_pinned_commit(pin: dict, cabal: str, version: str):
     sub = ROOT / pin["path"]
     if not (sub / ".git").exists():
         pytest.fail(
-            f"{pin['path']} is not checked out; run "
-            f"`git submodule update --init {pin['path']}` (missing oracle data is an error)"
+            f"{pin['path']} is not checked out (missing oracle data is an error); run "
+            f"`{_checkout_command(pin['path'])}`"
         )
     text = _git("show", f"{pin['commit']}:{cabal}", cwd=sub)
     m = re.search(r"^version:\s*(\S+)", text, re.M)

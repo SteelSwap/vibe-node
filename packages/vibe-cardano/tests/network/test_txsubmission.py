@@ -1,537 +1,426 @@
-"""Tests for the tx-submission CBOR message codec.
+"""TxSubmission2 codec against Haskell's bytes: the consensus goldens and Codec.hs.
 
-Tests encode/decode round-trips, message ID constants, wire format
-correctness, and error handling for all tx-submission message types.
+Evidence, in order of strength:
+
+* Every ``GenTxId_*``/``GenTx_*`` golden of ``CardanoNodeToNodeVersion2``
+  (ouroboros-consensus 88ae3dbc,
+  ``ouroboros-consensus-cardano/golden/cardano/CardanoNodeToNodeVersion2/``,
+  written by Haskell's ``encodeNodeToNode``) decodes and re-encodes byte for
+  byte, alone and inside the messages that carry them.
+* The Shelley-based examples define ``exampleGenTxId = txId tx`` for the
+  example transaction (``unstable-shelley-testlib/Test/Consensus/Shelley/
+  Examples.hs:105, :241``), so the id decoded with each ``GenTx`` golden is
+  the ``GenTxId`` golden of the same era.
+* Messages are compared with encodings written out from
+  ``encodeTxSubmission2`` (ouroboros-network f4bf3dd0,
+  ``ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/TxSubmission2/
+  Codec.hs:311-360``; ``Codec.hs`` below), and the decoder's acceptance table
+  is ``decodeTxSubmission2``'s ``case (stok, len, key)`` (Codec.hs:394-456).
 """
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
+
 import cbor2
 import pytest
-from hypothesis import given, settings
-from hypothesis import strategies as st
 
-from vibe.cardano.network.txsubmission.codec import (
-    MSG_DONE,
-    # Constants
-    MSG_INIT,
-    MSG_REPLY_TX_IDS,
-    MSG_REPLY_TXS,
-    MSG_REQUEST_TX_IDS,
-    MSG_REQUEST_TXS,
-    TX_SUBMISSION_N2N_ID,
-    MsgDone,
-    # Message classes
-    MsgInit,
-    MsgReplyTxIds,
-    MsgReplyTxs,
-    MsgRequestTxIds,
-    MsgRequestTxs,
-    decode_client_message,
-    # Decode
-    decode_server_message,
-    encode_done,
-    # Encode
-    encode_init,
-    encode_reply_tx_ids,
-    encode_reply_txs,
-    encode_request_tx_ids,
-    encode_request_txs,
+from vibe.cardano.network.node_to_client._cbor_codec import run_decoder
+from vibe.cardano.network.txsubmission import codec as ts
+from vibe.cardano.network.txsubmission.cardano_codec import (
+    WireGenTx,
+    WireGenTxId,
+    cardano_codec_tx_submission2,
+    decode_wire_gentx,
+    decode_wire_gentxid,
+    encode_wire_gentx,
+    encode_wire_gentxid,
 )
+from vibe.core.protocols.agency import Agency, ProtocolError
+from vibe.core.protocols.codec import CodecError
+from vibe.core.protocols.limits import LARGE_BYTE_LIMIT, SHORT_WAIT, SMALL_BYTE_LIMIT
 
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
-
-
-class TestConstants:
-    """Verify message ID constants match the Haskell wire format."""
-
-    def test_msg_ids(self) -> None:
-        assert MSG_REQUEST_TX_IDS == 0
-        assert MSG_REPLY_TX_IDS == 1
-        assert MSG_REQUEST_TXS == 2
-        assert MSG_REPLY_TXS == 3
-        assert MSG_DONE == 4
-        assert MSG_INIT == 6
-
-    def test_protocol_id(self) -> None:
-        assert TX_SUBMISSION_N2N_ID == 4
+GOLDEN = (
+    Path(__file__).resolve().parents[4]
+    / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano"
+    / "CardanoNodeToNodeVersion2"
+)
+ERAS = ("Byron", "Shelley", "Allegra", "Mary", "Alonzo", "Babbage", "Conway", "Dijkstra")
+SHELLEY_BASED = ERAS[1:]
+T = ts.TxSubmissionStateToken
+CODEC = cardano_codec_tx_submission2()
 
 
-# ---------------------------------------------------------------------------
-# Message dataclass construction
-# ---------------------------------------------------------------------------
+def golden(name: str) -> bytes:
+    return (GOLDEN / name).read_bytes()
 
 
-class TestMessageConstruction:
-    """Verify message dataclass fields and msg_id defaults."""
+def gentxid(era: str) -> WireGenTxId:
+    value, rest = run_decoder(decode_wire_gentxid, golden(f"GenTxId_{era}"))
+    assert rest == b""
+    return value
 
-    def test_msg_init(self) -> None:
-        msg = MsgInit()
-        assert msg.msg_id == MSG_INIT
 
-    def test_msg_request_tx_ids(self) -> None:
-        msg = MsgRequestTxIds(blocking=True, ack_count=5, req_count=10)
-        assert msg.msg_id == MSG_REQUEST_TX_IDS
-        assert msg.blocking is True
-        assert msg.ack_count == 5
-        assert msg.req_count == 10
-
-    def test_msg_reply_tx_ids(self) -> None:
-        txids = [(b"\xab" * 32, 1024), (b"\xcd" * 32, 2048)]
-        msg = MsgReplyTxIds(txids=txids)
-        assert msg.msg_id == MSG_REPLY_TX_IDS
-        assert len(msg.txids) == 2
-        assert msg.txids[0] == (b"\xab" * 32, 1024)
-
-    def test_msg_reply_tx_ids_empty(self) -> None:
-        msg = MsgReplyTxIds(txids=[])
-        assert msg.msg_id == MSG_REPLY_TX_IDS
-        assert msg.txids == []
-
-    def test_msg_request_txs(self) -> None:
-        txids = [b"\xab" * 32, b"\xcd" * 32]
-        msg = MsgRequestTxs(txids=txids)
-        assert msg.msg_id == MSG_REQUEST_TXS
-        assert len(msg.txids) == 2
-
-    def test_msg_reply_txs(self) -> None:
-        txs = [b"\x01\x02\x03", b"\x04\x05\x06"]
-        msg = MsgReplyTxs(txs=txs)
-        assert msg.msg_id == MSG_REPLY_TXS
-        assert len(msg.txs) == 2
-
-    def test_msg_done(self) -> None:
-        msg = MsgDone()
-        assert msg.msg_id == MSG_DONE
-
-    def test_frozen_dataclasses(self) -> None:
-        """Message dataclasses should be frozen (immutable)."""
-        msg = MsgInit()
-        with pytest.raises(AttributeError):
-            msg.msg_id = 99  # type: ignore[misc]
-
-        msg2 = MsgRequestTxIds(blocking=True, ack_count=0, req_count=1)
-        with pytest.raises(AttributeError):
-            msg2.blocking = False  # type: ignore[misc]
+def gentx(era: str) -> WireGenTx:
+    value, rest = run_decoder(decode_wire_gentx, golden(f"GenTx_{era}"))
+    assert rest == b""
+    return value
 
 
 # ---------------------------------------------------------------------------
-# Encode/decode round-trip -- client messages
+# GenTxId / GenTx: the consensus goldens
 # ---------------------------------------------------------------------------
 
 
-class TestEncodeDecodeClient:
-    """Test encode/decode round-trips for client-to-server messages."""
-
-    def test_init_round_trip(self) -> None:
-        encoded = encode_init()
-        decoded = decode_client_message(encoded)
-        assert isinstance(decoded, MsgInit)
-
-    def test_init_wire_format(self) -> None:
-        """MsgInit wire format: [6]."""
-        encoded = encode_init()
-        raw = cbor2.loads(encoded)
-        assert raw == [6]
-
-    def test_reply_tx_ids_round_trip(self) -> None:
-        txids = [(b"\xab" * 32, 1024), (b"\xcd" * 32, 2048)]
-        encoded = encode_reply_tx_ids(txids)
-        decoded = decode_client_message(encoded)
-        assert isinstance(decoded, MsgReplyTxIds)
-        assert len(decoded.txids) == 2
-        assert decoded.txids[0] == (b"\xab" * 32, 1024)
-        assert decoded.txids[1] == (b"\xcd" * 32, 2048)
-
-    def test_reply_tx_ids_empty_round_trip(self) -> None:
-        encoded = encode_reply_tx_ids([])
-        decoded = decode_client_message(encoded)
-        assert isinstance(decoded, MsgReplyTxIds)
-        assert decoded.txids == []
-
-    def test_reply_tx_ids_wire_format(self) -> None:
-        """MsgReplyTxIds wire format: [1, [[txid, size], ...]]."""
-        txids = [(b"\x01" * 4, 100)]
-        encoded = encode_reply_tx_ids(txids)
-        raw = cbor2.loads(encoded)
-        assert raw[0] == 1
-        assert isinstance(raw[1], list)
-        assert len(raw[1]) == 1
-        assert raw[1][0][0] == b"\x01" * 4
-        assert raw[1][0][1] == 100
-
-    def test_reply_txs_round_trip(self) -> None:
-        txs = [b"\x01\x02\x03", b"\x04\x05\x06"]
-        encoded = encode_reply_txs(txs)
-        decoded = decode_client_message(encoded)
-        assert isinstance(decoded, MsgReplyTxs)
-        assert decoded.txs == txs
-
-    def test_reply_txs_empty_round_trip(self) -> None:
-        encoded = encode_reply_txs([])
-        decoded = decode_client_message(encoded)
-        assert isinstance(decoded, MsgReplyTxs)
-        assert decoded.txs == []
-
-    def test_reply_txs_wire_format(self) -> None:
-        """MsgReplyTxs wire format: [3, [tx, ...]]."""
-        txs = [b"\xaa\xbb"]
-        encoded = encode_reply_txs(txs)
-        raw = cbor2.loads(encoded)
-        assert raw[0] == 3
-        assert isinstance(raw[1], list)
-        assert raw[1][0] == b"\xaa\xbb"
-
-    def test_done_round_trip(self) -> None:
-        encoded = encode_done()
-        decoded = decode_client_message(encoded)
-        assert isinstance(decoded, MsgDone)
-
-    def test_done_wire_format(self) -> None:
-        """MsgDone wire format: [4]."""
-        encoded = encode_done()
-        raw = cbor2.loads(encoded)
-        assert raw == [4]
+@pytest.mark.parametrize("era", ERAS)
+def test_gentxid_golden_decodes_and_reencodes(era: str) -> None:
+    """``[era, txid]`` through the hard-fork NS (SerialiseNodeToNode.hs:154-166)."""
+    value = gentxid(era)
+    assert value.era_index == ERAS.index(era)
+    assert len(value.raw_hash) == 32
+    assert encode_wire_gentxid(value) == golden(f"GenTxId_{era}")
 
 
-# ---------------------------------------------------------------------------
-# Encode/decode round-trip -- server messages
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("era", ERAS)
+def test_gentx_golden_decodes_and_reencodes(era: str) -> None:
+    """``[era, #6.24(tx)]`` (Shelley-based) and ``[0, MempoolPayload]`` (Byron)."""
+    value = gentx(era)
+    assert value.era_index == ERAS.index(era)
+    assert encode_wire_gentx(value) == golden(f"GenTx_{era}")
 
 
-class TestEncodeDecodeServer:
-    """Test encode/decode round-trips for server-to-client messages."""
-
-    def test_request_tx_ids_blocking_round_trip(self) -> None:
-        encoded = encode_request_tx_ids(blocking=True, ack_count=3, req_count=10)
-        decoded = decode_server_message(encoded)
-        assert isinstance(decoded, MsgRequestTxIds)
-        assert decoded.blocking is True
-        assert decoded.ack_count == 3
-        assert decoded.req_count == 10
-
-    def test_request_tx_ids_nonblocking_round_trip(self) -> None:
-        encoded = encode_request_tx_ids(blocking=False, ack_count=0, req_count=5)
-        decoded = decode_server_message(encoded)
-        assert isinstance(decoded, MsgRequestTxIds)
-        assert decoded.blocking is False
-        assert decoded.ack_count == 0
-        assert decoded.req_count == 5
-
-    def test_request_tx_ids_wire_format(self) -> None:
-        """MsgRequestTxIds wire format: [0, blocking, ack, req]."""
-        encoded = encode_request_tx_ids(blocking=True, ack_count=1, req_count=2)
-        raw = cbor2.loads(encoded)
-        assert raw == [0, True, 1, 2]
-
-    def test_request_txs_round_trip(self) -> None:
-        txids = [b"\xab" * 32, b"\xcd" * 32]
-        encoded = encode_request_txs(txids)
-        decoded = decode_server_message(encoded)
-        assert isinstance(decoded, MsgRequestTxs)
-        assert decoded.txids == txids
-
-    def test_request_txs_empty_round_trip(self) -> None:
-        encoded = encode_request_txs([])
-        decoded = decode_server_message(encoded)
-        assert isinstance(decoded, MsgRequestTxs)
-        assert decoded.txids == []
-
-    def test_request_txs_wire_format(self) -> None:
-        """MsgRequestTxs wire format: [2, [txid, ...]]."""
-        txids = [b"\x01" * 4]
-        encoded = encode_request_txs(txids)
-        raw = cbor2.loads(encoded)
-        assert raw[0] == 2
-        assert isinstance(raw[1], list)
-        assert raw[1][0] == b"\x01" * 4
+@pytest.mark.parametrize("era", SHELLEY_BASED)
+def test_gentx_id_is_the_golden_gentxid(era: str) -> None:
+    """``exampleGenTxId = txId tx`` (Shelley/Examples.hs:105, :241): the id the
+    writer's ``txId`` gives a decoded ``GenTx`` is the era's ``GenTxId`` golden.
+    """
+    assert gentx(era).tx_id.raw_hash == gentxid(era).raw_hash
+    assert encode_wire_gentxid(gentx(era).tx_id) == golden(f"GenTxId_{era}")
 
 
-# ---------------------------------------------------------------------------
-# Decode error handling
-# ---------------------------------------------------------------------------
+def test_byron_gentxid_golden_carries_its_constructor_tag() -> None:
+    """``encodeByronGenTxId`` (Byron/Ledger/Mempool.hs:365-374): ``[0, [0, hash]]``."""
+    value = gentxid("Byron")
+    assert value.byron_tag == 0
+    assert golden("GenTxId_Byron")[:4] == bytes.fromhex("82008200")
 
 
-class TestDecodeErrors:
-    """Test that decode functions raise ValueError on invalid input."""
+def test_gentxid_equality_and_order_ignore_the_era() -> None:
+    """``Eq``/``Ord`` of ``OneEraGenTxId`` compare the raw hash only
+    (AcrossEras.hs:449-463; OptimizedTxIdComparison.hs:56-133).
 
-    def test_server_decode_not_list(self) -> None:
-        with pytest.raises(ValueError, match="Expected CBOR list"):
-            decode_server_message(cbor2.dumps(42))
-
-    def test_server_decode_empty_list(self) -> None:
-        with pytest.raises(ValueError, match="Expected CBOR list"):
-            decode_server_message(cbor2.dumps([]))
-
-    def test_server_decode_unknown_id(self) -> None:
-        with pytest.raises(ValueError, match="Unknown server message ID"):
-            decode_server_message(cbor2.dumps([99]))
-
-    def test_server_decode_request_tx_ids_wrong_length(self) -> None:
-        with pytest.raises(ValueError, match="expected 4 elements"):
-            decode_server_message(cbor2.dumps([0, True, 1]))
-
-    def test_server_decode_request_tx_ids_not_bool(self) -> None:
-        with pytest.raises(ValueError, match="blocking must be bool"):
-            decode_server_message(cbor2.dumps([0, 1, 0, 5]))
-
-    def test_server_decode_request_txs_wrong_length(self) -> None:
-        with pytest.raises(ValueError, match="expected 2 elements"):
-            decode_server_message(cbor2.dumps([2]))
-
-    def test_client_decode_not_list(self) -> None:
-        with pytest.raises(ValueError, match="Expected CBOR list"):
-            decode_client_message(cbor2.dumps("hello"))
-
-    def test_client_decode_unknown_id(self) -> None:
-        with pytest.raises(ValueError, match="Unknown client message ID"):
-            decode_client_message(cbor2.dumps([99]))
-
-    def test_client_decode_init_wrong_length(self) -> None:
-        with pytest.raises(ValueError, match="expected 1 element"):
-            decode_client_message(cbor2.dumps([6, "extra"]))
-
-    def test_client_decode_reply_tx_ids_wrong_length(self) -> None:
-        with pytest.raises(ValueError, match="expected 2 elements"):
-            decode_client_message(cbor2.dumps([1]))
-
-    def test_client_decode_reply_tx_ids_not_list(self) -> None:
-        with pytest.raises(ValueError, match="txids must be list"):
-            decode_client_message(cbor2.dumps([1, "not_a_list"]))
-
-    def test_client_decode_reply_tx_ids_bad_entry(self) -> None:
-        with pytest.raises(ValueError, match="2-element list"):
-            decode_client_message(cbor2.dumps([1, [[b"\x01"]]]))
-
-    def test_client_decode_done_wrong_length(self) -> None:
-        with pytest.raises(ValueError, match="expected 1 element"):
-            decode_client_message(cbor2.dumps([4, "extra"]))
-
-
-# ---------------------------------------------------------------------------
-# Hypothesis property-based tests: CBOR round-trip
-# ---------------------------------------------------------------------------
-
-# Strategies for generating test data
-txid_strategy = st.binary(min_size=1, max_size=64)
-size_strategy = st.integers(min_value=0, max_value=2**32 - 1)
-txid_size_pair = st.tuples(txid_strategy, size_strategy)
-tx_strategy = st.binary(min_size=1, max_size=256)
-
-
-class TestHypothesisRoundTrip:
-    """Property-based round-trip tests using Hypothesis."""
-
-    @given(
-        blocking=st.booleans(),
-        ack_count=st.integers(min_value=0, max_value=65535),
-        req_count=st.integers(min_value=0, max_value=65535),
+    The Allegra..Babbage goldens share one hash, as do Conway and Dijkstra.
+    """
+    allegra, mary, conway, dijkstra = (
+        gentxid(e) for e in ("Allegra", "Mary", "Conway", "Dijkstra")
     )
-    @settings(max_examples=100)
-    def test_request_tx_ids_round_trip(
-        self, blocking: bool, ack_count: int, req_count: int
-    ) -> None:
-        encoded = encode_request_tx_ids(blocking, ack_count, req_count)
-        decoded = decode_server_message(encoded)
-        assert isinstance(decoded, MsgRequestTxIds)
-        assert decoded.blocking == blocking
-        assert decoded.ack_count == ack_count
-        assert decoded.req_count == req_count
+    assert allegra.era_index != mary.era_index
+    assert allegra == mary and hash(allegra) == hash(mary)
+    assert conway == dijkstra
+    assert {allegra, mary, conway, dijkstra} == {allegra, conway}
+    ordered = sorted([gentxid(e) for e in ERAS])
+    assert [t.raw_hash for t in ordered] == sorted(t.raw_hash for t in ordered)
 
-    @given(txids=st.lists(txid_size_pair, max_size=20))
-    @settings(max_examples=100)
-    def test_reply_tx_ids_round_trip(self, txids: list[tuple[bytes, int]]) -> None:
-        encoded = encode_reply_tx_ids(txids)
-        decoded = decode_client_message(encoded)
-        assert isinstance(decoded, MsgReplyTxIds)
-        assert len(decoded.txids) == len(txids)
-        for (orig_id, orig_sz), (dec_id, dec_sz) in zip(txids, decoded.txids):
-            assert dec_id == orig_id
-            assert dec_sz == orig_sz
 
-    @given(txids=st.lists(txid_strategy, max_size=20))
-    @settings(max_examples=100)
-    def test_request_txs_round_trip(self, txids: list[bytes]) -> None:
-        encoded = encode_request_txs(txids)
-        decoded = decode_server_message(encoded)
-        assert isinstance(decoded, MsgRequestTxs)
-        assert decoded.txids == txids
+def test_unknown_era_index_is_rejected() -> None:
+    """``decodeNS``: an index past the last era fails (AcrossEras.hs:140-158)."""
+    bad = bytes([0x82, 0x08]) + golden("GenTxId_Conway")[2:]
+    with pytest.raises(CodecError):
+        run_decoder(decode_wire_gentxid, bad)
 
-    @given(txs=st.lists(tx_strategy, max_size=20))
-    @settings(max_examples=100)
-    def test_reply_txs_round_trip(self, txs: list[bytes]) -> None:
-        encoded = encode_reply_txs(txs)
-        decoded = decode_client_message(encoded)
-        assert isinstance(decoded, MsgReplyTxs)
-        assert decoded.txs == txs
 
-    def test_init_round_trip_hypothesis(self) -> None:
-        """MsgInit has no parameters, just verify the constant round-trip."""
-        encoded = encode_init()
-        decoded = decode_client_message(encoded)
-        assert isinstance(decoded, MsgInit)
+def test_shelley_txid_of_the_wrong_size_fails_the_packed_bytes_guard() -> None:
+    """``packedBytesSizeGuard`` (cardano-base PackedBytes/Internal.hs:391-399)."""
+    bad = bytes([0x82, 0x06, 0x58, 0x1F]) + bytes(31)
+    with pytest.raises(CodecError, match="Expected 32 number of bytes, but got 31"):
+        run_decoder(decode_wire_gentxid, bad)
 
-    def test_done_round_trip_hypothesis(self) -> None:
-        """MsgDone has no parameters, just verify the constant round-trip."""
-        encoded = encode_done()
-        decoded = decode_client_message(encoded)
-        assert isinstance(decoded, MsgDone)
+
+def test_shelley_txid_indefinite_bytes_only_from_dijkstra() -> None:
+    """``decodeBytes`` takes indefinite strings from version 12 (Decoder.hs:358-363);
+    ``fromEraCBOR`` reads at ``eraProtVerLow``: Conway 9, Dijkstra 12.
+    """
+    chunks = bytes([0x5F, 0x50]) + bytes(16) + bytes([0x50]) + bytes(16) + bytes([0xFF])
+    with pytest.raises(CodecError):
+        run_decoder(decode_wire_gentxid, bytes([0x82, 0x06]) + chunks)
+    value, rest = run_decoder(decode_wire_gentxid, bytes([0x82, 0x07]) + chunks)
+    assert rest == b"" and value.raw_hash == bytes(32)
+
+
+def test_byron_txid_tag_and_hash_size_are_checked() -> None:
+    """``decodeByronGenTxId`` (Byron/Ledger/Mempool.hs:376-386) and
+    ``DecCBOR AbstractHash`` (cardano-ledger byron Hashing.hs:155-167).
+    """
+    hash32 = bytes([0x58, 0x20]) + bytes(32)
+    for tag in range(4):
+        value, _ = run_decoder(decode_wire_gentxid, bytes([0x82, 0x00, 0x82, tag]) + hash32)
+        assert value.byron_tag == tag
+    with pytest.raises(CodecError):
+        run_decoder(decode_wire_gentxid, bytes([0x82, 0x00, 0x82, 0x04]) + hash32)
+    with pytest.raises(CodecError, match="AbstractHash"):
+        run_decoder(decode_wire_gentxid, bytes([0x82, 0x00, 0x82, 0x00, 0x58, 0x1F]) + bytes(31))
+    with pytest.raises(CodecError):
+        run_decoder(decode_wire_gentxid, bytes([0x82, 0x00, 0x83, 0x00]) + hash32 + b"\x00")
+
+
+def test_shelley_gentx_must_be_cbor_in_cbor() -> None:
+    """``unwrapCBORinCBOR``: tag 24 around a byte string (Shelley/Ledger/Mempool.hs:285-290)."""
+    inner = golden("GenTx_Conway")[2:]
+    assert inner[:2] == bytes([0xD8, 0x18])
+    untagged = bytes([0x82, 0x06]) + inner[2:]
+    with pytest.raises(CodecError):
+        run_decoder(decode_wire_gentx, untagged)
 
 
 # ---------------------------------------------------------------------------
-# Codec split boundary tests (Haskell prop_codec_splitsN)
-#
-# These simulate network fragmentation by splitting encoded bytes at every
-# possible position and feeding the chunks incrementally to cbor2's decoder.
-# The Haskell tests use the same approach via codecTxSubmission2 with a
-# splitting channel.
+# Messages carrying the goldens, against encodeTxSubmission2
+# ---------------------------------------------------------------------------
+
+SIZE_300 = bytes([0x19, 0x01, 0x2C])  # encodeWord32 300
+
+
+@pytest.mark.parametrize("era", ERAS)
+def test_reply_tx_ids_with_golden_txids_is_byte_identical(era: str) -> None:
+    """``MsgReplyTxIds``: ``[1, [_ [txid, word32], ...]]`` (Codec.hs:328-342)."""
+    gid = golden(f"GenTxId_{era}")
+    expected = (
+        bytes([0x82, 0x01, 0x9F, 0x82])
+        + gid
+        + SIZE_300
+        + bytes([0x82])
+        + gid
+        + b"\x18\x2a"
+        + b"\xff"
+    )
+    msg = ts.MsgReplyTxIds(((gentxid(era), 300), (gentxid(era), 42)))
+    assert CODEC.encode(msg) == expected
+    decoded = CODEC.decode(expected)
+    assert decoded == msg
+    assert [t.era_index for t, _ in decoded.txids] == [ERAS.index(era)] * 2
+
+
+@pytest.mark.parametrize("era", ERAS)
+def test_request_txs_with_golden_txids_is_byte_identical(era: str) -> None:
+    """``MsgRequestTxs``: ``[2, [_ txid, ...]]`` (Codec.hs:344-348)."""
+    gid = golden(f"GenTxId_{era}")
+    expected = bytes([0x82, 0x02, 0x9F]) + gid + b"\xff"
+    msg = ts.MsgRequestTxs((gentxid(era),))
+    assert CODEC.encode(msg) == expected
+    assert CODEC.decode(expected) == msg
+
+
+@pytest.mark.parametrize("era", ERAS)
+def test_reply_txs_with_golden_txs_is_byte_identical(era: str) -> None:
+    """``MsgReplyTxs``: ``[3, [_ tx, ...]]`` (Codec.hs:350-354)."""
+    gtx = golden(f"GenTx_{era}")
+    expected = bytes([0x82, 0x03, 0x9F]) + gtx + gtx + b"\xff"
+    msg = ts.MsgReplyTxs((gentx(era), gentx(era)))
+    assert CODEC.encode(msg) == expected
+    decoded = CODEC.decode(expected)
+    assert decoded == msg
+    assert decoded.txs[0].tx_id == gentx(era).tx_id
+
+
+@pytest.mark.parametrize(
+    ("msg", "hex_"),
+    [
+        (ts.MsgInit(), "8106"),  # Codec.hs:316-318
+        (ts.MsgRequestTxIds(True, 0, 3), "8400f50003"),  # Codec.hs:320-326
+        (ts.MsgRequestTxIds(False, 2, 3), "8400f40203"),
+        (ts.MsgRequestTxIds(False, 300, 65535), "8400f419012c19ffff"),  # encodeWord16
+        (ts.MsgReplyTxIds(()), "82019fff"),
+        (ts.MsgRequestTxs(()), "82029fff"),
+        (ts.MsgReplyTxs(()), "82039fff"),
+        (ts.MsgDone(), "8104"),  # Codec.hs:356-358
+    ],
+)
+def test_fixed_messages_match_encode_tx_submission2(msg: object, hex_: str) -> None:
+    assert CODEC.encode(msg).hex() == hex_
+    assert CODEC.decode(bytes.fromhex(hex_)) == msg
+
+
+def test_net18_44_and_84_byte_reply_tx_ids_decode() -> None:
+    """NET-18: the 44- and 84-byte tx-submission messages the preview host's
+    peers sent, which the old decoder failed on, are the size of a
+    ``MsgReplyTxIds`` with one or two Conway ``GenTxId``s and a size of
+    256..65535 bytes. Built from the Conway golden, both decode in either
+    ``StTxIds`` token and through the runner-facing :meth:`decode`.
+    """
+    gid = golden("GenTxId_Conway")
+    one = bytes([0x82, 0x01, 0x9F, 0x82]) + gid + SIZE_300 + b"\xff"
+    two = bytes([0x82, 0x01, 0x9F]) + (bytes([0x82]) + gid + SIZE_300) * 2 + b"\xff"
+    assert (len(one), len(two)) == (44, 84)
+    for data, n in ((one, 1), (two, 2)):
+        for stok in (T.StTxIdsBlocking, T.StTxIdsNonBlocking):
+            msg, rest = CODEC.decode_in(stok, data)
+            assert rest == b"" and len(msg.txids) == n
+            assert all(t == gentxid("Conway") and size == 300 for t, size in msg.txids)
+        assert CODEC.decode(data).txids[0][0].era_index == 6
+
+
+# ---------------------------------------------------------------------------
+# decodeTxSubmission2's table (Codec.hs:394-456)
+# ---------------------------------------------------------------------------
+
+#: One message per (len, key) of the protocol, with opaque-free payloads.
+SAMPLES = {
+    "MsgInit": "8106",
+    "MsgRequestTxIds": "8400f50003",
+    "MsgReplyTxIds": "82019fff",
+    "MsgRequestTxs": "82029fff",
+    "MsgReplyTxs": "82039fff",
+    "MsgDone": "8104",
+}
+
+#: ``(stok, len, key)`` cases Haskell accepts (Codec.hs:395-439).
+ACCEPTED = {
+    (T.StInit, "MsgInit"),
+    (T.StIdle, "MsgRequestTxIds"),
+    (T.StTxIdsBlocking, "MsgReplyTxIds"),
+    (T.StTxIdsNonBlocking, "MsgReplyTxIds"),
+    (T.StIdle, "MsgRequestTxs"),
+    (T.StTxs, "MsgReplyTxs"),
+    (T.StTxIdsBlocking, "MsgDone"),
+}
+ACTIVE = (T.StInit, T.StIdle, T.StTxIdsBlocking, T.StTxIdsNonBlocking, T.StTxs)
+
+
+@pytest.mark.parametrize("stok", ACTIVE, ids=lambda s: s.value)
+@pytest.mark.parametrize("name", SAMPLES)
+def test_decode_accepts_exactly_haskells_cases(stok: ts.TxSubmissionStateToken, name: str) -> None:
+    data = bytes.fromhex(SAMPLES[name])
+    if (stok, name) == (T.StTxIdsBlocking, "MsgReplyTxIds"):
+        # The empty list is the one blocking reply Haskell refuses (Codec.hs:425).
+        with pytest.raises(CodecError, match="MsgReplyTxIds: empty list not permitted"):
+            CODEC.decode_in(stok, data)
+        return
+    if (stok, name) in ACCEPTED:
+        msg, rest = CODEC.decode_in(stok, data)
+        assert type(msg).__name__ == name and rest == b""
+        return
+    term = cbor2.loads(data)
+    agency = "ClientHasAgency" if ts.token_agency(stok) is Agency.Client else "ServerHasAgency"
+    expected = (
+        f"codecTxSubmission2 ({agency}, {stok.value}) unexpected key ({term[0]}, {len(term)})"
+    )
+    with pytest.raises(CodecError) as info:
+        CODEC.decode_in(stok, data)
+    assert expected in str(info.value)
+
+
+@pytest.mark.parametrize("hex_", SAMPLES.values())
+def test_an_indefinite_message_array_is_rejected(hex_: str) -> None:
+    """``decodeListLen`` (Codec.hs:392) fails on an indefinite array head."""
+    definite = bytes.fromhex(hex_)
+    indefinite = b"\x9f" + definite[1:] + b"\xff"
+    for stok in ACTIVE:
+        with pytest.raises(CodecError):
+            CODEC.decode_in(stok, indefinite)
+    with pytest.raises(CodecError):
+        CODEC.decode(indefinite)
+
+
+def test_nonempty_blocking_reply_is_accepted() -> None:
+    data = bytes([0x82, 0x01, 0x9F, 0x82]) + golden("GenTxId_Shelley") + b"\x01\xff"
+    msg, _ = CODEC.decode_in(T.StTxIdsBlocking, data)
+    assert msg.txids == ((gentxid("Shelley"), 1),)
+
+
+@pytest.mark.parametrize("definite", ["820180", "820280", "820380"])
+def test_definite_lists_are_rejected(definite: str) -> None:
+    """The lists are read with ``decodeListLenIndef`` (Codec.hs:408, :428, :433)."""
+    for stok in ACTIVE:
+        with pytest.raises(CodecError):
+            CODEC.decode_in(stok, bytes.fromhex(definite))
+
+
+def test_reply_tx_ids_pair_must_have_length_two_and_a_word32() -> None:
+    """``decodeListLenOf 2; decodeTxId; decodeWord32`` (Codec.hs:411-414)."""
+    gid = golden("GenTxId_Shelley")
+    with pytest.raises(CodecError):
+        CODEC.decode_in(
+            T.StTxIdsNonBlocking, bytes([0x82, 0x01, 0x9F, 0x83]) + gid + b"\x01\x01\xff"
+        )
+    too_big = bytes([0x1B]) + (1 << 32).to_bytes(8, "big")
+    with pytest.raises(CodecError):
+        CODEC.decode_in(
+            T.StTxIdsNonBlocking, bytes([0x82, 0x01, 0x9F, 0x82]) + gid + too_big + b"\xff"
+        )
+
+
+def test_request_counts_are_word16() -> None:
+    """``decodeWord16`` (Codec.hs:399-400): 65536 does not fit."""
+    with pytest.raises(CodecError):
+        CODEC.decode_in(T.StIdle, bytes.fromhex("8400f5001a00010000"))
+
+
+def test_done_state_is_not_active() -> None:
+    """``(SingDone, _, _) -> notActiveState stok`` (Codec.hs:441)."""
+    with pytest.raises(ProtocolError):
+        CODEC.decode_in(T.StDone, bytes.fromhex("8104"))
+
+
+def test_runner_decode_logs_the_raw_hex_on_failure(caplog: pytest.LogCaptureFixture) -> None:
+    """NET-18 asks for the bytes of every failed decode."""
+    bad = bytes([0x82, 0x01, 0x9F, 0x82, 0x82, 0x06, 0x41, 0x00, 0x01, 0xFF])
+    with caplog.at_level(logging.WARNING), pytest.raises(CodecError):
+        CODEC.decode(bad)
+    assert bad.hex() in caplog.text
+    with caplog.at_level(logging.WARNING), pytest.raises(CodecError):
+        CODEC.decode(bytes.fromhex("8105"))
+    assert "8105" in caplog.text
+
+
+def test_runner_decode_rejects_trailing_bytes() -> None:
+    with pytest.raises(CodecError, match="trailing"):
+        CODEC.decode(bytes.fromhex("810600"))
+
+
+# ---------------------------------------------------------------------------
+# Protocol, limits
 # ---------------------------------------------------------------------------
 
 
-def _all_encoded_messages() -> list[tuple[str, bytes]]:
-    """Return a list of (label, encoded_bytes) for representative messages."""
-    return [
-        ("MsgInit", encode_init()),
-        ("MsgDone", encode_done()),
-        (
-            "MsgRequestTxIds_blocking",
-            encode_request_tx_ids(blocking=True, ack_count=3, req_count=10),
-        ),
-        (
-            "MsgRequestTxIds_nonblocking",
-            encode_request_tx_ids(blocking=False, ack_count=0, req_count=5),
-        ),
-        (
-            "MsgReplyTxIds_with_data",
-            encode_reply_tx_ids([(b"\xab" * 32, 1024), (b"\xcd" * 32, 2048)]),
-        ),
-        ("MsgReplyTxIds_empty", encode_reply_tx_ids([])),
-        (
-            "MsgRequestTxs",
-            encode_request_txs([b"\xab" * 32, b"\xcd" * 32]),
-        ),
-        (
-            "MsgReplyTxs",
-            encode_reply_txs([b"\x01\x02\x03", b"\x04\x05\x06"]),
-        ),
+def test_agency_is_type_hs_state_agency() -> None:
+    """``type StateAgency`` (Type.hs:291-295)."""
+    S = ts.TxSubmissionState
+    assert {s: ts.state_agency(s) for s in S} == {
+        S.StInit: Agency.Client,
+        S.StIdle: Agency.Server,
+        S.StTxIds: Agency.Client,
+        S.StTxs: Agency.Client,
+        S.StDone: Agency.Nobody,
+    }
+
+
+def test_state_token_follows_the_blocking_style_of_the_request() -> None:
+    protocol = ts.TxSubmissionProtocol()
+    S = ts.TxSubmissionState
+    assert protocol.state_token(S.StTxIds, ts.MsgRequestTxIds(True, 0, 1)) is T.StTxIdsBlocking
+    assert protocol.state_token(S.StTxIds, ts.MsgRequestTxIds(False, 0, 1)) is T.StTxIdsNonBlocking
+    assert protocol.state_token(S.StIdle, ts.MsgInit()) is T.StIdle
+
+
+def test_limits_are_codec_hs() -> None:
+    """``byteLimitsTxSubmission2`` (Codec.hs:54-59), ``timeLimitsTxSubmission2`` (:83-88)."""
+    size = ts.byte_limits_tx_submission2()
+    time = ts.time_limits_tx_submission2()
+    assert [size.size_limit_for_state(s) for s in ACTIVE] == [
+        SMALL_BYTE_LIMIT,
+        SMALL_BYTE_LIMIT,
+        LARGE_BYTE_LIMIT,
+        LARGE_BYTE_LIMIT,
+        LARGE_BYTE_LIMIT,
     ]
-
-
-def _decode_any_message(cbor_bytes: bytes) -> object:
-    """Decode a message using either server or client decoder."""
-    try:
-        return decode_server_message(cbor_bytes)
-    except ValueError:
-        return decode_client_message(cbor_bytes)
-
-
-class TestCodecSplits2Chunk:
-    """Split encoded bytes at every position into 2 chunks and verify decode.
-
-    This is the Haskell prop_codec_splits2 test: for every valid encoded
-    message, split the bytes at position i (for all valid i), concatenate
-    the two chunks, and verify the result decodes correctly. This simulates
-    a TCP segment boundary falling at any point within a CBOR message.
-    """
-
-    @pytest.mark.parametrize(
-        "label,encoded", _all_encoded_messages(), ids=lambda x: x if isinstance(x, str) else ""
-    )
-    def test_2chunk_split_all_positions(self, label: str, encoded: bytes) -> None:
-        """Splitting into 2 chunks and reassembling must decode identically."""
-        reference = _decode_any_message(encoded)
-
-        for split_pos in range(1, len(encoded)):
-            chunk1 = encoded[:split_pos]
-            chunk2 = encoded[split_pos:]
-            reassembled = chunk1 + chunk2
-            assert reassembled == encoded, f"Reassembly failed at split {split_pos}"
-            decoded = _decode_any_message(reassembled)
-            # Verify the decoded message matches the reference
-            assert type(decoded) is type(reference), (
-                f"Type mismatch at split {split_pos}: "
-                f"{type(decoded).__name__} != {type(reference).__name__}"
-            )
-
-
-class TestCodecSplits3Chunk:
-    """Split encoded bytes at every pair of positions into 3 chunks.
-
-    This is the Haskell prop_codec_splits3 test: for every valid encoded
-    message, split at positions i and j (i < j), producing 3 chunks.
-    Reassemble and verify the decode matches the original.
-    """
-
-    @pytest.mark.parametrize(
-        "label,encoded", _all_encoded_messages(), ids=lambda x: x if isinstance(x, str) else ""
-    )
-    def test_3chunk_split_all_positions(self, label: str, encoded: bytes) -> None:
-        """Splitting into 3 chunks and reassembling must decode identically."""
-        reference = _decode_any_message(encoded)
-
-        for i in range(1, len(encoded)):
-            for j in range(i + 1, len(encoded)):
-                chunk1 = encoded[:i]
-                chunk2 = encoded[i:j]
-                chunk3 = encoded[j:]
-                reassembled = chunk1 + chunk2 + chunk3
-                assert reassembled == encoded, f"Reassembly failed at splits ({i}, {j})"
-                decoded = _decode_any_message(reassembled)
-                assert type(decoded) is type(reference), (
-                    f"Type mismatch at splits ({i}, {j}): "
-                    f"{type(decoded).__name__} != {type(reference).__name__}"
-                )
-
-
-# ---------------------------------------------------------------------------
-# Valid CBOR encoding property (Hypothesis)
-#
-# For any valid message generated with arbitrary data, the encoded bytes
-# must be valid CBOR (cbor2.loads must not throw). This catches any
-# encoder bugs that produce malformed CBOR.
-# ---------------------------------------------------------------------------
-
-
-class TestValidCBOREncoding:
-    """Property test: every encoded message must be valid CBOR."""
-
-    @given(
-        blocking=st.booleans(),
-        ack_count=st.integers(min_value=0, max_value=65535),
-        req_count=st.integers(min_value=0, max_value=65535),
-    )
-    @settings(max_examples=50)
-    def test_request_tx_ids_valid_cbor(
-        self, blocking: bool, ack_count: int, req_count: int
-    ) -> None:
-        encoded = encode_request_tx_ids(blocking, ack_count, req_count)
-        # Must not raise — the encoded bytes must be valid CBOR
-        cbor2.loads(encoded)
-
-    @given(txids=st.lists(txid_size_pair, max_size=15))
-    @settings(max_examples=50)
-    def test_reply_tx_ids_valid_cbor(self, txids: list[tuple[bytes, int]]) -> None:
-        encoded = encode_reply_tx_ids(txids)
-        cbor2.loads(encoded)
-
-    @given(txids=st.lists(txid_strategy, max_size=15))
-    @settings(max_examples=50)
-    def test_request_txs_valid_cbor(self, txids: list[bytes]) -> None:
-        encoded = encode_request_txs(txids)
-        cbor2.loads(encoded)
-
-    @given(txs=st.lists(tx_strategy, max_size=15))
-    @settings(max_examples=50)
-    def test_reply_txs_valid_cbor(self, txs: list[bytes]) -> None:
-        encoded = encode_reply_txs(txs)
-        cbor2.loads(encoded)
-
-    def test_init_valid_cbor(self) -> None:
-        encoded = encode_init()
-        cbor2.loads(encoded)
-
-    def test_done_valid_cbor(self) -> None:
-        encoded = encode_done()
-        cbor2.loads(encoded)
+    assert [time.time_limit_for_state(s) for s in ACTIVE] == [
+        None,
+        None,
+        None,
+        SHORT_WAIT,
+        SHORT_WAIT,
+    ]
+    with pytest.raises(ProtocolError):
+        size.size_limit_for_state(T.StDone)
+    with pytest.raises(ProtocolError):
+        time.time_limit_for_state(T.StDone)

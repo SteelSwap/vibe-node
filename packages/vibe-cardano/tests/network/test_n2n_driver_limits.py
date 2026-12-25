@@ -60,8 +60,17 @@ from vibe.cardano.network.chainsync_protocol import (
     CsMsgAwaitReply,
     CsMsgRequestNext,
 )
-from vibe.cardano.network.txsubmission.codec import encode_init, encode_reply_tx_ids
-from vibe.cardano.network.txsubmission_protocol import TxSubmissionStateToken
+from vibe.cardano.network.txsubmission import codec as tsc
+from vibe.cardano.network.txsubmission import inbound_v1
+from vibe.cardano.network.txsubmission.cardano_codec import (
+    WireGenTxId,
+    cardano_codec_tx_submission2,
+)
+from vibe.cardano.network.txsubmission.codec import TxSubmissionStateToken
+from vibe.cardano.network.txsubmission.null_mempool import (
+    DiscardingMempoolWriter,
+    EmptyMempoolReader,
+)
 from vibe.core.protocols.limits import (
     LARGE_BYTE_LIMIT,
     LONG_WAIT,
@@ -153,11 +162,11 @@ def test_block_fetch_limits_match_haskell(function: str, py) -> None:
     [
         (
             "byteLimitsTxSubmission2",
-            lambda: tsp.byte_limits_tx_submission2().size_limit_for_state,
+            lambda: tsc.byte_limits_tx_submission2().size_limit_for_state,
         ),
         (
             "timeLimitsTxSubmission2",
-            lambda: tsp.time_limits_tx_submission2().time_limit_for_state,
+            lambda: tsc.time_limits_tx_submission2().time_limit_for_state,
         ),
     ],
 )
@@ -385,6 +394,25 @@ async def _noop(*_a) -> None:
     pass
 
 
+TS_CODEC = cardano_codec_tx_submission2()
+
+
+def encode_init() -> bytes:
+    return TS_CODEC.encode(tsc.MsgInit())
+
+
+def encode_reply_tx_ids(txids: list[tuple[bytes, int]]) -> bytes:
+    """``MsgReplyTxIds`` of Conway ``GenTxId``s with these hashes."""
+    return TS_CODEC.encode(tsc.MsgReplyTxIds(tuple((WireGenTxId(6, h), n) for h, n in txids)))
+
+
+def _tx_inbound(feed: Feed):
+    """The node's tx-submission server, with no init delay."""
+    return inbound_v1.run_tx_submission_inbound(
+        feed, TS_CODEC, EmptyMempoolReader(), DiscardingMempoolWriter(), init_delay=None
+    )
+
+
 async def test_chain_sync_client_intersect_short_wait(monkeypatch) -> None:
     monkeypatch.setattr(csp, "SHORT_WAIT", 0.1)
     feed = Feed()
@@ -538,33 +566,33 @@ async def test_tx_submission_server_init_cannot_grow() -> None:
     """
     feed = Feed(huge_bytes(b"", SMALL_BYTE_LIMIT + 1))
     with pytest.raises(DecoderFailure) as info:
-        await asyncio.wait_for(tsp.run_tx_submission_server(feed, _noop, _noop), 5)
+        await asyncio.wait_for(_tx_inbound(feed), 5)
     assert info.value.state is TxSubmissionStateToken.StInit
 
 
 async def test_tx_submission_server_byte_limit_in_blocking_txids() -> None:
     feed = Feed(encode_init(), oversize(ts_txids, LARGE_BYTE_LIMIT))
     with pytest.raises(ExceededSizeLimit) as info:
-        await asyncio.wait_for(tsp.run_tx_submission_server(feed, _noop, _noop), 10)
+        await asyncio.wait_for(_tx_inbound(feed), 10)
     assert info.value.state is TxSubmissionStateToken.StTxIdsBlocking
 
 
 async def test_tx_submission_server_blocking_txids_waits_forever(monkeypatch) -> None:
-    monkeypatch.setitem(tsp.TX_SUBMISSION_TIME_LIMITS, TxSubmissionStateToken.StTxs, 0.05)
+    monkeypatch.setitem(tsc.TX_SUBMISSION_TIME_LIMITS, TxSubmissionStateToken.StTxs, 0.05)
     monkeypatch.setitem(
-        tsp.TX_SUBMISSION_TIME_LIMITS, TxSubmissionStateToken.StTxIdsNonBlocking, 0.05
+        tsc.TX_SUBMISSION_TIME_LIMITS, TxSubmissionStateToken.StTxIdsNonBlocking, 0.05
     )
-    task = asyncio.create_task(tsp.run_tx_submission_server(Feed(encode_init()), _noop, _noop))
+    task = asyncio.create_task(_tx_inbound(Feed(encode_init())))
     await asyncio.sleep(0.3)
     assert not task.done()  # StTxIds StBlocking: waitForever
     task.cancel()
 
 
 async def test_tx_submission_server_txs_short_wait(monkeypatch) -> None:
-    monkeypatch.setitem(tsp.TX_SUBMISSION_TIME_LIMITS, TxSubmissionStateToken.StTxs, 0.1)
+    monkeypatch.setitem(tsc.TX_SUBMISSION_TIME_LIMITS, TxSubmissionStateToken.StTxs, 0.1)
     feed = Feed(encode_init(), encode_reply_tx_ids([(b"\x01" * 32, 100)]))
     with pytest.raises(ExceededTimeLimit) as info:
-        await asyncio.wait_for(tsp.run_tx_submission_server(feed, _noop, _noop), 5)
+        await asyncio.wait_for(_tx_inbound(feed), 5)
     assert info.value.state is TxSubmissionStateToken.StTxs
 
 
@@ -577,18 +605,13 @@ async def test_tx_submission_client_byte_limit_in_idle() -> None:
 
 async def test_tx_submission_large_txids_reply_is_within_limit() -> None:
     """StTxIds is largeByteLimit, not 65535 (TxSubmission2/Codec.hs:55-56): a
-    100 KB MsgReplyTxIds is accepted by the server.
+    100 KB MsgReplyTxIds gets past the driver and the decoder, to the
+    inbound's own check that it is more than was asked for
+    (``ProtocolErrorTxIdsNotRequested``, Inbound/V1.hs:236-237).
     """
     txids = [(i.to_bytes(32, "big"), 1000) for i in range(2500)]
     reply = encode_reply_tx_ids(txids)
     assert len(reply) > SMALL_BYTE_LIMIT
     feed = Feed(encode_init(), reply)
-    seen: list[int] = []
-
-    async def on_ids(ids) -> None:
-        seen.append(len(ids))
-        raise asyncio.CancelledError
-
-    with pytest.raises(asyncio.CancelledError):
-        await asyncio.wait_for(tsp.run_tx_submission_server(feed, on_ids, _noop), 5)
-    assert seen == [2500]
+    with pytest.raises(inbound_v1.ProtocolErrorTxIdsNotRequested):
+        await asyncio.wait_for(_tx_inbound(feed), 5)

@@ -14,8 +14,12 @@ Two layers, both without I/O:
   the peer runs, and the reply is encoded. When the decoder fails or the size
   limit is exceeded the server writes nothing and the connection ends.
 
-The socket loop that feeds it (the bearer, the time limits, the N2C TaskGroup) is the cut-over's (m7.8.1 part b); nothing here is
-wired into the running node yet.
+* :func:`run_handshake_server_on_bearer` is the I/O around it (m7.8.1 part b):
+  ``runHandshakeServer`` reads the proposal from the bearer through
+  ``bearerAsChannel`` (vendor/ouroboros-network/network-mux/src/Network/Mux/Types.hs:507-530)
+  before any mux exists, and writes the reply as one SDU. The running N2C
+  listener (:func:`vibe.cardano.node.inbound_server.run_n2c_server`) calls it
+  with :func:`run_n2c_handshake_server`.
 """
 
 from __future__ import annotations
@@ -48,11 +52,13 @@ from vibe.cardano.network.handshake.api import (
     encode_versions,
 )
 from vibe.cardano.network.handshake.codec import (
+    HANDSHAKE_PROTOCOL_ID,
     decode_handshake_message,
     encode_handshake_message,
 )
 
 __all__ = [
+    "HANDSHAKE_QUERY_SHUTDOWN_DELAY_S",
     "DecodeFailure",
     "ExceededSizeLimit",
     "HandshakeServerRun",
@@ -60,8 +66,22 @@ __all__ = [
     "ServerStep",
     "handshake_server_peer",
     "run_handshake_server",
+    "run_handshake_server_on_bearer",
     "run_n2c_handshake_server",
 ]
+
+
+HANDSHAKE_QUERY_SHUTDOWN_DELAY_S: float = 20.0
+"""How long the server keeps a connection after answering a version query.
+
+The connection handler waits this long after ``HandshakeQueryResult`` and
+then returns, which closes the socket; the client is expected to close first.
+
+Haskell: ``handshake_QUERY_SHUTDOWN_DELAY = 20``
+(vendor/ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/
+Protocol/Handshake.hs:279-283), used by ``makeConnectionHandler``
+(.../Ouroboros/Network/ConnectionHandler.hs:475-479).
+"""
 
 
 @dataclass(frozen=True)
@@ -237,3 +257,54 @@ def run_n2c_handshake_server(
         accept_version=lambda local, remote: local.acceptable_version(remote),
         query_version=lambda d: d.query_version(),
     )
+
+
+async def run_handshake_server_on_bearer(
+    bearer: object, answer: Callable[[bytes], HandshakeServerRun]
+) -> HandshakeServerRun:
+    """Run the server side of the handshake on a bearer, before the mux starts.
+
+    Haskell: ``runHandshakeServer``
+    (vendor/ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/
+    Protocol/Handshake.hs:256-277) runs ``handshakeServerPeer`` with
+    ``runPeerWithLimits`` over ``bearerAsChannel bearer handshakeProtocolNum
+    ResponderDir`` (vendor/ouroboros-network/network-mux/src/Network/Mux/Types.hs:507-530):
+
+    * ``recv`` is the payload of the next SDU, whatever its mini-protocol
+      number and direction (``msBlob . fst <$> read bearer``); the driver
+      feeds the payloads to the incremental decoder until the message is
+      complete or the decoder fails (``runDecoderWithLimit``,
+      .../Ouroboros/Network/Driver/Limits.hs:281-330). Here ``answer`` is
+      re-run on the bytes so far while it returns :class:`NeedMoreInput`;
+    * ``send`` writes the encoded reply as one responder-direction SDU on
+      mini-protocol 0, whatever its length (``wrap blob``, Types.hs:520-530);
+    * the node-to-client arguments carry ``noTimeLimitsHandshake``
+      (vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/Diffusion.hs:92-100),
+      so the read waits as long as the client keeps the connection.
+
+    ``answer`` is the pure server for the protocol, e.g.
+    ``lambda data: run_n2c_handshake_server(data, versions)``. Returns the
+    run whose outcome is not :class:`NeedMoreInput`; the caller acts on it as
+    the connection handler does (ConnectionHandler.hs:443-479). The bearer's
+    own errors (the client closing, a bad SDU header) propagate.
+    """
+    from vibe.core.multiplexer.bearer import timestamp_now
+    from vibe.core.multiplexer.segment import MuxSegment
+
+    data = b""
+    while True:
+        segment = await bearer.read_segment()  # type: ignore[attr-defined]
+        data += segment.payload
+        run = answer(data)
+        if not isinstance(run.outcome, NeedMoreInput):
+            break
+    if run.reply is not None:
+        await bearer.write_segment(  # type: ignore[attr-defined]
+            MuxSegment(
+                timestamp=timestamp_now(),
+                protocol_id=HANDSHAKE_PROTOCOL_ID,
+                is_initiator=False,
+                payload=run.reply,
+            )
+        )
+    return run

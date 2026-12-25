@@ -25,20 +25,45 @@ Test/Util/Serialisation/Golden.hs:384): no top-level ``Query`` wrapper.
 * ``shelley/n2c/Query``: the bare ``ShelleyBlock (TPraos c) ShelleyEra`` query
   at ``ShelleyNodeToClientVersion15`` (``vibe.cardano.consensus.shelley.query``;
   Shelley/Ledger/Query.hs:721-889, Shelley/Node/Serialisation.hs:407-417).
+
+LocalStateQuery ``Result`` goldens (m7.8.12a) are ``encodeBlockQueryResult
+codecConfig blockVersion q r`` of a ``SomeResult q r`` (``testResult
+"Result"``, Golden.hs:385-392): the file has only the result, so the adapter
+names the example's query from the file name.
+
+* ``cardano/n2c/Result``: the hard fork result codec
+  (``vibe.cardano.consensus.hardfork.combinator.serialise_query_result``;
+  SerialiseNodeToClient.hs:494-560). The five multi-era examples
+  (Cardano/Examples.hs:480-500) pass; the per-era ones (Shelley/Examples.hs:137-191
+  lifted into ``QueryIfCurrent``) reach the era result hook, which raises
+  ``NotImplementedError`` until m7.8.13 ports ``encodeShelleyResult`` (and
+  Dijkstra ``UnsupportedEra``). ``Result_Byron`` stays a missing codec: vibe has
+  no Byron result codec (DEFER-LOW, byron-deferred.toml).
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
 from golden_adapters._base import Adapter
 from vibe.cardano.binary.decoder import decode_full
-from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    DIJKSTRA_ERA_INDEX,
+    CardanoEra,
+    UnsupportedEra,
+    era_name,
+)
 from vibe.cardano.consensus.hardfork.cardano.node_to_client_versions import (
     CARDANO_NODE_TO_CLIENT_VERSION_19,
 )
 from vibe.cardano.consensus.hardfork.combinator import serialise_node_to_client as hfc_n2c
+from vibe.cardano.consensus.hardfork.combinator import serialise_query_result as hfc_result
+from vibe.cardano.consensus.ledger import query as ledger_query
 from vibe.cardano.consensus.shelley import query as shelley_query
 from vibe.cardano.consensus.shelley.network_protocol_version import ShelleyNodeToClientVersion
 from vibe.cardano.network.block import encode_header_hash, read_header_hash
+from vibe.tools.conformance.golden import MissingCodecError
 from vibe.tools.oracle.types import GoldenCase, register_codec
 
 HEADER_HASH = Adapter(
@@ -87,6 +112,100 @@ register_codec(
         enc=lambda value, _case: shelley_query.encode_shelley_query_node_to_client(
             value,  # type: ignore[arg-type]
             _SHELLEY_V15,
+            era=CardanoEra.SHELLEY,
+        ),
+    )
+)
+
+
+# ---------------------------------------------------------------------------
+# LocalStateQuery results (m7.8.12a)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class SomeResult:
+    """A block query and its result. Haskell: ``Test.Util.Serialisation.SomeResult``."""
+
+    query: ledger_query.HardForkBlockQuery
+    result: object
+
+
+# Cardano/Examples.hs:480-500 (exampleResultEraMismatchByron .. exampleResultHardFork).
+_MULTI_ERA_QUERIES: dict[str, ledger_query.HardForkBlockQuery] = {
+    "EraMismatchByron": ledger_query.QueryIfCurrent(1, shelley_query.GetLedgerTip()),
+    "EraMismatchShelley": ledger_query.QueryIfCurrent(
+        0, hfc_result.BYRON_GET_UPDATE_INTERFACE_STATE
+    ),
+    "AnytimeByron": ledger_query.QueryAnytime(ledger_query.GetEraStart(), 0),
+    "AnytimeShelley": ledger_query.QueryAnytime(ledger_query.GetEraStart(), 1),
+    "HardFork": ledger_query.QueryHardFork(ledger_query.GetInterpreter()),
+}
+
+# Shelley/Examples.hs:137-191 (results): label -> the example's query. The
+# NonMyopicMemberRewards query's Credential set waits for m7.8.6b.
+_ERA_QUERIES: dict[str, object] = {
+    "LedgerTip": shelley_query.GetLedgerTip(),
+    "EpochNo": shelley_query.GetEpochNo(),
+    "EmptyPParams": shelley_query.GetCurrentPParams(),
+    "GenesisConfig": shelley_query.GetGenesisConfig(),
+    "GetBigLedgerPeerSnapshot": shelley_query.GetLedgerPeerSnapshot(
+        shelley_query.LedgerPeersKind.BigLedgerPeers
+    ),
+    "GetAllLedgerPeerSnapshot": shelley_query.GetLedgerPeerSnapshot(
+        shelley_query.LedgerPeersKind.AllLedgerPeers
+    ),
+    "GetBigLedgerPeerSnapshotAtOrigin": shelley_query.GetLedgerPeerSnapshot(
+        shelley_query.LedgerPeersKind.BigLedgerPeers
+    ),
+    "StakeDistribution2": shelley_query.GetStakeDistribution2(),
+    "MaxMajorProtocolVersion": shelley_query.GetMaxMajorProtocolVersion(),
+}
+
+_ERA_INDEX = {era.name.lower(): int(era) for era in CardanoEra} | {"dijkstra": DIJKSTRA_ERA_INDEX}
+
+
+def _result_query(case: GoldenCase) -> ledger_query.HardForkBlockQuery:
+    """The ``SomeResult`` query of a ``Result_*`` golden, from its file name."""
+    name = PurePosixPath(case.path).name.removeprefix("Result_")
+    if case.era is None:
+        return _MULTI_ERA_QUERIES[name]
+    if case.era == "byron":
+        raise MissingCodecError(
+            f"{case.path} (cardano/n2c/Result): no vibe Byron BlockQuery result codec "
+            "(GetUpdateInterfaceState, DEFER-LOW)"
+        )
+    label = name.split("_", 1)[1]
+    era_index = _ERA_INDEX[case.era]
+    if label == "NonMyopicMemberRewards":
+        if era_index == DIJKSTRA_ERA_INDEX:  # the era stops first, as for every Dijkstra case
+            raise UnsupportedEra(era_name(DIJKSTRA_ERA_INDEX))
+        raise NotImplementedError(
+            "m7.8.6b adds GetNonMyopicMemberRewards; m7.8.13 the Shelley results"
+        )
+    return ledger_query.QueryIfCurrent(era_index, _ERA_QUERIES[label])  # type: ignore[arg-type]
+
+
+def _decode_result(case: GoldenCase) -> SomeResult:
+    query = _result_query(case)
+    version = _block_version(case)
+    result = decode_full(
+        0,
+        "Result",
+        lambda d: hfc_result.decode_block_query_result(d, query, version),  # type: ignore[arg-type]
+        case.data,
+    )
+    return SomeResult(query, result)
+
+
+register_codec(
+    Adapter(
+        kinds=frozenset({"cardano/n2c/Result"}),
+        dec=_decode_result,
+        enc=lambda value, case: hfc_result.encode_block_query_result(
+            value.query,  # type: ignore[attr-defined]
+            value.result,  # type: ignore[attr-defined]
+            _block_version(case),  # type: ignore[arg-type]
         ),
     )
 )

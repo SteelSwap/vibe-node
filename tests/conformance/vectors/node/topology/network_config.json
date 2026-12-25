@@ -1,0 +1,2141 @@
+{
+ "meta": {
+  "producer": "vibe.tools.oracle.topology_oracle",
+  "cardano_node": "11.2.4 (git rev 206291115de9cc2c6661827e60748468062f421b)",
+  "image": "vibe-node/haskell-oracle:11.2.4",
+  "image_id": "sha256:66690566d32fb64989f0a1747fa7db48222e9764daf6ff72b5bab7bd3a3c5496",
+  "base_config": "infra/preview-deploy/haskell-preview/config/config.json"
+ },
+ "cases": {
+  "mainnet-genesis": {
+   "exit": 1,
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfigUpdateWarning",
+     "data": {
+      "kind": "NetworkConfigUpdateWarning",
+      "message": "Cardano.Node.Configuration.Topology.readTopologyFile: Bootstrap peers (field 'bootstrapPeers') are not compatible with Genesis syncing mode, reverting to 'DontUseBootstrapPeers'. Big ledger peers will be leveraged for decentralized syncing - it is recommended to provide an up-to-date big ledger peer snapshot file (field 'peerSnapshotFile' in topology configuration) to facilitate this process."
+     }
+    },
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        1,
+        1,
+        []
+       ]
+      ],
+      "peerSnapshotFile": "<cfg>/mainnet-peer-snapshot.json",
+      "publicRoots": [],
+      "useLedgerAfter": 200620811
+     }
+    }
+   ],
+   "lines": [
+    "cardano-node: The ledger peer snapshot slot SlotNo 125714040 is older than the 'useLedgerAfterSlot' entry in the topology file: SlotNo 200620811."
+   ]
+  },
+  "mainnet-praos": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        1,
+        1,
+        []
+       ]
+      ],
+      "peerSnapshotFile": "<cfg>/mainnet-peer-snapshot.json",
+      "publicRoots": [],
+      "useLedgerAfter": 200620811
+     }
+    }
+   ],
+   "lines": []
+  },
+  "empty-p2p-genesis": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfigUpdateWarning",
+     "data": {
+      "kind": "NetworkConfigUpdateWarning",
+      "message": "Cardano.Node.Configuration.Topology.readTopologyFile: It is recommended to use ledger peers and peer snapshot file for relay operations in Genesis mode"
+     }
+    },
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        1,
+        1,
+        []
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "empty-p2p-praos": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        1,
+        1,
+        []
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "preview-genesis": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfigUpdateWarning",
+     "data": {
+      "kind": "NetworkConfigUpdateWarning",
+      "message": "Cardano.Node.Configuration.Topology.readTopologyFile: Bootstrap peers (field 'bootstrapPeers') are not compatible with Genesis syncing mode, reverting to 'DontUseBootstrapPeers'. Big ledger peers will be leveraged for decentralized syncing - it is recommended to provide an up-to-date big ledger peer snapshot file (field 'peerSnapshotFile' in topology configuration) to facilitate this process."
+     }
+    },
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        1,
+        1,
+        [
+         [
+          {
+           "address": "host.docker.internal.",
+           "port": 30010
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": true
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": "<cfg>/peer-snapshot.json",
+      "publicRoots": [],
+      "useLedgerAfter": 125712163
+     }
+    }
+   ],
+   "lines": []
+  },
+  "preview-praos": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        1,
+        1,
+        [
+         [
+          {
+           "address": "host.docker.internal.",
+           "port": 30010
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": true
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": "<cfg>/peer-snapshot.json",
+      "publicRoots": [],
+      "useLedgerAfter": 125712163
+     }
+    }
+   ],
+   "lines": []
+  },
+  "preview-relative": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        1,
+        1,
+        [
+         [
+          {
+           "address": "host.docker.internal.",
+           "port": 30010
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": true
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": "./peer-snapshot.json",
+      "publicRoots": [],
+      "useLedgerAfter": 125712163
+     }
+    }
+   ],
+   "lines": []
+  },
+  "devnet-node1": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        2,
+        2,
+        [
+         [
+          {
+           "address": "haskell-node-2.",
+           "port": 3001
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": true
+          }
+         ],
+         [
+          {
+           "address": "vibe-node.",
+           "port": 3001
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": true
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "devnet-node2": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        2,
+        2,
+        [
+         [
+          {
+           "address": "haskell-node-1.",
+           "port": 3001
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": true
+          }
+         ],
+         [
+          {
+           "address": "vibe-node.",
+           "port": 3001
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": true
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "devnet-node3": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        2,
+        2,
+        [
+         [
+          {
+           "address": "haskell-node-1.",
+           "port": 3001
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": true
+          }
+         ],
+         [
+          {
+           "address": "haskell-node-2.",
+           "port": 3001
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": true
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "rich": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        2,
+        3,
+        [
+         [
+          {
+           "address": "relay-a.example.org.",
+           "port": 3000
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": true,
+           "peerTrustable": true
+          }
+         ],
+         [
+          {
+           "address": "relay-a.example.org.",
+           "port": 3001
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": true,
+           "peerTrustable": true
+          }
+         ],
+         [
+          {
+           "address": "relay-b.example.org.",
+           "port": 3001
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": true,
+           "peerTrustable": true
+          }
+         ],
+         [
+          {
+           "address": "_cardano._tcp.example.org."
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": true,
+           "peerTrustable": true
+          }
+         ]
+        ]
+       ],
+       [
+        1,
+        1,
+        [
+         [
+          {
+           "address": "::1",
+           "port": 2
+          },
+          {
+           "behindFirewall": true,
+           "diffusionMode": "InitiatorOnlyDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "::192.0.2.9",
+           "port": 1
+          },
+          {
+           "behindFirewall": true,
+           "diffusionMode": "InitiatorOnlyDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "::ffff:192.0.2.1",
+           "port": 6000
+          },
+          {
+           "behindFirewall": true,
+           "diffusionMode": "InitiatorOnlyDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "192.0.2.7",
+           "port": 3001
+          },
+          {
+           "behindFirewall": true,
+           "diffusionMode": "InitiatorOnlyDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "2001:db8::1",
+           "port": 3001
+          },
+          {
+           "behindFirewall": true,
+           "diffusionMode": "InitiatorOnlyDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ]
+        ]
+       ],
+       [
+        0,
+        0,
+        [
+         [
+          {
+           "address": "relay-c.example.org.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [
+       [
+        {
+         "address": "pub.example.org.",
+         "port": 3001
+        },
+        false
+       ],
+       [
+        {
+         "address": "relay-a.example.org.",
+         "port": 3001
+        },
+        true
+       ],
+       [
+        {
+         "address": "203.0.113.5",
+         "port": 3001
+        },
+        true
+       ]
+      ],
+      "useLedgerAfter": 1000
+     }
+    }
+   ],
+   "lines": []
+  },
+  "rich-genesis": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfigUpdateWarning",
+     "data": {
+      "kind": "NetworkConfigUpdateWarning",
+      "message": "Cardano.Node.Configuration.Topology.readTopologyFile: It is recommended to specify an up-to-date ledger peer snapshot file for relay operations in Genesis mode when the use of ledger peers is enabled."
+     }
+    },
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        2,
+        3,
+        [
+         [
+          {
+           "address": "relay-a.example.org.",
+           "port": 3000
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": true,
+           "peerTrustable": true
+          }
+         ],
+         [
+          {
+           "address": "relay-a.example.org.",
+           "port": 3001
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": true,
+           "peerTrustable": true
+          }
+         ],
+         [
+          {
+           "address": "relay-b.example.org.",
+           "port": 3001
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": true,
+           "peerTrustable": true
+          }
+         ],
+         [
+          {
+           "address": "_cardano._tcp.example.org."
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": true,
+           "peerTrustable": true
+          }
+         ]
+        ]
+       ],
+       [
+        1,
+        1,
+        [
+         [
+          {
+           "address": "::1",
+           "port": 2
+          },
+          {
+           "behindFirewall": true,
+           "diffusionMode": "InitiatorOnlyDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "::192.0.2.9",
+           "port": 1
+          },
+          {
+           "behindFirewall": true,
+           "diffusionMode": "InitiatorOnlyDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "::ffff:192.0.2.1",
+           "port": 6000
+          },
+          {
+           "behindFirewall": true,
+           "diffusionMode": "InitiatorOnlyDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "192.0.2.7",
+           "port": 3001
+          },
+          {
+           "behindFirewall": true,
+           "diffusionMode": "InitiatorOnlyDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "2001:db8::1",
+           "port": 3001
+          },
+          {
+           "behindFirewall": true,
+           "diffusionMode": "InitiatorOnlyDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ]
+        ]
+       ],
+       [
+        0,
+        0,
+        [
+         [
+          {
+           "address": "relay-c.example.org.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [
+       [
+        {
+         "address": "pub.example.org.",
+         "port": 3001
+        },
+        false
+       ],
+       [
+        {
+         "address": "relay-a.example.org.",
+         "port": 3001
+        },
+        true
+       ],
+       [
+        {
+         "address": "203.0.113.5",
+         "port": 3001
+        },
+        true
+       ]
+      ],
+      "useLedgerAfter": 1000
+     }
+    }
+   ],
+   "lines": []
+  },
+  "ports": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        9,
+        9,
+        [
+         [
+          {
+           "address": "p1.example.org.",
+           "port": 4464
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "p2.example.org.",
+           "port": 65535
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "p5.example.org.",
+           "port": 2
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "p7.example.org.",
+           "port": 100
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "192.0.2.3."
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "p3.example.org."
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "p4.example.org."
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "p6.example.org."
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "p8.example.org."
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "addresses": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        13,
+        13,
+        [
+         [
+          {
+           "address": ".",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "192.0.2.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "192.0.2.05.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "192.0.2.256.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "Relay.Example.ORG.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "fe80::1%eth0.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "192.0.2.4",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "192.0.2.5",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "1:2:3:4:5:6:7:8",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "2001:db8::",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "2001:db8::2:1",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "2001:db8::1:0:0:1",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "dup-keys": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        1,
+        1,
+        [
+         [
+          {
+           "address": "first.example.org.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "equal-keys": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        6,
+        6,
+        [
+         [
+          {
+           "address": "e.example.org.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "::ffff:192.0.2.1",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "192.0.2.2",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [
+       [
+        {
+         "address": "::ffff:192.0.2.1",
+         "port": 1
+        },
+        true
+       ],
+       [
+        {
+         "address": "::ffff:192.0.2.3",
+         "port": 1
+        },
+        false
+       ]
+      ],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "spaces-and-unicode": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        12,
+        12,
+        [
+         [
+          {
+           "address": "192.0.2.6\t.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "192.0.2.6\n.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "192.0.2.6\u00a0.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "192.0.2.9 x.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "::2\u00a0.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "::3\u2003.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "::4\u0085.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "z.example.org.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "\u00e9.example.org.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "::1",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ],
+         [
+          {
+           "address": "192.0.2.8",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "nulls": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        1,
+        1,
+        [
+         [
+          {
+           "address": "n.example.org.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "minimal": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "unknown-keys": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        1,
+        1,
+        []
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "valency-string-hot-number": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        3,
+        3,
+        [
+         [
+          {
+           "address": "v.example.org.",
+           "port": 1
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": false
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "ledger-always": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": 0
+     }
+    }
+   ],
+   "lines": []
+  },
+  "ledger-fraction": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": 1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "ledger-small-fraction": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": 0
+     }
+    }
+   ],
+   "lines": []
+  },
+  "ledger-negative": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "ledger-negative-fraction": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "ledger-big": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": 5
+     }
+    }
+   ],
+   "lines": []
+  },
+  "snapshot-ledger-genesis": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": "<cfg>/peer-snapshot.json",
+      "publicRoots": [],
+      "useLedgerAfter": 0
+     }
+    }
+   ],
+   "lines": []
+  },
+  "snapshot-ledger-praos": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": "<cfg>/peer-snapshot.json",
+      "publicRoots": [],
+      "useLedgerAfter": 0
+     }
+    }
+   ],
+   "lines": []
+  },
+  "snapshot-no-ledger-praos": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfigUpdateWarning",
+     "data": {
+      "kind": "NetworkConfigUpdateWarning",
+      "message": "Cardano.Node.Configuration.Topology.readTopologyFile: Peer snapshot file specified but topology disables ledger peers - ignoring file. To turn off this message enable the use of ledger peers or remove peerSnapshotFile from the topology file."
+     }
+    },
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": "<cfg>/snap/peer-snapshot.json",
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "snapshot-no-ledger-genesis": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfigUpdateWarning",
+     "data": {
+      "kind": "NetworkConfigUpdateWarning",
+      "message": "Cardano.Node.Configuration.Topology.readTopologyFile: It is recommended to use ledger peers and peer snapshot file for relay operations in Genesis mode"
+     }
+    },
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": "<cfg>/snap/peer-snapshot.json",
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "snapshot-subdir": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": "<cfg>/sub/dir/peer-snapshot.json",
+      "publicRoots": [],
+      "useLedgerAfter": 0
+     }
+    }
+   ],
+   "lines": []
+  },
+  "snapshot-relative": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": "./peer-snapshot.json",
+      "publicRoots": [],
+      "useLedgerAfter": 0
+     }
+    }
+   ],
+   "lines": []
+  },
+  "snapshot-relative-subdir": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": "sub/peer-snapshot.json",
+      "publicRoots": [],
+      "useLedgerAfter": 0
+     }
+    }
+   ],
+   "lines": []
+  },
+  "snapshot-absolute": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": "/opt/snap.json",
+      "publicRoots": [],
+      "useLedgerAfter": 0
+     }
+    }
+   ],
+   "lines": []
+  },
+  "ledger-no-snapshot-genesis": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfigUpdateWarning",
+     "data": {
+      "kind": "NetworkConfigUpdateWarning",
+      "message": "Cardano.Node.Configuration.Topology.readTopologyFile: It is recommended to specify an up-to-date ledger peer snapshot file for relay operations in Genesis mode when the use of ledger peers is enabled."
+     }
+    },
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": 0
+     }
+    }
+   ],
+   "lines": []
+  },
+  "bootstrap-genesis": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfigUpdateWarning",
+     "data": {
+      "kind": "NetworkConfigUpdateWarning",
+      "message": "Cardano.Node.Configuration.Topology.readTopologyFile: It is recommended to use ledger peers and peer snapshot file for relay operations in Genesis mode"
+     }
+    },
+    {
+     "ns": "Startup.NetworkConfigUpdateWarning",
+     "data": {
+      "kind": "NetworkConfigUpdateWarning",
+      "message": "Cardano.Node.Configuration.Topology.readTopologyFile: Bootstrap peers (field 'bootstrapPeers') are not compatible with Genesis syncing mode, reverting to 'DontUseBootstrapPeers'. Big ledger peers will be leveraged for decentralized syncing - it is recommended to provide an up-to-date big ledger peer snapshot file (field 'peerSnapshotFile' in topology configuration) to facilitate this process."
+     }
+    },
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "bootstrap-empty-trustable": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        1,
+        1,
+        [
+         [
+          {
+           "address": "trusted.example.org.",
+           "port": 3001
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": true
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "bootstrap-empty-trustable-genesis": {
+   "exit": "running",
+   "traces": [
+    {
+     "ns": "Startup.NetworkConfigUpdateWarning",
+     "data": {
+      "kind": "NetworkConfigUpdateWarning",
+      "message": "Cardano.Node.Configuration.Topology.readTopologyFile: It is recommended to use ledger peers and peer snapshot file for relay operations in Genesis mode"
+     }
+    },
+    {
+     "ns": "Startup.NetworkConfigUpdateWarning",
+     "data": {
+      "kind": "NetworkConfigUpdateWarning",
+      "message": "Cardano.Node.Configuration.Topology.readTopologyFile: Bootstrap peers (field 'bootstrapPeers') are not compatible with Genesis syncing mode, reverting to 'DontUseBootstrapPeers'. Big ledger peers will be leveraged for decentralized syncing - it is recommended to provide an up-to-date big ledger peer snapshot file (field 'peerSnapshotFile' in topology configuration) to facilitate this process."
+     }
+    },
+    {
+     "ns": "Startup.NetworkConfig",
+     "data": {
+      "kind": "NetworkConfig",
+      "localRoots": [
+       [
+        1,
+        1,
+        [
+         [
+          {
+           "address": "trusted.example.org.",
+           "port": 3001
+          },
+          {
+           "behindFirewall": false,
+           "diffusionMode": "InitiatorAndResponderDiffusionMode",
+           "peerAdvertise": false,
+           "peerTrustable": true
+          }
+         ]
+        ]
+       ]
+      ],
+      "peerSnapshotFile": null,
+      "publicRoots": [],
+      "useLedgerAfter": -1
+     }
+    }
+   ],
+   "lines": []
+  },
+  "simpleview-node-0": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $: key \"localRoots\" not found"
+   ]
+  },
+  "local-missing-access-points": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0]: key \"accessPoints\" not found"
+   ]
+  },
+  "public-missing-access-points": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $.publicRoots[0]: key \"accessPoints\" not found",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "valency-string": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0]: key \"hotValency\" not found"
+   ]
+  },
+  "valency-missing": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0]: key \"hotValency\" not found",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "valency-fraction": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0]: key \"hotValency\" not found"
+   ]
+  },
+  "hot-valency-string": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0].hotValency: parsing Int failed, expected Number, but encountered String",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "warm-valency-string": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0].warmValency: parsing Int failed, expected Number, but encountered String"
+   ]
+  },
+  "warm-valency-fraction": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0].warmValency: parsing Int failed, value is either floating or will cause over or underflow 1.5",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "warm-valency-huge": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0].warmValency: parsing Int failed, value is either floating or will cause over or underflow 1.180591620717411303424e21",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "local-advertise-string": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0].advertise: parsing PeerAdvertise failed, expected Boolean, but encountered String"
+   ]
+  },
+  "public-advertise-number": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $.publicRoots[0].advertise: parsing PeerAdvertise failed, expected Boolean, but encountered Number",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "trustable-string": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0].trustable: parsing PeerTrustable failed, expected Boolean, but encountered String",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "behind-firewall-string": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0].behindFirewall: expected Bool, but encountered String"
+   ]
+  },
+  "diffusion-mode-unknown": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0].diffusionMode: Parsing NodeDiffusionMode failed: can be either 'InitiatorOnly' or 'InitiatorAndResponder'"
+   ]
+  },
+  "diffusion-mode-number": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0].diffusionMode: parsing DiffusionMode failed, expected String, but encountered Number"
+   ]
+  },
+  "address-number": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0].accessPoints[0].address: parsing Text failed, expected String, but encountered Number"
+   ]
+  },
+  "address-missing": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0].accessPoints[0]: key \"address\" not found"
+   ]
+  },
+  "access-point-string": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0].accessPoints[0]: parsing RelayAccessPoint failed, expected Object, but encountered String"
+   ]
+  },
+  "access-points-object": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0].accessPoints: parsing [] failed, expected Array, but encountered Object",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "address-zero-v4": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $.publicRoots[0].accessPoints[0]: 0.0.0.0 is not a valid destination address",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "address-zero-v6": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0].accessPoints[1]: :: is not a valid destination address"
+   ]
+  },
+  "local-roots-object": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $: parsing [] failed, expected Array, but encountered Object",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "local-roots-missing": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $: key \"localRoots\" not found",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "local-roots-null": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $: parsing [] failed, expected Array, but encountered Null"
+   ]
+  },
+  "local-root-not-object": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[1]: parsing LocalRootPeersGroup failed, expected Object, but encountered Number"
+   ]
+  },
+  "public-roots-missing": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $: key \"publicRoots\" not found"
+   ]
+  },
+  "public-roots-object": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $.publicRoots: parsing [] failed, expected Array, but encountered Object",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "public-root-not-object": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $.publicRoots[0]: parsing RootConfig failed, expected Object, but encountered String",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "top-level-array": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $: parsing NetworkTopology failed, expected Object, but encountered Array"
+   ]
+  },
+  "top-level-null": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $: parsing NetworkTopology failed, expected Object, but encountered Null"
+   ]
+  },
+  "ledger-string": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $.useLedgerAfterSlot: Parsing of slot number failed due to type mismatch. Encountered: String \"abc\""
+   ]
+  },
+  "ledger-bool": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $.useLedgerAfterSlot: Parsing of slot number failed due to type mismatch. Encountered: Bool True"
+   ]
+  },
+  "ledger-object": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $.useLedgerAfterSlot: Parsing of slot number failed due to type mismatch. Encountered: Object (fromList [(\"slot\",Number 1.0)])",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "ledger-array": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $.useLedgerAfterSlot: Parsing of slot number failed due to type mismatch. Encountered: Array [Number 1.0,String \"a\",Null]"
+   ]
+  },
+  "snapshot-number": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $.peerSnapshotFile: expected String, but encountered Number",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "bootstrap-object": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $.bootstrapPeers: parsing [] failed, expected Array, but encountered Object",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "bootstrap-element-number": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $.bootstrapPeers[0]: parsing RelayAccessPoint failed, expected Object, but encountered Number",
+    "CallStack (from HasCallStack):",
+    "  error, called at src/Cardano/Node/Configuration/TopologyP2P.hs:149:23 in cardano-node-11.2.4-3kvd1g6plhrZOCTBAGhhp:Cardano.Node.Configuration.TopologyP2P"
+   ]
+  },
+  "bootstrap-empty-untrusted": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: You seem to have not configured any trustable peers. This is important in order for the node to make progress in bootstrap mode. Make sure you provide at least one bootstrap peer source. ",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "bootstrap-empty-trustable-no-access-points": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: You seem to have not configured any trustable peers. This is important in order for the node to make progress in bootstrap mode. Make sure you provide at least one bootstrap peer source. ",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "bootstrap-empty-genesis": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: You seem to have not configured any trustable peers. This is important in order for the node to make progress in bootstrap mode. Make sure you provide at least one bootstrap peer source. ",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "first-error-wins": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Error in $[0].advertise: parsing PeerAdvertise failed, expected Boolean, but encountered String",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "syntax-truncated": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Unexpected end-of-input, expecting JSON value or ]",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "syntax-trailing-comma": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Unexpected \",}\", expecting key literal",
+    "CallStack (from HasCallStack):"
+   ]
+  },
+  "syntax-empty": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Unexpected end-of-input, expecting JSON value"
+   ]
+  },
+  "syntax-nan": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Unexpected \"NaN}\", expecting JSON value"
+   ]
+  },
+  "syntax-trailing-data": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Trailing garbage"
+   ]
+  },
+  "syntax-bad-utf8": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Is your topology file formatted correctly? Expecting P2P Topology file format. The port and valency fields should be numerical. If you specified the correct topology file make sure that you correctly setup EnableP2P configuration flag. Cannot decode input: Data.Text.Internal.Encoding.decodeUtf8: Invalid UTF-8 stream"
+   ]
+  },
+  "file-missing": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Cardano.Node.Configuration.Topology.readTopologyFile: <cfg>/topology.json: withBinaryFile: does not exist (No such file or directory)"
+   ]
+  },
+  "file-directory": {
+   "exit": 1,
+   "traces": [],
+   "lines": [
+    "cardano-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: Cardano.Node.Configuration.Topology.readTopologyFile: <cfg>/topology.json: withBinaryFile: inappropriate type (is a directory)"
+   ]
+  }
+ }
+}

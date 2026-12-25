@@ -1,0 +1,83 @@
+{
+  "coverage": {
+    "events": {
+      "added": 404,
+      "attempting": 1359,
+      "manually_removed": 137,
+      "rejected": 896,
+      "removed": 13,
+      "sync_not_needed": 176,
+      "synced": 546
+    },
+    "rejection_details": {
+      "ledger": 829,
+      "timeout_soft": 67
+    },
+    "results": {
+      "add:added": 213,
+      "add:blocked": 3,
+      "add:rejected:InputOutputMismatch": 2,
+      "add:rejected:MissingInput": 338,
+      "add:rejected:MockExpired": 34,
+      "add:rejected:MockTxSizeTooBig": 69,
+      "apply_to_ledger:ledger_error:InputOutputMismatch": 3,
+      "apply_to_ledger:ledger_error:MissingInput": 99,
+      "apply_to_ledger:ledger_error:MockExpired": 4,
+      "apply_to_ledger:ledger_error:MockTxSizeTooBig": 12,
+      "apply_to_ledger:ok": 30,
+      "bump_tip:ok": 122,
+      "capacity": 60,
+      "remove:ok": 137,
+      "snapshot": 141,
+      "snapshot_for": 128,
+      "sync": 273,
+      "try_add:added": 191,
+      "try_add:exn_mempool_timeout": 30,
+      "try_add:no_space": 23,
+      "try_add:rejected:InputOutputMismatch": 5,
+      "try_add:rejected:MissingInput": 288,
+      "try_add:rejected:MockExpired": 33,
+      "try_add:rejected:MockMempoolError": 67,
+      "try_add:rejected:MockTxSizeTooBig": 60
+    },
+    "scripts": 60,
+    "steps": 2365
+  },
+  "exporter": {
+    "command": [
+      "run"
+    ],
+    "dockerfile": "infra/ledger-oracle/mempool-traces/Dockerfile",
+    "freeze": "infra/ledger-oracle/cabal.project.freeze (cardano-node 11.2.4)",
+    "image": "vibe-node/mempool-traces:11.2.4-m787a",
+    "image_id": "sha256:c68645a3a051fea2e2969a0e1f0656354041e7f0ce3891549efbcfd0d1f716c5",
+    "packages": {
+      "aeson": "2.2.5.1",
+      "base": "4.18.3.0",
+      "cardano-crypto-class": "2.6.0.1",
+      "io-sim": "1.8.0.1",
+      "ouroboros-consensus": "5.5.0.0",
+      "serialise": "0.2.6.1"
+    }
+  },
+  "generation": {
+    "random_scripts": 48,
+    "rule": "vibe.tools.oracle.mempool_trace_vectors.scripts(): named scripts, then random walk i with random.Random(seed + i)",
+    "seed": 878700000
+  },
+  "haskell": {
+    "ledger": "unstable-mock-block SimpleBftBlock SimpleMockCrypto BftMockCrypto",
+    "mempool": "openMempoolWithoutSyncThread (Mempool/Init.hs:88-102) over a mocked LedgerInterface as in withTestMempoolWithTimeoutConfig (test/consensus-test/Test/Consensus/Mempool.hs:780-817), run in IOSim",
+    "ouroboros_consensus_commit": "88ae3dbc203891130b77247d9efd0f5606da1533",
+    "package": "ouroboros-consensus-5.5.0.0",
+    "target": "cardano-node 11.2.4",
+    "test_module": "ouroboros-consensus/test/consensus-test/Test/Consensus/Mempool/Util.hs",
+    "test_module_sha256": "b91ce9f8fbf699f3c302f4e08505836f6ead48dbde63d12bf2a9e681f8556d43"
+  },
+  "json_form": {
+    "keys": "sorted; one script per line; see infra/ledger-oracle/mempool-traces/app/Main.hs",
+    "line": "{\"script\": script, \"answer\": {\"name\", \"steps\": [step answer], \"txs\": [[txid, cbor hex]]}}",
+    "step answer": "{\"result\", \"trace\": [event], \"ledger_tip\": \"origin\" | [slot, hash hex]}"
+  },
+  "sha256": "44df853c8d99fa9a32b2d0b8d2792154f9103f29d6e4033ba467128567ecc319"
+}

@@ -263,7 +263,11 @@ adapter shared with the VolatileDB. It reads the disk encoding `[tag, era_block]
 token-level CBOR reader, keeps the block bytes as they are, and finds the header's extent and
 its block number, slot and previous hash. It handles every well-formed Shelley-based block;
 behind a Byron tag, a list of other than 3 items fails to decode as the Byron decoder does,
-and a 3-item list raises `ByronBlockNotSupported` (a `NotImplementedError`), also when validation meets one. The rest of the
+and a 3-item list raises `ByronBlockNotSupported` (a `NotImplementedError`), also when validation meets one,
+unless the caller passes the Byron epoch size (`byron_epoch_slots`, M7.2.13a): then the block is
+decoded in full by Byron's decoders, with Haskell's header offset 3, the header's annotation,
+its wrapped hash, the chain difficulty as block number and `headerIsEBB`. No node path passes it
+yet (part b). The rest of the
 header and the body are skipped as CBOR terms, not decoded, so a block the era decoder would
 reject is not reported as a `ParseError` until M7.1.7 (see the gap analysis).
 
@@ -667,6 +671,42 @@ Haskell-to-Python mapping.
 ### Follower
 
 ::: vibe.cardano.storage.chain_db.follower
+    options:
+      show_source: false
+      members_order: source
+
+### Follower implementation
+
+The port of `Ouroboros.Consensus.Storage.ChainDB.Impl.Follower` (m7.6.5b). A follower
+starts at genesis, streams from the ImmutableDB while its point is older than `cdbChain`,
+moves to the in-memory fragment at the ImmutableDB tip, and after a fork switch rolls back
+to the intersection if its point was on the orphaned suffix.
+
+```mermaid
+stateDiagram-v2
+    [*] --> FollowerInit: new_follower
+    FollowerInit --> FollowerInImmutableDB: instruction (RollBack genesis)
+    FollowerInit --> FollowerInMem: forward to a point in cdbChain
+    FollowerInit --> FollowerInImmutableDB: forward to a point in the ImmutableDB
+    FollowerInImmutableDB --> FollowerInImmutableDB: AddBlock from the iterator / new iterator if the DB grew / forward to a point in the ImmutableDB
+    FollowerInImmutableDB --> FollowerInMem: iterator ends at the ImmutableDB tip (FollowerSwitchToMem)
+    FollowerInImmutableDB --> FollowerInMem: forward to a point in cdbChain
+    FollowerInImmutableDB --> FollowerInit: forward to genesis outside cdbChain
+    FollowerInMem --> FollowerInImmutableDB: point left cdbChain (FollowerNoLongerInMem)
+    FollowerInMem --> FollowerInImmutableDB: forward to a point in the ImmutableDB
+    FollowerInMem --> FollowerInMem: AddBlock / RollBack / forward / switch_fork
+    FollowerInMem --> FollowerInit: forward to genesis outside cdbChain
+```
+
+`forward` (Follower.hs:444-538) picks the target state from where the point is: in the
+fragment, anchor included, it is `FollowerInMem (RollBackTo pt)` from any state
+(:468-472); a follower in the ImmutableDB already at the point keeps its iterator
+(:488-504); genesis outside the fragment is `FollowerInit` (:507-509); any other point is
+looked up in the ImmutableDB (:510-525). `switch_fork` (:543-564) moves only an in-memory
+follower whose point is on the old suffix *not counting its anchor* (`pointOnFragment`),
+so a follower already at the intersection is left alone.
+
+::: vibe.cardano.storage.chain_db.follower_impl
     options:
       show_source: false
       members_order: source

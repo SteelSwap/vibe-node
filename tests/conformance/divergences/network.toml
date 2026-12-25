@@ -23,25 +23,16 @@
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_network.py::test_vibe_encoding_validates[handshake-n2n/query-reply]"
 finding = "N2C-14"
-owner_branch = "m7.8.1-n2c-handshake-v23"
+owner_branch = "m7.7.4b-handshake-n2n-query"
 raises = ["NotImplementedError"]
 note = "vibe has no MsgQueryReply encoder ([3, versionTable], handshake-node-to-node-v14.cddl)"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_decode_network.py::test_generated_instances_decode[handshake-node-to-node-v14-seed20261222]"
 finding = "N2C-14"
-owner_branch = "m7.8.1-n2c-handshake-v23"
+owner_branch = "m7.7.4b-handshake-n2n-query"
 raises = ["AssertionError"]
 note = "vibe has no standalone MsgProposeVersions/MsgQueryReply decoder (the server parses the proposal inline) and its version-data decoder rejects the V16 5-field [magic, mode, peerSharing, query, perasSupport] the spec allows (Main.hs:205-209 decodes both agencies)"
-
-# Adversarial-peer harness (m7.7.2, VNODE-446): tests/conformance/network_oracle.
-
-[[divergence]]
-test_id = "tests/conformance/network_oracle/test_mux_teardown.py::test_vibe_node_matches_the_haskell_mux[keep-alive-ingress-flood]"
-finding = "NET-12"
-owner_branch = "m7.7.4-handshake-n2n-bundle"
-raises = ["AssertionError"]
-note = "the byte-counted ingress limit is in the mux (m7.7.2), but the N2N listener registers keep-alive with no budget, so a 4,098-byte SDU of valid MsgKeepAlive pings is queued and answered instead of failing the mux; Haskell's keep-alive budget is ingressLimitWithMargin (framedSize 1280) = 1,416 bytes (cardano-diffusion NodeToNode.hs:336-352, 497-500)"
 
 # N2N limits differential (m7.7.3, VNODE-452): two behaviours outside the driver.
 
@@ -57,18 +48,18 @@ test_id = "tests/conformance/test_n2n_limits_differential.py::test_vibe_waits_as
 finding = "NET-19"
 owner_branch = "m7.7.6-txsubmission-inbound"
 raises = ["AssertionError"]
-note = "TxSubmissionInitDelay is parsed (pom.py) but not applied: Haskell's tx-submission server sends its first MsgRequestTxIds 60 s after MsgInit (defaultTxSubmissionInitDelay, TxSubmission/Inbound/V2/Types.hs:856-857; threadDelay at V2.hs:160; measured 60.04 s), vibe at once (0.05 s)"
+note = "TxSubmissionInitDelay is applied since m7.7.6a (txsubmission/inbound_v1.py) but vibe.json predates it; recorded run: Haskell's tx-submission server sends its first MsgRequestTxIds 60 s after MsgInit (defaultTxSubmissionInitDelay, TxSubmission/Inbound/V2/Types.hs:856-857; threadDelay at V2.hs:160; measured 60.04 s), vibe at once (0.05 s)"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2n_limits_differential.py::test_vibe_waits_as_long_before_its_first_tx_request[txsub-txids-blocking-silent]"
 finding = "NET-19"
 owner_branch = "m7.7.6-txsubmission-inbound"
 raises = ["AssertionError"]
-note = "TxSubmissionInitDelay is parsed (pom.py) but not applied: Haskell's tx-submission server sends its first MsgRequestTxIds 60 s after MsgInit (defaultTxSubmissionInitDelay, TxSubmission/Inbound/V2/Types.hs:856-857; threadDelay at V2.hs:160; measured 60.04 s), vibe at once (0.05 s)"
+note = "TxSubmissionInitDelay is applied since m7.7.6a (txsubmission/inbound_v1.py) but vibe.json predates it; recorded run: Haskell's tx-submission server sends its first MsgRequestTxIds 60 s after MsgInit (defaultTxSubmissionInitDelay, TxSubmission/Inbound/V2/Types.hs:856-857; threadDelay at V2.hs:160; measured 60.04 s), vibe at once (0.05 s)"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2n_limits_differential.py::test_vibe_waits_as_long_before_its_first_tx_request[txsub-after-reply-silent]"
 finding = "NET-19"
 owner_branch = "m7.7.6-txsubmission-inbound"
 raises = ["AssertionError"]
-note = "TxSubmissionInitDelay is parsed (pom.py) but not applied: Haskell's tx-submission server sends its first MsgRequestTxIds 60 s after MsgInit (defaultTxSubmissionInitDelay, TxSubmission/Inbound/V2/Types.hs:856-857; threadDelay at V2.hs:160; measured 60.04 s), vibe at once (0.05 s)"
+note = "TxSubmissionInitDelay is applied since m7.7.6a (txsubmission/inbound_v1.py) but vibe.json predates it; recorded run: Haskell's tx-submission server sends its first MsgRequestTxIds 60 s after MsgInit (defaultTxSubmissionInitDelay, TxSubmission/Inbound/V2/Types.hs:856-857; threadDelay at V2.hs:160; measured 60.04 s), vibe at once (0.05 s)"
