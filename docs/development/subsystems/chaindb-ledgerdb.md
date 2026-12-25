@@ -118,7 +118,7 @@ range.
 | Plan module | Haskell counterpart | Python target |
 |---|---|---|
 | 6.2 fragment diff and paths | `Fragment.Diff`, `ChainDB.Impl.Paths` | `chain_db/chain_diff.py`, `chain_db/paths.py` |
-| 6.3 LedgerDB V2 core | `LedgerDB.V2`, `.V2.{LedgerSeq,Forker,InMemory,Backend}`, `LedgerDB.Forker`, `LedgerDB.Args`, `Ledger.Tables.Diff` | `ledger_db/v2/`, `ledger_db/{forker,args,diff}.py` (6.3a; not wired into the node; 6.3b verifies it on `ExtLedgerState`) |
+| 6.3 LedgerDB V2 core | `LedgerDB.V2`, `.V2.{LedgerSeq,Forker,InMemory,Backend}`, `LedgerDB.Forker`, `LedgerDB.Args`, `Ledger.Tables.Diff` | `ledger_db/v2/`, `ledger_db/{forker,args,diff,ext_ledger}.py` (6.3a and 6.3b; not wired into the node until 6.9) |
 | 6.4 snapshots and replay | `LedgerDB.Snapshots`, `LedgerDB.API.initialize` | `ledger_db/snapshots.py` |
 | 6.5 follower and iterator | `ChainDB.Impl.{Follower,Iterator}` | `chain_db/follower.py`, `chain_db/follower_impl.py`, `chain_db/iterator.py`, `chain_db/iterator_impl.py` |
 | 6.6 ChainSel | `ChainDB.Impl.ChainSel` | `chain_db/chain_sel.py` |
@@ -164,12 +164,73 @@ Haskell `TestBlock` ledger (`vibe.cardano.testing.ledger_db_test_block`):
 | `tests/conformance/storage/test_ledger_db_v2_haskell_traces.py` | Haskell's own state-machine traces from plan 0.10b: 376 with valid blocks and 94 with invalid ones (`InvalidBlock` at Haskell's base point, chain unchanged); snapshot commands are not checked until 6.4, so a trace that has them passes as "agreed except snapshots" |
 
 The snapshot actions of the Haskell state machine, `try_take_snapshot` and
-`initialize`'s replay are module 6.4; `get_header_state_history` needs the
-ExtLedgerState header state (m7.3.13). The sqlite UTxO backend of the single
+`initialize`'s replay are module 6.4; `get_header_state_history` is 6.3b's
+(next section). The sqlite UTxO backend of the single
 ledger store (`v2/sqlite_backend.py`) implements `v2/backend.py`'s seam on PR #200's
 `StateStore`: its UTxO rows are written by `StateStore.flush`'s `in_txn` callback, inside
 the flush's one transaction and under the store lock, before the label and the anchor
 groups (`flush(groups=)`) are recorded.
+
+### LedgerDB V2 on `ExtLedgerState` (6.3b, VNODE-697)
+
+M7.6.3b runs the V2 core on the Cardano ledger type. `ledger_db/ext_ledger.py` is the
+`ApplyBlock` dictionary for `ExtLedgerState (HardForkBlock (CardanoEras c))`
+(`Ledger/Extended.hs:371-405` over `Ledger/Abstract.hs:202-262`), over 3.13b's tick and
+apply in `consensus/ledger/extended.py`:
+
+* `get_tip` is `castPoint . getTip . ledgerState`, the HFC `getTip` of the tip era
+  (`shelleyTipToPoint`, Byron's `getByronTip`);
+* `get_block_key_sets` is the HFC dispatch: empty for Byron, `neededTxInsForBlock` for a
+  Shelley-based block (a raw `CardanoBlock` raises, naming M7.4.25, which brings the era
+  transaction decoders);
+* `tick_then_apply` / `tick_then_reapply` follow `tickThenApplyLedgerResult`: tick with the
+  tables forgotten, `applyDiffForKeys` of the forker's values with the tick's diffs, apply
+  (ledger rules, then `validateHeader`) or reapply, then the block's difference and
+  `prependDiffs`; `ledger_error` is `ExtValidationError`.
+
+The same module has the hard fork table instances the backends use: `upgrade_tables`
+(`CanUpgradeLedgerTables`, `extendTables` when the tip eras differ) and the Cardano
+`IndexedMemPack` of `TxOut` (`indexed_unpack_tx_out`, which unpacks in the reading state's
+era and refuses Byron with Haskell's `"unpacking a byron txout"`). The in-memory backend's
+`duplicate_with_diffs` runs `upgradeTables st0 st1` before the diffs
+(`InMemory.hs:131-152`); the sqlite backend, like Haskell's LSM backend, has no
+`upgradeTables` and decodes each value for the reading state's era (`to_tx_out_bytes` /
+`from_tx_out_bytes`, `LSM.hs:141-156`). In `api.py`, `forker_current_point`,
+`current_point`, `ledger_state_read_only_forker` and `config_ledger_db` are filled in, and
+`v2/impl.py` has `get_header_state_history` (`V2.hs:286-308`).
+
+```mermaid
+flowchart LR
+    F["forker: read the block's keys<br/>(tip state's era)"] --> T["tick, tables forgotten<br/>(HFC tick, ledger view, header tick)"]
+    T --> K["applyDiffForKeys<br/>values + tick diffs"]
+    K --> A{"previously applied?"}
+    A -- no --> AP["apply: ledger rules,<br/>then validateHeader"]
+    A -- yes --> RA["reapply: no checks"]
+    AP --> D["diff(values, values after)<br/>prependDiffs tick"]
+    RA --> D
+    D --> P["forker_push:<br/>duplicate_with_diffs(st0, st1, diffs)"]
+    P --> U{"tip eras differ?"}
+    U -- "in memory" --> UP["upgradeTables, then applyDiff"]
+    U -- "sqlite" --> RE["stored as written;<br/>read-era decode"]
+```
+
+What it is checked against:
+
+| Test | Haskell evidence | Result |
+|---|---|---|
+| `tests/storage/ledger_db_v2/test_ext_ledger_state.py` | preview `PraosState`s a Haskell node wrote at slots 89765262, 89766608 and 89771093 (and 89735034 / 89743744 from 11.2.4) and the original headers between them | the ImmutableDB replay ends in Haskell's slot-89766608 state; `validateFork` over 148 more blocks, across the epoch 1038/1039 boundary, ends in the 11.2.4 slot-89771093 state; 282 blocks of epoch 1038 at k = 432 end in the slot-89743744 state |
+| same | `openStateRefAtTarget`, `validate`, `ledgerStateReadOnlyForker`, `implGetHeaderStateHistory` | a read-only forker at every one of the 101 points of the window returns that point's state and its `LedgerState` (CDB-17); a point older than the anchor is `PointTooOld Nothing`, one off the chain `PointNotOnChain`; k + 1 rollbacks are `ValidateExceededRollBack (ExceededRollback k (k+1))` with nothing changed (CDB-M2); a block not applied before is fully validated and rejected with the base and block points; the header state history's times are the Haskell Conway start `Bound` plus one second per slot |
+| `tests/conformance/storage/test_ledger_db_v2_txout_upgrade.py` | the golden `LedgerState_{Shelley..Babbage}` and the 11.2.4 oracle's `translate_era` of each (image `04ad95cf`) | the era-E MemPack bytes, read in era E+1 through both backends, equal the UTxO of Haskell's translated state byte for byte; Byron and too-new constructors fail as Haskell's do |
+| `tests/conformance/storage/test_ledger_db_v2_utxo_whole.py` | the 11.2.4 devnet snapshot at slot 1349 and the oracle's `digests` of it | the whole `utxo` table read from the sqlite backend in `Ord TxIn` order and encoded as the ledger's `UTxO` map has `utxo_sha256` `ca3992c9…` and `utxo_size` 9 |
+
+The preview replays use the test-only `ReapplyOnlyEraLedger` (no ledger rules, plan module
+4.25 brings them) and reapply the blocks as ChainSel's previously-applied set makes Haskell
+do; a first application is rejected by the golden ledger state's protocol parameters
+(`maxBlockHeaderSize` 0), which is itself the Haskell order (ledger, then header). Still to
+do: the replay of UTxO-bearing preview blocks with the era ledgers (after M7.4.25), the
+k = 2160 RSS gate in the C2 soak, the live LocalStateQuery switch to read-only forkers
+(M7.8.12b) and the ChainSel use of `ValidateExceededRollBack` on the live path (6.9, which
+deletes the legacy `chaindb.py` rollback path).
 
 Module 6.4 part a (VNODE-651) is implemented: `ledger_db/snapshots.py` reads and
 writes the `ledger/<slot>[_<suffix>]/` container exactly as 11.2.4 does (names and
