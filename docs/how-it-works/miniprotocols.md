@@ -31,6 +31,8 @@ Before any of these can run, the client and the node shake hands over the Unix s
 
 ![Miniprotocols](../assets/how-it-works/miniprotocols.svg)
 
+Two nodes shake hands the same way before anything else runs on a TCP connection. The handshake happens before the connection is split into channels, exactly as the Haskell node does it. A Haskell 11.2.4 node offers node-to-node versions 14 and 15, and vibe-node offers the same two. Some peers, such as `cardano-cli ping`, also offer version 16, which carries a fifth field. Vibe-node understands that offer and picks 15. A peer that only asks which versions are on offer gets vibe-node's list. If the two sides disagree on the network, the peer gets the Haskell node's wording for the refusal. After the handshake, a second handshake message on the same connection is an error that closes it. `cardano-cli` 11.2.4 `ping` has been run against vibe-node, and its answers are recorded.
+
 ## Envelopes: How a Block Says Which Era It Is
 
 Blocks and headers from every era since Byron travel over the same protocols, so each one comes in an envelope that names its era (see [Era Envelopes](serialization.md#era-envelopes)):

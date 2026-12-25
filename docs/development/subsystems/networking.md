@@ -50,8 +50,8 @@ against vibe-node's real listener and against a Haskell node:
 
 - `test_mux_teardown.py` runs the scripts (unknown mini-protocol, a keep-alive
   ingress flood, a zero-length SDU, peer sharing that was not agreed, a
-  responder-direction SDU on an initiator-only connection, and a valid
-  keep-alive control) against
+  responder-direction SDU on an initiator-only connection, a second handshake
+  after the handshake, and a valid keep-alive control) against
   vibe-node's listener, against vectors recorded from a Haskell 11.2.4 node by
   `capture_mux_teardown.py`, and against a live Haskell node given by
   `VIBE_HASKELL_N2N`.
