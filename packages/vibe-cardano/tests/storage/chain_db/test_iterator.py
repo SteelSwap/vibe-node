@@ -14,8 +14,10 @@
   ``implIteratorNext`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Iterator.hs:239-830).
   Haskell has no unit case for them (its model-based ChainDB test covers them);
   the expected results here are the outcomes the code and its comments in
-  ``Impl/Iterator.hs`` state, cited per test, so they are code-derived, not
-  Haskell-checked. The ChainDB model traces that would check them are deferred.
+  ``Impl/Iterator.hs`` state, cited per test, so they are code-derived. Since
+  m7.6.5c Haskell's ChainDB model traces check most of them as well
+  (``tests/conformance/storage/test_chaindb_iterator_traces.py``, whose
+  docstring names the two branches the traces cannot check).
 * ``test_haskell_written_*`` stream Haskell-written preview blocks (the
   ImmutableDB chunks and the VolatileDB ``blocks-6.dat`` that m7.2.4 and
   m7.2.5 already use) and require the exact block bytes, read independently

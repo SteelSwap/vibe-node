@@ -986,10 +986,17 @@ The same IDs are `vibe.tools.oracle.chaindb_sm_traces.PINNED_IMAGES`.
 | --- | --- | --- | --- | --- |
 | `all` | `all_00.jsonl`, `all_01.jsonl` | 187 of 200 | 545400000 + i, size i mod 100 | every case with a command |
 | `followers` | `followers_00.jsonl` … `followers_05.jsonl` | 531 of 3000 | 545410000 + i, size i mod 100 | cases with a `FollowerInstruction` or `FollowerForward` that does not fail (Haskell's generator rarely reaches a follower) |
+| `iterators` (m7.6.5c) | `iterators_00.jsonl` … `iterators_03.jsonl` | 164 of 240000 | 545840000 + i, size i mod 100 | cases with an `IteratorNextGCed` that neither fails nor is exhausted, after a `PersistBlksThenGC` since its iterator's `Stream` (`iterator_relevant`), cut after their last iterator command; the seed window was picked from a search of 600,000 cases to hold the rarest GC branches |
+
+The `iterators` batch uses the same image with other generator arguments
+(`chaindb-sm 545840000 240000 100`); no image was built for it. Its
+replay is `tests/conformance/storage/test_chaindb_iterator_traces.py`.
+`python -m vibe.tools.oracle.chaindb_sm_traces --batch iterators` regenerates
+it alone (the exporter's output is read as a stream).
 
 Each file holds, per case, a header line (seed, size, `k`, chunk size,
-`real_ok`) and one line per command; `all.meta.json` and
-`followers.meta.json` record the image, the generation rule, the JSON form,
+`real_ok`) and one line per command; `all.meta.json`,
+`followers.meta.json` and `iterators.meta.json` record the image, the generation rule, the JSON form,
 each file's SHA-256 and the coverage of commands and responses. A
 `TestHeaderHash` is an `Int`; blocks carry their `EncodeDisk` bytes.
 

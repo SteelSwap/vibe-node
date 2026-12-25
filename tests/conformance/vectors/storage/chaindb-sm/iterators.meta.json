@@ -1,0 +1,162 @@
+{
+  "coverage": {
+    "cases": 164,
+    "chunk_can_contain_ebb": 81,
+    "commands": {
+      "AddBlock": 2901,
+      "Close": 29,
+      "FollowerClose": 17,
+      "FollowerForward": 104,
+      "FollowerInstruction": 99,
+      "GetBlockComponent": 165,
+      "GetCurrentChain": 265,
+      "GetGCedBlockComponent": 84,
+      "GetIsValid": 219,
+      "GetMaxSlotNo": 247,
+      "GetTipBlock": 239,
+      "GetTipPoint": 253,
+      "IteratorClose": 16,
+      "IteratorNext": 34,
+      "IteratorNextGCed": 263,
+      "NewFollower": 260,
+      "PersistBlks": 251,
+      "PersistBlksThenGC": 377,
+      "Stream": 320,
+      "UpdateLedgerSnapshots": 283,
+      "WipeVolatileDB": 121
+    },
+    "k": {
+      "2": 133,
+      "3": 25,
+      "4": 5,
+      "6": 1
+    },
+    "real_ok": 164,
+    "responses": {
+      "AddBlock ClosedDBError": 99,
+      "AddBlock Point": 2802,
+      "Close Unit": 29,
+      "FollowerClose Unit": 17,
+      "FollowerForward ClosedFollowerError": 4,
+      "FollowerForward MbPoint/Just": 74,
+      "FollowerForward MbPoint/Nothing": 26,
+      "FollowerInstruction ClosedFollowerError": 5,
+      "FollowerInstruction MbChainUpdate/AddBlock": 15,
+      "FollowerInstruction MbChainUpdate/Nothing": 1,
+      "FollowerInstruction MbChainUpdate/RollBack": 78,
+      "GetBlockComponent ClosedDBError": 6,
+      "GetBlockComponent MbAllComponents": 159,
+      "GetCurrentChain Chain": 259,
+      "GetCurrentChain ClosedDBError": 6,
+      "GetGCedBlockComponent ClosedDBError": 3,
+      "GetGCedBlockComponent MbGCedAllComponents": 81,
+      "GetIsValid ClosedDBError": 3,
+      "GetIsValid IsValid": 216,
+      "GetMaxSlotNo ClosedDBError": 9,
+      "GetMaxSlotNo MaxSlot": 238,
+      "GetTipBlock ClosedDBError": 10,
+      "GetTipBlock MbBlock": 229,
+      "GetTipPoint ClosedDBError": 8,
+      "GetTipPoint Point": 245,
+      "IteratorClose Unit": 16,
+      "IteratorNext IterResult": 34,
+      "IteratorNextGCed IterResultGCed": 263,
+      "NewFollower ClosedDBError": 9,
+      "NewFollower Flr": 251,
+      "PersistBlks ClosedDBError": 13,
+      "PersistBlks Unit": 238,
+      "PersistBlksThenGC ClosedDBError": 9,
+      "PersistBlksThenGC Unit": 368,
+      "Stream ClosedDBError": 30,
+      "Stream InvalidIteratorRange": 54,
+      "Stream Iter": 236,
+      "UpdateLedgerSnapshots ClosedDBError": 9,
+      "UpdateLedgerSnapshots Unit": 274,
+      "WipeVolatileDB Point": 121
+    },
+    "steps": 6547
+  },
+  "exporter": {
+    "command": [
+      "chaindb-sm",
+      "545840000",
+      "240000",
+      "100"
+    ],
+    "compiler": "ghc 9.6.7",
+    "dockerfile": "infra/ledger-oracle/storage-traces/chaindb-sm/Dockerfile",
+    "freeze": "infra/ledger-oracle/cabal.project.freeze (cardano-node 11.2.4)",
+    "image": "vibe-node/chaindb-sm-traces:11.2.4-m765b",
+    "image_id": "sha256:e87cc6327c697ec498fea74e7d451ca67cf942788c4fd66cd478bfa331856172",
+    "packages": {
+      "QuickCheck": "2.18.0.0",
+      "aeson": "2.2.5.1",
+      "base": "4.18.3.0",
+      "containers": "0.6.7",
+      "fs-sim": "0.5.0.1",
+      "hashable": "1.5.1.0",
+      "io-classes": "1.8.0.1",
+      "ouroboros-consensus": "5.5.0.0",
+      "ouroboros-network": "2.1.1.0",
+      "quickcheck-state-machine": "0.10.4",
+      "splitmix": "0.1.3.2",
+      "tasty": "1.5.4"
+    }
+  },
+  "fields": {
+    "follower ids": "the model's CPS FollowerIds (never reused, ProducerState.hs:136-147)",
+    "header line": "case, seed, size, k, chunk_size, chunk_can_contain_ebb, loe, steps, real_ok (the real ChainDB passed prop_sequential's checks), reason",
+    "step line": "step, cmd {cmd, ...}, resp (the model's response; every follower response is {tag: Flr, follower} | {tag: MbChainUpdate, update} | {tag: MbPoint, point} | {tag: Unit} or an error), chain (the model's currentChain, oldest first, null if unchanged), imm_db (immutableDbChain, null if unchanged), immutable_tip (head of immutableChain k), open"
+  },
+  "files": {
+    "iterators_00.jsonl": "f559b3cb25375cc9d60d94e558be8717ccd1f21aa9fd5d75f6cb5f9abfc88c89",
+    "iterators_01.jsonl": "9f126b13d0485d665853f5caff39d40d55a7e31d4ec7ed5cc8429720d00fd158",
+    "iterators_02.jsonl": "edefe7400dfec9f8366df3c739f84d2da4c44ca5c993704dc3e1405d9c609742",
+    "iterators_03.jsonl": "74e4ca691f4f9102b14dd2c0a54f032b015939fc910dea247d02f8eb58ef26d5"
+  },
+  "generation": {
+    "count": 240000,
+    "deviations": [
+      "LoE disabled (LoEDisabled), as 11.2.4 runs",
+      "AddPerasCert, AddPerasVote and GetLatestPerasCertOnChainRound removed from the generator with suchThat (no Peras in 11.2.4); block bodies may still carry a mock Peras certificate (genBody)"
+    ],
+    "keep": "cases with an IteratorNextGCed that neither fails nor is IteratorExhausted, after a PersistBlksThenGC that followed its iterator's Stream with no Close, Reopen or WipeVolatileDB between (iterator_relevant); each is cut after its last Stream, IteratorNext, IteratorNextGCed or IteratorClose, so its header's steps counts the generated commands and the file holds fewer",
+    "part_files": "case i goes to part i // 60000",
+    "rule": "case i (from 0): seed = seed0 + i, size = i mod sizes, (k, chunkInfo, cmds) = unGen genCase (mkQCGen seed) size",
+    "seed0": 545840000,
+    "sizes": 100,
+    "window": "seeds 545600000-546199999 (600,000 cases, size i mod 100) were searched with this keep rule; 545840000-546079999 is a window of 240,000 that holds the rarest cases found: a block in neither database (BlockGCedFromVolatileDB, seed 545975162) and a switch back to the VolatileDB after copied blocks (SwitchBackToVolatileDB, seed 546060299)"
+  },
+  "haskell": {
+    "generator": "generateCommands (smUnused LoEDisabled k chunkInfo) Nothing (ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/ChainDB/StateMachine.hs:1118-1494, :2364-2378), k = genSecurityParam (:2345-2351), chunkInfo = arbitrary SmallChunkInfo",
+    "modules": {
+      "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Background.hs": "7d8616901bc6df82ed1e300e83585dad2998f5055ac1e1d8adf7f8286b2478f3",
+      "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs": "c8eeaae892a1e81b0b93b30851c3427717f178b79090565b707df8c576e6e915",
+      "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Follower.hs": "377eff8c211d3e27af9d9da279fbc01d000eebf18dacd2645c2a2e4e3150c14a",
+      "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Iterator.hs": "3327fe3ac19f1a493ba1e6853492db11c82a54c37afc4079c1702e18235d21cb",
+      "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/VolatileDB/Impl.hs": "9d3d19e58482f9f285962c65f078bd06625affe555c73c5e2751fe77ceb36c8f",
+      "ouroboros-consensus/src/unstable-consensus-testlib/Test/Ouroboros/Storage/TestBlock.hs": "7dc1e7f8fa350704f58363649ac0af5f7ba19a165f28c9e96d98be62ae0db9da",
+      "ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/ChainDB/Model.hs": "649c62b2b6be0ced9672ef1a0a3358bf05d2339baf2458552b411247f02b3690",
+      "ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/ChainDB/StateMachine.hs": "1992655d3782307408c4e2dce93c19549f718ef2d52701c85857387f9b05a8d6",
+      "ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/Orphans.hs": "7f57f36a96e7a1fd73907bc4bffaf6fd4fe2f184977217de80ef38139c0c72ea",
+      "ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/PerasCertDB/Model.hs": "25887e6352670c7184aded2d8f69566949788d543617aa670117da242a2b3a83",
+      "ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/PerasVoteDB/Model.hs": "5cf30a9373b297a73818d1b22b3e39826b93c1366d7460c8e37ecf00a8b7c81e",
+      "ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/PerasVoteDB/StateMachine.hs": "9fc0556c8ed03d10bc826dacabaa78e75eb2566108d26e520033065aadad9391"
+    },
+    "ouroboros_consensus_commit": "88ae3dbc203891130b77247d9efd0f5606da1533",
+    "package": "ouroboros-consensus-5.5.0.0",
+    "real": "prop_sequential's run (StateMachine.hs:2380-2512) on the same commands",
+    "responses": "the model's (lockstep / toMock, StateMachine.hs:985-1103)",
+    "target": "cardano-node 11.2.4"
+  },
+  "json_form": {
+    "block": "{hash, prev (hash or \"genesis\"), body_hash, slot, block_no, chain_length, ebb (epoch or null), fork_no, is_valid, has_peras_cert, raw (hex of testBlockToLazyByteString, the EncodeDisk bytes), header_offset (2), header_size (length of serialise testHeader)}",
+    "chain_update": "{\"tag\": \"AddBlock\", \"value\": components} or {\"tag\": \"RollBack\", \"point\": point}",
+    "components": "AllComponents (StateMachine.hs:347-378): {verified_block, block, header (hashes), raw_block, raw_header (hex), hash, slot, is_ebb, block_size, header_size}; the nested context is CtxtTestBlock and is left out",
+    "error": "{\"error\": \"ClosedDBError\" | \"ClosedFollowerError\" | \"InvalidIteratorRange\"}",
+    "hash": "int: TestHeaderHash (an Int; its raw form is the 8-byte big-endian Binary encoding)",
+    "point": "\"origin\" or {\"slot\": int, \"hash\": hash}"
+  },
+  "regenerate": "python -m vibe.tools.oracle.chaindb_sm_traces",
+  "replay": "tests/conformance/storage/test_chaindb_iterator_traces.py"
+}
