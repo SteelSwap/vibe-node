@@ -437,14 +437,13 @@ class TestExtractCertsFromTx:
 
 
 class TestNodeKernelDelegation:
-    """NodeKernel tracks delegation state and computes stake distribution."""
+    """NodeKernel tracks the legacy delegation state (the epoch-boundary hook's input)."""
 
     def test_initial_state_empty(self) -> None:
         kernel = NodeKernel()
         assert kernel.delegation_state.rewards == {}
         assert kernel.delegation_state.delegations == {}
         assert kernel.delegation_state.pools == {}
-        assert kernel.stake_distribution == {}
 
     def test_apply_delegation_certs(self) -> None:
         """NodeKernel.apply_delegation_certs processes certs from txs."""
@@ -459,41 +458,3 @@ class TestNodeKernelDelegation:
 
         assert POOL_1 in kernel.delegation_state.pools
         assert kernel.delegation_state.delegations[CRED_A] == POOL_1
-
-    def test_update_stake_distribution(self) -> None:
-        """NodeKernel.update_stake_distribution computes per-pool stakes."""
-        kernel = NodeKernel()
-
-        # Set up delegation state manually
-        kernel._delegation_state.pools[POOL_1] = _make_pool_params(POOL_1)
-        kernel._delegation_state.rewards[CRED_A] = 500
-        kernel._delegation_state.delegations[CRED_A] = POOL_1
-
-        utxo_stakes = {CRED_A: 10000}
-        dist = kernel.update_stake_distribution(utxo_stakes)
-
-        assert dist[POOL_1] == 10500  # 10000 UTxO + 500 rewards
-        assert kernel.stake_distribution[POOL_1] == 10500
-
-    def test_stake_distribution_evolves(self) -> None:
-        """Delegation changes between epochs change the stake distribution."""
-        kernel = NodeKernel()
-
-        # Epoch 0: Pool1 gets CRED_A
-        kernel._delegation_state.pools[POOL_1] = _make_pool_params(POOL_1)
-        kernel._delegation_state.pools[POOL_2] = _make_pool_params(POOL_2, vrf_key=VRF_KEY_2)
-        kernel._delegation_state.rewards[CRED_A] = 0
-        kernel._delegation_state.delegations[CRED_A] = POOL_1
-
-        dist = kernel.update_stake_distribution({CRED_A: 5000})
-        assert dist[POOL_1] == 5000
-        assert dist[POOL_2] == 0
-
-        # Now redelegate to Pool2
-        redeleg = StakeDelegation(_make_stake_cred(CRED_A), _make_pkh(POOL_2))
-        tx = FakeTx(body=FakeTxBody(certificates=[redeleg]))
-        kernel.apply_delegation_certs([tx], current_epoch=1)
-
-        dist = kernel.update_stake_distribution({CRED_A: 5000})
-        assert dist[POOL_1] == 0
-        assert dist[POOL_2] == 5000

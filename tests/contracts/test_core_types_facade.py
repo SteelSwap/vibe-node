@@ -228,7 +228,6 @@ PYCARDANO_LEGACY: dict[str, str] = {
     f"{_VC}/ledger/shelley_delegation.py": "m7.4.26",
     f"{_VC}/ledger/stake_credential.py": "m7.4.26",
     f"{_VC}/consensus/epoch_boundary.py": "m7.4.26",
-    f"{_VC}/consensus/snap.py": "m7.4.26",
     # The positional ledger decoders of the Mithril bootstrap (PoolParams).
     f"{_VC}/sync/mithril.py": "m7.4.26",
     # The replay crutch; chaindb-cutover deletes it.
