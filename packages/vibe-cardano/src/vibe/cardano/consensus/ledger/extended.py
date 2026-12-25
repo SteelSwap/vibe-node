@@ -42,8 +42,8 @@ Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.13,
 in parts: 3.13a (m7.3.13a-hfc-wrong-era) the ``PerasState`` codec; 3.13b
 (m7.3.13b-ext-ledger-tick-apply) the tick, apply and reapply, ``tickThenApply``
 / ``tickThenReapply`` and the generic ``ExtLedgerState`` codec; and 3.14a
-(m7.3.14a-decode-ext-ledger-state) the disk codec, in
-:mod:`vibe.cardano.consensus.ledger.snapshot`. 3.13 makes no call-site edits;
+(m7.3.14a-decode-ext-ledger-state) the disk codec and the snapshot ``state``
+file, in :mod:`vibe.cardano.consensus.ledger.snapshot`. 3.13 makes no call-site edits;
 the block path goes live only through plan module 6.9 at checkpoint C2 (§2.4,
 §4.4).
 
@@ -837,15 +837,19 @@ def decode_ext_ledger_state[L](
 def encode_disk_ext_ledger_state(codec_cfg: Any, st: ExtLedgerState[Any]) -> bytes:
     """``encodeDiskExtLedgerState``: :func:`encode_ext_ledger_state` with the disk codecs.
 
-    For Cardano the ledger part is the HFC telescope
-    (``encode_telescope``) of per-era ``ShelleyLedgerState`` (the ledger's
-    ``NewEpochState``, plan module 4.19).
+    For Cardano the ledger part is the HFC telescope of per-era
+    ``ShelleyLedgerState`` (the ledger's ``NewEpochState``), the header state
+    ``[NS AnnTip, ChainDepState telescope]``. ``codec_cfg`` (Haskell's
+    ``CodecConfig``) is read by none of the Cardano disk encoders vibe ports,
+    so it is accepted and ignored. Implemented in
+    :func:`vibe.cardano.consensus.ledger.snapshot.encode_disk_ext_ledger_state`
+    (plan module 3.14a).
 
     Haskell: ``encodeDiskExtLedgerState`` (Extended.hs:440-453).
     """
-    raise NotImplementedError(
-        "encode_disk_ext_ledger_state lands in m7.3.14a-decode-ext-ledger-state"
-    )
+    from vibe.cardano.consensus.ledger.snapshot import encode_disk_ext_ledger_state as enc
+
+    return enc(st)
 
 
 def decode_disk_ext_ledger_state(codec_cfg: Any, data: bytes) -> ExtLedgerState[Any]:
@@ -853,10 +857,13 @@ def decode_disk_ext_ledger_state(codec_cfg: Any, data: bytes) -> ExtLedgerState[
 
     This is what restores the ``HeaderState`` (nonces, OCert counters, last
     slot) and the ledger protocol version from a Haskell/Mithril snapshot
-    (CPH-10, LIVE-8).
+    (CPH-10, LIVE-8). ``codec_cfg`` is accepted and ignored (see
+    :func:`encode_disk_ext_ledger_state`). Implemented in
+    :func:`vibe.cardano.consensus.ledger.snapshot.decode_disk_ext_ledger_state`
+    (plan module 3.14a), which also reads a whole snapshot ``state`` file.
 
     Haskell: ``decodeDiskExtLedgerState`` (Extended.hs:507-520).
     """
-    raise NotImplementedError(
-        "decode_disk_ext_ledger_state lands in m7.3.14a-decode-ext-ledger-state"
-    )
+    from vibe.cardano.consensus.ledger.snapshot import decode_disk_ext_ledger_state as dec
+
+    return dec(data)
