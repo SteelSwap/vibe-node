@@ -3444,6 +3444,43 @@ The spending, withdrawing, minting and voting parts of `getConwayScriptsNeeded` 
 the credential and address types of #265 (their indices follow the `Ord` of `TxIn`,
 `AccountAddress` and `Voter`) and on `MultiAsset` (m7.1.8).
 
+### Conway UTXO (m7.4.6, partial)
+
+`vibe.cardano.ledger.eras.conway.rules.utxo` holds `ConwayUtxoPredFailure`
+(Conway/Rules/Utxo.hs:77-140): one class per constructor, in constructor order, each
+with its CBOR tag (`TAG`, 0-22) and Haskell's `EncCBOR` (Utxo.hs:322-348). `Sum C tag`
+is `[tag, fields…]`; a `Mismatch` is two inline fields, written `expected` first for the
+four constructors Haskell swaps (`FeeTooSmallUTxO`, `ExUnitsTooBigUTxO`,
+`WrongNetworkInTxBody`, `TooManyCollateralInputs`).
+
+```mermaid
+flowchart TB
+    A["disjointRefInputs<br/>(PV 9-10 only)"] --> B[validity interval] --> C["OutsideForecast<br/>(held off)"] --> D[inputs not empty]
+    D --> E["feesOK: min fee<br/>(+ total collateral)"] --> F[bad inputs] --> G["value conserved<br/>(held off)"]
+    G --> H["output minimums, sizes,<br/>networks (held off)"] --> I[body network id] --> J[max tx size] --> K[ex units] --> L[collateral count]
+```
+
+Built, each returning Haskell's `Test` (an empty list, or the failures in order): the
+`babbageUtxoValidation` checks (Babbage/Rules/Utxo.hs:340-427) that need only the types
+on main: `disjointRefInputs` with its PV gate, the validity interval, the empty input
+set, part 1 of `feesOK`, bad inputs, maximum size, execution units, collateral count,
+the body's network id, and the collateral arithmetic over coins (`collAdaBalance`,
+insufficient collateral, the declared total, no collateral inputs).
+
+Evidence: for the 75 frozen apply_tx rejections whose failure is one of these
+(`OutsideValidityIntervalUTxO` 40, `MaxTxSizeUTxO` 10, `FeeTooSmallUTxO` 25) vibe's
+validator produces the failure from the transaction's own fields, and its CBOR inside
+the N2C `ApplyTxErr` envelope equals the frozen `err_cbor` byte for byte; the 218
+accepted transactions pass them all
+(`packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxo.py`).
+
+Held off, with owners: the CBOR of the nine constructors that carry a `TxOut`, a
+`Value`, an `Addr` or an `AccountAddress` (m7.1.8, #265); value conservation (m7.1.8,
+m7.4.11's deposits and refunds); output minimums, sizes and boot-address attributes,
+address and withdrawal networks (m7.1.8, #265); `OutsideForecast` (the epoch info,
+m7.3.0b); the script and multi-asset parts of `validateTotalCollateral` (#265, m7.1.8);
+the rule itself, `conwayUtxoTransition` with UTXOS (m7.1.11 for `StAnnTx`, m7.4.9a).
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 
