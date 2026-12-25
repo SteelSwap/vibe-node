@@ -463,11 +463,10 @@ def test_governance_half_in_haskell_order() -> None:
     assert tuple(p.dp_proposals) == (g3,)
     assert dict(p.dp_proposal_deposits) == {cred(10): CompactCoin(400)}
     # predictFuturePParams left a thunk over the fresh pulser; forcing it runs RATIFY on
-    # g3, which is M7.4.17's.
+    # g3 (M7.4.17), which enacts nothing, so no parameter change is predicted.
     fut = gov.cgs_future_pparams
     assert isinstance(fut, PotentialPParamsUpdate) and not fut.is_evaluated
-    with pytest.raises(NotImplementedError, match="m7.4.17-ratify-enact"):
-        _ = fut.pparams
+    assert fut.pparams is None
     # Events: SNAP's, POOLREAP's, then GovInfoEvent and EpochBoundaryRatifyState.
     assert [type(e) for e in events] == [
         SnapEvent,

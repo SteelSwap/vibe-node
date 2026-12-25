@@ -7,7 +7,8 @@ DRep pulser runs it through ``runConwayRatify`` (Governance/DRepPulser.hs:375-38
 it finishes (``finishDRepPulser`` :388-430), so a pulser over no proposals completes with
 ``ensTreasury = 0`` and nothing enacted or expired. The frozen epoch-boundary vectors
 show exactly that: their completed ratify states carry ``ensTreasury = 0`` while the
-treasury is not 0. A non-empty signal is M7.4.17's and raises.
+treasury is not 0. A non-empty signal runs the full rule (M7.4.17, ``test_ratify_rule``);
+here only that it still ends in the base case.
 """
 
 from __future__ import annotations
@@ -101,10 +102,19 @@ def test_empty_signal_zeroes_the_treasury_and_keeps_the_rest() -> None:
     assert run_conway_ratify(ratify_transition, GLOBALS, ENV, st, RatifySignal(())) == out  # type: ignore[arg-type]
 
 
-def test_non_empty_signal_is_m7_4_17() -> None:
+def test_non_empty_signal_ends_in_the_base_case() -> None:
+    """An ``InfoAction`` is never ratified (no committee threshold, Internal.hs:465); an
+    expired one (``gasExpiresAfter 9 < 10``) is recorded, and the treasury still ends at 0.
+    """
     st = RatifyState(enact_state(), (), frozenset(), False)
-    with pytest.raises(NotImplementedError, match="m7.4.17-ratify-enact"):
-        ratify_transition(GLOBALS, ENV, st, RatifySignal((gas(1),)))  # type: ignore[arg-type]
+    env = SimpleNamespace(re_current_epoch=10, re_committee_state=None)
+    out = ratify_transition(GLOBALS, env, st, RatifySignal((gas(1),)))  # type: ignore[arg-type]
+    assert out == RatifyState(
+        dataclasses.replace(st.rs_enact_state, ens_treasury=Coin(0)),
+        (),
+        frozenset({gas(1).gas_id}),
+        False,
+    )
 
 
 def _pulser(ratify: Any, proposals: tuple[GovActionState, ...] = ()) -> DRepPulser:
@@ -145,5 +155,3 @@ def test_the_default_rule_still_raises() -> None:
     assert DRepPulser.__dataclass_fields__["dp_ratify"].default is ratify_unavailable
     with pytest.raises(NotImplementedError, match="m7.4.17"):
         finish_drep_pulser(DRPulsing(p))
-    with pytest.raises(NotImplementedError, match="m7.4.17-ratify-enact"):
-        finish_drep_pulser(DRPulsing(_pulser(ratify_transition, (gas(1),))))
