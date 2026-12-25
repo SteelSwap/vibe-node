@@ -41,13 +41,26 @@ flowchart LR
 | `ledger/core/plutus/language.py` | `Cardano.Ledger.Plutus.Language` | `Language`, text forms, script tags, `guardPlutus`, the `PlutusArgs` shapes; `hashPlutusScript`, `decodePlutusRunnable`, `isValidPlutus` (5.8) | 5.10 |
 | `ledger/core/plutus/cost_models.py` | `Cardano.Ledger.Plutus.CostModels` (also the Alonzo language view) | the whole module (5.8): `CostModel`, `CostModels`, JSON, CBOR, `updateCostModels`, `getLanguageView`, `encodeLangViews` | 5.7 (the evaluation context) |
 | `ledger/core/plutus/evaluate.py` | `Cardano.Ledger.Plutus.Evaluate` | `PlutusWithContext`, `ScriptResult` and its monoid, `CollectError`, the `PlutusEvaluator` protocol | 5.10 |
-| `ledger/eras/conway/tx_info.py` | `Cardano.Ledger.Conway.TxInfo` | `ConwayContextError` constructors and CBOR tags (8-15) | 5.9a, 5.9b |
+| `ledger/eras/conway/tx_info.py` | `Cardano.Ledger.Conway.TxInfo` | `ConwayContextError` constructors and CBOR tags (8-15); the PlutusV1/V2 `toPlutusTxInfo`, `toPlutusScriptPurpose`, `toPlutusArgs` and `guardConwayFeaturesForPlutusV1V2` (5.9a, run in `tx_info_v1v2.py`) | 5.9b (PlutusV3, the PV 11 disjointness check, the `ContextError` encoder) |
+
+Module 5.9a added the implementation modules of the PlutusV1/V2 translation, each a port of one cardano-ledger module at the 11.2.4 pin:
+
+| Module | Haskell module | What it holds |
+|---|---|---|
+| `ledger/core/plutus/tx_info.py` | `Cardano.Ledger.Plutus.TxInfo` | `TxOutSource`, `transAddr`, `transCred`, `transTxIn`, `transTxId`, `transDataHash`, `slotToPOSIXTime` (the `PastHorizon` of the HFC `EpochInfo`), `transCoinToValue`, `transExUnits`, `transDatum` |
+| `ledger/core/plutus/to_plutus_data.py` | `Cardano.Ledger.Plutus.ToPlutusData` | every instance, as `*_to_data` / `*_from_data` pairs (used by PlutusV3, 5.9b) |
+| `ledger/eras/alonzo/plutus/context.py` | `Cardano.Ledger.Alonzo.Plutus.Context` | `PlutusPurpose` (`AsIx`/`AsItem`), the era's `Inject` instances (`PlutusEra`), `Either` as `ContextFailure` |
+| `ledger/eras/alonzo/plutus/tx_info.py` | `Cardano.Ledger.Alonzo.Plutus.TxInfo` | `AlonzoContextError`, `transValidityInterval` (closed `to`), `transTxOut`, `transTxBodyCerts`, `transWithdrawals`, `transTxWitsDatums`, `transMintValue` (zero-ADA entry), `transValue`, `transTxCert(Common)`, `transPlutusPurpose`, `toPlutusV1Args`; the lenses over the facade's `Tx` |
+| `ledger/eras/babbage/tx_info.py` | `Cardano.Ledger.Babbage.TxInfo` | `BabbageContextError`, `transTxOutV1` (reference script, inline datum, Byron refused), `transTxOutV2`, `transTxInInfoV1/V2`, `transTxRedeemers`, Babbage's V1/V2 `toPlutusTxInfo` (reference inputs refused first), `toPlutusV2Args` |
+| `ledger/eras/conway/tx_info_v1v2.py` | `Cardano.Ledger.Conway.TxInfo` (V1/V2 half) | Conway's `Inject` instances, its `transTxOutV1` (no reference-script check), `guardConwayFeaturesForPlutusV1V2`, `transTxCertV1V2`, its `transValidityInterval` (strict upper bound), the V1/V2 `toPlutusTxInfo` |
+
+The inputs are the facade's `Tx`, `TxOut` and `TxIn` (decision 1; the card's "no pycardano types on this path" predates it). The evidence is in `packages/vibe-cardano/tests/plutus/ledger/` and the [script-context gaps](../../specs/gaps/plutus.md#script-context-m759a-plutusv1v2-translation).
 
 The flat layer (m7.5.1) is the uplc fork's: the untyped AST, `DefaultUni` and the strict, iterative flat decoder and encoder (`uplc.ast`, `uplc.universe`, `uplc.value`, `uplc.flat_decoder`, `uplc.flat_encoder`; Haskell `UntypedPlutusCore.Core.{Type,Instance.Flat}`, `PlutusCore.Default.Universe`, `PlutusCore.Flat.Decoder`, `PlutusCore.Flat.Filler`, `PlutusCore.FlatInstances`), reached only through `vibe.cardano.core_types` (`unflatten`). vibe keeps no copy.
 
 The language-view symbols live in `cost_models.py` because the contract list in the layering test has no `language_view.py`; `ExUnits` and `Prices` are in `ex_units.py`.
 
-The `vibe.cardano.plutus` package root no longer re-exports the old evaluator, so importing the package does not pull in the `uplc` dependency (the layering guard). Module 5.8 deleted the old bridge, `plutus/evaluate.py` and `plutus/cost_model.py`, with its tests and the timing benchmark that called it (nothing in production imported them). `plutus/context.py` stays until 5.9a/b replace it.
+The `vibe.cardano.plutus` package root no longer re-exports the old evaluator, so importing the package does not pull in the `uplc` dependency (the layering guard). Module 5.8 deleted the old bridge, `plutus/evaluate.py` and `plutus/cost_model.py`, with its tests and the timing benchmark that called it (nothing in production imported them). Module 5.9a deleted the V1/V2 builders of `plutus/context.py` (`build_v1`, `build_v2`, `build_script_context_v1`/`_v2`) and their tests; the V3 part stays until 5.9b replaces it.
 
 ### One owner per type: the core-types facade (m7.5.2b)
 
@@ -225,13 +238,16 @@ Work in this lane that is known but held, as of 2026-12-24. Every row names the 
 | The random-term differential against the 1.71 sidecar under E and G | not done | VNODE-479 (M7.5.6) | it is run; 5.6 stays *merged* until then |
 | The timing gate on the devnet host | no devnet; the benchmark is theeldermillenial/uplc#20, still open | VNODE-479 (M7.5.6); the faster CEK, M7.5.12 (VNODE-578, Backlog), only if the gate fails | a devnet run |
 | A plan for a native CEK machine in Rattle or Rust (decision B6): design note, Python binding, platform matrix, verification plan | plan only, not scheduled | VNODE-595 (M7.5.12b), Backlog (low) | Elder schedules it |
-| 5.9a's ledger translation half, and the fork half (theeldermillenial/uplc#19, open) | needs the M7.1.4 core types | VNODE-555 (M7.5.9a), In Progress | M7.1.4 merges |
+| 5.9a: the PlutusV1/V2 translation (Babbage and Conway) and the fork's V1/V2 types (uplc#19, merged; `vendor/uplc` at 9fcabb1d) | built on branch `m7.5.9a-txinfo-common-v1v2`, awaiting review | VNODE-555 (M7.5.9a), In Progress | Elder merges it |
+| Haskell's own `ContextError` for the V1-restriction cases (`test_context_error_live` is skipped) | no ledger-oracle op runs `toPlutusTxInfo` on a transaction; the cases are checked against the Haskell source | VNODE-555 (M7.5.9a), comment | an oracle op `plutus.tx_info` |
+| Wiring the V1/V2 translation into UTXOS (`collectPlutusScriptsWithContext`) | UTXOS is S4's | M7.4.9b | 4.9b wires it, after 5.10 |
+| Pre-Conway genesis-delegation and MIR certificates in the Babbage translation (90 of the Babbage golden's 100 V1/V2 instances carry one) | no decoder for them (the fork's or vibe's) | M7.1.15 | M7.1.15 decodes them |
 | 5.9b: Conway `TxInfo` and `ScriptContext` (the Conway `translations.cbor` xfail) | needs 5.9a, M7.1.11 and M7.4.3 | VNODE-564 (M7.5.9b), Todo | those merge |
 | 5.10: the ledger's `PlutusEvaluator`, the devnet `script_data_hash` check (strict xfail), the lazily rendered `PlutusFailure` text, the live battery for the printer, `collectPlutusScriptsWithContext`'s merge order, and no default `eval` | needs 5.7 and 5.9b | VNODE-571 (M7.5.10), Todo; the items are in its comments | 5.9b merges |
-| Alonzo and Babbage `TxInfo` (2 golden xfails) | DEFER-LOW: Mithril start, no genesis sync | VNODE-575 (M7.5.11), Backlog | Elder's go-ahead |
+| Alonzo and Babbage `TxInfo` (2 golden xfails): the Alonzo era's V1 instance and the Alonzo/Babbage `EraPlutusContext` instances (5.9a built Babbage's two `toPlutusTxInfo` functions, which the restriction tests use) | DEFER-LOW: Mithril start, no genesis sync | VNODE-575 (M7.5.11), Backlog | Elder's go-ahead |
 | Builtin failure logs in `Verbose` mode ([gap](../../specs/gaps/plutus.md#plutus-builtin-failure-logs-are-not-emitted-in-verbose-mode)) | log output only; the ledger validates in `Quiet` mode | no card yet | Elder files one |
 | How the Haskell node bounds a deep `PlutusFailure` text in an N2C reply | not measured | no card yet; it belongs with M7.8.10 (VNODE-531) | it is measured |
 | The LIVE-9 golden from the preview block with the 500-deep redeemer | needs the preview block bytes | VNODE-619, Backlog | ops data |
-| The uplc fork hygiene (uplc#21, merged on the fork) | `vendor/uplc` is pinned at b683ab15, before it | VNODE-621, In Progress | the next uplc repin |
+| The uplc fork hygiene (uplc#21, merged on the fork) | folded into 5.9a's repin (`vendor/uplc` at 9fcabb1d includes it) | VNODE-621, In Progress | 5.9a merges |
 | The plutus-oracle sidecar (`infra/plutus-oracle`, uplc 1.71.0.0) as a plug-in of the oracle toolbox, pinned by image ID like the others | the toolbox had not landed when 5.0 merged | VNODE-620, Backlog (low) | the next oracle toolbox change |
 | The 24 numbered critical gaps at the top of the [Plutus gap page](../../specs/gaps/plutus.md) still marked `Our status: TODO` (Phase 1 pipeline, M6.10 audit) | never triaged against the M7 modules | no card yet | each is closed, given an owner, or marked not applicable |

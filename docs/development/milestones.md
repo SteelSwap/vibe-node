@@ -527,6 +527,16 @@ Wave I, M7.1.9 certs-governance (VNODE-514). The decoders it adds give Haskell's
 | The Conway body decoder on keys 4, 19 and 20: the non-empty `fieldGuarded` checks and the `OSet` for certificates and proposals, calling these decoders (the test models both, `decode_field`) | M7.1.11 conway-tx (S1) | VNODE-526 | `GUARDS`/`decode_field` in `test_certs_governance.py` | M7.1.9 merges; then M7.1.11 wires them |
 | Verdict, outside this module: an empty or ill-formed `PParamsUpdate` in a `ParameterChange` decodes (as in Haskell), and Haskell's GOV `actionWellFormed` then refuses the transaction (`MalformedProposal`, `Rules/Gov.hs:393-398`). `pparams.ppu_well_formed` (M7.4.2) is ported but nothing calls it: the legacy `ledger/conway.py` `validate_proposal` has no such check, so vibe would accept the proposal | Conway GOV rule (S4) | VNODE-514 comment (Elder to decide card or comment) | `gaps/serialization.md` "an empty `PParamsUpdate` in a `ParameterChange` decodes" | the GOV rule's differential covers the row |
 
+Wave I, M7.5.9a txinfo-common-v1v2 (VNODE-555). The PlutusV1/V2 translation for Babbage and Conway; it closes no finding (the V1/V2 half of PLU-11/PLU-12, which close in M7.5.9b).
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| The Alonzo and Babbage `EraPlutusContext` instances (`mkSupportedLanguage`, `mkTxInfoResult`, `lookupTxInfoResult`) and the Alonzo era's own V1 `toPlutusTxInfo`; 5.9a built Babbage's two `toPlutusTxInfo` functions | M7.5.11 txinfo-alonzo-babbage-eras (S5), DEFER-LOW | VNODE-575 | `subsystems/plutus.md` "Held for later (S5)"; `divergences/plutus.toml` (alonzo and babbage `translations.cbor`) | Elder's go-ahead |
+| Wiring the V1/V2 translation into UTXOS (`collectPlutusScriptsWithContext` builds the contexts with it) | M7.4.9b (S4) | M7.4.9b's card | `subsystems/plutus.md` "Held for later (S5)" | 5.10 merges, then 4.9b |
+| Genesis-delegation and MIR certificates in Babbage transactions (90 of the Babbage golden's 100 V1/V2 instances carry one; 10 are compared byte for byte) | M7.1.15 pre-conway-tx-decoders (S1) | VNODE-561 | `gaps/plutus.md` "Babbage transactions with genesis-delegation or MIR certificates cannot be translated yet" | M7.1.15 decodes them |
+| A ledger-oracle op that runs `toPlutusTxInfo` on a transaction and UTxO, so the V1-restriction `ContextError`s are a live Haskell answer (today: the Haskell source's order and values) | ledger-oracle image queue | VNODE-555 comment | `test_context_error_live` (skipped); `gaps/plutus.md` script-context section | the op is in a pinned image |
+| Text only: `TimeTranslationPastHorizon` carries vibe's `PastHorizonException` text, and no `ContextError` CBOR encoder yet | M7.5.9b (the encoder), M7.8.10 (the N2C text) | VNODE-564 | `gaps/plutus.md` "`TimeTranslationPastHorizon` carries vibe's `PastHorizonException` text" | 5.9b ports `encode_conway_context_error` |
+
 ---
 
 ## Acceptance Criteria

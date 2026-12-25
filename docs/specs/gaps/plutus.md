@@ -1102,3 +1102,141 @@ ledger oracle, plus the V3-must-return-unit pair (PLU-8).
 **Discovered during:** M7.5.7 (uplc#18)
 
 ---
+
+## Script context (M7.5.9a, PlutusV1/V2 translation)
+
+Module M7.5.9a (Plane VNODE-555) ports cardano-ledger's PlutusV1/V2 translation
+at the 11.2.4 pin (cardano-ledger 8af7a3a9): `Cardano.Ledger.Plutus.TxInfo` and
+`ToPlutusData` (`vibe.cardano.ledger.core.plutus.tx_info`, `.to_plutus_data`),
+`Cardano.Ledger.Alonzo.Plutus.{Context,TxInfo}` (`vibe.cardano.ledger.eras.alonzo.plutus`),
+`Cardano.Ledger.Babbage.TxInfo` (`vibe.cardano.ledger.eras.babbage.tx_info`) and
+the V1/V2 half of `Cardano.Ledger.Conway.TxInfo`
+(`vibe.cardano.ledger.eras.conway.tx_info_v1v2`, behind the contract
+`vibe.cardano.ledger.eras.conway.tx_info`). The values are plutus-ledger-api
+1.71.0.0's `PlutusLedgerApi.V1`/`V2` types from the uplc fork (uplc#19), reached
+through the facade as `ledger_api_v1`/`ledger_api_v2`; the ledger inputs are the
+facade's `Tx`, `TxOut` and `TxIn` (decision 1).
+
+Evidence (`packages/vibe-cardano/tests/plutus/ledger/`): every PlutusV1/V2
+instance of the Conway `translations.cbor` (40 V1, 34 V2) and the 10 Babbage
+instances the facade decodes give a `TxInfo` whose `toData` bytes are Haskell's
+(`plutus.tx_info_to_data` on the pinned oracle, frozen in the fork's
+`ledger_api_v1v2_1.71.0.0.golden.json` and re-asked live); 665 V1-restriction,
+missing-input, Byron and Conway-field cases give the `ContextError` the Haskell
+source gives, in its order; 924 vibe-built and mutated `ScriptContext`/`TxInfo`
+values get plutus-ledger-api's `fromBuiltinData` verdict
+(`script_context_from_data.golden.json`, `python -m vibe.tools.oracle.script_context_vectors`).
+Mutating the implementation (Alonzo's closed `to` in Conway, no zero-ADA mint
+entry, ADA after the policies) fails 10, 84 and 84 of the byte-identity cases;
+the rules the goldens cannot reach (withdrawal re-keying, redeemer order and last
+entry, set order, past-horizon injection) are pinned by unit tests.
+
+---
+
+## Plutus — Alonzo/Babbage and Conway translate an upper validity bound alone differently
+
+**Spec reference:** Alonzo formal spec, `transVITime` (the validity interval in `txInfo`); Haskell: `transValidityInterval` in `Cardano.Ledger.Alonzo.Plutus.TxInfo` (Alonzo/Plutus/TxInfo.hs:302-324) and in `Cardano.Ledger.Conway.TxInfo` (Conway/TxInfo.hs:791-811).
+
+**Era:** Alonzo, Babbage (closed); Conway (strict)
+
+**Spec says:** the validity interval becomes a POSIX time range; the spec does not fix the closure of a lone upper bound.
+
+**Haskell does:** Alonzo's function maps `(SNothing, SJust i)` to `PV1.to t`, `Interval (LowerBound NegInf True) (upperBound t)`: the upper bound is *closed*. Conway's own function, used by Conway's V1, V2 and V3 instances, maps it to `Interval (LowerBound NegInf True) (strictUpperBound t)`. With both bounds both eras give `[t1, t2)`.
+
+**Delta:** none in vibe: `vibe.cardano.ledger.eras.alonzo.plutus.tx_info.trans_validity_interval` and `vibe.cardano.ledger.eras.conway.tx_info_v1v2.trans_validity_interval` port each. Using Alonzo's in Conway fails 10 of the 84 byte-identity cases (the instances with only `invalidHereafter`).
+
+**Implications:** a script that compares the upper bound sees a different `Closure` in each era, so the same script can pass in one era and fail in the other: the era must pick its own function.
+
+**Status:** ported (m7.5.9a).
+
+**Discovered during:** M7.5.9a
+
+---
+
+## Plutus — the translation goldens' system start does not fit Python's `datetime`
+
+**Spec reference:** none. Haskell: `TranslatableGen` (cardano-ledger eras/alonzo/impl/testlib Test/Cardano/Ledger/Alonzo/Translation/TranslatableGen.hs): `systemStart = SystemStart (posixSecondsToUTCTime 1684445839000)`.
+
+**Era:** the goldens of Babbage and Conway
+
+**Spec says:** nothing.
+
+**Haskell does:** the generator passes 1684445839000 *seconds* (year 55348), which `UTCTime` holds.
+
+**Delta:** `SystemStart` (`vibe.cardano.consensus.blockchain_time`) wraps a `datetime`, which stops at year 9999. `slot_to_posix_time` (`vibe.cardano.ledger.core.plutus.tx_info`) takes the system start as a `SystemStart` or as exact POSIX seconds (`int` or `Fraction`), and the golden tests pass the seconds. The arithmetic (`truncate . (* 1000)`) is exact either way.
+
+**Node-path reachability:** none: every real network starts after 1970 and before 9999.
+
+**Implications:** none for validity.
+
+**Status:** accepted deviation (test input only).
+
+**Discovered during:** M7.5.9a
+
+---
+
+## Plutus — `TimeTranslationPastHorizon` carries vibe's `PastHorizonException` text
+
+**Spec reference:** none. Haskell: `slotToPOSIXTime` (cardano-ledger-core Plutus/TxInfo.hs:171-178) returns `epochInfoSlotToUTCTime`'s `Left Text`; the HFC's `EpochInfo` gives `show` of `PastHorizonException` (ouroboros-consensus `History.Qry`).
+
+**Era:** Alonzo onwards
+
+**Spec says:** nothing.
+
+**Haskell does:** `TimeTranslationPastHorizon` holds the text of the `PastHorizonException`, its call stack, expression and the whole era summary.
+
+**Delta:** vibe's error holds `str(PastHorizonException)` (`"PastHorizon <expression>"`). The constructor, and so the verdict, is Haskell's.
+
+**Node-path reachability:** text only: a transaction whose validity bound is past the horizon fails phase 1 in both nodes; the text reaches a client only inside an N2C `ApplyTxErr` (M7.8.10).
+
+**Implications:** the reject text differs (and the CBOR of the error, once the `ContextError` encoder of module 5.9b exists).
+
+**Status:** open, text only; recorded for M7.8.10 with the `ContextError` encoder (5.9b).
+
+**Discovered during:** M7.5.9a
+
+---
+
+## Plutus — Babbage transactions with genesis-delegation or MIR certificates cannot be translated yet
+
+**Spec reference:** Shelley CDDL `genesis_key_delegation`, `move_instantaneous_rewards_cert`; Haskell: `transTxCert` (Alonzo/Plutus/TxInfo.hs:408-417): `DCertGenesis`, `DCertMir`.
+
+**Era:** Alonzo, Babbage
+
+**Spec says:** both certificates exist up to Babbage.
+
+**Haskell does:** `transTxCert` translates them to `DCertGenesis` and `DCertMir`.
+
+**Delta:** neither the pycardano fork nor vibe's certificate decoder (M7.1.9's `decode_conway_tx_cert`, Conway's shapes) decodes them; vibe's translation raises `NotImplementedError` naming M7.1.15. 90 of the Babbage golden's 100 V1/V2 instances carry one, so only 10 are compared byte for byte (the restriction checks run on all 100 with the certificates removed: they come before the certificates).
+
+**Node-path reachability:** genesis sync of the Alonzo and Babbage eras only (the Babbage `EraPlutusContext` instance is M7.5.11's). No Conway transaction carries them.
+
+**Implications:** none at tip; a Babbage-era Plutus transaction with such a certificate cannot be re-validated until M7.1.15 and M7.5.11.
+
+**Status:** held off (M7.1.15, M7.5.11).
+
+**Discovered during:** M7.5.9a
+
+---
+
+## Plutus — the legacy `TxInfoBuilder` translated a Byron address to a `PubKeyCredential`
+
+**Spec reference:** Alonzo formal spec, `txInfo` (the translation of a transaction for a script); Haskell: `transTxOut` (Alonzo/Plutus/TxInfo.hs:327-336) returns `Nothing` for a Byron address, and Babbage's and Conway's callers fail with `ByronTxOutInContext` (Babbage/TxInfo.hs:112-158, Conway/TxInfo.hs:326-357).
+
+**Era:** Alonzo onwards
+
+**Spec says:** a bootstrap address has no Plutus `Address`.
+
+**Haskell does:** a Byron address in any spent, referenced or produced output stops the translation with `ByronTxOutInContext` (so the transaction fails phase 1).
+
+**Delta:** the hand-written `TxInfoBuilder.build_v1`/`build_v2` of `vibe.cardano.plutus.context` (and its test `TestAlonzoByronAddress`) turned the address into a `PubKeyCredential`. Module 5.9a deleted both builders; the port gives `ByronTxOutInContext` in V1 and V2, Babbage and Conway (`test_byron_input_is_byron_tx_out_in_context`).
+
+**Node-path reachability:** none: no node path called the builder.
+
+**Implications:** a script would have run on a context Haskell never builds, so a transaction Haskell rejects in phase 1 could have been accepted.
+
+**Status:** fixed (m7.5.9a).
+
+**Discovered during:** M7.5.9a
+
+---
