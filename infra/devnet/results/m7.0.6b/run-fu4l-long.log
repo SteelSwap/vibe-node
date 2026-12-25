@@ -1,0 +1,25 @@
+$ devnet-run --purpose "m7.0.6b follow-ups 4 label sweep: the long run's own labelled objects across a short run" --duration 10m --no-wait -- bash -c "<script: a container <project>-keep (docker run -d of a sleep), a volume <tag>-v labelled with the run's project and a network <tag>-n labelled with its sub-project <project>-p (no prefix in either name); a digest of the three; wait until the short run has held and released its lock; the digest again, the container's state, and the count of free-ls-* objects, of objects labelled vibe-devshort-* and of vibe-devshort-* names; the short HOLDER and QUEUE>"
+# devnet-run started 03:03:23Z (the time in the project's name)
+devnet-run: project vibe-devnet-<session>-20261225t030323-2795, profile conway, commit 28730dec3c90
+devnet lock acquired: session=<session> branch=m7.0.6b-short-slot-followups@28730dec3c90 purpose="m7.0.6b follow-ups 4 label sweep: the long run's own labelled objects across a short run" start=2026-12-25T03:03:32Z duration=10m project=vibe-devnet-<session>-20261225t030323-2795
+devnet-run: vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)
+devnet-run: vibe-devnet-vibe-node:local = sha256:453344268989 revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit 28730dec3c90)
+devnet-run: vibe-devnet-tests:local = sha256:2bddaa87046f revision f239fa482d57225e0c317248b2faadcb294a32dc (not the shipped commit 28730dec3c90)
+== long command start 03:03:32Z
+long: docker run -d <project>-keep -> exit 0
+long: volume create <tag>-v labelled <project> -> exit 0
+long: network create <tag>-n labelled <project>-p -> exit 0
+long: own objects digest before 5195e51ca0fc819b
+long: the short run held and released its lock: yes (03:04:27Z)
+long: own objects digest after  5195e51ca0fc819b (unchanged)
+long: own container: running, 0 restarts
+long: free-ls-* objects left by the short run: containers 0, volumes 0, networks 0
+long: objects labelled vibe-devshort-*: containers 0, volumes 0, networks 0
+long: vibe-devshort-* names: containers 0, volumes 0, networks 0
+long: short HOLDER empty, short QUEUE empty
+== long command end 03:04:27Z
+devnet-run: tearing down vibe-devnet-<session>-20261225t030323-2795 (exit 0)
+devnet-run: removed by the run's compose project label: 2 object(s) (containers, networks, volumes)
+devnet-run: 79 untagged vibe-devnet-* images on the host (not pruned): vibe-devnet-vibe-node 12, vibe-devnet-tests 23, vibe-devnet-init 44
+devnet-run: released the lock; logs in $VIBE_DEVNET_DIR/logs/vibe-devnet-<session>-20261225t030323-2795.log
+exit 0

@@ -1,0 +1,12 @@
+{
+  "cases": 2,
+  "generator": "python -m vibe.tools.oracle.ledger_view_forecast_vectors",
+  "oracle": {
+    "image_id": "sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85",
+    "ops": [
+      "ledger_view_forecast",
+      "protocol_ledger_view"
+    ],
+    "target": "cardano-node 11.2.4"
+  }
+}
