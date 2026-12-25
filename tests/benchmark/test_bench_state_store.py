@@ -510,8 +510,13 @@ def phase_load(
         release_behind(src, raw, mode=release) as rel,
     ):
         if store is not None:
-            with store.loading(fresh=True, consumed=rel.advance):
+
+            def load():
+                nonlocal parts
                 parts = _decode(raw, store)
+
+            parts = None
+            store.loading(load, fresh=True, consumed=rel.advance)
             store.flush([], label=b"loaded")
         else:
             parts = _decode(raw, None)

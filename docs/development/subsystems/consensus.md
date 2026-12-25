@@ -225,12 +225,13 @@ re-serialised header body. Evidence for 3.8b
   answer Haskell's verdicts imply for the four mutations whose verdict comes at
   or after the KES check (`NoMutation`, the two counter mutations: true;
   `MutateKESKey`: false);
-- supporting only: crafted limits and protocol versions (constructor and
-  fields), the hard fork per-era wrapping. The Haskell verdicts for them are
-  the `envelope_checks` and `verify_header_integrity` ledger-oracle ops
-  (`infra/ledger-oracle/src/LedgerOracle/Envelope.hs`,
-  `tests/conformance/consensus/test_envelope_oracle.py`), written but not built:
-  they skip until their image exists. Devnet verification is pending.
+- Haskell-computed, live: crafted limits and protocol versions (constructor
+  and fields) and `verify_header_integrity` against the
+  `envelope_checks` and `verify_header_integrity` ledger-oracle ops
+  (`infra/ledger-oracle/src/LedgerOracle/Envelope.hs`) of the pinned e3 image,
+  in `tests/conformance/consensus/test_envelope_oracle.py` (marker `oracle`,
+  never in CI); the hard fork per-era wrapping stays supporting only. Devnet
+  verification is pending.
 
 Left for m7.3.8c: the block wrappers (`mk_shelley_block`, `get_header`),
 `blockMatchesHeader` and `verify_block_integrity`. Byron's `TipInfoIsEBB`
@@ -253,10 +254,10 @@ Work in the two consensus lanes that is known but held, as of 2026-12-24. Every 
 
 | Held item | Why it is held | Owner | Unblocked when |
 |---|---|---|---|
-| 3.8b: Haskell's verdicts for crafted envelopes (`envelope_checks`, `verify_header_integrity`) and the devnet check | the oracle ops are written but not in a pinned image; no devnet | VNODE-645 (M7.3.8b), In Progress | a rebuilt, pinned ledger-oracle image; a devnet run |
+| 3.8b: the devnet check (crafted oversize headers against a live 11.2.4 node). Haskell's verdicts for crafted envelopes (`envelope_checks`, `verify_header_integrity`) agree on the e3 image pinned by PR #263 | no devnet | VNODE-645 (M7.3.8b), In Progress | a devnet run |
 | 3.8c: `block_matches_header` and `verify_block_integrity` | needs the body hash and body bytes | VNODE-646 (M7.3.8c), In Progress (branch `m7.3.8c-block-integrity`) | M7.1.12a (VNODE-679) merges |
 | 3.9b: every header of the last 3 or more preview epochs against `db-analyser --store-ledger`, crafted mutations against a live 11.2.4 node, and the 3.9 cleanup | blocked on ops data and on 3.11b | VNODE-683 (M7.3.9b), Backlog | the preview and preprod data exist, and 3.11b lands |
-| 3.11b: `PoolDistr` for epoch e+1 against Haskell, the float-sigma cleanup, and Haskell's own `forecastFor` verdicts (`test_ledger_view_forecast_vectors.py` skips) | needs M7.4.13 and M7.4.23; the `ledger_view_forecast` and `protocol_ledger_view` ops are not in a pinned image | no card yet (on VNODE-583) | M7.4.13 (VNODE-527) and M7.4.23 (VNODE-577) merge; the image is rebuilt |
+| 3.11b: `PoolDistr` for epoch e+1 against Haskell, the float-sigma cleanup, and the future-branch slots of `test_ledger_view_forecast_vectors.py` (the tip cases compare offline with vectors frozen from the e3 image, PR #263) | needs M7.4.13 and M7.4.23 | no card yet (on VNODE-583) | M7.4.13 (VNODE-527) and M7.4.23 (VNODE-577) merge |
 | The KES agent client (`PraosCredentialsAgent`, `mkDynamicHotKey`), mlocked and explicitly erased KES key memory, and the erased key Haskell keeps when `updateKES` fails | NEW items, not part of the M7 repair; kept as gaps | VNODE-639, Backlog (low) | the planning pass for NEW items, or earlier if the Haskell node at claim time needs the agent |
 | CPH-14 and FORGE-5: the forge loop's KES-expiry exit and early forging | the hot key (3.10) is a library until the forge port calls it | VNODE-580 (M7.3.10) with M7.8.15 (VNODE-579) | 8.15 calls the hot key, and a devnet KES-period run |
 | The live node's switch to the new `PraosState`, and deleting the legacy nonce code (with `test_preview_epoch_1318_nonce_matches_haskell`, skipped) | after checkpoint C2 | VNODE-638, Backlog | C2 |
@@ -272,7 +273,7 @@ Work in the two consensus lanes that is known but held, as of 2026-12-24. Every 
 | 3.13c: the devnet wrong-era block check | no devnet | no card yet (on VNODE-516) | the `m7.int.c2` rehearsal |
 | 3.14a: `decode_ext_ledger_state` for the V2 snapshot `state` file | in progress | VNODE-681 (M7.3.14a), In Progress | it merges |
 | 3.14b: the `mithril.py` and `run.py` nonce-bootstrap deletions, the live Haskell protocol-state comparison from a Mithril start, and CPH-10, which closes with 3.14b (per VNODE-681). On main, CPH-10 holds 15 strict xfails (7 `ExtLedgerState` disk goldens and 8 CDDL checks); the 3.14a branch clears 13 of them and moves the Byron and Dijkstra rows to M7.4.27 and the upgrade track. Also held here: the two m7.3.14 EPOCH-10 xfails in `test_mithril_nes.py` (`test_a_malformed_ann_tip_is_refused`, `test_a_malformed_peras_state_is_refused`: the snapshot codec's strip skips the `AnnTip` and `PerasState` as one term, [gap](../../specs/gaps/storage.md#storage-the-snapshot-state-codec-reads-the-anntip-the-perasstate-and-the-default-govstate-as-opaque-terms)), which the 3.14a branch leaves in place | needs M7.2.7 and M7.8.7 first on `run.py` and `mithril.py` | no card yet (on VNODE-523) | M7.2.7 (VNODE-480, PR #230) and M7.8.7 (VNODE-551) merge |
-| 3.15: the `translate_era` and `translate_chain_dep_state` oracle verdicts, the Babbage-to-Conway `NewEpochState` check, and the module's status file | the ops are not in a pinned image; no devnet | VNODE-530 (M7.3.15), In Progress | a rebuilt image; a devnet run |
+| 3.15: the `translate_era` and `translate_chain_dep_state` oracle verdicts, the Babbage-to-Conway `NewEpochState` check, and the module's status file | the ops are in the e3 image (PR #263), but `LedgerState_Babbage` through `translate_era` differs (`nesRu`'s `FreeVars` re-encoding), so the vectors are not frozen and `test_era_translation_vectors.py` skips; no devnet | VNODE-530 (M7.3.15), In Progress | the `nesRu` row agrees and the vectors are frozen; a devnet run |
 | 3.16: the initial `ExtLedgerState` of an empty-DB start (2 genesis start-up xfails) | needs 3.13, 3.15 and M7.4.18, and the devnet | VNODE-540 (M7.3.16), Todo | those merge |
 | 3.17b: `SlotClock` and `SlotConfig` replaced by the HFC `BlockchainTime`, the epoch call sites swapped, `slot_arithmetic.py` deleted; moving `byronEraParams`/`shelleyEraParams` out of the live HFC test (VNODE-550 follow-up) | file order on `run.py`, `kernel.py` and `forge_loop.py` | VNODE-684 (M7.3.17b), Backlog | M7.3.14 and M7.3.16 merge |
 | M7.3.12's devnet era-transition check (R3) | no devnet; 3.12 stays *merged* | VNODE-512 (M7.3.12) | a devnet run |

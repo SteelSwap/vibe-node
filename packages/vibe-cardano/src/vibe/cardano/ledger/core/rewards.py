@@ -25,7 +25,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from vibe.cardano.binary.coders import invalid_key
-from vibe.cardano.binary.decoder import VersionedDecoder, decode_rec_d
+from vibe.cardano.binary.decoder import (
+    VersionedDecoder,
+    decode_collection,
+    decode_rec_d,
+    decode_set,
+    decode_set_like_enforce_no_duplicates,
+)
 from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import Coin
@@ -35,8 +41,10 @@ __all__ = [
     "RewardSet",
     "RewardType",
     "dec_reward",
+    "dec_reward_set",
     "dec_reward_type",
     "enc_reward",
+    "enc_reward_set",
     "enc_reward_type",
     "reward_ord",
     "reward_set_from_list",
@@ -132,3 +140,39 @@ def dec_reward(d: VersionedDecoder) -> Reward:
         return Reward(t, pool, Coin(d.decode_word64()))
 
     return decode_rec_d(d, 3, body)
+
+
+def enc_reward_set(e: Enc, rs: RewardSet) -> None:
+    """``EncCBOR (Set Reward)``: ``encodeSet`` in ascending :func:`reward_ord`.
+
+    Tag 258 from version 9 (``Enc.set_``, Encoder.hs ``encodeSet``).
+    """
+    e.set_(rs, enc_reward, key=reward_ord)
+
+
+def _finalize_reward_set(items: list[Reward]) -> tuple[int, RewardSet]:
+    s = reward_set_from_list(items)
+    return len(s), s
+
+
+def dec_reward_set(d: VersionedDecoder) -> RewardSet:
+    """``DecCBOR (Set Reward)``: ``decodeSet`` under Haskell's ``Ord Reward``.
+
+    Two rewards of the same type from the same pool are equal elements whatever
+    their amounts (:func:`reward_ord`), so the generic ``decode_set``, which
+    compares whole values, would keep both. Per version, as ``decodeSet``
+    (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/
+    Decoding/Decoder.hs:942-965):
+
+    * ``>= 9``: optional tag 258; an equal pair fails "Final number of elements";
+    * ``2 .. 8``: ``Set.fromList``, the later of an equal pair wins;
+    * ``< 2``: tag 258, strictly ascending in ``Ord Reward``.
+    """
+    v = d.version
+    if v >= 9:
+        return decode_set_like_enforce_no_duplicates(d, dec_reward, _finalize_reward_set)
+    if v >= 2:
+        return reward_set_from_list(
+            decode_collection(d, lambda d: d.decode_list_len_or_indef(), dec_reward)
+        )
+    return tuple(sorted(decode_set(d, dec_reward, key=reward_ord), key=reward_ord))

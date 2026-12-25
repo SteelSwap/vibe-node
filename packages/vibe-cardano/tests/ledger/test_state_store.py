@@ -661,10 +661,13 @@ _POINT_CHILD = textwrap.dedent(
             new = dict(sorted(entries().items(), key=lambda kv: cred_key(kv[0])))
             print(label, digest(ConwayAccounts(new)), flush=True)
             armed = True
-            with store.loading(fresh=True):
+
+            def load():
                 store.load_map(ACCOUNTS, ((cred_key(c), s) for c, s in new.items()))
                 store.set_label(label.encode())
                 die()
+
+            store.loading(load, fresh=True)
             break
         accounts = (
             ConwayAccounts(store.empty_map(ACCOUNTS)) if i == 3 else accounts
@@ -815,9 +818,12 @@ _LOAD_CHILD = textwrap.dedent(
     st._connect_staging = lambda p: Db(connect_staging(p))
     st._fsync_path = fsync
     os.replace = rename
-    with store.loading(fresh=True):
+
+    def load():
         store.load_map(ACCOUNTS, ((cred_key(c), s) for c, s in new.items()))
         store.set_label(b"v3")
+
+    store.loading(load, fresh=True)
     assert state["commits"] >= 4, state  # the load was chunked
     die()
     """
@@ -1127,8 +1133,15 @@ def test_streamed_fresh_load_verdicts_match_in_memory(
                 ref = type(err)
             before = (store.label, store.count_rows(ACCOUNTS, b""))
             try:
-                with mapped(f) as m, store.loading(fresh=True):
-                    got: Any = dec_conway_accounts(VersionedDecoder(m, version), Interns(store))
+                with mapped(f) as m:
+
+                    def load():
+                        got: Any = dec_conway_accounts(
+                            VersionedDecoder(m, version), Interns(store)
+                        )
+                        return got
+
+                    got = store.loading(load, fresh=True)
             except DecoderError as err:
                 got = type(err)
             if isinstance(ref, type):
@@ -1152,8 +1165,7 @@ def test_a_fresh_load_closes_scans_of_the_replaced_file(tmp_path: Path) -> None:
         store.flush([m])
         it = iter(store.anchor_map(INSTANT_STAKE).items())
         next(it)
-        with store.loading(fresh=True):
-            store.load_map(INSTANT_STAKE, iter(()))
+        store.loading(lambda: store.load_map(INSTANT_STAKE, iter(())), fresh=True)
         with pytest.raises((StaleVersionError, sqlite3.Error)):
             list(it)
         assert not store._open_readers
@@ -1183,8 +1195,7 @@ def test_a_full_disk_mid_load_leaves_the_old_store(
         store.flush([m], label=b"old")
         entries = sorted((cred_key(_cred(rng)), CompactCoin(2)) for _ in range(5_000))
         with pytest.raises(sqlite3.OperationalError, match="full"):
-            with store.loading(fresh=True):
-                store.load_map(INSTANT_STAKE, iter(entries))
+            store.loading(lambda: store.load_map(INSTANT_STAKE, iter(entries)), fresh=True)
         assert commits  # it failed after chunks were committed to the staging file
         assert not any(Path(f"{store._staging_path}{x}").exists() for x in ("", *_SIDE_FILES))
         assert store.label == b"old"
@@ -1212,9 +1223,12 @@ def test_a_swap_waits_for_a_scan_step_on_another_thread(tmp_path: Path) -> None:
 
         def load() -> None:
             try:
-                with store.loading(fresh=True):
+
+                def load2():
                     store.load_map(INSTANT_STAKE, iter(()))
                     store.set_label(b"new")
+
+                store.loading(load2, fresh=True)
             except BaseException as e:  # reported below
                 errors.append(e)
 
@@ -1274,9 +1288,12 @@ _RACE_CHILD = textwrap.dedent(
         t = threading.Thread(target=scan)
         t.start()
         started.wait()
-        with store.loading(fresh=True):
+
+        def load():
             store.load_map(INSTANT_STAKE, iter(()))
             store.set_label(b"new")
+
+        store.loading(load, fresh=True)
         t.join()
         assert store.label == b"new" and seen, seen
     print("ok")
@@ -1296,12 +1313,25 @@ def test_scans_on_another_thread_survive_fresh_loads(tmp_path: Path) -> None:
 
 
 def test_a_wal_pinned_outside_the_store_keeps_the_old_store(tmp_path: Path) -> None:
-    """If the old WAL cannot be folded back, the load is not swapped in (no stale WAL pairing)."""
+    """If the old WAL cannot be folded back, the load is not swapped in (no stale WAL pairing).
+
+    The old store is kept whole, its file generation included (follow-up 1 of m7.8.16b part
+    b, Elder 2026-12-24): before, the load's new generation stayed on the old file, so the
+    old file's groups raised ``StaleVersionError``.
+    """
+    from vibe.cardano.ledger.state_store.snapshots import STAKE_DDL
+
     rng = random.Random(19)
     with StateStore.open(tmp_path) as store:
         m = store.empty_map(INSTANT_STAKE)
         m[_cred(rng)] = CompactCoin(1)
-        store.flush([m], label=b"old")
+
+        def fill(group):
+            return group
+
+        group = store.building("stake", STAKE_DDL, fill)
+        store.flush([m], label=b"old", groups=[group.gid])
+        gen = store._file_gen
         other = sqlite3.connect(store.path, isolation_level=None)
         other.execute("BEGIN")
         other.execute("SELECT count(*) FROM instant_stake").fetchone()
@@ -1309,12 +1339,13 @@ def test_a_wal_pinned_outside_the_store_keeps_the_old_store(tmp_path: Path) -> N
         m2[_cred(rng)] = CompactCoin(2)
         store.flush([m2], label=b"newer")  # a frame the pinned reader keeps in the WAL
         with pytest.raises(RuntimeError, match="WAL busy"):
-            with store.loading(fresh=True):
-                store.load_map(INSTANT_STAKE, iter(()))
+            store.loading(lambda: store.load_map(INSTANT_STAKE, iter(())), fresh=True)
         other.close()
         assert not store._staging_path.exists()
         assert store.label == b"newer"
         assert store.count_rows(INSTANT_STAKE, b"") == 2
+        assert store._file_gen == gen
+        group.check()  # the old file's group still reads
 
 
 def _fail_dir_fsync(
@@ -1362,8 +1393,7 @@ def test_a_failed_directory_fsync_after_the_rename_raises_fs_error(
         store.flush([m], label=b"old")
         failed = _fail_dir_fsync(monkeypatch, store, after_rename=True, err=err)
         with pytest.raises(FsError) as info:
-            with store.loading(fresh=True):
-                store.load_map(INSTANT_STAKE, iter(entries))
+            store.loading(lambda: store.load_map(INSTANT_STAKE, iter(entries)), fresh=True)
         monkeypatch.undo()
         e = info.value
         assert failed == [tmp_path]  # only the fsync after the rename failed
@@ -1395,8 +1425,12 @@ def test_a_failed_directory_fsync_before_the_rename_keeps_the_old_store(
         store.flush([m], label=b"old")
         failed = _fail_dir_fsync(monkeypatch, store, after_rename=False, err=errno.EIO)
         with pytest.raises(OSError) as info:
-            with store.loading(fresh=True):
-                store.load_map(INSTANT_STAKE, iter([(cred_key(_cred(rng)), CompactCoin(2))]))
+            store.loading(
+                lambda: store.load_map(
+                    INSTANT_STAKE, iter([(cred_key(_cred(rng)), CompactCoin(2))])
+                ),
+                fresh=True,
+            )
         monkeypatch.undo()
         assert not isinstance(info.value, FsError)
         assert failed == [tmp_path]
@@ -1484,11 +1518,13 @@ def test_store_file_names_are_never_taken_for_snapshots(
         m[_cred(rng)] = CompactCoin(1)
         store.flush([m], label=b"old")
         seen.update(p.name for p in tmp_path.iterdir())
-        with store.loading(fresh=True):
-            store.load_map(
+        store.loading(
+            lambda: store.load_map(
                 INSTANT_STAKE,
                 iter(sorted((cred_key(_cred(rng)), CompactCoin(2)) for _ in range(20))),
-            )
+            ),
+            fresh=True,
+        )
         seen.update(p.name for p in tmp_path.iterdir())
     assert f"{FILE_NAME}{STAGING_SUFFIX}" in seen and f"{FILE_NAME}-wal" in seen
     for name in names | seen:
@@ -1576,8 +1612,10 @@ def test_reregistered_owner_starts_empty(tmp_path: Path) -> None:
     pool = rng.randbytes(28)
     members = sorted({_cred(rng) for _ in range(8)}, key=cred_ord)
     with StateStore.open(tmp_path) as store:
-        with store.loading(fresh=True):
-            store.load_set(POOL_DELEGATORS, pool, (cred_key(c) for c in members))
+        store.loading(
+            lambda: store.load_set(POOL_DELEGATORS, pool, (cred_key(c) for c in members)),
+            fresh=True,
+        )
         old = store.anchor_set(POOL_DELEGATORS, pool)
         assert list(old) == members
         x = _cred(rng)
@@ -1925,8 +1963,7 @@ def test_every_committing_connection_is_wal_and_synchronous_full(tmp_path: Path)
         m = store.empty_map(INSTANT_STAKE)
         m[_cred(rng)] = CompactCoin(1)
         store.flush([m])
-        with store.loading(fresh=True):
-            store.load_map(INSTANT_STAKE, iter(()))
+        store.loading(lambda: store.load_map(INSTANT_STAKE, iter(())), fresh=True)
         assert pragmas(store._db) == want  # the connection a fresh load opened
         rows = store.anchor_map(INSTANT_STAKE).ordered_items()
         list(rows)

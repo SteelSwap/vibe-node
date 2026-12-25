@@ -9,8 +9,11 @@ configuration. Each row's bytes must equal vibe's
 ``cardano_ledger_translations`` / ``cardano_chain_dep_state_translations``
 output under the same configuration.
 
-The ops are written but the image is not built yet, so the vector file does
-not exist and the test skips.
+The ops are in the pinned e3 image, and
+``python -m vibe.tools.oracle.era_translation_vectors`` writes the file (frozen
+by M7.4.15a, VNODE-678, once the typed ``nesRu`` codecs let the
+``LedgerState_Babbage`` row re-encode the pulsing reward update at Conway's
+version, as Haskell does).
 """
 
 from __future__ import annotations
@@ -29,10 +32,22 @@ CONFIG = ROOT / "tests/conformance/vectors/ledger/devnet-conway/env/configuratio
 def _rows() -> list[dict]:
     if not VECTORS.exists():
         pytest.skip(
-            "translate_era oracle vectors not frozen: the ledger-oracle ops are written "
-            "(infra/ledger-oracle/src/LedgerOracle/Translate.hs) but the image is not built"
+            "translate_era oracle vectors not frozen "
+            "(python -m vibe.tools.oracle.era_translation_vectors)"
         )
     return json.loads(VECTORS.read_text())["rows"]
+
+
+def test_vectors_record_a_pinned_image() -> None:
+    """The frozen answers name the pinned image that wrote them (README, "Pinned image")."""
+    from vibe.tools.oracle.ledger import PINNED_IMAGES
+
+    _rows()
+    oracle = json.loads(VECTORS.read_text())["oracle"]
+    pins = {d for p in PINNED_IMAGES for d in (p.manifest_digest, p.config_digest)}
+    assert oracle["image_id"] in pins
+    assert oracle["target"] == "cardano-node 11.2.4"
+    assert oracle["ops"] == ["translate_era", "translate_chain_dep_state"]
 
 
 def test_era_translations_match_haskell() -> None:

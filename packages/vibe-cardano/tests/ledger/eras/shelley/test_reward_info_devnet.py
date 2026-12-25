@@ -19,7 +19,8 @@ pulser's ``startStep`` (M7.4.15). ``fvTotalStake`` is still checked against
 ``maxLovelaceSupply - reserves`` (PulsingReward.hs:144, :304-306).
 
 Haskell: cardano-ledger 8af7a3a9, eras/shelley/impl/src/Cardano/Ledger/Shelley/
-LedgerState/PulsingReward.hs:94-212 (``startStep``), RewardUpdate.hs:161-356 (codecs).
+LedgerState/PulsingReward.hs:94-212 (``startStep``), RewardUpdate.hs:161-356 (codecs,
+ported by M7.4.15a: ``nesRu`` is decoded into the typed ``Pulsing``).
 """
 
 from __future__ import annotations
@@ -33,25 +34,19 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.binary.decoder import (
-    VersionedDecoder,
-    decode_full,
-    decode_map,
-    decode_rec_d,
-    decode_record_sum,
-    decode_seq,
-    decode_set,
-    decode_vmap,
-)
+from vibe.cardano.binary.decoder import VersionedDecoder, decode_full, decode_rec_d
 from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import PositiveUnitInterval, ProtVer, mk_active_slot_coeff
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.rewards import Reward, RewardSet, dec_reward, reward_ord
-from vibe.cardano.ledger.core.state_codec import Interns, cred_ord, dec_credential, dec_key_hash
+from vibe.cardano.ledger.core.rewards import Reward, RewardSet, reward_ord
 from vibe.cardano.ledger.eras.conway.governance._wire import dec_pparams
 from vibe.cardano.ledger.eras.shelley import pool_rank, rewards
-from vibe.cardano.ledger.eras.shelley.ledger_state_codec import decode_new_epoch_state
+from vibe.cardano.ledger.eras.shelley.ledger_state_codec import (
+    decode_new_epoch_state,
+    encode_new_epoch_state,
+)
+from vibe.cardano.ledger.eras.shelley.reward_update import Pulsing
 from vibe.cardano.ledger.eras.shelley.rewards import PoolRewardInfo, RewardPParams
 
 REPO = Path(__file__).resolve().parents[6]
@@ -74,63 +69,36 @@ class HaskellRewardStart:
     pool_info_bytes: dict[KeyHash, bytes]
 
 
-def _dec_reward_set(d: VersionedDecoder) -> RewardSet:
-    return tuple(sorted(decode_set(d, dec_reward), key=reward_ord))
+def _bytes(f: Any, x: Any) -> bytes:
+    e = Enc(9)
+    f(e, x)
+    return e.result()
 
 
-def decode_pulsing(raw: bytes) -> HaskellRewardStart:
-    """``DecCBOR PulsingRewUpdate``'s ``Pulsing`` branch (RewardUpdate.hs:350-355), as far
-    as this module needs it; M7.4.15 owns the full codec.
+def haskell_start(u: Any) -> HaskellRewardStart:
+    """The typed ``Pulsing`` update (M7.4.15a, ``ledger.eras.shelley.reward_update``).
+
+    Its bytes per entry are the typed values' encodings: ``_load`` first checks that
+    the whole state re-encodes to the oracle's bytes, so they are Haskell's.
     """
+    assert isinstance(u, Pulsing), "the vector must hold a Pulsing reward update"
+    snap, free = u.snapshot, u.pulser.free_vars
+    lks = {k: tuple(v) for k, v in snap.rew_likelihoods.items()}
 
-    def body(d: VersionedDecoder, tag: int) -> tuple[int, HaskellRewardStart]:
-        assert tag == 0, "the vector must hold a Pulsing reward update"
+    def enc_lk(e: Enc, lk: tuple[float, ...]) -> None:
+        e.seq(lk, lambda e, x: e.float32(x))
 
-        def rewsnap(d: VersionedDecoder) -> tuple[Any, ...]:
-            d.decode_word64()  # rewFees
-            pv = ProtVer.decode(d)
-            d.decode_term()  # rewNonMyopic (the previous epoch's; M7.4.15 decays it)
-            d.decode_word64()  # rewDeltaR1
-            r = Coin(d.decode_word64())
-            d.decode_word64()  # rewDeltaT1
-
-            def lk(d: VersionedDecoder) -> tuple[float, ...]:
-                # encodeStrictSeq: indefinite length above 23 elements
-                return tuple(decode_seq(d, lambda d: d.decode_float()))
-
-            pairs = decode_vmap(d, dec_key_hash, lambda d: d.with_slice(lk))
-            lks = {k: v[0] for k, v in pairs.items()}
-            lk_bytes = {k: v[1] for k, v in pairs.items()}
-            leaders = decode_map(d, dec_credential, _dec_reward_set, key=cred_ord)
-            return pv, r, lks, lk_bytes, leaders
-
-        pv, r, lks, lk_bytes, leaders = decode_rec_d(d, 8, rewsnap)
-
-        def pulser(d: VersionedDecoder) -> tuple[Coin, dict, dict]:  # type: ignore[type-arg]
-            d.decode_int()  # pulse size
-
-            def free(d: VersionedDecoder) -> tuple[Coin, dict, dict]:  # type: ignore[type-arg]
-                d.decode_term()  # fvAddrsRew
-                total = Coin(d.decode_word64())
-                ProtVer.decode(d)
-                ix = Interns()
-
-                def entry(d: VersionedDecoder) -> tuple[PoolRewardInfo, bytes]:
-                    return d.with_slice(lambda d: rewards.dec_pool_reward_info(d, ix))
-
-                m = decode_vmap(d, dec_key_hash, entry)
-                return total, {k: v[0] for k, v in m.items()}, {k: v[1] for k, v in m.items()}
-
-            out = decode_rec_d(d, 4, free)
-            d.decode_term()  # balance
-            d.decode_term()  # RewardAns
-            return out
-
-        total, info, info_bytes = decode_rec_d(d, 4, pulser)
-        return 3, HaskellRewardStart(pv, r, lks, lk_bytes, leaders, total, info, info_bytes)
-
-    return decode_full(
-        9, "PulsingRewUpdate", lambda d: decode_record_sum(d, "PulsingRewUpdate", body), raw
+    return HaskellRewardStart(
+        prot_ver=snap.rew_protocol_version,
+        r=snap.rew_r,
+        likelihoods=lks,
+        likelihood_bytes={k: _bytes(enc_lk, v) for k, v in lks.items()},
+        leaders=dict(snap.rew_leaders),
+        total_stake=free.fv_total_stake,
+        pool_info=dict(free.fv_pool_reward_info),
+        pool_info_bytes={
+            k: _bytes(rewards.enc_pool_reward_info, v) for k, v in free.fv_pool_reward_info.items()
+        },
     )
 
 
@@ -145,9 +113,10 @@ pytestmark = pytest.mark.skipif(not VECTORS, reason="reward-info vectors not pre
 
 
 def _load(v: dict) -> tuple[Any, HaskellRewardStart, dict]:  # type: ignore[type-arg]
-    nes = decode_new_epoch_state((OUT / v["file"]).read_bytes())
-    assert nes.nes_ru is not None
-    hs = decode_pulsing(nes.nes_ru.raw)
+    raw = (OUT / v["file"]).read_bytes()
+    nes = decode_new_epoch_state(raw)
+    assert encode_new_epoch_state(nes) == raw
+    hs = haskell_start(nes.nes_ru)
     genesis = json.loads((LEDGER / v["fixture"] / "env" / "shelley-genesis.json").read_text())
     return nes, hs, genesis
 

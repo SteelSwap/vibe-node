@@ -336,8 +336,7 @@ def decode_snapshot_state(
         return _decode_rest(d, store, typed_gov)
     # One atomic load: a failure after the NewEpochState (header state, Peras
     # state, trailing bytes) leaves the store as it was; the NES's own load joins it.
-    with store.loading(fresh=True):
-        return _decode_rest(d, store, typed_gov)
+    return store.loading(lambda: _decode_rest(d, store, typed_gov), fresh=True)
 
 
 def _decode_rest(d: VersionedDecoder, store: Any, typed_gov: bool) -> SnapshotExtLedgerState:

@@ -136,8 +136,7 @@ def phase_gen(work: Path, rows: int) -> dict[str, Any]:
     store = StateStore.open(d)
     src = work / "components.cbor"
     with mapped(src) as raw, release_behind(src, raw) as rel:
-        with store.loading(fresh=True, consumed=rel.advance):
-            b._decode(raw, store)
+        store.loading(lambda: b._decode(raw, store), fresh=True, consumed=rel.advance)
         store.flush([], label=b"loaded")
     t_load = time.perf_counter() - t0
     db = store._db

@@ -162,7 +162,9 @@ sequenceDiagram
     H->>D: print the revision of each repo-built image the run uses
     H->>D: COMMAND (long: vibe-devnet-<session>-<run-id>; short: vibe-devshort-<session>-<run-id>, under timeout)
     H->>D: trap EXIT/INT/TERM/HUP: save logs, compose down -v
+    H->>D: sweep the slot's prefix, then the run's compose project label (containers, then networks and volumes)
     H->>D: long: tag each :local of the shipped commit <repo>:<commit12>, keep the 5 newest such tags
+    H->>D: long: print the count of untagged vibe-devnet-* images (read-only, never pruned)
     H->>H: clear HOLDER, release the lock(s)
 ```
 
@@ -194,7 +196,9 @@ The lock follows the rework plan §1, "Devnet host and lock", in each slot:
   volumes and networks (names starting with the slot's project prefix) and
   the slot's run directories of dead runs. On exit, whatever the cause, it
   saves the compose logs to `SD/logs/<project>.log`, tears down its compose
-  project and removes the slot's remaining resources.
+  project and removes the slot's remaining resources, and every container,
+  network and volume labelled with the run's own compose project (see "The
+  sweep by compose project label" below).
 - It touches nothing else on the host: no prune, no sudo. The only images it
   removes are old per-commit tags of its own two repositories (see "Image
   tags" below).
@@ -243,23 +247,285 @@ every prune (`image`, `system`, `container`,
 names the subcommand and says the short slot cannot remove, prune or scale:
 images and the build cache are shared by every run, and each service runs
 once. The wrapper finds the subcommand past docker's and compose's own
-options (`docker --context x rmi ...`, `docker compose -f F -p P up --scale
+options (`docker -D rmi ...`, `docker compose -f F -p P up --scale
 x=2`, compose's hidden, deprecated `--workdir DIR` included, which also
 counts for the build and project checks). `compose down` (`-v`, `--remove-orphans`) and `docker rm`/`container
-rm` of the run's own containers still work, as do image reads. docker's
-global options (`--context`, `-H`, ...) are refused. Compose runs only as the run's own
-project: a `-p` or `COMPOSE_PROJECT_NAME` naming another is refused, so a
-short run cannot reach the long slot's devnet. A `docker run`/`create`
+rm` of the run's own containers still work, as do image reads. Compose runs only as the run's own
+project (or a sub-project of it, below): a `-p` or `COMPOSE_PROJECT_NAME`
+naming another is refused, so a short run cannot reach the long slot's
+devnet. A `docker run`/`create`
 container is named `<project>-run-...` (a `--name` must start with
-`<project>-`), so even a detached one is removed by the teardown's sweep
-instead of outliving the limit. The wrapper stops accidental builds and
-escapes; it is not a sandbox. If the pinned oracle image is not on the
+`<project>-`) and labelled `com.docker.compose.project=<project>`, so even a
+detached one is removed by the teardown's sweep instead of outliving the
+limit, and the run can stop and remove it (below); a `--label` that puts it
+in another project is refused. If the pinned oracle image is not on the
 host, a short run stops at once with a message instead of building it. By
 default the images the short slot uses are whatever the last long-slot build
 left under their tags (`vibe-devnet-init:11.2.4`, `vibe-devnet-vibe-node:local`,
 `vibe-devnet-tests:local`), possibly from another branch, and the run log
 names each image's ID, creation time and revision. A short check of this
 commit's vibe-node or test code needs `--require-image-commit` (next).
+
+**Options before the subcommand: an allowlist** (follow-ups part 3). The
+wrapper accepts, before docker's subcommand and before compose's, only the
+options on two lists in `lib/short-slot-bin/docker`, and refuses any other
+with a message that names it (fail closed: an option nobody listed is
+refused, instead of an option somebody remembered to deny). Each entry
+records whether the option takes a value, given as the next argument or as
+`--opt=value` (short ones also `-oVALUE`, `-o=VALUE`), so the subcommand is
+always found past it.
+
+| Before | Option | Value | Why it is allowed |
+|---|---|---|---|
+| `docker` | `--version`, `-v`, `--help`, `-h` | no | print and exit |
+| `docker` | `-D`, `--debug` | no | the client's own debug output |
+| `docker` | `-l`, `--log-level` | yes | the client's own log level |
+| `docker compose` | `-f`, `--file` | yes | used by `smoke.sh`, `run_devnet_tests.sh`, `killcycle.sh`, `memsoak.sh`, the teardown and every compose example here |
+| `docker compose` | `-p`, `--project-name` | yes | used the same way; the project must still be the run's own |
+| `docker compose` | `--profile` | yes | used by `run_devnet_tests.sh`, `killcycle.sh`, the teardown and the build example above |
+| `docker compose` | `--project-directory`, `--workdir` (its hidden, deprecated alias) | yes | only where relative paths resolve |
+| `docker compose` | `--ansi`, `--progress`, `--parallel` | yes | output and concurrency only |
+| `docker compose` | `--dry-run` | no | runs nothing |
+
+Not on the lists, so refused: docker's `--context`, `-c`, `-H`/`--host`,
+`--config` and the `--tls*` options (another daemon, or another CLI
+configuration with its own plugins), and compose's `--env-file`,
+`--compatibility`, `--all-resources` and any other. Nothing in the repo uses
+them in a short run; one that becomes needed is added to the list with its
+reason. The Docker-free tests run every docker call of the scripts that the
+short-run examples above and in `docs/reference/testing.md` start through
+the wrapper and expect each to pass.
+
+**Only the run's own project** (follow-ups part 3). A short run removes and
+controls only its own compose project's containers, volumes and networks.
+These commands pass only when every object they name carries docker
+compose's own label `com.docker.compose.project=<the run's project>`
+(`VIBE_SHORT_SLOT_PROJECT`, which `host-run.sh` gives the command,
+`vibe-devshort-...`, or a sub-project of it; see "The run's project" below):
+
+| Kind | Commands (and their `docker container ...` forms) | Why |
+|---|---|---|
+| container | `rm` (`container rm`/`remove`), `stop`, `kill`, `restart` | removes or stops another run's node |
+| container | `pause`, `unpause`, `start` | freezes, or starts what another run stopped on purpose (a kill cycle's relay) |
+| container | `update` | changes another run's memory, CPU or restart policy |
+| container | `rename` (the old name; the new one must start with `<project>-`, as a `--name` must) | moves a container out of its slot's sweep |
+| container | `exec`, `attach` (the container), `cp` (the `CONTAINER:PATH` side) | runs a process in, signals, or writes files into another run's container |
+| volume | `volume rm`, `volume remove` | deletes another run's chain data or generated keys |
+| network | `network rm`, `network remove` | removes another run's network |
+| network | `network connect`, `network disconnect` (the network and the container) | joins two devnets, or cuts a node off |
+
+The wrapper reads the label through the real docker
+(`docker container|volume|network inspect -f ... -- REF`), so a name and an
+ID prefix resolve exactly as the command would resolve them (volumes have
+names only). It is never decided by a name prefix. An object of another
+project, one with no compose project label, one that does not exist (or an
+ambiguous ID prefix) is refused, and the message names each such object and
+its project; one such object refuses the whole command. `compose
+down`/`rm`/`stop`/`kill` of the run's own project work as before, and
+compose with another project's `-p` stays refused. Read-only commands
+(`ps`, `logs`, `inspect`, `volume ls`, `network ls`) are not restricted.
+Because `docker rm -f` of a container that is already gone is now refused
+(exit 3) instead of a silent success, a short script should remove only what
+it knows exists. Elder, 2026-12-24: accepted as it is, failing closed.
+
+The wrapper finds the objects as docker's own flag parser does: `--opt=V`
+carries its value, and in a cluster of short options such as `-itu V` the
+first letter that takes a value takes the rest of the cluster or the next
+argument (so `exec -ie <own container> <other container> ...` is read as
+an `exec` in the other one, and refused). Where one positional has a role
+(`exec`'s container, `attach`'s, `rename`'s old name, `network connect` and
+`disconnect`'s network and container), an option the wrapper does not know
+for that command is refused, naming it: if it took a value, it would move
+the role to the next argument. For the commands whose every positional is
+an object, an unknown option is taken to take none, so its value is checked
+as one more object.
+
+Two more rules came from the adversarial review:
+
+- `compose down -v` (`--volumes`) passes only if each volume of the compose
+  file that exists on the host and is not `external` carries the run's
+  project label. compose (v2.38, checked on the local machine) removes those
+  by their name whatever their label, so a compose file whose volume says
+  `name: <another run's volume>` would remove it; networks it removes only
+  under the project's label. The names come from compose's normalised
+  model (`docker compose config`, with the same `-f`/`-p`/`--profile`), and
+  the wrapper refuses if it cannot read a name for every volume that
+  `config --volumes` lists.
+- `docker context create`, `rm`/`remove`, `update`, `use` and `import` are
+  refused: the current context is docker's CLI configuration, shared by every
+  run on the host and by the teardowns, so `context use` would be
+  `--context` made lasting. `context ls`, `inspect`, `show` and `export`
+  pass.
+
+**What a short run creates** (follow-ups part 4). The teardown's sweep
+removes the slot's containers, volumes and networks by name (`^vibe-devshort-`),
+and those labelled with the run's compose project (the sweep by label,
+below), so every object a short run creates must carry the run's prefix or
+its project label, or it outlives the run. docker gives no label to what it
+makes itself (a volume of `docker run -v NAME`, an anonymous volume), so the
+wrapper holds names to the prefix. Containers already did (`<project>-run-...`, above);
+compose names its own objects `<project>_<name>` and `<project>-<service>-N`.
+The wrapper now holds the other ways to create one to the same rule:
+
+| Command | Rule |
+|---|---|
+| `docker volume create NAME`, `network create NAME` | `NAME` (or a volume's hidden `--name`) starts with `<project>-` or `<project>_`; another is refused, naming it |
+| `docker volume create` with no name | named `<project>-vol-<pid>-<n>` by the wrapper |
+| `docker network create` with no name | refused (docker needs one too) |
+| both | `--label com.docker.compose.project=<project>` stamped as the last option (before a `--` that ends them), so it wins over a `--label` of the command; a `--label` naming another project is refused |
+| `docker run`/`create` `-v NAME:PATH`, `--volume`, `--mount type=volume,source=NAME` (type volume is docker's default) | if no volume `NAME` exists, docker would make it: `NAME` must start with `<project>-` or `<project>_`; an existing volume, a bind mount (a source with a `/`, or starting with `.`) and an anonymous volume (no source) pass |
+| every new name above | only docker's name characters, `[A-Za-z0-9_.-]` (adversarial review: docker 28 accepts a network called `<project>-a b`, and the sweep read it as two names) |
+| `docker run`/`create` `--mount` | read as docker reads it, one CSV record in which a quoted field keeps its commas (adversarial review: in `src=X,"dst=/x,type=bind"` the `type=bind` is part of the target, and docker makes the volume `X`); a stray quote, which docker rejects too, is refused |
+| `docker compose run --name NAME` | `NAME` starts with `<project>-`, as `docker run --name` must (adversarial review: the one-off container left the sweep, and under a sub-project the teardown's `compose down` too) |
+| `docker compose run -v NAME:PATH`, `--volume` | as `docker run -v`: a new named volume starts with `<project>-` or `<project>_` (follow-ups part 4, last item: docker makes it without compose's project label, so neither sweep would find it). In a cluster, `-T` (`--no-TTY`) takes no value, so `-Tv NAME:PATH` is checked too (adversarial review of the last item). A compose file's volume key (`env`) is not a volume's name to this check: give the full name, `<project>_env`, which carries the run's prefix and so passes (the refusal says so) |
+| `docker compose run -l`/`--label` | a `com.docker.compose.project` label is the run's own project or a sub-project, as `docker run --label` must be (adversarial review of the last item: `compose run -l` adds or overrides a label of the one-off, which could then be another project's to that project's label sweep) |
+| `docker rm`, `container rm`/`remove` of the run's own container | passed on with `-v`, so the container's anonymous volumes go with it (adversarial review: their random names leave every name sweep); named volumes stay, as without `-v` |
+
+An unnamed volume is named rather than refused: docker gives it a random
+64-hex name, which no name sweep can tell from another run's, while
+`<project>-vol-...` is swept like every other object of the run, and a
+script that reads the name `volume create` prints keeps working. The label
+lets the run remove its volume or network again (the own-project rule
+above). A volume that `docker
+run` creates has no label (docker makes it), so the run cannot `volume rm`
+it, but the sweep still removes it. `volume create` and `network create`
+take docker 28's options; one positional is the name, so an unknown option
+is refused (it might take the name as its value). The `-v` and `--mount`
+check scans every argument, the container's own command included (as the
+`--name` and `--label` checks do), so it errs on refusing: a command
+argument after a `-v` that looks like `NAME:PATH` is checked too. The
+Docker-free tests run a short run that creates one of each and check that
+its teardown leaves no object behind.
+
+The sweep itself (both slots) reads `ps -a`, `volume ls` and `network ls`
+one name per line and passes each name whole, never split into words, and
+removes containers with `rm -f -v`, so an anonymous volume of a container
+the run left behind (a `docker run -d -v /data`, or an image's `VOLUME`)
+goes with it (adversarial review). The review's live check is in
+`results/m7.0.6b/` ("Follow-ups part 4: adversarial review").
+
+**The sweep by compose project label** (follow-ups part 4, last item;
+Elder, 2026-12-24). The name sweep misses an object a run makes under a
+name without its prefix but with its compose project label: a compose
+file's volume or network `name:`, a `container_name:`, and an object a
+command stamped with the label through the real docker. So the teardown, in
+both slots, also removes every container, network and volume whose
+`com.docker.compose.project` label is the run's own project or a
+sub-project `<project>-<suffix>` (as `tipmon-check.sh`'s `TIPMON_SUFFIX`
+makes; the wrapper counts the same ones as the run's own):
+
+- *How it reads the label.* docker's own filter and format, never a name:
+  `docker ps -a --no-trunc`, `network ls --no-trunc` and `volume ls`, each
+  with `--filter label=com.docker.compose.project` (so an object without
+  the label is never listed) and `--format '<ID> {{json (.Label
+  "com.docker.compose.project")}}'` (a volume's name for its ID: volumes
+  have no ID, and docker allows no space in a volume's name). The label as
+  JSON keeps a value with a newline or a space on its one line, and
+  `host-run.sh` compares it whole: `"<project>"` or `"<project>-` and at
+  least one more character. `<project>x` is another project, and
+  `<project>-` alone is not a sub-project.
+- *What it removes.* Containers with `rm -f -v` by ID (their anonymous
+  volumes go with them), then networks with `network rm` by ID and volumes
+  with `volume rm` by name. Never `--force` on a network or a volume, never
+  a prune, never an image. Another project's object and one without the
+  label are never listed, so never removed.
+- *Order.* Containers first, by name and then by label, then volumes and
+  networks, by name and then by label: a labelled container with a free
+  name may use a volume named with the slot's prefix (a `docker run -v
+  <project>-data:/x`, which docker makes without the label), and the name
+  sweep can remove that volume only once the container is gone.
+- *Gone or refused.* An object removed since the list (by another client)
+  and one docker will not remove (a volume another project's container
+  uses) are no error: docker removes the rest, the teardown keeps the
+  command's exit code, and it prints counts only, never a name:
+  `devnet-run: removed by the run's compose project label: N object(s)`,
+  and `N object(s) with the run's compose project label ... left: docker
+  would not remove ... (not forced)` when docker refused some.
+- *Only the run's own project.* The long and short prefixes never match
+  each other's projects, each slot runs one run at a time, and an exclusive
+  run sweeps the label of its one project once. The start of a run does
+  not sweep by label (nothing of its project exists yet); its name sweep is
+  as before.
+- *Both slots* (Elder, 2026-12-24: the sweep's changes apply to the long
+  slot too). A long command has no wrapper, and the long teardown's
+  `compose down` reads only the repo's compose file under the run's own
+  `-p`, so an object a long command makes through another compose file or a
+  sub-project's object with a free name outlived it; the label sweep is
+  limited to objects that carry the long run's own project label, which no
+  other run or workload carries (a long project is
+  `vibe-devnet-<session>-<run-id>`), so it is strictly safer. Nothing in the repo labels an object
+  with a long run's project to keep it past the run.
+
+The Docker-free tests are in
+`tests/conformance/devnet_lock/test_label_sweep.py`, and the live check on
+the devnet host in `results/m7.0.6b/` ("Follow-ups part 4: the sweep by
+compose project label").
+
+**The run's project and the docker client settings** (follow-ups part 4).
+The wrapper takes the run's project from `VIBE_SHORT_SLOT_PROJECT`, a
+variable of its own that `host-run.sh` sets read-only and exports for the
+short slot only, and that no script sets. It no longer reads `PROJECT` at
+all: scripts change it (`tipmon-check.sh` with `TIPMON_SUFFIX` sets
+`PROJECT=$PROJECT-<suffix>`), and a script that set it to another run's
+project by mistake would have moved every check there. `COMPOSE_PROJECT_NAME`
+is read only as compose reads it, as the project of a compose command with
+no `-p`, and checked like a `-p`. A **sub-project**, `<project>-<suffix>`,
+is the run's own: its names start with `<project>-`, so the sweep removes
+them, and no other run's project starts so (one short run at a time; long
+runs are `vibe-devnet-*`). That keeps `tipmon-check.sh`'s suffix working in
+the short slot: compose runs as `<project>-p`, and the run can stop, pause
+and disconnect that project's containers. Bash does not pass the read-only
+mark to child processes, so a script could still assign the variable; none
+does.
+
+`host-run.sh` also records, as the slot starts, `DOCKER_HOST`,
+`DOCKER_CONTEXT` and `DOCKER_CONFIG`, each as `set:<value>` or `unset`, in
+`VIBE_SHORT_SLOT_DOCKER_HOST`, `..._CONTEXT` and `..._CONFIG`. These are the
+environment forms of the refused `--host`, `--context` and `--config`.
+Every wrapper call compares the three with the record and refuses (exit 3)
+if any differs: set where it was unset, unset where it was set (an empty
+value counts as set), or another value. The message names the variable and
+says "is set, and was unset when the slot started", "is unset, and was set
+when the slot started" or "differs from the slot's", never a value, which
+could carry a host or a path. A missing record is refused too (the wrapper
+runs only under `devnet-run`). Other variables docker and compose read
+(`DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH`, `DOCKER_API_VERSION`,
+`COMPOSE_FILE`, `COMPOSE_PROFILES` and the like) are not recorded.
+
+**What the wrapper keeps, and its limits.** `compose down --rmi` stays
+refused; scaling through a compose file's own `scale:`/`replicas:` is
+accepted (only `compose scale` and `--scale` are refused). The wrapper stops
+accidental builds and escapes; it is not a sandbox. Each limit it keeps is
+below with its decision and its owner, so that a deferral names who would
+pick it up. "Limit" means it stays out of the wrapper's scope and is
+documented; "accepted" means the behaviour stays as it is by decision. The
+owner of every row is m7.0.6b, lane S0b, Plane VNODE-642: for a limit, the
+lane that would take it up; for an accepted one, the lane that would take
+it up if it were reopened.
+
+| Limit | Decision | Owner |
+|---|---|---|
+| *Direct paths to the real docker*: `VIBE_DEVNET_REAL_DOCKER` or an absolute path, anything that finds docker without the command's `PATH` (`command -p docker`, `env -i docker`, a `PATH` the script puts in front), a standalone `docker-compose` binary, and a script that assigns `VIBE_SHORT_SLOT_*` itself. What such a docker makes with the run's prefix or its project label is still swept (by name, or by label) | limit (Elder, 2026-12-24) | owner: m7.0.6b, lane S0b, VNODE-642 |
+| *`HOME` and the other `DOCKER_*` and `COMPOSE_*` variables*: with `DOCKER_CONFIG` unset, docker reads its CLI configuration (contexts, the current context, CLI plugins) from `$HOME/.docker`, so a command run with another `HOME` reads another configuration; `HOME` is not recorded. Nor are `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH`, `DOCKER_API_VERSION`, `COMPOSE_FILE`, `COMPOSE_PROFILES` and the like (only `DOCKER_HOST`, `DOCKER_CONTEXT` and `DOCKER_CONFIG` are held, above) | limit (Elder, 2026-12-24, pick 4) | owner: m7.0.6b, lane S0b, VNODE-642 |
+| *Compose's anonymous volumes and `compose rm -v`*: when the run itself removes a compose container without `-v` (`compose down` or `compose rm` without `-v`), its anonymous volumes stay, under random names and without compose's project label (compose 2.35.1 on the devnet host, checked live), so neither sweep finds them; neither the repo's compose file nor its images make one | limit (Elder, 2026-12-24, pick 4) | owner: m7.0.6b, lane S0b, VNODE-642 |
+| *Pre-created labelled run volumes*: the label sweep trusts docker's label. An object something outside the run labels with the run's project (or a sub-project) through the real docker, before or during the run, is taken as the run's own and removed by its teardown; and a volume that `docker run -v NAME` makes is unlabelled, so only its name, which carries the run's prefix, gets it swept | limit (Elder, 2026-12-24, pick 4) | owner: m7.0.6b, lane S0b, VNODE-642 |
+| *Another run's objects reached through options*: a `docker run`/`create` option that names an existing object of another run (`-v OTHER:...`, `--mount source=OTHER`, `--network OTHER`, `--pid`/`--ipc`/`--network container:X`, `--volumes-from X`), `network create --config-from X`, and a compose file whose `up` names another run's object (a volume or network whose `name:` is another run's can be mounted or joined, though not removed, and neither sweep removes it: it carries the other run's label) | limit (Elder, 2026-12-24) | owner: m7.0.6b, lane S0b, VNODE-642 |
+| *Daemon-wide commands*: plugin writes (`plugin install`, `enable`, `disable`, `rm`, `set`, `upgrade`, `push`), swarm, `service`, `node`, `secret`, `config` and `stack`, `system dial-stdio`, `checkpoint create`, and CLI plugins run as `docker <name>` | limit (Elder, 2026-12-24) | owner: m7.0.6b, lane S0b, VNODE-642 |
+| *exec's option list*: the list of `exec`'s options is docker 28's, and an option not on it is refused (fail closed), so a newer docker's new `exec` option needs adding first | accepted (Elder, 2026-12-24) | accepted limit; owner if reopened: m7.0.6b, lane S0b, VNODE-642 |
+| *`rm -f` of a missing container*: refused (exit 3) by the own-project rule instead of docker's silent success (see "Only the run's own project" above), so a short script removes only what it knows exists | accepted (Elder, 2026-12-24) | accepted limit; owner if reopened: m7.0.6b, lane S0b, VNODE-642 |
+| *The inspect-to-command race*: between the wrapper's `inspect` and the command, an object of the same name or ID prefix may replace the one it checked; likewise a volume (known by name only) between the label sweep's list and its `volume rm` (containers and networks it removes by full ID) | limit (Elder, 2026-12-24) | owner: m7.0.6b, lane S0b, VNODE-642 |
+
+Closed by the sweep by compose project label (follow-ups part 4, last
+item), and so no longer limits: an object a compose file names itself (a
+top-level volume or network `name:` outside `<project>_`, a
+`container_name:`), compose's one-off containers, a sub-project's objects
+with free names, and objects a command stamps with the run's label through
+the real docker; and a named volume that `compose run -v NAME:PATH` would
+create, which now keeps the run's prefix as `docker run -v` does.
+
+A `docker run`/`create` cannot claim another project: the wrapper's own
+`--label` comes last in docker's reading, after any `--label-file`, and a
+`--label` naming another project is refused.
 
 **Image tags and `--require-image-commit`.** Three images are built from the
 repo's own tree: `vibe-devnet-vibe-node` and `vibe-devnet-tests` (the compose
@@ -325,6 +591,26 @@ and the ledger-oracle devnet scripts also use).
   creation time cannot be read, retention leaves that repository alone. A
   `docker image rm` that docker refuses (an image a container still uses) is
   reported and the tag kept.
+- *Untagged images* (follow-ups part 3). Each rebuild of `:local` or
+  `:11.2.4` leaves the previous image untagged (dangling), and the slots
+  never prune. Every long-slot teardown (plain or exclusive) prints how many
+  such images are on the host, per repository, for example
+  `devnet-run: 79 untagged vibe-devnet-* images on the host (not pruned):
+  vibe-devnet-vibe-node 12, vibe-devnet-tests 23, vibe-devnet-init 44`
+  (the live check, `results/m7.0.6b/`).
+  It only reads (`docker image ls -q --filter dangling=true`, then one
+  `docker image inspect`); it never removes or prunes. docker keeps no
+  record of an untagged image's old name (no `RepoTags`, and a local build
+  has no `RepoDigests`), so the count goes by the labels compose itself puts
+  on every image it builds: `com.docker.compose.project` is a long run's
+  `vibe-devnet-...` (only long runs build), and
+  `com.docker.compose.service` is a service that builds one of the three
+  repositories (`vibe-node` and `vibe-relay`: `vibe-devnet-vibe-node`;
+  `devnet-tests` and `vibe-uv-standin`: `vibe-devnet-tests`; `devnet-init`:
+  `vibe-devnet-init`). Not by the revision label: the init image inherits the
+  toolbox image's (the cardano-node commit), and other images carry one too.
+  An image built outside compose or by another project is not counted. A
+  short teardown prints nothing: the short slot builds nothing.
 - *Which tags are newest.* By each image's last tag time (docker's
   `Metadata.LastTagTime`: when its build tagged it `:local`, or the teardown
   tagged it), and by its creation time (`.Created`) where docker records no
@@ -636,10 +922,10 @@ stateDiagram-v2
 - **CBOR.** All of it is in `vibe.tools.oracle.tipmon_cbor` (`dumps`,
   `loads`, `load_prefix`): a strict standard-library subset (no trailing
   bytes, no floats, no duplicate keys, indefinite lengths only inside header
-  bytes). Elder chooses between this, the cbor2 fork's wheel in the tipmon
-  container, or running the monitor outside the container; either of the
-  other two is a swap of that one module, and its tests are written against
-  the interface and cross-checked with cbor2.
+  bytes). Elder chose it (2026-12-24) over the cbor2 fork's wheel in the
+  tipmon container or running the monitor outside the container; either of
+  those would be a swap of that one module, and its tests are written
+  against the interface and cross-checked with cbor2.
 - **The sampled rule (m7.0.7).** Nodes given as `cli` (`cardano-cli query
   tip` on the node's socket) or `ping` (`cardano-cli ping --mode tip`) are
   sampled and judged as before: per-node tip histories bounded to 2160
@@ -647,7 +933,8 @@ stateDiagram-v2
   match), vibe tips vouched for by a Haskell node. `tipmon replay` judges the
   stored m7.0.7 samples (`results/m7.0.7/`, `samples.jsonl` lines without
   `"format"`) with that rule. The two kinds of node cannot be mixed in one
-  run.
+  run. The `cli` and `ping` modes are removed once the m7.0.7b acceptance
+  pass below has run on the devnet host (VNODE-643, lane S0b).
 - **The verdict needs vibe.** A run in which vibe produced nothing is not
   agreement, even though nothing disagreed. The summary's `verdict` has
   `run` (`vibe`, or `haskell-control`), `vibe_observed` (every monitored vibe
@@ -723,6 +1010,10 @@ ran:
 - `stop-vibe`: vibe agreed in some round before the stop, and from 10 s after
   it no vibe round agreed and its failures are `unreachable` or `timeout`.
 - `freeze`: the watchdog tripped.
+
+Still owed (VNODE-643, lane S0b): the 2.5 h acceptance pass of all these
+phases on the devnet host, with the 30 s proven-fork bar, after a fresh
+short-slot smoke run with a vibe image built from `main`.
 
 ```bash
 infra/devnet/devnet-run --purpose "tipmon control, stop vibe, freeze" --duration 2h20m \

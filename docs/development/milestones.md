@@ -387,14 +387,39 @@ Since 2026-12-24 a module may be split into parts (`a`, `b`, ...), each with its
 
 **Held for later.** The lanes audited on 2026-12-24 keep a "Held for later" table on their subsystem page, with the reason, the owner card and what unblocks each item: [S1](subsystems/serialization.md#held-for-later-s1), [S3a and S3b](subsystems/consensus.md#held-for-later-s3a-and-s3b), [S5](subsystems/plutus.md#held-for-later-s5). Two items span lanes:
 
-- **The ledger-oracle image queue.** Several oracle ops are written in `infra/ledger-oracle` but are not in a pinned image, so the tests that need them skip with a reason: `map_term`/`set_term` (VNODE-624), the `RealPoint` ops (VNODE-637), `envelope_checks`/`verify_header_integrity` (M7.3.8b), `ledger_view_forecast`/`protocol_ledger_view` (M7.3.11a) and `translate_era`/`translate_chain_dep_state` (M7.3.15). Elder decides the build order. No card owns the rebuild and re-pin yet; the nearest card, VNODE-612, covers second builds of the existing images for the devnet host, not new ops.
+- **The ledger-oracle image queue.** The e3 image (pinned by PR #263) holds `envelope_checks`/`verify_header_integrity` (M7.3.8b), `ledger_view_forecast`/`protocol_ledger_view` (M7.3.11a) and `translate_era`/`translate_chain_dep_state` (M7.3.15). Two groups of ops are still written in `infra/ledger-oracle` but not in a pinned image, so the tests that need them skip with a reason: `map_term`/`set_term` (VNODE-624) and the `RealPoint` ops (VNODE-637). Elder decides the build order. No card owns that rebuild and re-pin yet; the nearest card, VNODE-612, covers second builds of the existing images for the devnet host, not new ops.
 - **Backlog and blocked cards.** VNODE-683 (3.9b, blocked on ops data and 3.11b), VNODE-684 (3.17b, after 3.14 and 3.16), VNODE-644 (NET-15a), VNODE-662 (4.16b), VNODE-685 (NaN `Term` keys, low), VNODE-661 (an `n2c-query` decode kind for the oracle, low), VNODE-639 (KES agent and mlocked KES memory, NEW, low), VNODE-595 (native CEK plan, B6, low) and VNODE-620 (the plutus-oracle sidecar in the toolbox, low).
 - **Untriaged Phase 1 gaps.** The numbered critical gaps at the top of the per-subsystem gap pages that still say `Our status: TODO` (25 serialization, 70 consensus, 24 Plutus in the audited lanes) have no owner card.
 
 ### Held off, with owner and tracking
 
 Everything M7 holds off is listed here, with the module and lane that owns it, its Plane work item, the gap entry or
-doc line that records it, and what it waits for. Each lane keeps its own subsection.
+doc line that records it, and what it waits for. Each lane keeps its own subsection (Elder, 2026-12-24).
+
+#### S0/S4
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| Short-slot wrapper limits: direct paths to the real docker, `HOME` and other `DOCKER_*`/`COMPOSE_*` variables, compose anonymous volumes and `compose rm` without `-v`, volumes stamped with a run's label, cross-run `docker run` options, daemon-wide commands, the inspect-to-command race | M7.0.6b, S0b | VNODE-642 | [devnet README](https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/README.md), "What the wrapper keeps, and its limits" | Kept by decision ("not a sandbox"); reopened only by a new decision |
+| The 2.5 h tip-monitor acceptance pass (30 s proven-fork bar), then removing the `cli`/`ping` modes | M7.0.7b, S0b | VNODE-643 | devnet README, "The tip monitor" | A short-slot smoke run with a vibe image from `main` |
+| The ledger store's two-throw residual | M7.8.16b part b, S4 (first-throw window: `resource_registry`, S8) | VNODE-660 | [storage gap](../specs/gaps/storage.md) | Kept by decision; Python cannot run a handler masked |
+| The writer reopen's `busy_timeout=0` sliced retry | M7.8.16b part b, S4 | VNODE-660 | storage gap; ledger record (Q39 part b) | If the residual ever matters in practice |
+| Traceback-held cursors: the registry's deferred raise; an exception a caller keeps | `resource_registry`, S8; S4 | VNODE-660 | storage gap; ledger record | S8 clears its `deferred` locals (asked) |
+| The read path's nested lock holds (about +0.38 µs a pair) | store and views, S4 | none, by decision | ledger record (Q39 follow-ups) | A store or sync benchmark shows lock overhead |
+| An unmap error leaves the writer mapped; a group built inside a top-level in-place load stays registered after its rollback | snapshots and `StateStore.building`, S4 | VNODE-660 | ledger record (final follow-ups) | Recorded by decision (Elder, 2026-12-25); no card |
+| The epoch boundary's builds wrapped in `StateStore.bulk_section` (no production caller yet) | M7.4.23a, S4b | VNODE-688 | `state_store.snapshots` module docstring | M7.4.23 |
+| `StateStore.close()` also closing leased scan connections (Q44) | VNODE-597, S4 | VNODE-597 | ledger record | VNODE-597's pinned, paged reads |
+| A node-to-client state-query decode kind in the ledger oracle | M7.0.8, S0a | VNODE-661 | [oracle README](https://github.com/SteelSwap/vibe-node/blob/main/infra/ledger-oracle/README.md), "Decode kinds" | Low priority; the next oracle image after it is asked for |
+| `predictFuturePParams` | M7.4.23a, S4b (moved from M7.4.24, Elder 2026-12-25) | VNODE-688; VNODE-581 (comment) | ledger record, wave F decisions | M7.4.23a |
+| The three `state_query.py` contract functions | M7.4.20, S4b | VNODE-572 | ledger record, wave F decisions | In progress |
+| PoolRank query-side ranking for `GetNonMyopicMemberRewards` | M7.4.20, S4b | VNODE-572 | ledger record, wave F decisions | In progress |
+| The M7.4.17 stubs (`default_stake_pool_vote`, `get_ratify_state`) | M7.4.16b, S4b | VNODE-662 | ledger record, wave F decisions | M7.4.17 |
+| Haskell's #5014 Imp specs | M7.4.23, S4b | VNODE-577 | ledger record, wave F decisions | M7.4.23 |
+| A store-loaded `StoredPulserGovState` feeding `fresh_drep_pulser` | M7.4.3, S4b | VNODE-491 | ledger record, wave F decisions | The typed gov-state codec (needs M7.1.4 and M7.1.9) |
+| Leios committee selection with a non-zero size | 11.3 watch list | VNODE-598 | [ledger gaps](../specs/gaps/ledger.md), `selectLeiosCommittee` | The Dijkstra planning pass |
+| M7.4.14's pledge-influence term (a0 > 0) | M7.4.15, S4b | VNODE-539 | ledger record, wave F decisions | M7.4.15's end-to-end reward balances |
+| A `Complete` reward update produced by Haskell's own pulser, and the memory of a decoded pulser balance | M7.4.15b, S4b | VNODE-692 | ledger record (M7.4.15a) | M7.4.15b |
+| Stale references to the deleted ppm-tolerance NES test; the "Forward references (not on main yet)" list in `ledger_state.py`'s docstring, which names types now on `main` | next S4 wave, S4 | none, housekeeping by decision | ledger record, wave F decisions; this row | Next S4 wave |
 
 #### S2/S6/S7/S8
 

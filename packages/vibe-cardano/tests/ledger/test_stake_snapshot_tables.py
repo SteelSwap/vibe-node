@@ -869,9 +869,13 @@ def test_retired_groups_are_reaped_a_bounded_number_of_rows_per_flush(
         gids = ledger_state_groups(nes)
         ls = nes.nes_es.es_l_state
         ss = nes.nes_es.es_snapshots
-        with store.bulk_section():
+
+        def builds(ss):
             for epoch in (7, 8, 9):  # the decoded mark, set and go leave the snapshots
                 ss = rotate_snapshots(store, ss, ls, epoch)
+            return ss
+
+        ss = store.bulk_section(lambda: builds(ss))
         nes1 = dataclasses.replace(nes, nes_es=dataclasses.replace(nes.nes_es, es_snapshots=ss))
         del nes
         gc.collect()

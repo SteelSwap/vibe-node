@@ -90,8 +90,12 @@ def _boundary_with_a_reader(
     small = _materialize_snap_shot(store, _active(rng, 50), {})
     scan = small.ss_active_stake.un_active_stake.ordered_rows()
     next(scan)  # a reader's read transaction pins the WAL
-    with store.bulk_section():
+
+    def builds():
         big = _materialize_snap_shot(store, _active(rng, rows), {})
+        return big
+
+    big = store.bulk_section(builds)
     return m, big, scan
 
 
@@ -170,8 +174,7 @@ def test_maintenance_never_waits_for_a_reader_and_completes_once_it_has_gone(
         scan = small.ss_active_stake.un_active_stake.ordered_rows()
         next(scan)
         monkeypatch.setattr(store_mod, "_drop_cached", drops.append)
-        with store.bulk_section():
-            _materialize_snap_shot(store, _active(rng, 20_000), {})
+        store.bulk_section(lambda: _materialize_snap_shot(store, _active(rng, 20_000), {}))
         n_drops = len(drops)  # the partial release's own drop (unchanged)
         assert store.maintenance_pending
         assert store._db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 0
@@ -251,8 +254,7 @@ def test_a_fresh_load_or_a_close_with_maintenance_pending_leaves_nothing_behind(
         _m, _big, scan = _boundary_with_a_reader(store, rng, 5_000)
         assert sum(1 for _ in scan) > 0
         assert store.maintenance_pending
-        with store.loading(fresh=True):
-            pass
+        store.loading(lambda: None, fresh=True)
         assert not store.maintenance_pending
         assert store._db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] > 0
         assert store.maintain() is True
@@ -749,8 +751,7 @@ def test_a_lease_finalised_inside_a_scan_step_while_a_swap_waits_does_not_deadlo
 
     def swap() -> None:
         swapping.set()
-        with store.loading(fresh=True):
-            pass
+        store.loading(lambda: None, fresh=True)
 
     ts = threading.Thread(target=scan_step, daemon=True)
     ts.start()
@@ -930,8 +931,7 @@ def test_a_queued_release_drained_after_the_file_was_replaced_or_closed(
     done.set()
     t.join(10)
     if then == "fresh-load":
-        with store.loading(fresh=True):
-            pass
+        store.loading(lambda: None, fresh=True)
         store.flush([], label=b"after")  # drains the stale release
         assert not store._released and queued not in store._readers
         assert not store._open_readers
