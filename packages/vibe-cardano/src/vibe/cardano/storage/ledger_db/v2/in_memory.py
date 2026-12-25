@@ -31,12 +31,20 @@ holds a version, so a handle dropped without :meth:`InMemoryHandle.close`
 pins nothing. Its finalizer queues a :class:`TraceLedgerTablesHandleLeaked`
 (no lock, no I/O), which the next trace emits.
 
-``CanUpgradeLedgerTables`` (``upgradeTables`` in ``implDuplicateWithDiffs``) is
-not ported: values are stored as written, in the writing state's era, and
-decoded for the read state's era by the ``decode`` hook
-(``SerializeTablesWithHint``; identity by default, which is all the TestBlock
-ledger needs). That the decoded value equals what ``upgradeTables`` gives is
-checked by the era-boundary golden test of the real-TxOut follow-up, not here.
+``CanUpgradeLedgerTables``: ``implDuplicateWithDiffs`` runs ``upgradeTables
+st0 diffs`` on the whole table before ``applyDiff``. The ``upgrade(st0, st1)``
+hook returns ``None`` (``orig``: the states are in one era, and the TestBlock
+ledger's default) or a per-value map (``extendTables`` at an era change,
+:func:`vibe.cardano.storage.ledger_db.ext_ledger.upgrade_tables` for the
+Cardano ledger); every value the map changes is written into the child
+version under the diffs, so the child reads as ``applyDiff (Map.map f vals)
+diffs`` and the parent is unchanged. On vibe's ``CompactTxOut`` the Cardano
+map is the identity (``upgradeTxOut`` keeps the bytes), so an era boundary
+writes nothing; the walk over the table is the price, as Haskell's
+``Map.map``. The ``decode`` hook (``SerializeTablesWithHint``; identity by
+default) decodes a stored value for the read state's era. The era-boundary
+golden (``tests/conformance/storage/test_ledger_db_v2_txout_upgrade.py``)
+checks both against the Haskell translations of the golden ledger states.
 ``takeHandleSnapshot`` and ``openStateRefFromSnapshot`` are plan module 6.4.
 
 This backend is the model and test backend, not the node's: ``read_range``
@@ -132,8 +140,27 @@ class _Tables:
         assert v.base is not None
         return v.base.get(key, _ABSENT)
 
-    def child(self, parent: _Version, diffs: Diff) -> _Version:
+    def items(self, v: _Version) -> Iterator[tuple[Any, Any]]:
+        """Every entry of version ``v``, in no particular order."""
+        overlay = self.overlay(v)
+        for k, val in overlay.items():
+            if val is not _DEL:
+                yield k, val
+        base = self.root.base
+        assert base is not None
+        for k, val in base.items():
+            if k not in overlay:
+                yield k, val
+
+    def child(
+        self, parent: _Version, diffs: Diff, upgrade: Callable[[Any], Any] | None = None
+    ) -> _Version:
         d: dict[Any, Any] = {}
+        if upgrade is not None:  # ``upgradeTables``: ``Map.map`` before ``applyDiff``
+            for k, val in self.items(parent):
+                new = upgrade(val)
+                if new is not val:
+                    d[k] = new
         size = parent.size
         for k, delta in diffs.items():
             present = self.lookup(parent, k) is not _ABSENT
@@ -229,17 +256,21 @@ class InMemoryArgs:
 
     ``decode(state, value)`` decodes a stored value for ``state``'s era
     (``SerializeTablesWithHint``); ``None`` returns values as stored.
+    ``upgrade(st0, st1)`` is ``CanUpgradeLedgerTables``: ``None`` for ``orig``,
+    else the map applied to every value by ``duplicate_with_diffs``; the
+    default (no hook) never upgrades, as ``upgradeTables _ _ = id``.
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.Args`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Backend.hs:38-39), the InMemory instance.
     """
 
     decode: Callable[[Any, Any], Any] | None = None
+    upgrade: Callable[[Any, Any], Callable[[Any], Any] | None] | None = None
 
     def mk_resources(
         self, tracer: Callable[[Any], None], ledger_dir: Path | None
     ) -> InMemoryResources:
         """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.mkResources`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Backend.hs:48-55)."""
-        return InMemoryResources(tracer, self.decode)
+        return InMemoryResources(tracer, self.decode, self.upgrade)
 
 
 class InMemoryHandle[L]:
@@ -309,12 +340,18 @@ class InMemoryHandle[L]:
     def duplicate_with_diffs(
         self, state_before: L, state_after: L, diffs: Diff
     ) -> InMemoryHandle[L]:
-        """A new handle on a child version holding ``diffs``; this handle is unchanged.
+        """A new handle on a child version: ``applyDiff (upgradeTables st0 st1 vals) diffs``.
+
+        ``state_before`` is ``st0``, the state the diffs were computed on;
+        ``state_after`` the new state (Haskell passes it as ``l blk DiffMK``,
+        holding the diffs). This handle is unchanged.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory.implDuplicateWithDiffs`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs:131-152).
         """
+        hook = self._res._upgrade
+        up = None if hook is None else hook(state_before, state_after)
         with ordered(LockLevel.L3_LEAF, self._tables.lock):
-            child = self._tables.child(self._live(), diffs)
+            child = self._tables.child(self._live(), diffs, up)
         return InMemoryHandle(self._res, self._tables, child)
 
     def read(self, state: L, keys: Collection[Any]) -> dict[Any, Any]:
@@ -403,10 +440,14 @@ class InMemoryResources:
     """
 
     def __init__(
-        self, tracer: Callable[[LedgerDBV2Trace], None], decode: Callable[[Any, Any], Any] | None
+        self,
+        tracer: Callable[[LedgerDBV2Trace], None],
+        decode: Callable[[Any, Any], Any] | None,
+        upgrade: Callable[[Any, Any], Callable[[Any], Any] | None] | None = None,
     ) -> None:
         self._tracer = tracer
         self._decode = decode
+        self._upgrade = upgrade
         self._ids = itertools.count()
         self._open: weakref.WeakValueDictionary[int, InMemoryHandle[Any]] = (
             weakref.WeakValueDictionary()

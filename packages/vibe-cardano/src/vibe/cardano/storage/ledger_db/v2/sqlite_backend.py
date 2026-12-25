@@ -114,6 +114,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
+from vibe.cardano.ledger.core.tx_in import TxId, TxIn
 from vibe.cardano.ledger.state_store.rows import SetTable
 
 # StateStore internal: public seam in VNODE-597
@@ -147,6 +148,11 @@ __all__ = [
     "SqliteStateParts",
     "SqliteTableBackend",
     "StoreMismatchError",
+    "TxOutBytesDecodeError",
+    "from_tx_in_bytes",
+    "from_tx_out_bytes",
+    "to_tx_in_bytes",
+    "to_tx_out_bytes",
 ]
 
 READERS = 4
@@ -189,8 +195,78 @@ exactly as ``vibe.cardano.ledger.core.mempack`` produces them (#191, checked
 against every entry of a Haskell preview ``tables`` file), WITHOUT the CBOR
 bytestring wrapper ``encodeMemPack`` adds in the ``tables`` file and in
 ``UTxOState``'s map. Values are stored in the era form of the state that
-wrote them and decoded for the reading state's era; ``upgradeTables`` is not
-ported (the in-memory UTxO gap entry)."""
+wrote them (:func:`to_tx_out_bytes`) and decoded for the reading state's era
+(:func:`from_tx_out_bytes`), as LSM does: its ``implDuplicateWithDiffs``
+ignores ``st0`` and has no ``upgradeTables`` (LSM.hs:262-302); the read-era
+decode is the upgrade."""
+
+
+class TxOutBytesDecodeError(RuntimeError):
+    """A stored value the reading state's era cannot unpack: Haskell's ``error`` in
+    ``fromTxOutBytes`` ("There was an error deserializing a TxOut from the LSM
+    backend.", LSM.hs:146-156), which ends the node.
+    """
+
+
+def to_tx_out_bytes(
+    state: Any, txout: Any, pack: Callable[[Any, Any], bytes] | None = None
+) -> bytes:
+    """``toTxOutBytes st txout``: the value's ``indexedPackByteArray`` for ``state``.
+
+    ``pack`` is the ledger's ``IndexedMemPack`` (default: the Cardano one,
+    :func:`vibe.cardano.storage.ledger_db.ext_ledger.indexed_pack_tx_out`).
+    The LSM backend writes a block's inserts with the state after it
+    (``forgetLedgerTables st1``, LSM.hs:298-302).
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LSM.toTxOutBytes`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus-lsm/Ouroboros/Consensus/Storage/LedgerDB/V2/LSM.hs:141-144).
+    """
+    if pack is None:
+        from vibe.cardano.storage.ledger_db.ext_ledger import indexed_pack_tx_out as pack
+    return pack(state, txout)
+
+
+def from_tx_out_bytes(
+    state: Any, raw: bytes, unpack: Callable[[Any, bytes], Any] | None = None
+) -> Any:
+    """``fromTxOutBytes st raw``: unpack a stored value in ``state``'s era.
+
+    ``unpack`` is the ledger's ``IndexedMemPack`` (default: the Cardano one,
+    :func:`vibe.cardano.storage.ledger_db.ext_ledger.indexed_unpack_tx_out`,
+    which unpacks in the era of the state's telescope tip). A failure is
+    :class:`TxOutBytesDecodeError` with Haskell's message (its ``error``).
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LSM.fromTxOutBytes`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus-lsm/Ouroboros/Consensus/Storage/LedgerDB/V2/LSM.hs:146-156),
+    called by ``implRead``, ``implReadRange`` and ``implReadAll`` (:304-379).
+    """
+    if unpack is None:
+        from vibe.cardano.storage.ledger_db.ext_ledger import indexed_unpack_tx_out as unpack
+    try:
+        return unpack(state, raw)
+    except Exception as err:
+        raise TxOutBytesDecodeError(
+            "There was an error deserializing a TxOut from the LSM backend.\n"
+            "This will likely result in a restart-crash loop.\n"
+            f"The error: {err!r}"
+        ) from err
+
+
+def from_tx_in_bytes(raw: bytes) -> TxIn:
+    """A ``utxo`` key back to its ``TxIn``: the 32-byte TxId and the big-endian ``u16`` index.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LSM.fromTxInBytes`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus-lsm/Ouroboros/Consensus/Storage/LedgerDB/V2/LSM.hs:175-186),
+    over ``MemPack BigEndianTxIn`` (ouroboros-consensus-cardano Shelley/Ledger/Ledger.hs:329-356).
+    """
+    if len(raw) != 34:
+        raise ValueError(f"a utxo key is 34 bytes, not {len(raw)}")
+    return TxIn(TxId(bytes(raw[:32])), int.from_bytes(raw[32:], "big"))
+
+
+def to_tx_in_bytes(txin: TxIn) -> bytes:
+    """``toTxInBytes``: the 34-byte key (the inverse of :func:`from_tx_in_bytes`).
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LSM.toTxInBytes`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus-lsm/Ouroboros/Consensus/Storage/LedgerDB/V2/LSM.hs:170-173).
+    """
+    return bytes(txin.tx_id) + txin.index.to_bytes(2, "big")
 
 
 class StoreMismatchError(RuntimeError):

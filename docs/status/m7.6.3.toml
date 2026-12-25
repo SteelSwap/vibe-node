@@ -1,0 +1,22 @@
+module = "m7.6.3"
+vnode = "VNODE-528"
+pr = [209]
+state = "merged"
+closes = ["CDB-M2", "CDB-17"]
+summary = "LedgerDB V2 core ported from Ouroboros.Consensus.Storage.LedgerDB.V2 (LedgerSeq, Forker, InMemory, Backend), LedgerDB.Forker, LedgerDB.Args and Ledger.Tables.Diff, generic over the ledger through an ApplyBlock dictionary, with the in-memory reference backend and the sqlite UTxO backend of the single ledger store. In two parts: 6.3a (VNODE-696, PR 209) the core, checked by the 376 valid-block and 94 invalid-block LedgerDB state-machine traces Haskell wrote (plan 0.10b), the diff algebra, the 1M-entry k=432 memory test, the concurrency and leak tests and the backend conformance kit; and 6.3b (VNODE-697) the core on ExtLedgerState: the ApplyBlock dictionary for the Cardano ExtLedgerState (getTip, the HFC getBlockKeySets, tickThenApply/tickThenReapply with applyDiffForKeys and prependDiffs, ExtValidationError), CanUpgradeLedgerTables for the HFC in the in-memory duplicateWithDiffs, the LSM-style read-era decode (toTxOutBytes/fromTxOutBytes with the Cardano IndexedMemPack) on the sqlite backend, forkerCurrentPoint, currentPoint, ledgerStateReadOnlyForker, configLedgerDb and getHeaderStateHistory. Checked against Haskell: real preview headers replayed through the ImmutableDB replay and validateFork (k=100 across the Conway epoch 1038/1039 boundary, k=432 over epoch 1038) end in the PraosState values a Haskell node wrote at slots 89766608, 89771093 and 89743744; a read-only forker at every one of the 101 points of the window returns that point's state (CDB-17 at the LedgerDB level); k+1 rollbacks are ValidateExceededRollBack (ExceededRollback k (k+1)) with the LedgerDB unchanged (CDB-M2 at the library level); the UTxO of each golden LedgerState_{Shelley..Babbage}, stored in its era's MemPack bytes and read with the next era's state through both backends, equals the UTxO of the 11.2.4 oracle's translate_era of that state byte for byte; and the whole sqlite UTxO table of an 11.2.4 devnet snapshot (slot 1349), read in Ord TxIn order and encoded as the ledger's UTxO map, has the oracle's utxo_sha256 and utxo_size. Not live yet: the LocalStateQuery switch to read-only forkers is M7.8.12b and ChainSel's use of ValidateExceededRollBack on the live path is 6.9 (which deletes the legacy chaindb.py rollback path). Pending: the k=2160 RSS gate in the C2 soak, and the replay of UTxO-bearing preview blocks with the era ledgers after M7.4.25 (the header-state replay uses the test-only reapply-only era ledger)."
+
+[[evidence]]
+label = "ExtLedgerState LedgerDB: Haskell-written preview PraosStates through replay and validateFork, forkers across the window, ValidateExceededRollBack"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/ledger_db_v2/test_ext_ledger_state.py"
+
+[[evidence]]
+label = "Era-boundary TxOut golden: golden LedgerStates against the 11.2.4 oracle's translate_era, on both backends"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/storage/test_ledger_db_v2_txout_upgrade.py"
+
+[[evidence]]
+label = "GetUTxOWhole content: the sqlite UTxO table of an 11.2.4 snapshot against the oracle's utxo_sha256"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/storage/test_ledger_db_v2_utxo_whole.py"
+
+[[evidence]]
+label = "LedgerDB V2 core: the 0.10b Haskell state-machine traces"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/storage/test_ledger_db_v2_haskell_traces.py"
