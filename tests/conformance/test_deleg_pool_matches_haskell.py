@@ -128,11 +128,11 @@ def test_deleg_pool_on_the_state_store_takes_point_updates(
 
 
 def test_the_vectors_are_not_vacuous() -> None:
-    """Both PVs, every DELEG and POOL failure constructor, and the PV 11 gates."""
+    """All three PVs, every DELEG and POOL failure constructor, and the PV 10 and 11 gates."""
     if not CASES:
         pytest.skip("deleg-pool vectors not recorded")
     assert META["oracle"]["target"] == "cardano-node 11.2.4"
-    assert sorted(META["pvs"]) == [10, 11]
+    assert sorted(META["pvs"]) == [9, 10, 11]
     texts = {pv: " ".join(r["era_err_text"] or "" for r in _rows(pv)) for pv in META["pvs"]}
     for ctor in (
         "DelegAccountAlreadyRegistered",
@@ -147,11 +147,16 @@ def test_the_vectors_are_not_vacuous() -> None:
         "PoolMedataHashTooBig",
     ):
         assert ctor in texts[10] and ctor in texts[11], ctor
+        # The bootstrap phase has no DRep check on a delegation (Deleg.hs:228).
+        assert (ctor in texts[9]) == (ctor != "DelegateeDRepNotRegisteredDELEG"), ctor
     # hardforkConwayDELEGIncorrectDepositsAndRefunds and
     # hardforkConwayDisallowDuplicatedVRFKeys: PV 11 only.
     for ctor in ("DepositIncorrectDELEG", "RefundIncorrectDELEG", "VRFKeyHashAlreadyRegistered"):
         assert ctor not in texts[10] and ctor in texts[11], ctor
     assert "IncorrectDepositDELEG" in texts[10] and "IncorrectDepositDELEG" not in texts[11]
+    assert "IncorrectDepositDELEG" in texts[9]
+    for ctor in ("DepositIncorrectDELEG", "RefundIncorrectDELEG", "VRFKeyHashAlreadyRegistered"):
+        assert ctor not in texts[9], ctor
     for pv in META["pvs"]:
         rows = _rows(pv)
         assert (

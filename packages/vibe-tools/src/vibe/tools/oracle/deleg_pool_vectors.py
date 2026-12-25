@@ -1,8 +1,8 @@
 """DELEG and POOL certificates through the 11.2.4 ledger's ``applyTx``, frozen as vectors.
 
 Module m7.4.10. The devnet-conway snapshot (tests/conformance/vectors/ledger/devnet-conway/,
-tip slot 1349, epoch 2) is edited into a set-up state, once per protocol version (10.0
-and 11.0): protocol parameters that make deposits and costs visible (key deposit
+tip slot 1349, epoch 2) is edited into a set-up state, once per protocol version (9.0,
+the Conway bootstrap phase, 10.0 and 11.0): protocol parameters that make deposits and costs visible (key deposit
 400 000, pool deposit 500 ADA, minimum pool cost 170 ADA), four accounts (``s1``
 delegated to pool ``p1`` and DRep ``d1``; ``s2`` with a 5 ADA balance; ``s3`` plain;
 ``s4`` holding a 300 000 deposit from older parameters), three pools (``p3`` retiring)
@@ -54,7 +54,7 @@ LEDGER = REPO / "tests/conformance/vectors/ledger"
 FIXTURE = LEDGER / "devnet-conway"
 VECTORS = LEDGER / "deleg-pool"
 META = VECTORS / "meta.json"
-PVS = (10, 11)
+PVS = (9, 10, 11)
 
 KEY_DEPOSIT = 400_000
 POOL_DEPOSIT = 500_000_000
@@ -643,6 +643,18 @@ CASES: list[tuple[str, list[list[Any]]]] = [
         [_rp("p1", vrf="v5"), _rp("p1", vrf="v5", cost=MIN_POOL_COST + 1)],
     ),
     ("p28-regpool-reregistered-pools-fresh-vrf", [_rp("p1", vrf="v6"), _rp("q1", vrf="v6")]),
+    # The bootstrap phase (PV 9): no DRep check on a vote delegation (Deleg.hs:228), and
+    # the re-delegation keeps the old DRep's stale reverse delegation (``pvMajor pv < 10``,
+    # Deleg.hs:291, 301; ledger issue 4772). From PV 10 the first two are rejected.
+    ("b01-redeleg-vote-unregistered-drep", [["deleg", "s1", ["vote", ["key", "d9"]]]]),
+    (
+        "b02-redeleg-vote-unregistered-drep-then-unreg",
+        [["deleg", "s1", ["vote", ["key", "d9"]]], ["unreg", "s1", K]],
+    ),
+    (
+        "b03-redeleg-vote-abstain-then-back",
+        [["deleg", "s1", ["vote", ["abstain"]]], ["deleg", "s1", ["vote", ["key", "d1"]]]],
+    ),
 ]
 
 

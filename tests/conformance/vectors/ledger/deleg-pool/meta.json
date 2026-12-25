@@ -1,10 +1,11 @@
 {
   "oracle": {
-    "image_id": "sha256:60b91defdec2f1d17af63328d6a69f54485777afbd4a42d362223fcfc862510e",
+    "image_id": "sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85",
     "target": "cardano-node 11.2.4"
   },
   "fixture": "tests/conformance/vectors/ledger/devnet-conway",
   "pvs": [
+    9,
     10,
     11
   ],
@@ -72,22 +73,31 @@
     "p25-reregpool-retiring-cost-too-low",
     "p26-reregpool-retiring-pools-vrf",
     "p27-reregpool-same-fresh-vrf-twice",
-    "p28-regpool-reregistered-pools-fresh-vrf"
+    "p28-regpool-reregistered-pools-fresh-vrf",
+    "b01-redeleg-vote-unregistered-drep",
+    "b02-redeleg-vote-unregistered-drep-then-unreg",
+    "b03-redeleg-vote-abstain-then-back"
   ],
   "summary": {
+    "pv9": {
+      "accepted": 39,
+      "rejected": 28
+    },
     "pv10": {
-      "accepted": 34,
-      "rejected": 30
+      "accepted": 35,
+      "rejected": 32
     },
     "pv11": {
-      "accepted": 28,
-      "rejected": 36
+      "accepted": 29,
+      "rejected": 38
     }
   },
   "sha256": {
+    "pv9/pre.nes.cbor": "778e8c2b949e6857b8cf3e2ca6a0b843c84974ba80850b3d9972fa84fc0439c8",
+    "pv9/cases.jsonl": "6a500275785e150a47a16cb9d32942bcb0ee9cb60d0505afc98d927b074853d6",
     "pv10/pre.nes.cbor": "d5a6bb19835017fc08beb71377a2d6f5060d25da01fedaea7698dc219d2ecd25",
-    "pv10/cases.jsonl": "2263e72d5303868eb510c3b1ddd75487eeb89fbd66bdc2e4b689a83f6ac0d2fc",
+    "pv10/cases.jsonl": "6a3b18b620b9b54557cc5adf293e1c444a416a38c39472e2de4fd8e931647987",
     "pv11/pre.nes.cbor": "a42e8ab083af4479f5fd677edbe060c2d2b7a1ec74a68a1f4f92e48610f584ce",
-    "pv11/cases.jsonl": "eff7c957a2424a8fed9b3841802f4a45b39c46216fa8e9b7535d89fe1c7e830a"
+    "pv11/cases.jsonl": "e54db7e07a7d658242e9f541faca08b9e1ddda642b518972e2d39bef56b2cbc3"
   }
 }
