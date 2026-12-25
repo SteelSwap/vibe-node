@@ -141,6 +141,7 @@ from vibe.cardano.testing.chain_db_test_block import (
     select_view,
     test_block_is_valid,
     test_ext_genesis,
+    tie_break_hash,
 )
 from vibe.cardano.testing.fakes.fs import SimHasFS
 
@@ -485,6 +486,82 @@ def test_out_of_order_blocks_are_connected_by_maximal_candidates() -> None:
     assert StoreButDontChange(block_real_point(b1)) in db.add_block_events()
     run(db.add(b0))
     assert db.chain() == [b0, b1, b2]
+
+
+def test_chain_selection_tries_the_best_gap_fill_candidate_first() -> None:
+    """``chainSelection`` sorts the candidates best first and adopts the head (CS:1145-1147, :1157-1189).
+
+    ``x1`` fills the gap under two chains of successors, ``[y2]`` and
+    ``[z2, z3]``, so ``maximalCandidates`` gives two suffixes, in ascending
+    hash order of ``y2`` and ``z2`` (Paths.hs:73-98). Both are valid and
+    preferable; ``sortBy (flip compareChainDiffs)`` puts the longer one first
+    whatever that order, so it is the one validated and adopted. The fork
+    numbers vary the hashes; both input orders must occur, and the insertion
+    order of the two successor chains is varied too.
+    """
+    orders: set[bool] = set()
+    for seed in range(8):
+        for y_first in (True, False):
+            db = ChainDb()
+            b0 = first_block(0, fork(0))
+            x1 = mk_next_block(b0, 1, fork(0))
+            y2 = mk_next_block(x1, 2, fork(10 + seed))
+            z2 = mk_next_block(x1, 2, fork(50 + seed))
+            z3 = mk_next_block(z2, 3, fork(50 + seed))
+            orders.add(y2.header.hash < z2.header.hash)
+            run(db.add(b0))
+            for b in (y2, z2, z3) if y_first else (z2, z3, y2):
+                run(db.add(b))
+            assert db.chain() == [b0]
+            run(db.add(x1))
+            assert db.chain() == [b0, x1, z2, z3], (seed, y_first)
+    # The shorter candidate came first from ``maximalCandidates`` at least once.
+    assert orders == {True, False}
+
+
+def test_chain_selection_tries_the_best_fork_candidate_first() -> None:
+    """A fork block with two successor chains: the longest candidate wins (CS:758-769, :1145-1147).
+
+    ``c1`` forks off ``b0`` under ``[c2]`` and ``[d2, d3]``. Both candidates
+    roll back ``a1`` and are preferable; the sort puts ``[c1, d2, d3]`` first.
+    """
+    orders: set[bool] = set()
+    for seed in range(8):
+        db = ChainDb()
+        b0 = first_block(0, fork(0))
+        a1 = mk_next_block(b0, 1, fork(0))
+        c1 = mk_next_block(b0, 2, fork(1))
+        c2 = mk_next_block(c1, 3, fork(10 + seed))
+        d2 = mk_next_block(c1, 3, fork(50 + seed))
+        d3 = mk_next_block(d2, 4, fork(50 + seed))
+        orders.add(c2.header.hash < d2.header.hash)
+        for b in (b0, a1, c2, d2, d3):
+            run(db.add(b))
+        assert db.chain() == [b0, a1]
+        run(db.add(c1))
+        assert db.chain() == [b0, c1, d2, d3], seed
+        assert any(isinstance(e, SwitchedToAFork) for e in db.add_block_events())
+    assert orders == {True, False}
+
+
+def test_chain_selection_breaks_a_length_tie_by_the_hash() -> None:
+    """Equal-length candidates: the greater ``TestHeaderHash`` is preferred and adopted (TB:518-539, CS:1145-1147).
+
+    ``maximalCandidates`` lists ``[y2]`` and ``[w2]`` in ascending hash order
+    (Paths.hs:73-98), so the best one is always last before the sort.
+    """
+    for seed in range(4):
+        db = ChainDb()
+        b0 = first_block(0, fork(0))
+        x1 = mk_next_block(b0, 1, fork(0))
+        y2 = mk_next_block(x1, 2, fork(10 + seed))
+        w2 = mk_next_block(x1, 2, fork(50 + seed))
+        best = max((y2, w2), key=lambda b: tie_break_hash(b.header.hash))
+        for b in (b0, y2, w2):
+            run(db.add(b))
+        assert db.chain() == [b0]
+        run(db.add(x1))
+        assert db.chain() == [b0, x1, best], seed
 
 
 def test_switch_to_a_longer_fork() -> None:
