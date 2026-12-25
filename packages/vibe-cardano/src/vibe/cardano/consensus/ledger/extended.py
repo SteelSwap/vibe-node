@@ -50,7 +50,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.consensus.header_validation import (
@@ -61,12 +61,18 @@ from vibe.cardano.consensus.header_validation import (
 )
 from vibe.cardano.serialization.cardano_block import CardanoBlock
 
+if TYPE_CHECKING:
+    # Type-only: consensus.hardfork.combinator.ledger imports this module.
+    from vibe.cardano.consensus.hardfork.combinator.protocol import HardForkLedgerView
+    from vibe.cardano.consensus.hardfork.combinator.state import HardForkChainDepState
+
 __haskell_api__ = "Ouroboros.Consensus.Ledger.Extended"
 
 # --- Consumed contract types -------------------------------------------------
-# Defined once by their owners (plan §2.2); typing.Any until those merge.
-type ChainDepState = Any  # HardForkChainDepState (combinator.state)
-type LedgerView = Any  # HardForkLedgerView (combinator.protocol)
+# Defined once by their owners (plan §2.2): ``ChainDepState (BlockProtocol blk)``
+# and ``LedgerView (BlockProtocol blk)`` of the hard fork block (m7.3.12, m7.3.11a).
+type ChainDepState = HardForkChainDepState
+type LedgerView = HardForkLedgerView
 
 __all__ = [
     "DEFAULT_PERAS_STATE",

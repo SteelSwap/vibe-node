@@ -23,18 +23,30 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.consensus.blockchain_time import RelativeTime, SystemTime
 
+if TYPE_CHECKING:
+    from vibe.cardano.consensus.hardfork.combinator.state import (
+        HardForkLedgerConfig,
+        HardForkLedgerState,
+    )
+    from vibe.cardano.network.block import HasHeader
+
 __haskell_api__ = "Ouroboros.Consensus.MiniProtocol.ChainSync.Client.InFutureCheck"
 
 # --- Consumed contract types -------------------------------------------------
-# Defined once by their owners (plan §2.2); typing.Any until those merge.
-type Header = Any  # Header (CardanoBlock): vibe.cardano.serialization.cardano_block (m7.1.0)
-type LedgerConfig = Any  # HardForkLedgerConfig (consensus.hardfork.combinator.state)
-type LedgerState = Any  # HardForkLedgerState (consensus.hardfork.combinator.state)
+# Defined once by their owners (plan §2.2). ``Header blk`` is bounded by what
+# ``realHeaderInFutureCheck`` asks of it, ``HasHeader (Header blk)``
+# (InFutureCheck.hs:134-140); a Cardano header is
+# ``consensus.hardfork.combinator.block.HardForkHeader``. The ledger config and
+# state are the hard fork block's (``LedgerConfig`` and ``LedgerState blk
+# EmptyMK`` of ``CardanoBlock``).
+type Header = HasHeader
+type LedgerConfig = HardForkLedgerConfig
+type LedgerState = HardForkLedgerState
 
 __all__ = [
     "DEFAULT_CLOCK_SKEW",

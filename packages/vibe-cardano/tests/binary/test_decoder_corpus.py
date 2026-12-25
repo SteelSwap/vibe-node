@@ -4,8 +4,9 @@ For every case and version, ``decode_full_decoder`` must give the verdict
 Haskell's ``decodeFullDecoder`` gives: the same value, a
 ``DecoderErrorDeserialiseFailure``, or a ``DecoderErrorLeftover``. The
 expectations come from the ledger-binary source and test suite at the 11.2.4
-pins (see each case's ``why``); the 11.2.4 oracle run over the same table
-(``to_jsonl``) is the remaining confirmation for ``oracle_pending`` rows.
+pins (see each case's ``why``). The 11.2.4 oracle run over the same table
+(``to_jsonl``, module m7.0.10) confirmed the rows once marked
+``oracle_pending``; ``test_decoder_oracle.py`` checks its frozen verdicts.
 """
 
 from __future__ import annotations
