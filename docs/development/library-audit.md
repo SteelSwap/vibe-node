@@ -295,17 +295,16 @@ them is a direct vibe-node dependency.
   signatures (`PlutusCore/Crypto/Ed25519.hs`); BLS12-381 uncompress inputs of
   exactly 48 or 96 bytes (`blsUncompress`, cardano-crypto-class
   `BLS12_381/Internal.hs:949-963`) and a hash-to-group DST of at most 255
-  bytes (`PlutusCore/Crypto/BLS12_381/G1.hs:177-179` and its G2 twin). These checks are on fork master (#14); the secp256k1 and Ed25519
+  bytes (`PlutusCore/Crypto/BLS12_381/G1.hs:177-179` and its G2 twin). These checks came with fork #14, which the `vendor/uplc` pin includes; the secp256k1 and Ed25519
   boundaries are checked against goldens from the Haskell plutus 1.71.0.0
   `uplc` under semantics variants E and G, and the BLS12-381 ones by the
   plutus-conformance corpus.
 - **Fail fast at import.** Haskell links these libraries, so a node never runs
-  without them. Fork master (#14) mirrors that: `import uplc` raises
-  `CryptoLibraryError` when libsecp256k1 or pyblst is missing or too old. The
-  uplc commit vibe-node pins predates #14 and still turns a missing library
-  into a script failure; the fix reaches vibe-node with the uplc pin bump
-  (module 5.10). Until then this is a recorded gap
-  ([plutus gaps](../specs/gaps/plutus.md#plutus-the-pinned-uplc-turns-a-missing-crypto-library-into-a-script-failure)).
+  without them. The fork mirrors that since #14: `import uplc` raises
+  `CryptoLibraryError` when libsecp256k1 or pyblst is missing or too old.
+  vibe-node has it since module 5.7b moved the pin to the #18 merge
+  (b683ab15); the earlier pin turned a missing library into a script failure
+  ([plutus gaps](../specs/gaps/plutus.md#plutus-the-uplc-pin-before-14-turned-a-missing-crypto-library-into-a-script-failure)).
 - **Locating libsecp256k1.** `PYSECP_SO`, or else the default loader search.
   vibe-node's test setup no longer guesses install paths
   ([testing guide](../reference/testing.md#crypto-libraries-for-the-plutus-builtins)).

@@ -12,3 +12,15 @@ url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/devnet
 [[evidence]]
 label = "Live runs on the devnet host: long and short at once, a killed overrun, a short run across the long teardown, the review re-check (infra/devnet/results/m7.0.6b/)"
 url = "https://github.com/SteelSwap/vibe-node/tree/main/infra/devnet/results/m7.0.6b"
+
+[[evidence]]
+label = "Follow-ups: per-commit image tags and labels, --require-image-commit, retention by last tag time, no short-lock descriptor in an exclusive run's children; Docker-free tests plus five live runs on the devnet host (infra/devnet/results/m7.0.6b/, Follow-ups)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/infra/devnet/results/m7.0.6b"
+
+[[evidence]]
+label = "Follow-ups review: label check through any image name and plain docker run, no tag/load/import/commit in the short slot, a queued run always named for retention, docker clients without QUEUE.lock; failing tests first, one read-only live re-check (infra/devnet/results/m7.0.6b/, Review re-check)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/infra/devnet/results/m7.0.6b"
+
+[[evidence]]
+label = "Follow-ups part 2: no lock descriptor in any program host-run.sh starts (the long command included), the init image labelled and tagged <commit12> with retention, the short slot refusing removals, prunes and scaling; failing tests first, five live runs on the devnet host (infra/devnet/results/m7.0.6b/, Follow-ups part 2)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/infra/devnet/results/m7.0.6b"

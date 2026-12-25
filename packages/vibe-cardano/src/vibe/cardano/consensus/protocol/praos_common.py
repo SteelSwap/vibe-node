@@ -23,9 +23,9 @@ length first and then byte by byte, as ``Ord (OutputVRF v)`` does through
 ``ByteArray``; for the fixed 64-byte outputs that is big-endian
 numeric order); ``Ordering`` is ``-1``/``0``/``1``.
 
-Forward references (contracts not on this PR's base; named in annotations only,
-never imported until the branch is rebased onto them): ``Version`` (an ``int`` major protocol version) and ``Nonce`` (m7.4.0a
-``ledger.core.base_types``, PR #161); ``VKey``, ``KeyHash`` (m7.1.0
+Type-only imports: ``Version`` (m7.1.0 ``binary.decoding``, Haskell's
+``Cardano.Ledger.Binary.Version``, the major protocol version) and ``Nonce``
+(m7.4.0a ``ledger.core.base_types``); ``VKey``, ``KeyHash`` (m7.1.0
 ``ledger.core.keys``); ``OCert`` (m7.1.0 ``protocol.praos.header``);
 ``KesSecretKey`` (m7.1.0 ``crypto.kes``). The VRF signing key is ``bytes``, as
 in m7.1.0 ``crypto.vrf``.
@@ -36,8 +36,6 @@ tests/conformance/vectors/consensus/chain-order/ (infra/ledger-oracle
 README, "Consensus traces"). Plan module 3.10 (``m7.3.10-hotkey``) filled
 ``instantiate_praos_credentials``.
 """
-
-# ruff: noqa: F821
 
 from __future__ import annotations
 
@@ -53,7 +51,13 @@ from vibe.cardano.consensus.protocol.abstract import (
 )
 
 if TYPE_CHECKING:
+    from vibe.cardano.binary.decoding import Version
     from vibe.cardano.consensus.protocol.hotkey import HotKey
+    from vibe.cardano.core_types import KeyHash
+    from vibe.cardano.crypto.kes import KesSecretKey
+    from vibe.cardano.ledger.core.base_types import Nonce
+    from vibe.cardano.ledger.core.keys import VKey
+    from vibe.cardano.protocol.praos.header import OCert
 
 __haskell_api__ = "Ouroboros.Consensus.Protocol.Praos.Common"
 

@@ -20,11 +20,13 @@
 #                           non-zero exit refuses the run (default: none)
 #   VIBE_DEVNET_SHORT_MAX   short-slot limit in seconds (default and ceiling 900)
 #   VIBE_DEVNET_SHORT_GRACE seconds from TERM to KILL at that limit (default and ceiling 30)
+#   VIBE_DEVNET_REQUIRE_IMAGE_COMMIT  1: every short run as with --require-image-commit
+#                           (long runs ignore it)
 #
 # Usage:
 #   infra/devnet/devnet-run --purpose TEXT --duration DUR [--slot long|short]
-#                           [--exclusive] [--profile P] [--ref REF] [--no-wait]
-#                           [-- COMMAND [ARG...]]
+#                           [--exclusive] [--require-image-commit] [--profile P]
+#                           [--ref REF] [--no-wait] [-- COMMAND [ARG...]]
 #
 #   --slot      long (default): no time limit, may build images. short: at
 #               most VIBE_DEVNET_SHORT_MAX (--duration above it is refused),
@@ -32,6 +34,10 @@
 #   --exclusive a long run that also takes the short slot (long lock first),
 #               so nothing else runs on the devnet host: memory soaks and
 #               benchmarks whose numbers must be quiet
+#   --require-image-commit
+#               short runs: use only the repo-built images of the shipped
+#               commit (<repo>:<commit12>, which a long run of that commit
+#               tags), and refuse at once if they are not on the host
 #   --profile   conway (default), conway-experimental or testnet-default
 #   --ref       git ref whose committed tree is shipped (default HEAD)
 #   --no-wait   give up (exit 75) instead of queueing when the lock is held
@@ -40,6 +46,8 @@
 #               infra/devnet/scripts/smoke.sh
 #
 # Only committed content is shipped: commit (on your branch) before you run.
+# The shipped commit's full ID goes to the host as VIBE_DEVNET_REVISION: a long
+# run labels and tags the images it builds with it.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -49,6 +57,7 @@ CONFIG="${VIBE_DEVNET_CONFIG:-$HERE/devnet.local.env}"
 if [ -f "$CONFIG" ]; then
     _h="${VIBE_DEVNET_HOST:-}" _d="${VIBE_DEVNET_DIR:-}" _s="${VIBE_DEVNET_SESSION:-}"
     _p="${VIBE_DEVNET_PREFLIGHT:-}" _m="${VIBE_DEVNET_SHORT_MAX:-}" _g="${VIBE_DEVNET_SHORT_GRACE:-}"
+    _r="${VIBE_DEVNET_REQUIRE_IMAGE_COMMIT:-}"
     # shellcheck disable=SC1090
     . "$CONFIG"
     VIBE_DEVNET_HOST="${_h:-${VIBE_DEVNET_HOST:-}}"
@@ -57,11 +66,12 @@ if [ -f "$CONFIG" ]; then
     VIBE_DEVNET_PREFLIGHT="${_p:-${VIBE_DEVNET_PREFLIGHT:-}}"
     VIBE_DEVNET_SHORT_MAX="${_m:-${VIBE_DEVNET_SHORT_MAX:-}}"
     VIBE_DEVNET_SHORT_GRACE="${_g:-${VIBE_DEVNET_SHORT_GRACE:-}}"
+    VIBE_DEVNET_REQUIRE_IMAGE_COMMIT="${_r:-${VIBE_DEVNET_REQUIRE_IMAGE_COMMIT:-}}"
 fi
 
 die() { echo "devnet-run: $*" >&2; exit 2; }
 
-purpose="" duration="" profile="conway" ref="HEAD" nowait=0 slot="long" exclusive=0
+purpose="" duration="" profile="conway" ref="HEAD" nowait=0 slot="long" exclusive=0 require=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --purpose) purpose="$2"; shift 2 ;;
@@ -71,8 +81,9 @@ while [ $# -gt 0 ]; do
         --no-wait) nowait=1; shift ;;
         --slot) slot="$2"; shift 2 ;;
         --exclusive) exclusive=1; shift ;;
+        --require-image-commit) require=1; shift ;;
         --) shift; break ;;
-        -h|--help) sed -n '2,42p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,51p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) die "unknown option $1 (see --help)" ;;
     esac
 done
@@ -84,6 +95,13 @@ done
 case "$profile" in conway|conway-experimental|testnet-default) ;; *) die "bad --profile $profile" ;; esac
 case "$slot" in long|short) ;; *) die "bad --slot $slot (long or short)" ;; esac
 [ "$slot" = long ] || [ "$exclusive" = 0 ] || die "--exclusive takes both slots from the long slot; drop --slot short"
+[ -z "$require" ] || [ "$slot" = short ] \
+    || die "--require-image-commit is for short runs (--slot short); a long run builds its own images"
+case "${VIBE_DEVNET_REQUIRE_IMAGE_COMMIT:-}" in
+    "" | 0) ;;
+    1) [ "$slot" != short ] || require=1 ;;
+    *) die "VIBE_DEVNET_REQUIRE_IMAGE_COMMIT must be 0 or 1" ;;
+esac
 
 host="$VIBE_DEVNET_HOST"
 dir="${VIBE_DEVNET_DIR:-\$HOME/.vibe-devnet}"  # expanded on the host
@@ -99,12 +117,26 @@ if [ "$slot" = short ]; then
     project="vibe-devshort-${session}-${run_id}" runs="short/runs"
 fi
 q() { printf '%q ' "$@"; }
-# The non-default settings travel as environment for host-run.sh; a default
-# long run passes none, exactly as before the short slot existed.
+# has WORD: the shipped tree's host-run.sh names WORD. Read whole, never as
+# `git show | grep -q`: under pipefail that fails whenever grep exits before
+# git show has written the file (a SIGPIPE), which a file larger than the
+# pipe buffer makes likely.
+shipped_host_run="$(git -C "$ROOT" show "$commit:infra/devnet/lib/host-run.sh" 2>/dev/null || true)"
+has() { case "$shipped_host_run" in *"$1"*) return 0 ;; *) return 1 ;; esac; }
+# The settings travel as environment for host-run.sh. A default long run
+# passes only the shipped commit (VIBE_DEVNET_REVISION), which a host-run.sh
+# from before the image tags ignores.
+hostenv="VIBE_DEVNET_REVISION=$commit "
 if [ "$slot" = short ] || [ "$exclusive" = 1 ]; then
-    git -C "$ROOT" show "$commit:infra/devnet/lib/host-run.sh" 2>/dev/null | grep -q VIBE_DEVNET_SLOT \
+    has VIBE_DEVNET_SLOT \
         || die "the tree at $ref predates the short slot (m7.0.6b); --slot short and --exclusive need it"
-    hostenv="VIBE_DEVNET_SLOT=$slot VIBE_DEVNET_EXCLUSIVE=$exclusive "
+    hostenv+="VIBE_DEVNET_SLOT=$slot VIBE_DEVNET_EXCLUSIVE=$exclusive "
+fi
+# A requirement is a gate too: a tree whose host-run.sh would ignore it is refused.
+if [ -n "$require" ]; then
+    has VIBE_DEVNET_REQUIRE_IMAGE_COMMIT \
+        || die "the tree at $ref predates --require-image-commit (m7.0.6b follow-up); it would run without the check"
+    hostenv+="VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 "
 fi
 if [ "$slot" = short ]; then
     [ -z "${VIBE_DEVNET_SHORT_MAX:-}" ] || hostenv+="VIBE_DEVNET_SHORT_MAX=$(q "$VIBE_DEVNET_SHORT_MAX")"
@@ -113,7 +145,7 @@ fi
 # A preflight is a gate: a tree whose host-run.sh would ignore it is refused,
 # not run without it.
 if [ -n "${VIBE_DEVNET_PREFLIGHT:-}" ]; then
-    git -C "$ROOT" show "$commit:infra/devnet/lib/host-run.sh" 2>/dev/null | grep -q VIBE_DEVNET_PREFLIGHT \
+    has VIBE_DEVNET_PREFLIGHT \
         || die "the tree at $ref predates VIBE_DEVNET_PREFLIGHT (m7.0.6b), which is set; it would run without the preflight"
     hostenv+="VIBE_DEVNET_PREFLIGHT=$(q "$VIBE_DEVNET_PREFLIGHT")"
 fi
@@ -121,6 +153,7 @@ fi
 label=""
 [ "$slot" = long ] || label=", short slot"
 [ "$exclusive" = 0 ] || label=", exclusive (both slots)"
+[ -z "$require" ] || label="$label, requires the images of commit ${commit:0:12}"
 echo "devnet-run: project $project$label, profile $profile, commit ${commit:0:12}"
 
 # Ship the committed tree into a run directory of its own (safe while another
@@ -137,9 +170,12 @@ ship() {
         git -C "$ROOT/$sub" archive --format=tar --prefix="$sub/" "$sha"
     done
 }
-ship | ssh -o BatchMode=yes "$host" \
+# LogLevel=ERROR on both: at INFO, ssh -tt ends with "Connection to <host>
+# closed." (OpenSSH clientloop), which names the host on every console. Real
+# errors still print.
+ship | ssh -o BatchMode=yes -o LogLevel=ERROR "$host" \
     "set -e; d=$dir; mkdir -p \"\$d/$runs/$project\"; tar -x -i -C \"\$d/$runs/$project\""
 
 # -tt: a local Ctrl-C or a dropped connection reaches the host-side trap.
-exec ssh -tt -o BatchMode=yes "$host" \
+exec ssh -tt -o BatchMode=yes -o LogLevel=ERROR "$host" \
     "d=$dir; exec ${hostenv:+env $hostenv}bash \"\$d/$runs/$project/infra/devnet/lib/host-run.sh\" \"\$d\" $(q "$project" "$profile" "$session" "$branch@${commit:0:12}" "$purpose" "$duration" "$nowait" "$@")"

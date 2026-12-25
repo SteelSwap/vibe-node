@@ -22,8 +22,7 @@ Not mirrored, with the reason:
   without a tiebreaker (Byron's PBFT, test protocols). Byron is DEFER-LOW.
 * ``ChainDepStateSupportsPeras`` (A:319-334): Peras is NEW (plan §7.2).
 
-Forward references (contracts not on this PR's base; named in annotations only,
-never imported until the branch is rebased onto them): ``WithOrigin``, ``BlockNo`` (m7.7.0 ``network.block``).
+Type-only imports: ``WithOrigin``, ``BlockNo`` (m7.7.0 ``network.block``).
 
 Chain order implemented by plan module 3.5 (``m7.3.5-praos-chain-order``),
 checked against Haskell's own answers in
@@ -31,13 +30,14 @@ tests/conformance/vectors/consensus/chain-order/ (README of
 infra/ledger-oracle, "Consensus traces").
 """
 
-# ruff: noqa: F821
-
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from vibe.cardano.network.block import BlockNo, WithOrigin
 
 __haskell_api__ = "Ouroboros.Consensus.Protocol.Abstract"
 

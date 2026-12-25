@@ -119,9 +119,16 @@ def list_map_eq(a: tuple[tuple[Any, Any], ...], b: tuple[tuple[Any, Any], ...]) 
 
 
 def genesis_eq(got: Any, want: Any) -> bool:
-    """Field-wise equality with ``ListMap`` fields compared as Haskell does."""
+    """Field-wise equality with ``ListMap`` fields compared as Haskell does.
+
+    A field declared ``compare=False`` takes no part, as in the type's own
+    ``__eq__`` (``CostModel``'s evaluation context, which Haskell's ``Eq``
+    instance ignores, CostModels.hs:187-188).
+    """
     if dataclasses.is_dataclass(got) and type(got) is type(want):
         for f in dataclasses.fields(got):
+            if not f.compare:
+                continue
             x, y = getattr(got, f.name), getattr(want, f.name)
             if (
                 isinstance(x, tuple)

@@ -81,6 +81,19 @@ cardano-ledger 1.24 does:
 - **`EnactState`**, **`RatifyState`**, **`Committee`**, **`FuturePParams`**, and the
   DRep pulser state in its completed form (`DRComplete`: `PulsingSnapshot` plus
   `RatifyState`). Haskell never writes a running pulser: it finishes it first.
+- **The DRep pulser** (M7.4.16, `governance/drep_pulser.py`, Haskell
+  `Cardano.Ledger.Conway.Governance.DRepPulser`): `DRepPulser` with Haskell's fields,
+  `computeDRepDistr` (balance + instant stake + proposal deposits per account,
+  registered DReps only, `Word64` sums; deposits also credited to the delegatee pool in
+  `psPoolDistr`), the pulse size `floor (max 1 (accounts / 4k))`, `pulse`/`done`/
+  `complete`, `finishDRepPulser` (snapshot and RATIFY inputs; RATIFY itself is
+  M7.4.17's and is passed in) and `setFreshDRepPulsingState`'s inputs. Over the store,
+  the boundary accounts are frozen into the `drep_pulser` group and each pulse reads
+  its chunk by key (`snapshots.drep_pulser_page`). `GetDRepStakeDistr`,
+  `GetRegisteredDRepStakeDistr` and `GetSPOStakeDistr` read the finished snapshot
+  (`ledger/api/state_query.py`). Evidence: the 11.2.4 oracle's `DRComplete` after a
+  tick across an epoch boundary, matched byte for byte at every pulse count
+  (`tests/conformance/test_ledger_drep_pulser_vectors.py`), and the ledger-api goldens.
 - **Ratification order**: `action_priority`/`reorder_actions` (a stable sort:
   no confidence, update committee, new constitution, hard fork, parameter change,
   treasury withdrawals, info).
@@ -1148,7 +1161,8 @@ flowchart LR
 
 `ssStakeMarkPoolDistr` is `calculatePoolDistr` of the new mark (`:647-667`), in RAM.
 `mkSetSnapShot` with Leios committee size 0 gives the empty committee
-(`LeiosCommittee.hs:67`). A non-zero size (Dijkstra) is m7.4.13's.
+(`LeiosCommittee.hs:67`); m7.4.13's `select_leios_committee` does the same and refuses a
+non-zero size (Dijkstra, outside the repair target; see the gap entry).
 
 **The DRep pulser's inputs are copies, not a store version.** `setFreshDRepPulsingState`
 gives the pulser the boundary's whole `Accounts`, `InstantStake` and `vsDReps`
@@ -1182,7 +1196,7 @@ and is then written to a group.
 
 | Module | Uses |
 |---|---|
-| 4.13 SNAP / POOLREAP | `rotate_snapshots(store, snapshots, ledger_state, epoch_no)` (`snapTransition`); `snap_shot_from_instant_stake` |
+| 4.13 SNAP / POOLREAP | the contract `core.state.snapshots.snap_shot_from_instant_stake`, which hands a store-backed state to the store's `snap_shot_from_instant_stake`; `rotate_snapshots` is the same rotation at store level |
 | 4.14 reward calculation | the go snapshot's `FrozenMap` (`ordered_items()` streams in `Ord`), `ss_stake_pools_snap_shot` and `ss_total_active_stake` in RAM; `stake_pools_snap_shot(group)` |
 | 4.15 RUPD pulser | `active_stake_split_at(active, n)` and `FrozenMap.split_at(n)`: `VMap.splitAt` (`RewardUpdate.hs:300-311`); the rest stays a view |
 | 4.16 DRep pulser | `freeze_drep_pulser_inputs(store, accounts, instant_stake, dreps)` → `DRepPulserInputs` (`dp_accounts`, `dp_instant_stake`, `dp_drep_state`, whose `drep_delegs` are `FrozenSet`s) |
@@ -2863,6 +2877,93 @@ held. Questions 22-24 and 39 are untouched.
   the driver stale and folded the backlog (CI at d5e81e1b). With the row builder slowed
   by 25 us per row the old test fails the same way; the rows are now built before the
   pass, so only the flush's start is judged, as the test intends.
+
+### Epoch boundary rules: SNAP, POOLREAP and `nesPd` (m7.4.13)
+
+The first STS rules ported onto `vibe.cardano.ledger.small_steps`, one module per Haskell
+rule (closing EPOCH-04, EPOCH-12 and EPOCH-13). Line numbers are at cardano-ledger
+8af7a3a9.
+
+| Haskell | vibe | Notes |
+|---|---|---|
+| `Shelley.Rules.Snap.snapTransition` (`Snap.hs:75-104`) | `eras.shelley.rules.snap.snap_transition`, `SNAP` | New mark stamped with the epoch entered, size 0; `ssStakeMarkPoolDistr = calculatePoolDistr` of it; `mkSetSnapShot` of the old mark; `mkGoSnapShot` of the old set; `ssFee = utxosFees`. Emits `StakeDistEvent`. The initial rule is `emptySnapShots`. |
+| `Shelley.Rules.PoolReap.poolReapTransition` (`PoolReap.hs:131-238`) | `eras.shelley.rules.pool_reap.pool_reap_transition`, `POOLREAP` | Future parameters merged into `psStakePools` with `mkStakePoolState` (deposit and delegators kept), future-only parameters dropped; dangling VRF key hashes (from the pre-promotion state) removed; refunds summed per account (`fromListWith (<>)`), registered accounts credited with one `with_delta`, the rest to the treasury; delegations to the retired pools cleared (`removeStakePoolDelegations`, `Account.hs:368-379`); each retired pool's VRF count decremented (`removeVRFKeyHashOccurrence`, `CertState.hs:513-519`). Emits `RetiredPools`. The two `PostCondition`s (pot equals obligation; account count unchanged) run under `ASSERTIONS_ALL`. |
+| `SnapShots.hs:128-139, 217-258, 496-521, 578-667` | `core.state.snapshots` | `sumStakePerPool`, `mkStakePoolSnapShot`, `mkSetSnapShot`, `mkGoSnapShot`, `emptySnapShot(s)`, `resetStakePoolsSnapShot`, `snapShotFromInstantStake`, `calculatePoolStake` (Word64 sums), `calculatePoolDistr` (the `numDelegators > 0` guard; `IndividualPoolStake` with the snapshot's `Rational` ratio over `ssTotalActiveStake`). |
+| `LeiosCommittee.selectLeiosCommittee` (`LeiosCommittee.hs:58-94`) | `core.state.leios_committee.select_leios_committee` | Size 0 only (`:67`). |
+| Conway `NewEpoch.hs:178-188` | `eras.conway.rules.new_epoch.new_epoch_pool_distr`, `new_epoch_boundary_state` | `nesPd = ssStakeMarkPoolDistr (esSnapshots es0)` and the result record. The rest of NEWEPOCH is m7.4.23's. |
+
+```python
+# vibe.cardano.ledger.core.state.snapshots
+def calculate_pool_distr(snap_shot: SnapShot) -> PoolDistr: ...
+# vibe.cardano.ledger.eras.conway.rules.new_epoch
+def new_epoch_pool_distr(es0: EpochState) -> PoolDistr: ...
+def new_epoch_boundary_state(
+    nes: NewEpochState, e_no: int, es0: EpochState, es2: EpochState
+) -> NewEpochState: ...
+```
+
+**One snapshot function, two backings.** `snap_shot_from_instant_stake` builds the
+snapshot in memory, or, when the accounts map is a `StateStore`'s, hands it to the store
+(`state_store.snapshots.snap_shot_from_instant_stake`), which aggregates in SQL into a
+frozen group. Both give the same value at every oracle boundary (the store variant of
+the conformance test). The store's tables and API are unchanged.
+
+**Order.** EPOCH runs SNAP before POOLREAP (`Conway/Rules/Epoch.hs:289-294`), so the mark
+taken at a boundary still holds a pool that retires there, with its old parameters if it
+re-registered, and without the deposit refund. A reaped pool stays in `nesPd` for one
+more epoch, and in the go snapshot for two more. The Imp `SnapSpec` checks the same.
+
+**Not wired.** Nothing on the live path calls these yet. The kernel's snapshot ring
+(`node/kernel.py`, `consensus/snap.py`) still runs until M7.8.18. The consensus readers
+of `nesPd` come with M7.3.11b, forecasting with M7.4.24, and the whole NEWEPOCH with
+M7.4.23. The legacy `consensus/epoch_boundary.py` keeps only `StakeSnapshot` for that
+ring. Its own boundary processing is deleted, along with its tests.
+
+**Verification.**
+
+* Unit and STS tests: `packages/vibe-cardano/tests/ledger/eras/shelley/` (`test_snap.py`,
+  `test_pool_reap.py`), including a seeded Hypothesis property of the pool distribution
+  with Word64 wrap-around.
+* Haskell's own tests, transcribed: the SNAP and POOLREAP steps of the Shelley
+  `PoolLifetime` example (`test_pool_lifetime_example.py`) and the Conway Imp
+  `SnapSpec` reaped-pool cases (`tests/ledger/eras/conway/test_snap_spec_imp.py`).
+* Genesis: `resetStakeDistribution` gives Haskell's `nesPd` and mark on all 17 succeeding
+  genesis cases, including a per-pool Word64 wrap (`test_genesis_payload_goldens.py`).
+* Oracle: five devnet epoch boundaries ticked by the 11.2.4 ledger oracle, three in a row on one
+  chain forged by `db-synthesizer` from the devnet's `conway` profile
+  (`infra/devnet/scripts/epoch_boundary_chain.py`,
+  `python -m vibe.tools.oracle.epoch_boundary_vectors`). Snapshots, `nesPd`, the pool
+  state, the deposit pot, the pots and the accounts are equal in value and in bytes
+  (`tests/conformance/test_epoch_boundary_matches_haskell.py`). Each pre-boundary state is
+  taken before its epoch's reward-update window. Boundaries with a reward update need
+  `applyRUpd` (M7.4.15/M7.4.23).
+* Oracle, edited states: the devnet chains have no transactions, so at their boundaries
+  POOLREAP changes nothing and every pool has one delegator. Four more cases edit the
+  first boundary's pre-state inside its snapshot file
+  (`vibe.tools.oracle.epoch_boundary_mutations`) and let the 11.2.4 ledger tick it:
+  `reap` (three retirements, one through promoted parameters, two refunds into one
+  account, one deposit into the treasury, a dangling VRF key hash), `promote`
+  (re-registrations, an orphan future registration), `zero` (a pool without delegators
+  and one whose delegator has no stake, in the ledger and in the old mark) and `wrap`
+  (two 2^63 deposits, so the deposit pot drops by their `Word64` sum, 0). The `wrap`
+  case found a real disagreement: vibe subtracted the unbounded sum; it now wraps as
+  `fromCompact (unclaimed <> refunded)` does (PoolReap.hs:219).
+
+**Wave F decisions (Elder, 2026-12-24).** M7.4.13, M7.4.14 and M7.4.16a, each at the lane's pick.
+
+| Question | Decision |
+|---|---|
+| Is M7.4.13's evidence (11.2.4 ledger-oracle ticks of `db-synthesizer` chains and edited states, not `GetStakeDistribution2` on a live devnet) enough? | Yes, for the module. The live LSQ comparison belongs with the LSQ codec modules. |
+| EPOCH-12 | Split. The ledger half (`calculatePoolDistr`, `nesPd`) closes here. The live sigma half, while consensus still reads `consensus/snap.py`, closes with M7.3.11b. |
+| EPOCH-21 | Credited in part: this module deletes the dead boundary code in `consensus/epoch_boundary.py`. It closes when M7.4.26 deletes `StakeSnapshot`. |
+| Leios committee selection with a non-zero size (Dijkstra only, BLS proof-of-possession) | Rolled into the 11.3 watch-list card (VNODE-598), for the Dijkstra planning pass. |
+| M7.4.14's pledge-influence term (a0 > 0), which has no Haskell-computed check yet | Waits for M7.4.15's end-to-end reward balances; no new oracle op. |
+| PoolRank query-side ranking for `GetNonMyopicMemberRewards` | Rolled into M7.4.20. |
+| M7.4.16's split | M7.4.16a here; M7.4.16b (RATIFY inside `finishDRepPulser`, the `RatifyState` half of `DRComplete`, needs M7.4.17) is its own part card, VNODE-662. |
+| Haskell's #5014 Imp specs (SPO voting stake lags DRep voting stake) | Added to M7.4.23's acceptance. |
+| A deposit pot above 2^64 | A one-line note in gap entry 106. |
+| Stale references to the deleted ppm-tolerance NES test in 4 legacy files | Cleaned in the next S4 wave, as housekeeping. |
+| A store-loaded `StoredPulserGovState` cannot feed `fresh_drep_pulser` | Rolled into M7.4.3, the typed gov-state codec. |
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

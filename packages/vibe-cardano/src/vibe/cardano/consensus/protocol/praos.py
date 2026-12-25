@@ -26,20 +26,21 @@ Errors: ``PraosValidationErr`` is an exception hierarchy, one subclass per
 Haskell constructor with the constructor's name and fields in order.
 ``Except e a`` is "return ``a`` or raise ``e``".
 
-Imported contracts: ``Nonce``, ``ActiveSlotCoeff`` (m7.4.0a
+Imported contracts: ``Nonce``, ``ActiveSlotCoeff``, ``ProtVer`` (m7.4.0a
 ``ledger.core.base_types``); ``KeyHash``, ``VKey`` (m7.1.0
 ``ledger.core.keys``); ``CertifiedVRF`` (m7.1.0 ``crypto.vrf``);
-``WithOrigin`` (m7.7.0 ``network.block``). Forward references (named in
-annotations only): ``ProtVer`` (m7.4.0a ``ledger.core.base_types``);
-``ChainChecksPParams`` (m7.4.0a ``ledger.eras.shelley.api.validation``);
+``WithOrigin`` (m7.7.0 ``network.block``). Type-only imports:
 ``BabbageForecast`` (the ledger's ``Forecast`` for Babbage and Conway, m7.4.0b
-``ledger.eras.shelley.api.forecast``); ``PoolDistr``, ``IndividualPoolStake``
+``ledger.eras.shelley.api.forecast``), whose ``ChainChecksPParams`` is m7.4.0a
+``ledger.eras.shelley.api.validation``'s; ``PoolDistr``, ``IndividualPoolStake``
 (m7.4.0b ``ledger.core.state.pool_distr``); ``OCert``, ``HeaderBody`` (m7.1.0
 ``protocol.praos.header``); ``EpochInfo`` (m7.3.0b
-``consensus.hardfork.history``); ``TPraosState`` (plan module 3.15,
-``consensus/protocol/tpraos_state.py``); ``TPraosLedgerView`` (plan module
-3.11a, ``protocol.tpraos.api``, not a contract). ``PrevHash`` is a
-32-byte hash or ``None`` for ``GenesisHash``.
+``consensus.hardfork.history``). ``TPraosLedgerView`` (plan module 3.11a,
+``protocol.tpraos.api``) is defined in an implementation module, which a
+contract may not import even for type checking, so it is named as ``Any``
+below; for the same reason ``TPraosState`` (plan module 3.15,
+``consensus/protocol/tpraos_state.py``) is typed ``Any``.
+``PrevHash`` is a 32-byte hash or ``None`` for ``GenesisHash``.
 
 Filled in by plan modules 3.3 (``m7.3.3-praos-state``: state, CBOR, tick,
 reupdate), 3.9 (``m7.3.9-praos-header-checks``; part 3.9a filled the update
@@ -49,8 +50,6 @@ and the KES/VRF checks),
 done) and 3.15 (``m7.3.15-hfc-era-translations``: the TPraos → Praos
 ``translateChainDepState``: done).
 """
-
-# ruff: noqa: F821
 
 from __future__ import annotations
 
@@ -85,6 +84,7 @@ from vibe.cardano.ledger.core.base_types import (
     NEUTRAL_NONCE,
     ActiveSlotCoeff,
     Nonce,
+    ProtVer,
     compute_randomness_stabilisation_window,
     compute_stability_window,
     nonce_combine,
@@ -95,9 +95,17 @@ from vibe.cardano.network.block import ORIGIN, Origin, WithOrigin
 if TYPE_CHECKING:
     from vibe.cardano.consensus.hardfork.history.epoch_info import EpochInfo
     from vibe.cardano.consensus.protocol.hotkey import HotKey, KESInfo
+    from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake, PoolDistr
+    from vibe.cardano.ledger.eras.shelley.api.forecast import BabbageForecast
     from vibe.cardano.protocol.praos.header import HeaderBody, OCert
 
 __haskell_api__ = "Ouroboros.Consensus.Protocol.Praos"
+
+# --- Consumed types -----------------------------------------------------------
+# ``TPraosLedgerView`` is defined in the implementation module
+# vibe.cardano.protocol.tpraos.api (m7.3.11a); a contract may not import it,
+# even under TYPE_CHECKING, so it is named here as ``Any``.
+type TPraosLedgerView = Any
 
 _SHELLEY_VERSION = Version(2)  # eraProtVerLow @ShelleyEra: fromEraCBOR @ShelleyEra
 _WORD64_MAX = 2**64 - 1

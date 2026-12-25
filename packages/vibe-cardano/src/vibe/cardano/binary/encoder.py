@@ -727,12 +727,11 @@ def encode_term(e: Encoder, term: Term) -> None:
     """Write a generic ``Term``, as cborg's ``encodeTerm`` does.
 
     Lists and maps keep their definite/indefinite form; ints get their shortest
-    form. An indefinite string is written as one chunk (none if empty): a
-    ``Term`` keeps the chunks concatenated, while cborg's ``TBytesI``/``TStringI``
-    keep each non-empty chunk, so the bytes equal Haskell's only when the input
-    had at most one non-empty chunk. Iterative, so nesting depth is unbounded.
+    form; an indefinite string is written chunk by chunk, each a definite
+    string (``LBS.toChunks``/``LT.toChunks``: the non-empty chunks ``decodeTerm``
+    kept). Iterative, so nesting depth is unbounded.
 
-    Haskell: ``encodeTerm`` (Encoder.hs:327-328), cborg Term.hs:90-117.
+    Haskell: ``encodeTerm`` (Encoder.hs:327-328), cborg-0.2.10.0 Term.hs:90-121.
     """
     stack: list[object] = [term]
     while stack:
@@ -751,13 +750,13 @@ def encode_term(e: Encoder, term: Term) -> None:
             e.encode_string(v)  # type: ignore[arg-type]
         elif k is TermKind.BYTES_I:
             e.encode_bytes_indef()
-            if v:
-                e.encode_bytes(v)  # type: ignore[arg-type]
+            for chunk in v:  # type: ignore[attr-defined]
+                e.encode_bytes(chunk)
             e.encode_break()
         elif k is TermKind.STRING_I:
             e.encode_string_indef()
-            if v:
-                e.encode_string(v)  # type: ignore[arg-type]
+            for chunk in v:  # type: ignore[attr-defined]
+                e.encode_string(chunk)
             e.encode_break()
         elif k is TermKind.LIST or k is TermKind.LIST_I:
             xs: tuple[Term, ...] = v  # type: ignore[assignment]

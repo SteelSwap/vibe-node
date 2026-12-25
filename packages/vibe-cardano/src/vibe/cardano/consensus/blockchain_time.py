@@ -34,14 +34,20 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    # Type-only: consensus.hardfork.history imports this module at import time.
+    from vibe.cardano.consensus.hardfork.combinator.state import HardForkLedgerConfig
+    from vibe.core.resource_registry import ResourceRegistry
 
 __haskell_api__ = "Ouroboros.Consensus.BlockchainTime"
 
 # --- Consumed contract types -------------------------------------------------
-# Defined once by their owners (plan §2.2); typing.Any until those merge.
-type ResourceRegistry = Any  # vibe.core.resource_registry (m7.8.0b)
-type LedgerConfig = Any  # HardForkLedgerConfig (consensus.hardfork.combinator.state)
+# Defined once by their owners (plan §2.2): ``ResourceRegistry`` is
+# vibe.core.resource_registry's (m7.8.0b); ``LedgerConfig blk`` is the hard fork
+# block's (m7.3.12).
+type LedgerConfig = HardForkLedgerConfig
 type Tracer = Callable[[Any], None]  # trace sink; trace namespaces are NEW (EVID-14)
 
 __all__ = [

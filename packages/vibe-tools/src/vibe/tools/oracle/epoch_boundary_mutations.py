@@ -1,0 +1,276 @@
+"""Edited pre-boundary states that make POOLREAP and ``calculatePoolDistr`` do real work.
+
+Module m7.4.13. The devnet chains carry no transactions: no pool retires, no pool
+re-registers, every pool has one delegator and a zero deposit, so at their epoch
+boundaries POOLREAP changes nothing and every pool passes ``calculatePoolDistr``'s
+filter. Each mutation here edits ``chain-e1``'s pre-boundary ``NewEpochState`` (the
+ledger snapshot db-analyser wrote at slot 873, epoch 1) inside its ``state`` file;
+the ledger oracle loads the edited snapshot and ticks it across the boundary, so the
+result is the 11.2.4 ledger's own answer for the edited state, not vibe's.
+
+The edits are values the ledger rules can reach (retirement certificates, pool
+re-registrations, reward accounts, deposits, delegations, ``psVRFKeyHashes`` counts),
+written directly; Haskell's decoder checks none of the cross-field invariants
+(``DecShareCBOR PState``, CertState.hs:266-271), and the release build runs no
+assertions, exactly as for a state the rules produced.
+
+* ``reap``: all three pools retire at the boundary. Pool 1 pays a registered
+  account; pool 2 has re-registered parameters (new VRF key hash, cost, pledge,
+  reward account = pool 1's) that POOLREAP promotes before reaping it, so its refund
+  goes to the promoted account and both refunds add up there (``fromListWith``);
+  pool 3's account is unregistered, so its deposit goes to the treasury. The old VRF
+  key hash of pool 2 is dangling; pool 3's VRF count drops from 2 to 1.
+* ``promote``: re-registrations without retirement: pool 1 (same VRF, new cost,
+  margin and owners, so its self-delegated owners change at the next mark), pool 2
+  (new VRF), and parameters of an unregistered pool (dropped). Pool 3 retires later.
+* ``zero``: a registered pool with no delegators and one whose only delegator has no
+  stake, both in the ledger and in the pre-boundary mark: the new mark keeps both
+  (``mkStakePoolSnapShot``), the ``nesPd`` from the old mark keeps only the second,
+  with share 0 (``spssNumDelegators > 0``). One delegator also gets a reward balance,
+  so the shares are not all equal.
+* ``wrap``: two retiring pools with deposits of 2^63 each, one refunded, one
+  unclaimed: ``unclaimed <> refunded`` is a ``Word64`` sum and wraps to 0
+  (PoolReap.hs:219, Coin.hs:148-151), so the deposit pot does not move (it is left
+  as it was, below the deposits: the pot is decoded as a ``Word64`` and cannot hold
+  their sum).
+"""
+
+from __future__ import annotations
+
+import dataclasses as dc
+import json
+import zlib
+from collections.abc import Callable
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+
+__all__ = ["MUTATIONS", "write_mutated_snapshot"]
+
+_NEW_VRF = b"\x77" * 32
+
+
+def _parts(nes: Any) -> tuple[Any, Any, Any, Any]:
+    es = nes.nes_es
+    ls = es.es_l_state
+    cs = ls.ls_cert_state
+    return es, ls, cs, cs.pstate
+
+
+def _with(nes: Any, *, ls: Any, cs: Any, ps: Any, es_changes: dict[str, Any] | None = None) -> Any:
+    from vibe.cardano.ledger.eras.shelley.rules.pool_reap import with_cert_state
+
+    es = nes.nes_es
+    ls2 = dc.replace(ls, ls_cert_state=with_cert_state(cs, pstate=ps))
+    return dc.replace(nes, nes_es=dc.replace(es, es_l_state=ls2, **(es_changes or {})))
+
+
+def _pools(ps: Any) -> tuple[dict[Any, Any], list[Any], dict[Any, Any], dict[Any, Any]]:
+    """The pools, their ids in order, each pool's (only) delegator and VRF key hash."""
+    pools = dict(ps.ps_stake_pools)
+    ids = sorted(pools, key=bytes)
+    if len(ids) != 3 or any(len(pools[p].sps_delegators) != 1 for p in ids):
+        raise ValueError("expected chain-e1's three pools with one delegator each")
+    deleg = {p: next(iter(pools[p].sps_delegators)) for p in ids}
+    vrf = {p: pools[p].sps_vrf for p in ids}
+    return pools, ids, deleg, vrf
+
+
+def _spp(pools: dict[Any, Any], pool: Any, **changes: Any) -> Any:
+    from vibe.cardano.ledger.core.state.stake_pool import stake_pool_state_to_stake_pool_params
+
+    return dc.replace(stake_pool_state_to_stake_pool_params(0, pool, pools[pool]), **changes)
+
+
+def _vrfs(counts: dict[Any, int]) -> dict[Any, Any]:
+    from vibe.cardano.ledger.core.base_types import unsafe_non_zero
+
+    return {k: unsafe_non_zero(n) for k, n in sorted(counts.items(), key=lambda kv: bytes(kv[0]))}
+
+
+def _with_deposits(
+    ls: Any, pools: dict[Any, Any], deposits: dict[Any, int], *, raise_pot: bool = True
+) -> tuple[Any, Any]:
+    """The pools with these deposits, and the deposit pot raised by their sum."""
+    from vibe.cardano.ledger.core.coin import Coin, CompactCoin
+
+    pools2 = {
+        p: dc.replace(s, sps_deposit=CompactCoin(deposits.get(p, 0))) for p, s in pools.items()
+    }
+    if not raise_pot:
+        return pools2, ls
+    us = ls.ls_utxo_state
+    us2 = dc.replace(us, utxos_deposited=us.utxos_deposited + Coin(sum(deposits.values())))
+    return pools2, dc.replace(ls, ls_utxo_state=us2)
+
+
+def _reap(nes: Any) -> Any:
+    from vibe.cardano.core_types import VRFVerKeyHash
+    from vibe.cardano.ledger.core.address import AccountAddress, AccountId
+    from vibe.cardano.ledger.core.coin import Coin
+
+    es, ls, cs, ps = _parts(nes)
+    pools, (p1, p2, p3), deleg, vrf = _pools(ps)
+    new_vrf = VRFVerKeyHash(_NEW_VRF)
+    pools[p1] = dc.replace(pools[p1], sps_account_id=AccountId(deleg[p1]))
+    future = {
+        p2: _spp(
+            pools,
+            p2,
+            spp_vrf=new_vrf,
+            spp_account_address=AccountAddress(0, AccountId(deleg[p1])),
+            spp_cost=Coin(345_000_000),
+            spp_pledge=Coin(7),
+        )
+    }
+    pools, ls = _with_deposits(ls, pools, {p1: 500_000_000, p2: 300_000_000, p3: 200_000_000})
+    ps2 = dc.replace(
+        ps,
+        ps_stake_pools=pools,
+        ps_future_stake_pool_params=future,
+        ps_retiring={p1: 2, p2: 2, p3: 2},
+        ps_vrf_key_hashes=_vrfs({vrf[p1]: 1, vrf[p2]: 1, new_vrf: 1, vrf[p3]: 2}),
+    )
+    return _with(nes, ls=ls, cs=cs, ps=ps2)
+
+
+def _promote(nes: Any) -> Any:
+    from vibe.cardano.core_types import KeyHash, VRFVerKeyHash
+    from vibe.cardano.ledger.core.base_types import UnitInterval
+    from vibe.cardano.ledger.core.coin import Coin
+    from vibe.cardano.ledger.core.credential import cred_key_hash
+
+    es, ls, cs, ps = _parts(nes)
+    pools, (p1, p2, p3), deleg, vrf = _pools(ps)
+    new_vrf = VRFVerKeyHash(_NEW_VRF)
+    p9, v9 = KeyHash(b"\x99" * 28), VRFVerKeyHash(b"\x99" * 32)
+    margin = UnitInterval.bound_rational(Fraction(3, 7))
+    future = {
+        p1: _spp(
+            pools,
+            p1,
+            spp_cost=Coin(400_000_000),
+            spp_margin=margin,
+            spp_owners=frozenset({cred_key_hash(deleg[p1])}),
+        ),
+        p2: _spp(pools, p2, spp_vrf=new_vrf),
+        p9: _spp(pools, p3, spp_id=p9, spp_vrf=v9),
+    }
+    pools, ls = _with_deposits(ls, pools, {p1: 500_000_000, p2: 300_000_000, p3: 200_000_000})
+    ps2 = dc.replace(
+        ps,
+        ps_stake_pools=pools,
+        ps_future_stake_pool_params=future,
+        ps_retiring={p3: 3},
+        ps_vrf_key_hashes=_vrfs({vrf[p1]: 2, vrf[p2]: 1, new_vrf: 1, vrf[p3]: 1, v9: 1}),
+    )
+    return _with(nes, ls=ls, cs=cs, ps=ps2)
+
+
+def _zero(nes: Any) -> Any:
+    from vibe.cardano.core_types import KeyHash, VRFVerKeyHash
+    from vibe.cardano.ledger.core.coin import CompactCoin
+    from vibe.cardano.ledger.core.credential import key_hash_obj
+    from vibe.cardano.ledger.core.state.snapshots import mk_stake_pool_snap_shot
+    from vibe.cardano.ledger.core.state.stake_pool import mk_stake_pool_state
+    from vibe.cardano.ledger.eras.conway.state.account import ConwayAccountState
+
+    es, ls, cs, ps = _parts(nes)
+    pools, (p1, p2, p3), deleg, vrf = _pools(ps)
+    p4, p5 = KeyHash(b"\x44" * 28), KeyHash(b"\x55" * 28)
+    v4, v5 = VRFVerKeyHash(b"\x44" * 32), VRFVerKeyHash(b"\x55" * 32)
+    d5 = key_hash_obj(KeyHash(b"\x5d" * 28))
+    acc = cs.dstate.ds_accounts
+    acc2 = acc.with_delta(
+        {
+            d5: ConwayAccountState(CompactCoin(0), CompactCoin(0), p5, None),
+            deleg[p2]: dc.replace(acc.accounts_map[deleg[p2]], balance=CompactCoin(123_456_789)),
+        }
+    )
+    sp4 = mk_stake_pool_state(
+        0, CompactCoin(0), frozenset(), _spp(pools, p3, spp_id=p4, spp_vrf=v4)
+    )
+    sp5 = mk_stake_pool_state(
+        0, CompactCoin(0), frozenset({d5}), _spp(pools, p3, spp_id=p5, spp_vrf=v5)
+    )
+    pools2 = {**pools, p4: sp4, p5: sp5}
+    counts = {k: v.un_non_zero for k, v in ps.ps_vrf_key_hashes.items()} | {v4: 1, v5: 1}
+    ps2 = dc.replace(
+        ps,
+        ps_stake_pools={k: pools2[k] for k in sorted(pools2, key=bytes)},
+        ps_vrf_key_hashes=_vrfs(counts),
+    )
+    from vibe.cardano.ledger.eras.shelley.rules.pool_reap import with_cert_state
+
+    cs2 = with_cert_state(cs, dstate=dc.replace(cs.dstate, ds_accounts=acc2))
+    # the pre-boundary mark gets both pools too, so that the nesPd NEWEPOCH installs
+    # (calculatePoolDistr of that mark) shows the filter
+    ss = es.es_snapshots
+    mark = ss.ss_stake_mark.ms_snap_shot
+    extra = {
+        p: mk_stake_pool_snap_shot(mark.ss_active_stake, mark.ss_total_active_stake, s)
+        for p, s in ((p4, sp4), (p5, sp5))
+    }
+    mp = {**mark.ss_stake_pools_snap_shot, **extra}
+    mark2 = dc.replace(mark, ss_stake_pools_snap_shot={k: mp[k] for k in sorted(mp, key=bytes)})
+    ss2 = dc.replace(ss, ss_stake_mark=dc.replace(ss.ss_stake_mark, ms_snap_shot=mark2))
+    return _with(nes, ls=ls, cs=cs2, ps=ps2, es_changes={"es_snapshots": ss2})
+
+
+def _wrap(nes: Any) -> Any:
+    from vibe.cardano.ledger.core.address import AccountId
+
+    es, ls, cs, ps = _parts(nes)
+    pools, (p1, p2, p3), deleg, vrf = _pools(ps)
+    pools[p1] = dc.replace(pools[p1], sps_account_id=AccountId(deleg[p1]))  # registered
+    half = 2**63
+    # p2's account is unregistered. The pot stays as it is: ``Coin`` decodes as a
+    # ``Word64``, so it cannot hold 2^64; it drops by the wrapped sum, 0.
+    pools, ls = _with_deposits(ls, pools, {p1: half, p2: half}, raise_pot=False)
+    ps2 = dc.replace(
+        ps,
+        ps_stake_pools=pools,
+        ps_retiring={p1: 2, p2: 2},
+        ps_vrf_key_hashes=_vrfs({vrf[p1]: 1, vrf[p2]: 1, vrf[p3]: 1}),
+    )
+    return _with(nes, ls=ls, cs=cs, ps=ps2)
+
+
+MUTATIONS: dict[str, Callable[[Any], Any]] = {
+    "reap": _reap,
+    "promote": _promote,
+    "zero": _zero,
+    "wrap": _wrap,
+}
+
+
+def write_mutated_snapshot(src: Path, dst: Path, mutation: str) -> Path:
+    """``src``'s snapshot with its current ``NewEpochState`` edited by ``mutation``.
+
+    The ``state`` file is decoded and re-encoded with vibe's disk codecs (byte-exact
+    on the unedited file, checked here); ``tables`` is copied; ``meta``'s checksum is
+    recomputed (``crcOfConcat``, Storage/LedgerDB/Snapshots.hs:212-249).
+    """
+    from vibe.cardano.consensus.shelley.snapshot_codec import (
+        decode_snapshot_state,
+        encode_snapshot_state,
+    )
+
+    data = (src / "state").read_bytes()
+    st = decode_snapshot_state(data)
+    if encode_snapshot_state(st) != data:
+        raise ValueError(f"{src}: the state file does not round-trip")
+    cur = st.ledger_state.current
+    sls = cur.current_state
+    sls2 = dc.replace(sls, shelley_ledger_state=MUTATIONS[mutation](sls.shelley_ledger_state))
+    ledger = dc.replace(st.ledger_state, current=dc.replace(cur, current_state=sls2))
+    new = encode_snapshot_state(dc.replace(st, ledger_state=ledger))
+    out = dst / src.name
+    out.mkdir(parents=True)
+    tables = (src / "tables").read_bytes()
+    (out / "state").write_bytes(new)
+    (out / "tables").write_bytes(tables)
+    meta = json.loads((src / "meta").read_text())
+    meta["checksum"] = zlib.crc32(f"{zlib.crc32(new)}{zlib.crc32(tables)}".encode())
+    (out / "meta").write_text(json.dumps(meta))
+    return out

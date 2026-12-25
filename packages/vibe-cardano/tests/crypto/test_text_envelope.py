@@ -8,6 +8,7 @@ never fabricate a key or a certificate (CRYPTO-15).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -271,6 +272,102 @@ def test_opcert_list_forms_match_cardano_cli(shape: str, haskell_accepts: bool) 
     else:
         assert haskell_accepts
         assert cert == decode_operational_certificate(_env("throwaway.opcert"))
+
+
+# Indefinite-length (chunked) byte strings in an opcert: the KES vk and the cold
+# signature inside the OCert, the cold vk outside it, and the indefinite outer list
+# as a control. cardano-cli 11.2.4's verdicts are recorded in the fixture below; it
+# rejects every one with "expected bytes" at the chunked string's head, which is
+# cardano-ledger-binary's decodeBytes below version 12 (Decoder.hs:358-363).
+_INDEF_VERDICTS_FILE = _CLI / "opcert-indefinite-bytes.verdicts.json"
+_INDEF_VERDICTS = json.loads(_INDEF_VERDICTS_FILE.read_text())["cases"]
+_CLI_DECODE_ERROR = re.compile(
+    r'TextEnvelope decode error: (\w+) "([^"]*)" \(DeserialiseFailure (\d+) "([^"]*)"\)'
+)
+
+
+@pytest.mark.parametrize("case", _INDEF_VERDICTS, ids=lambda c: c["name"])
+def test_opcert_indefinite_byte_strings_match_cardano_cli(case: dict) -> None:
+    """Same verdict, ``DecoderError`` constructor, label, offset and message as cardano-cli."""
+    env = _with_cbor("throwaway.opcert", case["cborHex"])
+    if case["decoded"]:
+        assert decode_operational_certificate(env) == decode_operational_certificate(
+            _env("throwaway.opcert")
+        )
+        return
+    with pytest.raises(TextEnvelopeDecodeError) as info:
+        decode_operational_certificate(env)
+    cause = info.value.__cause__
+    assert type(cause).__name__ == case["error"]
+    assert (cause.label, cause.offset, cause.message) == (
+        case["label"],
+        case["offset"],
+        case["message"],
+    )
+
+
+def test_opcert_indefinite_verdicts_cover_each_byte_string() -> None:
+    """The fixture holds the decoded control and every chunked byte string."""
+    names = {c["name"] for c in _INDEF_VERDICTS}
+    assert {
+        "definite",
+        "vk_hot_indef_2chunks",
+        "sigma_indef_2chunks",
+        "cold_vk_indef_2chunks",
+        "outer_list_indef",
+    } <= names
+    assert [c["name"] for c in _INDEF_VERDICTS if c["decoded"]] == ["definite"]
+
+
+@pytest.mark.oracle
+def test_opcert_indefinite_verdicts_rerun_on_cardano_cli(tmp_path: Path) -> None:
+    """Re-run cardano-cli 11.2.4 (the pinned toolbox image) on the fixture's opcerts.
+
+    ``query kes-period-info`` reads the opcert with ``readFileTextEnvelope`` before
+    it connects, so a file that decodes fails afterwards on the absent socket.
+    """
+    from vibe.tools.oracle.toolbox import IMAGE_ENV, DockerOracleToolbox, _Mounts
+
+    toolbox = DockerOracleToolbox()
+    if not toolbox.available():
+        pytest.skip(
+            f"Haskell oracle image {toolbox.image!r} not available (set {IMAGE_ENV}; "
+            "docker load infra/haskell-oracle)"
+        )
+    if not toolbox.is_pinned():
+        pytest.skip(f"Haskell oracle image {toolbox.image!r} is not a pinned build")
+    template = json.loads((_CLI / "throwaway.opcert").read_text())
+    for case in _INDEF_VERDICTS:
+        path = tmp_path / f"{case['name']}.opcert"
+        path.write_text(json.dumps({**template, "cborHex": case["cborHex"]}))
+        mounts = _Mounts()
+        r = toolbox.run(
+            "cardano-cli",
+            "latest",
+            "query",
+            "kes-period-info",
+            "--testnet-magic",
+            "2",
+            "--socket-path",
+            "/nonexistent/absent.socket",
+            "--op-cert-file",
+            mounts.file(path),
+            mounts=mounts,
+            check=False,
+        )
+        out = r.stdout + r.stderr
+        assert r.returncode != 0, out
+        found = _CLI_DECODE_ERROR.search(out)
+        if case["decoded"]:
+            assert found is None and "Network.Socket.connect" in out, out
+        else:
+            assert found is not None, out
+            assert found.groups() == (
+                case["error"],
+                case["label"],
+                str(case["offset"]),
+                case["message"],
+            )
 
 
 # The payloads go through the shared decoder (vibe.cardano.binary), which has cborg's

@@ -18,6 +18,10 @@ Forward references (not on ``main`` yet; named in annotations only, never import
 (``ledger.eras.conway.pparams``, codec m7.4.2); ``DRepState``
 (``Cardano.Ledger.DRep``; m7.1.0b ``ledger.core.drep``); ``ConwayInstantStake``,
 ``ConwayAccounts`` (m7.4.4, ``ledger.eras.conway.state``).
+
+Non-contract names (annotations only, never imported, so this contract imports
+no implementation module): ``DRepPulserAccount`` (m7.4.4c
+``ledger.state_store.snapshots``).
 """
 
 # ruff: noqa: F821
@@ -140,6 +144,11 @@ class VotingStakePoolDistr:
 class RatifyEnv:
     """RATIFY's environment, assembled by the DRep pulser when it completes.
 
+    ``re_accounts`` is the pulser's ``dpAccounts``: the ``DRepPulserAccount`` projection
+    (balance, pool and DRep delegation) of each account, in ``Ord`` (Q26, 2026-12-23).
+    Haskell reads ``reAccounts`` only in ``defaultStakePoolVote``, through the DRep
+    delegation (Governance.hs:564-581).
+
     Haskell: Cardano.Ledger.Conway.Governance.Internal.RatifyEnv
     (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/Internal.hs:560-570).
     """
@@ -150,7 +159,7 @@ class RatifyEnv:
     re_drep_state: Mapping[Credential, DRepState]
     re_current_epoch: int
     re_committee_state: CommitteeState
-    re_accounts: ConwayAccounts
+    re_accounts: Mapping[Credential, DRepPulserAccount]
     re_stake_pools: Mapping[KeyHash, StakePoolState]
 
 

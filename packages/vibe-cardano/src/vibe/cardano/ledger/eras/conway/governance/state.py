@@ -15,7 +15,7 @@ which ``Cardano.Ledger.Conway.Governance`` re-exports.
 Forward references (named in annotations only, never imported): ``ConwayPParams``
 (``ledger.eras.conway.pparams``, codec m7.4.2); ``UnitInterval``
 (``ledger.core.base_types``); ``DRepPulsingState`` (the implementation module
-``ledger.eras.conway.governance.drep_pulser``; the pulser is m7.4.16's);
+``ledger.eras.conway.governance.drep_pulser``, m7.4.16);
 ``ConwayAccounts`` (m7.4.4, ``ledger.eras.conway.state.account``).
 """
 
@@ -47,8 +47,10 @@ from vibe.cardano.ledger.eras.conway.governance.proposals import (
 )
 
 if TYPE_CHECKING:
+    from vibe.cardano.ledger.core.coin import CompactCoin
     from vibe.cardano.ledger.core.state.stake_pool import StakePoolState
     from vibe.cardano.ledger.eras.conway.governance.enact import RatifyState
+    from vibe.cardano.ledger.eras.conway.tx_cert import DRep
 
 __haskell_api__ = "Cardano.Ledger.Conway.Governance"
 
@@ -118,7 +120,21 @@ def get_ratify_state(gov_state: ConwayGovState) -> RatifyState:
     Haskell: Cardano.Ledger.Conway.Governance.getRatifyState
     (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:297-298).
     """
-    raise NotImplementedError("m7.4.16-drep-pulser")
+    from vibe.cardano.ledger.eras.conway.governance.drep_pulser import finish_drep_pulser
+
+    return finish_drep_pulser(gov_state.cgs_drep_pulsing_state)[1]
+
+
+def conway_gov_state_drep_distr_g(gov_state: ConwayGovState) -> Mapping[DRep, CompactCoin]:
+    """The DRep distribution of the pulser, finished if needed (RATIFY is not run).
+
+    Haskell: Cardano.Ledger.Conway.Governance.conwayGovStateDRepDistrG
+    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:292-295):
+    ``psDRepDistr . fst . finishDRepPulser``, lazy in the ratify state.
+    """
+    from vibe.cardano.ledger.eras.conway.governance.drep_pulser import ps_drep_distr_g
+
+    return ps_drep_distr_g(gov_state.cgs_drep_pulsing_state)
 
 
 def mk_enact_state(gov_state: ConwayGovState) -> EnactState:
@@ -141,14 +157,32 @@ def mk_enact_state(gov_state: ConwayGovState) -> EnactState:
 def default_stake_pool_vote(
     pool_id: KeyHash,
     stake_pools: Mapping[KeyHash, StakePoolState],
-    accounts: ConwayAccounts,
+    accounts: ConwayAccounts | Mapping[Credential, Any],
 ) -> DefaultVote:
     """A pool's default vote, from the DRep delegation of its reward account.
+
+    ``accounts`` is an ``Accounts`` (its ``accountsMapL``) or the account map itself; the
+    DRep pulser's ``reAccounts`` is the ``DRepPulserAccount`` projection (Q26), which keeps
+    the DRep delegation this reads. An unregistered pool, an unregistered reward account
+    and a delegation to a DRep credential all give ``DefaultNo``.
 
     Haskell: Cardano.Ledger.Conway.Governance.defaultStakePoolVote
     (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:564-581).
     """
-    raise NotImplementedError("m7.4.17-ratify-enact")
+    from vibe.cardano.ledger.eras.conway.tx_cert import DRepAlwaysAbstain, DRepAlwaysNoConfidence
+
+    account_map = getattr(accounts, "accounts_map", accounts)
+    spp = stake_pools.get(pool_id)
+    drep = None
+    if spp is not None:
+        account = account_map.get(spp.sps_account_id.credential)
+        if account is not None:
+            drep = account.drep_delegation
+    if isinstance(drep, DRepAlwaysAbstain):
+        return DefaultVote.DEFAULT_ABSTAIN
+    if isinstance(drep, DRepAlwaysNoConfidence):
+        return DefaultVote.DEFAULT_NO_CONFIDENCE
+    return DefaultVote.DEFAULT_NO
 
 
 # ---------------------------------------------------------------------------

@@ -19,7 +19,7 @@ from Haskell are listed in the [uplc gap report](uplc-gap-report.md).
 | Fork repository | [theeldermillenial/uplc](https://github.com/theeldermillenial/uplc), default branch `master`, forked from [OpShin/uplc](https://github.com/OpShin/uplc) |
 | How to use it, including how to evaluate as the ledger does | the fork's [README](https://github.com/theeldermillenial/uplc/blob/master/README.md) |
 | Licences: the Apache-2.0 plutus files and the MIT grant for code ported from vibe-node | the fork's [NOTICE.md](https://github.com/theeldermillenial/uplc/blob/master/NOTICE.md) |
-| Every known difference from plutus 1.71.0.0, and whether a node can reach it | the fork's `docs/divergences.md`, added by [uplc #18](https://github.com/theeldermillenial/uplc/pull/18), still open ([the page on its branch](https://github.com/theeldermillenial/uplc/blob/m7.5.7-ledger-api-eval/docs/divergences.md)). It reaches `master` when #18 merges. |
+| Every known difference from plutus 1.71.0.0, and whether a node can reach it | the fork's [`docs/divergences.md`](https://github.com/theeldermillenial/uplc/blob/master/docs/divergences.md), added by [uplc #18](https://github.com/theeldermillenial/uplc/pull/18) |
 | How vibe-node imports it | `vibe.cardano.core_types`, the one facade for shared types (see the [Plutus subsystem page](../development/subsystems/plutus.md)) |
 
 ## How vibe-node pins it
@@ -46,12 +46,11 @@ from Haskell are listed in the [uplc gap report](uplc-gap-report.md).
 
 | | Commit | Contents |
 |---|---|---|
-| vibe-node's pin (`vendor/uplc`) | `f334fd9` | the merge of uplc #13, which brings #11 and #12 onto `master` |
-| Fork `master` today | `b1ddb40` | the pin plus #14, #15, #16 and #17 |
-| Open | uplc #18 (ready for review), #19 and #20 (drafts) | the plutus-ledger-api evaluation entry points (5.7); the V1/V2 script-context types (5.9a); the whole-transaction-budget CEK benchmark (5.6) |
+| vibe-node's pin (`vendor/uplc`) | `b683ab15` | fork `master`: the merge of uplc #18, so #11 to #18 (module 5.7b moved the pin from `f334fd9`, the #13 merge) |
+| Open | uplc #19 and #20 (drafts) | the V1/V2 script-context types (5.9a); the whole-transaction-budget CEK benchmark (5.6) |
 
-Everything merged on `master` after `f334fd9` reaches vibe-node with the next
-pin bump, which module 5.10 (ledger evaluate) makes.
+The next fork PR to merge on `master` reaches vibe-node with the next pin
+bump (step 3 of [Changing the fork](#changing-the-fork)).
 
 ## What the fork delivers
 
@@ -67,10 +66,10 @@ generated from those files.
 | 5.2 Plutus `Data` | `uplc.data_codec` (ported from vibe #182; vibe's copy deleted by 5.2b, #223) | `PlutusCore.Data` (`encodeData`, `decodeData`, `serialiseData`, `memoryUsage`) | #11, #13 | yes | verified |
 | 5.3 versions and parameter names | `uplc.ledger_api.{versions,protocol_versions,param_name}` (ported from vibe #181) | `PlutusLedgerApi.Common.{Versions,ProtocolVersions}`, `PlutusLedgerApi.V1..V4.ParamName` | #11, #13 | yes | verified |
 | 5.5a builtin semantics variants | variants A-G, cost models A-E, `uplc.ledger_api.machine_parameters` | `BuiltinSemanticsVariant DefaultFun`, `toBuiltinMeaning`, the variant choice of `mkEvaluationContext` | #12 (through #13) | yes | verified |
-| 5.4 costing | `uplc.sat_int`, `uplc.cost_stream`, `uplc.ex_memory_usage`, the costing functions in `uplc.cost_model` | `Data.SatInt`, `PlutusCore.Evaluation.Machine.{CostStream,ExMemoryUsage}`, `CostingFun.Core`, `CostModelInterface.applyParams` | #15 | no (arrives with 5.10) | merged |
-| 5.5b crypto builtins | `uplc.crypto_libs`: libsecp256k1 and pyblst load at import, or the import fails | the plutus-core `with-crypto` build that cardano-node uses | #14 | no | merged |
-| 5.6 CEK machine | the iterative machine in `uplc.machine`, with typed evaluation errors | `UntypedPlutusCore.Evaluation.Machine.Cek.Internal` | #16, #20 (draft) | no | merged |
-| 5.7 ledger-api evaluation | `uplc.ledger_api.{serialised_script,evaluation_context,eval}` | `PlutusLedgerApi.Common.{SerialisedScript,Eval}`, `V1..V4.EvaluationContext` | #18 (open) | no | no status file yet |
+| 5.4 costing | `uplc.sat_int`, `uplc.cost_stream`, `uplc.ex_memory_usage`, the costing functions in `uplc.cost_model` | `Data.SatInt`, `PlutusCore.Evaluation.Machine.{CostStream,ExMemoryUsage}`, `CostingFun.Core`, `CostModelInterface.applyParams` | #15 | yes (since 5.7b) | merged |
+| 5.5b crypto builtins | `uplc.crypto_libs`: libsecp256k1 and pyblst load at import, or the import fails | the plutus-core `with-crypto` build that cardano-node uses | #14 | yes (since 5.7b) | merged |
+| 5.6 CEK machine | the iterative machine in `uplc.machine`, with typed evaluation errors | `UntypedPlutusCore.Evaluation.Machine.Cek.Internal` | #16, #20 (draft) | yes (#16, since 5.7b) | merged |
+| 5.7 ledger-api evaluation | `uplc.ledger_api.{serialised_script,evaluation_context,eval}` | `PlutusLedgerApi.Common.{SerialisedScript,Eval}`, `V1..V4.EvaluationContext` | #18 | yes (since 5.7b) | verified |
 
 Fork PR #12 also ports builtin batches 6 and 7 and the `Value` and array
 constants, which brought the plutus 1.71.0.0 conformance corpus to 1009 of
@@ -82,7 +81,12 @@ so the fork reads and prints only plutus-core 1.71.0.0 syntax.
 These stay on the vibe-node side, not in the fork: the ledger's `Language`,
 `CostModel` and `PlutusBinary` checks (5.8, `ledger/core/plutus/`), the
 script context (`TxInfo`, 5.9a and 5.9b) and the ledger's evaluate step
-(`Cardano.Ledger.Plutus.Evaluate`, 5.10).
+(`Cardano.Ledger.Plutus.Evaluate`, 5.10). The ledger side calls the fork's 5.7
+entry points through `vibe.cardano.core_types`: `decode_plutus_runnable`
+calls `deserialise_script`, and a `CostModel`'s evaluation context is
+`mk_evaluation_context`'s, built when first asked for, as Haskell's lazy
+`cmEvaluationContext` is. 5.10's evaluator will call
+`evaluate_script_restricting` / `evaluate_script_counting` the same way.
 
 ## Changing the fork
 

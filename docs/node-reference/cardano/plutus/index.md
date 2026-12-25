@@ -43,7 +43,7 @@ The public API other systems code against. Each module mirrors one Haskell modul
 
 ## Shared types: the core-types facade
 
-Plutus `Data` (`PlutusCore.Data`), its CBOR codec and the plutus-ledger-api version and parameter-name tables (`PlutusLedgerApi.Common.{ProtocolVersions,Versions,ParamName}`) are owned by the uplc fork. vibe imports them only through this facade, which names the source of each.
+Plutus `Data` (`PlutusCore.Data`), its CBOR codec, the plutus-ledger-api version and parameter-name tables (`PlutusLedgerApi.Common.{ProtocolVersions,Versions,ParamName}`) and the plutus-ledger-api entry points the ledger calls (`deserialiseScript`, `mkEvaluationContext`, `evaluateScriptRestricting` / `evaluateScriptCounting`, with `ScriptDecodeError`, `EvaluationContext`, `EvaluationError` and `CostModelApplyError`) are owned by the uplc fork. vibe imports them only through this facade, which names the source of each.
 
 ::: vibe.cardano.core_types
     options:

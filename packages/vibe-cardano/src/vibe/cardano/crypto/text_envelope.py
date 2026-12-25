@@ -40,11 +40,14 @@ The key payloads are plain cardano-binary decoders, which ignore the version;
 the ``OCert`` is a ledger-binary ``DecCBOR`` that cardano-api runs through a
 plain-decoder bridge (cardano-api is not vendored). The only version gate the
 decoders below can reach is ``decodeBytes`` (indefinite byte strings from
-version 12, Decoder.hs:358-363). For the key files cardano-cli 11.2.4 rejects
-a chunked byte string (tests/crypto/test_text_envelope.py), which is the
-below-12 behaviour. For the byte strings inside the ``OCert`` it depends on the
-version cardano-api's bridge passes; it is below 12 here, as in the decoder
-this module replaced, and no cardano-cli verdict is recorded for that case yet.
+version 12, Decoder.hs:358-363). cardano-cli 11.2.4 rejects a chunked byte
+string everywhere in these files: in a key file, and in an opcert for the KES
+vk and the cold signature inside the ``OCert`` and for the cold vk outside it,
+each with ``DeserialiseFailure <offset of its head> "expected bytes"``
+(tests/crypto/fixtures/cardano-cli/opcert-indefinite-bytes.verdicts.json).
+That is the below-12 behaviour, which version 2 gives; the bridge's exact
+version is not visible, only that it is below 12 (docs/specs/gaps/serialization.md,
+"the text-envelope bridge's decoder version is inferred").
 """
 
 from __future__ import annotations
