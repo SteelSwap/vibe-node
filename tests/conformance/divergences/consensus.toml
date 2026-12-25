@@ -17,7 +17,7 @@
 # with "Failed" (pytest.fail).
 # A test_id may appear in only one file. See docs/reference/testing.md.
 
-# --- m7.0.4 golden corpus (VNODE-447): the disk ExtLedgerState (m7.3.14) and the Dijkstra cases (upgrade track). The HFC telescope (m7.3.12) passes; its Byron and TPraos cases are in byron-deferred.toml.
+# --- m7.0.4 golden corpus (VNODE-447): the Dijkstra cases (upgrade track); the disk ExtLedgerState cases pass since m7.3.14a. The HFC telescope (m7.3.12) passes; its Byron and TPraos cases are in byron-deferred.toml.
 # Each entry is one vendored golden file (case id in brackets); see
 # docs/development/test-matrix.md for the per-kind table. The owner deletes the
 # entries its PR turns into XPASS.
