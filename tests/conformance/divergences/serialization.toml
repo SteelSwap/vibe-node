@@ -48,7 +48,7 @@ test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/d
 finding = "SER-15"
 owner_branch = "m7.1.12-block-body-integrity-forge"
 raises = ["NotImplementedError"]
-note = "cardano/disk/Block conway: needs the Praos header (m7.1.5) and the strict Conway body decoder (m7.1.12)"
+note = "cardano/disk/Block conway: the header (m7.1.5) and the body segments (m7.1.12a) decode; the strict Conway tx decoder inside the body is m7.1.12b's"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Mary]"
@@ -90,7 +90,7 @@ test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/Q
 finding = "SER-15"
 owner_branch = "m7.1.12-block-body-integrity-forge"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/Block conway: needs the Praos header (m7.1.5) and the strict Conway body decoder (m7.1.12)"
+note = "cardano/n2c/Block conway: the header (m7.1.5) and the body segments (m7.1.12a) decode; the strict Conway tx decoder inside the body is m7.1.12b's"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Mary]"
@@ -230,7 +230,7 @@ test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/C
 finding = "SER-15"
 owner_branch = "m7.1.12-block-body-integrity-forge"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/Block conway: needs the Praos header (m7.1.5) and the strict Conway body decoder (m7.1.12)"
+note = "cardano/n2n/Block conway: the header (m7.1.5) and the body segments (m7.1.12a) decode; the strict Conway tx decoder inside the body is m7.1.12b's"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Mary]"

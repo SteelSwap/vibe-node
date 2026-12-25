@@ -750,6 +750,42 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Discovered during:** M7.1.5b (tpraos-headers), the 11.2.4 ledger-oracle table
 
+## Serialization — block-body transactions are kept as their parts' original bytes until the era's transaction decoders register
+
+**Spec reference:** Haskell: cardano-ledger `Cardano.Ledger.Shelley.BlockBody.Internal` (`ShelleyBlockBody`, its `DecCBOR (Annotator ...)`, `vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/BlockBody/Internal.hs:254-291`) and `Cardano.Ledger.Alonzo.BlockBody.Internal` (`AlonzoBlockBody`, `vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/BlockBody/Internal.hs:212-255`); the per-era `Block` codecs (`decodeRecordNamed "Block" (const 4|5)`).
+
+**Era:** Shelley to Conway
+
+**Spec says:** the CDDL `block` rule lists the segments as `[* transaction_body]`, `[* transaction_witness_set]`, `{* transaction_index => auxiliary_data}` and, from Alonzo, `invalid_transactions = [* transaction_index]`.
+
+**Haskell does:** decodes every element with the era's typed decoder (`TxBody`, `TxWits`, `TxAuxData`) inside a `withSlice` per segment, keeps each element's original bytes in its `MemoBytes`, and hashes the segments' slices.
+
+**Delta:** `vibe.cardano.ledger.eras.{shelley,alonzo}.block_body` decode the segments, the aux-data and IsValid index checks and the body/witness count with Haskell's acceptance, order, offsets and texts (202 frozen 11.2.4 oracle rows), but each transaction part is only checked to be one well-formed CBOR item and kept as its slice (`SegWitTx`, `AlonzoSegWitTx`). The strict codec registration (`vibe.cardano.ledger.eras.block.register_block_decoders`) passes each part to the era's `TxPartDecoders`; until the Conway decoders (m7.1.12b) and the Shelley to Babbage ones (m7.1.15) are registered there, the first part raises `NotImplementedError` naming that module, so the strict codec never accepts a transaction Haskell would reject. A body with no transactions decodes in full.
+
+**Implications:** the body hash and size, which storage (M7.2.2, M7.2.7) and `blockMatchesHeader` (M7.3.8c) need, are exact today for every Shelley-based era: they are computed from the original segment bytes and equal the header's on all 892 Haskell-adopted fixture blocks. Anything that needs the typed transactions waits on 1.12b and 1.15. Nothing calls these decoders on a live path.
+
+**Status:** open; the Conway half is owned by m7.1.12b (VNODE-534), the Shelley to Babbage half by m7.1.15.
+
+**Discovered during:** M7.1.12a (block-body-segments)
+
+## Serialization — an IsValid list that is in range but unsorted or repeated decodes, and Haskell throws only when it builds the transactions
+
+**Spec reference:** Haskell: `alignedValidFlags` (`vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/BlockBody/Internal.hs:277-291`) and the decoder's range check (I:233-238); containers `Data.Sequence.replicate`.
+
+**Era:** Alonzo to Conway
+
+**Spec says:** `invalid_transactions = [* transaction_index]`, with no order or uniqueness rule.
+
+**Haskell does:** the decoder checks only that every index is in `0 .. n - 1`. The validity flags are built lazily by `alignedValidFlags`, which replicates `x - prev - 1` valid flags before each index; for an index list that is not strictly ascending that count is negative and `Seq.replicate` calls `error "replicate takes a nonnegative integer argument"`. The 11.2.4 oracle shows it: rows `*/is_valid_duplicate` (`[0, 0]`) and `*/is_valid_unsorted` (`[1, 0]`) come back as that exception, not as a decoder failure (`packages/vibe-cardano/tests/ledger/eras/golden/block_body.oracle.jsonl`).
+
+**Delta:** none in behaviour: `decode_alonzo_block_body` accepts the block and keeps the indices; `AlonzoBlockBody.txs()` (the transactions with their flags) raises `AlignedValidFlagsError` where Haskell's `error` is thrown. The body hash and size do not depend on it.
+
+**Implications:** wherever Haskell would force the transactions of such a block (applying it in BBODY, M7.4.22; the receive path, M7.7.9), vibe must reproduce what that exception does to the Haskell node at that point, not invent a validation failure. That is for those modules to measure against the oracle or the devnet.
+
+**Status:** kept (Haskell's behaviour), documented here; the downstream effect is owned by M7.4.22 and M7.7.9.
+
+**Discovered during:** M7.1.12a (block-body-segments), the 11.2.4 ledger-oracle table
+
 ---
 
 ## Serialization — cardano-ledger-binary failure messages are worded differently from Haskell's
