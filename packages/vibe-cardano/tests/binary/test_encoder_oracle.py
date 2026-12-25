@@ -123,11 +123,6 @@ PRIMITIVES: dict[str, Callable[[Encoder, Any], None]] = {
 }
 ALL_ENCODERS = PRIMITIVES | CODERS_ENCODERS
 
-# ``Term`` keeps an indefinite-length string as one chunk; cborg's ``TBytesI`` /
-# ``TStringI`` keep the chunk boundaries (gap: "Term flattens indefinite-length
-# string chunks", docs/specs/gaps/serialization.md).
-TERM_CHUNKS = {"term-8-5f41014102ff"}
-
 
 def test_golden_covers_the_corpus() -> None:
     corpus = [json.loads(line) for line in to_jsonl().splitlines()]
@@ -138,25 +133,18 @@ def test_golden_covers_the_corpus() -> None:
     assert {c.encoder for c in ENCODE_CASES} == set(ALL_ENCODERS)
 
 
-def _param(row: dict):
-    marks = ()
-    if row["id"] in TERM_CHUNKS:
-        marks = pytest.mark.xfail(
-            strict=True, reason="Term flattens indefinite-length string chunks (gap, m7.1.3)"
-        )
-    return pytest.param(row, id=f"{row['id']}-v{row['version']}", marks=marks)
-
-
-@pytest.mark.parametrize("row", [_param(r) for r in ENCODE_ROWS])
+@pytest.mark.parametrize(
+    "row", [pytest.param(r, id=f"{r['id']}-v{r['version']}") for r in ENCODE_ROWS]
+)
 def test_vibe_encoding_is_haskells(row: dict) -> None:
     f = ALL_ENCODERS[row["encoder"]]
     got = serialize_encoding(Version(row["version"]), lambda e: f(e, row["value"]))
     assert got.hex() == row["cbor"]
 
 
-def test_term_round_trip_keeps_every_other_golden_byte() -> None:
+def test_term_round_trip_keeps_every_golden_byte() -> None:
     """Every ``term`` row's oracle bytes decode and re-encode to themselves in vibe."""
-    rows = [r for r in ENCODE_ROWS if r["encoder"] == "term" and r["id"] not in TERM_CHUNKS]
+    rows = [r for r in ENCODE_ROWS if r["encoder"] == "term"]
     assert rows
     for r in rows:
         b = bytes.fromhex(r["cbor"])

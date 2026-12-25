@@ -37,7 +37,7 @@ flowchart LR
 
 If vibe-node re-encoded instead, two differently written copies of one transaction would get the same ID in vibe-node and different IDs in the Haskell node, and the nodes would disagree about which transaction a block contains.
 
-When vibe-node creates a value itself (a block it forges, for example) there are no received bytes, so it writes them with its encoder. The encoder writes exactly the bytes the Haskell node's CBOR library (cborg) writes: the shortest integer heads, the same choice between fixed and open-ended lengths at each protocol version, the same float widths. Both rules are checked against the Haskell node: the encoder against 507 encodings produced by the Haskell libraries and the 468 CBOR golden files shipped with them, and the hashes against transaction IDs the Haskell ledger computes over deliberately non-canonical transactions.
+When vibe-node creates a value itself (a block it forges, for example) there are no received bytes, so it writes them with its encoder. The encoder writes exactly the bytes the Haskell node's CBOR library (cborg) writes: the shortest integer heads, the same choice between fixed and open-ended lengths at each protocol version, the same float widths. Both rules are checked against the Haskell node: the encoder against 519 encodings produced by the Haskell libraries and the 468 CBOR golden files shipped with them, and the hashes against transaction IDs the Haskell ledger computes over deliberately non-canonical transactions.
 
 ## Which Era Is This? Two Numbers for One Era
 

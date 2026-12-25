@@ -50,15 +50,23 @@ What is reproduced:
   otherwise; ``cbor2pure`` was bounded only by Python's recursion limit
   (about 500 levels at the default limit, about 50,000 under the deployment's
   ``sys.setrecursionlimit(100_000)`` shim).
-* **Deep encoding.** Encoding is recursive in both. ``cbor2pure`` was bounded by
-  the recursion limit (about 200 levels at the default, about 20,000 under the
-  shim, on any thread). cbor2 6 recurses on the C stack instead: on an 8 MB
-  stack (the Linux default for the main thread and for new threads) about 7,000
-  to 10,000 levels, about twice that on 16 MB; some builds, the CI one among them,
-  fit 16,053 in 8 MB, so the limit depends on the build's frame sizes. Preview carries metadata 16,053 levels
-  deep, so the node starts its threads with a 64 MiB stack
-  (``configure_thread_stack_size``) and ``dumps`` retries an overflow on a
-  256 MiB thread; see the comment above ``NODE_THREAD_STACK_SIZE``.
+* **Deep encoding.** ``cbor2pure`` encoded recursively, bounded by the recursion
+  limit (about 200 levels at the default, about 20,000 under the shim, on any
+  thread). The fork's encoder (6.1.5.post5, fork PR #3) is iterative: definite
+  arrays and maps and semantic tags are frames on a heap stack, so their depth
+  does not depend on the thread's stack, and preview's 16,053-level metadata or a
+  block-sized (90,112-level) item encodes from an 8 MB thread. It stops at
+  ``max_depth``, 100,000 levels by default (arrays, maps and tags; a set counts
+  two), with a ``CBOREncodeValueError`` (here the subclass that is also a
+  ``ValueError``). No valid item reaches it: each level takes at least one byte,
+  and a block body is at most 90,112 bytes. The exception is this module's own
+  encoders for the ``Indefinite*`` types: each is a Python hook that calls back
+  into the encoder for its items, so a chain of indefinite containers still
+  recurses, bounded by the recursion limit and the thread's C stack. Plutus Data
+  has that shape (a constructor is a tag around an indefinite field list), so the
+  node keeps its 64 MiB thread stacks (``configure_thread_stack_size``) and
+  ``dumps`` keeps its retry on a 256 MiB thread; see the comment above
+  ``NODE_THREAD_STACK_SIZE``.
 * **``memoryview`` is refused by ``dumps``.** 5.8 had no encoder for it;
   cbor2 6 would encode it as an array of integers.
 
@@ -427,30 +435,39 @@ def _dumps(obj: Any, canonical: bool) -> bytes:
         raise CBOREncodeValueError(str(exc)) from exc
 
 
-# cbor2 6's encoder (Rust) recurses on the C stack, about 0.8 to 1.1 KB per nesting
-# level in the builds measured (maps cost more than arrays; frame sizes depend
-# on the build), and CPython 3.14 raises RecursionError ("Stack overflow") near the
-# end of the thread's stack. On an 8 MB stack, the Linux default for the main thread
-# and for new threads, that is about 7,200 (maps) to 10,000 (arrays) levels,
-# depending on the build; 64 MB holds about 59,000 to 64,000.
-# Preview carries tx metadata 16,053 levels deep; cbor2pure (pure Python) encoded it
-# under the deployment's recursion limit.
+# The fork's encoder (cbor2 6.1.5.post5, fork PR #3) is iterative: a definite array
+# or map or a semantic tag is a frame on a heap stack, so the C stack does not
+# limit how deep those nest. It refuses a value deeper than its max_depth, 100,000
+# levels by default, with CBOREncodeValueError, which a valid item never reaches
+# (a block body is at most 90,112 bytes, and every level takes at least one).
+#
+# The thread stacks below are for this module's own Indefinite* encoders. Each is a
+# Python hook that calls encoder.encode_value for its items, so every indefinite
+# level re-enters the encoder: one Python frame and one guarded native re-entry,
+# about 2.1 KB of C stack per level in the build measured, on top of a recursion
+# limit frame. CPython 3.14 raises RecursionError ("Stack overflow") near the end
+# of the thread's stack: an 8 MB stack, the Linux default for the main thread and
+# for new threads, holds about 3,800 indefinite levels, 64 MiB about 30,700,
+# 256 MiB about 122,000. At the default recursion limit (1,000) such a chain stops
+# near 990 levels on any stack; the deployment shim raises the limit to 100,000.
+# Plutus Data is such a chain: PlutusCore.Data.encodeData (Data.hs:149) writes a
+# constructor as a tag around its field list, which is indefinite when non-empty
+# (test/CBOR/DataStability.hs), four bytes per constructor, so a transaction can
+# hold about 4,000 nested constructors, beyond what 8 MB encodes.
+# compute_script_integrity_hash (ledger/alonzo_types.py) re-encodes decoded
+# redeemers and datums through dumps.
 #
 # NODE_THREAD_STACK_SIZE is the stack the node gives its threads
 # (configure_thread_stack_size, called by node/run.py before any thread starts):
-# enough for about 60,000 levels, four times the deepest valid item (a transaction
-# is at most 16,384 bytes, so nothing in it nests deeper). DEEP_ENCODE_STACK_SIZE is
-# for the retry in dumps, used when a thread with a smaller stack (the main thread,
-# or one not started by the node) overflows: a block body is at most 90,112 bytes,
-# so no decoded item nests deeper than that. Both stacks are reserved, not
-# committed: only the pages a deep encode touches use memory.
-#
-# The retry is a fallback, not a guarantee. When cbor2 6 overflows inside an
-# isinstance check on its way down (the abc check for Mapping it makes for a list
-# or a tag), it reports the RecursionError as unraisable ("Exception ignored")
-# and keeps recursing; it usually fails cleanly a little deeper, but a chain of
-# bare tags can reach CPython's hard limit, which aborts the process. Hence the
-# large node thread stacks, which keep every valid item far from the limit.
+# enough for about 30,000 indefinite levels, more than three times the deepest a
+# transaction can hold (at most 16,384 bytes, two per indefinite level).
+# DEEP_ENCODE_STACK_SIZE is for the retry in dumps, used when a thread with a
+# smaller stack (the main thread, or one not started by the node) overflows, or
+# an item is block-sized: a block body is at most 90,112 bytes, so no decoded
+# item holds more than 45,056 indefinite levels. Both stacks are reserved, not
+# committed: only the pages a deep encode touches use memory. The fork's encoder
+# reports an overflow as a clean RecursionError; it no longer swallows one inside
+# its isinstance checks (fork PR #3).
 NODE_THREAD_STACK_SIZE = 64 * 1024 * 1024
 DEEP_ENCODE_STACK_SIZE = 256 * 1024 * 1024
 _deep_stack_lock = threading.Lock()
@@ -488,9 +505,11 @@ def _dumps_on_deep_stack(obj: Any, canonical: bool) -> bytes:
 def dumps(obj: Any, *, canonical: bool = False) -> bytes:
     """Encode ``obj``, writing the ``Indefinite*`` types back indefinite.
 
-    An item nested too deeply for the calling thread's C stack is encoded again on
-    a thread with a :data:`DEEP_ENCODE_STACK_SIZE` stack, so the depth ``dumps``
-    accepts does not depend on which thread calls it.
+    Definite containers and tags nest up to the fork encoder's ``max_depth``
+    (100,000) on any thread. A chain of ``Indefinite*`` values, which this module
+    encodes through recursive hooks, that overflows the calling thread's C stack is
+    encoded again on a thread with a :data:`DEEP_ENCODE_STACK_SIZE` stack, so the
+    depth ``dumps`` accepts does not depend on which thread calls it.
     """
     try:
         return _dumps(obj, canonical)

@@ -34,6 +34,7 @@ library
     LedgerOracle.Ledger
     LedgerOracle.Plutus
     LedgerOracle.Primitive
+    LedgerOracle.RealPoint
     LedgerOracle.Rpc
     LedgerOracle.Translate
     LedgerOracle.Version

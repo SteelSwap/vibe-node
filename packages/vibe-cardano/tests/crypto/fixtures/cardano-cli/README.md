@@ -19,6 +19,7 @@ checked against files the Haskell tools wrote, not against our own output.
 | `throwaway2.opcert` | same, `--kes-period 9` | the counter increments to 1 |
 | `throwaway.vrf.vkey` | `node key-gen-VRF` | VRF verification-key file decoding |
 | `throwaway.vrf.hash` | `node key-hash-VRF --verification-key-file throwaway.vrf.vkey` | `hash_vrf_vkey` |
+| `opcert-indefinite-bytes.verdicts.json` | `latest query kes-period-info --op-cert-file` on `throwaway.opcert` with chunked byte strings, recorded from the pinned oracle toolbox image (see the file's `command` and `how_to_read`) | cardano-cli's verdict, error and offset for indefinite-length byte strings in an opcert |
 
 No cold or VRF signing key is committed: the opcerts, `cold.vkey` and the VRF
 verification key are public data. The VRF sign-key layout (seed ‖ vk) is

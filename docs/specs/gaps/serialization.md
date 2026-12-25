@@ -490,11 +490,11 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** one compiled CBOR library, cborg, sits under everything: ledger decoders (through cardano-ledger-binary's version-gated combinators), Plutus `Data` and every mini-protocol codec. Its exact primitives (`decodeListLen`, `decodeWord16` and so on) decide which bytes are accepted.
 
-**Delta:** vibe-node runs CBOR in Python, in three places today: the strict, version-gated decoder of module 1.1 (`vibe.cardano.binary`, merged in #178); until December 2026 a second cborg-semantics reader in `plutus/core/data.py` plus an interim one in `ledger/core/_cbor.py` (both now gone, see Status); and `legacy_cbor` under the N2N and N2C message codecs and the other legacy modules, which keeps the behaviour of `cbor2pure` (a fork of cbor2's pure-Python codec they used until module 1.1c) on the cbor2 fork. Decisions B1 and B2 consolidate this: the generic, spec-level pieces (a token-level reader with byte offsets, iterative decoding, a duplicate-key policy and reporting, well-formedness and preferred-serialization checks, and the encoder with pre-encoded splicing) move into Elder's cbor2 fork, branch `cardano/6.1.5`, written so they can go upstream. vibe-node keeps only the cardano-ledger-binary layer: version gates and named records.
+**Delta:** vibe-node runs CBOR in Python, in three places today: the strict, version-gated decoder of module 1.1 (`vibe.cardano.binary`, merged in #178); the Plutus `Data` codec of the uplc fork (`uplc.data_codec`), which vibe imports only through `vibe.cardano.core_types`; and `legacy_cbor` under the N2N and N2C message codecs and the other legacy modules, which keeps the behaviour of `cbor2pure` (a fork of cbor2's pure-Python codec they used until module 1.1c) on the cbor2 fork. Decisions B1 and B2 consolidate this: the generic, spec-level pieces (a token-level reader with byte offsets, iterative decoding, a duplicate-key policy and reporting, well-formedness and preferred-serialization checks, and the encoder with pre-encoded splicing) move into Elder's cbor2 fork, branch `cardano/6.1.5`, written so they can go upstream. vibe-node keeps only the cardano-ledger-binary layer: version gates and named records.
 
 **Implications:** accept/reject verdicts must equal cborg's for every input, including malformed ones, and are checked against the Haskell goldens and the ledger oracle (the oracle table matched all 769 decoder rows). The network codecs must stop using the lax semantic decoding they inherited from `cbor2pure` (now `legacy_cbor`) (indefinite lengths where definite ones are required, any integer width, tag decoding), which can keep peers that Haskell drops and can emit different bytes. Duplicate cborg readers can drift apart; after the move there must be one reader. Decode speed (about 23 MB/s for the current pure-Python reader) feeds the mempool timing gate.
 
-**Status:** being replaced (B1, B2). The network codecs' `cbor2pure` and the duplicate readers were previously undocumented. Module 1.1c puts the token layer of `vibe.cardano.binary` on the fork's `CBORTokenReader` (35 MB/s on a 70 KB mainnet block, up from 30 MB/s) and makes the fork the only CBOR library: `cbor2pure` is removed, the legacy modules use `legacy_cbor` (checked against the deployed node's runtime behaviour, `cbor2pure` as patched by pycardano, with each behaviour change listed in the audit), and pycardano and uplc come from forks on cbor2 6. The duplicate readers are gone: the Plutus `Data` reader moved to the uplc fork (`uplc.data_codec`, m7.5.2b), and the interim `ledger/core/_cbor.py` reader and byte encoders were deleted (VNODE-625). The base types, `Coin`, `ExUnits`/`Prices`, the Conway `PParams`, the governance leaf codecs and the hard-fork history, telescope and Praos state encoders now read through `vibe.cardano.binary`'s `VersionedDecoder` and write through its `Encoder`, with every golden unchanged; `tests/binary/test_forbidden_imports.py` keeps the file deleted and unimported. One duplicate encoder remains: the ledger-state `Enc` in `ledger/core/_encoder.py`, which moves onto `binary/encoder.py` once #208 (which adds more `Enc` users) merges. See the [dependency audit](../../reference/dependency-audit.md#cbor2-6x-fork).
+**Status:** being replaced (B1, B2). The network codecs' `cbor2pure` and the duplicate readers were previously undocumented. Module 1.1c puts the token layer of `vibe.cardano.binary` on the fork's `CBORTokenReader` (35 MB/s on a 70 KB mainnet block, up from 30 MB/s) and makes the fork the only CBOR library: `cbor2pure` is removed, the legacy modules use `legacy_cbor` (checked against the deployed node's runtime behaviour, `cbor2pure` as patched by pycardano, with each behaviour change listed in the audit), and pycardano and uplc come from forks on cbor2 6. The duplicate readers are gone: the Plutus `Data` reader is the uplc fork's `uplc.data_codec` (m7.5.2b), imported only through `vibe.cardano.core_types`, and the interim `ledger/core/_cbor.py` reader and byte encoders, the last duplicate reader, were deleted (VNODE-625). The base types, `Coin`, `ExUnits`/`Prices`, the Conway `PParams`, the governance leaf codecs and the hard-fork history, telescope and Praos state encoders now read through `vibe.cardano.binary`'s `VersionedDecoder` and write through its `Encoder`, with every golden unchanged; `tests/binary/test_forbidden_imports.py` keeps the file deleted and unimported. One duplicate encoder remains: the ledger-state `Enc` in `ledger/core/_encoder.py`, which moves onto `binary/encoder.py` once #208 (which adds more `Enc` users) merges. See the [dependency audit](../../reference/dependency-audit.md#cbor2-6x-fork).
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
@@ -580,41 +580,61 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ---
 
-## Serialization — maps keyed by a CBOR `Term` keep wire order, not `Ord Term` order
+## Serialization — maps keyed by a CBOR `Term` kept wire order, not `Ord Term` order
 
-**Spec reference:** none. Haskell: `Data.Map` ordered by the key type's derived `Ord` instance, including cborg's `Term`.
+**Spec reference:** none. Haskell: `Data.Map` ordered by the key type's derived `Ord` instance, including cborg's `Term` (cborg-0.2.10.0 `src/Codec/CBOR/Term.hs:64-82`, `deriving (Eq, Ord, Show, Read)`).
 
 **Era:** all
 
 **Spec says:** nothing.
 
-**Haskell does:** a decoded map always iterates in key order.
+**Haskell does:** a decoded map always iterates in key order. For `Term` the order is the derived one: constructors by declaration order (`TInt` first, `TDouble` last), then the fields left to right, lists and maps lexicographically, lazy strings by content. GHC derives only `compare` for a type of more than three constructors (`GHC.Tc.Deriv.Generate.gen_Ord_binds`), so `<` and `>` are the class defaults over `compare`, and a NaN float compares `GT` to everything.
 
-**Delta:** `binary/decoder.py` `_map_from_list` keeps first-occurrence order for `Term` keys until `Ord Term` is ported. Every other key type iterates in ascending order, as `Data.Map` does.
+**Delta:** until VNODE-624, `binary/decoder.py` `_map_from_list` kept first-occurrence order for `Term` keys, because `Term` had no ordering. Every other key type iterated in ascending order, as `Data.Map` does.
 
-**Implications:** no ledger decoder uses `Term` keys today. It matters only if a future codec re-encodes or folds over such a map; that codec must port `Ord Term` first.
+**Implications:** no ledger decoder uses `Term` keys. A codec that re-encodes or folds over such a map needed the order first.
 
-**Status:** kept, documented here (no owning module yet).
+**Status:** repaired in M7.1.1 (VNODE-624). `Term` carries the derived `Eq` and `Ord` (`binary/term.py`: `compare_term`, `_term_eq`, and the rich comparisons built on them), and `_map_from_list` no longer falls back to wire order. `tests/binary/term_ord_corpus.py` holds 25 cases (`map_term`, `set_term`) whose expectations come from the cborg and ledger-binary source; vibe passes all of them (`test_term_ord.py`). The ledger-oracle op that answers them (`decode_primitive` decoders `map_term`, `set_term` in `LedgerOracle.Primitive`) is written but not in the pinned image, so the oracle half of `test_term_ord.py` skips until the image is rebuilt. A NaN key at version 2 or later is a separate entry below.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
 ---
 
-## Serialization — `Term` keeps an indefinite-length string as one chunk
+## Serialization — a `Term`-keyed map with a NaN key: order and duplicates differ from `Data.Map`'s tree
 
-**Spec reference:** RFC 8949 §3.2.3 (indefinite-length strings); Haskell: cborg `Codec.CBOR.Term` (`TBytesI`, `TStringI` hold lazy strings; `encodeTerm` writes each chunk), cborg 0.2.10.0.
+**Spec reference:** none. Haskell: `Data.Map.Strict.fromList` and `Data.Set.fromList` (containers 0.6.7) over cborg's `Ord Term`.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** `compare` answers `GT` whenever either side holds a NaN float (GHC.Classes `instance Ord Double`/`Float`), so `Ord Term` is not a total order. `Map.fromList` then places a NaN key wherever the comparisons along its insertion path send it, which depends on the balanced tree's shape and on whether `fromList` takes its ascending fast path. A NaN node also sends every later key to its right (`insert`, Data/Map/Strict/Internal.hs:516-525), so once a rotation (`balanceR`, Data/Map/Internal.hs:4105-4114) has put an earlier key in a NaN node's left subtree, a later equal key no longer meets it and is inserted a second time. Traced by hand from the containers-0.6.7 source: the map `{1.0: 0, NaN: 1, 5.0: 2, 1.0: 3}` (`TDouble` keys, in that wire order) builds `NaN` as the root with the first `1.0` on its left, so the second `1.0` lands under `5.0`. The `Map` then has 4 entries (`1.0`, `NaN`, `1.0`, `5.0` in `toAscList`), and at version 9 the size check passes.
+
+**Delta:** `_map_from_list` (and `_set_from_list`) sort the keys with Python's stable sort over the same `compare`. Without a NaN key the result is the `Data.Map` order. With one, the order can differ, and so can the duplicate collapse: vibe's `dict` and `frozenset` always merge equal non-NaN keys, while `Data.Map` and `Data.Set` can keep both, as in the example above. So the size can differ at versions 2 to 8, and the verdict can differ from version 9: vibe fails the example with "Final number of elements: 3 does not match the total count that was decoded: 4", where Haskell accepts it. Below version 2 there is no difference: `decodeMapSkel` keeps the wire order and its `>` test accepts a NaN, and vibe does the same (corpus cases `nan-after-one-v1`, `one-after-nan-v1`, `nan-after-nan-v1`).
+
+**Implications:** none today: no ledger decoder uses `Term` keys, and a NaN map key in CBOR is legal but has no ledger use. The Haskell trace above has not been run through the oracle: the corpus leaves NaN keys out at version 2 and later. Matching it exactly would mean porting `Data.Map`'s `insert`, `link` and `fromList` balancing.
+
+**Status:** kept, documented here (VNODE-624 found it).
+
+**Discovered during:** M7.1.1 (VNODE-624), porting `Ord Term`
+
+---
+
+## Serialization — `Term` kept an indefinite-length string as one chunk
+
+**Spec reference:** RFC 8949 §3.2.3 (indefinite-length strings); Haskell: cborg `Codec.CBOR.Term` (`TBytesI`, `TStringI` hold lazy strings; `encodeTerm` writes each chunk), cborg-0.2.10.0 `src/Codec/CBOR/Term.hs:95-102, 203-217`.
 
 **Era:** all
 
 **Spec says:** an indefinite-length string is a sequence of definite chunks; the chunking carries no meaning.
 
-**Haskell does:** `decodeTerm` builds `TBytesI`/`TStringI` from the chunks as a lazy string, which keeps the chunk boundaries (empty chunks dropped), and `encodeTerm` writes the same chunks back. `decodeTerm` then `encodeTerm` of `5f 41 01 41 02 ff` gives back `5f 41 01 41 02 ff`.
+**Haskell does:** `decodeTerm` builds `TBytesI`/`TStringI` from the chunks as a lazy string (`LBS.fromChunks`, `LT.fromChunks`), which keeps the chunk boundaries and drops empty chunks, and `encodeTerm` writes the same chunks back. `decodeTerm` then `encodeTerm` of `5f 41 01 41 02 ff` gives back `5f 41 01 41 02 ff`, and of `5f 41 01 40 ff` gives `5f 41 01 ff`.
 
-**Delta:** `vibe.cardano.binary.term` concatenates the chunks, and `encoder.encode_term` writes one chunk: `5f 42 01 02 ff`. The m7.1.3 encoder table has the case as a strict xfail (`term-8-5f41014102ff`).
+**Delta:** until VNODE-624, `vibe.cardano.binary.term` concatenated the chunks, and `encoder.encode_term` wrote one chunk: `5f 42 01 02 ff`. The m7.1.3 encoder table had the case as a strict xfail (`term-8-5f41014102ff`).
 
-**Implications:** none for the ledger: no ledger hash is taken over a re-encoded `Term`, and `MemoBytes` keeps the original bytes in any case. A codec that re-encodes a generic `Term` and must match Haskell's bytes needs the chunk list kept.
+**Implications:** none for the ledger: no ledger hash is taken over a re-encoded `Term`, and `MemoBytes` keeps the original bytes in any case. A codec that re-encodes a generic `Term` needed the chunk list.
 
-**Status:** open; owned by the binary decoder (module 1.1, `binary/term.py`).
+**Status:** repaired in M7.1.1 (VNODE-624). A `TBytesI`/`TStringI` `Term` holds the tuple of its non-empty chunks, `encode_term` writes them one by one, and equality, hashing and order use the content, as a lazy string's do. The xfail is gone. The encoder table (`golden/coders.oracle.jsonl`) gained six `term` cases (empty chunks, empty strings, nested chunked strings), recorded with the pinned ledger-oracle image, and vibe writes the same bytes for all 519 `encode_primitive` rows.
 
 **Discovered during:** M7.1.3 (memobytes-coders), encoder oracle table
 
@@ -803,3 +823,23 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** open; owned by m7.2.13 (part b or a follow-up).
 
 **Discovered during:** M7.2.13a (byron-block-decode)
+
+---
+
+## Serialization — the text-envelope bridge's decoder version is inferred, not read
+
+**Spec reference:** none (cardano-api file formats). Haskell: cardano-ledger-binary `decodeBytes` (`vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Decoder.hs:358-363`: definite only below version 12, `decodeBytesDefOrIndef` from 12) and `decodeFixedSized` (Decoder.hs:365-366), which the `OCert` fields use (`decodeOCertFields`, `vendor/cardano-ledger-protocol/libs/cardano-protocol/src/Cardano/Protocol/TPraos/OCert.hs:122-127`). The bridge that runs this ledger-binary `DecCBOR` as a plain cardano-binary decoder for a `NodeOperationalCertificate` text envelope is in cardano-api, which is not vendored.
+
+**Era:** none (node credential files)
+
+**Spec says:** nothing. The `cborHex` payload is CBOR, and RFC 8949 lets a writer spell a byte string as indefinite-length chunks.
+
+**Haskell does:** cardano-cli 11.2.4 (`cardano-cli 11.7.0.0`) rejects an opcert whose OCert KES verification key or cold-key signature is a chunked byte string, with `DecoderErrorDeserialiseFailure "OperationalCertificate" (DeserialiseFailure <offset of the string's head> "expected bytes")`, the same as for the cold verification key outside the OCert and for a chunked key file (fixture `packages/vibe-cardano/tests/crypto/fixtures/cardano-cli/opcert-indefinite-bytes.verdicts.json`, recorded from the pinned oracle toolbox image). That is `decodeBytes` below version 12. No other version gate in cardano-ledger-binary is reached by these decoders (`decodeWord64` at Decoder.hs:1680-1681, `decodeWord` at :1660-1661, `decodeListLenOf` at :1491-1492 and `decodeRecordNamed` at :644-698 are not gated), so the files show only that the bridge's version is below 12, not which version it is.
+
+**Delta:** vibe decodes every text-envelope payload at `_DECODE_VERSION` = 2 (Shelley's `eraProtVerLow`). The version cardano-api passes is not visible to us; any version from 0 to 11 gives the same verdict on every input these decoders read.
+
+**Implications:** no verdict differs today: vibe gives cardano-cli's verdict, constructor, label, offset and message on all seven recorded cases (`test_text_envelope.py::test_opcert_indefinite_byte_strings_match_cardano_cli`), and the `oracle` test `test_opcert_indefinite_verdicts_rerun_on_cardano_cli` re-runs them against the pinned image. If a later cardano-api passes version 12 or more, chunked byte strings in an opcert become valid, and that test fails when the toolbox moves to that release.
+
+**Status:** kept (Haskell's behaviour as observed), documented here.
+
+**Discovered during:** VNODE-628 (m7.1.2 follow-up), the cardano-cli 11.2.4 opcert verdicts (2026-12-24)

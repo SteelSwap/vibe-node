@@ -72,11 +72,12 @@ from vibe.cardano.network.block import (
 if TYPE_CHECKING:
     from vibe.cardano.binary.decoding import Decoder
     from vibe.cardano.consensus.blockchain_time import RelativeTime
+    from vibe.cardano.consensus.hardfork.combinator.state import (
+        HardForkLedgerConfig as LedgerConfig,
+    )
     from vibe.cardano.consensus.hardfork.history.summary import Summary
     from vibe.cardano.consensus.ledger.extended import ExtLedgerState, TopLevelConfig
     from vibe.cardano.consensus.protocol.abstract import ConsensusProtocol
-
-    type LedgerConfig = Any  # HardForkLedgerConfig (consensus.hardfork.combinator.state)
 
 __haskell_api__ = "Ouroboros.Consensus.HeaderValidation"
 
