@@ -101,7 +101,7 @@ rework modules.
 | `tag_hook(decoder, tag)`, `object_hook(decoder, dict)` | `tag_hook(tag, immutable)`, `object_hook(map, immutable)` | Not exposed; the only caller passed an identity `tag_hook` and now passes none |
 | Decode errors are `ValueError` / `EOFError`; encode errors `TypeError` / `ValueError` | `CBORDecodeError` / `CBOREncodeError` are none of these | Re-raised as subclasses that are both, so the codecs' `except ValueError` still sees them |
 | No depth limit on decode beyond Python's recursion limit (about 500 levels; about 50,000 under the deployment shim) | `max_depth=400` by default; decoding is iterative | `max_depth=sys.maxsize`, as cborg (no limit) |
-| Encoding is pure Python: about 200 levels at the default recursion limit, about 20,000 under the shim, on any thread | Encoding recurses on the C stack: on an 8 MB stack (the Linux default) about 7,200 to 8,000 levels on Linux arm64 and up to about 10,000 in other builds, about twice that on 16 MB (frame sizes depend on the build: the x86_64 CI build fits 16,053) | The node starts its threads with a 64 MiB stack, and `dumps` retries an overflow on a 256 MiB thread, so preview's 16,053-level metadata encodes from any thread |
+| Encoding is pure Python: about 200 levels at the default recursion limit, about 20,000 under the shim, on any thread | The fork's encoder (6.1.5.post5, fork PR #3) is iterative: arrays, maps and tags nest on a heap stack, on any thread, up to `max_depth` (100,000 levels by default; deeper raises `CBOREncodeValueError`). Hooks in `encoders` that call back into the encoder recurse, one native re-entry per level | Definite nesting encodes on any thread (preview's 16,053-level metadata, a block-sized 90,112-level item); the 100,000 limit is above anything a block body can hold. The `Indefinite*` encoders are such hooks, so an indefinite chain (nested Plutus Data constructors) still recurses on the C stack, about 3,800 levels in 8 MB in the build measured: for those the node starts its threads with a 64 MiB stack and `dumps` retries an overflow on a 256 MiB thread |
 | `memoryview` cannot be encoded | Encoded as an array of integers | Refused, as before |
 | `CBORDecoder(fp).decode()` leaves `fp` just past the item | Same | `legacy_cbor.load(fp)` |
 | `canonical=True` sorts map keys by encoded length, then bytes | Same | Same, including for `IndefiniteMap` |
@@ -161,13 +161,13 @@ checks the re-encodings `main` could not do against pycardano's
 **Install.** cbor2 comes from the fork's published `6.1.5.post5` release
 (tag `6.1.5.post5`, branch `cardano/6.1.5`: theeldermillenial/cbor2#1 token
 reader and strict options, #2 wheel builds, #3 iterative encoder). pycardano
-and uplc are still pinned to unmerged fork PRs:
+and uplc are pinned to commits on their forks' default branches:
 
 | Package | Source today | Why |
 |---|---|---|
 | `cbor2` | the release's prebuilt wheels, through an explicit flat index on its `expanded_assets` page | the fork's `6.1.5.post5` release; the pycardano and uplc forks name the same index, so the lock holds one cbor2 |
-| `pycardano` | git, `theeldermillenial/pycardano` commit `2b507cb` | #12 (`cardano/conway-strict`, stacked on #11 `feat/cbor2-indefinite`): cbor2 6 backend, strict Conway decoding |
-| `uplc` | the `vendor/uplc` submodule (editable path source), now at `4a3676f` | #12 (`plutus-1.71-gaps`, stacked on #11 `plutus-1.71-core`): cbor2 6, plutus 1.71 builtins, semantics variants and cost models |
+| `pycardano` | git, `theeldermillenial/pycardano` commit `a3a181e`, the fork's `main` | #11 (cbor2 6 backend), #12 (strict Conway decoding, brought onto `main` by #13) and #14 |
+| `uplc` | the `vendor/uplc` submodule (editable path source) at `b683ab15`, the merge of #18 on the fork's `master` | #11 to #18: cbor2 6, the plutus 1.71 core codecs, builtins, semantics variants and cost models (#11, #12), crypto loading (#14), costing (#15), the CEK machine (#16), plutus-core syntax only (#17) and the plutus-ledger-api evaluation entry points (#18); see the [uplc fork page](uplc-fork-plan.md) |
 
 `cbor2` is a direct dependency of `vibe-cardano` and `vibe-core`, pinned
 `==6.1.5.post5`, with this source in the root `pyproject.toml`:
@@ -245,7 +245,7 @@ and its encoders in its own module:
 | `node/run.py`, `node/__main__.py`, `node/peer_manager.py` | m7.7.12 n2n-diffusion-wiring |
 | `ledger/alonzo.py`, `ledger/alonzo_types.py` | m7.4.26 ledger-legacy-removal |
 | `ledger/byron.py` | m7.4.27 byron-ledger-pbft |
-| `plutus/cost_model.py`, `plutus/evaluate.py` | m7.5.8 ledger-language-costmodels, m7.5.10 ledger-evaluate |
+| ~~`plutus/cost_model.py`, `plutus/evaluate.py`~~ | deleted by m7.5.8 ledger-language-costmodels (nothing in production imported them) |
 | `storage/chaindb.py` | m7.6.9 chaindb-cutover |
 | `sync/mithril.py` | m7.2.7 imm-cutover-mithril-inplace |
 | `sync/replay.py` | m7.6.4 ledgerdb-snapshots-replay |
@@ -258,9 +258,12 @@ datums in `ledger/alonzo_types.py`). That is wrong against Haskell, which
 hashes the bytes it received (`MemoBytes`, `Annotator`), with either CBOR
 library; their owning modules replace it.
 
-One more cborg-semantics reader outside `binary/` (the interim
-`ledger/core/_cbor.py`) should move onto `CborReader` so there is one reader.
-The Plutus `Data` reader moved to the uplc fork (`uplc.data_codec`, m7.5.2b) (gap entry "CBOR comes from Python libraries").
+The interim cborg-semantics reader outside `binary/` (`ledger/core/_cbor.py`)
+was deleted: its codecs read through `VersionedDecoder` and write through
+`binary/encoder.py` (VNODE-625), so `binary/` holds the one reader. The Plutus
+`Data` reader moved to the uplc fork (`uplc.data_codec`, m7.5.2b). The
+ledger-state encoder `ledger/core/_encoder.py` still duplicates
+`binary/encoder.py` until #208 merges (gap entry "CBOR comes from Python libraries").
 
 ---
 
@@ -283,29 +286,29 @@ The Plutus `Data` reader moved to the uplc fork (`uplc.data_codec`, m7.5.2b) (ga
 - **Issue:** pycardano stores `auxiliary_data` on `Transaction`, not `TransactionWitnessSet`. Our validation receives witness set separately.
 - **Removable:** No — architectural difference in pycardano.
 
-### 2.10-2.11 Optional import + CBOR roundtrip conversion
-- **Files:** `plutus/evaluate.py:217-234, 259-270`
+### 2.10-2.11 Optional import + CBOR roundtrip conversion (removed)
+- **Files:** `plutus/evaluate.py` (deleted by m7.5.8)
 - **Issue:** No direct pycardano-to-uplc PlutusData conversion. CBOR roundtrip used as bridge.
-- **Removable:** Yes — if direct conversion API existed.
+- **Removed:** m7.5.8 deleted the bridge. `Data` now comes from the uplc fork through `vibe.cardano.core_types` (m7.5.2b).
 
 ---
 
 ## uplc Workarounds (3)
 
-### 3.1 Cost model parameters not wired
-- **File:** `plutus/evaluate.py:99-100, 404-406`
-- **Issue:** Uses uplc's hardcoded default cost models instead of on-chain protocol parameters.
-- **Removable:** Yes — when uplc API supports parameter injection.
+### 3.1 Cost model parameters not wired (bridge removed)
+- **File:** `plutus/evaluate.py` (deleted by m7.5.8)
+- **Issue:** Used uplc's hardcoded default cost models instead of on-chain protocol parameters.
+- **Status:** The bridge is gone. The ledger's `CostModel` (`ledger/core/plutus/cost_models.py`) now carries the on-chain parameters tagged with the 1.71 names. Module 5.7 turns them into the evaluation context.
 
-### 3.2 Double-CBOR unwrap with fallback
-- **File:** `plutus/evaluate.py:146-156`
-- **Issue:** On-chain scripts have varying CBOR wrapping levels. Code tries both.
-- **Removable:** No — spec-compliant handling of on-chain format variability.
+### 3.2 Double-CBOR unwrap with fallback (removed)
+- **File:** `plutus/evaluate.py` (deleted by m7.5.8)
+- **Issue:** Tried both CBOR wrapping levels of a script.
+- **Status:** Replaced by `decode_plutus_runnable`, which calls plutus 1.71's `deserialiseScript` (the uplc fork's) on exactly the on-chain `PlutusBinary`, as Haskell does.
 
 ### 3.3 De Bruijn normalization for test comparison
-- **File:** `tests/conformance/test_uplc_conformance.py:150-159`
+- **File:** `packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py` (`_alpha_key`, m7.5.6; it replaced `tests/conformance/test_uplc_conformance.py`)
 - **Issue:** Variable naming differences between uplc Python and Plutus reference.
-- **Removable:** No — standard lambda calculus comparison technique.
+- **Removable:** No. It is how Haskell's own runner compares programs (`compareAlphaEq`, plutus-conformance `PlutusConformance.Common`).
 
 ---
 
@@ -329,9 +332,9 @@ disagreements over Wycheproof, ed25519-speccheck, 2,888 crafted edge cases and
 | Dependency | Fork? | Priority Fixes | Upstream PR? |
 |-----------|-------|---------------|-------------|
 | **cbor2pure** | Removed (m7.1.1c) | Replaced by `legacy_cbor` on the cbor2 6.x fork | N/A |
-| **cbor2** (6.x) | Yes → theeldermillenial/cbor2 `cardano/6.1.5` | Token reader with offsets, strictness options, pre-encoded splicing (#1, open); release wheels on the GitHub release (#2, open; none released yet) | Yes (generic RFC 8949 features) |
-| **uplc** | Yes → theeldermillenial/uplc (`vendor/uplc`) | cbor2 6, plutus 1.71 builtins, semantics variants and cost models (#11, #12, open); cost model parameter API | Yes |
-| **pycardano** | Yes → theeldermillenial/pycardano | cbor2 6 backend (#11), strict Conway decoding (#12), both open; type stub completion | Yes |
+| **cbor2** (6.x) | Yes → theeldermillenial/cbor2 `cardano/6.1.5` | Token reader with offsets, strictness options, pre-encoded splicing (#1), release wheels on the GitHub release (#2), iterative encoder (#3): all in the `6.1.5.post5` release | Yes (generic RFC 8949 features) |
+| **uplc** | Yes → theeldermillenial/uplc (`vendor/uplc`) | owns the Plutus evaluation layer and the plutus-ledger-api types (decision B5); modules and pins on the [uplc fork page](uplc-fork-plan.md) | Yes |
+| **pycardano** | Yes → theeldermillenial/pycardano | cbor2 6 backend (#11), strict Conway decoding (#12, through #13), both merged on `main`; type stub completion | Yes |
 | **cryptography** | No | None: dropped from `vibe-cardano` (Ed25519 is PyNaCl via `dsign`) | N/A |
 
 ## Fork Maintenance Strategy

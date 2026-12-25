@@ -1,0 +1,10 @@
+module = "m7.4.1b"
+vnode = "VNODE-625"
+pr = 249
+state = "merged"
+closes = []
+summary = "First half of VNODE-625: the interim ledger/core/_cbor.py reader is deleted; every former importer (base types, Coin, ExUnits/Prices, Conway PParams, the governance wire helpers, the hard-fork history and telescope encoders, the Praos state encoder) reads through vibe.cardano.binary's VersionedDecoder and writes through binary/encoder.py, byte-identical on 6,300 seeded values and verdict-identical on 67,500 mutated decodes, except a bignum behind a wide tag head, which Haskell rejects and vibe now rejects too. The forbidden-imports guard refuses _cbor.py. The _encoder.py (Enc) half follows once #208 merges."
+
+[[evidence]]
+label = "Integration PR #249 (wave E, S4a/S4b)"
+url = "https://github.com/SteelSwap/vibe-node/pull/249"

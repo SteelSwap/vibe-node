@@ -32,6 +32,8 @@ Haskell references:
 
 from __future__ import annotations
 
+import operator
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from pycardano import (
@@ -54,13 +56,15 @@ from vibe.cardano.ledger.allegra_mary import (
 )
 from vibe.cardano.ledger.alonzo_types import (
     AlonzoProtocolParams,
-    ExUnitPrices,
+    CostModels,
     ExUnits,
     Language,
+    Prices,
     Redeemer,
     RedeemerTag,
     compute_script_integrity_hash,
 )
+from vibe.cardano.ledger.core.plutus.ex_units import point_wise_ex_units, txscriptfee
 from vibe.cardano.ledger.shelley import (
     _output_lovelace,
     shelley_min_fee,
@@ -69,6 +73,10 @@ from vibe.cardano.ledger.shelley import (
 
 if TYPE_CHECKING:
     pass
+
+
+#: The legacy validators carry no protocol version; Alonzo's major version.
+_ALONZO_PV_MAJOR = 5
 
 
 # ---------------------------------------------------------------------------
@@ -222,7 +230,7 @@ def _ex_units_too_big(
         List of error strings (empty = valid).
     """
     total = _total_ex_units(redeemers)
-    if total.exceeds(max_tx_ex_units):
+    if not point_wise_ex_units(operator.le, total, max_tx_ex_units):
         return [
             f"ExUnitsTooBigUTxO: total_mem={total.mem}, total_steps={total.steps}, "
             f"max_mem={max_tx_ex_units.mem}, max_steps={max_tx_ex_units.steps}"
@@ -239,7 +247,7 @@ def _script_integrity_hash_mismatch(
     tx_body_script_integrity_hash: bytes | None,
     redeemers: list[Redeemer],
     datums: list[bytes],
-    cost_models: dict[Language, list[int] | dict[str, int]],
+    cost_models: CostModels | Mapping[Language, Sequence[int]],
     languages_used: set[Language],
     has_plutus_scripts: bool,
 ) -> list[str]:
@@ -278,16 +286,11 @@ def _script_integrity_hash_mismatch(
                 "but no scriptIntegrityHash in body"
             )
         else:
-            # Normalize cost_models to dict[Language, CostModel]
-            normalized: dict[Language, dict[str, int]] = {}
-            for lang, cm in cost_models.items():
-                if isinstance(cm, list):
-                    # Convert list of ints to dict with index-based keys
-                    normalized[lang] = {str(i): v for i, v in enumerate(cm)}
-                else:
-                    normalized[lang] = cm
-
-            computed = compute_script_integrity_hash(redeemers, datums, normalized, languages_used)
+            # The legacy validator has no protocol version; the language-view
+            # bytes of these types do not depend on it (Alonzo is major 5).
+            computed = compute_script_integrity_hash(
+                redeemers, datums, cost_models, languages_used, _ALONZO_PV_MAJOR
+            )
             if computed != tx_body_script_integrity_hash:
                 errors.append(
                     f"ScriptIntegrityHashMismatch: computed={computed.hex()[:16]}..., "
@@ -311,11 +314,11 @@ def _script_integrity_hash_mismatch(
 
 def calculate_script_fee(
     redeemers: list[Redeemer],
-    prices: ExUnitPrices,
+    prices: Prices,
 ) -> int:
     """Calculate the total fee attributable to script execution.
 
-    fee = sum(prices.fee_for(r.ex_units) for r in redeemers)
+    fee = txscriptfee(prices, sum of redeemer ExUnits)  (Cardano.Ledger.Plutus.ExUnits)
 
     Spec ref: Alonzo formal spec, ``txscriptfee``.
     Haskell ref: ``txscriptfee`` in ``Cardano.Ledger.Alonzo.TxInfo``
@@ -328,7 +331,7 @@ def calculate_script_fee(
         Total script fee in lovelace.
     """
     total = _total_ex_units(redeemers)
-    return prices.fee_for(total)
+    return txscriptfee(prices, total).un_coin
 
 
 # ---------------------------------------------------------------------------
@@ -1059,7 +1062,7 @@ def validate_alonzo_witnesses(
     redeemers: list[Redeemer] | None = None,
     datums: list[bytes] | None = None,
     script_integrity_hash: bytes | None = None,
-    cost_models: dict[Language, dict[str, int]] | None = None,
+    cost_models: CostModels | Mapping[Language, Sequence[int]] | None = None,
     languages_used: set[Language] | None = None,
     has_plutus_scripts: bool = False,
     native_scripts: dict[bytes, Timelock] | None = None,
@@ -1213,7 +1216,7 @@ def validate_alonzo_tx(
     validity_interval: ValidityInterval | None = None,
     collateral_inputs: list[TransactionInput] | None = None,
     script_integrity_hash: bytes | None = None,
-    cost_models: dict[Language, dict[str, int]] | None = None,
+    cost_models: CostModels | Mapping[Language, Sequence[int]] | None = None,
     languages_used: set[Language] | None = None,
     has_plutus_scripts: bool = False,
 ) -> list[str]:

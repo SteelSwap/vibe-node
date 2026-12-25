@@ -46,6 +46,7 @@ from vibe.cardano.network.block import (
     Point,
     PointOrOrigin,
     Tip,
+    encode_point,
 )
 from vibe.cardano.serialization import legacy_cbor
 
@@ -260,9 +261,17 @@ def encode_find_intersect(points: list[PointOrOrigin]) -> bytes:
         Candidate intersection points, ordered by preference.
 
     Returns CBOR bytes ready for the multiplexer.
+
+    The list is Haskell's ``encodeList``: the definite ``encodeListLen 0``
+    when empty, otherwise ``encodeListLenIndef``, the points and
+    ``encodeBreak``; each point is ``encodePoint``.
+
+    Haskell: ``encode (MsgFindIntersect ps)`` and ``encodeList``, ouroboros-network
+    ``ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/ChainSync/Codec.hs:124-125, 204-207``.
     """
-    encoded_points = [_encode_point(p) for p in points]
-    return legacy_cbor.dumps([MSG_FIND_INTERSECT, encoded_points])
+    if not points:
+        return b"\x82\x04\x80"
+    return b"\x82\x04\x9f" + b"".join(encode_point(p) for p in points) + b"\xff"
 
 
 def encode_done() -> bytes:

@@ -1,0 +1,73 @@
+{
+  "tool": "cardano-cli 11.7.0.0 (cardano-node 11.2.4, git rev 206291115de9cc2c6661827e60748468062f421b), pinned infra/haskell-oracle image",
+  "command": "cardano-cli latest query kes-period-info --testnet-magic 2 --socket-path <absent> --op-cert-file <case>.opcert",
+  "how_to_read": "The command reads the opcert with readFileTextEnvelope before it connects. decoded = true: the file decoded and the command then failed on the absent socket (Network.Socket.connect). decoded = false: the TextEnvelope decode error that cardano-cli printed, split into the DecoderError constructor, its label, and the cborg DeserialiseFailure offset and message.",
+  "cases": [
+    {
+      "name": "definite",
+      "what": "control: throwaway.opcert as cardano-cli issued it",
+      "cborHex": "82845820d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab500075840b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a5820071faa7b72e11bc239c9837c18f95914695ce70acbdcac6bfe2d09d51fa12f3f",
+      "decoded": true
+    },
+    {
+      "name": "vk_hot_indef_2chunks",
+      "what": "OCert KES verification key as an indefinite byte string of two 16-byte chunks",
+      "cborHex": "82845f50d8ac609dbed056b7eba34dec42719b0e50cd1e9b5a5ca9062749e2d85dd7f0aab5ff00075840b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a5820071faa7b72e11bc239c9837c18f95914695ce70acbdcac6bfe2d09d51fa12f3f",
+      "decoded": false,
+      "error": "DecoderErrorDeserialiseFailure",
+      "label": "OperationalCertificate",
+      "offset": 2,
+      "message": "expected bytes"
+    },
+    {
+      "name": "vk_hot_indef_1chunk",
+      "what": "OCert KES verification key as an indefinite byte string of one 32-byte chunk",
+      "cborHex": "82845f5820d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab5ff00075840b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a5820071faa7b72e11bc239c9837c18f95914695ce70acbdcac6bfe2d09d51fa12f3f",
+      "decoded": false,
+      "error": "DecoderErrorDeserialiseFailure",
+      "label": "OperationalCertificate",
+      "offset": 2,
+      "message": "expected bytes"
+    },
+    {
+      "name": "sigma_indef_2chunks",
+      "what": "OCert cold-key signature as an indefinite byte string of two 32-byte chunks",
+      "cborHex": "82845820d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab500075f5820b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc3158205d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460aff5820071faa7b72e11bc239c9837c18f95914695ce70acbdcac6bfe2d09d51fa12f3f",
+      "decoded": false,
+      "error": "DecoderErrorDeserialiseFailure",
+      "label": "OperationalCertificate",
+      "offset": 38,
+      "message": "expected bytes"
+    },
+    {
+      "name": "vk_hot_and_sigma_indef",
+      "what": "both OCert byte strings indefinite",
+      "cborHex": "82845f50d8ac609dbed056b7eba34dec42719b0e50cd1e9b5a5ca9062749e2d85dd7f0aab5ff00075f5820b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc3158205d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460aff5820071faa7b72e11bc239c9837c18f95914695ce70acbdcac6bfe2d09d51fa12f3f",
+      "decoded": false,
+      "error": "DecoderErrorDeserialiseFailure",
+      "label": "OperationalCertificate",
+      "offset": 2,
+      "message": "expected bytes"
+    },
+    {
+      "name": "cold_vk_indef_2chunks",
+      "what": "control: the cold verification key, outside the OCert, as an indefinite byte string of two 16-byte chunks",
+      "cborHex": "82845820d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab500075840b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a5f50071faa7b72e11bc239c9837c18f9591450695ce70acbdcac6bfe2d09d51fa12f3fff",
+      "decoded": false,
+      "error": "DecoderErrorDeserialiseFailure",
+      "label": "OperationalCertificate",
+      "offset": 104,
+      "message": "expected bytes"
+    },
+    {
+      "name": "outer_list_indef",
+      "what": "control: the outer pair as an indefinite list",
+      "cborHex": "9f845820d8ac609dbed056b7eba34dec42719b0ecd1e9b5a5ca9062749e2d85dd7f0aab500075840b3e09b939e3c0e0226795ebdf4653e838bd926b241bf752783b5f09c0411dc315d12320be32a47fbf874f5680bb2c8e8e8e87d87925b8a9231d85fedaad0460a5820071faa7b72e11bc239c9837c18f95914695ce70acbdcac6bfe2d09d51fa12f3fff",
+      "decoded": false,
+      "error": "DecoderErrorDeserialiseFailure",
+      "label": "OperationalCertificate",
+      "offset": 0,
+      "message": "expected list len"
+    }
+  ]
+}

@@ -8,7 +8,9 @@ servers (N2N and N2C) are its users. Effect mapping as in
 method is ``async``.
 
 Contract module: imports only the standard library and other contract modules.
-Implementation: plan module 6.5 (``Impl/Follower.hs``).
+Implementation: :mod:`vibe.cardano.storage.chain_db.follower_impl`
+(``Impl/Follower.hs``, plan module 6.5); ``ChainDB.new_follower`` reaches it
+once plan module 6.7 opens the ChainDB.
 """
 
 from __future__ import annotations
@@ -16,6 +18,8 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Sequence
 from enum import Enum
 from typing import Any, Protocol
+
+from vibe.cardano.network.block import AddBlock
 
 __haskell_api__ = "Ouroboros.Consensus.Storage.ChainDB.API"
 
@@ -82,9 +86,46 @@ class Follower[A](Protocol):
         ...
 
 
+class _TraversedFollower[A, B]:
+    """Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.traverseFollower`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:1031-1043)."""
+
+    __slots__ = ("_f", "_flr")
+
+    def __init__(self, f: Callable[[A], Awaitable[B]], flr: Follower[A]) -> None:
+        self._f = f
+        self._flr = flr
+
+    async def _traverse(self, update: Any) -> Any:
+        """``traverse f`` over one ``ChainUpdate``: only ``AddBlock`` carries a component."""
+        if isinstance(update, AddBlock):
+            return AddBlock(await self._f(update.block))
+        return update
+
+    async def follower_instruction(self) -> ChainUpdate[B] | None:
+        """``followerInstruction flr >>= traverse (traverse f)``."""
+        update = await self._flr.follower_instruction()
+        if update is None:
+            return None
+        return await self._traverse(update)
+
+    async def follower_instruction_blocking(self) -> ChainUpdate[B]:
+        """``followerInstructionBlocking flr >>= traverse f``."""
+        return await self._traverse(await self._flr.follower_instruction_blocking())
+
+    async def follower_forward(self, points: Sequence[Point]) -> Point | None:
+        return await self._flr.follower_forward(points)
+
+    async def follower_close(self) -> None:
+        await self._flr.follower_close()
+
+
 def traverse_follower[A, B](f: Callable[[A], Awaitable[B]], flr: Follower[A]) -> Follower[B]:
     """Run ``f`` on the component of each ``AddBlock`` the follower yields.
 
+    ``f`` runs inside ``follower_instruction`` and
+    ``follower_instruction_blocking``; ``follower_forward`` and
+    ``follower_close`` are ``flr``'s.
+
     Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.traverseFollower`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:1031-1043).
     """
-    raise NotImplementedError("needs the m7.7.0 ChainUpdate contract (plan module 6.5)")
+    return _TraversedFollower(f, flr)

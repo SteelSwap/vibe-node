@@ -362,7 +362,7 @@ class DockerOracleToolbox:
                 timeout=60,
                 check=False,
             )
-        except FileNotFoundError, subprocess.TimeoutExpired:
+        except (FileNotFoundError, subprocess.TimeoutExpired):
             return None
         return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
 

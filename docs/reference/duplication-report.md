@@ -146,7 +146,6 @@ These modules are not yet wired into production code but have their own tests an
 
 | File | Purpose |
 |------|---------|
-| `node/memory_tracker.py` | RSS monitoring and leak detection (M6.5/M6.6) |
 | `node/resource_limits.py` | FD/memory limit enforcement (M6.5/M6.6) |
 | `node/logging_config.py` | Structured JSON logging (M6.5/M6.6) |
 | `node/metrics.py` | Prometheus-style metrics (M6.5/M6.6) |
@@ -167,8 +166,10 @@ The three `Era(IntEnum)` definitions were replaced by the single `CardanoEra` in
 |--------|-------|-------------------|
 | `protocols/agency.py` | ~120 | No — generic typed-protocols framework |
 | `protocols/codec.py` | ~80 | No — mentions CBOR in docs but interface is `bytes` in/out |
-| `protocols/runner.py` | ~250 | **Mild leak** — imports `cbor2pure` for CBOR frame splitting (line 233). The CBOR-aware message boundary detection is Ouroboros-specific. |
-| `protocols/pipelining.py` | ~200 | No — generic pipeline with backpressure |
+| `protocols/runner.py` | ~600 | No — the driver with limits and pipelining (`Driver.Limits`); m7.7.3 replaced the `cbor2pure` frame splitting with `cbor_framing.py` |
+| `protocols/cbor_framing.py` | ~200 | **Mild leak** — Ouroboros messages are one CBOR item each, so framing is CBOR-aware |
+| `protocols/limits.py` | ~150 | No — `Ouroboros.Network.Protocol.Limits` |
+| ~~`protocols/pipelining.py`~~ | ~~200~~ | Removed in m7.7.3 (no framing, no limits; replaced by `ProtocolRunner.send_pipelined`/`collect`) |
 | ~~`protocols/peer.py`~~ | ~~50~~ | Removed in M6.2 (dead code) |
 | `multiplexer/bearer.py` | ~100 | No — generic TCP bearer |
 | `multiplexer/mux.py` | ~350 | No — generic multiplexer |

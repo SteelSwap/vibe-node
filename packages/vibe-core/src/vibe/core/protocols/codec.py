@@ -47,6 +47,13 @@ class Codec(Protocol):
 
     Implementations should raise CodecError on failure rather than
     letting lower-level exceptions propagate.
+
+    A codec may also have a ``prefix_check(token)`` method (not part of this
+    structural type, so existing codecs still match it): its Haskell
+    decoder for a message awaited in ``token``, in the head-by-head form of
+    :mod:`vibe.core.protocols.cbor_prefix`. The runner then fails a wrong
+    token as soon as it arrives, as Haskell's incremental ``cborg`` decoder
+    does, instead of when the item ends.
     """
 
     def encode(self, message: Message) -> bytes:

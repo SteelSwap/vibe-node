@@ -130,7 +130,7 @@ FastMCP server with 6 read-only tools:
 | Issue | Cause | Fix |
 |-------|-------|-----|
 | ParadeDB `latest` pulls PG18 | Breaking volume mount paths | Pinned to `latest-pg17` |
-| Ollama GPU not available in Docker on Mac | Docker Desktop runs Linux VM | Accepted CPU-only |
+| Ollama GPU not portable in containers | GPU passthrough differs by platform | Accepted CPU-only |
 | Mithril download path mismatch | `/data/db/db/` vs `/data/db` | Download to `/data` |
 | PaddleOCR Python 3.14 incompatible | No 3.14 wheels | Docker sidecar with 3.13 |
 | pandoc HTML math wrappers | Default wraps in `<span>` | `--katex`, `--to=markdown-raw_html` |

@@ -29,13 +29,10 @@ Every codec is driven by one table, :data:`ERA_PPARAMS`, the port of
 (``KeyValuePairs``, Core/PParams.hs:763-773) and the order of the
 ``PParamsUpdate`` map (Core/PParams.hs:250-262).
 
-``CostModels`` (S5's type, ``vibe.cardano.ledger.core.plutus.cost_models``)
-is carried here only through its raw ``Map Word8 [Int64]`` codec, which is
-what Conway decodes (``decodeCostModelsLenientLazy`` from protocol version 9,
-vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Plutus/CostModels.hs:383-389).
-Cost-model *evaluation* (the ``EvaluationContext``) is S5's (m7.5.8); the
-``CostModel`` values built here carry none, like Haskell's lazily built ones
-before first use.
+``CostModels`` and its codecs (CBOR, JSON, ``updateCostModels``) are S5's
+(m7.5.8, ``vibe.cardano.ledger.core.plutus.cost_models``,
+vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Plutus/CostModels.hs);
+this module only calls them.
 """
 
 from __future__ import annotations
@@ -45,19 +42,27 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields, replace
 from typing import Any, ClassVar, NamedTuple, Self
 
+from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.ledger.core.base_types import (
     EpochInterval,
     NonNegativeInterval,
     ProtVer,
     UnitInterval,
     _aeson,
-    _cbor,
+    _Encoder,
     _full,
+    _serialize,
 )
 from vibe.cardano.ledger.core.coin import CoinPerByte, CompactCoin
-from vibe.cardano.ledger.core.plutus.cost_models import CostModel, CostModels
+from vibe.cardano.ledger.core.plutus.cost_models import (
+    CostModels,
+    CostModelsUpdate,
+    cost_models_to_json,
+    decode_cost_models,
+    parse_cost_models,
+    update_cost_models,
+)
 from vibe.cardano.ledger.core.plutus.ex_units import ExUnits, OrdExUnits, Prices
-from vibe.cardano.ledger.core.plutus.language import Language, language_to_text, mk_language_enum
 
 __haskell_api__ = "Cardano.Ledger.Conway.PParams"
 
@@ -80,21 +85,8 @@ __all__ = [
     "pp_u_well_formed",
 ]
 
-_Reader = Any
-_WORD8_MAX = 2**8 - 1
-_INT64_MIN = -(2**63)
-_INT64_MAX = 2**63 - 1
-
 #: ``eraProtVerLow @ConwayEra``: the protocol version of ``emptyConwayPParams``.
 _CONWAY_PROT_VER_LOW = 9
-
-#: ``lengthThreshold`` of the variable-length list and map encoders
-#: (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/Encoder.hs:456-468).
-_LENGTH_THRESHOLD = 23
-
-
-def _decode_error(msg: str) -> Exception:
-    return _cbor().CborDecodeError(msg)
 
 
 # ---------------------------------------------------------------------------
@@ -155,15 +147,14 @@ _SEC, _NOSPO = StakePoolGroup.SecurityGroup, StakePoolGroup.NoStakePoolGroup
 # ---------------------------------------------------------------------------
 
 
-def _decode_record(r: _Reader, name: str, arity: int, body: Callable[[], Any]) -> Any:
+def _decode_record(d: Decoder, name: str, arity: int, body: Callable[[Decoder], Any]) -> Any:
     """``decodeRecordNamed name (const arity)``: definite ``arity`` or indefinite + break.
 
     vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Decoder.hs:644-698.
     """
-    n = r.decode_list_len_or_indef()
-    out = body()
-    r.end_list_like(name, n, arity)
-    return out
+    from vibe.cardano.binary.decoder import decode_record_named
+
+    return decode_record_named(d, name, lambda _x: arity, body)
 
 
 class _Thresholds:
@@ -176,21 +167,27 @@ class _Thresholds:
     def _values(self) -> list[UnitInterval]:
         return [getattr(self, f.name) for f in fields(self)]  # type: ignore[arg-type]
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``encCBOR``: ``encodeListLen n``, then each field in record order."""
         vals = self._values()
-        return _cbor().enc_list_len(len(vals)) + b"".join(v.to_cbor() for v in vals)
+        e.encode_list_len(len(vals))
+        for v in vals:
+            v.enc_cbor(e)
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor`."""
+        return _serialize(self.enc_cbor, _CONWAY_PROT_VER_LOW)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``decodeRecordNamed`` of the fields in record order."""
         n = len(cls._JSON_KEYS)
         return _decode_record(
-            r, cls.__name__, n, lambda: cls(*[UnitInterval.decode(r) for _ in range(n)])
+            d, cls.__name__, n, lambda d: cls(*[UnitInterval.decode(d) for _ in range(n)])
         )
 
     def to_json(self) -> dict[str, object]:
@@ -269,150 +266,27 @@ class DRepVotingThresholds(_Thresholds):
 
 
 # ---------------------------------------------------------------------------
-# CostModels: the raw Map Word8 [Int64] codec (CostModels.hs, cited as such)
+# CostModels: S5's codec (vibe.cardano.ledger.core.plutus.cost_models)
 # ---------------------------------------------------------------------------
 
 
-def _flatten_cost_models(cms: CostModels) -> dict[int, tuple[int, ...]]:
-    """``flattenCostModels``: valid and unknown models as one ``Word8 -> [Int64]`` map (CostModels.hs:524-529)."""
-    out = {int(k): tuple(v) for k, v in cms.unknown.items()}
-    for lang, cm in cms.valid.items():
-        out[int(lang)] = tuple(cm.params)
-    return out
+def _encode_cost_models(e: _Encoder, cms: CostModels) -> None:
+    """``encCBOR = encCBOR . flattenCostModels`` (CostModels.hs:548-549), S5's encoder."""
+    cms.enc_cbor(e)
 
 
-def _cost_models_lenient_lazy(raw: Mapping[int, tuple[int, ...]]) -> CostModels:
-    """``mkCostModelsLenientLazy`` (CostModels.hs:511-518): known languages valid, others unknown.
-
-    ``mkCostModelLazy`` defers the evaluation context, which S5 (m7.5.8)
-    builds; here a ``CostModel`` is ``(language, params)`` with none.
-    """
-    valid: dict[Language, CostModel] = {}
-    unknown: dict[int, tuple[int, ...]] = {}
-    for k, v in raw.items():
-        lang = mk_language_enum(k)
-        if lang is None:
-            unknown[k] = tuple(v)
-        else:
-            valid[lang] = CostModel(lang, tuple(v))
-    return CostModels(valid=valid, unknown=unknown)
-
-
-def _update_cost_models(old: CostModels, new: CostModels) -> CostModels:
-    """``updateCostModels old (CostModelsUpdate new)`` (CostModels.hs:473-485).
-
-    Valid models of ``new`` replace those of ``old`` language by language;
-    unknown ones are unioned (``new`` wins), then any unknown entry whose index
-    now has a valid model is dropped.
-    """
-    valid = {**old.valid, **new.valid}
-    unknown = {**old.unknown, **new.unknown}
-    for lang in valid:
-        unknown.pop(int(lang), None)
-    return CostModels(valid=valid, unknown=unknown)
-
-
-def _encode_int64_list(xs: tuple[int, ...]) -> bytes:
-    """``encCBOR :: [Int64]`` = ``encodeList``: definite up to 23 elements, else indefinite.
-
-    vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/Encoder.hs:499-508.
-    """
-    c = _cbor()
-    body = b"".join(c.enc_integer(x) for x in xs)
-    if len(xs) <= _LENGTH_THRESHOLD:
-        return c.enc_list_len(len(xs)) + body
-    return c.enc_list_len_indef() + body + c.enc_break()
-
-
-def _encode_cost_models(cms: CostModels) -> bytes:
-    """``encCBOR = encCBOR . flattenCostModels`` (CostModels.hs:548-549).
-
-    ``encodeMap`` (Encoder.hs:397-408): keys ascending; definite up to 23
-    entries, else indefinite.
-    """
-    c = _cbor()
-    flat = _flatten_cost_models(cms)
-    body = b"".join(c.enc_uint(k) + _encode_int64_list(flat[k]) for k in sorted(flat))
-    if len(flat) <= _LENGTH_THRESHOLD:
-        return c.enc_map_len(len(flat)) + body
-    return c.enc_map_len_indef() + body + c.enc_break()
-
-
-def _decode_int64_list(r: _Reader) -> tuple[int, ...]:
-    """``decCBOR :: [Int64]`` = ``decodeList decodeInt64``: definite or indefinite (Decoder.hs:537-543)."""
-    n = r.decode_list_len_or_indef()
-    out: list[int] = []
-    if n is None:
-        while not r.decode_break_or():
-            out.append(r.decode_int64())
-    else:
-        for _ in range(n):
-            out.append(r.decode_int64())
-    return tuple(out)
-
-
-def _decode_cost_models(r: _Reader) -> CostModels:
+def _decode_cost_models(d: Decoder) -> CostModels:
     """``decCBOR :: CostModels`` = ``decodeCostModels`` (CostModels.hs:383-389).
 
-    From protocol version 9 (all of Conway) this is
-    ``decodeCostModelsLenientLazy``: ``decCBOR :: Map Word8 [Int64]``
-    (``decodeMapLikeEnforceNoDuplicates``: definite or indefinite, a repeated
-    key fails; Decoder.hs:800-846, 1033-1053), then
-    :func:`_cost_models_lenient_lazy`. The pre-9 ``decodeCostModelsFailing``
-    checks parameter counts against the evaluator and belongs to S5 (m7.5.8).
+    S5's :func:`~vibe.cardano.ledger.core.plutus.cost_models.decode_cost_models`
+    at the decoder's version: lenient from version 9
+    (``decodeCostModelsLenientLazy``), ``decodeCostModelsFailing`` before.
     """
-    if r.version < 9:
-        raise NotImplementedError("decodeCostModelsFailing (PV < 9) belongs to m7.5.8")
-    n = r.decode_map_len_or_indef()
-    entries: list[tuple[int, tuple[int, ...]]] = []
-
-    def entry() -> None:
-        k = r.decode_word(_WORD8_MAX)
-        entries.append((k, _decode_int64_list(r)))
-
-    if n is None:
-        while not r.decode_break_or():
-            entry()
-    else:
-        for _ in range(n):
-            entry()
-    raw = dict(entries)
-    if len(raw) != len(entries):
-        raise _decode_error(
-            f"Final number of elements: {len(raw)} does not match the total count "
-            f"that was decoded: {len(entries)}"
-        )
-    return _cost_models_lenient_lazy(raw)
-
-
-def _cost_models_to_json(cms: CostModels) -> dict[str, object]:
-    """``toJSON :: CostModels`` (CostModels.hs:557-564).
-
-    Valid models keyed by language name, plus ``"Unknown"`` (keys are
-    ``show`` of the ``Word8``) when there are unknown ones. Both are ``Map
-    Text`` values, so the keys come out sorted.
-    """
-    out: dict[str, object] = {
-        language_to_text(lang): list(cm.params) for lang, cm in cms.valid.items()
-    }
-    if cms.unknown:
-        unk = {str(k): list(v) for k, v in cms.unknown.items()}
-        out["Unknown"] = dict(sorted(unk.items()))
-    return dict(sorted(out.items()))
+    return decode_cost_models(d)
 
 
 def _cost_models_from_json(v: object) -> CostModels:
-    """``parseJSON :: CostModels`` = ``parseCostModels True []`` (CostModels.hs:204-237).
-
-    The parser is :func:`vibe.cardano.ledger.core.plutus.cost_models.parse_cost_models`:
-    each non-native language present by name is an array of ``Int64``
-    (``parseCostModelAsArray``) or an object of named parameters
-    (``parseCostModelAsMap``); ``"Unknown"`` is a ``Word8``-keyed map run
-    through ``mkCostModelsLenient``; the two are combined with
-    ``updateCostModels``.
-    """
-    from vibe.cardano.ledger.core.plutus.cost_models import parse_cost_models
-
+    """``parseJSON :: CostModels`` = ``parseCostModels True []`` (CostModels.hs:204-237)."""
     return parse_cost_models(True, (), v)
 
 
@@ -422,8 +296,8 @@ def _cost_models_from_json(v: object) -> CostModels:
 
 
 class _Codec(NamedTuple):
-    enc: Callable[[Any], bytes]
-    dec: Callable[[_Reader], Any]
+    enc: Callable[[_Encoder, Any], None]
+    dec: Callable[[Decoder], Any]
     to_json: Callable[[Any], Any]
     from_json: Callable[[Any], Any]
 
@@ -431,9 +305,10 @@ class _Codec(NamedTuple):
 def _word(bits: int) -> _Codec:
     """``Word16``/``Word32``: ``encodeWordN`` / ``decodeWordN``; JSON ``parseBoundedIntegral``."""
     hi = 2**bits - 1
+    enc_name, dec_name = f"encode_word{bits}", f"decode_word{bits}"
     return _Codec(
-        enc=lambda v: _cbor().enc_uint(v),
-        dec=lambda r: r.decode_word(hi),
+        enc=lambda e, v: getattr(e, enc_name)(v),
+        dec=lambda d: getattr(d, dec_name)(),
         to_json=lambda v: v,
         from_json=lambda v: _aeson().parse_bounded_integral(v, 0, hi, f"Word{bits}"),
     )
@@ -441,7 +316,7 @@ def _word(bits: int) -> _Codec:
 
 def _typed(cls: Any) -> _Codec:
     return _Codec(
-        enc=lambda v: v.to_cbor(),
+        enc=lambda e, v: v.enc_cbor(e),
         dec=cls.decode,
         to_json=lambda v: v.to_json(),
         from_json=cls.from_json,
@@ -451,7 +326,7 @@ def _typed(cls: Any) -> _Codec:
 _COST_MODELS = _Codec(
     enc=_encode_cost_models,
     dec=_decode_cost_models,
-    to_json=_cost_models_to_json,
+    to_json=cost_models_to_json,
     from_json=_cost_models_from_json,
 )
 
@@ -634,26 +509,29 @@ class ConwayPParams:
             cpp_min_fee_ref_script_cost_per_byte=nn0,
         )
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``encCBOR``: ``encodeListLen 31``, then each ``eraPParams`` field (Core/PParams.hs:204-209)."""
-        c = _cbor()
-        return c.enc_list_len(len(ERA_PPARAMS)) + b"".join(
-            p.codec.enc(getattr(self, p.attr)) for p in ERA_PPARAMS
-        )
+        e.encode_list_len(len(ERA_PPARAMS))
+        for p in ERA_PPARAMS:
+            p.codec.enc(e, getattr(self, p.attr))
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor` at ``eraProtVerLow`` (the bytes are the same at 9-11)."""
+        return _serialize(self.enc_cbor, _CONWAY_PROT_VER_LOW)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
         """``decCBOR`` over the whole input at major protocol version ``version``."""
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``decodeRecordNamed "PParams ConwayEra" (const 31)``, fields in order (Core/PParams.hs:211-219)."""
         return _decode_record(
-            r,
+            d,
             "PParams ConwayEra",
             len(ERA_PPARAMS),
-            lambda: cls(**{p.attr: p.codec.dec(r) for p in ERA_PPARAMS}),
+            lambda d: cls(**{p.attr: p.codec.dec(d) for p in ERA_PPARAMS}),
         )
 
     def to_json(self) -> dict[str, object]:
@@ -684,7 +562,7 @@ class ConwayPParams:
             if new is None:
                 continue
             if p.attr == "cpp_cost_models":
-                new = _update_cost_models(self.cpp_cost_models, new)
+                new = update_cost_models(self.cpp_cost_models, CostModelsUpdate(new))
             changes[p.attr] = new
         return replace(self, **changes)
 
@@ -739,26 +617,28 @@ class PParamsUpdate:
         """``ppu == emptyPParamsUpdate``: no field set."""
         return all(getattr(self, f.name) is None for f in fields(self))
 
-    def to_cbor(self) -> bytes:
+    def enc_cbor(self, e: _Encoder) -> None:
         """``encCBOR`` (Core/PParams.hs:250-262): ``encodeMapLen n``, then ``tag ↦ value`` per set field.
 
         Entries follow ``eraPParams`` order (ascending tags); the map length is
         always definite.
         """
-        c = _cbor()
-        entries = [
-            c.enc_uint(p.tag) + p.codec.enc(getattr(self, p.attr))
-            for p in _UPDATABLE
-            if getattr(self, p.attr) is not None
-        ]
-        return c.enc_map_len(len(entries)) + b"".join(entries)
+        entries = [p for p in _UPDATABLE if getattr(self, p.attr) is not None]
+        e.encode_map_len(len(entries))
+        for p in entries:
+            e.encode_word(p.tag)  # type: ignore[arg-type]
+            p.codec.enc(e, getattr(self, p.attr))
+
+    def to_cbor(self) -> bytes:
+        """``serialize'`` of :meth:`enc_cbor` at ``eraProtVerLow`` (the bytes are the same at 9-11)."""
+        return _serialize(self.enc_cbor, _CONWAY_PROT_VER_LOW)
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        return _full(data, version, cls.decode)
+        return _full(data, version, cls.decode, cls.__name__)
 
     @classmethod
-    def decode(cls, r: _Reader) -> Self:
+    def decode(cls, d: Decoder) -> Self:
         """``decCBOR`` (Core/PParams.hs:264-300): ``SparseKeyed`` over the update tags.
 
         A definite or indefinite map (``decodeSparse``,
@@ -771,24 +651,22 @@ class PParamsUpdate:
         (Decoding/Decoder.hs:1219-1278), which accepts and rejects the same
         inputs; Conway decodes at 9-11 only (``ProtVerHigh ConwayEra = 11``).
         """
-        n = r.decode_map_len_or_indef()
+        n = d.decode_map_len_or_indef()
         seen: set[int] = set()
         vals: dict[str, Any] = {}
 
         def field() -> None:
-            tag = r.decode_word()
+            tag = d.decode_word()
             if tag in seen:
-                raise _decode_error(
-                    f"Duplicate key: {tag} while decoding type PParamsUpdate ConwayEra"
-                )
+                d.fail(f"Duplicate key: {tag} while decoding type PParamsUpdate ConwayEra")
             p = _BY_TAG.get(tag)
             if p is None:
-                raise _decode_error(f"Invalid field: {tag}")
+                d.fail(f"Invalid field: {tag}")
             seen.add(tag)
-            vals[p.attr] = p.codec.dec(r)
+            vals[p.attr] = p.codec.dec(d)
 
         if n is None:
-            while not r.decode_break_or():
+            while not d.decode_break_or():
                 field()
         else:
             for _ in range(n):

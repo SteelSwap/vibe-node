@@ -529,8 +529,8 @@ Each gap must be matched to Haskell behavior exactly.
 **Era:** all
 **Spec says:** nothing.
 **Haskell does:** when the `clean` marker is missing at start-up, the ChainDB opens with `ValidateAllChunks` (every chunk and index file checked, truncated at the first invalid block) and `ValidateAll` (every VolatileDB block checked).
-**Delta:** the run shell computes the same policies (`run.ChainDbArgs.ensure_validate_all`) and hands them to `_legacy_open_chain_db_and_ledger`, but the pre-port ImmutableDB and VolatileDB the node still runs (`storage/immutable.py`, `storage/volatile.py`) have no open-time validation and only log them. The Haskell-format ImmutableDB (`storage/immutable_db`) validates on open as the policy says (`ImmutableDbArgs.validation_policy`, the same `ValidationPolicy` type), and the node switches to it in M7.2.7; the VolatileDB port (M7.2.5, M7.2.6) reads its policy the same way.
-**Implications:** until the node runs the ports, a `kill -9` during a write can leave a torn chunk or volatile block that the next start does not detect. The marker protocol itself (`protocolMagicId`, `lock`, `clean`, `TraceLastShutdownUnclean`) already matches Haskell.
+**Delta:** the run shell computes the same policies (`run.ChainDbArgs.ensure_validate_all`) and hands them to `_legacy_open_chain_db_and_ledger`, which only logs them. The ImmutableDB the node runs is still the pre-port `storage/immutable.py`, which has no open-time validation; the Haskell-format ImmutableDB (`storage/immutable_db`) validates on open as the policy says (`ImmutableDbArgs.validation_policy`, the same `ValidationPolicy` type), and the node switches to it in M7.2.7. The VolatileDB the node runs is the Haskell-format port (`storage/volatile_db`, opened by `node/run.py` `_open_volatile_db`), always with `NoValidation`: its `ValidateAll` check fails closed until M7.3.8 (entry below), so applying the policy would stop every start after an unclean shutdown.
+**Implications:** a `kill -9` during a chunk write can leave a torn chunk that the next start does not detect. The VolatileDB parses every file on every open under either policy, so a torn or undecodable volatile block is truncated as in Haskell; only the KES-signature and body-hash check of `ValidateAll` is missing. The marker protocol itself (`protocolMagicId`, `lock`, `clean`, `TraceLastShutdownUnclean`) already matches Haskell.
 **Discovered during:** M7.2.8 node checked DB (VNODE-493)
 
 ## Storage — `ExitReason` classifies only the contract storage errors
@@ -542,6 +542,50 @@ Each gap must be matched to Haskell behavior exactly.
 **Delta:** `vibe.cardano.node.exit.to_exit_reason` is the same function over the storage contract classes (`FsError`, `ImmutableDBError`, `VolatileDBError`, `ChainDbFailure`). The pre-port stores raise plain Python exceptions (`OSError`, `ValueError`, `struct.error`), which it classifies as `Other`, as Haskell would classify an unknown exception.
 **Implications:** with the legacy stores, a crash caused by a corrupt file writes `clean`, so the next start skips the full validation that Haskell would run. That validation does not exist for the legacy stores anyway (entry above); the ports raise the contract classes.
 **Discovered during:** M7.2.8 node checked DB (VNODE-493)
+
+## Storage — the ChainDB's VRF tiebreak value is the legacy header decoder's `vrf_output`
+
+**Spec reference:** Ouroboros Praos chain selection (lower VRF output wins a tie); Haskell: `tiebreakerView` (`vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Protocol.hs:32-41`), `pTieBreakVRFValue` (`.../Shelley/Protocol/TPraos.hs:139`, `.../Shelley/Protocol/Praos.hs:142`), `comparePraos` (`vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:125-168`).
+**Era:** Shelley and later
+**Spec says:** of two chains of equal length, the one whose tip has the lower VRF output is preferred.
+**Haskell does:** the tiebreaker view is a function of the header: `PraosTiebreakerView` with the slot, issuer, issue number and `pTieBreakVRFValue`, which is the leader VRF output (`bheaderL`) under TPraos (Shelley to Alonzo) and the single VRF result (`hbVrfRes`) under Praos (Babbage, Conway). `comparePraos` compares the VRF outputs, restricted by slot distance from Conway on (`shelleyVRFTiebreakerFlavor`), and breaks a tie of the same issuer and slot by issue number.
+**Delta:** `ChainDB` reads the VRF output from the block's stored header too (`chaindb.header_vrf_output` over `GetNestedCtxt` and `GetRawHeader`), so a block restored from the VolatileDB after a restart carries the same value as before it. The value is the legacy header decoder's `vrf_output`: Babbage and Conway `vrf_result[0]`, which is Haskell's; Shelley to Alonzo `nonce_vrf[0]`, where Haskell uses the leader VRF. The comparison is the raw output bytes (lower wins, equal keeps the tip), without the issuer and issue-number rule or the Conway slot restriction. A test checks the value against the old stored one on all 1,666 Alonzo and Conway fixture blocks after a reload (`tests/storage/test_chaindb_volatile_cutover.py`).
+**Implications:** on preview and mainnet today (Conway) the value is Haskell's; a tie between Shelley-to-Alonzo blocks, and the issue-number and slot-distance rules, can still pick a different tip. M7.3.5 replaces the value with `PraosTiebreakerView`, and the chain selection module M7.6.6 ports `comparePraos`.
+**Status:** temporary; removed by M7.3.5 and M7.6.6.
+**Discovered during:** M7.2.6 (VNODE-470), VolatileDB cutover
+
+## Storage — a pre-cutover `volatile/` is ignored and the Praos nonce cache is not part of the ChainDB
+
+**Spec reference:** none. Haskell: `mkOpenState` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/VolatileDB/Impl/State.hs:303-343`), `initialChainSelection` (`.../Storage/ChainDB/Impl/ChainSel.hs:130-180`), `chainSelSync` (`.../ChainSel.hs:450-457`), LedgerDB `initialize` and `replayStartingWith` (`.../Storage/LedgerDB/API.hs:532-550`, `:664-678`), `reupdateChainDepState` (`vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:505-516`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** the VolatileDB opens only `blocks-N.dat` files and traces any other name as `InvalidFileNames`; an empty VolatileDB starts the chain at the ImmutableDB tip anchor, which carries the tip's block number. The `ChainDepState` (the nonces) lives in the LedgerDB's ledger states and is rebuilt on start from a snapshot and the stored blocks, so it always matches the selected chain.
+**Delta:** a database written before M7.2.6 has one `<hash>.block` file per volatile block. The node does the same as Haskell with them: they are traced, logged once as a warning, and never read or deleted; the chain starts at the ImmutableDB tip, with the block number from the tip block's header (`node/run.py` `_restore_selected_chain`), and the newer blocks are fetched again. The nonces live in `praos_state.cache.json`, which the ChainDB writes after each adoption, after the block's `put_block` (so never ahead of the blocks on disk, unlike the buffered pre-port store), to a temporary file renamed into place. The cache names no block, so the boot matches its `lab_nonce` (the last applied block's predecessor) against the restored chain (`node/run.py` `_reconcile_praos_cache`): kept at the tip; caught up from the VolatileDB when it matches an earlier block (a kill between the write and the cache write); otherwise renamed to `.stale` so the Mithril bootstrap rebuilds the nonce from the ImmutableDB, or kept with an error when no Mithril snapshot is configured.
+**Implications:** on a pre-cutover database the cache describes the old tip, ahead of the ImmutableDB tip, and is set aside. A predecessor names a block only up to its siblings: a cache written at a sibling of a block on the restored chain (a fork that the restart, which breaks equal-length ties by slot and hash, selects differently) is taken for that block. A node with no Mithril snapshot has nothing to rebuild a mismatched cache from. The cache is the legacy `consensus.praos_state.PraosState`, the state the live ChainDB path applies blocks to, so the catch-up computes what an uninterrupted run would have; it stays the legacy PraosState until the S3a post-C2 wiring module moves the ChainDB to `consensus.protocol.praos.PraosState` (see M7.3.3 remaining). All of this goes away when LedgerDB V2 (M7.6.x) keeps the nonces with the ledger states and the cache is removed.
+**Status:** temporary; removed by the LedgerDB V2 port (M7.6.x).
+**Discovered during:** M7.2.6 (VNODE-470), VolatileDB cutover
+
+## Storage — the pre-M7.6 ChainDB copies to the ImmutableDB inline and stores no Byron block
+
+**Spec reference:** none. Haskell: `copyToImmutableDB` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Background.hs:171-205`), `garbageCollectBlocks` (`.../Background.hs:453-460`), `cdbsGcDelay` (`.../ChainDB/Impl/Args.hs:76`, 60 s at `:130`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** a background thread copies the oldest blocks of the selected chain (`cdbChain`) to the ImmutableDB, then schedules the VolatileDB garbage collection `gcDelay` (60 s) later. The HFC disk codec stores Byron blocks too.
+**Delta:** since M7.2.6 `chaindb.py` copies the selected chain's oldest blocks too, where it used to take any VolatileDB block with the next block number from whichever fork (part of finding CDB-04); the copy and the garbage collection still run inline after each block's chain selection, the collection at once, with no `gcDelay`. `ChainDB` decodes each block with the Shelley-based disk adapter (`cardano_disk.decode_cardano_disk_block`), which raises `NotImplementedError` for Byron, so a Byron block cannot be added; the block-fetch path rejects Byron headers before that (`serialization/block.py` `decode_block_header_from_array`).
+**Implications:** with no `gcDelay`, a block copied and collected at once is no longer in the VolatileDB for a reader that started before the copy (Haskell keeps it for 60 s). Syncing through the Byron era needs the Byron disk codec (M7.2.13 / M7.1.7). The background copy and the delay come with the ChainDB port (M7.6.7, which owns the rest of CDB-04).
+**Status:** temporary; removed by M7.6.7 and the Byron codec.
+**Discovered during:** M7.2.6 (VNODE-470), VolatileDB cutover
+
+## Storage — the ChainDB adoption trace is switched by an environment variable, not `TraceOptions`
+
+**Spec reference:** none. Haskell: `TraceAddBlockEvent` `AddedToCurrentChain` and `SwitchedToAFork` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Types.hs:945-962`), traced by `switchTo` (`.../ChainDB/Impl/ChainSel.hs:967-976`), rendered with `newtip` and the added `headers` and given severity `Notice` (`vendor/ouroboros-consensus/tracing/Ouroboros/Consensus/Tracing/ChainDB.hs:700-722`, `:913-922`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** every change of the selected chain is traced at `Notice`, which the node's default trace configuration prints, and the configuration file's `TraceOptions` can change its severity or silence it (`ChainDB.AddBlockEvent.AddedToCurrentChain`).
+**Delta:** `chaindb.py` builds the same two events (`AddedToCurrentChain`, `SwitchedToAFork`: the new tip, the blocks added, oldest first, their predecessor and, for a fork, the rollback and intersection) and hands them to the ChainDB's `add_block_tracer`. The node passes a tracer only with `VIBE_TRACE_ADD_BLOCK=1`, which logs one `TraceAddBlockEvent.<kind> {json}` line per event at INFO on the `vibe.cardano.storage.chaindb.trace` logger; vibe-node does not read `TraceOptions`. Without the variable the ChainDB keeps its own summary lines (`Chain extended, new tip`, at most one every 10 s during a sync).
+**Implications:** by default vibe-node prints fewer chain-extension lines than Haskell during a sync. The devnet kill-cycle harness (`infra/devnet/scripts/killcycle.sh`, M7.2.6) sets the variable on its `vibe-relay` service and reads the lines as the blocks vibe adopted. The tracing system port maps the events to `TraceOptions` namespaces.
+**Status:** temporary; removed by the tracing port.
+**Discovered during:** M7.2.6 (VNODE-470), devnet kill-cycle harness
 
 ## Storage — the running node still builds fork candidates with the pre-port ChainDB
 
@@ -572,7 +616,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** no observable difference is allowed: lookups, rollbacks and snapshot points match, acquisition errors are exactly `PointNotOnChain` / `PointTooOld`, acquired forkers never fail later, `tablesSize` is exact, range-read cursors follow `readRange`'s contract, LocalStateQuery returns the `TxOut` bytes Haskell returns, and the result is encoded in `Ord TxIn` order. Memory (criterion 6) is the reason for the store: Haskell `V2InMemory` keeps the whole UTxO resident, and a Python dict of the whole UTxO would cost about 200 to 250 bytes per entry, all resident, and lose. The [UTxO store benchmarks](../../development/benchmarks/utxo-store.md) found committed memory a wash between sqlite and a memory-mapped Arrow file, but a mapped file refills the process's RSS to the whole file between flushes at mainnet-like rates, while sqlite's resident memory stays at its page cache; sqlite also gives in-place updates and a crash-safe WAL we would otherwise write. The criterion-6 measure is the node container's cgroup v2 `memory.current`, page cache included, so sqlite's page cache, any `mmap_size` and the page cache of the store and snapshot files all count against vibe-node and must be sized and measured; the C2 memory gate measures the result against a Haskell `V2InMemory` node. A forker held after the anchor passes its state keeps, until it is released, the diff layers since its generation plus the pre-images of the rows changed since it, in RAM. That is the kind of cost a held Haskell InMemory handle has: its closure keeps its own `Data.Map` alive (`newInMemoryLedgerTablesHandle`, `V2/InMemory.hs:90-103`; `close` frees nothing, :94), and each newer map, built by `applyDiff` (:131-152), shares only the untouched nodes. A held sqlite read transaction would instead have grown the WAL (charged to cgroup `memory.current` through the page cache) and stalled the writer's `wal_checkpoint(TRUNCATE)` in the busy handler for up to the busy timeout, so the seam rules it out. The costs: lookups are slower than Haskell's in-heap `Map` and than a mapped file (on a 1M-entry table, warm: about 9 µs for one key and 0.8 ms for a block's 300 inputs, through a pin or not; [measurements](../../development/data-architecture.md#sqlite-utxo-backend-measurements)), which shows in validation throughput, not in any verdict; a commit of a mainnet-sized block (300 spent, 600 created, `synchronous=FULL`) takes 3.7 ms p50 and 29 ms p99 on the development machine, about 1 ms of it the pre-image `SELECT` (sqlite's automatic WAL checkpoints are about half of the mean; the p99 varies widely from run to run); each ledger snapshot writes a full copy of the tables (what Haskell's default backend also writes); and the store takes somewhat more disk. Residual items: `Backend: V2LSM` in `config.json` is refused at start-up (`check_supported`), never run silently on sqlite; a `db/` written by an LSM node cannot be opened. On `main` the running node still uses the pre-M7 `storage/ledger.py` (lossy coin-only schema, read fully into RAM, `ledgerdb-snapshot-N.arrow` snapshots) until module 6.9. See [Data Architecture](../../development/data-architecture.md).
 
-**Status:** kept by decision (A1 and decision 1, A2, A7, C4). The V2 core is merged behind the contracts (module 6.3), and the sqlite UTxO backend on PR #200's `StateStore` is built and tested (M7.6.3). Still to come: VNODE-597's shared `PinRegistry` with the account maps' pre-images, paged `scan` and views on the registry; the layered table handle that puts the backend under the LedgerDB; and module 6.4's fresh load, which today replaces the store file without the `utxo` table.
+**Status:** kept by decision (A1 and decision 1, A2, A7, C4). The V2 core is merged behind the contracts (module 6.3a, VNODE-696), and the sqlite UTxO backend on PR #200's `StateStore` is built and tested (M7.6.3a); M7.6.3b (VNODE-697) verifies the core on `ExtLedgerState` with the era-boundary `TxOut` and `GetUTxOWhole` goldens and the k=2160 soak RSS gate. Still to come: VNODE-597's shared `PinRegistry` with the account maps' pre-images, paged `scan` and views on the registry; the layered table handle that puts the backend under the LedgerDB; and module 6.4's fresh load, which today replaces the store file without the `utxo` table.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21); module 6.3 design (LedgerDB handle style), 2026-12-22
 
@@ -594,7 +638,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Status:** kept by decision (A1, C4); landed in module 6.3.
 
-**Discovered during:** M7 rework, module 6.3 (m7.6.3, VNODE-528)
+**Discovered during:** M7 rework, module 6.3a (m7.6.3a, VNODE-696)
 
 ---
 
@@ -708,16 +752,75 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** 11.2.4 reads and writes snapshot encoding v1. 11.3 writes v2.
 
-**Delta:** the snapshot reader (module 6.4) reads v1 only and fails loudly on v2.
+**Delta:** the snapshot reader (module 6.4) reads v1 only and fails loudly on v2. The `state` codec it calls (m7.4.19, `vibe.cardano.consensus.shelley.snapshot_codec`) checks the envelope first, as 11.2.4's `decodeLBackwardsCompatible` does (`Snapshots.hs:461-512`), and raises `UnknownSnapshotEncodingVersion` with Haskell's `UnknownVersion <n>` text for any version but 1, before reading anything else.
 
 **Implications:** a Mithril snapshot taken by an 11.3 or later node cannot be restored; vibe-node would have to replay. The upgrade track must add v2 before the claim if the claim targets 11.3 or later.
 
-**Status:** kept by decision until the upgrade track.
+**Status:** kept by decision until the upgrade track. The typed refusal is tested (`packages/vibe-cardano/tests/ledger/test_mithril_nes.py`).
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
 ---
 
+## Storage — a ledger snapshot written before ledger-core 1.23 cannot be read by 11.2.4
+
+**Spec reference:** none (the ledger specs define the ledger state abstractly, with no on-disk form). Haskell: cardano-ledger-core `CHANGELOG.md:89-94` at 8af7a3a9 (`SnapShots` now holds `MarkSnapShot`, `SetSnapShot` with the Leios committee, and `GoSnapShot`: "The on-disk ledger state format changes and requires replay"); ouroboros-consensus 88ae3dbc `Storage/LedgerDB/Snapshots.hs:461-512` (encoding v1 has no version for the ledger layout inside it).
+
+**Era:** all (the layout of the current era's `NewEpochState`)
+
+**Spec says:** nothing.
+
+**Haskell does:** 11.2.4 reads a snapshot `state` file whose `NewEpochState` has the ledger-core 1.23 layout. A file written by an older node has the same envelope (`[1, ExtLedgerState]`) and fails inside the ledger state with a `DeserialiseFailure` (`InitFailureRead (ReadSnapshotFailed …)`), so the LedgerDB does not restore from it. Its `meta` can also lack `tablesCodecVersion`, which 11.2.4 requires.
+
+**Delta:** none in behaviour: vibe-node's codec (m7.4.19) reads the same layout and fails on the same byte. The local preview snapshot, written before cardano-node 10.7, is rejected by 11.2.4 and by vibe at byte 1026645 (`Number of bytes mismatch. Expected 32 number of bytes, but got 28`; m7.3.12's check, infra/ledger-oracle/README.md).
+
+**Implications:** the Mithril boot and the 4.19 acceptance on preview need a snapshot with the ledger-core 1.23 layout, written by an 11.2.4 node or by any node 11.2.4 can read (the preview snapshot used for 4.19 was written after cardano-node 10.7, and 11.2.4 loads it); a snapshot from an older node cannot seed vibe-node, exactly as it cannot seed 11.2.4. Nothing in the envelope says which layout the ledger state has, so this is detected only by the decode failing.
+
+**Status:** matches Haskell.
+
+**Discovered during:** M7.4.19 (VNODE-568)
+
+---
+
+## Storage — the UTxO table key is a big-endian `TxIn`, not the ledger's `MemPack TxIn`
+
+**Spec reference:** none (the ledger specs define `TxIn` abstractly; the CDDL `transaction_input` is `[txid, uint .size 2]`). Haskell: ouroboros-consensus-cardano 88ae3dbc `src/shelley/Ouroboros/Consensus/Shelley/Ledger/Ledger.hs:329-356` (`BigEndianTxIn`, `BigEndianTxIx`; `type instance TxIn (ShelleyBlock proto era) = BigEndianTxIn`), `src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Ledger.hs:65-101` (`CanonicalTxIn` wraps it); cardano-ledger 8af7a3a9 `libs/cardano-ledger-core/src/Cardano/Ledger/TxIn.hs:73-80` (the ledger's `MemPack TxIn`).
+
+**Era:** Shelley onwards (the LedgerDB UTxO table of any Shelley-based era)
+
+**Spec says:** nothing about the table's bytes.
+
+**Haskell does:** Haskell has two MemPack layouts for a `TxIn`. The ledger's packs the 32-byte `TxId` and then the `Word16` index in host (little-endian) order. Consensus keys its UTxO table with `BigEndianTxIn`, whose index goes through `byteSwap16`, so that the packed keys sort as `Ord TxIn` does (the Haskell comment says so and points at cardano-ledger#5336). Both the snapshot `tables` file and the on-disk backends use the consensus layout.
+
+**Delta:** none now. m7.4.19's table codec packs and unpacks `BigEndianTxIn`. Its first draft used the ledger's `pack_tx_in`/`unpack_tx_in`, which read index 1 as 256. The devnet snapshots only hold index 0, so their round trip passed. The preview snapshot's re-encode differed at byte 1,711,571, the first index above 0, and that found it.
+
+**Implications:** any code that writes or reads LedgerDB table keys (the V2 `tables` file, a future on-disk backend, the Mithril boot) must use the big-endian layout, not `tx_out.pack_tx_in`. `consensus.ledger.tables.iter_tables` already notes the sort-order trap. `test_tables_key_index_is_big_endian` pins the bytes, and the preview round trip checks a real file.
+
+**Status:** matches Haskell (m7.4.19).
+
+**Discovered during:** M7.4.19 (VNODE-568), the preview round trip
+
+---
+
+## Storage — the snapshot `state` codec reads the AnnTip, the PerasState and the default GovState as opaque terms
+
+**Spec reference:** none (the specs define no on-disk ledger snapshot). Haskell: ouroboros-consensus 88ae3dbc `ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs:684-750` (`defaultDecodeAnnTip`, `decodeAnnTipIsEBB`, `decodeHeaderState` with `decodeWithOrigin`), `Ouroboros/Consensus/Ledger/Peras.hs:90-101` (`decodePerasState`); cardano-ledger 8af7a3a9 `eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:341-356` (`DecShareCBOR (ConwayGovState era)`).
+
+**Era:** all (Conway for the GovState)
+
+**Spec says:** nothing.
+
+**Haskell does:** `readExtLedgerState` decodes every part of the `state` file with its typed decoder. A `WithOrigin AnnTip` that is not `[]` or `[x]`, an `AnnTip` of the wrong length, a `PerasState` that is not a 2-list, or a `GovState` that is not the 7-field `ConwayGovState` record fails the read (`ReadSnapshotFailed`), and the LedgerDB does not restore from that snapshot.
+
+**Delta:** until module 3.14 lands, m7.4.19's `vibe.cardano.consensus.shelley.snapshot_codec` keeps the `WithOrigin AnnTip` and the `PerasState` as their exact bytes. It accepts any well-formed CBOR term in those two places. By default the `GovState` is also one undecoded term (m7.4.4's `ledger_state_codec`). With `typed_gov=True` the Conway `GovState` is decoded with m7.4.3's types and refuses a malformed record as Haskell does. The re-encoding writes those bytes back unchanged. Also, a typed `GovState` failure reports its offset within the `GovState` term, not within the file.
+
+**Implications:** a `state` file that is malformed in exactly those positions decodes here and fails in 11.2.4. Haskell writes only well-formed files, so such a file comes only from damage on disk or a hand-made snapshot, and the codec is not on the live accept/reject path. Module 3.14's typed `HeaderState` and `PerasState` decoders replace the strip. The typed `GovState` becomes the default once its stub leaves (m7.1.4, m7.1.0b, m7.1.9) land. `test_a_malformed_ann_tip_is_refused` and `test_a_malformed_peras_state_is_refused` are strict xfails registered in `tests/conformance/divergences/ledger-state.toml` (owner m7.3.14), and `test_typed_gov_refuses_a_malformed_gov_state` pins the typed refusal.
+
+**Status:** open until 3.14 (AnnTip, PerasState) and the typed-gov default.
+
+**Discovered during:** M7.4.19 (VNODE-568), adversarial review
+
+---
 
 ## Storage — the clean-shutdown marker is written after the ChainDB closes
 
@@ -784,7 +887,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Delta:** `verify_block_integrity` belongs to consensus module M7.3.8 and is still a stub. `cardano_codec.cardano_check_integrity` raises `NotImplementedError` instead of accepting blocks it cannot check, so opening with `ValidateAll` or reading `GET_VERIFIED_BLOCK` stops with that error. The parser's `ValidateAll` path itself is ported and tested with a test integrity predicate.
 
-**Implications:** the VolatileDB is not yet wired into the node (that is M7.2.6), so nothing runs `ValidateAll` on it today. Failing closed means a missing check can never silently keep a corrupt block.
+**Implications:** the node opens its VolatileDB with `NoValidation` and logs the `ValidateAll` policy after an unclean shutdown instead of applying it (`node/run.py` `_open_volatile_db`), so the check is skipped where Haskell runs it; torn and undecodable blocks are still truncated on every open. Failing closed means a missing check can never silently keep a corrupt block.
 
 **Status:** temporary; removed by M7.3.8.
 
@@ -809,3 +912,43 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept, documented here.
 
 **Discovered during:** M7.6.2 (VNODE-520), fragment diff and paths
+
+---
+
+## Storage — ChainDB iterators: one shared `IteratorEnv` with a lock instead of `StrictTVar`s, and no `ResourceRegistry`
+
+**Spec reference:** none. Haskell: `vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Iterator.hs:192-839` (`stream`, `IteratorEnv`, `fromChainDbEnv`, `newIterator`, `computePathVolatileDB`, `implIteratorClose`, `IteratorState`, `implIteratorNext`, `closeAllIterators`), `.../ChainDB/Impl/Types.hs:436-447, 1090-1122` (`IteratorKey`, `TraceIteratorEvent`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** `IteratorEnv` is a record of the two DBs, two `StrictTVar`s shared with the `ChainDbEnv` (`cdbIterators`, the closers of the open iterators by `IteratorKey`; `cdbNextIteratorKey`) and a tracer; `fromChainDbEnv` builds a new record around the same `TVar`s on every call, and `getItEnv` is a continuation that throws `ClosedDBError` once the ChainDB is closed. Each iterator keeps its `IteratorState` in a `StrictTVar`. `ImmutableDB.stream` takes the caller's `ResourceRegistry`, which closes the iterator's handles if the caller dies. `newIterator` runs in `ExceptT (UnknownRange blk)`; the `InImmutableDBEnd` constructor holding an upper bound is called `StreamTo`, like the bound's type.
+
+**Delta:** `vibe.cardano.storage.chain_db.iterator_impl.IteratorEnv` holds the map and the next key itself and carries a `threading.Lock` for the `atomically` sections over them, so plan module 6.7 builds one environment when the ChainDB opens and shares it instead of rebuilding it; `get_it_env` is a function that returns it (or raises). An iterator's state is an attribute holding an immutable state value, written whole. The `registry` argument is accepted and unused, because the M7.2 ImmutableDB `stream` takes none (its iterators release their handle when closed, exhausted or garbage-collected; see the entry "API shape of the Python storage contracts"). `UnknownRange` is a returned value (`MissingBlock | ForkTooOld`), not an `ExceptT` error. `close_all_iterators` takes the `IteratorEnv`, not the `ChainDbEnv`. The `StreamTo` end constructor is `StreamToBound`. The ImmutableDB and VolatileDB calls are synchronous, so `iterator_next` reads in the coroutine that calls it. The implementation is `chain_db/iterator_impl.py`, not `chain_db/impl/`, so it never clashes with 6.7's `chain_db/impl.py`.
+
+**Implications:** none observable in what a stream yields: the same plan for each range, the same `UnknownRange`, the same switches between the DBs and the same trace events, checked on Haskell's eight iterator unit cases over the real DBs and on Haskell-written preview blocks (`packages/vibe-cardano/tests/storage/chain_db/test_iterator.py`). As in Haskell, a `next` racing a `close` of the same iterator is not serialised. A coroutine that reads a block blocks its event loop for the read; whether 6.7 moves reads to a thread is its call. The copy and garbage-collection branches (`InImmutableDBRetry`, `IteratorBlockGCed`) have no Haskell unit case: their tests take their expected results from the code and comments of `Impl/Iterator.hs`, and the ChainDB model traces that would check them against Haskell are deferred with the follower half.
+
+**Status:** kept, documented here. Checking the copy and garbage-collection branches against Haskell's ChainDB model traces is M7.6.5c (VNODE-676).
+
+**Discovered during:** M7.6.5a (VNODE-652), ChainDB iterator port
+
+---
+
+## Storage — ChainDB followers: one shared `FollowerEnv` with a lock instead of `StrictTVar`s, no `ResourceRegistry`, and Peras-free model traces
+
+**Spec reference:** none. Haskell: `vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Follower.hs:58-576` (`getFollower`, `newFollower`, `makeNewFollower`, `close`, `closeFollowerState`, `instructionHelper`, `rollForwardImmutableDB`, `instructionSTM`, `forward`, `switchFork`, `closeAllFollowers`), `.../ChainDB/Impl/Types.hs:465-537, 1051-1073` (`FollowerKey`, `FollowerHandle`, `FollowerState`, `FollowerRollState`, `TraceFollowerEvent`), `.../ChainDB/Impl/Query.hs:555-626` (`getAnyKnownBlockComponent`, `getAnyBlockComponent`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** a follower's state is a `StrictTVar (FollowerState m blk b)`; `cdbChain`, `cdbTentativeHeader`, `cdbFollowers` and `cdbNextFollowerKey` are `StrictTVar`s of the `ChainDbEnv`, read and written in `atomically` blocks. `followerInstructionBlocking` is `blockUntilJust` (an STM `retry` until `cdbChain` or the tentative header changes). `ImmutableDB.streamAfterKnownPoint` and `streamAfterPoint` take the caller's `ResourceRegistry`. `fhSwitchFork` runs inside `switchTo`'s transaction. Haskell's own ChainDB q-s-m test (`Test.Ouroboros.Storage.ChainDB.StateMachine`) generates Peras commands (`AddPerasCert`, `AddPerasVote`) and can run with LoE enabled.
+
+**Delta:** `vibe.cardano.storage.chain_db.follower_impl.FollowerEnv` holds `cdbChain` (only `icWithoutTime`: followers never read the fragment with times), the tentative header, the follower map, the next key, the two DBs, the tracer and `unnest` (`unnest` followed by `encodeDiskDep`) itself, with a re-entrant `threading.RLock` for the `atomically` sections; plan module 6.7 builds one when the ChainDB opens. A follower's state is an attribute holding an immutable state value, written whole. `follower_instruction_blocking` registers an `asyncio.Event` under the lock and waits; `FollowerEnv.write_chain` and `write_tentative_header`, the only writers of what it reads, set the events (through `call_soon_threadsafe`). The `registry` argument is accepted and unused, as for the iterators (the M7.2 ImmutableDB `stream` takes none). `switchTo`'s follower update is `notify_switch_fork(env, old_suffix)`, called under the same lock as `write_chain`. Haskell's `error "follower streamed beyond tip of the ImmutableDB"` is `RuntimeError` with that text. `getAnyBlockComponent` is ported next to the followers (6.7 can move it to its `Query` module). The pass-3 model traces that check the port run Haskell's generator with LoE disabled and with the Peras commands removed by `suchThat` (block bodies can still carry a mock Peras certificate), because 11.2.4 runs neither.
+
+**Implications:** none observable in what a follower answers. Checked against Haskell: Haskell's follower unit cases (`followerInstructionOnEmptyChain`, `followerSwitchesToNewChain`, issue 4183; every tie-break outcome) and issue 3999 over the real DBs (`packages/vibe-cardano/tests/storage/chain_db/test_follower.py`, which also reaches every branch of `follower_impl.py`), and 718 cases of Haskell's ChainDB q-s-m model whose every follower answer, components and raw header bytes included, vibe gives (`tests/conformance/storage/test_chaindb_follower_traces.py`, vectors in `tests/conformance/vectors/storage/chaindb-sm/`, image `vibe-node/chaindb-sm-traces:11.2.4-m765b`). The traces do not cover Peras weight in chain selection or LoE; both are off in 11.2.4 and need new traces when Peras ships. As in Haskell, a follower used from two threads at once is not serialised beyond the lock's sections.
+
+**Status:** kept, documented here.
+
+**Discovered during:** M7.6.5b (VNODE-667), ChainDB follower port

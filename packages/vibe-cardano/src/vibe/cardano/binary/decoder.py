@@ -89,6 +89,7 @@ __all__ = [
     "decode_null_strict_maybe",
     "decode_rational",
     "decode_rational_with_tag",
+    "decode_rec_d",
     "decode_record_named",
     "decode_record_sum",
     "decode_seq",
@@ -101,6 +102,7 @@ __all__ = [
     "decode_term",
     "decode_version",
     "decode_vmap",
+    "decode_vmap_into",
     "enforce_size",
     "match_size",
 ]
@@ -203,6 +205,21 @@ class VersionedDecoder(CborReader):
         start = tr.position
         value = f(self)
         return value, self._data[start : tr.position]
+
+    def from_plain_decoder(self, plain: Callable[[bytes, int], tuple[A, int]]) -> A:
+        """Haskell: ``fromPlainDecoder`` (Decoder.hs:325-329).
+
+        ``plain`` gets the whole input and the current offset and returns the
+        value with the offset just past it. An ``mmap`` input is copied to
+        ``bytes`` first (no plain decoder runs over a mapped snapshot).
+        """
+        tr = self._tr
+        data = self._data
+        value, end = plain(data if type(data) is bytes else bytes(data), tr.position)
+        if not tr.position <= end <= self._end:
+            raise ValueError(f"plain decoder returned offset {end} outside the input")
+        tr.position = end
+        return value
 
     def decode_with_byte_span(self, f: Callable[[Decoder], A]) -> tuple[A, int, int]:
         """Haskell: ``decodeWithByteSpan`` (Decoder.hs:1656-1657)."""
@@ -490,6 +507,22 @@ def decode_record_named(
         match_size(f"Record {name}", n, record_size(result))
 
     return decode_list_like(d, name, decoder, check)
+
+
+def decode_rec_d(d: Decoder, n: int, body: Callable[[Decoder], A]) -> A:
+    """``decode (RecD cn <! f1 <! ... <! fn)``: an ``n``-field record, definite length only.
+
+    Haskell: ``decodeCount (RecD cn) n = decodeRecordNamed "RecD" (const n) (pure (n,
+    cn))`` (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/
+    Decoding/Coders.hs:482): the length is checked around a decoder that reads no field,
+    so a definite length must equal ``n`` ("Record RecD") and an indefinite-length array
+    fails with "Excess terms in array" (its first field is not a break). Unlike
+    ``decode_record_named``, which accepts an indefinite array. The fields follow.
+    """
+    decode_list_like(
+        d, "RecD", lambda _: None, lambda _, length: match_size("Record RecD", length, n)
+    )
+    return body(d)
 
 
 def decode_record_sum(
@@ -840,21 +873,16 @@ def _map_from_list(items: list[tuple[K, V]], key: Callable[[K], Any] | None = No
     Equality and ordering use ``key(k)`` when given (the caller's Haskell
     ``Ord``), else the decoded key itself. Python's ``<`` on ``int``,
     ``bytes`` (lexicographic, as ``ByteString``), ``str`` (code points, as
-    ``Text``) and tuples of those matches Haskell's derived ``Ord``. Keys with
-    no Python ordering (e.g. ``Term``, which has no port of cborg's ``Ord
-    Term`` yet) cannot be sorted: the result then keeps first-occurrence
-    order, still with last-wins entries. That fallback is a known gap; no
-    ledger decoder uses ``Term`` map keys.
+    ``Text``) and tuples of those matches Haskell's derived ``Ord``, and
+    ``Term`` carries cborg's derived ``Eq`` and ``Ord`` (``binary/term.py``).
+    A key type with no Python ordering is a caller bug and raises
+    ``TypeError``.
     """
     ordering: Callable[[K], Any] = _identity if key is None else key
     last: dict[Any, tuple[K, V]] = {}
     for k, v in items:
         last[ordering(k)] = (k, v)
-    try:
-        ordered = sorted(last.items(), key=_first)
-    except TypeError:
-        ordered = list(last.items())
-    return {k: v for _o, (k, v) in ordered}
+    return {k: v for _o, (k, v) in sorted(last.items(), key=_first)}
 
 
 def _finalize_dict_by(
@@ -1025,6 +1053,42 @@ def decode_map_into(
             yield k, val
 
     return sink(ascending())
+
+
+def decode_vmap_into(
+    d: Decoder,
+    decode_key: Callable[[Decoder], K],
+    decode_value: Callable[[Decoder, K], V],
+    sink: Callable[[Iterator[tuple[K, V]]], int],
+) -> int:
+    """``decode_vmap`` without building the ``VMap``: the entries go to ``sink``.
+
+    ``sink`` consumes the whole iterator (wire order) and returns the number of
+    distinct keys it now holds. As ``decode_vmap``: definite or indefinite length at
+    every version, any wire order, and a duplicate key fails at every version with
+    ``fail "Final number of elements: ..."`` once the whole map is read.
+
+    Haskell: ``decodeVMap`` (Decoder.hs:872-882): ``VMap.fromMap`` of
+    ``decodeMapLikeEnforceNoDuplicates`` (:824-846, :1033-1052).
+    """
+    count = 0
+
+    def entries(n: int | None) -> Iterator[tuple[K, V]]:
+        nonlocal count
+        if n is not None:
+            for _ in range(n):
+                k = decode_key(d)
+                count += 1
+                yield k, decode_value(d, k)
+        else:
+            while not d.decode_break_or():
+                k = decode_key(d)
+                count += 1
+                yield k, decode_value(d, k)
+
+    size = sink(entries(d.decode_map_len_or_indef()))
+    _fail_size(d, size, count)
+    return size
 
 
 def decode_set_into(

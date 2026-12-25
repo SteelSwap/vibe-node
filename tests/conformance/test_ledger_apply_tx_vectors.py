@@ -96,7 +96,7 @@ def test_vectors_are_what_both_haskell_sources_said() -> None:
     assert META["mempool_start"]["slot"] == tip + 1
     # digests(load_snapshot(s)) is stable across a snapshot-converter round trip.
     assert META["snapshot_roundtrip_digests"] == META["snapshot_digests"]
-    # The truncated-signature case Pi used against Dugite (2026-05-18) is in the set.
+    # The short-signature case Pi used against another entry (2026-05-18) is in the set.
     assert any(r["kind"] == "short_signature" and r["stage"] == "decode" for r in ROWS)
 
 

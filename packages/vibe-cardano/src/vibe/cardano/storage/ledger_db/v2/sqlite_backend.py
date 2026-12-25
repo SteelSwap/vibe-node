@@ -20,12 +20,14 @@ diffs (handle-style note §3).
 1, 2026-12-22: one sqlite file under ``<db>/ledger/``, one label):
 
 * **One commit, one label.** :meth:`SqliteTableBackend.commit` is
-  ``StateStore.flush`` (``state_store/store.py:691-752``) with the UTxO
+  ``StateStore.flush`` (``state_store/store.py:1167-1254``) with the UTxO
   overlay written by its ``in_txn`` callback: ONE ``BEGIN IMMEDIATE`` writes
   the anchor state's account maps and delegator sets (#200's maps and
-  sets), the UTxO rows, the row counts, and then the label
-  (:meth:`~vibe.cardano.storage.ledger_db.v2.backend.GenLabel.encode`). WAL
-  and ``synchronous=FULL`` are the store's (``_connect``, ``store.py:103-108``),
+  sets), the UTxO rows, the row counts, then the label
+  (:meth:`~vibe.cardano.storage.ledger_db.v2.backend.GenLabel.encode`) and
+  the anchor's groups (``flush(groups=)``, M7.4.4c, which also retires and
+  reaps the unreferenced groups in that transaction). WAL
+  and ``synchronous=FULL`` are the store's (``_connect``, ``store.py:354-363``),
   so the commit is durable when it returns.
 * **Base check, before the flush and inside its transaction.** Under the
   store lock, which every writer of the store takes, the commit compares
@@ -48,14 +50,14 @@ diffs (handle-style note §3).
   inside the transaction, on every commit, pinned or not (the reconciliation
   of 2026-12-22).
 * **Try-lock.** :meth:`SqliteTableBackend.try_commit` takes #200's store
-  lock (``StateStore._lock``, ``store.py:214``) without waiting; while
+  lock (``StateStore._lock``, ``store.py:534``) without waiting; while
   another holder has it (a commit, or 4.4c's epoch-boundary SNAP) it returns
   ``None`` having written nothing, and the next fold catches up. The lock is
   an ``RLock``, so a non-blocking acquire would succeed on the thread that
   already holds it; ``try_commit`` treats that as busy too.
 * **Reads never take the store lock.** :class:`TableBase` reads run on this
   backend's own pool of reader connections (#200's reader pragmas:
-  ``_READER_CACHE_KIB``, ``query_only=1``, ``store.py:95``, :366-367), at
+  ``_READER_CACHE_KIB``, ``query_only=1``, ``store.py:163``, :761-762), at
   most :data:`READERS` of them with blocking checkout. Each read is one or
   more short read transactions that read the label *C* first, then the
   rows, and end before the read returns (``iter_all`` pages by key,
@@ -79,7 +81,7 @@ commit through ``state_parts`` as #200's account rows will.
 
 **The backend checks that the store file is its own.** #200's
 ``loading(fresh=True)`` builds a new file and renames it over the store
-(``_staged_load`` and ``_swap_in``, ``store.py:548-630``); the new file has
+(``_staged_load`` and ``_swap_in``, ``store.py:1015-1107``); the new file has
 no ``utxo`` table, and ``_swap_in`` closes only #200's own readers. The
 backend records the file's identity (device and inode) on open and checks
 it before every commit, on every reader checkout and after opening a
@@ -211,8 +213,9 @@ class SqliteStateParts:
     ``state_store/ledger.py:37-58``, builds them from a ``NewEpochState``).
     ``rows`` are rows of the backend's other tables (``tables``), as
     ``(table, key, value or None)``: the kit's stand-ins for account rows.
-    ``groups``, if not ``None``, is written as ``meta``'s ``groups`` row: the
-    kit's stand-in for M7.4.4c's ``flush(groups=)``.
+    ``groups``, if not ``None``, goes to #200's ``flush(groups=)`` (M7.4.4c):
+    the anchor's frozen table groups, recorded as ``meta``'s ``groups`` row in
+    the same transaction (``None`` keeps the recorded ones).
     """
 
     maps: Sequence[SqliteStateMap[Any, Any]] = ()
@@ -470,7 +473,7 @@ class SqliteTableBackend:
                 raise ValueError("create_and_populate_from_genesis on a non-empty store")
             for table, changes in by_table.items():
                 self._write_table(db, table, changes, rows, None)
-            self._write_meta(db, rows, parts.groups)
+            self._write_meta(db, rows)
             self._hook("before_commit")
 
         # StateStore internal: public seam in VNODE-597
@@ -551,6 +554,7 @@ class SqliteTableBackend:
             parts.sets,
             label=label.encode(),
             complete_sets=parts.complete_sets,
+            groups=parts.groups,
             in_txn=write,
         )
         self._hook("after_commit")
@@ -593,7 +597,7 @@ class SqliteTableBackend:
                 self._check_base(None if raw is None else raw[0], base.gen_label, label, base_enc)
                 for table, changes in by_table.items():
                     self._write_table(db, table, changes, rows, g)
-                self._write_meta(db, rows, parts.groups)
+                self._write_meta(db, rows)
                 self._hook("before_commit")
 
             self._flush(parts, write, label)
@@ -690,12 +694,8 @@ class SqliteTableBackend:
                 db.executemany(sql, chunk)
         rows[table] += len(ins) - len(dels)
 
-    def _write_meta(
-        self, db: sqlite3.Connection, rows: Mapping[str, int], groups: tuple[int, ...] | None
-    ) -> None:
+    def _write_meta(self, db: sqlite3.Connection, rows: Mapping[str, int]) -> None:
         db.executemany(_META_PUT, [(_rows_key(t), rows.get(t, 0)) for t in sorted(self._tables)])
-        if groups is not None:
-            db.execute(_META_PUT, ("groups", " ".join(str(g) for g in sorted(set(groups)))))
 
     # --- read internals ------------------------------------------------------------
 

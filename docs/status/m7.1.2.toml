@@ -22,9 +22,9 @@ label = "Sum6KES against a cardano-cli key: 608-byte layout, derived vk, all 64 
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/crypto/test_kes_haskell_compat.py"
 
 [[evidence]]
-label = "cardano-cli opcert/key files decode; cold signature verifies; wrong or malformed files error"
+label = "cardano-cli opcert/key files decode; cold signature verifies; wrong or malformed files error; chunked byte strings in an opcert rejected as cardano-cli 11.2.4 rejects them (recorded verdicts)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/crypto/test_text_envelope.py"
 
 [[evidence]]
 label = "OCert cold signature, KES signature and VRF output of 100 preview headers a Haskell node adopted"
-url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/crypto/test_preview_headers.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/protocol/praos/test_header_preview.py"

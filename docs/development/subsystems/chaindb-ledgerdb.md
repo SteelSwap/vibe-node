@@ -118,9 +118,9 @@ range.
 | Plan module | Haskell counterpart | Python target |
 |---|---|---|
 | 6.2 fragment diff and paths | `Fragment.Diff`, `ChainDB.Impl.Paths` | `chain_db/chain_diff.py`, `chain_db/paths.py` |
-| 6.3 LedgerDB V2 core | `LedgerDB.V2`, `.V2.{LedgerSeq,Forker,InMemory,Backend}`, `LedgerDB.Forker`, `LedgerDB.Args`, `Ledger.Tables.Diff` | `ledger_db/v2/`, `ledger_db/{forker,args,diff}.py` (merged; not wired into the node) |
+| 6.3 LedgerDB V2 core | `LedgerDB.V2`, `.V2.{LedgerSeq,Forker,InMemory,Backend}`, `LedgerDB.Forker`, `LedgerDB.Args`, `Ledger.Tables.Diff` | `ledger_db/v2/`, `ledger_db/{forker,args,diff}.py` (6.3a; not wired into the node; 6.3b verifies it on `ExtLedgerState`) |
 | 6.4 snapshots and replay | `LedgerDB.Snapshots`, `LedgerDB.API.initialize` | `ledger_db/snapshots.py` |
-| 6.5 follower and iterator | `ChainDB.Impl.{Follower,Iterator}` | `chain_db/follower.py`, `chain_db/iterator.py` |
+| 6.5 follower and iterator | `ChainDB.Impl.{Follower,Iterator}` | `chain_db/follower.py`, `chain_db/follower_impl.py`, `chain_db/iterator.py`, `chain_db/iterator_impl.py` |
 | 6.6 ChainSel | `ChainDB.Impl.ChainSel` | `chain_db/chain_sel.py` |
 | 6.7 open, background, query | `ChainDB.Impl`, `.Background`, `.Query`, `.Args` | `chain_db/impl.py`, `background.py`, `query.py` |
 | 6.9 cutover | — | the running node uses the new ChainDB; legacy `storage/{chaindb,ledger,ledger_seq,chain_follower}.py` are deleted |
@@ -135,7 +135,16 @@ They are not called on the live path until ChainSel (6.6) and the cutover (6.9),
 deletes the legacy `ChainDB._compute_chain_diff`, `_walk_chain`, `_best_candidate_from`
 and `_is_reachable_from_chain`.
 
-### LedgerDB V2 core (6.3)
+### LedgerDB V2 core (6.3a, VNODE-696)
+
+Module 6.3 is split in two. M7.6.3a (VNODE-696, PR #209) is the V2 core below; its
+acceptance is what it proves: the plan 0.10b LedgerDB trace replay (valid and invalid
+blocks), the diff algebra, the 1M-entry / k=432 memory test, the concurrency and leak
+tests, and the reference and sqlite UTxO backends (the backend conformance kit, a SIGKILL
+durability test and the state-machine tests with every fold mirrored into the store).
+M7.6.3b (VNODE-697) takes the rest: the `ExtLedgerState` verification, the era-boundary
+`TxOut` and `GetUTxOWhole` goldens, and the k=2160 C2-soak RSS gate; it starts after
+M7.3.13b.
 
 The V2 LedgerDB is generic over the ledger type: the ledger configuration in
 `LedgerDbCfg.ledger_db_cfg` is the `ApplyBlock` dictionary (`get_tip`,
@@ -157,4 +166,65 @@ Haskell `TestBlock` ledger (`vibe.cardano.testing.ledger_db_test_block`):
 The snapshot actions of the Haskell state machine, `try_take_snapshot` and
 `initialize`'s replay are module 6.4; `get_header_state_history` needs the
 ExtLedgerState header state (m7.3.13). The sqlite UTxO backend of the single
-ledger store implements `v2/backend.py`'s seam in a follow-up to PR #200.
+ledger store (`v2/sqlite_backend.py`) implements `v2/backend.py`'s seam on PR #200's
+`StateStore`: its UTxO rows are written by `StateStore.flush`'s `in_txn` callback, inside
+the flush's one transaction and under the store lock, before the label and the anchor
+groups (`flush(groups=)`) are recorded.
+
+Module 6.4 part a (VNODE-651) is implemented: `ledger_db/snapshots.py` reads and
+writes the `ledger/<slot>[_<suffix>]/` container exactly as 11.2.4 does (names and
+listing, `meta`, `crcOfConcat`, the `encodeL` envelope, `readIncremental`, the
+`tables` wrapper, and `loadSnapshot`'s checks and `implTakeSnapshot`'s writes in
+Haskell's order), with the ledger codecs behind a `SnapshotCodec` seam. It is
+checked against the pinned ledger oracle's own `loadSnapshot` on 72 damaged
+snapshots (`tests/conformance/storage/test_ledger_snapshot_container.py`); see
+[Ledger Database](../../specs/storage/ledgerdb.md#vibe-node-the-snapshot-container-m764a).
+The `StateRef` operations, `initialize` and replay (part 2) wait for 6.3.
+
+Module 6.5 is half implemented (m7.6.5a, VNODE-652): `chain_db/iterator_impl.py` ports all of
+`ChainDB.Impl.Iterator` (`newIterator`, `implIteratorNext`, `implIteratorClose`,
+`closeAllIterators`, `computePathVolatileDB`) and the iterator parts of `ChainDB.Impl.Types`
+(`IteratorKey`, `TraceIteratorEvent`) over the M7.2 ImmutableDB and VolatileDB. It sits next
+to the contract `chain_db/iterator.py` because a contract may not import `chain_db/paths.py`,
+and `chain_db/impl.py` is 6.7's name for `ChainDB.Impl`. The eight unit cases of Haskell's
+`Test.Ouroboros.Storage.ChainDB.Iterator` (#773 twice, #1435 cases 1 to 6) pass over the real
+DBs, and ranges of the Haskell-written preview ImmutableDB chunks and `blocks-6.dat` stream byte
+for byte, across the immutable/volatile boundary too
+(`packages/vibe-cardano/tests/storage/chain_db/test_iterator.py`).
+
+The follower half is m7.6.5b (VNODE-667): `chain_db/follower_impl.py` ports all of
+`ChainDB.Impl.Follower` (`newFollower`, `instructionHelper` with `rollForwardImmutableDB` and
+`instructionSTM`, `forward`, `switchFork`, `closeAllFollowers`), the follower parts of
+`ChainDB.Impl.Types` (`FollowerKey`, `FollowerHandle`, `FollowerState`, `FollowerRollState`,
+`TraceFollowerEvent`) and `Query.getAnyBlockComponent`, over a `FollowerEnv` holding
+`cdbChain`, `cdbTentativeHeader`, the follower map and the two DBs; the contract's
+`traverse_follower` is filled in. In-memory followers serve each header's original bytes
+(`unnest` + `encodeDiskDep`). Checked two ways: Haskell's follower unit cases
+(`followerInstructionOnEmptyChain`, `followerSwitchesToNewChain`, issue 4183) and issue 3999
+(an iterator case) over the real DBs (`packages/vibe-cardano/tests/storage/chain_db/test_follower.py`),
+and a replay of 718 cases of Haskell's own ChainDB q-s-m model (pass 3 of the storage-model
+traces, `tests/conformance/vectors/storage/chaindb-sm/`): the replay moves `cdbChain` to the
+model's selection the way `switchTo` and `copyToImmutableDB` do and every `NewFollower`,
+`FollowerInstruction`, `FollowerForward` and `FollowerClose` answer equals Haskell's
+(`tests/conformance/storage/test_chaindb_follower_traces.py`). The same traces are the
+acceptance source for chain selection (6.6) and the ChainDB (6.7). Not done yet: the
+`fromChainDbEnv` / `ChainDB.stream` / `ChainDB.newFollower` wiring (6.7), the switch of the
+chain-sync servers from the legacy `chain_follower.py` (6.9), and the live check of a Haskell
+node block-fetching across the boundary (6.9).
+
+```mermaid
+stateDiagram-v2
+    [*] --> InImmutableDB: end <= immutable tip, or path fits onto the tip
+    [*] --> InVolatileDB: path completely in the VolatileDB
+    InImmutableDB --> InImmutableDB: NotDone
+    InImmutableDB --> InVolatileDB: DoneAfter / Done with SwitchToVolatileDBFrom
+    InImmutableDB --> Closed: DoneAfter / Done otherwise
+    InVolatileDB --> InVolatileDB: block read, points left
+    InVolatileDB --> Closed: last point read
+    InVolatileDB --> InImmutableDBRetry: block missing, found in the ImmutableDB
+    InVolatileDB --> InVolatileDB: block missing everywhere (IteratorBlockGCed)
+    InImmutableDBRetry --> InImmutableDBRetry: copied block, more to come
+    InImmutableDBRetry --> InVolatileDB: copied block was the ImmutableDB tip, or mismatch after progress
+    InImmutableDBRetry --> Closed: last point, or mismatch at once (IteratorBlockGCed)
+    Closed --> [*]
+```

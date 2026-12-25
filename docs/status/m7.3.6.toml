@@ -1,0 +1,30 @@
+module = "m7.3.6"
+vnode = "VNODE-563"
+pr = 225
+state = "verified"
+closes = ["CPH-16", "FORGE-9", "CRYPTO-13"]
+summary = "The Praos leader check is the exact Haskell arithmetic (consensus/protocol/leader.py): FixedPoint (Data.Fixed E34, every * and / floored), taylorExpCmp with ABOVE/BELOW/MaxReached (Cardano.Ledger.NonIntegral), BoundedNatural and assertBoundedNatural, checkLeaderValue and checkLeaderNatValue (cardano-protocol 0.2.0.3, TPraos/BlockHeader.hs:316-406: f = 1 always leads, x = -(sigma * activeSlotLog f), BELOW leads), mkInputVRF, vrfLeaderValue, meetsLeaderThreshold (an absent pool has sigma 0) and checkIsLeader (ouroboros-consensus 5.5.0.0, Praos.hs:408-430, 541-561). keys.hash_key is filled (blake2b-224 of the key, as in PR 216). The Decimal and float leader math is deleted: crypto/vrf.py certified_nat_max_check, forge/leader.py (check_leadership, _mk_seed, SEED_ETA/SEED_L, _mk_input_vrf, LeaderProof) and their self-referential tests (tests/crypto/test_vrf.py, test_vrf_accuracy.py, tests/forge/test_leader.py). forge_block takes the slot and a PraosIsLeader (as forgeShelleyBlock takes curSlot and IsLeader), and the forge loop decides leadership with the exact check on exact Fraction inputs (sigma and f still come from interim float sources until 3.7 and 3.11; gap entry added). Verified against the 11.2.4 ledger oracle, which gains two endpoints in LedgerOracle.Leader (leader_value and check_is_leader, on top of m7.1.3's encode_primitive and Coders work; the combined build is pinned arm64 image 23fb2c03, built twice to the same ID, and answers every earlier frozen vector identically: primitive_table 904, encode_vectors 86, coders_table 585, n2c_vectors 12, apply_tx_vectors 500, praos_state_vectors 44): 12,000 checkLeaderNatValue answers (f from 10^-19 to 1, sigma 0 to 1, bounds 2^256, 2^512 and small, including nats one step either side of Haskell's own flip point and of a 120-digit threshold) agree on every verdict and on every intermediate (activeSlotLog, recip_q, x, taylorExpCmp constructor, sum and iterations), and 600 checkIsLeader answers agree on mkInputVRF, the certified VRF, the leader value and the PraosIsLeader result. Verified on the live devnet with activeSlotsCoeff 1 (infra/devnet/scripts/run_f_one.sh, vibe-node as pool 3): haskell-node-1's chain has a block in every slot, and vibe-node is elected in every slot it checks, forges each one, and does not crash. That live run exercises only the f = 1 short-circuit of checkLeaderNatValue: vibe-node's sigma for pool 3 was 0 throughout (a node-path defect, gap entry 'the forge loop's leader check reads sigma and f from interim sources'), the forge loop first checks leadership at slot 6 or 7 because of its peer-sync gate (FORGE-6), and the Haskell nodes tore down vibe-node's connections on known network defects (NET-4 peer sharing, NET-9 IntersectFound Origin), so its blocks reached Haskell only part of the time. The run is not evidence of tip agreement with Haskell."
+
+[[evidence]]
+label = "Haskell vectors (11.2.4 ledger oracle): tests/consensus/protocol/test_leader.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.3.6-leader-value-check/packages/vibe-cardano/tests/consensus/protocol/test_leader.py"
+
+[[evidence]]
+label = "Oracle endpoints: infra/ledger-oracle/src/LedgerOracle/Leader.hs"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.3.6-leader-value-check/infra/ledger-oracle/src/LedgerOracle/Leader.hs"
+
+[[evidence]]
+label = "Vector generator: vibe.tools.oracle.leader_vectors"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.3.6-leader-value-check/packages/vibe-tools/src/vibe/tools/oracle/leader_vectors.py"
+
+[[evidence]]
+label = "Devnet R2a, run 20261223t211054-42ef (2026-12-23, conway, f 1, 1 s slots, vibe-node as pool 3): test_leader_f_one_live.py passed; haskell-node-1's chain has 184 headers in slots 0..183 with no empty slot, 51 issued by vibe-node (adoption reported, not enforced); vibe-node elected and forged in all 179 slots 6..184 with no gap, 0 orphaned, 0 failed forges, no traceback, still running. Not agreement: sigma 0 on all 179 elections; 16 Haskell UnknownMiniProtocol 10 trace lines (8 teardowns, NET-4); at slots 68, 69 and 140 vibe-node's tip differed from both Haskell nodes because its lower-VRF blocks never reached them"
+url = "https://github.com/SteelSwap/vibe-node/pull/239"
+
+[[evidence]]
+label = "Devnet R2a review re-run, run 20261223t213008-5da2 (2026-12-23, same genesis and head): test passed with 186 headers in slots 0..185, 33 issued by vibe-node; vibe-node elected and forged in all 180 slots 7..186 with no gap. Not agreement: sigma 0; 20 Haskell InvalidIntersection (Point Origin) against vibe-node's chain-sync server (NET-9) and 12 UnknownMiniProtocol 10 trace lines (NET-4)"
+url = "https://github.com/SteelSwap/vibe-node/pull/239"
+
+[[evidence]]
+label = "Devnet R2a fix-round run 20261223t214232-6423 (2026-12-23, commit 0853562a, stricter harness: no gap, a forge in every elected slot and no skip are enforced): test passed with 184 headers in slots 0..183, 53 issued by vibe-node; vibe-node elected and forged in all 180 slots 6..185 with no gap, 0 skipped, 0 failed, no traceback. Not agreement: sigma 0 on all 180 elections; 16 Haskell UnknownMiniProtocol 10 trace lines (NET-4); no InvalidIntersection and no InvalidBlock trace"
+url = "https://github.com/SteelSwap/vibe-node/pull/239"

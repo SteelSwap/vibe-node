@@ -1,4 +1,4 @@
-"""The sqlite UTxO backend (M7.6.3) at mainnet block sizes: commit latency, reads, memory.
+"""The sqlite UTxO backend (M7.6.3a) at mainnet block sizes: commit latency, reads, memory.
 
 Reported, not gated (the commit-latency gate at mainnet rates is VNODE-597's, after
 VNODE-597 adds the account maps' pre-images to the same commit). Every phase

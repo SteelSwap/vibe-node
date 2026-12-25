@@ -29,7 +29,12 @@ if tip is not None:
     prev_block_number = tip_slot  # ← BUG: uses slot as block number
 ```
 
-### **BUG 1: `prev_block_number = tip_slot`**
+### Status (M7.8.5a, M7.8.5b): `mkCurrentBlockContext` is ported and the forge loop calls it
+`vibe.cardano.forge.block_context.mk_current_block_context` is now a pure port of all five branches of `mkCurrentBlockContext` (`Ouroboros/Consensus/NodeKernel/Forge.hs:193-261`): genesis gives `expectedFirstBlockNo` (0 for Cardano), an empty fragment builds on its anchor or reports `TraceSlotIsImmutable`, a tip before the slot builds on the tip, a tip after it reports `TraceBlockFromFuture`, and a tip in the same slot gives a **sibling** (same block number, same predecessor) unless the tip is an EBB. It is checked against the 460 Haskell-forged preview blocks of the ImmutableDB fixtures and the `Header_Conway` golden.
+
+Since M7.8.5b the forge loop calls it once per slot through `get_block_context(chain_db, slot)` (`getBlockContext`, `Forge.hs:166-182`) on an adapter of the ChainDB's fragment (`current_chain`, `AF.anchorNewest 1` of the current chain), and passes the `BlockContext` to `forge_block`, which writes `bcBlockNo` and `bcPrevPoint`'s hash into the header. `TraceSlotIsImmutable` and `TraceBlockFromFuture` skip the slot. The old `prev_block_number` / `prev_header_hash` bookkeeping, which forged `blockNo + 1` on a tip in the forge slot (finding FORGE-3, rejected by Haskell's envelope check), is deleted. The devnet same-slot check is M7.8.15's.
+
+### **BUG 1 (historical): `prev_block_number = tip_slot`**
 We use the **slot number** as the block number. The Haskell node uses `succ (blockNo tipHeader)` — the actual block number from the header, which is different from the slot number. Slots can be empty (no block produced), so slot numbers grow faster than block numbers. On a chain with 10% active slots, slot 100 might have block number 10.
 
 **Impact:** Our forged blocks have wrong `block_number` in the header. The receiving Haskell node checks `blockNo == prev_blockNo + 1` and this will fail.
@@ -54,7 +59,7 @@ ledgerView <- forecastFor (ledgerViewForecastAt (configLedger cfg) (ledgerState 
 ```python
 epoch_nonce = node_kernel.epoch_nonce.value  # computed once at startup
 relative_stake = ...  # computed once at startup from genesis
-proof = check_leadership(slot, vrf_sk, ..., relative_stake, active_slot_coeff, epoch_nonce)
+proof = check_leadership(slot, vrf_sk, ..., relative_stake, active_slot_coeff, epoch_nonce)  # before M7.3.6
 ```
 
 ### **BUG 2: Epoch nonce is stale**
@@ -81,23 +86,26 @@ shouldForge <- checkShouldForge blockForging ... cfg currentSlot tickedChainDepS
 ```
 - Calls `checkShouldForge` which first does `updateForgeState` (KES evolution), then `checkIsLeader`
 - The `tickedChainDepState` is the protocol state **ticked to the current slot**
-- VRF input uses `mkSeed seedEta slot eta0` and `mkSeed seedL slot eta0`
+- VRF input is `mkInputVRF slot eta0` (Praos; the `mkSeed seedEta`/`seedL` pair is TPraos, Shelley to Alonzo)
 
-### vibe-node (lines 1001-1012)
+### vibe-node (since M7.3.6)
 ```python
-proof = check_leadership(slot, vrf_sk, pool_vrf_vk, relative_stake, active_slot_coeff, epoch_nonce)
+vrf_proof = vrf_prove(pool_keys.vrf_sk, mk_input_vrf(slot, Nonce(epoch_nonce)))
+rho = CertifiedVRF(output=vrf_proof_to_hash(vrf_proof), proof=vrf_proof)
+if not check_leader_value(vrf_leader_value(rho.output), relative_stake, leader_f):
+    continue
+is_leader = PraosIsLeader(praos_is_leader_vrf_res=rho)
 ```
 
-### **BUG 4: VRF seed construction may differ**
-Our `check_leadership` computes `alpha = epoch_nonce || slot_be64`. The Haskell `mkSeed` computes:
-```haskell
-mkSeed seedEta slot nonce = hashToNonce(certNatMax(VRF.eval(sk, nonce || slot_bytes)))
-```
-Actually `mkSeed` computes `hash(nonce ⊕ slotToSeed slot ⊕ extraEntropy)`. Need to verify our VRF input matches.
-
-**Impact:** If the VRF input differs, the proof is invalid.
-
-**Fix:** Compare `_make_vrf_input` against `mkSeed` byte-for-byte.
+### BUG 4 (resolved in M7.3.6): VRF input and threshold arithmetic
+The old `check_leadership` used the TPraos seeds and a `Decimal` threshold.
+Praos (Babbage onwards) makes **one** VRF evaluation on
+`mkInputVRF slot eta0 = blake2b_256(word64BE slot ‖ eta0)` and decides with
+`checkLeaderNatValue` in 34-digit fixed point. Both are now exact ports
+(`vibe.cardano.consensus.protocol.leader`), checked against the 11.2.4 ledger
+oracle; see [Leader Election](block-production-validation.md#2-leader-election).
+Plan module 3.11 replaces the call above with `check_is_leader` on the ticked
+`PraosState` and forecast ledger view.
 
 ---
 

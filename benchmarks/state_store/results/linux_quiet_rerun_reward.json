@@ -1,0 +1,1393 @@
+{
+ "benchmark": "M7.4.4c decisive quiet re-run, series reward (benchmarks/state_store/linux/quiet_rerun.py)",
+ "machine": {
+  "python": "3.14.11",
+  "implementation": "CPython",
+  "sqlite": "3.46.1"
+ },
+ "measured_in": "Linux container, 6 GB cgroup limit (no swap), Docker volume; a fresh container and a fresh store copy per run",
+ "code": "952571da (head of #208)",
+ "trees": [
+  "head"
+ ],
+ "store": "commit_gate.py gen: the stake-snapshot benchmark's components plus 44,000,000 synthetic UTxO rows (quiet_rerun.py gen)",
+ "quiet_rule": "before each run: no 'pytest -n' process and a 1-minute host load average <= 4.0 (waits recorded in 'waits')",
+ "waits": [],
+ "units": "seconds; MiB (absolute readings); load averages: host = the machine running Docker, loadavg_1m* inside the container = the container's",
+ "rows": [
+  {
+   "accounts_requested": 2600000,
+   "rep": 0,
+   "case_requested": "cold",
+   "variant": "x",
+   "run": "vibe-quiet-reward-2600000-cold-x-r0",
+   "tree": "head",
+   "host_loadavg_start": [
+    3.38,
+    3.02,
+    2.76
+   ],
+   "host_loadavg_end": [
+    3.39,
+    3.08,
+    2.79
+   ],
+   "wall_s": 43,
+   "case": "cold",
+   "accounts": 2600000,
+   "utxo_rows": 44000000,
+   "bound_mib": 256.0,
+   "baseline": {
+    "memory.current": 79.9,
+    "anon": 58.7,
+    "file": 20.1,
+    "inactive_file": 20.1,
+    "active_file": 0.0,
+    "RssAnon": 58.6,
+    "RssFile": 12.1,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "alone_wal_start": 0.0,
+   "alone": {
+    "dead_tables_before": 0,
+    "entries": 2470000,
+    "delta_build_s": 9.7,
+    "seconds": 4.519,
+    "wal_before": 0.0,
+    "wal_after": 250.2,
+    "wal_growth_mib": 250.2,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 2675.6,
+     "anon": 2135.5,
+     "RssAnon": 2135.4,
+     "wal": 250.2
+    },
+    "after": {
+     "memory.current": 762.4,
+     "anon": 225.5,
+     "file": 519.7,
+     "inactive_file": 519.7,
+     "active_file": 0.0,
+     "RssAnon": 225.4,
+     "RssFile": 13.1,
+     "VmSwap": 0.0,
+     "wal": 250.2
+    },
+    "loadavg_1m": 1.4
+   },
+   "handover": {
+    "build_and_flush_s": 1.68,
+    "pending": true,
+    "wal_mib": 453.3,
+    "base_mib": 453.3
+   },
+   "pending": {
+    "dead_tables_before": 4,
+    "entries": 2470000,
+    "delta_build_s": 10.0,
+    "seconds": 4.414,
+    "wal_before": 453.3,
+    "wal_after": 703.5,
+    "wal_growth_mib": 250.2,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 3373.1,
+     "anon": 2151.8,
+     "RssAnon": 2151.7,
+     "wal": 703.5
+    },
+    "after": {
+     "memory.current": 1454.5,
+     "anon": 236.8,
+     "file": 1186.8,
+     "inactive_file": 974.1,
+     "active_file": 212.7,
+     "RssAnon": 236.7,
+     "RssFile": 14.0,
+     "VmSwap": 0.0,
+     "wal": 703.5
+    },
+    "loadavg_1m": 1.34,
+    "overflow_after": false,
+    "pending_after": true,
+    "growth_since_handover_mib": 250.2
+   },
+   "end": {
+    "memory.current": 262.5,
+    "anon": 235.8,
+    "file": 21.5,
+    "inactive_file": 21.5,
+    "active_file": 0.0,
+    "RssAnon": 235.7,
+    "RssFile": 14.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "loadavg_1m_end": 1.34
+  },
+  {
+   "accounts_requested": 2600000,
+   "rep": 0,
+   "case_requested": "warm",
+   "variant": "x",
+   "run": "vibe-quiet-reward-2600000-warm-x-r0",
+   "tree": "head",
+   "host_loadavg_start": [
+    3.68,
+    3.14,
+    2.81
+   ],
+   "host_loadavg_end": [
+    3.24,
+    3.09,
+    2.81
+   ],
+   "wall_s": 43,
+   "case": "warm",
+   "accounts": 2600000,
+   "utxo_rows": 44000000,
+   "bound_mib": 256.0,
+   "baseline": {
+    "memory.current": 79.9,
+    "anon": 58.7,
+    "file": 20.1,
+    "inactive_file": 20.1,
+    "active_file": 0.0,
+    "RssAnon": 58.5,
+    "RssFile": 11.9,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "warm_s": 0.2,
+   "alone_wal_start": 0.0,
+   "alone": {
+    "dead_tables_before": 0,
+    "entries": 2470000,
+    "delta_build_s": 9.6,
+    "seconds": 4.409,
+    "wal_before": 0.0,
+    "wal_after": 250.2,
+    "wal_growth_mib": 250.2,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 2956.4,
+     "anon": 2135.3,
+     "RssAnon": 2135.1,
+     "wal": 250.2
+    },
+    "after": {
+     "memory.current": 1039.2,
+     "anon": 221.3,
+     "file": 800.1,
+     "inactive_file": 800.1,
+     "active_file": 0.0,
+     "RssAnon": 221.1,
+     "RssFile": 12.9,
+     "VmSwap": 0.0,
+     "wal": 250.2
+    },
+    "loadavg_1m": 1.66
+   },
+   "handover": {
+    "build_and_flush_s": 1.59,
+    "pending": true,
+    "wal_mib": 453.3,
+    "base_mib": 453.3
+   },
+   "pending": {
+    "dead_tables_before": 4,
+    "entries": 2470000,
+    "delta_build_s": 9.9,
+    "seconds": 4.366,
+    "wal_before": 453.3,
+    "wal_after": 703.5,
+    "wal_growth_mib": 250.2,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 3372.6,
+     "anon": 2171.3,
+     "RssAnon": 2171.1,
+     "wal": 703.5
+    },
+    "after": {
+     "memory.current": 1455.3,
+     "anon": 257.3,
+     "file": 1166.8,
+     "inactive_file": 965.7,
+     "active_file": 201.0,
+     "RssAnon": 256.1,
+     "RssFile": 13.8,
+     "VmSwap": 0.0,
+     "wal": 703.5
+    },
+    "loadavg_1m": 1.47,
+    "overflow_after": false,
+    "pending_after": true,
+    "growth_since_handover_mib": 250.2
+   },
+   "end": {
+    "memory.current": 263.6,
+    "anon": 256.3,
+    "file": 1.5,
+    "inactive_file": 1.4,
+    "active_file": 0.0,
+    "RssAnon": 256.1,
+    "RssFile": 13.8,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "loadavg_1m_end": 1.43
+  },
+  {
+   "accounts_requested": 2600000,
+   "rep": 1,
+   "case_requested": "cold",
+   "variant": "x",
+   "run": "vibe-quiet-reward-2600000-cold-x-r1",
+   "tree": "head",
+   "host_loadavg_start": [
+    2.98,
+    3.04,
+    2.79
+   ],
+   "host_loadavg_end": [
+    2.99,
+    3.03,
+    2.8
+   ],
+   "wall_s": 43,
+   "case": "cold",
+   "accounts": 2600000,
+   "utxo_rows": 44000000,
+   "bound_mib": 256.0,
+   "baseline": {
+    "memory.current": 80.1,
+    "anon": 58.7,
+    "file": 20.1,
+    "inactive_file": 20.1,
+    "active_file": 0.0,
+    "RssAnon": 58.6,
+    "RssFile": 12.1,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "alone_wal_start": 0.0,
+   "alone": {
+    "dead_tables_before": 0,
+    "entries": 2470000,
+    "delta_build_s": 9.7,
+    "seconds": 4.491,
+    "wal_before": 0.0,
+    "wal_after": 250.2,
+    "wal_growth_mib": 250.2,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 2675.6,
+     "anon": 2135.5,
+     "RssAnon": 2135.4,
+     "wal": 250.2
+    },
+    "after": {
+     "memory.current": 763.5,
+     "anon": 226.5,
+     "file": 519.7,
+     "inactive_file": 519.7,
+     "active_file": 0.0,
+     "RssAnon": 226.4,
+     "RssFile": 13.1,
+     "VmSwap": 0.0,
+     "wal": 250.2
+    },
+    "loadavg_1m": 1.42
+   },
+   "handover": {
+    "build_and_flush_s": 1.62,
+    "pending": true,
+    "wal_mib": 453.3,
+    "base_mib": 453.3
+   },
+   "pending": {
+    "dead_tables_before": 4,
+    "entries": 2470000,
+    "delta_build_s": 10.0,
+    "seconds": 4.41,
+    "wal_before": 453.3,
+    "wal_after": 703.5,
+    "wal_growth_mib": 250.2,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 3352.9,
+     "anon": 2151.8,
+     "RssAnon": 2151.7,
+     "wal": 703.5
+    },
+    "after": {
+     "memory.current": 1441.8,
+     "anon": 243.8,
+     "file": 1166.7,
+     "inactive_file": 938.1,
+     "active_file": 228.6,
+     "RssAnon": 243.7,
+     "RssFile": 14.0,
+     "VmSwap": 0.0,
+     "wal": 703.5
+    },
+    "loadavg_1m": 1.38,
+    "overflow_after": false,
+    "pending_after": true,
+    "growth_since_handover_mib": 250.2
+   },
+   "end": {
+    "memory.current": 251.2,
+    "anon": 243.8,
+    "file": 1.4,
+    "inactive_file": 1.4,
+    "active_file": 0.0,
+    "RssAnon": 243.7,
+    "RssFile": 14.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "loadavg_1m_end": 1.38
+  },
+  {
+   "accounts_requested": 2600000,
+   "rep": 1,
+   "case_requested": "warm",
+   "variant": "x",
+   "run": "vibe-quiet-reward-2600000-warm-x-r1",
+   "tree": "head",
+   "host_loadavg_start": [
+    3.15,
+    3.06,
+    2.82
+   ],
+   "host_loadavg_end": [
+    2.85,
+    3.0,
+    2.81
+   ],
+   "wall_s": 44,
+   "case": "warm",
+   "accounts": 2600000,
+   "utxo_rows": 44000000,
+   "bound_mib": 256.0,
+   "baseline": {
+    "memory.current": 79.8,
+    "anon": 58.7,
+    "file": 20.1,
+    "inactive_file": 20.1,
+    "active_file": 0.0,
+    "RssAnon": 58.6,
+    "RssFile": 12.1,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "warm_s": 0.2,
+   "alone_wal_start": 0.0,
+   "alone": {
+    "dead_tables_before": 0,
+    "entries": 2470000,
+    "delta_build_s": 9.6,
+    "seconds": 4.638,
+    "wal_before": 0.0,
+    "wal_after": 250.2,
+    "wal_growth_mib": 250.2,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 2956.3,
+     "anon": 2135.3,
+     "RssAnon": 2135.2,
+     "wal": 250.2
+    },
+    "after": {
+     "memory.current": 1039.2,
+     "anon": 221.3,
+     "file": 800.1,
+     "inactive_file": 800.1,
+     "active_file": 0.0,
+     "RssAnon": 221.3,
+     "RssFile": 13.1,
+     "VmSwap": 0.0,
+     "wal": 250.2
+    },
+    "loadavg_1m": 1.31
+   },
+   "handover": {
+    "build_and_flush_s": 1.61,
+    "pending": true,
+    "wal_mib": 453.3,
+    "base_mib": 453.3
+   },
+   "pending": {
+    "dead_tables_before": 4,
+    "entries": 2470000,
+    "delta_build_s": 10.0,
+    "seconds": 4.532,
+    "wal_before": 453.3,
+    "wal_after": 703.5,
+    "wal_growth_mib": 250.2,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 3392.4,
+     "anon": 2171.0,
+     "RssAnon": 2171.0,
+     "wal": 703.5
+    },
+    "after": {
+     "memory.current": 1474.3,
+     "anon": 256.0,
+     "file": 1186.8,
+     "inactive_file": 1081.7,
+     "active_file": 105.1,
+     "RssAnon": 256.0,
+     "RssFile": 14.0,
+     "VmSwap": 0.0,
+     "wal": 703.5
+    },
+    "loadavg_1m": 1.36,
+    "overflow_after": false,
+    "pending_after": true,
+    "growth_since_handover_mib": 250.2
+   },
+   "end": {
+    "memory.current": 283.6,
+    "anon": 256.0,
+    "file": 21.5,
+    "inactive_file": 21.5,
+    "active_file": 0.0,
+    "RssAnon": 256.0,
+    "RssFile": 14.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "loadavg_1m_end": 1.36
+  },
+  {
+   "accounts_requested": 2600000,
+   "rep": 2,
+   "case_requested": "cold",
+   "variant": "x",
+   "run": "vibe-quiet-reward-2600000-cold-x-r2",
+   "tree": "head",
+   "host_loadavg_start": [
+    2.86,
+    3.0,
+    2.81
+   ],
+   "host_loadavg_end": [
+    2.85,
+    2.98,
+    2.81
+   ],
+   "wall_s": 43,
+   "case": "cold",
+   "accounts": 2600000,
+   "utxo_rows": 44000000,
+   "bound_mib": 256.0,
+   "baseline": {
+    "memory.current": 79.8,
+    "anon": 58.7,
+    "file": 20.1,
+    "inactive_file": 20.1,
+    "active_file": 0.0,
+    "RssAnon": 58.5,
+    "RssFile": 12.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "alone_wal_start": 0.0,
+   "alone": {
+    "dead_tables_before": 0,
+    "entries": 2470000,
+    "delta_build_s": 9.7,
+    "seconds": 4.433,
+    "wal_before": 0.0,
+    "wal_after": 250.2,
+    "wal_growth_mib": 250.2,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 2675.5,
+     "anon": 2135.6,
+     "RssAnon": 2135.4,
+     "wal": 250.2
+    },
+    "after": {
+     "memory.current": 758.3,
+     "anon": 221.6,
+     "file": 519.7,
+     "inactive_file": 519.7,
+     "active_file": 0.0,
+     "RssAnon": 221.4,
+     "RssFile": 13.0,
+     "VmSwap": 0.0,
+     "wal": 250.2
+    },
+    "loadavg_1m": 1.4
+   },
+   "handover": {
+    "build_and_flush_s": 1.63,
+    "pending": true,
+    "wal_mib": 453.3,
+    "base_mib": 453.3
+   },
+   "pending": {
+    "dead_tables_before": 4,
+    "entries": 2470000,
+    "delta_build_s": 10.0,
+    "seconds": 4.41,
+    "wal_before": 453.3,
+    "wal_after": 703.5,
+    "wal_growth_mib": 250.2,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 3353.1,
+     "anon": 2151.8,
+     "RssAnon": 2151.7,
+     "wal": 703.5
+    },
+    "after": {
+     "memory.current": 1434.7,
+     "anon": 236.8,
+     "file": 1166.7,
+     "inactive_file": 938.1,
+     "active_file": 228.6,
+     "RssAnon": 236.7,
+     "RssFile": 13.8,
+     "VmSwap": 0.0,
+     "wal": 703.5
+    },
+    "loadavg_1m": 1.41,
+    "overflow_after": false,
+    "pending_after": true,
+    "growth_since_handover_mib": 250.2
+   },
+   "end": {
+    "memory.current": 243.9,
+    "anon": 236.8,
+    "file": 1.5,
+    "inactive_file": 1.5,
+    "active_file": 0.0,
+    "RssAnon": 235.7,
+    "RssFile": 13.8,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "loadavg_1m_end": 1.41
+  },
+  {
+   "accounts_requested": 2600000,
+   "rep": 2,
+   "case_requested": "warm",
+   "variant": "x",
+   "run": "vibe-quiet-reward-2600000-warm-x-r2",
+   "tree": "head",
+   "host_loadavg_start": [
+    2.73,
+    2.95,
+    2.8
+   ],
+   "host_loadavg_end": [
+    2.84,
+    2.94,
+    2.8
+   ],
+   "wall_s": 43,
+   "case": "warm",
+   "accounts": 2600000,
+   "utxo_rows": 44000000,
+   "bound_mib": 256.0,
+   "baseline": {
+    "memory.current": 79.8,
+    "anon": 58.7,
+    "file": 20.1,
+    "inactive_file": 20.1,
+    "active_file": 0.0,
+    "RssAnon": 58.6,
+    "RssFile": 12.1,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "warm_s": 0.2,
+   "alone_wal_start": 0.0,
+   "alone": {
+    "dead_tables_before": 0,
+    "entries": 2470000,
+    "delta_build_s": 9.6,
+    "seconds": 4.45,
+    "wal_before": 0.0,
+    "wal_after": 250.2,
+    "wal_growth_mib": 250.2,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 2947.8,
+     "anon": 2135.3,
+     "RssAnon": 2135.2,
+     "wal": 250.2
+    },
+    "after": {
+     "memory.current": 1031.4,
+     "anon": 222.3,
+     "file": 791.6,
+     "inactive_file": 791.6,
+     "active_file": 0.0,
+     "RssAnon": 222.2,
+     "RssFile": 13.1,
+     "VmSwap": 0.0,
+     "wal": 250.2
+    },
+    "loadavg_1m": 1.41
+   },
+   "handover": {
+    "build_and_flush_s": 1.65,
+    "pending": true,
+    "wal_mib": 453.3,
+    "base_mib": 453.3
+   },
+   "pending": {
+    "dead_tables_before": 4,
+    "entries": 2470000,
+    "delta_build_s": 9.9,
+    "seconds": 4.431,
+    "wal_before": 453.3,
+    "wal_after": 703.5,
+    "wal_growth_mib": 250.2,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 3372.9,
+     "anon": 2171.5,
+     "RssAnon": 2171.4,
+     "wal": 703.5
+    },
+    "after": {
+     "memory.current": 1451.5,
+     "anon": 253.5,
+     "file": 1166.8,
+     "inactive_file": 1045.8,
+     "active_file": 121.0,
+     "RssAnon": 253.4,
+     "RssFile": 14.0,
+     "VmSwap": 0.0,
+     "wal": 703.5
+    },
+    "loadavg_1m": 1.41,
+    "overflow_after": false,
+    "pending_after": true,
+    "growth_since_handover_mib": 250.2
+   },
+   "end": {
+    "memory.current": 260.2,
+    "anon": 253.5,
+    "file": 1.5,
+    "inactive_file": 1.4,
+    "active_file": 0.0,
+    "RssAnon": 253.4,
+    "RssFile": 14.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "loadavg_1m_end": 1.41
+  },
+  {
+   "accounts_requested": 5200000,
+   "rep": 0,
+   "case_requested": "cold",
+   "variant": "x",
+   "run": "vibe-quiet-reward-5200000-cold-x-r0",
+   "tree": "head",
+   "host_loadavg_start": [
+    2.85,
+    2.94,
+    2.8
+   ],
+   "host_loadavg_end": [
+    2.94,
+    2.89,
+    2.79
+   ],
+   "wall_s": 122,
+   "case": "cold",
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "bound_mib": 256.0,
+   "baseline": {
+    "memory.current": 76.6,
+    "anon": 56.5,
+    "file": 18.9,
+    "inactive_file": 18.9,
+    "active_file": 0.0,
+    "RssAnon": 56.3,
+    "RssFile": 12.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "alone_wal_start": 0.0,
+   "alone": {
+    "dead_tables_before": 0,
+    "entries": 4940000,
+    "delta_build_s": 19.7,
+    "seconds": 24.909,
+    "wal_before": 0.0,
+    "wal_after": 500.3,
+    "wal_growth_mib": 500.3,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 5191.1,
+     "anon": 4152.3,
+     "RssAnon": 4152.1,
+     "wal": 500.3
+    },
+    "after": {
+     "memory.current": 1359.2,
+     "anon": 327.3,
+     "file": 999.0,
+     "inactive_file": 998.9,
+     "active_file": 0.0,
+     "RssAnon": 327.1,
+     "RssFile": 13.5,
+     "VmSwap": 0.0,
+     "wal": 500.3
+    },
+    "loadavg_1m": 1.72
+   },
+   "handover": {
+    "build_and_flush_s": 3.35,
+    "pending": true,
+    "wal_mib": 906.5,
+    "base_mib": 906.5
+   },
+   "pending": {
+    "dead_tables_before": 4,
+    "entries": 4940000,
+    "delta_build_s": 20.2,
+    "seconds": 25.803,
+    "wal_before": 906.5,
+    "wal_after": 0.0,
+    "wal_growth_mib": -906.5,
+    "db_grew_mib": 901.2,
+    "peak": {
+     "memory.current": 6064.0,
+     "anon": 4182.8,
+     "RssAnon": 4182.7,
+     "wal": 1406.9
+    },
+    "after": {
+     "memory.current": 317.2,
+     "anon": 311.8,
+     "file": 2.8,
+     "inactive_file": 1.0,
+     "active_file": 1.8,
+     "RssAnon": 310.8,
+     "RssFile": 14.9,
+     "VmSwap": 0.0,
+     "wal": 0.0
+    },
+    "loadavg_1m": 1.84,
+    "overflow_after": false,
+    "pending_after": false,
+    "growth_since_handover_mib": -906.5
+   },
+   "end": {
+    "memory.current": 316.2,
+    "anon": 311.8,
+    "file": 2.8,
+    "inactive_file": 1.0,
+    "active_file": 1.8,
+    "RssAnon": 310.8,
+    "RssFile": 14.9,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "loadavg_1m_end": 1.84
+  },
+  {
+   "accounts_requested": 5200000,
+   "rep": 0,
+   "case_requested": "warm",
+   "variant": "x",
+   "run": "vibe-quiet-reward-5200000-warm-x-r0",
+   "tree": "head",
+   "host_loadavg_start": [
+    3.34,
+    2.97,
+    2.82
+   ],
+   "host_loadavg_end": [
+    2.54,
+    2.78,
+    2.76
+   ],
+   "wall_s": 122,
+   "case": "warm",
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "bound_mib": 256.0,
+   "baseline": {
+    "memory.current": 81.8,
+    "anon": 58.4,
+    "file": 22.3,
+    "inactive_file": 21.1,
+    "active_file": 1.1,
+    "RssAnon": 58.2,
+    "RssFile": 11.9,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "warm_s": 0.4,
+   "alone_wal_start": 0.0,
+   "alone": {
+    "dead_tables_before": 0,
+    "entries": 4940000,
+    "delta_build_s": 19.1,
+    "seconds": 24.997,
+    "wal_before": 0.0,
+    "wal_after": 500.3,
+    "wal_growth_mib": 500.3,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 5752.3,
+     "anon": 4151.2,
+     "RssAnon": 4151.1,
+     "wal": 500.3
+    },
+    "after": {
+     "memory.current": 1918.4,
+     "anon": 324.2,
+     "file": 1560.4,
+     "inactive_file": 1211.1,
+     "active_file": 349.3,
+     "RssAnon": 324.1,
+     "RssFile": 13.4,
+     "VmSwap": 0.0,
+     "wal": 500.3
+    },
+    "loadavg_1m": 1.79
+   },
+   "handover": {
+    "build_and_flush_s": 3.31,
+    "pending": true,
+    "wal_mib": 906.5,
+    "base_mib": 906.5
+   },
+   "pending": {
+    "dead_tables_before": 4,
+    "entries": 4940000,
+    "delta_build_s": 19.9,
+    "seconds": 26.964,
+    "wal_before": 906.5,
+    "wal_after": 0.0,
+    "wal_growth_mib": -906.5,
+    "db_grew_mib": 901.2,
+    "peak": {
+     "memory.current": 6144.0,
+     "anon": 4182.9,
+     "RssAnon": 4182.7,
+     "wal": 1406.9
+    },
+    "after": {
+     "memory.current": 303.0,
+     "anon": 295.9,
+     "file": 3.9,
+     "inactive_file": 1.0,
+     "active_file": 2.9,
+     "RssAnon": 295.7,
+     "RssFile": 15.1,
+     "VmSwap": 0.0,
+     "wal": 0.0
+    },
+    "loadavg_1m": 1.66,
+    "overflow_after": false,
+    "pending_after": false,
+    "growth_since_handover_mib": -906.5
+   },
+   "end": {
+    "memory.current": 303.0,
+    "anon": 295.9,
+    "file": 3.9,
+    "inactive_file": 1.0,
+    "active_file": 2.9,
+    "RssAnon": 295.7,
+    "RssFile": 15.1,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "loadavg_1m_end": 1.66
+  },
+  {
+   "accounts_requested": 5200000,
+   "rep": 1,
+   "case_requested": "cold",
+   "variant": "x",
+   "run": "vibe-quiet-reward-5200000-cold-x-r1",
+   "tree": "head",
+   "host_loadavg_start": [
+    2.66,
+    2.8,
+    2.77
+   ],
+   "host_loadavg_end": [
+    2.6,
+    2.76,
+    2.75
+   ],
+   "wall_s": 120,
+   "case": "cold",
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "bound_mib": 256.0,
+   "baseline": {
+    "memory.current": 79.8,
+    "anon": 56.5,
+    "file": 22.3,
+    "inactive_file": 21.1,
+    "active_file": 1.1,
+    "RssAnon": 56.3,
+    "RssFile": 12.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "alone_wal_start": 0.0,
+   "alone": {
+    "dead_tables_before": 0,
+    "entries": 4940000,
+    "delta_build_s": 19.2,
+    "seconds": 24.45,
+    "wal_before": 0.0,
+    "wal_after": 500.3,
+    "wal_growth_mib": 500.3,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 5190.9,
+     "anon": 4151.3,
+     "RssAnon": 4151.1,
+     "wal": 500.3
+    },
+    "after": {
+     "memory.current": 1367.1,
+     "anon": 334.3,
+     "file": 1000.1,
+     "inactive_file": 998.9,
+     "active_file": 1.2,
+     "RssAnon": 334.1,
+     "RssFile": 13.4,
+     "VmSwap": 0.0,
+     "wal": 500.3
+    },
+    "loadavg_1m": 1.8
+   },
+   "handover": {
+    "build_and_flush_s": 3.3,
+    "pending": true,
+    "wal_mib": 906.5,
+    "base_mib": 906.5
+   },
+   "pending": {
+    "dead_tables_before": 4,
+    "entries": 4940000,
+    "delta_build_s": 19.9,
+    "seconds": 25.955,
+    "wal_before": 906.5,
+    "wal_after": 0.0,
+    "wal_growth_mib": -906.5,
+    "db_grew_mib": 901.2,
+    "peak": {
+     "memory.current": 6144.0,
+     "anon": 4182.8,
+     "RssAnon": 4182.7,
+     "wal": 1406.9
+    },
+    "after": {
+     "memory.current": 325.3,
+     "anon": 317.8,
+     "file": 3.9,
+     "inactive_file": 0.8,
+     "active_file": 3.1,
+     "RssAnon": 317.7,
+     "RssFile": 15.2,
+     "VmSwap": 0.0,
+     "wal": 0.0
+    },
+    "loadavg_1m": 1.96,
+    "overflow_after": false,
+    "pending_after": false,
+    "growth_since_handover_mib": -906.5
+   },
+   "end": {
+    "memory.current": 325.3,
+    "anon": 317.8,
+    "file": 3.9,
+    "inactive_file": 0.8,
+    "active_file": 3.1,
+    "RssAnon": 317.7,
+    "RssFile": 15.2,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "loadavg_1m_end": 1.96
+  },
+  {
+   "accounts_requested": 5200000,
+   "rep": 1,
+   "case_requested": "warm",
+   "variant": "x",
+   "run": "vibe-quiet-reward-5200000-warm-x-r1",
+   "tree": "head",
+   "host_loadavg_start": [
+    2.57,
+    2.75,
+    2.75
+   ],
+   "host_loadavg_end": [
+    2.56,
+    2.76,
+    2.75
+   ],
+   "wall_s": 118,
+   "case": "warm",
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "bound_mib": 256.0,
+   "baseline": {
+    "memory.current": 78.6,
+    "anon": 56.5,
+    "file": 21.2,
+    "inactive_file": 21.1,
+    "active_file": 0.0,
+    "RssAnon": 56.3,
+    "RssFile": 12.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "warm_s": 0.4,
+   "alone_wal_start": 0.0,
+   "alone": {
+    "dead_tables_before": 0,
+    "entries": 4940000,
+    "delta_build_s": 18.9,
+    "seconds": 24.121,
+    "wal_before": 0.0,
+    "wal_after": 500.3,
+    "wal_growth_mib": 500.3,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 5514.3,
+     "anon": 4151.1,
+     "RssAnon": 4150.9,
+     "wal": 500.3
+    },
+    "after": {
+     "memory.current": 1661.0,
+     "anon": 323.1,
+     "file": 1303.8,
+     "inactive_file": 983.6,
+     "active_file": 320.2,
+     "RssAnon": 321.9,
+     "RssFile": 13.5,
+     "VmSwap": 0.0,
+     "wal": 500.3
+    },
+    "loadavg_1m": 1.72
+   },
+   "handover": {
+    "build_and_flush_s": 3.27,
+    "pending": true,
+    "wal_mib": 906.5,
+    "base_mib": 906.5
+   },
+   "pending": {
+    "dead_tables_before": 4,
+    "entries": 4940000,
+    "delta_build_s": 19.7,
+    "seconds": 25.594,
+    "wal_before": 906.5,
+    "wal_after": 0.0,
+    "wal_growth_mib": -906.5,
+    "db_grew_mib": 901.2,
+    "peak": {
+     "memory.current": 6144.0,
+     "anon": 4182.7,
+     "RssAnon": 4182.5,
+     "wal": 1406.9
+    },
+    "after": {
+     "memory.current": 321.0,
+     "anon": 315.7,
+     "file": 2.8,
+     "inactive_file": 1.1,
+     "active_file": 1.7,
+     "RssAnon": 314.6,
+     "RssFile": 15.1,
+     "VmSwap": 0.0,
+     "wal": 0.0
+    },
+    "loadavg_1m": 1.42,
+    "overflow_after": false,
+    "pending_after": false,
+    "growth_since_handover_mib": -906.5
+   },
+   "end": {
+    "memory.current": 320.0,
+    "anon": 315.7,
+    "file": 2.8,
+    "inactive_file": 1.1,
+    "active_file": 1.7,
+    "RssAnon": 314.6,
+    "RssFile": 15.1,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "loadavg_1m_end": 1.42
+  },
+  {
+   "accounts_requested": 5200000,
+   "rep": 2,
+   "case_requested": "cold",
+   "variant": "x",
+   "run": "vibe-quiet-reward-5200000-cold-x-r2",
+   "tree": "head",
+   "host_loadavg_start": [
+    2.6,
+    2.76,
+    2.75
+   ],
+   "host_loadavg_end": [
+    2.22,
+    2.57,
+    2.68
+   ],
+   "wall_s": 121,
+   "case": "cold",
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "bound_mib": 256.0,
+   "baseline": {
+    "memory.current": 78.6,
+    "anon": 56.5,
+    "file": 21.1,
+    "inactive_file": 21.1,
+    "active_file": 0.0,
+    "RssAnon": 56.3,
+    "RssFile": 11.9,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "alone_wal_start": 0.0,
+   "alone": {
+    "dead_tables_before": 0,
+    "entries": 4940000,
+    "delta_build_s": 19.3,
+    "seconds": 25.08,
+    "wal_before": 0.0,
+    "wal_after": 500.3,
+    "wal_growth_mib": 500.3,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 5190.9,
+     "anon": 4151.3,
+     "RssAnon": 4151.1,
+     "wal": 500.3
+    },
+    "after": {
+     "memory.current": 1361.0,
+     "anon": 328.3,
+     "file": 999.0,
+     "inactive_file": 999.0,
+     "active_file": 0.0,
+     "RssAnon": 328.1,
+     "RssFile": 13.4,
+     "VmSwap": 0.0,
+     "wal": 500.3
+    },
+    "loadavg_1m": 1.57
+   },
+   "handover": {
+    "build_and_flush_s": 3.31,
+    "pending": true,
+    "wal_mib": 906.5,
+    "base_mib": 906.5
+   },
+   "pending": {
+    "dead_tables_before": 4,
+    "entries": 4940000,
+    "delta_build_s": 19.8,
+    "seconds": 26.213,
+    "wal_before": 906.5,
+    "wal_after": 0.0,
+    "wal_growth_mib": -906.5,
+    "db_grew_mib": 901.2,
+    "peak": {
+     "memory.current": 6144.0,
+     "anon": 4182.8,
+     "RssAnon": 4182.7,
+     "wal": 1406.9
+    },
+    "after": {
+     "memory.current": 325.9,
+     "anon": 318.8,
+     "file": 2.8,
+     "inactive_file": 1.0,
+     "active_file": 1.7,
+     "RssAnon": 318.7,
+     "RssFile": 15.1,
+     "VmSwap": 0.0,
+     "wal": 0.0
+    },
+    "loadavg_1m": 1.89,
+    "overflow_after": false,
+    "pending_after": false,
+    "growth_since_handover_mib": -906.5
+   },
+   "end": {
+    "memory.current": 325.9,
+    "anon": 318.8,
+    "file": 2.8,
+    "inactive_file": 1.0,
+    "active_file": 1.7,
+    "RssAnon": 318.7,
+    "RssFile": 15.1,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "loadavg_1m_end": 1.89
+  },
+  {
+   "accounts_requested": 5200000,
+   "rep": 2,
+   "case_requested": "warm",
+   "variant": "x",
+   "run": "vibe-quiet-reward-5200000-warm-x-r2",
+   "tree": "head",
+   "host_loadavg_start": [
+    2.28,
+    2.58,
+    2.68
+   ],
+   "host_loadavg_end": [
+    2.17,
+    2.46,
+    2.61
+   ],
+   "wall_s": 120,
+   "case": "warm",
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "bound_mib": 256.0,
+   "baseline": {
+    "memory.current": 78.7,
+    "anon": 56.5,
+    "file": 21.2,
+    "inactive_file": 21.1,
+    "active_file": 0.0,
+    "RssAnon": 56.3,
+    "RssFile": 12.1,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "warm_s": 0.4,
+   "alone_wal_start": 0.0,
+   "alone": {
+    "dead_tables_before": 0,
+    "entries": 4940000,
+    "delta_build_s": 19.0,
+    "seconds": 24.941,
+    "wal_before": 0.0,
+    "wal_after": 500.3,
+    "wal_growth_mib": 500.3,
+    "db_grew_mib": 0.0,
+    "peak": {
+     "memory.current": 5479.6,
+     "anon": 4152.2,
+     "RssAnon": 4151.9,
+     "wal": 500.3
+    },
+    "after": {
+     "memory.current": 1645.7,
+     "anon": 325.1,
+     "file": 1286.8,
+     "inactive_file": 1007.2,
+     "active_file": 279.7,
+     "RssAnon": 324.9,
+     "RssFile": 13.6,
+     "VmSwap": 0.0,
+     "wal": 500.3
+    },
+    "loadavg_1m": 1.87
+   },
+   "handover": {
+    "build_and_flush_s": 3.37,
+    "pending": true,
+    "wal_mib": 906.5,
+    "base_mib": 906.5
+   },
+   "pending": {
+    "dead_tables_before": 4,
+    "entries": 4940000,
+    "delta_build_s": 19.7,
+    "seconds": 25.994,
+    "wal_before": 906.5,
+    "wal_after": 0.0,
+    "wal_growth_mib": -906.5,
+    "db_grew_mib": 901.2,
+    "peak": {
+     "memory.current": 6144.0,
+     "anon": 4182.7,
+     "RssAnon": 4182.5,
+     "wal": 1406.9
+    },
+    "after": {
+     "memory.current": 309.1,
+     "anon": 303.7,
+     "file": 2.8,
+     "inactive_file": 1.1,
+     "active_file": 1.6,
+     "RssAnon": 303.5,
+     "RssFile": 15.2,
+     "VmSwap": 0.0,
+     "wal": 0.0
+    },
+    "loadavg_1m": 1.86,
+    "overflow_after": false,
+    "pending_after": false,
+    "growth_since_handover_mib": -906.5
+   },
+   "end": {
+    "memory.current": 309.1,
+    "anon": 303.7,
+    "file": 2.8,
+    "inactive_file": 1.1,
+    "active_file": 1.6,
+    "RssAnon": 302.5,
+    "RssFile": 15.2,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0",
+   "loadavg_1m_end": 1.86
+  }
+ ]
+}

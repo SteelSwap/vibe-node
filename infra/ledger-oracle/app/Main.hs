@@ -19,7 +19,7 @@ main =
     ["serve"] -> serve
     [] -> serve
     ("gen-header" : _) -> do
-      hPutStrLn stderr "gen-header is not built into this image yet (planned for module m7.0.10b, oracle-extras)"
+      hPutStrLn stderr "gen-header is its own executable in this image: docker run --entrypoint gen-header (README.md, \"Header generator (gen-header)\")"
       exitWith (ExitFailure 2)
     _ -> do
       hPutStrLn stderr "usage: ledger-oracle [serve | --version | version --json]"

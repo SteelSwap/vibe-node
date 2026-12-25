@@ -30,7 +30,8 @@ timestamps = st.integers(min_value=0, max_value=0xFFFFFFFF)
 protocol_ids = st.integers(min_value=0, max_value=0x7FFF)
 directions = st.booleans()
 # Keep payloads small-ish for speed; the unit tests cover max payload.
-payloads = st.binary(min_size=0, max_size=4096)
+# A zero-length SDU does not decode (decodeSDUHeader, Codec.hs:75-83).
+payloads = st.binary(min_size=1, max_size=4096)
 
 
 def _make_reader(data: bytes) -> asyncio.StreamReader:

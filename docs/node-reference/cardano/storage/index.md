@@ -6,8 +6,8 @@ Chain storage — the ChainDB architecture with VolatileDB, ImmutableDB, and Led
 
 ```
 ChainDB
-├── VolatileDB     — recent blocks (last k), in-memory with on-disk backing
-│                    (the Haskell-format volatile_db package replaces it in M7.2.6)
+├── VolatileDB     — recent blocks (last k) in Haskell-format blocks-N.dat files,
+│                    only the index in RAM (volatile_db package)
 ├── ImmutableDB    — finalized blocks, per-epoch chunk files with own-format indexes
 │                    (the Haskell-format immutable_db package replaces them in M7.2.7)
 ├── LedgerDB       — ledger states of the last k blocks (V2: LedgerSeq of
@@ -264,7 +264,11 @@ adapter shared with the VolatileDB. It reads the disk encoding `[tag, era_block]
 token-level CBOR reader, keeps the block bytes as they are, and finds the header's extent and
 its block number, slot and previous hash. It handles every well-formed Shelley-based block;
 behind a Byron tag, a list of other than 3 items fails to decode as the Byron decoder does,
-and a 3-item list raises `ByronBlockNotSupported` (a `NotImplementedError`), also when validation meets one. The rest of the
+and a 3-item list raises `ByronBlockNotSupported` (a `NotImplementedError`), also when validation meets one,
+unless the caller passes the Byron epoch size (`byron_epoch_slots`, M7.2.13a): then the block is
+decoded in full by Byron's decoders, with Haskell's header offset 3, the header's annotation,
+its wrapped hash, the chain difficulty as block number and `headerIsEBB`. No node path passes it
+yet (part b). The rest of the
 header and the body are skipped as CBOR terms, not decoded, so a block the era decoder would
 reject is not reported as a `ParseError` until M7.1.7 (see the gap analysis).
 
@@ -497,8 +501,9 @@ built before measuring. An iterator that read whole chunk files would fail these
 ## VolatileDB format, garbage collection and memory
 
 The `volatile_db` package keeps Haskell's on-disk format byte for byte and keeps no block bytes
-in RAM (technology decision A5). The node switches to it from `vibe.cardano.storage.volatile`
-(below) in the cutover module M7.2.6. One module per Haskell module of
+in RAM (technology decision A5). It is the VolatileDB the node runs; see
+[ChainDB over the VolatileDB](#chaindb-over-the-volatiledb) for how the ChainDB uses it. One
+module per Haskell module of
 `Ouroboros.Consensus.Storage.VolatileDB` (ouroboros-consensus 5.5.0.0):
 
 | Module | Haskell | What it does |
@@ -667,6 +672,42 @@ Haskell-to-Python mapping.
 ### Follower
 
 ::: vibe.cardano.storage.chain_db.follower
+    options:
+      show_source: false
+      members_order: source
+
+### Follower implementation
+
+The port of `Ouroboros.Consensus.Storage.ChainDB.Impl.Follower` (m7.6.5b). A follower
+starts at genesis, streams from the ImmutableDB while its point is older than `cdbChain`,
+moves to the in-memory fragment at the ImmutableDB tip, and after a fork switch rolls back
+to the intersection if its point was on the orphaned suffix.
+
+```mermaid
+stateDiagram-v2
+    [*] --> FollowerInit: new_follower
+    FollowerInit --> FollowerInImmutableDB: instruction (RollBack genesis)
+    FollowerInit --> FollowerInMem: forward to a point in cdbChain
+    FollowerInit --> FollowerInImmutableDB: forward to a point in the ImmutableDB
+    FollowerInImmutableDB --> FollowerInImmutableDB: AddBlock from the iterator / new iterator if the DB grew / forward to a point in the ImmutableDB
+    FollowerInImmutableDB --> FollowerInMem: iterator ends at the ImmutableDB tip (FollowerSwitchToMem)
+    FollowerInImmutableDB --> FollowerInMem: forward to a point in cdbChain
+    FollowerInImmutableDB --> FollowerInit: forward to genesis outside cdbChain
+    FollowerInMem --> FollowerInImmutableDB: point left cdbChain (FollowerNoLongerInMem)
+    FollowerInMem --> FollowerInImmutableDB: forward to a point in the ImmutableDB
+    FollowerInMem --> FollowerInMem: AddBlock / RollBack / forward / switch_fork
+    FollowerInMem --> FollowerInit: forward to genesis outside cdbChain
+```
+
+`forward` (Follower.hs:444-538) picks the target state from where the point is: in the
+fragment, anchor included, it is `FollowerInMem (RollBackTo pt)` from any state
+(:468-472); a follower in the ImmutableDB already at the point keeps its iterator
+(:488-504); genesis outside the fragment is `FollowerInit` (:507-509); any other point is
+looked up in the ImmutableDB (:510-525). `switch_fork` (:543-564) moves only an in-memory
+follower whose point is on the old suffix *not counting its anchor* (`pointOnFragment`),
+so a follower already at the intersection is left alone.
+
+::: vibe.cardano.storage.chain_db.follower_impl
     options:
       show_source: false
       members_order: source
@@ -949,14 +990,96 @@ Per-client chain-sync state machine — tracks read position, detects fork switc
       show_source: false
       members_order: source
 
-### Volatile DB
+### ChainDB over the VolatileDB
 
-The VolatileDB module the node runs, `vibe.cardano.storage.volatile`: every recent block's bytes in memory, keyed by block hash with a predecessor index, written to one file per block by a background thread. The cutover module M7.2.6 replaces it with the Haskell-format `volatile_db` package above.
+`ChainDB` (`storage/chaindb.py`) uses the VolatileDB only through its public API, as
+Haskell's ChainDB does. The node opens it in `node/run.py` `_open_volatile_db` on
+`<db>/volatile` with `defaultArgs` (1000 blocks per file, `NoValidation`) and the Cardano
+codec; the ValidateAll policy after an unclean stop is logged, not applied, because the
+Cardano integrity check (`cardano_check_integrity`) fails closed until M7.3.8.
 
-::: vibe.cardano.storage.volatile
-    options:
-      show_source: false
-      members_order: source
+| ChainDB step | VolatileDB call | Haskell |
+|---|---|---|
+| `add_block` → `_process_block` | `put_block(decode_cardano_disk_block(cbor))`, synchronously, before chain selection | `chainSelSync`: `putBlock` then `chainSelectionForBlock` (ChainDB/Impl/ChainSel.hs:450-457) |
+| Successor walks (`_best_candidate_from`, `_walk_chain`, initial selection) | `filter_by_predecessor()`, `get_block_info()`, each taken once per walk (copy-on-write snapshots) | `filterByPredecessor`, `getBlockInfo` (VolatileDB/API.hs) |
+| VRF tiebreak | `get_block_component((GetNestedCtxt, GetRawHeader), hash)`, then the header's VRF output (`header_vrf_output`) | `tiebreakerView` is a function of the header (Shelley/Ledger/Protocol.hs:34-41) |
+| `get_block`, `get_blocks`, fragment rebuild, promotion | `get_block_component(GetRawBlock, hash)` | `getBlockComponent` (VolatileDB/Impl.hs) |
+| Copy to the ImmutableDB | the oldest blocks of the selected chain (walked back from the tip), then `garbage_collect(slot of the last copied block)` | `copyToImmutableDB`, `garbageCollectBlocks` (ChainDB/Impl/Background.hs:171-205, 453-460) |
+| `initial_chain_selection` | `get_max_slot_no()`, then the greedy successor walk from the ImmutableDB tip (genesis when it is empty); the restored tip carries its header's VRF output | `initialChainSelection` (ChainSel.hs:130-200) |
+| `close` | `close_db()` | `closeDB` |
+
+`garbage_collect` deletes whole files whose blocks all have a slot strictly below the given
+slot, never the file being written (VolatileDB/Impl.hs:440-505), so a block can stay in
+`volatile/` a while after it was copied to `immutable/`. `node/resource_limits.py`
+`VolatilePruner` calls it with `max_slot - k`.
+
+```mermaid
+sequenceDiagram
+    participant P as Peer / forge
+    participant C as ChainDB runner
+    participant V as VolatileDB
+    participant I as ImmutableDB
+    P->>C: add_block(slot, hash, prev, block_no, cbor)
+    C->>V: put_block(block) (one unbuffered write)
+    V-->>C: returns after the write
+    C->>V: filter_by_predecessor / get_block_info
+    C->>V: header VRF output (GetNestedCtxt, GetRawHeader)
+    C->>C: compare candidate with tip (block number, then lower VRF)
+    C->>I: copy blocks deeper than k on the selected chain
+    C->>V: garbage_collect(slot of last copied block)
+    C-->>P: ChainSelectionResult
+```
+
+Because the write comes before selection, a block `add_block` returned for is in `volatile/`
+when the process dies. `packages/vibe-cardano/tests/storage/test_chaindb_sigkill.py` checks
+this: a child process adds a 460-block chain of real preview blocks and is SIGKILLed at least
+100 times at random moments; after every kill each acknowledged block is in `volatile/` or
+`immutable/`, and a clean restart selects the chain's last block with the same
+`praos_state.cache.json` as a run without kills.
+
+The same invariant has a devnet acceptance harness: every adopted block survives a process
+kill, because data written before chain selection stays in the page cache (a process kill, not
+a power loss). `infra/devnet/scripts/killcycle.sh`, run through `devnet-run`, kills a keyless
+vibe-node relay (`vibe-relay`) 100 times while it syncs from two Haskell 11.2.4 nodes, at
+seeded random moments. With `VIBE_TRACE_ADD_BLOCK=1` the ChainDB traces every change of the
+selected chain as Haskell's `TraceAddBlockEvent` `AddedToCurrentChain` / `SwitchedToAFork`
+(ChainSel.hs:967-976), and after each kill `vibe.tools.devnet.killcheck` opens a copy of the
+stopped relay's database, mounted read-only, with the node's own storage code and checks that
+every traced block is in `volatile/` or `immutable/` (an empty trace, or a relay that died
+before its kill, fails). After each restart the harness measures how long vibe takes to pass
+the higher of its pre-kill tip and the tip it restored, and at the end it compares vibe's tip
+with both Haskell nodes' tips; `infra/devnet/README.md` ("Kill cycles") has the command and the outputs.
+The power-loss invariant (no corruption, and an ImmutableDB tip that never regresses below what
+was fsynced) is the checker's `--mode power-loss`, left to m7.0.14.
+
+The nonce cache is not part of Haskell's ChainDB (the nonces live in the LedgerDB's ledger
+states), so the boot checks it against the restored chain in `node/run.py`
+`_reconcile_praos_cache`. Its `lab_nonce` is the predecessor of the last block it applied
+(`praosStateLabNonce`, Praos.hs:505-516). If that is the restored tip's predecessor the cache is
+kept; if it is the predecessor of an earlier block of the restored chain (a kill between
+`put_block` and the cache write), the later blocks are applied to it with the VRF output from
+their stored headers; otherwise it is renamed to `praos_state.cache.json.stale` so the Mithril
+bootstrap rebuilds the nonce, or, with no Mithril snapshot configured, kept with an error. The
+ChainDB writes the cache to a temporary file and renames it into place.
+
+A database written before the cutover has one `<hash>.block` file per block in `volatile/`.
+These names carry no file id, so `parse_fd` rejects them, the VolatileDB opens empty and traces
+them as `InvalidFileNames` (VolatileDB/Impl/State.hs:303-343), and the node logs one warning.
+They are never read or deleted. `initial_chain_selection` then finds no blocks and
+`_restore_selected_chain` makes the ImmutableDB tip the chain tip, as Haskell starts an empty
+VolatileDB at the ImmutableDB tip anchor (ChainSel.hs:161, 166-169), with the block number from
+the tip block's header; the newer blocks are fetched again. The old nonce cache describes the
+old tip, so `_reconcile_praos_cache` sets it aside.
+
+The copy to the ImmutableDB takes the selected chain's blocks only. The pre-cutover ChainDB took
+any VolatileDB block with the next block number, whichever fork it was on (finding CDB-04); the
+rest of CDB-04 (no `gcDelay`, the copy and the garbage collection running inline in chain
+selection rather than in Haskell's background thread) stays with M7.6.7. Successor sets are
+walked in ascending hash order, the order of Haskell's `Set (HeaderHash blk)`, where the old
+store kept insertion order. A Byron block cannot be stored (the disk adapter raises
+`NotImplementedError`), where the old store accepted any bytes; the block-fetch path already
+rejects Byron headers. See [Storage](../../../how-it-works/storage.md#upgrading-a-database-from-an-older-vibe-node)
+for the operator steps.
 
 ### Immutable DB
 

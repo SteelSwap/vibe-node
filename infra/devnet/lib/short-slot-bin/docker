@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+# docker, as a short-slot devnet command sees it (m7.0.6b). host-run.sh puts
+# this directory first on the command's PATH and the real docker in
+# VIBE_DEVNET_REAL_DOCKER. The short slot never builds or pulls an image:
+# builds go through the long slot. So:
+# * docker build, buildx, builder and pull, and docker image build/pull, are
+#   refused (exit 3), and so are docker's global options (--context, -H, ...:
+#   another daemon, or a way past this check), except --version and --help;
+# * so are docker tag, load, import and commit (and their image/container
+#   forms): they make or rename an image, such as a per-commit tag or :local
+#   that another run then trusts;
+# * so are removals, prunes and scaling (m7.0.6b follow-ups): docker rmi and
+#   image rm/remove/rmi (docker's three aliases of image rm), every prune (image, system, container, volume, network,
+#   builder, buildx), compose scale, --scale on compose up/create, and
+#   compose down --rmi. Images and the build cache belong to every run, and
+#   the run's own containers, volumes and networks go with compose down and
+#   docker rm, which still work. These are found past docker's and compose's
+#   own options (docker --context x rmi ..., compose -f F -p P up --scale
+#   ..., compose's hidden --workdir DIR included), so the refusal names the
+#   subcommand;
+# * docker run/create (and docker container run/create) get --pull=never, so
+#   a missing image fails instead of being pulled; with
+#   VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 every argument that names a repo-built
+#   image must carry the shipped commit, as in compose (below). Their container is named
+#   after the run's project ($PROJECT-run-..., unless --name already starts
+#   with "$PROJECT-"), so the teardown's sweep removes it even if it was
+#   started detached: no container outlives the run's limit;
+# * docker compose runs only as the run's own project ($PROJECT; -p or
+#   COMPOSE_PROJECT_NAME naming another is refused), so it cannot reach the
+#   other slot's devnet or leave resources the teardown misses;
+# * docker compose build SERVICE... checks that each service's image is
+#   already on the host and builds nothing;
+# * that check names each image's ID and creation time and, for the
+#   repo-built images ($VIBE_DEVNET_REPO_IMAGES), its revision label; with
+#   VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 a repo-built image whose label is not
+#   the shipped commit ($VIBE_DEVNET_REVISION) is refused, whatever tag the
+#   command points compose at and however it names the image (docker.io/,
+#   library/, a digest);
+# * docker compose up/create/run refuse --build, --pull and --watch, check the
+#   images of the services they name (dependencies included), and get --pull
+#   never (up/create also --no-build); docker compose watch is refused;
+# * everything else goes to the real docker unchanged, docker image inspect
+#   (and its label read) included.
+# It guards against a check that would build by accident; it is not a sandbox.
+set -euo pipefail
+
+real="${VIBE_DEVNET_REAL_DOCKER:?the short-slot docker runs only under infra/devnet/devnet-run}"
+project="${PROJECT:?the short-slot docker runs only under infra/devnet/devnet-run}"
+no() {
+    echo "devnet-run (short slot): $*. The short slot uses only images already on the host;" \
+         "builds and pulls go through a long-slot run." >&2
+    exit 3
+}
+# nochange WHAT: refuse a removal, prune or scaling, naming it.
+nochange() {
+    echo "devnet-run (short slot): docker $*: the short slot cannot remove, prune or scale." \
+         "Images, the build cache and other runs' resources are shared, and each service runs once;" \
+         "compose down and docker rm of the run's own containers still work." >&2
+    exit 3
+}
+# docker's global options that take a value as the next argument.
+global_valued() {
+    case "$1" in -c | --context | -H | --host | -l | --log-level | --config | --tlscacert | --tlscert | --tlskey) return 0 ;; esac
+    return 1
+}
+# compose's own options that take a value as the next argument; --workdir is
+# compose's hidden, deprecated name for --project-directory.
+compose_valued() {
+    case "$1" in -f | --file | -p | --project-name | --profile | --env-file | --project-directory | --workdir | --ansi | --progress | --parallel) return 0 ;; esac
+    return 1
+}
+# no_changes ARGS...: refuse docker ARGS if it removes an image, prunes or
+# scales a compose service. ARGS are docker's own, global options included.
+no_changes() {
+    local a sub
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -*) global_valued "$1" && [ $# -ge 2 ] && shift; shift ;;
+            *) break ;;
+        esac
+    done
+    case "${1:-}" in
+        rmi) nochange rmi ;;
+        image) case "${2:-}" in rm | remove | rmi | prune) nochange "image $2" ;; esac ;;
+        system | container | volume | network | builder | buildx)
+            [ "${2:-}" != prune ] || nochange "$1 prune" ;;
+        compose)
+            shift
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    -*) compose_valued "$1" && [ $# -ge 2 ] && shift; shift ;;
+                    *) break ;;
+                esac
+            done
+            [ $# -gt 0 ] || return 0
+            sub="$1"
+            shift
+            case "$sub" in
+                scale) nochange "compose scale" ;;
+                up | create)
+                    for a; do
+                        case "$a" in --scale | --scale=*) nochange "compose $sub --scale" ;; esac
+                    done
+                    ;;
+                down)
+                    for a; do
+                        case "$a" in --rmi | --rmi=*) nochange "compose down --rmi" ;; esac
+                    done
+                    ;;
+            esac
+            ;;
+    esac
+    return 0
+}
+
+# never_pull ARGS...: refuse a pull policy other than never in docker run/create.
+never_pull() {
+    local a
+    for a; do
+        case "$a" in
+            --pull=never) ;;
+            --pull | --pull=*) no "docker run/create --pull is not allowed" ;;
+        esac
+    done
+}
+# own_name ARGS...: print the --name option docker run/create needs: none if
+# the arguments name the container "$project-...", else a generated one. A
+# --name for anything else is refused (scanned through every argument, the
+# container's own command included, so it errs on the side of refusing).
+own_name() {
+    local a want=0 named=0
+    for a; do
+        if [ "$want" = 1 ]; then
+            want=0 named=1
+            case "$a" in "$project"-?*) ;; *) no "docker run/create --name $a: a short-slot container's name starts with $project-" ;; esac
+            continue
+        fi
+        case "$a" in
+            --name) want=1 ;;
+            --name=*)
+                named=1
+                case "${a#--name=}" in "$project"-?*) ;; *) no "docker run/create $a: a short-slot container's name starts with $project-" ;; esac
+                ;;
+        esac
+    done
+    [ "$named" = 1 ] || echo "$project-run-$$-$RANDOM"
+}
+# repo_of IMAGE: the repository IMAGE names, as docker normalises it: no
+# digest, no tag, no default registry or namespace.
+repo_of() {
+    local n="${1%%@*}"
+    case "${n##*/}" in *:*) n="${n%:*}" ;; esac
+    n="${n#docker.io/}"
+    echo "${n#library/}"
+}
+# A repo-built image ($VIBE_DEVNET_REPO_IMAGES), by any name.
+repo_built() { case " ${VIBE_DEVNET_REPO_IMAGES:-} " in *" $(repo_of "$1") "*) return 0 ;; *) return 1 ;; esac; }
+label='{{with .Config}}{{with .Labels}}{{with index . "org.opencontainers.image.revision"}}{{.}}{{end}}{{end}}{{end}}'
+# revision IMAGE: its revision label (empty if unlabelled or absent).
+revision() { "$real" image inspect -f "$label" "$1" 2>/dev/null || true; }
+required() { [ "${VIBE_DEVNET_REQUIRE_IMAGE_COMMIT:-0}" = 1 ]; }
+# run_images ARGS...: with the opt-in, each argument of docker run/create that
+# names a repo-built image must carry the shipped commit (scanned through
+# every argument, so it errs on the side of refusing).
+run_images() {
+    local a rev wrong=""
+    required || return 0
+    for a; do
+        repo_built "$a" || continue
+        rev="$(revision "$a")"
+        [ "$rev" = "${VIBE_DEVNET_REVISION:-}" ] || wrong="$wrong $a carries revision ${rev:-unlabelled}"
+    done
+    [ -z "$wrong" ] || no "--require-image-commit: not the shipped commit ${VIBE_DEVNET_REVISION:0:12}:$wrong"
+}
+run_create() {
+    local name
+    never_pull "$@"
+    run_images "$@"
+    name="$(own_name "$@")"
+    exec "$real" "${head[@]}" --pull=never ${name:+--name "$name"} "$@"
+}
+
+no_changes "$@"
+case "${1:-}" in
+    --version | -v | --help | -h | "") exec "$real" "$@" ;;
+    -*) no "docker global option $1 is not allowed" ;;
+    build | buildx | builder | pull | tag | load | import | commit) no "docker $1 is not allowed" ;;
+    image) case "${2:-}" in build | pull | tag | load | import) no "docker image $2 is not allowed" ;; esac ;;
+    run | create) head=("$1"); shift; run_create "$@" ;;
+    container)
+        case "${2:-}" in
+            run | create) head=(container "$2"); shift 2; run_create "$@" ;;
+            commit) no "docker container commit is not allowed" ;;
+        esac
+        ;;
+    compose) ;;
+esac
+[ "${1:-}" = compose ] || exec "$real" "$@"
+shift
+
+# Compose's own options, before the subcommand.
+g=()
+named="${COMPOSE_PROJECT_NAME:-}"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -p | --project-name) named="${2:-}"; g+=("$1" "${2:-}"); shift 2 ;;
+        --project-name=*) named="${1#*=}"; g+=("$1"); shift ;;
+        -p?*) named="${1#-p}"; named="${named#=}"; g+=("$1"); shift ;;
+        -f | --file | --profile | --env-file | --project-directory | --workdir \
+            | --ansi | --progress | --parallel)
+            g+=("$1" "$2"); shift 2 ;;
+        -*) g+=("$1"); shift ;;
+        *) break ;;
+    esac
+done
+[ "$named" = "$project" ] \
+    || no "docker compose as project '${named:-(none)}': the short slot runs only its own project $project"
+[ $# -gt 0 ] || exec "$real" compose ${g[@]+"${g[@]}"}
+sub="$1"
+shift
+
+# present SERVICE...: each image the services use must already be on the host
+# and, with VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1, a repo-built one must carry
+# the shipped commit.
+# (label, above: inside {{with}}, an absent label prints nothing, not "<no value>")
+present() {
+    local imgs img id rev missing="" wrong=""
+    imgs="$("$real" compose ${g[@]+"${g[@]}"} config --images "$@")" \
+        || no "cannot resolve the images of: ${*:-the active services}"
+    for img in $imgs; do
+        if ! id="$("$real" image inspect -f '{{.Id}} created {{.Created}}' "$img" 2>/dev/null)"; then
+            missing="$missing $img"
+            continue
+        fi
+        if repo_built "$img"; then
+            rev="$(revision "$img")"
+            id="$id revision ${rev:-unlabelled}"
+            if required && [ "$rev" != "${VIBE_DEVNET_REVISION:-}" ]; then
+                wrong="$wrong $img carries revision ${rev:-unlabelled}"
+            fi
+        fi
+        echo "devnet-run (short slot): $img = $id (on the host; not rebuilt)" >&2
+    done
+    [ -z "$missing" ] || no "image(s) not on the host:$missing"
+    [ -z "$wrong" ] || no "--require-image-commit: not the shipped commit ${VIBE_DEVNET_REVISION:0:12}:$wrong"
+}
+
+# Positional arguments of compose up/create (services) or run (the service
+# first), skipping the values of options that take one.
+positionals() {
+    local skip=0 a
+    for a; do
+        if [ "$skip" = 1 ]; then skip=0; continue; fi
+        case "$a" in
+            -e | --env | --entrypoint | --name | -l | --label | -p | --publish | -u | --user \
+                | -v | --volume | -w | --workdir | --env-from-file | --cap-add | --cap-drop \
+                | --scale | -t | --timeout | --wait-timeout | --exit-code-from | --attach \
+                | --no-attach | --pull)
+                skip=1 ;;
+            -*) ;;
+            *) echo "$a" ;;
+        esac
+    done
+}
+
+case "$sub" in
+    build)
+        services="$(positionals "$@")"
+        # shellcheck disable=SC2086  # service names are single words
+        present $services
+        exit 0
+        ;;
+    pull) no "docker compose pull is not allowed" ;;
+    watch) no "docker compose watch is not allowed (it rebuilds)" ;;
+    up | create | run)
+        for a; do
+            case "$a" in
+                --build) no "docker compose $sub --build is not allowed" ;;
+                --pull | --pull=*) no "docker compose $sub --pull is not allowed" ;;
+                --watch) no "docker compose $sub --watch is not allowed (it rebuilds)" ;;
+                -w) [ "$sub" != up ] || no "docker compose up -w (--watch) is not allowed (it rebuilds)" ;;
+            esac
+        done
+        services="$(positionals "$@")"
+        [ "$sub" != run ] || services="$(echo "$services" | head -1)"
+        # shellcheck disable=SC2086
+        present $services
+        # No pull for anything, dependencies included; no build for up/create
+        # (run has no --no-build: its service's image was checked above).
+        if [ "$sub" = run ]; then set -- --pull never "$@"; else set -- --no-build --pull never "$@"; fi
+        exec "$real" compose ${g[@]+"${g[@]}"} "$sub" "$@"
+        ;;
+    *) exec "$real" compose ${g[@]+"${g[@]}"} "$sub" "$@" ;;
+esac

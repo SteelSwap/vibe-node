@@ -8,7 +8,7 @@ types it shares with the fork only through :mod:`vibe.cardano.core_types`.
 The ledger's side of Plutus lives with the ledger, in
 ``vibe.cardano.ledger.core.plutus`` and ``vibe.cardano.ledger.eras.conway.tx_info``.
 
-The pre-rework modules ``evaluate``, ``cost_model`` and ``context`` stay until
-modules 5.8, 5.9a/5.9b and 5.10 delete them; import them by their full module
-path. This ``__init__`` re-exports nothing.
+Module 5.8 deleted the pre-rework ``evaluate`` and ``cost_model``. ``context``
+stays until modules 5.9a/5.9b delete it; import it by its full module path.
+This ``__init__`` re-exports nothing.
 """

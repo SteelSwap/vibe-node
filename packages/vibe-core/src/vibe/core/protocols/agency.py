@@ -125,3 +125,19 @@ class Protocol(ABC, Generic[St]):
         in the current state, independent of agency checks.
         """
         ...
+
+    def state_token(self, state: St, message: Message[St] | None) -> object:
+        """Return the Haskell ``StateToken`` of ``state``, reached by ``message``.
+
+        Per-state size and time limits are functions of the token
+        (``sizeLimitForState``/``timeLimitForState`` take a ``StateToken st``,
+        vendor/ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/Protocol/Limits.hs:25-40).
+        Where a protocol collapses several Haskell states into one Python
+        state (chain-sync's ``StNext StCanAwait``/``StNext StMustReply``,
+        tx-submission's ``StTxIds StBlocking``/``StTxIds StNonBlocking``),
+        it overrides this to recover the finer token from the message that
+        led to the state. ``message`` is ``None`` for the initial state.
+
+        The default is the state itself.
+        """
+        return state

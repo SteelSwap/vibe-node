@@ -181,9 +181,13 @@ class TestKnownCBORVectors:
         assert raw == bytes([0x82, 0x04, 0x80])
 
     def test_find_intersect_origin_point(self) -> None:
-        """MsgFindIntersect with origin: [4, [[]]] = 0x82 0x04 0x81 0x80."""
+        """MsgFindIntersect with origin: [4, [_ []]] = 0x82 0x04 0x9f 0x80 0xff.
+
+        A non-empty point list is ``encodeList``'s indefinite array
+        (ouroboros-network ChainSync/Codec.hs:124-125, 204-207).
+        """
         raw = encode_find_intersect([ORIGIN])
-        assert raw == bytes([0x82, 0x04, 0x81, 0x80])
+        assert raw == bytes([0x82, 0x04, 0x9F, 0x80, 0xFF])
 
     def test_request_next_cbor_structure(self) -> None:
         """Decoded CBOR is exactly [0]."""

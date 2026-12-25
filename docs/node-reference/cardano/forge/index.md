@@ -1,6 +1,6 @@
 # Forge
 
-Block production — VRF leadership check and block assembly.
+Block production — block assembly. The VRF leadership check is `vibe.cardano.consensus.protocol.leader` (see the consensus reference).
 
 ## Modules
 
@@ -13,18 +13,18 @@ Block production — VRF leadership check and block assembly.
       show_source: false
       members_order: source
 
-### Leader Election
+### Block context
 
-Checks whether the node is elected slot leader using the VRF and relative stake.
+`mkCurrentBlockContext` and `blockContextFromPrevHeader` (`Ouroboros.Consensus.NodeKernel.Forge`): which block a forged block connects to, from the current chain fragment and the slot. The contract stubs above call these, and the forge loop calls them once per slot through `vibe.cardano.node.forge_loop.get_block_context` (`getBlockContext`).
 
-::: vibe.cardano.forge.leader
+::: vibe.cardano.forge.block_context
     options:
       show_source: false
       members_order: source
 
 ### Block Assembly
 
-Assembles a complete block from a leadership proof, mempool transactions, and cryptographic credentials.
+Assembles a complete block from the slot and its leadership proof (`PraosIsLeader`), mempool transactions, and cryptographic credentials.
 
 ::: vibe.cardano.forge.block
     options:

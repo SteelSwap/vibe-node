@@ -532,10 +532,14 @@ def encode_versions(
 ) -> Mapping[VNumber, CBORTerm]:
     """Encode the local version table (each version's ``version_data``).
 
+    The result keeps the table's keys in ascending order, the order Haskell's
+    ``Map.mapWithKey`` gives and ``codecHandshake`` writes.
+
     Haskell: ``Ouroboros.Network.Protocol.Handshake.Client.encodeVersions``
     (.../Protocol/Handshake/Client.hs:180-188).
     """
-    raise NotImplementedError("m7.8.1 implements encode_versions")
+    table = versions.get_versions
+    return {number: encoder(number, table[number].version_data) for number in sorted(table)}
 
 
 def decode_query_result(
@@ -544,10 +548,14 @@ def decode_query_result(
 ) -> HandshakeQueryResult[VNumber, VData]:
     """Decode a ``MsgQueryReply`` (or a proposal answered by one).
 
+    Every entry is decoded, a failure kept as its ``str`` (``Left Text``).
+
     Haskell: ``Ouroboros.Network.Protocol.Handshake.Client.decodeQueryResult``
     (.../Protocol/Handshake/Client.hs:175-178).
     """
-    raise NotImplementedError("m7.8.1 implements decode_query_result")
+    return HandshakeQueryResult(
+        {number: decode_data(number, version_map[number]) for number in sorted(version_map)}
+    )
 
 
 def accept_or_refuse(
@@ -567,11 +575,27 @@ def accept_or_refuse(
     the agreed data ask for a query (``handshakeServerPeer``,
     .../Protocol/Handshake/Server.hs:34-48).
 
+    ``VersionMismatch`` lists the local version numbers in ascending order
+    (``Map.keys``) and no unknown tags.
+
     Haskell: ``Ouroboros.Network.Protocol.Handshake.Client.acceptOrRefuse`` and
     ``lookupGreatestCommonKey``
     (.../Protocol/Handshake/Client.hs:191-222).
     """
-    raise NotImplementedError("m7.8.1 implements accept_or_refuse")
+    local = versions.get_versions
+    # lookupGreatestCommonKey l r = Map.lookupMax (Map.intersectionWith (,) l r)
+    common = [number for number in version_map if number in local]
+    if not common:
+        return VersionMismatch(tuple(sorted(local)), ())
+    number = max(common)
+    version = local[number]
+    remote = codec.decode_data(number, version_map[number])
+    if isinstance(remote, str):
+        return HandshakeDecodeError(number, remote)
+    accepted = accept_version(version.version_data, remote)
+    if isinstance(accepted, Refuse):
+        return Refused(number, accepted.reason)
+    return (version.version_application(accepted.version_data), number, accepted.version_data)
 
 
 __all__ = [

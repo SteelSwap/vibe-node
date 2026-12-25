@@ -48,7 +48,8 @@ def test_registry_matches_plan_totals():
     report = hook.load()
     repair = [m for m in report.modules if m.kind == "repair"]
     defer = [m for m in report.modules if m.kind == "defer-low"]
-    assert sum(len(m.findings) for m in repair) == 286
+    # 286 at the plan, plus NET-19 (m7.7.6), found after the review (2026-12-24).
+    assert sum(len(m.findings) for m in repair) == 287
     assert sum(len(m.findings) for m in defer) == 4
     all_ids = [f for m in report.modules for f in m.findings]
     assert len(all_ids) == len(set(all_ids)), "a finding is mapped to two modules"
@@ -71,7 +72,12 @@ def test_registry_matches_plan_totals():
 
 
 def test_findings_per_session_match_plan():
-    # rework-plan §8: findings closed per session (DEFER-LOW modules included)
+    # rework-plan §8: findings closed per session (DEFER-LOW modules included).
+    # Reconciled 2026-12-24 by the registry owner: CRYPTO-15 closes with
+    # m7.8.15 (S8b, which deletes the forge fallback; m7.1.2 was its library
+    # half) and PLU-M3 with m7.1.11 (S1, the tx decoder that calls the strict Data
+    # decode at the decode site), not m7.5.2 (S5). NET-19, found after the review
+    # by the m7.7.3 limits differential, closes with m7.7.6 (S7), 2026-12-24.
     expected = {
         "S0a": 2,
         "S0b": 12,
@@ -81,11 +87,11 @@ def test_findings_per_session_match_plan():
         "S3b": 20,
         "S4a": 23,
         "S4b": 20,
-        "S5": 18,
+        "S5": 17,
         "S6": 36,
-        "S7": 27,
+        "S7": 28,
         "S8a": 26,
-        "S8b": 27,
+        "S8b": 28,
     }
     report = hook.load()
     got: dict[str, int] = {}
@@ -107,7 +113,7 @@ def test_status_file_counts(status_dir: Path):
     )
     report = hook.load(status_dir)
     summary = hook.render_summary(report)
-    assert "| m7.0 Conformance | 1 / 17 | 1 | 1 / 14 |" in summary
+    assert "| m7.0 Conformance | 1 / 20 | 1 | 1 / 14 |" in summary
     table = hook.render_modules(report)
     assert "[#7](https://github.com/SteelSwap/vibe-node/pull/7)" in table
 
@@ -163,3 +169,22 @@ def test_retired_and_deferred_modules_are_not_planned(status_dir: Path):
     assert "| ~~`m7.6.8-extledgerstate`~~ | S6 | retired |" in table
     assert "| `m7.3.18-tpraos-validation` | S3a | deferred |" in table
     assert "| `m7.5.12-cek-native` | S5 | if needed |" in table
+
+
+def test_gen_header_module_is_registered_and_tracked():
+    """m7.0.10c has its own registry entry and status file (Elder, 2026-12-23).
+
+    Commit 76f3b1d4 had put its PR and evidence into m7.0.10b's file; they
+    moved to m7.0.10c.toml.
+    """
+    report = hook.load()
+    mod = next(m for m in report.modules if m.id == "m7.0.10c")
+    assert (mod.session, mod.kind, mod.findings, mod.labels) == ("S0a", "repair", (), ())
+    status = report.statuses["m7.0.10c"]
+    assert status.vnode == "VNODE-545" and status.prs == (240,)
+    # The pinned build: the summary states the pinned state, never a draft.
+    assert status.summary and "Pinned reproducible build sha256:df7a7c36" in status.summary
+    assert "draft" not in status.summary.lower()
+    extras = report.statuses["m7.0.10b"]
+    assert 240 not in extras.prs
+    assert not any("m7.0.10c" in label or "/pull/240" in url for label, url in extras.evidence)

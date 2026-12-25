@@ -47,7 +47,7 @@ __all__ = ["DEFAULT_COMPONENTS", "ComponentProfiler", "deep_size", "rss_bytes"]
 #: Order matters: the first matching component wins.
 DEFAULT_COMPONENTS: dict[str, tuple[str, ...]] = {
     "ImmutableDB index": ("vibe/cardano/storage/immutable", "vibe/cardano/storage/immutable_db/"),
-    "VolatileDB": ("vibe/cardano/storage/volatile", "vibe/cardano/storage/volatile_db/"),
+    "VolatileDB": ("vibe/cardano/storage/volatile_db/",),
     "LedgerDB (UTxO tables)": (
         "vibe/cardano/storage/ledger",
         "vibe/cardano/storage/ledger_db/",

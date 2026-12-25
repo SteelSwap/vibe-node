@@ -196,7 +196,7 @@ def read_durable(path: Path, tables: Sequence[BlobTable] = KIT_TABLES) -> Durabl
     return Durable(
         None if raw is None else GenLabel.decode(bytes(raw)),
         out,
-        () if groups is None else tuple(int(g) for g in str(groups).split()),
+        () if groups is None else tuple(int(g) for g in bytes(groups).split()),
     )
 
 

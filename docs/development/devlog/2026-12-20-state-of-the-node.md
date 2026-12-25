@@ -54,8 +54,8 @@ LedgerSeq also stopped ticking once per intermediate epoch; Haskell's `tickChain
 | Protocol | Mainnet forked to **PV11** on 2026-07-18; **PV12 (Dijkstra)** is feature-complete in cardano-node 11.3.0, released 2026-12-20 | New era decoder, CIP-0203 header field, ledger snapshot format v2 |
 | N2C | cardano-node 11.2.4 speaks **only V23**; `GetStakeDistribution`/`GetPoolDistr` replaced by `…2` variants | We offer V16–V20, so acceptance criterion 4 currently fails |
 | Upstream | Vendored submodules are 290–1,769 commits behind | Gap analysis and code references are stale |
-| Challenge | Pool is now **$20k**; **one submission per person**; Dugite failed on a single malformed-witness transaction | Any single disagreement with Haskell ends our run. See [The Challenge](../../about/challenge.md). |
-| Infra | Preview relay host and relay VPS offline; KES/opcert expired 2026-08-30 | Redeploy needed: new KES key and opcert (counter 2) |
+| Challenge | Pool is now **$20k**; **one submission per person**; another entry failed on a single malformed-witness transaction | Any single disagreement with Haskell ends our run. See [The Challenge](../../about/challenge.md). |
+| Infra | The previous preview deployment was offline; KES/opcert expired 2026-08-30 | Redeploy needed: new KES key and opcert (counter 2) |
 
 ## Cleanup done today
 

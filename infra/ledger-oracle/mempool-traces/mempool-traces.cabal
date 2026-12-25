@@ -1,0 +1,53 @@
+cabal-version: 3.0
+name: mempool-traces
+version: 0.1.0.0
+synopsis: Runs scripts against Haskell's own mempool and exports its answers as JSONL (cardano-node 11.2.4)
+description:
+  Opens ouroboros-consensus 5.5.0.0's own mempool (openMempoolWithoutSyncThread)
+  over the unstable-mock-block UTxO ledger, the way consensus-test's
+  withTestMempoolWithTimeoutConfig does, runs each input script in IOSim and
+  writes every result, snapshot and trace event as one JSON line. The test
+  block and its ledger moves are consensus-test's Test.Consensus.Mempool.Util,
+  compiled unchanged from the released package. A test oracle for vibe-node,
+  not node code. See ../README.md, "Mempool traces".
+
+license: AGPL-3.0-only
+author: vibe-node contributors
+build-type: Simple
+
+executable mempool-traces
+  -- consensus-test/ is filled by the Dockerfile from the ouroboros-consensus
+  -- 5.5.0.0 tarball (the one the library is built from); it is not in the
+  -- repository.
+  hs-source-dirs: app, consensus-test
+  main-is: Main.hs
+  other-modules:
+    Test.Consensus.Mempool.Util
+  -- consensus-test's own settings (ouroboros-consensus.cabal, common-test).
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -threaded -rtsopts "-with-rtsopts=-N1"
+  -- Versions are pinned by ../cabal.project.freeze (mempool-traces.project
+  -- imports it), not here. Util.hs needs cardano-crypto-class's testlib
+  -- (Test.Crypto.Hash), cardano-ledger-core (BaseTypes), cardano-slotting,
+  -- QuickCheck and unstable-consensus-testlib (the IOLike IOSim orphan),
+  -- as consensus-test does.
+  build-depends:
+    aeson,
+    base,
+    base16-bytestring,
+    bytestring,
+    cardano-binary,
+    cardano-crypto-class:{cardano-crypto-class, testlib},
+    cardano-ledger-core,
+    cardano-slotting,
+    containers,
+    contra-tracer,
+    io-classes:{io-classes, si-timers, strict-stm},
+    io-sim,
+    measures,
+    mtl,
+    ouroboros-consensus:{ouroboros-consensus, unstable-consensus-testlib, unstable-mock-block},
+    QuickCheck,
+    serialise,
+    text,
+    transformers,

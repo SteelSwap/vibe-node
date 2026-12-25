@@ -29,8 +29,13 @@ import Data.Word (Word64)
 import LedgerOracle.Coders (encodePrimitiveNames, encodePrimitiveOp)
 import LedgerOracle.Decode
 import LedgerOracle.Encode
+import LedgerOracle.Envelope
+import LedgerOracle.Leader
 import LedgerOracle.Ledger
+import LedgerOracle.Plutus (plutusOp, plutusOps)
 import LedgerOracle.Primitive
+import LedgerOracle.RealPoint (realPointOp, realPointOps)
+import LedgerOracle.Translate (translateOp, translateOps)
 import LedgerOracle.Version
 import System.IO
 
@@ -67,6 +72,9 @@ handleLine env line =
           Just op | op `elem` ledgerOps -> do
             res <- ledgerOp env op val
             pure (either (errorObject rid) (withId rid) res)
+          Just op | op `elem` translateOps -> do
+            res <- translateOp op val
+            pure (either (errorObject rid) (withId rid) res)
           _ -> pure (respond rid val)
         let bs = A.encode answer
         _ <- evaluate (BSL.length bs)
@@ -85,10 +93,16 @@ respond rid val = case A.parseEither parseOp val of
     "gen-header" ->
       errorObject
         rid
-        "gen-header is not built into this image yet (planned for module m7.0.10b, oracle-extras)"
+        "gen-header is its own executable in this image: docker run --entrypoint gen-header (README.md, \"Header generator (gen-header)\")"
     "encode" -> either (errorObject rid) (withId rid) (encodeOp val)
     "encode_primitive" -> either (errorObject rid) (withId rid) (encodePrimitiveOp val)
     "update_cost_models" -> either (errorObject rid) (withId rid) (updateCostModelsOp val)
+    "leader_value" -> either (errorObject rid) (withId rid) (leaderValueOp val)
+    "check_is_leader" -> either (errorObject rid) (withId rid) (checkIsLeaderOp val)
+    "envelope_checks" -> either (errorObject rid) (withId rid) (envelopeChecksOp val)
+    "verify_header_integrity" -> either (errorObject rid) (withId rid) (verifyHeaderIntegrityOp val)
+    _ | op `elem` plutusOps -> either (errorObject rid) (withId rid) (plutusOp op val)
+    _ | op `elem` realPointOps -> either (errorObject rid) (withId rid) (realPointOp op val)
     "decode_primitive" -> case A.parseEither parsePrimitive val of
       Left err -> errorObject rid (T.pack err)
       Right req -> either (errorObject rid) (withId rid) (decodePrimitive req)
@@ -160,7 +174,7 @@ versionJson =
     , "primitive_decoders" .= primitiveDecoderNames
     , "encode_types" .= encodeTypeNames
     , "primitive_encoders" .= encodePrimitiveNames
-    , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "encode_primitive", "update_cost_models"] <> ledgerOps)
+    , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "encode_primitive", "update_cost_models", "leader_value", "check_is_leader", "envelope_checks", "verify_header_integrity"] <> ledgerOps <> translateOps <> plutusOps <> realPointOps)
     ]
 
 errorObject :: A.Value -> Text -> A.Value

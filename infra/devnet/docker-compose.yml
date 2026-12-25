@@ -1,11 +1,26 @@
 # Private devnet: two Haskell cardano-node 11.2.4 block producers (pools 1 and
 # 2) and, with the `vibe` profile, vibe-node as pool 3, all from one generated
 # environment. Run it only through infra/devnet/devnet-run (the devnet lock);
-# the project name is always vibe-devnet-<session>-<run-id>.
+# the project name is vibe-devnet-<session>-<run-id> in the long slot and
+# vibe-devshort-<session>-<run-id> in the short slot. Two projects run side by
+# side, so set no container_name, fixed subnet or published port here.
 #
 # PROFILE selects the environment profile: conway (default),
 # conway-experimental or testnet-default (infra/devnet/scripts/init_env.py).
 # No host ports are published: everything talks on the compose network.
+# The tip monitor reaches each node it follows over a network of its own as
+# well (tipmon-*, alias tipmon-<service>), so a partition that takes a node off
+# the default network cuts it from the other nodes but not from the monitor.
+#
+# The two repo-built images, vibe-devnet-vibe-node and vibe-devnet-tests, are
+# tagged ${VIBE_DEVNET_IMAGE_TAG:-local} and labelled
+# org.opencontainers.image.revision=$VIBE_DEVNET_REVISION (empty outside
+# devnet-run). A long run's teardown also tags them <repo>:<commit12>; a short
+# run with --require-image-commit sets VIBE_DEVNET_IMAGE_TAG to that tag
+# (infra/devnet/README.md, "Image tags and --require-image-commit").
+# vibe-devnet-init is built from the tree too and labelled the same way, but
+# keeps its one name vibe-devnet-init:11.2.4 here for every service and
+# script that uses it; a long run's teardown adds vibe-devnet-init:<commit12>.
 
 x-haskell-node: &haskell-node
   image: ${HASKELL_IMAGE:-vibe-node/haskell-oracle:11.2.4}
@@ -22,6 +37,8 @@ services:
       dockerfile: Dockerfile.init
       args:
         HASKELL_IMAGE: ${HASKELL_IMAGE:-vibe-node/haskell-oracle:11.2.4}
+      labels:
+        org.opencontainers.image.revision: ${VIBE_DEVNET_REVISION:-}
     image: vibe-devnet-init:11.2.4
     restart: "no"
     volumes:
@@ -43,6 +60,9 @@ services:
     volumes:
       - env:/env:ro
       - node1:/data
+      # Haskell's own answers (query tip, protocol-state, era-history),
+      # written here by run_devnet_tests.sh and read by devnet-tests.
+      - dump:/dump
     command: &node-run
       - sh
       - -c
@@ -60,6 +80,10 @@ services:
         --byron-signing-key /env/pools-keys/pool$${POOL}/byron-delegate.key
     environment:
       POOL: "1"
+    networks:
+      default:
+      tipmon-haskell-node-1:
+        aliases: [tipmon-haskell-node-1]
 
   haskell-node-2:
     <<: *haskell-node
@@ -69,6 +93,10 @@ services:
     command: *node-run
     environment:
       POOL: "2"
+    networks:
+      default:
+      tipmon-haskell-node-2:
+        aliases: [tipmon-haskell-node-2]
 
   # Pool 3: vibe-node, with the same `run` flags, configuration and pool keys
   # as the Haskell nodes. VIBE_PEERS supplies its outbound peers until m7.2.10
@@ -78,7 +106,9 @@ services:
     build:
       context: ../..
       dockerfile: infra/devnet/Dockerfile.vibe-node
-    image: vibe-devnet-vibe-node:local
+      labels:
+        org.opencontainers.image.revision: ${VIBE_DEVNET_REVISION:-}
+    image: vibe-devnet-vibe-node:${VIBE_DEVNET_IMAGE_TAG:-local}
     restart: "no"
     depends_on:
       devnet-init:
@@ -109,19 +139,29 @@ services:
       - --shelley-operational-certificate
       - /env/pools-keys/pool3/opcert.cert
 
-  # The live N2N tests in tests/integration/devnet, against haskell-node-1
-  # (infra/devnet/scripts/run_devnet_tests.sh).
+  # The live tests in tests/integration/devnet, against haskell-node-1
+  # (infra/devnet/scripts/run_devnet_tests.sh): N2N to the node, the
+  # generated environment (genesis files, configuration.yaml) at /env, and
+  # the node's own query answers at /dump.
   devnet-tests:
     profiles: [tests]
     build:
       context: ../..
       dockerfile: infra/devnet/Dockerfile.vibe-node
       target: devnet-tests
-    image: vibe-devnet-tests:local
+      labels:
+        org.opencontainers.image.revision: ${VIBE_DEVNET_REVISION:-}
+    image: vibe-devnet-tests:${VIBE_DEVNET_IMAGE_TAG:-local}
     restart: "no"
+    volumes:
+      - env:/env:ro
+      - dump:/dump:ro
     environment:
       VIBE_DEVNET_N2N: haskell-node-1:3001
       VIBE_DEVNET_MAGIC: ${DEVNET_MAGIC:-42}
+      VIBE_DEVNET_PROFILE: ${PROFILE:-conway}
+      VIBE_DEVNET_ENV: /env
+      VIBE_DEVNET_DUMP: /dump
 
   # The LIVE-7 shape, for scripts/memsoak.sh only: vibe-node started the way the
   # old images started it, `uv run python -m vibe.cardano.node`, so the
@@ -136,7 +176,9 @@ services:
       context: ../..
       dockerfile: infra/devnet/Dockerfile.vibe-node
       target: devnet-tests
-    image: vibe-devnet-tests:local
+      labels:
+        org.opencontainers.image.revision: ${VIBE_DEVNET_REVISION:-}
+    image: vibe-devnet-tests:${VIBE_DEVNET_IMAGE_TAG:-local}
     restart: "no"
     depends_on:
       devnet-init:
@@ -150,12 +192,100 @@ services:
       - /env/node-data/node3/topology.json
       - --database-path
       - /data/db
+      - --socket-path
+      - /data/node.socket
+      - --host-addr
+      - 0.0.0.0
+      - --port
+      - "3001"
     environment:
       VIBE_PEERS: haskell-node-1:3001
     # Its own volume: with both profiles up it must not share pool 3's DB.
     volumes:
       - env:/env:ro
       - standin:/data
+    networks:
+      default:
+      tipmon-vibe-uv-standin:
+        aliases: [tipmon-vibe-uv-standin]
+
+  # The tip monitor (m7.0.7, m7.0.7b; vibe.tools.oracle.tipmon) on the toolbox
+  # image, plain python3: it follows every node's chain over N2N chain-sync
+  # (the `n2n` method, through each node's tipmon-* network). The `cli` method
+  # (cardano-cli query tip on a node's socket, the data volumes mounted
+  # read-only) and `ping` remain for the m7.0.7 sampled rule. Results go to
+  # the tipmon volume (/out); scripts/tipmon-check.sh copies them out.
+  # TIPMON_NODES, TIPMON_DURATION (seconds; empty = until stopped) and
+  # TIPMON_ARGS (extra `run` options) select what it watches.
+  tipmon:
+    profiles: [monitor]
+    image: vibe-devnet-init:11.2.4
+    restart: "no"
+    depends_on:
+      devnet-init:
+        condition: service_completed_successfully
+    volumes:
+      - env:/env:ro
+      - node1:/sockets/haskell-node-1:ro
+      - node2:/sockets/haskell-node-2:ro
+      - ../../packages/vibe-tools/src:/opt/vibe-tools:ro
+      - tipmon:/out
+    environment:
+      PYTHONPATH: /opt/vibe-tools
+      PYTHONDONTWRITEBYTECODE: "1"
+      TIPMON_MAGIC: ${DEVNET_MAGIC:-42}
+      TIPMON_DURATION: ${TIPMON_DURATION:-}
+      TIPMON_NODES: ${TIPMON_NODES:-haskell-node-1=haskell:n2n:tipmon-haskell-node-1:3001,haskell-node-2=haskell:n2n:tipmon-haskell-node-2:3001,vibe-uv-standin=vibe:n2n:tipmon-vibe-uv-standin:3001}
+      TIPMON_ARGS: ${TIPMON_ARGS:-}
+    entrypoint: ["sh", "-c", "exec python3 -m vibe.tools.oracle.tipmon run --genesis /env/shelley-genesis.json --out /out $$TIPMON_ARGS"]
+    networks:
+      default:
+      tipmon-haskell-node-1:
+      tipmon-haskell-node-2:
+      tipmon-vibe-uv-standin:
+
+  # A keyless vibe-node relay for scripts/killcycle.sh (M7.2.6): the vibe-node
+  # image and entrypoint, the vibe-node service's `run` flags minus every
+  # --shelley-* key flag, and no key mount (it never forges; the shared env
+  # volume it reads its config from also holds pools-keys/, as for
+  # vibe-uv-standin, but no flag names a key). It follows both
+  # Haskell nodes through VIBE_PEERS until m7.2.10 reads topology.json, on its
+  # own `relay` volume. VIBE_TRACE_ADD_BLOCK=1 logs every change of its
+  # selected chain (TraceAddBlockEvent AddedToCurrentChain / SwitchedToAFork),
+  # which the harness records as the adopted blocks. restart "no": the harness
+  # restarts it after each kill.
+  vibe-relay:
+    profiles: [vibe-relay]
+    build:
+      context: ../..
+      dockerfile: infra/devnet/Dockerfile.vibe-node
+      labels:
+        org.opencontainers.image.revision: ${VIBE_DEVNET_REVISION:-}
+    image: vibe-devnet-vibe-node:${VIBE_DEVNET_IMAGE_TAG:-local}
+    restart: "no"
+    depends_on:
+      devnet-init:
+        condition: service_completed_successfully
+    environment:
+      VIBE_PEERS: haskell-node-1:3001,haskell-node-2:3001
+      VIBE_TRACE_ADD_BLOCK: "1"
+    volumes:
+      - env:/env:ro
+      - relay:/data
+    command:
+      - run
+      - --config
+      - /env/configuration.yaml
+      - --topology
+      - /env/node-data/node3/topology.json
+      - --database-path
+      - /data/db
+      - --socket-path
+      - /data/node.socket
+      - --host-addr
+      - 0.0.0.0
+      - --port
+      - "3001"
 
   # One-shot helpers (python3 + the toolbox binaries) on the devnet network.
   probe:
@@ -166,9 +296,18 @@ services:
       - env:/env:ro
     entrypoint: ["python3"]
 
+networks:
+  default:
+  tipmon-haskell-node-1:
+  tipmon-haskell-node-2:
+  tipmon-vibe-uv-standin:
+
 volumes:
   env:
+  dump:
   node1:
   node2:
   node3:
   standin:
+  tipmon:
+  relay:

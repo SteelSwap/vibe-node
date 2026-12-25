@@ -50,8 +50,41 @@ sequenceDiagram
 | `throwTo` interrupts any thread, even one blocked | `PyThreadState_SetAsyncExc` fires at the next bytecode only | the main thread is woken with a no-op `SIGUSR2`; STM `retry` waiters are woken; other C calls are not interruptible |
 | asynchronous exceptions escape ordinary handlers | no such class | `ExceptionInLinkedThread` and `AsyncCancelled` subclass `SystemExit`, which `except Exception` and asyncio do not swallow |
 | `cancelThread` waits until the thread ends | a thread blocked in C cannot be cancelled | waits at most `THREAD_CANCEL_GRACE_S` (1 s) per thread or per registry close; a stuck thread is abandoned and ends with the process (threads are daemon threads, as GHC threads end when `main` returns) |
+| `mask`: a `throwTo` to a masked thread waits until it unmasks (or blocks) | no masking | a per-thread mask depth that the registry's own `throwTo` honours: a throw to a masked thread is deferred and the thread raises it itself when it unmasks (m7.8.16b) |
+| `withMVar` / `RAWLock.withWriteAccess` (`bracket`): acquire and release masked, body unmasked | a failure landing just after a bare `threading.Lock` acquire leaves it held | `MaskedLock`: `with lock:` is `withMVar`, `with lock.masked():` is `withMVarMasked`; the registry's own locks use the masked form |
 | `closeRegistry` runs with exceptions masked | no masking | once closing starts, failures are recorded and raised after the close |
 | `linkTo` throws once; an owner that swallows it runs on | `except BaseException:` swallows it easily | the first linked failure is raised again when the `with_registry` block exits (deviation recorded in `docs/specs/gaps/block_production.md`) |
+
+### Masked locks (m7.8.16b, VNODE-641)
+
+Haskell guards shared ChainDB and LedgerDB state with `RAWLock.withWriteAccess` (for example `copyToImmutableDB`, `ChainDB/Impl/Background.hs:171`, and `implGarbageCollect`, `LedgerDB/V2.hs:353`), and other state with `withMVar`. Both are a `bracket`: acquire masked, body with the caller's masking state restored, release masked. GHC delivers a `throwTo` to a masked thread only when it unmasks or blocks, so a linked failure can never leave such a lock held.
+
+With a bare `threading.Lock`, CPython can raise the failure right after the acquire returns, before the `with` body starts, so `__exit__` never runs and the lock stays held. When it was the registry's own lock, the close then deadlocked: in 150-run stress runs on the old code, two of three seeds hung. `vibe.core.resource_registry.MaskedLock` closes that hole:
+
+```mermaid
+sequenceDiagram
+    participant O as owner thread
+    participant L as MaskedLock
+    participant T as linked thread
+    O->>O: mask (depth 1)
+    O->>L: acquire (interruptible: a wait ends with a deferred failure, without the lock)
+    T--xT: body raises E
+    T->>O: throwTo ExceptionInLinkedThread: O is masked, so deferred
+    O->>O: restore (depth 0): deferred failure raised here
+    O->>L: onException: release (one C call)
+    O--xO: ExceptionInLinkedThread propagates, lock free
+```
+
+* `with lock:` is `withMVar`. A failure during the body interrupts it, and the lock is released by the bare lock's own C `__exit__`, so nothing can land between the end of the body and the release.
+* `with lock.masked():` is `withMVarMasked`. The whole section is masked and the failure is raised once the lock is released. The registry uses it for its own state, which Haskell updates with `atomically`.
+* Under Haskell's `mask`, a blocking operation is still interruptible. Here only a `MaskedLock` acquire that has to wait is: it waits in 50 ms slices and checks for a deferred failure between them.
+* An acquire of a free lock is not interruptible, as a `takeMVar` on a full MVar never blocks. Inside an enclosing masked section, `restore` returns to that masked state, so `with lock:` takes the free lock and runs its body masked, and a failure already deferred arrives only when the enclosing section ends.
+* Use a `MaskedLock` in a `with` statement only. `contextlib.ExitStack.enter_context` refuses it with `TypeError` before taking it: the lock's `__exit__` exists on instances only, and `enter_context` looks it up on the class first. Before that guard, `enter_context` took the lock and then failed, leaving it held.
+* For cleanup that must never wait (a finaliser), `try_acquire()` and `release()` are `tryTakeMVar` and `putMVar`: never waiting, and bare, so the caller restores the count whatever lands. A re-entrant lock also has `owned()`, `held()` and `release_to(keep)`. They are vibe-only, since an MVar has no owner.
+* `ResourceRegistry.allocate` runs `alloc` and the registration masked, as `allocateEither` does (`mask_`): a failure lands before the resource is made or after it is registered, never in between, so nothing is made and lost. Like Haskell's, `alloc` must be fast or wait only in an interruptible `MaskedLock` acquire.
+* What stays unmasked: STM commits and signal handlers.
+
+Fault injection runs in `packages/vibe-cardano/tests/node/test_resource_registry.py`. A linked thread fails while the owner is waiting for, holding or releasing a lock, with the owner on the main thread or on a worker. In every run the owner gets `ExceptionInLinkedThread` within 2 s and the lock is free afterwards. A separate subprocess stress test exits with status 1. Another stress test allocates in a tight loop while a linked thread fails at a random moment: no resource leaks in 450 runs (27 leaked in 150 runs unmasked), and a throw that arrives during `alloc` lands with the resource registered. The ledger store's locks move onto `MaskedLock` in a follow-up to #208 (its open question 39).
 
 The node's thread start-up in `run.py` moves onto the registry in the runtime's thread section (plan module 8.16's wiring step, after module 2.8 creates that section).
 

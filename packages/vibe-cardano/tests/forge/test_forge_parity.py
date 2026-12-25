@@ -32,17 +32,17 @@ from __future__ import annotations
 import hashlib
 
 import cbor2
-import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from vibe.cardano.consensus.protocol.praos import PraosIsLeader
 from vibe.cardano.crypto.kes import (
     kes_derive_vk,
     kes_keygen,
     kes_verify,
 )
-from vibe.cardano.crypto.ocert import OperationalCert
-from vibe.cardano.crypto.vrf import VRF_OUTPUT_SIZE, VRF_PROOF_SIZE
+from vibe.cardano.crypto.vrf import VRF_OUTPUT_SIZE, VRF_PROOF_SIZE, CertifiedVRF
+from vibe.cardano.forge.api import BlockContext
 from vibe.cardano.forge.block import (
     DEFAULT_PROTOCOL_VERSION,
     ForgedBlock,
@@ -50,27 +50,27 @@ from vibe.cardano.forge.block import (
     _build_header_body,
     forge_block,
 )
-from vibe.cardano.forge.leader import LeaderProof
+from vibe.cardano.network.block import ORIGIN, Point
+from vibe.cardano.protocol.praos.header import OCert
 
 # ---------------------------------------------------------------------------
 # Shared fixtures
 # ---------------------------------------------------------------------------
 
 
-def _leader_proof(slot: int = 1000) -> LeaderProof:
-    return LeaderProof(
-        vrf_proof=b"\x11" * VRF_PROOF_SIZE,
-        vrf_output=b"\x22" * VRF_OUTPUT_SIZE,
-        slot=slot,
+def _is_leader() -> PraosIsLeader:
+    """A synthetic leader proof (``PraosIsLeader``): fixed VRF output and proof bytes."""
+    return PraosIsLeader(
+        CertifiedVRF(output=b"\x22" * VRF_OUTPUT_SIZE, proof=b"\x11" * VRF_PROOF_SIZE)
     )
 
 
-def _ocert(kes_vk: bytes = b"\x33" * 32) -> OperationalCert:
-    return OperationalCert(
-        kes_vk=kes_vk,
-        cert_count=0,
-        kes_period_start=0,
-        cold_sig=b"\x44" * 64,
+def _ocert(kes_vk: bytes = b"\x33" * 32) -> OCert:
+    return OCert(
+        vk_hot=kes_vk,
+        n=0,
+        kes_period=0,
+        sigma=b"\x44" * 64,
     )
 
 
@@ -87,8 +87,7 @@ def _sample_tx(size: int = 100) -> bytes:
 
 def _forge_helper(
     slot: int = 1000,
-    prev_block_number: int = 41,
-    prev_header_hash: bytes | None = b"\xaa" * 32,
+    block_context: BlockContext = BlockContext(42, Point(999, b"\xaa" * 32)),
     mempool_txs: list[bytes] | None = None,
     kes_depth: int = 2,
     kes_period: int = 0,
@@ -98,9 +97,9 @@ def _forge_helper(
     kes_sk, kes_vk = _kes_keypair(depth=kes_depth)
     ocert = _ocert(kes_vk=kes_vk)
     return forge_block(
-        leader_proof=_leader_proof(slot=slot),
-        prev_block_number=prev_block_number,
-        prev_header_hash=prev_header_hash,
+        slot=slot,
+        is_leader=_is_leader(),
+        block_context=block_context,
         mempool_txs=mempool_txs or [],
         kes_sk=kes_sk,
         kes_period=kes_period,
@@ -191,15 +190,15 @@ class TestHeaderBodyFieldEncoding:
         assert vrf_field[1] == vrf_proof
 
     def test_ocert_is_four_element_array(self) -> None:
-        """Operational cert is [kes_vk, cert_count, kes_period_start, cold_sig].
+        """Operational cert is [vk_hot, n, kes_period, sigma].
 
         CDDL: operational_cert = [kes_vkey, n, c0, sigma]
         """
-        ocert = OperationalCert(
-            kes_vk=b"\xaa" * 32,
-            cert_count=7,
-            kes_period_start=42,
-            cold_sig=b"\xbb" * 64,
+        ocert = OCert(
+            vk_hot=b"\xaa" * 32,
+            n=7,
+            kes_period=42,
+            sigma=b"\xbb" * 64,
         )
         hb = _build_header_body(
             block_number=1,
@@ -217,9 +216,9 @@ class TestHeaderBodyFieldEncoding:
         assert isinstance(ocert_field, list)
         assert len(ocert_field) == 4
         assert ocert_field[0] == b"\xaa" * 32  # kes_vk
-        assert ocert_field[1] == 7  # cert_count
-        assert ocert_field[2] == 42  # kes_period_start
-        assert ocert_field[3] == b"\xbb" * 64  # cold_sig
+        assert ocert_field[1] == 7  # n
+        assert ocert_field[2] == 42  # kes_period
+        assert ocert_field[3] == b"\xbb" * 64  # sigma
 
 
 # ---------------------------------------------------------------------------
@@ -283,7 +282,7 @@ class TestVrfResultInBlock:
         header_body = header_array[0]
         vrf_field = header_body[5]
 
-        assert vrf_field[0] == b"\x22" * VRF_OUTPUT_SIZE  # from _leader_proof
+        assert vrf_field[0] == b"\x22" * VRF_OUTPUT_SIZE  # from _is_leader
         assert vrf_field[1] == b"\x11" * VRF_PROOF_SIZE
 
 
@@ -302,9 +301,9 @@ class TestKesIntegration:
         ocert = _ocert(kes_vk=kes_vk)
 
         result = forge_block(
-            leader_proof=_leader_proof(),
-            prev_block_number=0,
-            prev_header_hash=None,
+            slot=1000,
+            is_leader=_is_leader(),
+            block_context=BlockContext(0, ORIGIN),
             mempool_txs=[],
             kes_sk=kes_sk,
             kes_period=0,
@@ -331,9 +330,9 @@ class TestKesIntegration:
         ocert = _ocert(kes_vk=kes_vk)
 
         result = forge_block(
-            leader_proof=_leader_proof(),
-            prev_block_number=0,
-            prev_header_hash=None,
+            slot=1000,
+            is_leader=_is_leader(),
+            block_context=BlockContext(0, ORIGIN),
             mempool_txs=[],
             kes_sk=kes_sk,
             kes_period=1,
@@ -361,9 +360,9 @@ class TestKesIntegration:
         ocert = _ocert(kes_vk=kes_vk)
 
         result = forge_block(
-            leader_proof=_leader_proof(),
-            prev_block_number=0,
-            prev_header_hash=None,
+            slot=1000,
+            is_leader=_is_leader(),
+            block_context=BlockContext(0, ORIGIN),
             mempool_txs=[],
             kes_sk=kes_sk,
             kes_period=last_period,
@@ -424,7 +423,7 @@ class TestEmptyVsNonEmpty:
 
 
 class TestPrevHashChaining:
-    """Sequential blocks chain via prev_header_hash."""
+    """Sequential blocks chain via the context's previous point."""
 
     def test_chain_of_three_blocks(self) -> None:
         """Three blocks chain correctly: block2.prev = hash(block1.header).
@@ -433,20 +432,18 @@ class TestPrevHashChaining:
         block's header, forming the blockchain.
         """
         # Block 1: genesis (no prev_hash).
-        b1 = _forge_helper(slot=100, prev_block_number=0, prev_header_hash=None)
+        b1 = _forge_helper(slot=100, block_context=BlockContext(0, ORIGIN))
 
         # Block 2: prev = block1's header hash.
         b2 = _forge_helper(
             slot=200,
-            prev_block_number=b1.block.block_number,
-            prev_header_hash=b1.block.block_hash,
+            block_context=BlockContext(1, Point(b1.block.slot, b1.block.block_hash)),
         )
 
         # Block 3: prev = block2's header hash.
         b3 = _forge_helper(
             slot=300,
-            prev_block_number=b2.block.block_number,
-            prev_header_hash=b2.block.block_hash,
+            block_context=BlockContext(2, Point(b2.block.slot, b2.block.block_hash)),
         )
 
         # Verify chain.
@@ -598,14 +595,13 @@ class TestDeterminism:
         depth = 2
         kes_sk, kes_vk = _kes_keypair(depth=depth)
         ocert = _ocert(kes_vk=kes_vk)
-        lp = _leader_proof(slot=500)
         txs = [_sample_tx(80)]
         prev_hash = b"\xaa" * 32
 
         r1 = forge_block(
-            leader_proof=lp,
-            prev_block_number=10,
-            prev_header_hash=prev_hash,
+            slot=500,
+            is_leader=_is_leader(),
+            block_context=BlockContext(11, Point(0, prev_hash)),
             mempool_txs=txs,
             kes_sk=kes_sk,
             kes_period=0,
@@ -615,9 +611,9 @@ class TestDeterminism:
             kes_depth=depth,
         )
         r2 = forge_block(
-            leader_proof=lp,
-            prev_block_number=10,
-            prev_header_hash=prev_hash,
+            slot=500,
+            is_leader=_is_leader(),
+            block_context=BlockContext(11, Point(0, prev_hash)),
             mempool_txs=txs,
             kes_sk=kes_sk,
             kes_period=0,
@@ -696,42 +692,16 @@ def test_property_body_never_includes_excess_txs(
 
 
 # ---------------------------------------------------------------------------
-# 13. LeaderProof immutability
+# 13. The forged slot
 # ---------------------------------------------------------------------------
 
 
-class TestLeaderProofImmutability:
-    """LeaderProof is frozen — no accidental mutation."""
-
-    def test_frozen_dataclass(self) -> None:
-        lp = _leader_proof()
-        with pytest.raises(AttributeError):
-            lp.slot = 999  # type: ignore[misc]
+class TestForgedSlot:
+    """The slot passed to forge_block is the header's slot."""
 
     def test_slot_preserved_in_block(self) -> None:
-        """Leader proof's slot appears in the forged block."""
+        """The forge slot appears in the forged block."""
         result = _forge_helper(slot=7777)
         assert result.block.slot == 7777
         header_body = cbor2.loads(result.block.header_cbor)[0]
         assert header_body[1] == 7777
-
-
-# ---------------------------------------------------------------------------
-# 14. Block number edge case: block 1 after genesis
-# ---------------------------------------------------------------------------
-
-
-class TestBlockNumberEdgeCases:
-    """Block numbering edge cases."""
-
-    def test_first_block_after_genesis(self) -> None:
-        """Block number 1 is produced from prev_block_number=0."""
-        result = _forge_helper(prev_block_number=0, prev_header_hash=None)
-        assert result.block.block_number == 1
-        header_body = cbor2.loads(result.block.header_cbor)[0]
-        assert header_body[0] == 1
-
-    def test_large_block_number(self) -> None:
-        """Large block numbers are handled correctly."""
-        result = _forge_helper(prev_block_number=10_000_000)
-        assert result.block.block_number == 10_000_001

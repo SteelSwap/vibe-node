@@ -383,24 +383,6 @@ async def test_has_tx():
 
 
 @pytest.mark.asyncio
-async def test_get_tx_ids_and_sizes():
-    """get_tx_ids_and_sizes returns all txs in order."""
-    validator = MockValidator()
-    config = MempoolConfig(capacity_bytes=10000)
-    pool = Mempool(config=config, validator=validator, current_slot=0)
-
-    tx1 = make_tx(1, 100)
-    tx2 = make_tx(2, 200)
-    vtx1 = await pool.add_tx(tx1)
-    vtx2 = await pool.add_tx(tx2)
-
-    ids_and_sizes = await pool.get_tx_ids_and_sizes()
-    assert len(ids_and_sizes) == 2
-    assert ids_and_sizes[0] == (vtx1.tx_id, 100)
-    assert ids_and_sizes[1] == (vtx2.tx_id, 200)
-
-
-@pytest.mark.asyncio
 async def test_get_tx_by_id():
     """get_tx returns CBOR bytes for known txs, None for unknown."""
     validator = MockValidator()

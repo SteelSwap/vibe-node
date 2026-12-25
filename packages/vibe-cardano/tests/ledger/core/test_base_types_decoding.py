@@ -14,7 +14,9 @@ from fractions import Fraction
 
 import pytest
 
-from vibe.cardano.ledger.core._cbor import CborDecodeError
+from vibe.cardano.binary.decoder import VersionedDecoder
+from vibe.cardano.binary.decoding import DecoderError, Version
+from vibe.cardano.binary.encoder import serialize_encoding
 from vibe.cardano.ledger.core.base_types import (
     MAX_VERSION,
     BlocksMade,
@@ -66,7 +68,7 @@ RATIONAL_CASES = [
 def test_bounded_ratio_decoding(cls, version, hexs, expected):
     data = H(hexs)
     if expected is None:
-        with pytest.raises(CborDecodeError):
+        with pytest.raises(DecoderError):
             cls.from_cbor(data, version)
     else:
         v = cls.from_cbor(data, version)
@@ -89,7 +91,7 @@ def test_protver_decoding(hexs, ok):
     if ok:
         ProtVer.from_cbor(H(hexs), 10)
     else:
-        with pytest.raises(CborDecodeError):
+        with pytest.raises(DecoderError):
             ProtVer.from_cbor(H(hexs), 10)
 
 
@@ -109,35 +111,64 @@ def test_nonce_decoding(hexs, ok):
     if ok:
         Nonce.from_cbor(H(hexs), 10)
     else:
-        with pytest.raises(CborDecodeError):
+        with pytest.raises(DecoderError):
             Nonce.from_cbor(H(hexs), 10)
 
 
 def test_word_decoders():
     # Network: decodeWord8 + word8ToNetwork (BaseTypes.hs:899-915).
     assert Network.from_cbor(H("01"), 10) is Network.MAINNET
-    with pytest.raises(CborDecodeError):
+    with pytest.raises(DecoderError):
         Network.from_cbor(H("02"), 10)
     # TxIx: decodeWord16.
     assert TxIx.from_cbor(H("19ffff"), 10) == TxIx(0xFFFF)
-    with pytest.raises(CborDecodeError):
+    with pytest.raises(DecoderError):
         TxIx.from_cbor(H("1a00010000"), 10)
     # Coin: decodeWord64 only (Coin.hs:107-112), DeltaCoin: decodeInteger.
-    with pytest.raises(CborDecodeError):
+    with pytest.raises(DecoderError):
         Coin.from_cbor(H("20"), 10)
     assert DeltaCoin.from_cbor(H("20"), 10) == DeltaCoin(-1)
     assert Coin(2**64).to_cbor() == H("c249010000000000000000")
 
 
+def test_bignum_needs_the_one_byte_tag_head():
+    # cborg's decodeInteger takes a bignum only as 0xc2/0xc3 + bytes: a tag 2 written
+    # with a wider head (0xd8 0x02) is "expected integer". 11.2.4 oracle row
+    # "integer-wide-tag" (tests/binary/golden/primitive_decoders.oracle.jsonl). The
+    # interim ledger reader (deleted with VNODE-625) accepted it.
+    assert DeltaCoin.from_cbor(H("c24101"), 10) == DeltaCoin(1)
+    for version in (2, 9, 10):
+        with pytest.raises(DecoderError):
+            DeltaCoin.from_cbor(H("d8024101"), version)
+    with pytest.raises(DecoderError):
+        UnitInterval.from_cbor(H("d81e82d8024101d8024102"), 10)
+
+
+def test_decode_errors_are_decoder_errors_with_the_type_label():
+    # decodeFullDecoder labels a failure with the type (Decoding.hs:109-127);
+    # trailing bytes are DecoderErrorLeftover.
+    from vibe.cardano.binary.decoding import (
+        DecoderErrorDeserialiseFailure,
+        DecoderErrorLeftover,
+    )
+
+    with pytest.raises(DecoderErrorDeserialiseFailure) as e:
+        Network.from_cbor(H("02"), 10)
+    assert e.value.label == "Network"
+    with pytest.raises(DecoderErrorLeftover):
+        TxIx.from_cbor(H("0100"), 10)
+
+
 def test_url_byte_limit_is_version_dependent():
     # textDecCBOR 128 from v9, 64 before (BaseTypes.hs:679-686).
-    from vibe.cardano.ledger.core._cbor import enc_text
+    def enc_text(t: str) -> bytes:
+        return serialize_encoding(Version(10), lambda e: e.encode_string(t))
 
     data = enc_text("a" * 100)
     assert Url.from_cbor(data, 9).text == "a" * 100
-    with pytest.raises(CborDecodeError):
+    with pytest.raises(DecoderError):
         Url.from_cbor(data, 8)
-    with pytest.raises(CborDecodeError):
+    with pytest.raises(DecoderError):
         Url.from_cbor(enc_text("é" * 65), 10)  # 130 UTF-8 bytes
 
 
@@ -147,10 +178,10 @@ def test_indefinite_text_is_decoded_chunk_by_chunk():
     # UTF-8 character split across chunks fails. Before v12 indefinite text fails.
     whole = H("7f" + "62c3a9" + "61" + "61" + "ff")  # "é" | "a"
     assert Url.from_cbor(whole, 12).text == "éa"
-    with pytest.raises(CborDecodeError):
+    with pytest.raises(DecoderError):
         Url.from_cbor(whole, 11)
     split = H("7f" + "61c3" + "61a9" + "ff")  # 0xC3 | 0xA9: "é" split in two
-    with pytest.raises(CborDecodeError):
+    with pytest.raises(DecoderError):
         Url.from_cbor(split, 12)
 
 
@@ -166,13 +197,11 @@ def test_indefinite_text_is_decoded_chunk_by_chunk():
 )
 def test_decode_prot_ver_era_bound(hexs, high, ok):
     # decodeProtVer @era (BaseTypes.hs:246-263); succVersion (Version.hs:153-156).
-    from vibe.cardano.ledger.core._cbor import Reader
-
-    r = Reader(H(hexs), 10)
+    r = VersionedDecoder(H(hexs), Version(10))
     if ok:
         assert decode_prot_ver(r, high) == ProtVer.from_cbor(H(hexs), 10)
     else:
-        with pytest.raises(CborDecodeError):
+        with pytest.raises(DecoderError):
             decode_prot_ver(r, high)
 
 
@@ -181,7 +210,7 @@ def test_non_zero_refuses_zero():
     # HasZero: integral types, Ratio (numerator), Coin (Coin.hs:245-246).
     word64 = lambda r: r.decode_word()  # noqa: E731
     assert NonZero.from_cbor(H("0a"), 10, word64) == NonZero(10)
-    with pytest.raises(CborDecodeError, match="Encountered zero"):
+    with pytest.raises(DecoderError, match="Encountered zero"):
         NonZero.from_cbor(H("00"), 10, word64)  # decCBOR >>= nonZeroM
     for zero in (0, Fraction(0, 5), Coin(0)):
         assert non_zero(zero) is None
@@ -223,7 +252,7 @@ _PA, _PB = "581c" + "01" * 28, "581c" + "02" * 28
 )
 def test_blocks_made_decoding(version, hexs, expected):
     if expected is None:
-        with pytest.raises(CborDecodeError):
+        with pytest.raises(DecoderError):
             BlocksMade.from_cbor(H(hexs), version)
     else:
         bm = BlocksMade.from_cbor(H(hexs), version)
