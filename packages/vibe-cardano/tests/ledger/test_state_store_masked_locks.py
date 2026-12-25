@@ -1991,3 +1991,35 @@ def test_an_error_then_a_throw_in_the_new_marks_pools_transaction_never_leaves_i
     finally:
         store.close()
     assert j >= 4 and pairs >= 20, (j, pairs)
+
+
+@_needs_devnet
+def test_the_new_marks_pools_transaction_never_rolls_back_a_transaction_it_did_not_begin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Step 3 never rolls back a transaction it did not begin.
+
+    Its handler rolls back whatever transaction is open, so one already open before its
+    ``BEGIN IMMEDIATE`` is refused, never rolled back. Unreachable today (step 3 runs under
+    ``_lock``, outside loads, after ``building`` committed); the test opens one between
+    steps 2 and 3.
+    """
+    from .test_stake_snapshot_adversarial import _world
+
+    w, _ = _world(tmp_path, 21, 2)
+    store, s = w.store, w.sys[-1]
+    real = _snapshots_mod._reset_stake_pools_snap_shot
+
+    def opening(*args, **kwargs):  # type: ignore[no-untyped-def]
+        out = real(*args, **kwargs)
+        store._db.execute("BEGIN")
+        return out
+
+    monkeypatch.setattr(_snapshots_mod, "_reset_stake_pools_snap_shot", opening)
+    try:
+        with pytest.raises(RuntimeError, match="already open"):
+            _snapshots_mod.rotate_snapshots(store, s.nes_es.es_snapshots, s.nes_es.es_l_state, 101)
+        assert store._db.in_transaction, "a transaction step 3 did not begin was rolled back"
+        store._db.execute("ROLLBACK")
+    finally:
+        store.close()
