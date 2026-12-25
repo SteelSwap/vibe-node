@@ -85,10 +85,11 @@ index is in range. An invalid-transaction list that is in range but out of
 order still decodes, as in Haskell, whose node throws an exception only
 later, when it builds the transactions.
 
-When the node forges a block, the same constructor Haskell uses builds the
+For forging, vibe-node ports the constructor Haskell uses. It builds the
 segments from each transaction's original part bytes, with definite lengths
-up to 23 items and open-ended lists above that, so the body hash in the new
-header is the one every Haskell node computes.
+up to 23 items and open-ended lists above that, so a body built with it has
+the body hash every Haskell node computes. Rebuilt from their transactions,
+the 866 fixture bodies with definite-length segments come out byte for byte.
 
 vibe-node ports both bodies (`vibe.cardano.ledger.eras.shelley.block_body`,
 `vibe.cardano.ledger.eras.alonzo.block_body`) and the per-era block codec
