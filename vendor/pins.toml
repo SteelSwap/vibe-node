@@ -100,8 +100,8 @@ reason = "IOG libsodium fork used to build the VRF extension."
 [[unpinned]]
 path = "vendor/uplc"
 repo = "https://github.com/theeldermillenial/uplc.git"
-commit = "b683ab15d7b7c5d1dd07677f13d4904dc2bd5d8a"
-reason = "Elder's uplc fork, the Python Plutus evaluator (an editable path dependency in pyproject.toml; vibe reaches it only through vibe.cardano.core_types). Not a Haskell source, so it has no .cabal check; the commit is the fork's master at the uplc#18 merge (module 5.7b, PR #256), which holds uplc#14, #15, #16 and #17. Tracks the fork's master: the next repin also picks up uplc#21. The fork stays (decision B5); m7.5.10 no longer removes it."
+commit = "9fcabb1decf0eba9b6d4e6d3cec4d76967ed235d"
+reason = "Elder's uplc fork, the Python Plutus evaluator (an editable path dependency in pyproject.toml; vibe reaches it only through vibe.cardano.core_types). Not a Haskell source, so it has no .cabal check; the commit is the fork's master at the uplc#19 merge (module 5.9a, the plutus-ledger-api 1.71.0.0 V1/V2 script-context types with ToData/FromData and their 11.2.4 oracle golden), which also holds uplc#21 (VNODE-621 hygiene: eqTermM alpha-equivalence, parser SyntaxError instead of assert) on top of the uplc#18 merge (module 5.7b, PR #256; uplc#14 to #17). Tracks the fork's master. The fork stays (decision B5); m7.5.10 no longer removes it."
 
 [[unpinned]]
 path = "vendor/pycardano"
