@@ -81,6 +81,26 @@ vibe-node's telescope is a port of `Ouroboros.Consensus.HardFork.Combinator.Stat
 
 A node started from a Mithril snapshot is already in Conway and has no boundary left to cross.
 
+### Starting a devnet from genesis
+
+A node whose database is empty starts from the **genesis state**, built as the Haskell node's `protocolInfoCardano` builds it (`Ouroboros.Consensus.Cardano.Node`, module 3.16, `consensus.hardfork.cardano.node`). A test network names, in its configuration, the epoch at which each era starts (`TestShelleyHardForkAtEpoch: 0` and so on); a devnet usually starts every era at epoch 0, so it begins in Conway. The genesis state is made in four steps:
+
+1. **Byron genesis.** The Byron ledger at slot 0: one UTxO entry per address in the Byron genesis's `nonAvvmBalances`, at the input `(blake2b-256 of the address, 0)`, exactly as Haskell's `genesisUtxo` names them.
+2. **Cross every boundary at slot 0.** The state is ticked to slot 0 through every era that starts at epoch 0, with the translations of the previous section. The Byron balances become Shelley outputs with the same input and their Byron address, and leave the reserves.
+3. **Inject the test data**, in the era the node ends up in only: the Shelley genesis's `initialFunds` become UTxO entries (and leave the reserves), its `staking` section registers the pools and the delegated stake keys, and (in Conway) the Conway genesis's DReps and delegations are registered too. The stake distribution is then computed from that UTxO.
+4. **Seed the stake snapshots.** If the era started at epoch 0, the "set" and "go" snapshots are copies of the "mark" one, so the pools can lead from the first slot instead of waiting two epochs. At epoch 1 only "set" is copied.
+
+```mermaid
+flowchart LR
+  G[Byron genesis<br/>nonAvvmBalances] -->|genesisUtxo| B[Byron state<br/>slot 0]
+  B -->|extendToSlot 0<br/>every AtEpoch 0 era| C[current era<br/>e.g. Conway]
+  C -->|injectIntoTestState<br/>initialFunds, staking,<br/>DReps| I[injected state]
+  I -->|seedInitialStakeSnapshots| S[genesis ExtLedgerState]
+  S -->|empty database| K[node kernel:<br/>ledger view, sigma]
+```
+
+vibe's genesis state for the repo's Conway devnet is compared with a snapshot a Haskell 11.2.4 node wrote on that devnet at slot 1349. Nothing was spent by then, so the stake is still the genesis stake: the nine UTxO entries are the same bytes, the pool distribution is the one the Haskell node reports (three pools, one third each), and the pools, DReps, delegations, committee and constitution are equal. A broken genesis is refused at start-up with the Haskell node's message (for example a negative `initialFunds` coin is `Illegal value in TxOut`). Mainnet and preprod start in Byron, so nothing is injected; their AVVM balances need Byron redeem addresses, which come with the Byron ledger (module 4.27).
+
 ```mermaid
 flowchart LR
   B[Byron<br/>PBftState] -->|translateToShelleyLedgerState<br/>initial nonce| S[Shelley<br/>TPraosState]
@@ -180,11 +200,11 @@ flowchart LR
 
 ### The leader check in the running node
 
-When vibe-node checks whether it may make a block in a slot, it asks its **node kernel** for the ledger view of that slot, as the Haskell node's forge loop does (`getLedgerView`). The kernel holds one full ledger state, today the one of the Mithril snapshot the node started from. From it, the pool's share is read exactly as the Haskell node reads it, and the leader check compares the slot's lottery ticket against it. There is no separate stake file, no hand-copied stake from a Haskell node, and no floating-point share any more (module 3.11b).
+When vibe-node checks whether it may make a block in a slot, it asks its **node kernel** for the ledger view of that slot, as the Haskell node's forge loop does (`getLedgerView`). The kernel holds one full ledger state: the one of the Mithril snapshot the node started from, or, on an empty database, the genesis state above. From it, the pool's share is read exactly as the Haskell node reads it, and the leader check compares the slot's lottery ticket against it. There is no separate stake file, no hand-copied stake from a Haskell node, and no floating-point share any more (module 3.11b).
 
 The kernel can answer exactly for two epochs from that one state: the snapshot's own epoch (its pool distribution) and the next one (the mark it already holds, which the next boundary installs). For later epochs it uses the stake the node has counted at each epoch boundary since, turned into the same exact pool distribution; that count is only as good as the node's own bookkeeping until the ledger applies every block itself (modules 4.23a, 4.25 and 6.9). For an epoch it has no pool distribution for, the kernel answers "no ledger view" and the node makes no block in that slot, as the Haskell node does when it cannot get a ledger view.
 
-One difference from the Haskell node remains, recorded in the gap analysis: the Haskell node reads the ledger view from the ledger state at the block it builds on, while vibe-node's kernel keeps one state, so it does not stop answering 3k/f slots after that state's tip. The forge loop still applies the Haskell bound against the block it builds on, so it never forges a slot the Haskell node would skip for that reason. A node started from an empty database holds no ledger state yet, so it makes no blocks until module 3.16 gives the kernel the genesis state.
+One difference from the Haskell node remains, recorded in the gap analysis: the Haskell node reads the ledger view from the ledger state at the block it builds on, while vibe-node's kernel keeps one state, so it does not stop answering 3k/f slots after that state's tip. The forge loop still applies the Haskell bound against the block it builds on, so it never forges a slot the Haskell node would skip for that reason. A node started from an empty database holds the genesis state, so on a devnet each pool leads from slot 0 with the share the genesis gives it, as on the Haskell nodes, for the first two epochs. From the third epoch the stake comes from the node's own interim copy, which an empty-database start does not fill yet, so until the ledger's own epoch boundary runs on applied blocks such a node gives every pool zero stake and stops leading (unless every slot is active, f = 1); the gap analysis records it.
 
 ## Following a Peer's Chain
 

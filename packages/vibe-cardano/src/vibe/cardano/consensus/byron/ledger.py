@@ -77,9 +77,14 @@ class ByronLedgerState:
     ``byron_ledger_tip_block_no`` is ``byronLedgerTipBlockNo`` (``None`` for
     ``Origin``); ``cvs_last_slot``, ``cvs_previous_hash`` (``None`` for
     ``Left genesisHash``) and ``cvs_utxo`` are the ``ChainValidationState``
-    fields ``cvsLastSlot``, ``cvsPreviousHash`` and ``cvsUtxo``. Only an empty
-    UTxO is translated (``ByronUTxONotTranslated``). The update and delegation
-    state and ``byronLedgerTransition`` are not held (DEFER-LOW, m7.4.27).
+    fields ``cvsLastSlot``, ``cvsPreviousHash`` and ``cvsUtxo`` (a Byron
+    ``TxIn`` to a Byron ``CompactTxOut``, the genesis UTxO of
+    ``vibe.cardano.ledger.eras.byron.chain.genesis_utxo``). The update and
+    delegation state and ``byronLedgerTransition`` are not held (DEFER-LOW,
+    m7.4.27); ``protocol_updates`` is what ``byronTransition`` reads of them,
+    ``Byron.Inspect.protocolUpdates`` (Byron/Ledger/Inspect.hs): ``()`` for
+    the genesis state (``initialChainValidationState`` registers no
+    proposal), ``None`` when not known.
 
     Haskell: ``data instance LedgerState ByronBlock mk = ByronLedgerState
     { byronLedgerTipBlockNo, byronLedgerState, byronLedgerTransition }``.
@@ -89,6 +94,7 @@ class ByronLedgerState:
     cvs_last_slot: int = 0
     cvs_previous_hash: bytes | None = None
     cvs_utxo: Mapping[Any, Any] = field(default_factory=dict)
+    protocol_updates: tuple[Any, ...] | None = None
 
     def ledger_tip_point(self) -> tuple[int, bytes] | None:
         """``getByronTip``: ``GenesisPoint`` (``None``) on ``Left``, else the last slot and hash."""
@@ -132,7 +138,9 @@ class ByronPartialLedgerConfig:
         """``singleEraTransition`` for Byron (ByronHFC.hs:244-253).
 
         ``NotDuringThisExecution`` → none; ``AtEpoch e`` → ``e``; ``AtVersion``
-        → ``byronTransition``, which reads the Byron update state:
+        → ``byronTransition`` (ByronHFC.hs:161-215), which reads the Byron
+        update state's protocol updates: with none (the genesis state) there is
+        no candidate, so no transition; an update state vibe does not hold is
         :class:`ByronLedgerNotDecoded`.
         """
         trigger = self.byron_trigger_hard_fork
@@ -141,5 +149,7 @@ class ByronPartialLedgerConfig:
         if isinstance(trigger, TriggerHardForkAtEpoch):
             return trigger.epoch
         if isinstance(trigger, TriggerHardForkAtVersion):
+            if isinstance(st, ByronLedgerState) and st.protocol_updates == ():
+                return None  # takeAny . mapMaybe isTransitionToShelley $ []
             raise ByronLedgerNotDecoded()
         raise TypeError(f"not a TriggerHardFork: {trigger!r}")
