@@ -121,7 +121,7 @@ range.
 | 6.3 LedgerDB V2 core | `LedgerDB.V2`, `.V2.{LedgerSeq,Forker,InMemory,Backend}`, `LedgerDB.Forker`, `LedgerDB.Args`, `Ledger.Tables.Diff` | `ledger_db/v2/`, `ledger_db/{forker,args,diff}.py` (6.3a; not wired into the node; 6.3b verifies it on `ExtLedgerState`) |
 | 6.4 snapshots and replay | `LedgerDB.Snapshots`, `LedgerDB.API.initialize` | `ledger_db/snapshots.py` |
 | 6.5 follower and iterator | `ChainDB.Impl.{Follower,Iterator}` | `chain_db/follower.py`, `chain_db/follower_impl.py`, `chain_db/iterator.py`, `chain_db/iterator_impl.py` |
-| 6.6 ChainSel | `ChainDB.Impl.ChainSel` | `chain_db/chain_sel.py` |
+| 6.6 ChainSel | `ChainDB.Impl.ChainSel`, its parts of `.Types`, `.BlockCache`, `Block.SupportsDiffusionPipelining` | `chain_db/chain_sel.py`, `chain_db/chain_sel_types.py`, `chain_db/block_cache.py`, `consensus/block/supports_diffusion_pipelining.py` (6.6a, generic; not wired into the node) |
 | 6.7 open, background, query | `ChainDB.Impl`, `.Background`, `.Query`, `.Args` | `chain_db/impl.py`, `background.py`, `query.py` |
 | 6.9 cutover | — | the running node uses the new ChainDB; legacy `storage/{chaindb,ledger,ledger_seq,chain_follower}.py` are deleted |
 
@@ -244,3 +244,86 @@ stateDiagram-v2
     InImmutableDBRetry --> Closed: last point, or mismatch at once (IteratorBlockGCed)
     Closed --> [*]
 ```
+
+### ChainSel (6.6a, VNODE-701)
+
+Module 6.6 is split in two. m7.6.6a (VNODE-701) is the generic chain selection below; 6.6b is
+the Cardano instances. `chain_db/chain_sel.py` ports `ChainDB.Impl.ChainSel` of
+ouroboros-consensus 5.5.0.0 without Cardano code: `addBlockAsync`, the `ChainSelAddBlock` arm of
+`chainSelSync`, `chainSelectionForBlock`, `constructPreferableCandidates` (over the 6.2 paths),
+`chainSelection` and `validateCandidate` (over the V2 LedgerDB's `validate_fork`),
+`switchTo`, `initialChainSelection`, `getKnownHeaderThroughCache`, `mkChainSelEnv`,
+`isPipelineable`, `ignoreInvalid`, `ignoreInvalidSuc`, `compareChainDiffs` and
+`olderThanImmTip`. Its parts of `ChainDB.Impl.Types` (the chain-selection queue, `BlockToAdd`,
+`InternalChain`, `InvalidBlocks`, the `TraceAddBlockEvent`, `TraceInitChainSelEvent`,
+`TraceValidationEvent` and `TracePipeliningEvent` constructors) are in
+`chain_db/chain_sel_types.py`, `ChainDB.Impl.BlockCache` is `chain_db/block_cache.py`, and the
+`BlockSupportsDiffusionPipelining` class with its two instances
+(`DisableDiffusionPipelining`, `SelectViewDiffusionPipelining`) is
+`consensus/block/supports_diffusion_pipelining.py`. `mkPunishThisThread` throws
+`PeerSentAnInvalidBlockException` to the peer thread through the resource registry's
+asynchronous exceptions (m7.8.16). The storage `TestBlock` and its `ExtLedgerState` (BFT mock
+protocol, the envelope checks with `UnexpectedEBBInSlot`, the Peras certificate rule) moved to
+`vibe.cardano.testing.chain_db_test_block` so the conformance replays and the unit tests share
+one block.
+
+Left out, as the plan says: Limit on Eagerness (the candidate is never trimmed), Peras weights
+(empty), `chainSelAsync` with `ChainSelReprocessLoEBlocks`, and `ChainSelAddPerasCert`. Not wired
+into the node yet: 6.7 opens the ChainDB and runs `addBlockRunner`, 6.9 switches the node over.
+
+```mermaid
+flowchart TD
+    Q[ChainSelQueue: getChainSelMessage] --> A{olderThanImmTip?<br/>an EBB at the tip's block number is not}
+    A -- yes --> A1[trace IgnoreBlockOlderThanImmTip<br/>written = False]
+    A -- no --> B{in the VolatileDB?}
+    B -- yes --> B1[trace IgnoreBlockAlreadyInVolatileDB<br/>written = True]
+    B -- no --> C{in cdbInvalid?}
+    C -- yes --> C1[trace IgnoreInvalidBlock<br/>punish BlockItself<br/>written = False]
+    C -- no --> D[VolatileDB.putBlock<br/>written = True]
+    D --> E[chainSelectionForBlock]
+    E --> F{fits the tip?}
+    F -- yes --> G[extend with maximal successor chains]
+    F -- no --> H{reachable from the current chain?}
+    H -- yes --> I[fork diff + successors<br/>drop if rollback exceeds suffix]
+    H -- no --> S[StoreButDontChange]
+    G --> P{preferCandidate?}
+    I --> P
+    P -- none --> S
+    P -- some --> L[chainSelection: best first<br/>set tentative header if pipelineable]
+    L --> V[validateCandidate: LedgerDB.validateFork]
+    V -- invalid --> X[addInvalidBlock, punish by slot rule<br/>clear tentative header: trap<br/>truncate, retry the rest]
+    X --> L
+    V -- valid prefix or full --> W[switchTo under chain_sel_lock:<br/>cdbChain, forker commit, tentative header,<br/>followers switchFork in one PublishTxn]
+    W --> R[processed = SuccesfullyAddedBlock new tip]
+    S --> R
+    A1 --> R
+    B1 --> R
+    C1 --> R
+```
+
+Each block runs to the end under the LedgerDB's L0 `chain_sel_lock`, as Haskell's single
+`addBlockRunner` thread does. `switchTo` stages the forker commit and the chain, tentative-header
+and follower updates in one LedgerDB `PublishTxn`, so a reader never sees the chain and the
+ledger tip disagree, and only followers whose read pointer is on the old suffix are rolled back
+(finding CDB-14). `initialChainSelection` anchors at the ImmutableDB's `getTipAnchor`, so an empty
+VolatileDB gives the empty chain at the immutable tip, not Origin (STOR-IV-8).
+
+Checked two ways. The replay of Haskell's own ChainDB q-s-m traces
+(`tests/conformance/storage/chaindb_sm_replay.py`, `ChainSelReplay`) now runs every `AddBlock`
+through the ported `add_block_async`, `chain_sel_sync` and `initial_chain_selection` instead of
+moving `cdbChain` to the model's choice, and after every command compares the full selected chain
+with Haskell's. Over the 882 cases every answer equals Haskell's: 14,159 `AddBlock`, 1,290
+`GetCurrentChain`, 1,246 `GetTipBlock`, 1,243 `GetIsValid`, 1,237 `GetTipPoint` and 725
+`WipeVolatileDB`, plus the 4,220 chain comparisons and all follower and iterator answers
+(`tests/conformance/storage/test_chaindb_chainsel_traces.py`). A reversed hash tie-break fails 257
+cases, and dropping the Peras certificate rule fails 485. The unit tests
+(`packages/vibe-cardano/tests/storage/chain_db/test_chain_sel.py`) cover each branch the traces
+cannot isolate: the `olderThanImmTip` EBB case, the known-invalid short-circuit, the three
+punishment cases of `validateCandidate` (`BlockItself`, `BlockPrefix`, none for an EBB's
+successor), the re-checks of `chainSelectionForBlock`, the tentative-header trap and
+`OutdatedTentativeHeader`, the queue's starvation edges and flush, and Haskell's
+`followerSwitchesToNewChain` and issue 4183 with vibe's chain selection choosing the chain. With
+the invalid-block map, `olderThanImmTip` or the EBB envelope check removed, the unit tests fail.
+The legacy `tests/unit/test_chaindb_out_of_order.py` and
+`packages/vibe-cardano/tests/storage/test_chaindb_gaps2.py` stay: they test the legacy
+`storage/chaindb.py`, which runs the node until 6.9.
