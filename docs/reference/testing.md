@@ -209,7 +209,44 @@ infra/devnet/devnet-run --exclusive --purpose "memory soak" --duration 1h \
 infra/devnet/devnet-run --purpose "tip monitor" --duration 2h30m \
     -- sh -c 'TIPMON_SUFFIX=p PARTITION_SECONDS=25 infra/devnet/scripts/tipmon-check.sh partition; \
         infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze'
+
+# Power loss (criterion 8): the Haskell control, then vibe, the same seed (LazyFS)
+infra/devnet/devnet-run --purpose "power loss control" --duration 3h \
+    -- env MODE=power-loss SERVICE=haskell-relay SEED=1414 CYCLES=50 infra/devnet/scripts/killcycle.sh
+infra/devnet/devnet-run --purpose "power loss vibe" --duration 6h \
+    -- env MODE=power-loss SERVICE=vibe-relay SEED=1414 CYCLES=50 infra/devnet/scripts/killcycle.sh
 ```
+
+### Power-loss chaos (criterion 8)
+
+A process kill keeps the page cache. A power cut does not. The power-loss
+lane (m7.0.14, Plane VNODE-482) puts a keyless relay's database on LazyFS
+(`infra/devnet/chaos/`, pinned by source commit and base digest). LazyFS
+writes file data to the volume only on `fsync` or at a 30 s writeback
+checkpoint, as the kernel's flusher would. `killcycle.sh MODE=power-loss`
+cuts the power 50 times on a seeded schedule. The cuts lean towards the
+writes that matter: an ImmutableDB chunk append, a VolatileDB block write, a
+ledger snapshot write (a LazyFS crash armed on that file class), or a timed
+cut. Each cut ends with `docker kill -s KILL`. Blocks may be lost, because
+nothing is fsynced, as in Haskell. The invariant is recovery with no
+intervention:
+
+- the clean-shutdown marker is gone (the census);
+- vibe's database opens with the node's code (`killcheck --mode power-loss`);
+- the restart traces `LastShutdownUnclean` (Recovery.hs:82);
+- the node resyncs past its pre-cut tip, and at the end is on both Haskell
+  nodes' tip.
+
+The keyless Haskell 11.2.4 relay `haskell-relay`, under the same LazyFS mount
+and the same seed, is the control. It must recover in every cycle before a
+vibe result counts. Every vibe failure is registered under its storage or
+runtime module. The local tests
+(`packages/vibe-cardano/tests/storage/test_power_loss_harness.py`, and the
+power-loss cases of `test_killcheck.py`) cover the schedule, the cut
+patterns against both layouts, the census, LazyFS's log reader, the report
+rules, the dry run and the compose override, without docker. The details
+are in `infra/devnet/README.md` ("Power-loss cycles") and
+`infra/devnet/chaos/README.md` (what LazyFS keeps and drops).
 
 ### Tip monitor (criterion 7)
 
