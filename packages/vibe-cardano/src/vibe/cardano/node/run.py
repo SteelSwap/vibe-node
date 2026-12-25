@@ -1728,6 +1728,20 @@ def run_node(config: NodeConfig) -> NoReturn:
     legacy_cbor.configure_thread_stack_size()
     # Pre-import all modules to avoid import deadlocks in the threads.
     _preimport_modules()
+    # CodecConfig ByronBlock from the Byron genesis (mkByronCodecConfig:
+    # configEpochSlots, Byron/Ledger/Config.hs:72-81), once, before anything
+    # decodes a block: the HFC codecs and the storage adapter's Byron decoders.
+    if config.cardano_protocol_params is not None:
+        from vibe.cardano.consensus.byron.serialisation import (
+            ByronCodecConfig,
+            register_byron_codecs,
+        )
+        from vibe.cardano.storage.cardano_disk import register_byron_codec_config
+
+        genesis = config.cardano_protocol_params.byron_protocol_params.byron_genesis
+        byron_cfg = ByronCodecConfig(genesis.epoch_slots)
+        register_byron_codecs(byron_cfg)
+        register_byron_codec_config(byron_cfg)
     run_shell(
         config.db_path,
         config.network_magic,
