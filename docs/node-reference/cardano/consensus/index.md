@@ -394,9 +394,9 @@ Three more checks run on every `translate_era` answer (VNODE-530):
   `diff_inserts` / `diff_deletes` on all five rows.
 - **No undecoded passthrough.** `undecoded_terms` walks every translated
   ledger and protocol state: none holds an `UndecodedTerm`, which would be
-  written back at the source era's version. The inputs hold six (the gov
-  state of each ledger golden, which the translations type first, and the
-  Shelley AVVM stash, which Allegra drops).
+  written back at the source era's version. The inputs hold five (the gov
+  state of each ledger golden, which the translations type first; the
+  Shelley AVVM stash is a typed `UTxO` since M7.1.8).
 - **Memoised datum and script bytes.**
   `tests/conformance/vectors/consensus/era-translation/datum_memo_probes.json`
   (`python -m vibe.tools.oracle.datum_memo_probe_vectors`) holds 18 probes:

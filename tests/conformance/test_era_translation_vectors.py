@@ -151,8 +151,8 @@ def test_translated_states_hold_no_undecoded_terms() -> None:
     """No ``UndecodedTerm`` survives a translation (BHFC-9).
 
     The inputs hold some (the gov state, which every ledger translation types
-    first, and Shelley's ``stashedAVVMAddresses``, which Allegra drops), so
-    the walk is not vacuous.
+    first), so the walk is not vacuous. Shelley's ``stashedAVVMAddresses``
+    is no longer one: M7.1.8 decodes it as a typed ``UTxO ShelleyEra``.
     """
     from vibe.tools.oracle.era_translation_vectors import undecoded_terms
 
@@ -166,7 +166,7 @@ def test_translated_states_hold_no_undecoded_terms() -> None:
             f"{p} ({t.owner}{', passed through' if bytes(t.raw) in passthrough else ''})"
             for p, t in left
         )
-    assert seen_in_inputs >= 6
+    assert seen_in_inputs >= 5
 
 
 def test_undecoded_walk_mutation() -> None:
