@@ -46,7 +46,9 @@ def pytest_pyfunc_call(pyfuncitem: pytest.Function) -> bool | None:
     mark = pyfuncitem.get_closest_marker("timeout")
     limit = float(mark.args[0]) if mark is not None and mark.args else 300.0
     cmd = [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider"]
-    cmd += ["-p", "no:xdist", "-p", "no:randomly", pyfuncitem.nodeid]
+    # ``-n 0`` rather than ``-p no:xdist``: the project's addopts carry
+    # ``--dist worksteal``, which only parses while xdist is loaded.
+    cmd += ["-n", "0", "-p", "no:randomly", pyfuncitem.nodeid]
     result = subprocess.run(
         cmd, cwd=cfg.rootpath, env=env, capture_output=True, text=True, timeout=limit
     )
