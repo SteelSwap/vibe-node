@@ -3473,8 +3473,8 @@ of exactly 0.5.
 | `queryGovState`, `queryConstitution(Hash)`, `queryDRepStakeDistr`, `querySPOStakeDistr`, `queryRegisteredDRepStakeDistr`, `queryCommitteeMembersState`, `queryProposals` and `queryRatifyState` need a typed gov state. A state decoded from a snapshot holds it undecoded until the typed hook lands in the `NewEpochState` codec (gap entry "the Shelley genesis keeps its own parameter record", item 2). That hook needs M7.1.4's `decode_credential`, and the stored-pulser form needs M7.4.4c. | M7.4.3 (typed gov hook), with M7.1.4 |
 | `queryProposals`/`queryRatifyState` golden bytes, and the `queryGovState`/`queryProposals`/`queryRatifyState` decode round trips (strict xfails) | M7.1.4, M7.1.9 |
 | `GetNonMyopicMemberRewards` end to end over LSQ on the devnet. The function itself is checked against Haskell's (vectors above). | S8a (M7.8.12, M7.8.13) |
-| The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON` | still M7.4.20 in the divergence register; owner question raised |
-| Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`, and no module ports them yet. | none yet; owner question raised |
+| The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON` | S8a (Elder, 2026-12-25); the divergence register names `m7.8.13-lsq-shelley-results` |
+| Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`. | M7.4.20b (VNODE-695; Elder, 2026-12-25) |
 | `updateDormantDRepExpiry` lives in the query module (gap entry) | M7.4.11 |
 | `queryRatifyState`, and `queryCommitteeMembersState` whenever it needs the next committee, must finish a still-pulsing pulser, which runs RATIFY. Until RATIFY is ported, `dp_ratify` is `ratify_unavailable`, so these raise `NotImplementedError("m7.4.17-ratify-enact")` for most of each epoch. The stake queries never force RATIFY. | M7.4.17 |
 
@@ -3527,15 +3527,15 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 
 **Verification.**
 
-* Oracle: 64 certificate transactions, each at PV 10 and at PV 11, applied with the
+* Oracle: 67 certificate transactions, each at PV 9, PV 10 and PV 11, applied with the
   11.2.4 ledger oracle's `applyTx` (the `apply_tx` op) to a devnet state with three pools,
-  a DRep and accounts in every interesting state. All 128 cases agree with vibe: verdict,
+  a DRep and accounts in every interesting state. All 201 cases agree with vibe: verdict,
   post-state `CertState` bytes and `ApplyTxError` bytes. The cases cover:
   - DELEG: wrong deposits, refund mismatches, a refund against an older deposit, non-zero balances, delegation to an unregistered pool or DRep, and the reg+deleg combinations;
   - POOL: every failure, alone and all at once, duplicate VRF keys within one transaction and across pools, re-registration and retirement;
   - from the adversarial review (10 cases): a failed certificate whose state change decides the next certificate's failures (a wrong-deposit registration then an unregistration; failures from DELEG and POOL in one transaction), the cost at exactly the minimum, a retirement epoch of `2^64 - 1`, a retiring pool re-registered with a cost too low or with another retiring pool's VRF key, and a fresh VRF key used twice in one transaction.
 
-  At PV 10 34 are accepted and 30 rejected; at PV 11 28 and 36. The review also probed, without freezing them, the same cases at PV 9 (the bootstrap phase: no DRep check, the stale reverse delegation of ledger issue 4772): 84 transactions, all agreeing. The vectors are frozen in
+  At PV 9 39 are accepted and 28 rejected; at PV 10 35 and 32; at PV 11 29 and 38. PV 9 is the Conway bootstrap phase: no DRep check on a vote delegation (Deleg.hs:228), and a re-delegation keeps the old DRep's stale reverse delegation (Deleg.hs:291, 301; ledger issue 4772). The review first probed it without freezing (84 transactions, all agreeing); Elder had the PV 9 vectors frozen too (2026-12-25), with three bootstrap cases added (`b01`-`b03`: a re-delegation to an unregistered DRep, the same then an unregistration, and a vote delegation moved to abstain and back), which PV 9 accepts and PV 10 and 11 reject (`b01`, `b02`). Re-frozen with the pinned e3 image, the PV 10 and 11 rows of the first 64 cases are byte-identical to the earlier freeze. The vectors are frozen in
   `tests/conformance/vectors/ledger/deleg-pool`, compared offline by
   `tests/conformance/test_deleg_pool_matches_haskell.py` (in memory and on the store), and
   re-checked against the pinned image by `python -m vibe.tools.oracle.deleg_pool_vectors
@@ -3566,7 +3566,8 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 | Shelley `PoolSpec` "owner w/o a vkey witness" (UTXOW) | M7.4.8 |
 | Shelley `PoolSpec` "Two Pools", Babbage `PoolSpec` "Pool to pool member rewards" (reward events) | M7.4.15 |
 | Pre-Conway DELEGS/DELPL/Shelley DELEG | DEFER-LOW |
-| EPOCH-M1's other half: CERTS (`Certs.hs:219-225`) and the live verdict | M7.4.11, M7.4.26 (Elder's call) |
+| EPOCH-M1's other half, split (Elder, 2026-12-25): its CERTS half (`Certs.hs:219-225`) | M7.4.11 |
+| EPOCH-M1's live verdict | M7.4.26 |
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

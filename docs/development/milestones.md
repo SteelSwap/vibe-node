@@ -346,7 +346,7 @@ doc line that records it, and what it waits for. Each lane keeps its own subsect
 | `queryProposals`/`queryRatifyState` golden bytes; the `queryGovState`/`queryProposals`/`queryRatifyState` decode round trips (strict xfails) | M7.1.4, M7.1.9, S1 | VNODE-572 (comment) | divergence register; ledger record (M7.4.20, Open) | `serialise_account_address`, `decode_credential`, `decode_proposal_procedure` |
 | `GetNonMyopicMemberRewards` end to end over LSQ on the devnet (the function is checked against Haskell's) | M7.8.12, M7.8.13, S8a | VNODE-572 (comment) | [ledger gaps](../specs/gaps/ledger.md), `GetNonMyopicMemberRewards` | S8a's N2C codecs |
 | `updateDormantDRepExpiry` lives in the query module | M7.4.11, S4 | VNODE-572 (comment) | ledger gaps, `updateDormantDRepExpiry` | M7.4.11 exports it from CERTS |
-| The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) | S8a (Elder, 2026-12-25) | VNODE-572 (comment) | divergence register; ledger record (M7.4.20, Open) | S8a's LSQ result codecs |
+| The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) | M7.8.13, S8a (Elder, 2026-12-25) | VNODE-556; VNODE-572 (comment) | divergence register; ledger record (M7.4.20, Open) | S8a's LSQ result codecs |
 | `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools`, `GetRewardProvenance` (`Wallet.hs`, answered by consensus) | M7.4.20b, S4b | VNODE-695 | ledger record (M7.4.20, Open) | M7.4.20b |
 | The M7.4.17 stubs (`default_stake_pool_vote`, `get_ratify_state`) | M7.4.16b, S4b | VNODE-662 | ledger record, wave F decisions | M7.4.17 |
 | Haskell's #5014 Imp specs | M7.4.23, S4b | VNODE-577 | ledger record, wave F decisions | M7.4.23 |
