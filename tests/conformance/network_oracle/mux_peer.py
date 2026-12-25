@@ -265,6 +265,16 @@ SCRIPTS: tuple[Script, ...] = (
         "InitiatorOnly 8: no initiator direction on an initiator-only connection (Ingress.hs:131-132)",
     ),
     Script(
+        "handshake-after-handshake",
+        # A second MsgProposeVersions [0, {}] after the accept: the connection
+        # handler ran the handshake on the bearer and built the mux from the
+        # negotiated bundle only (framework ConnectionHandler.hs:455-458), so
+        # mini-protocol 0 is not in the mux.
+        ((HANDSHAKE, cbor([0, {}]), True),),
+        True,
+        "UnknownMiniProtocol 0: the handshake is not in the mux (ConnectionHandler.hs:455-458, Ingress.hs:130)",
+    ),
+    Script(
         "keep-alive-ping",
         # MsgKeepAlive [0, cookie] (keep-alive.cddl): a valid message.
         ((KEEP_ALIVE, cbor([0, 7]), True),),

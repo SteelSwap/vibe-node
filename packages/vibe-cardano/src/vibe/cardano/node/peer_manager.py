@@ -17,7 +17,6 @@ from typing import Any
 
 from vibe.cardano.network.blockfetch.codec import BLOCK_FETCH_N2N_ID
 from vibe.cardano.network.chainsync import CHAIN_SYNC_N2N_ID
-from vibe.cardano.network.handshake.codec import HANDSHAKE_PROTOCOL_ID
 from vibe.cardano.network.keepalive import KEEP_ALIVE_PROTOCOL_ID
 from vibe.cardano.network.node_to_node import (
     DEFAULT_MINI_PROTOCOL_PARAMETERS,
@@ -148,6 +147,20 @@ async def _wait_mux_or_failure(mux_task: asyncio.Task[None], failed: asyncio.Eve
         mux_task.result()
         return True
     return False
+
+
+async def _close_connection(
+    bearer: Bearer, mux: Multiplexer | None, mux_task: asyncio.Task[None] | None
+) -> None:
+    """Close a connection whose setup failed: its mux (if the handshake got that far) and bearer."""
+    if mux is not None:
+        await mux.close()
+    if mux_task is not None:
+        try:
+            await mux_task
+        except Exception:
+            pass
+    await bearer.close()
 
 
 class _RangeTracker:
@@ -540,23 +553,25 @@ class PeerManager:
             peer.reconnect_delay = min(peer.reconnect_delay * 2, 60.0)
 
     async def _connect_peer(self, peer: _PeerConnection) -> None:
-        """Open TCP connection, set up multiplexer, and run N2N handshake.
+        """Open a TCP connection, run the N2N handshake on it, then start the mux.
 
-        The handshake must complete before any other miniprotocol can run.
-        We start the mux sender/receiver in the background (they handle
-        wire framing), run the handshake on channel 0, then return — the
-        caller continues with mux.run() which blocks until disconnect.
-
-        Haskell ref:
-            Ouroboros.Network.Protocol.Handshake.Client — client peer
-            The Haskell node runs the handshake as the first action on a
-            new connection before activating other miniprotocols.
+        Haskell: ``outboundConnectionHandler`` (ouroboros-network f4bf3dd0,
+        ``framework/lib/Ouroboros/Network/ConnectionHandler.hs:339-394``): the
+        handshake runs first, on the bearer, before any mux exists
+        (``runHandshakeClient`` with the node-to-node arguments,
+        :func:`~vibe.cardano.network.handshake.client.run_n2n_handshake_client_on_bearer`,
+        over the node's V14/V15 table); on an agreed version the mux is built
+        from the negotiated protocol set only (``mkMiniProtocolInfos
+        Outbound``, :380-385), so mini-protocol 0 is not in it. Any other
+        outcome (a refusal, ``NotRecognisedVersion``,
+        ``InvalidServerSelection``, a query reply, a limit) ends the
+        connection.
         """
-        from vibe.cardano.network.handshake_protocol import (
-            HandshakeError,
-            peer_sharing_enabled,
-            run_handshake_client,
-        )
+        from vibe.cardano.network.handshake import api as hs_api
+        from vibe.cardano.network.handshake.client import run_n2n_handshake_client_on_bearer
+        from vibe.cardano.network.handshake.node_to_node_version import PeerSharing
+        from vibe.cardano.network.handshake.node_to_node_versions import node_to_node_versions
+        from vibe.cardano.network.handshake_protocol import peer_sharing_enabled
 
         logger.info(
             "Peer %s connecting",
@@ -573,60 +588,45 @@ class PeerManager:
 
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         bearer = Bearer(reader, writer)
-        mux = Multiplexer(bearer, is_initiator=True)
-
-        # Only the handshake runs before the handshake. The other protocols
-        # are registered from what it agreed, right after it (below), as the
-        # Haskell connection handler builds the mux from the negotiated
-        # bundle (ConnectionHandler.hs:380-385).
-        hs_channel = mux.add_protocol(HANDSHAKE_PROTOCOL_ID)
-
         peer.bearer = bearer
-        peer.mux = mux
 
-        # The mux must be running for channels to work (sender/receiver
-        # loops handle the wire framing). Start it, run the handshake,
-        # then let the caller's mux.run() take over.
-        #
-        # We use a task for the mux and run the handshake concurrently.
-        # After handshake completes, we stop the mux task — the caller
-        # will call mux.run() again which restarts the loops.
-        #
-        # Actually, mux.run() can only be called once. So instead, we
-        # need to run the handshake as part of the mux lifetime. The
-        # approach: start the mux in a background task, do the handshake,
-        # then return. The peer_loop will NOT call mux.run() again —
-        # instead, we await the background mux task.
+        # The node's table with InitiatorAndResponderDiffusionMode (the
+        # connection manager's updateVersionData for a duplex outbound
+        # connection, ConnectionManager/Core.hs:1533) and the node's
+        # PeerSharing setting.
+        versions = node_to_node_versions(
+            self._config.network_magic,
+            lambda _v, agreed: agreed,
+            peer_sharing=(
+                PeerSharing.ENABLED if self._config.peer_sharing else PeerSharing.DISABLED
+            ),
+        )
 
-        # Start mux sender/receiver loops in background.
-        logger.info("DEBUG Peer %s: starting mux", peer.address)
-        mux_task = asyncio.create_task(mux.run(), name=f"mux-{peer.address}")
-
+        mux: Multiplexer | None = None
+        mux_task: asyncio.Task[None] | None = None
         try:
-            # Run N2N handshake on channel 0.
-            logger.info("DEBUG Peer %s: starting handshake", peer.address)
-            from vibe.cardano.network.handshake.codec import PeerSharing
-
-            result = await run_handshake_client(
-                hs_channel,
-                self._config.network_magic,
-                peer_sharing=(
-                    PeerSharing.ENABLED if self._config.peer_sharing else PeerSharing.DISABLED
-                ),
-            )
-            # No await between the accept and the registration (see
-            # register_node_to_node_protocols). What the handshake agreed
-            # (accept_n2n_version_data): peer sharing runs only when both
-            # sides enabled it, and an initiator-only connection registers
-            # only the initiator directions (Unidirectional).
-            ps_enabled = peer_sharing_enabled(result.version_data)
-            duplex = not result.version_data.initiator_only_diffusion_mode
+            run = await run_n2n_handshake_client_on_bearer(bearer, versions)
+            result = run.outcome
+            if not isinstance(result, hs_api.HandshakeNegotiationResult):
+                raise ConnectionError(f"handshake outcome {result}")
+            agreed = result.version_data
+            # The mux exists only now, with the negotiated protocol set
+            # (ConnectionHandler.hs:380-385), registered before it reads its
+            # first SDU: peer sharing only when both sides enabled it, and an
+            # initiator-only connection registers only the initiator
+            # directions (Unidirectional).
+            mux = Multiplexer(bearer, is_initiator=True)
+            peer.mux = mux
+            ps_enabled = peer_sharing_enabled(agreed)
+            duplex = not agreed.initiator_only_diffusion_mode
             channels, resp_channels = register_node_to_node_protocols(
                 mux,
                 node_to_node_protocols(DEFAULT_MINI_PROTOCOL_PARAMETERS, peer_sharing=ps_enabled),
                 outbound=True,
                 duplex=duplex,
             )
+            logger.info("DEBUG Peer %s: starting mux", peer.address)
+            mux_task = asyncio.create_task(mux.run(), name=f"mux-{peer.address}")
             # Deviation (gap entry "the block-fetch client runs without
             # Haskell's initiator budget"): Haskell's fetch decision keeps the
             # bytes in flight under a watermark of a few hundred KiB
@@ -638,7 +638,9 @@ class PeerManager:
             # connection. Unlimited until the fetch decision (M7.7.10).
             channels[BLOCK_FETCH_N2N_ID].max_ingress_size = 0
             logger.info(
-                "DEBUG Peer %s: handshake complete (v%d)", peer.address, result.version_number
+                "DEBUG Peer %s: handshake complete (v%d)",
+                peer.address,
+                int(result.version_number),
             )
             peer.connected = True
             # Register peer for peer sharing
@@ -651,36 +653,28 @@ class PeerManager:
             logger.info(
                 "Peer %s connected (v%d, magic %d)",
                 peer.address,
-                result.version_number,
-                result.version_data.network_magic,
+                int(result.version_number),
+                agreed.network_magic,
                 extra={
                     "event": "peer.connected",
                     "peer": str(peer.address),
-                    "version": result.version_number,
-                    "magic": result.version_data.network_magic,
+                    "version": int(result.version_number),
+                    "magic": agreed.network_magic,
                 },
             )
         except asyncio.CancelledError:
             logger.info("DEBUG Peer %s: CANCELLED during handshake/setup phase", peer.address)
-            await mux.close()
-            try:
-                await mux_task
-            except Exception:
-                pass
+            await _close_connection(bearer, mux, mux_task)
             raise
-        except (HandshakeError, Exception) as exc:
-            # Handshake failed — tear down the mux and propagate.
+        except Exception as exc:
+            # Handshake failed — close the connection and propagate.
             logger.info(
                 "DEBUG Peer %s: handshake/setup error: %s (%s)",
                 peer.address,
                 exc,
                 type(exc).__name__,
             )
-            await mux.close()
-            try:
-                await mux_task
-            except Exception:
-                pass
+            await _close_connection(bearer, mux, mux_task)
             raise ConnectionError(f"Handshake with {peer.address} failed: {exc}") from exc
 
         # --- Launch miniprotocol runners on their channels ---
