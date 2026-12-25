@@ -561,22 +561,23 @@ compares) and writes `tests/conformance/vectors/consensus/era-translation/vector
 
 `tests/conformance/test_era_translation_vectors.py` compares vibe's
 `cardano_ledger_translations` and `cardano_chain_dep_state_translations`
-byte for byte against these vectors. Until the file exists, the test skips
-with the reason "translate_era oracle vectors not frozen".
+byte for byte against these vectors.
 
-The file is not frozen yet. On the e3 image ten of the eleven rows equal
-vibe's bytes; `LedgerState_Babbage` through `translate_era` (epoch 1) does
-not. In the translated Conway `NewEpochState`, the pulsing reward update
-(`nesRu`: `Pulsing`, then the `RSLP` pulser's `FreeVars`) holds `fvAddrsRew`,
-an empty `Set (Credential Staking)`. Haskell re-encodes it at Conway's
-`eraProtVerLow` 9 as `d9 0102 80` (the set tag 258); vibe keeps `nesRu` as
-the undecoded Babbage bytes and writes them back unchanged, `80`
-(`enc_undecoded` in `ledger/eras/shelley/ledger_state_codec.py`). A frozen
-file would fail the test, so it waits for the fix: M7.4.15a (VNODE-678, lane
-S4b) ports the typed `nesRu` codecs (`PulsingRewUpdate`, `RewardSnapShot`,
-`FreeVars`, `RewardPulser`), after which `era_translation_vectors` freezes the
-file and the test runs (Elder, 2026-12-24; recorded in
-`docs/specs/gaps/ledger.md`).
+The file is frozen from the pinned e3 image (M7.4.15a, VNODE-678) and all
+eleven rows equal vibe's bytes. Until M7.4.15a the `LedgerState_Babbage` row
+differed: vibe kept `nesRu` as the undecoded Babbage bytes, so the empty
+`FreeVars.fvAddrsRew` set stayed `80` where Haskell writes Conway's `d9 0102 80`.
+The typed `nesRu` codecs (`ledger/eras/shelley/reward_update.py`) now write it at
+the new era's version (`docs/specs/gaps/ledger.md`).
+
+`python -m vibe.tools.oracle.nes_ru_probe_vectors` (`--check` compares) writes
+`tests/conformance/vectors/consensus/era-translation/nes_ru_probes.json`: 41 probes, each
+the golden `LedgerState_Babbage` with its `nesRu` replaced (a `Complete` update,
+non-empty and unsorted maps and sets, duplicates, indefinite and wrong-length
+records, an unknown tag, out-of-range numbers), sent to `translate_era` at epoch 1.
+Each row keeps Haskell's translated state or its decode error.
+`tests/conformance/test_nes_ru_probe_vectors.py` checks that vibe gives the same state,
+or refuses at the same byte.
 
 Inputs that cannot be checked with these ops:
 

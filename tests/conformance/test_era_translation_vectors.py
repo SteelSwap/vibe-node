@@ -10,9 +10,10 @@ configuration. Each row's bytes must equal vibe's
 output under the same configuration.
 
 The ops are in the pinned e3 image, and
-``python -m vibe.tools.oracle.era_translation_vectors`` writes the file. It is
-not frozen yet: vibe disagrees with Haskell on the ``LedgerState_Babbage`` row
-(infra/ledger-oracle/README.md, "Era translation"), so the test skips.
+``python -m vibe.tools.oracle.era_translation_vectors`` writes the file (frozen
+by M7.4.15a, VNODE-678, once the typed ``nesRu`` codecs let the
+``LedgerState_Babbage`` row re-encode the pulsing reward update at Conway's
+version, as Haskell does).
 """
 
 from __future__ import annotations
@@ -31,9 +32,8 @@ CONFIG = ROOT / "tests/conformance/vectors/ledger/devnet-conway/env/configuratio
 def _rows() -> list[dict]:
     if not VECTORS.exists():
         pytest.skip(
-            "translate_era oracle vectors not frozen: vibe disagrees on the "
-            "LedgerState_Babbage row until M7.4.15a's typed nesRu codecs land "
-            "(VNODE-678; infra/ledger-oracle/README.md, 'Era translation')"
+            "translate_era oracle vectors not frozen "
+            "(python -m vibe.tools.oracle.era_translation_vectors)"
         )
     return json.loads(VECTORS.read_text())["rows"]
 
