@@ -586,8 +586,14 @@ def test_vibe_services_dial_the_topology_roots() -> None:
     for name, service in services.items():
         env = service.get("environment") or {}
         assert "VIBE_PEERS" not in env, name
-    assert "VIBE_PEERS" not in (DEVNET / "docker-compose.yml").read_text()
-    assert "VIBE_PEERS" not in (DEVNET / "README.md").read_text()
+    # No image, compose file or script under infra/ may bring the variable back.
+    for path in sorted((DEVNET.parent).rglob("*")):
+        if path.is_file() and path.suffix not in {".hs", ".json", ".pcap"}:
+            try:
+                text = path.read_text()
+            except UnicodeDecodeError:
+                continue
+            assert "VIBE_PEERS" not in text, path.relative_to(DEVNET.parent)
 
 
 def test_vibe_uv_standin_is_untouched() -> None:
