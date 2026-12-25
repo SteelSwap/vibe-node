@@ -273,8 +273,7 @@ def decode_ext_ledger_state(
     _as_read_failure(d, _envelope)
     if store is None:
         return _decode_file(d, None)
-    with store.loading(fresh=True):
-        return _decode_file(d, store)
+    return store.loading(lambda: _decode_file(d, store), fresh=True)
 
 
 def encode_ext_ledger_state_file(st: CardanoExtLedgerState) -> bytes:
