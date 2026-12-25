@@ -1041,6 +1041,26 @@ Held for later, each with its owner:
 
 ---
 
+## Serialization — the pycardano fork read a null under an optional map key as an absent field
+
+**Spec reference:** Conway CDDL `transaction_output` / `post_alonzo_transaction_output`, `transaction_body` and `auxiliary_data` (`vendor/cardano-ledger/eras/conway/impl/cddl/data/conway.cddl`): an optional field is an optional key (`? 2 : datum_option`), never `null`. Haskell: `decodeSparse` / `applyField` (`vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Coders.hs:545-592`), the map form of `decodeBabbageTxOut` (`vendor/cardano-ledger/eras/babbage/impl/src/Cardano/Ledger/Babbage/TxOut.hs:618-676`), `ConwayTxBodyRaw`'s `DecCBOR` (`vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/TxBody.hs:182-291`).
+
+**Era:** Babbage and Conway (the outputs); Conway (the body and auxiliary data rows)
+
+**Spec says:** an absent optional field is an absent key.
+
+**Haskell does:** runs the field's own decoder on whatever follows the key. No field decoder of these records accepts `null`. The 11.2.4 oracle refuses output key 2 = null ("expected list len or indef"), output key 3 = null ("expected tag"), body key 7 or 11 = null ("expected bytes"), body key 15 = null ("expected word8"), body key 16 = null ("expected list len or indef"), and Alonzo auxiliary-data keys 2, 3, 4 = null ("expected list len or indef").
+
+**Delta:** the pinned fork's `MapCBORSerializable.from_primitive` handed `None` to an `Optional` field, so all of these decoded. Fork branch `m7.1.8-multiasset-compact-bound` (c277475) refuses a null under a key marked optional on the CBOR decode path; Python construction still reads `None` as absent.
+
+**Implications:** a validity disagreement: vibe would accept a transaction, or a block carrying one, that the Haskell node refuses at decode. The output rows are strict xfails in `tests/conformance/divergences/serialization.toml` (wave I review block of m7.1.8); M7.1.11 holds the body and auxiliary-data rows. They XPASS against fork main plus c277475.
+
+**Status:** open until the VNODE-686 repin; the fork fix is pushed, PR not opened.
+
+**Discovered during:** wave I adversarial review of M7.1.8 and M7.1.11 (oracle probes).
+
+---
+
 ## Serialization — a TxOut decode failure is reported at the output's start, not where Haskell stopped
 
 **Spec reference:** none (failure offsets are not specified). Haskell: cborg's `DeserialiseFailure offset`, as cardano-ledger-binary wraps it.

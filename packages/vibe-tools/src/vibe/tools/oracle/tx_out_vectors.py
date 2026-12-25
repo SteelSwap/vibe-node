@@ -198,11 +198,24 @@ OUTPUT_CASES: list[tuple[str, bytes]] = [
         ),
     ),
     ("datum_tag2_unknown", _out(COIN, bstr(ADDR), (uint(2), arr(uint(2), bstr(DH))))),
+    # A null under an optional key is not an absent field: the datum decoder runs on it
+    # (SparseKeyed, Coders.hs; wave I review).
+    ("datum_null", _out(COIN, bstr(ADDR), (uint(2), b"\xf6"))),
+    # The bytes inside tag 24 are a definite byte string (decodeNestedCborBytes).
+    (
+        "datum_inline_tag24_indef_bytes",
+        _out(COIN, bstr(ADDR), (uint(2), arr(uint(1), b"\xd8\x18" + bstr_indef(D_OK)))),
+    ),
     # The reference script (decodeCIC "Script", B:648-669).
     ("script_native", _out(COIN, bstr(ADDR), (uint(3), tag24(arr(uint(0), SIG))))),
     ("script_plutus_v3", _out(COIN, bstr(ADDR), (uint(3), tag24(arr(uint(3), bstr(FLAT)))))),
     ("script_v4_unknown", _out(COIN, bstr(ADDR), (uint(3), tag24(arr(uint(4), bstr(FLAT)))))),
     ("script_no_tag24", _out(COIN, bstr(ADDR), (uint(3), arr(uint(1), bstr(FLAT))))),
+    ("script_null", _out(COIN, bstr(ADDR), (uint(3), b"\xf6"))),
+    (
+        "script_tag24_indef_bytes",
+        _out(COIN, bstr(ADDR), (uint(3), b"\xd8\x18" + bstr_indef(arr(uint(0), SIG)))),
+    ),
     (
         "script_trailing_inside_tag24",
         _out(COIN, bstr(ADDR), (uint(3), tag24(arr(uint(1), bstr(FLAT)) + b"\x00"))),
