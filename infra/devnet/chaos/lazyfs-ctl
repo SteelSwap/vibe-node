@@ -33,4 +33,7 @@ case "${1:-}" in
         ;;
 esac
 [ -p "$FIFO" ] || { echo "lazyfs-ctl: no FIFO at $FIFO" >&2; exit 1; }
+# The inner script reads its arguments positionally ($1, $2), so they must not
+# expand here: the single quotes are intended.
+# shellcheck disable=SC2016
 exec timeout 5 sh -c 'printf "%s\n" "$1" >"$2"' lazyfs-ctl "$cmd" "$FIFO"
