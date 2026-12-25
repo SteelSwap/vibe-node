@@ -414,6 +414,34 @@ def test_decode_account_address_refuses() -> None:
         decode_account_address(bytes.fromhex("e0" + _KH.hex() + "00"))
 
 
+def test_state_codec_account_address_is_the_address_port() -> None:
+    """The ledger-state codec reads an account address with ``fromCborAccountAddress``.
+
+    One port (``from_cbor_account_address``): a malformed one is ``fail`` in the CBOR
+    decoder, ``DeserialiseFailure`` with Haskell's text just after the bytes, and the
+    bytes are a ``ShortByteString`` (``expected string`` on any other item).
+    """
+    from vibe.cardano.binary.decoding import DecoderErrorDeserialiseFailure
+    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.ledger.core.state_codec import dec_account_address, enc_account_address
+
+    good = bytes.fromhex("e1" + _KH.hex())
+    acct = decode_full(10, "AccountAddress", dec_account_address, _cbor_bytes(good))
+    assert acct == decode_account_address(good)
+    e = Enc(10)
+    enc_account_address(e, acct)
+    assert e.result() == _cbor_bytes(good)
+    bad = _cbor_bytes(bytes.fromhex("e2" + _KH.hex()))
+    with pytest.raises(DecoderErrorDeserialiseFailure) as err:
+        decode_full(10, "AccountAddress", dec_account_address, bad)
+    assert (err.value.offset, err.value.message) == (
+        len(bad),
+        "Invalid header for the account address: 0b11100010",
+    )
+    with pytest.raises(DecoderErrorDeserialiseFailure, match="expected string"):
+        decode_full(10, "AccountAddress", dec_account_address, b"\x60")
+
+
 # --- (e): the Haskell-written preview chunks -----------------------------------------
 
 

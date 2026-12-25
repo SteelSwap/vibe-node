@@ -46,7 +46,12 @@ from vibe.cardano.binary.decoder import (
 from vibe.cardano.binary.decoding import TokenType
 from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
-from vibe.cardano.ledger.core.address import AccountAddress, AccountId
+from vibe.cardano.ledger.core.address import (
+    AccountAddress,
+    AccountId,
+    from_cbor_account_address,
+    serialise_account_address,
+)
 from vibe.cardano.ledger.core.base_types import (
     BlocksMade,
     DnsName,
@@ -65,9 +70,6 @@ from vibe.cardano.ledger.core.credential import (
     credential_hash,
     decode_credential,
     is_key_hash_obj,
-    is_script_hash_obj,
-    key_hash_obj,
-    script_hash_obj,
 )
 from vibe.cardano.ledger.core.keys import GenDelegPair, GenDelegs
 from vibe.cardano.ledger.core.state.cert_state import (
@@ -364,27 +366,17 @@ def enc_anchor(e: Enc, a: Anchor) -> None:
 
 
 def dec_account_address(d: D) -> AccountAddress:
-    """``fromCborAccountAddress``: header ``111x 000n`` then a 28-byte hash, nothing more."""
-    raw = d.decode_bytes()
-    if not raw:
-        d.fail("Not enough bytes for decoding Header")
-    header = raw[0]
-    if header & 0b11101110 != 0b11100000:
-        d.fail(f"Invalid header for the account address: {header}")
-    if len(raw) != 1 + _HASH28:
-        d.fail(f"AccountAddress: expected {1 + _HASH28} bytes, got {len(raw)}")
-    h = raw[1:]
-    cred: Credential = script_hash_obj(h) if header & 0x10 else key_hash_obj(h)
-    return AccountAddress(header & 1, AccountId(cred))
+    """``DecCBOR AccountAddress`` = ``fromCborAccountAddress`` (Address.hs:387-389, 913-916).
+
+    The one port, ``ledger.core.address.from_cbor_account_address``: the bytes read as
+    a ``ShortByteString`` and ``decodeAccountAddress``'s checks and texts.
+    """
+    return from_cbor_account_address(d)
 
 
 def enc_account_address(e: Enc, a: AccountAddress) -> None:
-    cred = a.account_id.credential
-    header = 0xE0 | (a.network_id & 1)
-    if is_script_hash_obj(cred):
-        header |= 0x10
-    h = credential_hash(cred)
-    e.bytes_(bytes([header]) + h)
+    """``EncCBOR AccountAddress`` = ``encCBOR . runPut . putAccountAddress`` (Address.hs:383-385)."""
+    e.bytes_(serialise_account_address(a))
 
 
 def dec_account_id(d: D, ix: Interns | None = None) -> AccountId:

@@ -207,13 +207,20 @@ def from_cbor_both_addr(d: Decoder) -> tuple[Addr, bytes]:
     ``serialiseAddr`` of the decoded value; a Byron address consumes its whole
     buffer (``decodeBootstrapAddress``, A:700-703).
 
+    A malformed address is ``fail`` in the CBOR ``Decoder`` (``decodeAddrStateLenientT``
+    runs there), so it is cborg's ``DeserialiseFailure`` with Haskell's text at the
+    offset just after the address bytes, as the 11.2.4 ledger oracle reports it.
+
     Haskell: ``fromCborBothAddr`` (A:459-476); ``DecCBOR Addr`` = ``fromCborAddr``
     (A:379-381, 447-449).
     """
     raw = d.decode_byte_array()  # decCBOR @ShortByteString (A:484, 497)
     version = int(d.version)
     # The fork decodes versions 2-11; its gates are at 7 and 9, so clamping is exact.
-    addr = _decode(raw, min(max(version, 2), 11))
+    try:
+        addr = _decode(raw, min(max(version, 2), 11))
+    except DecoderErrorCustom as e:
+        d.fail(e.message)
     if isinstance(addr, ShelleyAddr) and (isinstance(addr.stake, StakeRefPtr) or version < 7):
         return addr, serialise_addr(addr)
     return addr, raw
@@ -260,5 +267,15 @@ def decode_account_address(raw: bytes) -> AccountAddress:
 
 
 def from_cbor_account_address(d: Decoder) -> AccountAddress:
-    """Haskell: ``DecCBOR AccountAddress`` = ``fromCborAccountAddress`` (A:387-389, 913-916)."""
-    return decode_account_address(d.decode_byte_array())  # decCBOR @ShortByteString (A:915)
+    """``decodeAccountAddress`` of the bytes, inside the CBOR ``Decoder``.
+
+    A malformed account address is ``fail`` there: cborg's ``DeserialiseFailure``
+    with Haskell's text at the offset just after the bytes.
+
+    Haskell: ``DecCBOR AccountAddress`` = ``fromCborAccountAddress`` (A:387-389, 913-916).
+    """
+    raw = d.decode_byte_array()  # decCBOR @ShortByteString (A:915)
+    try:
+        return decode_account_address(raw)
+    except DecoderErrorCustom as e:
+        d.fail(e.message)

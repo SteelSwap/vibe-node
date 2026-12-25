@@ -421,25 +421,23 @@ def test_address_rows_cover_the_address_sites() -> None:
     ("v", "offset", "text"), ADDRESS_ROWS, ids=[r[0]["name"] for r in ADDRESS_ROWS]
 )
 def test_vibe_address_decoders_fail_as_haskell(v: dict, offset: int, text: str) -> None:
-    """The vibe decoder, run on the item Haskell failed on, fails with Haskell's text.
+    """The vibe decoder, run on the item Haskell failed on, fails as Haskell does.
 
+    Haskell's error is cborg's ``DeserialiseFailure offset text`` for every row, so
+    vibe's must be ``DecoderErrorDeserialiseFailure`` with the same text and offset.
     ``expected string`` is cborg's ``decodeByteArray`` failing at the item itself,
-    so the item starts at Haskell's offset and vibe fails at the same offset. Every
-    other text is a ``fail`` after the bytes were read, so the address is the byte
-    string that ends at Haskell's offset.
+    so the item starts at Haskell's offset. Every other text is a ``fail`` after the
+    bytes were read, so the address is the byte string that ends at Haskell's offset.
     """
     raw, version = bytes.fromhex(v["cbor"]), _version(v)
     dec = from_cbor_account_address if _account_site(v["name"]) else from_cbor_both_addr
     if text == "expected string":
-        d = VersionedDecoder(raw, Version(version), offset=offset)
-        with pytest.raises(DecoderErrorDeserialiseFailure) as e:
-            dec(d)
-        assert (e.value.message, e.value.offset) == (text, offset)
-        return
-    (start,) = [s for s, end, _ in _definite_bytes_tokens(raw, version) if end == offset]
-    with pytest.raises(DecoderErrorCustom) as e:
+        start = offset
+    else:
+        (start,) = [s for s, end, _ in _definite_bytes_tokens(raw, version) if end == offset]
+    with pytest.raises(DecoderErrorDeserialiseFailure) as e:
         dec(VersionedDecoder(raw, Version(version), offset=start))
-    assert e.value.message == text
+    assert (e.value.message, e.value.offset) == (text, offset)
 
 
 def _byron_rows() -> list[dict]:

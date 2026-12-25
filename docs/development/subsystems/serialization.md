@@ -122,7 +122,7 @@ sqlite row encodings and the ledger-state goldens are byte-identical. `decode_cr
 and `decode_tx_in` are vibe's (`Summands`/`RecordNamed` through `vibe.cardano.binary`),
 building the fork types. `from_cbor_both_addr` and `from_cbor_account_address` read the
 address bytes with `decode_byte_array` (cborg's `decodeByteArray`, `expected string` on
-anything but a definite byte string below version 12). The pin is the fork's `main` at
+anything but a definite byte string below version 12). A malformed address fails inside the decoder (`DeserialiseFailure`, Haskell's text and offset); the ledger-state codec's account address uses the same port. The pin is the fork's `main` at
 91a27fc (fork PRs #15 and #16); the
 [dependency audit](../../reference/dependency-audit.md#cbor2-6x-fork) has it.
 
@@ -132,7 +132,7 @@ the fork's frozen `conway_tx_decode.json`, 1500 verdicts of the 11.2.4 ledger):
 
 | Fork PR | What changed | vibe path checked |
 |---|---|---|
-| #15 | lean, immutable hash, credential and `TxIn` types; Haskell's address decoder and its error texts, Byron attributes included | facade `Tx` on every row; `from_cbor_both_addr`/`from_cbor_account_address` on the 408 refused address rows (same text, and the same offset for `expected string`) and on the Byron addresses of the 94 accepted Byron rows; the CIP-19 test vectors |
+| #15 | lean, immutable hash, credential and `TxIn` types; Haskell's address decoder and its error texts, Byron attributes included | facade `Tx` on every row; `from_cbor_both_addr`/`from_cbor_account_address` on the 408 refused address rows (Haskell's `DeserialiseFailure`: same text and offset) and on the Byron addresses of the 94 accepted Byron rows; the CIP-19 test vectors |
 | #16 | Haskell's three record decoders (`decodeRecordSum`, `decodeRecordNamed`, `RecD`) on the tx, certificate and governance path, `invalidKey` texts, legacy outputs per era, repeated map keys | facade `Tx`; the mempool admission path (`LedgerTxValidator`, `Mempool.add_tx`) on every Conway row; vibe's `decode_credential`/`decode_tx_in` on the 50 stage-6 record forms (constructor and fields of Haskell's error) |
 
 Held for later (each is in the
