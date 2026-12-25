@@ -224,9 +224,12 @@ if [ "$SLOT" = short ]; then
     # pass that on, so no script in the repo sets a VIBE_SHORT_SLOT_* name.
     recorded() { if [ -n "$1" ]; then echo "$1"; else echo unset; fi; }
     readonly VIBE_SHORT_SLOT_PROJECT="$PROJECT"
-    readonly VIBE_SHORT_SLOT_DOCKER_HOST="$(recorded "${DOCKER_HOST+set:$DOCKER_HOST}")"
-    readonly VIBE_SHORT_SLOT_DOCKER_CONTEXT="$(recorded "${DOCKER_CONTEXT+set:$DOCKER_CONTEXT}")"
-    readonly VIBE_SHORT_SLOT_DOCKER_CONFIG="$(recorded "${DOCKER_CONFIG+set:$DOCKER_CONFIG}")"
+    VIBE_SHORT_SLOT_DOCKER_HOST="$(recorded "${DOCKER_HOST+set:$DOCKER_HOST}")"
+    readonly VIBE_SHORT_SLOT_DOCKER_HOST
+    VIBE_SHORT_SLOT_DOCKER_CONTEXT="$(recorded "${DOCKER_CONTEXT+set:$DOCKER_CONTEXT}")"
+    readonly VIBE_SHORT_SLOT_DOCKER_CONTEXT
+    VIBE_SHORT_SLOT_DOCKER_CONFIG="$(recorded "${DOCKER_CONFIG+set:$DOCKER_CONFIG}")"
+    readonly VIBE_SHORT_SLOT_DOCKER_CONFIG
 else
     case "$PROJECT" in "$LONG_PREFIX"*) ;; *) refuse "project $PROJECT must start with $LONG_PREFIX" ;; esac
 fi
@@ -566,7 +569,7 @@ tag_images() {
 # inherits the toolbox image's, and other images carry one too. An image
 # built outside compose, or by another project, is not counted.
 count_dangling() {
-    local ids info id p s svc img repo r c found="" n=0 line=""
+    local ids info id p s svc img repo r c found="" total=0 line=""
     [ "$SLOT" = long ] || return 0
     if ! ids="$(dk image ls -q --no-trunc --filter dangling=true 2>/dev/null)"; then
         echo "devnet-run: could not count untagged images (docker image ls failed)"
@@ -587,12 +590,12 @@ count_dangling() {
     for img in $BUILT_IMAGES; do
         repo="${img%:*}" c=0
         for r in $found; do [ "$r" != "$repo" ] || c=$((c + 1)); done
-        n=$((n + c)) line="$line, $repo $c"
+        total=$((total + c)) line="$line, $repo $c"
     done
-    if [ "$n" = 0 ]; then
+    if [ "$total" = 0 ]; then
         echo "devnet-run: 0 untagged vibe-devnet-* images on the host (not pruned)"
     else
-        echo "devnet-run: $n untagged vibe-devnet-* images on the host (not pruned): ${line#, }"
+        echo "devnet-run: $total untagged vibe-devnet-* images on the host (not pruned): ${line#, }"
     fi
 }
 # show_images: the revision of each repo-built image this run uses.
