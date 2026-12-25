@@ -1,4 +1,4 @@
-"""VNODE-613: ``open_with_maintenance``, the store and its maintenance loop in one registry.
+"""M7.8.16c (VNODE-613): ``open_with_maintenance``, the store and its maintenance loop in one registry.
 
 The loop's behaviour under cancellation, stops, two drivers, the wrong order and
 SIGKILL is covered by #208's store tests (test_state_store_cancellation.py,

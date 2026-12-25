@@ -1775,7 +1775,7 @@ sequenceDiagram
   is reset (wal.html, "Checkpoint"; `synchronous=FULL` on the step's connection too). A
   crash before the reset replays the WAL on the next open.
 * *Who calls it.* `state_store.driver.open_with_maintenance(registry, state_dir)`
-  (VNODE-613). It allocates the store in the LedgerDB's `ResourceRegistry`, with `close` as
+  (M7.8.16c, VNODE-613). It allocates the store in the LedgerDB's `ResourceRegistry`, with `close` as
   its release, and then forks `run_maintenance` as the linked thread `ledgerdb-maintenance`
   (`fork_linked_thread`, #177). Haskell's `launchBgTasks` forks
   `ChainDB.ledgerDbTaskWatcher` in `cdbRegistry` the same way

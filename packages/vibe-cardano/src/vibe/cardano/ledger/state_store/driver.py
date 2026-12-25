@@ -1,4 +1,4 @@
-"""The store and its maintenance loop, owned by one ``ResourceRegistry`` (VNODE-613).
+"""The store and its maintenance loop, owned by one ``ResourceRegistry`` (M7.8.16c, VNODE-613).
 
 :func:`open_with_maintenance` is the one way the node opens the ledger store. It
 allocates the store in the given registry, with :meth:`StateStore.close` as its
