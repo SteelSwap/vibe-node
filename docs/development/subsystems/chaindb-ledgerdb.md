@@ -122,7 +122,7 @@ range.
 | 6.4 snapshots and replay | `LedgerDB.Snapshots`, `LedgerDB.API.initialize` | `ledger_db/snapshots.py` |
 | 6.5 follower and iterator | `ChainDB.Impl.{Follower,Iterator}` | `chain_db/follower.py`, `chain_db/follower_impl.py`, `chain_db/iterator.py`, `chain_db/iterator_impl.py` |
 | 6.6 ChainSel | `ChainDB.Impl.ChainSel` | `chain_db/chain_sel.py` |
-| 6.7 open, background, query | `ChainDB.Impl`, `.Background`, `.Query`, `.Args` | `chain_db/impl.py`, `background.py`, `query.py` |
+| 6.7 open, background, query | `ChainDB.Impl`, `.Impl.Types`, `.Background`, `.Query`, `.Args` | `chain_db/types.py`, `args.py`, `background.py`, `query.py` (6.7a); `chain_db/impl.py` (6.7b) |
 | 6.9 cutover | — | the running node uses the new ChainDB; legacy `storage/{chaindb,ledger,ledger_seq,chain_follower}.py` are deleted |
 
 Until 6.9 the running node still uses the legacy `vibe.cardano.storage.chaindb`
@@ -244,3 +244,62 @@ stateDiagram-v2
     InImmutableDBRetry --> Closed: last point, or mismatch at once (IteratorBlockGCed)
     Closed --> [*]
 ```
+
+### ChainDB environment, copy, GC and queries (6.7a, VNODE-702)
+
+Module 6.7 is split in two. M7.6.7a is the half of the ChainDB that needs no chain
+selection; 6.7b (`openDBInternal`, the `ChainDB` record, the rest of `launchBgTasks`, the
+snapshot runner) waits for ChainSel (6.6) and the LedgerDB's `initialize` (6.4b/c).
+
+* `chain_db/types.py`: `ChainDbEnv` (`Impl.Types.ChainDbEnv`), `InternalChain` with
+  `checkInternalChain`, `InvalidBlocks` / `InvalidBlockInfo`, and the
+  `TraceCopyToImmutableDBEvent` and `TraceGCEvent` constructors. The followers'
+  `FollowerEnv` and the iterators' `IteratorEnv` are views of it: they share its lock, its
+  ImmutableDB and VolatileDB handles, and the one copy of `cdbChain`.
+* `chain_db/background.py`: `copyToImmutableDB`, `copyToImmutableDBRunner` with the
+  `LedgerDbTasksTrigger`, `garbageCollectBlocks`, and the whole GC schedule (`newGcSchedule`,
+  `scheduleGC`, `computeTimeForGC`, `roundUpToInterval`, `gcScheduleRunner`,
+  `dumpGcSchedule`). The two runners start as ResourceRegistry linked threads under Haskell's
+  labels (`launch_copy_and_gc_tasks`, the two lines of `launchBgTasks` they need).
+* `chain_db/query.py`: `getCurrentChain(WithTime)`, `getTipBlock`, `getTipHeader`,
+  `getTipPoint`, `getBlockComponent`, `getIsFetched`, `getIsInvalidBlock`, `getMaxSlotNo`, the
+  LedgerDB queries and read-only forkers, `getStatistics`, `getAnyKnownBlock(Component)` and
+  `mustExist`.
+* `chain_db/args.py`: `ChainDbSpecificArgs` with Haskell's defaults (`gcDelay` 60 s,
+  `gcInterval` 10 s, 10 blocks to add), `defaultArgs`, `ensureValidateAll`,
+  `completeChainDbArgs` with the `immutable`, `volatile`, `ledger` and `gsm` mount points.
+
+The copy follows `cdbChain`, not block numbers: the blocks copied are the oldest headers of
+the selected chain beyond its newest `k`, read from the VolatileDB by hash, so a fork's block
+at the same height never reaches the ImmutableDB (findings STOR-IV-1, CDB-04, RUN-8). The
+chain is anchored at the ImmutableDB's own tip (`getTipAnchor`, with its block number), never
+at a header-less entry (STOR-IV-M4, CDB-18).
+
+```mermaid
+sequenceDiagram
+    participant CS as ChainSel (6.6)
+    participant Chain as cdbChain
+    participant Copy as copyToImmutableDBRunner
+    participant Imm as ImmutableDB
+    participant Vol as VolatileDB
+    participant Gc as gcScheduleRunner
+    CS->>Chain: write the new selection
+    Copy->>Chain: wait until length > k
+    Copy->>Vol: GetVerifiedBlock (by hash) for each old header
+    Copy->>Imm: appendBlock
+    Copy->>Chain: removeFromChain (re-anchor at the ImmutableDB tip)
+    Copy->>Gc: scheduleGC slot at now + gcDelay, rounded up to gcInterval
+    Gc->>Gc: sleep until the scheduled time
+    Gc->>Vol: garbageCollect slot (files whose blocks are all older)
+```
+
+Verification:
+
+| Test | What it checks |
+|---|---|
+| `packages/vibe-cardano/tests/storage/chain_db/test_gc_schedule.py` | Haskell's own `GcSchedule` test: 100 `TestSetup` cases (49,500 blocks) run through Haskell's real `scheduleGC` / `gcScheduleRunner` in io-sim (vectors from the `storage-traces` image at the `11.2.4-m767a` tag) give the same queue after every block and the same GCs at the same picosecond times when vibe's schedule runs on a simulated clock; `prop_queueLength`, `prop_overlap` and `prop_unnecessaryOverlap` transcribed and checked on vibe's run; the `roundUpToInterval` doctest and the 8:43 batching example of `Background.hs` |
+| `packages/vibe-cardano/tests/storage/chain_db/test_query.py` | every branch of the copy, the GC and the queries over the real ImmutableDB and VolatileDB, a slot battle where only the selected fork is copied, and the runners as linked threads |
+| `tests/conformance/storage/test_chaindb_background_traces.py` | the 853 pass-3 q-s-m cases with copies or queries, replayed with vibe's copy and GC (`tests/conformance/storage/chaindb_sm_background.py`): the ImmutableDB equals the model's after every `PersistBlks`, the six queries equal the model's answers, `cdbChain` stays anchored at the ImmutableDB tip, and no selected block is collected; 286 copied blocks had a competing block at the same height in the VolatileDB |
+
+The running node still copies blocks with the legacy `ChainDB._maybe_advance_immutable`;
+the cutover is 6.9.
