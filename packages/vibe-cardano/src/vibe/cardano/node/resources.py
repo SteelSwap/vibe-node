@@ -29,7 +29,9 @@ tracer reports RSS only, and nothing off Linux", ``docs/specs/gap-analysis.md``)
   each word read as a leading decimal (0 if it has none), and ``rRSS`` is word
   23 (field 24, ``rss`` in pages) times a fixed 4096, the multiplier the
   Haskell source marks ``TODO: this is really PAGE_SIZE``. On a 4 KiB-page
-  host that is the kernel's ``VmRSS``.
+  host that is the kernel's ``VmRSS`` up to the per-CPU counter error
+  ``/proc/self/stat`` carries and ``/proc/self/status`` does not (newer kernels
+  sum the per-CPU parts for ``VmRSS`` only; ``tests/node/linux_rss_check.py``).
 * **Other platforms**: no reader; :func:`read_resource_stats` returns ``None``
   (Haskell's ``Nothing``), so the tracer traces nothing. Haskell reads the RSS
   on macOS through ``task_info`` and on Windows through the process memory

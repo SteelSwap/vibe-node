@@ -149,7 +149,10 @@ def test_no_stats_off_linux() -> None:
 
 @pytest.mark.skipif(not IS_LINUX, reason="compares with /proc/self/status")
 def test_rss_equals_vmrss_within_a_page() -> None:
-    """Linux.hs:110,130 vs the kernel's VmRSS, within one page, 400 samples (linux_rss_check.py)."""
+    """Linux.hs:110,130: field 24 × 4096 within a page, and VmRSS within the kernel's per-CPU error.
+
+    400 samples (linux_rss_check.py, which explains the two bounds).
+    """
     script = Path(__file__).with_name("linux_rss_check.py")
     result = subprocess.run(
         [sys.executable, str(script)], capture_output=True, text=True, timeout=120
