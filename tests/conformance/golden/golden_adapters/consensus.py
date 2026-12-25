@@ -3,7 +3,12 @@
 * ``cardano/disk/ExtLedgerState``: ``decode_disk_ext_ledger_state`` /
   ``encode_disk_ext_ledger_state`` (``vibe.cardano.consensus.ledger.extended``;
   Haskell ``encodeDiskExtLedgerState``/``decodeDiskExtLedgerState``,
-  Ledger/Extended.hs:440-453, 507-520), stubs until m7.3.14.
+  Ledger/Extended.hs:440-453, 507-520), implemented by
+  ``vibe.cardano.consensus.ledger.snapshot`` (m7.3.14a).
+* ``shelley/disk/ExtLedgerState``: the single-era ``ExtLedgerState (ShelleyBlock
+  (TPraos c) ShelleyEra)``: the generic codec (``read_ext_ledger_state`` /
+  ``encode_ext_ledger_state``, Extended.hs:411-505; m7.3.13b) with the
+  Shelley ledger state, ``TPraosState`` and ``defaultEncodeAnnTip`` codecs.
 * ``shelley/disk/AnnTip``: ``encode_ann_tip``/``decode_ann_tip``
   (``defaultEncodeAnnTip``/``defaultDecodeAnnTip``, HeaderValidation.hs:672-693;
   m7.3.8a).
@@ -33,12 +38,17 @@ from __future__ import annotations
 from typing import Any
 
 from golden_adapters._base import Adapter
+from vibe.cardano.binary.decoder import decode_full
+from vibe.cardano.binary.decoding import Version
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.consensus.hardfork.combinator import serialise_disk as sd
-from vibe.cardano.consensus.header_validation import decode_ann_tip, encode_ann_tip
+from vibe.cardano.consensus.header_validation import decode_ann_tip, encode_ann_tip, read_ann_tip
 from vibe.cardano.consensus.ledger.extended import (
     decode_disk_ext_ledger_state,
     encode_disk_ext_ledger_state,
+    encode_ext_ledger_state,
+    encode_peras_state,
+    read_ext_ledger_state,
 )
 from vibe.cardano.consensus.protocol.pbft_state import (
     PBftState,
@@ -49,10 +59,12 @@ from vibe.cardano.consensus.protocol.praos import PraosState
 from vibe.cardano.consensus.protocol.tpraos_state import (
     TPraosState,
     decode_tpraos_state,
+    decode_tpraos_state_cbor,
     encode_tpraos_state,
 )
 from vibe.cardano.consensus.shelley.ledger import (
     decode_shelley_ledger_state,
+    decode_shelley_ledger_state_from,
     encode_shelley_ledger_state,
 )
 from vibe.cardano.ledger.core.state_codec import UndecodedTerm
@@ -78,6 +90,40 @@ register_codec(
         kinds=frozenset({"cardano/disk/ExtLedgerState"}),
         dec=lambda case: decode_disk_ext_ledger_state(None, case.data),
         enc=lambda value, _case: encode_disk_ext_ledger_state(None, value),  # type: ignore[arg-type]
+    )
+)
+
+
+def _decode_shelley_ext(data: bytes) -> Any:
+    return decode_full(
+        Version(2),
+        "ExtLedgerState",
+        lambda d: read_ext_ledger_state(
+            d,
+            lambda d_: decode_shelley_ledger_state_from(d_, CardanoEra.SHELLEY),
+            decode_tpraos_state_cbor,
+            read_ann_tip,
+        ),
+        data,
+    )
+
+
+def _encode_shelley_ext(st: Any) -> bytes:
+    return encode_ext_ledger_state(
+        lambda ls: encode_shelley_ledger_state(CardanoEra.SHELLEY, ls),
+        encode_tpraos_state,
+        encode_ann_tip,
+        encode_peras_state,
+        st,
+    )
+
+
+register_codec(
+    Adapter(
+        kinds=frozenset({"shelley/disk/ExtLedgerState"}),
+        # ouroboros-consensus-cardano golden/shelley: ShelleyBlock (TPraos c) ShelleyEra.
+        dec=lambda case: _decode_shelley_ext(case.data),
+        enc=lambda value, _case: _encode_shelley_ext(value),
     )
 )
 register_codec(

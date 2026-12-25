@@ -41,6 +41,64 @@ The finished block is then broadcast to all connected peers through the [minipro
 
 ![Block Production](../assets/how-it-works/block-production.svg)
 
+## Body and Header Bytes
+
+A block body is not one list of transactions. Since Shelley, Cardano
+*segregates* the witnesses: each part of every transaction goes into its own
+sequence, and the sequences sit side by side inside the block's list. A
+Shelley, Allegra or Mary block has three segments; from Alonzo a fourth lists
+the transactions whose scripts failed (they are kept in the chain so their
+collateral can be taken):
+
+```mermaid
+flowchart LR
+    subgraph Block["block = [header, segments...]"]
+        H["header<br/>(carries body_hash, body_size)"]
+        S1["1. tx bodies<br/>[body₀, body₁, ...]"]
+        S2["2. witness sets<br/>[wits₀, wits₁, ...]"]
+        S3["3. auxiliary data<br/>{index: aux}"]
+        S4["4. invalid tx indices<br/>[i, ...] (Alonzo on)"]
+    end
+    S1 --> h1["blake2b-256"]
+    S2 --> h2["blake2b-256"]
+    S3 --> h3["blake2b-256"]
+    S4 --> h4["blake2b-256"]
+    h1 & h2 & h3 & h4 --> cat["h₁ ‖ h₂ ‖ h₃ ‖ h₄"] --> bh["blake2b-256 = body_hash"]
+    bh -. "must equal" .-> H
+```
+
+The **body hash** is a hash of hashes: each segment's bytes are hashed, the
+32-byte results are concatenated, and that is hashed again (Haskell's
+`hashShelleySegWits` and `hashAlonzoSegWits`). The **body size** is the number
+of bytes in the segments. Both are taken over the bytes exactly as they
+arrived. CBOR allows several spellings of one value (a list can be written
+with its length up front or as an open-ended list closed by a break byte), so
+re-encoding a body and hashing the result can give a different hash. On the
+preview chain this is not hypothetical: 26 of 460 recent Conway blocks in our
+Haskell-written test fixture spell every segment open-ended, and the Haskell
+node adopted them all.
+
+The decoder also checks what the bytes cannot say on their own, with the
+Haskell node's own failure texts: there are as many witness sets as bodies,
+every auxiliary-data index names a transaction, and every invalid-transaction
+index is in range. An invalid-transaction list that is in range but out of
+order still decodes, as in Haskell, whose node throws an exception only
+later, when it builds the transactions.
+
+For forging, vibe-node ports the constructor Haskell uses. It builds the
+segments from each transaction's original part bytes, with definite lengths
+up to 23 items and open-ended lists above that, so a body built with it has
+the body hash every Haskell node computes. Rebuilt from their transactions,
+the 866 fixture bodies with definite-length segments come out byte for byte.
+
+vibe-node ports both bodies (`vibe.cardano.ledger.eras.shelley.block_body`,
+`vibe.cardano.ledger.eras.alonzo.block_body`) and the per-era block codec
+(`vibe.cardano.ledger.eras.block`). They are checked against 892 blocks an
+11.2.4 Haskell node wrote and adopted, the ledger's Alonzo goldens and 202
+Haskell verdicts on deliberately malformed bodies. The forge itself still
+builds its body with its own code until the forging module (M7.8.8) switches
+to this constructor.
+
 ## The Operational Certificate
 
 Stake pool operators don't use their cold keys directly. Instead, they create an **operational certificate** (opcert) that delegates block-signing authority to a hot KES key. The cold key stays offline and safe. If the KES key is compromised, the operator generates a new opcert with a new KES key — the pool's pledge and delegation are unaffected.

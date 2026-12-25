@@ -240,7 +240,7 @@ and its encoders in its own module:
 | `network/local_txmonitor.py` | m7.8.11 local-txmonitor |
 | `packages/vibe-core/src/vibe/core/protocols/runner.py` (plain `cbor2`, framing only) | m7.7.3 driver-limits |
 | `serialization/block.py`, `serialization/transaction.py` | m7.1.14 legacy-serialization-removal |
-| `forge/block.py` | m7.1.12 block-body-integrity-forge |
+| `forge/block.py` | m7.8.8 forge-block (builds the body with m7.1.12a's `mk_alonzo_block_body`; rework plan §2.3 #9) |
 | `node/forge_loop.py` | m7.8.15 forge |
 | `node/run.py`, `node/__main__.py`, `node/peer_manager.py` | m7.7.12 n2n-diffusion-wiring |
 | `ledger/alonzo.py`, `ledger/alonzo_types.py` | m7.4.26 ledger-legacy-removal |

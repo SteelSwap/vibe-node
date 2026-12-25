@@ -8,8 +8,12 @@ the Python contract with it:
   Python Protocol or dataclass (``camelCase`` → ``snake_case``) and nothing
   else is; the fakes implement every member. Excluded fields are listed with
   the reason (Peras, plan §7.2);
-* **effects**: a field of type ``m a`` is an ``async`` method, an
-  ``STM m a`` read is a plain method, a pure field is a property;
+* **effects**: in the ChainDB records a field of type ``m a`` is an ``async``
+  method; the LedgerDB records (``LedgerDB``, ``TestInternals``, ``InitDB``,
+  the forkers and ``LedgerTablesHandle``), and the ChainDB fields that only
+  delegate to the LedgerDB, are synchronous and thread-safe (decision C2,
+  2026-12-22), so their ``m a`` fields are plain methods; an ``STM m a`` read
+  is a plain method and a pure field is a property;
 * **sum types, constructor by constructor**;
 * **citations**: every ``Haskell: ``Sym`` (vendor/…hs:a-b)`` citation in the
   contract modules names a file that exists, a valid line range and a symbol
@@ -72,6 +76,24 @@ PERAS_FIELDS = {
 
 # STM fields that wait (``retry``) rather than read: async in Python.
 STM_WAITS = {"blockWrittenToDisk", "blockProcessed"}
+
+# Decision C2 (2026-12-22): the LedgerDB is synchronous and thread-safe, so an
+# ``m a`` field of these records is a plain method; async callers use
+# ``asyncio.to_thread`` at their edge.
+SYNC_RECORDS = {
+    "LedgerDB",
+    "TestInternals",
+    "InitDB",
+    "Forker",
+    "ReadOnlyForker",
+    "LedgerTablesHandle",
+}
+# ChainDB fields that only open or read LedgerDB forkers: synchronous for the same reason.
+SYNC_CHAINDB_FIELDS = {
+    "allocInRegistryReadOnlyForkerAtPoint",
+    "openReadOnlyForkerAtPoint",
+    "getStatistics",
+}
 
 
 def _haskell(rel: str) -> str:
@@ -273,12 +295,13 @@ def _effect_problems(rel, name, cls, excluded) -> list[str]:
             kind = "async"
         else:
             kind = "sync"
+        sync_storage = name in SYNC_RECORDS or (name == "ChainDB" and field in SYNC_CHAINDB_FIELDS)
         if field in STM_WAITS or result.split()[0] == "m":
-            want = {"async"}
+            want = {"sync"} if sync_storage else {"async"}
         elif result.startswith("STM m"):
             want = {"sync"}
         elif result.startswith("WithEarlyExit m"):
-            want = {"sync"}  # continuation bracket → async context manager
+            want = {"sync"}  # continuation bracket → context manager
         elif args:
             want = {"sync"}  # a pure function field
         else:
@@ -382,7 +405,7 @@ EXPORT_EXCLUSIONS = {
     "LedgerDB'": _SYNONYM,
     "TestInternals'": _SYNONYM,
     "LedgerDbSerialiseConstraints": "constraint synonym, no runtime value",
-    "CanUpgradeLedgerTables": "class of the V2 in-memory backend, plan module 6.3",
+    "CanUpgradeLedgerTables": "V2 in-memory backend class; not ported, values are stored as written and decoded per read state (gaps/storage.md)",
     "ReplayGoal": "replay tracing, plan module 6.4",
     "ReplayStart": "replay tracing, plan module 6.4",
     "TraceReplayEvent": "replay tracing, plan module 6.4",
@@ -398,10 +421,10 @@ EXPORT_EXCLUSIONS = {
     "Forker'": _SYNONYM,
     "ReadOnlyForker'": _SYNONYM,
     "AnnLedgerError'": _SYNONYM,
-    "ForkerKey": "V2 forker bookkeeping, plan module 6.3",
-    "TraceForkerEvent": "forker tracing, plan module 6.3",
-    "TraceForkerEventWithKey": "forker tracing, plan module 6.3",
-    "ForkerWasCommitted": "forker tracing, plan module 6.3",
+    "ForkerKey": "V2 forker bookkeeping, in vibe.cardano.storage.ledger_db.forker (6.3)",
+    "TraceForkerEvent": "forker tracing, in vibe.cardano.storage.ledger_db.forker (6.3)",
+    "TraceForkerEventWithKey": "forker tracing, in vibe.cardano.storage.ledger_db.forker (6.3)",
+    "ForkerWasCommitted": "forker tracing, in vibe.cardano.storage.ledger_db.forker (6.3)",
     "PushStart": "newtype over RealPoint, flattened into StartedPushingBlockToTheLedgerDb",
     "PushGoal": "newtype over RealPoint, flattened into StartedPushingBlockToTheLedgerDb",
     "Pushing": "newtype over RealPoint, flattened into StartedPushingBlockToTheLedgerDb",
