@@ -212,7 +212,7 @@ in `PINNED_IMAGES`, and re-check the frozen vectors with it
 `encode_vectors --check`, `coders_table --check`, `leader_vectors --check`,
 `n2c_vectors --check`, `praos_state_vectors --check`,
 `hfc_summary_vectors --check`). The oracle runs where the tests run, never on
-the devnet host; a pin for another architecture is added when a test needs one.
+the devnet host.
 Distribute like the toolbox: rebuild, or `docker save` / `docker load` and
 compare the ID.
 
@@ -311,6 +311,9 @@ whatever protocol version the header carries. The consensus kinds ignore
 `era` and `protocol_version` and report the HFC `era_index` (0 Byron, 1
 Shelley, …, 6 Conway, 7 Dijkstra). `byron_epoch_slots` (default 21600)
 configures the Byron codec; it changes only the slot derived for an EBB.
+
+Not built yet: a decode kind for node-to-client state-query messages
+(VNODE-661, lane S0a, low priority).
 
 All decoders are full decoders: trailing bytes are an error, exactly as in
 `decodeFullDecoder` (`Decoding.hs:109-127`). A Haskell exception during a
@@ -558,8 +561,11 @@ an empty `Set (Credential Staking)`. Haskell re-encodes it at Conway's
 `eraProtVerLow` 9 as `d9 0102 80` (the set tag 258); vibe keeps `nesRu` as
 the undecoded Babbage bytes and writes them back unchanged, `80`
 (`enc_undecoded` in `ledger/eras/shelley/ledger_state_codec.py`). A frozen
-file would fail the test, so it waits until the encoder is fixed or the row
-is recorded as a divergence.
+file would fail the test, so it waits for the fix: M7.4.15a (VNODE-678, lane
+S4b) ports the typed `nesRu` codecs (`PulsingRewUpdate`, `RewardSnapShot`,
+`FreeVars`, `RewardPulser`), after which `era_translation_vectors` freezes the
+file and the test runs (Elder, 2026-12-24; recorded in
+`docs/specs/gaps/ledger.md`).
 
 Inputs that cannot be checked with these ops:
 
@@ -629,6 +635,25 @@ runs them offline. To regenerate:
    node's, requires the round-tripped snapshot's digests to equal the
    original's, and freezes the vectors, the snapshot and the genesis files
    (no keys). `--check` replays the committed fixture instead.
+
+## DRep pulser vectors (m7.4.16)
+
+`python -m vibe.tools.oracle.drep_pulser_vectors` (`--check` compares) freezes
+Haskell's DRep pulser over states built for it, in
+`tests/conformance/vectors/ledger/drep-pulser/ticked.oracle.jsonl` (with
+`ticked.oracle.meta.json`, which records the image). The oracle loads the
+Conway devnet's db-analyser snapshot (slot 1349, epoch 2), with vibe-built
+`NewEpochState`s spliced in, and ticks it to slot 1500, the first slot of
+epoch 3 (`tick`: TICK, NEWEPOCH and EPOCH, ending with
+`setFreshDRepPulsingState`, `Conway/Rules/Epoch.hs:376`). `digests` with `nes`
+then answers the `NewEpochState`, whose encoder finishes the pulser
+(`finishDRepPulser`, `DRepPulser.hs:468-472`). Three cases: `control` (the
+devnet state), `synthetic` (more DReps, accounts delegating to every kind of
+DRep and pool, `InfoAction` proposals) and `word64` (balances near `2^64`,
+so the `CompactCoin` sums wrap). The generator's docstring has the details.
+`tests/conformance/test_ledger_drep_pulser_vectors.py` rebuilds the pulser
+with vibe from the same states and requires vibe's `psDRepDistr`,
+`psPoolDistr`, `psDRepState` and `psProposals` to be Haskell's bytes.
 
 ## Raw N2C submission: the short-signature case (m7.0.10b)
 

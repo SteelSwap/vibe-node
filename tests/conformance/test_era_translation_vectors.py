@@ -31,8 +31,9 @@ CONFIG = ROOT / "tests/conformance/vectors/ledger/devnet-conway/env/configuratio
 def _rows() -> list[dict]:
     if not VECTORS.exists():
         pytest.skip(
-            "translate_era oracle vectors not frozen: the pinned e3 image has the ops; "
-            "vibe disagrees on the LedgerState_Babbage row (infra/ledger-oracle/README.md)"
+            "translate_era oracle vectors not frozen: vibe disagrees on the "
+            "LedgerState_Babbage row until M7.4.15a's typed nesRu codecs land "
+            "(VNODE-678; infra/ledger-oracle/README.md, 'Era translation')"
         )
     return json.loads(VECTORS.read_text())["rows"]
 

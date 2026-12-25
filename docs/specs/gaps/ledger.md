@@ -2118,3 +2118,16 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 **Implications:** every exposed value is Haskell's: the snapshot after any number of pulses, the completed snapshot and the RATIFY inputs (tested against the 11.2.4 oracle at every pulse count, in memory and over the store). The boundary copy into the store is still one boundary step (the computation, not the copy, is spread over the epoch as Haskell does, Q20). The per-pulse dict copy is O(number of DReps) per tick and kept by k versions, the same order as Haskell's structurally shared maps.
 **Status:** kept (Q20, Q24, Q26). New in M7.4.16.
 **Discovered during:** M7.4.16 DRep pulser (VNODE-544)
+
+---
+
+## Ledger — `nesRu` is written back as undecoded bytes, so an era translation keeps the old era's encoding inside it
+
+**Spec reference:** none (encoding). Haskell: `EncCBOR NewEpochState` (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:388-425) encodes `nesRu` with `PulsingRewUpdate`'s own codec (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/RewardUpdate.hs:341-355), at the era's `eraProtVerLow`.
+**Era:** every Shelley-based era; observed at Babbage → Conway
+**Spec says:** nothing.
+**Haskell does:** re-encodes the typed `nesRu` at the target era's version. From version 9 a `Set` is written with tag 258, so the empty `FreeVars.fvAddrsRew` set inside a pulsing reward update becomes `d9 0102 80` in a Conway state.
+**Delta:** vibe keeps `nesRu` as one undecoded term and writes it back unchanged (`enc_new_epoch_state`, `e.strict_maybe(nes.nes_ru, enc_undecoded)` in `vibe.cardano.ledger.eras.shelley.ledger_state_codec`), so a Babbage state translated to Conway keeps Babbage's `80`. On the wave-E3 ledger oracle, `translate_era` of the golden `LedgerState_Babbage` (epoch 1) differs from vibe only there: byte 3828, 3917 bytes against 3914. The other ten of the eleven era-translation rows agree.
+**Implications:** a Conway state vibe builds by translating a Babbage state whose reward update is pulsing does not have Haskell's bytes, so its hash and any snapshot written from it differ. Within one era the bytes round-trip exactly. A generic re-encode cannot fix it: whether a term gets the tag depends on its Haskell type.
+**Status:** open. Owner: M7.4.15a (VNODE-678, lane S4b), the typed `nesRu` codecs; M7.3.15's era-translation vectors (VNODE-530) are frozen after it (Elder, 2026-12-24).
+**Discovered during:** the wave-E3 ledger-oracle image build (M7.3.15's `translate_era`)
