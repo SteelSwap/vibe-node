@@ -3414,6 +3414,36 @@ every accepted transaction (218) clear vibe's minimums
 redeemers, reference inputs, multi-asset or inline-datum outputs; those need new oracle
 cases.
 
+### Native scripts and scripts needed (m7.4.7)
+
+| vibe | Haskell |
+|---|---|
+| `eras.allegra.scripts.eval_timelock(vhks, vi, timelock)` | `evalTimelock` (Allegra/Scripts.hs:501-521) |
+| `eras.allegra.scripts.lte_neg_infty`, `lte_pos_infty` | `lteNegInfty`, `ltePosInfty` (Allegra/Scripts.hs:491-499) |
+| `eras.allegra.scripts.in_interval(slot, vi)` | `inInterval` (Allegra/Scripts.hs:528-533) |
+| `eras.allegra.tx.validate_timelock(addr_wits, vi, timelock)` | `validateTimelock` (Allegra/Tx.hs:108-114), Conway's `validateNativeScript` (Conway/Tx.hs:91) |
+| `eras.conway.scripts.ConwayPurposeAsIxItem`, `AsIxItem` | `ConwayPlutusPurpose AsIxItem` (Conway/Scripts.hs:202-209), `AsIxItem` (Alonzo/Scripts.hs:301-305) |
+| `eras.conway.utxo.get_script_witness_conway_tx_cert` | `getScriptWitnessConwayTxCert` (Conway/TxCert.hs:809-830) |
+| `eras.conway.utxo.certifying_scripts_needed`, `proposing_scripts_needed` | the certifying and proposing parts of `getConwayScriptsNeeded` (Conway/UTxO.hs:75-105) |
+
+`eval_timelock` judges the time locks against the transaction's validity interval only:
+`RequireTimeStart s` holds when `s <= invalidBefore`, `RequireTimeExpire s` when
+`invalidHereafter <= s`, and a missing bound fails the lock (finding LTX-11: the old
+evaluator compared them with the current slot). `RequireMOf` stops as soon as `m`
+scripts have held, and `m <= 0` holds at once. The walk uses an explicit stack, like
+the decoder, so a deeply nested script costs no Python recursion. Tests: truth tables
+from the Haskell source, and a differential against a line-by-line recursive
+transcription of `go`/`isValidMOf` over every native script the frozen 11.2.4 oracle
+table accepted and 500 generated scripts
+(`packages/vibe-cardano/tests/ledger/eras/allegra/test_eval_timelock.py`). No 11.2.4
+oracle op evaluates a timelock or computes scripts needed; a transaction-level check
+goes through `apply_tx` (`ScriptWitnessNotValidatingUTXOW`,
+`MissingScriptWitnessesUTXOW`).
+
+The spending, withdrawing, minting and voting parts of `getConwayScriptsNeeded` wait on
+the credential and address types of #265 (their indices follow the `Ord` of `TxIn`,
+`AccountAddress` and `Voter`) and on `MultiAsset` (m7.1.8).
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 
