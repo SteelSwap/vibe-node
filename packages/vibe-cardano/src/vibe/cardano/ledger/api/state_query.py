@@ -1,33 +1,41 @@
-"""Ledger-state queries for local state query: contract for ``Cardano.Ledger.Api.State.Query``.
+"""Ledger-state queries for local state query: ``Cardano.Ledger.Api.State.Query``.
 
 The pure functions LocalStateQuery (m7.8.12, m7.8.13) answers with: each reads a
-``NewEpochState`` and returns a ledger value. The consensus query codec (which query
-tag maps to which function, and the result encodings) is consensus's
-``Ouroboros.Consensus.Shelley.Ledger.Query`` and is not part of this contract.
-Includes the re-exported ``Query.Account`` and ``Query.Governance`` modules.
+``NewEpochState`` and returns a ledger value (m7.4.20). Which query tag maps to which
+function, and the HFC wrapping, are consensus's
+``Ouroboros.Consensus.Shelley.Ledger.Query.answerPureBlockQuery``
+(vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Query.hs:361-458)
+and are not here; that caller fixes some inputs: ``GetPoolDistr2 Nothing`` passes the
+empty set (all pools), ``GetStakePoolParams``/``GetPoolState`` the genesis network id, and
+``GetNonMyopicMemberRewards`` the ledger ``Globals``. The result codecs are
+``ledger.api.query_codec``. Includes the re-exported ``Query.Account`` and
+``Query.Governance`` modules.
+
+Filters follow Haskell exactly: some queries read an empty set as "all"
+(``queryDRepState``, ``queryDRepStakeDistr``, ``querySPOStakeDistr``,
+``queryAccountsDeposits``, ``queryDRepDelegatees``, ``queryProposals``,
+``querySetSnapshotStakePoolDistr``), others restrict to it as given
+(``queryStakePoolDelegsAndRewards``, ``queryPoolParameters``). Store-backed account maps
+are read through the ``Mapping`` interface only (a lookup per requested key, a scan for
+"all").
 
 Haskell: Cardano.Ledger.Api.State.Query
 (vendor/cardano-ledger/libs/cardano-ledger-api/src/Cardano/Ledger/Api/State/Query.hs),
 Cardano.Ledger.Api.State.Query.Governance (``.../Query/Governance.hs``) and
-Cardano.Ledger.Api.State.Query.Account (``.../Query/Account.hs``).
+Cardano.Ledger.Api.State.Query.Account (``.../Query/Account.hs``), at cardano-ledger
+8af7a3a9. ``updateDormantDRepExpiry`` (Conway Rules/Certs.hs:287-307) is ported here
+until the CERTS rule module owns it (docs/specs/gaps/ledger.md).
 
 Python representation: ``Map`` is ``Mapping``, ``Set`` is ``AbstractSet``,
 ``StrictSeq``/``Seq`` are ``Sequence``, ``Maybe``/``StrictMaybe a`` is ``a | None``,
 ``Rational`` is ``Fraction``, ``EpochNo`` is ``int``; ``Either Coin (Credential
 Staking)`` keys are ``Coin | Credential``.
 
-Forward references (not on ``main`` yet; named in annotations only, never imported):
-``Coin``, ``CompactCoin`` (m7.4.0a ``ledger.core.coin``); ``NonZero``,
-``UnitInterval``, ``Network``, ``Globals`` (m7.4.0a ``ledger.core.base_types``);
-``ConwayPParams`` (m7.4.0a ``ledger.eras.conway.pparams``); ``Credential`` (m7.1.0
-``ledger.core.credential``); ``KeyHash``, ``VRFVerKeyHash`` (m7.1.0
-``ledger.core.keys``); ``SafeHash`` (m7.1.0 ``ledger.core.hashes``); ``DRep``,
-``DRepState`` (m7.1.0 ``ledger.core``); ``Anchor``, ``Constitution``,
-``GovActionId`` (m7.1.0 ``ledger.eras.conway.governance.procedures``).
-
-Non-contract names (annotations only, never imported, so this contract imports
-no implementation module): ``PulsingSnapshot`` (m7.4.16
-``ledger.eras.conway.governance.drep_pulser``).
+This is a contract module: it imports only contracts at module level; implementation
+modules are imported inside the functions, and names used only in annotations
+(``Coin``, ``Credential``, ``KeyHash``, ``Globals``, ``ConwayPParams``, ``DRep``,
+``DRepState``, ``Constitution``, ``GovActionId``, ``PulsingSnapshot``, ...) are never
+imported.
 """
 
 # ruff: noqa: F821
@@ -52,7 +60,6 @@ if TYPE_CHECKING:
 
 __haskell_api__ = "Cardano.Ledger.Api.State.Query"
 
-_OWNER = "m7.4.20-api-state-query"
 
 # ---------------------------------------------------------------------------
 # Result records (Query.hs)
@@ -250,16 +257,50 @@ class CommitteeMembersState:
 # ---------------------------------------------------------------------------
 # Query functions (Query.hs), in export-list order
 # ---------------------------------------------------------------------------
+#
+# Each reads the ``NewEpochState`` through the same path as the Haskell lenses. Maps
+# that may live in the state store (accounts, DReps, instant stake, snapshot pools) are
+# read through their ``Mapping`` interface only: ``restrictKeys`` with a key set is one
+# ``get`` per key, and only the "empty set means all" queries iterate a whole map.
+# Results are plain ``dict``s/``frozenset``s; their encoders write them in Haskell
+# ``Ord`` (``ledger.api.query_codec``).
+
+_W64 = 1 << 64
+
+
+def _restrict[K, V](m: Mapping[K, V], keys: Set[K]) -> dict[K, V]:
+    """``Map.restrictKeys m keys``: one lookup per key (the set is the small side)."""
+    out: dict[K, V] = {}
+    for k in keys:
+        v = m.get(k)
+        if v is not None:
+            out[k] = v
+    return out
+
+
+def _all_or_restrict[K, V](m: Mapping[K, V], keys: Set[K]) -> Mapping[K, V]:
+    """``if null keys then m else m `Map.restrictKeys` keys``."""
+    return m if not keys else _restrict(m, keys)
+
+
+def _gov(nes: NewEpochState) -> ConwayGovState:
+    """``nesEpochStateL . epochStateGovStateL``: the UTxO state's governance state."""
+    return nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+
+
+def _accounts_map(nes: NewEpochState) -> Mapping[Credential, object]:
+    """``nesEsL . esLStateL . lsCertStateL . certDStateL . accountsL . accountsMapL``."""
+    return nes.nes_es.es_l_state.ls_cert_state.dstate.ds_accounts.accounts_map
 
 
 def query_current_epoch_no(nes: NewEpochState) -> int:
     """``nesEL``. Haskell: ``queryCurrentEpochNo`` (Query.hs:713-714)."""
-    raise NotImplementedError(_OWNER)
+    return nes.nes_el
 
 
 def query_chain_account_state(nes: NewEpochState) -> ChainAccountState:
     """Treasury and reserves. Haskell: ``queryChainAccountState`` (Query.hs:717-720)."""
-    raise NotImplementedError(_OWNER)
+    return nes.nes_es.es_chain_account_state
 
 
 def query_stake_pool_delegs_and_rewards(
@@ -267,37 +308,131 @@ def query_stake_pool_delegs_and_rewards(
 ) -> tuple[Mapping[Credential, KeyHash], Mapping[Credential, Coin]]:
     """Pool delegations and reward balances of registered credentials.
 
+    ``restrictKeys`` with no "empty means all" case: an empty set gives two empty maps.
+    The delegations keep the accounts that delegate to a pool (``Map.mapMaybe``), the
+    balances every registered account (``fromCompact``).
+
     Haskell: ``queryStakePoolDelegsAndRewards`` (Query.hs:162-175).
     """
-    raise NotImplementedError(_OWNER)
+    accounts = _restrict(_accounts_map(nes), creds)
+    delegs = {
+        c: a.stake_pool_delegation  # type: ignore[attr-defined]
+        for c, a in accounts.items()
+        if a.stake_pool_delegation is not None  # type: ignore[attr-defined]
+    }
+    rewards = {c: a.balance.from_compact() for c, a in accounts.items()}  # type: ignore[attr-defined]
+    return delegs, rewards
 
 
 def query_gov_state(nes: NewEpochState) -> ConwayGovState:
-    """Haskell: ``queryGovState`` (Query.hs:187-189)."""
-    raise NotImplementedError(_OWNER)
+    """``nes ^. nesEpochStateL . epochStateGovStateL``. Haskell: ``queryGovState`` (Query.hs:187-189)."""
+    return _gov(nes)
 
 
 def query_constitution(nes: NewEpochState) -> Constitution:
-    """Haskell: ``queryConstitution`` (Query.hs:177-178)."""
-    raise NotImplementedError(_OWNER)
+    """``constitutionGovStateL`` of the gov state. Haskell: ``queryConstitution`` (Query.hs:177-178)."""
+    return _gov(nes).cgs_constitution
 
 
 def query_constitution_hash(nes: NewEpochState) -> SafeHash:
     """The constitution anchor's data hash. Haskell: ``queryConstitutionHash`` (Query.hs:180-185)."""
-    raise NotImplementedError(_OWNER)
+    return query_constitution(nes).anchor.data_hash
+
+
+def update_dormant_drep_expiry(current_epoch: int, vstate: VState) -> VState:
+    """``updateDormantDRepExpiry``: add the dormant epochs to each DRep's expiry.
+
+    Unchanged when ``vsNumDormantEpochs`` is 0. Otherwise the counter goes to 0 and each
+    expiry becomes ``expiry + dormant`` (``binOpEpochNo (+)``, ``Word64`` addition)
+    unless that is before ``current_epoch``, in which case it is kept.
+
+    Haskell: Cardano.Ledger.Conway.Rules.Certs.updateDormantDRepExpiry
+    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Certs.hs:287-307).
+    The CERTS rule owns it; until that module exports it, the query uses this port.
+    """
+    import dataclasses
+
+    dormant = vstate.vs_num_dormant_epochs
+    if dormant == 0:
+        return vstate
+
+    def update(s: DRepState) -> DRepState:
+        actual = (dormant + s.drep_expiry) % _W64
+        return s if actual < current_epoch else dataclasses.replace(s, drep_expiry=actual)
+
+    dreps = {c: update(s) for c, s in vstate.vs_dreps.items()}
+    return dataclasses.replace(vstate, vs_dreps=dreps, vs_num_dormant_epochs=0)
 
 
 def query_drep_state(nes: NewEpochState, creds: Set[Credential]) -> Mapping[Credential, DRepState]:
-    """DRep states, all when ``creds`` is empty. Haskell: ``queryDRepState`` (Query.hs:191-205)."""
-    raise NotImplementedError(_OWNER)
+    """DRep states, all when ``creds`` is empty, with the dormant epochs applied.
+
+    ``updateDormantDRepExpiry`` (at ``nesEL``) runs on the ``VState`` restricted to
+    ``creds`` (or the whole one), so the reported expiries are the ones the next
+    ``CERTS`` would see.
+
+    Haskell: ``queryDRepState`` (Query.hs:191-205).
+    """
+    import dataclasses
+
+    vstate = nes.nes_es.es_l_state.ls_cert_state.vstate
+    if creds:
+        vstate = dataclasses.replace(vstate, vs_dreps=_restrict(vstate.vs_dreps, creds))
+    out = update_dormant_drep_expiry(nes.nes_el, vstate).vs_dreps
+    return dict(out.items())
+
+
+def _drep_to_cred(drep: DRep) -> Credential | None:
+    """``dRepToCred`` (DRep.hs:74-78): the credential of a ``DRepCredential``, else ``Nothing``."""
+    from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
+    from vibe.cardano.ledger.eras.conway.tx_cert import DRepKeyHash, DRepScriptHash
+
+    if isinstance(drep, DRepKeyHash):
+        return KeyHashObj(drep.key_hash)
+    if isinstance(drep, DRepScriptHash):
+        return ScriptHashObj(drep.script_hash)
+    return None
+
+
+def _cred_to_drep(cred: Credential) -> DRep:
+    """``credToDRep`` (DRep.hs:80-82)."""
+    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.eras.conway.tx_cert import DRepKeyHash, DRepScriptHash
+
+    if isinstance(cred, KeyHashObj):
+        return DRepKeyHash(cred.key_hash)
+    return DRepScriptHash(cred.script_hash)
 
 
 def query_drep_delegations(nes: NewEpochState, dreps: Set[DRep]) -> Mapping[DRep, Set[Credential]]:
     """Delegators of each DRep (incl. AlwaysAbstain/NoConfidence), all when empty.
 
+    When every requested DRep is a credential, the answer is the ``drepDelegs`` of those
+    registered DReps (``restrictKeys`` on ``vsDReps``). Otherwise (no DReps given, or an
+    ``AlwaysAbstain``/``AlwaysNoConfidence`` among them) it folds over every account:
+    each account delegating to a requested DRep (any, when none is given) is added to
+    that DRep's set, so an unregistered DRep credential with delegators appears too.
+
     Haskell: ``queryDRepDelegations`` (Query.hs:207-244).
     """
-    raise NotImplementedError(_OWNER)
+    creds: set[Credential] | None = None
+    if dreps:
+        creds = set()
+        for d in dreps:
+            c = _drep_to_cred(d)
+            if c is None:
+                creds = None
+                break
+            creds.add(c)
+    if creds is not None:
+        registered = _restrict(nes.nes_es.es_l_state.ls_cert_state.vstate.vs_dreps, creds)
+        return {_cred_to_drep(c): frozenset(s.drep_delegs) for c, s in registered.items()}
+    out: dict[DRep, set[Credential]] = {}
+    for cred, cas in _accounts_map(nes).items():
+        drep = cas.drep_delegation  # type: ignore[attr-defined]
+        if drep is not None and (not dreps or drep in dreps):
+            out.setdefault(drep, set()).add(cred)
+    return {d: frozenset(s) for d, s in out.items()}
 
 
 def _finished_pulsing_snapshot(nes: NewEpochState) -> PulsingSnapshot:
@@ -306,8 +441,7 @@ def _finished_pulsing_snapshot(nes: NewEpochState) -> PulsingSnapshot:
     """
     from vibe.cardano.ledger.eras.conway.governance.drep_pulser import finish_pulsing_snapshot
 
-    gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
-    return finish_pulsing_snapshot(gov.cgs_drep_pulsing_state)
+    return finish_pulsing_snapshot(_gov(nes).cgs_drep_pulsing_state)
 
 
 def query_drep_stake_distr(nes: NewEpochState, dreps: Set[DRep]) -> Mapping[DRep, Coin]:
@@ -316,9 +450,8 @@ def query_drep_stake_distr(nes: NewEpochState, dreps: Set[DRep]) -> Mapping[DRep
     Haskell: ``queryDRepStakeDistr`` (Query.hs:246-259): ``Map.map fromCompact`` of
     ``psDRepDistr . fst $ finishedPulserState``, ``restrictKeys`` when DReps are given.
     """
-    distr = _finished_pulsing_snapshot(nes).ps_drep_distr
-    keys = distr if not dreps else (d for d in distr if d in dreps)
-    return {d: distr[d].from_compact() for d in keys}
+    distr = _all_or_restrict(_finished_pulsing_snapshot(nes).ps_drep_distr, dreps)
+    return {d: c.from_compact() for d, c in distr.items()}
 
 
 def query_registered_drep_stake_distr(
@@ -336,14 +469,14 @@ def query_registered_drep_stake_distr(
     from vibe.cardano.ledger.eras.conway.governance.proposals import proposals_deposits
 
     ls = nes.nes_es.es_l_state
-    registered = ls.ls_cert_state.vstate.vs_dreps
+    registered = _all_or_restrict(ls.ls_cert_state.vstate.vs_dreps, creds)
     instant = ls.ls_utxo_state.utxos_instant_stake.cis_credential_stake
     deposits = proposals_deposits(ls.ls_utxo_state.utxos_gov_state.cgs_proposals)
     zero = CompactCoin(0)
     out: dict[Credential, Coin] = {}
-    for cred in registered if not creds else (c for c in registered if c in creds):
+    for cred, state in registered.items():
         total = zero
-        for member in registered[cred].drep_delegs:
+        for member in state.drep_delegs:
             s, d = instant.get(member), deposits.get(member)
             v = (
                 (zero if d is None else d)
@@ -361,9 +494,8 @@ def query_spo_stake_distr(nes: NewEpochState, pools: Set[KeyHash]) -> Mapping[Ke
     Haskell: ``querySPOStakeDistr`` (Query.hs:287-299): ``psPoolDistr`` of the finished
     pulser (stake plus proposal deposits).
     """
-    distr = _finished_pulsing_snapshot(nes).ps_pool_distr
-    keys = distr if not pools else (k for k in distr if k in pools)
-    return {k: distr[k].from_compact() for k in keys}
+    distr = _all_or_restrict(_finished_pulsing_snapshot(nes).ps_pool_distr, pools)
+    return {k: c.from_compact() for k, c in distr.items()}
 
 
 def query_committee_members_state(
@@ -374,82 +506,339 @@ def query_committee_members_state(
 ) -> CommitteeMembersState:
     """Committee member states, filtered (empty filter = no filter).
 
+    The members considered are the current committee's, plus (unless the status filter
+    excludes ``Unrecognized``) the committee state's cold credentials and the next
+    epoch's committee members (from the finished pulser's ratify state); a hot-key
+    filter keeps the cold credentials whose authorized hot key is in it. A member's
+    status is ``Unrecognized`` when it is not in the current committee, else
+    ``Expired`` past its expiry, else ``Active``; ``nextEpochChange`` compares the
+    current and next terms as Haskell does.
+
     Haskell: ``queryCommitteeMembersState`` (Query.hs:301-395).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.core.state.cert_state import (
+        CommitteeHotCredential,
+        CommitteeMemberResigned,
+    )
+
+    committee = _gov(nes).cgs_committee
+    com_members: Mapping[Credential, int] = (
+        {} if committee is None else committee.committee_members
+    )
+    next_com_members = get_next_epoch_committee_members(nes)
+    com_state_members = (
+        nes.nes_es.es_l_state.ls_cert_state.vstate.vs_committee_state.cs_committee_creds
+    )
+
+    def with_filtered_cold_creds(s: set[Credential]) -> set[Credential]:
+        return s if not cold_creds else s & set(cold_creds)
+
+    if not statuses or MemberStatus.UNRECOGNIZED in statuses:
+        relevant_cold = with_filtered_cold_creds(
+            set(com_members) | set(com_state_members) | set(next_com_members)
+        )
+    else:
+        relevant_cold = with_filtered_cold_creds(set(com_members))
+    if not hot_creds:
+        relevant = relevant_cold
+    else:
+        relevant_hot = {
+            ck
+            for ck, a in com_state_members.items()
+            if isinstance(a, CommitteeHotCredential) and a.hot_credential in hot_creds
+        }
+        relevant = relevant_cold & relevant_hot
+    current_epoch = nes.nes_el
+
+    def next_epoch_change(ck: Credential) -> NextEpochChange:
+        cur = com_members.get(ck)
+        nxt = next_com_members.get(ck)
+        in_current, in_next = cur is not None, nxt is not None
+        expiring_current = cur == current_epoch
+        expiring_next = nxt == current_epoch
+        if not in_current and in_next:
+            return ToBeEnacted()
+        if not in_next:
+            return ToBeRemoved()
+        if cur is not None and nxt is not None and cur != nxt and not expiring_next:
+            return TermAdjusted(nxt)
+        if expiring_current or expiring_next:
+            return ToBeExpired()
+        return NoChangeExpected()
+
+    cms: dict[Credential, CommitteeMemberState] = {}
+    for cold in relevant:
+        expiry = com_members.get(cold)
+        if expiry is None:
+            status = MemberStatus.UNRECOGNIZED
+        elif current_epoch > expiry:
+            status = MemberStatus.EXPIRED
+        else:
+            status = MemberStatus.ACTIVE
+        if statuses and status not in statuses:
+            continue
+        auth = com_state_members.get(cold)
+        hk_status: HotCredAuthStatus
+        if auth is None:
+            hk_status = MemberNotAuthorized()
+        elif isinstance(auth, CommitteeMemberResigned):
+            hk_status = MemberResigned(auth.anchor)
+        else:
+            hk_status = MemberAuthorized(auth.hot_credential)
+        cms[cold] = CommitteeMemberState(hk_status, status, expiry, next_epoch_change(cold))
+    return CommitteeMembersState(
+        cs_committee=cms,
+        cs_threshold=None if committee is None else committee.committee_threshold,
+        cs_epoch_no=current_epoch,
+    )
 
 
 def get_next_epoch_committee_members(nes: NewEpochState) -> Mapping[Credential, int]:
     """Committee members (with expiry) after the next epoch boundary.
 
+    ``foldMap' committeeMembers`` of the finished pulser's ratify state's committee.
+
     Haskell: ``getNextEpochCommitteeMembers`` (Query.hs:397-404).
     """
-    raise NotImplementedError(_OWNER)
+    committee = query_ratify_state(nes).rs_enact_state.ens_committee
+    return {} if committee is None else committee.committee_members
 
 
 def query_current_pparams(nes: NewEpochState) -> ConwayPParams:
-    """Haskell: ``queryCurrentPParams`` (Query.hs:406-410)."""
-    raise NotImplementedError(_OWNER)
+    """``curPParamsGovStateL``. Haskell: ``queryCurrentPParams`` (Query.hs:406-410)."""
+    return _gov(nes).cgs_cur_pparams
 
 
 def query_future_pparams(nes: NewEpochState) -> ConwayPParams | None:
-    """Parameters likely adopted at the next boundary. Haskell: ``queryFuturePParams`` (Query.hs:412-420)."""
-    raise NotImplementedError(_OWNER)
+    """Parameters likely adopted at the next boundary.
+
+    ``NoPParamsUpdate`` gives ``Nothing``, ``PotentialPParamsUpdate mpp`` gives ``mpp``,
+    ``DefinitePParamsUpdate pp`` gives ``Just pp``.
+
+    Haskell: ``queryFuturePParams`` (Query.hs:412-420).
+    """
+    from vibe.cardano.ledger.core.state.governance import (
+        DefinitePParamsUpdate,
+        PotentialPParamsUpdate,
+    )
+
+    future = _gov(nes).cgs_future_pparams
+    if isinstance(future, (PotentialPParamsUpdate, DefinitePParamsUpdate)):
+        return future.pparams
+    return None
 
 
 def query_proposals(nes: NewEpochState, ids: Set[GovActionId]) -> Sequence[GovActionState]:
-    """Proposals considered for ratification, all when empty. Haskell: ``queryProposals`` (Query.hs:422-438)."""
-    raise NotImplementedError(_OWNER)
+    """Proposals considered for ratification, all when ``ids`` is empty.
+
+    The pulser's proposals: the snapshot's of a ``DRComplete``, ``dpProposals`` of a
+    ``DRPulsing`` (not the live ``Proposals`` of the gov state), in their order.
+
+    Haskell: ``queryProposals`` (Query.hs:422-438).
+    """
+    from vibe.cardano.ledger.eras.conway.governance.drep_pulser import DRComplete
+
+    state = _gov(nes).cgs_drep_pulsing_state
+    proposals = (
+        state.snapshot.ps_proposals if isinstance(state, DRComplete) else state.pulser.dp_proposals
+    )
+    if not ids:
+        return tuple(proposals)
+    return tuple(g for g in proposals if g.gas_id in ids)
 
 
 def query_ratify_state(nes: NewEpochState) -> RatifyState:
-    """Finishes the DRep pulser. Haskell: ``queryRatifyState`` (Query.hs:440-442)."""
-    raise NotImplementedError(_OWNER)
+    """``snd . finishedPulserState``: finishes the DRep pulser (runs RATIFY when pulsing).
+
+    Haskell: ``queryRatifyState`` (Query.hs:440-442).
+    """
+    from vibe.cardano.ledger.eras.conway.governance.drep_pulser import finish_drep_pulser
+
+    return finish_drep_pulser(_gov(nes).cgs_drep_pulsing_state)[1]
 
 
 def query_stake_pool_default_vote(nes: NewEpochState, pool: KeyHash) -> DefaultVote:
-    """Haskell: ``queryStakePoolDefaultVote`` (Query.hs:453-461)."""
-    raise NotImplementedError(_OWNER)
+    """The pool's default vote from its reward account's DRep delegation.
+
+    Haskell: ``queryStakePoolDefaultVote`` (Query.hs:453-461): ``defaultStakePoolVote``
+    over ``epochStateStakePoolsL`` and the accounts.
+    """
+    from vibe.cardano.ledger.eras.conway.governance.state import default_stake_pool_vote
+
+    cert = nes.nes_es.es_l_state.ls_cert_state
+    return default_stake_pool_vote(pool, cert.pstate.ps_stake_pools, cert.dstate.ds_accounts)
+
+
+def mk_query_pool_state_result(
+    pools: Set[KeyHash] | None, ps: PState, network: Network
+) -> QueryPoolStateResult:
+    """``mkQueryPoolStateResult f ps network`` with ``f = restrictKeys pools`` (``id`` for ``None``).
+
+    The current pools' parameters are rebuilt with ``stakePoolStateToStakePoolParams``,
+    their deposits are ``spsDeposit``; future parameters and retirements are restricted
+    the same way.
+
+    Haskell: ``mkQueryPoolStateResult`` (Query.hs:496-510).
+    """
+    from vibe.cardano.ledger.core.state.stake_pool import stake_pool_state_to_stake_pool_params
+
+    def f[V](m: Mapping[KeyHash, V]) -> Mapping[KeyHash, V]:
+        return m if pools is None else _restrict(m, pools)
+
+    restricted = f(ps.ps_stake_pools)
+    return QueryPoolStateResult(
+        qpsr_stake_pool_params={
+            k: stake_pool_state_to_stake_pool_params(network, k, s) for k, s in restricted.items()
+        },
+        qpsr_future_stake_pool_params=dict(f(ps.ps_future_stake_pool_params).items()),
+        qpsr_retiring=dict(f(ps.ps_retiring).items()),
+        qpsr_deposits={k: s.sps_deposit.from_compact() for k, s in restricted.items()},
+    )
 
 
 def query_pool_parameters(
     network: Network, nes: NewEpochState, pools: Set[KeyHash]
 ) -> Mapping[KeyHash, StakePoolParams]:
-    """Haskell: ``queryPoolParameters`` (Query.hs:527-535)."""
-    raise NotImplementedError(_OWNER)
+    """Current parameters of the given pools (an empty set gives none).
+
+    Haskell: ``queryPoolParameters`` (Query.hs:527-535).
+    """
+    from vibe.cardano.ledger.core.state.stake_pool import stake_pool_state_to_stake_pool_params
+
+    registered = _restrict(nes.nes_es.es_l_state.ls_cert_state.pstate.ps_stake_pools, pools)
+    return {k: stake_pool_state_to_stake_pool_params(network, k, s) for k, s in registered.items()}
 
 
 def query_pool_state(
     nes: NewEpochState, pools: Set[KeyHash] | None, network: Network
 ) -> QueryPoolStateResult:
-    """Haskell: ``queryPoolState`` (Query.hs:515-524)."""
-    raise NotImplementedError(_OWNER)
+    """The pool state in the pre-``StakePoolState`` shape; ``None`` means every pool.
+
+    Haskell: ``queryPoolState`` (Query.hs:515-524).
+    """
+    return mk_query_pool_state_result(pools, nes.nes_es.es_l_state.ls_cert_state.pstate, network)
+
+
+def to_query_result_individual_pool_stake(
+    ips: IndividualPoolStake,
+) -> QueryResultIndividualPoolStake:
+    """``toQueryResultIndividualPoolStake`` (Query.hs:764-770)."""
+    return QueryResultIndividualPoolStake(
+        ips.individual_pool_stake,
+        ips.individual_total_pool_stake,
+        ips.individual_pool_stake_vrf,
+        ips.individual_pool_stake_bls,
+    )
+
+
+def to_query_result_pool_distr(pd: PoolDistr) -> QueryResultPoolDistr:
+    """``toQueryResultPoolDistr`` (Query.hs:772-776)."""
+    return QueryResultPoolDistr(
+        {k: to_query_result_individual_pool_stake(v) for k, v in pd.un_pool_distr.items()},
+        pd.pd_total_active_stake,
+    )
 
 
 def query_set_snapshot_stake_pool_distr(
     nes: NewEpochState, pools: Set[KeyHash]
 ) -> QueryResultPoolDistr:
-    """The set-snapshot pool distribution. Haskell: ``querySetSnapshotStakePoolDistr`` (Query.hs:830-838)."""
-    raise NotImplementedError(_OWNER)
+    """``nesPd`` (the set-snapshot pool distribution), restricted unless ``pools`` is empty.
+
+    The total active stake is ``pdTotalActiveStake`` either way.
+
+    Haskell: ``querySetSnapshotStakePoolDistr`` (Query.hs:830-838).
+    """
+    import dataclasses
+
+    pd = nes.nes_pd
+    if pools:
+        pd = dataclasses.replace(pd, un_pool_distr=_restrict(pd.un_pool_distr, pools))
+    return to_query_result_pool_distr(pd)
 
 
 def query_stake_snapshots(nes: NewEpochState, pools: Set[KeyHash] | None) -> StakeSnapshots:
-    """Haskell: ``queryStakeSnapshots`` (Query.hs:655-710)."""
-    raise NotImplementedError(_OWNER)
+    """Per-pool stake in the mark, set and go snapshots, and the three totals.
+
+    Before protocol version 11, ``None`` selects the pools with a delegator in some
+    snapshot and every selected pool gets an entry (0 where absent). From 11, ``None``
+    selects the pools with non-zero stake in some snapshot, and a pool is kept only when
+    the ``CompactForm Coin`` sum (``Word64``) of its present stakes is above 0, also for
+    pools named in ``pools``. The totals are each snapshot's ``ssTotalActiveStake``.
+
+    Haskell: ``queryStakeSnapshots`` (Query.hs:655-710).
+    """
+    from vibe.cardano.ledger.core.coin import Coin
+
+    snaps = nes.nes_es.es_snapshots
+    mark = snaps.ss_stake_mark.ms_snap_shot
+    set_ = snaps.ss_stake_set.ss_snap_shot
+    go = snaps.ss_stake_go.gs_snap_shot
+    views = [s.ss_stake_pools_snap_shot for s in (mark, set_, go)]
+    version = _gov(nes).cgs_cur_pparams.cpp_protocol_version.major
+    if pools is None:
+        pool_ids: set[KeyHash] = set()
+        for v in views:
+            if version < 11:
+                pool_ids.update(k for k, s in v.items() if s.spss_num_delegators > 0)
+            else:
+                pool_ids.update(k for k, s in v.items() if s.spss_stake.un_compact_coin > 0)
+    else:
+        pool_ids = set(pools)
+
+    def stake(v: Mapping[KeyHash, object], pool_id: KeyHash) -> int | None:
+        s = v.get(pool_id)
+        return None if s is None else s.spss_stake.un_compact_coin  # type: ignore[attr-defined]
+
+    out: dict[KeyHash, StakeSnapshot] = {}
+    for pool_id in pool_ids:
+        m, s, g = (stake(v, pool_id) for v in views)
+        if version >= 11:
+            present = [x for x in (m, s, g) if x is not None]
+            # ``fold [..] > Just mempty``: the Word64 sum of the present stakes, if any.
+            if not present or sum(present) % _W64 == 0:
+                continue
+        out[pool_id] = StakeSnapshot(Coin(m or 0), Coin(s or 0), Coin(g or 0))
+    return StakeSnapshots(
+        out, mark.ss_total_active_stake, set_.ss_total_active_stake, go.ss_total_active_stake
+    )
 
 
 def query_stake_pool_relays(
     nes: NewEpochState,
 ) -> Mapping[KeyHash, tuple[Fraction, Sequence[StakePoolRelay]]]:
-    """Pool relays with relative stake (ledger peers). Haskell: ``queryStakePoolRelays`` (Query.hs:730-746)."""
-    raise NotImplementedError(_OWNER)
+    """Pool relays with relative stake (ledger peers).
+
+    For each pool of ``nesPd``: its current relays (``spsRelays``) followed by its
+    pending re-registration's (``sppRelays`` of the future parameters), paired with
+    ``individualPoolStake``; pools with no relay at all are left out.
+
+    Haskell: ``queryStakePoolRelays`` (Query.hs:730-746).
+    """
+    pstate = nes.nes_es.es_l_state.ls_cert_state.pstate
+    current, future = pstate.ps_stake_pools, pstate.ps_future_stake_pool_params
+    out: dict[KeyHash, tuple[Fraction, Sequence[StakePoolRelay]]] = {}
+    for pool_id, ips in nes.nes_pd.un_pool_distr.items():
+        cur, fut = current.get(pool_id), future.get(pool_id)
+        relays = (
+            *(() if cur is None else cur.sps_relays),
+            *(() if fut is None else fut.spp_relays),
+        )
+        if relays:
+            out[pool_id] = (ips.individual_pool_stake, relays)
+    return out
 
 
 def query_non_myopic_member_rewards(
     globals_: Globals, nes: NewEpochState, keys: Set[Coin | Credential]
 ) -> QueryResultNonMyopicMemberRewards:
-    """Haskell: ``queryNonMyopicMemberRewards`` (Query.hs:854-861)."""
-    raise NotImplementedError(_OWNER)
+    """``Wallet.getNonMyopicMemberRewards`` wrapped in the result newtype.
+
+    Haskell: ``queryNonMyopicMemberRewards`` (Query.hs:854-861); the ranking is
+    ``ledger.eras.shelley.api.wallet.get_non_myopic_member_rewards``.
+    """
+    from vibe.cardano.ledger.eras.shelley.api.wallet import get_non_myopic_member_rewards
+
+    return QueryResultNonMyopicMemberRewards(get_non_myopic_member_rewards(globals_, nes, keys))
 
 
 def query_accounts_deposits(
@@ -460,7 +849,8 @@ def query_accounts_deposits(
     Haskell: Cardano.Ledger.Api.State.Query.Account.queryAccountsDeposits
     (vendor/cardano-ledger/libs/cardano-ledger-api/src/Cardano/Ledger/Api/State/Query/Account.hs:20-34).
     """
-    raise NotImplementedError(_OWNER)
+    selected = _all_or_restrict(_accounts_map(nes), creds)
+    return {c: a.deposit.from_compact() for c, a in selected.items()}  # type: ignore[attr-defined]
 
 
 def query_drep_delegatees(nes: NewEpochState, creds: Set[Credential]) -> Mapping[Credential, DRep]:
@@ -469,4 +859,9 @@ def query_drep_delegatees(nes: NewEpochState, creds: Set[Credential]) -> Mapping
     Haskell: Cardano.Ledger.Api.State.Query.Account.queryDRepDelegatees
     (vendor/cardano-ledger/libs/cardano-ledger-api/src/Cardano/Ledger/Api/State/Query/Account.hs:36-51).
     """
-    raise NotImplementedError(_OWNER)
+    selected = _all_or_restrict(_accounts_map(nes), creds)
+    return {
+        c: a.drep_delegation  # type: ignore[attr-defined]
+        for c, a in selected.items()
+        if a.drep_delegation is not None  # type: ignore[attr-defined]
+    }

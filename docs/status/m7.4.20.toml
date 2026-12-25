@@ -1,0 +1,17 @@
+module = "m7.4.20"
+vnode = "VNODE-572"
+state = "merged"
+closes = []
+summary = "The ledger state queries of Cardano.Ledger.Api.State.Query (with Query.Account and Query.Governance) as pure functions over a NewEpochState (ledger/api/state_query.py, cardano-ledger 8af7a3a9), each citing its Haskell lines and keeping Haskell's filters: which queries read an empty set as all and which restrict to it as given, the PV11 branch of queryStakeSnapshots, the two branches of queryDRepDelegations, updateDormantDRepExpiry in Word64 for queryDRepState, and nextEpochChange for the committee query. Their result codecs are in ledger/api/query_codec.py, keyed by query name (QUERY_RESULT_CODECS). PoolRank's query-side ranking is now ported in Float/Double emulation (posteriorDistribution, normalize, percentile, percentile', calcStakePoolDesirability, getTopRankedPools, nonMyopicStake, calcNonMyopicMemberReward), along with Wallet.getNonMyopicMemberRewards (eras/shelley/api/wallet.py). Evidence: 22 of the 24 cardano-ledger-api Conway query goldens are rebuilt byte for byte from NewEpochStates holding the Examples.hs values, so both the query and the codec are checked. The other two (queryProposals, queryRatifyState) answer with the example values, but their bytes wait for m7.1.4's serialise_account_address (strict xfails). 21 of the golden-corpus cases now decode and re-encode, with queryGovState, queryProposals and queryRatifyState waiting on the m7.1.4 and m7.1.9 leaf decoders. The non-myopic result codec matches the consensus Result_Conway_NonMyopicMemberRewards golden. Open: GetNonMyopicMemberRewards agreement with the 11.2.4 node (the ledger oracle has no query op yet), and the 24 itGoldenToJSON query goldens."
+
+[[evidence]]
+label = "The 24 query goldens from the Haskell example states: packages/vibe-cardano/tests/ledger/api/test_state_query.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/api/test_state_query.py"
+
+[[evidence]]
+label = "Examples.hs values, transcribed with line citations: packages/vibe-cardano/tests/ledger/api/haskell_examples.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/api/haskell_examples.py"
+
+[[evidence]]
+label = "Non-myopic member rewards: the consensus result golden, PoolRank and wallet cases (test_non_myopic.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/api/test_non_myopic.py"
