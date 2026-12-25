@@ -1,4 +1,4 @@
-"""M7.4.23a (VNODE-688) step 0: the lazy ``predictFuturePParams`` and Conway's ``EraGov``.
+"""M7.4.23a (VNODE-688): the lazy ``predictFuturePParams`` and Conway's ``EraGov``.
 
 Haskell (cardano-ledger 8af7a3a9):
 

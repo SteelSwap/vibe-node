@@ -1,4 +1,4 @@
-"""M7.4.23a (VNODE-688) unit A: Conway's NEWEPOCH rule (``newEpochTransition``).
+"""M7.4.23a (VNODE-688): Conway's NEWEPOCH rule (``newEpochTransition``).
 
 Haskell (cardano-ledger 8af7a3a9), eras/conway/impl/src/Cardano/Ledger/Conway/Rules/NewEpoch.hs:
 
@@ -11,7 +11,7 @@ Haskell (cardano-ledger 8af7a3a9), eras/conway/impl/src/Cardano/Ledger/Conway/Ru
   ``nesBcur = mempty``, ``nesRu = SNothing``;
 * ``updateRewards`` (:198-212) = ``fst (applyRUpdFiltered ru es)``.
 
-EPOCH is unit B's (``rules.epoch.epoch_transition``); these tests replace it with a
+EPOCH (``rules.epoch.epoch_transition``) has its own tests; these tests replace it with a
 recording stand-in so they check NEWEPOCH's own wiring: what EPOCH receives, and what
 the result takes from ``es0`` and from EPOCH's answer.
 """
@@ -182,7 +182,7 @@ def _running_pulser(n_accounts: int, ratify: Any) -> DRPulsing:
 
 
 class _Epoch:
-    """A recording stand-in for unit B's ``epoch_transition``."""
+    """A recording stand-in for ``epoch_transition``."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[Any, Any, int]] = []

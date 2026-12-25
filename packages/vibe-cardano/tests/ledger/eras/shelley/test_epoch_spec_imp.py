@@ -12,9 +12,8 @@ first slot of the next epoch its boundary branch. Here ``pass_epoch`` calls
 ``passEpoch`` (:1877) it ends with ``epochBoundaryCheck`` (:1879-1896), ADA
 preservation: :func:`_total_ada` before and after must be equal.
 
-Each case runs twice: with unit B's EPOCH (``rules.epoch.epoch_transition``; the case
-is an xfail while that is still the step-0 stub), and with an EPOCH stand-in that
-returns its input, which checks NEWEPOCH's own part.
+Each case runs twice: with the real EPOCH (``rules.epoch.epoch_transition``), and with
+an EPOCH stand-in that returns its input, which checks NEWEPOCH's own part.
 
 Not transcribed: the ``submitTxAnn_ "simple transaction"`` step of "Runs basic
 transaction" (EpochSpec.hs:36) is the LEDGER rule's (M7.4.22); the zero-obligation
@@ -44,7 +43,6 @@ from ._boundary import ENV, base_nes
 
 pytestmark = pytest.mark.unit
 
-_STEP0_STUB = "m7.4.23a unit A/B"
 #: Ticks inside the epoch before the boundary tick (any number; NEWEPOCH is a no-op
 #: on everything but the DRep pulser and the prediction there).
 _TICKS_PER_EPOCH = 3
@@ -55,7 +53,7 @@ def _globals() -> Any:
     return mk_shelley_globals(genesis, epoch_info=None)
 
 
-@pytest.fixture(params=["unit-b-epoch", "epoch-stand-in"])
+@pytest.fixture(params=["epoch", "epoch-stand-in"])
 def pass_epoch(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> Callable[[NewEpochState], NewEpochState]:
@@ -70,12 +68,7 @@ def pass_epoch(
         for _ in range(_TICKS_PER_EPOCH):
             nes = new_epoch_transition(globals_, nes, e_l)
             assert nes.nes_el == e_l
-        try:
-            post = new_epoch_transition(globals_, nes, e_l + 1)
-        except NotImplementedError as e:
-            if str(e) == _STEP0_STUB and request.param == "unit-b-epoch":
-                pytest.xfail("EPOCH (rules.epoch.epoch_transition) is unit B's; still the stub")
-            raise
+        post = new_epoch_transition(globals_, nes, e_l + 1)
         assert _total_ada(post) == pre_sum  # epochBoundaryCheck preNES postNES (:1877)
         return post
 

@@ -1,4 +1,4 @@
-"""M7.4.23a (VNODE-688) step 0: RATIFY's empty-signal base case.
+"""M7.4.23a (VNODE-688): RATIFY's empty-signal base case.
 
 Haskell (cardano-ledger 8af7a3a9):
 eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Ratify.hs ``ratifyTransition``

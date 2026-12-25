@@ -1,4 +1,4 @@
-"""M7.4.23a (VNODE-688) unit A: ``applyRUpdFiltered`` and ``filterAllRewards'``.
+"""M7.4.23a (VNODE-688): ``applyRUpdFiltered`` and ``filterAllRewards'``.
 
 Haskell (cardano-ledger 8af7a3a9):
 
