@@ -1,0 +1,161 @@
+"""The node's LocalStateQuery server: acquire through a read-only forker, answer with ``answerQuery``.
+
+Haskell, at the cardano-node 11.2.4 pins (ouroboros-consensus 88ae3dbc):
+
+* ``Ouroboros.Consensus.MiniProtocol.LocalStateQuery.Server.localStateQueryServer``
+  (``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/LocalStateQuery/Server.hs:25-81``;
+  ``Server.hs`` below);
+* its ``getView``: ``ChainDB.allocInRegistryReadOnlyForkerAtPoint getChainDB
+  target reg`` (``ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Network/NodeToClient.hs:142-144``),
+  with the registry of the connection's mini-protocol thread
+  (``withRegistry $ \\rr -> Stateful.runPeer ... (hStateQueryServer rr)``,
+  ``NodeToClient.hs:471-481``): :func:`chain_db_get_view`.
+
+The server holds at most one forker. ``MsgAcquire`` opens one with
+``getView``; ``PointTooOld`` answers ``MsgFailure AcquireFailurePointTooOld``
+(``[2, 0]``) and ``PointNotOnChain`` ``MsgFailure
+AcquireFailurePointNotOnChain`` (``[2, 1]``), and the server is idle again.
+``MsgReAcquire`` and ``MsgRelease`` release the forker's registry key first
+(``close = void $ release rk``), so the forker is closed. Each ``MsgQuery`` is
+``answerQuery cfg forker query``
+(:func:`vibe.cardano.consensus.ledger.query.answer_query`); an exception there,
+:class:`~vibe.cardano.consensus.ledger.query.UnsupportedQuery` included, ends
+the server and so the connection. A forker still open when the connection
+ends is closed by the registry.
+
+Every handler runs on the thread that runs the server, the registry's owner:
+``getView`` allocates in that registry, which the ChainDB contract requires
+(``alloc_in_registry_read_only_forker_at_point``: a read lock and an O(1)
+duplicate, never I/O).
+
+Implementation module (plan module 8.12, part b). The node still runs the
+pre-M7 server (``vibe.cardano.network.local_statequery``) until the ChainDB
+cutover wires this one in.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from vibe.cardano.consensus.ledger.query import answer_query
+from vibe.cardano.network.node_to_client.local_state_query.server import (
+    LocalStateQueryServer,
+    SendMsgAcquired,
+    SendMsgFailure,
+    SendMsgResult,
+    ServerStAcquired,
+    ServerStAcquiring,
+    ServerStIdle,
+)
+from vibe.cardano.network.node_to_client.local_state_query.type import (
+    AcquireFailure,
+    ImmutableTip,
+    SpecificPoint,
+    Target,
+    VolatileTip,
+)
+from vibe.cardano.storage.ledger_db import api as ldb
+
+__all__ = [
+    "GetView",
+    "chain_db_get_view",
+    "ledger_db_target",
+    "local_state_query_server",
+]
+
+type GetView = Callable[[Target], ldb.GetForkerError | tuple[Any, ldb.ReadOnlyForker[Any]]]
+"""``Target (Point blk) -> m (Either GetForkerError (ResourceKey m, ReadOnlyForker' m blk))``."""
+
+
+def ledger_db_target(target: Target) -> ldb.Target:
+    """The LedgerDB's ``Target`` for a LocalStateQuery one.
+
+    Haskell has one type, ``Ouroboros.Network.Protocol.LocalStateQuery.Type.Target``
+    (``LocalStateQuery/Type.hs:114-131``); vibe's protocol type and the
+    LedgerDB contract each define it, so this maps one onto the other.
+    """
+    match target:
+        case VolatileTip():
+            return ldb.VolatileTip()
+        case ImmutableTip():
+            return ldb.ImmutableTip()
+        case SpecificPoint(point=pt):
+            return ldb.SpecificPoint(pt)
+    raise TypeError(f"not a Target: {target!r}")
+
+
+def chain_db_get_view(chain_db: Any, registry: Any) -> GetView:
+    """``\\target -> ChainDB.allocInRegistryReadOnlyForkerAtPoint getChainDB target reg``.
+
+    Haskell: ``hStateQueryServer`` of ``mkHandlers`` (NodeToClient.hs:142-144).
+    """
+
+    def get_view(target: Target) -> ldb.GetForkerError | tuple[Any, ldb.ReadOnlyForker[Any]]:
+        return chain_db.alloc_in_registry_read_only_forker_at_point(  # type: ignore[no-any-return]
+            ledger_db_target(target), registry
+        )
+
+    return get_view
+
+
+def _acquire_failure(err: ldb.GetForkerError) -> AcquireFailure:
+    """``PointTooOld{}`` → ``AcquireFailurePointTooOld``; ``PointNotOnChain`` → ``...PointNotOnChain``
+    (Server.hs:56-59).
+    """
+    match err:
+        case ldb.PointTooOld():
+            return AcquireFailure.AcquireFailurePointTooOld
+        case ldb.PointNotOnChain():
+            return AcquireFailure.AcquireFailurePointNotOnChain
+    raise TypeError(f"not a GetForkerError: {err!r}")
+
+
+def local_state_query_server(
+    cfg: Any, get_view: GetView, registry: Any
+) -> LocalStateQueryServer[None]:
+    """``localStateQueryServer cfg getView``: the server record over ``getView``.
+
+    ``cfg`` is the ``ExtLedgerCfg``. ``registry`` is the one ``getView``
+    allocates in: ``release rk`` on ``MsgReAcquire`` and ``MsgRelease``
+    (Haskell's ``release`` needs no registry; vibe's keys are released through it).
+    Run it with
+    :func:`vibe.cardano.network.node_to_client.local_state_query.server.run_local_state_query_server_peer`.
+
+    Haskell: ``localStateQueryServer`` (Server.hs:25-81).
+    """
+
+    async def done() -> None:
+        return None
+
+    async def handle_acquire(target: Target) -> ServerStAcquiring[None]:
+        e_forker = get_view(target)
+        if isinstance(e_forker, (ldb.PointTooOld, ldb.PointNotOnChain)):
+            return SendMsgFailure(_acquire_failure(e_forker), idle)
+        rk, forker = e_forker
+        return SendMsgAcquired(acquired(rk, forker))
+
+    def acquired(rk: Any, forker: Any) -> ServerStAcquired[None]:
+        def close() -> None:
+            registry.release(rk)  # close = void $ release rk
+
+        async def handle_query(query: Any) -> SendMsgResult[None]:
+            result = answer_query(cfg, forker, query)
+            return SendMsgResult(result, acquired(rk, forker))
+
+        async def re_acquire(target: Target) -> ServerStAcquiring[None]:
+            close()
+            return await handle_acquire(target)
+
+        async def release() -> ServerStIdle[None]:
+            close()
+            return idle
+
+        return ServerStAcquired(handle_query, re_acquire, release)
+
+    idle: ServerStIdle[None] = ServerStIdle(handle_acquire, done)
+
+    async def run() -> ServerStIdle[None]:
+        return idle
+
+    return LocalStateQueryServer(run)
