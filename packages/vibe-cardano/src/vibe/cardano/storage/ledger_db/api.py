@@ -6,37 +6,45 @@ with the types it re-exports from ``LedgerDB.Forker``, ``LedgerDB.V2.LedgerSeq``
 ``InitDB`` and ``InitLog`` mention). Plan module 6.1 (M7 rework §2.2).
 
 Every record field is a member here, named in ``snake_case`` exactly as in
-Haskell (``forkerReadTables`` → ``forker_read_tables``). Haskell's effect types
-map to Python as follows, the same rule for every contract of this system:
+Haskell (``forkerReadTables`` → ``forker_read_tables``). Everything in the
+LedgerDB is **synchronous and thread-safe** (decision C2, 2026-12-22): async
+callers (LocalStateQuery, the mempool) cross into it with one
+``asyncio.to_thread`` per query or transaction. Haskell's effect types map to
+Python as follows:
 
-- ``STM m a`` that only reads (``getVolatileTip``): a plain method returning a
-  consistent snapshot. It never blocks.
-- ``m a`` (``openForkerAtTarget``): an ``async`` method.
-- ``STM m (m ())`` (``forkerCommit``): a plain method that commits atomically
-  and returns the cleanup coroutine function.
+- ``STM m a`` that only reads (``getVolatileTip``): a plain method that takes
+  no lock and reads one published immutable value. It never blocks.
+- ``m a`` (``openForkerAtTarget``): a plain method. It may block on a lock or
+  do I/O, and it is safe to call from any thread.
+- ``STM m (m ())`` (``forkerCommit``): ``forker_commit(txn)`` stages its
+  changes in the caller's :class:`PublishTxn` and returns a synchronous
+  cleanup that the caller runs only if the transaction committed.
 - Tracers (``TraceValidateEvent blk -> m ()``): a synchronous callable.
+- Continuation brackets (``withTipForker``): a ``contextlib`` context manager.
 
 The ledger state type is a parameter ``L``, as Haskell's ``l`` (the node uses
 ``ExtLedgerState``). A Haskell ``l blk DiffMK`` (a state with table diffs) is
 passed as the pair ``(state, diffs)``; ``LedgerTables blk KeysMK`` is an
-``AbstractSet[TxIn]`` and ``LedgerTables blk ValuesMK`` a ``Mapping[TxIn, TxOut]``.
+``Collection[TxIn]`` and ``LedgerTables blk ValuesMK`` a ``Mapping[TxIn, TxOut]``.
 ``Blk`` and ``Hdr`` stand for ``blk`` and ``Header blk``.
 
 Contract module: imports only the standard library and other contract modules.
-Implementations: 6.3 (V2 ``LedgerSeq``, forkers, in-memory tables), 6.4
-(snapshots, ``initialize``, replay).
+Implementations: 6.3 (:mod:`vibe.cardano.storage.ledger_db.v2`: ``LedgerSeq``,
+forkers, the in-memory reference backend; :mod:`~vibe.cardano.storage.ledger_db.forker`:
+``validate``), 6.4 (snapshots, ``initialize``, replay).
 """
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from contextlib import asynccontextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol
 
 from vibe.cardano.consensus.block.real_point import RealPoint
+from vibe.cardano.network.block import PointOrOrigin
 
 __haskell_api__ = "Ouroboros.Consensus.Storage.LedgerDB.API"
 
@@ -45,7 +53,7 @@ __haskell_api__ = "Ouroboros.Consensus.Storage.LedgerDB.API"
 # contract PRs had not merged when this contract was written, so the names are
 # typing.Any placeholders; when an owner merges, its line becomes an import
 # from the owner's module. They are not part of this module's API (__all__).
-type Point = Any  # vibe.cardano.network.block.Point (m7.7.0)
+type Point = PointOrOrigin  # Haskell ``Point blk`` (genesis included), m7.7.0
 type HeaderStateHistory = Any  # vibe.cardano.consensus.header_validation (m7.3.0a)
 type ExtValidationError = Any  # vibe.cardano.consensus.ledger.extended (m7.3.0b)
 type LedgerState = Any  # LedgerState blk EmptyMK, HFC ledger state (m7.3.0b)
@@ -89,6 +97,7 @@ __all__ = [
     "PointTooOld",
     "PreviousQueryWasFinal",
     "PreviousQueryWasUpTo",
+    "PublishTxn",
     "RangeQuery",
     "RangeQueryPrevious",
     "ReadMetadataError",
@@ -340,11 +349,55 @@ class StartedPushingBlockToTheLedgerDb:
 type TraceValidateEvent = StartedPushingBlockToTheLedgerDb
 """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.TraceValidateEvent`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:567-578)."""
 
-type ResolveBlock[Blk] = Callable[[RealPoint], Awaitable[Blk]]
+type ResolveBlock[Blk] = Callable[[RealPoint], Blk]
 """Read a block the LedgerDB knows exists. Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.ResolveBlock`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:510)."""
 
-type SuccessForkerAction[L] = Callable[[Forker[L]], Awaitable[None]]
+type SuccessForkerAction[L] = Callable[[Forker[L]], None]
 """Continuation run inside the forker bracket when a fork validated. Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.SuccessForkerAction`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:528-530)."""
+
+
+# --- Publication ---------------------------------------------------------------------
+
+
+class PublishTxn[S](Protocol):
+    """The caller's publish transaction, which ``forker_commit`` stages its changes in.
+
+    Python form of the single STM transaction that switches the LedgerDB's
+    ``LedgerSeq`` (``stateTVar (foeSwitchVar env)`` in ``implForkerCommit``):
+    one lock plus one reference swap when the transaction ends. ChainSel's
+    transaction also switches the chain, the tentative header and the
+    followers; until the ChainDB owns it, the LedgerDB uses its own. Nothing
+    staged is visible before the swap, and an exception inside the
+    transaction discards everything staged, as an aborted STM transaction
+    does. It has no retry.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Forker.implForkerCommit`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Forker.hs:127-172).
+    """
+
+    @property
+    def ledger_seq(self) -> S:
+        """The ``LedgerSeq`` as staged so far in this transaction.
+
+        Haskell: ``Control.Concurrent.Class.MonadSTM.stateTVar`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Forker.hs:139-142), the read half.
+        """
+        ...
+
+    def set_ledger_seq(self, new: S) -> None:
+        """Stage ``new`` as the ``LedgerSeq`` to publish.
+
+        Haskell: ``Control.Concurrent.Class.MonadSTM.stateTVar`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Forker.hs:139-154), the write half.
+        """
+        ...
+
+    def on_commit(self, action: Callable[[], None]) -> None:
+        """Run ``action`` after the swap succeeded, still inside the transaction.
+
+        The forker's own changes (``foeWasCommitted``, its emptied private
+        sequence) are staged this way, so they take effect only if the swap does.
+
+        Haskell: ``Control.Concurrent.Class.MonadSTM.writeTVar`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Forker.hs:155-158).
+        """
+        ...
 
 
 # --- Forkers -----------------------------------------------------------------------
@@ -356,21 +409,21 @@ class ReadOnlyForker[L](Protocol):
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.ReadOnlyForker`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:238-250).
     """
 
-    async def roforker_close(self) -> None:
+    def roforker_close(self) -> None:
         """Close the forker (idempotent).
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.roforkerClose`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:239-240).
         """
         ...
 
-    async def roforker_read_tables(self, keys: AbstractSet[TxIn]) -> Mapping[TxIn, TxOut]:
+    def roforker_read_tables(self, keys: Collection[TxIn]) -> Mapping[TxIn, TxOut]:
         """Read the values of ``keys`` at this forker's state.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.roforkerReadTables`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:241-242).
         """
         ...
 
-    async def roforker_range_read_tables(
+    def roforker_range_read_tables(
         self, prev: RangeQueryPrevious
     ) -> tuple[Mapping[TxIn, TxOut], TxIn | None]:
         """Read the next batch of values after ``prev`` and the largest key read.
@@ -386,7 +439,7 @@ class ReadOnlyForker[L](Protocol):
         """
         ...
 
-    async def roforker_read_statistics(self) -> Statistics:
+    def roforker_read_statistics(self) -> Statistics:
         """Statistics about this forker's tables.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.roforkerReadStatistics`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:248-249).
@@ -402,21 +455,25 @@ class Forker[L](Protocol):
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.Forker`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:84-135).
     """
 
-    async def forker_close(self) -> None:
-        """Close the forker (idempotent); every other call on it then fails.
+    def forker_close(self) -> None:
+        """Close the forker and every handle it owns.
+
+        After a commit it owns only its first duplicate. V2 does not check
+        later calls on a closed forker (the ``ClosedForkError`` mentioned in
+        the Haskell comment is not raised by this pin).
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.forkerClose`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:85-95).
         """
         ...
 
-    async def forker_read_tables(self, keys: AbstractSet[TxIn]) -> Mapping[TxIn, TxOut]:
+    def forker_read_tables(self, keys: Collection[TxIn]) -> Mapping[TxIn, TxOut]:
         """Read the values of ``keys`` at the forker's tip.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.forkerReadTables`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:98-99).
         """
         ...
 
-    async def forker_range_read_tables(
+    def forker_range_read_tables(
         self, prev: RangeQueryPrevious
     ) -> tuple[Mapping[TxIn, TxOut], TxIn | None]:
         """Read the next batch of values after ``prev``; ``None`` key means the end.
@@ -432,24 +489,26 @@ class Forker[L](Protocol):
         """
         ...
 
-    async def forker_read_statistics(self) -> Statistics:
+    def forker_read_statistics(self) -> Statistics:
         """Statistics about the forker's tables.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.forkerReadStatistics`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:120-123).
         """
         ...
 
-    async def forker_push(self, state: L, diffs: Diff) -> None:
+    def forker_push(self, state: L, diffs: Diff) -> None:
         """Push a new state (``l blk DiffMK`` = ``state`` plus ``diffs``) onto the fork.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.forkerPush`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:126-128).
         """
         ...
 
-    def forker_commit(self) -> Callable[[], Awaitable[None]]:
-        """Atomically make the fork the LedgerDB's current version.
+    def forker_commit(self, txn: PublishTxn[Any]) -> Callable[[], None]:
+        """Make the fork the LedgerDB's current version, inside the caller's ``txn``.
 
-        Returns the cleanup action that releases the orphaned resources.
+        The changes are staged in ``txn`` and published when it commits. Returns
+        the cleanup that closes the orphaned handles; the caller runs it after
+        the transaction committed and after releasing its own locks.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.forkerCommit`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:129-134).
         """
@@ -467,22 +526,22 @@ class _ReadOnlyView[L]:
     def __init__(self, forker: Forker[L]) -> None:
         self._forker = forker
 
-    async def roforker_close(self) -> None:
-        await self._forker.forker_close()
+    def roforker_close(self) -> None:
+        self._forker.forker_close()
 
-    async def roforker_read_tables(self, keys: AbstractSet[TxIn]) -> Mapping[TxIn, TxOut]:
-        return await self._forker.forker_read_tables(keys)
+    def roforker_read_tables(self, keys: Collection[TxIn]) -> Mapping[TxIn, TxOut]:
+        return self._forker.forker_read_tables(keys)
 
-    async def roforker_range_read_tables(
+    def roforker_range_read_tables(
         self, prev: RangeQueryPrevious
     ) -> tuple[Mapping[TxIn, TxOut], TxIn | None]:
-        return await self._forker.forker_range_read_tables(prev)
+        return self._forker.forker_range_read_tables(prev)
 
     def roforker_get_ledger_state(self) -> L:
         return self._forker.forker_get_ledger_state()
 
-    async def roforker_read_statistics(self) -> Statistics:
-        return await self._forker.forker_read_statistics()
+    def roforker_read_statistics(self) -> Statistics:
+        return self._forker.forker_read_statistics()
 
 
 def read_only_forker[L](forker: Forker[L]) -> ReadOnlyForker[L]:
@@ -498,7 +557,7 @@ def forker_current_point[L](forker: Forker[L]) -> Point:
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.forkerCurrentPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:194-202).
     """
-    raise NotImplementedError("needs GetTip on ExtLedgerState (m7.3.0b; plan module 6.3)")
+    raise NotImplementedError("needs GetTip on ExtLedgerState (m7.3.13-hfc-apply-ext-ledger)")
 
 
 def ledger_state_read_only_forker(frk: ReadOnlyForker[Any]) -> ReadOnlyForker[LedgerState]:
@@ -506,7 +565,9 @@ def ledger_state_read_only_forker(frk: ReadOnlyForker[Any]) -> ReadOnlyForker[Le
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.ledgerStateReadOnlyForker`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:204-221).
     """
-    raise NotImplementedError("needs the m7.3.0b ExtLedgerState contract (plan module 6.3)")
+    raise NotImplementedError(
+        "needs ExtLedgerState tables projection (m7.3.13-hfc-apply-ext-ledger)"
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -520,9 +581,7 @@ class ValidateArgs[L, Blk, Hdr]:
     validate_config: Any
     add_prev_applied: Callable[[Sequence[RealPoint]], None]
     prev_applied: Callable[[], AbstractSet[RealPoint]]
-    with_forker_at_from_tip: Callable[
-        [int, Callable[[Forker[L]], Awaitable[Any]]], Awaitable[Any | GetForkerError]
-    ]
+    with_forker_at_from_tip: Callable[[int, Callable[[Forker[L]], Any]], Any | GetForkerError]
     on_success: SuccessForkerAction[L]
     trace: Callable[[TraceValidateEvent], None]
     block_cache: Mapping[bytes, Blk]
@@ -530,12 +589,18 @@ class ValidateArgs[L, Blk, Hdr]:
     hdrs: Sequence[Hdr]
 
 
-async def validate[L](evs: ComputeLedgerEvents, args: ValidateArgs[L, Any, Any]) -> ValidateResult:
+def validate[L](evs: ComputeLedgerEvents, args: ValidateArgs[L, Any, Any]) -> ValidateResult:
     """Roll back, then push the blocks of ``args.hdrs``, reapplying previously applied ones.
+
+    ``args.validate_config`` is the ledger configuration; it also carries the
+    ``ApplyBlock``/``GetTip`` operations (the Haskell type-class dictionary,
+    :class:`vibe.cardano.storage.ledger_db.forker.ApplyBlock`).
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Forker.validate`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs:299-366).
     """
-    raise NotImplementedError("plan module 6.3 (m7.6.3-ledgerdb-v2-core)")
+    from vibe.cardano.storage.ledger_db.forker import validate as _validate
+
+    return _validate(evs, args)
 
 
 # --- Table handles and state references (V2) -------------------------------------
@@ -547,14 +612,14 @@ class LedgerTablesHandle[L](Protocol):
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq.LedgerTablesHandle`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:88-137).
     """
 
-    async def close(self) -> None:
+    def close(self) -> None:
         """Close the handle.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq.close`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:89-90).
         """
         ...
 
-    async def duplicate_with_diffs(
+    def duplicate_with_diffs(
         self, state_before: L, state_after: L, diffs: Diff
     ) -> LedgerTablesHandle[L]:
         """Duplicate the handle and apply the diffs of one block to the copy.
@@ -565,37 +630,40 @@ class LedgerTablesHandle[L](Protocol):
         """
         ...
 
-    async def duplicate(self) -> LedgerTablesHandle[L]:
+    def duplicate(self) -> LedgerTablesHandle[L]:
         """Duplicate the handle (read-only forkers, first chain-selection handle).
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq.duplicate`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:103-106).
         """
         ...
 
-    async def read(self, state: L, keys: AbstractSet[TxIn]) -> Mapping[TxIn, TxOut]:
-        """Read the values of ``keys``, decoded for ``state``'s era.
+    def read(self, state: L, keys: Collection[TxIn]) -> Mapping[TxIn, TxOut]:
+        """Read the values of ``keys``, decoded for ``state``'s era; absent keys are omitted.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq.read`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:107-109).
         """
         ...
 
-    async def read_range(
+    def read_range(
         self, state: L, start: TxIn | None, count: int
     ) -> tuple[Mapping[TxIn, TxOut], TxIn | None]:
-        """Read ``count`` values after ``start`` and the last key read.
+        """Read at most ``count`` values strictly after ``start``.
+
+        Returns them with the largest key returned, which is ``None`` if and
+        only if nothing was returned (the end of the tables).
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq.readRange`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:110-125).
         """
         ...
 
-    async def read_all(self, state: L) -> Mapping[TxIn, TxOut]:
-        """Read every value (snapshot conversion only, never consensus).
+    def read_all(self, state: L) -> Iterator[tuple[TxIn, TxOut]]:
+        """Iterate over every entry, in batches (tools and snapshots only, never consensus).
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq.readAll`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:126-129).
         """
         ...
 
-    async def take_handle_snapshot(self, state: L, name: str) -> int | None:
+    def take_handle_snapshot(self, state: L, name: str) -> int | None:
         """Write the tables of snapshot ``name``; return its CRC32 if the backend has one.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq.takeHandleSnapshot`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:130-134).
@@ -770,14 +838,14 @@ class LedgerDB[L, Blk, Hdr](Protocol):
         """
         ...
 
-    async def open_forker_at_target(self, target: Target) -> Forker[L] | GetForkerError:
+    def open_forker_at_target(self, target: Target) -> Forker[L] | GetForkerError:
         """Open a forker at ``target``; the caller must close it.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.openForkerAtTarget`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:302-310).
         """
         ...
 
-    async def validate_fork(
+    def validate_fork(
         self,
         trace: Callable[[TraceValidateEvent], None],
         block_cache: Mapping[bytes, Blk],
@@ -801,14 +869,14 @@ class LedgerDB[L, Blk, Hdr](Protocol):
         """
         ...
 
-    async def garbage_collect(self, slot: int) -> None:
+    def garbage_collect(self, slot: int) -> None:
         """Drop states and previously-applied points older than ``slot``.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.garbageCollect`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:325-333).
         """
         ...
 
-    async def try_take_snapshot(self) -> None:
+    def try_take_snapshot(self) -> None:
         """Enqueue a snapshot request if the snapshot policy says so; never writes.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.tryTakeSnapshot`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:334-342).
@@ -825,7 +893,7 @@ class LedgerDB[L, Blk, Hdr](Protocol):
         """
         ...
 
-    async def close_db(self) -> None:
+    def close_db(self) -> None:
         """Close the LedgerDB (idempotent; shutdown only).
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.closeDB`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:347-352).
@@ -838,7 +906,7 @@ def current_point(ldb: LedgerDB[Any, Any, Any]) -> Point:
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.currentPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:360-364).
     """
-    raise NotImplementedError("needs GetTip on ExtLedgerState (m7.3.0b; plan module 6.3)")
+    raise NotImplementedError("needs GetTip on ExtLedgerState (m7.3.13-hfc-apply-ext-ledger)")
 
 
 class WhereToTakeSnapshot(Enum):
@@ -856,37 +924,37 @@ class TestInternals[L, Blk](Protocol):
 
     __test__ = False  # not a pytest test class
 
-    async def wipe_ledger_db(self) -> None:
+    def wipe_ledger_db(self) -> None:
         """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.wipeLedgerDB`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:369)."""
         ...
 
-    async def take_snapshot_now(self, where: WhereToTakeSnapshot, suffix: str | None) -> None:
+    def take_snapshot_now(self, where: WhereToTakeSnapshot, suffix: str | None) -> None:
         """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.takeSnapshotNOW`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:370)."""
         ...
 
-    async def push(self, state: L, diffs: Diff) -> None:
+    def push(self, state: L, diffs: Diff) -> None:
         """Push a state and prune to the immutable tip; previously-applied set unchanged.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.push`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:371-374).
         """
         ...
 
-    async def reapply_then_push_now(self, blk: Blk) -> None:
+    def reapply_then_push_now(self, blk: Blk) -> None:
         """Reapply ``blk`` to the tip and prune to the immutable tip.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.reapplyThenPushNOW`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:375-379).
         """
         ...
 
-    async def truncate_snapshots(self) -> None:
+    def truncate_snapshots(self) -> None:
         """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.truncateSnapshots`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:380)."""
         ...
 
-    async def close_ledger_db(self) -> None:
+    def close_ledger_db(self) -> None:
         """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.closeLedgerDB`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:381)."""
         ...
 
-    async def get_num_ledger_tables_handles(self) -> int:
+    def get_num_ledger_tables_handles(self) -> int:
         """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.getNumLedgerTablesHandles`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:382-383)."""
         ...
 
@@ -925,38 +993,38 @@ class LedgerDbClosedDBError(LedgerDbError):
     """
 
 
-@asynccontextmanager
-async def with_tip_forker[L](ldb: LedgerDB[L, Any, Any]) -> AsyncIterator[Forker[L]]:
+@contextmanager
+def with_tip_forker[L](ldb: LedgerDB[L, Any, Any]) -> Iterator[Forker[L]]:
     """Run with a forker at the volatile tip, closing it afterwards.
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.withTipForker`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:437-450).
     """
-    frk = await ldb.open_forker_at_target(VolatileTip())
+    frk = ldb.open_forker_at_target(VolatileTip())
     if isinstance(frk, (PointNotOnChain, PointTooOld)):
         raise AssertionError("Unreachable, volatile tip MUST be in the LedgerDB")
     try:
         yield frk
     finally:
-        await frk.forker_close()
+        frk.forker_close()
 
 
-async def get_tip_statistics(ldb: LedgerDB[Any, Any, Any]) -> Statistics:
+def get_tip_statistics(ldb: LedgerDB[Any, Any, Any]) -> Statistics:
     """Statistics of the tables at the volatile tip.
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.getTipStatistics`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:453-457).
     """
-    async with with_tip_forker(ldb) as frk:
-        return await frk.forker_read_statistics()
+    with with_tip_forker(ldb) as frk:
+        return frk.forker_read_statistics()
 
 
-async def open_read_only_forker[L](
+def open_read_only_forker[L](
     ldb: LedgerDB[L, Any, Any], target: Target
 ) -> ReadOnlyForker[L] | GetForkerError:
     """Open a read-only forker at ``target``.
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.openReadOnlyForker`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:459-464).
     """
-    frk = await ldb.open_forker_at_target(target)
+    frk = ldb.open_forker_at_target(target)
     if isinstance(frk, (PointNotOnChain, PointTooOld)):
         return frk
     return read_only_forker(frk)
@@ -1006,23 +1074,21 @@ class InitDB[DB, Blk](Protocol):
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.InitDB`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:494-508).
     """
 
-    async def init_from_genesis(self) -> DB:
+    def init_from_genesis(self) -> DB:
         """Create the database from the genesis ledger state.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.initFromGenesis`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:495-496).
         """
         ...
 
-    async def init_from_snapshot(
-        self, snapshot: DiskSnapshot
-    ) -> SnapshotFailure | tuple[DB, RealPoint]:
+    def init_from_snapshot(self, snapshot: DiskSnapshot) -> SnapshotFailure | tuple[DB, RealPoint]:
         """Create the database from ``snapshot``; return it with the snapshot's tip.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.initFromSnapshot`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:497-498).
         """
         ...
 
-    async def init_reapply_block(self, cfg: LedgerDbCfg, blk: Blk, db: DB) -> DB:
+    def init_reapply_block(self, cfg: LedgerDbCfg, blk: Blk, db: DB) -> DB:
         """Reapply an ImmutableDB block during replay, keeping no volatile states.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.initReapplyBlock`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:499-501).
@@ -1036,9 +1102,7 @@ class InitDB[DB, Blk](Protocol):
         """
         ...
 
-    async def mk_ledger_db(
-        self, db: DB
-    ) -> tuple[LedgerDB[Any, Blk, Any], TestInternals[Any, Blk]]:
+    def mk_ledger_db(self, db: DB) -> tuple[LedgerDB[Any, Blk, Any], TestInternals[Any, Blk]]:
         """Build the LedgerDB from the initialised database.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.mkLedgerDb`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:504-507).
@@ -1046,7 +1110,7 @@ class InitDB[DB, Blk](Protocol):
         ...
 
 
-async def initialize[DB, Blk](
+def initialize[DB, Blk](
     replay_tracer: Callable[[Any], None],
     snap_tracer: Callable[[Any], None],
     cfg: LedgerDbCfg,

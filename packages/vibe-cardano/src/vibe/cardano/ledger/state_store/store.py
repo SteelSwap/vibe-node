@@ -1549,6 +1549,7 @@ class StateStore:
         label: bytes | None = None,
         complete_sets: bool = True,
         groups: Iterable[int] | None = None,
+        in_txn: Callable[[sqlite3.Connection], None] | None = None,
     ) -> None:
         """Write the given versions to SQLite in one transaction and make them the anchors.
 
@@ -1559,7 +1560,13 @@ class StateStore:
         retired pool). ``label`` tags the new anchor. ``groups``: the frozen table groups
         the new anchor refers to (its stake snapshots and DRep pulser tables; ``None``
         keeps the recorded ones). In the same transaction every registered group that
-        neither the anchor nor a live handle refers to is dropped.
+        neither the anchor nor a live handle refers to is dropped. ``in_txn`` (the sqlite
+        UTxO backend, M7.6.3a) is called once with the writer connection, after the maps
+        and sets and immediately before the label, so its writes commit or roll back with
+        them; an exception from it rolls the whole flush back. The callback runs under the
+        store lock, inside the commit transaction (before the anchor groups are recorded and
+        the unreferenced groups collected and reaped), and must not open other connections
+        or write ``meta``'s ``groups`` row (``groups`` does).
 
         Design provenance: the removed V1's ``flushLedgerDB`` = ``splitForFlushing`` +
         ``bsWrite`` (see ``changelog``). V2, the pinned flavour, has no flush; a version a
@@ -1591,6 +1598,8 @@ class StateStore:
                         for o in gone:
                             done.append((None, None, table.name, o, True, ()))
                         self._owners[table.name] = set(owners)
+                if in_txn is not None:
+                    in_txn(self._db)
                 if label is not None:
                     self._set_label(label)
                 if groups is not None:
