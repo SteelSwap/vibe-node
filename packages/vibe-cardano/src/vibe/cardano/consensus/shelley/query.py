@@ -43,12 +43,10 @@ on it: ``getConwayEraGovDict`` is ``Just`` for Conway and Dijkstra and
 ``Nothing`` before (Shelley/Eras.hs:176-225).
 
 Argument leaves: credentials go through the ledger-state codec's
-``dec_credential``/``enc_credential``/``cred_ord`` (the interim credential
-codec until m7.1.4's ``decode_credential`` lands); ``TxIn`` and ``Addr`` go
-through m7.1.4's ``decode_tx_in``, ``from_cbor_both_addr`` and
-``serialise_addr``, which are still stubs on ``main``, so tags 6 and 15 raise
-their ``NotImplementedError`` once an element is read. Pool key hashes are
-held as their 28 bytes.
+``dec_credential``/``enc_credential``/``cred_ord``, which call m7.1.4's
+``decode_credential``; ``TxIn`` and ``Addr`` go through m7.1.4's
+``decode_tx_in``, ``from_cbor_both_addr`` and ``serialise_addr``. Pool key
+hashes are held as their 28 bytes.
 """
 
 from __future__ import annotations
@@ -87,7 +85,7 @@ from vibe.cardano.ledger.core.credential import (
     StakeRefPtr,
 )
 from vibe.cardano.ledger.core.state_codec import cred_ord, dec_credential, enc_credential
-from vibe.cardano.ledger.core.tx_in import TxIn, decode_tx_in
+from vibe.cardano.ledger.core.tx_in import TxIn, decode_tx_in, tx_in_id_bytes
 
 __all__ = [
     "DebugChainDepState",
@@ -768,7 +766,7 @@ def _enc_addr_set(e: Encoder, era: CardanoEra, addrs: frozenset[Addr]) -> None:
 def _enc_tx_in(e: Encoder, txin: TxIn) -> None:
     """``EncCBOR TxIn``: ``[txid, ix]``, the ``TxIx`` a ``Word16`` (TxIn.hs:124-128)."""
     e.encode_list_len(2)
-    e.encode_bytes(bytes(txin.tx_id))
+    e.encode_bytes(tx_in_id_bytes(txin))
     e.encode_word16(txin.index)
 
 

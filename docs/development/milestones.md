@@ -313,6 +313,14 @@ From the kickoff (#155) to #219 (00:41 UTC on 2026-12-23), 60 PRs merged. Follow
 
 **Validation is not on yet.** Until checkpoint C2 the node never rejects a block, header or transaction on ledger or header grounds; the merged modules are libraries and storage under the old live path.
 
+The tables below are generated at build time from `docs/status/` (one file per merged module).
+
+<!-- m7:summary-table -->
+
+??? note "Every M7 module (generated)"
+
+    <!-- m7:modules-table -->
+
 ### Split parts and held work (2026-12-24)
 
 Since 2026-12-24 a module may be split into parts (`a`, `b`, ...), each with its own Plane card and each checked against Haskell on its own; the module is done only when every part is ([rework plan](rework-plan.md), rule 4). Parts get no `registry.toml` row and no status file, so the generated tables below do not show them. This list does. States are Plane's on 2026-12-24.
@@ -383,14 +391,6 @@ Since 2026-12-24 a module may be split into parts (`a`, `b`, ...), each with its
 - **Backlog and blocked cards.** VNODE-683 (3.9b, blocked on ops data and 3.11b), VNODE-684 (3.17b, after 3.14 and 3.16), VNODE-644 (NET-15a), VNODE-662 (4.16b), VNODE-685 (NaN `Term` keys, low), VNODE-661 (an `n2c-query` decode kind for the oracle, low), VNODE-639 (KES agent and mlocked KES memory, NEW, low), VNODE-595 (native CEK plan, B6, low) and VNODE-620 (the plutus-oracle sidecar in the toolbox, low).
 - **Untriaged Phase 1 gaps.** The numbered critical gaps at the top of the per-subsystem gap pages that still say `Our status: TODO` (25 serialization, 70 consensus, 24 Plutus in the audited lanes) have no owner card.
 
-The tables below are generated at build time from `docs/status/` (one file per merged module).
-
-<!-- m7:summary-table -->
-
-??? note "Every M7 module (generated)"
-
-    <!-- m7:modules-table -->
-
 ### Held off, with owner and tracking
 
 Everything M7 holds off is listed here, with the module and lane that owns it, its Plane work item, the gap entry or
@@ -424,13 +424,16 @@ Wave F (PR #259). Gap entries are under [Specifications → Gaps](../specs/gap-a
 | Chain-sync header validation and invalid-block checks | M7.7.13, S7 | VNODE-574 | [networking gaps](../specs/gaps/networking.md): same entry | before M7.7.12 |
 | Devnet checks: chain-sync client (m7.7.8), block-fetch drops (7.4a), tx-submission (7.6a), N2C listener (8.1b), forge block context (8.5b) | lanes S7, S8a, S8b | VNODE-496, VNODE-671, VNODE-672, VNODE-668, VNODE-579 | the gap entries above; `docs/status/m7.7.8.toml` | a devnet run under the lock |
 | LSQ tags 25, 26, 27, 31, 39 (M7.1.9 arguments) | M7.8.6c, S8a | VNODE-675 | [N2C gaps](../specs/gaps/miniprotocols_n2c.md), [N2C subsystem](subsystems/miniprotocols-n2c.md) | M7.1.9 (VNODE-514) |
-| LSQ tags 6 and 15 (`Addr`, `TxIn` elements; two strict xfails in `n2c.toml`) | M7.1.4b, S1 | VNODE-492 | [N2C subsystem](subsystems/miniprotocols-n2c.md) | m7.1.4b |
 | LSQ server over a read-only forker, and the `DebugLedgerConfig` result | M7.8.12 part b, S8a | VNODE-546 | [N2C subsystem](subsystems/miniprotocols-n2c.md#localstatequery-result-codecs-m7812a) | the ChainDB forker |
 | `Result_Byron` and the minimal `ByronGetUpdateInterfaceState` | M7.4.27, S4 (DEFER-LOW) | VNODE-584 | [N2C subsystem](subsystems/miniprotocols-n2c.md#localstatequery-result-codecs-m7812a) | Byron ledger |
 | `serialise` and sop-extras vendored read-only, so the transcribed texts are checked | M7.0.1 follow-up, S0 | VNODE-437 | [N2C gaps](../specs/gaps/miniprotocols_n2c.md): "the LocalStateQuery `result` is `any`" | can start now |
 | Mempool hard timeout judged after validation | M7.8.7, S8b (kept) | VNODE-551 | [mempool gaps](../specs/gaps/mempool.md): "the hard timeout is checked after validation" | kept by decision (2026-12-24) |
 | Mempool state and FIFO locks have an unmasked window; the forker is synchronous | M7.8.7b, S8b | VNODE-551 | [mempool gaps](../specs/gaps/mempool.md) | the node wiring |
 | Forge at a Byron tip in the forge slot (residual 2) | M7.4.27, S4 (DEFER-LOW) | VNODE-584 | [block production gaps](../specs/gaps/block_production.md) | Byron ledger |
+
+#### S1/S3/S5
+
+Wave G (PR #265). Each lane keeps a "Held for later" table on its subsystem page, with the reason, the owner card and what unblocks each item: [S1](subsystems/serialization.md#held-for-later-s1), [S3a and S3b](subsystems/consensus.md#held-for-later-s3a-and-s3b) and [S5](subsystems/plutus.md#held-for-later-s5). The part cards, the planned parts with no card, the ledger-oracle image queue, the Backlog cards and the untriaged Phase 1 gaps are in [Split parts and held work](#split-parts-and-held-work-2026-12-24) above.
 
 ---
 
