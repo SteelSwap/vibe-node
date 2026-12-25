@@ -27,8 +27,8 @@ Imports only contract modules (``CONVENTIONS.md`` §2).
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Hashable, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Callable, Hashable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -204,27 +204,38 @@ class FakeChainDB[Blk, Hdr]:
     def get_header_state_history(self) -> Any:
         return self._ledger().get_header_state_history()
 
-    async def alloc_in_registry_read_only_forker_at_point(
+    def alloc_in_registry_read_only_forker_at_point(
         self, target: Target, registry: Any
     ) -> GetForkerError | tuple[Any, ReadOnlyForker[Any]]:
-        frk = await self.open_read_only_forker_at_point(target)
-        return frk if isinstance(frk, (PointNotOnChain, PointTooOld)) else (None, frk)
+        # ChainDB.Impl.Query.getReadOnlyForkerAtPoint's registry use
+        # (Query.hs:337-345): allocate, and release the key at once on an error.
+        def free(r: Any) -> None:
+            if not isinstance(r, (PointNotOnChain, PointTooOld)):
+                r.roforker_close()
 
-    async def open_read_only_forker_at_point(
+        key, frk = registry.allocate(
+            lambda _rid: self.open_read_only_forker_at_point(target), free
+        )
+        if isinstance(frk, (PointNotOnChain, PointTooOld)):
+            registry.release(key)
+            return frk
+        return key, frk
+
+    def open_read_only_forker_at_point(
         self, target: Target
     ) -> GetForkerError | ReadOnlyForker[Any]:
-        return await open_read_only_forker(self._ledger(), target)
+        return open_read_only_forker(self._ledger(), target)
 
-    @asynccontextmanager
-    async def with_read_only_forker_at_point(
+    @contextmanager
+    def with_read_only_forker_at_point(
         self, target: Target
-    ) -> AsyncIterator[GetForkerError | ReadOnlyForker[Any]]:
-        frk = await self.open_read_only_forker_at_point(target)
+    ) -> Iterator[GetForkerError | ReadOnlyForker[Any]]:
+        frk = self.open_read_only_forker_at_point(target)
         try:
             yield frk
         finally:
             if not isinstance(frk, (PointNotOnChain, PointTooOld)):
-                await frk.roforker_close()
+                frk.roforker_close()
 
     async def get_tip_block(self) -> Blk | None:
         return self.blocks[-1] if self.blocks else None
@@ -269,8 +280,8 @@ class FakeChainDB[Blk, Hdr]:
     def get_chain_sel_starvation(self) -> Any:
         raise NotImplementedError("FakeChainDB does not model ChainSel starvation")
 
-    async def get_statistics(self) -> Statistics:
-        return await get_tip_statistics(self._ledger())
+    def get_statistics(self) -> Statistics:
+        return get_tip_statistics(self._ledger())
 
     async def wait_for_immutable_block(self, point: RealPoint) -> Any:
         raise NotImplementedError("FakeChainDB has no ImmutableDB")

@@ -275,6 +275,7 @@ closed rather than counting it as a rejection.
 | `check_is_leader` | `checkIsLeader` of `Praos StandardCrypto` on a VRF key, cold key, slot, epoch nonce and pool distribution (below) |
 | `envelope_checks` | the Praos `envelopeChecks` of a header against a `MaxMajorProtVer` and a ledger view's protocol version and size limits (below; m7.3.8b, from the e3 image) |
 | `verify_header_integrity` | the Praos `verifyHeaderIntegrity` (the header's KES signature) of a header (below; m7.3.8b, from the e3 image) |
+| `block_integrity` | `blockMatchesHeader` and `verifyBlockIntegrity` of a disk-encoded Shelley-based block (below; m7.3.8c, not built) |
 | `plutus.deserialise_script` | plutus-ledger-api 1.71.0.0 `deserialiseScript` of a script at a ledger language and protocol version (below) |
 | `plutus.mk_evaluation_context` | `V<n>.mkEvaluationContext` of a cost-model parameter list: its warnings or error (below) |
 | `plutus.evaluate_script` | `evaluateScriptRestricting` / `evaluateScriptCounting` of a script on `Data` arguments: logs, budget, `EvaluationError` (below) |
@@ -1745,6 +1746,36 @@ verdict.
 
 The requests the tests send are the ones in "Envelope oracle requests" of
 `tests/conformance/consensus/test_envelope_oracle.py`.
+
+## Block integrity endpoint (m7.3.8c)
+
+**Not built yet.** The source is `src/LedgerOracle/BlockIntegrity.hs`,
+dispatched from `Rpc.hs` (VNODE-646); its image waits in Elder's image order
+and is not pinned. Until it exists the test that needs it skips with that
+reason (`tests/conformance/consensus/test_block_integrity_oracle.py`).
+
+```json
+{"op": "block_integrity", "block": "8206…", "slots_per_kes_period": 129600}
+{"ok": true, "era": 6, "matches_header": false, "integrity": false}
+```
+
+`block` is a disk-encoded `CardanoBlock` (the `disk-block` decode kind's
+input), decoded with `decodeDisk` as the ChainDB does; `byron_epoch_slots`
+(default 21600) is only for the codec config. Decoding does not check the
+body hash, so a header paired with another body decodes and gets a verdict.
+For a Shelley-based era block:
+
+* `matches_header` is the class method `blockMatchesHeader (getHeader blk) blk`
+  of `GetHeader (ShelleyBlock proto era)`
+  (`ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Block.hs:211-223`
+  at 88ae3dbc): `SL.hashBlockBody body == pHeaderBodyHash header`;
+* `integrity` is `verifyBlockIntegrity slots_per_kes_period blk`
+  (`Shelley/Ledger/Integrity.hs:15-22`): the protocol's
+  `verifyHeaderIntegrity` (TPraos for Shelley to Alonzo, Praos for Babbage
+  and Conway), then `blockMatchesHeader`.
+
+A block that does not decode, bytes left after it, a Byron block or
+`slots_per_kes_period` 0 is an error object.
 
 ## RealPoint endpoints (VNODE-637)
 
