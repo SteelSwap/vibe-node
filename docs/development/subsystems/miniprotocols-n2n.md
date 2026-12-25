@@ -519,7 +519,8 @@ links). Nothing calls it yet. The loop that calls it every 10 ms
 |---|---|
 | `network/blockfetch_decision.py` | `fetchDecisions` and its stages (`Decision.hs:251-1186`), `FetchDecline`, `FetchDecisionPolicy`; `comparePeerGSV`, `comparePeerGSV'`, `calculatePeerFetchInFlightLimits`, `estimateResponseDeadlineProbability`, `estimateExpectedResponseDuration` (`DeltaQ.hs`); `defaultBlockFetchConfiguration` (cardano-diffusion `Configuration.hs:89-99`) |
 | `network/blockfetch_client_state.py` | the pure records of `BlockFetch.ClientState`: `PeerFetchStatus`, `IsIdle`, `PeerFetchInFlight`, `PeerFetchInFlightLimits`, `FetchRequest` |
-| `network/blockfetch/consensus_interface.py` | `readChainComparison` (`PraosChainComparison`), `readFetchModeDefault` and `mkReadFetchMode`, `LedgerStateJudgement`, `requiresBootstrapPeers` |
+| `consensus/miniprotocol/blockfetch/client_interface.py` | `readChainComparison` (`PraosChainComparison`) and `readFetchModeDefault`, from `mkBlockFetchConsensusInterface` (consensus `MiniProtocol/BlockFetch/ClientInterface.hs`) |
+| `network/blockfetch/consensus_interface.py` (a contract) | `mkReadFetchMode`, `LedgerStateJudgement`, `requiresBootstrapPeers` (cardano-diffusion api) |
 | `consensus/util/anchored_fragment.py` | `compareAnchoredFragments`, `preferAnchoredCandidate` (consensus `Util/AnchoredFragment.hs`) |
 
 ```mermaid

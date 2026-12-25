@@ -35,6 +35,11 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
+    PraosChainComparison,
+    praos_fetch_mode,
+    read_fetch_mode_default,
+)
 from vibe.cardano.consensus.protocol.abstract import (
     Comparing,
     Longer,
@@ -60,10 +65,7 @@ from vibe.cardano.network.block import NO_MAX_SLOT_NO, ORIGIN, HeaderFields, Max
 from vibe.cardano.network.blockfetch.consensus_interface import (
     GENESIS_FETCH_MODE,
     LedgerStateJudgement,
-    PraosChainComparison,
     PraosFetchMode,
-    praos_fetch_mode,
-    read_fetch_mode_default,
     requires_bootstrap_peers,
 )
 from vibe.cardano.network.blockfetch_client_state import (
