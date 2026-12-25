@@ -586,3 +586,25 @@ class CborReader:
         from vibe.cardano.binary.term import decode_term
 
         decode_term(self, build=False)
+
+    def skip_well_formed(self) -> None:
+        """Consume one well-formed data item (RFC 8949 section 3) without judging it.
+
+        For slicing out an item that another decoder then decodes in full (the
+        pycardano fork's transaction decoder, m7.1.11): unlike :meth:`skip_term` it
+        applies none of ``decodeTerm``'s rules, so it passes what the item's own
+        decoder may accept, such as plutus-core ``decodeData``'s bignum over
+        indefinite byte chunks. It is ``CBORTokenReader.skip_item``; its one stricter
+        point, ``0xf8 nn`` below 32, is refused by every ledger decoder that reads a
+        simple value (``decodeBool``, ``decodeNull``).
+
+        Raises:
+            DecoderErrorDeserialiseFailure: the item is not well-formed (at the
+                offending head) or the input ends inside it (``end of input``).
+        """
+        try:
+            self._tr.skip_item()
+        except CBORDecodeEOF:
+            self._eof()
+        except CBORDecodeError as e:
+            self._fail_at(getattr(e, "offset", self._tr.position), str(e))

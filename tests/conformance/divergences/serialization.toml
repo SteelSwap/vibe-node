@@ -380,13 +380,6 @@ raises = ["NotImplementedError"]
 note = "babbage tx.cbor (cborAnnGoldenSpec at eraProtVerLow 7): no pre-Conway tx decoder (DEFER-LOW)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/conway/impl/golden/tx.cbor]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "conway tx.cbor (cborAnnGoldenSpec at eraProtVerLow 9, Era.hs:163-168): decode_conway_tx is a stub and ConwayTx keeps no original bytes to re-encode"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/dijkstra/impl/golden/tx.cbor]"
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
@@ -571,13 +564,6 @@ owner_branch = "m7.1.13-gentx-codecs"
 raises = ["NotImplementedError"]
 note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
 
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_conway_tx_validates"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "vibe has no Conway tx codec yet (decode_conway_tx is a stub; there is no encoder); conway.cddl transaction"
-
 # --- m7.0.4b golden corpus extra roots (VNODE-447): the Alonzo test-suite blocks (eras/alonzo/test-suite/golden).
 # Each entry is one vendored golden file (case id in brackets); see
 # docs/development/test-matrix.md for the per-kind table. The owner deletes the
@@ -730,3 +716,374 @@ owner_branch = "m7.1.4d-refuse-like-haskell"
 raises = ["AssertionError"]
 match = "vibe accepts, Haskell"
 note = "1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (44*assets + 28*policies > 65535, isMultiAssetSmallEnough, Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+
+# --- m7.1.11 conway-tx (VNODE-526): the 11.2.4 oracle's tx verdicts
+# (packages/vibe-cardano/tests/ledger/golden/conway_tx.oracle.jsonl, and m7.1.6's
+# rows wrapped in a transaction) the pinned pycardano fork still gets wrong. Every one
+# is a tx validity divergence. The fork fixes are on fork main (PR #19) or the fork
+# branch m7.1.11-data-nesting-depth (3bc13de); the timelock rows are the witness-set
+# decoder's (M7.1.10). Held-off rows in docs/development/milestones.md (S1/S3/S5,
+# wave I).
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[inline datum list nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[witness datum list nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer list list nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer map list nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[inline datum constr nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[witness datum constr nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer list constr nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer map constr nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[inline datum map nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[witness datum map nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer list map nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer map map nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[inline datum constr 102 indefinite nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[witness datum constr 102 indefinite nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer list constr 102 indefinite nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer map constr 102 indefinite nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[inline datum list nested 15000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[witness datum list nested 15000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer list list nested 15000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer map list nested 15000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/data/list_nested_1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a witness datum nested 1000 deep: the pinned fork stops at cbor2's max_depth of 400. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/plutus_v1/indef_bytes]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "indefinite-length bytes where Haskell's decodeBytes takes definite ones only: the pinned fork accepts them. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/plutus_v2/indef_bytes]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "indefinite-length bytes where Haskell's decodeBytes takes definite ones only: the pinned fork accepts them. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/plutus_v3/indef_bytes]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "indefinite-length bytes where Haskell's decodeBytes takes definite ones only: the pinned fork accepts them. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/sig_hash_indef_bytes]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "indefinite-length bytes where Haskell's decodeBytes takes definite ones only: the pinned fork accepts them. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[body/datum/inline_indef_outer_bytes]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "indefinite-length bytes where Haskell's decodeBytes takes definite ones only: the pinned fork accepts them. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[body/conway/script_ref/v1_indef_bytes]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "indefinite-length bytes where Haskell's decodeBytes takes definite ones only: the pinned fork accepts them. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/mof_int_max_plus_1]"
+finding = "LTX-3"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a native script whose RequireMOf count is not an Int or whose slot is not a Word64: Haskell's Timelock decoder refuses (expected int / expected word); the fork's NativeScript accepts it, in a witness set, auxiliary data or a reference script. vibe's dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane fixes NativeScript"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/mof_int_min_minus_1]"
+finding = "LTX-3"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a native script whose RequireMOf count is not an Int or whose slot is not a Word64: Haskell's Timelock decoder refuses (expected int / expected word); the fork's NativeScript accepts it, in a witness set, auxiliary data or a reference script. vibe's dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane fixes NativeScript"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/mof_bignum]"
+finding = "LTX-3"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a native script whose RequireMOf count is not an Int or whose slot is not a Word64: Haskell's Timelock decoder refuses (expected int / expected word); the fork's NativeScript accepts it, in a witness set, auxiliary data or a reference script. vibe's dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane fixes NativeScript"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/start_word64_bignum]"
+finding = "LTX-3"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a native script whose RequireMOf count is not an Int or whose slot is not a Word64: Haskell's Timelock decoder refuses (expected int / expected word); the fork's NativeScript accepts it, in a witness set, auxiliary data or a reference script. vibe's dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane fixes NativeScript"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/start_negative]"
+finding = "LTX-3"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a native script whose RequireMOf count is not an Int or whose slot is not a Word64: Haskell's Timelock decoder refuses (expected int / expected word); the fork's NativeScript accepts it, in a witness set, auxiliary data or a reference script. vibe's dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane fixes NativeScript"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/nested_2000]"
+finding = "LTX-3"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep: Haskell accepts; the fork's NativeScript.from_primitive recurses past Python's limit (cbor2's depth bound is lifted on fork branch m7.1.11-data-nesting-depth). vibe's iterative dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane makes NativeScript iterative"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 28 (shareable) around the inputs]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 28: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 28 (shared values) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 28 (shareable) around the fee]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 28: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 28 (shared values) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 28 (shareable) around the witnesses]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 28: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 28 (shared values) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 28 (shareable) around the aux data]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 28: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 28 (shared values) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 256 (stringref namespace) around the inputs]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 256: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 256 (string references) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 256 (stringref namespace) around the fee]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 256: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 256 (string references) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 256 (stringref namespace) around the witnesses]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 256: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 256 (string references) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 256 (stringref namespace) around the aux data]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 256: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 256 (string references) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 55799 (self-describe) around the inputs]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 55799: Haskell refuses it (no ledger decoder skips a tag); the pinned fork drops the tag. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 55799 (self-describe) around the fee]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 55799: Haskell refuses it (no ledger decoder skips a tag); the pinned fork drops the tag. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 55799 (self-describe) around the witnesses]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 55799: Haskell refuses it (no ledger decoder skips a tag); the pinned fork drops the tag. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 55799 (self-describe) around the aux data]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 55799: Haskell refuses it (no ledger decoder skips a tag); the pinned fork drops the tag. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"

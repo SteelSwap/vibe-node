@@ -28,8 +28,8 @@ Evidence:
 
 The body's own guards (a supplied field 4/19/20 must be non-empty, the certificate
 and proposal ``OSet`` refuses duplicates; Conway TxBody.hs:199-253) belong to the
-transaction-body decoder (m7.1.11). The test models them around vibe's element
-decoders so the whole field can be compared with Haskell.
+transaction-body decoder (m7.1.11); the test runs that decoder's field function
+(``tx_body.decode_body_field``) so the whole field is compared with Haskell.
 """
 
 from __future__ import annotations
@@ -46,10 +46,7 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary import decoder as binary_decoder
-from vibe.cardano.binary.decoder import (
-    VersionedDecoder,
-    decode_set_like_enforce_no_duplicates,
-)
+from vibe.cardano.binary.decoder import VersionedDecoder
 from vibe.cardano.binary.decoding import (
     DecoderError,
     DecoderErrorCustom,
@@ -71,6 +68,7 @@ from vibe.cardano.ledger.core.state.stake_pool import (
     StakePoolParams,
 )
 from vibe.cardano.ledger.eras.conway import era as conway_era
+from vibe.cardano.ledger.eras.conway import tx_body as conway_tx_body
 from vibe.cardano.ledger.eras.conway import tx_cert as tc
 from vibe.cardano.ledger.eras.conway.governance import _wire
 from vibe.cardano.ledger.eras.conway.governance import procedures as gp
@@ -124,12 +122,6 @@ GOLDEN_TX_COUNTS = {"txs": 1, "certs": 19, "voters": 3, "votes": 3, "proposals":
 #: Refused fork rows whose Haskell failure lies inside field 4, 19 or 20.
 REFUSED_IN_FIELDS = 291
 
-GUARDS = {
-    4: "TxBody: 'Certificates' must be non-empty when supplied",
-    19: "TxBody: 'VotingProcedures' must be non-empty when supplied",
-    20: "TxBody: 'ProposalProcedures' must be non-empty when supplied",
-}
-
 
 # --- Haskell's error texts, from vibe's typed errors --------------------------------
 
@@ -159,35 +151,11 @@ def _haskell_message(row_answer: dict) -> str:
     return _aeson.loads(quoted)  # a Haskell ``show`` of a String is a JSON string here
 
 
-# --- the field around vibe's element decoders (m7.1.11 owns the real one) -----------
+# --- the field around vibe's element decoders (m7.1.11's body decoder) --------------
 
-
-def _oset(d: VersionedDecoder, element: Callable[[Any], Any], key: Callable[[Any], Any]) -> list:
-    """``decodeOSet`` (cardano-data Data/OSet/Strict.hs:109-110): ``snoc`` keeps the first."""
-
-    def finalize(items: list) -> tuple[int, list]:
-        seen: dict[Any, Any] = {}
-        for x in items:
-            seen.setdefault(key(x), x)
-        return len(seen), list(seen.values())
-
-    return decode_set_like_enforce_no_duplicates(d, element, finalize)
-
-
-def decode_field(d: VersionedDecoder, field: int) -> Any:
-    """Field 4/19/20 of a Conway body: vibe's decoder and the body's ``fieldGuarded``."""
-    if field == 4:
-        value: Any = _oset(d, tc.decode_conway_tx_cert, lambda c: c)
-    elif field == 19:
-        value = gp.decode_voting_procedures(d)
-        if not value.procedures:
-            d.fail(GUARDS[19])
-        return value
-    else:
-        value = _oset(d, gp.decode_proposal_procedure, _wire.enc_proposal_procedure)
-    if not value:
-        d.fail(GUARDS[field])
-    return value
+#: Field 4/19/20 of a Conway body: vibe's decoder under the body's ``fieldGuarded``
+#: and ``OSet`` decoding, as the transaction-body decoder runs it.
+decode_field = conway_tx_body.decode_body_field
 
 
 def vibe_answer(raw: bytes, start: int, field: int, version: int) -> tuple[bool, Any]:
