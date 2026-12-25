@@ -543,3 +543,74 @@ def test_vibe_encoding_validates(
     overrides = cardano_overrides(cddl.spec_text(spec))
     v = cddl.check(spec, data, rule, overrides)
     assert v.valid, f"{data.hex()} is not {rule}: {v.message[:1500]}"
+
+
+# ---------------------------------------------------------------------------
+# The state-directed chain-sync codec (m7.7.7b): cChainSyncCodecSerialised
+# ---------------------------------------------------------------------------
+
+
+def _chain_sync_server_cases() -> dict[str, tuple[str, Callable[[], bytes]]]:
+    """Every message of :mod:`vibe.cardano.network.chainsync_codec`, Conway golden header."""
+    from pathlib import Path
+
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.network import chainsync_protocol as csp
+    from vibe.cardano.network.chainsync_codec import codec_chain_sync_serialised
+    from vibe.cardano.serialization.cardano_block import decode_serialised_header
+    from vibe.core.protocols.agency import PeerRole
+
+    golden = (
+        Path(__file__).resolve().parents[3]
+        / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano"
+        / "CardanoNodeToNodeVersion2/SerialisedHeader_Conway"
+    )
+    codec = codec_chain_sync_serialised(PeerRole.Responder)
+
+    def hdr() -> object:
+        return decode_serialised_header(VersionedDecoder(golden.read_bytes(), MIN_VERSION))
+
+    return {
+        "request-next": ("msgRequestNext", lambda: codec.encode(csp.CsMsgRequestNext())),
+        "await-reply": ("msgAwaitReply", lambda: codec.encode(csp.CsMsgAwaitReply())),
+        "roll-forward": (
+            "msgRollForward",
+            lambda: codec.encode(csp.CsMsgRollForward(header=hdr(), tip=TIP)),
+        ),
+        "roll-backward": (
+            "msgRollBackward",
+            lambda: codec.encode(csp.CsMsgRollBackward(point=ORIGIN, tip=TIP)),
+        ),
+        "find-intersect": (
+            "msgFindIntersect",
+            lambda: codec.encode(csp.CsMsgFindIntersect(points=[POINT, ORIGIN])),
+        ),
+        "find-intersect-empty": (
+            "msgFindIntersect",
+            lambda: codec.encode(csp.CsMsgFindIntersect(points=[])),
+        ),
+        "intersect-found": (
+            "msgIntersectFound",
+            lambda: codec.encode(csp.CsMsgIntersectFound(point=POINT, tip=TIP)),
+        ),
+        "intersect-not-found-genesis": (
+            "msgIntersectNotFound",
+            lambda: codec.encode(
+                csp.CsMsgIntersectNotFound(tip=Tip(point=ORIGIN, block_number=0))
+            ),
+        ),
+        "done": ("chainSyncMsgDone", lambda: codec.encode(csp.CsMsgDone())),
+    }
+
+
+_CS_SERVER = _chain_sync_server_cases()
+
+
+@pytest.mark.parametrize(("rule", "encode"), list(_CS_SERVER.values()), ids=list(_CS_SERVER))
+def test_chain_sync_codec_encoding_validates(
+    cddl: CddlOracle, rule: str, encode: Callable[[], bytes]
+) -> None:
+    """chain-sync.cddl accepts each message the m7.7.7b codec writes (Main.hs:166-204)."""
+    data = encode()
+    v = cddl.check(CS, data, rule, cardano_overrides(cddl.spec_text(CS)))
+    assert v.valid, f"{data.hex()} is not {rule}: {v.message[:1500]}"

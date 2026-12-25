@@ -1,0 +1,18 @@
+-- Build plan of the n2n-server-traces image (n2n-server-traces/, ../README.md
+-- "N2N server traces", m7.7.7b): the ledger oracle's own project
+-- (repository, index-state, the 11.2.4 constraints and flags) and its freeze
+-- file, plus a wrapper package that compiles ouroboros-consensus 5.5.0.0's
+-- own immdb-server, db-synthesizer and db-immutaliser sources unchanged. Its
+-- Dockerfile copies this file next to the oracle's cabal.project and freeze
+-- file in /oracle, so the imports below resolve there. Every package the
+-- oracle links resolves to the same version and flags; the executables'
+-- extra libraries (optparse-applicative 0.19.0.0, with-utf8 1.1.0.0,
+-- network 3.2.9.0, cardano-config 2.2.3.0) are all in the freeze file, so no
+-- freeze exception is needed.
+--
+--   cabal build exe:immdb-server exe:db-synthesizer exe:db-immutaliser \
+--     --project-file=n2n-server-traces.project
+import: cabal.project
+import: cabal.project.freeze
+
+packages: n2n-server-traces
