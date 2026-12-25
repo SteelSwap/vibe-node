@@ -1,0 +1,125 @@
+"""LedgerDB arguments: query batch size, the volatile suffix, ``LedgerDbArgs``.
+
+Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Args``
+(vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Args.hs,
+pin ``release-ouroboros-consensus-5.5.0.0``; line numbers below refer to that file).
+
+Only the V2 backend exists in this pin (``LedgerDbBackendArgsV2``,
+``Args.hs:81-82``), so ``lgr_backend_args`` is the V2 backend's argument
+object directly (:class:`vibe.cardano.storage.ledger_db.v2.backend.BackendArgs`).
+The snapshot policy arguments and the file system are module 6.4's.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from vibe.cardano.storage.ledger_db.api import LedgerDbCfg
+
+__all__ = [
+    "DefaultQueryBatchSize",
+    "GetVolatileSuffix",
+    "LedgerDbArgs",
+    "QueryBatchSize",
+    "RequestedQueryBatchSize",
+    "default_query_batch_size",
+    "praos_get_volatile_suffix",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class DefaultQueryBatchSize:
+    """The default batch size of a forker range read (100 000 entries).
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Args.DefaultQueryBatchSize`` (Args.hs:100-107).
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class RequestedQueryBatchSize:
+    """A configured batch size, a ``Word64``.
+
+    Haskell documents ``INVARIANT: Should be at least 1`` but does not
+    enforce it: cardano-node passes the ``QueryBatchSize`` setting straight
+    through (vendor/cardano-node/cardano-node/src/Cardano/Node/Configuration/POM.hs:542,
+    CardanoConfigAdapter.hs:215), so ``0`` is accepted and every range read
+    then answers empty. Only a negative value, which a ``Word64`` cannot
+    hold, is refused.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Args.RequestedQueryBatchSize`` (Args.hs:100-107).
+    """
+
+    value: int
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.value < 2**64:
+            raise ValueError("QueryBatchSize must be a Word64")
+
+
+type QueryBatchSize = DefaultQueryBatchSize | RequestedQueryBatchSize
+"""The maximum number of entries per forker range read. Haskell: ``QueryBatchSize`` (Args.hs:100-107)."""
+
+
+def default_query_batch_size(qbs: QueryBatchSize) -> int:
+    """The batch size a ``QueryBatchSize`` stands for.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Args.defaultQueryBatchSize`` (Args.hs:109-115).
+    """
+    if isinstance(qbs, RequestedQueryBatchSize):
+        return qbs.value
+    return 100_000
+
+
+class _AnchoredSeqLike(Protocol):
+    def anchor_newest(self, n: int) -> Any: ...
+
+
+@dataclass(frozen=True, slots=True)
+class GetVolatileSuffix:
+    """How to cut the volatile suffix (and its anchor) out of the LedgerDB's states.
+
+    ``get_volatile_suffix()`` is Haskell's ``STM`` action: it returns the
+    cutting function, which is applied to a
+    :class:`~vibe.cardano.storage.ledger_db.v2.ledger_seq.LedgerSeq`.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Args.GetVolatileSuffix`` (Args.hs:123-133).
+    """
+
+    get_volatile_suffix: Callable[[], Callable[[Any], Any]]
+
+
+def praos_get_volatile_suffix(k: int) -> GetVolatileSuffix:
+    """The Praos rule: the newest ``k`` states, anchored at the state just before them.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Args.praosGetVolatileSuffix`` (Args.hs:135-140).
+    """
+    if k < 1:
+        raise ValueError("the security parameter is non-zero")
+
+    def cut(seq: _AnchoredSeqLike) -> Any:
+        return seq.anchor_newest(k)
+
+    return GetVolatileSuffix(lambda: cut)
+
+
+@dataclass(frozen=True, slots=True)
+class LedgerDbArgs:
+    """Arguments of a V2 LedgerDB.
+
+    ``lgr_genesis`` returns the genesis ledger state (without tables) and its
+    tables (Haskell's ``l blk ValuesMK`` as a pair). ``lgr_tracer`` receives
+    the forker and table-handle trace events. ``lgr_snapshot_policy_args`` and
+    ``lgr_has_fs`` are placeholders for module 6.4.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Args.LedgerDbArgs`` (Args.hs:47-61).
+    """
+
+    lgr_config: LedgerDbCfg
+    lgr_genesis: Callable[[], tuple[Any, Mapping[Any, Any]]]
+    lgr_backend_args: Any
+    lgr_tracer: Callable[[Any], None] = lambda _ev: None
+    lgr_query_batch_size: QueryBatchSize = DefaultQueryBatchSize()
+    lgr_snapshot_policy_args: Any = None
+    lgr_has_fs: Any = None

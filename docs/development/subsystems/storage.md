@@ -49,14 +49,14 @@ The pre-M7 implementations (`chaindb`, `immutable`, `volatile`, `ledger`) stay i
 
 ## Library Recommendations
 
-See **[Data Architecture](../data-architecture.md)** for the design and its rationale (technology decisions A1 to A7, 2026-12-22).
+See **[Data Architecture](../data-architecture.md)** for the design and its rationale (technology decisions A1 to A7 and the single sqlite store, 2026-12-22).
 
 | Component | Engine | Python Package |
 |-----------|--------|---------------|
-| UTxO tables (LedgerDB) | A sqlite table keyed by `TxIn` (tx id + index big-endian, Haskell's `Ord TxIn`) holding the full `TxOut` bytes, small diff dicts for the last *k* states; each forker pins its version, as V2 duplicates a `LedgerTablesHandle` (A1, revised 2026-12-22; modules 6.3 and 6.4, Arrow code deleted by 6.9) | stdlib `sqlite3` |
+| UTxO tables (LedgerDB) | V2 table handles over a sqlite table in the node's single ledger store, keyed by the 34-byte `TxIn` (tx id + index big-endian, Haskell's `Ord TxIn`) and holding the full `TxOut` bytes (MemPack); the tables at the anchor are in the store, one in-RAM diff per state for the last *k* states; each forker pins its version, as V2 duplicates a `LedgerTablesHandle`; an in-memory reference backend for tests (A1; modules 6.3 and 6.4, Arrow code deleted by 6.9) | stdlib `sqlite3` (the sqlite UTxO backend builds on PR #200's store) |
 | Volatile blocks (VolatileDB) | Haskell's `blocks-N.dat` files; no block bytes in RAM | stdlib `io` |
 | Immutable blocks (ImmutableDB) | Haskell's chunk, primary and secondary files; Mithril database opened in place; index read through `mmap` | stdlib `io` / `mmap` |
-| Ledger snapshots | Haskell's state format; each snapshot carries its own copy of the sqlite tables | stdlib `sqlite3` |
+| Ledger snapshots | Haskell's state format; each snapshot carries its own copy of the sqlite tables (module 6.4) | stdlib `io` / `sqlite3` |
 
 ## Test Strategy
 

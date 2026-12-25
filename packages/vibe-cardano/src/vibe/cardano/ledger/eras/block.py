@@ -1,0 +1,242 @@
+"""The ledger block of a Shelley-based era: ``Cardano.Ledger.Block`` and the per-era ``Block`` codecs.
+
+A ledger block is a header and a body, written as one list: ``[header,
+segment, segment, segment]`` for Shelley, Allegra and Mary (four items) and
+``[header, segment, segment, segment, segment]`` from Alonzo (five). The body
+is a "group": its segments sit inline in the block's list
+(``encCBORGroup``), see :mod:`vibe.cardano.ledger.eras.shelley.block_body`
+and :mod:`vibe.cardano.ledger.eras.alonzo.block_body`.
+
+Haskell (11.2.4 pins, under ``vendor/cardano-ledger/``):
+
+* :class:`Block`: ``data Block h era = Block {blockHeader, blockBody}``
+  (libs/cardano-ledger-core/src/Cardano/Ledger/Block.hs:51-55);
+* :func:`decode_block`: ``decodeRecordNamed "Block" (const 4)`` for
+  Shelley/Allegra/Mary (eras/shelley/impl/src/Cardano/Ledger/Shelley/Block.hs:37-45,
+  Allegra/BlockBody.hs:54-62, Mary/BlockBody.hs:54-62) and ``(const 5)``
+  from Alonzo (eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Block.hs:37-45,
+  Babbage/BlockBody.hs:48-56, Conway/BlockBody.hs:48-56): the header's
+  ``DecCBOR (Annotator h)``, then the body's; a definite list's length is
+  checked after both (``matchSize "Record Block"``);
+* :func:`encode_block`: ``encodeListLen 4|5 <> encCBOR h <> encCBORGroup txns``
+  (the same files);
+* :func:`hash_block_body`, :func:`block_body_size`: ``hashBlockBody`` and
+  ``blockBodySize`` of ``class EraBlockBody`` (libs/cardano-ledger-core/src/Cardano/Ledger/Core.hs).
+
+The header is ``ShelleyProtocolHeader proto``: TPraos ``BHeader`` (module
+1.5b) for Shelley to Alonzo and Praos ``Header`` (module 1.5) for Babbage and
+Conway (ouroboros-consensus-cardano ``Ouroboros/Consensus/Shelley/Eras.hs``,
+``Protocol/{TPraos,Praos}.hs``).
+
+**Strict codec registration (m7.1.7).** :func:`register_block_decoders`
+installs :func:`decode_block` for every Shelley-based block tag in
+:mod:`vibe.cardano.serialization.cardano_block`, where the HFC envelope runs
+it at the era's ``eraProtVerLow``. Inside a strict decode each transaction
+part goes through the era's :class:`~vibe.cardano.ledger.eras.shelley.block_body.TxPartDecoders`;
+until the era's owner registers them (:func:`register_tx_part_decoders`:
+m7.1.12b for Conway, m7.1.15 for Shelley to Babbage) the first part raises
+``NotImplementedError`` naming the owner, so the strict codec never accepts
+a transaction Haskell would reject. A body with no transactions decodes in
+full. :func:`decode_block` with the default ``RAW_TX_PARTS`` keeps parts as
+raw slices (the body hash and size need nothing else).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from vibe.cardano.binary.decoder import decode_record_named
+from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW, Decoder, Version
+from vibe.cardano.binary.encoder import Encoder
+from vibe.cardano.ledger.eras.alonzo.block_body import AlonzoBlockBody, decode_alonzo_block_body
+from vibe.cardano.ledger.eras.shelley.block_body import (
+    RAW_TX_PARTS,
+    ShelleyBlockBody,
+    TxPartDecoders,
+    decode_shelley_block_body,
+)
+
+__all__ = [
+    "SHELLEY_BASED_ERAS",
+    "Block",
+    "BlockBody",
+    "block_body_size",
+    "block_list_len",
+    "decode_block",
+    "encode_block",
+    "hash_block_body",
+    "register_block_decoders",
+    "register_tx_part_decoders",
+]
+
+BlockBody = ShelleyBlockBody | AlonzoBlockBody
+"""``BlockBody era``: ``ShelleyBlockBody`` to Mary, ``AlonzoBlockBody`` from Alonzo."""
+
+SHELLEY_BASED_ERAS: tuple[str, ...] = ("Shelley", "Allegra", "Mary", "Alonzo", "Babbage", "Conway")
+"""The eras with a ledger ``Block`` here (Dijkstra is upgrade track)."""
+
+_SHELLEY_BODY_ERAS = frozenset({"Shelley", "Allegra", "Mary"})
+_TPRAOS_ERAS = frozenset({"Shelley", "Allegra", "Mary", "Alonzo"})
+
+
+@dataclass(frozen=True, slots=True)
+class Block:
+    """``data Block h era = Block {blockHeader :: !h, blockBody :: !(BlockBody era)}``.
+
+    Attributes:
+        block_header: the protocol header, a TPraos ``BHeader`` (Shelley to
+            Alonzo) or a Praos ``Header`` (Babbage, Conway), memoized over
+            its original bytes.
+        block_body: the era's block body.
+    """
+
+    block_header: Any
+    block_body: BlockBody
+
+
+def _check_era(era: str) -> None:
+    if era not in SHELLEY_BASED_ERAS:
+        raise ValueError(f"no Shelley-based ledger block for era {era!r}")
+
+
+def block_list_len(era: str) -> int:
+    """``1 + listLen`` of the era's body: 4 to Mary, 5 from Alonzo."""
+    _check_era(era)
+    return 4 if era in _SHELLEY_BODY_ERAS else 5
+
+
+def _header_decoder(era: str) -> Callable[[Decoder], Any]:
+    if era in _TPRAOS_ERAS:
+        from vibe.cardano.protocol.tpraos.header import decode_bheader
+
+        return decode_bheader
+    from vibe.cardano.protocol.praos.header import decode_header
+
+    return decode_header
+
+
+def decode_block(d: Decoder, era: str, parts: TxPartDecoders = RAW_TX_PARTS) -> Block:
+    """The era's ledger block: ``decodeRecordNamed "Block" (const 4|5)`` over header and body.
+
+    Runs at ``d``'s current version (the caller's ``eraDecoder``); the HFC
+    envelope sets it to the era's ``eraProtVerLow``. ``parts`` decodes each
+    transaction part (raw slices by default).
+
+    Raises:
+        DecoderError: Haskell's failures, in its order: the header's, the
+            body's (see the body decoders), then ``DecoderErrorSizeMismatch
+            "Record Block"`` for a definite list of the wrong length, or
+            ``"Excess terms in array"`` for an indefinite one.
+    """
+    n = block_list_len(era)
+    header_dec = _header_decoder(era)
+    body_dec = decode_shelley_block_body if era in _SHELLEY_BODY_ERAS else decode_alonzo_block_body
+
+    def fields(d: Decoder) -> Block:
+        header = header_dec(d)
+        return Block(header, body_dec(d, parts))
+
+    return decode_record_named(d, "Block", lambda _b: n, fields)
+
+
+def encode_block(e: Encoder, blk: Block) -> None:
+    """``encodeListLen n <> encCBOR h <> encCBORGroup txns``: the header's and the body's original bytes."""
+    e.encode_list_len(1 + blk.block_body.list_len())
+    blk.block_header.enc_cbor(e)
+    blk.block_body.enc_cbor_group(e)
+
+
+def hash_block_body(body: BlockBody) -> bytes:
+    """``hashBlockBody``: ``sbbHash`` / ``abbHash``, the segments' hash."""
+    return body.hash
+
+
+def block_body_size(body: BlockBody, version: Version | None = None) -> int:
+    """``blockBodySize (ProtVer v _)``: the length of the body's segments (``v`` changes nothing)."""
+    return body.size
+
+
+# ---------------------------------------------------------------------------
+# Strict codec registration (m7.1.7's per-era registry)
+# ---------------------------------------------------------------------------
+
+#: Which module owns each era's transaction part decoders.
+_TX_PARTS_OWNER = {
+    "Shelley": "m7.1.15 pre-conway-tx-decoders",
+    "Allegra": "m7.1.15 pre-conway-tx-decoders",
+    "Mary": "m7.1.15 pre-conway-tx-decoders",
+    "Alonzo": "m7.1.15 pre-conway-tx-decoders",
+    "Babbage": "m7.1.15 pre-conway-tx-decoders",
+    "Conway": "m7.1.12b conway-tx-in-block",
+}
+
+
+def _unregistered(era: str, part: str) -> Callable[[Decoder], Any]:
+    def dec(_d: Decoder) -> Any:
+        raise NotImplementedError(
+            f"no strict {era} {part} decoder registered yet ({_TX_PARTS_OWNER[era]})"
+        )
+
+    return dec
+
+
+def _default_tx_parts(era: str) -> TxPartDecoders:
+    return TxPartDecoders(
+        _unregistered(era, "tx body"),
+        _unregistered(era, "tx witness set"),
+        _unregistered(era, "tx auxiliary data"),
+    )
+
+
+_DEFAULT_TX_PARTS: dict[str, TxPartDecoders] = {
+    e: _default_tx_parts(e) for e in SHELLEY_BASED_ERAS
+}
+_TX_PARTS: dict[str, TxPartDecoders] = dict(_DEFAULT_TX_PARTS)
+
+
+def register_tx_part_decoders(era: str, parts: TxPartDecoders) -> None:
+    """Install the era's strict transaction part decoders, once (m7.1.12b Conway, m7.1.15 the rest).
+
+    Raises:
+        ValueError: not a Shelley-based era, or already registered.
+    """
+    _check_era(era)
+    if _TX_PARTS[era] is not _DEFAULT_TX_PARTS[era]:
+        raise ValueError(f"tx part decoders for {era} are already registered")
+    _TX_PARTS[era] = parts
+
+
+def _strict_block_decoder(era: str) -> Callable[[Decoder], Block]:
+    def dec(d: Decoder) -> Block:
+        return decode_block(d, era, _TX_PARTS[era])
+
+    return dec
+
+
+def register_block_decoders() -> None:
+    """Install :func:`decode_block` as the strict block decoder of every Shelley-based tag (2 to 7).
+
+    Idempotent: a tag that already has this module's decoder is left alone.
+    Haskell: the Shelley-based ``decodeDisk`` entries of ``CardanoCodecConfig``
+    (``decodeShelleyBlock = eraDecoder @era (runAnnotator <$> decCBOR)``,
+    ouroboros-consensus-cardano Shelley/Ledger/Block.hs:320-327).
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, block_tag_of_era
+    from vibe.cardano.serialization import cardano_block as cb
+
+    for era in SHELLEY_BASED_ERAS:
+        tag = block_tag_of_era(CardanoEra[era.upper()])
+        current = cb._BLOCK_DECODERS[tag]
+        if getattr(current, "__vibe_ledger_block__", False):
+            continue
+        dec = _strict_block_decoder(era)
+        dec.__vibe_ledger_block__ = True  # type: ignore[attr-defined]
+        cb.register_block_decoder(tag, dec)
+
+
+def era_version(era: str) -> Version:
+    """The era's ``eraProtVerLow`` (``eraDecoder``'s version)."""
+    _check_era(era)
+    return ERA_PROT_VER_LOW[era]
