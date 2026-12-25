@@ -209,3 +209,26 @@ The Plutus share of the worst case now fits inside 250 ms, but the gate is set o
 ## Phase Assignment
 
 **Implementation Phase:** 5. **Rework:** S5 modules 5.0-5.10 (and 5.12 if the timing gate demands it); see the rework plan (docs/development/rework-plan.md).
+
+## Held for later (S5)
+
+Work in this lane that is known but held, as of 2026-12-24. Every row names the Plane card that owns it, or says it has none. The [M7 milestones](../milestones.md#split-parts-and-held-work-2026-12-24) list the part cards across all lanes.
+
+| Held item | Why it is held | Owner | Unblocked when |
+|---|---|---|---|
+| Budgets with negative on-chain cost-model parameters, checked through the 11.2.4 ledger oracle | Haskell's `uplc evaluate` cannot load such a model; the ledger allows them | VNODE-571 (M7.5.10), comment of 2026-12-23 | 5.10 runs the differential |
+| The Hypothesis differential of every variant-dependent builtin against the 1.71 sidecar under A-G | not committed with 5.5a | VNODE-461 (M7.5.5a) | the differential is committed |
+| pyblst built against blst 0.3.15, the version cardano-node 11.2.4 links | approved by Elder, not done | VNODE-467 (M7.5.5b), comment of 2026-12-23 | the fork pins it; 5.5b stays *merged* until then |
+| The Ed25519 builtin's verdicts against IOG's libsodium (decision B4), or routing it through M7.1.2's DSIGN | not done | VNODE-467 (M7.5.5b) | the differential or the reroute |
+| `blsDeserialize` for the cardano-base serde vectors (strict xfail) | pyblst has no uncompressed decode; no 11.2.4 builtin uses one | VNODE-467 (M7.5.5b) | pyblst or the fork gains `blst_p{1,2}_deserialize` |
+| libsecp256k1 0.3.2 in CI and the node images ([gap](../../specs/gaps/plutus.md#plutus-ci-and-the-node-images-use-the-distributions-libsecp256k1-not-the-pinned-032)) | belongs to the CI and image owners | VNODE-490 (M7.0.15) | 0.15 builds 0.3.2 |
+| The random-term differential against the 1.71 sidecar under E and G | not done | VNODE-479 (M7.5.6) | it is run; 5.6 stays *merged* until then |
+| The timing gate on the devnet host | no devnet; the benchmark is theeldermillenial/uplc#20, still open | VNODE-479 (M7.5.6); the faster CEK, M7.5.12 (VNODE-578, Backlog), only if the gate fails | a devnet run |
+| 5.9a's ledger translation half, and the fork half (theeldermillenial/uplc#19, open) | needs the M7.1.4 core types | VNODE-555 (M7.5.9a), In Progress | M7.1.4 merges |
+| 5.9b: Conway `TxInfo` and `ScriptContext` (the Conway `translations.cbor` xfail) | needs 5.9a, M7.1.11 and M7.4.3 | VNODE-564 (M7.5.9b), Todo | those merge |
+| 5.10: the ledger's `PlutusEvaluator`, the devnet `script_data_hash` check (strict xfail), the lazily rendered `PlutusFailure` text, the live battery for the printer, `collectPlutusScriptsWithContext`'s merge order, and no default `eval` | needs 5.7 and 5.9b | VNODE-571 (M7.5.10), Todo; the items are in its comments | 5.9b merges |
+| Alonzo and Babbage `TxInfo` (2 golden xfails) | DEFER-LOW: Mithril start, no genesis sync | VNODE-575 (M7.5.11), Backlog | Elder's go-ahead |
+| Builtin failure logs in `Verbose` mode ([gap](../../specs/gaps/plutus.md#plutus-builtin-failure-logs-are-not-emitted-in-verbose-mode)) | log output only; the ledger validates in `Quiet` mode | no card yet | Elder files one |
+| How the Haskell node bounds a deep `PlutusFailure` text in an N2C reply | not measured | no card yet; it belongs with M7.8.10 (VNODE-531) | it is measured |
+| The LIVE-9 golden from the preview block with the 500-deep redeemer | needs the preview block bytes | VNODE-619, Backlog | ops data |
+| The uplc fork hygiene (uplc#21, merged on the fork) | `vendor/uplc` is pinned at b683ab15, before it | VNODE-621, In Progress | the next uplc repin |
