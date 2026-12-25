@@ -135,8 +135,26 @@ def mk_shelley_block(raw: object) -> ShelleyBlock:
     whose header is the era's protocol header: a TPraos ``BHeader`` for
     Shelley to Alonzo, a Praos ``Header`` for Babbage and Conway.
 
+    Haskell's ``ShelleyBlock`` fields are strict (B:158-161), and so are
+    ``SL.Block``'s and ``AlonzoBlockBody``'s ``abbTxs``: a Haskell block value
+    exists only once the transactions' validity flags are built. For an
+    Alonzo-family body whose IsValid indices are in range but not strictly
+    ascending, ``alignedValidFlags`` throws there (``Seq.replicate`` of a
+    negative count), so no check on that block (``blockMatchesHeader``,
+    ``verifyBlockIntegrity``) ever answers. The flags are built here for the
+    same reason, so that this wrapper raises where Haskell's value is bottom.
+
     Haskell: ``mkShelleyBlock`` (B:172-180).
+
+    Raises:
+        AlignedValidFlagsError: the IsValid indices are not strictly
+            ascending (``vibe.cardano.ledger.eras.alonzo.block_body``).
     """
+    from vibe.cardano.ledger.eras.alonzo.block_body import AlonzoBlockBody, aligned_valid_flags
+
+    body = raw.block_body  # type: ignore[attr-defined]
+    if isinstance(body, AlonzoBlockBody):
+        aligned_valid_flags(len(body.abb_tx_bodies), body.abb_is_valid_indices)
     return ShelleyBlock(
         shelley_block_raw=raw,
         shelley_block_header_hash=p_header_hash(raw.block_header),  # type: ignore[attr-defined]

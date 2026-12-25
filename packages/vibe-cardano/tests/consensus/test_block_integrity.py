@@ -34,6 +34,7 @@ Evidence:
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -54,6 +55,7 @@ from vibe.cardano.consensus.shelley.block import (
 )
 from vibe.cardano.consensus.shelley.integrity import verify_block_integrity
 from vibe.cardano.ledger.eras import block as lb
+from vibe.cardano.ledger.eras.alonzo.block_body import AlignedValidFlagsError
 from vibe.cardano.protocol.praos.header import Header, mk_header
 from vibe.cardano.protocol.tpraos.header import BHeader, mk_bheader
 from vibe.cardano.serialization import cardano_block as cb
@@ -64,6 +66,7 @@ REPO = Path(__file__).resolve().parents[4]
 DISK = REPO / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano/disk"
 ALONZO_GOLDEN = REPO / "vendor/cardano-ledger/eras/alonzo/test-suite/golden"
 IMMUTABLE = Path(__file__).resolve().parents[1] / "fixtures/haskell-db/preview/immutable"
+BODY_VECTORS = Path(__file__).resolve().parents[1] / "ledger/eras/golden/block_body.oracle.jsonl"
 
 #: Preview's ``slotsPerKESPeriod`` (shelley-genesis.json).
 PREVIEW_SLOTS_PER_KES_PERIOD = 129600
@@ -232,3 +235,38 @@ def test_golden_header_with_another_golden_body_does_not_match() -> None:
     blk = _swapped(shelley, alonzo)
     assert not block_matches_header(get_header(blk), blk)
     assert not verify_block_integrity(TEST_SLOTS_PER_KES_PERIOD, blk)
+
+
+# ---------------------------------------------------------------------------
+# A body Haskell cannot build: unsorted or repeated IsValid indices
+# ---------------------------------------------------------------------------
+
+
+@needs_goldens
+def test_a_block_haskell_cannot_build_raises_instead_of_answering() -> None:
+    """The oracle's exception rows: Haskell's block value is bottom, so no check answers.
+
+    The frozen 11.2.4 verdicts (m7.1.12a, pinned image) give
+    ``replicate takes a nonnegative integer argument`` for these bodies when
+    the block is forced; ``ShelleyBlock``, ``SL.Block`` and ``abbTxs`` are
+    strict (Shelley/Ledger/Block.hs:158-161, Cardano/Ledger/Block.hs:51-54,
+    Alonzo/BlockBody/Internal.hs:80), so ``blockMatchesHeader`` and
+    ``verifyBlockIntegrity`` never see a value. The controls build and match.
+    """
+    from vibe.tools.oracle.block_body_vectors import cases
+
+    rows = {r["id"]: r for r in map(json.loads, BODY_VECTORS.read_text().splitlines())}
+    corpus = {r["id"]: r for r in cases()}
+    exceptions = [i for i, r in rows.items() if r["ok"] is None]
+    assert len(exceptions) >= 6
+    for rid in exceptions:
+        assert "replicate takes a nonnegative integer argument" in rows[rid]["exception"]
+        blk = _ledger_block(rows[rid]["era"], bytes.fromhex(corpus[rid]["cbor"]))
+        with pytest.raises(AlignedValidFlagsError):
+            mk_shelley_block(blk)
+        control = rid.rsplit("/", 1)[0] + "/control"
+        assert rows[control]["ok"] is True
+        ok = mk_shelley_block(
+            _ledger_block(rows[control]["era"], bytes.fromhex(corpus[control]["cbor"]))
+        )
+        assert block_matches_header(get_header(ok), ok)

@@ -253,7 +253,12 @@ of `verifyHeaderIntegrity`, and `verify_block_integrity`. Evidence:
   `blockMatchesHeader` compares. The Haskell verdict on them comes from the
   `block_integrity` oracle op (`infra/ledger-oracle/src/LedgerOracle/BlockIntegrity.hs`,
   `tests/conformance/consensus/test_block_integrity_oracle.py`), written but
-  not built: it skips until its image exists. Devnet verification is pending.
+  not built: it skips until its image exists. Devnet verification is pending;
+- the m7.1.12a oracle rows whose IsValid indices are unsorted or repeated:
+  Haskell throws when it forces the block (its `ShelleyBlock`, `SL.Block` and
+  `abbTxs` are strict), so `mk_shelley_block` raises `AlignedValidFlagsError`
+  there instead of letting the checks answer (gap entry in
+  `docs/specs/gaps/serialization.md`).
 
 Byron's `TipInfoIsEBB` rules are DEFER-LOW (gap entry in
 `docs/specs/gaps/consensus.md`).
