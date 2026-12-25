@@ -50,8 +50,12 @@ a head up to 2160 slots up, and is ``outside_window`` beyond. A walk that
 meets a header no follower delivered fails closed (``unknown_ancestry``).
 The walk never goes more than the window below the higher head.
 
-Start-up: each node is judged from its first reachable round (the first in
-which it has a head). Earlier rounds of its pairs are ``not_started`` and are
+Start-up: each node is judged from its first reachable round: the first in
+which it has a head, or fails with anything but a node not up yet
+(``STARTUP_KINDS``: ``unreachable``, ``timeout``, ``syncing``). A node that
+answers wrongly (``invalid_header``, ``protocol``, ``handshake``,
+``no_intersection``, ...) has been reached, so that round is judged, its
+failure. Earlier rounds of its pairs are ``not_started`` and are
 not judged, until ``--startup-timeout`` (default 120 s) has passed since the
 first round; from then on a node not yet reachable is judged, each round its
 failure. A node that is never reachable, or first reachable only after the
@@ -346,6 +350,7 @@ __all__ = [
     "RULE_STRICT",
     "RULE_WINDOW",
     "RUN_VIBE",
+    "STARTUP_KINDS",
     "SUMMARY_FORMAT",
     "VERDICT_RULES",
     "WINDOW_SLOTS",
@@ -420,6 +425,11 @@ RULE_STRICT = "strict"
 VERDICT_RULES = (RULE_WINDOW, RULE_STRICT)
 #: A node not reachable this long after the first round fails the run (window rule).
 DEFAULT_STARTUP_TIMEOUT_S = 120.0
+#: The follower failures of a node not up yet (not listening, not answering,
+#: not yet at its tip): the only failures before a node's first reachable
+#: round that the window rule's start-up does not judge. Any other failure
+#: is a node that answered wrongly, so it is its first reachable round.
+STARTUP_KINDS = ("unreachable", "timeout", "syncing")
 #: Keep-alive interval of the followers (seconds).
 DEFAULT_KEEPALIVE_S = 1.0
 #: Bounded lists in the summary (spans, trips).
@@ -1145,7 +1155,8 @@ class AncestryEvaluator(Evaluator):
         self.startup_timeout_s = startup_timeout_s
         #: The time of the first round the evaluator received (context included).
         self.first_ts: float | None = None
-        #: node -> the time of its first round with a head (its first reachable round).
+        #: node -> the time of its first reachable round: a head, or a failure
+        #: not in ``STARTUP_KINDS`` (a node that answered wrongly).
         self.first_reachable: dict[str, float] = {}
         # hash -> (slot, block, prev hash or None)
         self.headers: dict[str, tuple[int, int, str | None]] = {}
@@ -1170,7 +1181,7 @@ class AncestryEvaluator(Evaluator):
         if self.first_ts is None:
             self.first_ts = rnd.ts
         for name, s in rnd.samples.items():
-            if s.tip is not None:
+            if s.tip is not None or s.error not in STARTUP_KINDS:
                 self.first_reachable.setdefault(name, rnd.ts)
         for h, slot, block, prev in rnd.headers:
             if h in self.headers:

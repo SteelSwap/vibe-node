@@ -234,8 +234,10 @@ monitor judges each pair twice:
   agree; a side that grows further is `outside_window`, and so is genesis
   against a head more than 2160 slots up. A walk that meets a header no
   follower delivered fails closed (`unknown_ancestry`). Each node is judged
-  from its first reachable round: earlier rounds are `not_started` and not
-  judged, but a node not reachable within `--startup-timeout` (120 s) of the
+  from its first reachable round, the first in which it has a head or fails
+  with anything but not being up yet (`unreachable`, `timeout`, `syncing`):
+  a node that answers wrongly (`invalid_header`, `protocol`, ...) is judged
+  from that round. Earlier rounds are `not_started` and not judged, but a node not reachable within `--startup-timeout` (120 s) of the
   first round fails the run, and unreachability after the first reachable
   round counts as usual.
 - **The strict judgement** (`--rule strict`) is a diagnostic: exact ancestry

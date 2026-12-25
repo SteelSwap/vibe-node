@@ -837,3 +837,215 @@ def test_the_soak_report_embeds_both_verdicts_and_the_window_counts(tmp_path):
     got = memsampler._tip_agreement(path)
     assert got["verdict_rule"] == "window" and set(got["verdicts"]) == {"window", "strict"}
     assert got["window_classes"]["vibe"]["agreed"] == 6
+
+
+# ---------------------------------------------------------------------------
+# The window rule under adversarial review (m7.0.7b follow-up): each test
+# below kills a mutant of the window comparison, the ancestor search, the
+# start-up gate or the rule switch that the tests above let live.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["invalid_header", "protocol", "handshake", "no_intersection"])
+def test_a_node_that_misbehaves_before_its_first_head_is_judged_from_then(kind):
+    """Only not-yet-up failures (unreachable, timeout, syncing) are start-up; misbehaviour counts."""
+    c = blocks(10)
+    bad = NodeSample(None, kind, "the node answered, wrongly")
+    rows = [
+        {"haskell-node-1": c[i], "haskell-node-2": c[i], "vibe": c[i] if i >= 3 else bad}
+        for i in range(10)
+    ]
+    d, _ = _verdicts(rows)
+    w = d["window"]
+    assert w["startup"]["first_reachable"]["vibe"] == 0.0
+    assert w["classes"]["vibe"]["not_started"] == 0
+    assert w["classes"]["vibe"]["failures"] == {kind: 3}
+    assert d["verdict"]["ok"] is False
+
+
+@pytest.mark.parametrize("kind", ["unreachable", "timeout", "syncing"])
+def test_a_node_not_up_yet_before_its_first_head_is_not_judged(kind):
+    c = blocks(10)
+    down = NodeSample(None, kind, "not up yet")
+    rows = [
+        {"haskell-node-1": c[i], "haskell-node-2": c[i], "vibe": c[i] if i >= 3 else down}
+        for i in range(10)
+    ]
+    d, _ = _verdicts(rows)
+    assert d["window"]["startup"]["first_reachable"]["vibe"] == 3.0
+    assert d["window"]["classes"]["vibe"]["not_started"] == 3
+    assert d["verdict"]["ok"] is True, d["verdict"]
+
+
+def test_the_startup_gate_holds_with_the_lookahead():
+    """With a 10 s lookahead a later round is recorded before an earlier one is judged."""
+    c = blocks(20)
+    down = NodeSample(None, "unreachable", "connection refused")
+    rows = [
+        {"haskell-node-1": c[i], "haskell-node-2": c[i], "vibe": c[i] if i >= 4 else down}
+        for i in range(20)
+    ]
+    d, _ = _verdicts(rows, grace_s=10.0)
+    w = d["window"]["classes"]["vibe"]
+    assert w["not_started"] == 4 and w["failures"] == {}
+    assert d["verdict"]["ok"] is True, d["verdict"]
+
+
+def test_a_node_first_reachable_exactly_at_the_startup_timeout_is_in_time():
+    c = blocks(10)
+    down = NodeSample(None, "unreachable", "connection refused")
+    rows = [
+        {"haskell-node-1": c[i], "haskell-node-2": c[i], "vibe": c[i] if i >= 5 else down}
+        for i in range(10)
+    ]
+    d, _ = _verdicts(rows, startup_timeout_s=5.0)
+    assert d["window"]["startup"]["first_reachable"]["vibe"] == 5.0
+    assert d["window"]["classes"]["vibe"]["not_started"] == 5
+    assert d["verdict"]["ok"] is True, d["verdict"]
+
+
+def test_a_vibe_round_under_window_needs_every_haskell_node():
+    """Agreeing with one Haskell node is not a vibe round that agrees."""
+    c = blocks(10)
+    down = NodeSample(None, "unreachable", "connection refused")
+    rows = [{"haskell-node-1": c[i], "haskell-node-2": c[i], "vibe": c[i]} for i in range(10)]
+    rows[6]["haskell-node-2"] = down
+    d, _ = _verdicts(rows)
+    v = d["window"]["classes"]["vibe"]
+    assert v["rounds"] == 10 and v["agreed"] == 9 and v["failures"] == {"unreachable": 1}
+    assert d["window"]["pairs"]["haskell-node-1|vibe"]["agreed"] == 10
+
+
+def test_skipped_rounds_are_missing_under_window_too():
+    c = blocks(3)
+    run = Run()
+    run.round({"haskell-node-1": c[0], "haskell-node-2": c[0], "vibe": c[0]})
+    run.round({"haskell-node-1": c[1], "haskell-node-2": c[1], "vibe": c[1]}, dt=30.0)
+    run.round({"haskell-node-1": c[2], "haskell-node-2": c[2], "vibe": c[2]})
+    mon = TipMon(NODES, lambda n: None, started=1000.0, clock=lambda: 1000.0, grace_s=0.0)
+    for r in run.rounds:
+        mon.ingest(r)
+    mon.finish()
+    d = mon.summary.to_dict(2000.0)
+    assert d["classes"]["vibe"]["failures"] == {"missing": 29}
+    assert d["window"]["classes"]["vibe"]["failures"] == {"missing": 29}
+    assert d["verdict"]["ok"] is False
+
+
+def test_an_unknown_ancestry_is_a_failure_of_the_verdict():
+    c = blocks(4)
+    rows = [{"haskell-node-1": c[3], "haskell-node-2": c[1]}]
+    run = Run(nodes=[H1, H2])
+    run.published.add(c[2].hash)
+    for heads in rows:
+        run.round(heads)
+    out = run.finish()
+    assert out[0].window[PAIRS[0]].ok is False
+    mon = TipMon(
+        [H1, H2], lambda n: None, started=1000.0, clock=lambda: 1000.0, haskell_control=True
+    )
+    for r in run.rounds:
+        mon.ingest(r)
+    mon.finish()
+    v = mon.summary.verdict()
+    assert v["ok"] is False and v["control_agreed"] is False
+
+
+def test_two_chains_from_genesis_meet_there_when_one_walk_arrives_first():
+    a = blocks(3, fork="a")  # slots 1, 21, 41
+    b0 = Blk(0, 7, None, "b")
+    b1 = Blk(1, 30, b0, "b")
+    run = Run(nodes=[H1, H2])
+    run.round({"haskell-node-1": a[2], "haskell-node-2": b1})
+    out = run.finish()
+    r = out[0].window[PAIRS[0]]
+    assert (r.kind, r.match, r.depth) == ("agree", "fork", 41)
+
+
+def test_a_node_behind_on_the_same_chain_is_an_ancestor_match():
+    c = blocks(5)
+    run = Run(nodes=[H1, H2])
+    run.round({"haskell-node-1": c[4], "haskell-node-2": c[2]})
+    out = run.finish()
+    r = out[0].window[PAIRS[0]]
+    assert (r.kind, r.match, r.depth) == ("agree", "ancestor", 40)
+
+
+def test_the_walk_stops_a_window_below_the_higher_head():
+    """A fork deeper than the window is outside it, though headers below the window never arrived."""
+    base = blocks(2)
+    one = blocks(120, start=base[-1], fork="one")
+    two = blocks(120, start=base[-1], fork="two")
+    run = Run(nodes=[H1, H2])
+    run.published.update({one[0].hash, two[0].hash})  # never delivered
+    run.round({"haskell-node-1": one[-1], "haskell-node-2": two[-1]})
+    out = run.finish()
+    assert wkinds(out, PAIRS[0]) == ["outside_window"]
+
+
+def test_a_head_one_slot_below_the_window_is_outside_without_a_walk():
+    """The lower head is 2161 slots down: the walk stops at once, needing no header below the window."""
+    g = Blk(0, 1, None)
+    p = Blk(1, 2, g)
+    q = Blk(2, 3, p)  # never delivered: a walk below the window would need it
+    x = Blk(3, 2 + 2161, q)
+    run = Run(nodes=[H1, H2])
+    run.round({"haskell-node-1": p, "haskell-node-2": p})
+    run.published.add(q.hash)
+    run.round({"haskell-node-1": x, "haskell-node-2": p})
+    out = run.finish()
+    assert wkinds(out, PAIRS[0]) == ["agree", "outside_window"]
+
+
+def test_a_same_slot_fork_deeper_than_the_window_reports_its_depth():
+    base = Blk(0, 1, None)
+    x = Blk(1, 1 + 2161, base, "x")
+    y = Blk(1, 1 + 2161, base, "y")
+    run = Run(nodes=[H1, H2])
+    run.round({"haskell-node-1": x, "haskell-node-2": y})
+    out = run.finish()
+    r = out[0].window[PAIRS[0]]
+    assert (r.kind, r.depth) == ("outside_window", 2161)
+
+
+def test_replay_passes_the_startup_timeout(tmp_path):
+    c = blocks(12)
+    down = NodeSample(None, "unreachable", "connection refused")
+    rows = [
+        {"haskell-node-1": c[i], "haskell-node-2": c[i], "vibe": c[i] if i >= 8 else down}
+        for i in range(12)
+    ]
+    _, rounds = _verdicts(rows)
+    samples = tmp_path / "samples.jsonl"
+    samples.write_text("".join(r.to_json() + "\n" for r in rounds))
+    nodes = [a for n in NODES for a in ("--node", f"{n.name}={n.kind}:n2n:{n.target}")]
+    base = ["replay", "--samples", str(samples), "--grace", "0", *nodes]
+    assert tipmon.main([*base, "--out", str(tmp_path / "a.json")]) == 0
+    assert tipmon.main([*base, "--startup-timeout", "5", "--out", str(tmp_path / "b.json")]) == 1
+    assert (
+        json.loads((tmp_path / "b.json").read_text())["window"]["startup"]["startup_timeout_s"]
+        == 5.0
+    )
+
+
+def test_run_passes_the_rule_and_the_startup_timeout(tmp_path, monkeypatch):
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def fake(*args, **kw):
+        seen.update(kw)
+        raise Stop
+
+    monkeypatch.setattr(tipmon, "TipMon", fake)
+    nodes = [
+        "--node",
+        "haskell-node-1=haskell:cli:/s1",
+        "--node",
+        "haskell-node-2=haskell:cli:/s2",
+    ]
+    argv = ["run", *nodes, "--out", str(tmp_path), "--rule", "strict", "--startup-timeout", "7"]
+    with pytest.raises(Stop):
+        tipmon.main(argv)
+    assert seen["verdict_rule"] == "strict" and seen["startup_timeout_s"] == 7.0

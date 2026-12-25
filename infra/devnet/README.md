@@ -892,7 +892,10 @@ stateDiagram-v2
   a common ancestor of everything, so a node still at genesis is outside
   the window once the other head is more than 2160 slots up. A walk that
   meets a header no follower delivered fails closed (`unknown_ancestry`).
-  Each node is judged from its first reachable round: earlier rounds of its
+  Each node is judged from its first reachable round, the first in which it
+  has a head or fails with anything but not being up yet (`unreachable`,
+  `timeout`, `syncing`; a node that answers wrongly, `invalid_header`,
+  `protocol` and the rest, is judged from that round): earlier rounds of its
   pairs are `not_started` and not judged, until `--startup-timeout` (120 s)
   after the first round, when a node not yet reachable starts counting as a
   failure; a node never reachable, or first reachable after the timeout,
