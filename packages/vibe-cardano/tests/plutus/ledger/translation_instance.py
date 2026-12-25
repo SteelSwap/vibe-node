@@ -1,0 +1,185 @@
+"""Read cardano-ledger's ``translations.cbor`` goldens into vibe's ledger inputs.
+
+The goldens (``vendor/cardano-ledger/eras/{babbage,conway}/impl/golden/translations.cbor``
+at the 11.2.4 pin 8af7a3a9; byte-identical to the copies the uplc fork tests under
+``tests/cardano_ledger_sources/8af7a3a/``) are a CBOR list of ``TranslationInstance``
+records (``eras/alonzo/impl/testlib/Test/Cardano/Ledger/Alonzo/Translation/
+TranslationInstance.hs``)::
+
+    encodeListLen 6 <> tiProtVer <> tiLanguage <> tiUtxo <> tiTx <> tiPlutusPurpose <> tiResult
+
+decoded at the era's ``eraProtVerHigh`` (``deserializeTranslationInstances``). The
+shape follows the uplc fork's ``tests/translation_instance.py`` (one ``Instance`` per
+record, with its era, index, result version and the ``tiResult`` bytes); this reader
+also decodes the first five fields with vibe's and the facade's decoders:
+
+* ``tiProtVer``: ``ProtVer`` (``[major, minor]``);
+* ``tiLanguage``: the ``Language`` enum (0 V1, 1 V2, 2 V3);
+* ``tiUtxo``: ``UTxO era`` as a map from ``TxIn`` (vibe's ``decode_tx_in``) to the
+  facade ``TxOut`` (``decode_tx_out_bytes``);
+* ``tiTx``: the facade ``Tx`` (``Tx.from_cbor``);
+* ``tiPlutusPurpose``: ``PlutusPurpose AsIx`` (``[tag, index]``).
+
+``tiResult`` is a ``VersionedTxInfo`` in Generic ``Serialise``; it is kept as bytes:
+the pinned 11.2.4 oracle's ``plutus.tx_info_to_data`` turns it into the ``toData``
+bytes the translation is compared to.
+
+Every instance is a successful translation: the generator keeps only those
+(``mkPlutusTxInfo``, ``Translation/Golden.hs``), with ``epochInfo =
+fixedEpochInfo (EpochSize 100) (mkSlotLength 1)`` and ``systemStart =
+posixSecondsToUTCTime 1684445839000`` (TranslatableGen.hs; the value is in seconds).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from fractions import Fraction
+from pathlib import Path
+
+from vibe.cardano.binary.decoder import VersionedDecoder
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.core_types import Tx, TxIn, TxOut
+from vibe.cardano.ledger.core.base_types import ProtVer
+from vibe.cardano.ledger.core.plutus.language import Language
+from vibe.cardano.ledger.core.tx_in import decode_tx_in
+from vibe.cardano.ledger.eras.alonzo.plutus.context import PlutusPurpose, PurposeTag
+from vibe.cardano.ledger.eras.conway.tx_out import decode_tx_out_bytes
+
+ROOT = Path(__file__).resolve().parents[5]
+GOLDENS = {
+    era: ROOT
+    / "vendor"
+    / "cardano-ledger"
+    / "eras"
+    / era
+    / "impl"
+    / "golden"
+    / "translations.cbor"
+    for era in ("babbage", "conway")
+}
+#: ``eraProtVerHigh`` of each era: the version the golden file is decoded at.
+ERA_PROT_VER_HIGH = {"babbage": 8, "conway": 11}
+#: The generator's ``systemStart``, in POSIX seconds (beyond Python's ``datetime``).
+SYSTEM_START_POSIX_SECONDS = Fraction(1684445839000)
+#: The generator's ``fixedEpochInfo``: epoch size 100 slots, slot length 1 s.
+EPOCH_SIZE = 100
+SLOT_LENGTH_SECONDS = 1
+
+VERSIONS = ("PV1", "PV2", "PV3", "PV4")
+
+
+@dataclass(frozen=True)
+class Instance:
+    """One ``TranslationInstance``.
+
+    Attributes:
+        era: ``"babbage"`` or ``"conway"``.
+        index: position in the golden list.
+        prot_ver: ``tiProtVer``.
+        language: ``tiLanguage``.
+        utxo: ``tiUtxo``.
+        tx: ``tiTx``, or ``None`` when the facade cannot decode it (``tx_error``).
+        tx_bytes: ``tiTx``'s bytes.
+        purpose: ``tiPlutusPurpose`` (``AsIx``).
+        version: ``"PV1"`` .. ``"PV4"``: the ``VersionedTxInfo`` constructor.
+        result: the ``tiResult`` bytes (Generic ``Serialise``).
+        tx_error: why ``tx`` is ``None``: a Babbage transaction with a genesis
+            delegation or MIR certificate, which the pycardano fork does not decode
+            (held off: M7.1.15).
+    """
+
+    era: str
+    index: int
+    prot_ver: ProtVer
+    language: Language
+    utxo: dict[TxIn, TxOut]
+    tx: Tx | None
+    tx_bytes: bytes
+    purpose: PlutusPurpose
+    version: str
+    result: bytes
+    tx_error: str | None = None
+
+    @property
+    def key(self) -> str:
+        """``"era/index"``, the key of the fork's frozen oracle answers."""
+        return f"{self.era}/{self.index}"
+
+
+def _item(d: VersionedDecoder, raw: bytes) -> bytes:
+    start = d.offset()
+    d.skip_term()
+    return raw[start : d.offset()]
+
+
+def _loop(d: VersionedDecoder, n: int | None):
+    i = 0
+    while (i < n) if n is not None else not d.decode_break_or():
+        yield i
+        i += 1
+
+
+def read_golden(era: str) -> list[Instance]:
+    """Every ``TranslationInstance`` of ``era``'s golden, in order."""
+    raw = GOLDENS[era].read_bytes()
+    version = Version(ERA_PROT_VER_HIGH[era])
+    d = VersionedDecoder(raw, version)
+    out: list[Instance] = []
+    for i in _loop(d, d.decode_list_len_or_indef()):
+        if d.decode_list_len() != 6:
+            raise ValueError(f"{era}/{i}: TranslationInstance is not a 6-element list")
+        d.decode_list_len_of(2)
+        pv = ProtVer(d.decode_word(), d.decode_word())
+        lang = Language(d.decode_word())
+        utxo: dict[TxIn, TxOut] = {}
+        for _ in _loop(d, d.decode_map_len_or_indef()):
+            tx_in = decode_tx_in(d)
+            start = d.offset()
+            utxo[tx_in] = decode_tx_out_bytes(_item(d, raw), int(version), start)
+        tx_bytes = _item(d, raw)
+        try:
+            tx: Tx | None = Tx.from_cbor(tx_bytes, protocol_version=int(version))
+            tx_error = None
+        except Exception as e:  # the fork's DeserializeException / ValueError
+            # The fork has no pre-Conway genesis-delegation or MIR certificate
+            # (held off: M7.1.15); Babbage instances carrying one are skipped.
+            tx, tx_error = None, str(e)[:200]
+        d.decode_list_len_of(2)
+        purpose = PlutusPurpose(PurposeTag(d.decode_word()), d.decode_word32())
+        result = _item(d, raw)
+        rv = VersionedDecoder(result, version)
+        rv.decode_list_len()
+        out.append(
+            Instance(
+                era,
+                i,
+                pv,
+                lang,
+                utxo,
+                tx,
+                tx_bytes,
+                purpose,
+                VERSIONS[rv.decode_word()],
+                result,
+                tx_error,
+            )
+        )
+    if not d.at_end():
+        raise ValueError(f"{era}: trailing bytes after the instance list")
+    return out
+
+
+def ledger_tx_info(inst: Instance) -> object:
+    """The ``LedgerTxInfo`` of the instance, with the generator's time parameters."""
+    from vibe.cardano.consensus.blockchain_time import slot_length_from_sec
+    from vibe.cardano.consensus.hardfork.history.epoch_info import fixed_epoch_info
+    from vibe.cardano.ledger.eras.conway.tx_info import LedgerTxInfo
+
+    return LedgerTxInfo(
+        prot_ver=inst.prot_ver,
+        epoch_info=fixed_epoch_info(EPOCH_SIZE, slot_length_from_sec(SLOT_LENGTH_SECONDS)),
+        system_start=SYSTEM_START_POSIX_SECONDS,
+        utxo=inst.utxo,
+        tx=inst.tx,
+        scripts_used={},
+    )

@@ -43,8 +43,9 @@ cbor2 = { index = "cbor2-fork" }
 # tests/contracts/test_core_types_facade.py lists the legacy importers.
 pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "91a27fcc37cf7bd9555f719237e46831ee417f56" }
 # uplc fork: the vendor/uplc submodule, pinned at the fork's master (the
-# theeldermillenial/uplc#18 merge: plutus 1.71 core, PlutusCore.Data codec,
-# costing, CEK machine and the plutus-ledger-api entry points, all on cbor2 6).
+# theeldermillenial/uplc#19 merge, on top of #18 and #21: plutus 1.71 core,
+# PlutusCore.Data codec, costing, CEK machine, the plutus-ledger-api entry points
+# and its V1/V2 script-context types, all on cbor2 6).
 # vibe reaches its types only through vibe.cardano.core_types.
 uplc = { path = "vendor/uplc", editable = true }
 

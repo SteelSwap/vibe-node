@@ -518,6 +518,37 @@ def test_ledger_core_types_come_from_the_pycardano_fork():
         assert SOURCE_NAMES[name] == source, name
 
 
+#: plutus-ledger-api's script-context modules, re-exported as namespaces named after the
+#: Haskell modules (``import qualified PlutusLedgerApi.V1 as PV1``; m7.5.9a).
+LEDGER_API_NAMESPACES = {
+    "ledger_api_v1": ("uplc.ledger_api", "v1"),
+    "ledger_api_v2": ("uplc.ledger_api", "v2"),
+}
+
+
+def test_ledger_api_namespaces_are_the_fork_modules():
+    """``ledger_api_v1``/``ledger_api_v2`` are ``PlutusLedgerApi.V1``/``V2`` from the uplc fork.
+
+    V2 re-exports V1's types except the ones ``PlutusLedgerApi.V2`` redefines (the V2
+    ``TxOut``, ``TxInInfo``, ``TxInfo`` and ``ScriptContext``), so one Haskell type is one
+    Python class across the two namespaces.
+    """
+    for name, source in LEDGER_API_NAMESPACES.items():
+        assert SOURCE_NAMES[name] == source, name
+    v1, v2 = core_types.ledger_api_v1, core_types.ledger_api_v2
+    redefined = {"TxOut", "TxInInfo", "TxInfo", "ScriptContext"}
+    for name in v1.__all__:
+        if not isinstance(getattr(v1, name), type):
+            continue  # helper functions (posix_time_range_from_data) are not re-exported
+        if name in redefined:
+            assert getattr(v2, name) is not getattr(v1, name), name
+        else:
+            assert getattr(v2, name) is getattr(v1, name), name
+    assert {"OutputDatum", "NoOutputDatum", "OutputDatumHash", "OutputDatumInline"} <= set(
+        v2.__all__
+    )
+
+
 # --- nobody bypasses the facade -------------------------------------------------------
 
 

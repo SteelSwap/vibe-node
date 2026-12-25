@@ -108,14 +108,20 @@ Entire epoch boundary subsystem is missing:
 
 ## Priority 4: Plutus Script Context
 
+### PlutusV1/V2 TxInfo and ScriptContext
+**Status:** ADDRESSED for Conway and Babbage (M7.5.9a, Plane VNODE-555)
+**Our code:** the ledger translation ported from cardano-ledger: `ledger/core/plutus/tx_info.py` (`Cardano.Ledger.Plutus.TxInfo`), `ledger/eras/alonzo/plutus/{context,tx_info}.py`, `ledger/eras/babbage/tx_info.py`, `ledger/eras/conway/tx_info_v1v2.py`, over the facade's `ledger_api_v1`/`ledger_api_v2` types (the uplc fork's PlutusLedgerApi.V1/V2). The old `TxInfoBuilder.build_v1`/`build_v2` are deleted.
+**Haskell:** `toPlutusTxInfo` of the V1/V2 instances (Babbage/TxInfo.hs:353-427, Conway/TxInfo.hs:419-494)
+**Evidence:** all 74 Conway and the 10 decodable Babbage PlutusV1/V2 `translations.cbor` instances byte-identical to the 11.2.4 oracle's `toData`; the V1 restrictions (reference inputs, reference scripts, inline datums, Byron addresses, Conway-only fields) give Haskell's `ContextError` in Haskell's order on 665 cases; 924 vibe-built and mutated contexts get plutus-ledger-api's `fromData` verdict. Details: [Plutus gaps, script context](gaps/plutus.md#script-context-m759a-plutusv1v2-translation).
+**Open:** the Alonzo/Babbage `EraPlutusContext` instances (M7.5.11), wiring into UTXOS (M7.4.9b), pre-Conway genesis-delegation and MIR certificates (M7.1.15).
+
 ### V3 ScriptContext uses ScriptPurpose not ScriptInfo
-**Status:** MISSING (from earlier agent audit)
+**Status:** MISSING (from earlier agent audit; module 5.9b)
 **Our code:** `plutus/context.py` `build_script_context_v3` uses V1/V2 ScriptPurpose
 **Haskell:** V3 uses ScriptInfo (6 constructors, SpendingScript carries datum inline)
 
 ### V2/V3 TxOut missing 4th field
-**Status:** PARTIAL
-**Our code:** Always 3-field PlutusConstr (Address, Value, MaybeDatum)
+**Status:** ADDRESSED for V2 (M7.5.9a: `transTxOutV2` gives the `OutputDatum` sum and the reference-script hash); V3 is module 5.9b's
 **Haskell:** V2+ has 4 fields: Address, Value, OutputDatum (3-constructor sum), Maybe ScriptHash
 
 ### Reference script collection not implemented
