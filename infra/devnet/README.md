@@ -802,7 +802,9 @@ smoke check runs no vibe-node, so its result is labelled
 ## The tip monitor (m7.0.7, m7.0.7b)
 
 `vibe.tools.oracle.tipmon` measures acceptance criterion 7 ("agrees on tip
-selection to within 2160 slots") on the devnet. It runs as the `tipmon`
+selection to within a generous 2160 slots for the entirety of that 10 days")
+on the devnet. It judges tip selection only: block and transaction validity
+are judged by the 0.9 and 0.11 differentials against the Haskell oracle. It runs as the `tipmon`
 service (profile `monitor`) on the toolbox image (`vibe-devnet-init`: python3
 plus the 11.2.4 binaries), with `packages/vibe-tools/src` mounted read-only.
 It needs only the Python standard library and imports no vibe-node code: it
@@ -814,7 +816,7 @@ chain-sync, Haskell and vibe alike, instead of sampling tips:
 ```mermaid
 flowchart LR
     subgraph tm["tipmon (python3, stdlib)"]
-        f1["follower"] --- ev["ancestry rule<br/>every 1 s"]
+        f1["follower"] --- ev["window + strict<br/>judgements, every 1 s"]
         f2["follower"] --- ev
         fv["follower"] --- ev
         ev --> out["samples.jsonl<br/>summary.json"]
@@ -878,8 +880,30 @@ stateDiagram-v2
   the previous block as the tip. After a disconnect the follower
   reconnects and offers its head, points back at 1, 2, 4, 8 ... and its
   oldest point; if the node has none of them it follows from Origin again.
-- **Agreement: exact ancestry.** Every second a round snapshots every
-  follower's head and the headers it added. Two heads agree when they are
+- **Agreement: the window judgement (criterion 7, `--rule window`, the
+  default pending Elder's confirmation).** Every second a round snapshots
+  every follower's head and the headers it added. For each pair the monitor
+  walks both heads' prev hashes down to where the two followed chains meet,
+  their common ancestor. The pair is within the window when both heads are
+  at most 2160 slots above it (inclusive): one head a few blocks behind the
+  other, a slot battle (two blocks at one height), or a partition whose two
+  sides stay within 2160 slots of the fork point all agree; a side that
+  grows past 2160 slots above the fork point is `outside_window`. Genesis is
+  a common ancestor of everything, so a node still at genesis is outside
+  the window once the other head is more than 2160 slots up. A walk that
+  meets a header no follower delivered fails closed (`unknown_ancestry`).
+  Each node is judged from its first reachable round: earlier rounds of its
+  pairs are `not_started` and not judged, until `--startup-timeout` (120 s)
+  after the first round, when a node not yet reachable starts counting as a
+  failure; a node never reachable, or first reachable after the timeout,
+  fails the run. After the first reachable round, unreachability counts as
+  before. This is the criterion's own wording ("to within a generous 2160
+  slots"). A 15-minute devnet soak showed why the strict judgement below
+  cannot be it: its Haskell-only control failed 14 of 990 rounds under it,
+  including 10 start-up rounds before the nodes were listening and 3
+  slot-battle forks. No honest devnet passes that.
+- **Agreement: the strict judgement (`--rule strict`, a diagnostic).** Every
+  round, start-up included. Two heads agree when they are
   the same block, one is genesis, or the one in the lower slot is an
   ancestor of the other (walk the higher head's prev hashes down to the lower
   slot), and their slots are at most 2160 apart. Two heads in one slot, or a
@@ -899,11 +923,14 @@ stateDiagram-v2
   node's followed chain within 10 s (`--grace`) of the round; until then the
   round is `unconfirmed`. That keeps a vibe chain that extends the Haskell
   tip with blocks no Haskell node adopts (a block they rejected, or garbage)
-  from counting as agreement, and gives a block vibe forged time to reach
-  them. Why ancestry rather than "shared prefix and tips within 2160 slots":
-  two nodes on different forks share a prefix too, so that formulation would
-  score a fork as agreement whenever the fork point is recent; Pi's
-  criterion is agreement on tip selection, which a fork is not.
+  from counting as agreement under strict, and gives a block vibe forged time
+  to reach them. Under the window judgement `unconfirmed` is a diagnostic
+  count (`window.classes.vibe.unconfirmed`): such a vibe head is within the
+  window, and whether its block was valid is the differentials' question.
+  Both judgements are always computed: `summary.json` keeps every strict
+  count at the top level (`classes`, `pairs`, `spans`, `diverged_evidence`,
+  `forks`), adds the window counts under `window` and the verdict under each
+  rule under `verdicts`, and `verdict_rule` says which one decided `verdict`.
 - **Fail closed.** A node the monitor cannot follow is a failure, never
   agreement. The follower's kinds: `unreachable` (connect refused, DNS,
   connection closed), `timeout` (no handshake, intersection or
@@ -932,7 +959,9 @@ stateDiagram-v2
   slots, a 10 s lookahead, fork evidence (two blocks at one height void a
   match), vibe tips vouched for by a Haskell node. `tipmon replay` judges the
   stored m7.0.7 samples (`results/m7.0.7/`, `samples.jsonl` lines without
-  `"format"`) with that rule. The two kinds of node cannot be mixed in one
+  `"format"`) with that rule. Sampled rounds carry no headers, so there is no
+  common ancestor to find: a sampled run has only the strict judgement
+  (`verdict_rule: strict`, `window: null`) whatever `--rule` says. The two kinds of node cannot be mixed in one
   run. The `cli` and `ping` modes are removed once the m7.0.7b acceptance
   pass below has run on the devnet host (VNODE-643, lane S0b).
 - **The verdict needs vibe.** A run in which vibe produced nothing is not
@@ -941,8 +970,10 @@ stateDiagram-v2
   node reported a tip past genesis in a judged round), `vibe_agreed`,
   `control_agreed`, `watchdog_ok`, `ok`, and `reasons` (one line per failed
   condition, empty when `ok`). For a normal run, `ok` needs a monitored vibe
-  node, a Haskell node to compare it with, `vibe_observed` and every vibe
-  round agreed, besides the control and the watchdog. A run with no vibe
+  node, a Haskell node to compare it with, `vibe_observed` and every judged
+  vibe round agreed under the verdict rule, besides the control and the
+  watchdog (and, under the window rule, every node reachable within the
+  start-up timeout). A run with no vibe
   node in `TIPMON_NODES`, or one whose vibe only ever reported genesis
   (genesis is on every chain), fails closed. A Haskell-only run is judged
   without vibe only when it says so: `--haskell-control` (for the service,
@@ -980,8 +1011,11 @@ stateDiagram-v2
   and failures by kind; it lists the divergence spans and the watchdog
   trips. Summary `format` 2 adds `rule` and each node's `head_moves`
   (rounds whose head advanced one block, several at once, or switched
-  forks). `tipmon replay --samples ... --since T --until T` recomputes it for
-  any time range, with the rule of the samples. `tipmon follow --record DIR`
+  forks); `format` 3 adds `verdict_rule`, `verdicts` and `window` (its
+  `startup`, and per class and pair the counts plus `not_started`,
+  `unconfirmed` and `max_depth`, the deepest common ancestor in slots).
+  `tipmon replay --samples ... --since T --until T [--rule window|strict]`
+  recomputes it for any time range, with the rule of the samples. `tipmon follow --record DIR`
   follows nodes for a while and writes each one's SDU transcript (both
   directions, no addresses); the recorded-bytes tests replay such transcripts
   (`tests/conformance/tipmon/recorded/`, `scripts/tipmon-capture.sh`).

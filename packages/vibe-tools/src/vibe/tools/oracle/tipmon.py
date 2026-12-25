@@ -1,9 +1,18 @@
 """Devnet tip monitor: acceptance criterion 7, measured fail-closed (m7.0.7, m7.0.7b).
 
 Implements :class:`vibe.tools.oracle.types.TipMonitor`. Criterion 7 asks that
-vibe "agrees on tip selection to within a generous 2160 slots" with the
-Haskell node. The monitor watches every node and scores each round (every
-``interval`` seconds, default 1) for each pair of nodes. It has two rules.
+vibe "agrees on tip selection to within a generous 2160 slots for the
+entirety of that 10 days" with the Haskell node. The monitor watches every
+node and scores each round (every ``interval`` seconds, default 1) for each
+pair of nodes. How it reads the nodes gives the round rule: the ancestry rule
+(every node followed over chain-sync) or the sampled rule (m7.0.7 tips).
+Under the ancestry rule each round gets two judgements, the window judgement
+(criterion 7's own wording) and the strict one (exact ancestry, a
+diagnostic); ``--rule`` picks the one that decides the verdict ("Verdict").
+
+The tip monitor judges tip selection only. Block and transaction validity
+are judged by the 0.9 and 0.11 differentials against the Haskell oracle, not
+here.
 
 The ancestry rule (m7.0.7b, VNODE-643; the default)
 ---------------------------------------------------
@@ -22,8 +31,42 @@ wire formats and their Haskell sources are in that module's docstring.
 A round snapshots every follower at once: its head (the tip of the followed
 chain) or its failure, and the headers it added since the last round.
 ``samples.jsonl`` stores both (``"format": 2`` lines with ``"headers"``), so
-``replay`` rebuilds the same chains. For a pair of nodes A and B with heads
-``a`` and ``b``:
+``replay`` rebuilds the same chains.
+
+The window judgement (criterion 7; ``--rule window``, the default)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For a pair of nodes A and B with heads ``a`` and ``b``, walk both heads'
+parents (prev hashes) down to the point where the two followed chains meet,
+their most recent common ancestor (:meth:`AncestryEvaluator.common_ancestor`).
+The pair is **within the window** when both heads are at most
+``window_slots`` (2160) slots above that ancestor, inclusive. One head may
+descend from the other, or the two may be on two chains: a slot battle (two
+blocks at one height) or a partition whose two sides each forged agrees for
+as long as both sides stay within 2160 slots of the fork point, and fails as
+``outside_window`` once a head is more than 2160 slots above it. Genesis is a
+common ancestor of everything (slot 0): a node still at genesis agrees with
+a head up to 2160 slots up, and is ``outside_window`` beyond. A walk that
+meets a header no follower delivered fails closed (``unknown_ancestry``).
+The walk never goes more than the window below the higher head.
+
+Start-up: each node is judged from its first reachable round (the first in
+which it has a head). Earlier rounds of its pairs are ``not_started`` and are
+not judged, until ``--startup-timeout`` (default 120 s) has passed since the
+first round; from then on a node not yet reachable is judged, each round its
+failure. A node that is never reachable, or first reachable only after the
+timeout, fails the run (the verdict's ``startup:`` reasons). After a node's
+first reachable round every failure counts as under the strict judgement
+(``unreachable``, ``timeout``, ...). ``unconfirmed`` (below) is reported as a
+diagnostic count only: a vibe head on top of the Haskell chain that no
+Haskell node adopted is within the window, and whether that block was valid
+is the 0.9/0.11 differentials' question.
+
+The strict judgement (``--rule strict``; a diagnostic)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Every round is judged, start-up included. For a pair of nodes A and B with
+heads ``a`` and ``b``:
 
 * ``a`` and ``b`` are the same block, or one is genesis: the pair is on one
   chain;
@@ -154,7 +197,8 @@ time; keep-alive every second with ``--probe-timeout`` to answer, so a paused
 node is a timeout within seconds), ``handshake``, ``protocol``,
 ``invalid_header``, ``rollback``, ``no_intersection``, ``syncing`` and
 ``lagging``; a pair of read heads fails as ``diverged``, ``slot_distance`` or
-``unconfirmed``. vibe is the node under test and may fail chain-sync in any
+``unconfirmed`` (strict) and as ``outside_window`` or ``unknown_ancestry``
+(window). vibe is the node under test and may fail chain-sync in any
 of these ways: each is a classified failure of its rounds, and the follower
 reconnects, so it never stops the monitor. ``missing`` (below) applies too.
 Under the sampled rule the kinds are:
@@ -174,8 +218,16 @@ Under the sampled rule the kinds are:
 Verdict
 -------
 
-``summary.json``'s ``verdict`` judges the run, and it needs vibe to have
-produced something. A run with nothing to disagree with is not agreement:
+``summary.json``'s ``verdict`` judges the run under ``verdict_rule``, and it
+needs vibe to have produced something. A run with nothing to disagree with
+is not agreement. ``--rule window`` (the default, pending Elder's
+confirmation) lets the window judgement decide: it is criterion 7's own
+wording ("to within a generous 2160 slots"). ``--rule strict`` lets the
+strict judgement decide; no honest devnet passes it (a 15-minute Haskell-only
+soak failed it on start-up rounds and slot battles), so it is a diagnostic.
+``verdicts`` holds the verdict under each judgement whichever decides, and a
+sampled run (format 1, no headers) has only the strict one (``verdict_rule``
+is then ``strict`` and ``window`` is ``null``). The fields:
 
 * ``run``: ``"vibe"`` (the default, vibe is under test) or
   ``"haskell-control"``, a Haskell-only control run declared with
@@ -185,7 +237,8 @@ produced something. A run with nothing to disagree with is not agreement:
   every Haskell tip within the slot window (genesis is the ancestor of every
   chain), so agreement alone does not show that vibe followed the chain;
 * ``vibe_agreed``, ``control_agreed``: every judged round of the class agreed
-  (``None``: the class has no pair);
+  under the verdict rule (``None``: the class has no pair; under the window
+  rule a round is judged once one of its class's pairs has started);
 * ``watchdog_ok``: no stall trip;
 * ``ok``: for a vibe run, a vibe node is monitored, ``vibe_observed`` and
   ``vibe_agreed`` are true and neither the control nor the watchdog failed.
@@ -193,7 +246,9 @@ produced something. A run with nothing to disagree with is not agreement:
   fails closed. For a control run, ``control_agreed`` and ``watchdog_ok``
   are true; it says nothing about vibe. In both kinds of run every Haskell
   node must also report a tip past genesis in a judged round (two nodes at
-  genesis agree with each other, and without a horizon no watchdog runs);
+  genesis agree with each other, and without a horizon no watchdog runs).
+  Under the window rule every node must also have been reachable within
+  the start-up timeout;
 * ``reasons``: why ``ok`` is false, one line per failed condition (empty when
   ``ok``).
 
@@ -235,9 +290,16 @@ monitor leaves a summary). Summary ``format`` 2 (m7.0.7b) adds ``rule``
 (``ancestry`` or ``sampled``) and, under the ancestry rule, each node's
 ``head_moves`` (rounds whose head advanced one block, several blocks at once,
 or switched to a block that does not descend from the previous head).
+``format`` 3 adds ``verdict_rule``, ``verdicts`` and ``window``: the window
+judgement's ``startup`` (first round, timeout, each node's first reachable
+round in seconds after it), ``classes``, ``pairs`` (each with
+``not_started``, ``unconfirmed`` and ``max_depth``, the deepest common
+ancestor in slots below a head), ``failures_by_kind``, ``spans`` and
+``windows``. The top-level ``classes``, ``pairs``, ``spans``, ``windows``,
+``forks`` and ``diverged_evidence`` stay the strict judgement's counts.
 ``replay`` recomputes a summary from a ``samples.jsonl``, optionally for a
 time range, with the rule its lines were written for (``format`` 1 lines:
-the sampled rule). The m7.0.13 soak report
+the sampled rule) and either verdict rule (``--rule``). The m7.0.13 soak report
 embeds the summary (``memsampler report --tip-summary``).
 
 This module, the follower and its CBOR module (``tipmon_cbor``) need only
@@ -273,14 +335,19 @@ from vibe.tools.oracle.types import PingTip, QueryTipOutput, TipAgreementReport
 __all__ = [
     "DEFAULT_GRACE_S",
     "DEFAULT_INTERVAL_S",
+    "DEFAULT_STARTUP_TIMEOUT_S",
     "FAILURE_KINDS",
     "GENESIS_TIP",
+    "NOT_STARTED",
     "PROBE_TIMEOUT_S",
     "RUN_HASKELL_CONTROL",
     "RULE_ANCESTRY",
     "RULE_SAMPLED",
+    "RULE_STRICT",
+    "RULE_WINDOW",
     "RUN_VIBE",
     "SUMMARY_FORMAT",
+    "VERDICT_RULES",
     "WINDOW_SLOTS",
     "AncestryEvaluator",
     "CliProbe",
@@ -330,12 +397,29 @@ FAILURE_KINDS = (
     "syncing",
     "lagging",
     "unconfirmed",
+    # The window rule: the common ancestor is more than ``window_slots`` below
+    # a head (or the walk passed that depth without meeting the other chain),
+    # or a header on the walk never reached the monitor.
+    "outside_window",
+    "unknown_ancestry",
 )
-#: summary.json ``format``: 2 adds ``rule`` and ``nodes.*.head_moves`` (m7.0.7b).
-SUMMARY_FORMAT = 2
+#: A pair of the window judgement whose node has not had its first reachable
+#: round yet (before the start-up timeout): not judged, never a failure kind.
+NOT_STARTED = "not_started"
+#: summary.json ``format``: 2 adds ``rule`` and ``nodes.*.head_moves`` (m7.0.7b);
+#: 3 adds ``verdict_rule``, ``verdicts`` and the ``window`` judgement.
+SUMMARY_FORMAT = 3
 #: The agreement rules (module docstring).
 RULE_ANCESTRY = "ancestry"
 RULE_SAMPLED = "sampled"
+#: The verdict rules (``--rule``; module docstring, "Verdict"): ``window`` is
+#: criterion 7's own wording, ``strict`` (every judged round on one chain) is a
+#: diagnostic. The default is ``window``, pending Elder's confirmation.
+RULE_WINDOW = "window"
+RULE_STRICT = "strict"
+VERDICT_RULES = (RULE_WINDOW, RULE_STRICT)
+#: A node not reachable this long after the first round fails the run (window rule).
+DEFAULT_STARTUP_TIMEOUT_S = 120.0
 #: Keep-alive interval of the followers (seconds).
 DEFAULT_KEEPALIVE_S = 1.0
 #: Bounded lists in the summary (spans, trips).
@@ -800,15 +884,26 @@ class PairResult:
     #: passed the lower head's slot) or ``unknown`` (a header on the walk never
     #: reached the monitor, so no ancestry is shown).
     evidence: str | None = None
+    #: The window rule: slots from the pair's common ancestor up to the higher head.
+    depth: int | None = None
+    #: The window rule's diagnostic: a vibe head no Haskell node's followed
+    #: chain held by the lookahead (a failure, ``unconfirmed``, only under strict).
+    unconfirmed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class Evaluated:
-    """A round with its pair verdicts. ``missing_before`` rounds were skipped just before it."""
+    """A round with its pair verdicts. ``missing_before`` rounds were skipped just before it.
+
+    ``pairs`` is the strict judgement (the sampled rule's, or the ancestry
+    rule's exact ancestry); ``window`` is the window judgement, which only
+    the ancestry rule has (``None`` under the sampled rule).
+    """
 
     round: Round
     pairs: Mapping[tuple[str, str], PairResult]
     missing_before: int = 0
+    window: Mapping[tuple[str, str], PairResult] | None = None
 
 
 class Evaluator:
@@ -1030,12 +1125,28 @@ class AncestryEvaluator(Evaluator):
     the lowest head still to be judged. Ancestry is a property of blocks: a
     header's hash covers its prev hash, so "``a`` is an ancestor of ``b``"
     is the same fact whichever follower delivered the headers between them.
+
+    Each round gets two judgements: :meth:`decide` (strict: exact ancestry,
+    every round) and :meth:`decide_window` (criterion 7: the common ancestor
+    within ``window_slots`` of both heads, each node judged from its first
+    reachable round).
     """
 
     rule = RULE_ANCESTRY
 
-    def __init__(self, nodes: Sequence[NodeSpec], **kw: float) -> None:
+    def __init__(
+        self,
+        nodes: Sequence[NodeSpec],
+        *,
+        startup_timeout_s: float = DEFAULT_STARTUP_TIMEOUT_S,
+        **kw: float,
+    ) -> None:
         super().__init__(nodes, **kw)  # type: ignore[arg-type]
+        self.startup_timeout_s = startup_timeout_s
+        #: The time of the first round the evaluator received (context included).
+        self.first_ts: float | None = None
+        #: node -> the time of its first round with a head (its first reachable round).
+        self.first_reachable: dict[str, float] = {}
         # hash -> (slot, block, prev hash or None)
         self.headers: dict[str, tuple[int, int, str | None]] = {}
         # hash -> (first round time it was on a Haskell node's followed chain, slot)
@@ -1056,6 +1167,11 @@ class AncestryEvaluator(Evaluator):
         self.fork_count = 0
 
     def _record(self, rnd: Round) -> None:
+        if self.first_ts is None:
+            self.first_ts = rnd.ts
+        for name, s in rnd.samples.items():
+            if s.tip is not None:
+                self.first_reachable.setdefault(name, rnd.ts)
         for h, slot, block, prev in rnd.headers:
             if h in self.headers:
                 continue
@@ -1111,6 +1227,134 @@ class AncestryEvaluator(Evaluator):
                 return False
             cur = e[2]
         return False
+
+    def common_ancestor(self, a: Tip, b: Tip, floor: int) -> tuple[str, int | None, str | None]:
+        """The common ancestor of heads ``a`` and ``b``: ``(status, slot, hash)``.
+
+        Walks both heads' parents (prev hashes), always stepping the cursor in
+        the higher slot (both on a tie), until they meet. Slots fall strictly
+        along a chain, so the meeting point is the most recent common
+        ancestor. Genesis is a common ancestor of everything (slot 0, hash
+        ``None``): a cursor that reaches it (a header whose prev hash is
+        genesis), or a head at genesis, ends the walk there. ``status`` is
+
+        * ``found``: the walk met (``slot``, ``hash``);
+        * ``below``: both cursors are still apart and one is below ``floor``;
+          the common ancestor is at or below that cursor, so below ``floor``
+          (the walk stops: it never needs more than the window);
+        * ``unknown``: a header on the walk never reached the monitor (no
+          follower delivered it): no ancestry is shown, which fails closed.
+        """
+        if a.origin or b.origin:
+            return "found", 0, None
+        x: str | None = a.hash
+        y: str | None = b.hash
+        sx, sy = a.slot, b.slot
+        while x != y:
+            if x is None or y is None:
+                return "found", 0, None
+            if min(sx, sy) < floor:
+                return "below", None, None
+            move_x, move_y = sx >= sy, sy >= sx
+            if move_x:
+                step = self._parent(x)
+                if step is None:
+                    return "unknown", None, None
+                x, sx = step
+            if move_y:
+                step = self._parent(y)  # type: ignore[arg-type]
+                if step is None:
+                    return "unknown", None, None
+                y, sy = step
+        if x is None:
+            return "found", 0, None
+        return "found", sx, x
+
+    def _parent(self, h: str) -> tuple[str | None, int] | None:
+        """``h``'s parent and its slot (genesis: ``None``, -1); ``None`` if a header is unknown."""
+        e = self.headers.get(h)
+        if e is None:
+            return None
+        prev = e[2]
+        if prev is None:
+            return None, -1
+        pe = self.headers.get(prev)
+        if pe is None:
+            return None
+        return prev, pe[0]
+
+    def started(self, node: str, ts: float) -> bool:
+        """Is ``node`` judged in the round at ``ts`` (window rule)?
+
+        From its first reachable round on; before it only until the start-up
+        timeout has passed since the first round. After that a node not yet
+        reachable is judged, so each of its rounds is its failure.
+        """
+        first = self.first_reachable.get(node)
+        if first is not None and first <= ts:
+            return True
+        return self.first_ts is not None and ts >= self.first_ts + self.startup_timeout_s
+
+    def decide_window(
+        self, rnd: Round, limit: float, window_slots: int | None = None
+    ) -> dict[tuple[str, str], PairResult]:
+        """The window judgement of ``rnd`` (criterion 7; module docstring).
+
+        A pair agrees when both heads are at most ``window_slots`` slots above
+        their common ancestor, whether one head descends from the other or
+        they are on two chains (a slot battle, a short partition). A pair with
+        a node not started yet is ``not_started`` (not judged); a failed node
+        fails its pairs as under the strict judgement; a walk that meets an
+        unknown header is ``unknown_ancestry``; a common ancestor deeper than
+        the window is ``outside_window``. ``unconfirmed`` is kept as a
+        diagnostic only.
+        """
+        window = self.window_slots if window_slots is None else window_slots
+        out = {}
+        for a, b in self.pairs:
+            if not (self.started(a, rnd.ts) and self.started(b, rnd.ts)):
+                out[(a, b)] = PairResult(False, NOT_STARTED)
+                continue
+            sa, sb = rnd.samples[a], rnd.samples[b]
+            if sa.tip is None or sb.tip is None:
+                failed = sa if sa.tip is None else sb
+                out[(a, b)] = PairResult(False, failed.error or "missing")
+                continue
+            ta, tb = sa.tip, sb.tip
+            dist = abs(ta.slot - tb.slot)
+            top = max(ta.slot, tb.slot)
+            unconfirmed = not (self._confirmed(ta, a, limit) and self._confirmed(tb, b, limit))
+            status, anc_slot, anc_hash = self.common_ancestor(ta, tb, top - window)
+            if status == "unknown":
+                out[(a, b)] = PairResult(
+                    False, "unknown_ancestry", dist, evidence="unknown", unconfirmed=unconfirmed
+                )
+                continue
+            depth = None if anc_slot is None else top - anc_slot
+            if depth is None or depth > window:
+                out[(a, b)] = PairResult(
+                    False, "outside_window", dist, depth=depth, unconfirmed=unconfirmed
+                )
+                continue
+            if ta.key == tb.key:
+                match = "same"
+            elif ta.origin or tb.origin:
+                match = "origin"
+            elif anc_hash in (ta.hash, tb.hash):
+                match = "ancestor"
+            else:
+                match = "fork"  # two chains, both within the window of their ancestor
+            out[(a, b)] = PairResult(
+                True, "agree", dist, match, depth=depth, unconfirmed=unconfirmed
+            )
+        return out
+
+    def _pop(self) -> Evaluated | None:
+        rnd, missing = self.pending.popleft()
+        if rnd.tail:
+            return None  # tail rounds only provide lookahead
+        limit = rnd.ts + self.grace_s
+        return Evaluated(rnd, self.decide(rnd, limit), missing, self.decide_window(rnd, limit))
 
     def _confirmed(self, tip: Tip, node: str, limit: float) -> bool:
         """A vibe head counts only once it is on a Haskell node's followed chain (by ``limit``)."""
@@ -1179,10 +1423,16 @@ class AncestryEvaluator(Evaluator):
         self.by_height = {b: at for b, at in self.by_height.items() if b in heights}
 
 
-def make_evaluator(nodes: Sequence[NodeSpec], rule: str, **kw: float) -> Evaluator:
+def make_evaluator(
+    nodes: Sequence[NodeSpec],
+    rule: str,
+    *,
+    startup_timeout_s: float = DEFAULT_STARTUP_TIMEOUT_S,
+    **kw: float,
+) -> Evaluator:
     """The evaluator of ``rule`` (``RULE_ANCESTRY`` or ``RULE_SAMPLED``)."""
     if rule == RULE_ANCESTRY:
-        return AncestryEvaluator(nodes, **kw)
+        return AncestryEvaluator(nodes, startup_timeout_s=startup_timeout_s, **kw)
     if rule == RULE_SAMPLED:
         return Evaluator(nodes, **kw)  # type: ignore[arg-type]
     raise ValueError(f"unknown rule {rule!r}")
@@ -1254,6 +1504,144 @@ class _Span:
         }
 
 
+class _WindowBook:
+    """The window judgement's counts: per pair, per class, per time window, spans.
+
+    Rounds whose pairs are all ``not_started`` are not judged: they are
+    counted as ``not_started`` and nothing else. ``unconfirmed`` counts the
+    judged rounds with a vibe head no Haskell node's chain held (a diagnostic
+    under this rule), ``max_depth`` the deepest common ancestor seen.
+    """
+
+    def __init__(
+        self, ev: AncestryEvaluator, classes: Sequence[str], started: float, window_seconds: float
+    ) -> None:
+        self.ev = ev
+        self.started = started
+        self.window_seconds = window_seconds
+        self.pair_tally = {p: _Tally() for p in ev.pairs}
+        self.class_tally = {c: _Tally() for c in classes}
+        self.pair_extra = {p: {"not_started": 0, "unconfirmed": 0} for p in ev.pairs}
+        self.class_extra = {c: {"not_started": 0, "unconfirmed": 0} for c in classes}
+        self.pair_depth: dict[tuple[str, str], int | None] = {p: None for p in ev.pairs}
+        self.class_depth: dict[str, int | None] = {c: None for c in classes}
+        self.windows: dict[int, dict[str, _Tally]] = {}
+        self.spans: dict[str, list[_Span]] = {c: [] for c in classes}
+        self.spans_dropped: dict[str, int] = {c: 0 for c in classes}
+        self._open: dict[str, _Span | None] = {c: None for c in classes}
+
+    def _hour(self, ts: float) -> dict[str, _Tally]:
+        i = max(0, int((ts - self.started) // self.window_seconds))
+        return self.windows.setdefault(i, {c: _Tally() for c in self.class_tally})
+
+    def add(self, e: Evaluated) -> None:
+        assert e.window is not None
+        ts = e.round.ts
+        w = self._hour(ts)
+        for _ in range(e.missing_before):
+            for p in self.ev.pairs:
+                self.pair_tally[p].add(False, ["missing"], None, None)
+            for c in self.class_tally:
+                self._class_round(c, w, ts, False, ["missing"], None)
+        per_class: dict[str, list[PairResult]] = {c: [] for c in self.class_tally}
+        for p, r in e.window.items():
+            if r.kind == NOT_STARTED:
+                self.pair_extra[p]["not_started"] += 1
+                continue
+            self.pair_tally[p].add(r.ok, [r.kind], r.slot_distance, r.match)
+            if r.evidence is not None:
+                self.pair_tally[p].add_evidence([r.evidence])
+            if r.unconfirmed:
+                self.pair_extra[p]["unconfirmed"] += 1
+            if r.depth is not None:
+                self.pair_depth[p] = max(self.pair_depth[p] or 0, r.depth)
+            per_class[self.ev.pair_class(p)].append(r)
+        for c, results in per_class.items():
+            if not results:
+                self.class_extra[c]["not_started"] += 1
+                continue
+            ok = all(r.ok for r in results)
+            kinds = [r.kind for r in results if not r.ok]
+            dists = [r.slot_distance for r in results if r.slot_distance is not None]
+            self._class_round(c, w, ts, ok, kinds, max(dists) if dists else None)
+            self.class_tally[c].add_evidence(r.evidence for r in results if r.evidence)
+            if any(r.unconfirmed for r in results):
+                self.class_extra[c]["unconfirmed"] += 1
+            depths = [r.depth for r in results if r.depth is not None]
+            if depths:
+                self.class_depth[c] = max(self.class_depth[c] or 0, max(depths))
+
+    def _class_round(
+        self, c: str, w: dict[str, _Tally], ts: float, ok: bool, kinds: list[str], dist: int | None
+    ) -> None:
+        self.class_tally[c].add(ok, kinds, dist, None)
+        w[c].add(ok, kinds, dist, None)
+        span = self._open[c]
+        if ok:
+            self._open[c] = None
+            return
+        if span is None:
+            span = _Span(ts, ts)
+            self._open[c] = span
+            if len(self.spans[c]) < _MAX_LISTED:
+                self.spans[c].append(span)
+            else:
+                self.spans_dropped[c] += 1
+        span.end = ts
+        span.rounds += 1
+        for k in set(kinds):
+            span.kinds[k] = span.kinds.get(k, 0) + 1
+
+    def startup(self) -> dict[str, object]:
+        ev = self.ev
+        first = ev.first_ts
+        return {
+            "first_round": first,
+            "startup_timeout_s": ev.startup_timeout_s,
+            "first_reachable": {
+                n.name: (
+                    None
+                    if n.name not in ev.first_reachable or first is None
+                    else round(ev.first_reachable[n.name] - first, 3)
+                )
+                for n in ev.nodes
+            },
+        }
+
+    def to_dict(self) -> dict[str, object]:
+        failures: dict[str, int] = {}
+        for t in self.class_tally.values():
+            for k, n in t.failures.items():
+                failures[k] = failures.get(k, 0) + n
+        return {
+            "startup": self.startup(),
+            "pairs": {
+                f"{a}|{b}": {
+                    "class": self.ev.pair_class((a, b)),
+                    **self.pair_tally[(a, b)].to_dict(),
+                    **self.pair_extra[(a, b)],
+                    "max_depth": self.pair_depth[(a, b)],
+                }
+                for a, b in self.ev.pairs
+            },
+            "classes": {
+                c: {**t.to_dict(), **self.class_extra[c], "max_depth": self.class_depth[c]}
+                for c, t in self.class_tally.items()
+            },
+            "failures_by_kind": dict(sorted(failures.items())),
+            "spans": {c: [s.to_dict() for s in spans] for c, spans in self.spans.items()},
+            "spans_dropped": self.spans_dropped,
+            "windows": [
+                {
+                    "start": round(self.started + i * self.window_seconds, 3),
+                    "end": round(self.started + (i + 1) * self.window_seconds, 3),
+                    "classes": {c: t.to_dict() for c, t in w.items()},
+                }
+                for i, w in sorted(self.windows.items())
+            ],
+        }
+
+
 @dataclass(slots=True)
 class _NodeTally:
     samples: int = 0
@@ -1280,7 +1668,10 @@ class Summary:
         started: float,
         probe_timeout_s: float = PROBE_TIMEOUT_S,
         haskell_control: bool = False,
+        verdict_rule: str = RULE_WINDOW,
     ) -> None:
+        if verdict_rule not in VERDICT_RULES:
+            raise ValueError(f"unknown verdict rule {verdict_rule!r}, not one of {VERDICT_RULES}")
         vibe_nodes = [n.name for n in evaluator.nodes if n.kind != "haskell"]
         if haskell_control and vibe_nodes:
             raise ValueError(f"a Haskell-only control run monitors no vibe node, got {vibe_nodes}")
@@ -1304,6 +1695,12 @@ class Summary:
         self.first_ts: float | None = None
         self.last_ts: float | None = None
         self.watchdogs: dict[str, StallWatchdog] = {}
+        # The window judgement needs the followed chains' headers (the
+        # ancestry rule). The sampled rule has one judgement, judged strict.
+        self.window: _WindowBook | None = None
+        if isinstance(evaluator, AncestryEvaluator):
+            self.window = _WindowBook(evaluator, classes, started, window_seconds)
+        self.verdict_rule = verdict_rule if self.window is not None else RULE_STRICT
 
     # -- inputs ---------------------------------------------------------------
 
@@ -1351,6 +1748,8 @@ class Summary:
             dists = [r.slot_distance for _, r in results if r.slot_distance is not None]
             self._class_round(c, w, ts, ok, kinds, max(dists) if dists else None)
             self.class_tally[c].add_evidence(r.evidence for _, r in results if r.evidence)
+        if self.window is not None and e.window is not None:
+            self.window.add(e)
 
     def _class_round(
         self, c: str, w: dict[str, object], ts: float, ok: bool, kinds: list[str], dist: int | None
@@ -1390,19 +1789,41 @@ class Summary:
 
     # -- output ---------------------------------------------------------------
 
-    def verdict(self) -> dict[str, object]:
-        """The run's verdict (module docstring, "Verdict").
+    def verdict(self, rule: str | None = None) -> dict[str, object]:
+        """The run's verdict under ``rule`` (default: ``verdict_rule``; module docstring, "Verdict").
 
         Fails closed when vibe produced nothing: a vibe run (the default) with
         no vibe node, no vibe pair, no judged vibe round or no vibe tip past
         genesis is not ok, because "nothing disagreed" is not agreement. Only
         a run declared a Haskell-only control (``haskell_control``) is judged
-        without vibe, and its verdict says so (``run``).
+        without vibe, and its verdict says so (``run``). Under the window rule
+        a node that was never reachable, or first reachable only after the
+        start-up timeout, fails the run too.
         """
+        rule = self.verdict_rule if rule is None else rule
+        if rule == RULE_STRICT:
+            tallies = self.class_tally
+        elif rule == RULE_WINDOW and self.window is not None:
+            tallies = self.window.class_tally
+        else:
+            raise ValueError(f"no {rule!r} judgement under the {self.ev.rule} rule")
         agreed: dict[str, bool | None] = {}
         reasons: list[str] = []
+        if rule == RULE_WINDOW:
+            assert self.window is not None
+            ev = self.window.ev
+            for n in ev.nodes:
+                first = ev.first_reachable.get(n.name)
+                if first is None:
+                    reasons.append(f"startup: {n.name} was never reachable")
+                elif ev.first_ts is not None and first - ev.first_ts > ev.startup_timeout_s:
+                    reasons.append(
+                        f"startup: {n.name} was first reachable {first - ev.first_ts:.1f} s"
+                        f" after the first round, past the {ev.startup_timeout_s:g} s"
+                        " start-up timeout"
+                    )
         for c in ("vibe", "control"):
-            t = self.class_tally.get(c)
+            t = tallies.get(c)
             agreed[c] = None if t is None else (t.rounds > 0 and t.agreed == t.rounds)
             if t is not None and t.rounds == 0:
                 reasons.append(f"{c}: no round was judged")
@@ -1470,10 +1891,14 @@ class Summary:
         if self.trip_count:
             failures["stall"] = self.trip_count
         verdict = self.verdict()
+        verdicts = {RULE_STRICT: self.verdict(RULE_STRICT)}
+        if self.window is not None:
+            verdicts[RULE_WINDOW] = self.verdict(RULE_WINDOW)
         return {
             "tool": "vibe.tools.oracle.tipmon",
             "format": SUMMARY_FORMAT,
             "rule": ev.rule,
+            "verdict_rule": self.verdict_rule,
             "run": self.run,
             "started": round(self.started, 3),
             "ended": round(ended, 3) if ended is not None else None,
@@ -1544,6 +1969,8 @@ class Summary:
                 "trip_count": self.trip_count,
                 "trips": [t.to_dict() for t in self.trips],
             },
+            "window": None if self.window is None else self.window.to_dict(),
+            "verdicts": verdicts,
             "verdict": verdict,
         }
 
@@ -1676,6 +2103,8 @@ class TipMon:
         sink: Callable[[Round], None] | None = None,
         started: float | None = None,
         haskell_control: bool = False,
+        verdict_rule: str = RULE_WINDOW,
+        startup_timeout_s: float = DEFAULT_STARTUP_TIMEOUT_S,
     ) -> None:
         self.nodes = list(nodes)
         self.probe = probe
@@ -1692,6 +2121,7 @@ class TipMon:
             grace_s=grace_s,
             interval_s=interval_s,
             probe_timeout_s=probe_timeout_s,
+            startup_timeout_s=startup_timeout_s,
         )
         self.started = self.clock() if started is None else started
         self.summary = Summary(
@@ -1701,6 +2131,7 @@ class TipMon:
             started=self.started,
             probe_timeout_s=probe_timeout_s,
             haskell_control=haskell_control,
+            verdict_rule=verdict_rule,
         )
         if horizon is not None:
             # "no block can appear before genesis start" (ChainWatchdog.hs:101-102)
@@ -1780,7 +2211,10 @@ class TipMon:
         }
 
     def agreement(self, window_slots: int = WINDOW_SLOTS) -> TipAgreementReport:
-        """The latest round's verdict, with the history so far (no lookahead); fails closed."""
+        """The latest round's verdict under the verdict rule, no lookahead; fails closed.
+
+        A pair whose node has not started yet (window rule) is not agreement either.
+        """
         rnd = self.latest
         if rnd is None:
             return TipAgreementReport(window_slots, False, {}, "no sample yet")
@@ -1788,7 +2222,11 @@ class TipMon:
             n: (s.tip.to_ping(s.latency_s) if s.tip is not None else None)
             for n, s in rnd.samples.items()
         }
-        verdicts = self.evaluator.decide(rnd, rnd.ts, window_slots)
+        ev = self.evaluator
+        if self.summary.verdict_rule == RULE_WINDOW and isinstance(ev, AncestryEvaluator):
+            verdicts = ev.decide_window(rnd, rnd.ts, window_slots)
+        else:
+            verdicts = ev.decide(rnd, rnd.ts, window_slots)
         bad = [f"{a}|{b}: {r.kind}" for (a, b), r in verdicts.items() if not r.ok]
         return TipAgreementReport(
             window_slots, not bad, tips, "; ".join(bad) if bad else "all pairs agree"
@@ -1803,6 +2241,8 @@ def replay(
     since: float | None = None,
     until: float | None = None,
     haskell_control: bool = False,
+    verdict_rule: str = RULE_WINDOW,
+    startup_timeout_s: float = DEFAULT_STARTUP_TIMEOUT_S,
     **kw: float,
 ) -> dict[str, object]:
     """Recompute a summary from recorded rounds.
@@ -1810,7 +2250,9 @@ def replay(
     Only rounds in ``[since, until]`` are judged and counted; the rounds
     before and after are context (history before, lookahead after), like the
     live monitor's tail. ``haskell_control`` judges the rounds as a declared
-    Haskell-only control run (``verdict.run``).
+    Haskell-only control run (``verdict.run``). ``verdict_rule`` picks the
+    judgement that decides ``verdict`` (both are in ``verdicts``); the start-up
+    timeout counts from the first recorded round, context included.
     """
     sel = list(rounds)
     formats = {r.format for r in sel}
@@ -1833,6 +2275,8 @@ def replay(
         clock=lambda: started,
         haskell_control=haskell_control,
         rule=rule,
+        verdict_rule=verdict_rule,
+        startup_timeout_s=startup_timeout_s,
         **kw,
     )
     if horizon is not None:
@@ -1916,6 +2360,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
         window_seconds=args.window_seconds,
         sink=sink,
         haskell_control=args.haskell_control,
+        verdict_rule=args.rule,
+        startup_timeout_s=args.startup_timeout,
     )
 
     # PID 1 in a container ignores SIGTERM unless it handles it.
@@ -1934,6 +2380,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 "tipmon": "start",
                 "nodes": [n.name for n in nodes],
                 "rule": mon.rule,
+                "verdict_rule": mon.summary.verdict_rule,
                 "run": mon.summary.run,
                 "horizon": horizon.to_dict() if horizon else None,
             }
@@ -1973,6 +2420,8 @@ def _cmd_replay(args: argparse.Namespace) -> int:
         since=args.since,
         until=args.until,
         haskell_control=args.haskell_control,
+        verdict_rule=args.rule,
+        startup_timeout_s=args.startup_timeout,
         window_slots=args.window_slots,
         grace_s=args.grace,
         interval_s=args.interval,
@@ -2066,6 +2515,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         p.add_argument("--interval", type=float, default=DEFAULT_INTERVAL_S)
         p.add_argument("--probe-timeout", type=float, default=PROBE_TIMEOUT_S)
         p.add_argument("--window-seconds", type=float, default=3600.0)
+        p.add_argument(
+            "--rule",
+            choices=VERDICT_RULES,
+            default=RULE_WINDOW,
+            help="the judgement that decides the verdict: window (criterion 7, the default"
+            " pending Elder's confirmation) or strict (every round on one chain); both are"
+            " reported. Sampled (cli/ping) runs have only the strict judgement",
+        )
+        p.add_argument(
+            "--startup-timeout",
+            type=float,
+            default=DEFAULT_STARTUP_TIMEOUT_S,
+            help="seconds from the first round within which every node must be reachable"
+            " (window rule: rounds before a node's first reachable round are not judged)",
+        )
         p.add_argument(
             "--haskell-control",
             action="store_true",

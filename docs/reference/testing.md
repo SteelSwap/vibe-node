@@ -214,22 +214,47 @@ infra/devnet/devnet-run --purpose "tip monitor" --duration 2h30m \
 ### Tip monitor (criterion 7)
 
 `vibe.tools.oracle.tipmon` (m7.0.7, m7.0.7b) measures acceptance criterion 7
-on the devnet. Since m7.0.7b it follows every node's chain, Haskell and vibe
+on the devnet: vibe "agrees on tip selection to within a generous 2160 slots
+for the entirety of that 10 days". It judges tip selection only; block and
+transaction validity are judged by the 0.9 and 0.11 differentials against
+the Haskell oracle. Since m7.0.7b it follows every node's chain, Haskell and vibe
 alike, over node-to-node chain-sync as a Haskell client does (handshake V14
 or V15, initiator-only; `MsgFindIntersect`, then `MsgRequestNext` with
 `MsgRollForward`, `MsgRollBackward` and `MsgAwaitReply`; keep-alive). Each
 follower keeps its node's chain as headers, hashed by the monitor
 (Blake2b-256 of the header bytes) and bounded to 2160 slots, and checks that
 every header extends it and every rollback lands on it. Every second the
-monitor judges each pair by exact ancestry: two heads agree when they are the
-same block, or the lower one is an ancestor of the other, within 2160 slots.
-A burst of blocks is therefore never a divergence, and a fork (two blocks at
-one height, a partition) is one for as long as it lasts; each diverged pair
-records its proof (`same_slot`, `fork` or `unknown`), and the summary lists
-every fork the monitor received (`forks`), including one settled between two
-rounds. A vibe head must
-also reach a Haskell node's followed chain within 10 s (`unconfirmed`
-otherwise), so a vibe chain no Haskell node adopts never agrees. vibe is
+monitor judges each pair twice:
+
+- **The window judgement** (`--rule window`, the default, pending Elder's
+  confirmation) is criterion 7's own wording. The monitor walks both heads'
+  parents down to the followed chains' common ancestor; the pair agrees when
+  both heads are at most 2160 slots above it. A node behind, a slot battle
+  and a partition whose sides stay within 2160 slots of the fork point all
+  agree; a side that grows further is `outside_window`, and so is genesis
+  against a head more than 2160 slots up. A walk that meets a header no
+  follower delivered fails closed (`unknown_ancestry`). Each node is judged
+  from its first reachable round: earlier rounds are `not_started` and not
+  judged, but a node not reachable within `--startup-timeout` (120 s) of the
+  first round fails the run, and unreachability after the first reachable
+  round counts as usual.
+- **The strict judgement** (`--rule strict`) is a diagnostic: exact ancestry
+  in every round, start-up included. Two heads agree when they are the same
+  block, or the lower one is an ancestor of the other, within 2160 slots. A
+  burst of blocks is never a divergence, and a fork (two blocks at one
+  height, a partition) is one for as long as it lasts; each diverged pair
+  records its proof (`same_slot`, `fork` or `unknown`), and the summary lists
+  every fork the monitor received (`forks`), including one settled between
+  two rounds. No honest devnet passes it: a 15-minute devnet soak's
+  Haskell-only control failed it in 14 of 990 rounds, including 10 start-up
+  rounds and 3 slot-battle forks.
+
+`summary.json` keeps every strict count at the top level, adds the window
+counts under `window` and both verdicts under `verdicts`; `verdict_rule`
+says which decided `verdict` and the exit status. Under strict a vibe head
+must also reach a Haskell node's followed chain within 10 s (`unconfirmed`
+otherwise); under the window judgement that count is kept as a diagnostic,
+since the validity of vibe's blocks is the differentials' question. vibe is
 checked against each Haskell node, and the two Haskell nodes against each
 other as the control. It fails closed: a node that cannot be followed is a
 classified failure (`unreachable`, `timeout`, `handshake`, `protocol`,
@@ -247,7 +272,8 @@ output is `samples.jsonl` (each round's heads and new headers) plus a
 citations and the phases of `tipmon-check.sh` (which ends with the m7.0.7b
 acceptance checks, `acceptance.json`) are in `infra/devnet/README.md`, "The
 tip monitor". Nodes read with `cardano-cli` (`cli`, `ping`) are still judged
-by the m7.0.7 sampled rule, and `tipmon replay` judges the stored m7.0.7 runs
+by the m7.0.7 sampled rule, which has only the strict judgement (no headers,
+so no common ancestor), and `tipmon replay` judges the stored m7.0.7 runs
 (`infra/devnet/results/m7.0.7/`) with it. In that run's 2 h control the two
 Haskell nodes agreed in 7,058 of 7,059 rounds; the one exception was a false
 divergence on a burst of four blocks, which the follower removes.
@@ -255,7 +281,8 @@ divergence on a burst of four blocks, which the follower removes.
 The verdict needs vibe: a run in which vibe produced nothing is not ok, even
 though nothing disagreed. `ok` needs at least one monitored vibe node; every
 vibe node must report a tip past genesis (`vibe_observed`) and agree with both
-Haskell nodes in every judged round, besides the control and the watchdog;
+Haskell nodes in every judged round under the verdict rule, besides the
+control and the watchdog;
 every Haskell node must report a tip past genesis too (two nodes still at
 genesis agree with each other); `reasons` lists every failed condition. A
 Haskell-only run is judged without vibe only when it is declared a control
@@ -270,7 +297,12 @@ connections), the
 follower on transcripts recorded from a Haskell 11.2.4 node and from vibe on
 the devnet, the ancestry rule (identical chains, a node behind, a burst, a
 fork at one height, a partition that heals, vibe heads no Haskell node
-adopts), the sampled rule, every fail-closed path and the watchdog.
+adopts), the window judgement (a slot battle and a partition within 2160
+slots of the fork point agree, one beyond fails, start-up rounds are not
+judged, a node never reachable or reachable too late fails, an unknown
+header fails closed, genesis against a head more than 2160 slots up fails),
+the sampled rule, every fail-closed path and the watchdog, under both
+verdict rules.
 
 The tests in `tests/integration/devnet/` get the node's address and the
 network magic from the `devnet` fixture (`VIBE_DEVNET_N2N`,
