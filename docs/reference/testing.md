@@ -842,6 +842,61 @@ reads all of them and vibe's Praos checks (m7.3.9a) give every one Haskell's ver
 error, rendered as Haskell's `show`, equals each one. The tests call the
 checks directly and change nothing on the live path.
 
+## Block differential (m7.0.11a)
+
+`tests/conformance/differential/block/` puts one question to vibe and to
+Haskell: does this block extend this chain? Haskell's answers come from the
+ledger oracle's `apply_block` op (the LedgerDB forker's `tickThenApply`,
+`Storage/LedgerDB/Forker.hs:424-457`; "Block application endpoint" in
+`infra/ledger-oracle/README.md`), frozen from the pinned e5 image by
+`python -m vibe.tools.oracle.block_vectors` into
+`tests/conformance/vectors/block/`.
+
+```mermaid
+flowchart LR
+    S["db-synthesizer chain<br/>(devnet conway profile)<br/>ImmutableDB + snapshots"] --> M["blockdiff mutations<br/>kes_flip, body_indefinite,<br/>foreign_body, duplicate, orphan"]
+    S --> H["apply_block (e5)<br/>tickThenApply / tickThenReapply"]
+    M --> H
+    H --> V["verdicts.jsonl<br/>+ control"]
+    V --> T1["vibe chain sink<br/>(ChainDB tip)"]
+    V --> T2["vibe ledger sink<br/>(tick_then_apply)"]
+```
+
+* **The chain.** `infra/devnet/scripts/block_chain.py` runs the 11.2.4
+  `db-synthesizer` offline in the devnet-init image over the devnet `conway`
+  profile (k 5, epochs of 500 slots): 109 blocks across three epochs, with
+  db-analyser snapshots after the first block and near slots 700, 1300 and
+  the tip. The ImmutableDB, the snapshots and the genesis files are kept;
+  the keys are not.
+* **The cases** (`vibe.tools.conformance.blockdiff`), each applied to its
+  parent's state: every block (validated, and reapplied with the same
+  digests), the block with one KES-signature byte flipped, the body re-encoded
+  as an indefinite-length list (one byte longer, so BBODY's size and hash
+  checks fail), a foreign Conway body (every ninth block), the parent block
+  given again (a duplicate) and the next block (an orphan). A case stores its
+  bytes' SHA-256, never the bytes; the test rebuilds them from the chain.
+* **The control.** `apply_block` from the first snapshot reaches the tip and
+  every digest (`ext_ledger_state`, UTxO, governance, protocol parameters,
+  pool distribution, Praos state) db-analyser stored at each later snapshot,
+  Haskell against Haskell.
+* **The vibe side.** A `VibeLedgerSink` (`load`, `apply`) compares case by
+  case and a `VibeChainSink` (`add_block`, `tip`) compares the tip after each
+  step of a chain scenario. `chain_scenario` takes only cases whose hash
+  differs from the valid block's or that repeat a stored one: a body
+  mutation keeps its header's hash, and what a ChainDB does with a second
+  block of a known hash is part b's question (ChainDB session ops on the
+  oracle). Verdicts agree when both accept, or both reject with the same
+  first two constructors of the error path (`compare_verdicts`).
+* **Today.** The legacy ChainDB agrees on the valid chain and on duplicates
+  and adopts every flipped-KES block (EVID-MISS-1, owned by m7.6.9). The
+  ledger sink stops at `protocol_info_cardano` (m7.3.16), then needs the HFC
+  apply (m7.3.13) and the Shelley block body rules (m7.4.22, m7.4.25). Each is
+  a strict xfail in `tests/conformance/divergences/conformance.toml`.
+
+`test_block_oracle_live.py` (marker `oracle`) recomputes every verdict and
+the control with the local image and skips without one that has
+`apply_block`.
+
 ## Running Subsets
 
 ```bash

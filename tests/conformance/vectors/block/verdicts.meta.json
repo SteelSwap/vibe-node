@@ -1,0 +1,116 @@
+{
+  "cases": 659,
+  "chain": "devnet-conway-chain",
+  "control": [
+    {
+      "block": 51,
+      "digests": {
+        "epoch": "1",
+        "ext_ledger_state": "36ba3c0e1fc48226c7037313734b6963a4e82751f84fd3441796c89069a71d91",
+        "gov_state": "771bce5f5be0ab3cd3a465605ca6809a6780de40f9957aaebe1693b432a59b2a",
+        "pool_distr": "bd6d7a3a5a52dc97bf06c510776bd93daa63deda9a1058610e11923f8de37385",
+        "pparams": "9fc1736e0c077f4949d6fbeb72d9c3e479ce0f611fcf5883dd7d26f08c721329",
+        "praos_state": "fa1cbaf2f4b4e18992f7633326afb182568ef0c02f778fda886d317cb59b974b",
+        "utxo": "3218c92f75de1c0218d3f92f74a8d92b57ce804609f22927694d22752333c9f7"
+      },
+      "digests_equal": {
+        "ext_ledger_state": true,
+        "gov_state": true,
+        "pool_distr": true,
+        "pparams": true,
+        "praos_state": true,
+        "utxo": true
+      },
+      "slot": 671,
+      "snapshot": "671_db-analyser",
+      "tip_equal": true
+    },
+    {
+      "block": 84,
+      "digests": {
+        "epoch": "2",
+        "ext_ledger_state": "ac6d54229dbc8bc42b35d4d6836dd665817d8f294c7d5eb0fb7dbeaa3c5cfb5b",
+        "gov_state": "146a7cf612cf11c30ea1881be4af6fc0feac3edbaa85af9a96602582799f0d72",
+        "pool_distr": "bd6d7a3a5a52dc97bf06c510776bd93daa63deda9a1058610e11923f8de37385",
+        "pparams": "9fc1736e0c077f4949d6fbeb72d9c3e479ce0f611fcf5883dd7d26f08c721329",
+        "praos_state": "977ed965c9f274c5af1214362555c467a1fbc1a052cd06f9d65d4dd10df71f76",
+        "utxo": "3218c92f75de1c0218d3f92f74a8d92b57ce804609f22927694d22752333c9f7"
+      },
+      "digests_equal": {
+        "ext_ledger_state": true,
+        "gov_state": true,
+        "pool_distr": true,
+        "pparams": true,
+        "praos_state": true,
+        "utxo": true
+      },
+      "slot": 1293,
+      "snapshot": "1293_db-analyser",
+      "tip_equal": true
+    },
+    {
+      "block": 108,
+      "digests": {
+        "epoch": "3",
+        "ext_ledger_state": "1e1b41292f3983630edd7135f808ffdcaf9389c9f7f4598f0ca9fc62714949e3",
+        "gov_state": "a8c6221e3a71e6248120467315a8ca305f56ba95b54fdf35b07297232465d2af",
+        "pool_distr": "faa05eef75da1ae9b9f64eb057b21547e44b08672604d63421b596cdbda32a62",
+        "pparams": "9fc1736e0c077f4949d6fbeb72d9c3e479ce0f611fcf5883dd7d26f08c721329",
+        "praos_state": "899b70adf6e63def63e64d9f7eef4e945ac905268c851a9d5f7dd276c2da927c",
+        "utxo": "3218c92f75de1c0218d3f92f74a8d92b57ce804609f22927694d22752333c9f7"
+      },
+      "digests_equal": {
+        "ext_ledger_state": true,
+        "gov_state": true,
+        "pool_distr": true,
+        "pparams": true,
+        "praos_state": true,
+        "utxo": true
+      },
+      "slot": 1812,
+      "snapshot": "1812_db-analyser",
+      "tip_equal": true
+    }
+  ],
+  "counts": {
+    "body_indefinite": {
+      "accepted": 0,
+      "rejected": 108
+    },
+    "duplicate": {
+      "accepted": 0,
+      "rejected": 108
+    },
+    "foreign_body": {
+      "accepted": 0,
+      "rejected": 12
+    },
+    "kes_flip": {
+      "accepted": 0,
+      "rejected": 108
+    },
+    "orphan": {
+      "accepted": 0,
+      "rejected": 107
+    },
+    "valid": {
+      "accepted": 108,
+      "rejected": 0
+    },
+    "valid-reapply": {
+      "accepted": 108,
+      "rejected": 0
+    }
+  },
+  "foreign_body": {
+    "chunk": "30380",
+    "entry": 0,
+    "sha256": "3de7bae4c148d7920d6fa939a6e7ea551e0af43fea336998bf7288778e02cde1",
+    "source": "packages/vibe-cardano/tests/fixtures/haskell-db/preview/immutable"
+  },
+  "oracle": {
+    "image_id": "sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060",
+    "target": "cardano-node 11.2.4"
+  },
+  "verdicts_sha256": "712abe7a5593ca2822f79d8f91c9cdd93d4da8cec6efa2d2c096db5f73ebc394"
+}
