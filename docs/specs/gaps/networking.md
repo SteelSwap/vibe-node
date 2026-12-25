@@ -1483,7 +1483,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** the points a client offers are visible on the wire, so a byte differential against a Haskell node only matches if the offsets are Haskell's. vibe-node's `chainsync_client.mk_offsets` follows Haskell (test: the haddock table at `Client.hs:2034-2044`). The legacy `run_chain_sync` loop sends points computed once at startup (NET-14, LIVE-11) until m7.7.12 retires it.
 
-**Status:** fixed in m7.7.8 (VNODE-496) for the new client. Devnet verification is pending: `tests/conformance/test_chainsync_client_devnet_vectors.py`.
+**Status:** fixed in m7.7.8 (VNODE-496) for the new client. The Haskell half ran on the devnet on 2026-12-25: `tests/conformance/vectors/network/chainsync_client_haskell.jsonl` (105 messages of a Haskell 11.2.4 client reconnecting to another, from a pcap) passes `tests/conformance/test_chainsync_client_devnet_vectors.py`. Its `MsgFindIntersect` re-encodes byte for byte through vibe's encoder, its points are at most `mkOffsets k k`, and its pipelining stays within 200/300. The vibe half needs the new client on the live path (m7.7.12).
 
 **Discovered during:** m7.7.8 (VNODE-496)
 
@@ -1503,7 +1503,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** a peer sees bursts of up to 300 requests. vibe-node's `pipeline_decision.py` ports the decision with every branch tested. The new client applies it, and the devnet check counts the requests in flight in a pcap. The legacy loop uses a fixed `250 × peers` depth (NET-13) until m7.7.12.
 
-**Status:** fixed in m7.7.8 (VNODE-496) for the new client. Devnet verification is pending.
+**Status:** fixed in m7.7.8 (VNODE-496) for the new client. Haskell's side of the bounds is verified on the devnet (the entry above); vibe's waits for m7.7.12.
 
 **Discovered during:** m7.7.8 (VNODE-496)
 
