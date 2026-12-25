@@ -27,8 +27,8 @@ node logs; the checker reads that trace as the harness does. Then:
 ``--mode power-loss`` (m7.0.14) on the same data: a killed database passes; a
 VolatileDB file whose tail a power cut took passes with the lost blocks
 counted (``lost_adopted``), not failed; a clean-shutdown marker that
-survived the cut fails; no trace is fine, no database fails; the input is
-never written.
+survived the cut fails; a copy the storage code cannot open fails; no trace
+is fine, no database fails; the input is never written.
 """
 
 from __future__ import annotations
@@ -252,6 +252,17 @@ def test_power_loss_fails_a_surviving_clean_marker(killed_db: dict, tmp_path: Pa
     result = check_power_loss(db, killed_db["killed_events"], PARAMS)
     assert result["verdict"] == "fail"
     assert any("clean-shutdown marker" in p for p in result["problems"])
+
+
+def test_power_loss_fails_a_copy_that_does_not_open(killed_db: dict, tmp_path: Path) -> None:
+    """A database the node's storage code cannot open fails (the restart could not recover)."""
+    db = tmp_path / "db"
+    shutil.copytree(killed_db["killed"], db)
+    shutil.rmtree(db / "volatile")
+    (db / "volatile").write_bytes(b"not a directory")
+    result = check_power_loss(db, killed_db["killed_events"], PARAMS)
+    assert result["verdict"] == "fail"
+    assert any("the copy does not open" in p for p in result["problems"]), result["problems"]
 
 
 def test_power_loss_without_a_trace_or_a_database(killed_db: dict, tmp_path: Path) -> None:
