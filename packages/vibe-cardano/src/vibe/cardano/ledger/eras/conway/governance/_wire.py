@@ -1,8 +1,11 @@
 """CBOR for the foreign leaf types inside the Conway governance state.
 
-Owner of the ported wire-type codecs below: m7.1.9 (procedure wire types), which
-moves them into its own contracts; until then they live here and the governance
-codecs import them from here only. m7.1.4 has landed: credentials decode with
+Owner of the ported wire-type codecs below: m7.1.9 (procedure wire types). Its
+contract decoders (``decode_conway_tx_cert`` in ``tx_cert.py``,
+``decode_voting_procedures``/``decode_proposal_procedure``/``decode_gov_action`` in
+``procedures.py``) are built from the leaf codecs here (``dec_anchor``,
+``dec_gov_action_id``, ``dec_vote``, ``dec_constitution``, ``dec_drep``, ...), so the
+state codecs and the transaction decoders share one port of each. m7.1.4 has landed: credentials decode with
 ``vibe.cardano.ledger.core.credential.decode_credential`` (the pycardano fork's
 ``Credential``, through ``vibe.cardano.core_types``) and sort with ``cred_ord``;
 the in-state key and script hashes this module decodes stay exact ``bytes``
@@ -27,7 +30,7 @@ Rule for each leaf:
   ``Anchor`` (with its ``Url`` bound read on the node ``Decoder``, whose text
   decoding is version-gated), ``Constitution`` and ``DRep``) it is ported here from the Haskell
   instance cited on each function, and is replaced by the owner's codec when one is
-  published (m7.1.0b ``DRep``, m7.1.9 procedure types).
+  published (m7.1.0b ``DRep``).
 
 Encoders return the bytes the serialization layer's ``Encoder``
 (``vibe.cardano.binary.encoder``, cborg's writer) produces for what
@@ -53,7 +56,7 @@ from vibe.cardano.binary.decoder import (
     decode_record_sum,
     match_size,
 )
-from vibe.cardano.binary.decoding import Decoder, DecoderErrorUnknownTag, Version
+from vibe.cardano.binary.decoding import Decoder, Version
 from vibe.cardano.binary.encoder import (
     SET_TAG,
     Encoder,
@@ -306,8 +309,10 @@ def dec_drep(d: Decoder) -> DRep:
     """``DecCBOR DRep`` below version 12: ``Summands "DRep"`` (DRep.hs:90-110).
 
     Both branches (``Summands`` and, from 12, ``decodeRecordSum``) check the list
-    length against the constructor's arity.
+    length against the constructor's arity; another tag is ``invalidKey`` at
+    ``(Int, DRep)`` (Coders.hs:486; cardano-ledger-binary Plain.hs:95-98).
     """
+    from vibe.cardano.binary.coders import invalid_key
 
     def by_tag(d: Decoder, tag: int) -> tuple[int, DRep]:
         if tag == 0:
@@ -318,7 +323,7 @@ def dec_drep(d: Decoder) -> DRep:
             return 1, DRepAlwaysAbstain()
         if tag == 3:
             return 1, DRepAlwaysNoConfidence()
-        raise DecoderErrorUnknownTag("DRep", tag)
+        invalid_key(tag, "(Int,DRep)")
 
     return decode_record_sum(d, "DRep", by_tag)
 
@@ -544,7 +549,10 @@ def enc_proposal_procedure(pp: ProposalProcedure) -> bytes:
 
 
 def dec_proposal_procedure(d: Decoder) -> ProposalProcedure:
-    """``DecCBOR (ProposalProcedure era)``: the owner's decoder (m7.1.9, procedures.py)."""
+    """``DecCBOR (ProposalProcedure era)``: the contract's ``decode_proposal_procedure``.
+
+    m7.1.9's decoder (procedures.py; Procedures.hs:567-580), read on ``d`` at its version.
+    """
     from vibe.cardano.ledger.eras.conway.governance.procedures import decode_proposal_procedure
 
     return decode_proposal_procedure(d)
