@@ -177,8 +177,10 @@ PYCARDANO_LEGACY: dict[str, str] = {
     "tests/property/test_cbor_roundtrip.py": "m7.1.14",
     # Records main's pre-m7.1.1c legacy CBOR baseline in the old environment.
     f"{_VT}/serialization/golden/record_legacy_cbor_baseline.py": "m7.1.14",
-    # Measures pycardano's own value types; the facade swap points it at the facade.
-    "benchmarks/value_types/value_types.py": "m7.1.4",
+    # Its txin and credential candidates measure the facade's types since m7.1.4; the
+    # txout candidate still builds pycardano's TransactionOutput and Value until
+    # value-txout puts them behind the facade.
+    "benchmarks/value_types/value_types.py": "m7.1.8",
 }
 PYCARDANO_LEGACY_CEILING = 40
 

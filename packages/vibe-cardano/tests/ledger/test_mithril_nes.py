@@ -596,7 +596,9 @@ def test_tables_byte_strings_are_definite_before_version_12() -> None:
     ``decodeByteArray`` takes an indefinite byte string from version 12 only
     (Decoder.hs:1379-1384); Conway's table is read at 9. ``DecShareCBOR TxOut``
     routes ``TypeBytesIndef`` to ``decodeMemPack`` too (Babbage/TxOut.hs:535-538),
-    so an indefinite value fails there, not in the CBOR ``TxOut`` decoder.
+    so an indefinite value fails there, not in the CBOR ``TxOut`` decoder, with cborg's
+    ``ConsumeByteArray`` text, ``expected string`` (the text ``decodeByteArray`` gives
+    the 11.2.4 ledger oracle for address bytes, which read with the same decoder).
     """
     ledger = _conway_ledger()
     out = _preview_tx_outs()[0]
@@ -607,7 +609,7 @@ def test_tables_byte_strings_are_definite_before_version_12() -> None:
         b"\x81\xa1" + indef_key + _bstr(out),
         b"\x81\xa1" + _bstr(key) + indef_out,
     ):
-        with pytest.raises(DecoderErrorDeserialiseFailure, match="expected bytes"):
+        with pytest.raises(DecoderErrorDeserialiseFailure, match="expected string"):
             sc.decode_snapshot_tables(ledger, data)  # type: ignore[arg-type]
 
 

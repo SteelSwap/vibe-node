@@ -210,7 +210,7 @@ def from_cbor_both_addr(d: Decoder) -> tuple[Addr, bytes]:
     Haskell: ``fromCborBothAddr`` (A:459-476); ``DecCBOR Addr`` = ``fromCborAddr``
     (A:379-381, 447-449).
     """
-    raw = d.decode_bytes()
+    raw = d.decode_byte_array()  # decCBOR @ShortByteString (A:484, 497)
     version = int(d.version)
     # The fork decodes versions 2-11; its gates are at 7 and 9, so clamping is exact.
     addr = _decode(raw, min(max(version, 2), 11))
@@ -261,4 +261,4 @@ def decode_account_address(raw: bytes) -> AccountAddress:
 
 def from_cbor_account_address(d: Decoder) -> AccountAddress:
     """Haskell: ``DecCBOR AccountAddress`` = ``fromCborAccountAddress`` (A:387-389, 913-916)."""
-    return decode_account_address(d.decode_bytes())
+    return decode_account_address(d.decode_byte_array())  # decCBOR @ShortByteString (A:915)

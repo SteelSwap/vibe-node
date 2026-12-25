@@ -120,8 +120,34 @@ they sort as Haskell's derived `Ord` (script hashes first, `cred_ord`); `TxIn` s
 `(TxId, TxIx)`. In-state standalone hashes stay exact `bytes` (decision E6), so the
 sqlite row encodings and the ledger-state goldens are byte-identical. `decode_credential`
 and `decode_tx_in` are vibe's (`Summands`/`RecordNamed` through `vibe.cardano.binary`),
-building the fork types. The pin is the fork's lean-types PR head, temporarily; the
+building the fork types. `from_cbor_both_addr` and `from_cbor_account_address` read the
+address bytes with `decode_byte_array` (cborg's `decodeByteArray`, `expected string` on
+anything but a definite byte string below version 12). The pin is the fork's `main` at
+91a27fc (fork PRs #15 and #16); the
 [dependency audit](../../reference/dependency-audit.md#cbor2-6x-fork) has it.
+
+What the fork's two PRs give vibe, and how it is checked against Haskell
+(`packages/vibe-cardano/tests/ledger/core/test_fork_record_differential.py`, which reads
+the fork's frozen `conway_tx_decode.json`, 1500 verdicts of the 11.2.4 ledger):
+
+| Fork PR | What changed | vibe path checked |
+|---|---|---|
+| #15 | lean, immutable hash, credential and `TxIn` types; Haskell's address decoder and its error texts, Byron attributes included | facade `Tx` on every row; `from_cbor_both_addr`/`from_cbor_account_address` on the 408 refused address rows (same text, and the same offset for `expected string`) and on the Byron addresses of the 94 accepted Byron rows; the CIP-19 test vectors |
+| #16 | Haskell's three record decoders (`decodeRecordSum`, `decodeRecordNamed`, `RecD`) on the tx, certificate and governance path, `invalidKey` texts, legacy outputs per era, repeated map keys | facade `Tx`; the mempool admission path (`LedgerTxValidator`, `Mempool.add_tx`) on every Conway row; vibe's `decode_credential`/`decode_tx_in` on the 50 stage-6 record forms (constructor and fields of Haskell's error) |
+
+Held for later (each is in the
+[credential gap entry](../../specs/gaps/serialization.md#serialization-credentials-are-pycardanos-role-blind-records-haskells-roles-are-phantoms)):
+
+- **M7.1.4d (VNODE-686):** the fork accepts indefinite-length byte strings in byte
+  fields other than addresses, and the cbor2 fork decodes `30([n, null])`; Haskell
+  refuses both.
+- **M7.1.4e (VNODE-687):** genesis delegation and MIR certificates (six Babbage rows
+  Haskell accepts and vibe refuses, held as strict checks) and the pre-Conway
+  `PParamsUpdate` inside `Update`.
+- **Texts only:** an unknown credential tag (Haskell's `invalidKey` names the role) and
+  the fork's text gaps listed in fork PR #16; the verdicts agree.
+- **Other systems:** the legacy block-body decoder's tx ids (it hashes a re-encoded body;
+  M7.1.14 removes it) and the mempool's whole-transaction `tx_id` (M7.8.7).
 
 Types owned by other systems appear in these contracts as plain placeholders (`int` for `Coin`, `SlotNo`, `EpochNo` and the network id; `(major, minor)` for `ProtVer`; `object` for `PParamsUpdate`, `StakePoolParams`, `MaryValue`, `Datum`, `Script` and the era blocks) until their owners' contracts merge; each placeholder's docstring names the eventual type and owner.
 
