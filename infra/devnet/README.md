@@ -150,6 +150,12 @@ infra/devnet/devnet-run --purpose "m7.2.6 kill cycles" --duration 4h \
 # mux-teardown captures against haskell-node-1):
 infra/devnet/devnet-run --purpose "m7.7.4b N2N both ways" --duration 80m \
     -- infra/devnet/scripts/n2n_both_ways.sh
+
+# The m7.7.8 chain-sync client pcap (Haskell as the client; a tcpdump sidecar,
+# vibe-devnet-tcpdump:local, in haskell-node-1's namespace; the raw pcap is
+# deleted on the host and only the extracted payload hex is kept):
+infra/devnet/devnet-run --purpose "m7.7.8 chain-sync client pcap" --duration 20m \
+    -- infra/devnet/scripts/chainsync_pcap.sh
 ```
 
 ```mermaid
