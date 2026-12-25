@@ -37,6 +37,7 @@ Implementation: plan modules 6.5 (followers, iterators), 6.6 (ChainSel,
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -179,11 +180,30 @@ class PeerSentAnInvalidBlockException(Exception):
 
 
 def mk_punish_this_thread() -> InvalidBlockPunishment:
-    """A punishment that kills the calling (peer) thread or task.
+    """A punishment that kills the calling (peer) thread.
 
-    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.Types.InvalidBlockPunishment.mkPunishThisThread`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:48-56).
+    The calling thread's id is taken now (``myThreadId``); enacting throws a
+    new :class:`PeerSentAnInvalidBlockException` to that thread
+    (``throwTo``), whichever thread enacts it (the chain-selection thread).
+    The throw is the resource registry's asynchronous exception
+    (``vibe.core.resource_registry``, m7.8.16): it honours that module's
+    masks, a throw to a thread that has ended does nothing, and a throw to
+    the calling thread itself raises at once, as in GHC. The whole thread is
+    the target, as Haskell's peer threads are; a caller on an asyncio event
+    loop shared with other peers must therefore run its block fetch client in
+    a thread of its own.
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.Types.InvalidBlockPunishment.mkPunishThisThread`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:48-53).
     """
-    raise NotImplementedError("plan module 6.6 (m7.6.6-chainsel)")
+    tid = threading.get_ident()
+
+    async def _enact(_invalidity: Invalidity) -> None:
+        # Lazy: a contract imports only the standard library and contracts at import time.
+        from vibe.core.resource_registry import _throw_to
+
+        _throw_to(tid, PeerSentAnInvalidBlockException())
+
+    return _Punishment(_enact)
 
 
 # --- Adding a block ------------------------------------------------------------------

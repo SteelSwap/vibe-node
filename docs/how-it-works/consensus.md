@@ -218,7 +218,16 @@ flowchart LR
   B3 -.-> D["candidate diff: roll back 2 (A1, A2), add B1 B2 B3"]
 ```
 
-The new chain selection that uses these diffs replaces the current one in the ChainDB cutover (rework module 6.9). Until then the running node still walks fork candidates with its older code, although the equal-length tiebreak below is already Haskell's.
+The new chain selection that uses these diffs is ported (rework module 6.6a, `vibe.cardano.storage.chain_db.chain_sel`, a copy of the Haskell node's `ChainDB.Impl.ChainSel`). For each new block it runs the same steps in the same order as Haskell:
+
+1. **Ignore what is already settled.** A block no newer than the immutable tip, a block already stored, or a block already known to be invalid is dropped. The peer that sent a known-invalid block is disconnected.
+2. **Store it.** The block goes into the volatile store whether or not it changes the chain.
+3. **Build the candidates.** The diffs above: extend the tip, or fork from the current chain, in both cases with every chain of stored successors.
+4. **Keep only the better ones,** using the chain order below, and try the best first.
+5. **Check the whole block.** Each candidate's blocks are applied to the ledger. An invalid block is remembered, the candidate is cut back to its valid part, and the next best is tried. The peer is disconnected if the invalid block is the one it sent, or one before it.
+6. **Switch in one step.** The new chain, the ledger tip and what every chain-sync follower sees change together, and only the followers that were reading the abandoned blocks are told to roll back.
+
+While a block is checked, its header can already be offered to downstream peers ("diffusion pipelining"); if the block turns out invalid, that header is withdrawn and no later header that is no better is pipelined again. The port is checked against the Haskell node's own ChainDB reference model on 882 recorded cases. It is not wired in yet: the ChainDB that runs it comes in rework module 6.7 and the running node switches over in the cutover (module 6.9). Until then the running node still walks fork candidates with its older code, although the equal-length tiebreak below is already Haskell's.
 
 ### When Two Forks Are Equally Long
 

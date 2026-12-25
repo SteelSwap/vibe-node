@@ -593,10 +593,54 @@ Each gap must be matched to Haskell behavior exactly.
 **Era:** all
 **Spec says:** nothing.
 **Haskell does:** a block that does not fit the tip is connected to the current chain by `isReachable`, which walks its predecessors through the VolatileDB and returns a `ChainDiff` from the most recent intersection, at any depth. `extendWithSuccessors` then appends every maximal chain of successors already in the VolatileDB, so blocks that arrived before their predecessor join the candidate. Candidates whose rollback outweighs their suffix are dropped.
-**Delta:** `vibe.cardano.storage.chain_db.chain_diff` and `vibe.cardano.storage.chain_db.paths` implement these functions (M7.6.2), but no code on the live path calls them yet. The running node's `vibe.cardano.storage.chaindb` still uses `ChainDB._is_reachable_from_chain`, `ChainDB._best_candidate_from`, `ChainDB._compute_chain_diff` and `ChainDB._walk_chain`, whose gap-fill extends only the tip and which ignore the anchor intersection (review finding CDB-08).
-**Implications:** until the ChainSel port (6.6) and the cutover (6.9) go live, a fork whose blocks arrive out of order can still be selected without the blocks that arrived first, so the nonce misses their VRF outputs. The fork diff itself (B2 and B3 before B1 gives B1–B3) is verified in `packages/vibe-cardano/tests/storage/chain_db/test_paths.py`.
-**Status:** temporary; module 6.9 deletes the four legacy methods when ChainSel (6.6) goes live.
-**Discovered during:** M7.6.2 (VNODE-520), fragment diff and paths
+**Delta:** `vibe.cardano.storage.chain_db.chain_diff` and `vibe.cardano.storage.chain_db.paths` implement these functions (M7.6.2), and `vibe.cardano.storage.chain_db.chain_sel` calls them from its port of `constructPreferableCandidates` (M7.6.6a), checked against Haskell's ChainDB q-s-m traces; but the node does not run the ported ChainSel yet. The running node's `vibe.cardano.storage.chaindb` still uses `ChainDB._is_reachable_from_chain`, `ChainDB._best_candidate_from`, `ChainDB._compute_chain_diff` and `ChainDB._walk_chain`, whose gap-fill extends only the tip and which ignore the anchor intersection (review finding CDB-08).
+**Implications:** until the ChainDB is opened over the ported ChainSel (6.7) and the cutover (6.9) goes live, a fork whose blocks arrive out of order can still be selected without the blocks that arrived first, so the nonce misses their VRF outputs. The fork diff itself (B2 and B3 before B1 gives B1–B3) is verified in `packages/vibe-cardano/tests/storage/chain_db/test_paths.py`.
+**Status:** temporary; module 6.9 deletes the four legacy methods when the node switches to the ported ChainSel (built in 6.6a).
+**Discovered during:** M7.6.2 (VNODE-520), fragment diff and paths; updated in M7.6.6a (VNODE-701)
+
+## Storage — ChainSel runs one block at a time under the LedgerDB's `chain_sel_lock`, with Python queue and promise types
+
+**Spec reference:** none (chain selection's scheduling is an implementation concern). Haskell: `addBlockAsync` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs:292-300`), `chainSelSync` (`.../ChainDB/Impl/ChainSel.hs:419-485`), `switchTo` (`.../ChainDB/Impl/ChainSel.hs:884-1028`), `ChainSelQueue`, `addBlockToAdd`, `getChainSelMessage` (`.../ChainDB/Impl/Types.hs:590-745`), `addBlockRunner` (`.../ChainDB/Impl/Background.hs:682-720`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** one `addBlockRunner` thread takes blocks from a bounded `TBQueue` and runs `chainSelSync` for each; `switchTo` writes `cdbChain`, commits the forker and updates the tentative header and the followers in one STM transaction; the two promises of a block are `TMVar`s.
+**Delta:** `chain_sel_sync` holds the LedgerDB's L0 `chain_sel_lock` (`ledger_db/v2/locks.py`, decision C3) for the whole block, so it never overlaps another selection or a LedgerDB `try_flush`. `switch_to` stages the forker commit in a LedgerDB `PublishTxn` and publishes `cdbChain`, the tentative header and the follower switches in its `on_commit` hook under the followers' lock, which is the atomic step the STM transaction is. The queue is a deque with a count of the queued points under one lock (`memberChainSelQueue` and `getMaxSlotNoChainSelQueue` read it), `getChainSelMessage` blocks on a condition in slices of 0.1 s, and the promises are `PromiseVar`s that wake asyncio waiters across threads.
+**Implications:** none observable: the same blocks are written, selected and traced in the same order (the q-s-m trace replay). The 0.1 s slices only bound how late a closed queue is noticed.
+**Status:** kept (decision C3).
+**Discovered during:** M7.6.6a (VNODE-701), ChainSel core
+
+## Storage — the ChainSel trace replay keeps the newest `k` states, not `anchorNewest (length getCurrentChain)`
+
+**Spec reference:** none. Haskell: `mkLedgerDbGetVolatileSuffix`, which `openDBInternal` hands the LedgerDB (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl.hs:392-422`), `praosGetVolatileSuffix` (`.../Storage/LedgerDB/Args.hs:135-140`), `copyToImmutableDB` (`.../ChainDB/Impl/Background.hs:161-230`), `garbageCollectBlocks` (`.../ChainDB/Impl/Background.hs:453-458`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** the ChainDB's LedgerDB keeps the states of the blocks on `getCurrentChain` (`anchorNewest` of its length), which grows to `k` and shrinks only when `copyToImmutableDB` moves blocks to the ImmutableDB. During `initialChainSelection`, before the ChainDB exists, every state is volatile (`id`). `praosGetVolatileSuffix` (the newest `k`) is what the LedgerDB's own tests use.
+**Delta:** the replay opens the V2 LedgerDB with `praos_get_volatile_suffix(k)` (the newest `k` states), and it skips the q-s-m's `UpdateLedgerSnapshots` command (snapshots are module 6.4's).
+**Implications:** none on the compared answers: the replay copies to the ImmutableDB at the same points as Haskell, and chain selection never forks deeper than `getCurrentChain`, at most `k` blocks, so it never reads a state one rule keeps and the other drops. 6.7 opens the node's LedgerDB with the rule `Impl.openDBInternal` uses, including `id` during initial chain selection, which matters when a restart finds more than `k` blocks in the VolatileDB.
+**Status:** test-only.
+**Discovered during:** M7.6.6a (VNODE-701), ChainSel core
+
+## Storage — the storage TestBlock makes every block with a Peras certificate invalid
+
+**Spec reference:** none (Peras is not in the Conway ledger specs). Haskell: `applyHelper` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Ledger/Extended.hs:288-333`), the never-ticked Peras resolver (`.../Ledger/Extended.hs:247-258`, marked HOTFIX), `resolveRoundNo` (`.../Peras/Context.hs:382-420`).
+**Era:** all (test block only)
+**Spec says:** nothing.
+**Haskell does:** in 5.5.0.0 the Peras epoch-context resolver starts as `NoPerasEnabled` and is never ticked, so a block carrying a Peras certificate fails with `ExtValidationErrorPerasEpochContextResolver` ("no current epoch context available because Peras isn't enabled; no previous epoch context available because Peras isn't enabled"), after the ledger and header checks.
+**Delta:** none: `vibe.cardano.testing.chain_db_test_block.TestExtLedger` follows the same order and fails the same blocks. The entry records that the q-s-m traces' certified blocks are invalid for this reason, not for a certificate check.
+**Implications:** the trace replay agrees on 485 cases only with this rule. No Cardano block carries a Peras certificate in 11.2.4.
+**Status:** follows Haskell.
+**Discovered during:** M7.6.6a (VNODE-701), ChainSel core
+
+## Storage — `mkPunishThisThread` targets the whole calling thread
+
+**Spec reference:** none. Haskell: `mkPunishThisThread` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:48-53`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** `myThreadId` when the punishment is made, `throwTo tid PeerSentAnInvalidBlockException` when it is enacted; every peer's block-fetch client is its own green thread.
+**Delta:** `mk_punish_this_thread` takes `threading.get_ident()` and enacts through the resource registry's `_throw_to` (m7.8.16), so masks and dead threads behave as in GHC. An asyncio task is not a thread: a punishment made on an event loop that runs several peers would hit all of them.
+**Implications:** the block-fetch client that adds blocks must run each peer in its own thread (as the m7.8 thread model does) or wrap the punishment; nothing calls it yet (6.7 and 6.9 wire it).
+**Status:** kept; revisit when the block-fetch client is wired (6.9).
+**Discovered during:** M7.6.6a (VNODE-701), ChainSel core
 
 ## Deliberate deviations (vibe-node vs Haskell)
 
