@@ -353,8 +353,9 @@ A result has no tag of its own: its codec is chosen by the query it answers (`en
 every result function takes the query. Part a (VNODE-670) ports the top-level and hard-fork layers. The era results
 inside a `QueryIfCurrent` reach a hook that raises `NotImplementedError` until m7.8.13 ports
 `encodeShelleyResult`. Byron's raises `ByronBlockNotSupported` (DEFER-LOW) and Dijkstra's `UnsupportedEra`.
-Part b is the LSQ server over a read-only forker and the `DebugLedgerConfig` result, which still raises
-`NotImplementedError` naming m7.8.12b (part of M7.8.12, VNODE-546).
+Part b (below) is the LSQ server over a read-only forker. The `DebugLedgerConfig` result encoder still raises
+`NotImplementedError`, but nothing reaches it: part b answers `DebugLedgerConfig` with `UnsupportedQuery`
+(DEFER-LOW, M7.4.27).
 
 ```mermaid
 flowchart TB
@@ -460,6 +461,84 @@ the `local-chain-sync` and `local-chain-sync-await` sessions (mini-protocol 5).
 codec arguments and re-encodes exactly, that Haskell answers as above, and that the capture plan's bytes are what
 a Haskell client writes. The replay skips until the sessions are captured. m7.8.14b adds the byte differential of
 vibe's server against the same chain. See the [gap entry](../../specs/gaps/miniprotocols_n2c.md).
+
+## LocalStateQuery server (m7.8.12b)
+
+Part b (VNODE-708) ports the node's LocalStateQuery server and the answers that need no era code. The server is
+one loop over the m7.8.2a type and codec, in the style of the M7 node-to-node servers: in each state it awaits
+the client's message, runs the handler and sends the reply. As in Haskell (`Stateful.runPeer`, no
+`runPeerWithLimits`), there are no byte or time limits. The handlers come from the consensus
+`localStateQueryServer`, whose `getView` is `ChainDB.allocInRegistryReadOnlyForkerAtPoint` in the registry of the
+connection's thread.
+
+```mermaid
+stateDiagram-v2
+  [*] --> StIdle
+  StIdle --> StAcquiring: MsgAcquire target<br/>getView target
+  StAcquiring --> StAcquired: MsgAcquired<br/>(registry key, read-only forker)
+  StAcquiring --> StIdle: MsgFailure [2,0] PointTooOld<br/>MsgFailure [2,1] PointNotOnChain
+  StAcquired --> StQuerying: MsgQuery q
+  StQuerying --> StAcquired: MsgResult (answerQuery cfg forker q)
+  StAcquired --> StAcquiring: MsgReAcquire target<br/>release key, then getView
+  StAcquired --> StIdle: MsgRelease<br/>release key
+  StIdle --> StDone: MsgDone
+  StDone --> [*]
+  note right of StQuerying
+    UnsupportedQuery (DebugLedgerConfig, an era's own answer)
+    ends the server: the connection closes, no reply
+  end note
+```
+
+`answerQuery` dispatches on the query. A `BlockQuery` goes to the hard fork `BlockSupportsLedgerQuery` instance,
+which splits again:
+
+- `QueryHardFork`: `GetInterpreter` is `mkInterpreter (hardForkSummary cfg st)`, and `GetCurrentEra` is the
+  telescope's era.
+- `QueryAnytime GetEraStart`: `situate` places the era against the telescope. A past era returns its start, the
+  current era its start, and the next era the current era's `mkUpperBound` at `singleEraTransition`, if known. A
+  later era returns `Nothing`.
+- `QueryIfCurrent`: a pure query from another era than the ledger's returns the `Left` mismatch. A lookup or
+  traverse query returns it only when its era is later than the ledger's; for an earlier era Haskell still runs
+  that era's table answer. When an era must answer, it reaches an era hook that raises `UnsupportedQuery`
+  until m7.8.13 ports the Shelley `answerPureBlockQuery` and `BlockSupportsHFLedgerQuery`.
+
+`distribExtLedgerState`'s `mustMatchNS` checks run exactly where Haskell's pattern matches force them, with
+Haskell's `"HeaderState from wrong era"` and `"AnnTip from wrong era"` errors, and the per-era configs are built
+only for an era that answers. `GetSystemStart` is `getSystemStart` of the block config: for the Cardano block the
+first era's, Byron's genesis `startTime` (`getSameConfigValue`, whose equality check is compiled out of a release
+build). `GetChainBlockNo` and `GetChainPoint` read the forker's header state.
+
+| Module (`packages/vibe-cardano/src/vibe/cardano/…`) | Haskell counterpart (11.2.4 pins) |
+|---|---|
+| `network/node_to_client/local_state_query/server.py`: `ServerStIdle`, `SendMsgAcquired`/`SendMsgFailure`, `ServerStAcquired`, `SendMsgResult`, `LocalStateQueryServer`, `run_local_state_query_server_peer` | `Ouroboros.Network.Protocol.LocalStateQuery.Server` (`Server.hs:26-146`), run as `Stateful.runPeer` (`ouroboros-consensus-diffusion/.../Network/NodeToClient.hs:471-481`) |
+| `consensus/miniprotocol/local_state_query/server.py`: `local_state_query_server`, `chain_db_get_view`, `ledger_db_target` | `Ouroboros.Consensus.MiniProtocol.LocalStateQuery.Server.localStateQueryServer` (`Server.hs:25-81`); `hStateQueryServer` (`NodeToClient.hs:142-144`) |
+| `consensus/ledger/query.py`: `answer_query`, `UnsupportedQuery` | `answerQuery` (`Ledger/Query.hs:250-276`); `UnsupportedQuery` has no counterpart (gap entry) |
+| `consensus/hardfork/combinator/query_answer.py`: `answer_pure_block_query`, `answer_block_query_lookup`/`_traverse`, `distrib_ext_ledger_state`, `distrib_header_state`, `interpret_query_if_current*`, `interpret_query_anytime`, `answer_query_anytime`, `interpret_query_hard_fork` | `BlockSupportsLedgerQuery (HardForkBlock xs)` and its helpers (`HardFork/Combinator/Ledger/Query.hs:211-551`) |
+| `consensus/hardfork/combinator/state.py`: `Situated*`, `situate` | `Situated`, `situate` (`HardFork/Combinator/State/Infra.hs:109-127`) |
+| `consensus/config/supports_node.py`: `ConfigSupportsNode`, `ByronBlockConfig`, `ShelleyBlockConfig`, `get_system_start`, `get_network_magic` | `ConfigSupportsNode` (`Config/SupportsNode.hs`), the Byron and Shelley instances (`Byron/Node.hs:292-299`, `Shelley/Node/Common.hs:93-95`), `getSameConfigValue` (`HardFork/Combinator/Node.hs:36-56`) |
+
+The node still runs the pre-M7 server. The ChainDB cutover wires this one into the N2C mux and deletes the old
+`local_statequery*` modules.
+
+**Evidence.**
+
+- `packages/vibe-cardano/tests/network/n2c/test_lsq_server.py` transcribes `prop_localStateQueryServer`
+  (`Test/Consensus/MiniProtocol/LocalStateQuery/Server.hs:97-185`). A random `BlockTree` (`mkTree 0.2`) has its
+  preferred chain pushed into the real V2 LedgerDB with `k` from 1 to 100. The Examples client acquires and queries
+  a permutation of `VolatileTip`, `ImmutableTip` and every block's `SpecificPoint`, and `checkOutcome` is applied
+  verbatim. The ouroboros-network `prop_connect` (`LocalStateQuery/Test.hs:193-224`) runs the Examples client and
+  server through vibe's loop and codec.
+- The same file replays rows 0-10 of the live 11.2.4 session (`n2c_sessions.jsonl`: tip slot 1406, block 75,
+  `k = 5`), and every reply is the Haskell node's byte for byte: `8101` for each acquire, the `GetSystemStart` and
+  `GetChainPoint` results, `820201` for the bogus point and `820200` for Origin. It also checks that every forker
+  is closed after a re-acquire, a release, or a failed query.
+- `packages/vibe-cardano/tests/network/n2c/test_lsq_answer_hfc.py` answers on the Haskell-written devnet
+  snapshots. `GetInterpreter` gives the ledger oracle's `hardForkSummary` bytes for all six configurations,
+  including the four with a Dijkstra epoch. `GetEraStart` for every era index matches that summary's era starts,
+  with `Nothing` past its last era. `GetChainPoint` matches `chain.json`, and `GetCurrentEra` is Conway. A
+  `QueryIfCurrent` of every other era gives the `Left` mismatch in the `Result_EraMismatch*` golden layout.
+- The deferred devnet check runs `cardano-cli query tip` and `query era-history` against vibe and a Haskell node,
+  and expects identical results once the server is wired.
 
 ## Module Decomposition
 - Handshake (shared framework with N2N) and the N2C version

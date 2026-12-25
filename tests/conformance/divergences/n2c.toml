@@ -94,7 +94,7 @@ test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/Q
 finding = "N2C-07"
 owner_branch = "m7.8.12-lsq-server-forker"
 raises = ["MissingCodecError"]
-note = "cardano/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result)"
+note = "cardano/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result). Held off by m7.8.12b: the Byron PerEraLedgerConfig encoder is DEFER-LOW (M7.4.27), so answer_query raises UnsupportedQuery for DebugLedgerConfig and the connection closes (gap entry: LocalStateQuery fails closed)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Dijkstra_GetAllLedgerPeerSnapshot]"
@@ -717,7 +717,7 @@ test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/Q
 finding = "N2C-07"
 owner_branch = "m7.8.12-lsq-server-forker"
 raises = ["MissingCodecError"]
-note = "shelley/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result)"
+note = "shelley/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result). Held off by m7.8.12b, which answers DebugLedgerConfig with UnsupportedQuery: the Cardano result also needs the Byron encoder (DEFER-LOW, M7.4.27)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_EmptyPParams]"
