@@ -419,18 +419,28 @@ class _StoreLock(MaskedLock):
 #     if landed is not None:
 #         raise landed
 #
-# The registry throws one ``AsyncCancelled`` per thread (``_OSThread.cancel_thread`` throws
-# once), but a registry's owner gets one ``ExceptionInLinkedThread`` per linked thread that
-# fails before it starts closing. A second throw can then land at the ``continue`` (a
-# backward jump, outside the ``try``) and skip the redo (adversarial review of the VNODE-660
-# follow-ups, 2026-12-24). So the rollback handlers (flush, build, both loads) run their
-# cleanup as ``with self._lock.masked(): cleanup()`` inside the ``try``, as a ``bracket``
-# release runs masked (``withStateRef``, LedgerDB/V2.hs:629-633 at 88ae3dbc). A throw during
-# the cleanup then waits for it to end. Each cleanup is a few attribute stores and C calls
-# that never wait (``ROLLBACK``, a close, an unlink). What is left needs a first throw
-# before the mask holds (in ``MaskedLock.masked()`` itself), then a second at the
-# ``continue``. The writer's reopen in ``_swap_in`` stays unmasked, because it can wait in
-# SQLite's busy handler.
+# One registry throws at most once to a thread. ``_OSThread.cancel_thread`` throws one
+# ``AsyncCancelled`` (``_cancel_requested``, vibe/core/resource_registry.py:940-946), and
+# ``ResourceRegistry._deliver`` throws only the first linked failure to the owner
+# (``_first_failure``); a failure arriving while the registry closes is kept, not thrown
+# (resource_registry.py:1098-1114). A second throw can still reach a store thread: from
+# module-level ``link()``, which throws once per linked thread that fails, with no dedup
+# (resource_registry.py:1351-1363); as a worker's ``AsyncCancelled`` from its registry plus
+# a failure from another registry or a ``link()``; or from the redelivery helper, which
+# throws again an exception a callback swallowed (``_redelivering_hook`` and
+# ``_throw_again_soon``, resource_registry.py:505-550). The second can then land at the
+# ``continue`` (a backward jump, outside the ``try``) and skip the redo (adversarial review
+# of the VNODE-660 follow-ups, 2026-12-24). So the rollback handlers (flush, build, both
+# loads) run their cleanup as ``with self._lock.masked(): cleanup()`` inside the ``try``,
+# as a ``bracket`` release runs masked (``withStateRef``, LedgerDB/V2.hs:629-633 at
+# 88ae3dbc). A throw during the cleanup then waits for it to end. Each cleanup is a few
+# attribute stores and C calls that never wait (``ROLLBACK``, a close, an unlink). What is
+# left needs a first throw before the mask holds (in ``MaskedLock.masked()`` itself), then
+# a second at the ``continue``. The writer's reopen in ``_swap_in`` stays unmasked, because
+# it can wait in SQLite's busy handler. Both are accepted and recorded (the gap entry
+# "the ledger store's rollback cleanup cannot run masked from the moment a throw lands",
+# docs/specs/gaps/storage.md): Python cannot run a handler masked, as GHC runs ``catch``
+# handlers, and the worst they leave is what a crash at that point leaves.
 
 
 class _Wake:

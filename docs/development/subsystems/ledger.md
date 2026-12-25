@@ -2651,8 +2651,15 @@ Open questions (continuing from 38):
   *Adversarial review of the follow-ups (2026-12-24).* With one ordinary error and one
   throw, the redo handlers held at every point in the store's own frames (flush, build,
   both loads with the swap, close). No `_read_parallel` point returned a reader mapped.
-  Two throws broke the redo. A registry's owner gets one `ExceptionInLinkedThread` per
-  linked thread that fails before it starts closing. The first throw landed in the
+  Two throws broke the redo. One registry throws at most once to a thread: one
+  `AsyncCancelled` to a worker (`cancel_thread`, `vibe/core/resource_registry.py:940-946`)
+  and only the first linked failure to its owner (`_deliver` keeps `_first_failure`, and
+  one arriving while the registry closes is kept, not thrown, `resource_registry.py:1098-1114`).
+  A second throw still reaches a store thread from module-level `link()`, which throws once
+  per linked thread that fails, with no dedup (`resource_registry.py:1351-1363`); as a
+  worker's `AsyncCancelled` plus a failure from another registry or a `link()`; or from the
+  redelivery helper, which throws again an exception a callback swallowed
+  (`_redelivering_hook`, `resource_registry.py:505-550`). The first throw landed in the
   cleanup, and the second then landed at the redo's `continue`, a backward jump outside
   its `try`. That skipped the cleanup and left the write transaction open, or the staging
   file behind. `test_an_error_then_two_throws_never_leave_a_rollback_half_done` lands the
@@ -2668,9 +2675,46 @@ Open questions (continuing from 38):
   reopen after a swap, followed by a second throw at the jump. The reopen stays unmasked
   because it can wait in SQLite's busy handler for up to 5 s, past the 2 s exit bound.
   Each residual needs two throws within a few bytecodes. The sweep counted 95 of them in
-  a flush and 35 each in a build and an in-place load, out of a few thousand pairs.
-  Closing them would need a mask taken as a throw is delivered, as GHC runs `catch`
-  handlers masked, and that is the registry's to decide.
+  a flush (of 4,777 pairs), 35 each in a build and an in-place load (of 1,645 and 1,801)
+  and 250 in a fresh load (of 16,491).
+
+  *Decided (Elder, 2026-12-24): the residual is accepted and recorded* (the registry's
+  owners agree), as the gap entry
+  [the ledger store's rollback cleanup cannot run masked from the moment a throw lands](../../specs/gaps/storage.md#storage-the-ledger-stores-rollback-cleanup-cannot-run-masked-from-the-moment-a-throw-lands).
+  Python cannot run an exception handler masked, as GHC runs `catch` handlers. Haskell's
+  `mask $ \restore -> ...` only moves the window in Python, because `restore` has the same
+  few bytecodes before its exit pushes the mask again. A mask pushed as the throw is
+  delivered would have no owner to pop it, could leave the thread masked for good, and
+  the registry's close would then hang. The worst case is no worse than a crash at that
+  point, as long as nothing writes to the store again in that process (the thread is
+  ending, and its registry closes the store next):
+
+  | Residual | What it leaves | Why that is safe |
+  |---|---|---|
+  | A flush, a build, an in-place load | The write transaction open, the caches possibly ahead of the rows | Every later `BEGIN IMMEDIATE` fails; SQLite rolls the transaction back on close or on the next open |
+  | A fresh load before the rename | The staging file, and in 105 of the 250 the writer left on the staging connection under the new generation | The next open removes the staging file (`store.py:660`), as does the next fresh load (`store.py:1280`); the old store's file is untouched |
+  | The writer's reopen after the rename | The writer closed | Every later call raises `sqlite3.ProgrammingError`: the node fails stop, nothing is corrupt |
+
+  A later way to close the reopen case, not done now: open the writer with
+  `busy_timeout=0` and retry in short slices under the mask, checking for a deferred
+  throw between slices, as `_acquire_interruptibly` waits for a lock
+  (`resource_registry.py:633-650`).
+
+  *The rename window (the registry owners' review of b1fb3ceb..8a49a681, 2026-12-24).*
+  Their mutation M4 took `os.replace` and `self._file_gen = new_gen` out of `_swap_in`'s
+  masked section, and it survived every test. A throw at the rename's return then left
+  the generation on the old file: `_swap_in`'s `finally` reopened the writer on the new
+  file, and `_staged_load`'s handler, seeing `_file_gen != new_gen`, took "not renamed"
+  and kept the old generation, so the old file's groups read as valid on a file that no
+  longer holds them.
+  `test_a_throw_at_every_point_of_a_fresh_load_keeps_the_generation_on_its_file` throws
+  once at every point of a fresh load (a table and a marked group), masks kept. After
+  each point, the file at the store's path, `_file_gen`, the writer and a reader must all
+  be the old store or all the new one. The anchor's group must pass its check, the
+  writer and a reader must both read its marker row, the other file's group must be
+  stale, and the next flush must work. With M4 applied it fails at point 333 of 363, the
+  throw at `os.replace`'s return ("a new file under the old generation"). On the real
+  code it passes.
 
   One more hole is left, open for Elder: `loading` and
   `building` are `@contextmanager` generators that hold `_lock` and the write

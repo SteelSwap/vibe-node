@@ -31,6 +31,10 @@ and ``with lock.masked():`` is ``withMVarMasked``. Part b puts the store's ``_lo
   ``finally``. On 3f635c2e they left the write transaction open, the owner cache stale, the
   staging file behind, the new file generation on a store not swapped, and readers back in
   the pool still mapped.
+* The registry owners' review of the follow-ups (2026-12-24): a throw at every point of a
+  fresh load, the file at the store's path, the file generation, the writer and a reader
+  checked to agree after each. It fails with the review's mutation M4 (the rename and the
+  generation's move outside ``_swap_in``'s masked section) at the rename's return.
 """
 
 from __future__ import annotations
@@ -1051,6 +1055,113 @@ def test_a_throw_at_every_point_of_parallel_reads_unmaps_and_returns_every_reade
         store.close()
 
 
+# -- the registry owners' review (2026-12-24): one throw at every point of a fresh load -----
+
+_MARK_KEY = b"\x02" * 28  # the one row of each marked group's ``pools`` table
+
+
+def _on_disk(path: Path, sql: str) -> list[Any]:
+    """``sql`` on a connection of its own to ``path``: what the store file holds now."""
+    db = sqlite3.connect(path)
+    try:
+        return db.execute(sql).fetchall()
+    finally:
+        db.close()
+
+
+@pytest.mark.timeout(900)
+def test_a_throw_at_every_point_of_a_fresh_load_keeps_the_generation_on_its_file(
+    tmp_path: Path,
+) -> None:
+    """Registry owners' review: the rename and the move of the generation are one step.
+
+    A fresh load (a table and a marked group, committed and swapped in by ``_swap_in``)
+    with one throw at every point in turn, masks kept (``_ThrowInjector``). After every
+    point the file at the store's path, the file generation (``_file_gen``), the writer and
+    a reader agree: all the old store, or all the new one. The anchor's group is the one
+    of that file, it passes its check and both the writer and a reader read its marker
+    row, the other file's group is stale, every registered group of the generation is in
+    the file's ``frozen_groups``, and the next flush works.
+
+    The review's mutation M4 survived every test before this one: with ``os.replace`` and
+    ``self._file_gen = new_gen`` outside ``_swap_in``'s masked section, a throw at the
+    rename's return left the generation on the old file. ``_swap_in``'s ``finally``
+    reopened the writer on the new file, and ``_staged_load``'s handler, seeing
+    ``_file_gen != new_gen``, took "not renamed" and kept the old generation, so the old
+    file's groups read as valid on a file that no longer holds them. With M4 applied this
+    sweep fails at point 333 of 363, the throw at ``os.replace``'s return ("a new file
+    under the old generation"); on the real code it passes at every point. One throw per
+    run and no collection, so it runs in process.
+    """
+    store, _m, keys = _seeded(tmp_path, 16)
+    blobs = [r[0] for r in store._db.execute(f"SELECT key FROM {INSTANT_STAKE.name} LIMIT 5")]
+    state: dict[str, Any] = {"n": 0}
+
+    def anchored_group(mark: bytes) -> None:
+        with store.building("stake", _snapshots_mod.STAKE_DDL) as g:
+            store._db.execute(f"INSERT INTO {g.tables['pools']} VALUES (?, ?)", (_MARK_KEY, mark))
+        store.flush([], groups=[g.gid])
+        state["group"], state["mark"] = g, mark
+
+    def before_next() -> None:  # outside the run: a throw lands only in the load
+        state["n"] += 1
+        state["before"], state["label"] = _rows_of(store), store.label
+        state["gen"], state["new"] = store._file_gen, None
+        state["loaded"] = {kb: state["n"] for kb in blobs}
+
+    anchored_group(b"old0")
+    before_next()
+    try:
+
+        def run(k: int) -> None:
+            n = state["n"]
+            with store.loading(fresh=True):
+                store.load_map(INSTANT_STAKE, [(kb, CompactCoin(n)) for kb in blobs])
+                with store.building("stake", _snapshots_mod.STAKE_DDL) as g:
+                    state["new"] = g
+                    store._db.execute(
+                        f"INSERT INTO {g.tables['pools']} VALUES (?, ?)", (_MARK_KEY, b"new%d" % n)
+                    )
+
+        def check(fired: bool, where: str) -> None:
+            store._db.execute("SELECT 1")  # the writer is open
+            rows_sql = f"SELECT key, coin FROM {INSTANT_STAKE.name}"
+            on_disk = dict(_on_disk(store._path, rows_sql))
+            swapped = on_disk == state["loaded"]
+            assert swapped or on_disk == state["before"], "the file is neither store"
+            old_g, new_g = state["group"], state["new"]
+            if swapped:
+                assert store._file_gen != state["gen"], "a new file under the old generation"
+                assert store.label is None
+                want, live, stale, mark = state["loaded"], new_g, old_g, b"new%d" % state["n"]
+            else:
+                assert store._file_gen == state["gen"], "the old file under a new generation"
+                assert store.label == state["label"]
+                want, live, stale, mark = state["before"], old_g, new_g, state["mark"]
+            assert _rows_of(store) == want, "the writer has the other file open"
+            # and each group registered under the generation is in that file
+            _assert_writer_consistent(store)
+            (read,) = _snapshots_mod._read_parallel(store, [(rows_sql, ())])
+            assert dict(read) == want, "a reader has the other file open"
+            assert store.anchor_groups() == [live.gid], "the anchor's groups are another file's"
+            live.check()
+            assert store.open_group(live.gid) is live, "the registered handle is another"
+            mark_sql = f"SELECT key, snap FROM {live.tables['pools']}"
+            assert store._db.execute(mark_sql).fetchall() == [(_MARK_KEY, mark)]
+            assert _snapshots_mod._read_parallel(store, [(mark_sql, ())]) == [[(_MARK_KEY, mark)]]
+            if stale is not None:
+                with pytest.raises(StaleVersionError):
+                    stale.check()
+            _next_flush_works(store, keys)
+            if swapped:
+                anchored_group(b"old%d" % state["n"])
+            before_next()
+
+        assert _sweep(run, check) >= 300
+    finally:
+        store.close()
+
+
 # -- adversarial review of the follow-ups (2026-12-24): two throws, the second in the redo ---
 
 # The residual: a first throw in the registry's mask entry (``MaskedLock.masked()`` before the
@@ -1121,8 +1232,15 @@ def test_an_error_then_two_throws_never_leave_a_rollback_half_done(
 
     The second throw lands at each of the 12 points after the first. These cover the rest of
     the handler and the redo itself, its jump back included (the jump is the first point
-    after a throw the redo caught). A registry's owner gets one ``ExceptionInLinkedThread``
-    per linked thread that fails before it starts closing. Unmasked, the redo's cleanup
+    after a throw the redo caught). One registry throws at most once to a thread: one
+    ``AsyncCancelled`` to a worker (``cancel_thread``, vibe/core/resource_registry.py:940-946)
+    and only the first linked failure to its owner (``_deliver``'s ``_first_failure``; one
+    arriving while the registry closes is kept, not thrown, resource_registry.py:1098-1114).
+    A second throw still reaches a store thread from module-level ``link()``, which throws
+    once per linked thread that fails, with no dedup (resource_registry.py:1351-1363); as a
+    worker's ``AsyncCancelled`` plus a failure from another registry or a ``link()``; or from
+    the redelivery helper, which throws again an exception a callback swallowed
+    (``_redelivering_hook``, resource_registry.py:505-550). Unmasked, the redo's cleanup
     could take the first throw anywhere in it, and a second then landed at the loop's jump
     back (``continue``), outside its ``try``. That skipped the cleanup and left the write
     transaction open, or for a fresh load the staging file behind. It failed on 25f0225d
@@ -1136,8 +1254,11 @@ def test_an_error_then_two_throws_never_leave_a_rollback_half_done(
     mask holds, or in the writer's reopen after a swap, then a second at the jump. The
     reopen stays unmasked because the open can wait in SQLite's busy handler for up to its
     5 s timeout, past the 2 s exit bound. The residual needs two throws within a few
-    bytecodes, so it is counted here, not failed. Every other pair must leave the writer
-    consistent and surface a throw.
+    bytecodes, so it is counted here, not failed: accepted and recorded (Elder, 2026-12-24;
+    the gap entry "the ledger store's rollback cleanup cannot run masked from the moment a
+    throw lands", docs/specs/gaps/storage.md), since what it leaves is what a crash there
+    leaves, and ``_repair`` undoes it as the next open would. Every other pair must leave
+    the writer consistent and surface a throw.
 
     Each run ends with a collection (the tracebacks hold cursors), so the sweep runs in a
     subprocess, as the lock stress does. A collection costs as much as the heap, and an

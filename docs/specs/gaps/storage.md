@@ -622,6 +622,48 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 ---
 
+## Storage — the ledger store's rollback cleanup cannot run masked from the moment a throw lands
+
+**Spec reference:** none (asynchronous exceptions are a runtime concern). Haskell: GHC base `Control.Exception` (`catch` runs its handler with asynchronous exceptions masked; `mask`, `bracket`; not vendored); ouroboros-consensus `withStateRef` (`LedgerDB/V2.hs:629-633`) and `withForkerByRollback` (`V2.hs:693-697`) at 88ae3dbc, whose releases run masked; `RAWLock.withWriteAccess` (a `generalBracket`, `RAWLock.hs:189-198` at the parent of 9913ef54b). vibe: `vibe.cardano.ledger.state_store.store` (the redo pattern, in the module comment above `_Wake`; `_staged_load`, `_swap_in`) and `vibe.core.resource_registry` (`_MaskedSection.__enter__`, `_mask_push`, `_acquire_interruptibly`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** a LedgerDB cleanup is a `bracket` release or a `catch` handler, and GHC runs both with asynchronous exceptions masked from their first instruction. A `throwTo` that arrives while one runs waits until it ends, then replaces the exception being handled. However many arrive, none cuts a cleanup short.
+
+**Delta:** this is a vibe-only deviation: Python cannot run an exception handler masked. An exception thrown with `PyThreadState_SetAsyncExc` lands at the handler's first eval-breaker point like anywhere else. The store's rollback handlers (a flush, a group build, an in-place load, and a fresh load with its swap) run their cleanup in the redo pattern, as `with self._lock.masked(): cleanup()` inside the `try`. A throw during the cleanup waits for it to end, and a throw before the mask holds makes the loop redo the cleanup. Two windows are left. Each needs two throws within a few bytecodes, the second at the redo's `continue` (a backward jump, outside its `try`):
+
+1. a first throw inside `MaskedLock.masked()`, before its mask takes effect (`_MaskedSection.__enter__`, or `_mask_push` before it raises the depth);
+2. a first throw in the writer's reopen after a swap (`_connect`, in `_swap_in`'s `finally`). The reopen stays unmasked because it can wait in SQLite's busy handler for up to its 5 s timeout, past the 2 s exit bound.
+
+One registry throws at most once to a thread: one `AsyncCancelled` to a worker (`cancel_thread`, `vibe/core/resource_registry.py:940-946`) and only the first linked failure to its owner (`_deliver`'s `_first_failure`; one arriving while the registry closes is kept, not thrown, `resource_registry.py:1098-1114`). A second throw can still reach a store thread in three ways. Module-level `link()` throws once per linked thread that fails, with no dedup (`resource_registry.py:1351-1363`). A worker can get its registry's `AsyncCancelled` plus a failure from another registry or a `link()`. And the redelivery helper throws again an exception that a callback swallowed (`_redelivering_hook`, `resource_registry.py:505-550`).
+
+Porting Haskell's shape does not close the windows. `mask $ \restore -> ...` only moves them: in Python `restore` is a call with the same few bytecodes before its exit pushes the mask again. A mask pushed as the throw is delivered (by `_throw_to`, or as the exception is raised) would have no owner to pop it. If the exception's handler never reached the matching pop, the thread would stay masked for good, every later throw to it would be deferred, and the registry's close would hang.
+
+**Implications:** the worst case is no worse than a crash at that point, provided nothing writes to the store again in that process. A thread that took two throws is ending, and its registry closes the store next.
+
+- A flush, a build or an in-place load: the write transaction is left open on the writer, and the owner and pool-name caches may be ahead of the rows. Every later `BEGIN IMMEDIATE` on the writer fails, so nothing is written on top of it. SQLite rolls the transaction back when the writer is closed, or when the file is next opened after a crash.
+- A fresh load before the rename: the staging file is left behind. The next open removes it (`StateStore.__init__`, `store.py:660`), and so does the next fresh load (`store.py:1280`). In some of these cases the writer is also left on the staging connection, under the new file generation, because the cleanup that puts the old writer back never ran. If its transaction is open, a later write fails. If it is committed, a later flush would go into the staging file, which the next open removes. Either way the old store's file is untouched.
+- After the rename: the writer is left closed. Every later call raises `sqlite3.ProgrammingError`, so the node fails stop. The new file is in place and nothing is corrupt.
+
+`test_an_error_then_two_throws_never_leave_a_rollback_half_done` counts these cases without failing on them (`_RESIDUAL`; `_repair` undoes what they leave, as the next open would). Measured on the VNODE-660 branch:
+
+| Operation | Two-throw pairs checked | Residual | What the residual left |
+|---|---|---|---|
+| Flush | 4,777 | 95 | 90 the transaction open, 5 only the caches |
+| Group build | 1,645 | 35 | 30 the transaction open, 5 only the caches |
+| In-place load | 1,801 | 35 | 30 the transaction open, 5 only the caches |
+| Fresh load | 16,491 | 250 | 110 the staging file only; 65 the writer on the staging connection with its transaction open, 40 with it committed; 35 the writer closed after the rename |
+
+A later way to close the reopen window, not done now: open the writer with `busy_timeout=0` and retry in short slices under the mask, checking for a deferred throw between slices, as `_acquire_interruptibly` waits for a lock (`resource_registry.py:633-650`).
+
+**Status:** kept by decision (Elder Millenial, 2026-12-24: accept and record; the registry's owners agree).
+
+**Discovered during:** M7.8.16b part b (VNODE-660), the adversarial review of the follow-ups and its review (2026-12-24)
+
+---
+
 ## Storage — ChainDB and LedgerDB publish state through one immutable snapshot swap, not STM
 
 **Spec reference:** none. Haskell: `Ouroboros.Consensus.Storage.ChainDB.API` (`getCurrentChain`, `getTipPoint` are `STM`), `Ouroboros.Consensus.Storage.LedgerDB.API` (`forkerCommit :: STM m (m ())`), `ChainSel` (`switchTo`), the `StrictSVar` around the ImmutableDB open state and the `RAWLock` around the VolatileDB's.
