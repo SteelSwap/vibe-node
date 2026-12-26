@@ -44,6 +44,7 @@ from pathlib import Path
 
 import pytest
 
+from vibe.cardano.storage.immutable_db.types import ValidationPolicy
 from vibe.tools.devnet import killcheck
 from vibe.tools.devnet.killcheck import StorageParams, check_power_loss, check_process_kill
 from vibe.tools.devnet.killcycle import GENESIS_PREV, read_events, replay
@@ -60,7 +61,18 @@ from .test_chaindb_sigkill import (
 
 #: Preview's slotsPerKESPeriod (the child's SLOTS_PER_KES_PERIOD).
 SLOTS_PER_KES_PERIOD = 129_600
-PARAMS = StorageParams(EPOCH_LENGTH, SLOTS_PER_KES_PERIOD, K)
+#: The child's ImmutableDB starts at chunk 30380 (IMM_FIRST_CHUNK) without
+#: the chunks before it: starting it at chunk 0 would mean 30,380 empty chunk
+#: triples per fixture DB (preview slots near 131 million, 10·k = 4320-slot
+#: chunks). ValidateAllChunks, the checker's default (as after a kill), reads
+#: that as a missing chunk 0, so these tests open with ValidateMostRecentChunk;
+#: test_validate_all_chunks_on_a_database_from_chunk_0 covers the default.
+PARAMS = StorageParams(
+    EPOCH_LENGTH,
+    SLOTS_PER_KES_PERIOD,
+    K,
+    imm_validation_policy=ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK,
+)
 #: The first child is killed after it reported this many blocks.
 KILL_AFTER = 120
 
@@ -307,7 +319,10 @@ def test_block_lost_before_a_restart_is_not_excused(killed_db: dict, tmp_path: P
     a fork switch dropped, whatever the ImmutableDB tip.
     """
     real = killed_db["done_events"].read_text()
-    lost = [1, "ee" * 32, 1]  # slot 1: below the ImmutableDB tip slot
+    # Below the ImmutableDB tip slot, inside the fixture DB's first chunk: the
+    # DB starts at chunk 30380 without the chunks before it, so a lookup at a
+    # slot of chunk 0 would read a primary index that a node's DB always has.
+    lost = [killed_db["chain_first_slot"] - 1, "ee" * 32, 1]
     events = tmp_path / "events.log"
     events.write_text(_line([lost], GENESIS_PREV) + real)
     result = check_process_kill(killed_db["done"], events, PARAMS)
@@ -388,3 +403,47 @@ def test_empty_trace_fails(killed_db: dict, tmp_path: Path) -> None:
     assert result["verdict"] == "fail"
     assert result["trace"]["adopted"] == 0
     assert any("no adopted block" in p for p in result["problems"])
+
+
+def test_validate_all_chunks_on_a_database_from_chunk_0(tmp_path: Path) -> None:
+    """The checker's default open (ValidateAllChunks, as the restart after a
+    kill) on a database that starts at chunk 0, as a node's does: a synthetic
+    chain long enough that the ChainDB copies its oldest blocks to the
+    ImmutableDB across several 10·k-slot chunks. Every traced block is found
+    in immutable/ or volatile/.
+    """
+    from vibe.cardano.storage.chaindb import ChainDB, render_add_block_event
+    from vibe.cardano.storage.ledger import LedgerDB
+    from vibe.cardano.testing.chain_blocks import (
+        add_inline,
+        open_immutable_db,
+        open_volatile_db,
+        synth_block,
+    )
+
+    k = 2
+    db = tmp_path / "db"
+    events: list = []
+    imm = open_immutable_db(db / "immutable", chunk_size=10 * k)
+    # One block per file, so the garbage collection removes the copied blocks
+    # and they can be found in immutable/ only.
+    vol = open_volatile_db(db / "volatile", max_blocks_per_file=1)
+    chain_db = ChainDB(imm, vol, LedgerDB(k=k), k=k, db_path=db, add_block_tracer=events.append)
+    prev = None
+    for i in range(60):  # slots 1..60: chunks 0, 1 and 2
+        blk = synth_block(i + 1, i + 1, prev, salt="c0")
+        assert add_inline(chain_db, blk).adopted
+        prev = blk.hash
+    chain_db.close()
+    imm.close_db()
+    log = tmp_path / "adoptions.log"
+    log.write_text("".join(f"x INFO {render_add_block_event(ev)}\n" for ev in events))
+
+    params = StorageParams(EPOCH_LENGTH, SLOTS_PER_KES_PERIOD, k)
+    assert params.imm_validation_policy is ValidationPolicy.VALIDATE_ALL_CHUNKS
+    result = check_process_kill(db, log, params)
+    assert result["verdict"] == "pass", result["problems"]
+    counts = result["counts"]
+    assert counts["missing"] == 0
+    assert counts["immutable"] >= 2 * 10 * k and counts["volatile"] > 0
+    assert result["immutable_tip"]["slot"] >= 2 * 10 * k

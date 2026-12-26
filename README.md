@@ -29,10 +29,10 @@ This is not just a node — it's a public education in vibe coding with extreme 
 
 These are the capabilities the code has today. The [Haskell-fidelity review](docs/development/haskell-fidelity-review.md) found that many of them only approximate the Haskell node. For example, ledger validation never rejects a block or transaction today. The M7 rework fixes that system by system.
 
-- **Sync** from genesis or Mithril snapshot, following the chain tip via pipelined chain-sync + block-fetch
+- **Sync** from genesis or from a Mithril snapshot opened in place (`--database-path` is the Mithril download), following the chain tip via pipelined chain-sync + block-fetch
 - **Forge blocks** via VRF leader election with KES-signed headers and operational certificates
 - **Validate** all-era blocks (Byron through Conway) with full ledger rules, Plutus evaluation, and UTxO tracking
-- **Store** blocks in Arrow+Dict storage engine (ImmutableDB, VolatileDB, LedgerDB, ChainDB) with crash recovery
+- **Store** blocks in the Haskell node's on-disk format: the ImmutableDB (chunk, primary and secondary files) and VolatileDB (`blocks-N.dat`) are ports of Haskell's, so a Haskell or Mithril database opens in place, with Haskell's crash recovery (`clean` marker, `ValidateAllChunks` after an unclean stop). The LedgerDB is still the legacy Arrow+Dict store and the ChainDB the legacy coordinator.
 - **Communicate** via all N2N miniprotocols (handshake, chain-sync, block-fetch, tx-submission, keep-alive) — both client and server
 - **Serve** local clients via all N2C miniprotocols (local chain-sync, local tx-submission, local state-query, local tx-monitor)
 - **Manage** a mempool with transaction validation, capacity enforcement, and block selection
@@ -121,7 +121,11 @@ sed 's/"ConsensusMode": *"GenesisMode"/"ConsensusMode": "PraosMode"/' preview/co
 
 # Start the node: the `cardano-node run` command line, with the official config.json,
 # topology.json and genesis files (docs/reference/cli-reference.md). The node dials
-# the topology's local and public roots and its bootstrapPeers.
+# the topology's local and public roots and its bootstrapPeers. --database-path is a
+# Haskell-layout database: an empty directory syncs from genesis, and a Mithril download
+# (the `db/` directory mithril-client writes) or a stopped Haskell node's database is
+# opened in place, read-write, and synced from its tip. Use a copy if you want to keep
+# the original.
 .venv/bin/python -m vibe.cardano.node run --config preview/config-praos.json \
   --topology preview/topology.json --database-path preview/db --socket-path preview/node.socket
 
@@ -139,7 +143,7 @@ docker compose -f infra/devnet/docker-compose.yml -p vibe-devnet up -d
 | pycardano | [Elder's fork](https://github.com/theeldermillenial/pycardano), pinned commit | legacy transaction and address types (being replaced by the M7 rework) |
 | uplc | [Elder's fork](https://github.com/theeldermillenial/uplc), `vendor/uplc` submodule | Plutus 1.71 evaluation |
 | PyNaCl, libsodium-iog | PyPI; `vendor/libsodium-iog` submodule | Ed25519; Praos VRF (`_sodium` extension) |
-| PyArrow | PyPI | storage engine underneath ImmutableDB, VolatileDB and LedgerDB |
+| PyArrow | PyPI | the legacy LedgerDB's UTxO table (being replaced by the M7 rework) |
 
 `cbor2pure` and the PyPI `cbor2` are forbidden; [dependency audit](docs/reference/dependency-audit.md) has the details and the pins.
 

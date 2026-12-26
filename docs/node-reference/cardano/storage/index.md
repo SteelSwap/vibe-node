@@ -8,8 +8,8 @@ Chain storage — the ChainDB architecture with VolatileDB, ImmutableDB, and Led
 ChainDB
 ├── VolatileDB     — recent blocks (last k) in Haskell-format blocks-N.dat files,
 │                    only the index in RAM (volatile_db package)
-├── ImmutableDB    — finalized blocks, per-epoch chunk files with own-format indexes
-│                    (the Haskell-format immutable_db package replaces them in M7.2.7)
+├── ImmutableDB    — finalized blocks in Haskell-format NNNNN.chunk/.primary/.secondary
+│                    files, opened in place (immutable_db package, since M7.2.7)
 ├── LedgerDB       — ledger states of the last k blocks (V2: LedgerSeq of
 │                    state + table handle), periodic snapshots
 ├── Chain Fragment — last k blocks of the selected chain (in-memory)
@@ -45,8 +45,8 @@ The M7 storage contracts: the Haskell records as typed Python protocols. Impleme
 
 The `immutable_db` package keeps Haskell's on-disk format byte for byte (technology decision
 A6), so a Mithril-restored `db/immutable/` opens in place and either node can read what the
-other wrote. The node switches to it from `vibe.cardano.storage.immutable` (below) in the
-cutover module M7.2.7.
+other wrote. Since the cutover module M7.2.7 the node runs it (the legacy
+`vibe.cardano.storage.immutable` store is deleted); see [In-place open](#in-place-open-m727).
 The codecs live in `vibe.cardano.storage.immutable_db`, one module per Haskell module of
 `Ouroboros.Consensus.Storage.ImmutableDB` (ouroboros-consensus 5.5.0.0):
 
@@ -205,11 +205,10 @@ returns, no index file is mapped, so validation and `deleteAfter` can truncate s
 `open_db(args)` is Haskell's `openDB`: it creates the directory if needed, validates the files
 as `args.validation_policy` says (`validateAndReopen`), opens the cached index and the write
 handles on the tip's chunk, and starts the cache's expiry loop with `args.spawn` (a daemon
-thread by default; `None` leaves the loop to the caller). Once M7.2.7 switches the node to
-this ImmutableDB, it opens with `VALIDATE_MOST_RECENT_CHUNK`, and with `VALIDATE_ALL_CHUNKS`
-after an unclean shutdown (`ChainDbArgs.ensure_validate_all`, Haskell's `maybeValidateAll` in
-`Ouroboros/Consensus/Node.hs:516-522`); until then the node runs the legacy
-`storage/immutable.py`, which only logs the policy. Validation repairs the
+thread by default; `None` leaves the loop to the caller). The node opens it with
+`VALIDATE_MOST_RECENT_CHUNK`, and with `VALIDATE_ALL_CHUNKS` after an unclean shutdown
+(`ChainDbArgs.ensure_validate_all`, Haskell's `maybeValidateAll` in
+`Ouroboros/Consensus/Node.hs:516-522`). Validation repairs the
 directory in place, exactly as Haskell does, so that what is on disk after a crash at any
 point of an append is the same for both nodes.
 
@@ -1073,7 +1072,7 @@ states), so the boot checks it against the restored chain in `node/run.py`
 kept; if it is the predecessor of an earlier block of the restored chain (a kill between
 `put_block` and the cache write), the later blocks are applied to it with the VRF output from
 their stored headers; otherwise it is renamed to `praos_state.cache.json.stale` so the Mithril
-bootstrap rebuilds the nonce, or, with no Mithril snapshot configured, kept with an error. The
+bootstrap rebuilds the nonce, or, on a database that is not Mithril-restored (no `ledger/`), kept with an error. The
 ChainDB writes the cache to a temporary file and renames it into place.
 
 A database written before the cutover has one `<hash>.block` file per block in `volatile/`.
@@ -1095,14 +1094,44 @@ store kept insertion order. A Byron block cannot be stored (the disk adapter rai
 rejects Byron headers. See [Storage](../../../how-it-works/storage.md#upgrading-a-database-from-an-older-vibe-node)
 for the operator steps.
 
-### Immutable DB
+### In-place open (M7.2.7)
 
-The ImmutableDB module the node runs, `vibe.cardano.storage.immutable`, uses vibe-node's own on-disk format: one chunk file per epoch, a primary index of big-endian `uint64` offsets, a hash-keyed secondary index and no CRC. Blocks are moved here once they're deeper than k in the chain. The cutover module M7.2.7 replaces it with the Haskell-format `immutable_db` package above.
+`--database-path` is a Haskell-layout database: `immutable/`, `volatile/`, `ledger/`, `gsm/`,
+`protocolMagicId`, `lock`, `clean` (`ChainDB.Impl.Args`, Args.hs:214-244; opened by
+`openChainDB`, Node.hs:869-879). A Mithril download is one. `node/run.py`
+`_open_immutable_db` opens `<db>/immutable` where it is (`openDB`, ImmutableDB/Impl.hs:239-251):
+the real file system (`ioHasFS`), `cardano_chunk_info(k)` (10·k slots per chunk), the Cardano
+codec, the fail-closed `integrity_unavailable` check, and the policy `ChainDbArgs` gives. No
+block is copied or converted; validation unfinalises the most recent chunk's primary index, as
+Haskell's does. The old copy-and-convert import (`import_mithril_snapshot`, its chunk walker
+and index parsers, and `VIBE_MITHRIL_SNAPSHOT_PATH`) is deleted.
 
-::: vibe.cardano.storage.immutable
-    options:
-      show_source: false
-      members_order: source
+| Boot step | Haskell | vibe-node (`node/run.py`) |
+|---|---|---|
+| Open the ImmutableDB | `openDB` (ImmutableDB/Impl.hs:239-251) | `_open_immutable_db` |
+| Chain tip when the VolatileDB has no chain | the ImmutableDB tip anchor (`getTipAnchor`, API.hs:612-615; ChainSel.hs:161-169) | `_restore_selected_chain` → `ChainDB.set_immutable_tip(slot, hash, block_no)` from `get_tip()` |
+| Copy blocks deeper than k | `copyToImmutableDB` → `appendBlock` (Impl.hs:498-623) | `ChainDB.advance_immutable` / `_maybe_advance_immutable` → `append_block` |
+| Look a block up | `getBlockComponent` by `RealPoint` (ChainDB/Impl/Query.hs) | `ChainDB.get_block(hash, slot=None)`: VolatileDB first, then the ImmutableDB by point |
+| Nonce bootstrap (legacy) | none: the nonces are in the LedgerDB's ledger states | `sync/mithril.py` `bootstrap_praos_nonce`, one `stream_all` pass (deleted by M7.3.14) |
+| Replay (legacy) | LedgerDB replay over `streamAPI` | `sync/replay.py` `_stream_raw_blocks_from`: `getBlockAtOrAfterPoint` + `stream` (deleted by M7.6.9) |
+
+A database is Mithril-restored when it has a `ledger/` directory (Args.hs:225); the node then
+runs the legacy nonce, stake, delegation and protocol-parameter bootstraps from it, and may set
+aside a nonce cache that does not match the restored chain. The replay anchor
+`mithril_anchor.json` is the ImmutableDB tip of the first boot, written only if absent
+(`ensure_mithril_anchor`; `TODO(chaindb-ledgerdb: delete with replay.py)`).
+
+Two differences from Haskell remain, both recorded in the
+[storage gap analysis](../../../specs/gaps/storage.md):
+
+- Byron blocks cannot be decoded yet (M7.2.13). `VALIDATE_ALL_CHUNKS` on a database that starts
+  with Byron chunks raises `NotImplementedError` before it truncates anything; the node logs an
+  error and reopens with `VALIDATE_MOST_RECENT_CHUNK`. A Byron chunk as the most recent chunk
+  still stops the open.
+- The ImmutableDB has no hash index, as in Haskell, but the legacy ChainDB API still looks blocks
+  up by hash. `ChainDB.get_block` finds an ImmutableDB block when its slot is given or known
+  (on the chain fragment, or the ImmutableDB tip); `get_blocks` passes the slots of its
+  VolatileDB path.
 
 ### Ledger DB
 

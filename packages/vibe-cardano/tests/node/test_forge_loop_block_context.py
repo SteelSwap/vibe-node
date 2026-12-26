@@ -83,18 +83,23 @@ from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.serialization.block import decode_block_header_from_array
 from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 from vibe.cardano.storage.chaindb import ChainDB, FragmentEntry
-from vibe.cardano.storage.immutable import ImmutableDB
+from vibe.cardano.storage.immutable_db.api import Tip
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.testing.chain_blocks import add_inline, open_volatile_db, synth_block
+from vibe.cardano.testing.chain_blocks import (
+    add_inline,
+    open_immutable_db,
+    open_volatile_db,
+    synth_block,
+)
 
 from .test_node import _make_pool_keys
 
 TESTS = Path(__file__).resolve().parents[1]
 IMMUTABLE = TESTS / "fixtures/haskell-db/preview/immutable"
 CHUNKS = (30380, 30381, 30382)
-EPOCH_LENGTH = 86_400  # preview
 REPO = Path(__file__).resolve().parents[4]
 DEVNET = REPO / "tests/conformance/vectors/ledger/devnet-conway/env/configuration.yaml"
+PREVIEW_CHUNK_SIZE = 4320  # 10k slots, k = 432 (the fixture chunks are numbered in it)
 
 
 # ---------------------------------------------------------------------------
@@ -166,8 +171,13 @@ def _forge(slot: int, ctx: BlockContext, kes_sk: Any) -> Any:
     )
 
 
-def _chain_db(tmp_path: Path, k: int) -> tuple[ChainDB, ImmutableDB]:
-    imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=EPOCH_LENGTH)
+def _chain_db(tmp_path: Path, k: int, first_chunk: int = 0) -> tuple[ChainDB, Any]:
+    # The Haskell-format ImmutableDB with preview's chunk size (10k, k = 432).
+    # The fixture chain starts it at its own first chunk, so no empty chunk is
+    # written before it.
+    imm = open_immutable_db(
+        tmp_path / "immutable", chunk_size=PREVIEW_CHUNK_SIZE, first_chunk=first_chunk
+    )
     return ChainDB(imm, open_volatile_db(), LedgerDB(k=k), k=k), imm
 
 
@@ -179,9 +189,9 @@ def test_haskell_chain_replayed_through_the_chaindb(tmp_path: Path, k: int) -> N
     after it is adopted gives its sibling; an earlier slot gives no block.
     """
     raws = _fixture_blocks()
-    chain_db, imm = _chain_db(tmp_path, k)
+    chain_db, imm = _chain_db(tmp_path, k, first_chunk=CHUNKS[0])
     first = decode_cardano_disk_block(raws[0]).get_header()
-    asyncio.run(imm.append_block(first.slot, first.hash, raws[0]))
+    imm.append_block(decode_cardano_disk_block(raws[0]))
     assert asyncio.run(_restore_selected_chain(chain_db, imm)) == 0
 
     # Only the ImmutableDB tip: the chain is Empty (Anchor tip), and the tip's
@@ -363,7 +373,7 @@ def _run_loop(
     class _ChainDB:
         praos_nonce_tvar = SimpleNamespace(value=b"\x00" * 32)
         praos_state_tvar = None
-        immutable_db = SimpleNamespace(get_tip_hash=lambda: None, get_tip_slot=lambda: None)
+        immutable_db = SimpleNamespace(get_tip=lambda: ORIGIN)
         _lock = _Lock()
         _tip = None
         ledger_db = None
@@ -583,15 +593,14 @@ class _Store:
         entries: list[FragmentEntry],
         *,
         tip: Any = None,
-        imm: tuple[int, bytes] | None = None,
+        imm: tuple[int, bytes, int] | None = None,
         volatile: dict[bytes, Any] | None = None,
     ) -> None:
         self.fragment_tvar = SimpleNamespace(value=(entries, {}))
         self.tip_tvar = SimpleNamespace(value=tip)
-        self.immutable_db = SimpleNamespace(
-            get_tip_hash=lambda: imm[1] if imm else None,
-            get_tip_slot=lambda: imm[0] if imm else None,
-        )
+        # ImmutableDB.getTip: the (slot, hash, block number) tip, or Origin.
+        tip_ = ORIGIN if imm is None else Tip(imm[0], False, imm[2], imm[1])
+        self.immutable_db = SimpleNamespace(get_tip=lambda: tip_)
         vol = volatile or {}
         self.volatile_db = SimpleNamespace(get_block_info=lambda: vol.get)
 
@@ -613,19 +622,19 @@ def test_adapter_newest_entry_at_the_immutable_tip_is_the_anchor() -> None:
     """The ChainDB keeps the ImmutableDB tip as a fragment entry; Haskell's current
     chain never holds it as a header, so it is the anchor.
     """
-    db = _Store([_entry(40, 8, H[0], H[7]), _entry(50, 9, H[1], H[0])], imm=(50, H[1]))
+    db = _Store([_entry(40, 8, H[0], H[7]), _entry(50, 9, H[1], H[0])], imm=(50, H[1], 9))
     assert current_chain(db).null()
     assert get_block_context(db, 50) == TraceSlotIsImmutable(50, Point(50, H[1]), 9)
 
 
 def test_adapter_lone_entry_on_the_immutable_tip() -> None:
-    db = _Store([_entry(50, 9, H[1], H[0])], imm=(40, H[0]))
+    db = _Store([_entry(50, 9, H[1], H[0])], imm=(40, H[0], 8))
     assert get_block_context(db, 50) == BlockContext(9, Point(40, H[0]))
 
 
 def test_adapter_lone_entry_on_a_volatile_block() -> None:
     info = SimpleNamespace(slot_no=45, block_no=8)
-    db = _Store([_entry(50, 9, H[1], H[0])], imm=(30, H[5]), volatile={H[0]: info})
+    db = _Store([_entry(50, 9, H[1], H[0])], imm=(30, H[5], 7), volatile={H[0]: info})
     assert get_block_context(db, 50) == BlockContext(9, Point(45, H[0]))
 
 
@@ -633,7 +642,7 @@ def test_adapter_lone_entry_with_an_unknown_predecessor_forges_nothing_in_its_sl
     """With no store holding the predecessor, the entry is the anchor: its slot
     traces ``TraceSlotIsImmutable`` instead of guessing the predecessor's slot.
     """
-    db = _Store([_entry(50, 9, H[1], H[0])], imm=(30, H[5]))
+    db = _Store([_entry(50, 9, H[1], H[0])], imm=(30, H[5], 7))
     assert current_chain(db).anchor == Anchor(50, H[1], 9)
     assert get_block_context(db, 50) == TraceSlotIsImmutable(50, Point(50, H[1]), 9)
     assert get_block_context(db, 51) == BlockContext(10, Point(50, H[1]))

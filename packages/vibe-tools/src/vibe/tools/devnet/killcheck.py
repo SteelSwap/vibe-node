@@ -87,6 +87,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from vibe.cardano.storage.immutable_db.types import ValidationPolicy
 from vibe.tools.devnet.killcycle import (
     GENESIS_PREV,
     INVARIANT,
@@ -114,13 +115,23 @@ MAX_LISTED = 20
 @dataclass(frozen=True)
 class StorageParams:
     """The genesis values the node opens its storage with (``node/__main__.py``):
-    ``epochLength`` (the ImmutableDB chunk size), ``slotsPerKESPeriod`` (the
-    VolatileDB integrity check) and ``securityParam`` (``k``).
+    ``epochLength``, ``slotsPerKESPeriod`` (the VolatileDB integrity check)
+    and ``securityParam`` (``k``; the ImmutableDB chunks are 10·k slots).
+
+    ``imm_validation_policy``: the ImmutableDB's ``ValidationPolicy``
+    (ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ImmutableDB/Impl/Types.hs:65-85
+    at the vendored 88ae3dbc pin). The default
+    is ``ValidateAllChunks``, what the node's restart after a kill uses: the
+    last shutdown was not clean, so ``maybeValidateAll`` applies
+    ``ChainDB.ensureValidateAll`` (Node.hs:516-522). Only tests whose fixture
+    database starts at a high chunk without the chunks before it pass
+    ``ValidateMostRecentChunk``; a node's database always starts at chunk 0.
     """
 
     epoch_length: int
     slots_per_kes_period: int
     security_param: int
+    imm_validation_policy: ValidationPolicy = ValidationPolicy.VALIDATE_ALL_CHUNKS
 
     @classmethod
     def from_shelley_genesis(cls, path: Path) -> StorageParams:
@@ -178,22 +189,34 @@ async def _check_copy(db: Path, params: StorageParams, events: list) -> tuple[Ad
     """Open the copy ``db`` as the node does, replay the trace and look up
     every adopted block.
     """
-    from vibe.cardano.node.run import _restore_selected_chain
+    from vibe.cardano.consensus.block.real_point import RealPoint
+    from vibe.cardano.network.block import Origin
+    from vibe.cardano.node.run import _open_immutable_db, _restore_selected_chain
     from vibe.cardano.storage.chaindb import ChainDB
-    from vibe.cardano.storage.immutable import ImmutableDB
-    from vibe.cardano.storage.immutable_db.api import BlockComponent
+    from vibe.cardano.storage.immutable_db.api import (
+        BlockComponent,
+        EmptySlot,
+        NewerThanTip,
+        WrongHash,
+    )
     from vibe.cardano.storage.ledger import LedgerDB
     from vibe.cardano.storage.volatile_db.types import InvalidFileNames, Truncate
 
     vol_events: list = []
-    immutable_db = ImmutableDB(base_dir=db / "immutable", epoch_size=params.epoch_length)
+    # Opened in place as the node's restart after a kill opens it: chunks of
+    # 10·k slots, the Cardano codec and params.imm_validation_policy
+    # (ValidateAllChunks unless a test says otherwise), on the writable copy.
+    immutable_db = _open_immutable_db(
+        db / "immutable", params.security_param, params.imm_validation_policy
+    )
     volatile_db = _open_volatile(db / "volatile", params.slots_per_kes_period, vol_events)
     chain_db = ChainDB(
         immutable_db, volatile_db, LedgerDB(k=params.security_param), k=params.security_param
     )
     try:
-        imm_tip_slot = immutable_db.get_tip_slot()
-        imm_tip_hash = immutable_db.get_tip_hash()
+        imm_tip = immutable_db.get_tip()
+        imm_tip_slot = None if isinstance(imm_tip, Origin) else imm_tip.slot_no
+        imm_tip_hash = None if isinstance(imm_tip, Origin) else imm_tip.hash
         info_of = volatile_db.get_block_info()
         adoptions = replay(events, parent_of=_parent_of(info_of))
         selected = adoptions.selected_hashes()
@@ -210,7 +233,12 @@ async def _check_copy(db: Path, params: StorageParams, events: list) -> tuple[Ad
                     missing.append({**p.to_json(), "why": "stored with another slot/number"})
                     counts["missing"] += 1
                 continue
-            if await immutable_db.get_block(h) is not None:
+            # The ImmutableDB is looked up by point (getBlockComponent,
+            # Impl.hs:447-496); the trace gives each block's slot.
+            got = immutable_db.get_block_component(
+                BlockComponent.GET_RAW_BLOCK, RealPoint(p.slot, h)
+            )
+            if not isinstance(got, EmptySlot | WrongHash | NewerThanTip):
                 counts["immutable"] += 1
                 continue
             dropped = h_hex in adoptions.dropped
@@ -229,7 +257,7 @@ async def _check_copy(db: Path, params: StorageParams, events: list) -> tuple[Ad
         tip = await chain_db.get_tip()  # (slot, hash, block number)
     finally:
         chain_db.close()  # closes the VolatileDB
-        immutable_db.close()
+        immutable_db.close_db()
 
     restored_tip = _point(tip[0], tip[1], tip[2]) if tip is not None else None
     trace_tip = adoptions.tip

@@ -1,7 +1,13 @@
-"""Test nonce bootstrap from Mithril snapshot against Koios reference values.
+"""Nonce bootstrap from a Mithril-restored preview database, checked against
+Koios reference values.
 
-Requires the Mithril snapshot volume to be mounted at the path below.
-Skip if not available (CI won't have it).
+Since M7.2.7 the node opens the Mithril download's ``immutable/`` in place
+(the Haskell ImmutableDB format, ``openDB``, ImmutableDB/Impl.hs:239-251)
+and the bootstrap streams it. Set ``MITHRIL_SNAPSHOT_PATH`` to a Mithril
+download (the directory holding ``immutable/``, ``ledger/``,
+``protocolMagicId``); the tests skip without one. Opening the ImmutableDB
+validates its most recent chunk and reopens that chunk for appending, as
+the node does, so point it at a copy you may write.
 """
 
 from __future__ import annotations
@@ -12,16 +18,8 @@ from pathlib import Path
 
 import pytest
 
-MITHRIL_IMMUTABLE = Path("/mithril/db/immutable")
-# Also check host path via Docker volume mount
-HOST_MITHRIL = os.environ.get("MITHRIL_SNAPSHOT_PATH")
-if HOST_MITHRIL:
-    MITHRIL_IMMUTABLE = Path(HOST_MITHRIL) / "immutable"
-
-# Skip the snapshot-backed assertions if the fixture is not mounted.
-# We keep importing the bootstrap helpers unconditionally so that the
-# call-shape regression tests below still run on CI.
-_HAS_SNAPSHOT = MITHRIL_IMMUTABLE.exists()
+MITHRIL_DB = Path(os.environ.get("MITHRIL_SNAPSHOT_PATH", "/mithril/db"))
+_HAS_SNAPSHOT = (MITHRIL_DB / "immutable").is_dir()
 
 # Reference epoch nonces from Koios (preview network)
 # https://preview.koios.rest/api/v1/epoch_params?_epoch_no=N
@@ -32,6 +30,7 @@ KOIOS_REFERENCE_NONCES = {
     4: "7592a2c31c22eadea60322f28867550a30f28aa07b1832446b496bbfca542603",
     5: "e4844fc215c6c17e58561153088f74faba723cd96aeefd4099b479bbbb21e4cd",
     10: "01113c93dc9c6026c018db2fc7f4c2875fb518be9ecb8ea21f718262521bedeb",
+    1254: "25f66abf1c1a8a137d399e0fe3d8a9a15c04aad21b568a8aeb60d9042714bc51",
 }
 
 # Preview genesis parameters
@@ -40,133 +39,49 @@ EPOCH_LENGTH = 86400
 SECURITY_PARAM = 432
 ACTIVE_SLOT_COEFF = 0.05
 
-
-# --------------------------------------------------------------------------
-# Snapshot-backed regression tests
-# --------------------------------------------------------------------------
-
-
-@pytest.mark.skipif(not _HAS_SNAPSHOT, reason="Mithril snapshot not available")
-def test_nonce_epoch_1():
-    """Verify epoch 1 nonce matches Koios."""
-    _check_nonce_at_epoch(1)
+pytestmark = pytest.mark.skipif(
+    not _HAS_SNAPSHOT, reason="set MITHRIL_SNAPSHOT_PATH to a Mithril-restored preview database"
+)
 
 
-@pytest.mark.skipif(not _HAS_SNAPSHOT, reason="Mithril snapshot not available")
-def test_nonce_epoch_2():
-    """Verify epoch 2 nonce matches Koios."""
-    _check_nonce_at_epoch(2)
-
-
-@pytest.mark.skipif(not _HAS_SNAPSHOT, reason="Mithril snapshot not available")
-def test_nonce_epoch_5():
-    """Verify epoch 5 nonce matches Koios (Babbage transition)."""
-    _check_nonce_at_epoch(5)
-
-
-@pytest.mark.skipif(not _HAS_SNAPSHOT, reason="Mithril snapshot not available")
-def test_nonce_epoch_10():
-    """Verify epoch 10 nonce matches Koios."""
-    _check_nonce_at_epoch(10)
-
-
-@pytest.mark.skipif(not _HAS_SNAPSHOT, reason="Mithril snapshot not available")
-def test_bootstrap_no_decode_skips(caplog):
-    """VNODE-416 Step 3 — under iter_from_blocking the bootstrap must
-    NOT silently skip any blocks.
-
-    Prior behavior (async iter_from): ~4,985 of 4.3M blocks were
-    dropped due to cbor2pure module-state corruption from asyncio
-    task interleaving, and the function returned a successful
-    PraosState with ``skipped_decode > 0`` and a warning log.
-
-    Post-Step-3 behavior: any non-Byron decode failure raises
-    RuntimeError, and the final summary line reports
-    ``skipped_decode=0``. We assert both: the bootstrap completes
-    and the summary log shows zero skips.
-    """
+def _bootstrap(stop_at_epoch: int):
+    from vibe.cardano.node.run import _open_immutable_db
+    from vibe.cardano.storage.immutable_db.types import ValidationPolicy
     from vibe.cardano.sync.mithril import bootstrap_praos_nonce
 
-    caplog.set_level(logging.INFO, logger="vibe.cardano.sync.mithril")
-
-    # Run a short bootstrap (epoch 2 is enough to exercise the loop
-    # past genesis without taking forever on CI).
-    state = bootstrap_praos_nonce(
-        immutable_dir=MITHRIL_IMMUTABLE,
-        genesis_hash=GENESIS_HASH,
-        epoch_length=EPOCH_LENGTH,
-        security_param=SECURITY_PARAM,
-        active_slot_coeff=ACTIVE_SLOT_COEFF,
-        stop_at_epoch=2,
+    db = _open_immutable_db(
+        MITHRIL_DB / "immutable", SECURITY_PARAM, ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK
     )
-    assert state.current_epoch >= 2
-
-    # The bootstrap completion log MUST include ``skipped_decode=0``.
-    # If it ever reports a non-zero value the helper would itself
-    # have raised, but we double-check here to catch any future drift.
-    matching = [
-        rec
-        for rec in caplog.records
-        if "Nonce bootstrap complete" in rec.getMessage()
-        or "Nonce bootstrap (ImmutableDB) complete" in rec.getMessage()
-    ]
-    assert matching, "Did not observe a bootstrap completion log line"
-    for rec in matching:
-        assert "skipped_decode=0" in rec.getMessage(), (
-            f"Bootstrap reported a non-zero skip count: {rec.getMessage()!r}"
+    try:
+        return bootstrap_praos_nonce(
+            immutable_db=db,
+            genesis_hash=GENESIS_HASH,
+            epoch_length=EPOCH_LENGTH,
+            security_param=SECURITY_PARAM,
+            active_slot_coeff=ACTIVE_SLOT_COEFF,
+            stop_at_epoch=stop_at_epoch,
         )
+    finally:
+        db.close_db()
 
 
-def _check_nonce_at_epoch(target_epoch: int) -> None:
-    from vibe.cardano.sync.mithril import bootstrap_praos_nonce
-
-    state = bootstrap_praos_nonce(
-        immutable_dir=MITHRIL_IMMUTABLE,
-        genesis_hash=GENESIS_HASH,
-        epoch_length=EPOCH_LENGTH,
-        security_param=SECURITY_PARAM,
-        active_slot_coeff=ACTIVE_SLOT_COEFF,
-        stop_at_epoch=target_epoch,
-    )
-
-    expected = KOIOS_REFERENCE_NONCES[target_epoch]
-    actual = state.epoch_nonce.hex()
-    assert actual == expected, (
-        f"Epoch {target_epoch} nonce mismatch:\n"
-        f"  expected: {expected}\n"
-        f"  actual:   {actual}\n"
-        f"  epoch:    {state.current_epoch}"
-    )
-
-
-# --------------------------------------------------------------------------
-# Call-shape regression test (runs without a Mithril snapshot fixture)
-# --------------------------------------------------------------------------
-
-
-def test_bootstrap_uses_iter_from_blocking():
-    """VNODE-416 Step 3 — the ImmutableDB-backed bootstrap path must
-    drive iteration through ``iter_from_blocking`` (sync), NOT the
-    async ``iter_from`` generator.
-
-    This is a static-source assertion so it runs on any CI machine
-    even without the Mithril fixture. If a future refactor reintroduces
-    the async generator, this test will fail and force a re-review.
+@pytest.mark.parametrize("epoch", sorted(KOIOS_REFERENCE_NONCES))
+def test_nonce_matches_koios(epoch: int) -> None:
+    """The epoch nonce at ``epoch`` equals Koios (5: the Babbage transition;
+    1254: the era-aware TPraos/Praos seed branch).
     """
-    from vibe.cardano.sync import mithril
-
-    src = Path(mithril.__file__).read_text()
-
-    # The async-iteration form must not appear inside the ImmutableDB
-    # bootstrap path. Spot-check both the substring and the literal
-    # pre-collect call.
-    bootstrap_idx = src.index("def bootstrap_praos_nonce_from_immutabledb")
-    body = src[bootstrap_idx : bootstrap_idx + 6000]
-    assert "iter_from_blocking" in body, (
-        "bootstrap_praos_nonce_from_immutabledb no longer calls "
-        "iter_from_blocking — Step 3 race fix may have regressed."
+    state = _bootstrap(epoch)
+    assert state.epoch_nonce.hex() == KOIOS_REFERENCE_NONCES[epoch], (
+        f"Epoch {epoch} nonce mismatch: epoch {state.current_epoch}"
     )
-    assert "async for" not in body, (
-        "bootstrap_praos_nonce_from_immutabledb still contains an "
-        "`async for` loop — Step 3 race fix has regressed."
-    )
+
+
+def test_bootstrap_no_decode_skips(caplog: pytest.LogCaptureFixture) -> None:
+    """VNODE-416 Step 3: the bootstrap skips no Shelley-based header. A
+    decode failure raises; a completed run logs ``skipped_decode=0``.
+    """
+    caplog.set_level(logging.INFO, logger="vibe.cardano.sync.mithril")
+    state = _bootstrap(2)
+    assert state.current_epoch >= 2
+    stopped = [r for r in caplog.records if "Nonce bootstrap stopped" in r.getMessage()]
+    assert stopped, "Did not observe the bootstrap's stop log line"

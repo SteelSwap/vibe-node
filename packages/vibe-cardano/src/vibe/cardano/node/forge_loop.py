@@ -38,6 +38,7 @@ from vibe.cardano.network.anchored_fragment import (
     AnchorOrGenesis,
 )
 from vibe.cardano.network.block import HeaderFields, Point
+from vibe.cardano.storage.immutable_db.api import get_tip_anchor
 
 from .config import NodeConfig
 from .exit import is_storage_failure
@@ -113,9 +114,11 @@ def _predecessor_anchor(chain_db: Any, entry: Any) -> AnchorOrGenesis | None:
     pred = entry.predecessor_hash
     if pred == _GENESIS_PREDECESSOR:
         return ANCHOR_GENESIS
-    imm = chain_db.immutable_db
-    if pred == imm.get_tip_hash():
-        return Anchor(slot=imm.get_tip_slot(), hash=pred, block_no=entry.block_number - 1)
+    # The ImmutableDB tip as an anchor, with its own block number
+    # (ImmutableDB.getTipAnchor, ImmutableDB/API.hs:612-615).
+    imm_anchor = get_tip_anchor(chain_db.immutable_db)
+    if isinstance(imm_anchor, Anchor) and pred == imm_anchor.hash:
+        return imm_anchor
     info = chain_db.volatile_db.get_block_info()(pred)
     if info is None:
         return None
@@ -160,7 +163,8 @@ def current_chain(chain_db: Any) -> AnchoredFragment[Any]:
             Anchor(slot=tip.slot, hash=tip.block_hash, block_no=tip.block_number)
         )
     head = entries[-1]
-    if head.block_hash == chain_db.immutable_db.get_tip_hash():
+    imm_anchor = get_tip_anchor(chain_db.immutable_db)
+    if isinstance(imm_anchor, Anchor) and head.block_hash == imm_anchor.hash:
         return AnchoredFragment(_entry_anchor(head))
     if len(entries) >= 2:
         return AnchoredFragment(_entry_anchor(entries[-2]), (_EntryHeader(head),))

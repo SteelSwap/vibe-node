@@ -11,10 +11,15 @@
 #
 # Results and error logs are written to the ./results/ bind mount.
 #
-# A vibe-preview-data volume created before M7.2.8 has no /data/protocolMagicId,
-# and the node refuses a non-empty database without it (as the Haskell node
-# does). infra/preview-deploy/run.sh up writes it once; run directly, do the
-# same first (docs/reference/preview-deployment.md, "Database marker").
+# Database (M7.2.7): --database-path /data is the vibe-preview-db volume, a
+# Haskell-layout database (immutable/, volatile/, ledger/, protocolMagicId;
+# ChainDB/Impl/Args.hs:214-244) mounted read-write and opened in place. It is
+# made once from the Mithril download in the mithril-snapshot volume by the
+# db-migrate service (scripts/migrate-mithril-db.sh), which copies it with a
+# reflink where the file system supports one and never re-downloads:
+#   docker compose -f docker-compose.preview-sync.yml --profile migrate run --rm db-migrate
+# (infra/preview-deploy/run.sh migrate-db). The old vibe-layout volume
+# vibe-preview-data is only read by that migration and never deleted.
 
 services:
   # ─── Genesis Config Fetch ───────────────────────────────────────
@@ -81,17 +86,15 @@ services:
       - --shelley-operational-certificate
       - /keys/opcert.cert
     environment:
-      # VNODE-416 Phase 2B: bootstrap_praos_nonce_from_immutabledb is
-      # deterministic (Step 3 cbor2pure race fix) and era-aware (VNODE-420).
-      # bootstrap_stake_distribution + bootstrap_delegation_state still read
-      # /mithril/db/ledger/* for cold-start ledger state. The node reads no
-      # nonce or stake oracle file (RUN-14, M7.8.18a).
-      VIBE_MITHRIL_SNAPSHOT_PATH: "/mithril/db"
+      # The database has a ledger/ directory (Mithril-restored), so the node
+      # runs the nonce bootstrap over its ImmutableDB (deterministic, Step 3
+      # cbor2pure race fix; era-aware, VNODE-420) and seeds stake and
+      # delegation from /data/ledger/*. The node reads no nonce or stake
+      # oracle file (RUN-14, M7.8.18a).
       VIBE_ERROR_LOG: "/results/errors.log"
       VIBE_STRICT_SYNC: "true"
     volumes:
-      - vibe-preview-data:/data
-      - mithril-snapshot:/mithril:ro
+      - vibe-preview-db:/data
       - preview-genesis:/genesis:ro
       - ./results:/results
       - ./keys:/keys:ro
@@ -108,7 +111,32 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  # ─── One-time database migration (M7.2.7) ─────────────────────────
+  # Makes the Haskell-layout database in vibe-preview-db from the Mithril
+  # download; idempotent, refuses a non-empty target, reads the other two
+  # volumes only. See scripts/migrate-mithril-db.sh. Run with the node stopped.
+  # A plain Debian image, not a second build of the node image: the script
+  # needs only a POSIX sh and GNU coreutils (cp --reflink, du, df) and awk.
+  db-migrate:
+    profiles: ["migrate"]
+    image: ${VIBE_MIGRATE_IMAGE:-debian:trixie-slim}
+    entrypoint: ["/bin/sh", "/scripts/migrate-mithril-db.sh"]
+    command: []
+    environment:
+      SRC: /mithril/db
+      OLD: /old
+      DST: /data
+    volumes:
+      - mithril-snapshot:/mithril:ro
+      - vibe-preview-data:/old:ro
+      - vibe-preview-db:/data
+      - ./scripts:/scripts:ro
+    restart: "no"
+
 volumes:
+  # The Haskell-layout database the node runs on (M7.2.7).
+  vibe-preview-db:
+  # The pre-M7.2.7 vibe-layout data: read by db-migrate only, kept.
   vibe-preview-data:
   preview-genesis:
   mithril-snapshot:

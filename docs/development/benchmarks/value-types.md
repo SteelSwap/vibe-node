@@ -454,6 +454,12 @@ and once traced.
 
 Whole process: RSS grew 1524 MB; owned + native 1825 MB (ratio 1.198).
 
+The ImmutableDB row is the legacy store, deleted in M7.2.7. The script now opens the
+Haskell-format ImmutableDB in place instead (`run._open_immutable_db`, over symlinked
+chunk files and copied index files, so the source database is untouched); it keeps the
+current chunk's and a bounded cache of past chunks' indexes in RAM rather than one entry
+per block. Its row on the preview database is to be rerun (M7.2.7 PR, pending).
+
 **Accuracy.** The owner attribution agrees with tracemalloc's live-heap growth during
 each step to within 5 % for the ImmutableDB index (910 MB against 950 MB), the
 LedgerDB (415 MB against 426 MB) and the VolatileDB; on the small ledger-state step

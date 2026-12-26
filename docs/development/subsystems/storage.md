@@ -45,7 +45,7 @@ Rules the contracts follow (gaps recorded in [Storage gaps](../../specs/gaps/sto
 - Points, chain hashes, anchors, `WithOrigin` and `MaxSlotNo` are the network contract's types (`vibe.cardano.network.block`, `anchored_fragment`); `RealPoint` (a slot and a hash, never genesis) is `vibe.cardano.consensus.block.real_point.RealPoint`, a type of its own, converted to and from the network `Point` with `real_point_to_point` and `point_to_with_origin_real_point`.
 - `STM` getters are synchronous snapshot methods; `getIsMember`-style accessors return a function over the snapshot.
 
-The pre-M7 implementations (`chaindb`, `immutable`, `volatile`, `ledger`) stay in place until their replacement modules land. `vibe.cardano.storage` and `vibe.cardano.node` no longer re-export anything: import from the submodule.
+The pre-M7 implementations (`chaindb`, `ledger`) stay in place until their replacement modules land; the pre-M7 VolatileDB and ImmutableDB are deleted (M7.2.6, M7.2.7), and the pre-M7 ChainDB runs on the Haskell-format stores, the ImmutableDB opened in place on a Mithril or Haskell database. `vibe.cardano.storage` and `vibe.cardano.node` no longer re-export anything: import from the submodule.
 
 ## Library Recommendations
 
