@@ -15,6 +15,7 @@ an ``IntEnum``; ``vibe.cardano.ledger.core.base_types``).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from vibe.cardano.binary.decoding import Decoder, DecoderErrorCustom
 from vibe.cardano.core_types import Address, Credential, decode_context
@@ -135,6 +136,60 @@ def bootstrap_key_hash(addr: BootstrapAddress) -> bytes:
     from vibe.cardano.ledger.eras.byron.chain.common import decode_address
 
     return decode_full(BYRON_PROT_VER, "Address", decode_address, addr.raw).root
+
+
+def bootstrap_address_attrs_size(addr: BootstrapAddress) -> int:
+    """The derivation path's payload length plus the unknown attributes' lengths.
+
+    ``maybe 0 payloadLen derivationPath + Byron.unknownAttributesLength attrs`` (A:334-340):
+    attribute 1's value is the CBOR of the ``HDAddressPayload`` bytes (``decodeFull``,
+    Byron AddrAttributes.hs:135-138), attribute 2 the network magic, and every other
+    key is an unparsed field counted by its value's byte length (Byron Attributes.hs:140-142).
+    """
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.decoding import Version
+
+    with decode_context(9):
+        wire = Address.from_primitive(addr.raw)
+    total = 0
+    for k, v in (wire.byron_attributes or {}).items():
+        if k == 1:
+            total += len(VersionedDecoder(bytes(v), Version(1)).decode_bytes())
+        elif k != 2:
+            total += len(bytes(v))
+    return total
+
+
+def bootstrap_address_ord(addr: BootstrapAddress) -> tuple[Any, ...]:
+    """Byron's derived ``Ord Address`` (``deriving newtype Ord``, A:391-395) as a sort key.
+
+    ``Address {addrRoot, addrAttributes, addrType}`` compares the root hash's bytes, then
+    ``Attributes {attrData = AddrAttributes {aaVKDerivationPath, aaNetworkMagic},
+    attrRemain}``: the derivation path (``Nothing`` first, then its payload bytes), the
+    network magic (``NetworkMainOrStage`` before ``NetworkTestnet magic``), the unparsed
+    fields as an ascending ``Map Word8 LByteString``; then the type (``ATVerKey`` before
+    ``ATRedeem``). Haskell (cardano-ledger 8af7a3a9): eras/byron/ledger/impl/src/Cardano/
+    Chain/Common/Address.hs (``Address``), AddrAttributes.hs (``AddrAttributes``,
+    ``NetworkMagic``), Attributes.hs (``Attributes``, ``UnparsedFields``).
+    """
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.decoding import Version
+
+    with decode_context(9):
+        wire = Address.from_primitive(addr.raw)
+    attrs = wire.byron_attributes or {}
+    path: tuple[Any, ...] = (0,)
+    magic: tuple[Any, ...] = (0,)
+    rest = []
+    for k in sorted(attrs):
+        v = bytes(attrs[k])
+        if k == 1:
+            path = (1, VersionedDecoder(v, Version(1)).decode_bytes())
+        elif k == 2:
+            magic = (1, VersionedDecoder(v, Version(1)).decode_word32())
+        else:
+            rest.append((k, v))
+    return (bytes(wire.payload_hash or b""), path, magic, rest, int(wire.byron_type or 0))
 
 
 def is_bootstrap_addr_bytes(raw: bytes) -> bool:

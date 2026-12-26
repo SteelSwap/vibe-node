@@ -32,8 +32,8 @@ prepends, so the newest failure comes first):
 
 LEDGERS is the injected sub-rule (:func:`make_conway_bbody`). The default
 :class:`BBODY` embeds :class:`~vibe.cardano.ledger.eras.shelley.rules.ledgers.LEDGERS`
-with the LEDGER seam, which raises ``NotImplementedError("m7.4.21")`` for a block with
-transactions; checks 1 to 3 have run (and recorded their failures) by then. A block
+with the LEDGER seam, which raises ``NotImplementedError("m7.4.25 …")`` for a block with
+transactions (Conway's LEDGERS is ``conway_ledgers()``, M7.4.21's; m7.4.25 injects it); checks 1 to 3 have run (and recorded their failures) by then. A block
 without transactions runs in full.
 
 The block's transactions (``txSeqBlockBodyL``) are decoded from the body's segments
@@ -290,12 +290,18 @@ def ref_script_original_size(out: Any) -> int | None:
     bytes inside the ``[language, bytes]`` reference). Haskell: ``SafeToHash
     (AlonzoScript era)`` (vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Scripts.hs:552-555).
 
+    For an in-state ``CompactTxOut``: the script bytes it keeps (a native script's
+    original CBOR, a Plutus script's ``PlutusBinary``; ``CompactTxOut.reference_script``).
+
     Raises:
-        NotImplementedError: an in-state ``CompactTxOut`` (m7.4.4 does not expose its
-            reference script yet), or a native script without its original bytes.
+        NotImplementedError: a native script without its original bytes.
     """
     from vibe.cardano.core_types import original_cbor
+    from vibe.cardano.ledger.core.tx_out import CompactTxOut
 
+    if isinstance(out, CompactTxOut):
+        ref = out.reference_script()
+        return None if ref is None else len(ref.script_bytes)
     value = getattr(out, "value", out)  # a ``SizedTxOut`` carries the output in ``value``
     if not hasattr(value, "script"):
         raise NotImplementedError(
@@ -512,7 +518,7 @@ class BBODY(STS):
 def make_conway_bbody(
     ledgers: type[STS], ref_script_size: RefScriptSize | None = None
 ) -> type[BBODY]:
-    """Conway's BBODY over the given LEDGERS rule (m7.4.21 supplies the real one).
+    """Conway's BBODY over the given LEDGERS rule (the real one: ``conway_ledgers()``).
 
     ``ref_script_size`` defaults to :func:`ref_script_original_size`.
     """

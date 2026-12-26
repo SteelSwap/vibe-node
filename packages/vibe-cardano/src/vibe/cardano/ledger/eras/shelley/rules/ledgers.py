@@ -20,9 +20,11 @@ accumulates, small-steps Extended.hs:721-731), each wrapped in :class:`LedgerFai
 
 The LEDGER rule and ``mkStAnnTx`` (``class ApplyTx``,
 vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/API/Mempool.hs:183-190)
-are m7.4.21's. They are injected (:func:`make_ledgers`); the default :class:`LEDGERS`
-uses :class:`LedgerSeam`, which raises ``NotImplementedError("m7.4.21")`` as soon as a
-block has a transaction. A block without transactions needs neither and leaves the
+are injected (:func:`make_ledgers`). Conway's are M7.4.21's,
+:func:`vibe.cardano.ledger.eras.conway.rules.ledger.conway_ledgers`. The default
+:class:`LEDGERS` still uses :class:`LedgerSeam`, which raises ``NotImplementedError``
+naming :data:`LEDGER_OWNER` as soon as a block has a transaction: making Conway's the
+default for block application is the Shelley ledger glue's (m7.4.25). A block without transactions needs neither and leaves the
 state unchanged, as in Haskell.
 
 Nothing on the live path calls this rule before checkpoint C2.
@@ -52,8 +54,9 @@ __all__ = [
     "seam_mk_st_ann_tx",
 ]
 
-#: The owner of the LEDGER rule and of ``mkStAnnTx``.
-LEDGER_OWNER = "m7.4.21"
+#: Who replaces the seam: m7.4.25 injects ``conway_ledgers()`` (M7.4.21's LEDGER and
+#: ``mkStAnnTx``) where blocks are applied.
+LEDGER_OWNER = "m7.4.25 (inject conway_ledgers(), M7.4.21)"
 
 #: ``TxIx`` is a ``Word16``: ``zip [minBound ..]`` stops after 2^16 transactions.
 _TX_IX_COUNT = 2**16
@@ -112,16 +115,18 @@ class LedgerEvent:
 def seam_mk_st_ann_tx(
     epoch_info: Any, system_start: Any, pp: Any, utxo: Any, cache: Mapping[Any, Any], tx: Any
 ) -> Any:
-    """The ``mkStAnnTx`` seam: raises until m7.4.21 provides Conway's ``mkAlonzoStAnnTx``."""
+    """The ``mkStAnnTx`` seam: raises; Conway's ``mkAlonzoStAnnTx`` is
+    ``conway_mk_st_ann_tx`` (M7.4.21), injected by :data:`LEDGER_OWNER`.
+    """
     raise NotImplementedError(f"{LEDGER_OWNER}: mkStAnnTx (Conway's mkAlonzoStAnnTx)")
 
 
 class LedgerSeam(STS):
-    """The LEDGER seam: the rule LEDGERS embeds until m7.4.21 ports Conway's LEDGER.
+    """The LEDGER seam: the rule LEDGERS embeds until Conway's LEDGER (M7.4.21) is
+    injected by :data:`LEDGER_OWNER`.
 
     It never runs for a block without transactions; for any transaction it raises
-    ``NotImplementedError("m7.4.21")`` instead of returning a verdict Haskell might
-    not give.
+    ``NotImplementedError`` instead of returning a verdict Haskell might not give.
     """
 
     name = "LEDGER"
@@ -204,7 +209,9 @@ class LEDGERS(STS):
 
 
 def make_ledgers(ledger: type[STS], mk_st_ann_tx: MkStAnnTx) -> type[LEDGERS]:
-    """The LEDGERS rule over the era's LEDGER rule and ``mkStAnnTx`` (m7.4.21 supplies both)."""
+    """The LEDGERS rule over the era's LEDGER rule and ``mkStAnnTx`` (Conway's:
+    ``conway_ledgers()``, M7.4.21).
+    """
     return type(
         "LEDGERS",
         (LEDGERS,),

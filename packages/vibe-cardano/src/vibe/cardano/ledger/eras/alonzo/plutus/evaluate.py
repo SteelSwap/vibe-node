@@ -21,9 +21,13 @@ with module 5.10's evaluator. Until then:
 Babbage/UTxO.hs:136-147: the witness scripts and the reference scripts of the spending
 and reference inputs' outputs). The witness set's
 Plutus V1, V2 and V3 scripts are read directly; an input whose output carries a
-reference script of any language (in-state MemPack tag 5) counts as providing one,
-because the language accessor of the in-state output is module 4.4's (held off), so the
-seam errs towards raising.
+reference script (in-state MemPack tag 5) provides a Plutus script exactly when that
+script is a ``PlutusScript`` (``CompactTxOut.reference_script``, ``MemPack
+(AlonzoScript era)`` tag 1, Alonzo/Scripts.hs:518-532). A native reference script is a
+``TimelockScript`` and never enters ``plutusScriptsProvided``
+(``resolveNeededPlutusScriptsWithPurpose``, Alonzo/UTxO.hs:431-460), so it neither
+raises nor changes the cache (m7.4.21's corpus: ``ref_script_small``,
+``ref_scripts_under_limit``, ``ref_fee_exact``, ``ref_fee_minus_one``).
 """
 
 from __future__ import annotations
@@ -38,6 +42,7 @@ from vibe.cardano.ledger.core.plutus.evaluate import (
     PlutusWithContext,
     ScriptResult,
 )
+from vibe.cardano.ledger.core.tx_out import PlutusScript
 
 __all__ = [
     "PHASE2",
@@ -66,7 +71,8 @@ def provides_plutus_scripts(tx: Any, utxo: Any) -> bool:
     for txin in (*raw.spend_inputs, *raw.reference_inputs):
         out = outs.get(txin)
         if out is not None and out.tag == _REF_SCRIPT_TAG:
-            return True
+            if isinstance(out.reference_script(), PlutusScript):
+                return True
     return False
 
 

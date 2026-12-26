@@ -243,7 +243,7 @@ and its encoders in its own module:
 | `forge/block.py` | m7.8.8 forge-block (builds the body with m7.1.12a's `mk_alonzo_block_body`; rework plan §2.3 #9) |
 | `node/forge_loop.py` | m7.8.15 forge |
 | `node/run.py`, `node/__main__.py`, `node/peer_manager.py` | m7.7.12 n2n-diffusion-wiring |
-| `ledger/alonzo.py`, `ledger/alonzo_types.py` | m7.4.26 ledger-legacy-removal |
+| ~~`ledger/alonzo.py`, `ledger/alonzo_types.py`~~ | deleted by m7.4.21 conway-ledger-mempool, with the other flat validators (no live caller) |
 | `ledger/byron.py` | m7.4.27 byron-ledger-pbft |
 | ~~`plutus/cost_model.py`, `plutus/evaluate.py`~~ | deleted by m7.5.8 ledger-language-costmodels (nothing in production imported them) |
 | `storage/chaindb.py` | m7.6.9 chaindb-cutover |

@@ -2300,7 +2300,7 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 **Haskell does:** GOV checks only that some cold credential authorized the hot key (`internVoter` against `authorizedHotCommitteeCredentials`, `VotersDoNotExist`, Conway Rules/Gov.hs:474, 593-604); the committee membership check moves into GOV at PV 11 (`hardforkConwayDisallowUnelectedCommitteeFromVoting`, `UnelectedCommitteeVoters`, Gov.hs:478-481). Before PV 11, MEMPOOL alone refuses such a vote, before it runs LEDGER: `ConwayMempoolFailure` (LEDGER failure tag 7) with the text `"Unelected committee members are not allowed to cast votes: "` and Haskell's `show` of the credential list (Conway Rules/Mempool.hs:126-140). The check is mempool-only: a block carrying such a vote is valid before PV 11.
 **Delta:** the spec refuses the vote everywhere; Haskell refuses it at PV 9 and 10 only when the transaction enters the mempool, as a free-text failure, and accepts it in a block. The 11.2.4 oracle shows both halves: at PV 9 and 10 a vote by `h3` (authorized by a non-member) gives only the `ConwayMempoolFailure`, and a vote by an unknown hot key gives `VotersDoNotExist` plus the same text (`tests/conformance/vectors/ledger/gov/`, cases `v11`, `v12`, `v19`); at PV 11 both are GOV failures.
 **Implications:** we follow Haskell: vibe's GOV (`vibe.cardano.ledger.eras.conway.rules.gov`) runs the membership check only from PV 11. The MEMPOOL text check is M7.4.21's (the test stand-in `vibe.tools.oracle.gov_standin` reproduces it, bytes included); block validation must not run it.
-**Status:** GOV matches Haskell (M7.4.12, VNODE-521); MEMPOOL's half is M7.4.21's.
+**Status:** GOV matches Haskell (M7.4.12, VNODE-521). MEMPOOL's half matches too (M7.4.21, VNODE-515): `vibe.cardano.ledger.eras.conway.rules.mempool`, with the Imp `MempoolSpec` "Unelected Committee voting" case transcribed (packages/vibe-cardano/tests/ledger/eras/conway/rules/test_mempool.py).
 **Discovered during:** M7.4.12 GOV rule (VNODE-521)
 
 ---
@@ -2328,3 +2328,42 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 **Implications:** vibe's `ProposalProcedure` decoder must apply the bound (M7.1.9); the vector case is a strict xfail owned by M7.1.9 until then.
 **Status:** open, M7.1.9.
 **Discovered during:** M7.4.12 GOV rule (VNODE-521)
+
+---
+
+## Ledger — Conway LEDGER runs CERTS and GOV before UTXOW and checks the treasury value and reference-script size itself
+
+**Spec reference:** formal-ledger-specs 15b60af6, `Ledger.Conway.Specification.Ledger` (`LEDGER-V`, `LEDGER-I`, src/Ledger/Conway/Specification/Ledger.lagda.md:170-192); `Ledger.Conway.Specification.Utxo` (`UTXO-inductive`, src/Ledger/Conway/Specification/Utxo.lagda.md:579-608)
+**Era:** Conway
+**Spec says:** `LEDGER-V` has three premises, UTXOW, then CERTS, then GOVS, as a relation with no order and no failures. The treasury check (`currentTreasury ~ just treasury`) and the reference-script limit (`refScriptsSize utxo tx ≤ maxRefScriptSizePerTx`) are UTXO premises.
+**Haskell does:** `conwayLedgerTransitionTRC` (cardano-ledger 8af7a3a9, eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Ledger.hs:335-451) checks the treasury value (`validateTreasuryValue`, :453-465, `ConwayTreasuryValueMismatch`, tag 5) and the reference-script size (`validateRefScriptSize`, :467-481, `ConwayTxRefScriptsSizeTooBig`, tag 6) in LEDGER itself, for a phase-2-valid transaction. Then come the withdrawal checks, then `trans @CERTS`, then `trans @GOV` on the state after CERTS, and only then `trans @UTXOW`. UTXOW's environment has the certificate state from *before* CERTS (:439-450). A phase-2-invalid transaction runs UTXOW only. Every check is non-fatal, so the `ApplyTxError` lists the LEDGER failures, then CERTS's, GOV's and UTXOW's, in that order.
+**Delta:** the same transactions are valid, but the failures have a different place and order: tags 5 and 6 are LEDGER failures, not UTXO ones, and a transaction that fails several rules reports them in Haskell's order.
+**Implications:** we follow Haskell. `vibe.cardano.ledger.eras.conway.rules.ledger` ports the order, the environments and the failure tags. The 275 Haskell rejections of the frozen apply_tx vectors (tests/conformance/vectors/ledger/apply_tx.jsonl) come out byte-identical, and the Imp `LedgerSpec` is transcribed (packages/vibe-cardano/tests/ledger/eras/conway/rules/test_ledger.py).
+**Status:** matches Haskell (M7.4.21, VNODE-515). Not on the live path before checkpoint C2 (M7.8.9).
+**Discovered during:** M7.4.21 Conway LEDGER and MEMPOOL (VNODE-515)
+
+---
+
+## Ledger — the reference-script size limit counts a script each time it is referenced, the spec's set counts it once
+
+**Spec reference:** formal-ledger-specs 15b60af6, `refScripts` (src/Ledger/Conway/Specification/Transaction.lagda.md:296-299), `refScriptsSize` (src/Ledger/Conway/Specification/Utxo.lagda.md:181-182), UTXO premise :594
+**Era:** Conway
+**Spec says:** `refScripts tx utxo` is a set, `ℙ Script`, of the scripts in the outputs of the spending and reference inputs; `refScriptsSize` sums the sizes over that set, so the same script referenced from two inputs is counted once.
+**Haskell does:** `txNonDistinctRefScriptsSize` (eras/conway/impl/src/Cardano/Ledger/Conway/UTxO.hs:160-170) folds over `getReferenceScriptsNonDistinct` of the union of the reference and spending inputs: every input's script counts, duplicates included ("there is never a reason to include an input with the same reference script"). An input that is both spent and referenced counts once (the union). The same size drives the LEDGER limit (Ledger.hs:467-481), the minimum fee (`getConwayMinFeeTxUtxo`, UTxO.hs:158) and the block limit in BBODY.
+**Delta:** a transaction that references one 100 KiB script from three inputs is 100 KiB to the spec and 300 KiB to Haskell. The spec accepts it with the 100 KiB fee; Haskell rejects it with `ConwayTxRefScriptsSizeTooBig (Mismatch 307200 204800)`.
+**Implications:** we follow Haskell. `validate_ref_script_size` in `vibe.cardano.ledger.eras.conway.rules.ledger` and the fee use `tx_non_distinct_ref_scripts_size` (`vibe.cardano.ledger.eras.conway.utxo`). The Imp test "TxRefScriptsSizeTooBig" is transcribed with the same script in every reference input.
+**Status:** matches Haskell (M7.4.21, VNODE-515).
+**Discovered during:** M7.4.21 Conway LEDGER and MEMPOOL (VNODE-515)
+
+---
+
+## Ledger — MEMPOOL's duplicate-transaction check exists only in Haskell
+
+**Spec reference:** formal-ledger-specs 15b60af6: no MEMPOOL rule (the Conway specification defines LEDGER, LEDGERS and the rules below them; `Ledger.Conway.Specification.Ledger`, src/Ledger/Conway/Specification/Ledger.lagda.md:150-222)
+**Era:** Conway
+**Spec says:** nothing. A transaction whose inputs are all spent fails UTXO's `txIns ∪ refInputs ∪ collateralInputs ⊆ dom utxo` premise, like any other transaction with an unknown input.
+**Haskell does:** `mempoolTransition` (eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Mempool.hs:96-143) runs before LEDGER for every transaction the mempool is given (the API's `applyTx` uses `EraRule "MEMPOOL"`, Shelley API/Mempool.hs:230-293). If no spending input is in the UTxO, it fails with `ConwayMempoolFailure "All inputs are spent. Transaction has probably already been included"` (LEDGER failure tag 7) and, through `whenFailureFreeDefault`, runs nothing else. A transaction with at least one unspent input goes on to LEDGER, where the spent ones are `BadInputsUTxO`. Blocks do not run MEMPOOL.
+**Delta:** resubmitting a transaction that is already on chain gives the spec's (and a block's) `BadInputsUTxO`, but the mempool's single text failure.
+**Implications:** we follow Haskell. `vibe.cardano.ledger.eras.conway.rules.mempool` ports the rule, and the frozen vectors' 15 `resubmit` rows give Haskell's bytes. Block validation must use LEDGERS, never MEMPOOL.
+**Status:** matches Haskell (M7.4.21, VNODE-515).
+**Discovered during:** M7.4.21 Conway LEDGER and MEMPOOL (VNODE-515)

@@ -41,7 +41,6 @@ from vibe.cardano.ledger.eras.conway.rules import utxos as conway
 from vibe.cardano.ledger.eras.conway.rules.utxo import (
     UTXO,
     UtxosFailure,
-    babbage_utxo_validation,
     update_treasury_donation,
 )
 from vibe.cardano.ledger.small_steps import (
@@ -235,11 +234,6 @@ def test_utxo_embeds_utxos() -> None:
         UTXO.wrap_failed(STS, f)
 
 
-def test_babbage_utxo_validation_is_module_4_6s() -> None:
-    with pytest.raises(NotImplementedError, match="m7.4.6"):
-        babbage_utxo_validation(None)
-
-
 def test_treasury_donation_counts_only_for_a_valid_tx() -> None:
     utxos = SimpleNamespace(utxos_donation=None)
     tx = SimpleNamespace(is_valid=False, body=None)
@@ -285,6 +279,28 @@ def test_a_reference_script_input_counts_as_providing_a_script() -> None:
     for tx in (_tx(spend=[IN1]), _tx(spend=[IN0], ref=[IN1])):
         with pytest.raises(NotImplementedError, match="m7.4.9b"):
             ev.collect_plutus_scripts_with_context(None, None, None, tx, utxo)
+
+
+def test_a_native_reference_script_provides_no_plutus_script() -> None:
+    """A ``TimelockScript`` reference never enters ``plutusScriptsProvided``.
+
+    ``resolveNeededPlutusScriptsWithPurpose`` keeps only the provided scripts that are
+    Plutus (Alonzo/UTxO.hs:431-460), so a transaction whose only reference scripts are
+    native resolves none: ``Right []``, not the m7.4.9b stop. Regression for the m7.4.21
+    corpus kinds ``ref_script_small``, ``ref_scripts_under_limit``, ``ref_fee_exact`` and
+    ``ref_fee_minus_one``, which raised before the seam read the script's language.
+    """
+    from vibe.cardano.ledger.core.tx_out import NativeScript
+
+    native = bytes.fromhex("8200581c") + b"\x11" * 28  # [0, keyhash] (script_pubkey)
+    out = mk_tx_out(ADDR, 5_000_000, script=NativeScript(native))
+    assert out.tag == 5
+    assert out.reference_script() == NativeScript(native)
+    utxo = UTxO({IN0: mk_tx_out(ADDR, 5_000_000), IN1: out})
+    ev = seam.PendingPlutusEvaluator()
+    for tx in (_tx(spend=[IN1]), _tx(spend=[IN0], ref=[IN1])):
+        assert not seam.provides_plutus_scripts(tx, utxo)
+        assert ev.collect_plutus_scripts_with_context(None, None, None, tx, utxo) == ()
 
 
 # -- collateral --------------------------------------------------------------------------

@@ -3974,7 +3974,7 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 - `tests/unit/test_shelley_delegation.py`;
 - the certificate tests of `test_shelley_pool_lifecycle.py`, `test_shelley_witness_gaps.py`, `test_shelley_rules.py`, `test_ledger_parity.py`, `test_conway.py`, `test_conway_enact_drep.py` and `test_conway_reorder_ledger.py`.
 
-`ShelleyProtocolParams` (`ledger/shelley.py`) stays: the legacy validators (`allegra_mary.py`, `alonzo.py`, `babbage.py`) build on it, and they go with M7.4.21.
+`ShelleyProtocolParams` (`ledger/shelley.py`) stays: the legacy validators (`allegra_mary.py`, `alonzo.py`, `babbage.py`) build on it, and they go with M7.4.21 (gone since; see "Conway LEDGER, MEMPOOL and the mempool API").
 
 **Verification.**
 
@@ -4208,14 +4208,15 @@ the N2C `ApplyTxErr` envelope equals the frozen `err_cbor` byte for byte; the 21
 accepted transactions pass them all
 (`packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxo.py`).
 
-Held off, with owners: the CBOR of the nine constructors that carry a `TxOut`, a
-`Value`, an `Addr` or an `AccountAddress` (m7.1.8, #265); value conservation (m7.1.8,
-m7.4.11's deposits and refunds); output minimums, sizes and boot-address attributes,
-address and withdrawal networks (m7.1.8, #265); `OutsideForecast` (the epoch info,
-m7.3.0b); the script and multi-asset parts of `validateTotalCollateral` (#265, m7.1.8);
-composing the validators into `babbageUtxoValidation` as one rule step (m7.4.6; the step,
-`babbage_utxo_validation`, raises `NotImplementedError` until then). The rule around it,
-`conwayUtxoTransition`, is built (next section).
+M7.4.21 filled the rest: the CBOR of the nine constructors that carry a `TxOut`
+(`BabbageTxOut`'s `EncCBOR`, `core.tx_out.enc_babbage_tx_out`), a `Value`
+(`MaryValue`, `eras.mary.value`), an `Addr` set or an `AccountAddress` set (in
+Haskell's `Ord`, Byron addresses by Byron's derived `Ord`); value conservation
+(`getConsumedMaryValue`, `conwayProducedValue`); output minimums, sizes and
+boot-address attributes; the address and withdrawal networks; `OutsideForecast`
+(`unsafeLinearExtendEpochInfo`); `validateTotalCollateral`'s script and multi-asset
+parts; and `babbage_utxo_validation` as one rule step in Haskell's order.
+The rule around it, `conwayUtxoTransition`, is built (next section).
 
 ### Conway UTXOS and the UTxO state update (m7.4.9a)
 
@@ -4258,8 +4259,11 @@ place the ledger reaches a Plutus evaluator (`collectPlutusScriptsWithContext`, 
 installs the real evaluator it is `PendingPlutusEvaluator`: a transaction that provides no
 Plutus script resolves none, so the collect step is `Right []` and the evaluation
 `Passes []`, exactly as in Haskell; a transaction whose witnesses hold a Plutus script, or
-whose spending or reference inputs carry a reference script, raises
-`NotImplementedError("m7.4.9b")`. Tests substitute `FakePlutusEvaluator` there; a test that
+whose spending or reference inputs carry a Plutus reference script, raises
+`NotImplementedError("m7.4.9b")`. A native reference script is a `TimelockScript`, never in
+`plutusScriptsProvided` (Alonzo/UTxO.hs:431-460), so it does not raise (fixed by m7.4.21's
+differential closer: 210 native-reference-script corpus cases per protocol version raised
+before). Tests substitute `FakePlutusEvaluator` there; a test that
 does so never verifies a script verdict.
 
 Evidence (Haskell, 11.2.4):
@@ -4419,11 +4423,93 @@ Alonzo `enforces ppMaxBlockExUnits`, Conway `BodyRefScriptsSizeTooBig`,
 `totalRefScriptSizeInBlock` and the collateral-return case, and the CBOR of every
 constructor.
 
-Held off, with owners: the LEDGER rule and `mkStAnnTx` (m7.4.21); the reference-script
-size of an in-state `CompactTxOut` (m7.4.4; the facade's `TxOut` is handled);
+Held off, with owners: injecting Conway's LEDGER (`conway_ledgers()`, M7.4.21's) as
+BBODY's default LEDGERS (m7.4.22/m7.4.25); the reference-script size of an in-state
+`CompactTxOut` is handled since M7.4.21;
 restoring the block's UTxO keys into the state before BBODY (the forker's tables, m7.4.25
 with the LedgerDB); the TPraos BBODY of the Shelley to Alonzo
 eras (not in scope). Nothing on the live path calls BBODY before checkpoint C2.
+
+### Conway LEDGER, MEMPOOL and the mempool API (m7.4.21)
+
+`vibe.cardano.ledger.eras.conway.rules.ledger` is Conway's LEDGER and
+`...rules.mempool` its MEMPOOL; `vibe.cardano.ledger.api.mempool` is the Shelley
+`API.Mempool` the node's mempool will call. All at cardano-ledger 8af7a3a9.
+
+```mermaid
+flowchart TD
+    A["apply_tx / reapply_tx<br/>(API/Mempool.hs:230-474)"] --> M["MEMPOOL<br/>(Mempool.hs:96-143)"]
+    M -->|"inputs all spent: ConwayMempoolFailure"| X[reject]
+    M --> L["LEDGER<br/>(Ledger.hs:335-451)"]
+    L --> T["treasury value, ref-script size,<br/>withdrawals (PV 10+), accounts"]
+    T --> C[CERTS] --> G[GOV] --> W["UTXOW (old CertState)"] --> U[UTXO] --> S[UTXOS]
+```
+
+| vibe | Haskell |
+|---|---|
+| `rules.ledger.ConwayLedgerPredFailure` (nine classes, tags 1-9), `enc_conway_ledger_pred_failure` | `ConwayLedgerPredFailure`, `EncCBOR` (Ledger.hs:121-131, 236-255) |
+| `rules.ledger.validate_treasury_value`, `validate_ref_script_size`, `validate_withdrawals_delegated`, `test_incomplete_and_missing_withdrawals` | Ledger.hs:453-498; Shelley Ledger.hs:356-374 |
+| `rules.ledger.LEDGER`, `conway_ledger_transition_trc`, `conway_mk_st_ann_tx`, `conway_ledgers` | `instance STS (LEDGER ConwayEra)`, `conwayLedgerTransitionTRC`, the `Embed`s (Ledger.hs:297-611); `mkAlonzoStAnnTx` (Alonzo.hs:127-170) |
+| `rules.mempool.MEMPOOL`, `mempool_transition` | Mempool.hs:67-177 |
+| `api.mempool.ApplyTxError.to_cbor`, `apply_tx`, `reapply_tx`, `apply_tx_with_full_validation`, `reapply_validated_tx`, `mk_mempool_env`, `mk_mempool_state` | Shelley API/Mempool.hs:169-474, Conway.hs:48-57 |
+| `eras.mary.value.MaryValue` | `MaryValue` and its CBOR (Mary/Value.hs:354-362, 613-741) |
+
+Evidence: the 500 frozen apply_tx vectors (cardano-node 11.2.4, oracle image
+`sha256:cc147188...`) run through `apply_tx_with_full_validation` in order: 218
+accepted, 275 rejected with byte-identical `ApplyTxError` CBOR, 7 refused by the
+decoder first; no disagreement (`tests/conformance/test_ledger_apply_tx_vectors.py`,
+`tests/conformance/differential/tx/test_tx_differential.py`). The Imp `LedgerSpec` and
+`MempoolSpec` are transcribed on the real devnet state with signed transactions
+(`packages/vibe-cardano/tests/ledger/eras/conway/rules/`). The consensus golden
+`ApplyTxErr_Conway` is reproduced inside its era envelope. `tests/ledger/test_pv_gates.py`
+audits every protocol-version gate of the rules against the Haskell sources.
+
+The gate corpus (`tests/conformance/differential/tx/corpus/`, 11,105 transactions judged by
+11.2.4's `applyTx` with oracle image `sha256:f75505101b61…` at a PV 10 and a PV 11 state)
+runs through the same entry point in `test_tx_corpus.py`:
+
+| | PV 10 | PV 11 |
+|---|---|---|
+| reach `applyTx`, judged by vibe | 7,796 (4,100 accepted, 3,696 rejected) | 7,796 (4,144 accepted, 3,652 rejected) |
+| disagreements (stage, TxId or `ApplyTxError` bytes) | 0 | 0 |
+| post-`applyTx` `NewEpochState` frozen and equal, byte for byte | 253 | 256 |
+| undecodable (the decoder agrees on all) | 2,759 | 2,759 |
+| refused by `txMeasure` (the node mempool's, M7.8.9) | 120 | 120 |
+| PlutusV3 spends, strict xfail on m7.4.9b (LTX-12) | 430 | 430 |
+
+The adversarial review of m7.4.21 mutated the rules (25 mutants: the sub-rule order, the
+environments of GOV and UTXOW, MEMPOOL's `whenFailureFree`, each LEDGER check and its
+boundary, the failure tags and their order, the PV gates, the DRep-expiry updates, the
+reapply version test) and added what it took for a test to fail on each: generator version 2
+of the corpus (the reference-script limit to the byte, a DRep, a pool and a hot key that
+register and vote in one transaction, an account registered or unregistered next to a
+proposal returning to it, several LEDGER failures at once, `is_valid` false without a
+script), Haskell's post-`applyTx` state for three accepted cases of every kind, and unit
+tests for what the mempool cannot show. Consensus's `txMeasure` refuses a transaction over
+the 200 KiB reference-script limit before `applyTx`, so LEDGER's own `<=` and its check
+order (treasury before reference scripts) are pinned in
+`packages/vibe-cardano/tests/ledger/eras/conway/rules/test_ledger.py`; the corpus's seeded
+DRep already sits at `computeDRepExpiry`, so the voting-expiry update is pinned there too.
+
+Every class of the corpus agrees, the 37 m7.0.9 mutation kinds and the short-signature
+class among them. `reapplyValidatedTx` is checked against the same verdicts: at the same
+version it gives `applyTx`'s state; a `ValidatedTx` made at one version and reapplied at the
+other is validated in full and gets Haskell's verdict and error bytes at that version.
+Measured locally (one process, the corpus mix of the 7,526 transactions judged before the
+review added 270), one
+`apply_tx_with_full_validation` takes 1.8 ms on average, 11.8 ms at p99 and 55 ms at worst
+(a transaction with 110 KB of native reference scripts, decoded from the UTxO by `getReferenceScripts` in both the scripts-provided annotation and UTXOW, as in Haskell).
+
+Removed with it: the flat legacy validators `ledger/{shelley,allegra_mary,alonzo,babbage,conway}.py`,
+their `*_types.py` and their tests (no live caller).
+
+Held off, with owners: `ApplyTxError.from_cbor` (m7.8.10, the only reader); Plutus
+transactions (`mkStAnnTx` stops at `NotImplementedError("m7.4.9b")`; the corpus's
+`tx_corpus.PHASE2_KINDS`); the `applyTx` timing on the devnet host (m7.4.21, lane S4a); the mempool state of
+a node whose gov state is in the state store (m7.8.9); the Shelley-era
+`ApplyTxErr` golden (pre-Conway rules are not ported); LEDGERS/BBODY's default LEDGER
+seam (m7.4.22/m7.4.25). Nothing on the live path calls these rules before checkpoint C2
+(M7.8.9).
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
