@@ -419,10 +419,10 @@ ledger tip disagree, and only followers whose read pointer is on the old suffix 
 VolatileDB gives the empty chain at the immutable tip, not Origin (STOR-IV-8).
 
 Checked two ways. The replay of Haskell's own ChainDB q-s-m traces
-(`tests/conformance/storage/chaindb_sm_replay.py`, `ChainSelReplay`) now runs every `AddBlock`
-through the ported `add_block_async`, `chain_sel_sync` and `initial_chain_selection` instead of
-moving `cdbChain` to the model's choice, and after every command compares the full selected chain
-with Haskell's. Over the 882 cases every answer equals Haskell's: 14,159 `AddBlock`, 1,290
+(`tests/conformance/storage/chaindb_sm_replay.py`; `ChainSelReplay` in 6.6a, the record-driven
+`ChainDbReplay` since 6.7b) runs every `AddBlock` through the ported `add_block_async`,
+`chain_sel_sync` and `initial_chain_selection` instead of moving `cdbChain` to the model's choice,
+and after every command compares the full selected chain with Haskell's. Over the 882 cases every answer equals Haskell's: 14,159 `AddBlock`, 1,290
 `GetCurrentChain`, 1,246 `GetTipBlock`, 1,243 `GetIsValid`, 1,237 `GetTipPoint` and 725
 `WipeVolatileDB`, plus the 4,220 chain comparisons and all follower and iterator answers
 (`tests/conformance/storage/test_chaindb_chainsel_traces.py`). A reversed hash tie-break fails 257
@@ -529,21 +529,23 @@ warnings) is trace-only and keeps ChainSel's default of no events.
 
 ### ChainDB environment, copy, GC and queries (6.7a, VNODE-702)
 
-Module 6.7 is split in two. M7.6.7a is the half of the ChainDB that needs no chain
-selection; 6.7b (`openDBInternal`, the `ChainDB` record, the rest of `launchBgTasks`, the
-snapshot runner) waits for ChainSel (6.6) and the LedgerDB's Cardano snapshot codec and
-snapshot policy (6.4c; `initialize` and `openDBInternal` are 6.4b's).
+Module 6.7 is split in three. M7.6.7a is the half of the ChainDB that needs no chain
+selection; 6.7b (`openDBInternal`, the `ChainDB` and `Internal` records, `addBlockRunner` and
+the rest of `launchBgTasks`, below) followed ChainSel (6.6); 6.7c (the snapshot runner and
+`intTryTakeSnapshot`) waits for the LedgerDB's snapshot policy and `tryTakeSnapshot` (6.4c).
 
-* `chain_db/types.py`: `ChainDbEnv` (`Impl.Types.ChainDbEnv`), `InternalChain` with
-  `checkInternalChain`, `InvalidBlocks` / `InvalidBlockInfo`, and the
+* `chain_db/types.py`: `ChainDbEnv` (`Impl.Types.ChainDbEnv`) and the
   `TraceCopyToImmutableDBEvent` and `TraceGCEvent` constructors. The followers'
   `FollowerEnv` and the iterators' `IteratorEnv` are views of it: they share its lock, its
-  ImmutableDB and VolatileDB handles, and the one copy of `cdbChain`.
+  ImmutableDB and VolatileDB handles, and the one copy of `cdbChain`. Since 6.7b
+  `InternalChain` with `checkInternalChain` and `InvalidBlocks` / `InvalidBlockInfo` are the
+  ones in `chain_sel_types.py`, and `ChainDbEnv` is the only environment (it also satisfies
+  ChainSel's `ChainSelDb`).
 * `chain_db/background.py`: `copyToImmutableDB`, `copyToImmutableDBRunner` with the
   `LedgerDbTasksTrigger`, `garbageCollectBlocks`, and the whole GC schedule (`newGcSchedule`,
   `scheduleGC`, `computeTimeForGC`, `roundUpToInterval`, `gcScheduleRunner`,
-  `dumpGcSchedule`). The two runners start as ResourceRegistry linked threads under Haskell's
-  labels (`launch_copy_and_gc_tasks`, the two lines of `launchBgTasks` they need).
+  `dumpGcSchedule`). The runners start as ResourceRegistry linked threads under Haskell's
+  labels (`launch_bg_tasks` since 6.7b).
 * The node does not run these yet. Its legacy stand-ins, the block processors and the
   ledger snapshot loop, are linked tasks of the node's registry as of M7.2.8b (VNODE-711),
   under the `ChainDB.addBlockRunner` and `ChainDB.snapshotRunner` labels, and a storage
@@ -586,11 +588,62 @@ Verification:
 | Test | What it checks |
 |---|---|
 | `packages/vibe-cardano/tests/storage/chain_db/test_gc_schedule.py` | Haskell's own `GcSchedule` test: 100 `TestSetup` cases (49,500 blocks) run through Haskell's real `scheduleGC` / `gcScheduleRunner` in io-sim (vectors from the `storage-traces` image at the `11.2.4-m767a` tag) give the same queue after every block and the same GCs at the same picosecond times when vibe's schedule runs on a simulated clock; `prop_queueLength`, `prop_overlap` and `prop_unnecessaryOverlap` transcribed and checked on vibe's run; the `roundUpToInterval` doctest and the 8:43 batching example of `Background.hs` |
-| `packages/vibe-cardano/tests/storage/chain_db/test_query.py` | every branch of the copy, the GC and the queries over the real ImmutableDB and VolatileDB, a slot battle where only the selected fork is copied, and the runners as linked threads |
+| `packages/vibe-cardano/tests/storage/chain_db/test_query.py` | every branch of the copy, the GC and the queries over the real ImmutableDB and VolatileDB, and a slot battle where only the selected fork is copied (the runners as linked threads moved to `test_impl.py` in 6.7b) |
 | `tests/conformance/storage/test_chaindb_background_traces.py` | the 853 pass-3 q-s-m cases with copies or queries, replayed with vibe's copy and GC (`tests/conformance/storage/chaindb_sm_background.py`): the ImmutableDB equals the model's after every `PersistBlks`, the six queries equal the model's answers, `cdbChain` stays anchored at the ImmutableDB tip, and no selected block is collected; 286 copied blocks had a competing block at the same height in the VolatileDB |
 
 The running node still copies blocks with the legacy `ChainDB._maybe_advance_immutable`;
 the cutover is 6.9.
+
+### ChainDB open, records and runners (6.7b, VNODE-558)
+
+`chain_db/impl.py` is `Ouroboros.Consensus.Storage.ChainDB.Impl`: `with_db`, `open_db` and
+`open_db_internal` (`openDBInternal`, `Impl.hs:141-390`), `mk_ledger_db_get_volatile_suffix`,
+`is_open`, `close_db` and `chunk_index_of_point`, and `ChainDbRecord`, the `API.ChainDB` record
+over a `ChainDbHandle` whose every field goes through `getEnv`, so a closed ChainDB raises
+`ClosedDBError` from all of them. `Internal` gives the tests `intCopyToImmutableDB`,
+`intGarbageCollect` (the VolatileDB, `cdbInvalid` and the LedgerDB), `intAddBlockRunner` on its
+own fuse and `intKillBgThreads`. `background.py` adds `addBlockRunner` (one `withFuse` round per
+block: take the message masked, run `chainSelSync`, and on any failure fail the block's promises
+and close the queue), `ledgerDbTaskWatcher` and `launch_bg_tasks`; `query.py` adds
+`getIsValid`, `getChainSelStarvation`, `getHeaderStateHistory` and `waitForImmutableBlock`;
+`consensus/util/fuse.py` ports `Fuse` and `withFuse`.
+
+```mermaid
+sequenceDiagram
+    participant Open as open_db_internal
+    participant Imm as ImmutableDB
+    participant Vol as VolatileDB
+    participant Ldb as LedgerDB
+    participant CS as initialChainSelection
+    participant Env as ChainDbEnv and record
+    participant Bg as launch_bg_tasks
+    Open->>Imm: openDB, getTip (OpenedImmutableDB tip, chunk)
+    Open->>Vol: openDB, getMaxSlotNo (OpenedVolatileDB)
+    Open->>Ldb: openDB: initialize, replay the ImmutableDB; volatile suffix = id
+    Open->>CS: from the ImmutableDB tip over the VolatileDB
+    CS-->>Open: the selected chain
+    Open->>Env: cdbChain (with slot times), cdbInvalid, queue, fuse
+    Open->>Ldb: setGetCurrentChain: suffix = anchorNewest (length getCurrentChain)
+    Open->>Env: handle, ChainDB record, Internal; trace OpenedDB anchor, head
+    Open->>Bg: addBlockRunner, ledgerDbTaskWatcher, GC schedule, copy runner
+    Open->>Env: allocate in cdbsRegistry (closing it runs closeDB)
+```
+
+`switchTo` now reads `cdbChain` inside the section that publishes it (under the `cdbChain`
+lock), so a copy on its own thread lands wholly before or after a fork switch, as with Haskell's
+one transaction (`ChainSel.hs:907-958`); before, the copied headers could be written back. The
+LedgerDB's volatile suffix keeps every state while the ChainDB opens and the length of
+`getCurrentChain` after, so a restart with more than `k` volatile blocks keeps their states and
+the copy runner then moves the surplus to the ImmutableDB (STOR-IV-M4, CDB-18). The snapshot
+runner and `intTryTakeSnapshot` are 6.7c; the node calls `open_db` only from 6.9.
+
+Verification:
+
+| Test | What it checks |
+|---|---|
+| `tests/conformance/storage/test_chaindb_chainsel_traces.py` | the 882 pass-3 q-s-m cases replayed as Haskell's q-s-m runs them (`StateMachine.hs:446-559`): `open_db_internal(args, False)` with `intAddBlockRunner` in a linked thread, every command through the record or `Internal` (`ChainDbReplay`). All answers equal Haskell's: 14,159 `AddBlock`, 1,290 `GetCurrentChain`, 1,246 `GetTipBlock`, 1,237 `GetTipPoint`, 1,243 `GetIsValid`, 1,240 `GetMaxSlotNo`, 1,011 `GetBlockComponent`, 349 `GetGCedBlockComponent`, 1,248 `PersistBlks` and 1,350 `PersistBlksThenGC` (vibe's ImmutableDB equals the model's after each), 770 `Close`, 725 `WipeVolatileDB`, 365 `UpdateLedgerSnapshots` on a closed ChainDB, all follower and iterator answers, and 4,220 selected-chain comparisons with `cdbChain` anchored at the ImmutableDB tip after every step; the 886 `UpdateLedgerSnapshots` on an open ChainDB are skipped and counted (6.7c). With `getIsValid` answering `True` for an invalid block 130 cases fail; with `getMaxSlotNo` ignoring the VolatileDB 345 fail |
+| `packages/vibe-cardano/tests/storage/chain_db/test_impl.py` | the open trace order (`Impl.hs:165-231, 364-368`) and `ClosedDB`; `closeDB` idempotent, `ClosedDBError` from every record and `Internal` field, the registry closing the ChainDB, the LedgerDB closed when opening fails after it; `mkLedgerDbGetVolatileSuffix` (`id`, then `anchorNewest (length getCurrentChain)`) and a reopen over `k + 3` volatile blocks whose one copy moves 3; `getIsValid`'s three answers; `waitForImmutableBlock` (waits on `Origin` and an older tip, returns the next occupied slot, the `Impossible` error); `withFuse`, two runners on one fuse, a failing `chainSelSync` (the block's promises, `"Queue flushed"`, the blown fuse), a cancel while waiting; `launch_bg_tasks`' labels and kill order, the watcher's `tryTakeSnapshot` then `garbageCollect`, a runner's exception in the registry owner; the `switchTo` race, which fails without the fix; and a strict xfail gate for 6.7c over the real LedgerDB's `tryTakeSnapshot` |
+| `packages/vibe-cardano/tests/storage/chain_db/test_chain_sel.py`, `test_chain_sel_cardano.py`, `test_query.py`, `tests/conformance/storage/test_chaindb_background_traces.py` | the 6.6 and 6.7a tests over the one `ChainDbEnv` (the 148-block preview run among them) |
 
 ### ChainDB cutover (6.9): plan, manifest and gates (6.9a, VNODE-566, VNODE-710)
 
@@ -608,18 +661,20 @@ flowchart TD
     B["Node.run / runWith<br/>Node.hs:405, 467-540<br/><i>vibe: run_shell (live)</i>"]
     C["llrnWithCheckedDB, ensureValidateAll on an unclean shutdown<br/>Node.hs:482, 516-522<br/><i>vibe: std_with_checked_db (merged, M7.2.8)</i>"]
     D["openChainDB<br/>Node.hs:850-883<br/><i>vibe: none yet (6.9)</i>"]
-    E["ChainDB.openDB -> openDBInternal<br/>ChainDB/Impl.hs:125-381<br/><i>vibe: chain_db/impl.py open_db (6.7b, held)</i>"]
+    E["ChainDB.openDB -> openDBInternal<br/>ChainDB/Impl.hs:125-381<br/><i>vibe: chain_db/impl.py open_db (6.7b built; not called by the node until 6.9)</i>"]
     F["ImmutableDB.openDB<br/>ChainDB/Impl.hs:167<br/><i>vibe: immutable_db/impl.py open_db (2.7 cutover pending)</i>"]
     G["VolatileDB.openDB<br/>ChainDB/Impl.hs:177<br/><i>vibe: volatile_db/impl.py open_db (live since 2.6)</i>"]
     H["LedgerDB.openDB -> initialize<br/>LedgerDB.hs:50-147, LedgerDB/API.hs:532-658<br/><i>vibe: ledger_db/api.py initialize (6.4b/c, not started)</i>"]
     I["initialChainSelection<br/>ChainDB/Impl/ChainSel.hs:115-180<br/><i>vibe: chain_db/chain_sel.py initial_chain_selection (6.6a merged; Cardano instances 6.6b)</i>"]
-    J["launchBgTasks: addBlockRunner, copy, GC, ledgerDbTaskWatcher<br/>ChainDB/Impl/Background.hs:96-143<br/><i>vibe: copy and GC merged (6.7a); the rest 6.7b</i>"]
+    J["launchBgTasks: addBlockRunner, copy, GC, ledgerDbTaskWatcher<br/>ChainDB/Impl/Background.hs:96-143<br/><i>vibe: background.py launch_bg_tasks (6.7a, 6.7b); snapshotRunner 6.7c</i>"]
     A --> B --> C --> D --> E
     E --> F
     E --> G
     E --> H
     E --> I
     E --> J
+    classDef built fill:#e8f5e9,stroke:#2e7d32
+    class E,J built
 ```
 
 **The manifest.** `packages/vibe-cardano/tests/storage/chain_db/c2_cutover_manifest.toml`

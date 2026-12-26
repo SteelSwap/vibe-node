@@ -124,14 +124,12 @@ from vibe.cardano.ledger.core.keys import hash_key
 from vibe.cardano.network.anchored_fragment import AnchoredFragment, anchor_from_block
 from vibe.cardano.network.block import ChainHash
 from vibe.cardano.network.blockfetch.consensus_interface import (
-    ChainSelStarvationOngoing,
     initial_with_fingerprint,
 )
 from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.protocol.praos.header import decode_header, mk_header
 from vibe.cardano.storage.chain_db.api import Invalidity, no_punishment
 from vibe.cardano.storage.chain_db.chain_sel import (
-    ChainSelCdb,
     add_block_async,
     chain_sel_sync,
     initial_chain_selection,
@@ -140,7 +138,6 @@ from vibe.cardano.storage.chain_db.chain_sel_types import (
     AddBlockTraceEvent,
     AddBlockValidation,
     AddedToCurrentChain,
-    ChainVar,
     IgnoreBlockAlreadyInVolatileDB,
     IgnoreInvalidBlock,
     InternalChain,
@@ -152,10 +149,9 @@ from vibe.cardano.storage.chain_db.chain_sel_types import (
     TrapTentativeHeader,
     Var,
     get_chain_sel_message,
-    new_chain_sel_queue,
     processed_chain_sel_message,
 )
-from vibe.cardano.storage.chain_db.follower_impl import FollowerEnv
+from vibe.cardano.storage.chain_db.types import ChainDbEnv
 from vibe.cardano.storage.immutable_db.api import BlockComponent, Tip
 from vibe.cardano.storage.ledger_db import ext_ledger as xl
 from vibe.cardano.storage.ledger_db.api import LedgerDbCfg
@@ -418,21 +414,16 @@ class CardanoChainDb:
         self.prev_applied: list[_Block] = []
         self.ldb = self._open_ledger_db()
         self.validate_calls = 0
-        env: FollowerEnv[Any, Any] = FollowerEnv(
-            self.imm, self.vol, unnest=lambda h: (h.era_index, b"")
-        )
         frag: AnchoredFragment[Any] = AnchoredFragment.empty(anchor_from_block(immutable[-1]))
-        self.cdb = ChainSelCdb(
-            cdb_immutable_db=self.imm,
-            cdb_volatile_db=self.vol,
-            cdb_ledger_db=self.ldb,
-            cdb_chain=ChainVar(env, InternalChain(frag, frag)),
-            cdb_tentative_state=Var(self.cfg.pipelining.initial_tentative_header_state()),
-            cdb_invalid=Var(initial_with_fingerprint({})),
-            cdb_top_level_config=self.cfg,
-            cdb_tracer=self.trace.append,
-            cdb_chain_sel_queue=new_chain_sel_queue(4),
-            cdb_chain_sel_starvation=Var(ChainSelStarvationOngoing()),
+        self.cdb: ChainDbEnv[Any, Any] = ChainDbEnv(
+            immutable_db=self.imm,
+            volatile_db=self.vol,
+            ledger_db=self.ldb,
+            unnest=lambda h: (h.era_index, b""),
+            top_level_config=self.cfg,
+            chain=InternalChain(frag, frag),
+            tracer=self.trace.append,
+            blocks_to_add_size=4,
         )
 
     def _open_vol(self) -> Any:

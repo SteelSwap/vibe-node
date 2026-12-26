@@ -53,6 +53,7 @@ from vibe.cardano.network.block import (
     NO_MAX_SLOT_NO,
     MaxSlotNo,
     PointOrOrigin,
+    block_point,
     max_slot_no_from_maybe,
 )
 from vibe.cardano.network.blockfetch.consensus_interface import (
@@ -66,9 +67,10 @@ from vibe.cardano.storage.chain_db.api import (
     InvalidBlockPunishment,
 )
 from vibe.cardano.storage.chain_db.follower_impl import FollowerEnv
+from vibe.core import stm
 
 __all__ = [
-    "CHAIN_SEL_POLL_S",
+    "CHAIN_WAIT_RECHECK_S",
     "PIPELINING_NOT_TRACED",
     "AddBlockTraceEvent",
     "AddBlockValidation",
@@ -123,10 +125,9 @@ __all__ = [
     "processed_chain_sel_message",
 ]
 
-#: How often a thread blocked on the queue looks for an asynchronous
-#: exception (vibe-only): CPython delivers one only between bytecodes, so the
-#: chain-selection thread waits in slices instead of one unbounded C call.
-CHAIN_SEL_POLL_S = 0.1
+#: How often :meth:`ChainVar.wait` re-checks its condition without a
+#: ``cdbChain`` write (vibe-only), seconds.
+CHAIN_WAIT_RECHECK_S = 1.0
 
 
 # ---------------------------------------------------------------------------
@@ -250,19 +251,22 @@ class InternalChain[H]:
 def check_internal_chain(ic: InternalChain[Any]) -> str | None:
     """``None`` if the two fragments have the same anchor and points, else the complaint.
 
+    The fragment with times is compared through ``hwtHeader``: ``cnv id cur
+    == cnv hwtHeader curWithTime``, ``cnv f af = (castPoint (anchorPoint af),
+    (headerPoint . f) <$> toNewestFirst af)``; the complaint is ``unlines`` of
+    the header line and both sides.
+
     Haskell: ``checkInternalChain`` (T:271-292).
     """
-    a = (ic.ic_without_time.anchor_point(), _points(ic.ic_without_time))
-    b = (ic.ic_with_time.anchor_point(), _points(ic.ic_with_time))
+    a = (ic.ic_without_time.anchor_point(), _points(ic.ic_without_time, lambda h: h))
+    b = (ic.ic_with_time.anchor_point(), _points(ic.ic_with_time, lambda h: h.hwt_header))
     if a == b:
         return None
-    return f"cdbChain and cdbChainWithTime were out of sync:\n{a!r}\n{b!r}"
+    return "\n".join(["cdbChain and cdbChainWithTime were out of sync:", repr(a), repr(b), ""])
 
 
-def _points(frag: AnchoredFragment[Any]) -> list[PointOrOrigin]:
-    from vibe.cardano.network.block import block_point
-
-    return [block_point(h) for h in frag.to_newest_first()]
+def _points(frag: AnchoredFragment[Any], f: Callable[[Any], Any]) -> list[PointOrOrigin]:
+    return [block_point(f(h)) for h in frag.to_newest_first()]
 
 
 class ChainVar[H]:
@@ -273,15 +277,17 @@ class ChainVar[H]:
     ``cdbChain``, ``cdbTentativeHeader`` and ``cdbFollowers``. :meth:`write`
     sets both under that lock, so followers and readers of :meth:`read` see
     the same chain. ``newTVarWithInvariantIO checkInternalChain``
-    (Impl.hs:244) becomes the check in :meth:`write`.
+    (Impl.hs:244) becomes the check in :meth:`write`. A thread that would
+    ``retry`` until ``cdbChain`` changes waits with :meth:`wait`.
 
     Haskell: ``cdbChain :: StrictTVar m (InternalChain blk)`` (T:300).
     """
 
-    __slots__ = ("_env", "_value")
+    __slots__ = ("_changed", "_env", "_value")
 
     def __init__(self, env: FollowerEnv[Any, H], ic: InternalChain[H]) -> None:
         self._env = env
+        self._changed = threading.Condition(env.lock)
         self._value = ic
         self.write(ic)
 
@@ -300,13 +306,50 @@ class ChainVar[H]:
         return self._value
 
     def write(self, ic: InternalChain[H]) -> None:
-        """``writeTVar cdbChain``: publish ``ic`` and wake blocked followers."""
+        """``writeTVar cdbChain``: publish ``ic``, wake blocked followers and :meth:`wait` ers."""
         problem = check_internal_chain(ic)
         if problem is not None:
             raise AssertionError(problem)
         with self._env.lock:
             self._value = ic
             self._env.write_chain(ic.ic_without_time)
+            self._changed.notify_all()
+
+    def wait[R](self, ready: Callable[[InternalChain[H]], R | None]) -> R:
+        """Block the calling thread until ``ready(cdbChain)`` is not ``None``; return it.
+
+        An STM ``check`` / ``retry`` loop over ``cdbChain``: ``ready`` runs
+        under the lock, so what it reads besides ``cdbChain`` (the
+        ImmutableDB tip, for ``waitForImmutableBlock``) is read in the same
+        section. Re-checks at least every second, so that a change made
+        without a ``cdbChain`` write is seen and an asynchronous exception
+        thrown into the waiting thread lands (the period of
+        ``vibe.core.stm.atomically``'s ``retry``).
+        """
+        with self._changed:
+            while True:
+                r = ready(self._value)
+                if r is not None:
+                    return r
+                self._changed.wait(timeout=CHAIN_WAIT_RECHECK_S)
+
+    async def wait_async[R](self, ready: Callable[[InternalChain[H]], R | None]) -> R:
+        """:meth:`wait` for a coroutine: the event loop keeps running while it waits.
+
+        Woken by every ``cdbChain`` write (the followers' waiters of
+        ``FollowerEnv``), and re-checks at least every
+        :data:`CHAIN_WAIT_RECHECK_S` seconds.
+        """
+        while True:
+            with self._env.lock:
+                r = ready(self._value)
+                if r is not None:
+                    return r
+                ev = self._env._register_waiter()
+            try:
+                await asyncio.wait_for(ev.wait(), CHAIN_WAIT_RECHECK_S)
+            except TimeoutError:
+                pass
 
 
 # ---------------------------------------------------------------------------
@@ -386,21 +429,27 @@ class ChainSelQueue:
     the queued blocks' points, or those plus the one block chain selection is
     processing (removed by :func:`processed_chain_sel_message`).
 
+    The reader waits in a ``vibe.core.stm`` ``retry`` on ``_signal``, a
+    ``TVar`` every write bumps (vibe-only): that wait is interruptible under
+    ``vibe.core.resource_registry.masked``, as ``readTBQueue`` is under
+    ``mask`` in GHC, so ``addBlockRunner`` can take a message masked and
+    still be cancelled while the queue is empty.
+
     Haskell: ``data ChainSelQueue m blk = ChainSelQueue {varChainSelQueue :: TBQueue,
     varChainSelPoints :: StrictTVar (MultiSet (RealPoint blk))}`` (T:590-594).
     """
 
-    __slots__ = ("_cond", "_items", "_lock", "_points", "_space_waiters", "capacity")
+    __slots__ = ("_items", "_lock", "_points", "_signal", "_space_waiters", "capacity")
 
     def __init__(self, capacity: int) -> None:
         if capacity < 1:
             raise ValueError("the queue capacity must be positive (newTBQueue)")
         self.capacity = capacity
         self._lock = threading.Lock()
-        self._cond = threading.Condition(self._lock)
         self._items: deque[ChainSelMessage] = deque()
         self._points: Counter[RealPoint] = Counter()
         self._space_waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+        self._signal: stm.TVar = stm.TVar(0)
 
     def __len__(self) -> int:
         """``lengthTBQueue``."""
@@ -414,11 +463,25 @@ class ChainSelQueue:
                 if len(self._items) < self.capacity:
                     self._items.append(msg)
                     self._points[pt] += 1
-                    self._cond.notify_all()
-                    return len(self._items)
-                ev = asyncio.Event()
-                self._space_waiters.append((asyncio.get_running_loop(), ev))
+                    n = len(self._items)
+                else:
+                    n = 0
+                    ev = asyncio.Event()
+                    self._space_waiters.append((asyncio.get_running_loop(), ev))
+            if n:
+                self._bump()
+                return n
             await ev.wait()
+
+    def _bump(self) -> None:
+        """Wake a reader blocked in :meth:`read_blocking` (a write to ``_signal``)."""
+        stm.atomically(
+            lambda tx: tx.write(self._signal, tx.read(self._signal) + 1), max_retries=stm.BLOCKING
+        )
+
+    def _await_items(self, tx: stm.Transaction) -> None:
+        tx.read(self._signal)
+        stm.check(len(self) > 0)
 
     def _pop_locked(self) -> ChainSelMessage:
         msg = self._items.popleft()
@@ -432,11 +495,16 @@ class ChainSelQueue:
             return self._pop_locked() if self._items else None
 
     def read_blocking(self) -> ChainSelMessage:
-        """``readTBQueue`` from the chain-selection thread (waits in :data:`CHAIN_SEL_POLL_S` slices)."""
-        with self._lock:
-            while not self._items:
-                self._cond.wait(CHAIN_SEL_POLL_S)
-            return self._pop_locked()
+        """``readTBQueue`` from the chain-selection thread, the only reader.
+
+        Waits in an STM ``retry`` (re-checked at least every second, and at
+        once on a write); interruptible, masked or not.
+        """
+        while True:
+            msg = self.try_read()
+            if msg is not None:
+                return msg
+            stm.atomically(self._await_items, max_retries=stm.BLOCKING)
 
     def flush(self) -> list[ChainSelMessage]:
         """``flushTBQueue``: take every message."""
