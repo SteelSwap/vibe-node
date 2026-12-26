@@ -1325,7 +1325,7 @@ def run_subject(
                         if producers_forked(tipmon.read_rounds(text.splitlines())):
                             early = True
                             break
-                    except ValueError, KeyError:
+                    except (ValueError, KeyError):
                         pass
                     time.sleep(1.0)
             call = _now()
