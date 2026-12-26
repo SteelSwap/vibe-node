@@ -91,9 +91,9 @@ def test_findings_per_session_match_plan():
         "S4b": 20,
         "S5": 17,
         "S6": 36,
-        "S7": 28,
+        "S7": 27,
         "S8a": 26,
-        "S8b": 28,
+        "S8b": 29,
     }
     report = hook.load()
     got: dict[str, int] = {}

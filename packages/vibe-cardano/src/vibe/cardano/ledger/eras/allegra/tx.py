@@ -13,11 +13,22 @@ decoders are ``AllegraTxBodyRaw ()`` and ``AllegraTxAuxData``, decoded at
 * The auxiliary data (eras/allegra/impl/src/Cardano/Ledger/Allegra/TxAuxData.hs:186-212):
   a metadata map, or ``[metadata, [timelock]]``; any other token fails
   ``"Failed to decode AuxiliaryDataRaw"``.
+
+**Script validation (M7.4.7).** :func:`validate_timelock` is ``validateTimelock``
+(``vendor/cardano-ledger/eras/allegra/impl/src/Cardano/Ledger/Allegra/Tx.hs``:108-114),
+the ``validateNativeScript`` of every era from Allegra to Conway (Tx.hs:77;
+Conway/Tx.hs:91), which the UTXOW rule runs on every native script the transaction
+provides (``validateFailedNativeScripts``, Shelley/Rules/Utxow.hs:377-384). The caller
+passes the vkey witnesses and the validity interval.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import TYPE_CHECKING
+
 from vibe.cardano.binary.decoding import Decoder, TokenType, Version
+from vibe.cardano.ledger.eras.allegra.scripts import eval_timelock
 from vibe.cardano.ledger.eras.shelley.tx import (
     SHELLEY,
     EraTxRules,
@@ -25,9 +36,13 @@ from vibe.cardano.ledger.eras.shelley.tx import (
     decode_shelley_tx,
 )
 
+if TYPE_CHECKING:
+    from vibe.cardano.ledger.core.keys import WitVKey
+    from vibe.cardano.ledger.eras.allegra.scripts import Timelock, ValidityInterval
+
 # Haskell: Cardano.Ledger.Allegra.Tx
 
-__all__ = ["ALLEGRA", "ALLEGRA_AUX_FORMS", "decode_allegra_era_tx"]
+__all__ = ["ALLEGRA", "ALLEGRA_AUX_FORMS", "decode_allegra_era_tx", "validate_timelock"]
 
 ALLEGRA_AUX_FORMS = frozenset(
     {
@@ -58,3 +73,23 @@ ALLEGRA = EraTxRules(
 def decode_allegra_era_tx(d: Decoder) -> ShelleyTx:
     """``DecCBOR (Annotator (Tx TopTx AllegraEra))``."""
     return decode_shelley_tx(ALLEGRA, d)
+
+
+def validate_timelock(
+    addr_wits: Iterable[WitVKey], vi: ValidityInterval, timelock: Timelock
+) -> bool:
+    """``evalTimelock (Set.map witVKeyHash addrTxWits) (vldtTxBodyL) timelock``.
+
+    Only the vkey witnesses count: bootstrap witnesses (``bootAddrTxWitsL``) never
+    satisfy a ``RequireSignature``. The interval is the body's validity interval, not
+    the slot the transaction is applied in.
+
+    Haskell: ``validateTimelock`` (Tx.hs:108-114).
+
+    Args:
+        addr_wits: the witness set's ``addrTxWits`` (key 0).
+        vi: the transaction body's ``vldtTxBodyL`` (keys 8 and 3).
+        timelock: the native script.
+    """
+    vhks = frozenset(w.key_hash() for w in addr_wits)
+    return eval_timelock(vhks, vi, timelock)

@@ -34,6 +34,7 @@ import json
 import socket
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 from pathlib import Path
@@ -843,6 +844,93 @@ def test_a_busy_port_does_not_stop_the_node(
         status, _, body = _split(_http_get_retrying(port, "/metrics"))
     assert status == "HTTP/1.0 200 OK" and body.endswith("# EOF\n")
     assert any("PrometheusSimple backend stop" in r.getMessage() for r in caplog.records)
+
+
+_CANCEL_INSIDE_THE_LOOP_PROGRAM = """
+    import asyncio, socket, sys, threading, time
+    from vibe.cardano.node import metrics
+    from vibe.cardano.node.metrics import PROMETHEUS_SIMPLE_LABEL
+    from vibe.cardano.node.trace_config import PrometheusSimple
+    from vibe.core import resource_registry as rr
+    from vibe.core.resource_registry import with_registry
+
+    CALL_SOON = asyncio.BaseEventLoop.call_soon.__code__
+    # A future's set_result scheduling the wake-up of the task waiting on it:
+    # the sleep timer (asyncio.sleep) and a stream read (StreamReader.feed_data).
+    WAKERS = {"_set_result_unless_cancelled", "_wakeup_waiter"}
+    armed, arrived = threading.Event(), threading.Event()
+    endpoint = []
+
+    def tracer(frame, event, arg):
+        # Hold the endpoint's loop at the start of that call_soon until the
+        # registry's cancel has been thrown, so that it lands right there.
+        if (
+            event == "call"
+            and frame.f_code is CALL_SOON
+            and frame.f_back.f_code.co_name in WAKERS
+            and armed.is_set()
+            and not arrived.is_set()
+        ):
+            me = threading.get_ident()
+            arrived.set()
+            end = time.monotonic() + 5
+            while me not in rr._in_flight and me not in rr._deferred and time.monotonic() < end:
+                time.sleep(0.001)
+        return None
+
+    def get(port, timeout=2.0):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
+                s.sendall(b"GET /metrics HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\n\\r\\n")
+                while s.recv(65536):
+                    pass
+            return True
+        except OSError:
+            return False
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    with with_registry() as registry:
+        threading.settrace(tracer)
+        metrics.start_prometheus_simple(registry, PrometheusSimple(False, "127.0.0.1", port), "")
+        threading.settrace(None)
+        endpoint += [t for t in threading.enumerate() if t.name == PROMETHEUS_SIMPLE_LABEL]
+        end = time.monotonic() + 5
+        while not get(port, 0.5) and time.monotonic() < end:
+            time.sleep(0.02)
+        armed.set()
+        threading.Thread(target=get, args=(port,), daemon=True).start()  # work for the loop
+        if not arrived.wait(5):
+            print("NO-TRIGGER", flush=True)
+            sys.exit(0)
+    end = time.monotonic() + 3
+    while endpoint[0].is_alive() and time.monotonic() < end:
+        time.sleep(0.01)
+    print("WEDGED" if endpoint[0].is_alive() else "ENDED", flush=True)
+"""
+
+
+def test_a_cancel_landing_inside_the_event_loop_still_ends_the_endpoint() -> None:
+    """Closing the registry ends the endpoint's thread, as ``cancelThread`` ends a thread (RR:1278-1279).
+
+    CPython raises the registry's cancel at the thread's next bytecode, which
+    can be inside asyncio itself. Landing in ``call_soon`` while a future
+    schedules its task's wake-up left the future done and the task never
+    woken; ``asyncio.run``'s clean-up then waited for that task forever, in a
+    ``select`` without a timeout, and the thread outlived its registry (the CI
+    flake of ``test_run_node_starts_the_tracer_and_the_endpoint_before_the_shell``).
+    The endpoint's loop runs under ``resource_registry.asyncio_run``: masked,
+    so the cancel cannot land inside asyncio, and interruptible at the loop,
+    which cancels the server's task instead.
+    """
+    result = subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(_CANCEL_INSIDE_THE_LOOP_PROGRAM)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.stdout.strip() == "ENDED", (result.stdout, result.stderr)
 
 
 def test_memory_tracker_is_gone() -> None:

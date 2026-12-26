@@ -2,8 +2,7 @@
 
 Ports cardano-ledger-allegra at the cardano-node 11.2.4 pins,
 ``vendor/cardano-ledger/eras/allegra/impl/src/Cardano/Ledger/Allegra/Scripts.hs``
-(written ``Scripts.hs`` below). Decoding and the wire forms only; evaluation
-(``evalTimelock``, ``inInterval``) belongs to the ledger rules.
+(written ``Scripts.hs`` below): decoding, the wire forms and evaluation.
 
 * :class:`Timelock`: ``newtype Timelock era = MkTimelock (MemoBytes (TimelockRaw era))``
   (Scripts.hs:267-269), the native script of every era from Allegra on. Its
@@ -14,6 +13,11 @@ Ports cardano-ledger-allegra at the cardano-node 11.2.4 pins,
   ``[2, [scripts]]``, ``[3, m, [scripts]]``, ``[4, slot]``, ``[5, slot]``.
 * :class:`ValidityInterval` (Scripts.hs:132-176), with the record decoder that
   changed at protocol version 12.
+* :func:`eval_timelock` (``evalTimelock``, Scripts.hs:501-521) with
+  :func:`lte_neg_infty` and :func:`lte_pos_infty` (Scripts.hs:491-499), and
+  :func:`in_interval` (Scripts.hs:528-533). A native script is judged against the
+  transaction's validity interval, never against the current slot: the time locks
+  compare their slot with the interval's bounds, and a missing bound fails them.
 
 Why not pycardano's ``NativeScript``: one owner per type, so this type would
 come from the pycardano fork if that decoder gave Haskell's verdicts. It does
@@ -31,6 +35,7 @@ Haskell.
 
 from __future__ import annotations
 
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import Final
 
@@ -59,6 +64,10 @@ __all__ = [
     "dec_validity_interval",
     "enc_validity_interval",
     "eq_timelock_raw",
+    "eval_timelock",
+    "in_interval",
+    "lte_neg_infty",
+    "lte_pos_infty",
     "mk_require_all_of",
     "mk_require_any_of",
     "mk_require_m_of",
@@ -451,3 +460,116 @@ def eq_timelock_raw(t1: Timelock, t2: Timelock) -> bool:
             return False
         work.extend((x.raw, y.raw) for x, y in zip(a.scripts, b.scripts, strict=True))  # type: ignore[union-attr]
     return True
+
+
+# ---------------------------------------------------------------------------
+# Evaluation (Scripts.hs:491-533)
+# ---------------------------------------------------------------------------
+
+
+def lte_neg_infty(i: int, j: int | None) -> bool:
+    """``i <= j`` where ``None`` is negative infinity, so ``None`` is ``False``.
+
+    Haskell: ``lteNegInfty`` (Scripts.hs:491-494).
+    """
+    return j is not None and i <= j
+
+
+def lte_pos_infty(i: int | None, j: int) -> bool:
+    """``i <= j`` where ``None`` is positive infinity, so ``None`` is ``False``.
+
+    Haskell: ``ltePosInfty`` (Scripts.hs:496-499).
+    """
+    return i is not None and i <= j
+
+
+#: The three kinds of open frame of :func:`eval_timelock`.
+_ALL, _ANY, _MOF = 0, 1, 2
+
+
+def eval_timelock(vhks: AbstractSet[KeyHash], vi: ValidityInterval, timelock: Timelock) -> bool:
+    """Does the native script hold for these witnesses and this validity interval?
+
+    * ``RequireTimeStart s``: ``s <= invalidBefore`` (no lower bound: ``False``);
+    * ``RequireTimeExpire s``: ``invalidHereafter <= s`` (no upper bound: ``False``);
+    * ``RequireSignature h``: ``h`` is one of the witnesses' key hashes;
+    * ``RequireAllOf xs`` / ``RequireAnyOf xs``: ``all`` / ``any`` over ``xs`` in order,
+      stopping at the first script that decides;
+    * ``RequireMOf m xs``: ``isValidMOf``, which holds as soon as ``m`` scripts have
+      held (``m <= 0`` holds at once, even with no scripts) and stops there.
+
+    The order and the early stops are Haskell's. The walk is iterative (an explicit
+    stack), so a script nested thousands of levels deep, as the decoder accepts, does
+    not use Python recursion.
+
+    Haskell: ``evalTimelock`` (Scripts.hs:501-521).
+
+    Args:
+        vhks: the key hashes of the transaction's vkey witnesses (``Set.map witVKeyHash
+            addrTxWits``; bootstrap witnesses do not count).
+        vi: the transaction's validity interval (``vldtTxBodyL``).
+        timelock: the native script.
+    """
+    tx_start, tx_exp = vi.invalid_before, vi.invalid_hereafter
+    # Each frame: [kind, scripts, index of the script being judged, m still needed].
+    stack: list[list] = []
+    node: TimelockRaw = timelock.raw
+    while True:
+        # Judge ``node``; a compound node opens a frame and descends into its first script.
+        match node:
+            case TimelockSignature(key_hash=h):
+                result = h in vhks
+            case TimelockTimeStart(slot=lock_start):
+                result = lte_neg_infty(lock_start, tx_start)
+            case TimelockTimeExpire(slot=lock_exp):
+                result = lte_pos_infty(tx_exp, lock_exp)
+            case TimelockAllOf(scripts=xs) if xs:
+                stack.append([_ALL, xs, 0, 0])
+                node = xs[0].raw
+                continue
+            case TimelockAllOf():
+                result = True
+            case TimelockAnyOf(scripts=xs) if xs:
+                stack.append([_ANY, xs, 0, 0])
+                node = xs[0].raw
+                continue
+            case TimelockAnyOf():
+                result = False
+            case TimelockMOf(m=m, scripts=xs) if m > 0 and xs:
+                stack.append([_MOF, xs, 0, m])
+                node = xs[0].raw
+                continue
+            case TimelockMOf(m=m):
+                result = m <= 0
+        # Hand ``result`` to the open frames until one needs its next script.
+        while stack:
+            frame = stack[-1]
+            kind, xs, i, need = frame
+            if kind == _ALL:
+                done = not result or i + 1 == len(xs)
+            elif kind == _ANY:
+                done = result or i + 1 == len(xs)
+            else:
+                if result:
+                    need -= 1
+                    frame[3] = need
+                done = need <= 0 or i + 1 == len(xs)
+                if done:
+                    result = need <= 0
+            if done:
+                stack.pop()
+                continue
+            frame[2] = i + 1
+            node = xs[i + 1].raw
+            break
+        else:
+            return result
+
+
+def in_interval(slot: int, vi: ValidityInterval) -> bool:
+    """``invalidBefore <= slot < invalidHereafter``, a missing bound being unbounded.
+
+    Haskell: ``inInterval`` (Scripts.hs:528-533).
+    """
+    bottom, top = vi.invalid_before, vi.invalid_hereafter
+    return (bottom is None or bottom <= slot) and (top is None or slot < top)

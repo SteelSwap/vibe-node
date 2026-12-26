@@ -16,15 +16,24 @@ Haskell counterpart (11.2.4 pins, ``T`` =
 vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Tx.hs; the Alonzo body
 vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxBody.hs:462-498, the
 witness set .../Alonzo/TxWits.hs:620-694, the auxiliary data .../Alonzo/TxAuxData.hs:215-313).
+
+**Size and minimum fee (M7.4.5).** :func:`size_alonzo_tx` is ``sizeAlonzoTxF`` over
+``toCBORForSizeComputation`` (``T``:377-385, 485-496) from the parts' original bytes, and
+:func:`alonzo_min_fee_tx` is ``alonzoMinFeeTx`` (``T``:498-508): the size and the script
+fee of the total execution units. Conway's ``sizeTxF`` is the same function
+(``sizeTxF = conwayTxL . sizeAlonzoTxF``, Conway/Tx.hs:88).
 """
 
 from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from vibe.cardano.binary.decoding import Decoder, TokenType, Version
 from vibe.cardano.core_types import TxAuxData, TxAuxDataHash, TxId, TxWits, original_cbor
+from vibe.cardano.ledger.core.coin import Coin
+from vibe.cardano.ledger.core.plutus.ex_units import ExUnits, Prices, txscriptfee
 from vibe.cardano.ledger.eras.shelley.tx import (
     EraTxRules,
     PreConwayTxBody,
@@ -33,9 +42,22 @@ from vibe.cardano.ledger.eras.shelley.tx import (
     decode_era_tx_wits,
 )
 
+if TYPE_CHECKING:
+    from vibe.cardano.ledger.core.coin import CoinPerByte, CompactCoin
+    from vibe.cardano.ledger.eras.alonzo.pparams import AlonzoPParams
+    from vibe.cardano.ledger.eras.babbage.pparams import BabbagePParams
+    from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+
 # Haskell: Cardano.Ledger.Alonzo.Tx
 
-__all__ = ["ALONZO", "AlonzoTx", "decode_alonzo_era_tx", "decode_alonzo_tx"]
+__all__ = [
+    "ALONZO",
+    "AlonzoTx",
+    "alonzo_min_fee_tx",
+    "decode_alonzo_era_tx",
+    "decode_alonzo_tx",
+    "size_alonzo_tx",
+]
 
 _LIST_LEN_3 = b"\x83"
 _LIST_LEN_4 = b"\x84"
@@ -163,3 +185,75 @@ which ``mkPlutusScript`` refuses element by element in Alonzo)."""
 def decode_alonzo_era_tx(d: Decoder) -> AlonzoTx:
     """``DecCBOR (Annotator (Tx TopTx AlonzoEra))``."""
     return decode_alonzo_tx(ALONZO, d)
+
+
+#: ``maxBound :: Word32``: ``sizeAlonzoTxF`` fails (``errorFail . integralToBounded``)
+#: on a longer serialisation.
+_WORD32_MAX = 2**32 - 1
+
+
+def size_alonzo_tx(body: bytes, wits: bytes, aux_data: bytes | None) -> int:
+    """The fee-relevant size of a transaction, from its parts' original bytes.
+
+    ``toCBORForSizeComputation`` writes ``encodeListLen 3``, the body, the witnesses
+    and the auxiliary data or ``null`` (Tx.hs:485-496). The is-valid flag is not
+    counted. Body, witnesses and auxiliary data are memoized, so ``encCBOR`` of each
+    is its original bytes: re-encoding them is never right. The list header of
+    length 3 is the single byte ``0x83`` and ``encodeNull`` is ``0xf6``.
+
+    Haskell: ``sizeAlonzoTxF`` (Tx.hs:377-385); ``errorFail`` when the length does not
+    fit a ``Word32``.
+
+    Raises:
+        ValueError: the size is not a ``Word32`` (Haskell's ``errorFail``).
+    """
+    size = 1 + len(body) + len(wits) + (1 if aux_data is None else len(aux_data))
+    if size > _WORD32_MAX:
+        raise ValueError(f"sizeAlonzoTxF: {size} does not fit a Word32")
+    return size
+
+
+def _fee_pparams(
+    pp: AlonzoPParams | BabbagePParams | ConwayPParams,
+) -> tuple[CoinPerByte, CompactCoin, Prices]:
+    """``(ppTxFeePerByteL, ppTxFeeFixedL, ppPricesL)`` of the era's parameters.
+
+    Haskell reaches them through the ``EraPParams`` and ``AlonzoEraPParams`` lenses;
+    vibe's records name the fields with the era's prefix.
+    """
+    from vibe.cardano.ledger.eras.alonzo.pparams import AlonzoPParams
+    from vibe.cardano.ledger.eras.babbage.pparams import BabbagePParams
+    from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+
+    match pp:
+        case ConwayPParams():
+            return pp.cpp_tx_fee_per_byte, pp.cpp_tx_fee_fixed, pp.cpp_prices
+        case BabbagePParams():
+            return pp.bpp_tx_fee_per_byte, pp.bpp_tx_fee_fixed, pp.bpp_prices
+        case AlonzoPParams():
+            return pp.app_tx_fee_per_byte, pp.app_tx_fee_fixed, pp.app_prices
+    raise TypeError(f"not an Alonzo-family PParams: {type(pp).__name__}")
+
+
+def alonzo_min_fee_tx(
+    pp: AlonzoPParams | BabbagePParams | ConwayPParams, size: int, total_ex_units: ExUnits
+) -> Coin:
+    """The minimum fee without the reference-script part.
+
+    ``size × txFeePerByte + txFeeFixed + txscriptfee prices (getTotalExUnits tx)``:
+    exact ``Integer`` arithmetic, with the script fee rounded up once
+    (``txscriptfee``, ExUnits.hs:198-203).
+
+    Haskell: ``alonzoMinFeeTx`` (Tx.hs:498-508).
+
+    Args:
+        pp: the era's protocol parameters.
+        size: ``tx ^. sizeTxF`` (:func:`size_alonzo_tx`).
+        total_ex_units: ``getTotalExUnits tx``, the sum of the redeemers' budgets.
+    """
+    per_byte, fixed, prices = _fee_pparams(pp)
+    return Coin(
+        size * per_byte.un_coin_per_byte.un_compact_coin
+        + fixed.un_compact_coin
+        + txscriptfee(prices, total_ex_units).un_coin
+    )

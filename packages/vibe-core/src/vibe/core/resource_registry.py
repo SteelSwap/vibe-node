@@ -103,12 +103,19 @@ so state left by an interrupted owner must not be persisted on the way out)
 and signal handlers (a handler that raises, such as SIGINT's default, can
 still land just after a lock's acquire). The bookkeeping takes no lock (a
 global one starves throwers under the GIL); it relies on the GIL making each
-dict and set step atomic, so it needs a GIL build of CPython. Closing still
-defers instead of masking: once its owner
-starts closing a registry, failures of its linked threads are recorded, not
-thrown, and :func:`with_registry` raises the first one after closing.
-Releasing goes on past an exception raised during a release, as
-``releaseResources`` does (RR:703-731).
+dict and set step atomic, so it needs a GIL build of CPython. The carrier
+CPython raises in the target takes its exception masked as well, so two
+throws racing to one thread bring one exception (the second), never a
+carrier with nothing in flight. Closing is masked, as ``closeRegistry`` and
+``releaseAllHelper`` are (``mask_``): a throw to the owner while it closes is
+raised once every thread has been cancelled and waited for and every resource
+freed. A step that a waiting :class:`MaskedLock` acquire lets a throw
+interrupt is retried, so cancelling stays uninterruptible
+(``uninterruptibleCancel``) and the throw cannot skip a thread. Failures of
+the registry's own linked threads are not thrown at all once its owner starts
+closing it: they are recorded, and :func:`with_registry` raises the first one
+after closing. Releasing goes on past an exception raised during a release,
+as ``releaseResources`` does (RR:703-731).
 
 **A throw that lands in a callback is delivered again (vibe-only).** GHC
 never loses a ``throwTo``. CPython does not propagate an exception raised in
@@ -145,10 +152,15 @@ stray ``except BaseException`` cannot keep a node with a dead thread alive
 
 **asyncio.** Haskell has only threads. vibe also runs asyncio event loops, so
 :meth:`ResourceRegistry.fork_linked_task` links asyncio tasks with the same
-semantics. It is the only member without a Haskell counterpart; the
+semantics. It is the only registry member without a Haskell counterpart; the
 deviation is recorded in ``docs/specs/gaps/block_production.md`` and was
 approved on 2026-12-21. The bounded cancel and the re-raise above are
-recorded there too.
+recorded there too. asyncio is not safe against an exception raised at an
+arbitrary bytecode: a cancel landing inside it can leave a task that is never
+woken, and ``asyncio.run``'s shut-down then waits for it forever. A thread
+whose body runs an event loop therefore runs it with :func:`asyncio_run`
+(vibe-only): masked, with the loop as the interruptible wait, so that a
+throw cancels the loop's main task and is raised once the loop has shut down.
 
 **STM readers.** A :class:`Watcher`'s ``w_reader`` is an STM action; in vibe
 it is a function of a ``vibe.core.stm.Transaction`` (typed ``Any``: a
@@ -189,6 +201,7 @@ __all__ = [
     "ResourceRegistryUsedFromUntrackedThread",
     "Thread",
     "Watcher",
+    "asyncio_run",
     "fork_linked_watcher",
     "fork_linked_watcher_allocate",
     "fork_linked_watcher_finalize",
@@ -376,6 +389,9 @@ _deferred: dict[int, BaseException] = {}
 _mask_depth: dict[int, int] = {}
 # target thread -> the threads now inside ``_throw_to`` towards it.
 _throwing: dict[int, set[int]] = {}
+# Per-thread wake-up for a deferred throw, set while the thread runs an event
+# loop under :func:`asyncio_run`: the loop is its interruptible wait.
+_interrupters: dict[int, Callable[[], None]] = {}
 
 _ACQUIRE_POLL_S = 0.05
 """How often a masked :class:`MaskedLock` acquire that has to wait checks for a deferred exception.
@@ -387,20 +403,72 @@ them. The wait still ends as soon as the lock is free.
 """
 
 
+class _StrayAsyncException(SystemExit):
+    """What a carrier that finds nothing in flight raises: a bug in this module.
+
+    :func:`_throw_to` and its consumers keep a pending carrier and its
+    in-flight exception together, so this should never be raised. It is a
+    ``SystemExit``, as the module's asynchronous exceptions are, so that an
+    ``except Exception`` (``runInLoop``'s retry) cannot turn a lost throw into
+    an error it swallows and carries on from.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("stray asynchronous exception")
+
+
 class _AsyncExceptionCarrier(BaseException):
     """Raised by CPython in the target thread; turns into the in-flight exception.
 
     ``PyThreadState_SetAsyncExc`` takes an exception *class* and instantiates
     it in the target thread; ``__new__`` returns the instance that
     :func:`_throw_to` left for that thread.
+
+    A second throw can put its exception in flight before the first throw's
+    carrier lands, and call ``PyThreadState_SetAsyncExc`` after: that carrier
+    takes the second exception, and the second call leaves another carrier
+    with nothing in flight. So ``__new__`` takes its exception masked, as
+    :func:`_mask_push` takes one back: a throw that starts meanwhile defers,
+    throws under way finish first, and what they left pending is cleared. A
+    throw deferred meanwhile is raised in place of the in-flight one, as a
+    second throw replaces a first that has not arrived.
     """
 
     def __new__(cls, *args: object) -> BaseException:  # type: ignore[misc]
         me = threading.get_ident()
-        exc = _in_flight.pop(me, None)
-        if exc is not None and _swallowed.get(me) is exc:
-            del _swallowed[me]  # it arrives again; a callback that swallows it re-records it
-        return exc if exc is not None else RuntimeError("stray asynchronous exception")
+        depth = _mask_depth.get(me, 0)
+        _mask_depth[me] = depth + 1
+        exc: BaseException | None = None
+        try:
+            _await_throwers(me)
+            _set_async_exc(ctypes.c_ulong(me), None)
+            exc = _in_flight.pop(me, None)
+        finally:
+            _set_depth(me, depth)
+            late = _take_late_throw(me) if depth == 0 else None
+            if late is not None:
+                try:
+                    raise late
+                finally:
+                    late = exc = None  # no frame cycle: see _take_deferred
+        if exc is None:
+            return _StrayAsyncException()
+        _arrived(me, exc)
+        return exc
+
+
+def _arrived(me: int, exc: BaseException) -> None:
+    if _swallowed.get(me) is exc:
+        del _swallowed[me]  # it arrives again; a callback that swallows it re-records it
+
+
+def _take_late_throw(me: int) -> BaseException | None:
+    """After a thread lowered its mask depth to 0: take a throw it deferred meanwhile."""
+    _await_throwers(me)
+    late = _deferred.pop(me, None)
+    if late is not None:
+        _arrived(me, late)
+    return late
 
 
 _set_async_exc = ctypes.pythonapi.PyThreadState_SetAsyncExc
@@ -603,8 +671,9 @@ def _throw_to(ident: int, exc: BaseException, *, again: bool = False) -> None:
     """``throwTo``: raise ``exc`` in thread ``ident`` (at once if it is this thread).
 
     Throwing to a thread that has ended does nothing, as in Haskell. A thread
-    that is masked gets the exception when it unmasks, or when a masked
-    :class:`MaskedLock` acquire of it has to wait (GHC base ``throwTo`` and
+    that is masked gets the exception when it unmasks, when a masked
+    :class:`MaskedLock` acquire of it has to wait, or, running an
+    :func:`asyncio_run` loop, from that loop (GHC base ``throwTo`` and
     ``mask``: the exception is delivered when the target is unmasked or in an
     interruptible operation). The thrower runs masked itself, so that an
     exception thrown to it cannot cut a throw in half. As before, a second
@@ -652,6 +721,8 @@ def _throw_to(ident: int, exc: BaseException, *, again: bool = False) -> None:
         main = threading.main_thread().ident
         if not deferred and ident == main and _wake_installed and _WAKE_SIGNAL is not None:
             signal.pthread_kill(main, _WAKE_SIGNAL)
+        if deferred and (interrupt := _interrupters.get(ident)) is not None:
+            interrupt()  # a masked target in an asyncio_run loop (interruptible there)
         # Also for a deferred throw: a masked target blocked in STM ``retry``
         # is in an interruptible wait and raises it there (m7.8.7c).
         from vibe.core.stm import wake_retrying
@@ -670,10 +741,19 @@ def _clear_async_exc(ident: int) -> None:
     # either finds it gone or is a thrower the wait below sees through.
     _rethrow_pending.pop(ident, None)
     _swallowed.pop(ident, None)
-    _await_throwers(ident)
-    _set_async_exc(ctypes.c_ulong(ident), None)
-    _in_flight.pop(ident, None)
-    _deferred.pop(ident, None)
+    # Masked meanwhile, as the carrier takes its exception: a throw starting
+    # now defers instead of leaving a carrier pending after the clear, with
+    # nothing in flight; it is dropped with the rest.
+    depth = _mask_depth.get(ident, 0)
+    _mask_depth[ident] = depth + 1
+    try:
+        _await_throwers(ident)
+        _set_async_exc(ctypes.c_ulong(ident), None)
+        _in_flight.pop(ident, None)
+    finally:
+        _set_depth(ident, depth)
+        _await_throwers(ident)
+        _deferred.pop(ident, None)
 
 
 def _acquire_interruptibly(lock: threading.Lock | threading.RLock) -> None:
@@ -1332,6 +1412,25 @@ class _Resource:
     release: Callable[[], object]
 
 
+def _uninterruptibly[R](failures: list[BaseException], step: Callable[[], R]) -> R | None:
+    """Run ``step`` of a masked close until nothing interrupts it (``uninterruptibleCancel``).
+
+    Masked, ``step`` is interrupted only where a :class:`MaskedLock` acquire
+    has to wait (it raises the deferred throw there, and takes it) or by a
+    signal handler that raises. Each such exception is recorded in
+    ``failures`` and ``step`` runs again; each throw interrupts once. An
+    ordinary ``Exception`` from ``step`` itself is recorded and gives ``None``.
+    """
+    while True:
+        try:
+            return step()
+        except Exception as exc:  # rethrown by the close, as releaseResources does
+            failures.append(exc)
+            return None
+        except BaseException as exc:  # an interrupt: recorded, and the step retried
+            failures.append(exc)
+
+
 def _on_loop(loop: asyncio.AbstractEventLoop) -> bool:
     try:
         return asyncio.get_running_loop() is loop
@@ -1444,39 +1543,53 @@ class _Registry:
     # -- closing ------------------------------------------------------------
 
     def _release_all_by(self, close: bool) -> None:
-        """``releaseAllBy`` then ``unsafeReleaseAllBy`` (RR:657-701)."""
+        """``releaseAllBy`` then ``unsafeReleaseAllBy`` (RR:657-701), masked.
+
+        ``closeRegistry`` and ``releaseAllHelper`` run under ``mask_``, and
+        ``cancelThread`` is ``uninterruptibleCancel``: a throw to the owner
+        meanwhile is raised once every thread has been cancelled and waited
+        for and every resource freed. Here the masked registry and thread
+        locks are still interruptible while their acquire waits; a step a
+        throw interrupts that way is retried, so the throw cannot skip a
+        thread's cancel or a resource's release.
+        """
         context = _capture_context()
         if context.context_thread_id != self.owner:
             raise ResourceRegistryClosedFromWrongThread(self._context, context)
         failures: list[BaseException] = []
-        # The threads first, newest first, within one shared deadline.
-        deadline = time.monotonic() + THREAD_CANCEL_GRACE_S
-        with self._lock.masked():
-            threads = list(reversed(self._release_threads.items()))
-        for rid, thread in threads:
-            try:
-                self._remove(rid)
-                thread.cancel_thread(deadline)
-            except BaseException as exc:  # rethrown below, as releaseResources does
-                failures.append(exc)
-        with self._lock.masked():
-            already_closed = self._closed is not None
-            if not already_closed and close:
-                self._closed = context.context_call_stack
-            keys = [] if already_closed else list(reversed(self._resources))
-        for rid in keys:
-            try:
-                self.unsafe_release(ResourceKey(rid))
-            except BaseException as exc:  # rethrown below
-                failures.append(exc)
-        if failures:
-            # releaseResources prefers asynchronous exceptions (RR:719-731).
-            asynchronous = [e for e in failures if not isinstance(e, Exception)]
-            try:
-                raise (asynchronous or failures)[0]
-            finally:
-                # No frame cycle (see _take_deferred): the lists hold the exception.
-                failures = asynchronous = []
+
+        def threads_newest_first() -> list[tuple[int, _OSThread[Any]]]:
+            with self._lock.masked():
+                return list(reversed(self._release_threads.items()))
+
+        def close_and_list_resources() -> list[int]:
+            with self._lock.masked():
+                already_closed = self._closed is not None
+                if not already_closed and close:
+                    self._closed = context.context_call_stack
+                return [] if already_closed else list(reversed(self._resources))
+
+        with _MASK:
+            # The threads first, newest first, within one shared deadline.
+            deadline = time.monotonic() + THREAD_CANCEL_GRACE_S
+            for rid, thread in _uninterruptibly(failures, threads_newest_first) or ():
+                _uninterruptibly(failures, lambda rid=rid: self._remove(rid))
+                _uninterruptibly(failures, lambda thread=thread: thread.cancel_thread(deadline))
+            for rid in _uninterruptibly(failures, close_and_list_resources) or ():
+                resource = _uninterruptibly(failures, lambda rid=rid: self._remove(rid))
+                if resource is not None:
+                    try:
+                        resource.release()
+                    except BaseException as exc:  # rethrown below, as releaseResources does
+                        failures.append(exc)
+            if failures:
+                # releaseResources prefers asynchronous exceptions (RR:719-731).
+                asynchronous = [e for e in failures if not isinstance(e, Exception)]
+                try:
+                    raise (asynchronous or failures)[0]
+                finally:
+                    # No frame cycle (see _take_deferred): the lists hold the exception.
+                    failures = asynchronous = []
 
     def release_all(self) -> None:
         self._release_all_by(close=False)
@@ -1685,6 +1798,63 @@ def with_async[A, B](action: Callable[[], A], inner: Callable[[Thread[A]], B]) -
     Haskell: ``Control.Monad.Class.MonadAsync.withAsync`` (MA:227-230).
     """
     return _with_async("withAsync", action, inner)
+
+
+def asyncio_run[A](main: Coroutine[Any, Any, A]) -> A:
+    """``asyncio.run(main)`` for a thread a registry may cancel (vibe-only).
+
+    asyncio is not safe against an exception raised at an arbitrary bytecode.
+    A cancel that landed in ``call_soon`` while a future scheduled the wake-up
+    of the task waiting on it left the future done and the task never woken;
+    ``asyncio.run``'s clean-up then waited for that task forever, in a
+    ``select`` without a timeout, so the thread outlived its registry.
+
+    So the loop runs masked: a ``throwTo`` to this thread is deferred, and
+    the loop is the interruptible wait, as a blocking operation is under
+    GHC's ``mask``. The deferred throw cancels ``main``'s task (through
+    ``call_soon_threadsafe``, which wakes the loop), the loop shuts down as
+    for any cancelled ``asyncio.run``, and the throw is then raised as the mask
+    ends, in place of the ``CancelledError``. A throw that arrives before the
+    loop runs ``main`` stops it from starting. A throw that arrives while
+    ``asyncio.run`` cleans up, or one that ``main`` swallows, is raised as the
+    mask ends too. A blocking :class:`MaskedLock` acquire or STM ``retry``
+    inside the loop is interruptible as in any masked section.
+
+    No Haskell counterpart: Haskell has no event loops. A thread forked with
+    ``fork_linked_thread`` whose body runs an event loop uses this in place of
+    ``asyncio.run``, so that the registry's cancel ends it, as
+    ``cancelThread`` (``uninterruptibleCancel``, RR:1278-1279) ends a thread.
+    """
+    me = threading.get_ident()
+
+    async def interruptible() -> A:
+        loop = asyncio.get_running_loop()
+        task = asyncio.current_task()
+        assert task is not None
+
+        def interrupt() -> None:  # on the loop, between two callbacks
+            if me in _deferred:
+                task.cancel()
+
+        def wake() -> None:  # in the thrower, after it deferred its throw
+            try:
+                loop.call_soon_threadsafe(interrupt)
+            except RuntimeError:  # the loop has closed: the mask's end raises it
+                pass
+
+        # Registered before the check below; _throw_to stores the throw before
+        # it looks for the wake-up, so one of the two sees the other.
+        _interrupters[me] = wake
+        try:
+            if me in _deferred:
+                main.close()
+                raise asyncio.CancelledError
+            return await main
+        finally:
+            del _interrupters[me]
+
+    with _MASK:
+        return asyncio.run(interruptible())
 
 
 # ---------------------------------------------------------------------------

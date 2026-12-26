@@ -795,3 +795,385 @@ finding = "N2C-11"
 owner_branch = "m7.8.11-local-txmonitor"
 raises = ["MissingCodecError"]
 note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
+
+# m7.0.9 tx differential, N2C sink (VNODE-552): vibe's LocalTxSubmission server
+# against a live 11.2.4 node's answers (accept, MsgRejectTx bytes, or a closed
+# connection for an undecodable GenTx) (tests/conformance/differential/tx/).
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-sig_63]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation sig_63: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-sig_65]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation sig_65: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-vkey_31]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation vkey_31: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-vkey_33]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation vkey_33: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-dup_key_body]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation dup_key_body: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-dup_key_wits]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation dup_key_wits: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-trailing_byte]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation trailing_byte: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-empty_certs_tagged]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation empty_certs_tagged: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-empty_certs_untagged]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation empty_certs_untagged: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-empty_vkey_wits_tagged]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation empty_vkey_wits_tagged: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-untagged_inputs]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation untagged_inputs: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-indef_tx]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation indef_tx: Haskell 12 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-indef_body]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation indef_body: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-indef_inputs]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation indef_inputs: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-indef_wits]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation indef_wits: Haskell 12 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-nonminimal_fee]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation nonminimal_fee: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-nonminimal_wits_key]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation nonminimal_wits_key: Haskell 12 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-nonminimal_wits_len]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation nonminimal_wits_len: Haskell 12 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-is_valid_int]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation is_valid_int: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-is_valid_false]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation is_valid_false: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-tx_3_elements]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation tx_3_elements: Haskell 12 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-tx_5_elements]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation tx_5_elements: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-pool_metadata_hash_31]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation pool_metadata_hash_31: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-pool_metadata_hash_32]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation pool_metadata_hash_32: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-fee_negative]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation fee_negative: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-network_id_wrong]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation network_id_wrong: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-output_network_wrong]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation output_network_wrong: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-dup_input]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation dup_input: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-missing_input]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation missing_input: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-ttl_at_slot]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation ttl_at_slot: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-ttl_after_slot]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation ttl_after_slot: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-start_at_slot]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation start_at_slot: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-start_after_slot]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation start_after_slot: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-oversize_at_limit]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation oversize_at_limit: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-oversize_over_limit]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation oversize_over_limit: Haskell 12 ledger_reject at txMeasurePhase1; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-redeemer_index_oob_map]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation redeemer_index_oob_map: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-redeemer_index_oob_list]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "mutation redeemer_index_oob_list: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_fanout]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus fanout transactions: Haskell 3 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_valid]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus valid transactions: Haskell 175 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_unknown_input]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus unknown_input transactions: Haskell 30 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_too_big]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus too_big transactions: Haskell 10 ledger_reject at txMeasurePhase1; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_output_too_small]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus output_too_small transactions: Haskell 20 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_wrong_network]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus wrong_network transactions: Haskell 15 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_missing_witness]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus missing_witness transactions: Haskell 25 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_valid_chained]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus valid_chained transactions: Haskell 40 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_bad_signature]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus bad_signature transactions: Haskell 30 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_double_spend]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus double_spend transactions: Haskell 25 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_fee_too_small]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus fee_too_small transactions: Haskell 25 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_expired]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus expired transactions: Haskell 20 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_not_yet_valid]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus not_yet_valid transactions: Haskell 20 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_short_signature]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus short_signature transactions: Haskell 7 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_wrong_signer]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus wrong_signer transactions: Haskell 15 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_value_not_conserved]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus value_not_conserved transactions: Haskell 25 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_resubmit]"
+finding = "LTX-13"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus resubmit transactions: Haskell 15 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
