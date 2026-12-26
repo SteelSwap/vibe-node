@@ -4358,7 +4358,13 @@ Evidence, all against the Haskell node (cardano-node 11.2.4, cardano-ledger 8af7
   equal to the file.
 
 Not covered by a Haskell vector: `OutputTooSmallUTxO` (no Babbage or later rule raises
-it). `InputSetEmptyUTxO`'s evidence is the Shelley unit-test transcription; a
+it), and the order of `babbageUtxoValidation`'s last four checks,
+`WrongNetworkInTxBody`, `MaxTxSizeUTxO`, `ExUnitsTooBigUTxO`, `TooManyCollateralInputs`
+(Babbage Rules/Utxo.hs:417-427): no gate or `utxo-order` case fails two of them, and the
+wave V review's mutants moving `MaxTxSizeUTxO` before the network checks, after
+`ExUnitsTooBigUTxO`, or `TooManyCollateralInputs` before `ExUnitsTooBigUTxO` pass every
+UTXO test. vibe follows the Haskell code; no verdict depends on the order, only the
+bytes of a transaction failing two of them (held-off row, M7.4.6). `InputSetEmptyUTxO`'s evidence is the Shelley unit-test transcription; a
 block-level oracle case (an input-less transaction through `applyBlock`) waits on the
 signing path (M7.0.11 part b, VNODE-712). The `OutsideForecast` rows' expected values are
 transcribed from `unsafeLinearExtendEpochInfo`, not oracle answers. Library only: the
