@@ -38,7 +38,7 @@ from vibe.cardano.storage.fs.api import (
     with_file,
 )
 from vibe.cardano.storage.immutable_db.api import BlockComponent
-from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
+from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec, unnest_header
 from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs, open_db
 from vibe.cardano.storage.volatile_db.types import mk_blocks_per_file
 from vibe.cardano.testing.fakes.fs import SimHasFS
@@ -90,6 +90,11 @@ def test_codec_reproduces_haskells_index_for_every_block(
         hdr = codec.decode_disk_dep(ctxt, b.header)
         assert isinstance(hdr, HardForkHeader)
         assert hdr.get_header_fields().hash == b.hash
+        # The followers' unnest (Follower.hs:342-348): GetNestedCtxt and GetRawHeader are
+        # the ImmutableDB's context and Haskell's header slice (secondary index), for the
+        # decoded header and for getHeader of the block alike.
+        assert unnest_header(hdr) == (NestedCtxt(6), b.header), b.index
+        assert unnest_header(blk.get_header()) == (NestedCtxt(6), b.header), b.index
         # getHeader (HardFork/Combinator/Block.hs:58-60) as the ledger reads it: the
         # header the ImmutableDB decodes from the header bytes, in the same era.
         assert blk.get_header() == hdr

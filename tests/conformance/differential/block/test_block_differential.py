@@ -449,6 +449,59 @@ def test_chain_sel_sink_duplicates(
     assert not chain_sel_sink.punishments
 
 
+def test_chain_sel_sink_followers_serve_haskells_headers(
+    chain_sel_sink: ChainSelSink, chain: list[ChainBlock]
+) -> None:
+    """A follower of the opened ChainDB serves Haskell's header bytes and nested context.
+
+    ``getBlockComponentFromHeader`` (Follower.hs:313-348) answers ``GetRawHeader``,
+    ``GetNestedCtxt`` and ``GetHeaderSize`` of an in-memory header with the
+    ChainDB's ``unnest`` (``encodeDiskDep``), which ``chain_db_open`` sets to
+    ``unnest_header``. Block 0 comes from the ImmutableDB, the others from
+    ``cdbChain`` in memory (no copy runs here). Each must equal the header
+    slice of Haskell's secondary index and the Conway context, which chain-sync
+    serves to peers after the 6.9d cutover.
+    """
+    import asyncio
+
+    from vibe.cardano.network.block import AddBlock, RollBack
+    from vibe.cardano.serialization.cardano_block import NestedCtxt
+    from vibe.cardano.storage.chain_db.follower import ChainType
+    from vibe.cardano.storage.immutable_db.api import BlockComponent, GetApply, GetPure
+    from vibe.core.resource_registry import with_registry
+
+    n = 9
+    for b in chain[1:n]:
+        chain_sel_sink.add_block(b.raw)
+    assert chain_sel_sink.tip().point.hash == chain[n - 1].hash
+    in_memory = chain_sel_sink.cdb.cdb_chain.read().ic_without_time
+    assert in_memory.length() == n - 1
+    spec: object = GetPure(())
+    for c in (
+        BlockComponent.GET_HASH,
+        BlockComponent.GET_RAW_HEADER,
+        BlockComponent.GET_NESTED_CTXT,
+        BlockComponent.GET_HEADER_SIZE,
+    ):
+        spec = GetApply(GetApply(GetPure(lambda acc: lambda x: (*acc, x)), spec), c)
+
+    async def follow() -> list[object]:
+        with with_registry() as reg:
+            f = await chain_sel_sink.chain_db.new_follower(reg, ChainType.SelectedChain, spec)
+            got: list[object] = []
+            while (u := await f.follower_instruction()) is not None:
+                got.append(u)
+            await f.follower_close()
+            return got
+
+    got = asyncio.run(follow())
+    assert isinstance(got[0], RollBack)
+    assert all(isinstance(u, AddBlock) for u in got[1:])
+    assert [u.block for u in got[1:]] == [
+        (b.hash, b.header, NestedCtxt(6), b.header_size) for b in chain[:n]
+    ]
+
+
 def test_chain_sel_sink_rejects_kes_flips(
     chain_sel_sink: ChainSelSink, chain: list[ChainBlock], cases: list[BlockCase]
 ) -> None:
