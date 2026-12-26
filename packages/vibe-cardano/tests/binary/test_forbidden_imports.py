@@ -540,9 +540,6 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     "packages/vibe-cardano/src/vibe/cardano/network/local_statequery.py": frozenset(
         {"legacy_cbor"}
     ),
-    "packages/vibe-cardano/src/vibe/cardano/network/local_txmonitor.py": frozenset(
-        {"legacy_cbor"}
-    ),
     "packages/vibe-cardano/src/vibe/cardano/network/local_txsubmission.py": frozenset(
         {"legacy_cbor"}
     ),
