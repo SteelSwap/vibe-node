@@ -26,10 +26,9 @@ Two choices are vibe's, neither of them observable in the result:
   checkpoint and the page-cache drop happen once, at the end. The store is reached
   through the map's public ``node.lineage.store``, as ``drep_pulser.fresh_drep_pulser``
   does; nothing else of the store is touched.
-* **RATIFY is the empty-signal base case** (``rules.ratify.ratify_transition``): the
-  fresh pulser carries it, so a post-boundary state with no proposals left encodes; one
-  with proposals raises ``NotImplementedError("m7.4.17-ratify-enact")`` when its pulser
-  is finished (by the encoder, or by a forced ``predictFuturePParams``).
+* **RATIFY** (``rules.ratify.ratify_transition``, M7.4.17) is the rule the fresh pulser
+  carries, so a post-boundary state's pulser finishes and encodes with or without
+  proposals (by the encoder, the next boundary or a forced ``predictFuturePParams``).
 
 The gov state must be a typed ``ConwayGovState``; NEWEPOCH (``rules.new_epoch``) types
 an undecoded one first. Nothing on the live node's accept/reject path calls this
@@ -454,7 +453,7 @@ def epoch_transition(globals_: Globals, es1: EpochState, e_no: int) -> EpochStat
     ``returnProposalDeposits``, ``mkConwayCertState`` with the dormant-epoch and
     committee updates, donations and unclaimed deposits to the treasury, the recomputed
     deposit pot, HARDFORK when ``cur.pv /= prev.pv`` (``rules.hard_fork``) and
-    ``setFreshDRepPulsingState`` with the empty-signal RATIFY
+    ``setFreshDRepPulsingState`` with RATIFY
     (``rules.ratify.ratify_transition``), which ends with ``predictFuturePParams``. Store-backed
     accounts run it all in one ``StateStore.bulk_section``. The input is not modified.
 

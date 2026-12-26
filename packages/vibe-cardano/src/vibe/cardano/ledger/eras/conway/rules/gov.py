@@ -71,8 +71,6 @@ from vibe.cardano.ledger.eras.conway.governance.procedures import (
     GovPurposeId,
     HardForkInitiation,
     InfoAction,
-    NewConstitution,
-    NoConfidence,
     ParameterChange,
     ProposalProcedure,
     TreasuryWithdrawals,
@@ -91,10 +89,13 @@ from vibe.cardano.ledger.eras.conway.governance.proposals import (
     to_prev_gov_action_ids,
 )
 from vibe.cardano.ledger.eras.conway.governance.state import Committee
+from vibe.cardano.ledger.eras.conway.governance.thresholds import (
+    is_committee_voting_allowed,
+    is_drep_voting_allowed,
+    is_stake_pool_voting_allowed,
+)
 from vibe.cardano.ledger.eras.conway.pparams import (
     ConwayPParams,
-    StakePoolGroup,
-    modified_pp_groups,
     pp_u_well_formed,
 )
 from vibe.cardano.ledger.eras.conway.tx_cert import ConwayUnRegDRep
@@ -505,50 +506,11 @@ ConwayGovEvent = GovNewProposals | GovRemovedVotes
 
 
 # ---------------------------------------------------------------------------
-# Voting-allowed predicates (Governance/Internal.hs:350-527)
+# Voting-allowed predicates: ``isStakePoolVotingAllowed``, ``isCommitteeVotingAllowed``
+# and ``isDRepVotingAllowed`` (Governance/Internal.hs:356-366, :414-430, :487-497) are
+# imported from ``governance.thresholds``, which ports them over the threshold functions
+# they are defined by (``isVotingAllowed`` of ``voting*ThresholdInternal``), as in Haskell.
 # ---------------------------------------------------------------------------
-
-
-def is_stake_pool_voting_allowed(action: GovAction) -> bool:
-    """``isStakePoolVotingAllowed`` (Internal.hs:356-366): ``isVotingAllowed`` of
-    ``votingStakePoolThresholdInternal emptyPParams False``.
-
-    Only the constructor matters for whether voting is allowed (Internal.hs:385-412):
-    ``NewConstitution`` and ``TreasuryWithdrawals`` are ``NoVotingAllowed``; a
-    ``ParameterChange`` is ``NoVotingAllowed`` unless it modifies a parameter of the
-    security group; every other action has a threshold or ``NoVotingThreshold``.
-    """
-    if isinstance(action, NewConstitution | TreasuryWithdrawals):
-        return False
-    if isinstance(action, ParameterChange):
-        return any(
-            g.stake_pool_group == StakePoolGroup.SecurityGroup
-            for g in modified_pp_groups(action.pparams_update)  # type: ignore[arg-type]
-        )
-    return True
-
-
-def is_committee_voting_allowed(
-    current_epoch: int, committee_state: CommitteeState, action: GovAction
-) -> bool:
-    """``isCommitteeVotingAllowed`` (Internal.hs:414-430): ``isVotingAllowed`` of
-    ``votingCommitteeThresholdInternal currentEpoch def SNothing committeeState``.
-
-    With no committee the threshold of every other action is ``NoVotingThreshold``
-    (Internal.hs:458-485), so only ``NoConfidence`` and ``UpdateCommittee``
-    (``NoVotingAllowed``) are disallowed; the epoch and committee state do not matter.
-    """
-    del current_epoch, committee_state
-    return not isinstance(action, NoConfidence | UpdateCommittee)
-
-
-def is_drep_voting_allowed(action: GovAction) -> bool:
-    """``isDRepVotingAllowed`` (Internal.hs:487-497): every action has a DRep threshold
-    or ``NoVotingThreshold`` (``InfoAction``, Internal.hs:516-534), so DReps may vote on
-    all of them (the bootstrap phase restricts them separately, :func:`check_bootstrap_votes`).
-    """
-    del action
-    return True
 
 
 def authorized_elected_hot_committee_credentials(

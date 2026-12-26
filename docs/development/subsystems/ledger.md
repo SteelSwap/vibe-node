@@ -3292,7 +3292,7 @@ rule (closing EPOCH-04, EPOCH-12 and EPOCH-13). Line numbers are at cardano-ledg
 | Conway `Governance.hs:300-327` (`predictFuturePParams`) | `eras.conway.governance.state.predict_future_pparams` | m7.4.23a. `No`/`Definite` kept; otherwise a lazy `PotentialPParamsUpdate` whose thunk is `newFuturePParams` over `extractDRepPulsingState`. Also applied by `set_fresh_drep_pulsing_state` (`:496-497`). |
 | Conway `Governance.hs:409-424` (`instance EraGov ConwayEra`) | `ConwayGovState.cur_pparams`, `prev_pparams`, `future_pparams`, `obligation_gov_state` | m7.4.23a. The three lenses (`:412-416`) and the proposal deposits as `oblProposal` (`:418-424`). |
 | `State/Governance.hs:90-102` (`PotentialPParamsUpdate`, the lazy field) | `core.state.governance.PotentialPParamsUpdate` (`lazy`, `pparams`, `is_evaluated`) | m7.4.23a. A memoised thunk, forced by `solidify_future_pparams` (`:135-140`) and the encoder (`:150-155`); an erroring thunk raises on every read; `==` forces; unhashable. |
-| Conway `Ratify.hs:309-361` (`ratifyTransition`), base case `:361` | `eras.conway.rules.ratify.ratify_transition` | m7.4.23a: the empty signal only (`ensTreasury = Coin 0`); a non-empty signal raises `m7.4.17-ratify-enact`. |
+| Conway `Ratify.hs:309-361` (`ratifyTransition`), base case `:361` | `eras.conway.rules.ratify.ratify_transition` | m7.4.23a: the empty signal (`ensTreasury = Coin 0`); m7.4.17: the whole rule over proposals, with ENACT (13 ratify vectors byte for byte). |
 
 ```python
 # vibe.cardano.ledger.core.state.snapshots
@@ -3517,9 +3517,10 @@ path calls this code before checkpoint C2.
 * The non-identity branch of `predictFuturePParams` is covered by unit tests only: on
   the devnet genesis, TICK solidifies the prediction before NEWEPOCH runs
   (Tick.hs:149-156), so the oracle shows only the identity branch.
-* Out of this part's scope: a `Pulsing` `nesRu` (M7.4.15b, VNODE-692) and RATIFY and
-  ENACT with proposals (M7.4.17). Each raises its owner's `NotImplementedError` today.
-  HARDFORK is M7.4.23b's and TICK M7.4.24's (next sections).
+* Out of this part's scope: a `Pulsing` `nesRu` (M7.4.15b, VNODE-692), which raises its
+  owner's `NotImplementedError`. RATIFY and ENACT with proposals are M7.4.17's (ported;
+  EPOCH runs them through `setFreshDRepPulsingState`), HARDFORK M7.4.23b's and TICK
+  M7.4.24's (next sections).
 
 ### Conway HARDFORK (m7.4.23b)
 
@@ -3572,10 +3573,17 @@ the updated HARDFORK tests in `conway/test_epoch_rule.py` (60 in all):
   `hard_fork.py` (no reset of the DRep sets; starting the VRF counts from empty) each
   fail the oracle tests.
 
-**Not yet.** A hard fork that RATIFY enacts (a `HardForkInitiation` in `rsEnacted`) waits
-for M7.4.17's RATIFY with proposals; a devnet PV 10 to 11 `HardForkInitiation` scenario
-through the Haskell nodes is M7.0.12's; a Mithril or preview replay across the PV 10 to
-11 boundary is M7.4.22's and M7.4.19's (rows in the milestones held-off table).
+**A hard fork that RATIFY enacts** (with M7.4.17, on the S4b integration branch):
+EnactSpec's `futurePParams` (EnactSpec.hs:271-291) is transcribed in
+`test_ratify_imp_specs.py::test_enact_future_pparams`. It starts from the 11.2.4 ledger's
+`hard_fork` ratify vector (its pulser ratified a 10 to 11 hard fork, byte for byte with
+vibe's RATIFY); vibe's TICK then solidifies the prediction (version 11) and the tick into
+epoch 4 rotates it in and runs HARDFORK. That second tick has no Haskell twin: the
+oracle ticks only an unticked snapshot, and the snapshot's horizon ends at slot 2000.
+
+**Not yet.** A devnet PV 10 to 11 `HardForkInitiation` scenario through the Haskell
+nodes is M7.0.12's; a Mithril or preview replay across the PV 10 to 11 boundary is
+M7.4.22's and M7.4.19's (rows in the milestones held-off table).
 
 ### TICK, TICKF and the forecast (m7.4.24)
 
@@ -3872,7 +3880,7 @@ certificates; `ConwayWdrlNotDelegatedToDRep`), then `ConwayWithdrawalsMissingAcc
 applies the two DRep-expiry updates and `drainAccounts`, and only then runs CERTS and GOV
 (Ledger.hs:375-436, phase-2-valid transactions only). M7.4.11 ports the library pieces
 (the account functions, the expiry updates). The composition lives in the test-only
-LEDGER stand-in until M7.4.21 ports LEDGER. See gap entry 110.
+LEDGER stand-in until M7.4.21 ports LEDGER. See gap entry 112.
 
 **The fold.** Haskell's CERTS nests one interpreter level per certificate, and each level
 prepends its sub-rule's failures one by one. With a few hundred certificates in one

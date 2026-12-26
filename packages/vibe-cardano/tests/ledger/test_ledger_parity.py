@@ -6,7 +6,8 @@ Tests are organized to mirror the Haskell ledger test suite structure:
 2. Fee validation: min_fee calculation, fee-too-small rejection
 4. Allegra/Mary multi-asset: validity intervals, mint/burn, policy ID
 5. Timelock evaluation: RequireTimeAfter, RequireTimeBefore, AllOf, AnyOf, MOfN
-6. Conway governance: proposal validation, voting procedures
+6. Conway: withdrawal delegation, accumulated errors (proposals and votes are the GOV
+   rule's, ratification the RATIFY rule's, M7.4.12 and M7.4.17)
 
 The certificate classes (strict DELEG/POOL, DRep lifecycle, vote delegation) were
 deleted with the strict certificate path in m7.4.10: DELEG and POOL are
@@ -58,20 +59,12 @@ from vibe.cardano.ledger.allegra_mary import (
     validate_validity_interval,
 )
 from vibe.cardano.ledger.conway import (
-    check_ratification,
-    expire_proposals,
     validate_withdrawal_delegation,
 )
 from vibe.cardano.ledger.conway_types import (
-    Anchor,
-    ConwayProtocolParams,
     DRep,
     DRepType,
-    GovAction,
-    GovActionId,
-    GovActionType,
     GovernanceState,
-    ProposalProcedure,
 )
 from vibe.cardano.ledger.shelley import (
     ShelleyProtocolParams,
@@ -122,17 +115,6 @@ def _make_utxo(
 
 def _default_params() -> ShelleyProtocolParams:
     return ShelleyProtocolParams()
-
-
-def _make_anchor(
-    url: str = "https://example.com/metadata.json",
-    data_hash: bytes = ANCHOR_HASH,
-) -> Anchor:
-    return Anchor(url=url, data_hash=data_hash)
-
-
-def _make_conway_params() -> ConwayProtocolParams:
-    return ConwayProtocolParams()
 
 
 def _make_gov_state() -> GovernanceState:
@@ -747,42 +729,6 @@ class TestTimelockEvaluation:
 # ===========================================================================
 
 
-class TestConwayProposalExpiry:
-    """Haskell: processProposals at epoch boundary.
-    Spec: Conway formal spec, proposal expiry after govActionLifetime.
-    """
-
-    def test_proposals_within_lifetime_kept(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        action_id = GovActionId(tx_id=b"\xaa" * 32, gov_action_index=0)
-        gov_state.proposals[action_id] = ProposalProcedure(
-            deposit=params.gov_action_deposit,
-            return_addr=b"\xe1" + b"\xaa" * 28,
-            gov_action=GovAction(action_type=GovActionType.INFO_ACTION),
-            anchor=_make_anchor(),
-        )
-        proposal_epochs = {action_id: 5}
-        # lifetime=6, current=10, proposed=5 -> age=5 <= 6 -> not expired
-        new_state = expire_proposals(gov_state, 10, proposal_epochs, params)
-        assert action_id in new_state.proposals
-
-    def test_proposals_beyond_lifetime_expired(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        action_id = GovActionId(tx_id=b"\xaa" * 32, gov_action_index=0)
-        gov_state.proposals[action_id] = ProposalProcedure(
-            deposit=params.gov_action_deposit,
-            return_addr=b"\xe1" + b"\xaa" * 28,
-            gov_action=GovAction(action_type=GovActionType.INFO_ACTION),
-            anchor=_make_anchor(),
-        )
-        proposal_epochs = {action_id: 1}
-        # lifetime=6, current=10, proposed=1 -> age=9 > 6 -> expired
-        new_state = expire_proposals(gov_state, 10, proposal_epochs, params)
-        assert action_id not in new_state.proposals
-
-
 class TestConwayWithdrawalDelegation:
     """Haskell: WithdrawalsNotInRewardsDELEGS / notDelegatedAddrs check.
     Spec: Conway requires withdrawal credentials to have DRep delegation.
@@ -798,30 +744,6 @@ class TestConwayWithdrawalDelegation:
         gov_state = _make_gov_state()
         errors = validate_withdrawal_delegation(CRED_A, gov_state)
         assert any("WithdrawalNotDelegated" in e for e in errors)
-
-
-class TestConwayInfoActionRatification:
-    """Haskell: ratifyAction — InfoAction is auto-ratified.
-    Spec: Conway formal spec, Section 6 — InfoAction has no thresholds.
-    """
-
-    def test_info_action_auto_ratified(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        action_id = GovActionId(tx_id=b"\xaa" * 32, gov_action_index=0)
-        gov_state.proposals[action_id] = ProposalProcedure(
-            deposit=params.gov_action_deposit,
-            return_addr=b"\xe1" + b"\xaa" * 28,
-            gov_action=GovAction(action_type=GovActionType.INFO_ACTION),
-            anchor=_make_anchor(),
-        )
-        assert check_ratification(action_id, gov_state, params) is True
-
-    def test_nonexistent_proposal_not_ratified(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        action_id = GovActionId(tx_id=b"\xff" * 32, gov_action_index=0)
-        assert check_ratification(action_id, gov_state, params) is False
 
 
 # ===========================================================================
