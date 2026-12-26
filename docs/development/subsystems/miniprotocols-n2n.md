@@ -753,12 +753,25 @@ stateDiagram-v2
   normally none.
 - **Headers** are the stored bytes (`ChainDB._stored_wrapped_header`), never
   re-encoded; a block in neither database is `ChainDbMissingBlock`.
-- **Block-fetch.** The legacy block-fetch server's `ChainDB.get_blocks` now
-  serves a range that starts, or lies wholly, in the ImmutableDB, as
-  `ChainDB.stream` does (`Iterator.hs:254-450`), so a producer syncing
-  through vibe-node gets the bodies too.
+- **Block-fetch.** The legacy block-fetch server now reads its range with
+  `ChainDB.stream_blocks`, which serves a range that starts, or lies wholly,
+  in the ImmutableDB, as `ChainDB.stream` does (`Iterator.hs:254-450`), so
+  a producer syncing through vibe-node gets the bodies too.
+  - **The range is checked first.** An unknown range is `MsgNoBlocks`
+    before any block is read.
+  - **One block at a time.** Each block is read and sent before the next
+    one, as `sendBlocks` does after each `iteratorNext`
+    (`BlockFetch/Server.hs:120-146`).
+  - **A block gone mid-batch** ends the connection (`BlockGCed`).
 
 Tests: `packages/vibe-cardano/tests/node/test_chain_follower_immutable.py`.
+
+**On the devnet** (2026-12-26) the seed-7 battery was run again with
+M7.7.7e: vibe-node passed 5 of the 6 scenarios, where it failed all six
+before. The results are in `infra/devnet/results/m7.0.12/vibe-7.7.7e/`.
+`relay-bridge` still fails, for a different reason: vibe-node is the
+producers' only path there, and the legacy peer manager runs chain-sync
+against the first peer that connects only (NET-7, M7.7.12).
 What stays different until M7.7.12 is listed in the
 [networking gaps](../../specs/gaps/networking.md) M7.7.7d entry.
 
