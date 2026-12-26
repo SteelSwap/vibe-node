@@ -107,20 +107,6 @@ raises = ["NotImplementedError"]
 note = "cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Shelley: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Dijkstra]"
-finding = "BHFC-13"
-owner_branch = "m7.1.13b-dijkstra-gentx"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx Dijkstra: the m7.1.13a GenTx registry has no Dijkstra codec (era index 7, enabled by Haskell at both versions); m7.1.13b registers it"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Dijkstra]"
-finding = "BHFC-13"
-owner_branch = "m7.1.13b-dijkstra-gentx"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId Dijkstra: decode_gentxid decodes (DecCBOR TxId at version 12); the txId check decodes GenTx_Dijkstra, which m7.1.13b registers"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Allegra]"
 finding = "EVID-5"
 owner_branch = "m7.1.4e-pre-conway-decode-coverage"
@@ -163,20 +149,6 @@ raises = ["NotImplementedError"]
 note = "cardano/CardanoNodeToNodeVersion2/Block_Shelley: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Dijkstra]"
-finding = "BHFC-13"
-owner_branch = "m7.1.13b-dijkstra-gentx"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx Dijkstra: the m7.1.13a GenTx registry has no Dijkstra codec (era index 7, enabled by Haskell at both versions); m7.1.13b registers it"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Dijkstra]"
-finding = "BHFC-13"
-owner_branch = "m7.1.13b-dijkstra-gentx"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId Dijkstra: decode_gentxid decodes (DecCBOR TxId at version 12); the txId check decodes GenTx_Dijkstra, which m7.1.13b registers"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Dijkstra]"
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
@@ -216,7 +188,7 @@ test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/di
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
 raises = ["NotImplementedError"]
-note = "dijkstra tx.cbor at eraProtVerLow 12: Dijkstra tx decoding is NEW (plan §7.1)"
+note = "dijkstra tx.cbor at eraProtVerLow 12 holds Dijkstra-only content (23 body keys, PlutusV4): the m7.1.13b decode-only GenTx codec refuses it, as Conway's decoder does (the residual); the full Dijkstra tx decoder is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/mary/impl/golden/tx.cbor]"
@@ -297,13 +269,6 @@ finding = "CDDL-3"
 owner_branch = "m7.4.27-byron-ledger-pbft"
 raises = ["NotImplementedError"]
 note = "Byron's GenTx codec (decodeByronGenTx, Byron/Ledger/Mempool.hs) is DEFER-LOW: m7.1.13a's decoder raises ByronBlockNotSupported after enforceSize \"MempoolPayload\" 2"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Dijkstra]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13b-dijkstra-gentx"
-raises = ["NotImplementedError"]
-note = "vibe's GenTx registry has no Dijkstra codec yet (m7.1.13b); Haskell's bytes satisfy tx"
 
 # --- m7.0.4b golden corpus extra roots (VNODE-447): the Alonzo test-suite blocks (eras/alonzo/test-suite/golden).
 # Each entry is one vendored golden file (case id in brackets); see

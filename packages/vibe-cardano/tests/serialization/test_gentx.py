@@ -22,10 +22,12 @@ Evidence, all Haskell's:
   the connection on every 63-byte-signature ``GenTx`` and passed the controls to
   its mempool.
 
-Rows whose era has no registered codec yet (Dijkstra: m7.1.13b; Byron: M7.4.27) must
-raise ``NotImplementedError`` naming the owner; their Haskell verdicts are frozen for
-those owners. Shelley to Babbage are registered by m7.1.15a, so their rows get
-Haskell's verdict here (``test_pre_conway_tx.py`` checks those eras in depth).
+Every Shelley-based era now has a registered codec: Shelley to Babbage (1-5) are
+m7.1.15a's (``test_pre_conway_tx.py`` checks those eras in depth) and Dijkstra (index 7)
+is m7.1.13b's decode-only codec (its own evidence is ``test_dijkstra_gentx.py``); here
+Dijkstra's rows must give Haskell's era and TxId and write back Dijkstra's three-item
+re-encoding. Byron (M7.4.27) must raise ``ByronBlockNotSupported`` naming its owner; its
+Haskell verdicts are frozen for that owner.
 """
 
 from __future__ import annotations
@@ -66,9 +68,7 @@ N2N = CONSENSUS / "CardanoNodeToNodeVersion2"
 N2C = CONSENSUS / "QueryVersion3/CardanoNodeToClientVersion19"
 #: ``vibe-node/ledger-oracle:11.2.4-e4`` (infra/ledger-oracle/README.md, "Pinned image").
 PINNED_IMAGE = "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f"
-UNREGISTERED = {
-    7: "m7.1.13b",
-}
+UNREGISTERED: dict[int, str] = {}
 
 
 def _require(path: Path) -> Path:
@@ -130,6 +130,14 @@ def _check(raw: bytes, row: dict) -> str:
     if got != {"era_index": want["era_index"], "txid": want["txid"]}:
         raise AssertionError(f"differs from Haskell: {got} / {want}")
     inner = tx.tx.to_cbor()  # type: ignore[attr-defined]
+    if tx.era_index == 7:
+        # Haskell's re-encoding is recorded for Conway rows only: Dijkstra writes
+        # [body, wits, aux / null] (OmitC flag, Dijkstra/Tx.hs:500-514).
+        if not inner.startswith(b"\x83") or g.encode_gentx(tx) != encode_ns(
+            7, encode_serialised(inner)
+        ):
+            raise AssertionError("encode_gentx is not [7, tag24(Dijkstra's toCBOR tx)]")
+        return "accepted"
     hs = row["haskell"]
     same = (
         inner.hex() == hs["reencode"]
@@ -304,11 +312,24 @@ def test_byron_gentx_and_gentxid_wait_on_their_owner() -> None:
         decode_full(0, "GenTxId", g.decode_gentxid, _require(N2N / "GenTxId_Byron").read_bytes())
 
 
-@pytest.mark.parametrize(("index", "owner"), sorted(UNREGISTERED.items()))
-def test_unregistered_eras_name_their_owner(index: int, owner: str) -> None:
+def test_every_shelley_based_era_is_registered() -> None:
+    """m7.1.13a (Conway), m7.1.15a (Shelley to Babbage) and m7.1.13b (Dijkstra)."""
+    assert sorted(g._ERAS) == list(range(1, 8))
+    assert not UNREGISTERED
+
+
+@pytest.mark.parametrize("index", range(1, 8))
+def test_an_unregistered_era_names_its_owner(index: int, monkeypatch) -> None:
+    """With its codec removed, an era is no verdict: ``NotImplementedError`` naming the owner."""
+    monkeypatch.delitem(g._ERAS, index)
     inner = _require(N2N / "GenTx_Conway").read_bytes()[4:]
+    owner = g._OWNER[index].split()[0]
     with pytest.raises(NotImplementedError, match=owner):
         _decode(b"\x82" + bytes([index]) + b"\xd8\x18" + inner)
+    conway = _decode(_require(N2N / "GenTx_Conway").read_bytes()) if index != 6 else None
+    if conway is not None:
+        with pytest.raises(NotImplementedError, match=owner):
+            g.rematch_gentx(conway, index)
 
 
 # --- 3. a live node's frames --------------------------------------------------------------
@@ -388,11 +409,6 @@ def test_byron_never_matches_a_shelley_based_era() -> None:
     assert g.rematch_gentx(conway, 0) is None
 
 
-def test_rematch_to_an_unregistered_era_is_no_verdict() -> None:
-    conway = _decode(_require(N2N / "GenTx_Conway").read_bytes())
-    for target, owner in UNREGISTERED.items():
-        with pytest.raises(NotImplementedError, match=owner):
-            g.rematch_gentx(conway, target)
 
 
 class _Fake:
