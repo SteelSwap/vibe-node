@@ -72,6 +72,7 @@ from vibe.cardano.storage.chain_db.types import (
     ChainDbEnv,
     ChainDbHandle,
     ChainDbOpen,
+    ChainDbState,
     ClosedDB,
     Internal,
     OpenedDB,
@@ -86,6 +87,7 @@ from vibe.cardano.storage.chain_db.types import (
     TraceIteratorEvent,
     TraceOpenEvent,
     get_env,
+    get_env_stm,
 )
 from vibe.cardano.storage.immutable_db.api import tip_to_point
 from vibe.cardano.storage.immutable_db.chunks import FIRST_CHUNK_NO, chunk_index_of_slot
@@ -236,7 +238,7 @@ def open_db_internal(
 
         set_get_current_chain_for_ledger_db(lambda: Query.get_current_chain(env))
 
-        h = ChainDbHandle(Var(ChainDbOpen(env)))
+        h = ChainDbHandle(stm.TVar(ChainDbOpen(env)))
         chain_db = ChainDbRecord(h)
         add_block_test_fuse = new_fuse("test chain selection")
 
@@ -309,7 +311,7 @@ def mk_ledger_db_get_volatile_suffix() -> tuple[
 
 def is_open(h: ChainDbHandle) -> bool:
     """Haskell: ``isOpen`` (Impl.hs:424-428)."""
-    return isinstance(h.var_state.read(), ChainDbOpen)
+    return isinstance(h.var_state.value, ChainDbOpen)
 
 
 def close_db(h: ChainDbHandle) -> None:
@@ -322,7 +324,17 @@ def close_db(h: ChainDbHandle) -> None:
 
     Haskell: ``closeDB`` (Impl.hs:430-466).
     """
-    st = h.var_state.swap(CHAIN_DB_CLOSED)
+
+    def mark_closed(tx: stm.Transaction) -> ChainDbState:
+        # ``atomically $ do st <- readTVar varState; writeTVar varState ChainDbClosed``:
+        # one commit, so a transaction that read the state (``getEnvSTM``) is
+        # invalidated and one blocked in ``retry`` wakes and raises ``ClosedDBError``.
+        st = tx.read(h.var_state)
+        if isinstance(st, ChainDbOpen):
+            tx.write(h.var_state, CHAIN_DB_CLOSED)
+        return st  # type: ignore[no-any-return]
+
+    st = stm.atomically(mark_closed)
     if not isinstance(st, ChainDbOpen):
         return  # Idempotent
     cdb = st.env
@@ -388,13 +400,13 @@ class ChainDbRecord:
 
     def get_current_chain(self, tx: stm.Transaction | None = None) -> AnchoredFragment[Any]:
         """``getCurrentChain = getEnvSTM h Query.getCurrentChain``; inside ``tx`` when given (m7.6.9c)."""
-        return get_env(self.handle, Query.get_current_chain, tx)
+        return get_env_stm(self.handle, Query.get_current_chain, tx)
 
     def get_current_chain_with_time(
         self, tx: stm.Transaction | None = None
     ) -> AnchoredFragment[Any]:
         """``getCurrentChainWithTime = getEnvSTM h Query.getCurrentChainWithTime``; inside ``tx`` when given (m7.6.9c)."""
-        return get_env(self.handle, Query.get_current_chain_with_time, tx)
+        return get_env_stm(self.handle, Query.get_current_chain_with_time, tx)
 
     def get_current_ledger(self) -> Any:
         """``getCurrentLedger = getEnvSTM h Query.getCurrentLedger``."""
@@ -436,7 +448,7 @@ class ChainDbRecord:
 
     def get_tip_point(self, tx: stm.Transaction | None = None) -> PointOrOrigin:
         """``getTipPoint = getEnvSTM h Query.getTipPoint``; inside ``tx`` when given (m7.6.9c)."""
-        return get_env(self.handle, Query.get_tip_point, tx)
+        return get_env_stm(self.handle, Query.get_tip_point, tx)
 
     async def get_block_component(self, component: Any, point: RealPoint) -> Any:
         """``getBlockComponent = getEnv2 h Query.getBlockComponent``."""
@@ -452,7 +464,7 @@ class ChainDbRecord:
 
     def get_max_slot_no(self, tx: stm.Transaction | None = None) -> Any:
         """``getMaxSlotNo = getEnvSTM h Query.getMaxSlotNo``; ``cdbChain`` inside ``tx`` when given."""
-        return get_env(self.handle, Query.get_max_slot_no, tx)
+        return get_env_stm(self.handle, Query.get_max_slot_no, tx)
 
     async def stream(self, registry: Any, component: Any, stream_from: Any, stream_to: Any) -> Any:
         """``stream = Iterator.stream h``: ``getEnv h`` then ``newIterator`` over ``fromChainDbEnv``.

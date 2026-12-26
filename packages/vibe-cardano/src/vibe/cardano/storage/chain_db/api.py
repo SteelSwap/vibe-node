@@ -48,6 +48,7 @@ from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.storage.chain_db.follower import ChainType, Follower
 from vibe.cardano.storage.chain_db.iterator import Iterator, UnknownRange
 from vibe.cardano.storage.ledger_db.api import GetForkerError, ReadOnlyForker, Statistics, Target
+from vibe.core import stm
 
 __haskell_api__ = "Ouroboros.Consensus.Storage.ChainDB.API"
 
@@ -351,6 +352,14 @@ class InvalidIteratorRange(ChainDbError):
 class ChainDB[Blk, Hdr](Protocol):
     """The chain database: chain selection over ImmutableDB + VolatileDB + LedgerDB.
 
+    The readers of ``cdbChain`` (``get_current_chain``,
+    ``get_current_chain_with_time``, ``get_tip_point``, ``get_max_slot_no``)
+    take an optional ``vibe.core.stm`` transaction: given one, they read in
+    it, as Haskell's ``STM`` fields are read inside the caller's
+    ``atomically`` (block fetch's ``defaultChainDbView``); without one they
+    read the committed value (since m7.6.9c). The other ``STM`` readers stay
+    plain calls.
+
     Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.ChainDB`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:179-522).
     """
 
@@ -371,7 +380,7 @@ class ChainDB[Blk, Hdr](Protocol):
         """
         ...
 
-    def get_current_chain(self) -> AnchoredFragment[Hdr]:
+    def get_current_chain(self, tx: stm.Transaction | None = None) -> AnchoredFragment[Hdr]:
         """The last k headers of the selected chain, anchored k blocks back (STM read).
 
         Shorter near genesis or after VolatileDB data loss (then anchored at the
@@ -381,7 +390,9 @@ class ChainDB[Blk, Hdr](Protocol):
         """
         ...
 
-    def get_current_chain_with_time(self) -> AnchoredFragment[HeaderWithTime[Hdr]]:
+    def get_current_chain_with_time(
+        self, tx: stm.Transaction | None = None
+    ) -> AnchoredFragment[HeaderWithTime[Hdr]]:
         """``get_current_chain`` with each header's slot onset time (STM read).
 
         Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getCurrentChainWithTime`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:241-247).
@@ -462,7 +473,7 @@ class ChainDB[Blk, Hdr](Protocol):
         """
         ...
 
-    def get_tip_point(self) -> Point:
+    def get_tip_point(self, tx: stm.Transaction | None = None) -> Point:
         """The tip point; genesis if empty, the ImmutableDB tip after data loss (STM read).
 
         Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getTipPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:299-304).
@@ -494,7 +505,7 @@ class ChainDB[Blk, Hdr](Protocol):
         """
         ...
 
-    def get_max_slot_no(self) -> MaxSlotNo:
+    def get_max_slot_no(self, tx: stm.Transaction | None = None) -> MaxSlotNo:
         """The highest slot stored, on any fork or queued (STM read).
 
         Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getMaxSlotNo`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:338-344).

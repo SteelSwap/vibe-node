@@ -20,12 +20,27 @@ import threading
 import time
 from typing import Any
 
+import pytest
+
 from vibe.cardano.storage.chain_db import background as bg
+from vibe.cardano.storage.chain_db import impl
+from vibe.cardano.storage.chain_db.api import ClosedDBError
 from vibe.cardano.storage.chain_db.chain_sel_types import ChainVar
 from vibe.core import stm
 from vibe.core.resource_registry import with_registry
 
 from .test_impl import Fs, add_all, chain, env_of, mk_args, open_internal, pt, run_runner
+
+#: Each ``cdbChain`` reader of the record, reduced to a value that moves when
+#: a block extends the chain. Block fetch's ``defaultChainDbView`` reads the
+#: first two (``readCurrentChain``) and the last in its transaction
+#: (MiniProtocol/BlockFetch/ClientInterface.hs:74-84, 169-170, 232-233).
+READERS: dict[str, Any] = {
+    "get_current_chain": lambda db, tx: db.get_current_chain(tx).head_point(),
+    "get_current_chain_with_time": lambda db, tx: db.get_current_chain_with_time(tx).head_point(),
+    "get_tip_point": lambda db, tx: db.get_tip_point(tx),
+    "get_max_slot_no": lambda db, tx: db.get_max_slot_no(tx),
+}
 
 
 def test_stm_reads_equal_the_committed_reads() -> None:
@@ -54,12 +69,16 @@ def test_stm_reads_equal_the_committed_reads() -> None:
         runner.cancel_thread()
 
 
-def test_a_chain_switch_invalidates_a_transaction_that_read_the_chain() -> None:
+@pytest.mark.parametrize("reader", sorted(READERS))
+def test_a_chain_switch_invalidates_a_transaction_that_read_the_chain(reader: str) -> None:
     """``switchTo``'s ``writeTVar cdbChain`` is a commit: an earlier read fails validation.
 
-    A transaction that read only other ``TVar`` s stays valid: the switch commits
-    ``cdbChain`` alone (and the commit is exactly one version step per switch).
+    For every ``cdbChain`` reader: a reader that dropped its transaction would
+    leave ``tx`` valid. A transaction that read only other ``TVar`` s stays
+    valid: the switch commits ``cdbChain`` alone (and the commit is exactly
+    one version step per switch).
     """
+    read = READERS[reader]
     with with_registry() as reg:
         db, internal = open_internal(mk_args(reg, Fs(), []))
         runner = run_runner(reg, internal)
@@ -67,7 +86,9 @@ def test_a_chain_switch_invalidates_a_transaction_that_read_the_chain() -> None:
         add_all(db, blocks[:1])
         cvar = env_of(db).cdb_chain
         tx = stm.Transaction()
-        assert db.get_tip_point(tx) == pt(blocks[0])
+        first = read(db, tx)
+        assert first == read(db, None)
+        assert tx._reads, "the reader read nothing in the transaction"
         other = stm.TVar(0)
         unrelated = stm.Transaction()
         unrelated.read(other)
@@ -76,38 +97,41 @@ def test_a_chain_switch_invalidates_a_transaction_that_read_the_chain() -> None:
         assert cvar.tvar._read()[1] == before + 1
         assert not tx._validate()
         assert unrelated._validate()
-        assert stm.atomically(lambda t: db.get_tip_point(t)) == pt(blocks[1])
+        assert stm.atomically(lambda t: read(db, t)) == read(db, None) != first
         runner.cancel_thread()
 
 
-def test_a_retrying_reader_wakes_at_the_switch_commit() -> None:
-    """A transaction ``retry``-ing until the tip changes wakes at the switch, not the 1 s recheck.
+@pytest.mark.parametrize("reader", sorted(READERS))
+def test_a_retrying_reader_wakes_at_the_switch_commit(reader: str) -> None:
+    """A transaction ``retry``-ing until the chain changes wakes at the switch, not the 1 s recheck.
 
     ``vibe.core.stm.atomically`` re-runs a retried transaction on a commit's
     ``notify_all``, or after one second without one; the reader here is woken
-    well inside that second, so the switch was a ``vibe.core.stm`` commit.
+    well inside that second, so the switch was a ``vibe.core.stm`` commit
+    that the reader's transaction had read.
     """
+    read = READERS[reader]
     with with_registry() as reg:
         db, internal = open_internal(mk_args(reg, Fs(), []))
         runner = run_runner(reg, internal)
         blocks = chain(2)
         add_all(db, blocks[:1])
-        old = db.get_tip_point()
+        old = read(db, None)
         started = threading.Event()
         woke: list[float] = []
+        got: list[Any] = []
 
         def wait_for_switch(tx: stm.Transaction) -> Any:
-            tip = db.get_tip_point(tx)
+            now = read(db, tx)
             started.set()
-            stm.check(tip != old)
-            return tip
+            stm.check(now != old)
+            return now
 
-        def reader() -> None:
-            tip = stm.atomically(wait_for_switch)
+        def reader_thread() -> None:
+            got.append(stm.atomically(wait_for_switch, max_retries=stm.BLOCKING))
             woke.append(time.monotonic())
-            assert tip == pt(blocks[1])
 
-        t = threading.Thread(target=reader)
+        t = threading.Thread(target=reader_thread)
         t.start()
         assert started.wait(5)
         time.sleep(0.05)  # the reader is in ``retry``
@@ -116,7 +140,55 @@ def test_a_retrying_reader_wakes_at_the_switch_commit() -> None:
         t.join(5)
         assert woke, "the reader never woke"
         assert woke[0] - t0 < 0.5
+        assert got == [read(db, None)]
         runner.cancel_thread()
+
+
+def test_close_db_wakes_a_reader_retrying_on_the_chain() -> None:
+    """``closeDB``'s ``writeTVar varState ChainDbClosed`` is a commit: a transaction that read the
+    ChainDB through ``getEnvSTM`` is invalidated by it, and one ``retry``-ing on ``cdbChain``
+    wakes, re-runs, reads the closed state and throws ``ClosedDBError`` (Impl/Types.hs:224-233;
+    Impl.hs:430-466). A handle state read outside the transaction would leave the first
+    transaction valid, and a close that is no commit would leave the reader asleep until
+    the 1 s re-check.
+    """
+    with with_registry() as reg:
+        db, internal = open_internal(mk_args(reg, Fs(), []))
+        runner = run_runner(reg, internal)
+        add_all(db, chain(1))
+        old = db.get_tip_point()
+        started = threading.Event()
+        outcome: list[tuple[Exception, float]] = []
+
+        def never_changes(tx: stm.Transaction) -> Any:
+            tip = db.get_tip_point(tx)
+            started.set()
+            stm.check(tip != old)
+            return tip
+
+        def reader_thread() -> None:
+            try:
+                stm.atomically(never_changes, max_retries=stm.BLOCKING)
+            except Exception as e:
+                outcome.append((e, time.monotonic()))
+
+        t = threading.Thread(target=reader_thread)
+        t.start()
+        assert started.wait(5)
+        time.sleep(0.05)  # the reader is in ``retry``
+        runner.cancel_thread()
+        earlier = stm.Transaction()
+        assert db.get_tip_point(earlier) == old
+        t0 = time.monotonic()
+        impl.close_db(db.handle)
+        t.join(5)
+        assert not earlier._validate()
+        with pytest.raises(ClosedDBError):
+            stm.atomically(lambda tx: db.get_current_chain(tx))
+        assert outcome, "the reader never woke"
+        exc, woke = outcome[0]
+        assert isinstance(exc, ClosedDBError)
+        assert woke - t0 < 0.5
 
 
 def test_switch_to_and_copy_to_immutable_db_write_through_the_tvar(monkeypatch: Any) -> None:
