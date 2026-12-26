@@ -73,6 +73,7 @@ ROWS = [json.loads(line) for line in VECTORS.read_text().splitlines() if line]
 PROBES = [r for r in ROWS if r["group"] == "probe"]
 MUTATION_ROWS = [r for r in ROWS if r["group"] == "mutation"]
 PREVIEW_ROWS = [r for r in ROWS if r["group"] == "preview"]
+WITNESS_ROWS = [r for r in ROWS if r["group"] == "witness"]  # M7.1.10b: test_tx_wits.py
 SCRIPT_ROWS_FILE = TESTS / "ledger/golden/plutus_data_scripts.oracle.jsonl"
 SCRIPT_ROWS = [json.loads(line) for line in SCRIPT_ROWS_FILE.read_text().splitlines() if line]
 FORK_VECTORS = vectors.FORK_VECTORS
@@ -82,6 +83,8 @@ N2N_GOLDEN = (
 )
 CONWAY = ERA_PROT_VER_LOW["Conway"]
 PINNED_IMAGE = "sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85"
+# The witness group (M7.1.10b) was asked of the e4 image (e3 plus decoders; same decode op).
+WITNESS_IMAGE = "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f"
 
 
 def _require(path: Path) -> Path:
@@ -161,6 +164,9 @@ def test_the_vectors_are_the_pinned_oracles() -> None:
     assert len(ROWS) == META["rows"]
     assert len(MUTATION_ROWS) == META["mutations"] == vectors.MUTATIONS
     assert len(PREVIEW_ROWS) == META["preview"] == 418
+    assert len(WITNESS_ROWS) == META["witness"]
+    assert META["witness_oracle"]["image_id"] == WITNESS_IMAGE
+    assert META["witness_oracle"]["target"] == "cardano-node 11.2.4"
     assert [r["case"] for r in ROWS] == list(range(len(ROWS)))
     assert {r["version"] for r in ROWS} == {9}
 
@@ -179,7 +185,7 @@ def _frozen_inputs() -> list[bytes]:
     txs = list(vectors._chunk_txs())
     out = []
     for r in ROWS:
-        if r["group"] == "probe":
+        if r["group"] in ("probe", "witness"):
             out.append(bytes.fromhex(r["cbor"]))
         elif r["group"] == "mutation":
             out.append(vectors.apply_patch(bases[r["base"]], r["patch"]))
@@ -190,7 +196,11 @@ def _frozen_inputs() -> list[bytes]:
 
 @pytest.mark.oracle
 def test_frozen_vectors_are_the_live_oracles() -> None:
-    """The live pinned oracle still gives every frozen answer (skips without the image)."""
+    """The live pinned oracle still gives every frozen answer (skips without the image).
+
+    The witness group was frozen from the e4 image; e3 and e4 share the ``decode`` op,
+    so either image gives the same answers.
+    """
     from vibe.tools.oracle.ledger import (
         DEFAULT_IMAGE,
         SubprocessLedgerOracle,
@@ -279,9 +289,14 @@ def test_the_preview_transactions_are_haskells() -> None:
 
 
 def test_the_fork_verdicts_agree() -> None:
-    """The pycardano fork's 1500 frozen 11.2.4 verdicts: every Conway row agrees."""
+    """The pycardano fork's 2778 frozen 11.2.4 verdicts: every Conway row agrees.
+
+    1500 to the fork's PR #16; PRs #18 and #19 (fork main, M7.1.4e and M7.1.4d)
+    appended 1278, 248 of them Conway rows (the rest are M7.1.15's, in
+    ``test_pre_conway_tx.py``).
+    """
     rows = json.loads(_require(FORK_VECTORS).read_text())["vectors"]
-    assert len(rows) == 1500
+    assert len(rows) == 2778
     seen = {"accepted": 0, "refused": 0, "pre-conway": 0}
     for v in rows:
         version = v.get("protocol_version", 10)
@@ -293,7 +308,7 @@ def test_the_fork_verdicts_agree() -> None:
         if ok:
             assert got.tx_id().hex() == v["haskell_txid"], v["name"]
         seen["accepted" if ok else "refused"] += 1
-    assert seen == {"accepted": 400, "refused": 923, "pre-conway": 177}, seen
+    assert seen == {"accepted": 427, "refused": 1144, "pre-conway": 1207}, seen
 
 
 def _script_rows() -> list[dict]:

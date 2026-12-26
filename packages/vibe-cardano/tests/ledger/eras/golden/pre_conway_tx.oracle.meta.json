@@ -1,0 +1,167 @@
+{
+  "apply_tx": {
+    "accepted": 0,
+    "decode": 654,
+    "rows": 2398,
+    "wrong_era": 1526
+  },
+  "mutation_bases": {
+    "allegra": [
+      [
+        "GenTx_Allegra golden tx",
+        "a27f04c575ee70227343ef71b0667cd148b4197597bcb810e3af2d67295d014e"
+      ],
+      [
+        "allegra tx.cbor golden without update and genesis/MIR certificates",
+        "f17fef211fef0bafa9944c2242b38db3f90f4d47a99ad2422472d65867a1ede3"
+      ],
+      [
+        "preview alonzo tx 0",
+        "585d743487b855aa5f0d0efc200c5dfbf2995c294359651bf2f0cd55ace32935"
+      ],
+      [
+        "preview alonzo tx 1",
+        "67eadc37361ed51dd01f1401c4896c77c83808d4745badbed1b3b73a6d4e9d11"
+      ]
+    ],
+    "alonzo": [
+      [
+        "GenTx_Alonzo golden tx",
+        "48ee7c0b83cdc19c7fd4cfa1ee2177cdc836d5f77684287c9a9820eeee51a82a"
+      ],
+      [
+        "alonzo tx.cbor golden without update and genesis/MIR certificates",
+        "317b57e092a08831f991ea53df04300b0d2dc5132126695f96f34bec85f616b3"
+      ],
+      [
+        "preview alonzo tx 0",
+        "83f6bdd1e9047321d72e0e65228ec923355dc7b83480a0a5ef981302500fa0b5"
+      ],
+      [
+        "preview alonzo tx 1",
+        "e26c521fe63228d782d768a504faf226257f3c81107dbe6d494832cd0061e5c1"
+      ]
+    ],
+    "babbage": [
+      [
+        "GenTx_Babbage golden tx",
+        "48ee7c0b83cdc19c7fd4cfa1ee2177cdc836d5f77684287c9a9820eeee51a82a"
+      ],
+      [
+        "babbage tx.cbor golden without update and genesis/MIR certificates",
+        "384f3e4911d85110e9df4139c314a51b7750d2ce17d640638ca5282a4126ed72"
+      ],
+      [
+        "preview alonzo tx 0",
+        "83f6bdd1e9047321d72e0e65228ec923355dc7b83480a0a5ef981302500fa0b5"
+      ],
+      [
+        "preview alonzo tx 1",
+        "e26c521fe63228d782d768a504faf226257f3c81107dbe6d494832cd0061e5c1"
+      ],
+      [
+        "apply_tx 0",
+        "658abcacdf0a00cfc68ab8d2408195e5f0308e788ebb050dbfb971cc2a39fb54"
+      ],
+      [
+        "apply_tx 82",
+        "e66ede03cb801e99087b2e7a712e147823b5197cf97c6f5c36e8be496c86fc06"
+      ],
+      [
+        "apply_tx 157",
+        "a47184793cd7ff6ffc086c8c91a360fa0d7fba5dd052fb64dbae789923b7375a"
+      ],
+      [
+        "apply_tx 258",
+        "cf2e190d1187394c36808c656d382d10fea62216247ecad93a81d31305a22686"
+      ],
+      [
+        "apply_tx 369",
+        "4d5c28f2f856b989f01d17c888dd38a777f3f51d105d868c3d2bb761f6fb3a1c"
+      ],
+      [
+        "apply_tx 465",
+        "d6a062b84f076bb1266e53b947f3d2e0a17ab08eb29e347036703ac26b012165"
+      ]
+    ],
+    "mary": [
+      [
+        "GenTx_Mary golden tx",
+        "a27f04c575ee70227343ef71b0667cd148b4197597bcb810e3af2d67295d014e"
+      ],
+      [
+        "mary tx.cbor golden without update and genesis/MIR certificates",
+        "3c00f79cccc5b3a0503653dead84d028edaa04e696e56133d8001b8687eb9d89"
+      ],
+      [
+        "preview alonzo tx 0",
+        "585d743487b855aa5f0d0efc200c5dfbf2995c294359651bf2f0cd55ace32935"
+      ],
+      [
+        "preview alonzo tx 1",
+        "67eadc37361ed51dd01f1401c4896c77c83808d4745badbed1b3b73a6d4e9d11"
+      ]
+    ],
+    "shelley": [
+      [
+        "GenTx_Shelley golden tx",
+        "3e1e35042b0d70bfc308794399895e20abf6cf06f32bd0cd6fb7bf211c59b3dc"
+      ],
+      [
+        "shelley tx.cbor golden without update and genesis/MIR certificates",
+        "90dd4495a2e98b2120fb303151fcfbe59b1e1e0277ef79261ac4c91923f6acb8"
+      ],
+      [
+        "preview alonzo tx 0",
+        "585d743487b855aa5f0d0efc200c5dfbf2995c294359651bf2f0cd55ace32935"
+      ],
+      [
+        "preview alonzo tx 1",
+        "67eadc37361ed51dd01f1401c4896c77c83808d4745badbed1b3b73a6d4e9d11"
+      ]
+    ]
+  },
+  "oracle": {
+    "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+    "target": "cardano-node 11.2.4"
+  },
+  "per_era": {
+    "allegra": {
+      "accepted": 238,
+      "mutations": 1000,
+      "preview": 0,
+      "probes": 161,
+      "rows": 1161
+    },
+    "alonzo": {
+      "accepted": 329,
+      "mutations": 1000,
+      "preview": 2,
+      "probes": 160,
+      "rows": 1162
+    },
+    "babbage": {
+      "accepted": 217,
+      "mutations": 1000,
+      "preview": 0,
+      "probes": 160,
+      "rows": 1160
+    },
+    "mary": {
+      "accepted": 248,
+      "mutations": 1000,
+      "preview": 0,
+      "probes": 161,
+      "rows": 1161
+    },
+    "shelley": {
+      "accepted": 134,
+      "mutations": 1000,
+      "preview": 0,
+      "probes": 161,
+      "rows": 1161
+    }
+  },
+  "regenerate": "python -m vibe.tools.oracle.pre_conway_tx_vectors",
+  "rows": 5805
+}

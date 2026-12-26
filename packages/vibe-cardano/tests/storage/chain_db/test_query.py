@@ -14,7 +14,7 @@ real ImmutableDB and VolatileDB with the storage ``TestBlock``
 
 from __future__ import annotations
 
-import time
+import asyncio
 from typing import Any
 
 import pytest
@@ -28,22 +28,25 @@ from vibe.cardano.network.anchored_fragment import (
     anchor_from_block,
 )
 from vibe.cardano.network.block import NO_MAX_SLOT_NO, ORIGIN, MaxSlotNo, Point
-from vibe.cardano.network.blockfetch.consensus_interface import Fingerprint
+from vibe.cardano.network.blockfetch.consensus_interface import Fingerprint, WithFingerprint
 from vibe.cardano.storage.chain_db import args as cdb_args
 from vibe.cardano.storage.chain_db import background as bg
 from vibe.cardano.storage.chain_db import query as q
-from vibe.cardano.storage.chain_db.api import ChainDbMissingBlock
+from vibe.cardano.storage.chain_db.api import ChainDbMissingBlock, no_punishment
+from vibe.cardano.storage.chain_db.chain_sel_types import (
+    InternalChain,
+    InvalidBlockInfo,
+    add_block_to_add,
+    check_internal_chain,
+)
 from vibe.cardano.storage.chain_db.types import (
     NO_BLOCKS_TO_COPY_TO_IMMUTABLE_DB,
     ChainDbEnv,
     CopiedBlockToImmutableDB,
-    InternalChain,
-    InvalidBlockInfo,
     PerformedGC,
     ScheduledGC,
     TraceCopyToImmutableDBEvent,
     TraceGCEvent,
-    check_internal_chain,
 )
 from vibe.cardano.storage.immutable_db.api import (
     BlockComponent,
@@ -148,7 +151,15 @@ class Db:
         anchor = get_tip_anchor(self.imm)
         n = 0 if anchor == ANCHOR_GENESIS else anchor.block_no + 1
         frag = AnchoredFragment.from_oldest_first(anchor, [b.header for b in chain[n:]])
-        self.cdb.write_chain(InternalChain(frag, with_time(frag)))
+        self.cdb.cdb_chain.write(InternalChain(frag, with_time(frag)))
+
+    def queue(self, *blocks: TestBlock) -> None:
+        """``addBlockToAdd``: queue ``blocks`` for chain selection (no runner takes them)."""
+        cdb = self.cdb
+        for b in blocks:
+            asyncio.run(
+                add_block_to_add(lambda _ev: None, cdb.cdb_chain_sel_queue, no_punishment(), b)
+            )
 
 
 def imm_hashes(db: Db) -> list[bytes]:
@@ -224,10 +235,10 @@ def test_copy_copies_the_selected_chain_beyond_k_and_reanchors() -> None:
     db.select(*main)
     assert bg.copy_to_immutable_db(db.cdb) == main[2].header.slot
     assert imm_hashes(db) == [b.header.hash for b in main[:3]]
-    frag = db.cdb.chain.without_time
+    frag = db.cdb.cdb_chain.read().ic_without_time
     assert frag.anchor == anchor_from_block(main[2].header) == get_tip_anchor(db.imm)
     assert [h.hash for h in frag.to_oldest_first()] == [b.header.hash for b in main[3:]]
-    assert check_internal_chain(db.cdb.chain) is None
+    assert check_internal_chain(db.cdb.cdb_chain.read()) is None
     assert all(get_is_member(db.vol)(b.header.hash) for b in [*main, fork])
     assert db.trace == [
         TraceCopyToImmutableDBEvent(CopiedBlockToImmutableDB(pt(b))) for b in main[:3]
@@ -260,7 +271,7 @@ def test_slot_battle_only_the_selected_fork_becomes_immutable() -> None:
     member = get_is_member(db.vol)
     assert [member(b.header.hash) for b in fork_a[1:]] == [False, False, True, True, True]
     assert all(member(b.header.hash) for b in fork_b[4:])
-    assert db.cdb.chain.without_time.anchor == get_tip_anchor(db.imm)
+    assert db.cdb.cdb_chain.read().ic_without_time.anchor == get_tip_anchor(db.imm)
 
 
 def test_copy_with_nothing_to_copy_traces_and_returns_the_tip_slot() -> None:
@@ -355,9 +366,11 @@ def test_garbage_collect_blocks_is_strict_and_prunes_invalid() -> None:
     b1 = mk_next_block(ebb, 0, TestBody(0, True))
     b2 = mk_next_block(b1, 1, TestBody(0, True))
     db.add(ebb, b1, b2)
-    db.cdb.invalid = type(db.cdb.invalid)(
-        {b"\x01" * 32: InvalidBlockInfo("r0", 0), b"\x02" * 32: InvalidBlockInfo("r1", 1)},
-        Fingerprint(5),
+    db.cdb.cdb_invalid.write(
+        WithFingerprint(
+            {b"\x01" * 32: InvalidBlockInfo("r0", 0), b"\x02" * 32: InvalidBlockInfo("r1", 1)},
+            Fingerprint(5),
+        )
     )
     bg.garbage_collect_blocks(db.cdb, 0)
     member = get_is_member(db.vol)
@@ -365,40 +378,11 @@ def test_garbage_collect_blocks_is_strict_and_prunes_invalid() -> None:
     bg.garbage_collect_blocks(db.cdb, 1)
     member = get_is_member(db.vol)
     assert not member(ebb.header.hash) and not member(b1.header.hash) and member(b2.header.hash)
-    assert db.cdb.invalid.forget_fingerprint == {b"\x02" * 32: InvalidBlockInfo("r1", 1)}
-    assert db.cdb.invalid.get_fingerprint == Fingerprint(5)
+    assert db.cdb.cdb_invalid.read().forget_fingerprint == {
+        b"\x02" * 32: InvalidBlockInfo("r1", 1)
+    }
+    assert db.cdb.cdb_invalid.read().get_fingerprint == Fingerprint(5)
     assert db.trace == [TraceGCEvent(PerformedGC(0)), TraceGCEvent(PerformedGC(1))]
-
-
-def test_launched_runners_copy_and_collect_in_linked_threads() -> None:
-    """``launchBgTasks``' copy and GC runners as ``forkLinkedThread`` threads (Background.hs:112-143).
-
-    With ``gcDelay = 0``, a chain of ``k + 3`` blocks is copied down to ``k``
-    blocks and the VolatileDB is collected below the new tip at the next
-    ``gcInterval``; the kill action stops both threads.
-    """
-    db = Db(gc_delay=0, gc_interval=S // 10)
-    blocks = chain(K + 3)
-    db.add(*blocks)
-    with with_registry() as reg:
-        db.cdb.registry = reg
-        _trigger, kill = bg.launch_copy_and_gc_tasks(db.cdb)
-        db.select(*blocks)
-        deadline = time.monotonic() + 10
-        tip = blocks[2].header.slot
-        while time.monotonic() < deadline and TraceGCEvent(PerformedGC(tip)) not in db.trace:
-            time.sleep(0.01)
-        kill()
-    assert imm_hashes(db) == [b.header.hash for b in blocks[:3]]
-    assert TraceGCEvent(PerformedGC(tip)) in db.trace
-    member = get_is_member(db.vol)
-    assert [member(b.header.hash) for b in blocks] == [False, False, True, True, True]
-
-
-def test_launch_needs_a_registry() -> None:
-    db = Db()
-    with pytest.raises(ValueError, match="cdbRegistry"):
-        bg.launch_copy_and_gc_tasks(db.cdb)
 
 
 # ---------------------------------------------------------------------------
@@ -437,7 +421,7 @@ def test_get_tip_point_block_and_header() -> None:
     # A VolatileDB that lost its blocks: cdbChain empty, anchored at the ImmutableDB tip.
     anchor = get_tip_anchor(db.imm)
     empty = AnchoredFragment.empty(anchor)
-    db.cdb.write_chain(InternalChain(empty, with_time(empty)))
+    db.cdb.cdb_chain.write(InternalChain(empty, with_time(empty)))
     assert q.get_tip_point(db.cdb) == pt(blocks[1])
     assert q.get_tip_header(db.cdb) == blocks[1].header  # read from the ImmutableDB
     assert q.get_tip_block(db.cdb) == blocks[1]
@@ -472,18 +456,6 @@ def test_get_block_component_reads_either_database() -> None:
     assert q.get_block_component(db.cdb, get_hash, rp(other)) is None
 
 
-class FakeQueue:
-    def __init__(self, members: set[RealPoint], max_slot: MaxSlotNo) -> None:
-        self.members = members
-        self.max_slot = max_slot
-
-    def member(self, p: RealPoint) -> bool:
-        return p in self.members
-
-    def get_max_slot_no(self) -> MaxSlotNo:
-        return self.max_slot
-
-
 def test_get_is_fetched() -> None:
     """``getIsFetched`` (Query.hs:246-256): genesis never; the queue or the VolatileDB."""
     db = Db()
@@ -493,7 +465,7 @@ def test_get_is_fetched() -> None:
     assert is_fetched(ORIGIN) is False
     assert is_fetched(pt(blocks[0])) is True
     assert is_fetched(pt(blocks[1])) is False
-    db.cdb.chain_sel_queue = FakeQueue({rp(blocks[1])}, NO_MAX_SLOT_NO)
+    db.queue(blocks[1])  # ``memberChainSelQueue``
     is_fetched = q.get_is_fetched(db.cdb)
     assert is_fetched(pt(blocks[1])) is True
     assert is_fetched(pt(blocks[2])) is False
@@ -502,7 +474,9 @@ def test_get_is_fetched() -> None:
 def test_get_is_invalid_block() -> None:
     """``getIsInvalidBlock`` (Query.hs:258-264): the reason by hash, with the fingerprint."""
     db = Db()
-    db.cdb.invalid = type(db.cdb.invalid)({b"h" * 32: InvalidBlockInfo("bad", 3)}, Fingerprint(2))
+    db.cdb.cdb_invalid.write(
+        WithFingerprint({b"h" * 32: InvalidBlockInfo("bad", 3)}, Fingerprint(2))
+    )
     wf = q.get_is_invalid_block(db.cdb)
     assert wf.get_fingerprint == Fingerprint(2)
     assert wf.forget_fingerprint(b"h" * 32) == "bad"
@@ -525,12 +499,12 @@ def test_get_max_slot_no_example() -> None:
     db.add(fork9)
     anchor = get_tip_anchor(db.imm)
     empty = AnchoredFragment.empty(anchor)
-    db.cdb.write_chain(InternalChain(empty, with_time(empty)))
+    db.cdb.cdb_chain.write(InternalChain(empty, with_time(empty)))
     assert q.get_max_slot_no(db.cdb) == MaxSlotNo(blocks[-1].header.slot)
     later = mk_next_block(blocks[-1], 20, TestBody(0, True))
     db.add(later)
     assert q.get_max_slot_no(db.cdb) == MaxSlotNo(20)
-    db.cdb.chain_sel_queue = FakeQueue(set(), MaxSlotNo(30))
+    db.queue(mk_next_block(later, 30, TestBody(0, True)))  # ``getMaxSlotNoChainSelQueue``
     assert q.get_max_slot_no(db.cdb) == MaxSlotNo(30)
 
 

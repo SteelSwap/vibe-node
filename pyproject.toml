@@ -38,14 +38,22 @@ cbor2 = { index = "cbor2-fork" }
 # pycardano fork on cbor2 6 (theeldermillenial/pycardano#11) with the Conway strict
 # decode (#12, brought onto main by #13), the lean, immutable hash, credential
 # and TxIn types with Haskell's address decoder (#15), and Haskell's definite or
-# indefinite record decoders (#16). The rev is the fork's main at the #16 merge;
-# vendor/pycardano is the same commit. Only vibe.cardano.core_types may import it;
-# tests/contracts/test_core_types_facade.py lists the legacy importers.
-pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "91a27fcc37cf7bd9555f719237e46831ee417f56" }
-# uplc fork: the vendor/uplc submodule, pinned at the fork's master (the
-# theeldermillenial/uplc#19 merge, on top of #18 and #21: plutus 1.71 core,
-# PlutusCore.Data codec, costing, CEK machine, the plutus-ledger-api entry points
-# and its V1/V2 script-context types, all on cbor2 6).
+# indefinite record decoders (#16), the upstream sync (#17), Haskell's pre-Conway
+# genesis delegation, MIR and update-proposal decoders (#18, M7.1.4e) and the
+# refusal of indefinite byte strings and malformed rationals (#19, M7.1.4d), the
+# MultiAsset size bound, Babbage PlutusV3 reference scripts and nulls under optional
+# map keys refused (#20, M7.1.8), deep Plutus data and reference tags (#21, M7.1.11)
+# and native scripts at any depth with Haskell's refusals (#22, M7.1.10b). The rev is
+# the fork's main at the #22 merge; vendor/pycardano is the same commit.
+# Only vibe.cardano.core_types may import it; tests/contracts/test_core_types_facade.py
+# lists the legacy importers.
+pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "796d8a8ef8c845f6f597d131dc51e04437dad327" }
+# uplc fork: the vendor/uplc submodule, pinned at the fork's master at the
+# theeldermillenial/uplc#22 merge (the PlutusLedgerApi.V3 types, module 5.9b), after
+# the #20 merge (the CEK random-term differential and max-budget goldens, module 5.6)
+# and the #19 merge (on top of #18 and #21: plutus 1.71 core, PlutusCore.Data codec,
+# costing, CEK machine, the plutus-ledger-api entry points and its V1/V2
+# script-context types, all on cbor2 6).
 # vibe reaches its types only through vibe.cardano.core_types.
 uplc = { path = "vendor/uplc", editable = true }
 
