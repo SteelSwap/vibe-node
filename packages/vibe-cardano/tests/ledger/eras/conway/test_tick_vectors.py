@@ -18,8 +18,8 @@ state is decoded typed (``test_hard_fork._typed_with_versions``: the credential 
 m7.1.4 and the ``DRepState`` leaf of m7.4.23a), so TICK's result is compared with
 Haskell's post-state part by part and then as the whole ``NewEpochState``, byte for
 byte: the DRep pulser, the proposals and the future parameters across a boundary
-included. Slots inside the reward-update window raise
-``NotImplementedError("m7.4.15b-rupd-pulser")``.
+included. Slots inside the reward-update window run the reward pulser (M7.4.15b); its
+own differential tests are ``eras/shelley/test_rupd_vectors.py``.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 from vibe.cardano.ledger.eras.shelley.api.forecast import current_forecast, future_forecast
 from vibe.cardano.ledger.eras.shelley.api.validation import apply_tick, apply_tick_no_events
 from vibe.cardano.ledger.eras.shelley.genesis import shelley_genesis_from_json
-from vibe.cardano.ledger.eras.shelley.rules.tick import RUPD_PULSER_OWNER
+from vibe.cardano.ledger.eras.shelley.reward_update import enc_pulsing_rew_update
 from vibe.cardano.ledger.small_steps import EventPolicy
 
 from ..shelley._boundary import ENV, ROOT, _load, devnet_globals
@@ -85,7 +85,12 @@ def _compare(got: Any, post: Any, pd_cbor: bytes, post_cbor: bytes) -> None:
         post.nes_bprev,
         post.nes_bcur,
     )
-    assert got.nes_ru is None is post.nes_ru
+    # nesRu: none, or (in the reward window) the pulser RUPD started (M7.4.15b)
+    assert type(got.nes_ru) is type(post.nes_ru)
+    if post.nes_ru is not None:
+        assert _bytes(enc_pulsing_rew_update, got.nes_ru) == _bytes(
+            enc_pulsing_rew_update, post.nes_ru
+        )
     assert got.nes_pd == post.nes_pd
     assert _bytes(enc_pool_distr, got.nes_pd) == pd_cbor
     es, want = got.nes_es, post.nes_es
@@ -122,7 +127,7 @@ def test_tick_matches_haskell(case: tuple[str, dict[str, Any]] | None) -> None:
     got, events = apply_tick(
         EventPolicy.EVENT_POLICY_RETURN, g, _typed_with_versions(pre), c["tick_slot"]
     )
-    assert events == ()  # no reward pulsing; NEWEPOCH's events are not produced yet
+    assert events == ()  # startStep tells nothing; NEWEPOCH's events are not produced yet
     _compare(got, post, files["post.pd.cbor"], files["post.nes.cbor"])
 
 
@@ -160,6 +165,12 @@ def test_the_tick_vectors_are_not_vacuous() -> None:
     for t, el in ((1350, 2), (1400, 2), (1900, 3)):
         _pre, post = _tick_case(f"devnet-conway-t{t}")
         assert post.nes_el == el
+    # the reward window (M7.4.15b): RUPD started the pulser, nothing pulsed yet
+    for name in ("devnet-conway-t1401", "devnet-conway-t1499", "chain-e1-t901", "chain-e1-t999"):
+        _pre, post = _tick_case(name)
+        assert type(post.nes_ru).__name__ == "Pulsing", name
+        assert len(post.nes_ru.pulser.ans.accum_reward_ans) == 0
+    assert _tick_case("devnet-conway-t1401")[1].nes_ru.pulser.free_vars.fv_pool_reward_info
 
 
 def test_a_tick_past_the_horizon_fails_as_in_haskell() -> None:
@@ -237,21 +248,17 @@ def test_the_future_forecast_matches_haskell(row: dict[str, Any]) -> None:
 def test_the_ticked_ledger_view_matches_haskell(row: dict[str, Any]) -> None:
     """``protocolLedgerView`` of ``applyChainTick`` at each recorded slot: TICK, then the
     view of the ticked state. 1499 is inside the reward-update window (after 1400), where
-    RUPD starts the reward pulser: M7.4.15b's.
+    RUPD starts the reward pulser (M7.4.15b).
     """
     st = _snapshot(row)
     g = devnet_globals(row["tip"])
     checked = 0
     for p in row["protocol_ledger_views"]:
-        if p["slot"] > 1400 and p["slot"] < 1500:
-            with pytest.raises(NotImplementedError, match=RUPD_PULSER_OWNER):
-                apply_tick_no_events(g, st.shelley_ledger_state, p["slot"])
-            continue
         ticked = apply_tick_no_events(g, st.shelley_ledger_state, p["slot"])
         ours = _view(current_forecast(ticked))
         assert ours == {k: p[k] for k in ours}, p["slot"]
         checked += 1
-    assert checked >= 2
+    assert checked >= 3
 
 
 def test_env_matches_the_forecast_fixture() -> None:

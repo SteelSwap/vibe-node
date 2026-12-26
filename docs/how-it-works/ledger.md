@@ -189,7 +189,67 @@ PoolLifetime example (Alice's leader reward of 11,654,787,878 lovelace and Bob's
 reward of 1,038,545,454), and, for six pools on two devnets, the per-pool reward
 information and all 600 likelihood weights the 11.2.4 ledger oracle computed, byte for
 byte. Paying a finished reward update out at the epoch boundary is ported (M7.4.23a,
-below). Running the calculation across the epoch is M7.4.15b.
+below), and so is running the calculation across the epoch (M7.4.15b, next).
+
+### The rewards timeline: the reward pulser
+
+Computing every delegator's reward in one go would make one block pay for a few seconds
+of work on mainnet. The Haskell node spreads it over the epoch instead, with a
+**reward pulser** (`Cardano.Ledger.Shelley.LedgerState.PulsingReward` and the RUPD rule,
+ported in M7.4.15b: `ledger/eras/shelley/pulsing_reward.py` and
+`ledger/eras/shelley/rules/rupd.py`). The ledger state carries the calculation in its
+`nesRu` field, and every tick moves it along:
+
+```mermaid
+timeline
+    title One epoch of the reward calculation (devnet numbers in brackets)
+    section Too early
+        First 4k/f slots : nesRu is empty : the randomness is not settled yet [slots 1000-1400]
+    section Just right
+        First tick past 4k/f : startStep fixes the pots, every pool's reward and likelihood, the leader rewards [1417]
+        Every later tick : pulseStep rewards the next ceil(delegators / 4k) delegators [1419, 1432, 1451]
+        First tick after the last delegator : pulseStep completes the update [1462]
+    section Too late
+        Past 8k/f, if still pulsing : completeStep rewards everyone left at once [from 1800]
+    section Epoch boundary
+        First slot of the next epoch : NEWEPOCH completes a still-pulsing update, then pays it out [1500, 1519]
+```
+
+- **Too early.** For the first `4k/f` slots of an epoch nothing happens: the reward
+  update depends on the epoch's randomness, and until then it is not stable.
+- **Start** (`startStep`). On the first tick past that point the node fixes everything
+  that does not depend on individual delegators: how much leaves the reserves (scaled by
+  how many blocks the pools made against how many were expected), the treasury's cut,
+  each pool's reward information and ranking likelihood, and each pool's leader reward.
+  It also sets the **pulse size**: the number of delegators to reward per tick, chosen so
+  that the whole go snapshot is done within `4k` ticks.
+- **Pulse** (`pulseStep`). Each later tick takes the next pulse's worth of delegators
+  from the go snapshot, in order, and adds their member rewards to the running answer.
+  The answer is persistent: a new pulse adds to it without copying what is there.
+- **Complete** (`completeStep`, `completeRupd`). When the pulser runs out of delegators,
+  when the epoch is `8k/f` slots in, or at the boundary at the latest, the rest is done
+  at once and the result becomes a finished **reward update**: the moves of the reserves,
+  the treasury and the fee pot, each account's rewards, and the new pool rankings. At
+  the boundary NEWEPOCH pays it out (below).
+
+**Memory.** The delegators the pulser still has to reward are the go snapshot itself,
+which lives in the node's state store (SQLite). A pulse reads its few rows and nothing
+else, so the pulser never holds the whole delegator list. When a saved ledger state
+with a running pulser is loaded, the pulser's own copy goes into the store too. Measured
+with Python's `tracemalloc` on a synthetic update (`tests/benchmark/test_bench_rupd_pulser.py`):
+decoding 400,000 delegators into ordinary Python objects keeps 139 MiB (364 bytes a
+delegator, with a 293 MiB peak); decoding them into the store keeps 0.3 MiB (3.1 MiB
+peak) at both 100,000 and 400,000 delegators, and one pulse peaks at 0.7 MiB.
+
+**Checked against the Haskell node.** The 11.2.4 ledger oracle applied a real devnet
+chain block by block and recorded the reward update after each block: started at 1417,
+pulsed at 1419, 1432 and 1451, complete from 1462 and paid out at the boundary
+(`tests/conformance/vectors/ledger/rupd/`). vibe's own pulser, carried from block to
+block, matches Haskell's update byte for byte after every block, and after the boundary
+every account balance, the pots and the pool rankings match too. A finished update
+recorded from Haskell's pulser re-encodes byte for byte. The three reward updates of the
+Shelley test suite's PoolLifetime example (`rewardUpdateEx4`, `Ex6`, `Ex8`) come out
+exactly.
 
 ## The First Ledger State: Genesis
 
@@ -286,7 +346,7 @@ flowchart TD
     NB --> AG
     AG --> RP{"RUPD: past the first 4k/f slots of the epoch?"}
     RP -- "no" --> RN["No reward update yet"]
-    RP -- "yes" --> RW["Start or step the reward calculation<br/>(the reward pulser, M7.4.15b)"]
+    RP -- "yes" --> RW["Start, step or complete the reward calculation<br/>(the reward pulser)"]
 ```
 
 - **The reward update** (`updateRewards`, `applyRUpdFiltered`) is the one the reward
@@ -294,9 +354,7 @@ flowchart TD
   deltas, the fee pot by its delta, and each registered account's rewards are added
   to its balance. Rewards of an account that was deregistered in the meantime go to the
   treasury. The update is either absent, finished, or still being computed
-  ("pulsing"). vibe applies the first two. A pulsing one needs the reward pulser
-  (M7.4.15b), and vibe stops with an explicit "not implemented" error before touching
-  the state.
+  ("pulsing"); a pulsing one is completed first (`completeRupd`), then paid out.
 - **SNAP** (`snapTransition`) builds the new *mark* snapshot from every registered,
   delegating credential's stake: its ADA in outputs plus its reward balance. For each pool
   it records the pool's stake and its share of the total, as an exact fraction. The old
@@ -469,9 +527,8 @@ and ENACT scenario specs are transcribed too.
 
 **What is not done yet.** TICK, TICKF, NEWEPOCH, EPOCH, HARDFORK, RATIFY, ENACT and the
 reward payout are a library (M7.4.23a, M7.4.23b, M7.4.24 and M7.4.17): nothing on the
-node's live accept/reject path calls them yet. Still to come are the pulsing reward
-update (M7.4.15b; inside the reward window TICK stops with an explicit "not
-implemented" error), RATIFY inside the DRep pulser's own completion for the state
+node's live accept/reject path calls them yet; nor does the reward pulser (M7.4.15b).
+Still to come are RATIFY inside the DRep pulser's own completion for the state
 queries (M7.4.16b), and the forecast out of Byron and the TPraos eras (M7.3.18).
 
 ## Rules Belong to an Era

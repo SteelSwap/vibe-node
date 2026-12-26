@@ -15,8 +15,8 @@ and :func:`new_epoch_transition`, the rule itself, with :class:`NEWEPOCH` its ``
 instance. Outside the boundary (``eNo /= succ eL``, which a jump of two or more epochs
 also takes) it pulses the DRep pulser once and re-predicts next epoch's parameters
 (``predictFuturePParams``, lazily). At the boundary it applies the reward update
-(``nesRu``: none, ``Complete``, or ``Pulsing``, which needs M7.4.15b's reward pulser and
-raises ``NotImplementedError("m7.4.15b-rupd-pulser")``), runs EPOCH
+(``nesRu``: none, ``Complete``, or ``Pulsing``, which is completed first with the reward
+pulser's ``completeRupd``, M7.4.15b), runs EPOCH
 (``rules.epoch.epoch_transition``) and builds the result with the two functions above.
 The gov state must be the typed ``ConwayGovState``; an undecoded or store-held one
 raises ``NotImplementedError("m7.4.3-conway-gov-types")`` (the caller types it first,
@@ -55,8 +55,6 @@ __all__ = [
     "update_rewards",
 ]
 
-#: ``nesRu = SJust (Pulsing ..)``: ``completeRupd`` is the reward pulser's (M7.4.15b).
-_RUPD_PULSER_OWNER = "m7.4.15b-rupd-pulser"
 #: A gov state that is not the typed ``ConwayGovState`` (undecoded, or store-held).
 _GOV_TYPES_OWNER = "m7.4.3-conway-gov-types"
 
@@ -116,15 +114,16 @@ def new_epoch_transition(globals_: Globals, nes: NewEpochState, e_no: int) -> Ne
     more takes this branch too): one ``pulseDRepPulsingState`` and
     ``predictFuturePParams``, nothing else. Otherwise: ``es1`` is ``nesEs`` (``nesRu``
     ``None``), :func:`update_rewards` of a ``Complete`` update, or, for ``Pulsing``,
-    ``NotImplementedError("m7.4.15b-rupd-pulser")`` before any state is touched; then
+    :func:`update_rewards` of ``completeRupd`` of it (the rest of the delegators
+    rewarded now, ``pulsing_reward.complete_rupd``); then
     ``es2 = epoch_transition(globals_, es1, e_no)`` and
     :func:`new_epoch_boundary_state` ``(nes, e_no, es0, es2)``. The input is not
     modified.
 
     ``globals_`` is the rule's ``BaseM`` (``ShelleyBase``), passed on to EPOCH. EPOCH is
     called as a function: its ``PredicateFailure`` is ``Void``, so ``trans`` cannot fail.
-    The ``TotalAdaPotsEvent``/``DeltaRewardEvent`` events are not state and are not
-    produced.
+    The ``TotalAdaPotsEvent``/``DeltaRewardEvent`` events (the latter carries
+    ``completeRupd``'s reward event) are not state and are not produced.
 
     Haskell: Cardano.Ledger.Conway.Rules.NewEpoch.newEpochTransition (NewEpoch.hs:133-188).
     """
@@ -140,7 +139,12 @@ def new_epoch_transition(globals_: Globals, nes: NewEpochState, e_no: int) -> Ne
     if ru is None:
         es1 = es0
     elif isinstance(ru, Pulsing):
-        raise NotImplementedError(_RUPD_PULSER_OWNER)
+        # SJust p@(Pulsing _ _) -> (ans, event) <- liftSTS (completeRupd p); tellReward
+        # (DeltaRewardEvent ..); updateRewards es0 eNo ans (:170-173)
+        from vibe.cardano.ledger.eras.shelley.pulsing_reward import complete_rupd
+
+        ans, _event = complete_rupd(ru)
+        es1 = update_rewards(es0, e_no, ans)
     elif isinstance(ru, Complete):
         es1 = update_rewards(es0, e_no, ru.reward_update)
     else:

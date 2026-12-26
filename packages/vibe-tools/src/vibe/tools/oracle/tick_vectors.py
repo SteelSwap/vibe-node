@@ -18,8 +18,11 @@ of the next epoch only. These cases pick slots that reach TICK's other branches
   (the solidified parameters adopted at the boundary); ``gendelegs`` to 880, 900 and
   1000 (``adoptGenesisDelegs``).
 
-Slots inside the reward-update window (RUPD's ``startStep``/``pulseStep``) are left
-out: the reward pulser is module m7.4.15b. The ledger oracle loads each snapshot and
+Slots inside the reward-update window (m7.4.15b): ``devnet-conway`` to 1401 (the first
+slot RUPD starts the pulser, ``startStep``), 1450 and 1499, and the unedited ``chain-e1``
+to 901, 950 and 999 (its epoch 1). A tick from a state before the window can only start
+the pulser; the pulses themselves are ``vibe.tools.oracle.rupd_vectors``'s (block by
+block). The ledger oracle loads each snapshot and
 ticks it (``tick``: ``applyChainTick``); both ``NewEpochState`` encodings are frozen
 in tests/conformance/vectors/ledger/tick/. The offline test
 packages/vibe-cardano/tests/ledger/eras/conway/test_tick_vectors.py runs vibe's TICK
@@ -48,12 +51,18 @@ _TICKS: tuple[tuple[str, str | None, int], ...] = (
     ("devnet-conway", None, 1350),
     ("devnet-conway", None, 1400),
     ("devnet-conway", None, 1900),
+    ("devnet-conway", None, 1401),
+    ("devnet-conway", None, 1450),
+    ("devnet-conway", None, 1499),
     ("chain-e1", "potential", 874),
     ("chain-e1", "potential", 1000),
     ("chain-e1", "potential-none", 874),
     ("chain-e1", "gendelegs", 880),
     ("chain-e1", "gendelegs", 900),
     ("chain-e1", "gendelegs", 1000),
+    ("chain-e1", None, 901),
+    ("chain-e1", None, 950),
+    ("chain-e1", None, 999),
 )
 
 

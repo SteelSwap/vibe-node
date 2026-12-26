@@ -158,8 +158,8 @@ def apply_tick(
     "TICK" era)`` with ``globals_`` as the reader; the result's state and events
     (none under ``EVENT_POLICY_DISCARD``). TICK is
     ``eras.shelley.rules.tick.TICK`` (Conway's ``EraRule "TICK"`` is Shelley's, with
-    Conway's NEWEPOCH). Raises ``NotImplementedError("m7.4.15b-rupd-pulser")`` inside
-    the reward-update window, where RUPD would start or step the reward pulser.
+    Conway's NEWEPOCH); inside the reward-update window its RUPD starts, pulses or
+    completes the reward pulser (``eras.shelley.rules.rupd``, M7.4.15b).
     """
     from vibe.cardano.ledger.eras.shelley.rules.tick import TICK
     from vibe.cardano.ledger.small_steps import (
