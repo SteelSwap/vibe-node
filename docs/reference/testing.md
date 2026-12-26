@@ -277,6 +277,10 @@ infra/devnet/devnet-run --purpose "tip monitor" --duration 2h30m \
     -- sh -c 'TIPMON_SUFFIX=p PARTITION_SECONDS=25 infra/devnet/scripts/tipmon-check.sh partition; \
         infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze'
 
+# Devnet scenarios (m7.0.12): each scenario's Haskell control, then vibe, on fresh devnets
+infra/devnet/devnet-run --purpose "m7.0.12 scenarios" --duration 2h30m \
+    -- infra/devnet/scripts/scenario.sh --all --seed 7
+
 # Power loss (criterion 8): the Haskell control, then vibe, the same seed (LazyFS)
 infra/devnet/devnet-run --purpose "power loss control" --duration 3h \
     -- env MODE=power-loss SERVICE=haskell-relay SEED=1414 CYCLES=50 infra/devnet/scripts/killcycle.sh
@@ -315,25 +319,88 @@ rules, the dry run and the compose override, without docker. The details
 are in `infra/devnet/README.md` ("Power-loss cycles") and
 `infra/devnet/chaos/README.md` (what LazyFS keeps and drops).
 
+### Devnet scenarios (m7.0.12)
+
+`vibe.tools.oracle.scenarios` runs named, seeded, reproducible scenarios on
+the devnet, after ouroboros-consensus's ThreadNet plans (`NodeJoinPlan`,
+`NodeRestarts`, `Partition`) and its `prop_general` verdict. Each scenario
+runs first with a keyless Haskell 11.2.4 node in pool 3's place (the
+control), then with vibe-node's keyless relay, each on a fresh devnet. A vibe
+result counts only next to a control of the same seed that passed and whose
+disruptions had their effect.
+
+| Scenario | What happens to the node under test |
+|---|---|
+| `relay-steady` | relays for `--duration` s (300; the C1 battery's 6 h run is `--duration 21600`) |
+| `relay-late-join` | starts 60-180 s late |
+| `relay-restart` | three SIGTERM or SIGKILL restarts |
+| `relay-isolate` | both its links cut for 20-40 s |
+| `relay-bridge` | is the producers' only path for 120-180 s |
+| `producer-partition` | follows one side of a producer partition that ends once each side has forged a block |
+
+The verdict comes from judges that share no code with vibe: the tip
+monitor's window rule over the run minus the planned outages, a common head
+within 120 s of every disruption, one tip on all three nodes at the end (an
+independent N2N probe), the producers never apart for more than 30 s while
+the subject bridges them, and the Haskell nodes' own traces (no
+`ChainSync.Client.Exception`, no `AddBlockValidation.InvalidBlock`). Each
+run also records whether its disruption did anything (`effects`, for
+example a real fork in the partition). The details, the per-link networks
+and the commands are in `infra/devnet/README.md` ("Scenarios"); recorded
+reports are in `infra/devnet/results/m7.0.12/`. The Docker-free tests are
+`tests/conformance/scenarios/`.
+
 ### Tip monitor (criterion 7)
 
 `vibe.tools.oracle.tipmon` (m7.0.7, m7.0.7b) measures acceptance criterion 7
-on the devnet. Since m7.0.7b it follows every node's chain, Haskell and vibe
+on the devnet: vibe "agrees on tip selection to within a generous 2160 slots
+for the entirety of that 10 days". It judges tip selection only; block and
+transaction validity are judged by the 0.9 and 0.11 differentials against
+the Haskell oracle. Since m7.0.7b it follows every node's chain, Haskell and vibe
 alike, over node-to-node chain-sync as a Haskell client does (handshake V14
 or V15, initiator-only; `MsgFindIntersect`, then `MsgRequestNext` with
 `MsgRollForward`, `MsgRollBackward` and `MsgAwaitReply`; keep-alive). Each
 follower keeps its node's chain as headers, hashed by the monitor
 (Blake2b-256 of the header bytes) and bounded to 2160 slots, and checks that
 every header extends it and every rollback lands on it. Every second the
-monitor judges each pair by exact ancestry: two heads agree when they are the
-same block, or the lower one is an ancestor of the other, within 2160 slots.
-A burst of blocks is therefore never a divergence, and a fork (two blocks at
-one height, a partition) is one for as long as it lasts; each diverged pair
-records its proof (`same_slot`, `fork` or `unknown`), and the summary lists
-every fork the monitor received (`forks`), including one settled between two
-rounds. A vibe head must
-also reach a Haskell node's followed chain within 10 s (`unconfirmed`
-otherwise), so a vibe chain no Haskell node adopts never agrees. vibe is
+monitor judges each pair twice:
+
+- **The window judgement** (`--rule window`, the default, pending Elder's
+  confirmation) is criterion 7's own wording. The monitor walks both heads'
+  parents down to the followed chains' common ancestor; the pair agrees when
+  both heads are at most 2160 slots above it. A node behind, a slot battle
+  and a partition whose sides stay within 2160 slots of the fork point all
+  agree; a side that grows further is `outside_window`, and so is genesis
+  against a head more than 2160 slots up. A walk that meets a header no
+  follower delivered fails closed (`unknown_ancestry`). Each node is judged
+  from its first reachable round, the first in which it has a head or fails
+  with anything but not being up yet (`unreachable`, `timeout`, `syncing`):
+  a node that answers wrongly (`invalid_header`, `protocol`, ...) is judged
+  from that round. Earlier rounds are `not_started` and not judged, but a node not reachable within `--startup-timeout` (120 s) of the
+  first round fails the run, and unreachability after the first reachable
+  round counts as usual.
+- **The strict judgement** (`--rule strict`) is a diagnostic: exact ancestry
+  in every round, start-up included. Two heads agree when they are the same
+  block, or the lower one is an ancestor of the other, within 2160 slots. A
+  burst of blocks is never a divergence, and a fork (two blocks at one
+  height, a partition) is one for as long as it lasts; each diverged pair
+  records its proof (`same_slot`, `fork` or `unknown`), and the summary lists
+  every fork the monitor received (`forks`), including one settled between
+  two rounds. No honest devnet passes it: a 15-minute devnet soak's
+  Haskell-only control failed it in 14 of 990 rounds, including 10 start-up
+  rounds and 3 slot-battle forks.
+
+`summary.json` keeps every strict count at the top level, adds the window
+counts under `window` and both verdicts under `verdicts`; `verdict_rule`
+says which decided `verdict` and the exit status. Under strict a vibe head
+must also reach a Haskell node's followed chain within 10 s (`unconfirmed`
+otherwise); under the window judgement that count is kept as a diagnostic,
+since the validity of vibe's blocks is the differentials' question, but a
+tip no Haskell node adopts may last at most the window: once a vibe node's
+head has been unconfirmed, round after round, while the Haskell tip grew
+more than 2160 slots, its pairs fail as `unconfirmed_too_long`
+(`window.unconfirmed_episodes` gives each vibe node's episode count and
+longest episode in slots and seconds). vibe is
 checked against each Haskell node, and the two Haskell nodes against each
 other as the control. It fails closed: a node that cannot be followed is a
 classified failure (`unreachable`, `timeout`, `handshake`, `protocol`,
@@ -351,7 +418,8 @@ output is `samples.jsonl` (each round's heads and new headers) plus a
 citations and the phases of `tipmon-check.sh` (which ends with the m7.0.7b
 acceptance checks, `acceptance.json`) are in `infra/devnet/README.md`, "The
 tip monitor". Nodes read with `cardano-cli` (`cli`, `ping`) are still judged
-by the m7.0.7 sampled rule, and `tipmon replay` judges the stored m7.0.7 runs
+by the m7.0.7 sampled rule, which has only the strict judgement (no headers,
+so no common ancestor), and `tipmon replay` judges the stored m7.0.7 runs
 (`infra/devnet/results/m7.0.7/`) with it. In that run's 2 h control the two
 Haskell nodes agreed in 7,058 of 7,059 rounds; the one exception was a false
 divergence on a burst of four blocks, which the follower removes.
@@ -359,7 +427,8 @@ divergence on a burst of four blocks, which the follower removes.
 The verdict needs vibe: a run in which vibe produced nothing is not ok, even
 though nothing disagreed. `ok` needs at least one monitored vibe node; every
 vibe node must report a tip past genesis (`vibe_observed`) and agree with both
-Haskell nodes in every judged round, besides the control and the watchdog;
+Haskell nodes in every judged round under the verdict rule, besides the
+control and the watchdog;
 every Haskell node must report a tip past genesis too (two nodes still at
 genesis agree with each other); `reasons` lists every failed condition. A
 Haskell-only run is judged without vibe only when it is declared a control
@@ -374,7 +443,12 @@ connections), the
 follower on transcripts recorded from a Haskell 11.2.4 node and from vibe on
 the devnet, the ancestry rule (identical chains, a node behind, a burst, a
 fork at one height, a partition that heals, vibe heads no Haskell node
-adopts), the sampled rule, every fail-closed path and the watchdog.
+adopts), the window judgement (a slot battle and a partition within 2160
+slots of the fork point agree, one beyond fails, start-up rounds are not
+judged, a node never reachable or reachable too late fails, an unknown
+header fails closed, genesis against a head more than 2160 slots up fails),
+the sampled rule, every fail-closed path and the watchdog, under both
+verdict rules.
 
 The tests in `tests/integration/devnet/` get the node's address and the
 network magic from the `devnet` fixture (`VIBE_DEVNET_N2N`,
