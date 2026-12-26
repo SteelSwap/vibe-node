@@ -74,9 +74,10 @@ list``):
 ``relay-isolate``      both its links cut for 20-40 s, then healed
 ``relay-bridge``       the producers' direct link cut for 120-180 s: every
                        block between them crosses the node under test
-``producer-partition`` haskell-node-2 cut off from everyone for 8-15 s: both
-                       sides forge, then one fork wins and every node must
-                       end on it
+``producer-partition`` haskell-node-2 cut off from everyone until each side
+                       has forged a block of its own (5 s at the earliest,
+                       15-25 s at the latest): one fork wins and every node
+                       must end on it
 =====================  ======================================================
 
 Standard library only (Python 3.10 or later): it runs on the devnet host's
@@ -155,6 +156,8 @@ REPORTED_SEVERITIES = ("Warning", "Error", "Critical", "Alert", "Emergency")
 _BEGIN_OPS = ("stop", "cut")
 _OPS = ("start", "stop", "restart", "cut", "heal")
 _SIGNALS = ("TERM", "KILL")
+#: Conditions an early action may wait for (:class:`Action`).
+CONDITIONS = ("producers-forked",)
 #: Defaults.
 SETTLE_BOUND_S = 120.0
 MAX_FORK_S = 30.0
@@ -173,15 +176,28 @@ OUTAGE_MARGIN_S = 0.5
 
 @dataclass(frozen=True, slots=True)
 class Action:
-    """One step of a scenario's timeline, ``at`` seconds after the timeline begins."""
+    """One step of a scenario's timeline, ``at`` seconds after the timeline begins.
+
+    An action with ``when`` may come early: from ``earliest`` on, the runner
+    takes it as soon as the condition holds on the tip monitor's rounds, and
+    at ``at`` at the latest. The one condition, ``producers-forked``, ends a
+    partition once each side has forged a block of its own (so the scenario
+    always has a fork to resolve, and each side's fork stays short).
+    """
 
     at: float
     op: str
     label: str
     links: tuple[str, ...] = ()
     signal: str | None = None
+    earliest: float | None = None
+    when: str | None = None
 
     def __post_init__(self) -> None:
+        if (self.when is None) != (self.earliest is None):
+            raise ValueError(f"{self.label}: when and earliest go together")
+        if self.when is not None and (self.when not in CONDITIONS or self.earliest > self.at):  # type: ignore[operator]
+            raise ValueError(f"{self.label}: when must be one of {CONDITIONS} with earliest <= at")
         if self.op not in _OPS:
             raise ValueError(f"{self.label}: unknown op {self.op!r}")
         if self.op in ("cut", "heal") and (not self.links or set(self.links) - set(LINKS)):
@@ -195,6 +211,9 @@ class Action:
             d["links"] = list(self.links)
         if self.signal:
             d["signal"] = self.signal
+        if self.when:
+            d["when"] = self.when
+            d["earliest"] = self.earliest
         return d
 
 
@@ -218,6 +237,7 @@ class Plan:
     settles: tuple[str, ...] = ()
     bridges: tuple[tuple[str, str], ...] = ()
     partitions: tuple[tuple[str, str], ...] = ()
+    isolations: tuple[tuple[str, str], ...] = ()
     settle_bound_s: float = SETTLE_BOUND_S
     max_fork_s: float = MAX_FORK_S
     params: Mapping[str, object] = field(default_factory=dict)
@@ -229,7 +249,7 @@ class Plan:
         ats = [a.at for a in self.actions]
         if ats != sorted(ats) or any(t < 0 or t > self.duration_s for t in ats):
             raise ValueError(f"{self.scenario}: actions out of order or past the end")
-        for a, b in (*self.outages, *self.bridges, *self.partitions):
+        for a, b in (*self.outages, *self.bridges, *self.partitions, *self.isolations):
             if a not in labels or b not in labels:
                 raise ValueError(f"{self.scenario}: unknown label in ({a}, {b})")
         for _a, b in self.outages:
@@ -253,6 +273,8 @@ class Plan:
                     str(x["label"]),
                     tuple(x.get("links") or ()),
                     x.get("signal"),
+                    None if x.get("earliest") is None else float(x["earliest"]),
+                    x.get("when"),
                 )
                 for x in d["actions"]
             ),
@@ -260,6 +282,7 @@ class Plan:
             settles=tuple(str(x) for x in d.get("settles") or ()),
             bridges=tuple((str(x), str(y)) for x, y in d.get("bridges") or ()),
             partitions=tuple((str(x), str(y)) for x, y in d.get("partitions") or ()),
+            isolations=tuple((str(x), str(y)) for x, y in d.get("isolations") or ()),
             settle_bound_s=float(d.get("settle_bound_s", SETTLE_BOUND_S)),
             max_fork_s=float(d.get("max_fork_s", MAX_FORK_S)),
             params=dict(d.get("params") or {}),
@@ -278,6 +301,7 @@ class Plan:
             "settles": list(self.settles),
             "bridges": [list(b) for b in self.bridges],
             "partitions": [list(p) for p in self.partitions],
+            "isolations": [list(p) for p in self.isolations],
             "settle_bound_s": self.settle_bound_s,
             "max_fork_s": self.max_fork_s,
             "params": dict(self.params),
@@ -368,6 +392,7 @@ def _isolate(rng: random.Random, seed: int, duration: float | None) -> Plan:
         ),
         outages=(("begin", "start"),),
         settles=("start", "rejoin"),
+        isolations=(("isolate", "rejoin"),),
         params={"at_s": at, "cut_s": cut},
     )
 
@@ -393,7 +418,10 @@ def _bridge(rng: random.Random, seed: int, duration: float | None) -> Plan:
 
 def _producer_partition(rng: random.Random, seed: int, duration: float | None) -> Plan:
     at = _u(rng, 60, 90)
-    cut = _u(rng, 8, 15)
+    # The heal comes once each side has forged a block of its own (from 5 s
+    # on), and after max_s at the latest: the sides' forks stay short, as
+    # genPartition keeps ThreadNet's (TwoEras.hs:160-215).
+    cut = _u(rng, 15, 25)
     links = ("h1-h2", "h2-subject")
     return Plan(
         "producer-partition",
@@ -402,12 +430,19 @@ def _producer_partition(rng: random.Random, seed: int, duration: float | None) -
         (
             _start(),
             Action(at, "cut", "partition", links=links),
-            Action(round(at + cut, 1), "heal", "heal", links=links),
+            Action(
+                round(at + cut, 1),
+                "heal",
+                "heal",
+                links=links,
+                earliest=round(at + 5, 1),
+                when="producers-forked",
+            ),
         ),
         outages=(("begin", "start"),),
         settles=("start", "heal"),
         partitions=(("partition", "heal"),),
-        params={"at_s": at, "partition_s": cut},
+        params={"at_s": at, "max_s": cut, "min_s": 5.0},
     )
 
 
@@ -448,7 +483,7 @@ SCENARIOS: dict[str, Scenario] = {
         ),
         Scenario(
             "producer-partition",
-            "haskell-node-2 cut off from everyone for 8-15 s: both sides forge, one fork wins (Partition)",
+            "haskell-node-2 cut off until each side forged a block (5 s, at most 15-25 s): one fork wins (Partition)",
             _producer_partition,
         ),
     )
@@ -515,6 +550,121 @@ def settle_time(
         if all(x is not None and not x.origin for x in tips) and len({x.hash for x in tips}) == 1:  # type: ignore[union-attr]
             return round(r.ts - t, 3)
     return None
+
+
+def _header_map(rounds: Iterable[tipmon.Round]) -> dict[str, tuple[int, int, str | None]]:
+    """Every header the followers delivered: hash -> (slot, block, prev hash)."""
+    out: dict[str, tuple[int, int, str | None]] = {}
+    for r in rounds:
+        for h, slot, block, prev in r.headers:
+            out.setdefault(h, (slot, block, prev))
+    return out
+
+
+def fork_state(
+    rounds: Sequence[tipmon.Round], a: str, b: str, until: float | None = None
+) -> dict[str, object]:
+    """Are ``a``'s and ``b``'s heads (last round at or before ``until``) on two forks?
+
+    ``forked`` when neither head is the other's ancestor; ``depth`` is each
+    head's height above their common ancestor. ``known: False`` when a head
+    is missing or the walk meets a header no follower delivered.
+    """
+    sel = [r for r in rounds if until is None or r.ts <= until]
+    if not sel:
+        return {"known": False}
+    last = sel[-1]
+    ta = last.samples.get(a, tipmon.MISSING).tip
+    tb = last.samples.get(b, tipmon.MISSING).tip
+    if ta is None or tb is None or ta.origin or tb.origin:
+        return {"known": False}
+    hmap = _header_map(sel)
+    seen: dict[str, int] = {}
+    cur: str | None = ta.hash
+    while cur is not None and cur in hmap and cur not in seen:
+        seen[cur] = hmap[cur][1]
+        cur = hmap[cur][2]
+    cur = tb.hash
+    while cur is not None and cur not in seen:
+        e = hmap.get(cur)
+        if e is None:
+            return {"known": False}
+        cur = e[2]
+    if cur is None:
+        return {"known": False}
+    common = seen[cur]
+    return {
+        "known": True,
+        "forked": cur not in (ta.hash, tb.hash),
+        "depth": {a: ta.block - common, b: tb.block - common},
+        "blocks": {a: ta.block, b: tb.block},
+    }
+
+
+def producers_forked(rounds: Sequence[tipmon.Round]) -> bool:
+    """The ``producers-forked`` condition: each producer has a block the other lacks."""
+    return fork_state(rounds, PRODUCERS[0], PRODUCERS[1]).get("forked") is True
+
+
+def _heads_in(rounds: Sequence[tipmon.Round], lo: float, hi: float, name: str) -> list[int]:
+    return [
+        t.block
+        for r in rounds
+        if lo <= r.ts <= hi
+        for t in [r.samples.get(name, tipmon.MISSING).tip]
+        if t is not None
+    ]
+
+
+def effects(
+    plan: Plan,
+    kind: str,
+    rounds: Sequence[tipmon.Round],
+    events: Mapping[str, Mapping[str, float]],
+) -> list[dict[str, object]]:
+    """Did each planned disruption do what it is for? (evidence, not a judge).
+
+    A partition must leave the producers on two forks when it heals; an
+    isolation must leave the node under test behind; a bridge must carry
+    blocks (the producers' chain grows by at least two while it lasts).
+    """
+    ops = {x.label: x.op for x in plan.actions}
+    subject = SUBJECTS[kind]
+    out: list[dict[str, object]] = []
+
+    def span(a: str, b: str) -> tuple[float, float] | None:
+        if a not in events or b not in events:
+            return None
+        return event_time(events, a, ops.get(a)), events[b]["call"]
+
+    for a, b in plan.partitions:
+        sp = span(a, b)
+        st = fork_state(rounds, *PRODUCERS, until=sp[1]) if sp else {"known": False}
+        out.append(
+            {"kind": "partition", "span": [a, b], "exercised": st.get("forked") is True, **st}
+        )
+    for a, b in plan.isolations:
+        sp = span(a, b)
+        lag = 0
+        if sp:
+            subj = _heads_in(rounds, *sp, subject)
+            prod = [_heads_in(rounds, *sp, p) for p in PRODUCERS]
+            if subj and all(prod):
+                lag = max(max(h) for h in prod) - subj[-1]
+        out.append(
+            {"kind": "isolation", "span": [a, b], "exercised": lag >= 1, "subject_lag_blocks": lag}
+        )
+    for a, b in plan.bridges:
+        sp = span(a, b)
+        grew = 0
+        if sp:
+            hs = [_heads_in(rounds, *sp, p) for p in PRODUCERS]
+            if all(hs):
+                grew = min(h[-1] for h in hs) - max(h[0] for h in hs)
+        out.append(
+            {"kind": "bridge", "span": [a, b], "exercised": grew >= 2, "blocks_across": grew}
+        )
+    return out
 
 
 def judged_windows(
@@ -827,6 +977,7 @@ def judge_run(
         judges["subject_running"] = {"ok": subject_running}
         if not subject_running:
             reasons.append("subject: the node under test was not running at the end")
+    eff = effects(plan, kind, rounds, events)
     reported: dict[str, object] = {"subject": _subject_facts(rounds, kind)}
     if subject_log is not None and kind == "vibe":
         reported["vibe_log"] = judge_vibe_log(subject_log)
@@ -835,7 +986,17 @@ def judge_run(
         for j in judges.values()
         if isinstance(j, dict)  # type: ignore[union-attr]
     )
-    return {"ok": ok, "reasons": reasons, "judges": judges, "reported": reported}
+    # ``exercised``: every planned disruption had its effect. A run that is ok
+    # but not exercised (a partition in which one side forged nothing) proves
+    # less than it says, and is recorded as such.
+    return {
+        "ok": ok,
+        "exercised": all(bool(e["exercised"]) for e in eff),
+        "effects": eff,
+        "reasons": reasons,
+        "judges": judges,
+        "reported": reported,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1154,6 +1315,19 @@ def run_subject(
             wait = t0 + a.at - _now()
             if wait > 0 and not dry_run:
                 time.sleep(wait)
+            early = None
+            if a.when is not None and a.earliest is not None and not dry_run:
+                time.sleep(max(0.0, t0 + a.earliest - _now()))
+                early = False
+                while _now() < t0 + a.at:
+                    text = dn.sh(["docker", "exec", tm, "cat", "/out/samples.jsonl"], check=False)
+                    try:
+                        if producers_forked(tipmon.read_rounds(text.splitlines())):
+                            early = True
+                            break
+                    except ValueError, KeyError:
+                        pass
+                    time.sleep(1.0)
             call = _now()
             if a.op in ("start", "restart"):
                 dn.sh(["docker", "start", dn.cid("subject")])
@@ -1169,6 +1343,8 @@ def run_subject(
                 for link in a.links:
                     dn.heal(link)
             events[a.label] = {"call": call, "done": _now()}
+            if early is not None:
+                events[a.label]["early"] = float(early)
             say(
                 f"  {a.label} ({a.op}{' ' + a.signal if a.signal else ''}{' ' + ','.join(a.links) if a.links else ''}) at +{call - t0:.1f} s"
             )
@@ -1210,6 +1386,7 @@ def run_subject(
         )
         result["events"] = {
             k: {"call": round(v["call"] - t0, 3), "done": round(v["done"] - t0, 3)}
+            | ({"early": bool(v["early"])} if "early" in v else {})
             for k, v in events.items()
         }
         result["started_utc"] = _utc(t0)
@@ -1324,6 +1501,8 @@ def compact(report: Mapping[str, Any]) -> dict[str, object]:
             "converged": {
                 x: (j.get("converged") or {}).get(x) for x in ("ok", "after_s", "probes")
             },
+            "exercised": r.get("exercised"),
+            "effects": r.get("effects"),
             "reported": r.get("reported"),
         }
     return {

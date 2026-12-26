@@ -135,7 +135,9 @@ def test_plans_stay_inside_their_ranges(seed):
     p = sc.make_plan("relay-bridge", seed)
     assert 120 <= p.params["bridge_s"] <= 180
     p = sc.make_plan("producer-partition", seed)
-    assert 8 <= p.params["partition_s"] <= 15
+    assert 15 <= p.params["max_s"] <= 25 and p.params["min_s"] == 5
+    heal = p.actions[-1]
+    assert heal.when == "producers-forked" and heal.earliest == round(p.params["at_s"] + 5, 1)
     for name in sc.SCENARIOS:
         p = sc.make_plan(name, seed)
         # Every plan fits the short slot (900 s) with the set-up and the end.
@@ -169,6 +171,66 @@ def test_bad_plans_are_refused():
         sc.Plan("p", 1, 10, (start, sc.Action(20, "restart", "r")))
 
 
+def test_an_early_action_needs_its_condition_and_bounds():
+    with pytest.raises(ValueError, match="go together"):
+        sc.Action(9, "heal", "h", links=("h1-h2",), when="producers-forked")
+    with pytest.raises(ValueError, match="earliest <= at"):
+        sc.Action(9, "heal", "h", links=("h1-h2",), earliest=10, when="producers-forked")
+    with pytest.raises(ValueError, match="earliest <= at"):
+        sc.Action(9, "heal", "h", links=("h1-h2",), earliest=5, when="sunrise")
+
+
+def test_fork_state_finds_two_forks_and_their_depths():
+    base = chain(4)
+    a = chain(2, base[-1], "a")
+    b = chain(1, base[-1], "b", 11)
+    r = Rounds()
+    r.add({H1: base[-1], H2: base[-1]})
+    assert sc.fork_state(r.rounds, H1, H2) == {
+        "known": True,
+        "forked": False,
+        "depth": {H1: 0, H2: 0},
+        "blocks": {H1: 4, H2: 4},
+    }
+    assert not sc.producers_forked(r.rounds)
+    r.add({H1: a[0], H2: base[-1]})  # one side ahead: not a fork
+    assert sc.fork_state(r.rounds, H1, H2)["forked"] is False
+    r.add({H1: a[1], H2: b[0]})
+    st = sc.fork_state(r.rounds, H1, H2)
+    assert st["forked"] is True and st["depth"] == {H1: 2, H2: 1}
+    assert sc.producers_forked(r.rounds)
+    # As of an earlier moment the producers were still together.
+    assert sc.fork_state(r.rounds, H1, H2, until=T0 + 1)["forked"] is False
+    # A head whose headers never arrived is unknown, never "not forked".
+    lost = Blk(9, 500, None, "lost")
+    odd = Round(9, T0 + 9, {H1: NodeSample(a[1].tip), H2: NodeSample(lost.tip)}, False, 2, ())
+    assert sc.fork_state([*r.rounds, odd], H1, H2) == {"known": False}
+
+
+def test_effects_say_whether_each_disruption_did_its_job():
+    p = sc.make_plan("producer-partition", 1)
+    at, heal = p.params["at_s"], p.params["at_s"] + 10
+    base = chain(30)
+    side_a = chain(3, base[int(at) // 3], "a", 13)
+    side_b = chain(2, base[int(at) // 3], "b", 17)
+    r = Rounds()
+    for i in range(int(heal) + 30):
+        if i < at:
+            hh = (base[i // 3], base[i // 3])
+        elif i < heal:
+            hh = (side_a[min(2, int(i - at) // 4)], side_b[min(1, int(i - at) // 5)])
+        else:
+            hh = (side_a[2], side_a[2])
+        r.add({H1: hh[0], H2: hh[1], "vibe-relay": hh[0]})
+    e = sc.effects(p, "vibe", r.rounds, ev(begin=0, start=0, partition=at, heal=heal))
+    assert e[0]["kind"] == "partition" and e[0]["exercised"] is True
+    assert e[0]["depth"] == {H1: 3, H2: 2}
+    # A partition in which one side forged nothing did not exercise a fork.
+    r2 = steady_rounds(int(heal) + 30, "vibe-relay")
+    e2 = sc.effects(p, "vibe", r2.rounds, ev(begin=0, start=0, partition=at, heal=heal))
+    assert e2[0]["exercised"] is False
+
+
 def test_partition_risk_is_the_poisson_tail_of_both_sides():
     r = sc.partition_risk(15, 5, Fraction(1, 20), Fraction(1, 10), Fraction(1, 3))
     phi = 1 - (1 - 0.05) ** (1 / 3)
@@ -176,7 +238,7 @@ def test_partition_risk_is_the_poisson_tail_of_both_sides():
     tail = 1 - sum(math.exp(-lam) * lam**i / math.factorial(i) for i in range(6))
     assert r["mean_blocks_per_side"] == round(lam, 3)
     assert r["p_both_over_k"] == pytest.approx(tail**2)
-    # The longest producer-partition on the default devnet (k = 5, f = 0.05,
+    # A 15 s partition on the default devnet (k = 5, f = 0.05,
     # 0.1 s slots) cannot fork for good more than about once in 500 runs.
     assert r["p_both_over_k"] < 0.0025
 
