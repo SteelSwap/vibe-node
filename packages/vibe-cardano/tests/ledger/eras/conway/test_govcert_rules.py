@@ -298,6 +298,18 @@ def test_update_dormant_drep_expiry() -> None:
     assert update_dormant_drep_expiry(10, quiet) is quiet
 
 
+def test_update_dormant_drep_expiry_boundary() -> None:
+    """The bump is kept only when ``actualExpiry < currentEpoch`` (Certs.hs:303-307), so
+    ``expiry + dormant == currentEpoch`` takes the bumped expiry, and one below keeps
+    the old one.
+    """
+    imp = Imp(10)
+    vs = _vstate(imp, {kcred(1): _drep(8), kcred(2): _drep(7)}, 2)
+    out = update_dormant_drep_expiry(10, vs)
+    assert out.vs_dreps[kcred(1)].drep_expiry == 10  # 8 + 2 == 10: not < 10, bumped
+    assert out.vs_dreps[kcred(2)].drep_expiry == 7  # 7 + 2 == 9 < 10: kept
+
+
 def test_dormant_and_voting_updates_follow_the_transaction() -> None:
     """``updateDormantDRepExpiries`` only with proposals (Certs.hs:236-245);
     ``updateVotingDRepExpiries`` for each registered ``DRepVoter`` (Certs.hs:247-272).
