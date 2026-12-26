@@ -102,8 +102,11 @@ __all__ = [
     "TraceCopyToImmutableDBEvent",
     "TraceFollowerEvent",
     "TraceGCEvent",
+    "TraceImmutableDBEvent",
     "TraceIteratorEvent",
+    "TraceLedgerDBEvent",
     "TraceOpenEvent",
+    "TraceVolatileDBEvent",
     "get_env",
 ]
 
@@ -217,6 +220,31 @@ class TraceFollowerEvent:
 @dataclass(frozen=True, slots=True)
 class TraceIteratorEvent:
     """``TraceEvent``'s ``TraceIteratorEvent`` constructor (Types.hs:809): an iterator's event."""
+
+    event: Any
+
+
+@dataclass(frozen=True, slots=True)
+class TraceLedgerDBEvent:
+    """``TraceEvent``'s ``TraceLedgerDBEvent`` constructor (Types.hs:810): a LedgerDB event.
+
+    The ChainDB's tracer receives it once ``updateTracer`` (Args.hs:249-264)
+    has set the LedgerDB's ``lgrTracer`` (m7.6.9c).
+    """
+
+    event: Any
+
+
+@dataclass(frozen=True, slots=True)
+class TraceImmutableDBEvent:
+    """``TraceEvent``'s ``TraceImmutableDBEvent`` constructor (Types.hs:811): an ImmutableDB event."""
+
+    event: Any
+
+
+@dataclass(frozen=True, slots=True)
+class TraceVolatileDBEvent:
+    """``TraceEvent``'s ``TraceVolatileDBEvent`` constructor (Types.hs:812): a VolatileDB event."""
 
     event: Any
 
