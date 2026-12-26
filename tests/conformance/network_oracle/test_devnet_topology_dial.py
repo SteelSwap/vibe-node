@@ -47,6 +47,7 @@ def _log() -> str:
 
 
 @pytest.mark.conformance
+@pytest.mark.devnet  # reads a devnet log (m7.0.15)
 def test_vibe_dials_exactly_its_topology_roots() -> None:
     log = _log()
     traces = [json.loads(m.group(1)) for m in map(_NETWORK_CONFIG.search, log.splitlines()) if m]

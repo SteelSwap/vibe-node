@@ -91,9 +91,7 @@ def _vibe_tables(pinfo: ProtocolInfo) -> dict[bytes, bytes]:
 
 
 def _forecast_row() -> dict[str, Any]:
-    if not FORECAST.exists():
-        pytest.skip("ledger-view-forecast vectors not frozen")
-    for line in FORECAST.read_text().splitlines():
+    for line in FORECAST.read_text().splitlines():  # frozen: a missing file fails, never skips
         row = json.loads(line)
         if row["name"] == "devnet-1349":
             return row
@@ -289,14 +287,6 @@ def test_forge_loop_sigma_is_the_snapshots(pinfo: ProtocolInfo, haskell: Any) ->
             assert sigma == hpd.un_pool_distr[pool].individual_pool_stake == Fraction(1, 3)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "held off (milestones S1/S3/S5, M7.3.16 table): from epoch 2 the epoch-boundary hook "
-        "reads the legacy stake copy, which an empty-DB start never seeds, so the PoolDistr is "
-        "empty; owners M7.4.23a, M7.4.15b, M7.4.25 / M7.6.9 (VNODE-566)"
-    ),
-)
 def test_forge_sigma_from_epoch_2_of_a_genesis_start(pinfo: ProtocolInfo, haskell: Any) -> None:
     """At slot 1349 (epoch 2) a genesis-started kernel's sigma is Haskell's ``nesPd``: 1/3 each.
 
@@ -323,6 +313,7 @@ def test_forge_sigma_from_epoch_2_of_a_genesis_start(pinfo: ProtocolInfo, haskel
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.oracle  # the direct check runs the oracle image (m7.0.15)
 @pytest.mark.skip(
     reason=(
         "VNODE-540: the pinned ledger-oracle image has no init_ext_ledger_state op "

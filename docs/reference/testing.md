@@ -84,6 +84,7 @@ Do not edit the allowlist by hand to add a file.
 | `tcp` | Real localhost sockets; excluded by default (`addopts = -m 'not tcp'`) | no |
 | `requires_immutabledb` | Needs a production ImmutableDB on disk | no |
 | `no_haskell_check(reason=...)` | Nothing to compare: no Haskell check exists to port (a golden file no Haskell test reads). Registered by the divergence plugin | n/a |
+| `pending_evidence(path=..., reason=...)` | The frozen Haskell evidence at `path` is not committed yet: skipped while the file is missing, a failure once it exists (M7.0.15). Registered by the divergence plugin | n/a |
 
 `--require-oracles` applies to tests carrying the four oracle markers
 (`golden`, `conformance`, `oracle`, `devnet`).
@@ -104,6 +105,72 @@ and frozen Haskell vectors are ordinary tests in that suite. The budget is
 about **5 minutes**: if the suite outgrows it, speed tests up or delete them,
 never add a job. Nothing that needs a running Haskell node (oracle runs,
 devnets, differentials, soaks) runs in CI; those run on the devnet host.
+
+### Conformance CI gate (M7.0.15)
+
+The conformance evidence is gated inside that one job; no workflow was added
+or changed. The Haskell repositories gate a PR the same way: their golden,
+CDDL and property suites run on every PR, and a known failure is a tasty
+`expectFailBecause`, which fails the suite when the test starts passing.
+
+```mermaid
+flowchart LR
+    T["tests.yml unit job<br/>(one pytest run)"] --> P["divergences plugin<br/>(every run)"]
+    T --> G["test_evidence_gate.py"]
+    P --> P1["golden / conformance test skipped<br/>→ FAILED"]
+    P --> P2["unregistered xfail on an oracle test<br/>→ FAILED"]
+    P --> P3["registered divergence passes (XPASS)<br/>→ FAILED (xfail_strict)"]
+    P --> P4["oracle test marked tcp<br/>→ FAILED (CI would deselect it)"]
+    G --> G1["CI command and pytest config<br/>select every test tree"]
+    G --> G2["every frozen record names a<br/>pinned image or the pinned rev"]
+    G --> G3["EVID-11's retired tests<br/>stay deleted"]
+```
+
+| Rule | Where | What fails |
+|---|---|---|
+| Frozen evidence never skips | plugin, every run | A `golden` or `conformance` test without `oracle`/`devnet` that is skipped. It reads Haskell output frozen in the repository, so it can always run. The only allowed skips are `no_haskell_check` and evidence not frozen yet (`require_frozen` / `pending_evidence`, which cannot skip once the file exists) |
+| Live oracles may be absent | plugin | Nothing in CI. A test that needs an image, a sidecar, a devnet or a database outside the repository carries `oracle` or `devnet` and may skip; `--require-oracles` fails it on the devnet host |
+| Only the registry expects failures | plugin | An oracle-marked test that reports XFAIL without a registry entry (an inline `pytest.mark.xfail` or `pytest.xfail()`) |
+| No XPASS | `xfail_strict = true` | Any xfail, registered or not, whose test passes |
+| No hidden evidence | plugin | An oracle-marked test that also carries `tcp` (`addopts` deselects `tcp`) |
+| CI selects everything | `test_evidence_gate.py` | `tests.yml` narrowing its pytest run (`-m`, `-k`, `--deselect`, an `--ignore` other than `tests/benchmark`, disabling the plugin); `testpaths` missing a package suite; `addopts` deselecting more than `tcp`; an oracle marker in `tests/benchmark` |
+| Evidence names a pinned Haskell build | `test_evidence_gate.py`, `vibe.tools.conformance.provenance` | A frozen record (every `*meta.json` and every evidence JSON with its own `meta`/`oracle`) naming an image digest that is not pinned, or naming none and no `cardano-node --version` at the pinned rev (the `vendor/cardano-node` gitlink); a frozen file no record covers |
+| EVID-11 stays closed | `test_evidence_gate.py` | A deleted self-referential test or its assertion coming back (stake total, chain order, N2C V16 to V19, the `10.` devnet image) |
+
+**Evidence** is every tracked file under a `vectors/` directory of
+`tests/conformance/` (`vectors/`, `differential/*/vectors/`,
+`network_oracle/vectors/`, ...), and every `*.oracle.*` file in a
+test tree, except upstream inputs (`provenance.INPUTS`: the published preprod
+configuration). **Pins** are every `PINNED_IMAGES` tuple in
+`vibe.tools.oracle` (read from the source, so an import error cannot hide one)
+and the image IDs the build recipes record in `infra/**/README.md`. A run's
+results README (`infra/**/results/`) is not a recipe, and it records
+vibe-node's own images too; a base image row (`| Base ...`) names no Haskell
+build. Neither gives a pin. A record
+is covered by itself, by `<stem>.meta.json` beside the file, or by a record in
+its directory or a parent below the evidence root.
+
+Frozen evidence whose producer is not pinned is a registered divergence
+(finding EVID-4) owned by the module that froze it, in
+`tests/conformance/divergences/conformance.toml`: the data is Haskell's, but
+nothing says which build answered. The owner re-freezes with a pinned image
+(or records the pin) and deletes the entry.
+
+To skip a test because its frozen data is not committed yet (only then: a
+committed file is read directly, so deleting it fails the test instead of
+turning it into a pending skip):
+
+```python
+from vibe.tools.conformance.divergences import require_frozen
+
+rows = require_frozen(VECTORS, "VNODE-637: the e4 image's ops are not frozen").read_text()
+# or, for a parametrized placeholder:
+pytest.param(None, marks=pytest.mark.pending_evidence(path="<repo-relative path>", reason="..."))
+```
+
+**Cost.** On the same machine, `test_evidence_gate.py` (163 tests) takes
+about 0.7 s of one worker and the plugin's extra checks add no measurable time;
+the unit job (about 17 minutes today) grows by about a second.
 
 The job builds the mandatory `_sodium` extension (the Praos VRF from the
 libsodium cardano-node pins) through `scripts/build-vrf.sh`, a shim for
@@ -330,9 +397,12 @@ If an oracle test skips, CI still reports green but nothing was checked. With
   it might be hiding oracle tests.
 - Registered divergences (strict xfails, below) are not affected.
 
-Without the flag nothing changes. The flag comes from the
-`vibe.tools.conformance.divergences` plugin, which the root `conftest.py`
-loads.
+Without the flag, oracle and devnet tests may skip where their oracle is
+absent, but frozen evidence may not (M7.0.15): a `golden` or `conformance`
+test that is neither `oracle` nor `devnet` fails when it is skipped, in every
+run, CI's included (see [Conformance CI gate](#conformance-ci-gate-m7015)).
+The flag and the rule come from the `vibe.tools.conformance.divergences`
+plugin, which the root `conftest.py` loads.
 
 ## Divergence registry
 

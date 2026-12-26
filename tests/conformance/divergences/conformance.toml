@@ -117,3 +117,78 @@ owner_branch = "m7.6.9-chaindb-cutover"
 raises = ["AssertionError"]
 match = "^invalid_first/"
 note = "a same-hash body-mutated block extending the tip: vibe adopts it, Haskell rejects it and the chain stops there, since the genuine block of that hash is then ignored (m7.6.6's validateCandidate and invalid set)"
+
+# --- m7.0.15 conformance CI gate (tests/conformance/test_evidence_gate.py): frozen
+# evidence that names no pinned Haskell build, and the one EVID-11 check still present.
+# Not verdict-changing: the data is Haskell's, its producer is not pinned. The owner
+# re-freezes or records the pin and deletes the entry.
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/ledger/state_query/query.meta.json]"
+finding = "EVID-4"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["AssertionError"]
+note = "frozen by the local ledger-oracle-deps:11.2.4 build (sha256:82d04f69...), which no client or README pins; re-freeze with a pinned image or record its pin"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/mempool/capacity_devnet.json]"
+finding = "EVID-4"
+owner_branch = "m7.8.3-mempool-txseq-capacity"
+raises = ["AssertionError"]
+note = "the devnet capture records neither the image ID nor the node's --version; re-capture with either"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/network/n2c_sessions.meta.json]"
+finding = "EVID-4"
+owner_branch = "m7.8.14-local-chainsync"
+raises = ["AssertionError"]
+note = "the live N2C sessions record only 'target: cardano-node 11.2.4', not the devnet-init image ID or the node's --version; re-capture with either"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/node/genesis/errors.json]"
+finding = "EVID-4"
+owner_branch = "m7.3.7-protocol-config-genesis"
+raises = ["AssertionError"]
+note = "frozen in the devnet-init image (sha256:e68ae13f...), which is not pinned"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/node/genesis/injection.json]"
+finding = "EVID-4"
+owner_branch = "m7.3.7-protocol-config-genesis"
+raises = ["AssertionError"]
+note = "frozen by the local ledger-oracle-deps:11.2.4 build (sha256:82d04f69...), which is not pinned"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/node/genesis/payloads.json]"
+finding = "EVID-4"
+owner_branch = "m7.3.7-protocol-config-genesis"
+raises = ["AssertionError"]
+note = "frozen by the local ledger-oracle-deps:11.2.4 build (sha256:82d04f69...), which is not pinned"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/node/genesis/read_natural.json]"
+finding = "EVID-4"
+owner_branch = "m7.3.7-protocol-config-genesis"
+raises = ["AssertionError"]
+note = "frozen by the ledger-oracle-toolchain:11.2.4 image (sha256:e9fb4d2f...), which is not pinned"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/consensus/hfc-telescope]"
+finding = "EVID-4"
+owner_branch = "m7.3.12-hfc-telescope"
+raises = ["AssertionError"]
+note = "preview-past-bounds.json is cut from a Haskell preview node's snapshot with no record of the node or the snapshot; add a meta naming them, or re-cut from a pinned oracle"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/network_oracle/vectors]"
+finding = "EVID-4"
+owner_branch = "m7.7.4-handshake-n2n-bundle"
+raises = ["AssertionError"]
+note = "mux_teardown.json (M7.7.4b devnet capture) records only node_version 'cardano-node 11.2.4 - linux-x86_64 - ghc-9.6', no image ID and no 'git rev'; re-capture with the node's full --version or the image ID, or add a meta naming them"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_retired_assertion_is_gone[stake-total]"
+finding = "EVID-11"
+owner_branch = "m7.8.18-node-kernel-record"
+raises = ["AssertionError"]
+note = "test_snap_rotation.py asserts the legacy ring's total_stake (every registered credential, not Haskell's active stake); it is diagnostic only since M7.3.11b, and M7.8.18 deletes the legacy copy with it"

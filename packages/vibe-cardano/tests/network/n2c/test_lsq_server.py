@@ -644,6 +644,7 @@ def _session_rows() -> list[dict]:
     return [r for r in rows if r["session"] == "local-state-query"]
 
 
+@pytest.mark.golden  # the 11.2.4 node's frozen replies (m7.0.15: never skipped)
 def test_live_session_replays_byte_for_byte() -> None:
     """Rows 0-10 sent to vibe's server give the 11.2.4 node's replies, byte for byte.
 

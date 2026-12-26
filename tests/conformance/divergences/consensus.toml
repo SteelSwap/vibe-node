@@ -143,3 +143,11 @@ finding = "VNODE-510"
 owner_branch = "m7.4.27-byron-ledger-pbft"
 raises = ["AssertionError"]
 note = "Byron genesis contents are not schema-checked: Haskell refuses malformed heavyDelegation keys (AbstractHash Blake2b_224 VerificationKey) with GenesisDataSchemaError, vibe starts (gap 'Byron genesis: only the fields the node uses are schema-checked')"
+
+# --- m7.0.15: was an inline strict xfail (only the registry may expect a failure).
+[[divergence]]
+test_id = "tests/conformance/consensus/test_cardano_initial_state_vectors.py::test_forge_sigma_from_epoch_2_of_a_genesis_start"
+finding = "BHFC-7"
+owner_branch = "m7.4.23a-epoch-newepoch-core"
+raises = ["AssertionError"]
+note = "from epoch 2 the epoch-boundary hook reads the legacy stake copy, which an empty-DB start never seeds, so the PoolDistr is empty (sigma 0, Haskell 1/3); also M7.4.15b, M7.4.25 / M7.6.9 (VNODE-566)"
