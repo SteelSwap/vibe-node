@@ -965,10 +965,19 @@ def seed_legacy_stake_copy_from_genesis(node_kernel: Any, ext: Any) -> bool:
     other writers do, and no pointer stake (``instantStakeCredentialsL`` only; the
     copy's live path counts none either, Conway's rule). The copy has no reward accounting, so from the third
     epoch after genesis its stake lacks the rewards the ledger credits at each
-    boundary (held off with the copy itself; ``docs/specs/gaps/consensus.md``).
+    boundary (held off with the copy itself; ``docs/specs/gaps/consensus.md``), and
+    the forge does not lead on it (below).
 
     A no-op (``False``) when the copy is already seeded (a Mithril bootstrap or a
     replay wrote it) or the state is in Byron (no Shelley stake).
+
+    M7.3.16c (Elder's decision of 2026-12-26): the forge never leads on the
+    copy's pool distribution (``NodeKernel.leader_stake_unproven`` passes only the
+    held state's two epochs), because the copy is not provably the ledger's even
+    in epoch 2 (no genesis UTxO in the Arrow LedgerDB, the boundary hook after the
+    new epoch's first block, no reward accounting). So this seed no longer feeds
+    any leader decision; it still makes the copy's view of epoch 2 the genesis
+    stake. The gate and this seed are deleted together at C2.
 
     Haskell: Cardano.Ledger.Shelley.Rules.Snap.snapTransition
     (vendor/cardano-ledger eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Snap.hs:77-102);

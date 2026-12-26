@@ -32,7 +32,7 @@ from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake, PoolDistr
 from vibe.cardano.node.config import NodeConfig
 from vibe.cardano.node.forge_loop import forge_loop, leader_sigma
-from vibe.cardano.node.kernel import NodeKernel, NoHeldLedgerView
+from vibe.cardano.node.kernel import NodeKernel, NoHeldLedgerView, UnprovenLeaderStake
 
 from .test_forge_loop_gates import (
     SLOT,
@@ -140,6 +140,7 @@ def test_held_state_epochs_and_their_exits(monkeypatch: pytest.MonkeyPatch) -> N
 class _ForgeRun(SimpleNamespace):
     forged: list[int]
     records: list[logging.LogRecord]
+    all_records: list[logging.LogRecord]
     alive_at_end: bool
 
     def slots(self, event: str) -> list[int]:
@@ -215,7 +216,9 @@ def _run_forge_loop(
     finally:
         logger.removeHandler(log)
         logger.setLevel(old_level)
-    return _ForgeRun(forged=forged, records=log.events(), alive_at_end=alive)
+    return _ForgeRun(
+        forged=forged, records=log.events(), all_records=list(log.records), alive_at_end=alive
+    )
 
 
 def test_forge_loop_sigma_is_the_views_exact_individual_pool_stake(
@@ -237,7 +240,11 @@ def test_forge_loop_sigma_is_the_views_exact_individual_pool_stake(
 
     monkeypatch.setattr(leader, "check_leader_nat_value", capture)
     run = _run_forge_loop(
-        SimpleNamespace(epoch_nonce=SimpleNamespace(value=b""), ledger_view=lambda _s: view),
+        SimpleNamespace(
+            epoch_nonce=SimpleNamespace(value=b""),
+            ledger_view=lambda _s: view,
+            leader_stake_unproven=lambda _s: None,
+        ),
         keys,
     )
     assert run.forged == []
@@ -251,6 +258,7 @@ def _sole_pool_kernel(keys: Any) -> SimpleNamespace:
     view = _sole_pool_view(pool_id)
     kernel = SimpleNamespace(epoch_nonce=SimpleNamespace(value=b""), view=view)
     kernel.ledger_view = lambda _slot: kernel.view
+    kernel.leader_stake_unproven = lambda _slot: None
     return kernel
 
 
@@ -274,7 +282,11 @@ def test_forge_loop_forges_nothing_without_a_view() -> None:
     def no_view(slot: int) -> Any:
         raise NoHeldLedgerView(slot, "test")
 
-    kernel = SimpleNamespace(epoch_nonce=SimpleNamespace(value=b""), ledger_view=no_view)
+    kernel = SimpleNamespace(
+        epoch_nonce=SimpleNamespace(value=b""),
+        ledger_view=no_view,
+        leader_stake_unproven=lambda _s: None,
+    )
     run = _run_forge_loop(kernel, keys)
     assert run.forged == []
     assert run.slots("NodeIsLeader") == []
@@ -320,9 +332,119 @@ def test_forge_loop_never_leads_when_the_pool_is_absent() -> None:
     from vibe.cardano.consensus.protocol.praos import PraosLedgerView
 
     view = PraosLedgerView(_pd({b"\xee" * 28: Fraction(1)}), 1100, 65536, ProtVer(10, 0))
-    kernel = SimpleNamespace(epoch_nonce=SimpleNamespace(value=b""), ledger_view=lambda _s: view)
+    kernel = SimpleNamespace(
+        epoch_nonce=SimpleNamespace(value=b""),
+        ledger_view=lambda _s: view,
+        leader_stake_unproven=lambda _s: None,
+    )
     run = _run_forge_loop(kernel)
     assert run.forged == []
     assert run.slots("NodeIsLeader") == []
     assert run.slots("NodeNotLeader")
     assert run.slots("NodeNotLeader") == run.slots("LedgerView")
+
+
+# ---------------------------------------------------------------------------
+# M7.3.16c: the forge fails closed (a deliberate, liveness-only divergence)
+# ---------------------------------------------------------------------------
+
+
+def _fail_closed_records(run: _ForgeRun) -> list[logging.LogRecord]:
+    return [r for r in run.all_records if getattr(r, "event", None) == "forge.FailClosed"]
+
+
+def test_an_unproven_slot_is_not_ours() -> None:
+    """With a sigma-1 view (elected nearly every slot, see the control above) and the
+    gate refusing every slot, nothing is forged: each checked slot traces
+    ``TraceLedgerView`` then ``TraceNodeNotLeader``, never ``TraceNodeIsLeader``, and
+    the thread keeps running. One ``forge.FailClosed`` warning names the reason for
+    the epoch, however many slots it refuses. The forge state is still updated.
+    Mutation check: the gate call removed from the loop forges (the control).
+    """
+    keys = _make_pool_keys()
+    kernel = _sole_pool_kernel(keys)
+    kernel.leader_stake_unproven = lambda slot: UnprovenLeaderStake(slot, 7, "test reason")
+    run = _run_forge_loop(kernel, keys)
+    assert run.forged == []
+    assert run.slots("NodeIsLeader") == []
+    assert run.slots("LedgerView")
+    assert run.slots("NodeNotLeader") == run.slots("LedgerView")
+    assert run.alive_at_end
+    # updateForgeState still runs in every refused slot (the KES key evolves and its
+    # errors are traced as Haskell's are): one ForgeStateInfo per checked slot.
+    infos = [r for r in run.all_records if getattr(r, "event", None) == "ForgeStateInfo"]
+    assert len(infos) >= len(run.slots("LedgerView"))
+    warnings = _fail_closed_records(run)
+    assert len(warnings) == 1
+    w = warnings[0]
+    assert w.levelno == logging.WARNING
+    assert (w.epoch, w.reason) == (7, "test reason")  # type: ignore[attr-defined]
+    assert w.slot == min(run.slots("LedgerView"))  # type: ignore[attr-defined]
+
+
+def test_the_fail_closed_warning_is_once_per_epoch() -> None:
+    """A new epoch gets one new warning, not one per slot."""
+    keys = _make_pool_keys()
+    kernel = _sole_pool_kernel(keys)
+    kernel.leader_stake_unproven = lambda slot: UnprovenLeaderStake(slot, slot // 4, "r")
+    run = _run_forge_loop(kernel, keys, seconds=0.8)
+    checked = run.slots("LedgerView")
+    epochs = sorted({s // 4 for s in checked})
+    assert len(epochs) >= 2
+    assert [r.epoch for r in _fail_closed_records(run)] == epochs  # type: ignore[attr-defined]
+    assert run.forged == []
+
+
+def test_the_gate_lets_proven_slots_lead() -> None:
+    """Slots the gate proves are checked as before: the sigma-1 pool leads and forges
+    in them and only in them.
+    """
+    keys = _make_pool_keys()
+    kernel = _sole_pool_kernel(keys)
+    kernel.leader_stake_unproven = lambda slot: (
+        UnprovenLeaderStake(slot, slot, "odd") if slot % 2 else None
+    )
+    run = _run_forge_loop(kernel, keys)
+    assert run.forged
+    assert all(s % 2 == 0 for s in run.forged)
+    assert all(s % 2 == 0 for s in run.slots("NodeIsLeader"))
+    assert all(s % 2 for s in run.slots("NodeNotLeader"))
+
+
+def test_the_kernels_gate_never_raises() -> None:
+    """No held state, or an error while deciding, is unproven, never an exception."""
+    kernel = NodeKernel(chain_db=None)
+    unproven = kernel.leader_stake_unproven(10)
+    assert unproven is not None and unproven.reason == "no ledger state is held"
+
+    class _Broken:
+        era = CardanoEra.CONWAY
+
+        def epoch_of(self, _slot: int) -> int:
+            raise RuntimeError("boom")
+
+    kernel._held = _Broken()  # type: ignore[assignment]
+    unproven = kernel.leader_stake_unproven(10)
+    assert unproven is not None and "boom" in unproven.reason
+
+
+def test_the_kernels_gate_on_a_held_state() -> None:
+    """Held epoch 1: epochs 1 and 2 come from the held state and lead; epoch 3 would
+    come from the legacy copy and never leads, whatever the copy holds (the copy is
+    never provably ``nesPd``, M7.3.16c review). A non-Praos held state leads nowhere.
+
+    Mutation checks: ``epoch <= held.epoch + 1`` loosened to ``+ 2`` leads in epoch 3;
+    tightened to ``held.epoch`` refuses epoch 2; the era check dropped leads on Alonzo.
+    """
+    kernel = NodeKernel(chain_db=None)
+    kernel.set_ext_ledger_state(*_fake_ext(CardanoEra.CONWAY, 150, 1))
+    for slot in (150, 199, 200, 299):
+        assert kernel.leader_stake_unproven(slot) is None
+    kernel._pool_distrs[3] = _pd({b"\x0a" * 28: Fraction(1)})  # what the boundary hook writes
+    for slot in (300, 399, 400, 10_000):
+        unproven = kernel.leader_stake_unproven(slot)
+        assert unproven is not None and unproven.epoch == slot // 100
+        assert "legacy stake copy" in unproven.reason
+    kernel.set_ext_ledger_state(*_fake_ext(CardanoEra.ALONZO, 150, 1))
+    unproven = kernel.leader_stake_unproven(150)
+    assert unproven is not None and "ALONZO" in unproven.reason

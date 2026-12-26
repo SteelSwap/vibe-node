@@ -20,6 +20,26 @@ The Haskell node never computes that power. It rewrites the test as `1 / (1 - p)
 
 One special case: with `f = 1` (used on some test networks) the logarithm is undefined, and Haskell lets every VRF value win, so every pool leads every slot. vibe-node does the same.
 
+### Where σ comes from, and when vibe-node refuses to guess
+
+The arithmetic is only half of the lottery. The other half is `σ`, and Haskell reads it from the ledger: its pool distribution `nesPd`, which the ledger rebuilds at every epoch boundary after paying that epoch's rewards. vibe-node does not run the ledger's epoch boundary on its blocks yet (that is gate C2 of the rework). Until then its σ comes from two places:
+
+- the ledger state it holds (from a Mithril snapshot, or the genesis state on an empty database). That covers the epoch of that state and the next one, and it is exactly Haskell's;
+- for later epochs, an older "legacy" stake copy that the node updates from block bodies. That copy does not count rewards.
+
+A wrong σ cannot make vibe-node accept a bad block, because block validation does not read it. It can make vibe-node *forge* a bad block: if its σ is a little higher than Haskell's, it can win a slot Haskell says it lost, and the Haskell nodes reject that block (`VRFLeaderValueTooBig`). So vibe-node **fails closed** on purpose: it forges only when the σ it would use comes straight from the ledger state it holds (Elder Millenial's decision, 2026-12-26). In every other slot it acts as if it lost the lottery and logs one `forge.FailClosed` warning per epoch with the reason.
+
+```mermaid
+flowchart TD
+    S["slot in epoch e"] --> H{"e is the held state's epoch<br/>or the next one?"}
+    H -- yes --> L["lead as Haskell would<br/>(σ from the held ledger state)"]
+    H -- no --> N["not our slot: σ would come from the legacy copy<br/>(forge.FailClosed, once per epoch)"]
+```
+
+Why not trust the copy, even right after genesis? The copy misses rewards, which reach Haskell's σ from epoch 3 of a genesis start. But it is wrong earlier too, as soon as anyone sends a transaction: on an empty database the node's UTxO table does not hold the genesis outputs, so spending one never takes its value out of the copy, and the copy takes its epoch snapshot after the new epoch's first block, where Haskell takes it before. Either one can move epoch 2's σ well away from Haskell's (a review test shows 1/2 where Haskell has 1/3). So from epoch 2 of a genesis start, and from the second epoch after a Mithril start, a replay, or a restart on an existing database, vibe-node does not lead.
+
+This costs liveness, never safety: vibe-node forges in fewer slots than Haskell would, and never forges a block Haskell rejects for its leader value. It goes away at C2, when the ledger's own epoch boundary runs on applied blocks: the check and the genesis seed are deleted together, and M7.8.18 deletes the legacy copy. The gap entry has the Haskell references: [the forge fails closed when its leader-check stake is not the ledger's](../specs/gaps/consensus.md#consensus-the-forge-fails-closed-when-its-leader-check-stake-is-not-the-ledgers).
+
 ## Forging a Block
 
 When your pool wins a slot, the node has about one second to forge the block and get it out to the network. Here's what happens:

@@ -290,7 +290,10 @@ def forge_loop(
 
     The ledger view is ``NodeKernel.ledger_view(slot)``, forecast from the one
     ``ExtLedgerState`` the kernel holds (M7.3.11b); the leader check reads its
-    pool's sigma from that view's ``plvPoolDistr`` and from nothing else.
+    pool's sigma from that view's ``plvPoolDistr`` and from nothing else. When that
+    pool distribution is not the held state's (``NodeKernel.leader_stake_unproven``,
+    M7.3.16c: the legacy copy is never provably ``nesPd``) the slot is not ours: a
+    deliberate, liveness-only divergence until C2.
 
     Interim until the full port (M7.8.15, VNODE-579): no forker at
     ``bcPrevPoint`` (FORGE-1), so no ``TraceNoLedgerState``/``TraceLedgerState``
@@ -338,6 +341,7 @@ def forge_loop(
     from vibe.cardano.serialization import legacy_cbor
 
     from .forge import (
+        FAIL_CLOSED_LEADER_PROTOCOL,
         INTERIM_PRAOS_LEADER_PROTOCOL,
         InterimTickedLeaderView,
         get_is_leader_proof,
@@ -448,6 +452,7 @@ def forge_loop(
 
     blocks_forged = 0
     last_checked_slot = -1  # Track last slot we checked to avoid duplicates
+    fail_closed_epoch: int | None = None  # the epoch of the last forge.FailClosed warning
 
     logger.info(
         "Forge loop started (%s, KES end period %d)",
@@ -569,6 +574,35 @@ def forge_loop(
                 trace(TraceNoLedgerView(slot, err))
                 continue
             trace(TraceLedgerView(slot))
+            # NOT in Haskell (M7.3.16c, deliberate, Elder's decision of 2026-12-26):
+            # the forge fails closed. Haskell's checkIsLeader reads nesPd from the
+            # ledger state at bcPrevPoint; vibe's view comes from the legacy stake
+            # copy from the second epoch after the held state, which is never
+            # provably nesPd, so such a slot is treated as not ours: checkShouldForge runs
+            # with a checkIsLeader that says Nothing (updateForgeState still evolves
+            # the KES key; the slot traces TraceNodeNotLeader). So vibe never forges
+            # a block Haskell rejects for VRFLeaderValueTooBig; it only forges in
+            # fewer slots. One warning per epoch names the reason. Deleted at C2
+            # with the genesis seed (docs/specs/gaps/consensus.md, "the forge fails
+            # closed when its leader-check stake is not the ledger's").
+            leader_protocol = INTERIM_PRAOS_LEADER_PROTOCOL
+            unproven = node_kernel.leader_stake_unproven(slot)
+            if unproven is not None:
+                leader_protocol = FAIL_CLOSED_LEADER_PROTOCOL
+                if unproven.epoch != fail_closed_epoch:
+                    fail_closed_epoch = unproven.epoch
+                    logger.warning(
+                        "Forge fails closed from slot %d (epoch %d): %s",
+                        slot,
+                        unproven.epoch,
+                        unproven.reason,
+                        extra={
+                            "event": "forge.FailClosed",
+                            "slot": slot,
+                            "epoch": unproven.epoch,
+                            "reason": unproven.reason,
+                        },
+                    )
             if tip_snap is not None:
                 # NOT in Haskell (FORGE-6 gates 3 and 4, kept on purpose): Haskell
                 # ticks the chain-dependent state across the boundary. This loop
@@ -650,7 +684,7 @@ def forge_loop(
                 top_level_config,
                 slot,
                 ticked,
-                protocol=INTERIM_PRAOS_LEADER_PROTOCOL,
+                protocol=leader_protocol,
             )
             if is_leader is None:
                 continue
