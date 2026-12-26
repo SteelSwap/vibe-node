@@ -105,7 +105,7 @@ Every era number in the node goes through `vibe.cardano.consensus.hardfork.carda
 |---|---|---|
 | `era_of_block_tag(tag)` → `(CardanoEra, is_ebb)` | `decodeDiskHfcBlock` (`Cardano/Node.hs:186-207`) | the legacy header and body decoders, block-fetch, nonce replay, Mithril import, ledger replay |
 | `era_index_of_block_tag(tag)` → `(index, is_ebb)` | the same, total over Dijkstra | the ChainDB chain-sync header wrapper, the ImmutableDB / VolatileDB disk adapter |
-| `block_tag_of_era(era, is_ebb=False)` | `encodeDiskHfcBlock` (`Cardano/Node.hs:159-184`) | the forge's block envelope, Mithril nonce bootstrap |
+| `block_tag_of_era(era, is_ebb=False)` | `encodeDiskHfcBlock` (`Cardano/Node.hs:159-184`) | the forge's block envelope, the Mithril boot's Conway header check (`consensus.ledger.header_replay`) |
 | `era_of_index(index)` | `eraIndexToInt` over `CardanoEras` | chain-sync headers (`[index, tag24 header]`) |
 | `era_name(index)` / `ERA_NAMES` | `singleEraName` (`ByronHFC.hs:254-257`, `ShelleyHFC.hs:252-255`) | era-mismatch errors (`encodeEitherMismatch`, `Serialisation/Common.hs:534-563`) |
 

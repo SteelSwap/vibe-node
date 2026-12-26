@@ -16,7 +16,7 @@ vibe.cardano
 ├── plutus/        # Script evaluation and cost models
 ├── serialization/ # CBOR encode/decode for all eras
 ├── storage/       # ChainDB, VolatileDB, ImmutableDB
-└── sync/          # Legacy Mithril bootstraps (nonce, stake) and replay
+└── sync/          # Legacy Mithril bootstraps (snapshot header state, stake) and replay
 ```
 
 ## Data Flow

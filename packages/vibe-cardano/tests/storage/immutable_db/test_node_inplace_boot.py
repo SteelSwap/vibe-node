@@ -15,9 +15,11 @@ path (``run._legacy_async_init``) on it:
 * ``stream_all`` yields exactly the blocks of the secondary indexes, the
   same count and last ``(slot, hash)`` the removed copy-and-convert import
   read (432 for chunks 0-1, 460 for chunks 30380-30382);
-* the nonce bootstrap over ``stream`` equals the removed chunk-walking and
-  vibe-ImmutableDB variants on the same chunks (values recorded from the
-  old code before it was deleted);
+* the Mithril boot reads the ledger snapshot through the ImmutableDB it opened
+  (M7.3.14b; the snapshot read and header replay are tested on Haskell data in
+  ``tests/node/test_boot_snapshot_header_state.py``), and a ``ledger/`` with no
+  usable snapshot stops the boot (the fixture's preview chunks have no
+  matching snapshot, so their in-place test stubs the read);
 * ``VALIDATE_ALL_CHUNKS`` (after an unclean stop) keeps every block of an
   intact database, and the boot opens with the policy the run shell picked:
   a corrupt block in an older chunk is truncated after an unclean stop only.
@@ -27,8 +29,8 @@ path (``run._legacy_async_init``) on it:
 
 from __future__ import annotations
 
-import logging
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -55,7 +57,7 @@ from vibe.cardano.storage.immutable_db.api import (
 from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info
 from vibe.cardano.storage.immutable_db.types import ValidationPolicy
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.sync.mithril import bootstrap_praos_nonce, read_mithril_anchor
+from vibe.cardano.sync.mithril import read_mithril_anchor
 from vibe.cardano.testing.chain_blocks import add, open_volatile_db, synth_block
 
 from .db_analyser import (
@@ -78,33 +80,24 @@ F = 0.05
 SPKP = 129_600
 CHUNK_INFO = cardano_chunk_info(K)
 
-#: Per fixture run: the number of blocks, the last (slot, hash), and the
-#: Praos state the removed bootstraps computed (both agreed), recorded from
-#: the pre-M7.2.7 code on these chunks.
+#: Per fixture run: the number of blocks and the last (slot, hash), recorded
+#: from the pre-M7.2.7 code on these chunks.
 RUNS = {
     (0, 1): {
         "count": 432,
         "last": (8620, "2221ae9de50b014d1a97ed566c48463a077e0da7aa70980af37f30ce292a4d58"),
-        "evolving": "cb7d7ce66e7dcba88be9c36f6f4521db27d3591da0d113f5a7ff504a681d13f9",
-        "lab": "a9ad76dd1b1cd02ee57037e02bbbeceee671c96c93c6a99f24545792d290a516",
-        "epoch": 0,
-        "window": 25_920,
     },
     (30380, 30381, 30382): {
         "count": 460,
         "last": (131_254_555, "4615ecc61045fa73ca89cf7e53cb4a3a5a06cdc9b382da02f14c0e0d6eaf36d0"),
-        "evolving": "c4b795ed8eb0e2b8ef23d0e868c6f8d3566327640a89d72fbd8d05a47dfd47e0",
-        "lab": "6afc4c7b9fa56e913796d1625464e33585f74c850130f9bcafbb6075734053b3",
-        "epoch": 1519,
-        "window": 34_560,
     },
 }
 
 
 def mithril_like_db(base: Path, chunks: tuple[int, ...]) -> Path:
     """A Mithril-download-shaped directory: ``immutable/`` with the fixture
-    ``chunks``, a ``ledger/`` with an (empty) snapshot directory named like
-    Haskell's (``snapshotFromPath``) and ``protocolMagicId``.
+    ``chunks``, a ``ledger/`` with an (empty, so unusable) snapshot directory
+    named like Haskell's (``snapshotFromPath``) and ``protocolMagicId``.
     """
     db = base / "db"
     imm = db / "immutable"
@@ -178,18 +171,16 @@ async def test_boot_opens_the_mithril_db_in_place(
     tmp_path: Path, run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = mithril_like_db(tmp_path, run)
-    # The boot's nonce bootstrap streams from genesis: see _FromFirstFixtureBlock.
+    # The preview fixture chunks have no matching ledger snapshot: the snapshot
+    # read (M7.3.14b) is stubbed; it gets the ImmutableDB the boot opened.
     from vibe.cardano.sync import mithril
 
-    real_bootstrap = mithril.bootstrap_praos_nonce
-    seen: list[object] = []
+    seen: list[tuple[object, object]] = []
 
-    def bootstrap(immutable_db, *args, **kw):
-        state = real_bootstrap(from_fixture_start(immutable_db, run), *args, **kw)
-        seen.append(state)
-        return state
+    def no_snapshot(snapshot_dir, immutable_db, params):
+        seen.append((snapshot_dir, immutable_db))
 
-    monkeypatch.setattr(mithril, "bootstrap_praos_nonce", bootstrap)
+    monkeypatch.setattr(mithril, "bootstrap_ext_ledger_state", no_snapshot)
     chunk_bytes = {p.name: p.read_bytes() for p in (db / "immutable").glob("*.chunk")}
     secondaries = {p.name: p.read_bytes() for p in (db / "immutable").glob("*.secondary")}
 
@@ -215,9 +206,8 @@ async def test_boot_opens_the_mithril_db_in_place(
         assert len(rows) == expected["count"]
         assert rows == secondary_points(run)
 
-        # The Mithril nonce bootstrap ran over the ImmutableDB.
-        assert len(seen) == 1
-        assert seen[0].evolving_nonce.hex() == expected["evolving"]
+        # The Mithril boot read the ledger snapshot through this ImmutableDB.
+        assert seen == [(db, imm)]
 
         # The replay anchor is derived from the ImmutableDB tip.
         anchor = read_mithril_anchor(db / "mithril_anchor.json")
@@ -235,64 +225,34 @@ async def test_boot_opens_the_mithril_db_in_place(
     assert total - imm_total < 64 * 1024, "the boot copied block data out of immutable/"
 
 
-async def test_nonce_bootstrap_failure_keeps_the_ledger_snapshot_seeding(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
+async def test_no_usable_ledger_snapshot_stops_the_boot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A nonce bootstrap that aborts (a header that does not decode raises
-    ``RuntimeError``) is logged, and the stake and delegation seeding from
-    ``ledger/`` still runs: the two have separate handlers.
+    """The fixture's ``ledger/8620`` has no ``meta`` or ``state``: no snapshot is
+    usable, and the boot stops with ``NoUsableLedgerSnapshot`` naming it
+    (Elder's option (a); Haskell would replay from genesis,
+    LedgerDB/API.hs:590-606). Nothing is seeded from ``ledger/`` and no
+    genesis nonce stands in for the snapshot's.
     """
-    db = mithril_like_db(tmp_path, (0, 1))
+    from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
+        read_cardano_protocol_params,
+    )
+    from vibe.cardano.consensus.ledger.header_replay import NoUsableLedgerSnapshot
+    from vibe.cardano.node.cardano_config import build_node_configuration
     from vibe.cardano.sync import mithril
 
+    db = mithril_like_db(tmp_path, (0, 1))
     calls: list[str] = []
-
-    def failing_nonce(*args, **kw):
-        calls.append("nonce")
-        raise RuntimeError("Nonce bootstrap aborted: header decode failed")
-
-    def stake(**kw):
-        calls.append("stake")
-        return {}, 0
-
-    def delegations(**kw):
-        calls.append("delegations")
-        return None
-
-    monkeypatch.setattr(mithril, "bootstrap_praos_nonce", failing_nonce)
-    monkeypatch.setattr(mithril, "bootstrap_stake_distribution", stake)
-    monkeypatch.setattr(mithril, "bootstrap_delegation_state", delegations)
-    with caplog.at_level(logging.ERROR, logger="vibe.cardano.node.run"):
-        comps = await _legacy_async_init(config_for(db))
-    try:
-        assert calls == ["nonce", "stake", "delegations"]
-        assert "Mithril nonce bootstrap failed" in caplog.text
-    finally:
-        comps["chain_db"].close()
-
-
-def test_nonce_bootstrap_over_stream_equals_the_old_bootstraps(tmp_path: Path, run) -> None:
-    db = mithril_like_db(tmp_path, run)
-    imm = _open_immutable_db(
-        db / "immutable", CHUNK_INFO, ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK, SPKP
+    monkeypatch.setattr(
+        mithril, "bootstrap_delegation_state", lambda **kw: calls.append("delegations")
     )
-    try:
-        # Chunks 30380-30382 hang off a chain the fixture does not hold; the
-        # removed bootstraps read only these chunks from the genesis state,
-        # and so does this one.
-        state = bootstrap_praos_nonce(
-            from_fixture_start(imm, run), PREVIEW_GENESIS_HASH, EPOCH_LENGTH, K, F
-        )
-    finally:
-        imm.close_db()
-    expected = RUNS[run]
-    assert state.epoch_nonce == PREVIEW_GENESIS_HASH
-    assert state.evolving_nonce.hex() == expected["evolving"]
-    assert state.candidate_nonce.hex() == expected["evolving"]
-    assert state.lab_nonce.hex() == expected["lab"]
-    assert state.last_epoch_block_nonce == b"\x00" * 32
-    assert state.current_epoch == expected["epoch"]
-    assert state.randomness_stabilisation_window == expected["window"]
+    params = read_cardano_protocol_params(
+        build_node_configuration(["run", "--config", str(PREVIEW_CONFIG)]).protocol_config
+    )
+    config = replace(config_for(db), cardano_protocol_params=params)
+    with pytest.raises(NoUsableLedgerSnapshot, match="8620: .*MetadataFileDoesNotExist"):
+        await _legacy_async_init(config)
+    assert calls == []
 
 
 def test_validate_all_chunks_keeps_every_block(tmp_path: Path) -> None:
@@ -315,7 +275,9 @@ CORRUPT_IN_CHUNK_0 = 7
 
 
 @pytest.mark.parametrize("unclean", [False, True], ids=["clean-stop", "unclean-stop"])
-async def test_boot_applies_the_immutable_validation_policy(tmp_path: Path, unclean: bool) -> None:
+async def test_boot_applies_the_immutable_validation_policy(
+    tmp_path: Path, unclean: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The policy the run shell picks reaches the ImmutableDB the boot opens.
 
     One KES-signature byte of block 7 of the older chunk 00000 is flipped;
@@ -332,6 +294,10 @@ async def test_boot_applies_the_immutable_validation_policy(tmp_path: Path, uncl
       ``cleanup`` removes its files and unfinalises chunk 00000
       (``validateAllChunks``, Validation.hs:188-265, 424-432). The tip is block 6.
     """
+    from vibe.cardano.sync import mithril
+
+    # The fixture chunks have no matching ledger snapshot (see the in-place test).
+    monkeypatch.setattr(mithril, "bootstrap_ext_ledger_state", lambda *a, **kw: None)
     db = mithril_like_db(tmp_path, (0, 1))
     imm_dir = db / "immutable"
     entries = entries_of(0)

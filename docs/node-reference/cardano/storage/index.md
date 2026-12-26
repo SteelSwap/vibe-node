@@ -1076,7 +1076,7 @@ states), so the boot checks it against the restored chain in `node/run.py`
 kept; if it is the predecessor of an earlier block of the restored chain (a kill between
 `put_block` and the cache write), the later blocks are applied to it with the VRF output from
 their stored headers; otherwise it is renamed to `praos_state.cache.json.stale` so the Mithril
-bootstrap rebuilds the nonce, or, on a database that is not Mithril-restored (no `ledger/`), kept with an error. The
+boot rebuilds the nonce from the ledger snapshot and the ImmutableDB headers after it, or, on a database that is not Mithril-restored (no `ledger/`), kept with an error. The
 ChainDB writes the cache to a temporary file and renames it into place.
 
 A database written before the cutover has one `<hash>.block` file per block in `volatile/`.
@@ -1118,11 +1118,11 @@ and index parsers, and `VIBE_MITHRIL_SNAPSHOT_PATH`) is deleted.
 | Chain tip when the VolatileDB has no chain | the ImmutableDB tip anchor (`getTipAnchor`, API.hs:612-615; ChainSel.hs:161-169) | `_restore_selected_chain` → `ChainDB.set_immutable_tip(slot, hash, block_no)` from `get_tip()` |
 | Copy blocks deeper than k | `copyToImmutableDB` → `appendBlock` (Impl.hs:498-623) | `ChainDB.advance_immutable` / `_maybe_advance_immutable` → `append_block` |
 | Look a block up | `getBlockComponent` by `RealPoint` (ChainDB/Impl/Query.hs) | `ChainDB.get_block(hash, slot=None)`: VolatileDB first, then the ImmutableDB by point |
-| Nonce bootstrap (legacy) | none: the nonces are in the LedgerDB's ledger states | `sync/mithril.py` `bootstrap_praos_nonce`, one `stream_all` pass (deleted by M7.3.14) |
+| Nonces at boot (legacy) | `LedgerDB.initialize`: the newest usable snapshot, then `replayStartingWith` over `streamAPI` (LedgerDB/API.hs:532-700) | `sync/mithril.py` `bootstrap_ext_ledger_state` → `consensus/ledger/header_replay.py`: 6.4b's `initialize`, header-only replay from the snapshot's `AnnTip` over `stream_after_point` (M7.3.14b; deleted by M7.6.9) |
 | Replay (legacy) | LedgerDB replay over `streamAPI` | `sync/replay.py` `_stream_raw_blocks_from`: `getBlockAtOrAfterPoint` + `stream` (deleted by M7.6.9) |
 
 A database is Mithril-restored when it has a `ledger/` directory (Args.hs:225); the node then
-runs the legacy nonce, stake, delegation and protocol-parameter bootstraps from it, and may set
+runs the legacy snapshot header-state, stake, delegation and protocol-parameter bootstraps from it, and may set
 aside a nonce cache that does not match the restored chain. The replay anchor
 `mithril_anchor.json` is the ImmutableDB tip of the first boot, written only if absent
 (`ensure_mithril_anchor`; `TODO(chaindb-ledgerdb: delete with replay.py)`).

@@ -107,6 +107,17 @@ def test_old_format_discarded():
             "v2 file should be discarded (returns None), not raise"
         )
 
+        # Every earlier computed format (v3, and v4 from the deleted
+        # full-chain nonce fold, M7.3.14b) is discarded too.
+        for old in range(3, PraosState.PERSIST_VERSION):
+            old_path = Path(tmp) / f"v{old}.json"
+            old_data = dict(v1_data)
+            old_data["version"] = old
+            old_data["source"] = "computed"
+            old_data["randomness_stabilisation_window"] = 129_600
+            old_path.write_text(json.dumps(old_data))
+            assert PraosState.load(old_path) is None, f"v{old} file should be discarded"
+
         # And an entirely missing version field.
         missing_path = Path(tmp) / "no_version.json"
         missing_data = dict(v1_data)

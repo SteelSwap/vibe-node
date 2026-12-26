@@ -1518,9 +1518,9 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Delta:** the chain order is the Haskell one (`compare_praos`, checked case by case against Haskell), and `consensus/shelley/block.py` builds the view from a typed `ShelleyHeader`. ChainDB does not hold typed headers yet (ChainSel's move to them is module 6.9), so its two tiebreak sites read the view through `consensus/shelley/select_view_bridge.py`: ChainDB asks the VolatileDB for `(,) <$> GetNestedCtxt <*> GetRawHeader`, takes the era from the nested context, decodes the raw header with the legacy `serialization.block.decode_block_header_raw` and reads the TPraos leader VRF from header field 6 itself (the legacy `vrf_output` is the nonce VRF before Babbage). A tip whose header does not decode (Byron, Dijkstra, malformed) gets no view, so an equal-height tie with it keeps the current chain. Between two Byron tips that is not Haskell's answer: Byron's own tiebreaker, `PBftTiebreakerView` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Protocol/PBFT.hs:136-167`), prefers a tip that is an EBB over a regular block with the same block number, so Haskell adopts an EBB that extends its chain and vibe does not. It stays with the Byron ledger and PBFT (module 4.27, DEFER-LOW); the old inline tiebreak did not have it either. The cross-era "later era" rule is implemented from the source; the Haskell vectors cover the per-era flavor (`era_flavors`) and single-era comparisons, not an HFC cross-era comparison. ChainDB's startup initial selection (`initial_chain_selection`) still picks among equal-length chains by `(block_number, slot)` and is not changed here.
 
-**Implications:** selection only, so no new rejection before checkpoint C2. The bridge goes when ChainSel moves to typed headers (decision of 2026-12-23: its deletion folds into modules 3.14 and 6.9), which should also take the initial selection through `prefer_candidate_select_view` and add an HFC cross-era vector.
+**Implications:** selection only, so no new rejection before checkpoint C2. The bridge goes when ChainSel moves to typed headers, which should also take the initial selection through `prefer_candidate_select_view` and add an HFC cross-era vector. The decision of 2026-12-23 folded its deletion into modules 3.14 and 6.9; M7.3.14b revises it to module 6.9 alone, since 3.14b changes the boot's nonce source and not ChainSel's header type, so the bridge's two call sites stay until ChainSel reads typed headers.
 
-**Status:** interim, until part 3.14b (no card yet; the work stays on VNODE-523) and module 6.9 (VNODE-566).
+**Status:** interim, until module 6.9 (VNODE-566).
 
 **Discovered during:** M7.3.5 (VNODE-554)
 
@@ -1654,11 +1654,51 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Delta:** `consensus.ledger.snapshot` reads the whole file from a `bytes` or `mmap` (the LedgerDB's reader maps the file; the large `NewEpochState` maps can stream into the `StateStore`), and takes no `CodecConfig`: no Shelley-based disk decoder reads it and Byron's ledger state is kept undecoded. The contract functions `extended.decode_disk_ext_ledger_state(codec_cfg, data)` and `encode_disk_ext_ledger_state(codec_cfg, st)` accept it and ignore it. The failures map onto Haskell's: `DecoderErrorDeserialiseFailure` with the empty label and the offset (`ReadFailed`), `DecoderErrorLeftover` (`TrailingBytes`), `UnknownSnapshotEncodingVersion` (`UnknownVersion`), `InvalidSnapshotStart` (a file that starts with neither envelope). The ledger lane's `shelley/snapshot_codec.py` (M7.4.19) still has its own `ExtLedgerState` strip that keeps the `AnnTip` and `PerasState` as opaque terms (the two `test_mithril_nes.py` divergences in `ledger-state.toml`); it becomes a consumer of this module in that lane.
 
-**Implications:** a byte-level match with Haskell on every Shelley-based golden and on a db-analyser 11.2.4 devnet snapshot. Nothing starts the node from it yet: that, and deleting the block-replay nonce bootstrap, is M7.3.14b.
+**Implications:** a byte-level match with Haskell on every Shelley-based golden and on a db-analyser 11.2.4 devnet snapshot. Since M7.3.14b the Mithril boot starts from it (see "a Mithril boot replays the snapshot's header state over the ImmutableDB headers only" below), reading the whole `state` file in memory as before.
 
-**Status:** open; closes with M7.3.14b (live use) and the ledger lane's switch of `snapshot_codec` to this module.
+**Status:** open; closes with the ledger lane's switch of `snapshot_codec` to this module (M7.4.19). The live use is M7.3.14b's.
 
 **Discovered during:** M7.3.14a (VNODE-681)
+
+---
+
+## Consensus — a Mithril boot replays the snapshot's header state over the ImmutableDB headers only, then holds its nonces in the legacy `PraosState`
+
+**Spec reference:** none (storage and start-up). Haskell: `initialize` and `replayStartingWith` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:532-700`), `reapplyBlockLedgerResult` (`.../Ouroboros/Consensus/Ledger/Extended.hs:386-400`), `tickHeaderState`/`revalidateHeader` (`.../HeaderValidation.hs:232-245, 544-560`), the hard fork `tick` (`.../HardFork/Combinator/Protocol.hs:198-240`), `tickChainDepState`/`reupdateChainDepState` (`ouroboros-consensus-protocol/.../Protocol/Praos.hs:442-468, 506-538`), `loadSnapshot` (`.../Storage/LedgerDB/V2/InMemory.hs:227-275`).
+
+**Era:** Conway (the replay); all (the snapshot choice)
+
+**Spec says:** nothing about start-up.
+
+**Haskell does:** loads the newest usable snapshot, ledger tables included, and reapplies every ImmutableDB block after its point, ledger rules and header together; the protocol's `EpochInfo` for each block comes from the ticked ledger state's transition info. The node then holds that `ExtLedgerState`, whose `headerStateChainDep` is the `PraosState` its ChainDB and forge read.
+
+**Delta:** until the ChainDB cutover (M7.6.9) the legacy boot (`node.run._legacy_async_init`) keeps its legacy ChainDB, so `consensus/ledger/header_replay.py` gives it only the header half. It uses 6.4b's `initialize` for the snapshot choice. Its `loadSnapshot` steps check the `tables` CRC but do not decode the tables, and it deletes no snapshot, since the legacy stake and delegation readers still read `ledger/`. Then it reapplies the headers through the ported hard fork `tick`/`reupdate`, with the snapshot's era telescope, its transition, and the ledger tip moved to each replayed block. That is what a block reapply would give unless a transition to the next era became known inside the suffix (a ledger rule); a header of another era fails closed. The ledger state itself stays the snapshot's. The result is converted to the legacy `consensus.praos_state.PraosState` (nonces only; `NeutralNonce` as 32 zero bytes; the previous epoch nonce, last slot and OCert counters dropped). Its `current_epoch` is `last_slot // epoch_length`, and the legacy `LedgerSeq.extend` keeps ticking by that arithmetic. On preprod, where Byron's epochs differ, the converted epoch and every later legacy epoch boundary are wrong (BHFC-3): only the pre-conversion state matches Haskell there until M7.3.17b / M7.6.9. Preview and the devnets have no Byron blocks, so the arithmetic agrees.
+
+**Implications:** on preview and the devnets the live nonces at boot are Haskell's (checked byte for byte against db-analyser snapshots). On preprod the forge's and header check's epoch nonce can be wrong after a boot until M7.3.17b / M7.6.9. A cache file written by the live ChainDB still pre-empts the snapshot on later boots (`PERSIST_VERSION` 5 discards the caches of the deleted fold).
+
+**Status:** interim; deleted by M7.6.9 (VNODE-566) with `_legacy_async_init` (C2 manifest entry).
+
+**Discovered during:** M7.3.14b (VNODE-523)
+
+---
+
+## Consensus — with no usable ledger snapshot, a Mithril boot stops instead of replaying from genesis
+
+**Spec reference:** none. Haskell: `tryNewestFirst acc []` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:590-606`): `initFromGenesis`, then `replayStartingWith` from `Origin`.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** when every snapshot in `ledger/` is too recent, unreadable or of another encoding version (a v2 snapshot under 11.2.4 is `ReadSnapshotFailed`), starts from the genesis ledger state and replays the whole ImmutableDB, Byron included.
+
+**Delta:** vibe-node cannot replay Byron or the TPraos eras (DEFER-LOW, M7.4.27 / M7.3.18), so the Mithril boot raises `NoUsableLedgerSnapshot`. The message names each skipped snapshot and its failure, a v2 snapshot as `UnknownSnapshotEncodingVersion`, and the node exits. It no longer falls back to the genesis nonce, which was wrong for any restored chain. This is option (a) of a decision pending with Elder. `node.run.EXIT_ON_NO_USABLE_LEDGER_SNAPSHOT = False` is option (b): start with no ledger view (no forging) and the genesis nonce seed, which validates no header of the restored chain.
+
+**Implications:** a node pointed at a database whose snapshots Haskell would skip does not start, where Haskell would start after a full replay. No wrong nonce reaches the forge or the header checks.
+
+**Status:** open until vibe-node replays from genesis (Byron, TPraos) or Elder picks (b).
+
+**Discovered during:** M7.3.14b (VNODE-523)
 
 ---
 

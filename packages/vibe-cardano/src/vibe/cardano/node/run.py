@@ -53,7 +53,6 @@ from vibe.cardano.consensus.slot_arithmetic import (
     wall_clock_to_slot,
 )
 from vibe.cardano.storage.fs.api import MountPoint
-from vibe.cardano.storage.immutable_db.api import UnexpectedFailure
 from vibe.cardano.storage.immutable_db.types import ValidationPolicy
 from vibe.cardano.storage.volatile_db.types import BlockValidationPolicy
 from vibe.core.resource_registry import ResourceRegistry, with_registry
@@ -142,10 +141,10 @@ def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbA
       (M7.2.7, opened in place on ``<db>/immutable``, a Mithril download
       included; there is no import step) and the VolatileDB (M7.2.6) are
       already the Haskell-format ports;
-    * the Praos nonce cache and the Mithril nonce bootstrap and volatile
-      replay: the ChainDB/LedgerDB system (M7.3.14 the nonce bootstrap,
-      M7.6.9 the rest). The env-gated legacy nonce oracle branch is gone
-      (RUN-14, M7.8.18a);
+    * the Praos nonce cache, the Mithril boot's snapshot ``HeaderState`` and
+      its header replay (M7.3.14b, ``consensus.ledger.header_replay``) and the
+      volatile replay: the ChainDB/LedgerDB system (M7.6.9). The env-gated
+      legacy nonce oracle branch is gone (RUN-14, M7.8.18a);
     * the Arrow ledger snapshot restore, the Mithril stake, delegation and
       protocol-parameter seeding and the ``replay_cred_stakes`` pass: the
       LedgerDB and ledger systems (M7.6.x, M7.3.16);
@@ -420,6 +419,15 @@ async def _restore_selected_chain(chain_db: Any, immutable_db: Any) -> int:
 #: cache does not belong to the restored chain.
 STALE_PRAOS_CACHE_SUFFIX = ".stale"
 
+#: What the Mithril boot does when no ledger snapshot in ``ledger/`` is usable
+#: (``NoUsableLedgerSnapshot``; Haskell would replay from genesis,
+#: LedgerDB/API.hs:590-606, which vibe-node cannot). ``True`` is option (a):
+#: the node exits naming every snapshot and why. ``False`` is option (b): it
+#: starts with no ledger view (it forges nothing) and the legacy genesis nonce
+#: seed, which validates no header of the restored chain. Elder's decision is
+#: pending (M7.3.14b, docs/development/milestones.md). Interim: M7.6.9 deletes it.
+EXIT_ON_NO_USABLE_LEDGER_SNAPSHOT = True
+
 
 async def _reconcile_praos_cache(
     chain_db: Any,
@@ -449,9 +457,10 @@ async def _reconcile_praos_cache(
     * Otherwise (the cache is ahead of the ImmutableDB tip on a pre-cutover
       database whose volatile blocks the VolatileDB ignores, or on a fork the
       restart did not select): with ``can_rebuild`` (the database is
-      Mithril-restored, so the boot rebuilds the nonce from the ImmutableDB) it is
-      renamed to ``<name>.stale``; without, it is kept and an error is
-      logged, as no other source exists.
+      Mithril-restored, so the boot rebuilds the nonce from its ledger
+      snapshot and the ImmutableDB headers after it) it is renamed to
+      ``<name>.stale``; without, it is kept and an error is logged, as no
+      other source exists.
 
     ``lab_nonce`` identifies a block by its predecessor, so a cache written
     at a sibling of a block on the restored chain is taken for that block.
@@ -548,7 +557,8 @@ async def _reconcile_praos_cache(
         cache_path.replace(stale)
         logger.warning(
             "%s does not match the restored chain (tip %s); moved it to %s so "
-            "the nonce is rebuilt from the ImmutableDB",
+            "the nonce is rebuilt from the ledger snapshot and the ImmutableDB "
+            "blocks after it",
             cache_path.name,
             chain[-1][1].hex()[:16] if chain else "none",
             stale.name,
@@ -573,7 +583,7 @@ def _is_mithril_restored_db(db_path: Path) -> bool:
     ``ledger/`` does not count.
 
     TODO(chaindb-ledgerdb: delete with the legacy bootstraps): once the
-    LedgerDB writes its own snapshots to ``<db>/ledger/`` (S6, M7.3.14 /
+    LedgerDB writes its own snapshots to ``<db>/ledger/`` (S6, M7.6.9 /
     M7.4.26), a database synced from genesis passes this test too; the
     bootstraps it gates are deleted then, and this function with them.
     """
@@ -672,38 +682,46 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
         can_rebuild=mithril_db,
     )
 
-    # Mithril-restored database: the nonce bootstrap over the ImmutableDB and
-    # the stake, delegation and protocol-parameter seeding from its ledger/
-    # snapshot, on every startup so the forge loop has them after restarts.
+    # Mithril-restored database (M7.3.14b): the newest usable ledger snapshot,
+    # with the ImmutableDB headers after it re-applied to its HeaderState (the
+    # Praos nonces), and its ExtLedgerState for the ledger view (M7.3.11b);
+    # then the stake, delegation and protocol-parameter seeding from ledger/.
+    # On every startup, so the forge loop has them after restarts.
     _mithril_praos_state = None
     _mithril_protocol_params = None
     _mithril_ext_ledger_state: Any = None
     _mithril_delegations = None
     if mithril_db:
-        # The nonce bootstrap has its own handler: its failure (a header that
-        # does not decode raises RuntimeError) must not also drop the stake,
-        # delegation and protocol-parameter seeding below.
-        try:
-            from vibe.cardano.sync.mithril import bootstrap_praos_nonce
+        from vibe.cardano.consensus.ledger.header_replay import (
+            NoUsableLedgerSnapshot,
+            legacy_praos_state_of,
+        )
+        from vibe.cardano.sync.mithril import bootstrap_ext_ledger_state
 
-            # genesisHashToPraosNonce (Protocol/Shelley.hs:99-100). One stream
-            # of every ImmutableDB header (M7.3.14 deletes the bootstrap).
-            _mithril_praos_state = bootstrap_praos_nonce(
-                immutable_db=immutable_db,
-                genesis_hash=config.shelley_genesis_hash,
+        _snapshot_boot = None
+        try:
+            _snapshot_boot = bootstrap_ext_ledger_state(
+                db_path, immutable_db, config.cardano_protocol_params
+            )
+        except NoUsableLedgerSnapshot as exc:
+            if EXIT_ON_NO_USABLE_LEDGER_SNAPSHOT:
+                chain_db.close()
+                raise
+            logger.error("Starting without a ledger view or snapshot nonces: %s", exc)
+        except BaseException:
+            # Fail closed: the snapshot's point is not in the ImmutableDB
+            # (replayStartingWith, LedgerDB/API.hs:687-692), a non-Conway header
+            # after it, or an ImmutableDB failure (ChainDB rethrows those).
+            chain_db.close()
+            raise
+        if _snapshot_boot is not None:
+            _mithril_ext_ledger_state = _snapshot_boot.ext_ledger_state
+            _mithril_praos_state = legacy_praos_state_of(
+                _snapshot_boot.header_state,
                 epoch_length=config.epoch_length,
                 security_param=config.security_param,
                 active_slot_coeff=config.active_slot_coeff,
-            )
-        except UnexpectedFailure:
-            # The ImmutableDB closes itself on an unexpected failure
-            # (withOpenState, ImmutableDB/Impl/State.hs:228-280): the node
-            # cannot go on with it, as ChainDB rethrows it in Haskell.
-            raise
-        except Exception as exc:
-            logger.error(
-                "Mithril nonce bootstrap failed, continuing without the Mithril nonce state: %s",
-                exc,
+                randomness_stabilisation_window=_snapshot_boot.randomness_stabilisation_window,
             )
 
         try:
@@ -715,14 +733,8 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
                     genesis_params=config.protocol_params,
                 )
 
-            from vibe.cardano.sync.mithril import (
-                bootstrap_delegation_state,
-                bootstrap_ext_ledger_state,
-            )
+            from vibe.cardano.sync.mithril import bootstrap_delegation_state
 
-            # The snapshot's typed ExtLedgerState (3.14a's decoder): the source of
-            # the ledger view (M7.3.11b), in place of the raw nesPd read.
-            _mithril_ext_ledger_state = bootstrap_ext_ledger_state(db_path)
             _mithril_delegations = bootstrap_delegation_state(
                 snapshot_dir=db_path,
             )
@@ -770,15 +782,16 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
     # snapshot or genesis, then an ImmutableDB replay (ouroboros-consensus
     # Storage/LedgerDB/API.hs:532-653 at 88ae3dbc). checkIsLeader takes
     # eta0 from praosStateEpochNonce of that state (Protocol/Praos.hs:426).
-    # The computed cache and the Mithril bootstrap below are vibe's own
-    # derivations of that state; M7.6.9 replaces them with the LedgerDB.
+    # The computed cache below is vibe's own; the Mithril boot above reads the
+    # snapshot's HeaderState and replays the ImmutableDB headers after it
+    # (M7.3.14b). M7.6.9 replaces both with the LedgerDB.
     from vibe.cardano.consensus.praos_state import PraosState
 
     # Try to restore the deterministic cache (praos_state.cache.json). This is
     # written by ChainDB after every block — a node that was cleanly running
     # B-2 code before a restart can short-circuit the ImmutableDB replay by
     # picking up where it left off. If the file is missing or older than the
-    # current PERSIST_VERSION, fall through to the Mithril bootstrap.
+    # current PERSIST_VERSION, fall through to the ledger-snapshot state.
     _cache_path = db_path / PraosState.PERSIST_FILENAME
     if _cache_path.exists():
         try:
@@ -787,7 +800,7 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
                 # Older version — discard and re-bootstrap.
                 logger.warning(
                     "Discarding stale %s (older PERSIST_VERSION); will "
-                    "re-bootstrap from ImmutableDB",
+                    "re-bootstrap from the ledger snapshot",
                     PraosState.PERSIST_FILENAME,
                 )
                 try:
@@ -817,7 +830,7 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
                         "Discarding stale %s: cache epoch=%d is more than "
                         "1 epoch behind ImmutableDB tip epoch=%d "
                         "(immutable_tip_slot=%d, epoch_length=%d); will "
-                        "re-bootstrap from ImmutableDB",
+                        "re-bootstrap from the ledger snapshot",
                         PraosState.PERSIST_FILENAME,
                         _cached_praos.current_epoch,
                         _tip_epoch_ref,
@@ -843,11 +856,11 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
                         _cached_praos.current_epoch,
                         _cached_praos.randomness_stabilisation_window,
                     )
-                    _mithril_praos_state = None  # skip Mithril bootstrap
+                    _mithril_praos_state = None  # the cache wins over the snapshot state
         except ValueError as exc:
             # Structural corruption — discard and re-bootstrap.
             logger.warning(
-                "Discarding corrupt %s (%s); will re-bootstrap from ImmutableDB",
+                "Discarding corrupt %s (%s); will re-bootstrap from the ledger snapshot",
                 PraosState.PERSIST_FILENAME,
                 exc,
             )
@@ -858,7 +871,7 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
         except Exception as exc:
             logger.warning("Failed to restore praos state: %s", exc)
 
-    # If Mithril nonce bootstrap ran (and no saved state), install the evolved state.
+    # The ledger snapshot's nonces at the ImmutableDB tip (and no saved state): install them.
     if _mithril_praos_state is not None:
         chain_db._ledger_seq._anchor_state = _mithril_praos_state
         chain_db._ledger_seq._checkpoints.clear()
@@ -867,8 +880,8 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
         chain_db.praos_state_tvar._write(_mithril_praos_state)
         chain_db.praos_nonce_tvar._write(_mithril_praos_state.epoch_nonce)
         logger.info(
-            "Praos nonce recomputed: epoch_nonce=%s "
-            "(bootstrapped from Mithril, epoch=%d, window=%s)",
+            "Praos nonce from the ledger snapshot: epoch_nonce=%s "
+            "(header state replayed to the ImmutableDB tip, epoch=%d, window=%s)",
             _mithril_praos_state.epoch_nonce.hex(),
             _mithril_praos_state.current_epoch,
             _mithril_praos_state.randomness_stabilisation_window,
@@ -1021,6 +1034,20 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
     _final_params = (
         _mithril_protocol_params if _mithril_protocol_params else config.protocol_params
     )
+    if _final_params and _mithril_ext_ledger_state is not None:
+        # LIVE-8: the protocol version is the ledger's, ``cppProtocolVersion`` of
+        # ``getPParams`` of the snapshot's NewEpochState (cardano-ledger
+        # Conway/PParams.hs:670; Shelley/Ledger/Query.hs:370-371), not the
+        # positional parse's or the genesis'.
+        from vibe.cardano.consensus.shelley.ledger import get_pparams
+
+        _pv = get_pparams(
+            _mithril_ext_ledger_state.ledger_state.current.current_state.shelley_ledger_state
+        ).cpp_protocol_version
+        _final_params = {
+            **_final_params,
+            "protocolVersion": {"major": _pv.major, "minor": _pv.minor},
+        }
     if _final_params:
         node_kernel.init_protocol_params(_final_params)
         logger.info(

@@ -20,12 +20,13 @@ docker compose -f infra/preview-sync/docker-compose.preview-sync.yml \
 | Script | What it checks |
 |---|---|
 | `diagnose_live.py` | Dumps the persisted praos cache and its freeze-boundary slot, to see whether `candidate_nonce` stopped tracking `evolving_nonce`. |
-| `diagnose_freeze.py` | Replays `reupdate_praos_state` on the cached state across the stability-window boundary to test the freeze rule in isolation. |
 
 `diagnose_inspect_tvar.py`, `diagnose_praos_divergence.py` and
 `simulate_praos.py` were deleted at M7.2.7b: they could only read the
 pre-M7.2.7 vibe-node block store, which the node no longer has (the git
-history keeps them).
+history keeps them). `diagnose_freeze.py` was deleted at M7.3.14b with the
+full-chain nonce fold it probed: a Mithril boot now starts from the ledger
+snapshot's header state.
 
 ## Known caveats
 

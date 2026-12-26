@@ -50,6 +50,7 @@ from vibe.cardano.consensus.protocol.praos import PraosLedgerView
 from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.forge_loop import leader_sigma
 from vibe.cardano.node.kernel import NodeKernel, NoHeldLedgerView
+from vibe.cardano.storage.immutable_db.api import Tip
 from vibe.tools.oracle.ledger_view_forecast_vectors import OUT, VECTORS
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
@@ -209,6 +210,20 @@ def test_kernel_interim_past_max_for(row: dict[str, Any]) -> None:
                 kernel.ledger_view(slot)
 
 
+class _TipOnlyImmutableDB:
+    """An ImmutableDB whose tip is ``tip`` and that holds nothing after it.
+
+    ``stream_after_point`` from the tip itself is an exhausted iterator
+    (ImmutableDB/API.hs:538-576), so the boot's replay re-applies no header.
+    """
+
+    def __init__(self, tip: Tip) -> None:
+        self._tip = tip
+
+    def get_tip(self) -> Tip:
+        return self._tip
+
+
 @pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")
 def test_mithril_boot_reads_the_highest_numbered_ledger_snapshot(
     row: dict[str, Any], tmp_path: Path
@@ -218,21 +233,28 @@ def test_mithril_boot_reads_the_highest_numbered_ledger_snapshot(
     Haskell's view at the tip.
 
     Mutation check: ``999_decoy`` sorts after ``1349_db-analyser`` as a string, and
-    its ``state`` does not decode, so a lexicographic choice fails.
+    its ``state`` does not decode, so a lexicographic choice fails. Since M7.3.14b
+    the boot is ``tryNewestFirst`` (it skips an unusable snapshot and tries the
+    next), so the decoy also gets a ``meta`` and the test checks that the
+    numerically newest snapshot loaded with nothing skipped before it.
     """
     from vibe.cardano.sync.mithril import bootstrap_ext_ledger_state
 
     src = VECTORS / row["snapshot"]
     ledger = tmp_path / "ledger"
-    (ledger / src.name).mkdir(parents=True)
-    shutil.copy(src / "state", ledger / src.name / "state")
+    shutil.copytree(src, ledger / src.name)
     (ledger / "999_decoy").mkdir()
     (ledger / "999_decoy" / "state").write_bytes(b"\x00")
-    ext = bootstrap_ext_ledger_state(tmp_path)
-    assert ext is not None
-    kernel = NodeKernel(chain_db=None)
+    shutil.copy(src / "meta", ledger / "999_decoy" / "meta")
     path = VECTORS / row["env"] / "env/configuration.yaml"
     npc = build_node_configuration(["run", "--config", str(path)]).protocol_config
-    kernel.set_ext_ledger_state(cardano_ledger_config(read_cardano_protocol_params(npc)), ext)
-    tip = next(v for v in row["views"] if v["slot"] == row["forecast_at"])
-    _same_view(kernel.ledger_view(tip["slot"]), tip)
+    params = read_cardano_protocol_params(npc)
+    ann = decode_ext_ledger_state((src / "state").read_bytes()).header_state.header_state_tip
+    tip = Tip(ann.ann_tip_slot_no, False, ann.ann_tip_block_no, ann.ann_tip_info.tip_info)
+    boot = bootstrap_ext_ledger_state(tmp_path, _TipOnlyImmutableDB(tip), params)
+    assert boot.snapshot.ds_number == int(src.name.split("_")[0])
+    assert boot.skipped == () and boot.replayed == 0
+    kernel = NodeKernel(chain_db=None)
+    kernel.set_ext_ledger_state(cardano_ledger_config(params), boot.ext_ledger_state)
+    tip_view = next(v for v in row["views"] if v["slot"] == row["forecast_at"])
+    _same_view(kernel.ledger_view(tip_view["slot"]), tip_view)

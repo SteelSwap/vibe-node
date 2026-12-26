@@ -152,7 +152,12 @@ class PraosState:
     #       ``vrf_nonce_value``. (A short-lived uniform-hash variant gave the
     #       wrong epoch-1254 nonce 2f59829e…; the era-aware path reproduces
     #       Koios' 25f66abf….) Any v3 cache must be discarded on first boot.
-    PERSIST_VERSION = 4
+    #   5 — Invalidates every v4 cache (M7.3.14b). v4 caches descend from the
+    #       full-chain nonce fold (deleted), which ticked once per
+    #       intermediate epoch where Haskell rotates once per ``isNewEpoch``
+    #       (CPH-10). A Mithril boot now starts from the ledger snapshot's
+    #       HeaderState replayed over the ImmutableDB headers after it.
+    PERSIST_VERSION = 5
 
     # B-2 Step 4: persisted cache filename. vibe computes this file itself;
     # Haskell keeps the PraosState inside the LedgerDB's ExtLedgerState
