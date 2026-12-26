@@ -88,7 +88,7 @@ def _replay(
     sink: LibraryExtLedgerSink, chain: list[ChainBlock], listed: dict[str, Any], mode: str
 ) -> dict[int, LedgerSinkState]:
     """The vibe state after every block, from the first snapshot (block 0), in ``mode``."""
-    state = sink.load(CHAIN / "snapshot" / listed["snapshots"][0]["snapshot"])
+    state = sink.load_state(CHAIN / "snapshot" / listed["snapshots"][0]["snapshot"])
     out = {0: state}
     for b in chain[1:]:
         v = sink.apply(state, b.raw, mode)  # type: ignore[arg-type]

@@ -655,7 +655,7 @@ def chain_scenario(
 class VibeLedgerSink(Protocol):
     """vibe's ledger-level block application: ``tickThenApply`` on an ``ExtLedgerState``."""
 
-    def load(self, snapshot: Path) -> Any:
+    def load_state(self, snapshot: Path) -> Any:
         """Read a V2 ledger snapshot directory; returns vibe's state (what ``apply`` takes)."""
         ...
 
@@ -747,11 +747,6 @@ class LedgerSinkState:
 
     ext: Any
     utxo: Mapping[Any, Any]
-
-    @property
-    def ledger_state(self) -> Any:
-        """``ledgerState`` of the ``ExtLedgerState`` (the hard fork ledger state, no tables)."""
-        return self.ext.ledger_state
 
 
 def decode_hard_fork_block(raw: bytes) -> Any:
@@ -904,9 +899,9 @@ class LibraryExtLedgerSink:
     """:class:`VibeLedgerSink` over vibe's LedgerDB ``ApplyBlock`` dictionary.
 
     The configuration is ``protocol_info_cardano`` of the node configuration's
-    genesis files (``vibe.cardano.consensus.hardfork.cardano``); a snapshot is
-    ``decode_ext_ledger_state`` of its ``state`` file and
-    ``decode_snapshot_tables`` of its ``tables`` file; a block is
+    genesis files (``vibe.cardano.consensus.hardfork.cardano``); a snapshot
+    (:meth:`load_state`) is ``decode_ext_ledger_state`` of its ``state`` file
+    and ``decode_snapshot_tables`` of its ``tables`` file; a block is
     :func:`decode_hard_fork_block` of its disk bytes. The application is
     :class:`~vibe.cardano.storage.ledger_db.ext_ledger.ExtLedgerApplyBlock`, the
     entry point ChainSel's ``validateFork`` and the LedgerDB's replay call through
@@ -947,14 +942,19 @@ class LibraryExtLedgerSink:
             self._applier = ExtLedgerApplyBlock(self._cfg)
         return self._cfg
 
-    def load(self, snapshot: Path) -> LedgerSinkState:
-        """The ``state`` and ``tables`` files of a V2 snapshot directory."""
+    def load(self, snapshot: Path) -> Any:
+        """``decode_ext_ledger_state`` of a snapshot's ``state`` file: the ``ExtLedgerState``, no tables."""
         from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
+
+        self._ext_cfg()
+        return decode_ext_ledger_state((snapshot / "state").read_bytes())
+
+    def load_state(self, snapshot: Path) -> LedgerSinkState:
+        """The ``state`` and ``tables`` files of a V2 snapshot directory: what :meth:`apply` takes."""
         from vibe.cardano.consensus.ledger.tables import iter_tables
         from vibe.cardano.consensus.shelley.snapshot_codec import decode_snapshot_tables
 
-        self._ext_cfg()
-        ext = decode_ext_ledger_state((snapshot / "state").read_bytes())
+        ext = self.load(snapshot)
         tables = decode_snapshot_tables(ext.ledger_state, (snapshot / "tables").read_bytes())
         return LedgerSinkState(ext, dict(iter_tables(tables)))
 
@@ -973,6 +973,10 @@ class LibraryExtLedgerSink:
         from vibe.cardano.consensus.ledger.extended import ComputeLedgerEvents, ExtValidationError
         from vibe.cardano.storage.ledger_db.diff import apply_diff
 
+        if not isinstance(state, LedgerSinkState):
+            raise TypeError(
+                "apply takes a LedgerSinkState (load_state), not a bare ExtLedgerState"
+            )
         self._ext_cfg()
         ab = self._applier
         blk = decode_hard_fork_block(block)

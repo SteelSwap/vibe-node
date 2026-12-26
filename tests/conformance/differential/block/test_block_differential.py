@@ -291,7 +291,7 @@ def test_ledger_sink_verdicts(
     """
     listed = json.loads((CHAIN / "chain.json").read_text())
     sink = LibraryExtLedgerSink(CHAIN / "env/configuration.yaml")
-    state = sink.load(CHAIN / "snapshot" / listed["snapshots"][0]["snapshot"])
+    state = sink.load_state(CHAIN / "snapshot" / listed["snapshots"][0]["snapshot"])
     mine = {c.parent: [] for c in cases}
     for c in cases:
         if _kind(c) == kind:
