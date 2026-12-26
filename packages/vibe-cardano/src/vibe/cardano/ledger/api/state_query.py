@@ -401,24 +401,24 @@ def query_drep_state(nes: NewEpochState, creds: Set[Credential]) -> Mapping[Cred
 
 def _drep_to_cred(drep: DRep) -> Credential | None:
     """``dRepToCred`` (DRep.hs:74-78): the credential of a ``DRepCredential``, else ``Nothing``."""
-    from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
+    from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
     from vibe.cardano.ledger.eras.conway.tx_cert import DRepKeyHash, DRepScriptHash
 
     if isinstance(drep, DRepKeyHash):
-        return KeyHashObj(drep.key_hash)
+        return key_hash_obj(drep.key_hash)
     if isinstance(drep, DRepScriptHash):
-        return ScriptHashObj(drep.script_hash)
+        return script_hash_obj(drep.script_hash)
     return None
 
 
 def _cred_to_drep(cred: Credential) -> DRep:
     """``credToDRep`` (DRep.hs:80-82)."""
-    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.core.credential import credential_hash, is_key_hash_obj
     from vibe.cardano.ledger.eras.conway.tx_cert import DRepKeyHash, DRepScriptHash
 
-    if isinstance(cred, KeyHashObj):
-        return DRepKeyHash(cred.key_hash)
-    return DRepScriptHash(cred.script_hash)
+    if is_key_hash_obj(cred):
+        return DRepKeyHash(credential_hash(cred))
+    return DRepScriptHash(credential_hash(cred))
 
 
 def query_drep_delegations(nes: NewEpochState, dreps: Set[DRep]) -> Mapping[DRep, Set[Credential]]:

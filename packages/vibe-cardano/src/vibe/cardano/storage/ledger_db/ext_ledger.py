@@ -70,7 +70,7 @@ from vibe.cardano.consensus.ledger.extended import (
     ExtLedgerState,
     ExtValidationError,
 )
-from vibe.cardano.ledger.core.tx_in import TxIn
+from vibe.cardano.core_types import TxIn
 from vibe.cardano.network.block import ORIGIN, Point, PointOrOrigin
 from vibe.cardano.storage.ledger_db.api import Diff
 from vibe.cardano.storage.ledger_db.diff import apply_diff_for_keys, diff, diff_append

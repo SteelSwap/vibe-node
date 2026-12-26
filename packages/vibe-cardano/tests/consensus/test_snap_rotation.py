@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 import pytest
 
 from vibe.cardano.consensus.epoch_boundary import StakeSnapshot
 from vibe.cardano.consensus.snap import (
-    PoolInfo,
     SnapShots,
-    build_pool_info_map,
+    mark_pool_distr,
     rotate_snapshots,
     take_mark_snapshot,
 )
@@ -125,99 +126,118 @@ def test_rotate_snapshots_is_two_epoch_lag() -> None:
     assert ring.mark is snap_c and ring.set is snap_b and ring.go is snap_a
 
 
-def test_build_pool_info_map_emits_vrf_vk_from_pool_params() -> None:
+def test_mark_pool_distr_is_exact_with_vrf_hashes() -> None:
+    """calculatePoolDistr: exact ratios over the total active stake, the VRF key hash."""
+    pid_a, pid_b = b"\x01" * 28, b"\x02" * 28
+    cred_a, cred_b, cred_c = b"\xaa" * 28, b"\xbb" * 28, b"\xcc" * 28
+    state = _mk_state(
+        delegations={cred_a: pid_a, cred_b: pid_a, cred_c: pid_b},
+        pools={
+            pid_a: _FakePoolParams(pid_a, b"\x99" * 32),
+            pid_b: _FakePoolParams(pid_b, b"\x88" * 32),
+        },
+    )
+    pd = mark_pool_distr({cred_a: 1, cred_b: 1, cred_c: 1}, state)
+    assert pd.pd_total_active_stake.un_non_zero.un_coin == 3
+    a, b = pd.un_pool_distr[pid_a], pd.un_pool_distr[pid_b]
+    assert (a.individual_pool_stake, b.individual_pool_stake) == (Fraction(2, 3), Fraction(1, 3))
+    assert isinstance(a.individual_pool_stake, Fraction)
+    assert a.individual_total_pool_stake.un_compact_coin == 2
+    assert (a.individual_pool_stake_vrf, b.individual_pool_stake_vrf) == (
+        b"\x99" * 32,
+        b"\x88" * 32,
+    )
+
+
+def test_mark_pool_distr_total_is_active_stake_only() -> None:
+    """sumAllActiveStake: a registered credential delegating nowhere is not in the total.
+
+    Mutation check: the legacy ring's total (every registered credential) would
+    give the pool 1/2, not 1.
+    """
     pid = b"\x01" * 28
-    vrf = b"\x99" * 32
-    cold = b"\xcc" * 28
-    snap = StakeSnapshot(pool_stakes={pid: 100}, total_stake=100, pool_params={})
-    pool_params = {pid: _FakePoolParams(cold, vrf)}
-    out = build_pool_info_map(snap, pool_params, {pid: 7})
-    assert pid in out
-    info = out[pid]
-    assert isinstance(info, PoolInfo)
-    assert info.vrf_vk == vrf
-    assert info.cold_vk == cold
-    assert info.ocert_issue_number == 7
-    assert info.relative_stake == 1.0
+    cred_a, cred_idle = b"\xaa" * 28, b"\xbb" * 28
+    state = _mk_state(delegations={cred_a: pid}, pools={pid: _FakePoolParams(pid, b"\x99" * 32)})
+    state.rewards[cred_idle] = 0  # registered, delegates nowhere
+    stakes = {cred_a: 100, cred_idle: 100}
+    assert take_mark_snapshot(stakes, state).total_stake == 200
+    assert mark_pool_distr(stakes, state).un_pool_distr[pid].individual_pool_stake == 1
 
 
-def test_build_pool_info_map_includes_zero_stake_pools() -> None:
-    pid_a = b"\x01" * 28
-    pid_b = b"\x02" * 28
-    snap = StakeSnapshot(pool_stakes={pid_a: 100}, total_stake=100, pool_params={})
-    pool_params = {
-        pid_a: _FakePoolParams(pid_a, b"\x99" * 32),
-        pid_b: _FakePoolParams(pid_b, b"\x88" * 32),
-    }
-    out = build_pool_info_map(snap, pool_params, {})
-    assert pid_b in out and out[pid_b].relative_stake == 0.0
+def test_mark_pool_distr_keeps_pools_with_a_delegator_only() -> None:
+    """Pools with a delegator stay, even with zero stake; no active stake totals 1.
+
+    ``calculatePoolDistr`` keeps ``spssNumDelegators > 0``; ``sumAllActiveStake``
+    is 1 when nothing is active.
+    """
+    pid_a, pid_b = b"\x01" * 28, b"\x02" * 28
+    cred = b"\xaa" * 28
+    state = _mk_state(
+        delegations={cred: pid_a},
+        pools={
+            pid_a: _FakePoolParams(pid_a, b"\x99" * 32),
+            pid_b: _FakePoolParams(pid_b, b"\x88" * 32),
+        },
+    )
+    pd = mark_pool_distr({}, state)
+    assert set(pd.un_pool_distr) == {pid_a}
+    assert pd.un_pool_distr[pid_a].individual_pool_stake == 0
+    assert pd.pd_total_active_stake.un_non_zero.un_coin == 1
 
 
-def test_published_tvar_is_set_not_mark() -> None:
-    """forge_loop must read the SET (2-epoch lagged), not MARK."""
-    pid = b"\x01" * 28
-    mark = StakeSnapshot(pool_stakes={pid: 10}, total_stake=10, pool_params={})
-    set_ = StakeSnapshot(pool_stakes={pid: 20}, total_stake=20, pool_params={})
-    go = StakeSnapshot(pool_stakes={pid: 30}, total_stake=30, pool_params={})
-    ring = SnapShots(mark=mark, set=set_, go=go)
-    # The doctrine: published map is built from ring.set.
-    pool_params = {pid: _FakePoolParams(pid, b"\x99" * 32)}
-    out = build_pool_info_map(ring.set, pool_params, {})
-    assert out[pid].relative_stake == 1.0  # 20/20
-    # Sanity: if we used 'mark' we'd still get 1.0 (10/10), so
-    # construct a more discriminating case.
-    mark2 = StakeSnapshot(pool_stakes={pid: 25}, total_stake=100, pool_params={})
-    set2 = StakeSnapshot(pool_stakes={pid: 75}, total_stake=100, pool_params={})
-    ring2 = SnapShots(mark=mark2, set=set2, go=go)
-    out2 = build_pool_info_map(ring2.set, pool_params, {})
-    assert abs(out2[pid].relative_stake - 0.75) < 1e-9
+def test_mark_pool_distr_skips_unregistered_creds_and_pools() -> None:
+    pid, pid_missing = b"\x01" * 28, b"\x02" * 28
+    cred_a, cred_unreg, cred_lost = b"\xaa" * 28, b"\xbb" * 28, b"\xcc" * 28
+    state = _mk_state(
+        delegations={cred_a: pid, cred_unreg: pid, cred_lost: pid_missing},
+        pools={pid: _FakePoolParams(pid, b"\x99" * 32)},
+        rewards={cred_a: 0, cred_lost: 0},
+    )
+    pd = mark_pool_distr({cred_a: 10, cred_unreg: 90, cred_lost: 50}, state)
+    assert set(pd.un_pool_distr) == {pid}
+    assert pd.un_pool_distr[pid].individual_pool_stake == 1
+    assert pd.pd_total_active_stake.un_non_zero.un_coin == 10
 
 
 @pytest.mark.asyncio
-async def test_atomically_publish_is_single_transaction() -> None:
-    """rotate_snapshots writes TVar via atomically -- single commit.
+async def test_rotation_records_the_next_epochs_exact_pool_distr() -> None:
+    """The mark taken at the boundary into epoch E is the nesPd of E + 1.
 
-    Phase 2B publishes the SET snapshot, NOT the freshly-computed
-    mark, AND the published PoolInfo map is built from
-    ``new_snapshots.set.pool_params`` (snapshot-frozen, matching
-    Haskell calculatePoolDistr) -- NOT from the live
-    ``delegation_state.pools``. This matters because the OLD mark
-    (which becomes the new SET on the first rotation) carries the
-    snapshot-frozen pool_params, which on a fresh kernel is the
-    empty bootstrap snapshot. So:
-
-      * after 1 rotation: published map is built from the OLD mark
-        (empty bootstrap, no pool_params) -- pid is NOT in the map.
-        This matches Haskell: the SET snapshot at boundary 1 was the
-        kernel's bootstrap state which had no pool_params yet.
-      * after 2 rotations: published map is built from the FIRST
-        mark (which captured pool_params at rotation-1 time + had
-        cred stake = 1_000_000 = 100% of pool) -- pid is in the
-        map with relative_stake = 1.0.
+    ``ssStakeMarkPoolDistr``, Conway NewEpoch.hs:178; no float is published.
     """
     from vibe.cardano.node.kernel import NodeKernel
 
     kernel = NodeKernel(chain_db=None)
     pid = b"\x01" * 28
     cred = b"\xaa" * 28
-    params = _FakePoolParams(pid, b"\x99" * 32)
-    kernel._delegation_state.pools[pid] = params  # type: ignore[assignment]
+    kernel._delegation_state.pools[pid] = _FakePoolParams(pid, b"\x99" * 32)  # type: ignore[assignment]
     kernel._delegation_state.delegations[cred] = pid
     kernel._delegation_state.rewards[cred] = 0
     kernel._cred_stakes[cred] = 1_000_000
 
     await kernel.rotate_snapshots(1)
-    pool_info_map_after_1 = kernel.stake_tvar.value
-    assert isinstance(pool_info_map_after_1, dict)
-    # After 1 rotation: SET is the bootstrap-empty snapshot whose
-    # pool_params is empty. pid is NOT yet in the published map per
-    # Haskell snapshot-frozen semantics.
-    assert pid not in pool_info_map_after_1
-
+    assert set(kernel._pool_distrs) == {2}
+    assert kernel._pool_distrs[2].un_pool_distr[pid].individual_pool_stake == 1
+    kernel._cred_stakes[b"\xbb" * 28] = 3_000_000
+    kernel._delegation_state.delegations[b"\xbb" * 28] = pid
+    kernel._delegation_state.rewards[b"\xbb" * 28] = 0
     await kernel.rotate_snapshots(2)
-    pool_info_map_after_2 = kernel.stake_tvar.value
-    # After 2 rotations: SET is the FIRST mark (captured at rotation 1)
-    # which had pid+pool_params + cred stake = 1_000_000 -> 100%.
-    assert pid in pool_info_map_after_2
-    assert pool_info_map_after_2[pid].relative_stake == 1.0
+    # Epoch 1's entry is dropped, epoch 2's kept, epoch 3's added.
+    assert set(kernel._pool_distrs) == {2, 3}
+    assert kernel._pool_distrs[3].pd_total_active_stake.un_non_zero.un_coin == 4_000_000
     assert kernel._snapshots_rotated_since_bootstrap == 2
+
+
+@pytest.mark.asyncio
+async def test_rotation_keeps_an_epoch_already_held() -> None:
+    """The epoch after the held NewEpochState is exact from it; the hook does not replace it."""
+    from vibe.cardano.ledger.core.base_types import unsafe_non_zero
+    from vibe.cardano.ledger.core.coin import Coin
+    from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
+    from vibe.cardano.node.kernel import NodeKernel
+
+    kernel = NodeKernel(chain_db=None)
+    held = PoolDistr({}, unsafe_non_zero(Coin(7)))
+    kernel._pool_distrs = {2: held}
+    await kernel.rotate_snapshots(1)
+    assert kernel._pool_distrs[2] is held

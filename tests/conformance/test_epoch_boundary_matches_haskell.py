@@ -36,8 +36,8 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
-from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.core.state.snapshots import calculate_pool_distr
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr, enc_pstate, enc_snap_shots
 from vibe.cardano.ledger.eras.conway.rules.new_epoch import new_epoch_boundary_state

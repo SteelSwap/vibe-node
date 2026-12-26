@@ -30,10 +30,17 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from vibe.cardano.core_types import Credential
 from vibe.cardano.ledger.core.coin import CompactCoin
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj, Ptr, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
-from vibe.cardano.ledger.core.state_codec import cred_ord, ptr_ord
+from vibe.cardano.ledger.core.credential import (
+    Ptr,
+    cred_ord,
+    credential_hash,
+    is_key_hash_obj,
+    key_hash_obj,
+    script_hash_obj,
+)
+from vibe.cardano.ledger.core.state_codec import ptr_ord
 from vibe.cardano.ledger.eras.conway.governance.procedures import Anchor
 from vibe.cardano.ledger.eras.conway.tx_cert import (
     DRep,
@@ -80,15 +87,13 @@ def to_u64(x: int) -> int:
 
 def cred_key(c: Credential) -> bytes:
     """``packByteString`` of a ``Credential``: memcmp order is Haskell ``Ord``."""
-    if type(c) is KeyHashObj:
-        return b"\x01" + c.key_hash
-    return b"\x00" + c.script_hash  # type: ignore[union-attr]
+    return (b"\x01" if is_key_hash_obj(c) else b"\x00") + credential_hash(c)
 
 
 def key_cred(b: bytes) -> Credential:
     if b[0] == 1:
-        return KeyHashObj(KeyHash(b[1:]))
-    return ScriptHashObj(ScriptHash(b[1:]))
+        return key_hash_obj(b[1:])
+    return script_hash_obj(b[1:])
 
 
 def ptr_key(p: Ptr) -> bytes:
@@ -130,9 +135,9 @@ def _blob_drep(b: bytes | None) -> DRep | None:
         return None
     t = b[0]
     if t == 0:
-        return DRepKeyHash(KeyHash(b[1:]))
+        return DRepKeyHash(b[1:])
     if t == 1:
-        return DRepScriptHash(ScriptHash(b[1:]))
+        return DRepScriptHash(b[1:])
     return _ABSTAIN if t == 2 else _NO_CONFIDENCE
 
 
@@ -194,7 +199,7 @@ def _account_value(_store: StateStore, _k: bytes, r: tuple[Any, ...]) -> Any:
     return ConwayAccountState(
         CompactCoin(to_u64(r[0])),
         CompactCoin(to_u64(r[1])),
-        None if r[2] is None else KeyHash(r[2]),
+        None if r[2] is None else r[2],
         _blob_drep(r[3]),
     )
 
@@ -228,7 +233,7 @@ def _shelley_account_value(_store: StateStore, _k: bytes, r: tuple[Any, ...]) ->
         key_ptr(r[0]),
         CompactCoin(to_u64(r[1])),
         CompactCoin(to_u64(r[2])),
-        None if r[3] is None else KeyHash(r[3]),
+        None if r[3] is None else r[3],
     )
 
 

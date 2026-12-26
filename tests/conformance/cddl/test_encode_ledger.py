@@ -40,7 +40,7 @@ from cddl_helpers import (
     has_chunked_bytes,
 )
 
-from vibe.cardano.binary.decoding import MAX_VERSION, decode_full_decoder
+from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW, MAX_VERSION, decode_full_decoder
 from vibe.cardano.consensus.ledger import extended
 from vibe.cardano.ledger.eras.conway import tx as conway_tx
 from vibe.cardano.network.block import ORIGIN
@@ -98,11 +98,11 @@ def test_vibe_n2n_encoding_validates(cddl: CddlOracle, kind: str, path: Path) ->
 def test_vibe_conway_tx_validates(cddl: CddlOracle) -> None:
     """Vibe's re-encoding of the ledger's Conway ``tx.cbor`` golden is a ``transaction``."""
     golden = (LEDGER_ERAS / "conway/impl/golden/tx.cbor").read_bytes()
-    tx = _decode(conway_tx.decode_conway_tx, golden, "ConwayTx")
-    encode = getattr(tx, "to_cbor", None)
-    if encode is None:
-        raise NotImplementedError("vibe has no Conway tx encoder (m7.1.11 conway-tx)")
-    v = cddl.check("ledger/conway", encode(), "transaction")
+    # The ledger decodes a Conway tx at eraProtVerLow (9), as cborAnnGoldenSpec does.
+    tx = decode_full_decoder(
+        ERA_PROT_VER_LOW["Conway"], "ConwayTx", conway_tx.decode_conway_tx, golden
+    )
+    v = cddl.check("ledger/conway", tx.to_cbor(), "transaction")
     assert v.valid, v.message[:1500]
 
 

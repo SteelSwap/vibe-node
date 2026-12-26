@@ -56,10 +56,14 @@ from collections.abc import Callable
 from types import MappingProxyType
 from typing import Any
 
+from vibe.cardano.core_types import Credential, KeyHash, TxIn
 from vibe.cardano.ledger.core.base_types import BlocksMade, Network, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin, DeltaCoin
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import GenDelegs, KeyHash
+from vibe.cardano.ledger.core.credential import (
+    key_hash_obj,
+    script_hash_obj,
+)
+from vibe.cardano.ledger.core.keys import GenDelegs
 from vibe.cardano.ledger.core.plutus.cost_models import (
     CostModelsUpdate,
     update_cost_models,
@@ -80,7 +84,6 @@ from vibe.cardano.ledger.core.state.snapshots import (
 )
 from vibe.cardano.ledger.core.state.stake_pool import mk_stake_pool_state
 from vibe.cardano.ledger.core.state.utxo import UTxO, sum_coin_utxo
-from vibe.cardano.ledger.core.tx_in import TxId, TxIn
 from vibe.cardano.ledger.core.tx_out import mk_tx_out
 from vibe.cardano.ledger.eras.conway.governance.drep_pulser import DRComplete, PulsingSnapshot
 from vibe.cardano.ledger.eras.conway.governance.enact import EnactState, RatifyState
@@ -342,11 +345,9 @@ def initial_funds_pseudo_tx_in(addr: bytes) -> TxIn:
     """``initialFundsPseudoTxIn`` (Shelley/Genesis.hs:660-671).
 
     ``TxIn (TxId (Blake2b-256 (serialiseAddr addr))) minBound``. ``addr`` is
-    the address's bytes as the genesis gives them; for a canonical address they
-    are ``serialiseAddr`` of the decoded address (gap "Genesis files:
-    initialFunds addresses are not decoded").
+    ``serialiseAddr`` of the decoded genesis address (``parse_addr_key``).
     """
-    return TxIn(TxId(hashlib.blake2b(addr, digest_size=32).digest()), 0)  # type: ignore[arg-type]
+    return TxIn(hashlib.blake2b(addr, digest_size=32).digest(), 0)  # type: ignore[arg-type]
 
 
 def register_initial_funds(
@@ -478,7 +479,7 @@ def inject_stake_credentials(
         stake_key_hash, stake_pool = kv
         if stake_pool not in stake_pools:
             raise RuntimeError(_delegation_invariant_msg(stake_key_hash, stake_pool))
-        cred = KeyHashObj(stake_key_hash)
+        cred = key_hash_obj(stake_key_hash)
         accounts[cred] = dataclasses.replace(
             _mk_conway_account_state(deposit), stake_pool_delegation=stake_pool
         )
@@ -513,9 +514,9 @@ def inject_stake_credentials(
 def _drep_to_cred(drep: Any) -> Credential | None:
     """``dRepToCred``: the credential of a ``DRepCredential``, else ``Nothing``."""
     if isinstance(drep, DRepKeyHash):
-        return KeyHashObj(drep.key_hash)
+        return key_hash_obj(drep.key_hash)
     if isinstance(drep, DRepScriptHash):
-        return ScriptHashObj(drep.script_hash)
+        return script_hash_obj(drep.script_hash)
     return None
 
 

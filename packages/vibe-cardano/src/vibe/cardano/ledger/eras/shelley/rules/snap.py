@@ -25,9 +25,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import Credential
-from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.core.state.snapshots import (
     MarkSnapShot,
     SnapShots,

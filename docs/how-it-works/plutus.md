@@ -18,6 +18,25 @@ Every validator receives three pieces of information:
 
 A transaction names a datum by its hash and a script by its script hash, so the node must compute those hashes exactly as the Haskell node does. Haskell never re-encodes a value to hash it: `hashData` (cardano-ledger-core `Cardano.Ledger.Plutus.Data`) hashes the bytes a datum was decoded from, and `hashScript` (`Cardano.Ledger.Core`) hashes a one-byte language tag followed by a native script's exact encoding (`Timelock`, a `MemoBytes`) or a Plutus script's byte content (`PlutusBinary`). Two encodings of the same datum therefore have two hashes. vibe keeps the original bytes in the same places: `Data`, `BinaryData` and `Timelock` carry them, and `hash_data`, `hash_binary_data` and `hash_script` hash them (`vibe.cardano.ledger.core.plutus.data`, `vibe.cardano.ledger.eras.allegra.scripts`, `vibe.cardano.ledger.eras.alonzo.scripts`). The checks are the 11.2.4 ledger oracle's verdicts on crafted datums and scripts, cardano-ledger's golden transactions, and preview chain data where every witness script hashes to a credential the transaction needs.
 
+### The script integrity hash binds the redeemers, the datums and the cost models
+
+The redeemers and datums sit in the witness set, outside the transaction body that the signatures cover. To stop anyone swapping them (or the cost models a script runs under) after signing, a Plutus transaction puts one hash of all three in its body: the `script_data_hash` (field 11). The Haskell node rebuilds that hash for every transaction and refuses it on a mismatch (`PPViewHashesDontMatch`).
+
+The hash is Blake2b-256 of three byte strings, one after the other (`hashScriptIntegrity`, cardano-ledger `Cardano.Ledger.Alonzo.Tx`):
+
+```mermaid
+flowchart LR
+    W["witness set bytes"] --> R["key 5: the redeemers,<br/>exactly as written<br/>(absent: the era's empty<br/>encoding, 80 or a0)"]
+    W --> D["key 4: the datums,<br/>exactly as written<br/>(left out when there are none)"]
+    PP["protocol parameters:<br/>cost models, major version"] --> L["language views of the<br/>languages the tx uses<br/>(encodeLangViews)"]
+    R --> C["redeemers ‖ datums ‖ views"]
+    D --> C
+    L --> C
+    C --> H["Blake2b-256 =<br/>script_data_hash"]
+```
+
+The first two are the bytes the transaction carried, not a re-encoding of the values. A transaction may write its redeemers as a map or (until protocol version 12) as a list, with indefinite lengths, widened integer heads, unsorted or even repeated entries, and datums with repeats; every one of those spellings is accepted and gives a different hash. A node that re-encoded the redeemers before hashing would refuse such a transaction that the Haskell node accepts. vibe takes the two byte spans straight out of the witness set's bytes and hashes them (`vibe.cardano.ledger.eras.alonzo.script_integrity`, module 1.10a). The evidence is the 11.2.4 ledger oracle: 52 crafted witness sets (canonical, list form, empty, repeated, mixed, indefinite, widened, and the whole witness sets of cardano-ledger's Alonzo, Babbage and Conway golden transactions), where vibe's accept or reject matches Haskell's on all 52, and on the 31 Conway ones Haskell decodes, vibe's hash (or, once, no hash) is the one Haskell expected. Put into the body of 28 of those transactions, vibe's hash passes Haskell's check.
+
 ## Cost Budgets
 
 Every Plutus script runs inside a sandbox with strict resource limits. Each script execution consumes **CPU steps** (computation) and **memory units** (data), and the transaction must declare its budget upfront. If a script exceeds its budget, it fails. If the budget was honest, the transaction fee covers the execution cost.

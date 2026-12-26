@@ -384,6 +384,33 @@ agrees on all eleven rows (`tests/conformance/test_era_translation_vectors.py`).
 The Babbage to Conway row agrees since M7.4.15a's typed `nesRu` codecs, which
 write the pulsing reward update at Conway's encoding as Haskell does.
 
+Three more checks run on every `translate_era` answer (VNODE-530):
+
+- **The table diff.** Haskell's translation returns a UTxO table diff: Byron →
+  Shelley inserts the translated UTxO, Shelley → Allegra deletes the AVVM
+  stash, every other boundary has none (`noNewTickingDiffs`). vibe's
+  translations carry no diff (the LedgerDB, module 6.3, owns the tables), so
+  `vibe.tools.oracle.era_translation_vectors.vibe_translation_diff` derives
+  vibe's counts from its input and output states. They equal the answer's
+  `diff_inserts` / `diff_deletes` on all five rows.
+- **No undecoded passthrough.** `undecoded_terms` walks every translated
+  ledger and protocol state: none holds an `UndecodedTerm`, which would be
+  written back at the source era's version. The inputs hold five (the gov
+  state of each ledger golden, which the translations type first; the
+  Shelley AVVM stash is a typed `UTxO` since M7.1.8).
+- **Memoised datum and script bytes.**
+  `tests/conformance/vectors/consensus/era-translation/datum_memo_probes.json`
+  (`python -m vibe.tools.oracle.datum_memo_probe_vectors`) holds 18 probes:
+  the golden `LedgerState_Alonzo` and `LedgerState_Babbage` with their UTxO
+  replaced by outputs carrying datum hashes, inline datums with non-canonical
+  CBOR, an inline datum that is not `Data`, and native and Plutus reference
+  scripts. Haskell's `upgradeTxOut` keeps the memoised bytes, and vibe writes
+  the same translated state for all 11 accepted probes. Haskell refuses the
+  other 7 (unknown `Datum`, script and `TxOut` tags, Plutus V3 in Babbage, an
+  undecodable native script, Babbage's inline-datum and reference-script
+  outputs in an Alonzo state), and vibe refuses each at the same byte
+  (`tests/conformance/test_datum_memo_probe_vectors.py`).
+
 ::: vibe.cardano.consensus.hardfork.cardano.can_hard_fork
     options:
       show_source: false

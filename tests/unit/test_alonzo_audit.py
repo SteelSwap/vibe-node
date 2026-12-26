@@ -49,6 +49,7 @@ from vibe.cardano.ledger.alonzo import (
     _missing_required_datums,
     _validate_metadata_hash,
     alonzo_min_utxo_value,
+    constructed_script_integrity_hash,
     validate_alonzo_tx,
     validate_alonzo_utxo,
     validate_alonzo_witnesses,
@@ -60,7 +61,6 @@ from vibe.cardano.ledger.alonzo_types import (
     Prices,
     Redeemer,
     RedeemerTag,
-    compute_script_integrity_hash,
 )
 from vibe.cardano.ledger.core.base_types import NonNegativeInterval
 
@@ -743,34 +743,6 @@ class TestMultipleScriptLanguages:
     Haskell ref: ``Cardano.Ledger.Alonzo.Scripts``
     """
 
-    def test_native_and_plutus_scripts_coexist_in_integrity_hash(self):
-        """Script integrity hash should work when Plutus scripts are present
-        alongside native scripts (native scripts don't affect the hash).
-        """
-        # Native scripts don't have redeemers or contribute to script integrity
-        # hash. Only Plutus scripts do. Verify the hash only covers Plutus.
-
-        redeemers = [
-            Redeemer(
-                tag=RedeemerTag.SPEND,
-                index=0,
-                data=cbor2.dumps(42),
-                ex_units=ExUnits(mem=100, steps=200),
-            )
-        ]
-        datums = [cbor2.dumps(99)]
-        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [100]}
-        languages = {Language.PlutusV1}
-
-        # Compute hash with Plutus only (native scripts excluded)
-        h = compute_script_integrity_hash(redeemers, datums, cost_models, languages, 5)
-        assert isinstance(h, bytes)
-        assert len(h) == 32
-
-        # Same hash regardless of native scripts present
-        h2 = compute_script_integrity_hash(redeemers, datums, cost_models, languages, 5)
-        assert h == h2
-
     def test_native_script_evaluation_alongside_plutus_context(self):
         """A native timelock script should evaluate correctly even when
         Plutus scripts are also being used in the same transaction.
@@ -836,8 +808,8 @@ class TestMultipleScriptLanguages:
         languages = {Language.PlutusV1}
 
         # Compute correct script integrity hash
-        integrity_hash = compute_script_integrity_hash(
-            redeemers, datums, cost_models, languages, 5
+        integrity_hash = constructed_script_integrity_hash(
+            redeemers, datums, cost_models, languages
         )
 
         tx_body = TransactionBody(

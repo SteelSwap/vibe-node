@@ -58,10 +58,11 @@ When 3.14 lands, :func:`decode_snapshot_state` calls its
 **Typed governance state.** ``ledger_state_codec`` keeps the ``GovState`` as one
 undecoded term. With ``typed_gov=True`` the Conway ``ConwayGovState`` is decoded
 into m7.4.3's types after the ``NewEpochState`` is read, and written back with
-m7.4.3's encoder. Its credential, DRep-state and proposal-procedure leaves are
-still stubs of m7.1.4, m7.1.0b and m7.1.9 (``governance._wire``), so a real
-snapshot's typed decode raises ``NotImplementedError`` until they land; the tests
-run it with stand-ins for those leaves. The default stays undecoded.
+m7.4.3's encoder. Its credentials decode for real (m7.1.4); its DRep-state and
+proposal-procedure leaves are still stubs of m7.1.0b and m7.1.9
+(``governance._wire``), so a real snapshot's typed decode raises
+``NotImplementedError`` until they land; the tests run it with stand-ins for those
+leaves. The default stays undecoded.
 """
 
 from __future__ import annotations
@@ -78,7 +79,6 @@ from vibe.cardano.binary.decoding import (
     DecoderErrorCustom,
     DecoderErrorDeserialiseFailure,
     DecoderErrorLeftover,
-    TokenType,
     Version,
 )
 from vibe.cardano.binary.encoder import Encoder
@@ -103,8 +103,9 @@ from vibe.cardano.consensus.shelley.ledger import (
     decode_shelley_ledger_state_from,
     era_codec,
 )
+from vibe.cardano.core_types import TxIn
 from vibe.cardano.ledger.core.state_codec import UndecodedTerm
-from vibe.cardano.ledger.core.tx_in import TxIn
+from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
 from vibe.cardano.ledger.core.tx_out import CompactTxOut, MemPackError, TxOutEra, unpack_tx_in
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 from vibe.cardano.storage.ledger_db.snapshots import (
@@ -414,7 +415,7 @@ def _pack_big_endian_tx_in(txin: TxIn) -> bytes:
     does (ouroboros-consensus-cardano Shelley/Ledger/Ledger.hs:329-356). It is not
     the ledger's ``MemPack TxIn`` (``tx_out.pack_tx_in``, little-endian).
     """
-    return bytes(txin.tx_id) + txin.index.to_bytes(2, "big")
+    return tx_in_id_bytes(txin) + txin.index.to_bytes(2, "big")
 
 
 def _dec_mem_pack_tx_in(d: Decoder) -> TxIn:
@@ -431,23 +432,17 @@ def _dec_mem_pack_tx_in(d: Decoder) -> TxIn:
         le = unpack_tx_in(raw)
     except MemPackError as err:
         d.fail(f"TxIn: {err}")
-    return TxIn(le.tx_id, _swap16(le.index))
+    return TxIn(tx_in_id_bytes(le), _swap16(le.index))
 
 
 def _dec_tx_out(d: Decoder, era: TxOutEra) -> CompactTxOut:
-    """``decShareCBOR`` of the era's ``TxOut`` in a table: MemPack bytes.
+    """``decShareCBOR`` of the era's ``TxOut`` in a table: MemPack bytes or the CBOR ``TxOut``.
 
-    Haskell's instance also takes a CBOR ``TxOut`` (Babbage/TxOut.hs:526-541,
-    Shelley/TxOut.hs:169-177); that alternative needs m7.1.8's wire decoder, as
-    inside ``UTxOState`` (``ledger_state_codec._dec_tx_out``). 11.2.4 writes MemPack.
+    The same instance as inside ``UTxOState`` (Babbage/TxOut.hs:526-541,
+    Shelley/TxOut.hs:169-177; ``ledger_state_codec.dec_share_tx_out``). 11.2.4 writes
+    MemPack.
     """
-    if d.peek_token_type() not in (TokenType.BYTES, TokenType.BYTES_INDEF):
-        raise NotImplementedError("m7.1.8-value-txout: CBOR-encoded TxOut in a LedgerDB table")
-    raw = d.decode_byte_array()  # type: ignore[attr-defined]
-    try:
-        return CompactTxOut.from_mempack(raw, era)
-    except MemPackError as err:
-        d.fail(f"TxOut: {err}")
+    return nes_codec.dec_share_tx_out(d, era)  # type: ignore[arg-type]
 
 
 def decode_snapshot_tables(ledger: HardForkLedgerState, data: bytes | mmap.mmap) -> UTxOTables:
@@ -457,7 +452,7 @@ def decode_snapshot_tables(ledger: HardForkLedgerState, data: bytes | mmap.mmap)
     Byron reads a map header and returns no entries; a Shelley-based era reads
     ``decodeMap decodeMemPack (decShareCBOR certInterns)`` at its
     ``eraProtVerLow`` (``eraDecoder``), each value the era's ``TxOut`` (MemPack
-    bytes; the CBOR ``TxOut`` alternative is m7.1.8's). Interning the credentials
+    bytes, or its CBOR form). Interning the credentials
     of the accounts map only shares memory in Haskell; it accepts the same bytes.
 
     Haskell: Tables.hs:286-292; Cardano/Ledger.hs:213-255.

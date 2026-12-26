@@ -33,9 +33,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.binary.decoding import Decoder
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import Credential
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.credential import cred_ord, decode_credential
 from vibe.cardano.ledger.eras.conway.governance.procedures import (
     Constitution,
     GovAction,
@@ -218,7 +218,7 @@ def encode_enact_state(es: EnactState) -> bytes:
         + w.enc_pparams(es.ens_cur_pparams)
         + w.enc_pparams(es.ens_prev_pparams)
         + w.enc_coin(es.ens_treasury)
-        + w.enc_map(es.ens_withdrawals, w.enc_credential, w.enc_coin, w.credential_key)
+        + w.enc_map(es.ens_withdrawals, w.enc_credential, w.enc_coin, cred_ord)
         + encode_prev_gov_action_ids(es.ens_prev_gov_action_ids)
     )
 
@@ -241,7 +241,7 @@ def decode_enact_state(d: Decoder) -> EnactState:
         cur = w.dec_pparams(d)
         prev = w.dec_pparams(d)
         treasury = w.dec_coin(d)
-        withdrawals = bd.decode_map(d, w.dec_credential, w.dec_coin, w.credential_key)
+        withdrawals = bd.decode_map(d, decode_credential, w.dec_coin, cred_ord)
         prev_ids = decode_prev_gov_action_ids(d)
         return EnactState(committee, constitution, cur, prev, treasury, withdrawals, prev_ids)
 

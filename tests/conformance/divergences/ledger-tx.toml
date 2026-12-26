@@ -19,21 +19,8 @@
 
 # EVID-6 vectors (m7.0.10): 500 devnet transactions, every verdict agreed by a
 # live cardano-node 11.2.4 and the ledger oracle
-# (tests/conformance/vectors/ledger/apply_tx.jsonl). vibe's side is stubbed.
-
-[[divergence]]
-test_id = "tests/conformance/test_ledger_apply_tx_vectors.py::test_vibe_decodes_and_hashes_the_vectors_like_haskell"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "decode_conway_tx and ConwayTx.tx_id are stubs; Haskell txIdTx hashes the body's original bytes (cardano-ledger-core Core.hs:671-672)"
-
-[[divergence]]
-test_id = "tests/conformance/test_ledger_apply_tx_vectors.py::test_vibe_rejects_what_haskell_cannot_decode"
-finding = "LTX-3"
-owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["NotImplementedError"]
-note = "a 63-byte vkey signature must fail WitVKey's fixed 64-byte decode (WitVKey.hs:106-110, FixedSizeCodec.hs:51-52); vibe's WitVKey decoder and (m7.1.11) Conway tx decoder are stubs"
+# (tests/conformance/vectors/ledger/apply_tx.jsonl). vibe decodes them since m7.1.11;
+# its ApplyTxError codec and MEMPOOL rule are still stubs.
 
 [[divergence]]
 test_id = "tests/conformance/test_ledger_apply_tx_vectors.py::test_vibe_apply_tx_error_cbor_round_trips"

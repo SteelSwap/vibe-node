@@ -57,6 +57,8 @@ GUARDED = (
     "ledger/core/tx_in.py",
     "ledger/core/keys.py",
     "ledger/core/plutus/data.py",
+    "ledger/core/state",  # m7.1.9: StakePoolParams, the pool certificate's payload
+    "ledger/core/state_codec.py",  # m7.1.9: the certificate decoder's pool-params leaf
     "ledger/eras/allegra",
     "ledger/eras/alonzo",
     "ledger/eras/block.py",
@@ -262,6 +264,31 @@ def test_retired_modules_are_gone_and_not_imported() -> None:
             if any(name == m or name.startswith(m + ".") for m in RETIRED_MODULES):
                 violations.append(f"{rel}:{line} imports {name}")
     assert not violations, "\n".join(violations)
+
+
+# Retired names: duplicates whose module still exists (their owner deletes them) but
+# that no vibe-node file may import again. ``compute_script_integrity_hash`` re-encoded
+# the redeemers and datums; the script integrity hash is taken over their original
+# bytes by ``ledger/eras/alonzo/script_integrity.py`` (m7.1.10a, SER-11). Its
+# definition in ``ledger/alonzo_types.py`` is S4a's to delete.
+RETIRED_NAMES = ("vibe.cardano.ledger.alonzo_types.compute_script_integrity_hash",)
+
+
+def test_retired_names_are_not_imported() -> None:
+    violations = []
+    for path in _repo_python_files():
+        tree = ast.parse(path.read_text(), filename=str(path))
+        rel = path.relative_to(ROOT).as_posix()
+        for line, name in _imported_modules(tree, _package_of(path)):
+            if name in RETIRED_NAMES:
+                violations.append(f"{rel}:{line} imports {name}")
+    assert not violations, "\n".join(violations)
+
+
+def test_retired_name_guard_resolves_relative_imports() -> None:
+    src = "from .alonzo_types import compute_script_integrity_hash\n"
+    names = {n for _, n in _imported_modules(ast.parse(src), "vibe.cardano.ledger")}
+    assert RETIRED_NAMES[0] in names
 
 
 def test_retired_module_guard_resolves_every_spelling() -> None:

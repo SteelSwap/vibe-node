@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 from vibe.cardano.ledger.eras.allegra.scripts import eval_timelock
 
 if TYPE_CHECKING:
-    from vibe.cardano.ledger.core.keys import WitVKey
+    from vibe.cardano.core_types import WitVKey
     from vibe.cardano.ledger.eras.allegra.scripts import Timelock, ValidityInterval
 
 __all__ = ["validate_timelock"]
