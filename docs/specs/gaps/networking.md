@@ -1854,11 +1854,11 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** the loop blocks in one `atomically` until the current chain's head, a candidate's head, a peer's status or the chain comparison's fingerprint changes. Every one of those is a `TVar` (ChainDB's `cdbChain`, chain-sync's candidate variables), so any change wakes it.
 
-**Delta:** vibe's STM retry wakes on a commit through `vibe.core.stm` (and re-checks once a second). The interface's readers take the transaction (`read_current_chain(tx)` and the rest), so they are STM reads as in Haskell; a reader that returns state changed outside `vibe.core.stm`, such as the current ChainDB's lock-guarded chain, is seen only at the next commit or the one-second re-check.
+**Delta:** vibe's STM retry wakes on a commit through `vibe.core.stm` (and re-checks once a second). The interface's readers take the transaction (`read_current_chain(tx)` and the rest), so they are STM reads as in Haskell; a reader that returns state changed outside `vibe.core.stm`, such as the current ChainDB's lock-guarded chain, is seen only at the next commit or the one-second re-check. Since m7.6.9c the ported ChainDB's `cdbChain` is a `vibe.core.stm` `TVar`. `switchTo` and `copyToImmutableDB` write it in one commit each, and `get_current_chain`, `get_current_chain_with_time`, `get_tip_point` and `get_max_slot_no` take the caller's transaction (`storage/chain_db/test_chain_var_stm.py`: a retrying reader wakes at the switch, well inside the one-second re-check). The live node still runs the legacy ChainDB, and `default_chain_db_view` (wave N-a) does not yet pass the transaction through.
 
 **Implications:** a candidate or current chain that is not a `TVar` delays the next fetch decision by up to a second. That is a timing difference, not a different decision, but it slows sync and block propagation.
 
-**Status:** open, assigned: the m7.7.12 cutover (VNODE-567) binds the interface to `TVar`s (the ChainDB's current chain, the chain-sync candidates).
+**Status:** open, assigned. The ChainDB half is a library since m7.6.9c (VNODE-757). The m7.6.9d cutover puts it on the live path. The m7.7.12 cutover (VNODE-567) binds the interface to `TVar`s: `default_chain_db_view` passes the transaction to the ChainDB readers, and the chain-sync candidates become `TVar`s.
 
 **Discovered during:** m7.7.12a (VNODE-567)
 
