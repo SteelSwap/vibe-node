@@ -20,6 +20,9 @@ Haskell (11.2.4 pins, under ``vendor/cardano-ledger/``):
   checked after both (``matchSize "Record Block"``);
 * :func:`encode_block`: ``encodeListLen 4|5 <> encCBOR h <> encCBORGroup txns``
   (the same files);
+* :func:`needed_tx_ins_for_block`: ``neededTxInsForBlock``
+  (libs/cardano-ledger-core/src/Cardano/Ledger/Block.hs:90-109), the inputs the
+  LedgerDB reads before applying the block;
 * :func:`hash_block_body`, :func:`block_body_size`: ``hashBlockBody`` and
   ``blockBodySize`` of ``class EraBlockBody`` (libs/cardano-ledger-core/src/Cardano/Ledger/Core.hs);
 * :func:`block_issuer_block_header`, :func:`block_header_size_block_header`,
@@ -80,6 +83,7 @@ __all__ = [
     "decode_block",
     "encode_block",
     "hash_block_body",
+    "needed_tx_ins_for_block",
     "prot_ver_block_header",
     "register_block_decoders",
     "register_tx_part_decoders",
@@ -191,6 +195,44 @@ def hash_block_body(body: BlockBody) -> bytes:
 def block_body_size(body: BlockBody, version: Version | None = None) -> int:
     """``blockBodySize (ProtVer v _)``: the length of the body's segments (``v`` changes nothing)."""
     return body.size
+
+
+def needed_tx_ins_for_block(blk: Block, era: str) -> frozenset[Any]:
+    """``neededTxInsForBlock``: every input of the block's transactions that an earlier
+    block created.
+
+    The union of each transaction's ``allInputsTxBodyF`` (spending, collateral and
+    reference inputs), less those whose transaction id is one of this block's own
+    transactions (an output created and spent in the same block is not read from the
+    UTxO). The consensus layer reads these keys from the LedgerDB tables and hands
+    only their values to the ledger (``getBlockKeySets``).
+
+    Only Conway's transactions are decoded here (``txSeqBlockBodyL`` through
+    :func:`~vibe.cardano.ledger.eras.conway.rules.bbody.tx_seq_block_body`); a block of
+    an earlier era with transactions raises ``NotImplementedError`` naming the owner
+    of its transaction decoders. A block without transactions needs nothing.
+
+    Haskell: ``neededTxInsForBlock`` (libs/cardano-ledger-core/src/Cardano/Ledger/Block.hs:90-109).
+    """
+    _check_era(era)
+    body = blk.block_body
+    n_txs = len(body.sbb_txs) if isinstance(body, ShelleyBlockBody) else len(body.abb_tx_bodies)
+    if n_txs == 0:
+        return frozenset()
+    if era != "Conway":
+        raise NotImplementedError(
+            f"neededTxInsForBlock of a {era} block: its transaction decoders are "
+            f"{_TX_PARTS_OWNER[era]}"
+        )
+    from vibe.cardano.ledger.eras.conway.rules.bbody import tx_seq_block_body
+    from vibe.cardano.ledger.eras.conway.tx_body import all_inputs_tx_body
+
+    bodies = [tx.body for tx in tx_seq_block_body(body)]
+    new_tx_ids = {bytes(b.tx_id()) for b in bodies}
+    all_tx_ins: set[Any] = set()
+    for b in bodies:
+        all_tx_ins |= all_inputs_tx_body(b)
+    return frozenset(i for i in all_tx_ins if bytes(i.transaction_id) not in new_tx_ids)
 
 
 # ---------------------------------------------------------------------------

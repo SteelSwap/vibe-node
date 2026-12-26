@@ -30,11 +30,10 @@ prepends, so the newest failure comes first):
 4. LEDGERS (every transaction, each against the state the previous left);
 5. ``TooManyExUnits`` (Alonzo's check).
 
-LEDGERS is the injected sub-rule (:func:`make_conway_bbody`). The default
-:class:`BBODY` embeds :class:`~vibe.cardano.ledger.eras.shelley.rules.ledgers.LEDGERS`
-with the LEDGER seam, which raises ``NotImplementedError("m7.4.25 …")`` for a block with
-transactions (Conway's LEDGERS is ``conway_ledgers()``, M7.4.21's; m7.4.25 injects it); checks 1 to 3 have run (and recorded their failures) by then. A block
-without transactions runs in full.
+LEDGERS is Conway's ``EraRule "LEDGERS"``: Shelley's LEDGERS over M7.4.21's Conway
+LEDGER and ``mkStAnnTx`` (:func:`~vibe.cardano.ledger.eras.conway.rules.ledger.conway_ledgers`),
+the default of :class:`BBODY` since m7.4.25. :func:`make_conway_bbody` builds a BBODY over
+another LEDGERS (tests stub it to isolate BBODY's own checks).
 
 The block's transactions (``txSeqBlockBodyL``) are decoded from the body's segments
 with Conway's transaction decoder (:func:`tx_seq_block_body`), once, and only when
@@ -53,7 +52,7 @@ from typing import Any, ClassVar
 from vibe.cardano.binary.encoder import Encoder, enc_cbor, serialize_encoding
 from vibe.cardano.ledger.core.base_types import MAX_VERSION, Mismatch, Network
 from vibe.cardano.ledger.core.plutus.ex_units import OrdExUnits
-from vibe.cardano.ledger.eras.shelley.rules.ledgers import LEDGERS
+from vibe.cardano.ledger.eras.conway.rules.ledger import conway_ledgers
 from vibe.cardano.ledger.small_steps import STS, Rule
 
 __all__ = [
@@ -484,13 +483,16 @@ class BBODY(STS):
     ``Event`` ``AlonzoBbodyEvent``. One transition rule: Conway's prelude, then
     Alonzo's ``bbodyTransition``.
 
-    ``ledgers`` is the embedded ``EraRule "LEDGERS" ConwayEra`` (by default Shelley's
-    LEDGERS over the LEDGER seam); ``ref_script_size`` reads an output's reference
-    script size. :func:`make_conway_bbody` injects both.
+    ``ledgers`` is the embedded ``EraRule "LEDGERS" ConwayEra`` (``conway_ledgers()``:
+    Shelley's LEDGERS over Conway's LEDGER, ``type instance EraRule "LEDGERS" ConwayEra =
+    Babbage.LEDGERS ConwayEra``, vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Era.hs:243,
+    the re-exported Shelley rule);
+    ``ref_script_size`` reads an output's reference script size. :func:`make_conway_bbody`
+    replaces either.
     """
 
     name = "BBODY"
-    ledgers: ClassVar[type[STS]] = LEDGERS
+    ledgers: ClassVar[type[STS]] = conway_ledgers()
     ref_script_size: ClassVar[RefScriptSize] = staticmethod(ref_script_original_size)  # type: ignore[assignment]
 
     @classmethod

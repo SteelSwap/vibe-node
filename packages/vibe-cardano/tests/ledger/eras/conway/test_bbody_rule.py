@@ -1,4 +1,4 @@
-"""Conway's BBODY rule, its LEDGERS seam and the block API of Shelley/API/Validation.hs (m7.4.22).
+"""Conway's BBODY rule, its LEDGERS sub-rule and the block API of Shelley/API/Validation.hs (m7.4.22).
 
 Haskell sources (cardano-ledger 8af7a3a9):
 
@@ -60,7 +60,6 @@ from vibe.cardano.ledger.eras.shelley.block_body import incr_blocks
 from vibe.cardano.ledger.eras.shelley.rules import bbody as shelley
 from vibe.cardano.ledger.eras.shelley.rules.bbody import BbodyEnv, BbodyState
 from vibe.cardano.ledger.eras.shelley.rules.ledgers import (
-    LEDGERS,
     LedgerFailure,
     ShelleyLedgersEnv,
     make_ledgers,
@@ -485,18 +484,32 @@ def test_no_validation_skips_every_predicate(
     assert failures == () and new == nes1
 
 
-# --- blocks with transactions: the LEDGERS seam and an injected LEDGERS ------------
+# --- blocks with transactions: Conway's LEDGERS and an injected LEDGERS ------------
 
 
-def test_default_ledgers_seam_raises_after_bbodys_own_checks(
+def test_default_ledgers_is_conways_and_runs_after_bbodys_own_checks(
     foreign_block: Block, nes0: Any, globals_: Any
 ) -> None:
-    """The default LEDGER is still the seam (Conway's, M7.4.21's, is injected by m7.4.25);
-    BBODY's prelude has run by then.
+    """The default LEDGERS is Conway's ``EraRule "LEDGERS"`` (Shelley's LEDGERS over
+    M7.4.21's LEDGER and ``mkAlonzoStAnnTx``; Conway/Era.hs:243, m7.4.25): a foreign
+    body's transactions fail LEDGERS, and BBODY's own hash and size failures, which
+    ran first, come last in the list (the interpreter prepends).
     """
-    assert conway.BBODY.ledgers is LEDGERS
-    with pytest.raises(NotImplementedError, match=r"^m7\.4\.25"):
-        v.apply_block_either(_DISCARD, VALIDATE_ALL, globals_, nes0, foreign_block)
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.consensus.shelley.snapshot_codec import with_typed_gov_state_nes
+    from vibe.cardano.ledger.eras.conway.rules.ledger import LEDGER, conway_mk_st_ann_tx
+
+    assert conway.BBODY.ledgers.ledger is LEDGER
+    assert conway.BBODY.ledgers.mk_st_ann_tx is conway_mk_st_ann_tx
+    nes = with_typed_gov_state_nes(CardanoEra.CONWAY, nes0)
+    got = v.apply_block_either(_DISCARD, VALIDATE_ALL, globals_, nes, foreign_block)
+    assert isinstance(got, v.BlockTransitionError)
+    kinds = [type(f).__name__ for f in got.failures]
+    assert kinds == ["LedgersFailure"] * 8 + ["InvalidBodyHashBBODY", "WrongBlockBodySizeBBODY"]
+    # The Haskell verdict of this body (tests/conformance/vectors/block, foreign_body)
+    # has the same LEDGERS failures in this order; part B compares them in full.
+    inner = [type(f.failure.failure.failure).__name__ for f in got.failures[:2]]
+    assert inner == ["ExtraRedeemers", "PPViewHashesDontMatch"]
 
 
 class _Recorder:

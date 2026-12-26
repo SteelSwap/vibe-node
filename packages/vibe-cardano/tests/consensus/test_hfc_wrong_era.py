@@ -270,8 +270,18 @@ def test_wrong_era_block_is_hard_fork_ledger_error_wrong_era(
 def test_matched_era_block_runs_the_era_rules(monkeypatch: pytest.MonkeyPatch) -> None:
     blk = decode_disk_block_bytes(_read(DISK / "Block_Conway"))
     st = _ticked_ledger("Conway")
-    with pytest.raises(NotImplementedError, match="m7.4.25"):
+    # The matched era's own instance gets the block and the era's ticked state
+    # (Conway's is the real ShelleyBlock ledger, m7.4.25; a recorder stands in here).
+    got: list[Any] = []
+
+    class _Recorder:
+        def apply_block_ledger_result_with_validation(self, *a: Any) -> Any:
+            got.append(a)
+            return LedgerResult((), "conway'")
+
+    with hfl.with_era_ledgers({CardanoEra.CONWAY: _Recorder()}):  # type: ignore[dict-item]
         hfl.apply_block_ledger_result(EVS, _cfg(), blk, st)
+    assert got[0][3] is blk and got[0][4] is st.per_era.current.current_state
 
     seen: list[Any] = []
 
