@@ -1,0 +1,25 @@
+module = "m7.4.21"
+vnode = "VNODE-515"
+state = "merged"
+closes = ["LTX-8", "LTX-15", "LTX-17", "EPOCH-02", "SER-14"]
+summary = "Conway LEDGER and MEMPOOL and Shelley API.Mempool (eras/conway/rules/ledger.py, eras/conway/rules/mempool.py, ledger/api/mempool.py; Conway Rules/Ledger.hs:297-611, Rules/Mempool.hs:67-177, Shelley API/Mempool.hs:169-474 at cardano-ledger 8af7a3a9), with babbageUtxoValidation composed into Conway UTXO (value conservation, the output checks, WrongNetwork, OutsideForecast and collateral). Gate corpus of 11,105 txs (generator version 2) judged by 11.2.4 applyTx at PV 10 and PV 11: on the 7,796 per PV that reach applyTx, vibe gives Haskell's stage, TxId and ApplyTxError bytes with 0 disagreements, and the post-applyTx NewEpochState is byte-equal on 253 (PV 10) and 256 (PV 11) frozen states; the 2,759 undecodable agree at the decoder; the 120 txMeasure cases per PV agree; reapplyValidatedTx and reapplyTx give the same verdicts across versions. The 500 frozen apply_tx vectors agree (218 accepted, 275 byte-identical rejections). Imp LedgerSpec and MempoolSpec are transcribed, ApplyTxErr_Conway is reproduced byte for byte, a PV-gate audit lists every Conway gate at the pins, and 25 rule mutants are killed (one equivalent). The flat legacy ledger (ledger/{shelley,allegra_mary,alonzo,babbage,conway}.py and the *_types modules, 28 files) is deleted; nothing on the live path imported it. Library only: no live caller before C2. Held off: the 430 PlutusV3 cases per PV (m7.4.9b, LTX-12), ApplyTxError.from_cbor on the N2C path (m7.8.10), LEDGERS as BBODY's default and the block-only ref-script and treasury order checks (m7.4.25)."
+
+[[evidence]]
+label = "Gate corpus: vibe MEMPOOL against 11.2.4 applyTx at PV 10 and 11, plus reapply (tests/conformance/differential/tx/test_tx_corpus.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_tx_corpus.py"
+
+[[evidence]]
+label = "Frozen gate corpus, oracle image sha256:f75505101b61, --check agrees (corpus.meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/corpus/corpus.meta.json"
+
+[[evidence]]
+label = "Frozen apply_tx vectors through the library MEMPOOL (tests/conformance/test_ledger_apply_tx_vectors.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_ledger_apply_tx_vectors.py"
+
+[[evidence]]
+label = "Post-state and rule-order unit tests (eras/conway/rules/test_ledger.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/rules/test_ledger.py"
+
+[[evidence]]
+label = "PV-gate audit at the pins (tests/ledger/test_pv_gates.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_pv_gates.py"
