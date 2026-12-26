@@ -126,9 +126,11 @@ parts (`vibe.cardano.ledger.eras.conway.block_body`, `TX_PARTS`) are checked aga
 the TxIds the Haskell oracle gives for all 418 fixture transactions and its
 verdicts on 80 blocks with one mutated part. Pre-Conway transactions inside a
 body still stop the strict codec with an error naming their module (M7.1.15).
-The forge itself still
-builds its body with its own code until the forging module (M7.8.8) switches
-to this constructor.
+Since M7.8.8a the forge builds its body with this constructor too, stamps the
+header with the node's protocol version (11.6 for cardano-node 11.2.4) and
+writes the block with the era tag of the era it was forged in. Re-forged from
+their own transactions, 1,125 blocks Haskell's `db-synthesizer` made and 434
+preview blocks come out byte for byte.
 
 ## The Operational Certificate
 

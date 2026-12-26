@@ -43,10 +43,10 @@ The full gap analysis is split by subsystem — see [gaps/index.md](gaps/index.m
 These gaps cause our forged blocks to be structurally wrong. They work on devnet (empty blocks, same CBOR library) but will fail with real transactions.
 
 ### Body hash uses wrong algorithm
-**Status:** FIXED for received and stored blocks (M7.1.12a, commit 094fc668); the forge moves onto it in M7.8.8
+**Status:** FIXED (M7.1.12a for received and stored blocks; M7.8.8a for forged blocks)
 **Was:** `forge/block.py` — `blake2b(body_cbor)` (simple hash of entire body)
 **Haskell:** `hashShelleySegWits` — merkle bonsai: `hash(hash(tx_bodies) || hash(witnesses) || hash(aux_data))` (3 parts for Shelley-Mary, 4 for Alonzo+)
-**Now:** `hash_shelley_seg_wits` / `hash_alonzo_seg_wits` (`ledger/eras/{shelley,alonzo}/block_body.py`) over the segments' original bytes; equal to the header's body hash on all 892 Haskell-adopted fixture blocks and the ledger goldens. From M7.1.12b (commit 96eebfed) the hash also holds on Conway bodies decoded with typed transaction parts (460 fixture blocks, the three `Block_Conway` goldens), and `AlonzoBlockBody.from_txs` over the typed `ConwayTx` values gives the same hash for the 434 bodies with definite segments. The forge already hashes per segment, but over a body it builds itself (`_build_block_body`); M7.8.8 replaces that builder with `mk_alonzo_block_body`.
+**Now:** `hash_shelley_seg_wits` / `hash_alonzo_seg_wits` (`ledger/eras/{shelley,alonzo}/block_body.py`) over the segments' original bytes; equal to the header's body hash on all 892 Haskell-adopted fixture blocks and the ledger goldens. From M7.1.12b (commit 96eebfed) the hash also holds on Conway bodies decoded with typed transaction parts (460 fixture blocks, the three `Block_Conway` goldens), and `AlonzoBlockBody.from_txs` over the typed `ConwayTx` values gives the same hash for the 434 bodies with definite segments. Since M7.8.8a the forge hashes the body `mk_alonzo_block_body` builds (`hashBlockBody`), and the hand-built body is gone.
 
 ### Re-serialized CBOR for hash computation
 **Status:** FIXED for block bodies (M7.1.12a, commit 094fc668); the legacy decoder is deleted by M7.1.14
@@ -55,15 +55,16 @@ These gaps cause our forged blocks to be structurally wrong. They work on devnet
 **Now:** the body decoders take each segment's bytes with `with_slice` and hash those; nothing is re-encoded. 26 of the 460 adopted Conway blocks in the fixture spell their segments with indefinite lengths, which a re-encoding would change. `serialization/block.py` has no remaining role in the body hash and goes with M7.1.14. M7.1.12b (commit 96eebfed) keeps it so with typed Conway parts: each part is decoded from its own slice and keeps its original bytes (`MemoBytes`), the TxId is the hash of the body's original bytes (418 fixture TxIds equal the 11.2.4 oracle's), and `from_txs` splices the parts' original bytes back in (`originalBytes . view bodyTxL`), never a re-encoding.
 
 ### Forged block body not segregated
-**Status:** PARTIAL
-**Our code:** `forge/block.py` `_build_block_body` — builds 4 arrays but tx_bodies contains raw CBOR blobs instead of extracted body maps; witnesses always empty
-**Haskell:** Block body = `[tx_bodies, witnesses, aux_data_map, invalid_txs]` (parallel arrays)
-**Next:** the Haskell constructor is ported (`mk_alonzo_block_body` over `AlonzoSegWitTx.from_tx_bytes`, M7.1.12a, commit 094fc668) and reproduces the bytes of every Haskell-written fixture body with definite segments; M7.8.8 builds the forged body with it. M7.1.12b (commit 96eebfed) adds `AlonzoBlockBody.from_txs` over typed `ConwayTx` values (`ConwayTx.seg_wit_tx`), which reproduces the fixture bodies the same way.
+**Status:** FIXED for the Praos eras (M7.8.8a); the TPraos eras are M7.8.8b's
+**Was:** `forge/block.py` `_build_block_body` — built 4 arrays but tx_bodies held whole transactions instead of their bodies; witnesses always empty
+**Haskell:** `forgeShelleyBlock` builds the body with `mkBasicBlockBody & txSeqBlockBodyL .~ txs`, the `AlonzoBlockBody` pattern (`[tx_bodies, witnesses, aux_data_map, invalid_txs]`, cardano-ledger `Alonzo/BlockBody/Internal.hs:126-160`)
+**Now:** `forge.block.forge_shelley_block` builds it with `mk_alonzo_block_body` over `AlonzoSegWitTx.from_tx_bytes`; re-forging 434 Haskell-written preview Conway blocks from their own transactions gives their exact disk bytes (`tests/forge/test_forge_shelley_block_golden.py`). M7.1.12b (commit 96eebfed) adds `AlonzoBlockBody.from_txs` over typed `ConwayTx` values (`ConwayTx.seg_wit_tx`), which reproduces the Haskell-written fixture bodies the same way (the forge does not call it yet; it builds from the transactions' bytes).
 
 ### Era tag wrapper missing on forged blocks
-**Status:** MISSING
-**Our code:** `forge_block` outputs raw block array; no HFC era tag wrapping
-**Impact:** Peers using HFC-aware decoding would reject our blocks.
+**Status:** FIXED (M7.8.8a)
+**Was:** `forge_block` spliced the Conway tag 7 in front of the block bytes by hand and the forge loop tagged every fragment entry Conway
+**Haskell:** `hardForkForgeBlock` returns a `HardForkBlock` of the ticked ledger's era, written with `encodeDiskHfcBlock` (`prependTag`, `Cardano/Node.hs:159-180`)
+**Now:** `consensus.hardfork.combinator.forging` dispatches to the current era's `BlockForging`; the disk block is `encode_disk_block` of the era's block, and the forge loop tags the entry with the forged block's era. The forge loop still reads the era from its tip (block-production gap "the interim forge adapter takes the era from the tip"), until M7.8.15.
 
 ---
 
