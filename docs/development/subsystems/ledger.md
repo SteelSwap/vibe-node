@@ -3701,7 +3701,90 @@ Held off, with owners: the CBOR of the nine constructors that carry a `TxOut`, a
 m7.4.11's deposits and refunds); output minimums, sizes and boot-address attributes,
 address and withdrawal networks (m7.1.8, #265); `OutsideForecast` (the epoch info,
 m7.3.0b); the script and multi-asset parts of `validateTotalCollateral` (#265, m7.1.8);
-the rule itself, `conwayUtxoTransition` with UTXOS (m7.1.11 for `StAnnTx`, m7.4.9a).
+composing the validators into `babbageUtxoValidation` as one rule step (m7.4.6; the step,
+`babbage_utxo_validation`, raises `NotImplementedError` until then). The rule around it,
+`conwayUtxoTransition`, is built (next section).
+
+### Conway UTXOS and the UTxO state update (m7.4.9a)
+
+At the 11.2.4 pins Conway's UTXOS (Conway/Rules/Utxos.hs) only judges the scripts: its
+environment and state are `()`, its signal the annotated transaction (`StAnnTx`), and the
+UTxO, deposit pot, fee pot and donation are updated by UTXO after it
+(`Babbage.updateUTxOState`). vibe follows that layout:
+
+```mermaid
+flowchart TB
+    U["UTXO: conwayUtxoTransition<br/>(conway/rules/utxo.py)"] --> V["babbageUtxoValidation<br/>(m7.4.6, held off)"]
+    V --> S["UTXOS: utxosTransition<br/>(conway/rules/utxos.py)"]
+    S -->|IsValid True| E["expectScriptsToPass<br/>collect ?!: CollectErrors<br/>when2Phase: scripts must pass"]
+    S -->|IsValid False| I["babbageEvalScriptsTxInvalid<br/>collect ?!: CollectErrors<br/>when2Phase: scripts must fail"]
+    E --> P{{"phase-2 seam<br/>alonzo/plutus/evaluate.py<br/>(m7.4.9b fills it)"}}
+    I --> P
+    S --> T["updateTreasuryDonation"] --> W["Babbage.updateUTxOState<br/>(babbage/rules/utxo.py)"]
+    W -->|IsValid True| X["Shelley: deposits - refunds,<br/>inputs out, outputs in, fee"]
+    W -->|IsValid False| Y["collateral out, collateral return in<br/>at TxIn txId (length outputs),<br/>fees += collateral balance"]
+```
+
+Built, each traced to its Haskell function in its docstring:
+
+| vibe | Haskell |
+|---|---|
+| `eras/conway/rules/utxos.py`: `ConwayUtxosPredFailure` (`ValidationTagMismatch` 0, `CollectErrors` 1) with CBOR, `ConwayUtxosEvent`, the Alonzo injections, the `UTXOS` STS, `utxos_transition`, `conway_eval_scripts_tx_valid` | Conway/Rules/Utxos.hs:53-249 |
+| `eras/alonzo/rules/utxos.py`: `FailureDescription` (`PlutusFailure`, tag 1), `TagMismatchDescription`, `AlonzoUtxosPredFailure`, `AlonzoUtxosEvent`, `when2Phase` and its labels, `scriptFailureToFailureDescription` | Alonzo/Rules/Utxos.hs:125-418 |
+| `eras/babbage/rules/utxos.py`: `expectScriptsToPass`, `babbageEvalScriptsTxInvalid` | Babbage/Rules/Utxos.hs:130-222 |
+| `eras/conway/rules/utxo.py`: the `UTXO` STS, `conwayUtxoTransition`, `updateTreasuryDonation`, the `Embed UTXOS UTXO` instance | Conway/Rules/Utxo.hs:216-310 |
+| `eras/babbage/rules/utxo.py`, `eras/babbage/collateral.py`: `updateUTxOState`, `collOuts`, `mkCollateralTxIn` | Babbage/Rules/Utxo.hs:464-500, Babbage/Collateral.hs:43-60 |
+| `eras/shelley/rules/utxo.py`: `UtxoEnv`, `updateUTxOState`, `updateUTxOStateDeposits`, `updateUTxOAndInstantStake` | Shelley/Rules/Utxo.hs:107-112, 591-656 |
+| `eras/alonzo/rules/utxo.py`: `AlonzoUtxoEvent` | Alonzo/Rules/Utxo.hs:231-240 |
+| `eras/alonzo/tx.py`: `AlonzoStAnnTx`, `mkAlonzoStAnnTx` | Alonzo/Tx.hs:607-617, Alonzo.hs:127-170 |
+| `core/state/utxo.py`: `txouts` | State/UTxO.hs:146-158 |
+| `eras/conway/tx_cert.py`, `tx_body.py`, `state/cert_state.py`: the deposit and refund folds (`conwayTotalDepositsTxCerts`, `conwayTotalRefundsTxCerts` over Shelley's, `conwayProposalsDeposits`, `certsTotalDepositsTxBody`, `certsTotalRefundsTxBody`) | Conway/TxCert.hs:863-904, Shelley/TxCert.hs:670-720, Conway/TxBody.hs:357-389, Conway/State/CertState.hs:117-136 |
+
+**The phase-2 seam.** `vibe.cardano.ledger.eras.alonzo.plutus.evaluate.PHASE2` is the one
+place the ledger reaches a Plutus evaluator (`collectPlutusScriptsWithContext`, which
+`mkAlonzoStAnnTx` stores in the annotation, and `evalPlutusScripts`). Until m7.4.9b
+installs the real evaluator it is `PendingPlutusEvaluator`: a transaction that provides no
+Plutus script resolves none, so the collect step is `Right []` and the evaluation
+`Passes []`, exactly as in Haskell; a transaction whose witnesses hold a Plutus script, or
+whose spending or reference inputs carry a reference script, raises
+`NotImplementedError("m7.4.9b")`. Tests substitute `FakePlutusEvaluator` there; a test that
+does so never verifies a script verdict.
+
+Evidence (Haskell, 11.2.4):
+
+* `tests/conformance/vectors/ledger/utxos/`, frozen by
+  `python -m vibe.tools.oracle.utxos_vectors --run` with the pinned oracle image
+  `sha256:0d75268a21b0…`: ten transactions applied to module m7.4.10's PV 10 set-up
+  state. For the nine Haskell accepts, the `UTxOState` vibe computes holds Haskell's bytes
+  field by field (UTxO, deposit pot, fee pot, instant stake, donation): plain payments,
+  a donation, key, pool, DRep and proposal deposits with stored and same-transaction
+  refunds, and four `IsValid False` transactions with a failing Plutus V3 minting
+  policy (collateral with and without a return, two collateral inputs, certificates
+  and a donation left untouched). For the tenth, the same script under `IsValid True`,
+  vibe's UTXOS builds Haskell's `ValidationTagMismatch Phase2Valid (FailedUnexpectedly
+  [PlutusFailure …])` byte for byte once given Haskell's message and reconstruction
+  blob (the blob is module 5.10's `encode_plutus_with_context`)
+  (`tests/conformance/test_utxos_matches_haskell.py`; `--check` re-runs the oracle,
+  `tests/conformance/test_utxos_oracle.py`). Every address in this set is enterprise, so
+  its instant stake never moves.
+* `tests/conformance/vectors/ledger/utxos-stake/` (`--run --set stake`, same image): three
+  more accepted transactions whose input, outputs, collateral and collateral return carry
+  stake credentials, so the instant stake moves in both branches of `updateUTxOState`, and
+  whose certificates re-register a pool (no deposit), register a new pool twice (one
+  deposit) and use `RegDepositDelegTxCert`. vibe's `UTxOState` holds Haskell's bytes in
+  all six fields.
+* The 12 `is_valid_false` mutations of the transaction differential: vibe's UTXOS gives
+  `ValidationTagMismatch Phase2Invalid PassedUnexpectedly`, and its CBOR inside the
+  `ApplyTxErr` envelope equals Haskell's `err_cbor`.
+* The 218 accepted apply_tx transactions, applied in order from the mempool's start
+  state: the resulting UTxO's SHA-256 and size equal Haskell's mempool digest.
+
+Held off: `babbageUtxoValidation` (m7.4.6); script evaluation and the `CollectError` and
+`PlutusWithContext` encodings (m7.4.9b, m7.5.10); the scripts-needed, scripts-provided and
+languages fields of `AlonzoStAnnTx` (m7.4.7, m7.4.8: UTXOS does not read them); the
+reference-script language of an in-state output (m7.4.4); the size assertion
+`validSizeComputationCheck` (assertions are off in the node, and vibe's size is the
+bytes' length). Nothing on the live path calls these modules before checkpoint C2.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
