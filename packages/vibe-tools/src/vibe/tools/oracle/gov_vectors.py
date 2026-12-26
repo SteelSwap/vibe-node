@@ -18,8 +18,8 @@ certificates, balanced (the inputs pay the fee, the change and the proposals' de
 every guardrails hash a proposal carries (UTXOW needs it for the proposing purpose), so
 the only failures are GOV's, plus MEMPOOL's own unelected-committee check before PV 11
 (Conway Rules/Mempool.hs:126-140). The procedures are hand-encoded here (Conway
-``EncCBOR`` of ``ProposalProcedure`` and ``VotingProcedures``): vibe's decoders are
-M7.1.9's, still stubs.
+``EncCBOR`` of ``ProposalProcedure`` and ``VotingProcedures``), and the offline test
+also decodes them back with M7.1.9's decoders.
 
 Frozen per protocol version under tests/conformance/vectors/ledger/gov/pv<N>/:
 ``pre.nes.cbor`` (the ticked state's ``NewEpochState``) and ``cases.jsonl`` (per case: the
@@ -28,8 +28,8 @@ the post state's ``Proposals`` bytes). The offline test
 tests/conformance/test_gov_matches_haskell.py runs vibe's GOV on ``pre`` and must give
 the same verdict, the same failures as bytes in the same order, and the same
 ``Proposals`` bytes. One case at PV 11 (``a20``, a hard fork to major 13) is refused
-while decoding (``decodeProtVer``, BaseTypes.hs:254-264): no rule runs, so it waits for
-M7.1.9's decoders.
+while decoding (``decodeProtVer``, BaseTypes.hs:254-264): no rule runs, and the test
+checks that M7.1.9's decoder refuses it too.
 
 Usage (needs the oracle image, see infra/ledger-oracle/README.md)::
 
@@ -273,8 +273,10 @@ def proposal(spec: dict[str, Any], pv: int) -> Any:
     from vibe.cardano.ledger.eras.conway.governance.procedures import ProposalProcedure
 
     ret = spec.get("ret", ["s1", 0])
+    # ``pProcDeposit`` is an ``int``, as the procedures module holds every ``Coin``
+    # and as its decoder gives it back.
     return ProposalProcedure(
-        int(spec.get("dep", GOV_DEPOSIT)),  # ``deposit: int``, as the decoder gives it
+        spec.get("dep", GOV_DEPOSIT),
         account(ret[0], ret[1]),
         gov_action(spec["a"], pv),
         anchor("proposal"),

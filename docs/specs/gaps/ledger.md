@@ -2247,6 +2247,6 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 **Spec says:** a `TriggerHardFork` proposal whose version cannot follow fails GOV's `validHFAction` premise, like any other.
 **Haskell does:** `HardForkInitiation`'s version is read with `decodeProtVer`, which fails when the major exceeds `succVersion (ProtVerHigh era)`, 12 for Conway (`ProtVerHigh ConwayEra = 11`, Internal/Definition/Era.hs:133; BaseTypes.hs:254-264). Such a transaction is not a Conway transaction at all: it is refused while decoding, before any rule runs. The 11.2.4 oracle refuses `HardForkInitiation (13, 0)` at PV 11 at the decode stage (case `a20` of `tests/conformance/vectors/ledger/gov/pv11/`); the same proposal shape at PV 9 and 10 (majors 11 and 12) decodes and fails GOV with `ProposalCantFollow`.
 **Delta:** the spec gives a GOV failure; Haskell gives a decoder failure, so the transaction's id and its failure bytes never exist.
-**Implications:** vibe's `ProposalProcedure` decoder must apply the bound (M7.1.9); the vector case is a strict xfail owned by M7.1.9 until then.
-**Status:** open, M7.1.9.
+**Implications:** vibe's `ProposalProcedure` decoder must apply the bound. M7.1.9's decoder does: `decode_gov_action` reads the version with `decodeProtVer @ConwayEra`, and the PV 11 vector case `a20-hf-after-g6-two-majors` checks that vibe refuses the transaction with a `DecoderError` (`tests/conformance/test_gov_matches_haskell.py`).
+**Status:** closed by M7.1.9 (wave I, #274).
 **Discovered during:** M7.4.12 GOV rule (VNODE-521)
