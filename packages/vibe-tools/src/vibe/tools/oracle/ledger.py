@@ -12,13 +12,13 @@ the plutus-ledger-api ``plutus.*`` endpoints (m7.5.7), ``apply_block``
 (m7.0.11a: the LedgerDB forker's ``tickThenApply``/``tickThenReapply``) and the
 ChainDB session ops ``chaindb_*`` (m7.0.11 part b: a real ChainDB's
 ``addBlockAsync``, ``getTipPoint``, ``getCurrentChain`` and
-``getIsInvalidBlock``), and the e7 source's ``block_txids`` (every
+``getIsInvalidBlock``), and from the e7 image ``block_txids`` (every
 transaction of a disk-encoded block: ``txIdTx``, ``sizeTxF``, the outputs and
 the phase-2 flag) and ``digests_ext`` (the ``ExtLedgerState`` file digest
 alone, without encoding the UTxO; also ``apply_block``'s ``ext_digest``)
 and ``scripts_needed`` (``getScriptsNeeded`` of a Conway transaction body
-over a given UTxO). The e7 image is not built yet: those methods answer once
-it is pinned.
+over a given UTxO). The e7 image is pinned: those methods answer from it, and
+raise on an older image without the op.
 
 The image is pinned by image ID, like the toolbox (:data:`PINNED_IMAGES`,
 ``infra/ledger-oracle/README.md`` "Pinned image"): the client refuses an image
@@ -162,6 +162,11 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:56c884a4f9039bd6bbd31a7f7c1dddc2b70a1bb34a7a079ebf74378bf1d5b900",
         config_digest="sha256:c0c024df525f2e2b6467d6a7adae794f6d61079f4293f6c37d54af63f64cc7d9",
     ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c",
+        config_digest="sha256:13c243d8bf7c334fb74b3a3196ac60eb4b3259dd5f3eb4ba84c41db9aa0964a8",
+    ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
 m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
@@ -186,7 +191,9 @@ decoders; ``11.2.4-e4`` and, uncached, ``11.2.4-e4-c``), then e5 (e4 plus m7.0.1
 disk-encoded block on a held state; ``11.2.4-e5`` and, uncached, ``11.2.4-e5-c``),
 then e6 (e5 plus m7.0.11 part b's ChainDB session ops ``chaindb_open``,
 ``chaindb_add_block``, ``chaindb_tip``, ``chaindb_reopen``, ``chaindb_blocks`` and
-``chaindb_close``; ``11.2.4-e6`` and, uncached, ``11.2.4-e6-c``).
+``chaindb_close``; ``11.2.4-e6`` and, uncached, ``11.2.4-e6-c``), then e7 (e6 plus
+m7.0.11c's ``block_txids``, ``digests_ext``, ``apply_block``'s ``ext_digest`` option and
+``scripts_needed``; ``11.2.4-e7`` and, uncached, ``11.2.4-e7-c``).
 Each later build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,

@@ -1059,8 +1059,8 @@ flowchart LR
 the control with the local image and skips without one that has
 `apply_block`.
 
-`test_e7_ops_oracle_live.py` (marker `oracle`; m7.0.11c) checks the e7
-source's ops against Haskell output frozen before e7: `block_txids` of every
+`test_e7_ops_oracle_live.py` (marker `oracle`; m7.0.11c) checks the ops
+from the e7 image against Haskell output frozen before e7: `block_txids` of every
 tx-chain block against the TxIds and `IsValid` flags of the 11.2.4
 producer's blocks recorded in `devnet-conway-tx-chain/chain.json` (the TxIds
 are the generator's blake2b-256 of the blocks' body bytes, `txIdTx`'s
@@ -1074,7 +1074,8 @@ every purpose (withdrawals out of `Ord AccountAddress` order, every kind of
 voter, script and key certificates, two policies, guardrails proposals) and
 the tx chain's 16 transactions over the UTxO they spend (the slot-95
 snapshot's table and the chain's own outputs). The vibe half runs before the
-oracle is asked. The e7 image is not built yet, so it skips, naming e7.
+oracle is asked. It runs against the ops from the e7 image (pinned; its 9
+tests pass) and skips, naming e7, on an image without them.
 
 ## Chain-selection differential (m7.0.11 part b)
 

@@ -1,8 +1,8 @@
 """The client side of the e7 source's ops, against a stand-in oracle (Docker-free).
 
-The e7 image is not built yet, so ``test_e7_ops_oracle_live.py`` skips; these
-tests pin what the client sends and how it reads the answers, which the live
-tests cannot until then. They are not evidence about Haskell: the stand-in
+``test_e7_ops_oracle_live.py`` asks the ops from the e7 image but skips without
+Docker; these tests pin what the client sends and how it reads the answers
+without it. They are not evidence about Haskell: the stand-in
 echoes each request and answers in the shape the e7 source writes
 (``LedgerOracle.BlockTxIds.blockTxIdsOp``, ``LedgerOracle.Ledger.digestsExtOp``
 and ``applyBlockOp``'s ``ext_digest``, ``LedgerOracle.ScriptsNeeded.scriptsNeededOp``;

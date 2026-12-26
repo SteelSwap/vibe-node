@@ -3,9 +3,9 @@
 ``block_txids`` (VNODE-534 for M7.1.12, reused by M7.1.15 VNODE-561) and
 ``digests_ext`` / ``apply_block``'s ``ext_digest`` (the per-block
 ``ExtLedgerState`` digest that does not encode the UTxO) are first in the e7
-source; the e7 image is not built yet. Needs Docker and a pinned image whose
-``version()`` lists the op, so ``oracle``: never in CI. Until e7 is built and
-pinned the tests skip (``--require-oracles`` turns that into a failure).
+image (pinned). Needs Docker and a pinned image whose ``version()`` lists the
+op, so ``oracle``: never in CI. On an image without the op the tests skip
+(``--require-oracles`` turns that into a failure).
 
 Every expectation was frozen before e7 existed, from Haskell's own output:
 
@@ -77,7 +77,7 @@ def _oracle_with(op: str) -> ledger.SubprocessLedgerOracle:
         pytest.skip(str(e))
     if op not in o.version().get("ops", []):  # type: ignore[operator]
         o.close()
-        pytest.skip(f"{ledger.DEFAULT_IMAGE} has no {op} op (needs e7, not built yet)")
+        pytest.skip(f"{ledger.DEFAULT_IMAGE} has no {op} op (needs the e7 image)")
     return o
 
 

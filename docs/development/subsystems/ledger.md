@@ -4170,12 +4170,12 @@ table accepted and 500 generated scripts
 (`packages/vibe-cardano/tests/ledger/eras/allegra/test_eval_timelock.py`). No pinned
 11.2.4 oracle image evaluates a timelock or computes scripts needed; a transaction-level
 check goes through `apply_tx` (`ScriptWitnessNotValidatingUTXOW`,
-`MissingScriptWitnessesUTXOW`). The e7 oracle source (m7.0.11c, VNODE-713; not built yet)
+`MissingScriptWitnessesUTXOW`). The e7 oracle image (m7.0.11c, VNODE-713; pinned)
 adds `scripts_needed`, Haskell's `getScriptsNeeded` of a transaction over a given UTxO,
 and `tests/conformance/differential/block/test_e7_ops_oracle_live.py` compares
 `get_conway_scripts_needed` with it directly (a hand-built transaction that reaches every
-purpose and index rule, and the 16 transactions of the frozen tx chain); it skips until
-e7 is pinned.
+purpose and index rule, and the 16 transactions of the frozen tx chain) against
+`scripts_needed` from the e7 image, and agrees.
 
 m7.4.8 adds the spending, withdrawing, minting and voting parts of
 `getConwayScriptsNeeded` (Conway/UTxO.hs:62-105, Alonzo/UTxO.hs:364-411) over the wave I
@@ -4873,8 +4873,9 @@ boundary (both above). Not yet covered: a hard-fork boundary (both frozen chains
 Conway from their first block).
 
 Held off: Haskell digests after *every* preview block
-(the e5 `digests` op encodes the whole UTxO; the e7 source's `digests_ext` and
-`apply_block` `ext_digest` hash only the `ExtLedgerState`, image not built, m7.0.11c); a preview
+(the e5 `digests` op encodes the whole UTxO; `digests_ext` and `apply_block` `ext_digest`
+from the e7 image hash only the `ExtLedgerState`, m7.0.11c, and the preview freeze with
+them waits for a preview re-run); a preview
 `NewEpochState` digest (a preview `nes_cbor` is over a gigabyte of hex; the oracle client
 reads it buffered since m7.0.11c, and the freeze waits for a preview re-run); a mempool vector with a Plutus
 transaction that has a validity interval (the path the system-start fix also repairs);
