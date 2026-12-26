@@ -3703,6 +3703,79 @@ address and withdrawal networks (m7.1.8, #265); `OutsideForecast` (the epoch inf
 m7.3.0b); the script and multi-asset parts of `validateTotalCollateral` (#265, m7.1.8);
 the rule itself, `conwayUtxoTransition` with UTXOS (m7.1.11 for `StAnnTx`, m7.4.9a).
 
+### Block bodies: BBODY, the LEDGERS fold and `applyBlock` (m7.4.22)
+
+Conway's BBODY is one STS transition, `bbodyTransition` (Conway/Rules/Bbody.hs:288-330)
+followed by Alonzo's (Alonzo/Rules/Bbody.hs:177-217), which calls Shelley's two body
+checks (Shelley/Rules/Bbody.hs:250-295). LEDGERS is an embedded sub-rule, injected
+into the BBODY class: the default is Shelley's LEDGERS fold over a LEDGER seam that
+m7.4.21 replaces.
+
+```mermaid
+flowchart TB
+    subgraph CB["Conway bbodyTransition"]
+        A["HeaderProtVerTooHigh<br/>(Mainnet only)"] --> B["BodyRefScriptsSizeTooBig<br/>(totalRefScriptSizeInBlock, 1 MiB)"]
+    end
+    subgraph AB["Alonzo bbodyTransition"]
+        C[WrongBlockBodySizeBBODY] --> D[InvalidBodyHashBBODY] --> E["LEDGERS fold<br/>LEDGER per tx, TxIx 0.."] --> F["TooManyExUnits<br/>(sum of getTotalExUnits)"] --> G["incrBlocks<br/>(issuer's key hash)"]
+    end
+    B --> C
+```
+
+| vibe | Haskell |
+|---|---|
+| `eras.conway.rules.bbody.BBODY`, `make_conway_bbody(ledgers, ref_script_size)` | `instance STS (BBODY ConwayEra)`, `Embed LEDGERS BBODY` (Conway/Rules/Bbody.hs:250-341) |
+| `eras.conway.rules.bbody.ConwayBbodyPredFailure` (six classes, CBOR tags 0-5) | `ConwayBbodyPredFailure` and its `EncCBOR` (Conway/Rules/Bbody.hs:106-145) |
+| `eras.conway.rules.bbody.total_ref_script_size_in_block` | `totalRefScriptSizeInBlock` (Conway/Rules/Bbody.hs:371-384) |
+| `eras.conway.rules.bbody.tx_seq_block_body` | `txSeqBlockBodyL` of `AlonzoBlockBody` (Alonzo/BlockBody/Internal.hs) |
+| `eras.alonzo.rules.bbody.bbody_transition`, `validate_ex_units`, `TooManyExUnits` | `bbodyTransition`, `validateExUnits`, `AlonzoBbodyPredFailure` (Alonzo/Rules/Bbody.hs:65-217) |
+| `eras.shelley.rules.bbody.validate_block_body_size`, `validate_block_body_hash`, `BbodyEnv`, `ShelleyBbodyState` | Shelley/Rules/Bbody.hs:86-107, 250-295 |
+| `eras.shelley.rules.ledgers.LEDGERS`, `make_ledgers(ledger, mk_st_ann_tx)` | `ledgersTransition` (Shelley/Rules/Ledgers.hs:203-232) |
+| `eras.shelley.block_body.incr_blocks`, `core.slot.is_overlay_slot`, `slot_to_epoch_boundary` | `incrBlocks` (Shelley/BlockBody/Internal.hs:296-314), Slot.hs:93-130 |
+| `eras.alonzo.tx.get_total_ex_units` | `getTotalExUnits` (Alonzo/Tx.hs:330-331) |
+| `eras.shelley.api.validation.apply_block`, `apply_block_either`, `apply_block_either_no_events`, `apply_block_no_validation` | `applyBlock*`, `applyBlockNoValidaton` (Shelley/API/Validation.hs:88-183) |
+| `eras.shelley.api.validation.mk_bbody_env`, `update_new_epoch_state` | `mkBbodyEnv`, `updateNewEpochState` / `updateNES` (Validation.hs:210-229) |
+| `eras.shelley.api.validation.chain_checks`, `pparams_to_chain_checks_pparams` | `chainChecks`, `pparamsToChainChecksPParams` (Chain.hs:40-81) |
+
+Every check accumulates; the interpreter prepends, so the failure list is newest first.
+A sub-rule's failures are prepended one by one (small-steps Extended.hs:733), so the
+LEDGERS failures of a block come out in transaction order, ahead of BBODY's own.
+`BlockTransitionError` holds that `NonEmpty` list and has no CBOR (none in Haskell
+11.2.4). The checks whose inputs cost something (the reference-script total, the
+execution-unit sum) are computed only when the predicate runs, so `ValidateNone`
+(`apply_block_no_validation`) skips them as Haskell's laziness does.
+
+The block's transactions are decoded once per BBODY run, and only for a body that has
+any: each one is put back together from its four segments' original bytes and decoded
+with Conway's transaction decoder, so TxIds and sizes come from the original bytes
+(EVID-MISS-3).
+
+Evidence (`tests/conformance/differential/block/test_bbody_differential.py`, against
+the frozen e5 `apply_block` verdicts):
+
+- all 108 `body_indefinite` cases give Haskell's `BlockTransitionError`, compared as
+  `Show` text (`InvalidBodyHashBBODY` then `WrongBlockBodySizeBBODY`);
+- on all 12 `foreign_body` cases, with LEDGER stubbed out, BBODY's hash and size
+  failures are the end of Haskell's list and every LEDGERS failure comes before them;
+  with the default seam the rule raises `NotImplementedError("m7.4.21 …")` after its
+  prelude;
+- BBODY accepts the valid blocks, and the `BlocksMade` it builds from each Haskell
+  snapshot to the end of that epoch equals the `nesBprev` of the next snapshot (three
+  epochs).
+
+Unit tests (`packages/vibe-cardano/tests/ledger/eras/conway/test_bbody_rule.py`)
+transcribe the Imp specs that BBODY alone decides: Shelley `WrongBlockBodySizeBBODY`,
+`InvalidBodyHashBBODY` and `LedgersFailure` (the body's transactions repeated),
+Alonzo `enforces ppMaxBlockExUnits`, Conway `BodyRefScriptsSizeTooBig`,
+`totalRefScriptSizeInBlock` and the collateral-return case, and the CBOR of every
+constructor.
+
+Held off, with owners: the LEDGER rule and `mkStAnnTx` (m7.4.21); the reference-script
+size of an in-state `CompactTxOut` (m7.4.4; the facade's `TxOut` is handled);
+restoring the block's UTxO keys into the state before BBODY (the forker's tables, m7.4.25
+with the LedgerDB); `applyTick` (m7.4.24); the TPraos BBODY of the Shelley to Alonzo
+eras (not in scope). Nothing on the live path calls BBODY before checkpoint C2.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

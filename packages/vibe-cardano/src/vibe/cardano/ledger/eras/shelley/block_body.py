@@ -32,7 +32,8 @@ Haskell counterparts:
 * :func:`hash_shelley_seg_wits`: ``hashShelleySegWits`` (I:220-238);
 * :func:`aux_data_seq_decoder`: ``auxDataSeqDecoder`` (I:240-252);
 * :func:`decode_shelley_block_body`: ``instance DecCBOR (Annotator (ShelleyBlockBody era))`` (I:254-291);
-* :func:`block_body_size`: ``blockBodySize (ProtVer v _) = BS.length . serialize' v . encCBORGroup`` (I:113).
+* :func:`block_body_size`: ``blockBodySize (ProtVer v _) = BS.length . serialize' v . encCBORGroup`` (I:113);
+* :func:`incr_blocks`: ``incrBlocks`` (I:296-314), BBODY's block-issuer accounting.
 """
 
 from __future__ import annotations
@@ -64,6 +65,7 @@ __all__ = [
     "different_counts_message",
     "hash_seg_wits",
     "hash_shelley_seg_wits",
+    "incr_blocks",
     "mk_shelley_block_body",
     "null_or_raw_item",
     "raw_item",
@@ -367,3 +369,37 @@ def decode_shelley_block_body(
         sbb_txs_wits_bytes=wits_bytes,
         sbb_txs_aux_data_bytes=aux_bytes,
     )
+
+
+# ---------------------------------------------------------------------------
+# incrBlocks (I:296-314)
+# ---------------------------------------------------------------------------
+
+
+def incr_blocks(block: Any, first_slot: int, d: Any, blocks_made: Any) -> Any:
+    """``blocks_made`` with one more block for ``block``'s issuer, unless its slot is an overlay slot.
+
+    ``Map.insertWith (+) hkAsStakePool 1``: the issuer's count goes up by one
+    (a new key starts at 1). The key is ``blockIssuerBlockHeaderG``, the hash of
+    the header's cold key, used as a pool key hash whether or not it is one (in
+    Shelley it may be a genesis delegate's). ``d`` is ``ppDG``: ``0`` from
+    Babbage, so every Babbage and Conway block counts.
+
+    Haskell: ``incrBlocks`` (I:296-314) with ``isOverlaySlot`` (Cardano/Ledger/Slot.hs:117-130).
+
+    Args:
+        block: the ledger ``Block`` (:class:`vibe.cardano.ledger.eras.block.Block`).
+        first_slot: the first slot of the block's epoch (``slotToEpochBoundary``).
+        d: the decentralisation parameter as a ``Fraction``.
+        blocks_made: the ``BlocksMade`` so far (``nesBcur``).
+    """
+    from vibe.cardano.ledger.core.base_types import BlocksMade
+    from vibe.cardano.ledger.core.slot import is_overlay_slot
+    from vibe.cardano.ledger.eras.block import block_issuer_block_header, slot_no_block_header
+
+    if is_overlay_slot(first_slot, d, slot_no_block_header(block)):
+        return blocks_made
+    hk = bytes(block_issuer_block_header(block))
+    counts = dict(blocks_made.un_blocks_made)
+    counts[hk] = counts.get(hk, 0) + 1
+    return BlocksMade(counts)

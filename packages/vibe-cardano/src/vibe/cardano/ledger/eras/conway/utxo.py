@@ -24,7 +24,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from vibe.cardano.ledger.core.credential import ScriptHashObj
+from vibe.cardano.ledger.core.credential import cred_script_hash
 from vibe.cardano.ledger.eras.conway.governance.procedures import (
     ParameterChange,
     ProposalProcedure,
@@ -133,12 +133,8 @@ def get_conway_min_fee_tx_utxo(
 
 
 def _cred_script_hash(cred: Credential) -> ScriptHash | None:
-    """``credScriptHash`` (cardano-ledger-core Credential.hs): the hash of a script credential.
-
-    Written over main's credential classes; #265 brings ``cred_script_hash`` to
-    :mod:`vibe.cardano.ledger.core.credential`, which replaces this.
-    """
-    return cred.script_hash if isinstance(cred, ScriptHashObj) else None
+    """``credScriptHash`` (cardano-ledger-core Credential.hs:214-217): the hash of a script credential."""
+    return cred_script_hash(cred)
 
 
 def get_script_witness_conway_tx_cert(cert: ConwayTxCert) -> ScriptHash | None:

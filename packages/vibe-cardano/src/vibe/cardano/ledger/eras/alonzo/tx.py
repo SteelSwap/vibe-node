@@ -9,6 +9,8 @@ below) that need only primitives:
   (``sizeTxF = conwayTxL . sizeAlonzoTxF``, Conway/Tx.hs:88).
 * :func:`alonzo_min_fee_tx`: ``alonzoMinFeeTx`` (Tx.hs:498-508), the size and the
   script fee of the total execution units.
+* :func:`get_total_ex_units`: ``getTotalExUnits`` (Tx.hs:330-331), the sum of the
+  redeemers' budgets of a decoded transaction (the facade's witness set).
 
 Haskell takes the whole transaction: the size is ``tx ^. sizeTxF`` and the execution
 units are ``getTotalExUnits tx``, the sum of the redeemers' budgets
@@ -30,7 +32,7 @@ if TYPE_CHECKING:
     from vibe.cardano.ledger.eras.babbage.pparams import BabbagePParams
     from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
 
-__all__ = ["alonzo_min_fee_tx", "size_alonzo_tx"]
+__all__ = ["alonzo_min_fee_tx", "get_total_ex_units", "size_alonzo_tx"]
 
 #: ``maxBound :: Word32``: ``sizeAlonzoTxF`` fails (``errorFail . integralToBounded``)
 #: on a longer serialisation.
@@ -102,3 +104,36 @@ def alonzo_min_fee_tx(
         + fixed.un_compact_coin
         + txscriptfee(prices, total_ex_units).un_coin
     )
+
+
+def _tag(tag: object) -> int:
+    """The redeemer tag's wire number (the fork's ``RedeemerTag`` is a plain ``Enum``)."""
+    return int(getattr(tag, "value", tag))  # type: ignore[call-overload]
+
+
+def get_total_ex_units(wits: object) -> ExUnits:
+    """``getTotalExUnits tx = foldMap snd $ tx ^. witsTxL . rdmrsTxWitsL . unRedeemersL``.
+
+    ``wits`` is the decoded witness set (the facade's ``TxWits``, the pycardano fork's
+    ``TransactionWitnessSet``). The redeemers are a ``Map (PlutusPurpose AsIx era)
+    (Data era, ExUnits)``: both wire forms become the map with ``Map.fromList``, so a
+    purpose written twice counts once, with its last budget (``RedeemersRaw``'s
+    decoder, Alonzo/TxWits.hs:566-615). The sum is over ``Natural`` (no overflow).
+    No redeemers is ``mempty``, ``ExUnits 0 0``.
+
+    Haskell: ``getTotalExUnits`` (Tx.hs:330-331).
+    """
+    redeemers = getattr(wits, "redeemer", None)
+    if not redeemers:
+        return ExUnits(0, 0)
+    budgets: dict[tuple[int, int], object] = {}
+    if hasattr(redeemers, "items"):  # the map form (``RedeemerMap``)
+        for key, value in redeemers.items():
+            budgets[(_tag(key.tag), int(key.index))] = value.ex_units
+    else:  # the array form
+        for rdmr in redeemers:
+            budgets[(_tag(rdmr.tag), int(rdmr.index))] = rdmr.ex_units
+    total = ExUnits(0, 0)
+    for ex in budgets.values():
+        total = total + ExUnits(int(ex.mem), int(ex.steps))  # type: ignore[attr-defined]
+    return total
