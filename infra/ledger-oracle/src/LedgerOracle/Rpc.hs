@@ -27,6 +27,7 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word64)
 import LedgerOracle.BlockIntegrity (blockIntegrityOp)
+import LedgerOracle.ChainDB (ChainDbEnv, chainDbOp, chainDbOps, newChainDbEnv)
 import LedgerOracle.Coders (encodePrimitiveNames, encodePrimitiveOp)
 import LedgerOracle.Decode
 import LedgerOracle.Encode
@@ -44,6 +45,7 @@ import System.IO
 serve :: IO ()
 serve = do
   env <- newLedgerEnv
+  cenv <- newChainDbEnv
   hSetBinaryMode stdin True
   hSetBinaryMode stdout True
   hSetBuffering stdout LineBuffering
@@ -52,7 +54,7 @@ serve = do
         unless eof $ do
           line <- BS.hGetLine stdin
           unless (BS.null (BS8.strip line)) $ do
-            out <- handleLine env line
+            out <- handleLine env cenv line
             BSL8.hPutStrLn stdout out
             hFlush stdout
           loop
@@ -60,8 +62,8 @@ serve = do
 
 -- | Answer one request line. Never throws: a Haskell exception while decoding
 -- (for example an 'error' inside a decoder) becomes an error response.
-handleLine :: LedgerEnv -> BS.ByteString -> IO BSL.ByteString
-handleLine env line =
+handleLine :: LedgerEnv -> ChainDbEnv -> BS.ByteString -> IO BSL.ByteString
+handleLine env cenv line =
   case A.eitherDecodeStrict line of
     Left err -> pure (A.encode (errorObject A.Null ("bad request: " <> T.pack err)))
     Right val -> do
@@ -72,6 +74,9 @@ handleLine env line =
         answer <- case A.parseMaybe parseOp val of
           Just op | op `elem` ledgerOps -> do
             res <- ledgerOp env op val
+            pure (either (errorObject rid) (withId rid) res)
+          Just op | op `elem` chainDbOps -> do
+            res <- chainDbOp cenv op val
             pure (either (errorObject rid) (withId rid) res)
           Just op | op `elem` translateOps -> do
             res <- translateOp op val
@@ -176,7 +181,7 @@ versionJson =
     , "primitive_decoders" .= primitiveDecoderNames
     , "encode_types" .= encodeTypeNames
     , "primitive_encoders" .= encodePrimitiveNames
-    , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "encode_primitive", "update_cost_models", "leader_value", "check_is_leader", "envelope_checks", "verify_header_integrity", "block_integrity"] <> ledgerOps <> translateOps <> plutusOps <> realPointOps)
+    , "ops" .= (["ping", "version", "decode", "decode_primitive", "encode", "encode_primitive", "update_cost_models", "leader_value", "check_is_leader", "envelope_checks", "verify_header_integrity", "block_integrity"] <> ledgerOps <> chainDbOps <> translateOps <> plutusOps <> realPointOps)
     ]
 
 errorObject :: A.Value -> Text -> A.Value

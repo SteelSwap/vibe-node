@@ -99,9 +99,7 @@ def _vibe_tables(pinfo: ProtocolInfo) -> dict[bytes, bytes]:
 
 
 def _forecast_row() -> dict[str, Any]:
-    if not FORECAST.exists():
-        pytest.skip("ledger-view-forecast vectors not frozen")
-    for line in FORECAST.read_text().splitlines():
+    for line in FORECAST.read_text().splitlines():  # frozen: a missing file fails, never skips
         row = json.loads(line)
         if row["name"] == "devnet-1349":
             return row
@@ -524,14 +522,6 @@ def test_the_seed_counts_account_balances_as_snap_does() -> None:
     assert {ips.individual_pool_stake for ips in seeded.un_pool_distr.values()} != {Fraction(1, 3)}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "held off (milestones S1/S3/S5, M7.3.16b row): the legacy stake copy has no reward "
-        "accounting, so from epoch 3 of a genesis start its stake lacks the rewards NEWEPOCH "
-        "credits before SNAP; owners M7.4.23a, M7.4.15b, M7.4.25 / M7.6.9 (VNODE-566)"
-    ),
-)
 def test_sigma_at_epochs_3_and_4_of_a_genesis_start_is_haskells(eb_pinfo: ProtocolInfo) -> None:
     hpds = _eb_haskell_pool_distrs()
     views = _eb_run(eb_pinfo)
@@ -545,6 +535,7 @@ def test_sigma_at_epochs_3_and_4_of_a_genesis_start_is_haskells(eb_pinfo: Protoc
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.oracle  # the direct check runs the oracle image (m7.0.15)
 @pytest.mark.skip(
     reason=(
         "VNODE-540: the pinned ledger-oracle image has no init_ext_ledger_state op "

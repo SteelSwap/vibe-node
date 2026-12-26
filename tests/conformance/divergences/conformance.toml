@@ -75,3 +75,127 @@ finding = "LTX-1"
 owner_branch = "m7.4.25-shelley-ledger-glue"
 raises = ["NotImplementedError"]
 note = "Haskell: LEDGERS failures of the foreign transactions, then BBODY's hash and size; vibe's BBODY (m7.4.22) gives the hash and size failures (test_bbody_differential.py) but its LEDGER is m7.4.21's seam (NotImplementedError); the sink is blocked as test_ledger_sink_verdicts[valid]"
+
+# m7.0.11 part b chain-selection differential (tests/conformance/differential/chainsel/):
+# vibe's ChainDB against the frozen ChainDB outcomes of the e6 ledger oracle.
+[[divergence]]
+test_id = "tests/conformance/differential/chainsel/test_chainsel_differential.py::test_vibe_chain_sink[reverse]"
+finding = "CDB-08"
+owner_branch = "m7.6.9-chaindb-cutover"
+raises = ["AssertionError"]
+match = "^reverse/"
+note = "vibe selects a block whose predecessor it does not have (the tip jumps to the first block given); Haskell stores it and selects nothing until the chain connects (chainSelectionForBlock's candidates from the current chain, ChainSel.hs:618-705; Paths, m7.6.2); the legacy ChainDB is replaced at the cutover; module 6.6a's library agrees on every reverse scenario (test_vibe_chainsel_library_sink[reverse])"
+
+[[divergence]]
+test_id = "tests/conformance/differential/chainsel/test_chainsel_differential.py::test_vibe_chain_sink[interleaved_reverse]"
+finding = "CDB-08"
+owner_branch = "m7.6.9-chaindb-cutover"
+raises = ["AssertionError"]
+match = "^interleaved_reverse "
+note = "every fork's blocks newest first: vibe selects the first disconnected block, as test_vibe_chain_sink[reverse]; module 6.6a's library agrees (test_vibe_chainsel_library_sink[interleaved_reverse])"
+
+[[divergence]]
+test_id = "tests/conformance/differential/chainsel/test_chainsel_differential.py::test_vibe_chain_sink[invalid_body]"
+finding = "CDB-01"
+owner_branch = "m7.6.9-chaindb-cutover"
+raises = ["AssertionError"]
+match = "^invalid_body/"
+note = "a block with an indefinite-length body (BBODY's size and hash checks fail) on the better fork: vibe adopts it, Haskell marks the hash invalid and then ignores the genuine block of that hash (validateCandidate and the invalid set, ChainSel.hs:433-447,1292-1370; m7.6.6). Module 6.6a's library agrees, tip and invalid set, with BBODY's body-hash check stood in for by blockMatchesHeader (test_vibe_chainsel_library_sink[invalid_body]); after the cutover the real Conway era ledger (m7.4.25, BBODY m7.4.22) has to reject the block"
+
+[[divergence]]
+test_id = "tests/conformance/differential/chainsel/test_chainsel_differential.py::test_vibe_chain_sink[invalid_kes]"
+finding = "CDB-01"
+owner_branch = "m7.6.9-chaindb-cutover"
+raises = ["AssertionError"]
+match = "^invalid_kes/"
+note = "a block with a flipped KES signature on the better fork: vibe adopts it, Haskell rejects it (ExtValidationErrorHeader ... InvalidKesSignatureOCERT) and keeps the old chain until the genuine block arrives (validateCandidate, m7.6.6). Module 6.6a's library agrees, tip and invalid set, over the real HFC header validation (test_vibe_chainsel_library_sink[invalid_kes])"
+
+[[divergence]]
+test_id = "tests/conformance/differential/chainsel/test_chainsel_differential.py::test_vibe_chain_sink[invalid_first]"
+finding = "CDB-01"
+owner_branch = "m7.6.9-chaindb-cutover"
+raises = ["AssertionError"]
+match = "^invalid_first/"
+note = "a same-hash body-mutated block extending the tip: vibe adopts it, Haskell rejects it and the chain stops there, since the genuine block of that hash is then ignored (m7.6.6's validateCandidate and invalid set). Module 6.6a's library agrees with blockMatchesHeader standing in for BBODY (test_vibe_chainsel_library_sink[invalid_first]); after the cutover the real Conway era ledger (m7.4.25, BBODY m7.4.22) has to reject the block"
+
+# --- m7.0.15 conformance CI gate (tests/conformance/test_evidence_gate.py): frozen
+# evidence that names no pinned Haskell build, and the one EVID-11 check still present.
+# Not verdict-changing: the data is Haskell's, its producer is not pinned. The owner
+# re-freezes or records the pin and deletes the entry.
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/ledger/state_query/query.meta.json]"
+finding = "EVID-4"
+owner_branch = "m7.4.20-api-state-query"
+raises = ["AssertionError"]
+note = "frozen by the local ledger-oracle-deps:11.2.4 build (sha256:82d04f69...), which no client or README pins; re-freeze with a pinned image or record its pin"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/mempool/capacity_devnet.json]"
+finding = "EVID-4"
+owner_branch = "m7.8.3-mempool-txseq-capacity"
+raises = ["AssertionError"]
+note = "the devnet capture records neither the image ID nor the node's --version; re-capture with either"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/network/n2c_sessions.meta.json]"
+finding = "EVID-4"
+owner_branch = "m7.8.14-local-chainsync"
+raises = ["AssertionError"]
+note = "the live N2C sessions record only 'target: cardano-node 11.2.4', not the devnet-init image ID or the node's --version; re-capture with either"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/node/genesis/errors.json]"
+finding = "EVID-4"
+owner_branch = "m7.3.7-protocol-config-genesis"
+raises = ["AssertionError"]
+note = "frozen in the devnet-init image (sha256:e68ae13f...), which is not pinned"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/node/genesis/injection.json]"
+finding = "EVID-4"
+owner_branch = "m7.3.7-protocol-config-genesis"
+raises = ["AssertionError"]
+note = "frozen by the local ledger-oracle-deps:11.2.4 build (sha256:82d04f69...), which is not pinned"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/node/genesis/payloads.json]"
+finding = "EVID-4"
+owner_branch = "m7.3.7-protocol-config-genesis"
+raises = ["AssertionError"]
+note = "frozen by the local ledger-oracle-deps:11.2.4 build (sha256:82d04f69...), which is not pinned"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/node/genesis/read_natural.json]"
+finding = "EVID-4"
+owner_branch = "m7.3.7-protocol-config-genesis"
+raises = ["AssertionError"]
+note = "frozen by the ledger-oracle-toolchain:11.2.4 image (sha256:e9fb4d2f...), which is not pinned"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/consensus/hfc-telescope]"
+finding = "EVID-4"
+owner_branch = "m7.3.12-hfc-telescope"
+raises = ["AssertionError"]
+note = "preview-past-bounds.json is cut from a Haskell preview node's snapshot with no record of the node or the snapshot; add a meta naming them, or re-cut from a pinned oracle"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/network_oracle/vectors]"
+finding = "EVID-4"
+owner_branch = "m7.7.4-handshake-n2n-bundle"
+raises = ["AssertionError"]
+note = "mux_teardown.json (M7.7.4b devnet capture) records only node_version 'cardano-node 11.2.4 - linux-x86_64 - ghc-9.6', no image ID and no 'git rev'; re-capture with the node's full --version or the image ID, or add a meta naming them"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_retired_assertion_is_gone[stake-total]"
+finding = "EVID-11"
+owner_branch = "m7.8.18-node-kernel-record"
+raises = ["AssertionError"]
+note = "test_snap_rotation.py asserts the legacy ring's total_stake (every registered credential, not Haskell's active stake); it is diagnostic only since M7.3.11b, and M7.8.18 deletes the legacy copy with it"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/network/n2c_cli_vibe.json]"
+finding = "EVID-4"
+owner_branch = "m7.8.1c-n2c-cli-differential"
+raises = ["AssertionError"]
+note = "cardano-cli from the devnet-init image (sha256:e68ae13f...), which is not pinned; VNODE-486"

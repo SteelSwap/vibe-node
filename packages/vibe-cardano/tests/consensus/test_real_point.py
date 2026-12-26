@@ -379,6 +379,7 @@ def test_cbor_round_trip(slot, h):
 # ---------------------------------------------------------------------------
 
 ORACLE_VECTORS = Path(__file__).parent / "golden/real_point.oracle.jsonl"
+_ORACLE_VECTORS_REL = "packages/vibe-cardano/tests/consensus/golden/real_point.oracle.jsonl"
 ORACLE_PENDING = (
     "VNODE-637: RealPoint oracle vectors not frozen: the ledger oracle's encode_real_point, "
     "decode_real_point and decode_snapshot_envelope ops (LedgerOracle.RealPoint) are in the "
@@ -395,7 +396,11 @@ ORACLE_ROWS: list[dict[str, Any]] = (
 def _oracle_rows(op: str) -> list[Any]:
     rows = [pytest.param(r, id=r["id"]) for r in ORACLE_ROWS if r["op"] == op]
     return rows or [
-        pytest.param(None, id="pending", marks=pytest.mark.skip(reason=ORACLE_PENDING))
+        pytest.param(
+            None,
+            id="pending",
+            marks=pytest.mark.pending_evidence(path=_ORACLE_VECTORS_REL, reason=ORACLE_PENDING),
+        )
     ]
 
 

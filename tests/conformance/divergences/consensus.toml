@@ -143,3 +143,11 @@ finding = "VNODE-510"
 owner_branch = "m7.4.27-byron-ledger-pbft"
 raises = ["AssertionError"]
 note = "Byron genesis contents are not schema-checked: Haskell refuses malformed heavyDelegation keys (AbstractHash Blake2b_224 VerificationKey) with GenesisDataSchemaError, vibe starts (gap 'Byron genesis: only the fields the node uses are schema-checked')"
+
+# --- M7.3.16b (main): was an inline strict xfail (only the registry may expect a failure).
+[[divergence]]
+test_id = "tests/conformance/consensus/test_cardano_initial_state_vectors.py::test_sigma_at_epochs_3_and_4_of_a_genesis_start_is_haskells"
+finding = "BHFC-7"
+owner_branch = "m7.4.23a-epoch-newepoch-core"
+raises = ["AssertionError"]
+note = "held off (milestones S1/S3/S5, M7.3.16b row): the legacy stake copy has no reward accounting, so from epoch 3 of a genesis start its stake lacks the rewards NEWEPOCH credits before SNAP; owners M7.4.23a, M7.4.15b, M7.4.25 / M7.6.9 (VNODE-566)"

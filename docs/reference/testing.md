@@ -84,6 +84,7 @@ Do not edit the allowlist by hand to add a file.
 | `tcp` | Real localhost sockets; excluded by default (`addopts = -m 'not tcp'`) | no |
 | `requires_immutabledb` | Needs a production ImmutableDB on disk | no |
 | `no_haskell_check(reason=...)` | Nothing to compare: no Haskell check exists to port (a golden file no Haskell test reads). Registered by the divergence plugin | n/a |
+| `pending_evidence(path=..., reason=...)` | The frozen Haskell evidence at `path` is not committed yet: skipped while the file is missing, a failure once it exists (M7.0.15). Registered by the divergence plugin | n/a |
 
 `--require-oracles` applies to tests carrying the four oracle markers
 (`golden`, `conformance`, `oracle`, `devnet`).
@@ -104,6 +105,72 @@ and frozen Haskell vectors are ordinary tests in that suite. The budget is
 about **5 minutes**: if the suite outgrows it, speed tests up or delete them,
 never add a job. Nothing that needs a running Haskell node (oracle runs,
 devnets, differentials, soaks) runs in CI; those run on the devnet host.
+
+### Conformance CI gate (M7.0.15)
+
+The conformance evidence is gated inside that one job; no workflow was added
+or changed. The Haskell repositories gate a PR the same way: their golden,
+CDDL and property suites run on every PR, and a known failure is a tasty
+`expectFailBecause`, which fails the suite when the test starts passing.
+
+```mermaid
+flowchart LR
+    T["tests.yml unit job<br/>(one pytest run)"] --> P["divergences plugin<br/>(every run)"]
+    T --> G["test_evidence_gate.py"]
+    P --> P1["golden / conformance test skipped<br/>→ FAILED"]
+    P --> P2["unregistered xfail on an oracle test<br/>→ FAILED"]
+    P --> P3["registered divergence passes (XPASS)<br/>→ FAILED (xfail_strict)"]
+    P --> P4["oracle test marked tcp<br/>→ FAILED (CI would deselect it)"]
+    G --> G1["CI command and pytest config<br/>select every test tree"]
+    G --> G2["every frozen record names a<br/>pinned image or the pinned rev"]
+    G --> G3["EVID-11's retired tests<br/>stay deleted"]
+```
+
+| Rule | Where | What fails |
+|---|---|---|
+| Frozen evidence never skips | plugin, every run | A `golden` or `conformance` test without `oracle`/`devnet` that is skipped. It reads Haskell output frozen in the repository, so it can always run. The only allowed skips are `no_haskell_check` and evidence not frozen yet (`require_frozen` / `pending_evidence`, which cannot skip once the file exists) |
+| Live oracles may be absent | plugin | Nothing in CI. A test that needs an image, a sidecar, a devnet or a database outside the repository carries `oracle` or `devnet` and may skip; `--require-oracles` fails it on the devnet host |
+| Only the registry expects failures | plugin | An oracle-marked test that reports XFAIL without a registry entry (an inline `pytest.mark.xfail` or `pytest.xfail()`) |
+| No XPASS | `xfail_strict = true` | Any xfail, registered or not, whose test passes |
+| No hidden evidence | plugin | An oracle-marked test that also carries `tcp` (`addopts` deselects `tcp`) |
+| CI selects everything | `test_evidence_gate.py` | `tests.yml` narrowing its pytest run (`-m`, `-k`, `--deselect`, an `--ignore` other than `tests/benchmark`, disabling the plugin); `testpaths` missing a package suite; `addopts` deselecting more than `tcp`; an oracle marker in `tests/benchmark` |
+| Evidence names a pinned Haskell build | `test_evidence_gate.py`, `vibe.tools.conformance.provenance` | A frozen record (every `*meta.json` and every evidence JSON with its own `meta`/`oracle`) naming an image digest that is not pinned, or naming none and no `cardano-node --version` at the pinned rev (the `vendor/cardano-node` gitlink); a frozen file no record covers |
+| EVID-11 stays closed | `test_evidence_gate.py` | A deleted self-referential test or its assertion coming back (stake total, chain order, N2C V16 to V19, the `10.` devnet image) |
+
+**Evidence** is every tracked file under a `vectors/` directory of
+`tests/conformance/` (`vectors/`, `differential/*/vectors/`,
+`network_oracle/vectors/`, ...), and every `*.oracle.*` file in a
+test tree, except upstream inputs (`provenance.INPUTS`: the published preprod
+configuration). **Pins** are every `PINNED_IMAGES` tuple in
+`vibe.tools.oracle` (read from the source, so an import error cannot hide one)
+and the image IDs the build recipes record in `infra/**/README.md`. A run's
+results README (`infra/**/results/`) is not a recipe, and it records
+vibe-node's own images too; a base image row (`| Base ...`) names no Haskell
+build. Neither gives a pin. A record
+is covered by itself, by `<stem>.meta.json` beside the file, or by a record in
+its directory or a parent below the evidence root.
+
+Frozen evidence whose producer is not pinned is a registered divergence
+(finding EVID-4) owned by the module that froze it, in
+`tests/conformance/divergences/conformance.toml`: the data is Haskell's, but
+nothing says which build answered. The owner re-freezes with a pinned image
+(or records the pin) and deletes the entry.
+
+To skip a test because its frozen data is not committed yet (only then: a
+committed file is read directly, so deleting it fails the test instead of
+turning it into a pending skip):
+
+```python
+from vibe.tools.conformance.divergences import require_frozen
+
+rows = require_frozen(VECTORS, "VNODE-637: the e4 image's ops are not frozen").read_text()
+# or, for a parametrized placeholder:
+pytest.param(None, marks=pytest.mark.pending_evidence(path="<repo-relative path>", reason="..."))
+```
+
+**Cost.** On the same machine, `test_evidence_gate.py` (163 tests) takes
+about 0.7 s of one worker and the plugin's extra checks add no measurable time;
+the unit job (about 17 minutes today) grows by about a second.
 
 The job builds the mandatory `_sodium` extension (the Praos VRF from the
 libsodium cardano-node pins) through `scripts/build-vrf.sh`, a shim for
@@ -210,6 +277,10 @@ infra/devnet/devnet-run --purpose "tip monitor" --duration 2h30m \
     -- sh -c 'TIPMON_SUFFIX=p PARTITION_SECONDS=25 infra/devnet/scripts/tipmon-check.sh partition; \
         infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze'
 
+# Devnet scenarios (m7.0.12): each scenario's Haskell control, then vibe, on fresh devnets
+infra/devnet/devnet-run --purpose "m7.0.12 scenarios" --duration 2h30m \
+    -- infra/devnet/scripts/scenario.sh --all --seed 7
+
 # Power loss (criterion 8): the Haskell control, then vibe, the same seed (LazyFS)
 infra/devnet/devnet-run --purpose "power loss control" --duration 3h \
     -- env MODE=power-loss SERVICE=haskell-relay SEED=1414 CYCLES=50 infra/devnet/scripts/killcycle.sh
@@ -247,6 +318,37 @@ patterns against both layouts, the census, LazyFS's log reader, the report
 rules, the dry run and the compose override, without docker. The details
 are in `infra/devnet/README.md` ("Power-loss cycles") and
 `infra/devnet/chaos/README.md` (what LazyFS keeps and drops).
+
+### Devnet scenarios (m7.0.12)
+
+`vibe.tools.oracle.scenarios` runs named, seeded, reproducible scenarios on
+the devnet, after ouroboros-consensus's ThreadNet plans (`NodeJoinPlan`,
+`NodeRestarts`, `Partition`) and its `prop_general` verdict. Each scenario
+runs first with a keyless Haskell 11.2.4 node in pool 3's place (the
+control), then with vibe-node's keyless relay, each on a fresh devnet. A vibe
+result counts only next to a control of the same seed that passed and whose
+disruptions had their effect.
+
+| Scenario | What happens to the node under test |
+|---|---|
+| `relay-steady` | relays for `--duration` s (300; the C1 battery's 6 h run is `--duration 21600`) |
+| `relay-late-join` | starts 60-180 s late |
+| `relay-restart` | three SIGTERM or SIGKILL restarts |
+| `relay-isolate` | both its links cut for 20-40 s |
+| `relay-bridge` | is the producers' only path for 120-180 s |
+| `producer-partition` | follows one side of a producer partition that ends once each side has forged a block |
+
+The verdict comes from judges that share no code with vibe: the tip
+monitor's window rule over the run minus the planned outages, a common head
+within 120 s of every disruption, one tip on all three nodes at the end (an
+independent N2N probe), the producers never apart for more than 30 s while
+the subject bridges them, and the Haskell nodes' own traces (no
+`ChainSync.Client.Exception`, no `AddBlockValidation.InvalidBlock`). Each
+run also records whether its disruption did anything (`effects`, for
+example a real fork in the partition). The details, the per-link networks
+and the commands are in `infra/devnet/README.md` ("Scenarios"); recorded
+reports are in `infra/devnet/results/m7.0.12/`. The Docker-free tests are
+`tests/conformance/scenarios/`.
 
 ### Tip monitor (criterion 7)
 
@@ -369,9 +471,12 @@ If an oracle test skips, CI still reports green but nothing was checked. With
   it might be hiding oracle tests.
 - Registered divergences (strict xfails, below) are not affected.
 
-Without the flag nothing changes. The flag comes from the
-`vibe.tools.conformance.divergences` plugin, which the root `conftest.py`
-loads.
+Without the flag, oracle and devnet tests may skip where their oracle is
+absent, but frozen evidence may not (M7.0.15): a `golden` or `conformance`
+test that is neither `oracle` nor `devnet` fails when it is skipped, in every
+run, CI's included (see [Conformance CI gate](#conformance-ci-gate-m7015)).
+The flag and the rule come from the `vibe.tools.conformance.divergences`
+plugin, which the root `conftest.py` loads.
 
 ## Divergence registry
 
@@ -1035,6 +1140,97 @@ flowchart LR
 `test_block_oracle_live.py` (marker `oracle`) recomputes every verdict and
 the control with the local image and skips without one that has
 `apply_block`.
+
+## Chain-selection differential (m7.0.11 part b)
+
+`tests/conformance/differential/chainsel/` asks vibe and Haskell the
+question of chain selection: given these blocks in this order, which chain
+is selected after each one? Haskell's answers come from a real 11.2.4
+ChainDB held open by the ledger oracle ("ChainDB session endpoints" in
+`infra/ledger-oracle/README.md`: `openDB`, `addBlockAsync`, `getTipPoint`,
+`getCurrentChain`, `getIsInvalidBlock`, and a restart), frozen from the
+pinned e6 image by `python -m vibe.tools.oracle.chaindb_vectors` into
+`tests/conformance/vectors/chaindb/`.
+
+```mermaid
+flowchart LR
+    F["fork_chains.py<br/>db-synthesizer: one prefix,<br/>7 pool sets, 7 ChainDBs"] --> X["chaindb_open from=<br/>chaindb_blocks<br/>(recorded tip, blocks)"]
+    X --> B["blocks.bin + chains.json"]
+    B --> S["scenarios<br/>linear, reverse, duplicate, pair,<br/>tie, interleaved, invalid_*"]
+    S --> H["fresh ChainDB session (e6)<br/>chaindb_add_block per block,<br/>chaindb_tip, chaindb_reopen"]
+    H --> O["scenarios.jsonl<br/>+ control"]
+    O --> V["vibe chain sink<br/>(ChainDB tip per block)"]
+```
+
+* **The forks.** `infra/devnet/scripts/fork_chains.py` runs the 11.2.4
+  `db-synthesizer` offline in the devnet-init image over the `conway`
+  profile (k 5): a 300-slot prefix forged by all three pools, then 300 more
+  slots on a copy of that ChainDB for each pool set (all, each pool alone,
+  each pair). Each set leads different slots, so the seven ChainDBs fork at
+  the prefix's end or later, with 20 to 33 blocks. The oracle opens each one
+  (`chaindb_open` with `from`: Haskell's verdict on what db-synthesizer's
+  ChainDB recorded) and streams its chain (`chaindb_blocks`); 55 distinct
+  blocks are frozen once, with their SHA-256 and header hash.
+* **The scenarios** (`vibe.tools.conformance.chainsel_diff.build_scenarios`,
+  380 of them): each fork in order, newest first and twice; one fork then
+  the rest of another (longer, shorter, or forking more than `k` back); two
+  forks cut to the same length after their fork point, in both orders; every
+  block of every fork by slot and in reverse; the better fork with one block
+  made invalid, keeping its hash (an indefinite-length body) or not (a
+  flipped KES signature), then the genuine block; and a fork whose block `i`
+  arrives body-mutated before the genuine one. Each runs on a fresh ChainDB.
+* **What is recorded.** After every block: the tip, whether the block was
+  written, `getIsValid`, its invalid-set entry and the chain-selection trace
+  events. After the last: the fragment, its anchor and every invalid block;
+  the same after `closeDB` and `openDB` (initial chain selection).
+* **The control** (Haskell against Haskell). Each fork given block by block
+  ends at the tip and fragment db-synthesizer's ChainDB recorded. A restart
+  selects the incremental tip except in 73 scenarios, all with two
+  candidates of the same length (72 ties and one invalid-body case): the
+  restart compares the candidates from the ImmutableDB tip at once, while
+  incremental selection keeps the incumbent.
+* **Haskell behaviour the tests pin.** A longer fork wins only within `k`
+  blocks of rollback; an equal-length fork wins only by the Praos tiebreaker
+  (2 of 176 ties); a block whose predecessor is missing is stored and nothing
+  is selected until the chain connects; a same-hash invalid block
+  (`ExtValidationErrorLedger`, BBODY) blocks the genuine block of that hash
+  for good, as `chainSelSync` ignores a known-invalid hash
+  (`ChainSel.hs:433-447`). (Over N2N such a block never reaches the ChainDB:
+  BlockFetch first checks the body against its header's body hash,
+  `blockMatchesHeader` in `MiniProtocol/BlockFetch/ClientInterface.hs:161-164`
+  and `Shelley/Ledger/Block.hs:218`; the scenario is what the ChainDB itself
+  does.) A flipped KES signature
+  (`ExtValidationErrorHeader`) has a new hash, so the genuine block wins.
+* **Today.** The legacy ChainDB (`LegacyChainDBSink`) agrees on every
+  linear, duplicate, pair, tie and interleaved scenario. It selects a
+  disconnected block (`reverse`, `interleaved_reverse`: CDB-08) and adopts
+  invalid blocks (`invalid_body`, `invalid_kes`, `invalid_first`: CDB-01).
+  Each kind is one test (the ties one per first fork), stopping at its first
+  differing scenario; the five
+  that differ are strict xfails in
+  `tests/conformance/divergences/conformance.toml`, owned by the m7.6.9
+  cutover.
+* **After the cutover.** A second sink, `ChainSelLibrarySink`
+  (`vibe.tools.conformance.chainsel_library`, a test adapter), drives module
+  6.6a's ChainSel port (`chain_sel.py`, what m7.6.9 wires in) over vibe's
+  real ImmutableDB and VolatileDB on disk, a V2 LedgerDB on the Cardano
+  `ExtLedgerState` from `protocolInfoCardano`'s genesis, and the Cardano
+  Praos chain order (`selectView` of the Conway header, `RestrictedVRFTiebreaker 5`).
+  Behind the forker run the real HFC tick and `applyHelper`, so headers get
+  the envelope and Praos KES, opcert and VRF checks; the Conway era ledger
+  (m7.4.25, with BBODY from m7.4.22) is not on this base, so the era ledger
+  is the test placeholder `ReapplyOnlyEraLedger` with `blockMatchesHeader`
+  (m7.3.8c, BBODY's body-hash check) in front of it.
+  `test_vibe_chainsel_library_sink[kind]` passes for every kind and scenario:
+  the same tip as Haskell after every block and the same invalid set (hashes
+  and error constructors). The control `..._needs_its_validators` shows the
+  invalid kinds differ once every block is accepted, so the cutover closes
+  CDB-08 by itself, and CDB-01 once the real Conway ledger replaces the
+  placeholder. Restarts are not compared: nothing copies blocks to the
+  ImmutableDB without the 6.7 background thread.
+
+`test_chainsel_oracle_live.py` (marker `oracle`) replays every scenario on
+the local image and skips without one that has the ChainDB session ops.
 
 ## Running Subsets
 

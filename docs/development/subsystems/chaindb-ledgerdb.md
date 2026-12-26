@@ -138,6 +138,22 @@ rejects (`InvalidKesSignatureOCERT`), because it validates nothing
 (EVID-MISS-1). That test is a strict xfail owned by the 6.9 cutover; the
 same harness's chain sink is the acceptance check for 6.6 and 6.9.
 
+The chain-selection differential (m7.0.11 part b, "Chain-selection
+differential" in
+[the testing guide](../../reference/testing.md#chain-selection-differential-m7011-part-b))
+puts 380 block sequences over seven forks of one 11.2.4 chain to a real
+Haskell ChainDB (the ledger oracle's ChainDB sessions) and to the legacy
+ChainDB, and compares the tip after every block. The legacy ChainDB agrees on
+every valid sequence: a longer fork, a shorter one, a fork deeper than `k`,
+equal-length ties (both orders), duplicates and all forks interleaved. It
+disagrees when a block arrives before its predecessor (it selects the
+disconnected block; Haskell waits: CDB-08) and on every sequence with an
+invalid block on the better fork (it adopts the block; Haskell's
+`validateCandidate` rejects it and its invalid set then ignores a genuine
+block of the same hash: CDB-01, CDB-11). Those kinds are strict xfails owned
+by the 6.9 cutover, so they are the acceptance check for 6.2, 6.6 and 6.9 on
+the Cardano block type.
+
 Module 6.2 is implemented: `chain_db/chain_diff.py` (all of `Fragment.Diff`) and
 `chain_db/paths.py` (all of `ChainDB.Impl.Paths`), on the network `AnchoredFragment`.
 They are not called on the live path until ChainSel (6.6) and the cutover (6.9), which

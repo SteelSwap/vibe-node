@@ -28,31 +28,31 @@
     "extraConfig": {
         "delegs": {
             "data": {
-                "keyHash-322083d642e32fb69597751155d1db8961d68254f637c8efd884811b": {
-                    "dRep": "drep-keyHash-e74e534f39edb457d5ce759585f9f2deb1834829e5aadcac2ed7e0c1",
+                "keyHash-00f8c7ac13f41dbb4734146925eda267cb08a2f6a80a97dcfea5b174": {
+                    "dRep": "drep-keyHash-e37053132ccb5bc4c3b95ddebbfef7fd133366d5b19fa7c06bdccde7",
                     "kind": "DelegVote"
                 },
-                "keyHash-90e5f274d11b33377b4376b0e9b5ad1da80fcf1af6db17d16c181de1": {
-                    "dRep": "drep-keyHash-2bb188edfa5bebdb9d4fdcfce531b1562fad96237b8b213a64a6c670",
+                "keyHash-561be259d34d50c31efe5dc94c24772d280f118a7780427be2f5548b": {
+                    "dRep": "drep-keyHash-b3fec7fb9f6133e0794bb2f5f6fe9787f5277bd2e53805e6b21c6f82",
                     "kind": "DelegVote"
                 },
-                "keyHash-c4e75fdca8fd5b71bf8e69bbe9e43ebc4ea49dc38457ce47fe5ef511": {
-                    "dRep": "drep-keyHash-0b9ba6a54dc024a88dd12007a2f5c1bddaa4d6f2baa909715218bee4",
+                "keyHash-9dd2160b4443a47cbc6806140430a1d4719252d8e4615775ead184ef": {
+                    "dRep": "drep-keyHash-d548f1b8d3442ed82bab2638c2daa4fa9cde3c75e38969a7df0daae7",
                     "kind": "DelegVote"
                 }
             }
         },
         "initialDReps": {
             "data": {
-                "keyHash-0b9ba6a54dc024a88dd12007a2f5c1bddaa4d6f2baa909715218bee4": {
+                "keyHash-b3fec7fb9f6133e0794bb2f5f6fe9787f5277bd2e53805e6b21c6f82": {
                     "deposit": 1000000,
                     "expiry": 1000
                 },
-                "keyHash-2bb188edfa5bebdb9d4fdcfce531b1562fad96237b8b213a64a6c670": {
+                "keyHash-d548f1b8d3442ed82bab2638c2daa4fa9cde3c75e38969a7df0daae7": {
                     "deposit": 1000000,
                     "expiry": 1000
                 },
-                "keyHash-e74e534f39edb457d5ce759585f9f2deb1834829e5aadcac2ed7e0c1": {
+                "keyHash-e37053132ccb5bc4c3b95ddebbfef7fd133366d5b19fa7c06bdccde7": {
                     "deposit": 1000000,
                     "expiry": 1000
                 }
