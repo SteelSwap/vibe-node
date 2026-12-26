@@ -1,0 +1,955 @@
+"""The full preview history against Haskell: plan module m7.1.12's C2 gate (VNODE-534).
+
+Walks a preview ImmutableDB written by a Haskell node, chunk by chunk, and checks
+every block with vibe's strict codecs against what Haskell wrote and what Haskell's
+tools say about it. Closes the gate of LTX-16 and SER-15 (rework plan §4.4).
+
+Per chunk (``<n>.chunk``, ``<n>.primary``, ``<n>.secondary``), with vibe's ImmutableDB
+index code (:mod:`vibe.cardano.storage.immutable_db`, M7.2.1):
+
+* the primary index's filled slots are the secondary index's entries, in order, at
+  the relative slot of each entry's slot (``Primary.filledSlots``, ``offsetOfSlot``;
+  ``chunkSlotForRegularBlock``, ImmutableDB/Chunks/Layout.hs:192-204);
+* each entry's block (``Secondary.Entry``, Impl/Index/Secondary.hs:60-104; the block
+  size from the next entry's offset, ``readAllEntries`` :232-315) has the entry's
+  CRC-32 (``checksum``, what ``validate-all-blocks`` checks);
+* the block decodes with the strict disk codec: the hard-fork ``decodeDisk`` of
+  ``CardanoBlock`` (ouroboros-consensus-cardano SerialiseDisk.hs:52-58, Node.hs:181-207)
+  running the era's ``DecCBOR (Annotator (Block h era))`` at ``eraProtVerLow``
+  (:func:`vibe.cardano.serialization.cardano_block.decode_disk_block_strict`,
+  :func:`vibe.cardano.ledger.eras.block.decode_block` with every era's registered
+  transaction part decoders);
+* the header's slice, offset and size are the entry's and ``getHfcBinaryBlockInfo``'s
+  (Node.hs:224-248, Shelley/Ledger/Block.hs:329-338), its hash (``headerHash``,
+  Praos Header.hs:171-175, TPraos ``bhHash`` BHeader.hs:282-284) is the entry's, its
+  slot is the entry's, and its ``hbPrev`` is the previous block's hash;
+* ``verifyBlockIntegrity`` holds (Shelley/Ledger/Integrity.hs:15-22: the KES
+  signature, Protocol/Praos.hs:80-96 for Babbage and Conway, Protocol/TPraos.hs:79-98
+  for Alonzo, then ``blockMatchesHeader``: the body hash and size);
+* the block re-encodes (``encodeDiskHfcBlock``, Node.hs:159-180, over the memoized
+  header and the body's segments) to the bytes Haskell wrote;
+* every transaction: its TxId is Blake2b-256 of the body's original slice (``txIdTx``,
+  cardano-ledger-core Core.hs:671-675) and the typed transaction's; each typed part's
+  original bytes are its slice, and the typed transaction's ``toCBORForMempoolSubmission``
+  is ``[body, wits, flag, aux / null]`` over the slices (``alonzoSegwitTx``,
+  Alonzo/BlockBody/Internal.hs:294-309); its size is ``sizeTxF`` (``sizeAlonzoTxF``,
+  Alonzo/Tx.hs:377-385) and its output count ``length (outputsTxBodyL)``.
+
+Haskell's side is ``db-analyser`` 11.2.4 (ouroboros-consensus 88ae3dbc
+``Cardano/Tools/DBAnalyser/Analysis.hs``: ``--show-slot-block-no`` :321-333,
+``--count-tx-outputs`` :335-356, ``--show-block-header-size`` :358-385,
+``--show-block-txs-size`` :387-407; the trace lines :247-300, the dispatch :116-119; ``HasAnalysis`` for the
+Shelley-based blocks ``Block/Shelley.hs``:52-61) over the same chunks, and the pinned
+ledger oracle for TxIds (op ``decode`` kind ``tx``). Both sides reduce to the same
+normal form, so their digests compare:
+
+* listing: ``blockNo\\tslot\\theaderHash\\n`` per block;
+* tuples: ``blockNo\\tslot\\ttxs\\ttxBytes\\toutputs\\theaderSize\\tblockSize\\n`` per
+  block (``txBytes`` the sum of ``sizeTxF``);
+* TxIds: ``txId\\n`` per transaction, in chain order.
+
+Each is a SHA-256 per era (by disk tag; db-analyser prints no era, so its rows are
+split at the first slot of each era as the walk found it) and over the whole chain.
+
+Usage::
+
+    python -m vibe.tools.oracle.preview_history --immutable DIR --haskell DIR [--jobs N]
+        [--oracle-sample] [--check]
+
+``--haskell`` names the db-analyser outputs (``show-slot-block-no.txt``,
+``count-tx-outputs.txt``, ``show-block-header-size.txt``, ``show-block-txs-size.txt``,
+``image_id.txt``). Without ``--check`` it writes :data:`SUMMARY` (and with
+``--oracle-sample`` the oracle sample :data:`SAMPLE` and :data:`SAMPLE_META`); with
+``--check`` it compares a fresh run with them.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+import time
+import zlib
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+REPO = Path(__file__).resolve().parents[6]
+OUT_DIR = REPO / "tests/conformance/vectors/serialization/preview-history"
+SUMMARY = OUT_DIR / "summary.json"
+SAMPLE = OUT_DIR / "oracle_sample.jsonl"
+SAMPLE_META = OUT_DIR / "oracle_sample.meta.json"
+GENESIS = REPO / "infra/preview-deploy/haskell-preview/config/shelley-genesis.json"
+
+PROVENANCE = "a preview ImmutableDB written by a 10.x Haskell node, chunks 00000-20780"
+
+#: The Shelley-based disk tags (``encodeDiskHfcBlock``, Node.hs:159-180: era index + 1).
+ERA_OF_TAG = {2: "Shelley", 3: "Allegra", 4: "Mary", 5: "Alonzo", 6: "Babbage", 7: "Conway"}
+ORACLE_ERA = {"Alonzo": "alonzo", "Babbage": "babbage", "Conway": "conway"}
+
+#: Who owns a disagreement found here (the module brief's verdict table).
+OWNER = {
+    "decode-block": "M7.1.12 (block body) / M7.1.5, M7.1.5b (header)",
+    "tx-part-Conway": "M7.1.12 (Conway tx parts, this module)",
+    "tx-part-pre-Conway": "M7.1.15 (pre-Conway tx parts)",
+    "header": "M7.1.5 / M7.1.5b",
+    "integrity": "M7.3.8",
+    "index": "M7.2.1 (ImmutableDB index)",
+    "reencode": "M7.1.12",
+    "tx": "M7.1.12 (Conway) / M7.1.15 (pre-Conway)",
+}
+
+FAILURES_KEPT = 20
+
+
+# ---------------------------------------------------------------------------
+# One chunk
+# ---------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class BlockRow:
+    """What the walk keeps of one block (the digests' normal form plus the linkage)."""
+
+    tag: int
+    block_no: int
+    slot: int
+    hash: str
+    prev: str | None
+    txs: int
+    tx_bytes: int
+    outputs: int
+    header_size: int
+    block_size: int
+    txids: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class ChunkResult:
+    chunk: int
+    rows: list[BlockRow]
+    failures: list[dict[str, Any]]
+    checks: dict[str, int]
+    seconds: dict[int, float]
+    nbytes: dict[int, int]
+    sample: list[dict[str, Any]]
+    decode_seconds: dict[int, float] = field(default_factory=dict)
+
+
+_setup_done = False
+
+
+def _setup() -> None:
+    """Install the strict block decoders (every era's part decoders register at import)."""
+    global _setup_done
+    if _setup_done:
+        return
+    from vibe.cardano.ledger.eras import block as lb
+
+    lb.register_block_decoders()
+    _setup_done = True
+
+
+def _typed_txs(era: str, body: Any) -> tuple[Any, ...]:
+    """``abbTxs`` of an Alonzo-family body decoded with the era's part decoders."""
+    if era == "Conway":
+        from vibe.cardano.ledger.eras.conway.block_body import conway_block_txs
+
+        return conway_block_txs(body)
+    from vibe.cardano.ledger.eras.alonzo.tx import AlonzoTx
+
+    return body.typed_txs(lambda b, w, v, a: AlonzoTx(era, b, w, v, a))
+
+
+def _outputs(era: str, tx: Any) -> int:
+    """``length (tx ^. bodyTxL . outputsTxBodyL)`` (Block/Shelley.hs:52-56)."""
+    if era == "Conway":
+        return len(tx.body.raw.outputs)
+    return len(tx.body.tx_body.outputs or ())
+
+
+def _raw_parts_decode(raw: bytes, era: str) -> Any:
+    """The block with its transaction parts kept as raw slices: tells a part failure apart."""
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.ledger.eras import block as lb
+
+    def dec(d: Any) -> Any:
+        d.decode_list_len()
+        d.decode_word()
+        return lb.decode_block(d, era)
+
+    return decode_full(lb.era_version(era), "CardanoBlock", dec, raw)
+
+
+def walk_chunk(
+    immutable: Path,
+    chunk: int,
+    slots_per_kes_period: int,
+    security_param: int,
+    sample_policy: str = "none",
+) -> ChunkResult:
+    """Check every block of one chunk; see the module docstring for the checks.
+
+    ``sample_policy`` is ``"first"`` (keep the transactions of the first non-empty
+    block for the oracle sample), ``"all"`` (every transaction) or ``"none"``.
+    """
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import serialize_encoding
+    from vibe.cardano.consensus.shelley.block import mk_shelley_block, p_header_hash
+    from vibe.cardano.consensus.shelley.integrity import verify_block_integrity
+    from vibe.cardano.core_types import original_cbor
+    from vibe.cardano.ledger.eras import block as lb
+    from vibe.cardano.serialization import cardano_block as cb
+    from vibe.cardano.storage.immutable_db import chunks, primary, secondary
+
+    _setup()
+    data = (immutable / f"{chunk:05d}.chunk").read_bytes()
+    sec = (immutable / f"{chunk:05d}.secondary").read_bytes()
+    pri = (immutable / f"{chunk:05d}.primary").read_bytes()
+    info = chunks.cardano_chunk_info(security_param)
+    entries = secondary.read_all_entries_in(sec, 0, chunk, lambda _e: False, len(data), False)
+    checks: dict[str, int] = {}
+    failures: list[dict[str, Any]] = []
+    rows: list[BlockRow] = []
+    seconds: dict[int, float] = {}
+    nbytes: dict[int, int] = {}
+    sample: list[dict[str, Any]] = []
+    decode_seconds: dict[int, float] = {}
+
+    def ok(name: str) -> None:
+        checks[name] = checks.get(name, 0) + 1
+
+    def fail(kind: str, at: int, what: str, era: str = "?") -> None:
+        failures.append(
+            {"chunk": chunk, "offset": at, "era": era, "kind": kind, "error": what[:300]}
+        )
+
+    # The primary index: the filled slots are the entries, at their slots.
+    index = primary.decode(chunk, pri)
+    filled = primary.filled_slots(info, index)
+    want = [
+        chunks.chunk_slot_for_regular_block(info, w.without_block_size.block_or_ebb.slot)
+        for w in entries
+    ]
+    if [r.index for r in filled] == [c.chunk_relative.index for c in want] and [
+        primary.offset_of_slot(index, r) for r in filled
+    ] == [i * secondary.ENTRY_SIZE for i in range(len(entries))]:
+        ok("primary-index")
+    else:
+        fail("index", 0, "primary filled slots differ from the secondary entries")
+
+    sampled_first = False
+    for w in entries:
+        e = w.without_block_size
+        raw = data[e.block_offset : e.block_offset + w.block_size]
+        at = e.block_offset
+        tag = raw[1] if len(raw) > 1 else -1
+        era = ERA_OF_TAG.get(tag, f"tag{tag}")
+        t0 = time.perf_counter()
+        if zlib.crc32(raw) == e.checksum:
+            ok("crc")
+        else:
+            fail("index", at, "CRC-32 differs from the secondary entry", era)
+        try:
+            td = time.perf_counter()
+            env, blk = decode_full(Version(0), "CardanoBlock", cb.decode_disk_block_strict, raw)
+            decode_seconds[tag] = decode_seconds.get(tag, 0.0) + time.perf_counter() - td
+            ok("decode")
+        except Exception as exc:  # noqa: BLE001 - every failure is recorded, then classified
+            try:
+                _raw_parts_decode(raw, era)
+                kind = "tx-part-Conway" if era == "Conway" else "tx-part-pre-Conway"
+            except Exception:  # noqa: BLE001
+                kind = "decode-block"
+            fail(kind, at, f"{type(exc).__name__}: {exc}", era)
+            continue
+        hdr = blk.block_header
+        hb = hdr.body
+        hraw = hdr.memo.original_bytes
+        ho, hs = e.header_offset, e.header_size
+        if raw[ho : ho + hs] == hraw and cb.binary_block_info(env) == (ho, hs):
+            ok("header-slice")
+        else:
+            fail("header", at, f"header slice {ho},{hs} differs", era)
+        hh = p_header_hash(hdr)
+        if hh == e.header_hash == hashlib.blake2b(hraw, digest_size=32).digest():
+            ok("header-hash")
+        else:
+            fail("header", at, f"header hash {hh.hex()} != index {e.header_hash.hex()}", era)
+        if hb.slot_no == e.block_or_ebb.slot:
+            ok("slot")
+        else:
+            fail("header", at, f"slot {hb.slot_no} != index {e.block_or_ebb.slot}", era)
+        sblk = mk_shelley_block(blk)
+        if verify_block_integrity(slots_per_kes_period, sblk):
+            ok("integrity")
+        else:
+            fail("integrity", at, "verifyBlockIntegrity is False", era)
+        body = blk.block_body
+        re_enc = serialize_encoding(
+            lb.era_version(era), lambda enc, b=blk: lb.encode_block(enc, b)
+        )
+        if bytes([0x82, tag]) + re_enc == raw and cb.encode_disk_block(env) == raw:
+            ok("reencode")
+        else:
+            fail("reencode", at, "the re-encoded block differs from the written bytes", era)
+        txids: list[str] = []
+        tx_bytes = outputs = 0
+        try:
+            txs = _typed_txs(era, body)
+            flat = body.txs()
+            for i, (tx, seg) in enumerate(zip(txs, flat, strict=True)):
+                tid = bytes(tx.tx_id())
+                slices = (seg.body, seg.wits, seg.aux_data)
+                parts = (
+                    tx.body.original_bytes(),
+                    original_cbor(tx.wits),
+                    None if tx.aux_data is None else original_cbor(tx.aux_data),
+                )
+                full = (
+                    b"\x84"
+                    + seg.body
+                    + seg.wits
+                    + (b"\xf5" if seg.is_valid else b"\xf4")
+                    + (b"\xf6" if seg.aux_data is None else seg.aux_data)
+                )
+                good = (
+                    tid == hashlib.blake2b(seg.body, digest_size=32).digest()
+                    and parts == slices
+                    and tx.to_cbor() == full
+                    and tx.is_valid == seg.is_valid
+                )
+                if good:
+                    ok("tx")
+                else:
+                    fail("tx", at, f"tx {i}: TxId, part slice or re-encoding differs", era)
+                txids.append(tid.hex())
+                tx_bytes += tx.size()
+                outputs += _outputs(era, tx)
+                if sample_policy == "all" or (sample_policy == "first" and not sampled_first):
+                    sample.append(
+                        {
+                            "id": f"{chunk:05d}/{len(rows)}/{i}",
+                            "era": ORACLE_ERA[era],
+                            "tx": tx_digest(full),
+                            "txid": tid.hex(),
+                            "reencode": reencode_mark(tx.to_cbor(), full),
+                        }
+                    )
+            if txs and sample_policy == "first":
+                sampled_first = True
+        except Exception as exc:  # noqa: BLE001
+            kind = "tx-part-Conway" if era == "Conway" else "tx-part-pre-Conway"
+            fail(kind, at, f"typed txs: {type(exc).__name__}: {exc}", era)
+        prev = hb.prev_hash
+        seconds[tag] = seconds.get(tag, 0.0) + time.perf_counter() - t0
+        nbytes[tag] = nbytes.get(tag, 0) + len(raw)
+        rows.append(
+            BlockRow(
+                tag,
+                hb.block_no,
+                hb.slot_no,
+                hh.hex(),
+                None if prev is None else bytes(prev).hex(),
+                len(txids),
+                tx_bytes,
+                outputs,
+                hs,
+                w.block_size,
+                txids,
+            )
+        )
+    return ChunkResult(chunk, rows, failures, checks, seconds, nbytes, sample, decode_seconds)
+
+
+def _walk_task(args: tuple[str, list[int], int, int, dict[int, str]]) -> list[ChunkResult]:
+    imm, chunks_, spkp, k, policy = args
+    return [walk_chunk(Path(imm), c, spkp, k, policy.get(c, "none")) for c in chunks_]
+
+
+# ---------------------------------------------------------------------------
+# The whole DB
+# ---------------------------------------------------------------------------
+
+
+def chunk_numbers(immutable: Path) -> list[int]:
+    return sorted(int(p.stem) for p in immutable.glob("*.chunk"))
+
+
+def genesis_params() -> tuple[int, int]:
+    """``(slotsPerKESPeriod, securityParam)`` of the preview Shelley genesis."""
+    g = json.loads(GENESIS.read_text())
+    return g["slotsPerKESPeriod"], g["securityParam"]
+
+
+@dataclass
+class _EraAcc:
+    blocks: int = 0
+    txs: int = 0
+    outputs: int = 0
+    tx_bytes: int = 0
+    first_slot: int | None = None
+    last_slot: int | None = None
+    first_block_no: int | None = None
+    last_block_no: int | None = None
+    last_hash: str | None = None
+    listing: Any = field(default_factory=hashlib.sha256)
+    tuples: Any = field(default_factory=hashlib.sha256)
+    txids: Any = field(default_factory=hashlib.sha256)
+
+    def add(self, block_no: int, slot: int, h: str, row: tuple[int, ...]) -> None:
+        self.blocks += 1
+        ntx, size, nout, _hs, _bs = row
+        self.txs += ntx
+        self.outputs += nout
+        self.tx_bytes += size
+        if self.first_slot is None:
+            self.first_slot, self.first_block_no = slot, block_no
+        self.last_slot, self.last_block_no, self.last_hash = slot, block_no, h
+        self.listing.update(f"{block_no}\t{slot}\t{h}\n".encode())
+        self.tuples.update(("\t".join(map(str, (block_no, slot, *row))) + "\n").encode())
+
+    def out(self, with_txids: bool = True) -> dict[str, Any]:
+        d: dict[str, Any] = {
+            "blocks": self.blocks,
+            "txs": self.txs,
+            "outputs": self.outputs,
+            "tx_bytes": self.tx_bytes,
+            "first_slot": self.first_slot,
+            "last_slot": self.last_slot,
+            "first_block_no": self.first_block_no,
+            "last_block_no": self.last_block_no,
+            "last_hash": self.last_hash,
+            "listing_sha256": self.listing.hexdigest(),
+            "tuples_sha256": self.tuples.hexdigest(),
+        }
+        if with_txids:
+            d["txids_sha256"] = self.txids.hexdigest()
+        return d
+
+
+def walk(
+    immutable: Path,
+    jobs: int = 1,
+    batch: int = 25,
+    sample: bool = False,
+    progress: Callable[[str], None] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Walk every chunk; returns the vibe half of the summary and the sample rows.
+
+    Chunks fan out over ``jobs`` processes in batches of ``batch``; the results are
+    merged in chunk order, so the digests do not depend on ``jobs``. With ``sample``,
+    the oracle sample's transactions are kept (:func:`sample_policy`).
+    """
+    spkp, k = genesis_params()
+    numbers = chunk_numbers(immutable)
+    policy = sample_policy(immutable, numbers) if sample else {}
+    tasks = [
+        (str(immutable), numbers[i : i + batch], spkp, k, policy)
+        for i in range(0, len(numbers), batch)
+    ]
+    eras: dict[str, _EraAcc] = {}
+    total = _EraAcc()
+    checks: dict[str, int] = {}
+    failures: dict[str, list[dict[str, Any]]] = {}
+    nfail: dict[str, int] = {}
+    secs: dict[str, float] = {}
+    dsecs: dict[str, float] = {}
+    nbytes: dict[str, int] = {}
+    rows_out: list[dict[str, Any]] = []
+    prev_hash: str | None = None
+    prev_block_no: int | None = None
+    link_breaks: list[str] = []
+    t0 = time.time()
+
+    def merge(res: ChunkResult) -> None:
+        nonlocal prev_hash, prev_block_no
+        for name, n in res.checks.items():
+            checks[name] = checks.get(name, 0) + n
+        for f in res.failures:
+            nfail[f["era"]] = nfail.get(f["era"], 0) + 1
+            kept = failures.setdefault(f["era"], [])
+            if len(kept) < FAILURES_KEPT:
+                kept.append(f)
+        for tag, s in res.seconds.items():
+            secs[ERA_OF_TAG[tag]] = secs.get(ERA_OF_TAG[tag], 0.0) + s
+        for tag, s in res.decode_seconds.items():
+            dsecs[ERA_OF_TAG[tag]] = dsecs.get(ERA_OF_TAG[tag], 0.0) + s
+        for tag, n in res.nbytes.items():
+            nbytes[ERA_OF_TAG[tag]] = nbytes.get(ERA_OF_TAG[tag], 0) + n
+        for r in res.rows:
+            era = ERA_OF_TAG[r.tag]
+            acc = eras.setdefault(era, _EraAcc())
+            tup = (r.txs, r.tx_bytes, r.outputs, r.header_size, r.block_size)
+            acc.add(r.block_no, r.slot, r.hash, tup)
+            total.add(r.block_no, r.slot, r.hash, tup)
+            for t in r.txids:
+                acc.txids.update(f"{t}\n".encode())
+                total.txids.update(f"{t}\n".encode())
+            # ``hbPrev`` and the block number chain the blocks (Origin before the first).
+            if r.prev != prev_hash or (
+                prev_block_no is not None and r.block_no != prev_block_no + 1
+            ):
+                if len(link_breaks) < FAILURES_KEPT:
+                    link_breaks.append(f"{res.chunk:05d}: block {r.block_no} prev {r.prev}")
+                checks["link-break"] = checks.get("link-break", 0) + 1
+            else:
+                checks["link"] = checks.get("link", 0) + 1
+            prev_hash, prev_block_no = r.hash, r.block_no
+        rows_out.extend(res.sample)
+
+    if jobs <= 1:
+        for task in tasks:
+            for res in _walk_task(task):
+                merge(res)
+    else:
+        with ProcessPoolExecutor(jobs) as pool:
+            for i, results in enumerate(pool.map(_walk_task, tasks)):
+                for res in results:
+                    merge(res)
+                if progress and i % 40 == 0:
+                    progress(f"{results[-1].chunk:05d} {time.time() - t0:.0f}s")
+    for era in nfail:
+        eras.setdefault(era, _EraAcc())
+    summary = {
+        "eras": {
+            era: {
+                **acc.out(),
+                "decode_failures": nfail.get(era, 0),
+                "failures": failures.get(era, []),
+            }
+            for era, acc in eras.items()
+        },
+        "total": {**total.out(), "decode_failures": sum(nfail.values())},
+        "checks": dict(sorted(checks.items())),
+        "link_breaks": link_breaks,
+    }
+    timing = {
+        "wall_seconds": round(time.time() - t0, 1),
+        "jobs": jobs,
+        "walk_mb_per_s_per_process": {
+            era: round(nbytes[era] / secs[era] / 1e6, 2) for era in secs if secs[era]
+        },
+        "decode_mb_per_s_per_process": {
+            era: round(nbytes[era] / dsecs[era] / 1e6, 2) for era in dsecs if dsecs[era]
+        },
+        "bytes": nbytes,
+    }
+    return {"vibe": summary, "timing": timing}, rows_out
+
+
+# ---------------------------------------------------------------------------
+# The oracle sample
+# ---------------------------------------------------------------------------
+
+
+def _first_tag(immutable: Path, chunk: int) -> int:
+    with (immutable / f"{chunk:05d}.chunk").open("rb") as f:
+        return f.read(2)[1]
+
+
+def _last_tag(immutable: Path, chunk: int) -> int:
+    from vibe.cardano.storage.immutable_db import secondary
+
+    sec = (immutable / f"{chunk:05d}.secondary").read_bytes()
+    if not sec:
+        return -1
+    off = int.from_bytes(
+        sec[len(sec) - secondary.ENTRY_SIZE : len(sec) - secondary.ENTRY_SIZE + 8]
+    )
+    with (immutable / f"{chunk:05d}.chunk").open("rb") as f:
+        f.seek(off)
+        return f.read(2)[1]
+
+
+def era_change_chunks(immutable: Path, numbers: list[int]) -> list[int]:
+    """The chunks where the disk tag changes: within the chunk or from the previous one.
+
+    A bisection over the first and last block's tag of each chunk (tags never decrease
+    along the chain).
+    """
+    out: list[int] = []
+
+    def go(lo: int, hi: int, tlo: int, thi: int) -> None:
+        # numbers[lo] has first tag tlo, numbers[hi] last tag thi.
+        if tlo == thi:
+            return
+        if hi - lo <= 1:
+            for i in (lo, hi):
+                c = numbers[i]
+                if _first_tag(immutable, c) != _last_tag(immutable, c) or (
+                    i > 0 and _last_tag(immutable, numbers[i - 1]) != _first_tag(immutable, c)
+                ):
+                    if c not in out:
+                        out.append(c)
+            return
+        mid = (lo + hi) // 2
+        go(lo, mid, tlo, _last_tag(immutable, numbers[mid]))
+        go(mid, hi, _first_tag(immutable, numbers[mid]), thi)
+
+    go(0, len(numbers) - 1, _first_tag(immutable, numbers[0]), _last_tag(immutable, numbers[-1]))
+    return sorted(out)
+
+
+def sample_policy(immutable: Path, numbers: list[int]) -> dict[int, str]:
+    """The stratified sample: every transaction of the first non-empty block of every
+    10th chunk, every transaction of the chunks where the era changes, and every
+    transaction of the first era's chunks (preview's Alonzo has four).
+    """
+    policy = {c: "first" for c in numbers if c % 10 == 0}
+    changes = era_change_chunks(immutable, numbers)
+    for c in numbers:
+        if changes and c <= changes[0]:
+            policy[c] = "all"
+    for c in changes:
+        policy[c] = "all"
+    return policy
+
+
+def _uint(item: bytes) -> int:
+    ai = item[0] & 0x1F
+    return ai if ai < 24 else int.from_bytes(item[1 : 1 + (1 << (ai - 24))], "big")
+
+
+def block_txs(disk: bytes) -> list[bytes]:
+    """An Alonzo-family block's transactions as ``[body, wits, flag, aux / null]``.
+
+    Bytes only, no vibe decoder (``alonzoSegwitTx``, Alonzo/BlockBody/Internal.hs:294-309).
+    """
+    from vibe.tools.oracle.block_body_vectors import _container, _split_block
+
+    assert disk[0] == 0x82 and disk[1] in (5, 6, 7), disk[:2].hex()
+    _, segs = _split_block(disk[2:])
+    _, bodies = _container(segs[0])
+    _, wits = _container(segs[1])
+    _, kv = _container(segs[2])
+    _, invalid = _container(segs[3])
+    aux = {_uint(kv[i]): kv[i + 1] for i in range(0, len(kv), 2)}
+    bad = {_uint(x) for x in invalid}
+    return [
+        b"\x84" + b + w + (b"\xf4" if t in bad else b"\xf5") + aux.get(t, b"\xf6")
+        for t, (b, w) in enumerate(zip(bodies, wits, strict=True))
+    ]
+
+
+def sample_bytes(immutable: Path, rows: list[dict[str, Any]]) -> Iterator[tuple[dict, bytes]]:
+    """Each sample row with its transaction's bytes, rebuilt from the chunk files."""
+    by_chunk: dict[int, list[dict[str, Any]]] = {}
+    for r in rows:
+        by_chunk.setdefault(int(r["id"].split("/")[0]), []).append(r)
+    for chunk, rs in sorted(by_chunk.items()):
+        data = (immutable / f"{chunk:05d}.chunk").read_bytes()
+        sec = (immutable / f"{chunk:05d}.secondary").read_bytes()
+        offs = [int.from_bytes(sec[i : i + 8]) for i in range(0, len(sec), 56)] + [len(data)]
+        cache: dict[int, list[bytes]] = {}
+        for r in rs:
+            _, b, t = (int(x) for x in r["id"].split("/"))
+            if b not in cache:
+                cache[b] = block_txs(data[offs[b] : offs[b + 1]])
+            yield r, cache[b][t]
+
+
+def ask_oracle(items: Iterable[tuple[dict, bytes]], jobs: int = 4) -> list[dict[str, Any]]:
+    """Haskell's answer for each sample transaction (op ``decode``, kind ``tx``).
+
+    ``txIdTx`` from the oracle's hash of the original body bytes, and its canonical
+    re-encoding; ``jobs`` oracle processes answer in parallel, in order.
+    """
+    import threading
+
+    from vibe.tools.oracle.ledger import SubprocessLedgerOracle
+
+    local = threading.local()
+    oracles: list[SubprocessLedgerOracle] = []
+    lock = threading.Lock()
+
+    def ask(item: tuple[dict, bytes]) -> dict[str, Any]:
+        row, tx = item
+        if not hasattr(local, "o"):
+            local.o = SubprocessLedgerOracle()
+            local.o.__enter__()
+            with lock:
+                oracles.append(local.o)
+        a = local.o.decode_detailed("tx", tx, era=row["era"])
+        return {
+            "id": row["id"],
+            "era": row["era"],
+            "tx": tx_digest(tx),
+            "ok": a.ok,
+            **({} if a.ok else {"error": a.error}),
+            "txid": a.hash.hex() if a.ok and a.hash else None,
+            "reencode": reencode_mark(a.canonical_reencode, tx) if a.ok else None,
+        }
+
+    try:
+        with ThreadPoolExecutor(jobs) as pool:
+            return list(pool.map(ask, items))
+    finally:
+        for o in oracles:
+            o.__exit__(None, None, None)
+
+
+def tx_digest(tx: bytes) -> str:
+    """The first 16 bytes of the transaction's SHA-256, as hex (enough to tell the
+    rebuilt bytes from any other; keeps the frozen sample small).
+    """
+    return hashlib.sha256(tx).hexdigest()[:32]
+
+
+def reencode_mark(reencoded: bytes | None, tx: bytes) -> bool | str | None:
+    """``True`` when the re-encoding is the transaction's own bytes, else its :func:`tx_digest`."""
+    if reencoded is None:
+        return None
+    return True if reencoded == tx else tx_digest(reencoded)
+
+
+def sample_digest(rows: Iterable[dict[str, Any]]) -> str:
+    """SHA-256 over ``id\ttx\ttxid\treencode\n``: vibe's and Haskell's sample rows give
+    the same digest when they agree on every transaction.
+    """
+    h = hashlib.sha256()
+    for r in rows:
+        h.update(f"{r['id']}\t{r['tx']}\t{r['txid']}\t{r['reencode']}\n".encode())
+    return h.hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# db-analyser
+# ---------------------------------------------------------------------------
+
+_SLOT_BLOCK = re.compile(r"BlockNo (\d+)\tSlotNo (\d+)\t([0-9a-f]{64})$")
+_OUTPUTS = re.compile(r"BlockNo (\d+)\tSlotNo (\d+)\tcumulative: \d+\tcount: (\d+)$")
+_HEADER = re.compile(r"BlockNo (\d+)\tSlotNo (\d+)\theader size: (\d+)\tblock size: (\d+)$")
+_TXS = re.compile(
+    r"SlotNo (\d+)\tNum txs in block = (\d+)\tTotal size of txs in block = SizeInBytes (\d+)$"
+)
+_TIP = re.compile(
+    r"ImmutableDB tip: Point \(At \(Block \{blockPointSlot = SlotNo (\d+), "
+    r"blockPointHash = ([0-9a-f]{64})\}\)\)"
+)
+
+ANALYSES = (
+    "show-slot-block-no",
+    "count-tx-outputs",
+    "show-block-header-size",
+    "show-block-txs-size",
+)
+
+
+def _matches(path: Path, rx: re.Pattern[str]) -> Iterator[tuple[str, ...]]:
+    with path.open() as f:
+        for line in f:
+            m = rx.search(line.rstrip("\n"))
+            if m:
+                yield m.groups()
+
+
+def _tip(path: Path) -> tuple[int, str] | None:
+    """The ``ImmutableDB tip`` line db-analyser prints last (from the file's tail)."""
+    with path.open("rb") as f:
+        f.seek(max(0, path.stat().st_size - 4096))
+        tail = f.read().decode(errors="replace")
+    for line in tail.splitlines():
+        m = _TIP.search(line)
+        if m:
+            return int(m.group(1)), m.group(2)
+    return None
+
+
+def haskell_rows(haskell: Path) -> Iterator[tuple[int, int, str, tuple[int, ...]]]:
+    """``(blockNo, slot, hash, (txs, txBytes, outputs, headerSize, blockSize))`` per block,
+    from the four db-analyser streams zipped in chain order (each one checked to be at
+    the same block).
+    """
+    streams = zip(
+        _matches(haskell / "show-slot-block-no.txt", _SLOT_BLOCK),
+        _matches(haskell / "count-tx-outputs.txt", _OUTPUTS),
+        _matches(haskell / "show-block-header-size.txt", _HEADER),
+        _matches(haskell / "show-block-txs-size.txt", _TXS),
+        strict=True,
+    )
+    for (bn, sl, h), (bn2, sl2, nout), (bn3, sl3, hs, bs), (sl4, ntx, size) in streams:
+        if not (bn == bn2 == bn3 and sl == sl2 == sl3 == sl4):
+            raise ValueError(f"db-analyser streams out of step at block {bn} slot {sl}")
+        yield int(bn), int(sl), h, (int(ntx), int(size), int(nout), int(hs), int(bs))
+
+
+def haskell_summary(haskell: Path, era_first_slots: dict[str, int]) -> dict[str, Any]:
+    """The db-analyser half of the summary, split into eras at ``era_first_slots``."""
+    bounds = sorted((s, e) for e, s in era_first_slots.items())
+    eras: dict[str, _EraAcc] = {}
+    total = _EraAcc()
+    last: tuple[int, int, str] | None = None
+    i = 0
+    for bn, sl, h, row in haskell_rows(haskell):
+        while i + 1 < len(bounds) and sl >= bounds[i + 1][0]:
+            i += 1
+        eras.setdefault(bounds[i][1], _EraAcc()).add(bn, sl, h, row)
+        total.add(bn, sl, h, row)
+        last = (bn, sl, h)
+    tips = {a: _tip(haskell / f"{a}.txt") for a in ANALYSES}
+    tip = tips["show-slot-block-no"]
+    if any(t != tip for t in tips.values()):
+        raise ValueError(f"db-analyser runs disagree on the tip: {tips}")
+    if last is None or tip is None or (last[1], last[2]) != tip:
+        raise ValueError(f"db-analyser's last block {last} is not its ImmutableDB tip {tip}")
+    image = (haskell / "image_id.txt").read_text().strip()
+    return {
+        "tool": "db-analyser (cardano-node 11.2.4, ouroboros-consensus 88ae3dbc)",
+        "image": "vibe-devnet-init:11.2.4",
+        "image_id": image,
+        "analyses": [f"--{a}" for a in ANALYSES],
+        "tip": {"block_no": last[0], "slot": tip[0], "hash": tip[1]},
+        "eras": {e: acc.out(with_txids=False) for e, acc in eras.items()},
+        "total": total.out(with_txids=False),
+    }
+
+
+# ---------------------------------------------------------------------------
+# The frozen summary
+# ---------------------------------------------------------------------------
+
+#: The counters and digests both sides give, per era and in total.
+COMPARED = (
+    "blocks",
+    "txs",
+    "outputs",
+    "tx_bytes",
+    "first_slot",
+    "last_slot",
+    "first_block_no",
+    "last_block_no",
+    "last_hash",
+    "listing_sha256",
+    "tuples_sha256",
+)
+
+
+def disagreements(summary: dict[str, Any]) -> list[str]:
+    """Where the vibe half and the db-analyser half of a summary differ (empty: none)."""
+    out = []
+    v, h = summary["vibe"], summary["haskell"]
+    if sorted(v["eras"]) != sorted(h["eras"]):
+        out.append(f"eras {sorted(v['eras'])} != {sorted(h['eras'])}")
+    for era in v["eras"]:
+        for key in COMPARED:
+            a, b = v["eras"][era].get(key), h["eras"].get(era, {}).get(key)
+            if a != b:
+                out.append(f"{era}.{key}: vibe {a} != db-analyser {b}")
+    for key in COMPARED:
+        if v["total"][key] != h["total"][key]:
+            out.append(f"total.{key}: vibe {v['total'][key]} != db-analyser {h['total'][key]}")
+    return out
+
+
+def build_summary(
+    immutable: Path, haskell: Path, jobs: int, sample: bool, progress: Callable[[str], None]
+) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+    """``(summary, timing, vibe sample rows)`` from a fresh walk and the db-analyser outputs."""
+    result, rows = walk(immutable, jobs=jobs, sample=sample, progress=progress)
+    vibe = result["vibe"]
+    firsts = {e: d["first_slot"] for e, d in vibe["eras"].items()}
+    hs = haskell_summary(haskell, firsts)
+    numbers = chunk_numbers(immutable)
+    magic = immutable.parent / "protocolMagicId"
+    summary = {
+        "provenance": PROVENANCE,
+        "protocol_magic_id": int(magic.read_text().strip()) if magic.exists() else None,
+        "chunks": {"count": len(numbers), "first": numbers[0], "last": numbers[-1]},
+        "tip": hs["tip"],
+        "era_change_chunks": era_change_chunks(immutable, numbers),
+        "vibe": vibe,
+        "haskell": hs,
+        "generator": "python -m vibe.tools.oracle.preview_history",
+    }
+    if sample:
+        summary["vibe_sample"] = {"rows": len(rows), "sha256": sample_digest(rows)}
+    return summary, result["timing"], rows
+
+
+def _dumps(obj: Any) -> str:
+    return json.dumps(obj, indent=1, sort_keys=True) + "\n"
+
+
+def _sample_lines(answers: list[dict[str, Any]]) -> str:
+    return "".join(json.dumps(a, sort_keys=True, separators=(",", ":")) + "\n" for a in answers)
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("--immutable", type=Path, required=True, help="the ImmutableDB's immutable/")
+    p.add_argument("--haskell", type=Path, required=True, help="the db-analyser outputs")
+    p.add_argument("--jobs", type=int, default=1)
+    p.add_argument("--oracle-sample", action="store_true", help="ask the pinned oracle too")
+    p.add_argument("--oracle-jobs", type=int, default=4)
+    p.add_argument("--check", action="store_true", help="compare with the frozen files")
+    args = p.parse_args(argv)
+
+    def progress(msg: str) -> None:
+        print(msg, file=sys.stderr, flush=True)
+
+    summary, timing, rows = build_summary(
+        args.immutable, args.haskell, args.jobs, args.oracle_sample, progress
+    )
+    print(json.dumps(timing, sort_keys=True), file=sys.stderr)
+    answers: list[dict[str, Any]] = []
+    if args.oracle_sample:
+        from vibe.tools.oracle.ledger import DEFAULT_IMAGE, image_id
+
+        t0 = time.time()
+        answers = ask_oracle(sample_bytes(args.immutable, rows), jobs=args.oracle_jobs)
+        progress(f"oracle: {len(answers)} txs in {time.time() - t0:.0f}s")
+        summary["oracle_sample"] = {
+            "image": DEFAULT_IMAGE,
+            "image_id": image_id(DEFAULT_IMAGE),
+            "rows": len(answers),
+            "sha256": sample_digest(answers),
+            "refused": sum(not a["ok"] for a in answers),
+        }
+    bad = disagreements(summary)
+    if args.check:
+        frozen = json.loads(SUMMARY.read_text())
+        if not args.oracle_sample:
+            frozen = {k: v for k, v in frozen.items() if k not in ("oracle_sample", "vibe_sample")}
+        same = _dumps(summary) == _dumps(frozen)
+        if args.oracle_sample:
+            same = same and SAMPLE.read_text() == _sample_lines(answers)
+        if not same:
+            print("the walk or db-analyser differs from the frozen summary", file=sys.stderr)
+            return 1
+        print(f"summary agrees with {SUMMARY.relative_to(REPO)}; {len(bad)} disagreements")
+        return 1 if bad else 0
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    SUMMARY.write_text(_dumps(summary))
+    if args.oracle_sample:
+        from vibe.tools.oracle.ledger import DEFAULT_IMAGE, image_id, require_freezable
+
+        iid = require_freezable(image_id(DEFAULT_IMAGE))
+        SAMPLE.write_text(_sample_lines(answers))
+        SAMPLE_META.write_text(
+            _dumps(
+                {
+                    "image": DEFAULT_IMAGE,
+                    "image_id": iid,
+                    "rows": len(answers),
+                    "policy": "every tx of the first non-empty block of every 10th chunk, "
+                    "every tx of the chunks where the era changes, and every tx of the "
+                    "first era's chunks",
+                    "row": "tx = first 16 bytes of the SHA-256 of [body, wits, flag, aux / null]; "
+                    "reencode = true when the oracle's canonical re-encoding is those bytes",
+                    "provenance": PROVENANCE,
+                    "generator": "python -m vibe.tools.oracle.preview_history --oracle-sample",
+                }
+            )
+        )
+    print(f"wrote {SUMMARY.relative_to(REPO)}; {len(bad)} disagreements: {bad[:10]}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
