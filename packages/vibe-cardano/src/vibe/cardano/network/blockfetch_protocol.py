@@ -978,8 +978,41 @@ async def run_block_fetch_server(
         msg = await runner.recv_message()
 
         if isinstance(msg, BfMsgRequestRange):
-            # Fetch blocks for the requested range.
             t_recv = time.monotonic()
+            stream_blocks = getattr(block_provider, "stream_blocks", None)
+            if stream_blocks is not None:
+                # M7.7.7e interim (deleted with the legacy server, M7.7.12):
+                # the range is checked first (ChainDB.stream's Left
+                # UnknownRange gives MsgNoBlocks), then the blocks go out one
+                # iteratorNext at a time (MiniProtocol/BlockFetch/Server.hs:
+                # 120-146), so a long range is never held in memory. A block
+                # gone mid-batch raises out of here and ends the connection,
+                # as Haskell's server throws BlockGCed.
+                stream = await stream_blocks(msg.point_from, msg.point_to)
+                if stream is None:
+                    await runner.send_message(BfMsgNoBlocks())
+                    logger.info(
+                        "BlockFetch.Server.NoBlocks: range=%s..%s",
+                        msg.point_from,
+                        msg.point_to,
+                    )
+                    continue
+                await runner.send_message(BfMsgStartBatch())
+                sent = 0
+                async for block_cbor in stream:
+                    await runner.send_message(BfMsgBlock(block_cbor=block_cbor))
+                    sent += 1
+                await runner.send_message(BfMsgBatchDone())
+                logger.info(
+                    "BlockFetch.Server.SendBlock: range=%s..%s blocks=%d total=%.1fms",
+                    msg.point_from,
+                    msg.point_to,
+                    sent,
+                    (time.monotonic() - t_recv) * 1000,
+                )
+                continue
+
+            # Fetch blocks for the requested range.
             blocks = await block_provider.get_blocks(msg.point_from, msg.point_to)
             t_lookup = time.monotonic()
 

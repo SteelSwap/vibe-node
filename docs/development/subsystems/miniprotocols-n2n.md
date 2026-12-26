@@ -669,10 +669,8 @@ sequenceDiagram
   and the fragment write and the follower update happen under one lock
   (`ChainDB._follower_view_lock`, standing in for `switchTo`'s transaction,
   `ChainSel.hs:908-957`). Exceptions end the server and so the connection.
-  The legacy path still rolls a follower that fell out of the k-block
-  fragment back to its oldest block and sends no initial `MsgRollBackward`
-  ([networking gaps](../../specs/gaps/networking.md)). Devnet verification is
-  pending.
+  Its follower also streams the ImmutableDB, as Haskell's does (M7.7.7e,
+  below). Devnet verification is pending.
 
 Haskell's own bytes. `immdb-server` (ouroboros-consensus-cardano) runs
 `chainSyncServerForFollower` and `blockFetchServer'` with consensus's codecs
@@ -699,6 +697,83 @@ Tests: `packages/vibe-cardano/tests/network/test_chainsync_codec.py`
 trace edges, the follower's lifetime, the disk-tag contexts),
 `tests/conformance/network/test_chainsync_server_vectors.py`, and the CDDL
 lane's `test_chain_sync_codec_encoding_validates`.
+
+### The legacy follower streams the ImmutableDB (M7.7.7e, VNODE-735)
+
+The live server's follower (`storage/chain_follower.ChainFollower`) used to
+serve only the legacy ChainDB's fragment, the last k blocks (k = 5 on the
+devnet). A follower at Origin was sent the fragment's oldest block, whose
+parent is not genesis, so a Haskell node syncing from vibe-node from scratch
+raised `UnexpectedPrevHash` and never took vibe's tip; a follower that fell
+more than k behind was "rolled back" to the fragment's oldest block, a point
+its client never had. The M7.0.12 devnet battery caught it: vibe-node failed
+all 6 scenarios, and in the relay-bridge scenario the two Haskell producers,
+with vibe-node as their only path, stayed apart for 159 s of 180 s.
+
+M7.7.7e is an interim port, deleted with the legacy server at M7.7.12 as
+M7.7.7d is. The follower now has the three states of Haskell's
+`FollowerState` (ouroboros-consensus 88ae3dbc, `Storage/ChainDB/Impl/Types.hs:492-537`,
+`Storage/ChainDB/Impl/Follower.hs`, cited by line below): `newFollower`
+(`:105-114`); `Init`'s first instruction (`:245-246`, `:286-289`);
+`instructionSTM` (`:418-442`); `FollowerNoLongerInMem` (`:249-285`);
+`rollForwardImmutableDB` with `FollowerNewImmIterator` and
+`FollowerSwitchToMem` (`:358-415`); `checkIfPointOnChain` (`:460-525`);
+`switchFork` (`:540-564`).
+
+```mermaid
+stateDiagram-v2
+    [*] --> Init: newFollower
+    Init --> InImmutableDB: next instruction, sends RollBack Origin
+    Init --> InMem: FindIntersect pt in memory
+    Init --> InImmutableDB: FindIntersect pt in the ImmutableDB
+    InImmutableDB --> InImmutableDB: RollBack pt, or the next stored header
+    InImmutableDB --> InImmutableDB: exhausted below the new ImmutableDB tip, reopened
+    InImmutableDB --> InMem: exhausted at the ImmutableDB tip, successor in memory
+    InImmutableDB --> InMem: FindIntersect pt in memory
+    InImmutableDB --> Init: FindIntersect Origin
+    InMem --> InMem: instructionSTM, switchFork
+    InMem --> InImmutableDB: point no longer in memory, or FindIntersect pt in the ImmutableDB
+    InMem --> Init: FindIntersect Origin, ImmutableDB not empty
+```
+
+- **A new follower** is `Init`, so its first instruction is `RollBackward
+  Origin`. It then streams the ImmutableDB from genesis, in order, and at the
+  ImmutableDB tip goes on with the in-memory chain.
+- **After `FindIntersect` to `pt`** the next instruction is `RollBackward
+  pt`. A point is on our chain if it is in memory or in the ImmutableDB, at
+  its slot with its hash (`checkIfPointOnChain`, `:460-525`).
+- **The ImmutableDB never rolls back**, so `switchFork` leaves `Init` and
+  `InImmutableDB` alone (`:550-560`); a fork switch only moves followers in
+  memory whose point is on the orphaned suffix (M7.7.7d).
+- **The in-memory chain.** Haskell's `cdbChain` keeps every block after the
+  ImmutableDB tip until it is copied (`Follower.hs:462-465`,
+  `Background.hs:171-205`). The legacy fragment drops a block before the
+  copy, so the follower's in-memory chain is the fragment plus the selected
+  chain's VolatileDB blocks below it that the ImmutableDB does not have yet,
+  normally none.
+- **Headers** are the stored bytes (`ChainDB._stored_wrapped_header`), never
+  re-encoded; a block in neither database is `ChainDbMissingBlock`.
+- **Block-fetch.** The legacy block-fetch server now reads its range with
+  `ChainDB.stream_blocks`, which serves a range that starts, or lies wholly,
+  in the ImmutableDB, as `ChainDB.stream` does (`Iterator.hs:254-450`), so
+  a producer syncing through vibe-node gets the bodies too.
+  - **The range is checked first.** An unknown range is `MsgNoBlocks`
+    before any block is read.
+  - **One block at a time.** Each block is read and sent before the next
+    one, as `sendBlocks` does after each `iteratorNext`
+    (`BlockFetch/Server.hs:120-146`).
+  - **A block gone mid-batch** ends the connection (`BlockGCed`).
+
+Tests: `packages/vibe-cardano/tests/node/test_chain_follower_immutable.py`.
+
+**On the devnet** (2026-12-26) the seed-7 battery was run again with
+M7.7.7e: vibe-node passed 5 of the 6 scenarios, where it failed all six
+before. The results are in `infra/devnet/results/m7.0.12/vibe-7.7.7e/`.
+`relay-bridge` still fails, for a different reason: vibe-node is the
+producers' only path there, and the legacy peer manager runs chain-sync
+against the first peer that connects only (NET-7, M7.7.12).
+What stays different until M7.7.12 is listed in the
+[networking gaps](../../specs/gaps/networking.md) M7.7.7d entry.
 
 ## Block-fetch server (M7.7.7c, VNODE-704)
 
