@@ -1,6 +1,14 @@
-"""Transaction ids and inputs: the contract for ``Cardano.Ledger.TxIn``.
+"""Transaction ids and inputs: ``Cardano.Ledger.TxIn``.
 
-Module m7.1.4 (ledger-core-types) fills the stubs in place.
+``TxIn`` and ``TxId`` are the pycardano fork's (``vibe.cardano.core_types``, one
+owner per type): ``TxIn`` is the fork's ``TransactionInput``, immutable and slotted,
+with Haskell's derived ``Eq``/``Ord`` (by transaction id bytes, then index), and it
+keeps the id as exact ``bytes``. This module keeps what the fork lacks: a
+constructor and a view over those exact bytes, and the node-``Decoder`` codec.
+
+A ``TxId`` is the Blake2b-256 of a transaction body's *original* bytes (``txIdTxBody
+= TxId . hashAnnotated``, vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/
+Ledger/Core.hs:674-675), never of a re-encoding.
 
 Haskell counterpart (11.2.4 pins):
 vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/TxIn.hs
@@ -8,40 +16,31 @@ vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/TxIn.hs
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import NewType
-
 from vibe.cardano.binary.decoding import Decoder
-from vibe.cardano.binary.memo_bytes import SafeHash
+from vibe.cardano.core_types import TxIn
 
 __haskell_api__ = "Cardano.Ledger.TxIn"
 
-TxId = NewType("TxId", SafeHash)
-"""A transaction id: Blake2b-256 of the transaction body's *original* bytes.
-
-Haskell: ``newtype TxId = TxId {unTxId :: SafeHash EraIndependentTxBody}``
-(TxIn.hs:65-67), computed by ``txIdTxBody = TxId . hashAnnotated``
-(vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Core.hs:674-675).
-Never a hash of a re-encoding.
-"""
+_HASH32 = 32
 
 
-@dataclass(frozen=True, slots=True, order=True)
-class TxIn:
-    """A reference to a transaction output.
+def tx_in_id_bytes(txin: TxIn) -> bytes:
+    """The input's transaction id as exact ``bytes`` (no typed hash is built).
 
-    The derived ``Ord`` (TxId, then index) matches Haskell's, which orders the
-    input sets that tx bodies encode. On the wire ``[txid, index]``
-    (TxIn.hs:124-136).
-
-    Haskell: ``data TxIn = TxIn !TxId !TxIx`` (TxIn.hs:70-71); ``TxIx`` is a
-    ``Word16`` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes.hs:925).
+    ``TxIn.transaction_id`` returns a new ``TxId`` on every read; state codecs and
+    packers read the bytes instead.
     """
-
-    tx_id: TxId
-    index: int
+    return txin._txid
 
 
 def decode_tx_in(d: Decoder) -> TxIn:
-    """Haskell: ``DecCBOR TxIn``: ``decodeRecordNamed "TxIn" (const 2)`` (TxIn.hs:130-136)."""
-    raise NotImplementedError("m7.1.4 ledger-core-types")
+    """Haskell: ``DecCBOR TxIn``: ``decodeRecordNamed "TxIn" (const 2)`` over a 32-byte
+    ``TxId`` (``decodeHash``) and a ``Word16`` ``TxIx`` (TxIn.hs:130-136).
+    """
+    from vibe.cardano.binary.decoder import decode_record_named  # an implementation module
+
+    def body(d: Decoder) -> TxIn:
+        tx_id = d.decode_fixed_sized(_HASH32)
+        return TxIn(tx_id, d.decode_word16())  # type: ignore[arg-type]
+
+    return decode_record_named(d, "TxIn", lambda _: 2, body)

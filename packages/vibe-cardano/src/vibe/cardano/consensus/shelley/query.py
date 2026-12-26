@@ -1,4 +1,4 @@
-"""The Shelley-based ``BlockQuery`` and its node-to-client codec (parts a and b).
+"""The Shelley-based ``BlockQuery`` and its node-to-client codec (parts a, b and c).
 
 Haskell, ``S`` =
 vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Query.hs
@@ -17,21 +17,22 @@ Part a (m7.8.6a) has the constructors without a ledger-typed argument (tags 0,
 1, 3, 7, 8, 9 ``GetCBOR``, 11-14, 16, 18, 23, 24, 29, 32, 33, 34
 ``GetLedgerPeerSnapshot``, 37, 38). Part b (m7.8.6b) adds the constructors
 whose argument is an M7.1.4 type (tags 2, 6, 10, 15, 17, 19, 20, 22, 28, 30,
-35, 36). The decoder takes Haskell's branch for every ``(len, tag)`` of
-S:838-889, including the ``requireCG`` gate of the Conway-only queries, which
-runs before any argument is read, and fails with Haskell's exact text for the
-rest. The tags whose argument is an M7.1.9 type (25, 26, 27, 31, 39:
-``DRep``/``GovActionId``/``MemberStatus``) are part c: past the gate they raise
-``NotImplementedError`` before the argument is read.
+35, 36). Part c (m7.8.6c) adds the Conway governance constructors whose
+argument is a governance type (tags 25, 26, 27, 31, 39: sets of governance-role
+credentials, ``DRep``, ``MemberStatus`` and ``GovActionId``). The decoder takes
+Haskell's branch for every ``(len, tag)`` of S:838-889, including the
+``requireCG`` gate of the Conway-only queries, which runs before any argument
+is read, and fails with Haskell's exact text for the rest.
 
 The arguments are read the two ways Haskell reads them:
 
 * ``fromCBOR`` (cardano-binary's plain ``FromCBOR``; tags 2, 17, 19, 20, 22,
-  36): a ``Set`` is tag 258 and a *definite* array in strictly ascending
-  ``Ord`` (``decodeSetSkel``), a ``Maybe`` is ``[]``/``[x]``, an ``Either`` is
+  25, 36 and the two credential sets of 27): a ``Set`` is tag 258 and a
+  *definite* array in strictly ascending ``Ord`` (``decodeSetSkel``), a ``Maybe`` is ``[]``/``[x]``, an ``Either`` is
   ``[0, a]``/``[1, b]``; a credential inside is ``decCBOR`` at
   ``shelleyProtVer`` (``toPlainDecoder Nothing shelleyProtVer decCBOR``);
-* ``LC.fromEraCBOR @era`` (tags 6, 10, 15, 28, 30, 35): ``decCBOR`` at the
+* ``LC.fromEraCBOR @era`` (tags 6, 10, 15, 26, 28, 30, 31, 35, 39 and the
+  statuses of 27): ``decCBOR`` at the
   era's ``eraProtVerLow``, so a ``Set`` follows ``decodeSet``'s version rules
   (no tag and duplicates collapse below 9; tag allowed and duplicates fail
   from 9) and is encoded by ``encodeSet`` at the same version.
@@ -43,12 +44,15 @@ on it: ``getConwayEraGovDict`` is ``Just`` for Conway and Dijkstra and
 ``Nothing`` before (Shelley/Eras.hs:176-225).
 
 Argument leaves: credentials go through the ledger-state codec's
-``dec_credential``/``enc_credential``/``cred_ord`` (the interim credential
-codec until m7.1.4's ``decode_credential`` lands); ``TxIn`` and ``Addr`` go
-through m7.1.4's ``decode_tx_in``, ``from_cbor_both_addr`` and
-``serialise_addr``, which are still stubs on ``main``, so tags 6 and 15 raise
-their ``NotImplementedError`` once an element is read. Pool key hashes are
-held as their 28 bytes.
+``dec_credential``/``enc_credential``/``cred_ord``, which call m7.1.4's
+``decode_credential``; ``TxIn`` and ``Addr`` go through m7.1.4's
+``decode_tx_in``, ``from_cbor_both_addr`` and ``serialise_addr``. Pool key
+hashes are held as their 28 bytes. ``DRep`` and ``GovActionId`` go through the
+governance leaf codecs (``ledger/eras/conway/governance/_wire.py``:
+``dec_drep``, ``enc_drep``, ``drep_key``, ``dec_gov_action_id``,
+``enc_gov_action_id``), the one place the governance-state codecs reach them
+too, so the owners' codecs (m7.1.0b ``DRep``, M7.1.9 procedure types) swap in
+there for both.
 """
 
 from __future__ import annotations
@@ -71,6 +75,8 @@ from vibe.cardano.binary.encoder import SET_TAG, Encoder, encode_maybe, encode_s
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_name
 from vibe.cardano.consensus.ledger.query import QueryFootprint
 from vibe.cardano.consensus.shelley.network_protocol_version import ShelleyNodeToClientVersion
+from vibe.cardano.core_types import Credential, TxIn
+from vibe.cardano.ledger.api.state_query import MemberStatus
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import (
     Addr,
@@ -81,13 +87,21 @@ from vibe.cardano.ledger.core.address import (
 )
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.credential import (
-    Credential,
     StakeRefBase,
     StakeReference,
     StakeRefPtr,
 )
 from vibe.cardano.ledger.core.state_codec import cred_ord, dec_credential, enc_credential
-from vibe.cardano.ledger.core.tx_in import TxIn, decode_tx_in
+from vibe.cardano.ledger.core.tx_in import decode_tx_in, tx_in_id_bytes
+from vibe.cardano.ledger.eras.conway.governance._wire import (
+    dec_drep,
+    dec_gov_action_id,
+    drep_key,
+    enc_drep,
+    enc_gov_action_id,
+)
+from vibe.cardano.ledger.eras.conway.governance.procedures import GovActionId
+from vibe.cardano.ledger.eras.conway.tx_cert import DRep
 
 __all__ = [
     "DebugChainDepState",
@@ -95,8 +109,12 @@ __all__ = [
     "DebugNewEpochState",
     "GetAccountState",
     "GetCBOR",
+    "GetCommitteeMembersState",
     "GetConstitution",
     "GetCurrentPParams",
+    "GetDRepDelegations",
+    "GetDRepStakeDistr",
+    "GetDRepState",
     "GetEpochNo",
     "GetFilteredDelegationsAndRewardAccounts",
     "GetFilteredVoteDelegatees",
@@ -109,6 +127,7 @@ __all__ = [
     "GetNonMyopicMemberRewards",
     "GetPoolDistr2",
     "GetPoolState",
+    "GetProposals",
     "GetRatifyState",
     "GetRewardInfoPools",
     "GetRewardProvenance",
@@ -348,6 +367,44 @@ class GetGovState:
 
 
 @dataclass(frozen=True, slots=True)
+class GetDRepState:
+    """Result ``Map (Credential DRepRole) DRepState``; Conway only. Haskell: ``GetDRepState`` (S:235-248).
+
+    ``credentials`` is ``Set (Credential DRepRole)``; the empty set asks for
+    every DRep.
+    """
+
+    footprint: ClassVar[QueryFootprint] = QueryFootprint.QFNoTables
+    credentials: frozenset[Credential]
+
+
+@dataclass(frozen=True, slots=True)
+class GetDRepStakeDistr:
+    """Result ``Map DRep Coin``; Conway only. Haskell: ``GetDRepStakeDistr`` (S:249-260).
+
+    ``dreps`` is ``Set DRep``; the empty set asks for every DRep.
+    """
+
+    footprint: ClassVar[QueryFootprint] = QueryFootprint.QFNoTables
+    dreps: frozenset[DRep]
+
+
+@dataclass(frozen=True, slots=True)
+class GetCommitteeMembersState:
+    """Result ``CommitteeMembersState``; Conway only. Haskell: ``GetCommitteeMembersState`` (S:261-269).
+
+    ``cold_credentials`` is ``Set (Credential ColdCommitteeRole)``,
+    ``hot_credentials`` ``Set (Credential HotCommitteeRole)`` and ``statuses``
+    ``Set MemberStatus``.
+    """
+
+    footprint: ClassVar[QueryFootprint] = QueryFootprint.QFNoTables
+    cold_credentials: frozenset[Credential]
+    hot_credentials: frozenset[Credential]
+    statuses: frozenset[MemberStatus]
+
+
+@dataclass(frozen=True, slots=True)
 class GetFilteredVoteDelegatees:
     """Result ``Map (Credential Staking) DRep``; Conway only. Haskell: ``GetFilteredVoteDelegatees`` (S:275-278)."""
 
@@ -368,6 +425,18 @@ class GetSPOStakeDistr:
 
     footprint: ClassVar[QueryFootprint] = QueryFootprint.QFNoTables
     pool_ids: frozenset[PoolKeyHash]
+
+
+@dataclass(frozen=True, slots=True)
+class GetProposals:
+    """Result ``Seq (GovActionState era)``; Conway only. Haskell: ``GetProposals`` (S:291-294).
+
+    ``gov_action_ids`` is ``Set GovActionId``; the empty set asks for every
+    proposal.
+    """
+
+    footprint: ClassVar[QueryFootprint] = QueryFootprint.QFNoTables
+    gov_action_ids: frozenset[GovActionId]
 
 
 @dataclass(frozen=True, slots=True)
@@ -429,6 +498,14 @@ class GetMaxMajorProtocolVersion:
     footprint: ClassVar[QueryFootprint] = QueryFootprint.QFNoTables
 
 
+@dataclass(frozen=True, slots=True)
+class GetDRepDelegations:
+    """Result ``Map DRep (Set (Credential Staking))``; Conway only. Haskell: ``GetDRepDelegations`` (S:325-331)."""
+
+    footprint: ClassVar[QueryFootprint] = QueryFootprint.QFNoTables
+    dreps: frozenset[DRep]
+
+
 type ShelleyBlockQuery = (
     GetLedgerTip
     | GetEpochNo
@@ -452,9 +529,13 @@ type ShelleyBlockQuery = (
     | GetStakeDelegDeposits
     | GetConstitution
     | GetGovState
+    | GetDRepState
+    | GetDRepStakeDistr
+    | GetCommitteeMembersState
     | GetFilteredVoteDelegatees
     | GetAccountState
     | GetSPOStakeDistr
+    | GetProposals
     | GetRatifyState
     | GetFuturePParams
     | GetLedgerPeerSnapshot
@@ -462,8 +543,9 @@ type ShelleyBlockQuery = (
     | GetPoolDistr2
     | GetStakeDistribution2
     | GetMaxMajorProtocolVersion
+    | GetDRepDelegations
 )
-"""The part-a and part-b constructors of ``BlockQuery (ShelleyBlock proto era)`` (S:123-330)."""
+"""The constructors of ``BlockQuery (ShelleyBlock proto era)`` (S:123-330)."""
 
 
 _NULLARY_TAGS: dict[type, int] = {
@@ -495,17 +577,6 @@ _CONWAY_GOV_NULLARY = frozenset({23, 32, 33})
 
 _PEER_KIND_TAGS = {LedgerPeersKind.AllLedgerPeers: 0, LedgerPeersKind.BigLedgerPeers: 1}
 """``peerKindTag`` (S:795-799)."""
-
-_PART_C: dict[tuple[int, int], tuple[str, str]] = {
-    (2, 25): ("GetDRepState", "M7.1.9 DRep credential"),
-    (2, 26): ("GetDRepStakeDistr", "M7.1.9 DRep"),
-    (4, 27): ("GetCommitteeMembersState", "M7.1.9 MemberStatus"),
-    (2, 31): ("GetProposals", "M7.1.9 GovActionId"),
-    (2, 39): ("GetDRepDelegations", "M7.1.9 DRep"),
-}
-"""The ``(len, tag)`` cases whose argument is an M7.1.9 type (part c): constructor
-and the decoder it waits for. Every one is gated by ``requireCG`` (S:861-872, 888)."""
-
 
 # ---------------------------------------------------------------------------
 # Argument codecs: cardano-binary's plain FromCBOR/ToCBOR and the era codecs
@@ -677,6 +748,11 @@ def _from_cbor_pool_set(d: Decoder) -> frozenset[PoolKeyHash]:
     return _from_cbor_set(d, _dec_pool_key_hash, _identity)
 
 
+def _from_cbor_credential_set(d: Decoder) -> frozenset[Credential]:
+    """``fromCBOR @(Set (Credential kr))``: ``decodeSetSkel`` of plain credentials (tags 25, 27)."""
+    return _from_cbor_set(d, _dec_credential_plain, cred_ord)
+
+
 def _from_cbor_maybe_pool_set(d: Decoder) -> frozenset[PoolKeyHash] | None:
     return _from_cbor_maybe(d, _from_cbor_pool_set)
 
@@ -768,8 +844,41 @@ def _enc_addr_set(e: Encoder, era: CardanoEra, addrs: frozenset[Addr]) -> None:
 def _enc_tx_in(e: Encoder, txin: TxIn) -> None:
     """``EncCBOR TxIn``: ``[txid, ix]``, the ``TxIx`` a ``Word16`` (TxIn.hs:124-128)."""
     e.encode_list_len(2)
-    e.encode_bytes(bytes(txin.tx_id))
+    e.encode_bytes(tx_in_id_bytes(txin))
     e.encode_word16(txin.index)
+
+
+def _enc_drep(e: Encoder, drep: DRep) -> None:
+    """``EncCBOR DRep``: the governance leaf codec's bytes (DRep.hs:74-88)."""
+    e.encode_pre_encoded(enc_drep(drep))
+
+
+def _enc_gov_action_id(e: Encoder, g: GovActionId) -> None:
+    """``EncCBOR GovActionId``: the governance leaf codec's bytes (Procedures.hs:189-194)."""
+    e.encode_pre_encoded(enc_gov_action_id(g))
+
+
+def _gov_action_id_ord(g: GovActionId) -> tuple[bytes, int]:
+    """The derived ``Ord GovActionId``: the transaction id, then the index (Procedures.hs:174-178)."""
+    return (bytes(g.tx_id), g.gov_action_ix)
+
+
+def _dec_member_status(d: Decoder) -> MemberStatus:
+    """``DecCBOR MemberStatus = decodeEnumBounded`` (Query/Governance.hs:47-48).
+
+    ``decodeInt``, then ``fromEnum minBound <= n <= fromEnum maxBound`` (0..2),
+    else ``fail`` with the ``TypeRep``
+    (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Decoder.hs:701-708).
+    """
+    n = d.decode_int()
+    if not MemberStatus.ACTIVE <= n <= MemberStatus.UNRECOGNIZED:
+        d.fail(f"Failed to decode an Enum: {n} for TypeRep: MemberStatus")
+    return MemberStatus(n)
+
+
+def _enc_member_status(e: Encoder, s: MemberStatus) -> None:
+    """``EncCBOR MemberStatus = encodeEnum``: ``encodeInt . fromEnum`` (Query/Governance.hs:44-45)."""
+    e.encode_int(int(s))
 
 
 # ---------------------------------------------------------------------------
@@ -783,7 +892,12 @@ def encode_shelley_query(e: Encoder, query: ShelleyBlockQuery, era: CardanoEra) 
     Argument-free constructors are ``[tag]``; ``GetCBOR q`` is ``[9, q]``;
     ``GetLedgerPeerSnapshot k`` is ``[34, 0 | 1]``; a constructor with an
     argument is ``[tag, argument]``, the argument through ``toCBOR`` (tags 2,
-    17, 19, 20, 22, 36) or ``LC.toEraCBOR @era`` (tags 6, 10, 15, 28, 30, 35).
+    17, 19, 20, 22, 25, 36) or ``LC.toEraCBOR @era`` (tags 6, 10, 15, 26, 28,
+    30, 31, 35, 39); ``GetCommitteeMembersState`` is ``[27, cold, hot,
+    statuses]``, the credential sets through ``toCBOR`` and the statuses
+    through ``LC.toEraCBOR @era`` (S:774-779). Like Haskell's, it does not
+    check the era of the Conway-only constructors, which Haskell cannot build
+    outside ``ConwayEraGov``.
     """
 
     def head(tag: int) -> None:
@@ -821,18 +935,36 @@ def encode_shelley_query(e: Encoder, query: ShelleyBlockQuery, era: CardanoEra) 
         case GetStakeDelegDeposits(creds):
             head(22)
             _to_cbor_set(e, _enc_credential, creds, cred_ord)
+        case GetDRepState(creds):  # S:770-771
+            head(25)
+            _to_cbor_set(e, _enc_credential, creds, cred_ord)
+        case GetDRepStakeDistr(dreps):  # S:772-773
+            head(26)
+            _to_era_cbor_set(e, era, _enc_drep, dreps, drep_key)
+        case GetCommitteeMembersState(cold, hot, statuses):  # S:774-779
+            e.encode_list_len(4)
+            e.encode_word8(27)
+            _to_cbor_set(e, _enc_credential, cold, cred_ord)
+            _to_cbor_set(e, _enc_credential, hot, cred_ord)
+            _to_era_cbor_set(e, era, _enc_member_status, statuses, int)
         case GetFilteredVoteDelegatees(creds):
             head(28)
             _to_era_cbor_set(e, era, _enc_credential, creds, cred_ord)
         case GetSPOStakeDistr(pools):
             head(30)
             _to_era_cbor_set(e, era, _enc_pool_key_hash, pools, None)
+        case GetProposals(gids):  # S:786-787
+            head(31)
+            _to_era_cbor_set(e, era, _enc_gov_action_id, gids, _gov_action_id_ord)
         case QueryStakePoolDefaultVote(pool):
             head(35)
             _enc_pool_key_hash(e, pool)
         case GetPoolDistr2(pools):
             head(36)
             _to_cbor_maybe_pool_set(e, pools)
+        case GetDRepDelegations(dreps):  # S:807-808
+            head(39)
+            _to_era_cbor_set(e, era, _enc_drep, dreps, drep_key)
         case _:
             tag = _NULLARY_TAGS.get(type(query))
             if tag is None:
@@ -856,11 +988,11 @@ def decode_shelley_query(d: Decoder, era: CardanoEra) -> ShelleyBlockQuery:
     * ``(2, 9)`` decodes the wrapped query recursively (``GetCBOR``);
     * ``(1, 34)`` fails, telling the client to send a peer kind; ``(2, 34)``
       reads a ``Word8`` peer kind, 0 or 1, else fails ``invalid peer kind``;
-    * an M7.1.4-argument case reads its argument with ``fromCBOR`` (2, 17, 19,
-      20, 22, 36) or ``LC.fromEraCBOR @era`` (6, 10, 15, 28, 30, 35), the
-      Conway-only ones (28, 30, 35) after ``requireCG``;
-    * an M7.1.9-argument case is part c: past ``requireCG`` it raises
-      ``NotImplementedError`` before reading the argument;
+    * a case with an argument reads it with ``fromCBOR`` (2, 17, 19, 20, 22,
+      25, 36) or ``LC.fromEraCBOR @era`` (6, 10, 15, 26, 28, 30, 31, 35, 39),
+      the Conway-only ones (25-28, 30, 31, 35, 39) after ``requireCG``;
+    * ``(4, 27)`` reads, after ``requireCG``, the cold and the hot credential
+      sets with ``fromCBOR`` and then the statuses with ``LC.fromEraCBOR @era``;
     * anything else fails ``invalid``.
 
     Every ``failmsg`` is ``fail`` with Haskell's text, ``"decodeShelleyQuery:
@@ -910,12 +1042,27 @@ def decode_shelley_query(d: Decoder, era: CardanoEra) -> ShelleyBlockQuery:
             return GetStakeDelegDeposits(
                 plain(lambda d: _from_cbor_set(d, _dec_credential_plain, cred_ord))
             )
+        case (2, 25):  # S:861
+            require_cg()
+            return GetDRepState(plain(_from_cbor_credential_set))
+        case (2, 26):  # S:862
+            require_cg()
+            return GetDRepStakeDistr(_from_era_cbor_set(d, era, dec_drep))
+        case (4, 27):  # S:863-867
+            require_cg()
+            cold = plain(_from_cbor_credential_set)
+            hot = plain(_from_cbor_credential_set)
+            statuses = _from_era_cbor_set(d, era, _dec_member_status)
+            return GetCommitteeMembersState(cold, hot, statuses)
         case (2, 28):  # S:868-869
             require_cg()
             return GetFilteredVoteDelegatees(_from_era_cbor_set(d, era, _dec_credential_era))
         case (2, 30):  # S:871
             require_cg()
             return GetSPOStakeDistr(_from_era_cbor_set(d, era, _dec_pool_key_hash))
+        case (2, 31):  # S:872
+            require_cg()
+            return GetProposals(_from_era_cbor_set(d, era, dec_gov_action_id))
         case (1, 34):  # S:875-877
             failmsg(
                 "GetLedgerPeerSnapshot takes a peer kind: send [34, 0] for all peers "
@@ -936,12 +1083,9 @@ def decode_shelley_query(d: Decoder, era: CardanoEra) -> ShelleyBlockQuery:
             )
         case (2, 36):  # S:885
             return GetPoolDistr2(plain(_from_cbor_maybe_pool_set))
-    if (case := _PART_C.get((length, tag))) is not None:
-        name, needs = case
-        require_cg()
-        raise NotImplementedError(
-            f"m7.8.6c: decodeShelleyQuery {name} ({length}, {tag}) needs the {needs} decoder"
-        )
+        case (2, 39):  # S:888
+            require_cg()
+            return GetDRepDelegations(_from_era_cbor_set(d, era, dec_drep))
     failmsg("invalid")
     raise AssertionError("unreachable")  # failmsg always raises
 

@@ -98,7 +98,7 @@ carries a label but no UTxO rows of this backend (``utxo_schema`` and
 with a label, a fresh load followed by a flush) is refused on open and by
 :meth:`SqliteTableBackend.committed` with the same error, never adopted as an
 empty UTxO. A snapshot restore must rebuild the tables and the UTxO together
-and open the backend after it (handle-style note §11; module 6.4,
+and open the backend after it (handle-style note §11; module 6.4c,
 VNODE-535).
 """
 
@@ -114,7 +114,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from vibe.cardano.ledger.core.tx_in import TxId, TxIn
+from vibe.cardano.core_types import TxId, TxIn
 from vibe.cardano.ledger.state_store.rows import SetTable
 
 # StateStore internal: public seam in VNODE-597
@@ -266,7 +266,7 @@ def to_tx_in_bytes(txin: TxIn) -> bytes:
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LSM.toTxInBytes`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus-lsm/Ouroboros/Consensus/Storage/LedgerDB/V2/LSM.hs:170-173).
     """
-    return bytes(txin.tx_id) + txin.index.to_bytes(2, "big")
+    return bytes(txin.transaction_id) + txin.index.to_bytes(2, "big")
 
 
 class StoreMismatchError(RuntimeError):

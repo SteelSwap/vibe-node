@@ -1,0 +1,118 @@
+{
+  "counts": {
+    "check_errors": 0,
+    "check_failed": 0,
+    "check_passed": 20,
+    "cuts_dropping_data": 18,
+    "cycles_planned": 20,
+    "cycles_run": 20,
+    "died_on_its_own": 0,
+    "lost_adopted_blocks": 104,
+    "resync_timeouts": 0,
+    "unclean_not_traced": 0
+  },
+  "cuts": {
+    "by_class": {
+      "immutable-chunk": {
+        "died": 0,
+        "fault": 10,
+        "timed": 0,
+        "timed-fallback": 0
+      },
+      "ledger-snapshot": {
+        "died": 0,
+        "fault": 0,
+        "timed": 0,
+        "timed-fallback": 5
+      },
+      "timed": {
+        "died": 0,
+        "fault": 0,
+        "timed": 2,
+        "timed-fallback": 0
+      },
+      "volatile-block": {
+        "died": 0,
+        "fault": 3,
+        "timed": 0,
+        "timed-fallback": 0
+      }
+    },
+    "by_kind": {
+      "died": 0,
+      "fault": 13,
+      "timed": 2,
+      "timed-fallback": 5
+    }
+  },
+  "failures": [],
+  "final_tips": {
+    "converged": true,
+    "haskell": {
+      "haskell-node-1": {
+        "block_no": 1265,
+        "hash": "603c1dc76369afd2e69b1e303ee446caee3c69ee3d6608043432aa070989c3c5",
+        "slot": 38064
+      },
+      "haskell-node-2": {
+        "block_no": 1265,
+        "hash": "603c1dc76369afd2e69b1e303ee446caee3c69ee3d6608043432aa070989c3c5",
+        "slot": 38064
+      }
+    },
+    "running_at_end": true,
+    "vibe": {
+      "node": "vibe-relay",
+      "tip": {
+        "block_no": 1265,
+        "hash": "603c1dc76369afd2e69b1e303ee446caee3c69ee3d6608043432aa070989c3c5",
+        "slot": 38064
+      },
+      "via": "probe"
+    }
+  },
+  "invariant": "after a power cut at any moment (LazyFS drops every un-fsynced write) the node opens its database and re-converges on the Haskell tip with no intervention; blocks may be lost (nothing is fsynced, as in Haskell)",
+  "loadavg_at_report": [
+    0.56,
+    0.45,
+    0.49
+  ],
+  "mode": "power-loss",
+  "ok": true,
+  "parameters": {
+    "arm_timeout_s": 60,
+    "check": "killcheck",
+    "cycles": 20,
+    "final_timeout_s": 300,
+    "initial_sync_s": "5.0",
+    "lazyfs_writeback_s": 30,
+    "max_s": 60,
+    "min_s": 10,
+    "mode": "power-loss",
+    "profile": "conway",
+    "project": "vibe-devnet-<session>-20261225t202930-00dc",
+    "restart_timeout_s": 300,
+    "seed": 1414,
+    "service": "vibe-relay",
+    "signal": "KILL",
+    "warmup_blocks": 20,
+    "weights": "default"
+  },
+  "restart_to_resync_s": {
+    "max": 4.2,
+    "mean": 3.45,
+    "min": 3.4,
+    "n": 20,
+    "p50": 3.4,
+    "p95": 3.5
+  },
+  "seed": 1414,
+  "unsynced_bytes_dropped": {
+    "max": 30738,
+    "mean": 14731.8,
+    "min": 0,
+    "n": 20,
+    "p50": 15916,
+    "p95": 26896
+  }
+}

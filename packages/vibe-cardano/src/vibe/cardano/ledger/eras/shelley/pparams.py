@@ -38,6 +38,7 @@ from types import MappingProxyType
 from typing import Any, ClassVar, NamedTuple, Self
 
 from vibe.cardano.binary.decoding import Decoder
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core.base_types import (
     NEUTRAL_NONCE,
     EpochInterval,
@@ -51,7 +52,6 @@ from vibe.cardano.ledger.core.base_types import (
     decode_prot_ver,
 )
 from vibe.cardano.ledger.core.coin import CoinPerByte, CompactCoin
-from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.eras.conway.pparams import _Codec, _decode_record, _typed, _word
 
 __all__ = [
@@ -64,6 +64,8 @@ __all__ = [
     "ShelleyPParamsUpdate",
     "decode_proposed_pp_updates",
     "encode_proposed_pp_updates",
+    "pv_can_follow",
+    "succ_version",
 ]
 
 
@@ -361,7 +363,43 @@ def decode_proposed_pp_updates(
     return MappingProxyType(
         decode_map(
             d,
-            lambda d: KeyHash(d.decode_fixed_sized(28)),  # type: ignore[attr-defined]
+            lambda d: d.decode_fixed_sized(28),  # type: ignore[attr-defined]
             dec_update,
         )
     )
+
+
+# ---------------------------------------------------------------------------
+# Protocol-version succession
+# ---------------------------------------------------------------------------
+
+
+def succ_version(major: int) -> int | None:
+    """``succVersion``: the next major version, ``None`` (``fail``) above ``MaxVersion``.
+
+    Haskell: Cardano.Ledger.Binary.Version.succVersion
+    (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Version.hs:153-157):
+    ``mkVersion32 (v32 + 1)``, which fails above ``MaxVersion`` (13, Version.hs:63).
+    """
+    from vibe.cardano.ledger.core.base_types import MAX_VERSION
+
+    nxt = major + 1
+    return nxt if nxt <= MAX_VERSION else None
+
+
+def pv_can_follow(prev: ProtVer, new: ProtVer) -> bool:
+    """Whether ``new`` is a legitimate bump of ``prev``: the next major with minor 0,
+    or the same major with the next minor.
+
+    Haskell: Cardano.Ledger.Shelley.PParams.pvCanFollow
+    (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/PParams.hs:332-345):
+    ``(succVersion curMajor, 0) == (Just newMajor, newMinor) || (curMajor, curMinor + 1)
+    == (newMajor, newMinor)``. ``pvMinor`` is a ``Word32`` (BaseTypes.hs:212), so
+    ``curMinor + 1`` wraps: ``(M, 2^32 - 1)`` can be followed by ``(M, 0)``.
+    The Conway GOV rule calls it for a ``HardForkInitiation`` (Conway Rules/Gov.hs:492).
+    """
+    nxt = succ_version(prev.major)
+    return (nxt is not None and (nxt, 0) == (new.major, new.minor)) or (
+        prev.major,
+        (prev.minor + 1) & 0xFFFFFFFF,
+    ) == (new.major, new.minor)

@@ -39,6 +39,8 @@ from dataclasses import dataclass, field
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+from vibe.core.resource_registry import asyncio_run
+
 if TYPE_CHECKING:
     from vibe.cardano.node.trace_config import PrometheusSimple
     from vibe.core.resource_registry import ResourceRegistry
@@ -462,12 +464,10 @@ def _sleep(seconds: float) -> None:
 
 
 async def _serve(server: MetricsServer) -> None:
+    """Serve until cancelled: ``asyncio_run`` cancels this task when the registry cancels the thread."""
     await server.start()
     try:
-        while True:
-            # Wake the loop often so that a registry cancel (an exception set
-            # on this thread) is raised promptly.
-            await asyncio.sleep(_WAKE_S)
+        await asyncio.get_running_loop().create_future()
     finally:
         await server.stop()
 
@@ -482,7 +482,10 @@ def start_prometheus_simple(
     binding included, waiting 1 s and doubling up to 60 s, the wait reset once
     a run lasts 60 s (Utils.hs:23-51), so a busy port does not stop the node.
     The thread is linked to the registry's owner and cancelled when the
-    registry closes.
+    registry closes. The server's event loop runs under
+    :func:`vibe.core.resource_registry.asyncio_run`, so that the cancel ends it
+    from the loop instead of landing inside asyncio, which could wedge the
+    loop's shut-down and leave the thread running after its registry closed.
     """
     server = MetricsServer(
         host=backend.host or "127.0.0.1",
@@ -496,7 +499,7 @@ def start_prometheus_simple(
         while True:
             started = time.monotonic()
             try:
-                asyncio.run(_serve(server))
+                asyncio_run(_serve(server))
             except Exception as exc:  # noqa: BLE001 - runInLoop retries every synchronous failure
                 if time.monotonic() - started >= _RETRY_MAX_S:
                     delay = _RETRY_INITIAL_S

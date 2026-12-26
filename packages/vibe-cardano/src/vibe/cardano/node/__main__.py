@@ -66,7 +66,6 @@ __all__ = [
     "VRFPrivateKeyFilePermissionError",
     "check_supported",
     "check_vrf_file_permissions",
-    "initial_pool_stakes",
     "main",
     "network_config_for_machine",
     "read_network_topology",
@@ -165,35 +164,15 @@ def check_vrf_file_permissions(path: str) -> None:
         )
 
 
-def initial_pool_stakes(sg: dict[str, Any]) -> dict[bytes, int]:
-    """The initial stake per pool from a Shelley genesis's ``staking`` section.
+def _protocol_info(nc: NodeConfiguration, params: Any) -> Any:
+    """``protocolInfoCardano shelleyGenesisFS params`` (Protocol/Cardano.hs:156; Run.hs:234)."""
+    from vibe.cardano.consensus.hardfork.cardano.node import protocol_info_cardano
+    from vibe.cardano.storage.fs.api import MountPoint
+    from vibe.cardano.storage.fs.io import io_has_fs
 
-    Sums ``initialFunds`` through the ``staking.stake`` delegations (a base
-    address carries its staking credential in its last 28 bytes) and falls
-    back to the pools' pledges when no funds are delegated. Haskell builds the
-    distribution from ``sgStaking`` when it registers the genesis staking
-    (cardano-ledger ``Cardano.Ledger.Shelley.Transition``).
-    """
-    staking = sg.get("staking") or {}
-    pools_data = staking.get("pools") or {}
-    stake_delegations = staking.get("stake") or {}
-    initial_funds = sg.get("initialFunds") or {}
-
-    pool_stakes: dict[bytes, int] = {}
-    if initial_funds and stake_delegations:
-        staker_to_pool = {
-            staker_hex.lower(): bytes.fromhex(pool_hex)
-            for staker_hex, pool_hex in stake_delegations.items()
-        }
-        for addr_hex, lovelace in initial_funds.items():
-            if len(addr_hex) >= 114:
-                pool_id = staker_to_pool.get(addr_hex[-56:].lower())
-                if pool_id is not None:
-                    pool_stakes[pool_id] = pool_stakes.get(pool_id, 0) + lovelace
-    if not pool_stakes and pools_data:
-        for pool_hex, pool_info in pools_data.items():
-            pool_stakes[bytes.fromhex(pool_hex)] = pool_info.get("pledge", 0)
-    return pool_stakes
+    # ``MountPoint (takeDirectory genesisFile)``.
+    genesis_dir = os.path.dirname(nc.protocol_config.shelley.genesis_file) or "."
+    return protocol_info_cardano(io_has_fs(MountPoint(genesis_dir)), params)
 
 
 # ---------------------------------------------------------------------------
@@ -387,6 +366,12 @@ def runtime_config(
 
     if params is None:
         params = protocol_params_from_files(nc.protocol_config, files)
+    # ``Api.protocolInfo runP`` (cardano-node Run.hs:234), before the database is
+    # opened: ``protocolInfoCardano`` with the Shelley genesis directory as its
+    # ``SomeHasFS`` (``shelleyGenesisFS``, Protocol/Cardano.hs:156). Building the
+    # genesis ExtLedgerState here is where a bad genesis staking or funds entry
+    # stops the node, as in 11.2.4 (``injectIntoTestState``, M7.3.16).
+    pinfo = _protocol_info(nc, params)
     network_magic, system_start = files.byron.protocol_magic, files.byron.system_start
     sg = files.shelley
     # Era parameters Haskell divides by lazily: cardano-node 11.2.4 opens its
@@ -464,7 +449,7 @@ def runtime_config(
         protocol_params=files.shelley_json.get("protocolParams"),
         slots_per_kes_period=slots_per_kes_period,
         max_kes_evolutions=max_kes_evolutions,
-        initial_pool_stakes=initial_pool_stakes(files.shelley_json),
+        protocol_info=pinfo,
         cardano_protocol_params=params,
         mithril_snapshot_path=Path(mithril) if mithril else None,
         peer_sharing=nc.peer_sharing,

@@ -70,6 +70,7 @@ from vibe.cardano.consensus.shelley.select_view_bridge import (
     prefer_block_view,
 )
 from vibe.cardano.network.block import GENESIS_HASH, NO_MAX_SLOT_NO, BlockHash, ChainHash
+from vibe.cardano.node.exit import is_storage_failure as _is_storage_failure
 from vibe.cardano.serialization.block import decode_block_header_raw
 
 from .cardano_disk import CardanoNestedCtxt, decode_cardano_disk_block
@@ -2073,7 +2074,13 @@ class ChainDB:
                 )
                 copied += 1
                 self._immutable_tip_block_number = info.block_no
-            except Exception:
+            except Exception as exc:
+                # copyToImmutableDB catches nothing: "This exception will make
+                # sure that we shut down the node and that the next time we
+                # start, validation will be enabled" (Background.hs:196-202).
+                # Other errors keep the legacy skip (STOR-IV-1, M7.6.7).
+                if _is_storage_failure(exc):
+                    raise
                 logger.debug(
                     "ChainDB: skipped promoting block %s (slot %d)",
                     info.hash.hex()[:16],
@@ -2149,7 +2156,10 @@ class ChainDB:
                     block_hash=target_block.hash,
                     cbor_bytes=cbor_bytes,
                 )
-            except Exception:
+            except Exception as exc:
+                # As in advance_immutable (Background.hs:196-202).
+                if _is_storage_failure(exc):
+                    raise
                 logger.debug(
                     "ChainDB: skipped promoting block %s (slot %d)",
                     target_block.hash.hex()[:16],

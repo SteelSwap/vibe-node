@@ -35,19 +35,24 @@ import ipaddress
 from collections.abc import Callable
 from typing import Any
 
+from vibe.cardano.core_types import Credential, KeyHash, VRFVerKeyHash
 from vibe.cardano.ledger.core import _aeson as a
 from vibe.cardano.ledger.core._iproute import read_ipv4, read_ipv6
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import DnsName, Network, Port, UnitInterval, Url
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj, ScriptHashObj
+from vibe.cardano.ledger.core.credential import (
+    credential_hash,
+    is_script_hash_obj,
+    key_hash_obj,
+    script_hash_obj,
+)
 from vibe.cardano.ledger.core.genesis_json import (
     base16_decode,
     parse_hash,
     parse_hash_key,
     parse_word,
 )
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash, VRFVerKeyHash
 from vibe.cardano.ledger.core.state.stake_pool import (
     BlsKey,
     MultiHostName,
@@ -120,17 +125,17 @@ def _empty() -> a.JsonParseError:
 
 def parse_key_hash(v: object) -> KeyHash:
     """``parseJSON :: KeyHash r`` (newtype over ``Hash ADDRHASH``: ``withText "hash"``)."""
-    return KeyHash(parse_hash(_HASH28)(v))
+    return parse_hash(_HASH28)(v)
 
 
 def parse_key_hash_key(text: str) -> KeyHash:
     """``FromJSONKey (KeyHash r)``: ``parseHash`` on the key text."""
-    return KeyHash(parse_hash_key(_HASH28)(text))
+    return parse_hash_key(_HASH28)(text)
 
 
 def parse_vrf_key_hash(v: object) -> VRFVerKeyHash:
     """``parseJSON :: VRFVerKeyHash r`` (newtype over a 32-byte ``Hash``)."""
-    return VRFVerKeyHash(parse_hash(_HASH32)(v))
+    return parse_hash(_HASH32)(v)
 
 
 def _hash_from_text_as_hex(text: str, size: int) -> bytes | None:
@@ -152,7 +157,7 @@ def parse_credential_key(text: str) -> Credential:
         h = _hash_from_text_as_hex(parts[1], _HASH28)
         if h is None:
             raise a.JsonParseError(f"Invalid hash: {a.show_text(parts[1])}")
-        return ScriptHashObj(ScriptHash(h)) if parts[0] == "scriptHash" else KeyHashObj(KeyHash(h))
+        return script_hash_obj(h) if parts[0] == "scriptHash" else key_hash_obj(h)
     raise a.JsonParseError(f"Invalid credential: {a.show_text(text)}")
 
 
@@ -165,8 +170,8 @@ def parse_credential(v: object) -> Credential:
     """
     o = a.with_object("Credential", v)
     for keys, mk in (
-        (("scriptHash", "script hash"), lambda h: ScriptHashObj(ScriptHash(h))),
-        (("keyHash", "key hash"), lambda h: KeyHashObj(KeyHash(h))),
+        (("scriptHash", "script hash"), lambda h: script_hash_obj(h)),
+        (("keyHash", "key hash"), lambda h: key_hash_obj(h)),
     ):
         for key in keys:
             try:
@@ -430,9 +435,9 @@ def parse_drep_key(text: str) -> Any:
         dashes = len(rest_with_dash) - len(rest_with_dash.lstrip("-"))
         if dashes == 1:
             cred = parse_credential_key(rest_with_dash[1:])
-            if isinstance(cred, ScriptHashObj):
-                return DRepScriptHash(cred.script_hash)
-            return DRepKeyHash(cred.key_hash)
+            if is_script_hash_obj(cred):
+                return DRepScriptHash(credential_hash(cred))
+            return DRepKeyHash(credential_hash(cred))
     raise a.JsonParseError(f"Invalid DRep: {a.show_text(text)}")
 
 

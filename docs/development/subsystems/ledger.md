@@ -300,12 +300,13 @@ Five behaviours to know:
   `TxIn` may be MemPack bytes or CBOR `[txid, ix]`; in the `tables` file only MemPack
   is accepted (`decodeMemPack`). A Byron tip has an empty map.
 * **The governance state stays undecoded by default.** `typed_gov=True` decodes the
-  Conway `ConwayGovState` into m7.4.3's types and writes it back with its encoder. Three
-  leaves are still stubs (credentials m7.1.4, `DRepState` m7.1.0b, proposal procedures
-  m7.1.9), so on a real snapshot the typed decode is a strict xfail until they land.
-  The devnet tests use stand-ins for them. On preview, which has live proposals, that
-  does not work: `mkProposals` reads each proposal's purpose from its `GovAction`, so
-  the typed preview decode needs m7.1.9 itself.
+  Conway `ConwayGovState` into m7.4.3's types and writes it back with its encoder.
+  Credentials (m7.1.4) and proposal procedures (m7.1.9, `decode_proposal_procedure`
+  and `decode_gov_action`) decode; one leaf is still a stub (`DRepState`, m7.1.0b), so
+  on a real snapshot the typed decode is a strict xfail until it lands. The devnet
+  tests use a stand-in for it. `mkProposals` reads each proposal's purpose from its
+  `GovAction`, which m7.1.9 now decodes, so the `queryProposals` and `queryRatifyState`
+  goldens decode and re-encode byte for byte.
 
 Until module 3.14 replaces the `ExtLedgerState` strip, three positions accept any
 well-formed CBOR term where 11.2.4 checks the structure: the `WithOrigin AnnTip`, the
@@ -440,6 +441,26 @@ dropping `immutables` neither saves nor costs resident memory. The `StateMap`s
 (accounts, instant stake, DReps: about 490 MiB here) and the shared credential objects
 (about 145 MiB) are what the A3 store can take out of RAM. The pools' delegator sets
 (95 MiB) live inside the pool map; Elder's decision moved them into the store too.
+
+**Memory after the core-types swap (M7.1.4, VNODE-492).** The credentials, hashes and
+`TxIn`s in the state became the pycardano fork's lean types (`vibe.cardano.core_types`:
+a hash is a `bytes` subclass with no `__dict__`, a credential holds its tag and its exact
+hash bytes in two slots, a `TxIn` its exact tx-id bytes and index). Same harness, same
+mainnet-shaped synthetic set, two runs each (three for accounts); before = origin/main
+17f5a6b9 (vibe's own `KeyHashObj`/`ScriptHashObj`/`TxIn` dataclasses), after = this
+change. Measured with the RSS harness, mainnet-shaped synthetic set.
+
+| Component | Entries | Before | After |
+|---|---|---|---|
+| Credentials themselves (new row) | 1,300,000 | 151.1-151.3 MiB | 149.4-149.5 MiB |
+| `TxIn` keys alone (new row) | 2,000,000 | 262.3-262.5 MiB | 260.5 MiB |
+| Accounts (`ConwayAccounts`) | 1,300,000 | 257.2-258.9 MiB | 257.0-258.8 MiB |
+| Instant stake | 1,200,000 | 188.0-188.5 MiB | 188.0-188.6 MiB |
+| DReps with delegator sets | 1,000 (780 k delegators) | 43.5-45.6 MiB | 38.8-41.3 MiB |
+| Pool delegator sets | 3,000 (1.235 M delegators) | 96.6 MiB | 88.8-92.2 MiB |
+
+No component grew: the swap is at parity or slightly below on every row (decision E1,
+"L+F", chose the layout for exactly this).
 
 ### The account-map store (VNODE-18, m7.4.4b)
 
@@ -3266,10 +3287,12 @@ taken at a boundary still holds a pool that retires there, with its old paramete
 re-registered, and without the deposit refund. A reaped pool stays in `nesPd` for one
 more epoch, and in the go snapshot for two more. The Imp `SnapSpec` checks the same.
 
-**Not wired.** Nothing on the live path calls these yet. The kernel's snapshot ring
-(`node/kernel.py`, `consensus/snap.py`) still runs until M7.8.18. The consensus readers
-of `nesPd` come with M7.3.11b, forecasting with M7.4.24, and the whole NEWEPOCH with
-M7.4.23. The legacy `consensus/epoch_boundary.py` keeps only `StakeSnapshot` for that
+**Not wired.** The live path calls only `calculatePoolDistr` and `mkStakePoolSnapShot`
+yet. The kernel's snapshot ring (`node/kernel.py`, `consensus/snap.py`) still runs until
+M7.8.18; since M7.3.11b its boundary hook turns the ring's mark into an exact `PoolDistr`
+with them (`snap.mark_pool_distr`), and the forge loop's leader check reads `nesPd` of the
+held `ExtLedgerState` through `NodeKernel.ledger_view`. Forecasting comes with M7.4.24,
+and the whole NEWEPOCH with M7.4.23. The legacy `consensus/epoch_boundary.py` keeps only `StakeSnapshot` for that
 ring. Its own boundary processing is deleted, along with its tests.
 
 **Verification.**
@@ -3475,7 +3498,6 @@ of exactly 0.5.
 | Item | Owner |
 |---|---|
 | `queryGovState`, `queryConstitution(Hash)`, `queryDRepStakeDistr`, `querySPOStakeDistr`, `queryRegisteredDRepStakeDistr`, `queryCommitteeMembersState`, `queryProposals` and `queryRatifyState` need a typed gov state. A state decoded from a snapshot holds it undecoded until the typed hook lands in the `NewEpochState` codec (gap entry "the Shelley genesis keeps its own parameter record", item 2). That hook needs M7.1.4's `decode_credential`, and the stored-pulser form needs M7.4.4c. | M7.4.3 (typed gov hook), with M7.1.4 |
-| `queryProposals`/`queryRatifyState` golden bytes, and the `queryGovState`/`queryProposals`/`queryRatifyState` decode round trips (strict xfails) | M7.1.4, M7.1.9 |
 | `GetNonMyopicMemberRewards` end to end over LSQ on the devnet. The function itself is checked against Haskell's (vectors above). | S8a (M7.8.12, M7.8.13) |
 | The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON` | S8a (Elder, 2026-12-25); the divergence register names `m7.8.13-lsq-shelley-results` |
 | Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`. | M7.4.20b (VNODE-695; Elder, 2026-12-25) |
@@ -3572,6 +3594,113 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 | Pre-Conway DELEGS/DELPL/Shelley DELEG | DEFER-LOW |
 | EPOCH-M1's other half, split (Elder, 2026-12-25): its CERTS half (`Certs.hs:219-225`) | M7.4.11 |
 | EPOCH-M1's live verdict | M7.4.26 |
+
+### Fees and minimum UTxO (m7.4.5)
+
+Pure arithmetic that the UTXO rule (m7.4.6), the mempool and the forge call. Each
+function is a port of one Haskell function at the 11.2.4 pins:
+
+| vibe | Haskell |
+|---|---|
+| `eras.alonzo.tx.size_alonzo_tx(body, wits, aux)` | `sizeAlonzoTxF` / `toCBORForSizeComputation` (Alonzo/Tx.hs:377-385, 485-496) |
+| `eras.alonzo.tx.alonzo_min_fee_tx(pp, size, ex_units)` | `alonzoMinFeeTx` (Alonzo/Tx.hs:498-508) |
+| `eras.conway.tx_fee.tier_ref_script_fee` | `tierRefScriptFee` (Conway/Tx.hs:126-145) |
+| `eras.conway.tx_fee.get_conway_min_fee_tx` | `getConwayMinFeeTx` (Conway/Tx.hs:105-122) |
+| `eras.conway.utxo.tx_non_distinct_ref_scripts_size` | `txNonDistinctRefScriptsSize` (Conway/UTxO.hs:160-170) |
+| `eras.conway.utxo.get_conway_min_fee_tx_utxo` | `getConwayMinFeeTxUtxo` (Conway/UTxO.hs:149-158) |
+| `eras.babbage.tx_out.babbage_min_utxo_value(pp, size)` | `babbageMinUTxOValue` = `getMinCoinSizedTxOut` (Babbage/TxOut.hs:231, 678-701) |
+
+```mermaid
+flowchart LR
+    S["original bytes:<br/>0x83 + body + wits + aux/null"] --> A["alonzoMinFeeTx:<br/>size x a + b + script fee (ceil)"]
+    R["reference inputs ∪ inputs:<br/>original script sizes"] --> T["tierRefScriptFee:<br/>x1.2 every 25,600 bytes,<br/>floor once"]
+    A --> F["getConwayMinFeeTx"]
+    T --> F
+```
+
+The size is always taken from the parts' original bytes, with the is-valid flag left
+out; nothing is re-encoded. The reference-script fee keeps exact rationals across the
+tiers and floors once. Until the typed transaction (m7.1.11) and the redeemers decoder
+(m7.1.10) land, the functions take the size and the total execution units, and the
+reference-script size of an output comes through a caller's accessor (the in-state
+`CompactTxOut` does not expose its script yet).
+
+Evidence: the Haskell test table and linearity property of `tierRefScriptFee`
+(Conway impl/test/Main.hs:57-63), the Conway Imp `Reference scripts` cases
+(Imp/UtxoSpec.hs:143-185), and the values in the 500 frozen apply_tx vectors: every
+`MaxTxSizeUTxO` size (10), every `FeeTooSmallUTxO` expected fee (25), every
+`BabbageOutputTooSmallUTxO` minimum coin (20 transactions), and the fee and outputs of
+every accepted transaction (218) clear vibe's minimums
+(`packages/vibe-cardano/tests/ledger/eras/conway/test_fees.py`). The corpus has no
+redeemers, reference inputs, multi-asset or inline-datum outputs; those need new oracle
+cases.
+
+### Native scripts and scripts needed (m7.4.7)
+
+| vibe | Haskell |
+|---|---|
+| `eras.allegra.scripts.eval_timelock(vhks, vi, timelock)` | `evalTimelock` (Allegra/Scripts.hs:501-521) |
+| `eras.allegra.scripts.lte_neg_infty`, `lte_pos_infty` | `lteNegInfty`, `ltePosInfty` (Allegra/Scripts.hs:491-499) |
+| `eras.allegra.scripts.in_interval(slot, vi)` | `inInterval` (Allegra/Scripts.hs:528-533) |
+| `eras.allegra.tx.validate_timelock(addr_wits, vi, timelock)` | `validateTimelock` (Allegra/Tx.hs:108-114), Conway's `validateNativeScript` (Conway/Tx.hs:91) |
+| `eras.conway.scripts.ConwayPurposeAsIxItem`, `AsIxItem` | `ConwayPlutusPurpose AsIxItem` (Conway/Scripts.hs:202-209), `AsIxItem` (Alonzo/Scripts.hs:301-305) |
+| `eras.conway.utxo.get_script_witness_conway_tx_cert` | `getScriptWitnessConwayTxCert` (Conway/TxCert.hs:809-830) |
+| `eras.conway.utxo.certifying_scripts_needed`, `proposing_scripts_needed` | the certifying and proposing parts of `getConwayScriptsNeeded` (Conway/UTxO.hs:75-105) |
+
+`eval_timelock` judges the time locks against the transaction's validity interval only:
+`RequireTimeStart s` holds when `s <= invalidBefore`, `RequireTimeExpire s` when
+`invalidHereafter <= s`, and a missing bound fails the lock (finding LTX-11: the old
+evaluator compared them with the current slot). `RequireMOf` stops as soon as `m`
+scripts have held, and `m <= 0` holds at once. The walk uses an explicit stack, like
+the decoder, so a deeply nested script costs no Python recursion. Tests: truth tables
+from the Haskell source, and a differential against a line-by-line recursive
+transcription of `go`/`isValidMOf` over every native script the frozen 11.2.4 oracle
+table accepted and 500 generated scripts
+(`packages/vibe-cardano/tests/ledger/eras/allegra/test_eval_timelock.py`). No 11.2.4
+oracle op evaluates a timelock or computes scripts needed; a transaction-level check
+goes through `apply_tx` (`ScriptWitnessNotValidatingUTXOW`,
+`MissingScriptWitnessesUTXOW`).
+
+The spending, withdrawing, minting and voting parts of `getConwayScriptsNeeded` wait on
+the credential and address types of #265 (their indices follow the `Ord` of `TxIn`,
+`AccountAddress` and `Voter`) and on `MultiAsset` (m7.1.8).
+
+### Conway UTXO (m7.4.6, partial)
+
+`vibe.cardano.ledger.eras.conway.rules.utxo` holds `ConwayUtxoPredFailure`
+(Conway/Rules/Utxo.hs:77-140): one class per constructor, in constructor order, each
+with its CBOR tag (`TAG`, 0-22) and Haskell's `EncCBOR` (Utxo.hs:322-348). `Sum C tag`
+is `[tag, fields…]`; a `Mismatch` is two inline fields, written `expected` first for the
+four constructors Haskell swaps (`FeeTooSmallUTxO`, `ExUnitsTooBigUTxO`,
+`WrongNetworkInTxBody`, `TooManyCollateralInputs`).
+
+```mermaid
+flowchart TB
+    A["disjointRefInputs<br/>(PV 9-10 only)"] --> B[validity interval] --> C["OutsideForecast<br/>(held off)"] --> D[inputs not empty]
+    D --> E["feesOK: min fee<br/>(+ total collateral)"] --> F[bad inputs] --> G["value conserved<br/>(held off)"]
+    G --> H["output minimums, sizes,<br/>networks (held off)"] --> I[body network id] --> J[max tx size] --> K[ex units] --> L[collateral count]
+```
+
+Built, each returning Haskell's `Test` (an empty list, or the failures in order): the
+`babbageUtxoValidation` checks (Babbage/Rules/Utxo.hs:340-427) that need only the types
+on main: `disjointRefInputs` with its PV gate, the validity interval, the empty input
+set, part 1 of `feesOK`, bad inputs, maximum size, execution units, collateral count,
+the body's network id, and the collateral arithmetic over coins (`collAdaBalance`,
+insufficient collateral, the declared total, no collateral inputs).
+
+Evidence: for the 75 frozen apply_tx rejections whose failure is one of these
+(`OutsideValidityIntervalUTxO` 40, `MaxTxSizeUTxO` 10, `FeeTooSmallUTxO` 25) vibe's
+validator produces the failure from the transaction's own fields, and its CBOR inside
+the N2C `ApplyTxErr` envelope equals the frozen `err_cbor` byte for byte; the 218
+accepted transactions pass them all
+(`packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxo.py`).
+
+Held off, with owners: the CBOR of the nine constructors that carry a `TxOut`, a
+`Value`, an `Addr` or an `AccountAddress` (m7.1.8, #265); value conservation (m7.1.8,
+m7.4.11's deposits and refunds); output minimums, sizes and boot-address attributes,
+address and withdrawal networks (m7.1.8, #265); `OutsideForecast` (the epoch info,
+m7.3.0b); the script and multi-asset parts of `validateTotalCollateral` (#265, m7.1.8);
+the rule itself, `conwayUtxoTransition` with UTXOS (m7.1.11 for `StAnnTx`, m7.4.9a).
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

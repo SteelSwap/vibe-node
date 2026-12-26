@@ -30,6 +30,7 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import decode_full, decode_list
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.api import query_codec as q
 from vibe.cardano.ledger.api import state_query as sq
 from vibe.cardano.ledger.core._encoder import Enc
@@ -43,8 +44,7 @@ from vibe.cardano.ledger.core.base_types import (
     ProtVer,
 )
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin, DeltaCoin
-from vibe.cardano.ledger.core.credential import Credential
-from vibe.cardano.ledger.core.keys import GenDelegs, KeyHash
+from vibe.cardano.ledger.core.keys import GenDelegs
 from vibe.cardano.ledger.core.state.cert_state import (
     CommitteeHotCredential,
     CommitteeMemberResigned,
@@ -721,7 +721,7 @@ def example_ratify_state() -> RatifyState:
 
 def _gid(n: int) -> GovActionId:
     """``mkGid n = GovActionId (TxId (mkDummySafeHash n)) (GovActionIx 0)`` (E:443-447, 622-626)."""
-    from vibe.cardano.ledger.core.tx_in import TxId
+    from vibe.cardano.core_types import TxId
 
     return GovActionId(TxId(mk_dummy_safe_hash(n)), 0)
 

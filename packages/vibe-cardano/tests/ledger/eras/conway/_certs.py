@@ -24,11 +24,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from vibe.cardano.core_types import Credential, KeyHash, VRFVerKeyHash
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import EpochInterval, ProtVer, UnitInterval
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, VRFVerKeyHash
+from vibe.cardano.ledger.core.credential import key_hash_obj
 from vibe.cardano.ledger.core.state.stake_pool import StakePoolParams
 from vibe.cardano.ledger.eras.conway.state.vstate import DRepState
 from vibe.cardano.ledger.eras.shelley.rules.pool_reap import with_cert_state
@@ -54,7 +54,7 @@ def vrf(n: int) -> VRFVerKeyHash:
 
 
 def cred(n: int) -> Credential:
-    return KeyHashObj(kh(n))
+    return key_hash_obj(kh(n))
 
 
 @dataclass
@@ -127,7 +127,7 @@ class Imp:
         return VRFVerKeyHash(self._fresh.to_bytes(2, "big") * 16)
 
     def fresh_cred(self) -> Credential:
-        return KeyHashObj(self.fresh_key_hash())
+        return key_hash_obj(self.fresh_key_hash())
 
     # -- transactions ---------------------------------------------------------------
 

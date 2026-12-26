@@ -41,7 +41,7 @@ import logging
 import signal
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -61,6 +61,7 @@ from .config import NodeConfig
 from .db_lock import with_lock_db
 from .db_marker import check_db_marker
 from .db_root_fs import DbRootFS
+from .exit import is_storage_failure
 from .forge_loop import forge_loop
 from .inbound_server import (
     run_n2c_server as _run_n2c_server,
@@ -505,8 +506,7 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
     # the forge loop has correct stake after restarts.
     _mithril_praos_state = None
     _mithril_protocol_params = None
-    _mithril_stake_dist: dict[bytes, int] | None = None
-    _mithril_total_stake: int = 0
+    _mithril_ext_ledger_state: Any = None
     _mithril_delegations = None
     if config.mithril_snapshot_path is not None:
         # --- One-time block import (first boot only) ---
@@ -578,12 +578,12 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
 
             from vibe.cardano.sync.mithril import (
                 bootstrap_delegation_state,
-                bootstrap_stake_distribution,
+                bootstrap_ext_ledger_state,
             )
 
-            _mithril_stake_dist, _mithril_total_stake = bootstrap_stake_distribution(
-                snapshot_dir=config.mithril_snapshot_path,
-            )
+            # The snapshot's typed ExtLedgerState (3.14a's decoder): the source of
+            # the ledger view (M7.3.11b), in place of the raw nesPd read.
+            _mithril_ext_ledger_state = bootstrap_ext_ledger_state(config.mithril_snapshot_path)
             _mithril_delegations = bootstrap_delegation_state(
                 snapshot_dir=config.mithril_snapshot_path,
             )
@@ -591,6 +591,7 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
             logger.warning("Mithril bootstrap failed: %s", exc)
 
     tip = await chain_db.get_tip()
+    _db_empty = tip is None
     # Ledger restore
     snapshot_dir = db_path / "ledger-snapshots"
     if snapshot_dir.exists():
@@ -840,10 +841,9 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         for cred, pool in deleg_map.items():
             node_kernel._delegation_state.delegations[cred] = pool
         for pid, params in pool_params.items():
-            # Phase 2B / VNODE-416: seed real PoolParams so build_pool_info_map
-            # can read vrf_keyhash. Empty-dict seeding silently produced
-            # PoolInfo.vrf_vk == b"" and broke inbound header validation for
-            # every Mithril-seeded pool.
+            # Phase 2B / VNODE-416: seed real PoolParams so the boundary hook's
+            # mark_pool_distr can read vrf_keyhash (an empty dict would give
+            # an empty VRF key hash in the next epoch's PoolDistr).
             if pid not in node_kernel._delegation_state.pools:
                 node_kernel._delegation_state.pools[pid] = params
         node_kernel._cred_stakes = cred_stakes
@@ -856,29 +856,23 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
             len(pool_params),
         )
 
-    # Phase 2B: seed mark=set=go=<Mithril snapshot> through the
-    # SnapShots ring.
-    if _mithril_stake_dist:
-        # NOTE: total_stake must be the NETWORK total (compact_total_stake from
-        # nesPd[1]), NOT sum(_mithril_stake_dist.values()). Summing per-pool
-        # absolute stakes excludes undelegated registered credentials and gives
-        # sigmas ~2.4× too high on preview, which manifests as
-        # VRFLeaderValueTooBig at the leader check.
-        node_kernel.bootstrap_snapshots_from_mithril(
-            pool_stakes_direct=_mithril_stake_dist,
-            total_stake=_mithril_total_stake,
+    # The ledger view's source (M7.3.11b): the Mithril snapshot's ExtLedgerState,
+    # whose nesPd is the exact leader-check stake (getLedgerView). An empty DB
+    # with no snapshot starts from ``pInfoInitLedger`` (M7.3.16): the genesis
+    # ExtLedgerState ``protocolInfoCardano`` built at start-up, which the
+    # LedgerDB starts from on an empty database (``initialize`` falling back to
+    # ``initFromGenesis``, LedgerDB/API.hs:532-658; that path is plan module 6.4's).
+    # Its nesPd is the genesis staking, so the node leads from slot 0 as the
+    # Haskell nodes do.
+    if _mithril_ext_ledger_state is not None and config.cardano_protocol_params is not None:
+        from vibe.cardano.consensus.hardfork.cardano.node import cardano_ledger_config
+
+        node_kernel.set_ext_ledger_state(
+            cardano_ledger_config(config.cardano_protocol_params), _mithril_ext_ledger_state
         )
-        logger.info(
-            "Phase 2B snapshot ring seeded from Mithril: %d pools, total=%d",
-            len(_mithril_stake_dist),
-            _mithril_total_stake,
-        )
-    elif config.initial_pool_stakes:
-        total_stake = sum(config.initial_pool_stakes.values())
-        node_kernel.bootstrap_snapshots_from_mithril(
-            pool_stakes_direct=dict(config.initial_pool_stakes),
-            total_stake=total_stake,
-        )
+    elif _db_empty and config.protocol_info is not None:
+        pinfo = config.protocol_info
+        node_kernel.set_ext_ledger_state(pinfo.pinfo_config.ledger, pinfo.pinfo_init_ledger)
     _final_params = (
         _mithril_protocol_params if _mithril_protocol_params else config.protocol_params
     )
@@ -1038,7 +1032,15 @@ async def _snapshot_loop(
     interval_slots: int,
     shutdown_event: asyncio.Event,
 ) -> None:
-    """Periodically snapshot the ledger for crash recovery."""
+    """Periodically snapshot the ledger for crash recovery.
+
+    The stand-in for Haskell's ``snapshotRunner`` (Storage/ChainDB/Impl/
+    Background.hs:365-394), a linked thread of the ChainDB's registry that
+    catches nothing: a storage failure (:func:`is_storage_failure`) is
+    re-raised, and ends the node through the linked task the receive thread
+    forks this loop as. Other errors are still logged until the LedgerDB
+    cutover deletes this loop (M7.6.9).
+    """
     interval_secs = interval_slots * getattr(
         getattr(slot_clock, "slot_config", None), "slot_length", 1.0
     )
@@ -1060,12 +1062,30 @@ async def _snapshot_loop(
                 utxo_count = getattr(ledger_db, "utxo_count", 0)
                 logger.info("Ledger snapshot at slot %d (%d UTxOs)", current, utxo_count)
             except Exception as exc:
+                if is_storage_failure(exc):
+                    raise
                 logger.warning("Snapshot failed: %s", exc)
 
 
 # ---------------------------------------------------------------------------
 # Thread 2: RECEIVE — block reception from peers
 # ---------------------------------------------------------------------------
+
+
+def _cancel_remaining_tasks(loop: asyncio.AbstractEventLoop) -> None:
+    """Cancel the loop's remaining tasks and wait for them, before it closes.
+
+    As ``asyncio.run`` does on exit. A linked task still pending when its loop
+    closed could no longer be cancelled when the registry closes (the loop
+    refuses the callback). A task that fails while it stops is logged by
+    ``NodeThreads.fork_linked_task`` once ``shutdown`` is set.
+    """
+    pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+    if not pending:
+        return
+    for task in pending:
+        task.cancel()
+    loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
 
 
 def _run_receive_thread(
@@ -1077,6 +1097,10 @@ def _run_receive_thread(
     slot_clock: Any,
     ledger_db: Any,
     peer_tip_tvar: Any = None,
+    fork_linked_task: Callable[
+        [asyncio.AbstractEventLoop, str, Coroutine[Any, Any, None]], asyncio.Task[None]
+    ]
+    | None = None,
 ) -> None:
     """Thread 2: block reception (peer_manager + outbound connections).
 
@@ -1084,9 +1108,21 @@ def _run_receive_thread(
     connects to Haskell peers, runs chain-sync clients, and
     block-fetch clients. Sets block_received_event when a new
     block is adopted.
+
+    ``fork_linked_task`` (``NodeThreads.fork_linked_task``) forks the
+    stand-ins for the ChainDB's background runners, the block processors and
+    the snapshot loop, as linked tasks of the node's registry, as Haskell's
+    ``launchBgTasks`` forks the runners with ``forkLinkedThread``
+    (Storage/ChainDB/Impl/Background.hs:107-143). Without it they are plain
+    tasks.
     """
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
+
+    def fork(label: str, coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        if fork_linked_task is None:
+            return loop.create_task(coro, name=label)
+        return fork_linked_task(loop, label, coro)
 
     # Phase 2B: expose this loop on node_kernel so the forge thread
     # can ``loop.call_soon_threadsafe`` post-adoption apply onto the
@@ -1112,6 +1148,7 @@ def _run_receive_thread(
             chain_db=chain_db,
             node_kernel=node_kernel,
             block_received_event=block_received_event,
+            fork_linked_task=fork,
         )
         if peer_tip_tvar is not None:
             peer_manager.peer_tip_block_no_tvar = peer_tip_tvar
@@ -1160,11 +1197,12 @@ def _run_receive_thread(
 
         await peer_manager.start()
 
-        # Snapshot loop runs on receive thread (needs slot_clock)
+        # Snapshot loop runs on receive thread (needs slot_clock); the label
+        # is snapshotRunner's (Background.hs:128-130).
         snapshot_interval = getattr(config, "snapshot_interval_slots", 2000)
-        asyncio.create_task(
+        fork(
+            "ChainDB.snapshotRunner",
             _snapshot_loop(ledger_db, slot_clock, snapshot_interval, async_shutdown),
-            name="snapshot-loop",
         )
 
         # Wait for shutdown
@@ -1179,6 +1217,7 @@ def _run_receive_thread(
         logger.error("Receive thread error: %s", exc, exc_info=True)
         raise
     finally:
+        _cancel_remaining_tasks(loop)
         loop.close()
         logger.info("Receive thread stopped")
 
@@ -1443,6 +1482,43 @@ class NodeThreads:
         self.registry.fork_linked_thread(label, run)
         self._stopped.append(stopped)
 
+    def fork_linked_task(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        label: str,
+        coro: Coroutine[Any, Any, None],
+    ) -> asyncio.Task[None]:
+        """Fork ``coro`` on ``loop`` as a linked task of the registry.
+
+        The asyncio twin of :meth:`fork_linked_thread`, with the same rule:
+        once ``shutdown`` is set, an exception is logged and not linked.
+        Cancellation is not a failure (the registry ignores a cancelled task).
+        Call it from a thread the registry forked, or from its loop.
+
+        Haskell: ``forkLinkedThread`` (resource-registry, ``RR:1431-1449``),
+        here through the vibe-only ``ResourceRegistry.fork_linked_task``.
+        """
+
+        async def run() -> None:
+            try:
+                await coro
+            except Exception as exc:
+                if not self.shutdown.is_set():
+                    raise
+                logger.warning(
+                    "Task %r failed while stopping (not linked: the node is already ending): %r",
+                    label,
+                    exc,
+                )
+
+        body = run()
+        try:
+            return self.registry.fork_linked_task(loop, label, body)
+        except BaseException:
+            body.close()
+            coro.close()
+            raise
+
     def stop(self, grace: float) -> None:
         """Set ``shutdown`` and wait up to ``grace`` seconds for the threads to end."""
         self.shutdown.set()
@@ -1593,9 +1669,14 @@ def _start_node_threads(config: NodeConfig, components: dict, threads: NodeThrea
     mempool, _mempool_ledger = open_node_mempool(threads.registry, config.protocol_params)
 
     # ChainSel: Haskell's addBlockRunner is a linked thread of the ChainDB's
-    # registry (Storage/ChainDB/Impl/Background.hs). The ChainDB cutover
-    # (M7.6.9) forks it on threads.registry; until then the legacy ChainDB
-    # starts its own thread here. It must run before anything adds a block.
+    # registry (Storage/ChainDB/Impl/Background.hs:107-143). The legacy block
+    # processors and the snapshot loop that stand in for the runners are
+    # linked tasks of threads.registry (the receive thread forks them, M7.2.8b),
+    # and a storage failure in them ends the node. Only the legacy ChainSel
+    # runner thread below is still the ChainDB's own unlinked thread: its
+    # per-block errors go back to the add_block caller, and the ChainDB cutover
+    # (M7.6.9) forks the real addBlockRunner on threads.registry. It must run
+    # before anything adds a block.
     chain_db.start_chain_sel_runner()
 
     threads.fork_linked_thread(
@@ -1609,6 +1690,7 @@ def _start_node_threads(config: NodeConfig, components: dict, threads: NodeThrea
             slot_clock,
             ledger_db,
             peer_tip_tvar,
+            threads.fork_linked_task,
         ),
     )
     threads.fork_linked_thread(

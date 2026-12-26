@@ -1,0 +1,14 @@
+module = "m7.8.6"
+vnode = "VNODE-656/669/675"
+pr = [254, 259]
+state = "merged"
+closes = ["N2C-05", "EVID-2"]
+summary = "The LocalStateQuery query codecs are Haskell's, in library form; the live invented codec in network/local_statequery*.py and its self-referential tests are deleted at the M7.8.12 wiring. Part a (PR #254) ported the top-level Query codec and version checks (Ledger/Query.hs:316-351, 408-499), the hard fork SomeBlockQuery codec (QueryIfCurrent, QueryAnytime, QueryHardFork, disabled eras; SerialiseNodeToClient.hs:394-488) and the argument-free Shelley tags with the requireCG gate and the failmsg texts (Shelley/Ledger/Query.hs:721-889). Part b (PR #259) added the 12 tags with an M7.1.4-typed argument, each read with Haskell's own codec: cardano-binary fromCBOR (tag 258 required, definite, strictly ascending) or LC.fromEraCBOR at the era's eraProtVerLow. Part c added the 5 Conway governance tags: 25 GetDRepState (fromCBOR credential set), 26 GetDRepStakeDistr and 39 GetDRepDelegations (Set DRep at 9), 27 GetCommitteeMembersState (two fromCBOR credential sets, then Set MemberStatus through decodeEnumBounded) and 31 GetProposals (Set GovActionId, RecD of 2 with a Word16 index). All 37 Shelley BlockQuery constructors now carry Haskell's tags. Verified offline against Haskell: 66 vendored Query_* goldens decode to the example values and re-encode byte for byte; the tag, length, footprint and requireCG table is read from the vendored Query.hs; every negative branch matches Haskell's fail text; the argument tags without a golden are checked against vectors transcribed from the cited instances. Still outside the module: tags 6 and 15 wait for m7.1.4b's TxIn and Addr decoders, Byron queries are DEFER-LOW and Dijkstra QueryIfCurrent is the upgrade track. Devnet check pending (M7.8.17): capture the bytes cardano-cli 11.2.4 sends for conway query drep-state, drep-stake-distribution, committee-state and proposals, decode and re-encode them byte for byte, and promote them to goldens."
+
+[[evidence]]
+label = "Query_* goldens, the decoder table read from Shelley/Ledger/Query.hs, every negative branch, and the part-b and part-c argument vectors transcribed from the Haskell instances"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/n2c/test_lsq_query_codec.py"
+
+[[evidence]]
+label = "the golden corpus harness: the n2c Query_* goldens through the hard fork query codec"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/golden/golden_adapters/network.py"

@@ -294,14 +294,23 @@ def gen_deleg_pair_from_json(v: object) -> GenDelegPair:
 def parse_addr_key(text: str) -> bytes:
     """``FromJSONKey Addr`` = ``parseAddr`` (Address.hs:244-262): hex, then ``decodeAddr``.
 
-    Only the hex step is checked here; ``decodeAddr`` is m7.1.4's (see the
-    module docstring).
+    The address is kept as ``serialiseAddr`` of the decoded value (the compact
+    bytes the UTxO holds, normalised as Haskell's re-serialisation is: a pointer
+    written with a non-minimal varint comes back minimal); a ``decodeAddr``
+    failure is the parser's ``fail`` text.
     """
+    from vibe.cardano.binary.decoding import DecoderErrorCustom
+    from vibe.cardano.ledger.core.address import decode_addr, serialise_addr
+
     if not re.fullmatch(r"(?:[0-9a-fA-F]{2})*", text):
         raise a.JsonParseError(
             "Addresses are expected in hex encoding for now: " + a.show_text(_b16_error(text))
         )
-    return bytes.fromhex(text)
+    try:
+        addr = decode_addr(bytes.fromhex(text))
+    except DecoderErrorCustom as e:
+        raise a.JsonParseError(e.message) from e
+    return serialise_addr(addr)
 
 
 def _b16_error(text: str) -> str:

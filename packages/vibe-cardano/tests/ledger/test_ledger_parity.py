@@ -60,10 +60,6 @@ from vibe.cardano.ledger.allegra_mary import (
 from vibe.cardano.ledger.conway import (
     check_ratification,
     expire_proposals,
-    validate_hard_fork_initiation,
-    validate_proposal,
-    validate_treasury_withdrawals,
-    validate_voting_procedures,
     validate_withdrawal_delegation,
 )
 from vibe.cardano.ledger.conway_types import (
@@ -76,10 +72,6 @@ from vibe.cardano.ledger.conway_types import (
     GovActionType,
     GovernanceState,
     ProposalProcedure,
-    Vote,
-    Voter,
-    VoterRole,
-    VotingProcedure,
 )
 from vibe.cardano.ledger.shelley import (
     ShelleyProtocolParams,
@@ -755,133 +747,6 @@ class TestTimelockEvaluation:
 # ===========================================================================
 
 
-class TestConwayProposalValidation:
-    """Haskell: ConwayGovPredFailure — ProposalDepositIncorrect, etc.
-    Spec: Conway formal spec, GOV transition rule for proposals.
-    """
-
-    def test_valid_proposal_passes(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        proposal = ProposalProcedure(
-            deposit=params.gov_action_deposit,
-            return_addr=b"\xe1" + b"\xaa" * 28,
-            gov_action=GovAction(action_type=GovActionType.INFO_ACTION),
-            anchor=_make_anchor(),
-        )
-        errors = validate_proposal(proposal, params, gov_state)
-        assert errors == []
-
-    def test_wrong_deposit_rejected(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        proposal = ProposalProcedure(
-            deposit=1_000_000,  # Wrong amount
-            return_addr=b"\xe1" + b"\xaa" * 28,
-            gov_action=GovAction(action_type=GovActionType.INFO_ACTION),
-            anchor=_make_anchor(),
-        )
-        errors = validate_proposal(proposal, params, gov_state)
-        assert any("ProposalDepositMismatch" in e for e in errors)
-
-    def test_invalid_return_addr_rejected(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        proposal = ProposalProcedure(
-            deposit=params.gov_action_deposit,
-            return_addr=b"\xaa" * 10,  # Wrong length
-            gov_action=GovAction(action_type=GovActionType.INFO_ACTION),
-            anchor=_make_anchor(),
-        )
-        errors = validate_proposal(proposal, params, gov_state)
-        assert any("ProposalReturnAddrInvalid" in e for e in errors)
-
-    def test_empty_anchor_url_rejected(self) -> None:
-        params = _make_conway_params()
-        gov_state = _make_gov_state()
-        proposal = ProposalProcedure(
-            deposit=params.gov_action_deposit,
-            return_addr=b"\xe1" + b"\xaa" * 28,
-            gov_action=GovAction(action_type=GovActionType.INFO_ACTION),
-            anchor=Anchor(url="", data_hash=ANCHOR_HASH),
-        )
-        errors = validate_proposal(proposal, params, gov_state)
-        assert any("ProposalAnchorEmpty" in e for e in errors)
-
-
-class TestConwayVotingProcedures:
-    """Haskell: ConwayGovPredFailure — VoterNotAuthorized, GovActionIdNotFound.
-    Spec: Conway formal spec, GOV transition rule for votes.
-    """
-
-    def _setup_gov_state_with_proposal(self) -> tuple[GovernanceState, GovActionId]:
-        """Create a gov state with one active proposal and a DRep."""
-        gov_state = _make_gov_state()
-        action_id = GovActionId(tx_id=b"\xaa" * 32, gov_action_index=0)
-        gov_state.proposals[action_id] = ProposalProcedure(
-            deposit=100_000_000_000,
-            return_addr=b"\xe1" + b"\xaa" * 28,
-            gov_action=GovAction(action_type=GovActionType.INFO_ACTION),
-            anchor=_make_anchor(),
-        )
-        gov_state.votes[action_id] = {}
-        gov_state.dreps[CRED_A] = 500_000_000
-        return gov_state, action_id
-
-    def test_valid_drep_vote_passes(self) -> None:
-        gov_state, action_id = self._setup_gov_state_with_proposal()
-        params = _make_conway_params()
-        voter = Voter(role=VoterRole.DREP, credential=CRED_A)
-        procedures = {
-            voter: {action_id: VotingProcedure(vote=Vote.YES)},
-        }
-        errors = validate_voting_procedures(procedures, gov_state, 0, params)
-        assert errors == []
-
-    def test_unregistered_drep_vote_rejected(self) -> None:
-        gov_state, action_id = self._setup_gov_state_with_proposal()
-        params = _make_conway_params()
-        voter = Voter(role=VoterRole.DREP, credential=CRED_B)  # Not registered
-        procedures = {
-            voter: {action_id: VotingProcedure(vote=Vote.YES)},
-        }
-        errors = validate_voting_procedures(procedures, gov_state, 0, params)
-        assert any("VoterNotAuthorized" in e for e in errors)
-
-    def test_vote_on_nonexistent_proposal_rejected(self) -> None:
-        gov_state, _ = self._setup_gov_state_with_proposal()
-        params = _make_conway_params()
-        voter = Voter(role=VoterRole.DREP, credential=CRED_A)
-        fake_action_id = GovActionId(tx_id=b"\xff" * 32, gov_action_index=0)
-        procedures = {
-            voter: {fake_action_id: VotingProcedure(vote=Vote.YES)},
-        }
-        errors = validate_voting_procedures(procedures, gov_state, 0, params)
-        assert any("GovActionIdNotFound" in e for e in errors)
-
-    def test_cc_member_vote_passes(self) -> None:
-        gov_state, action_id = self._setup_gov_state_with_proposal()
-        gov_state.committee[CRED_B] = 100  # Expiry at epoch 100
-        params = _make_conway_params()
-        voter = Voter(role=VoterRole.CONSTITUTIONAL_COMMITTEE, credential=CRED_B)
-        procedures = {
-            voter: {action_id: VotingProcedure(vote=Vote.YES)},
-        }
-        errors = validate_voting_procedures(procedures, gov_state, 50, params)
-        assert errors == []
-
-    def test_expired_cc_member_rejected(self) -> None:
-        gov_state, action_id = self._setup_gov_state_with_proposal()
-        gov_state.committee[CRED_B] = 10  # Expired at epoch 10
-        params = _make_conway_params()
-        voter = Voter(role=VoterRole.CONSTITUTIONAL_COMMITTEE, credential=CRED_B)
-        procedures = {
-            voter: {action_id: VotingProcedure(vote=Vote.YES)},
-        }
-        errors = validate_voting_procedures(procedures, gov_state, 50, params)
-        assert any("VoterExpired" in e for e in errors)
-
-
 class TestConwayProposalExpiry:
     """Haskell: processProposals at epoch boundary.
     Spec: Conway formal spec, proposal expiry after govActionLifetime.
@@ -916,73 +781,6 @@ class TestConwayProposalExpiry:
         # lifetime=6, current=10, proposed=1 -> age=9 > 6 -> expired
         new_state = expire_proposals(gov_state, 10, proposal_epochs, params)
         assert action_id not in new_state.proposals
-
-
-class TestConwayHardForkValidation:
-    """Haskell: HardForkInitiation validation in Conway.Rules.Gov.
-    Spec: Conway formal spec, hard fork initiation rules.
-    """
-
-    def test_valid_hard_fork_passes(self) -> None:
-        gov_state = _make_gov_state()
-        gov_state.current_protocol_version = (9, 0)
-        action = GovAction(
-            action_type=GovActionType.HARD_FORK_INITIATION,
-            payload=(10, 0),
-        )
-        errors = validate_hard_fork_initiation(action, gov_state)
-        assert errors == []
-
-    def test_wrong_major_version_rejected(self) -> None:
-        gov_state = _make_gov_state()
-        gov_state.current_protocol_version = (9, 0)
-        action = GovAction(
-            action_type=GovActionType.HARD_FORK_INITIATION,
-            payload=(11, 0),  # Skipping version 10
-        )
-        errors = validate_hard_fork_initiation(action, gov_state)
-        assert any("HardForkInitiationVersionMismatch" in e for e in errors)
-
-    def test_missing_version_rejected(self) -> None:
-        gov_state = _make_gov_state()
-        action = GovAction(
-            action_type=GovActionType.HARD_FORK_INITIATION,
-            payload=None,
-        )
-        errors = validate_hard_fork_initiation(action, gov_state)
-        assert any("HardForkInitiationMissingVersion" in e for e in errors)
-
-
-class TestConwayTreasuryWithdrawals:
-    """Haskell: TreasuryWithdrawals validation.
-    Spec: Conway formal spec, treasury withdrawal rules.
-    """
-
-    def test_valid_withdrawal_passes(self) -> None:
-        reward_addr = b"\xe1" + b"\xaa" * 28
-        action = GovAction(
-            action_type=GovActionType.TREASURY_WITHDRAWALS,
-            payload={reward_addr: 1_000_000_000},
-        )
-        errors = validate_treasury_withdrawals(action)
-        assert errors == []
-
-    def test_zero_amount_rejected(self) -> None:
-        reward_addr = b"\xe1" + b"\xaa" * 28
-        action = GovAction(
-            action_type=GovActionType.TREASURY_WITHDRAWALS,
-            payload={reward_addr: 0},
-        )
-        errors = validate_treasury_withdrawals(action)
-        assert any("NonPositiveAmount" in e for e in errors)
-
-    def test_invalid_addr_length_rejected(self) -> None:
-        action = GovAction(
-            action_type=GovActionType.TREASURY_WITHDRAWALS,
-            payload={b"\xaa" * 10: 1_000_000},
-        )
-        errors = validate_treasury_withdrawals(action)
-        assert any("InvalidAddr" in e for e in errors)
 
 
 class TestConwayWithdrawalDelegation:

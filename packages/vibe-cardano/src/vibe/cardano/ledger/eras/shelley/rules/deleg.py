@@ -15,8 +15,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from vibe.cardano.core_types import Credential
 from vibe.cardano.ledger.core._encoder import Enc
-from vibe.cardano.ledger.core.credential import Credential
 from vibe.cardano.ledger.core.state.account import is_account_registered
 from vibe.cardano.ledger.core.state_codec import enc_credential
 from vibe.cardano.ledger.small_steps import Rule

@@ -17,12 +17,15 @@ from __future__ import annotations
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from vibe.cardano.core_types import Credential, TxIn
 from vibe.cardano.ledger.core.coin import CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+from vibe.cardano.ledger.core.credential import (
+    credential_hash,
+    key_hash_obj,
+    script_hash_obj,
+)
 from vibe.cardano.ledger.core.state.account import add_to_balance_accounts
 from vibe.cardano.ledger.core.state.utxo import UTxO
-from vibe.cardano.ledger.core.tx_in import TxIn
 from vibe.cardano.ledger.core.tx_out import mk_tx_out
 from vibe.cardano.ledger.eras.conway.state import (
     ConwayAccounts,
@@ -43,9 +46,9 @@ def _h(n: int) -> bytes:
     coins=st.lists(_WORD, min_size=5, max_size=5),
 )
 def test_instant_stake_includes_rewards(balances: list[int], coins: list[int]) -> None:
-    pool1, pool2 = KeyHash(_h(0xA1)), KeyHash(_h(0xA2))
-    tom, john, ann, ron = (KeyHashObj(KeyHash(_h(i))) for i in (1, 2, 3, 4))
-    mary = ScriptHashObj(ScriptHash(_h(5)))
+    pool1, pool2 = _h(0xA1), _h(0xA2)
+    tom, john, ann, ron = (key_hash_obj(_h(i)) for i in (1, 2, 3, 4))
+    mary = script_hash_obj(_h(5))
     delegations = {tom: pool1, john: pool2, ann: pool2, ron: pool1, mary: pool2}
     accounts = ConwayAccounts(
         {
@@ -58,8 +61,8 @@ def test_instant_stake_includes_rewards(balances: list[int], coins: list[int]) -
         {c: CompactCoin(b) for c, b in zip(delegations, balances, strict=True)}, accounts
     )
 
-    def base_addr(pay: int, stake: KeyHashObj) -> bytes:
-        return bytes([0x00]) + _h(pay) + stake.key_hash  # key payment, key staking
+    def base_addr(pay: int, stake: Credential) -> bytes:
+        return bytes([0x00]) + _h(pay) + credential_hash(stake)  # key payment, key staking
 
     enterprise = bytes([0x60]) + _h(0x10)  # tom: StakeRefNull
     tom_c1, tom_c2, john_c, ann_c, ron_c = coins

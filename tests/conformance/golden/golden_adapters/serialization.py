@@ -281,10 +281,10 @@ def _dec_tx(case: GoldenCase) -> object:
     return decode_full(9, "Tx", decode_conway_tx, case.data)
 
 
-def _enc_tx(_value: object, _case: GoldenCase) -> bytes:
-    # ToCBOR of an annotated tx writes its memoized original bytes; the
-    # m7.1.11 ConwayTx contract has no field or encoder for them yet.
-    raise NotImplementedError("ConwayTx has no encoder or original bytes (m7.1.11 conway-tx)")
+def _enc_tx(value: object, _case: GoldenCase) -> bytes:
+    # ``toCBORForMempoolSubmission`` (Alonzo/Tx.hs:530-566): the body, the
+    # witness set and the auxiliary data write their memoized original bytes.
+    return value.to_cbor()  # type: ignore[attr-defined]
 
 
 def _hash_tx(value: object) -> bytes:

@@ -166,7 +166,7 @@ and uplc are pinned to commits on their forks' default branches:
 | Package | Source today | Why |
 |---|---|---|
 | `cbor2` | the release's prebuilt wheels, through an explicit flat index on its `expanded_assets` page | the fork's `6.1.5.post5` release; the pycardano and uplc forks name the same index, so the lock holds one cbor2 |
-| `pycardano` | git, `theeldermillenial/pycardano` commit `a3a181e`, the fork's `main` | #11 (cbor2 6 backend), #12 (strict Conway decoding, brought onto `main` by #13) and #14 |
+| `pycardano` | git, `theeldermillenial/pycardano` commit `91a27fc`, the fork's `main` (the merge of #16); `vendor/pycardano` is the same commit | #11 (cbor2 6 backend), #12 (strict Conway decoding, brought onto `main` by #13), #14, #15 (lean, immutable hash, credential and `TxIn` types, Haskell's address decoder and texts, version 0.20.0) and #16 (Haskell's definite or indefinite record decoders and `invalidKey` texts on the transaction, certificate and governance path). Since m7.1.4 the fork is vibe's wire layer for hashes, credentials, inputs, witnesses and address parsing, through `vibe.cardano.core_types` only |
 | `uplc` | the `vendor/uplc` submodule (editable path source) at `b683ab15`, the merge of #18 on the fork's `master` | #11 to #18: cbor2 6, the plutus 1.71 core codecs, builtins, semantics variants and cost models (#11, #12), crypto loading (#14), costing (#15), the CEK machine (#16), plutus-core syntax only (#17) and the plutus-ledger-api evaluation entry points (#18); see the [uplc fork page](uplc-fork-plan.md) |
 
 `cbor2` is a direct dependency of `vibe-cardano` and `vibe-core`, pinned
@@ -237,7 +237,7 @@ and its encoders in its own module:
 | `network/local_chainsync.py` | m7.8.14 local-chainsync |
 | `network/local_statequery.py` | m7.8.6 lsq-query-codecs |
 | `network/local_txsubmission.py` | m7.8.10 local-txsubmission |
-| `network/local_txmonitor.py` | m7.8.11 local-txmonitor |
+| ~~`network/local_txmonitor.py`~~ | deleted by m7.8.11a local-txmonitor (the server reads through `vibe.cardano.binary` via the m7.8.2a codec) |
 | `packages/vibe-core/src/vibe/core/protocols/runner.py` (plain `cbor2`, framing only) | m7.7.3 driver-limits |
 | `serialization/block.py`, `serialization/transaction.py` | m7.1.14 legacy-serialization-removal |
 | `forge/block.py` | m7.8.8 forge-block (builds the body with m7.1.12a's `mk_alonzo_block_body`; rework plan §2.3 #9) |

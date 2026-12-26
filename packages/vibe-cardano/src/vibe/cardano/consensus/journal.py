@@ -33,7 +33,8 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from vibe.cardano.consensus.snap import PoolInfo, SnapShots
+from vibe.cardano.consensus.snap import SnapShots
+from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
 from vibe.cardano.ledger.delegation import DelegationStateDelta
 
 __all__ = ["StakeJournalEntry"]
@@ -58,10 +59,11 @@ class StakeJournalEntry(NamedTuple):
         rotated_snapshot: ``SnapShots`` ring BEFORE the rotation that fired
             at this block's epoch boundary (set by ``rotate_snapshots`` via
             ``apply_adopted_block``, ``None`` otherwise).
-        prev_pool_info: The ``PoolInfo`` map that was published to
-            ``stake_tvar`` BEFORE the rotation (same epoch as
-            ``rotated_snapshot`` if set, ``None`` otherwise). Used to
-            restore tvar on rollback.
+        prev_pool_distrs: The kernel's per-epoch ``PoolDistr`` map (the
+            ledger view's stake for the epochs after the held
+            ``NewEpochState``) BEFORE the rotation added the next epoch's
+            (same entry as ``rotated_snapshot`` if set, ``None``
+            otherwise). Restored on rollback.
     """
 
     slot: int
@@ -71,4 +73,4 @@ class StakeJournalEntry(NamedTuple):
     created_deltas: list[tuple[bytes | None, int]]
     cert_delta: DelegationStateDelta | None = None
     rotated_snapshot: SnapShots | None = None
-    prev_pool_info: dict[bytes, PoolInfo] | None = None
+    prev_pool_distrs: dict[int, PoolDistr] | None = None

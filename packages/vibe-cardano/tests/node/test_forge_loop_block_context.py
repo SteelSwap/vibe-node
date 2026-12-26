@@ -315,6 +315,21 @@ class _Trailing:
         return SimpleNamespace(value=(entries, {}))
 
 
+def _sole_pool_view(pool_id: bytes) -> Any:
+    """A ledger view whose ``plvPoolDistr`` holds only ``pool_id``, at sigma 1."""
+    from fractions import Fraction as _F
+
+    from vibe.cardano.consensus.protocol.praos import PraosLedgerView
+    from vibe.cardano.ledger.core.base_types import ProtVer, unsafe_non_zero
+    from vibe.cardano.ledger.core.coin import Coin, CompactCoin
+    from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake, PoolDistr
+
+    entry = IndividualPoolStake(_F(1), CompactCoin(1), b"\x00" * 32, None)
+    return PraosLedgerView(
+        PoolDistr({pool_id: entry}, unsafe_non_zero(Coin(1))), 1100, 65536, ProtVer(10, 0)
+    )
+
+
 def _run_loop(
     lag: int,
     seconds: float = 0.6,
@@ -345,10 +360,10 @@ def _run_loop(
     )
     sc = SlotConfig(system_start=start, slot_length=SLOT, epoch_length=10_000)
     pool_id = hashlib.blake2b(keys.cold_vk, digest_size=28).digest()
+    view = _sole_pool_view(pool_id)
     kernel = SimpleNamespace(
         epoch_nonce=SimpleNamespace(value=b"\x00" * 32),
-        stake_distribution={pool_id: 1},
-        stake_tvar=SimpleNamespace(value={}),
+        ledger_view=lambda _slot: view,
     )
     if receive_loop is not None:
         kernel._receive_loop = receive_loop

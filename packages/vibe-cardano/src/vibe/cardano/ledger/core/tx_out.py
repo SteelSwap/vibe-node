@@ -55,10 +55,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+from vibe.cardano.core_types import Credential, TxIn, TxOut
+from vibe.cardano.ledger.core.credential import (
+    key_hash_obj,
+    script_hash_obj,
+)
 from vibe.cardano.ledger.core.mempack import MemPackError, Packer, Unpacker, unpack_full
-from vibe.cardano.ledger.core.tx_in import TxId, TxIn
+from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
 
 __all__ = [
     "CompactTxOut",
@@ -67,6 +70,8 @@ __all__ = [
     "compact_multi_asset_rep",
     "mk_tx_out",
     "pack_tx_in",
+    "tx_out_field_spans",
+    "tx_out_from_wire",
     "unpack_tx_in",
 ]
 
@@ -114,11 +119,11 @@ _PLUTUS_LANGS: Final = {TxOutEra.BABBAGE: 2, TxOutEra.CONWAY: 3}
 
 def pack_tx_in(txin: TxIn) -> bytes:
     """``packM (TxIn txId txIx)``: the 32 hash bytes then the ``Word16`` index (TxIn.hs:73-80)."""
-    return bytes(txin.tx_id) + txin.index.to_bytes(2, "little")
+    return tx_in_id_bytes(txin) + txin.index.to_bytes(2, "little")
 
 
 def _unpack_tx_in(u: Unpacker) -> TxIn:
-    return TxIn(TxId(u.raw(_HASH32)), u.word16())  # type: ignore[arg-type]
+    return TxIn(u.raw(_HASH32), u.word16())  # type: ignore[arg-type]
 
 
 def unpack_tx_in(data: bytes) -> TxIn:
@@ -135,9 +140,9 @@ def _credential(u: Unpacker, p: Packer) -> Credential:
     tag = u.tag()
     h = u.raw(_HASH28)
     if tag == 0:
-        cred: Credential = ScriptHashObj(ScriptHash(h))
+        cred: Credential = script_hash_obj(h)
     elif tag == 1:
-        cred = KeyHashObj(KeyHash(h))
+        cred = key_hash_obj(h)
     else:
         raise MemPackError(f"Unrecognized Tag: {tag} while decoding Credential")
     p.tag(tag)
@@ -359,7 +364,7 @@ class CompactTxOut:
         """
         if self.tag in (2, 3):
             h = self.packed[2:30]
-            return KeyHashObj(KeyHash(h)) if self.packed[1] == 1 else ScriptHashObj(ScriptHash(h))
+            return key_hash_obj(h) if self.packed[1] == 1 else script_hash_obj(h)
         lo, hi = self._addr_span()
         if hi - lo != 1 + 2 * _HASH28:
             return None
@@ -367,7 +372,7 @@ class CompactTxOut:
         if header >> 4 > 3:
             return None
         h = self.packed[lo + 1 + _HASH28 : hi]
-        return ScriptHashObj(ScriptHash(h)) if header & 0x20 else KeyHashObj(KeyHash(h))
+        return script_hash_obj(h) if header & 0x20 else key_hash_obj(h)
 
 
 # ---------------------------------------------------------------------------
@@ -596,3 +601,133 @@ def mk_tx_out(
     elif isinstance(datum, InlineDatum):
         p.short_bytes(datum.binary_data)
     return CompactTxOut(p.result())
+
+
+# ---------------------------------------------------------------------------
+# From the wire TxOut (m7.1.8; rework plan §2.3, conflict 19)
+# ---------------------------------------------------------------------------
+
+
+def tx_out_field_spans(raw: bytes) -> dict[int, tuple[int, int]]:
+    """Where each field of the encoded output ``raw`` sits: ``{field: (start, end)}``.
+
+    The array form has its fields by position (0 address, 1 value, 2 datum hash), the
+    map form by key (0 address, 1 value, 2 datum, 3 reference script); a repeated key
+    gives its last occurrence, as ``SparseKeyed`` applies the fields in order
+    (Babbage/TxOut.hs:618-676). Only extents are read (``skip_term``); what the fields
+    hold is the fork's decoder's to judge (``ledger.eras.conway.tx_out``).
+
+    Raises:
+        DecoderError: if ``raw`` is not one well-formed array or map.
+    """
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.decoding import TokenType, Version
+
+    d = VersionedDecoder(raw, Version(9))
+    spans: dict[int, tuple[int, int]] = {}
+    if d.peek_token_type() in (TokenType.MAP_LEN, TokenType.MAP_LEN64, TokenType.MAP_LEN_INDEF):
+        n = d.decode_map_len_or_indef()
+        i = 0
+        while (i < n) if n is not None else not d.decode_break_or():
+            uint = d.peek_token_type() in (TokenType.UINT, TokenType.UINT64)
+            key = d.decode_word() if uint else None
+            if key is None:
+                d.skip_term()
+            start = d.offset()
+            d.skip_term()
+            if key is not None:
+                spans[key] = (start, d.offset())
+            i += 1
+        return spans
+    n = d.decode_list_len_or_indef()
+    i = 0
+    while (i < n) if n is not None else not d.decode_break_or():
+        start = d.offset()
+        d.skip_term()
+        spans[i] = (start, d.offset())
+        i += 1
+    return spans
+
+
+def _multi_asset_of(value: object) -> dict[bytes, dict[bytes, int]]:
+    """The wire ``MultiAsset`` as plain bytes, without zero quantities or empty policies.
+
+    A decoded ``MultiAsset`` never holds them (``decodeMultiAsset`` prunes them below
+    version 9 and refuses them from 9, Mary/Value.hs:331-352); one built in Python is
+    pruned the same way (``pruneZeroMultiAsset``).
+    """
+    out: dict[bytes, dict[bytes, int]] = {}
+    for pid, assets in getattr(value, "multi_asset", {}).items():
+        kept = {bytes(name): int(q) for name, q in assets.items() if q != 0}
+        if kept:
+            out[bytes(pid)] = kept
+    return out
+
+
+def tx_out_from_wire(
+    out: TxOut,
+    era: TxOutEra = TxOutEra.CONWAY,
+    *,
+    compact_addr: bytes | None = None,
+) -> CompactTxOut:
+    """``mkTxOut`` of a decoded wire output: its compact in-state form for ``era``.
+
+    The address bytes are Haskell's ``CompactAddr`` of the decode: by default those of
+    ``fromCborBothAddr`` at the era's lowest protocol version (``from_cbor_both_addr``,
+    Address.hs:459-476: the original bytes, re-serialised for a pointer or below 7);
+    the ledger state's decoder passes the ones ``fromCborBackwardsBothAddr`` kept
+    (``compact_addr``). The value is the decoded ``MaryValue`` (a ``Coin`` before Mary),
+    the datum the decoded ``DatumHash`` or the inline datum's ``BinaryData`` bytes (the
+    bytes inside tag 24, ``makeBinaryData``, Plutus/Data.hs:220-239), the reference
+    script a native script's original bytes (``Timelock`` is ``MemoBytes``) or a Plutus
+    script's flat bytes with its language.
+
+    The fields are taken from the output's original bytes (``original_cbor``); an
+    output built in Python uses its encoding.
+
+    Haskell: ``mkTxOut`` (Babbage/TxOut.hs:436-472), ``mkTxOutCompact``
+    (Alonzo/TxOut.hs), the ``ShelleyTxOut`` pattern (Shelley/TxOut.hs:139-145).
+
+    Raises:
+        ValueError: if the output holds a field ``era``'s ``TxOut`` cannot hold.
+    """
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.core_types import original_cbor
+    from vibe.cardano.ledger.core.address import from_cbor_both_addr
+
+    raw = original_cbor(out) or out.to_cbor()
+    spans = tx_out_field_spans(raw)
+    if compact_addr is None:
+        d = VersionedDecoder(raw, Version(int(era)), offset=spans[0][0])
+        compact_addr = from_cbor_both_addr(d)[1]
+    datum: object = NO_DATUM
+    if out.datum_hash is not None:
+        datum = DatumHash(bytes(out.datum_hash))
+    elif out.datum is not None:
+        # datum_option = [1, #6.24(bytes .cbor plutus_data)]: keep the bytes in the tag.
+        d = VersionedDecoder(raw, Version(int(era)), offset=spans[2][0])
+        d.decode_list_len_or_indef()
+        d.decode_word()
+        d.decode_tag()
+        datum = InlineDatum(d.decode_bytes())
+    script: NativeScript | PlutusScript | None = None
+    if out.script is not None:
+        version = getattr(out.script, "version", None)
+        if version is None:
+            # script_ref = #6.24(bytes .cbor [0, native_script]): the native script's bytes.
+            d = VersionedDecoder(raw, Version(int(era)), offset=spans[3][0])
+            d.decode_tag()
+            inner = d.decode_bytes()
+            lo, hi = tx_out_field_spans(inner)[1]
+            script = NativeScript(inner[lo:hi])
+        else:
+            script = PlutusScript(int(version) - 1, bytes(out.script))
+    return mk_tx_out(
+        compact_addr,
+        int(out.amount.coin),
+        _multi_asset_of(out.amount),
+        datum,
+        script,
+        era,
+    )

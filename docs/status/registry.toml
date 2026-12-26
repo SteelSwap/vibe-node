@@ -335,7 +335,9 @@ labels = []
 id = "m7.1.15"
 slug = "pre-conway-tx-decoders"
 session = "S1"
-kind = "defer-low"
+# DEFER-LOW -> repair (Elder, 2026-12-25): decode-only GenTx decoders for
+# Shelley-Babbage and Dijkstra plus HFC matchTx (the other-era envelope verdict).
+kind = "repair"
 findings = []
 labels = []
 
@@ -1112,7 +1114,7 @@ id = "m7.7.6"
 slug = "txsubmission-inbound"
 session = "S7"
 kind = "repair"
-findings = ["LTX-MISS-2", "NET-3", "NET-18", "TXSUB-ACK", "NET-19"]
+findings = ["NET-3", "NET-18", "TXSUB-ACK", "NET-19"]
 labels = []
 
 [[module]]
@@ -1288,7 +1290,9 @@ id = "m7.8.7"
 slug = "mempool-impl"
 session = "S8b"
 kind = "repair"
-findings = ["LTX-MISS-3", "LTX-14", "SER-13", "MEMP-2", "MEMP-3", "MEMP-4", "RUN-M2", "CRYPTO-M2"]
+# LTX-MISS-2 moved over from m7.7.6 (2026-12-25): the fix is the bundle swap from
+# null_mempool to the 8.7b reader/writer, which M7.8.7 makes.
+findings = ["LTX-MISS-3", "LTX-14", "SER-13", "MEMP-2", "MEMP-3", "MEMP-4", "RUN-M2", "CRYPTO-M2", "LTX-MISS-2"]
 labels = []
 
 [[module]]
