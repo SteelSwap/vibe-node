@@ -367,31 +367,53 @@ def _part_check_failures() -> set[str]:
     return bad
 
 
-#: Classes the repinned fork refuses on its own since pycardano PR #19 (M7.1.4e: bytes
-#: are definite below version 12, tag 55799 is refused): Haskell refuses them, and with
-#: vibe's second decode off the block verdict is still Haskell's, so vibe's checks are a
-#: second layer there (the VNODE-686 cleanup row, milestones.md S1/S3/S5).
-FORK_REFUSES = frozenset(
-    {
-        "vkey_key_chunked",
-        "vkey_sig_chunked",
-        "boot_key_chunked",
-        "boot_sig_chunked",
-        "boot_cc_chunked",
-        "boot_attrs_chunked",
-        "aux_tag_55799_map",
-        "aux_tag_55799_tag_259",
-        "wits_tag_55799",  # cbor2 drops the self-describe tag; the fork now refuses it
-    }
+#: The out-of-range native-script classes at witness key 1 and in the auxiliary data:
+#: refused by the fork's ``NativeScript`` itself since pycardano PR #22 (the repin onto
+#: fork main 796d8a8).
+NATIVE_OUT_OF_RANGE = frozenset(
+    f"native_{name}_{place}"
+    for name in ("mof_int_max_plus_1", "mof_bignum", "start_negative", "expire_bignum")
+    for place in ("wits", "aux")
+)
+
+#: The same classes in a reference script (the body's outputs).
+NATIVE_OUT_OF_RANGE_REF = frozenset(
+    f"native_{name}_out_ref"
+    for name in ("mof_int_max_plus_1", "mof_bignum", "start_negative", "expire_bignum")
+)
+
+#: Classes the repinned fork refuses on its own: since pycardano PR #19 (M7.1.4e: bytes
+#: are definite below version 12, tag 55799 is refused) and, since PR #22, the
+#: out-of-range native scripts. Haskell refuses them, and with vibe's second decode off
+#: the block verdict is still Haskell's, so vibe's checks are a second layer there (the
+#: VNODE-686 cleanup row, milestones.md S1/S3/S5).
+FORK_REFUSES = (
+    frozenset(
+        {
+            "vkey_key_chunked",
+            "vkey_sig_chunked",
+            "boot_key_chunked",
+            "boot_sig_chunked",
+            "boot_cc_chunked",
+            "boot_attrs_chunked",
+            "aux_tag_55799_map",
+            "aux_tag_55799_tag_259",
+            "wits_tag_55799",  # cbor2 drops the self-describe tag; the fork now refuses it
+        }
+    )
+    | NATIVE_OUT_OF_RANGE
+    | NATIVE_OUT_OF_RANGE_REF
 )
 
 
 @needs_goldens
-def test_part_checks_switched_off_are_caught(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_part_checks_switched_off_change_no_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
     """Mutant: the witness-set and auxiliary-data part decoders without vibe's second
-    decode (the fork's verdict alone) accept what Haskell's block decoder refuses: the
-    native scripts out of ``Int`` / ``Word64`` at witness key 1 and in the auxiliary
-    data. The :data:`FORK_REFUSES` classes stay Haskell's verdict without the checks.
+    decode (the fork's verdict alone). Before the repin onto fork main 796d8a8 they
+    accepted the native scripts out of ``Int`` / ``Word64`` at witness key 1 and in the
+    auxiliary data, which Haskell's block decoder refuses; since pycardano PR #22 the
+    fork refuses them itself, so every class, :data:`FORK_REFUSES` included, keeps
+    Haskell's verdict without the checks.
     """
     fork_part = conway_tx._fork_part
 
@@ -401,32 +423,23 @@ def test_part_checks_switched_off_are_caught(monkeypatch: pytest.MonkeyPatch) ->
     verdict = {r["id"].rsplit("/", 1)[1]: r["ok"] for r in PART_CHECKS}
     assert not any(verdict[n] for n in FORK_REFUSES)
     monkeypatch.setattr(conway_tx, "_fork_part", fork_only)
-    assert _part_check_failures() == {
-        "native_mof_int_max_plus_1_wits",
-        "native_mof_int_max_plus_1_aux",
-        "native_mof_bignum_wits",
-        "native_mof_bignum_aux",
-        "native_start_negative_wits",
-        "native_start_negative_aux",
-        "native_expire_bignum_wits",
-        "native_expire_bignum_aux",
-    }
+    assert _part_check_failures() == set()
 
 
 @needs_goldens
-def test_body_reference_script_check_switched_off_is_caught(
+def test_body_reference_script_check_switched_off_changes_no_verdict(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Mutant: the body part decoder without ``tx_out.check_native_script_ref``."""
+    """Mutant: the body part decoder without ``tx_out.check_native_script_ref``. The
+    out-of-range reference scripts it caught before the repin onto fork main 796d8a8
+    are refused by the fork's ``NativeScript`` itself (pycardano PR #22).
+    """
     from vibe.cardano.ledger.eras.conway import tx_out
 
+    verdict = {r["id"].rsplit("/", 1)[1]: r["ok"] for r in PART_CHECKS}
+    assert not any(verdict[n] for n in NATIVE_OUT_OF_RANGE_REF)
     monkeypatch.setattr(tx_out, "check_native_script_ref", lambda d: d.skip_well_formed())
-    assert _part_check_failures() == {
-        "native_mof_int_max_plus_1_out_ref",
-        "native_mof_bignum_out_ref",
-        "native_start_negative_out_ref",
-        "native_expire_bignum_out_ref",
-    }
+    assert _part_check_failures() == set()
 
 
 def test_m7_1_12a_rows_give_the_same_outcome_with_typed_parts() -> None:
@@ -669,16 +682,22 @@ def test_block_parts_give_the_whole_transactions_verdict() -> None:
     rows = _parts_vs_whole()
     differ = [(i, w, p) for i, w, p in rows if w != p]
     assert not differ, differ[:10]
-    # 942 well-formed records at the 11.2.4 pin: 541 accepted, 401 refused, all 119
-    # witness rows among them (79 refused).
+    # 942 well-formed records at the 11.2.4 pin, all 119 witness rows among them: 69
+    # refused (79 before the repin onto fork main 796d8a8; the 10 deep native-script
+    # rows are accepted now, as Haskell accepts them).
     assert len(rows) >= 900
     assert sum(1 for i, w, _ in rows if i.startswith("witness/")) == 119
-    assert sum(1 for i, w, _ in rows if i.startswith("witness/") and not w) >= 75
+    assert sum(1 for i, w, _ in rows if i.startswith("witness/") and not w) >= 65
 
 
-def test_block_parts_without_vibes_checks_would_differ(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Mutant: the part decoders without M7.1.10b's checks accept witness rows the
-    whole transaction (and Haskell) refuses.
+def test_block_parts_without_vibes_checks_give_the_same_verdict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mutant: the part decoders without M7.1.10b's checks. Before the repin onto fork
+    main 796d8a8 they accepted witness rows the whole transaction (and Haskell) refuses;
+    since pycardano PRs #19 and #22 the fork refuses them itself, so the parts still give
+    the whole transaction's verdict (the checks are the VNODE-686 cleanup row's second
+    layer).
     """
     fork_part = conway_tx._fork_part
 
@@ -687,4 +706,4 @@ def test_block_parts_without_vibes_checks_would_differ(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(conway_tx, "_fork_part", fork_only)
     differ = [i for i, w, p in _parts_vs_whole() if w != p]
-    assert any(i.startswith("witness/") for i in differ), differ
+    assert not differ, differ[:10]

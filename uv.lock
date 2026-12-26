@@ -2432,7 +2432,7 @@ wheels = [
 [[package]]
 name = "pycardano"
 version = "0.20.0"
-source = { git = "https://github.com/theeldermillenial/pycardano?rev=049db849dab9501f5719ac12f0251550b107b9e4#049db849dab9501f5719ac12f0251550b107b9e4" }
+source = { git = "https://github.com/theeldermillenial/pycardano?rev=796d8a8ef8c845f6f597d131dc51e04437dad327#796d8a8ef8c845f6f597d131dc51e04437dad327" }
 dependencies = [
     { name = "base58" },
     { name = "blockfrost-python" },
@@ -3692,7 +3692,7 @@ requires-dist = [
     { name = "cbor2", specifier = "==6.1.5.post5", index = "https://github.com/theeldermillenial/cbor2/releases/expanded_assets/6.1.5.post5" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "pyarrow", specifier = ">=19.0.0" },
-    { name = "pycardano", git = "https://github.com/theeldermillenial/pycardano?rev=049db849dab9501f5719ac12f0251550b107b9e4" },
+    { name = "pycardano", git = "https://github.com/theeldermillenial/pycardano?rev=796d8a8ef8c845f6f597d131dc51e04437dad327" },
     { name = "pynacl", specifier = "==1.6.2" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "rich", specifier = ">=14.3.3" },

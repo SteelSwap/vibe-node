@@ -102,7 +102,7 @@ def _skip_list(d: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    ("mutant", "caught"),
+    ("mutant", "row"),
     [
         ("native scripts skipped", "shelley:mof int max + 1, witness key 1"),
         ("native scripts skipped", "babbage:start negative, aux allegra"),
@@ -118,10 +118,18 @@ def _skip_list(d: Any) -> None:
         ),
     ],
 )
-def test_mutant_is_caught(mutant: str, caught: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_fork_now_refuses_native_scripts_too(
+    mutant: str, row: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With vibe's native-script check off, the repinned fork (main 796d8a8, pycardano
+    PR #22: ``NativeScript`` decodes with Haskell's ``Int`` and ``Word64`` bounds) still
+    refuses the row as Haskell does, so the check is a second layer now (milestones.md
+    S1/S3/S5, the VNODE-686 cleanup row). These mutants caught the rows before the repin.
+    """
     assert not _disagreements()
+    assert row in {f"{r['era']}:{r['name']}" for r in ROWS}
     _mutate(mutant, monkeypatch)
-    assert caught in _disagreements()
+    assert row not in _disagreements()
 
 
 def test_the_fork_now_refuses_indefinite_script_bytes_too(
