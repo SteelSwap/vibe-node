@@ -1,5 +1,6 @@
 module = "m7.4.8"
 vnode = "VNODE-478"
+pr = [284]
 state = "merged"
 closes = ["LTX-10", "CRYPTO-1", "CRYPTO-8", "CRYPTO-M3"]
 summary = "UTXOW for Shelley, Alonzo, Babbage and Conway as STS rules (eras/{shelley,alonzo,babbage,conway}/rules/utxow.py; Rules/Utxow.hs of each era, cardano-ledger 8af7a3a9): vkey and bootstrap witness verification, required signers, scripts needed and provided, the Plutus script-integrity and datum/redeemer checks, with ConwayUtxowPredFailure in Haskell's order and encoding. Library only: it goes live at the C2 cutover. CRYPTO-12 (phase 2) completes with M7.4.9b, PLU-M2's collateral half lives in UTXO (M7.4.6/M7.4.9a)."

@@ -1,5 +1,6 @@
 module = "m7.4.11"
 vnode = "VNODE-517"
+pr = [284]
 state = "merged"
 closes = ["EPOCH-05", "EPOCH-M3"]
 summary = "Conway CERTS, CERT and GOVCERT as STS rules (eras/conway/rules/{certs,cert,govcert}.py; Conway Rules/Certs.hs, Cert.hs and GovCert.hs, cardano-ledger 8af7a3a9) over the existing DELEG and POOL rules: the committee and DRep certificate checks, deposits and refunds, and the withdrawals drain of CERTS, with predicate failures in Haskell's order and encoding. EPOCH-05 and EPOCH-M3 are closed in the library; the live verdict changes at the M7.4.26 cutover. Credits the CERTS half of EPOCH-M1."

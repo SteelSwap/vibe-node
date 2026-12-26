@@ -1,5 +1,6 @@
 module = "m7.4.9a"
 vnode = "VNODE-487"
+pr = [284]
 state = "merged"
 closes = []
 summary = "UTXOS structure for Alonzo, Babbage and Conway (eras/{alonzo,babbage,conway}/rules/utxos.py; Rules/Utxos.hs of each era, cardano-ledger 8af7a3a9): conwayUtxosTransition with the isValid split, updateUTxOState (deposits, refunds, fees, treasury donation, the collateral return of Babbage), the stake-pointer and instant-stake updates. Script evaluation is M7.4.9b; this part enables LTX-5, LTX-12, PLU-1 and PLU-M1 for it. Library only: it goes live at the C2 cutover."
