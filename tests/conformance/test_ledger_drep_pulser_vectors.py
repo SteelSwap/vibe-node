@@ -172,7 +172,8 @@ def _check_pulses(nes: Any, hs: dict[str, Any]) -> tuple[int, int]:
     n = len(nes.nes_es.es_l_state.ls_cert_state.dstate.ds_accounts.accounts_map)
     assert p.dp_pulse_size == drep_pulse_size(n, DEVNET_K)
     assert p.dp_index == 0 and p.dp_drep_distr == {}
-    # completion runs RATIFY (m7.4.17); the snapshot does not depend on it
+    # the snapshot does not depend on RATIFY (the stand-in gov state has no parameters);
+    # the RATIFY half is test_ledger_drep_pulser_ratify.py's (M7.4.16b)
     state: Any = DRPulsing(dataclasses.replace(p, dp_ratify=lambda g, e, rs, s: rs))
     keys = sorted(cred_key(c) for c in p.dp_accounts)
     pulses = 0
