@@ -641,9 +641,21 @@ def test_gate_boot_through_open_db() -> None:
 FORGE_LEGACY_LEADER_INPUTS = frozenset(
     {"stake_distribution", "stake_tvar", "epoch_nonce", "praos_nonce_tvar", "praos_state_tvar"}
 )
-#: The objects that hold them in the forge loop. A ticked ``ChainDepState`` from the
-#: LedgerDB may well have an ``epoch_nonce``; only these holders are legacy.
+#: The objects that hold them (``node_kernel``, ``self._chain_db`` and so on). A ticked
+#: ``ChainDepState`` from the LedgerDB may well have an ``epoch_nonce``; only these holders
+#: are legacy.
 FORGE_LEGACY_HOLDERS = frozenset({"node_kernel", "chain_db"})
+#: Where the forging path lives until m7.8.15 replaces the loop: the node runtime and the
+#: forge package, scanned whole so a leader check that moves file is still seen.
+FORGE_PATH_PACKAGES = ("vibe.cardano.node", "vibe.cardano.forge")
+
+
+def _holder(node: ast.expr) -> str | None:
+    """``node_kernel`` for ``node_kernel``, ``self.node_kernel`` or ``self._node_kernel``."""
+    name = node.id if isinstance(node, ast.Name) else getattr(node, "attr", None)
+    if isinstance(name, str) and name.lstrip("_") in FORGE_LEGACY_HOLDERS:
+        return name
+    return None
 
 
 def _forge_legacy_reads(path: Path) -> list[str]:
@@ -654,10 +666,9 @@ def _forge_legacy_reads(path: Path) -> list[str]:
         if (
             isinstance(node, ast.Attribute)
             and node.attr in FORGE_LEGACY_LEADER_INPUTS
-            and isinstance(node.value, ast.Name)
-            and node.value.id in FORGE_LEGACY_HOLDERS
+            and _holder(node.value) is not None
         ):
-            out.append(f"{path.name}:{node.lineno}: {node.value.id}.{node.attr}")
+            out.append(f"{path.name}:{node.lineno}: {_holder(node.value)}.{node.attr}")
         elif (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
@@ -676,11 +687,13 @@ def test_forge_scan_sees_attribute_and_getattr_reads(tmp_path: Path) -> None:
         "def f(node_kernel, chain_db, ticked):\n"
         "    a = node_kernel.stake_distribution\n"
         "    b = getattr(chain_db, 'praos_state_tvar', None)\n"
-        "    return ticked.epoch_nonce, node_kernel.ledger_view, a, b\n"
+        "    c = self._chain_db.praos_nonce_tvar\n"
+        "    return ticked.epoch_nonce, node_kernel.ledger_view, a, b, c\n"
     )
     assert _forge_legacy_reads(src) == [
         "forge_loop.py:2: node_kernel.stake_distribution",
         "forge_loop.py:3: getattr 'praos_state_tvar'",
+        "forge_loop.py:4: _chain_db.praos_nonce_tvar",
     ]
 
 
@@ -701,7 +714,15 @@ def test_gate_forge_leads_from_the_ledger_db() -> None:
     forge-loop copies themselves are deleted after C2 (m7.8.18, m7.8.15); this gate only
     requires that no forge verdict reads them. If the cutover instead keeps the copies and
     feeds them from the LedgerDB tip, it replaces this gate with a test of that feed.
+    The scan covers the whole node and forge packages, not one file, so a leader check
+    that moves before m7.8.15 deletes the loop is still caught.
     """
-    path = _module_path("vibe.cardano.node.forge_loop")
-    remaining = _forge_legacy_reads(path) if path is not None else []
+    remaining: list[str] = []
+    for package in FORGE_PATH_PACKAGES:
+        init = _module_path(package)
+        if init is None:
+            remaining.append(f"{package} is not a package any more: update FORGE_PATH_PACKAGES")
+            continue
+        for path in sorted(init.parent.rglob("*.py")):
+            remaining += [f"{path.parent.name}/{r}" for r in _forge_legacy_reads(path)]
     assert not remaining, "\n".join(remaining)
