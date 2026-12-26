@@ -44,13 +44,6 @@ raises = ["NotImplementedError"]
 note = "cardano/disk/Block babbage: the block body holds babbage txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Conway]"
-finding = "SER-15"
-owner_branch = "m7.1.12-block-body-integrity-forge"
-raises = ["NotImplementedError"]
-note = "cardano/disk/Block conway: the header (m7.1.5) and the body segments (m7.1.12a) decode; the strict Conway tx decoder inside the body is m7.1.12b's"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Mary]"
 finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
@@ -84,13 +77,6 @@ finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
 note = "cardano/n2c/Block babbage: the block body holds babbage txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Conway]"
-finding = "SER-15"
-owner_branch = "m7.1.12-block-body-integrity-forge"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Block conway: the header (m7.1.5) and the body segments (m7.1.12a) decode; the strict Conway tx decoder inside the body is m7.1.12b's"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Mary]"
@@ -224,13 +210,6 @@ finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
 note = "cardano/n2n/Block babbage: the block body holds babbage txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Conway]"
-finding = "SER-15"
-owner_branch = "m7.1.12-block-body-integrity-forge"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/Block conway: the header (m7.1.5) and the body segments (m7.1.12a) decode; the strict Conway tx decoder inside the body is m7.1.12b's"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Mary]"

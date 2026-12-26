@@ -8,8 +8,8 @@ their modules land (their ``NotImplementedError`` names the module):
   ``decodeDiskHfcBlock``, Cardano/Node.hs:159-207; N2N/N2C
   ``wrapCBORinCBOR``), which run the era block's decoder where Haskell runs
   it (the Shelley-based ones registered here from m7.1.12a's
-  ``vibe.cardano.ledger.eras.block``, whose transaction parts wait on
-  m7.1.12b and m7.1.15; Byron m7.2.13); a
+  ``vibe.cardano.ledger.eras.block``, with Conway's transaction parts from
+  m7.1.12b; the pre-Conway parts wait on m7.1.15; Byron m7.2.13); a
   block's hash is ``blockHash`` (``vibe.cardano.network.block.block_hash``)
   of the decoded era block, which must equal ``HeaderHash_Byron`` for
   ``Block_Byron_regular`` (Byron/Examples.hs:259-260);
@@ -147,9 +147,9 @@ def _register_shelley_headers() -> None:
 _register_shelley_headers()
 
 # The Shelley-based era blocks (m7.1.12a): header, then the body segments; each
-# transaction part goes to its era's strict decoder, and until m7.1.12b
-# (Conway) and m7.1.15 (Shelley to Babbage) register theirs the first part
-# raises NotImplementedError naming them (vibe.cardano.ledger.eras.block).
+# transaction part goes to its era's strict decoder: Conway's (m7.1.12b) are
+# installed here too; until m7.1.15 registers Shelley to Babbage's the first
+# part raises NotImplementedError naming it (vibe.cardano.ledger.eras.block).
 register_block_decoders()
 
 

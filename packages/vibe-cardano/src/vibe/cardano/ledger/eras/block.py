@@ -32,12 +32,14 @@ Conway (ouroboros-consensus-cardano ``Ouroboros/Consensus/Shelley/Eras.hs``,
 installs :func:`decode_block` for every Shelley-based block tag in
 :mod:`vibe.cardano.serialization.cardano_block`, where the HFC envelope runs
 it at the era's ``eraProtVerLow``. Inside a strict decode each transaction
-part goes through the era's :class:`~vibe.cardano.ledger.eras.shelley.block_body.TxPartDecoders`;
-until the era's owner registers them (:func:`register_tx_part_decoders`:
-m7.1.12b for Conway, m7.1.15 for Shelley to Babbage) the first part raises
-``NotImplementedError`` naming the owner, so the strict codec never accepts
-a transaction Haskell would reject. A body with no transactions decodes in
-full. :func:`decode_block` with the default ``RAW_TX_PARTS`` keeps parts as
+part goes through the era's :class:`~vibe.cardano.ledger.eras.shelley.block_body.TxPartDecoders`.
+:func:`register_block_decoders` also installs the part decoders of every era
+whose owner has landed them (:data:`_TX_PARTS_MODULE`; Conway's ``TX_PARTS``
+since m7.1.12b, :mod:`vibe.cardano.ledger.eras.conway.block_body`). Until an era's
+owner lands its own (:func:`register_tx_part_decoders`: m7.1.15 for Shelley to
+Babbage) the first part raises ``NotImplementedError`` naming the owner, so
+the strict codec never accepts a transaction Haskell would reject. A body
+with no transactions decodes in full. :func:`decode_block` with the default ``RAW_TX_PARTS`` keeps parts as
 raw slices (the body hash and size need nothing else).
 """
 
@@ -169,7 +171,14 @@ _TX_PARTS_OWNER = {
     "Mary": "m7.1.15 pre-conway-tx-decoders",
     "Alonzo": "m7.1.15 pre-conway-tx-decoders",
     "Babbage": "m7.1.15 pre-conway-tx-decoders",
-    "Conway": "m7.1.12b conway-tx-in-block",
+    "Conway": "m7.1.12b conway-tx-in-block (landed, see _TX_PARTS_MODULE)",
+}
+
+
+#: The eras whose owner has landed its part decoders: the module whose
+#: ``TX_PARTS`` :func:`register_block_decoders` installs.
+_TX_PARTS_MODULE = {
+    "Conway": "vibe.cardano.ledger.eras.conway.block_body",
 }
 
 
@@ -218,7 +227,9 @@ def _strict_block_decoder(era: str) -> Callable[[Decoder], Block]:
 def register_block_decoders() -> None:
     """Install :func:`decode_block` as the strict block decoder of every Shelley-based tag (2 to 7).
 
-    Idempotent: a tag that already has this module's decoder is left alone.
+    Also installs the landed eras' transaction part decoders (:data:`_TX_PARTS_MODULE`).
+    Idempotent: a tag that already has this module's decoder, and an era whose
+    part decoders are already registered, are left alone.
     Haskell: the Shelley-based ``decodeDisk`` entries of ``CardanoCodecConfig``
     (``decodeShelleyBlock = eraDecoder @era (runAnnotator <$> decCBOR)``,
     ouroboros-consensus-cardano Shelley/Ledger/Block.hs:320-327).
@@ -234,6 +245,15 @@ def register_block_decoders() -> None:
         dec = _strict_block_decoder(era)
         dec.__vibe_ledger_block__ = True  # type: ignore[attr-defined]
         cb.register_block_decoder(tag, dec)
+    _register_landed_tx_parts()
+
+
+def _register_landed_tx_parts() -> None:
+    from importlib import import_module
+
+    for era, module in _TX_PARTS_MODULE.items():
+        if _TX_PARTS[era] is _DEFAULT_TX_PARTS[era]:
+            register_tx_part_decoders(era, import_module(module).TX_PARTS)
 
 
 def era_version(era: str) -> Version:
