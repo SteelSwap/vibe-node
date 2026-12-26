@@ -287,7 +287,7 @@ def test_mutation_no_nonce_rotation_is_vrf_key_bad_proof(
     inputs: R.ReplayInputs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A tick that never starts a new epoch keeps epoch 0's nonce: the first header
-    of epoch 1 fails the VRF proof (``VRFKeyBadProof``, Praos.hs:597-600).
+    of epoch 1 fails the VRF proof (``VRFKeyBadProof``, Praos.hs:597-598).
     """
     monkeypatch.setattr(P, "is_new_epoch", lambda *_a: False)
     h, err = _rejected(_replay(inputs))
@@ -323,7 +323,7 @@ def test_mutation_unregistered_pool(inputs: R.ReplayInputs) -> None:
 
 
 def test_mutation_foreign_vrf_key_hash(inputs: R.ReplayInputs) -> None:
-    """A registered VRF key hash that is not the header's: ``VRFKeyWrongVRFKey`` (Praos.hs:587-591)."""
+    """A registered VRF key hash that is not the header's: ``VRFKeyWrongVRFKey`` (Praos.hs:587-592)."""
     pool = _issuer(inputs.headers[0])
 
     def foreign(e: Any) -> Any:
@@ -339,7 +339,7 @@ def test_mutation_foreign_vrf_key_hash(inputs: R.ReplayInputs) -> None:
 
 def test_mutation_tiny_stake_is_leader_value_too_big(inputs: R.ReplayInputs) -> None:
     """A relative stake of 10^-12: the real VRF output is above the threshold
-    (``VRFLeaderValueTooBig``, Praos.hs:601-606).
+    (``VRFLeaderValueTooBig``, Praos.hs:599-600).
     """
     pool = _issuer(inputs.headers[0])
 
@@ -354,7 +354,7 @@ def test_mutation_tiny_stake_is_leader_value_too_big(inputs: R.ReplayInputs) -> 
 
 def test_mutation_kes_period_past_max_kes_evo(inputs: R.ReplayInputs) -> None:
     """``praosMaxKESEvo = 0``: KES period 0 is not below ``c0 + 0`` (``KESAfterEndOCERT``,
-    Praos.hs:636-637).
+    Praos.hs:637).
     """
     h, err = _rejected(_replay(inputs, cfg=_with_conway_params(inputs, praos_max_kes_evo=0)))
     assert h == inputs.headers[0]
@@ -369,7 +369,7 @@ def _mutate_header(
 
 def test_mutation_ocert_start_after_slot_is_kes_before_start(inputs: R.ReplayInputs) -> None:
     """An OCert starting at KES period 1 for a header in period 0 (``KESBeforeStartOCERT``,
-    Praos.hs:634-635); the period check runs before the cold signature's.
+    Praos.hs:636); the period check runs before the cold signature's.
     """
     target = inputs.headers[10]
 
