@@ -913,8 +913,7 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         )
 
     # Phase 2B: seed mark=set=go=<Mithril snapshot> through the
-    # SnapShots ring. Until rotate_snapshots fires on 2 real epoch
-    # boundaries, NodeKernel.is_forge_ready returns False (interlock).
+    # SnapShots ring.
     if _mithril_stake_dist:
         # NOTE: total_stake must be the NETWORK total (compact_total_stake from
         # nesPd[1]), NOT sum(_mithril_stake_dist.values()). Summing per-pool

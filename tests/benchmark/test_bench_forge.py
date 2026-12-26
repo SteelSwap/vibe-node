@@ -20,7 +20,12 @@ from typing import Any
 import pytest
 
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+from vibe.cardano.consensus.protocol.hotkey import HotKey, mk_hot_key
 from vibe.cardano.consensus.protocol.praos import PraosIsLeader
+from vibe.cardano.consensus.protocol.praos_common import (
+    PraosCanBeLeader,
+    PraosCredentialsUnsound,
+)
 from vibe.cardano.crypto.kes import (
     CARDANO_KES_DEPTH,
     KesSecretKey,
@@ -33,6 +38,7 @@ from vibe.cardano.forge.api import BlockContext
 from vibe.cardano.forge.block import forge_block
 from vibe.cardano.ledger.core import _aeson as aeson
 from vibe.cardano.ledger.core.base_types import ProtVer
+from vibe.cardano.ledger.core.keys import VKey
 from vibe.cardano.ledger.eras.shelley.genesis import shelley_genesis_from_json
 from vibe.cardano.network.block import Point
 from vibe.cardano.protocol.praos.header import OCert
@@ -102,6 +108,24 @@ def ocert(kes_key: KesSecretKey) -> OCert:
         n=1,
         kes_period=0,
         sigma=cold_sig,
+    )
+
+
+@pytest.fixture
+def hot_key(ocert: OCert, kes_key: KesSecretKey) -> HotKey:
+    """The ``HotKey`` the forge signs through (``mkHotKey``, HotKey.hs:215-225)."""
+    return mk_hot_key(ocert, kes_key, ocert.kes_period, 62)
+
+
+@pytest.fixture(scope="session")
+def can_be_leader(
+    pool_vk: bytes, vrf_sk: bytes, ocert: OCert, kes_key: KesSecretKey
+) -> PraosCanBeLeader:
+    """The leader credentials ``forgeShelleyBlock hotKey canBeLeader`` reads."""
+    return PraosCanBeLeader(
+        praos_can_be_leader_cold_ver_key=VKey(pool_vk),
+        praos_can_be_leader_sign_key_vrf=vrf_sk,
+        praos_can_be_leader_credentials_source=PraosCredentialsUnsound(ocert, kes_key),
     )
 
 
@@ -203,10 +227,8 @@ class TestForgeEndToEnd:
         benchmark,
         is_leader: PraosIsLeader,
         prev_header_hash: bytes,
-        kes_key: KesSecretKey,
-        ocert: OCert,
-        pool_vk: bytes,
-        vrf_sk: bytes,
+        hot_key: HotKey,
+        can_be_leader: PraosCanBeLeader,
         genesis: Any,
     ) -> None:
         """Forge a block with no transactions (empty body)."""
@@ -218,11 +240,8 @@ class TestForgeEndToEnd:
                 is_leader,
                 BlockContext(101, Point(999, prev_header_hash)),  # block_context
                 [],  # mempool_txs (empty)
-                kes_key,
-                0,  # kes_period
-                ocert,
-                pool_vk,
-                vrf_sk,
+                hot_key,
+                can_be_leader,
             ),
             rounds=100,
         )
@@ -235,10 +254,8 @@ class TestForgeEndToEnd:
         benchmark,
         is_leader: PraosIsLeader,
         prev_header_hash: bytes,
-        kes_key: KesSecretKey,
-        ocert: OCert,
-        pool_vk: bytes,
-        vrf_sk: bytes,
+        hot_key: HotKey,
+        can_be_leader: PraosCanBeLeader,
         sample_txs: list[bytes],
         genesis: Any,
     ) -> None:
@@ -251,11 +268,8 @@ class TestForgeEndToEnd:
                 is_leader,
                 BlockContext(101, Point(999, prev_header_hash)),  # block_context
                 sample_txs,
-                kes_key,
-                0,
-                ocert,
-                pool_vk,
-                vrf_sk,
+                hot_key,
+                can_be_leader,
             ),
             rounds=100,
         )
@@ -267,10 +281,8 @@ class TestForgeEndToEnd:
         benchmark,
         is_leader: PraosIsLeader,
         prev_header_hash: bytes,
-        kes_key: KesSecretKey,
-        ocert: OCert,
-        pool_vk: bytes,
-        vrf_sk: bytes,
+        hot_key: HotKey,
+        can_be_leader: PraosCanBeLeader,
         genesis: Any,
     ) -> None:
         """Forge a block with 100 transactions (stress test)."""
@@ -291,11 +303,8 @@ class TestForgeEndToEnd:
                 is_leader,
                 BlockContext(101, Point(999, prev_header_hash)),  # block_context
                 txs,
-                kes_key,
-                0,
-                ocert,
-                pool_vk,
-                vrf_sk,
+                hot_key,
+                can_be_leader,
             ),
             rounds=100,
         )
@@ -306,10 +315,8 @@ class TestForgeEndToEnd:
         self,
         is_leader: PraosIsLeader,
         prev_header_hash: bytes,
-        kes_key: KesSecretKey,
-        ocert: OCert,
-        pool_vk: bytes,
-        vrf_sk: bytes,
+        hot_key: HotKey,
+        can_be_leader: PraosCanBeLeader,
         sample_txs: list[bytes],
         genesis: Any,
     ) -> None:
@@ -330,11 +337,8 @@ class TestForgeEndToEnd:
                 is_leader,
                 BlockContext(101, Point(999, prev_header_hash)),  # block_context
                 sample_txs,
-                kes_key,
-                0,
-                ocert,
-                pool_vk,
-                vrf_sk,
+                hot_key,
+                can_be_leader,
             )
             elapsed_ms = (time.perf_counter() - start) * 1000
             times.append(elapsed_ms)

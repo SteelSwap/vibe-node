@@ -59,7 +59,6 @@ from vibe.cardano.consensus.config.supports_node import mk_shelley_block_config
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_name
 from vibe.cardano.consensus.hardfork.history.epoch_info import dummy_epoch_info
 from vibe.cardano.consensus.ledger.extended import TopLevelConfig
-from vibe.cardano.consensus.protocol.hotkey import mk_hot_key_at_evolution
 from vibe.cardano.consensus.protocol.praos import (
     PraosConfig,
     PraosToSign,
@@ -70,7 +69,6 @@ from vibe.cardano.consensus.protocol.praos import (
 from vibe.cardano.consensus.protocol.praos_common import (
     MaxMajorProtVer,
     PraosCanBeLeader,
-    PraosCredentialsUnsound,
 )
 from vibe.cardano.consensus.shelley.block import mk_shelley_block
 from vibe.cardano.consensus.shelley.integrity import verify_block_integrity
@@ -81,7 +79,6 @@ from vibe.cardano.forge.api import (
     ForgeStateUpdateInfo,
     forge_state_update_info_from_update_info,
 )
-from vibe.cardano.ledger.core.keys import VKey
 from vibe.cardano.ledger.eras.alonzo.block_body import AlonzoSegWitTx, mk_alonzo_block_body
 from vibe.cardano.ledger.eras.block import Block as LedgerBlock
 from vibe.cardano.ledger.eras.block import block_body_size, encode_block, hash_block_body
@@ -459,11 +456,8 @@ def forge_block(
     is_leader: Any,
     block_context: BlockContext,
     mempool_txs: list[bytes],
-    kes_sk: Any,
-    kes_period: int,
-    ocert: Any,
-    pool_vk: bytes,
-    vrf_sk: bytes,
+    hot_key: Any,
+    can_be_leader: PraosCanBeLeader,
     *,
     protocol_version: Any,
     era: CardanoEra,
@@ -476,13 +470,19 @@ def forge_block(
     :mod:`vibe.cardano.consensus.hardfork.combinator.forging` from the ticked
     HFC ledger and chain-dependent states. The forge loop holds raw
     credentials and no ticked ledger state, so this builds the inputs
-    ``forgeShelleyBlock`` reads from them, and nothing else:
+    ``forgeShelleyBlock`` reads from them, and nothing else. It takes, as
+    ``forgeShelleyBlock hotKey canBeLeader`` does (NP.hs:90):
 
-    * the ``HotKey`` at the loop's evolution: ``mkHotKeyAtEvolution kes_period
-      ocert kes_sk (ocertKESPeriod ocert) maxKESEvolutions`` (the loop has
-      already evolved ``kes_sk`` to ``kes_period``, relative to the opcert);
-    * ``PraosCanBeLeader`` from the pool's cold key and VRF signing key (the
-      header's VRF key is ``deriveVerKeyVRF`` of it);
+    * ``hot_key``: the KES ``HotKey``, already evolved to the slot's KES period
+      by ``updateForgeState`` (m7.8.15a, ``checkShouldForge``): the header's
+      opcert is ``HotKey.getOCert`` and its KES signature ``HotKey.sign`` of
+      the header body (``forgePraosFields``, Protocol/Praos.hs:172-205);
+    * ``can_be_leader``: the ``PraosCanBeLeader`` of the leader credentials
+      (the header's issuer key is its cold key, its VRF key
+      ``deriveVerKeyVRF`` of its VRF signing key).
+
+    It builds:
+
     * the era's ``TopLevelConfig``: ``block = mkShelleyBlockConfig
       protocol_version genesis`` and ``protocol = PraosConfig`` of the era's
       ``PraosParams``, both from the Shelley genesis (Cardano/Node.hs:627-641,
@@ -498,6 +498,9 @@ def forge_block(
 
     Raises:
         NotImplementedError: a TPraos era (m7.8.8b).
+        RuntimeError: ``HotKey.getOCert`` / ``HotKey.sign`` on a poisoned key
+            (``"trying to read OpCert for poisoned key"``); the forge loop never
+            gets here then, since ``updateForgeState`` failed first.
         AssertionError: the block fails ``verifyBlockIntegrity`` (Forge.hs:65-67).
     """
     era = _shelley_based(era)
@@ -524,14 +527,6 @@ def forge_block(
         codec=None,
         storage=None,
         checkpoints={},
-    )
-    hot_key = mk_hot_key_at_evolution(
-        kes_period, ocert, kes_sk, ocert.kes_period, g.sg_max_kes_evolutions
-    )
-    can_be_leader = PraosCanBeLeader(
-        praos_can_be_leader_cold_ver_key=VKey(pool_vk),
-        praos_can_be_leader_sign_key_vrf=vrf_sk,
-        praos_can_be_leader_credentials_source=PraosCredentialsUnsound(ocert, kes_sk),
     )
     prev = block_context.bc_prev_point
     tip = (

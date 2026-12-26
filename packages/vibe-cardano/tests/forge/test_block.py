@@ -30,7 +30,12 @@ import pytest
 from vibe.cardano.binary.decoder import DecoderError, decode_full
 from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+from vibe.cardano.consensus.protocol.hotkey import mk_hot_key_at_evolution
 from vibe.cardano.consensus.protocol.praos import PraosIsLeader
+from vibe.cardano.consensus.protocol.praos_common import (
+    PraosCanBeLeader,
+    PraosCredentialsUnsound,
+)
 from vibe.cardano.consensus.shelley.block import (
     ShelleyHeader,
     header_block_no,
@@ -44,6 +49,7 @@ from vibe.cardano.forge.api import BlockContext, mk_current_block_context
 from vibe.cardano.forge.block import ForgedBlock, forge_block
 from vibe.cardano.ledger.core import _aeson as aeson
 from vibe.cardano.ledger.core.base_types import ProtVer
+from vibe.cardano.ledger.core.keys import VKey
 from vibe.cardano.ledger.eras.alonzo.block_body import AlonzoBlockBody, mk_alonzo_block_body
 from vibe.cardano.ledger.eras.shelley.genesis import shelley_genesis_from_json
 from vibe.cardano.network.anchored_fragment import AnchoredFragment, anchor_from_block
@@ -92,6 +98,15 @@ def _ctx(block_no: int, prev_hash: bytes | None, prev_slot: int = 0) -> BlockCon
     return BlockContext(bc_block_no=block_no, bc_prev_point=prev)
 
 
+def _can_be_leader(ocert: OCert, kes_sk: Any) -> PraosCanBeLeader:
+    """``PraosCanBeLeader``: the cold key ``0xbb..``, the VRF signing key ``0x00.. || 0xcc..``."""
+    return PraosCanBeLeader(
+        praos_can_be_leader_cold_ver_key=VKey(b"\xbb" * 32),
+        praos_can_be_leader_sign_key_vrf=b"\x00" * 32 + b"\xcc" * 32,
+        praos_can_be_leader_credentials_source=PraosCredentialsUnsound(ocert, kes_sk),
+    )
+
+
 def _forge(
     genesis: Any,
     kes: tuple[Any, OCert],
@@ -105,16 +120,19 @@ def _forge(
     pv: ProtVer = PV,
 ) -> ForgedBlock:
     sk, ocert = kes
+    sk = sk if kes_sk is None else kes_sk
+    # The HotKey at the key's evolution (mkHotKeyAtEvolution, HotKey.hs:229-243):
+    # forge_block signs through it (forgePraosFields, Protocol/Praos.hs:172-205).
+    hot_key = mk_hot_key_at_evolution(
+        kes_period, ocert, sk, ocert.kes_period, genesis.sg_max_kes_evolutions
+    )
     return forge_block(
         slot=slot,
         is_leader=_is_leader(),
         block_context=ctx,
         mempool_txs=[] if txs is None else txs,
-        kes_sk=sk if kes_sk is None else kes_sk,
-        kes_period=kes_period,
-        ocert=ocert,
-        pool_vk=b"\xbb" * 32,
-        vrf_sk=b"\x00" * 32 + b"\xcc" * 32,
+        hot_key=hot_key,
+        can_be_leader=_can_be_leader(ocert, sk),
         protocol_version=pv,
         era=era,
         shelley_genesis=genesis,
