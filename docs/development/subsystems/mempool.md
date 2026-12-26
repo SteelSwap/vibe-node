@@ -17,7 +17,7 @@ Part of ouroboros-consensus (5.5.0.0 for cardano-node 11.2.4), under `Ouroboros/
 | `Ledger.SupportsMempool` | `LedgerSupportsMempool`, `TxLimits`, `TxMeasure`, `ByteSize32` | `vibe.cardano.consensus.ledger.supports_mempool` (contract) | 8.0b |
 | `Mempool.TxSeq`, `Mempool.Capacity` | ticketed tx sequence; capacity from the ticked ledger | `vibe.cardano.mempool.{txseq,capacity}` | 8.3 |
 | `Mempool.Impl.Common`, `Update`, `Init`, `Query` | `InternalState`, `addTx` with two FIFOs, ledger sync watcher, `getSnapshotFor` | `vibe.cardano.mempool.{internal_state,update,query,init}` | 8.7a (library), 8.7c (node wiring) |
-| `Shelley.Ledger.Mempool`, `HardFork.Combinator.Mempool` | the Cardano/Conway `LedgerSupportsMempool` instance and HFC dispatch | `vibe.cardano.mempool.node_ledger` (`txId`, `txWireSize`; fails closed until 8.9) | 8.7c, 8.9 |
+| `Shelley.Ledger.Mempool`, `HardFork.Combinator.Mempool`, `HardFork.Combinator.InjectTxs` | the Cardano/Conway `LedgerSupportsMempool` instance and HFC dispatch | `vibe.cardano.mempool.node_ledger` (`txId`, `txWireSize`; fails closed until 8.9); HFC `apply_tx`, `tx_measure_phase1`/`tx_measure_phase2` in `vibe.cardano.consensus.hardfork.combinator.mempool`, `matchTx` and the `GenTx` codec registry in `...combinator.inject_txs`, the Cardano measure injections in `...hardfork.cardano.can_hard_fork` (library, 8.9a) | 8.7c, 8.9 |
 | `NodeKernel.getMempoolReader` / `getMempoolWriter` | the mempool as seen by N2N TxSubmission | `vibe.cardano.node.kernel_api` (contract), `vibe.cardano.mempool.tx_submission` | 8.0b → 8.7b, wired 8.7c |
 
 ## Contract (M7.8.0b)
