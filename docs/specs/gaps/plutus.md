@@ -747,7 +747,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** results and budgets must be identical, checked against the plutus-conformance corpus. Speed is a validity question because the 11.2.4 mempool has wall-clock timeouts (see [mempool](mempool.md#mempool-python-validation-speed-under-haskells-wall-clock-mempool-timeouts)): the worst measured script took 2.6 to 3.4 times the 250 ms timing gate.
 
-**Status:** kept by decision (B5); native CEK in the Backlog (B6).
+**Status:** kept by decision (B5); native CEK in the Backlog (B6). Provenance (review finding PLU-15, closed by M7.5.10 under B5): the fork is Elder Millenial's, MIT-licensed (`vendor/uplc/LICENSE.txt`), its copied plutus sources listed in `vendor/uplc/NOTICE.md`; uplc#17 removed its legacy text dialect, and at the pin (d92c2846) no file of the fork cites another implementation. Its known differences from plutus 1.71, each with whether the ledger path reaches it, are in `vendor/uplc/docs/divergences.md`.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
@@ -1047,7 +1047,7 @@ ledger oracle, plus the V3-must-return-unit pair (PLU-8).
 
 **Implications:** catching it as a script failure would turn a uplc bug into a consensus disagreement.
 
-**Status:** accepted (PLU-13 design).
+**Status:** accepted (PLU-13 design). Module 5.10's evaluator catches nothing: `evaluate_plutus_with_context` and `run_plutus_script` turn only an `EvaluationError` into a `ScriptFailure`, and `tests/plutus/ledger/test_evaluate.py::test_a_python_exception_propagates` makes the machine return a `RuntimeError` and checks it reaches the caller. 4.9b's wiring must keep it that way.
 
 **Discovered during:** M7.5.6 / M7.5.7
 
@@ -1075,7 +1075,7 @@ ledger oracle, plus the V3-must-return-unit pair (PLU-8).
 
 **Implications:** 5.10's `ScriptFailure` must hold the `EvaluationError` and render it only when the N2C `ApplyTxErr` encoder (M7.8.10) needs it. It must never render on block validation, chain replay or N2N transaction submission (unless a detailed mempool trace is added, as in Haskell at `DDetailed`). Rendering it eagerly would cost the node memory and time that Haskell never spends, a risk for the memory criterion and for keeping up with the chain. How the Haskell node bounds the same text in an N2C reply is not measured yet; a card is proposed.
 
-**Status:** open (design requirement for 5.10 and M7.8.10). The requirement is recorded on VNODE-571 (5.10, comment of 2026-12-23). The measurement of how the Haskell node bounds the text in an N2C reply has no card yet.
+**Status:** met by 5.10 for its part: `ScriptFailure` keeps the `EvaluationError` and builds text only when its `message` is read (`vibe.cardano.ledger.core.plutus.evaluate`); evaluation, collection and the verdict never read it. Open for M7.8.10: render it only in the N2C `ApplyTxErr` encoder. The measurement of how the Haskell node bounds the text in an N2C reply has no card yet.
 
 **Discovered during:** M7.5.7 review (uplc#18)
 
@@ -1097,9 +1097,31 @@ ledger oracle, plus the V3-must-return-unit pair (PLU-8).
 
 **Implications:** a layout case outside the goldens could make our reject text differ from Haskell's for the same transaction (text only, M7.8.10). The 5.10 live battery extends the coverage.
 
-**Status:** open (verification coverage); the live battery of module 5.10 (VNODE-571) extends it.
+**Status:** open (verification coverage). Module 5.10's `applyTx` battery (`tests/plutus/ledger/test_phase2_haskell.py`) compares the header of 13 real `PlutusFailure` texts with Haskell's, `show` of the `EvaluationError` included: explicit `error`, budget exhaustion in steps and in memory, `InvalidReturnValue`, the V3 `consByteString` range failure, the ECDSA and Ed25519 key-length failures. Their causes are shallow, so deep `NamedDeBruijn` layouts still rest on the `Name` goldens; the live devnet battery (M7.0.6 with M7.5.10, milestones.md wave K) is where deeper ones are added.
 
 **Discovered during:** M7.5.7 (uplc#18)
+
+---
+
+## Plutus — the `PlutusFailure` text stops before the script's arguments
+
+**Spec reference:** none (the text is not in the formal spec). Haskell: `explainPlutusEvaluationError` (cardano-ledger-core Plutus/Evaluate.hs:402-420): `unlines` of an empty line, `The <lang> script failed:`, `Base64-encoded script bytes:`, the quoted base64, `The script hash is:` with `show` of the `ScriptHash`, `The plutus evaluation error is: ` with `show` of the `EvaluationError`, `The protocol version is: ` with `show` of the `Version`, then `show (pretty pwcArgs)`.
+
+**Era:** Alonzo onwards
+
+**Spec says:** nothing.
+
+**Haskell does:** it prints the arguments with plutus-ledger-api's `Pretty` instances (`Pretty ScriptContext`, `Pretty TxInfo`, ...) and the ledger's `Pretty (LegacyPlutusArgs l)` (Language.hs:423-447).
+
+**Delta:** vibe's `script_failure_header_lines` gives the seven header lines, equal to Haskell's on every failing case of the 5.10 battery; `script_failure_message`, which would add the arguments, raises `NotImplementedError` because those `Pretty` instances are not ported (the fork has none for its ledger-API types).
+
+**Node-path reachability:** text only. The text is the first field of `PlutusFailure` inside a rejected transaction's `ApplyTxErr`, which only the N2C LocalTxSubmission reply carries. The base64 blob (the second field) is complete and byte-equal to Haskell's. No verdict, budget or block depends on the text.
+
+**Implications:** until it is ported, M7.8.10 cannot send Haskell's reject bytes for a transaction whose script fails with `is_valid = true`.
+
+**Status:** held, owner M7.8.10 (VNODE-531); the printer belongs in the uplc fork next to the ledger-API types.
+
+**Discovered during:** M7.5.10
 
 ---
 

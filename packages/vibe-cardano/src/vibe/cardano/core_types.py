@@ -56,7 +56,10 @@ Versions,ParamName}``) and plutus-core's ``CostModelInterface``, through
   ``evaluate_script_counting`` from ``uplc.ledger_api.eval``, with
   ``VerboseMode``; they return ``(logs, result)``, ``result`` the spent
   ``Budget`` (plutus-core's ``ExBudget``) or the ``EvaluationError``, whose
-  ``show()`` is the text the ledger's ``PlutusFailure`` quotes.
+  ``show()`` is the text the ledger's ``PlutusFailure`` quotes. ``PlutusCodecError``
+  is its ``CodecError`` constructor (``P.CodecError``; renamed here because the
+  network layer has its own ``CodecError``), which the ledger builds itself for a
+  script that did not deserialise (``withRunnablePlutusWithContext``).
 * ``PlutusLedgerLanguage`` is plutus-ledger-api's enum. The ledger's
   ``Cardano.Ledger.Plutus.Language`` is a different Haskell type, owned by
   :mod:`vibe.cardano.ledger.core.plutus.language`; the two have the same
@@ -182,6 +185,7 @@ from uplc.data_codec import (
 from uplc.ledger_api import v1 as ledger_api_v1
 from uplc.ledger_api import v2 as ledger_api_v2
 from uplc.ledger_api import v3 as ledger_api_v3
+from uplc.ledger_api.eval import CodecError as PlutusCodecError
 from uplc.ledger_api.eval import (
     EvaluationError,
     VerboseMode,
@@ -263,6 +267,7 @@ __all__ = [
     "MultiAsset",
     "PlcVersion",
     "PlutusByteString",
+    "PlutusCodecError",
     "PlutusConstr",
     "PlutusData",
     "PlutusInteger",
