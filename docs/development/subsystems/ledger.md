@@ -3923,7 +3923,6 @@ of exactly 0.5.
 | Item | Owner |
 |---|---|
 | `queryGovState`, `queryConstitution(Hash)`, `queryDRepStakeDistr`, `querySPOStakeDistr`, `queryRegisteredDRepStakeDistr`, `queryCommitteeMembersState`, `queryProposals` and `queryRatifyState` need a typed gov state. A state decoded from a snapshot holds it undecoded until the typed hook lands in the `NewEpochState` codec (gap entry "the Shelley genesis keeps its own parameter record", item 2). That hook needs M7.1.4's `decode_credential`, and the stored-pulser form needs M7.4.4c. | M7.4.3 (typed gov hook), with M7.1.4 |
-| `queryProposals`/`queryRatifyState` golden bytes, and the `queryGovState`/`queryProposals`/`queryRatifyState` decode round trips (strict xfails) | M7.1.4, M7.1.9 |
 | `GetNonMyopicMemberRewards` end to end over LSQ on the devnet. The function itself is checked against Haskell's (vectors above). | S8a (M7.8.12, M7.8.13) |
 | The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON` | S8a (Elder, 2026-12-25); the divergence register names `m7.8.13-lsq-shelley-results` |
 | Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`. | M7.4.20b (VNODE-695; Elder, 2026-12-25) |

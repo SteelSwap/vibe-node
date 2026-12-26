@@ -621,7 +621,3 @@ owner_branch = "upgrade-track (VNODE-598)"
 raises = ["MissingCodecError"]
 note = "ledger-api dijkstra queryStakeSnapshots (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
 
-# --- m7.4.20 state queries: the in-package goldens built from the Examples.hs states.
-# The query answers equal the examples; encoding a GovActionState needs the proposals'
-# return addresses (serialise_account_address stub, m7.1.4), and decoding the
-# governance results needs the m7.1.4 and m7.1.9 leaf decoders.

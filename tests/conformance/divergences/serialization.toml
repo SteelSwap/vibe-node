@@ -893,6 +893,7 @@ raises = ["AssertionError"]
 match = "vibe refuses, Haskell accepts"
 note = "a witness datum nested 1000 deep: the pinned fork stops at cbor2's max_depth of 400. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
 
+
 [[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/plutus_v1/indef_bytes]"
 finding = "LTX-3"
@@ -1347,3 +1348,5 @@ owner_branch = "m7.1.4d-refuse-like-haskell"
 raises = ["AssertionError"]
 match = "vibe accepts, Haskell refuses"
 note = "Alonzo auxiliary data key 4 (PlutusV3 scripts) is null: Haskell refuses (\"expected list len or indef\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+
