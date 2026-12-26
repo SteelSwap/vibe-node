@@ -341,7 +341,9 @@ def test_delegator_sets_take_point_updates(pv: int) -> None:
     set_log, drep_set_log, acct_log, _ = _recording(imp)
 
     cred = imp.fresh_cred()
-    imp.submit(ConwayRegDelegCert(cred, DelegStakeVote(p1, DRepKeyHash(credential_hash(d1))), KEY_DEPOSIT))
+    imp.submit(
+        ConwayRegDelegCert(cred, DelegStakeVote(p1, DRepKeyHash(credential_hash(d1))), KEY_DEPOSIT)
+    )
     assert set_log == [{cred: True}]
     assert drep_set_log == [{cred: True}]
     # ``registerConwayAccount`` (Map.insert), then ``adjustAccountState`` for the stake
