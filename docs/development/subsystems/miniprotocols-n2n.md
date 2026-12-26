@@ -1095,6 +1095,128 @@ for 2 peers and 0.8 ms for 10 (a measurement, not a gate). The live checks
 from the other peer, bytes in flight within the limits) need the cutover and
 a devnet with two Haskell nodes.
 
+## N2N initiator apps and the node kernel's fetch wiring (m7.7.12b, VNODE-567)
+
+The second part of m7.7.12 puts the pieces of m7.7.8 (the chain-sync
+client), m7.7.10 (the fetch decision) and m7.7.12a (the loop and the
+registries) together the way the Haskell node does. It ports the client
+half of consensus `mkApps`, the whole `mkBlockFetchConsensusInterface`, and
+the block-fetch part of the node kernel. It is a library: the node does not
+run it yet, and the m7.7.12c cutover swaps it in. In library form this
+closes CDB-12 (every peer's candidate is fetched from, not only the first
+peer's) and NET-7 (per-peer candidates feed the decision and the
+registries), both tested end to end over the real ChainSel.
+
+| vibe module | Haskell (ouroboros-consensus 88ae3dbc unless noted) |
+|---|---|
+| `node/n2n_apps.py` | `mkApps`, client half: `aChainSyncClient`, `aBlockFetchClient`, `aKeepAliveClient` (`Network/NodeToNode.hs:759-1112`); `ExpandedInitiatorContext` (ouroboros-network `Context.hs:22-28`) |
+| `node/kernel_fetch.py` | the block-fetch part of `initInternalState` (`NodeKernel.hs:463-532`); the `NodeKernel.blockFetchLogic` thread (`NodeKernel.hs:372-381`); `stdBfcSaltIO` (`Node.hs:1042-1043`) |
+| `consensus/miniprotocol/blockfetch/client_interface.py` | `ChainDbView`, `defaultChainDbView`, `mkBlockFetchConsensusInterface` (`MiniProtocol/BlockFetch/ClientInterface.hs:63-303`); `rotateDynamo`'s CSJ-disabled branches (`ChainSync/Client/Jumping.hs:908-947`) |
+| `network/chainsync_client_state.py` | `viewChainSyncState` (`ChainSync/Client.hs:255-263`) |
+| `vibe-core: multiplexer/thread_channel.py` | none (a runtime gap): network-mux hands each mini-protocol thread the mux's `Channel` (`Network/Mux.hs:850-917`) |
+
+```mermaid
+sequenceDiagram
+    participant KA as keep-alive thread
+    participant CS as chain-sync thread
+    participant BF as fetch-client thread
+    participant MX as connection mux loop
+    participant BL as NodeKernel.blockFetchLogic
+    participant DB as ChainSel (addBlockRunner)
+    KA->>KA: bracketKeepAliveClient: dq := defaultGSV
+    BF->>BF: bracketFetchClient: wait for the context, the keep-alive entry
+    CS->>CS: bracketSyncWithFetchClient: wait to be started
+    BF->>CS: start (registered state vars)
+    CS->>CS: bracketChainSyncClient: handle in the collection
+    CS->>MX: LoopChannel: FindIntersect, RequestNext
+    MX-->>CS: RollForward: the candidate TVar grows
+    KA->>MX: ping, pong: GSV sample into dqRegistry
+    BL->>BL: readCandidateChains = viewChainSyncState csCandidate
+    BL->>BF: addNewFetchRequest (one peer at a time)
+    BF->>MX: RequestRange; blocks arrive
+    BF->>DB: addFetchedBlock = addBlockAsync (punishment = mkPunishThisThread)
+    DB-->>BF: invalid block: throwTo the fetch-client thread
+    DB-->>BL: new selection (read through the ChainDB view)
+```
+
+- **One OS thread per app.** Each of a peer's three initiator apps runs in
+  an OS thread of its own, its protocol on a private asyncio loop under
+  `resource_registry.asyncio_run`. The registries' brackets block the
+  calling thread in STM and `throwTo` it, and `mkPunishThisThread` kills
+  the thread that fetched an invalid block, so the clients cannot share a
+  loop (VNODE-701). `asyncio_run` defers a `throwTo` while the loop runs and
+  cancels the loop's main task instead, so the loop shuts down cleanly and
+  the exception is raised when it returns.
+- **The mux stays where it is.** The connection's `Multiplexer` keeps its
+  own loop; an app reaches its channel through `LoopChannel`, which runs
+  each `send` and `recv` on the mux loop (`run_coroutine_threadsafe`) and
+  cancels the mux-side task when the app's call is cancelled.
+- **The order of the brackets is Haskell's.** `bracketSyncWithFetchClient`
+  is outside `bracketChainSyncClient` (`NodeToNode.hs:813-818`), so every
+  candidate has a fetch client; the fetch client registers only once the
+  peer's keep-alive client has.
+- **The interface is the whole `mkBlockFetchConsensusInterface`.** The
+  candidates are each handle's `csCandidate`, the current chain is the one
+  with slot times, `mkAddFetchedBlock` allocates the pipelining punishment
+  per fetch client and hands each block to `addBlockAsync` without waiting
+  for either promise. An invalid prefix always disconnects; an invalid
+  block itself disconnects with pipelining off and is left to
+  `mkForDiffusionPipelining` with it on. That function is a parameter: its
+  Cardano instance is M7.4.25/M7.6.9's.
+- **No CSJ.** `demoteChainSyncJumpingDynamo` is `rotateDynamo`. Its
+  missing-peer and non-dynamo branches are no-ops; the dynamo branch exists
+  only with CSJ on and raises.
+- **Every block needs a slot time.** The fetch client calls
+  `headerForgeUTCTime` on every block it receives. The stand-in
+  chain-sync header checks (`UnvalidatedHeaderChecks`) give none, so the
+  cutover needs m7.7.13's checks or a slot-time stand-in; the tests use one.
+
+Tests:
+
+- `packages/vibe-cardano/tests/node/test_n2n_apps.py` runs the node under
+  test of `tests/node/n2n_harness.py`: the real ChainSel over the storage
+  TestBlock with its add-block runner, the kernel with its decision loop,
+  and per peer the three apps on their threads over a real mux pair, whose
+  other end serves a scheduled `NodeState` with the handlers of Haskell's
+  peer simulator (`Test/Consensus/PeerSimulator/`). The tests are `can
+  rollback` and `cannot rollback` (`Tests/Rollback.hs`), `ChainSync kills
+  BlockFetch` (`Tests/LinkedThreads.hs`), a withholding first peer and an
+  adversarial first peer on a shorter fork (CDB-12), no block requested
+  from two peers and the in-flight accounting over both, an invalid block
+  punishing the fetching thread only (pipelining off and on), keep-alive
+  gating the fetch client, and teardown on `Terminate` leaving no thread
+  and no pending channel call.
+- `packages/vibe-cardano/tests/network/test_blockfetch_client_interface.py`
+  covers each reader of the interface, the `mkAddFetchedBlock_` branches on
+  a real fetching thread, `rotateDynamo`'s branches, the Cardano
+  `getHeader` against Haskell's `Block_<Era>` and `Header_<Era>` goldens,
+  and the kernel's `readFetchMode`.
+- `packages/vibe-core/tests/multiplexer/test_thread_channel.py` covers
+  `LoopChannel` over a real mux pair: order both ways, a cancelled `recv`
+  and a closed client loop leaving no task on the mux loop, and a closed mux
+  or mux loop ending a call with `MuxClosedError`.
+
+Measurement (the local machine, the end-to-end harness, not a gate): five
+threads per connected peer there, three of them the apps (the harness's
+connection thread and per-peer supervisor are what the node's connection
+layer replaces), and about 290 KiB of peak RSS per added peer from 1 to 10
+peers. With a withholding first peer, the second peer's first block was
+served 22-25 ms after it connected, which includes the registration
+handshake, the intersection, the header and one 10 ms decision interval.
+
+What the cutover (m7.7.12c) deletes, so that it is mechanical:
+`_fetch_ranges`, `_run_range_builder`, `_RolledBack`, `_RangeTracker`,
+`_ensure_shared_queues`, `_shared_range_queue`, `_chain_sync_peer`, the
+legacy `run_chain_sync` callbacks (`node/peer_manager.py:747-883`),
+`peer_tip_block_no_tvar` and its `near_tip` reads, the
+`max_ingress_size = 0` override, `_RangeTracker` in `__all__`, and the
+tests that test only these. The live checks against two Haskell nodes (one
+peer at a time, no duplicate requests, a `MsgNoBlocks` range refetched from
+the other peer, bytes in flight within the watermarks with the ingress
+budget back on, a withholding or forked first peer not moving vibe's tip
+away from the Haskell nodes', no time-limit or mux errors in their logs,
+and the RSS per peer) are the cutover's too.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

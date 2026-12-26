@@ -1,0 +1,307 @@
+"""The N2N initiator apps: the client half of consensus ``mkApps``, one OS thread each.
+
+Haskell: ``Ouroboros.Consensus.Network.NodeToNode.mkApps`` (ouroboros-consensus
+88ae3dbc,
+``ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Network/NodeToNode.hs``,
+NTN below):
+
+* ``aChainSyncClient`` (NTN:799-856): :meth:`N2NInitiatorApps.a_chain_sync_client`;
+* ``aBlockFetchClient`` (NTN:885-918): :meth:`N2NInitiatorApps.a_block_fetch_client`;
+* ``aKeepAliveClient`` (NTN:1081-1112): :meth:`N2NInitiatorApps.a_keep_alive_client`;
+* ``mkApps`` (NTN:759-797): :func:`mk_initiator_apps`;
+* ``ExpandedInitiatorContext`` (ouroboros-network ``Context.hs:22-28``):
+  :class:`ExpandedInitiatorContext`;
+* the decoders of ``mkCodecs version`` (``defaultCodecs``, NTN:434-544): :class:`N2NCodecs`.
+
+Each app is a blocking function: the mux's connection layer runs each one in
+an OS thread of its own (Haskell forks one thread per mini-protocol), passes
+it a :class:`~vibe.core.multiplexer.thread_channel.LoopChannel` onto the
+connection's mux, and the app runs its protocol on an event loop of its own
+under :func:`~vibe.core.resource_registry.asyncio_run`, so a ``throwTo``
+(``mkPunishThisThread``, the keep-alive registry's ``AsyncCancelled``)
+reaches it. The registries' brackets (``bracketSyncWithFetchClient``,
+``bracketFetchClient``, ``bracketKeepAliveClient``) are around the loop, in
+the thread, as in Haskell.
+
+m7.7.12b builds them as a library, tested end to end over the real ChainSel;
+the node's connection layer runs them from the m7.7.12c cutover. Nothing
+here runs a responder, tx-submission or peer sharing: those stay in
+:mod:`vibe.cardano.node.miniprotocol_bundle` until the cutover.
+
+Implementation module (a ``__haskell_api__`` marker belongs only on the
+contract paths); Haskell counterpart named above.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import random
+from collections.abc import Callable, Hashable
+from dataclasses import dataclass
+from typing import Any
+
+from vibe.cardano.network.blockfetch_client import block_fetch_client
+from vibe.cardano.network.blockfetch_client_registry import (
+    bracket_fetch_client,
+    bracket_sync_with_fetch_client,
+)
+from vibe.cardano.network.chainsync_client import (
+    ChainSyncClientResult,
+    ConfigEnv,
+    ControlMessage,
+    DynamicEnv,
+    bracket_chain_sync_client,
+    chain_sync_client,
+    default_chain_db_view,
+)
+from vibe.cardano.network.chainsync_protocol import DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT
+from vibe.cardano.network.keepalive_protocol import KEEP_ALIVE_INTERVAL, run_keep_alive_client
+from vibe.cardano.network.keepalive_registry import bracket_keep_alive_client
+from vibe.cardano.node.kernel_fetch import BlockFetchKernel
+from vibe.core.resource_registry import asyncio_run
+from vibe.core.stm import TVar
+
+__all__ = [
+    "CONTROL_MESSAGE_POLL_S",
+    "ExpandedInitiatorContext",
+    "N2NCodecs",
+    "N2NInitiatorApps",
+    "mk_initiator_apps",
+]
+
+#: How often the keep-alive client's bridge reads the control message (vibe-only:
+#: ``run_keep_alive_client`` waits on an ``asyncio.Event``, Haskell's on the
+#: ``ControlMessageSTM`` itself; the fetch client polls at the same rate,
+#: ``blockfetch_client_state.CONTROL_MESSAGE_POLL``).
+CONTROL_MESSAGE_POLL_S = 0.05
+
+
+def _no_trace(*_args: object) -> None:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class ExpandedInitiatorContext:
+    """What the connection layer hands each initiator app of one connection.
+
+    Haskell: ``ExpandedInitiatorContext`` (ouroboros-network
+    ``ouroboros-network/framework/lib/Ouroboros/Network/Context.hs:22-28``):
+    ``eicConnectionId``, ``eicControlMessage``, ``eicIsBigLedgerPeer`` and
+    ``eicExtraFlags``, the last ``PeerTrustable`` for Cardano.
+
+    Attributes:
+        eic_connection_id: the peer (``them``), the key of every registry.
+        eic_control_message: the connection's ``ControlMessageSTM``, a
+            ``TVar`` the peer selection governor writes.
+        eic_is_big_ledger_peer: ``IsBigLedgerPeer`` (``False``: not one).
+        eic_extra_flags: ``PeerTrustable`` (``True``: ``IsTrustable``).
+    """
+
+    eic_connection_id: Hashable
+    eic_control_message: TVar
+    eic_is_big_ledger_peer: bool = False
+    eic_extra_flags: bool = False
+
+    def control_message(self) -> ControlMessage:
+        """``atomically controlMessageSTM``: the current control message."""
+        return self.eic_control_message.value  # type: ignore[no-any-return]
+
+
+@dataclass(frozen=True, slots=True)
+class N2NCodecs:
+    """The decoders the client codecs take from ``mkCodecs version``.
+
+    Haskell: ``cChainSyncCodec`` and ``cBlockFetchCodec`` of ``Codecs``
+    (``defaultCodecs``, NTN:434-544): ``decodeNodeToNode`` of the header and
+    of the block. ``None`` is the Cardano default
+    (:func:`~vibe.cardano.network.chainsync_client.read_cardano_header`,
+    :func:`~vibe.cardano.network.blockfetch_client.read_cardano_block`).
+
+    Attributes:
+        read_header: reads one header from a ``Decoder``.
+        read_block: reads one block from a ``Decoder``.
+    """
+
+    read_header: Callable[[Any], Any] | None = None
+    read_block: Callable[[Any], Any] | None = None
+
+
+def _cardano_codecs(_version: object) -> N2NCodecs:
+    return N2NCodecs()
+
+
+@dataclass(frozen=True, slots=True)
+class N2NInitiatorApps:
+    """The client apps of ``mkApps`` over one kernel.
+
+    Build it with :func:`mk_initiator_apps`. Each method is one app, called
+    in its own thread with the negotiated version, the connection's
+    :class:`ExpandedInitiatorContext` and the mini-protocol's channel; it
+    returns when the protocol ends and raises what ends it otherwise.
+
+    Haskell: the ``Apps`` record's client fields (NTN:793-1112).
+    """
+
+    kernel: BlockFetchKernel
+    mk_codecs: Callable[[object], N2NCodecs]
+    chain_sync_tracer: Callable[[object], None]
+    header_metrics_tracer: Callable[[Any, int, float], None]
+    fetch_metrics_tracer: Callable[[Any, int, int, float], None]
+    chain_sync_idle_timeout: float | None
+    keep_alive_interval: float
+    rng: random.Random
+
+    def a_chain_sync_client(
+        self, version: object, ctx: ExpandedInitiatorContext, channel: object
+    ) -> ChainSyncClientResult:
+        """Run the chain-sync client, its handle registered, inside the handshake with the fetch client.
+
+        ``bracketSyncWithFetchClient`` is outside ``bracketChainSyncClient``,
+        so that every candidate chain has a fetch client to fetch it with
+        (NTN:813-818). The client runs under ``byteLimitsChainSync`` and
+        ``timeLimitsChainSync`` with the peer's ``PeerTrustable`` and its own
+        split of the apps' random generator (the ``StMustReply`` draw).
+
+        Haskell: ``aChainSyncClient`` (NTN:799-856).
+        """
+        kernel = self.kernel
+        them = ctx.eic_connection_id
+        codecs = self.mk_codecs(version)
+        rnd = random.Random(self.rng.getrandbits(64))
+        tracer, metrics = self.chain_sync_tracer, self.header_metrics_tracer
+
+        async def run() -> ChainSyncClientResult:
+            async with bracket_chain_sync_client(kernel.get_chain_sync_handles, them) as cs_state:
+                cfg = ConfigEnv(
+                    security_param=kernel.security_param,
+                    chain_db_view=default_chain_db_view(kernel.get_chain_db),
+                    header_checks=kernel.header_checks,
+                    read_header=codecs.read_header,
+                    tracer=lambda ev: tracer((them, ev)),
+                )
+                dyn = DynamicEnv.from_state_view(
+                    cs_state,
+                    version=version,
+                    control_message=ctx.control_message,
+                    header_metrics_tracer=lambda slot, t: metrics(them, slot, t),
+                )
+                return await chain_sync_client(
+                    cfg,
+                    dyn,
+                    channel,
+                    peer_trustable=ctx.eic_extra_flags,
+                    idle_timeout=self.chain_sync_idle_timeout,
+                    rnd=rnd,
+                )
+
+        return bracket_sync_with_fetch_client(
+            kernel.get_fetch_client_registry, them, lambda: asyncio_run(run())
+        )
+
+    def a_block_fetch_client(
+        self, version: object, ctx: ExpandedInitiatorContext, channel: object
+    ) -> None:
+        """Run the block-fetch client inside ``bracketFetchClient``.
+
+        The bracket waits for the decision loop's context and the peer's
+        keep-alive client, registers the client, then starts the peer's
+        chain-sync client (N ``BlockFetch/ClientRegistry.hs:95-127``). The
+        client runs under ``byteLimitsBlockFetch`` and ``timeLimitsBlockFetch``.
+
+        Haskell: ``aBlockFetchClient`` (NTN:885-918).
+        """
+        kernel = self.kernel
+        them = ctx.eic_connection_id
+        codecs = self.mk_codecs(version)
+        report = self.fetch_metrics_tracer
+
+        def run(client_ctx: Any) -> None:
+            asyncio_run(
+                block_fetch_client(
+                    client_ctx,
+                    channel,
+                    control_message=ctx.control_message,
+                    report_fetched=lambda size, slot, t: report(them, size, slot, t),
+                    read_block=codecs.read_block,
+                    version=version,
+                )
+            )
+
+        bracket_fetch_client(
+            kernel.get_fetch_client_registry, kernel.get_keep_alive_registry, version, them, run
+        )
+
+    def a_keep_alive_client(
+        self, version: object, ctx: ExpandedInitiatorContext, channel: object
+    ) -> None:
+        """Run the keep-alive client inside ``bracketKeepAliveClient``, every ``KeepAliveInterval 10``.
+
+        Each round trip updates the peer's ``PeerGSV`` in the registry's
+        ``dqCtx``. ``Terminate`` is read after each pong (``keepAliveClient``,
+        ouroboros-network ``.../Protocol/KeepAlive/Client.hs``): here a task
+        sets the client's stop event once the control message reads
+        ``Terminate``.
+
+        Haskell: ``aKeepAliveClient`` (NTN:1081-1112).
+        """
+        del version
+        them = ctx.eic_connection_id
+        interval = self.keep_alive_interval
+
+        async def run(dq_ctx: TVar) -> None:
+            stop = asyncio.Event()
+
+            async def bridge() -> None:
+                while ctx.control_message() is not ControlMessage.TERMINATE:
+                    await asyncio.sleep(CONTROL_MESSAGE_POLL_S)
+                stop.set()
+
+            watcher = asyncio.ensure_future(bridge())
+            try:
+                await run_keep_alive_client(
+                    channel,
+                    interval=interval,
+                    stop_event=stop,
+                    peer_info=str(them),
+                    dq_registry=dq_ctx,
+                    gsv_peer=them,
+                )
+            finally:
+                watcher.cancel()
+
+        bracket_keep_alive_client(
+            self.kernel.get_keep_alive_registry, them, lambda dq: asyncio_run(run(dq))
+        )
+
+
+def mk_initiator_apps(
+    kernel: BlockFetchKernel,
+    rng: random.Random | None = None,
+    *,
+    mk_codecs: Callable[[object], N2NCodecs] = _cardano_codecs,
+    chain_sync_tracer: Callable[[object], None] = _no_trace,
+    header_metrics_tracer: Callable[[Any, int, float], None] = _no_trace,
+    fetch_metrics_tracer: Callable[[Any, int, int, float], None] = _no_trace,
+    chain_sync_idle_timeout: float | None = DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT,
+    keep_alive_interval: float = KEEP_ALIVE_INTERVAL,
+) -> N2NInitiatorApps:
+    """``mkApps kernel rng tracers mkCodecs ...``, the client half.
+
+    ``chain_sync_idle_timeout`` is the node's ``ChainSyncIdleTimeout``
+    (3373 s, ``Diffusion/Configuration.hs:80-81``); ``keep_alive_interval``
+    is ``KeepAliveInterval 10`` (NTN:1107), a parameter for tests only. The
+    tracers are ``chainSyncClientTracer`` (labelled with the peer),
+    ``reportHeader`` and ``reportFetch`` of ``ReportPeerMetrics``.
+
+    Haskell: ``mkApps`` (NTN:793-797); ``chainSyncRng`` from ``splitGen rng``.
+    """
+    return N2NInitiatorApps(
+        kernel=kernel,
+        mk_codecs=mk_codecs,
+        chain_sync_tracer=chain_sync_tracer,
+        header_metrics_tracer=header_metrics_tracer,
+        fetch_metrics_tracer=fetch_metrics_tracer,
+        chain_sync_idle_timeout=chain_sync_idle_timeout,
+        keep_alive_interval=keep_alive_interval,
+        rng=rng if rng is not None else random.Random(),
+    )
