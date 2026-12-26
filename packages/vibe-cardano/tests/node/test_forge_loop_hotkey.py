@@ -175,7 +175,14 @@ def _run(
     stake: Callable[[bytes], Any] | None = None,
     during: Callable[[_Run, Any, bytes, SlotConfig], None] | None = None,
     adopted: bool = False,
+    praos_state: Any = None,
 ) -> _Run:
+    """The real forge loop with a tip trailing the clock by a slot.
+
+    ``praos_state`` is the ChainDB's published ``PraosState``
+    (``praos_state_tvar``, which production wires: chaindb.py, run.py); ``None``
+    leaves the TVar unwired, so the nonce is ``praos_nonce_tvar``'s.
+    """
     run = _Run()
     keys = _pool_keys(ocert_period)
     run.keys, run.spkp = keys, slots_per_kes_period
@@ -217,7 +224,7 @@ def _run(
 
     class _ChainDB:
         praos_nonce_tvar = SimpleNamespace(value=b"\x00" * 32)
-        praos_state_tvar = None
+        praos_state_tvar = None if praos_state is None else SimpleNamespace(value=praos_state)
         immutable_db = SimpleNamespace(get_tip_hash=lambda: None, get_tip_slot=lambda: None)
         ledger_db = None
         add_block_inline = staticmethod(_add_block_inline)

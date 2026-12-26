@@ -29,6 +29,7 @@ from fractions import Fraction
 from typing import Any
 
 from vibe.cardano.consensus.hardfork.cardano.eras import ByronBlockNotSupported, CardanoEra
+from vibe.cardano.consensus.praos_state import tick_praos_state
 from vibe.cardano.consensus.protocol.praos import PraosLedgerView
 from vibe.cardano.forge.api import BlockContext, TraceBlockFromFuture, TraceSlotIsImmutable
 from vibe.cardano.forge.block_context import mk_current_block_context
@@ -603,11 +604,8 @@ def forge_loop(
                     continue
 
             # Prefer the full PraosState TVar so the forge loop can pick the
-            # correct nonce across an epoch boundary: when the forge slot is
-            # in a later epoch than the published state, the next epoch's
-            # leader-election nonce is candidate_nonce (per Haskell
-            # tickChainDepState). Falling back to the bytes TVar preserves
-            # behavior for callers that don't wire praos_state_tvar.
+            # nonce across an epoch boundary (below). Falling back to the bytes
+            # TVar preserves behavior for callers that don't wire praos_state_tvar.
             epoch_nonce = chain_db.praos_nonce_tvar.value if chain_db is not None else epoch_nonce
             if chain_db is not None:
                 praos_state_snap = getattr(chain_db, "praos_state_tvar", None)
@@ -616,13 +614,18 @@ def forge_loop(
                     if ps is not None:
                         forge_epoch_for_nonce = slot // ps.epoch_length
                         if forge_epoch_for_nonce > ps.current_epoch:
-                            # FORGE-2: unreachable while gates 3 and 4 hold.
-                            # Forge slot is in a later epoch than the
-                            # published state. Use candidate_nonce as the
-                            # next epoch's leader-election nonce. This is the
-                            # exact behavior of tickChainDepState when no
-                            # boundary block has been observed yet.
-                            epoch_nonce = ps.candidate_nonce
+                            # FORGE-2: unreachable while gates 3 and 4 hold
+                            # and the published state is in the tip's epoch.
+                            # The slot is in a later epoch than the published
+                            # state. tickChainDepState on a new epoch
+                            # (Praos.hs:447-462 at 88ae3dbc) sets
+                            # praosStateEpochNonce = praosStateCandidateNonce
+                            # ⭒ praosStateLastEpochBlockNonce, once however
+                            # many epochs it crosses; tick_praos_state is that
+                            # rule, and raises on a nonce that is not 32 bytes.
+                            # Still interim: the state is the published one,
+                            # not the ChainDepState at bcPrevPoint (M7.8.15).
+                            epoch_nonce = tick_praos_state(ps, forge_epoch_for_nonce).epoch_nonce
                         else:
                             epoch_nonce = ps.epoch_nonce
 
