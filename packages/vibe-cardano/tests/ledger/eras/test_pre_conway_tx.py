@@ -16,7 +16,13 @@ Evidence:
 * ``golden/pre_conway_apply_tx.oracle.jsonl``: ``matchTx`` end to end, Babbage ``GenTx``s
   applied to the Conway devnet ledger (2398 rows);
 * the pycardano fork's frozen pre-Conway verdicts (``conway_tx_vectors.FORK_VECTORS``);
-* the preview fixture's Alonzo blocks through the strict block codec.
+* the preview fixture's Alonzo blocks through the strict block codec;
+* the preview history (M7.1.15's full-history gate, VNODE-561): the Alonzo and Babbage
+  rows of ``tests/conformance/vectors/serialization/preview-history/summary.json``
+  (every block, transaction and output of those eras walked by
+  :mod:`vibe.tools.oracle.preview_history`, against db-analyser 11.2.4) and the
+  ``preview-history`` group, ``pre_conway_tx.oracle.jsonl`` there: the pre-Conway rows
+  of the history's oracle sample asked as ``tx`` and ``gentx``.
 
 An accepted row must give Haskell's TxId, its re-encoding and ``sizeTxF``. A refused row
 must be refused; the offset and text are the fork's (held off, text only). Genesis
@@ -31,6 +37,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
@@ -51,6 +58,7 @@ from vibe.cardano.serialization import cardano_block as cb
 from vibe.cardano.serialization import gentx as gt
 from vibe.tools.oracle import conway_tx_vectors as conway_vectors
 from vibe.tools.oracle import pre_conway_tx_vectors as vectors
+from vibe.tools.oracle.certs_governance_vectors import arr, bstr, cmap, tag, uint
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
@@ -572,3 +580,276 @@ def test_match_tx_other_eras_need_the_oracle_op(era: str) -> None:
         f"the ledger oracle's apply_tx takes no {era} GenTx (LedgerOracle/Ledger.hs decodeGenTx);"
         f" the op is {APPLY_TX_OP_CARD}'s"
     )
+
+
+# --- 5. the preview history (M7.1.15's full-history gate, VNODE-561) -----------------
+
+HISTORY_SUMMARY = json.loads((vectors.HISTORY_DIR / "summary.json").read_text())
+HISTORY_ROWS = [json.loads(x) for x in vectors.HISTORY_OUT.read_text().splitlines() if x]
+HISTORY_META = json.loads(vectors.HISTORY_META.read_text())
+PREVIEW_IMMUTABLE = os.environ.get("VIBE_PREVIEW_IMMUTABLE")
+needs_preview_db = pytest.mark.skipif(
+    not PREVIEW_IMMUTABLE,
+    reason="VNODE-561 (m7.1.15 full-history gate): set VIBE_PREVIEW_IMMUTABLE to the "
+    "immutable/ directory of the preview ImmutableDB the frozen summary was taken from "
+    "(chunks 00000-20780)",
+)
+#: Preview hard-forks through Alonzo at epoch 0: its pre-Conway history is Alonzo and Babbage.
+PREVIEW_PRE_CONWAY = ("Alonzo", "Babbage")
+
+
+def _frozen_pre_conway_walk() -> dict:
+    """The frozen summary's pre-Conway rows as :func:`walk` with ``tags`` would return them."""
+    from vibe.tools.oracle import preview_history as ph
+
+    v = HISTORY_SUMMARY["vibe"]
+    eras = {e: v["eras"][e] for e in PREVIEW_PRE_CONWAY}
+    blocks = sum(e["blocks"] for e in eras.values())
+    checks = dict.fromkeys((*ph.PER_BLOCK_CHECKS, "link"), blocks)
+    checks["tx"] = sum(e["txs"] for e in eras.values())
+    checks["txout"] = v["checks"]["txout"]
+    return {"eras": eras, "checks": checks, "link_breaks": []}
+
+
+def test_preview_pre_conway_rows_are_db_analysers() -> None:
+    """Every Alonzo and Babbage block, transaction and output of the preview history.
+
+    Offline: the frozen walk's rows equal db-analyser 11.2.4's on every counter and
+    digest (blocks, slots, hashes, per-block tx count, ``sizeTxF`` sum, output count,
+    header and block size), with no failure; every output and collateral return was
+    checked against its slice (``txout``), and the output count is db-analyser's
+    ``--count-tx-outputs`` (``outputsTxBodyL``, Block/Shelley.hs:52-61).
+    """
+    from vibe.tools.oracle import preview_history as ph
+
+    v, h = HISTORY_SUMMARY["vibe"], HISTORY_SUMMARY["haskell"]
+    pre = sorted(e for e in v["eras"] if e in ph.PRE_CONWAY_ERAS)
+    assert pre == list(PREVIEW_PRE_CONWAY)
+    assert ph.pre_conway_differences(_frozen_pre_conway_walk(), HISTORY_SUMMARY) == []
+    alonzo, babbage = (v["eras"][e] for e in PREVIEW_PRE_CONWAY)
+    assert alonzo["first_block_no"] == 0 and alonzo["first_slot"] == 0
+    assert alonzo["last_block_no"] + 1 == babbage["first_block_no"]
+    for era in PREVIEW_PRE_CONWAY:
+        row, txo = v["eras"][era], v["eras"][era]["txouts"]
+        for key in ph.COMPARED:
+            assert row[key] == h["eras"][era][key], (era, key)
+        assert row["decode_failures"] == 0 and row["failures"] == []
+        assert txo["outputs"] == row["outputs"] == h["eras"][era]["outputs"]
+        assert txo["array_form"] + txo["map_form"] == txo["outputs"] + txo["collateral_returns"]
+        assert txo["datum_hashes"] + txo["inline_datums"] <= txo["array_form"] + txo["map_form"]
+    # ``AlonzoTxOut`` is the array form only, and an Alonzo body has no collateral return.
+    a = alonzo["txouts"]
+    assert (a["map_form"], a["collateral_returns"], a["inline_datums"], a["ref_scripts"]) == (
+        0,
+        0,
+        0,
+        0,
+    )
+    # Babbage's outputs use every form: map and array, datum hashes, inline datums and
+    # reference scripts.
+    b = babbage["txouts"]
+    assert min(b[k] for k in ph.TXOUT_COUNTS) > 0, b
+    assert v["checks"]["txout"] == sum(
+        v["eras"][e]["txouts"]["outputs"] + v["eras"][e]["txouts"]["collateral_returns"]
+        for e in PREVIEW_PRE_CONWAY
+    )
+
+
+def test_preview_pre_conway_gate_catches_a_difference() -> None:
+    """Mutation: one changed digest, counter, output row or check count is a difference."""
+    import copy
+
+    from vibe.tools.oracle import preview_history as ph
+
+    for path in (
+        ("eras", "Babbage", "txouts", "sha256"),
+        ("eras", "Babbage", "txouts", "inline_datums"),
+        ("eras", "Alonzo", "tuples_sha256"),
+        ("eras", "Babbage", "txids_sha256"),
+        ("eras", "Babbage", "outputs"),
+        ("checks", "txout"),
+        ("checks", "integrity"),
+    ):
+        walk = copy.deepcopy(_frozen_pre_conway_walk())
+        d = walk
+        for k in path[:-1]:
+            d = d[k]
+        d[path[-1]] = d[path[-1]] + 1 if isinstance(d[path[-1]], int) else "00" * 32
+        assert ph.pre_conway_differences(walk, HISTORY_SUMMARY), path
+    walk = copy.deepcopy(_frozen_pre_conway_walk())
+    walk["eras"]["Babbage"]["failures"] = [{"kind": "txout"}]
+    assert ph.pre_conway_differences(walk, HISTORY_SUMMARY)
+
+
+def _history_row_problems(rows: list[dict], sample: list[dict]) -> list[str]:
+    """What the frozen ``preview-history`` rows get wrong, offline (empty: nothing)."""
+    out = []
+    if [(r["id"], r["era"]) for r in rows] != [(r["id"], r["era"]) for r in sample]:
+        out.append("the rows are not the sample's pre-Conway rows")
+    for r, s in zip(rows, sample, strict=False):
+        tx, g = r["haskell"]["tx"], r["haskell"]["gentx"]
+        if r["version"] != int(RULES[r["era"]].version):
+            out.append(f"{r['id']}: version {r['version']}")
+        if not (tx["ok"] and g["ok"]):
+            out.append(f"{r['id']}: Haskell refuses a transaction of a block it accepted")
+            continue
+        # The TxId is the sample's (vibe's and the oracle's), as tx and as GenTx; the
+        # canonical re-encoding is the transaction's own bytes.
+        if not (tx["txid"] == g["txid"] == s["txid"]):
+            out.append(f"{r['id']}: TxId")
+        if g["era_index"] != vectors.ERAS[r["era"]][1]:
+            out.append(f"{r['id']}: era index {g['era_index']}")
+        if (tx["reencode_len"], tx["reencode_blake2b"]) != (r["tx_len"], r["tx_blake2b"]):
+            out.append(f"{r['id']}: re-encoding")
+    return out
+
+
+def test_preview_pre_conway_oracle_rows_are_vibes() -> None:
+    """The pinned oracle's answers on every pre-Conway transaction of the history's sample.
+
+    Offline: Haskell accepts each one as ``tx`` at ``eraProtVerLow`` and as ``gentx``,
+    with the TxId vibe's walk gave (the sample) and a re-encoding that is the bytes.
+    """
+    from vibe.tools.oracle.ledger import is_pinned
+    from vibe.tools.oracle.preview_history import SAMPLE
+
+    assert HISTORY_META["oracle"]["image_id"] == PINNED_IMAGE and is_pinned(PINNED_IMAGE)
+    assert HISTORY_META["oracle"]["image"].endswith(":11.2.4-e4")
+    assert HISTORY_META["oracle"]["target"] == "cardano-node 11.2.4"
+    sample = [json.loads(x) for x in SAMPLE.read_text().splitlines() if x]
+    pre = [r for r in sample if r["era"] in ("alonzo", "babbage")]
+    assert pre == vectors.history_sample_rows()
+    assert HISTORY_META["rows"] == len(HISTORY_ROWS) == len(pre)
+    assert HISTORY_META["per_era"]["alonzo"]["rows"] == 4  # every preview Alonzo transaction
+    assert HISTORY_META["per_era"]["babbage"]["rows"] > 5000
+    assert _history_row_problems(HISTORY_ROWS, pre) == []
+    # The fixture chunks' two Alonzo transactions (the ``preview`` group) are the first two.
+    preview = [r["haskell"]["tx"]["txid"] for r in ROWS if r["group"] == "preview"]
+    assert preview == [r["haskell"]["tx"]["txid"] for r in HISTORY_ROWS[:2]]
+    # Mutation: a wrong TxId, re-encoding or refusal is caught.
+    for edit in (
+        lambda r: r["haskell"]["tx"].update(txid="00" * 32),
+        lambda r: r["haskell"]["gentx"].update(txid="00" * 32),
+        lambda r: r["haskell"]["tx"].update(reencode_blake2b="00" * 32),
+        lambda r: r["haskell"]["gentx"].update(ok=False),
+        lambda r: r.update(version=7),
+    ):
+        bad = json.loads(json.dumps(HISTORY_ROWS[0]))
+        edit(bad)
+        assert _history_row_problems([bad, *HISTORY_ROWS[1:]], pre)
+
+
+@needs_preview_db
+def test_preview_pre_conway_oracle_rows_rebuilt_from_the_db() -> None:
+    """With the DB: each row's transaction, and vibe's verdict, TxId, re-encoding and
+    ``sizeTxF`` equal Haskell's, as ``tx`` at ``eraProtVerLow`` and as ``gentx``.
+    """
+    from vibe.tools.oracle.preview_history import sample_bytes
+
+    by_id = {r["id"]: r for r in HISTORY_ROWS}
+    n = 0
+    for s, raw in sample_bytes(Path(str(PREVIEW_IMMUTABLE)), vectors.history_sample_rows()):
+        r = by_id[s["id"]]
+        assert (len(raw), _b2b(raw)) == (r["tx_len"], r["tx_blake2b"]), r["id"]
+        _check_tx(r["era"], raw, r["haskell"]["tx"])
+        _check_gentx(r["era"], raw, r["haskell"]["gentx"])
+        n += 1
+    assert n == len(HISTORY_ROWS)
+
+
+@pytest.mark.devnet
+@pytest.mark.timeout(1800)  # a walk of the history takes minutes
+@needs_preview_db
+def test_preview_pre_conway_history() -> None:
+    """Every Alonzo and Babbage block of the preview history, walked again, is the frozen walk.
+
+    The walker (:mod:`vibe.tools.oracle.preview_history`) restricted to the pre-Conway disk
+    tags: per block the index, CRC, strict decode with the era's part decoders at its
+    ``eraProtVerLow``, header, integrity and re-encoding; per transaction the TxId, the
+    part slices and ``sizeTxF``; per output its slice, its standalone decode and its
+    datum and script (:func:`check_tx_outs`).
+    """
+    from vibe.tools.oracle import preview_history as ph
+
+    result, _ = ph.walk(
+        Path(str(PREVIEW_IMMUTABLE)), jobs=os.cpu_count() or 1, tags=ph.PRE_CONWAY_TAGS
+    )
+    assert ph.pre_conway_differences(result["vibe"], HISTORY_SUMMARY) == []
+
+
+@pytest.mark.skip(
+    reason="VNODE-561: Haskell's TxId for every pre-Conway transaction of the history needs "
+    "the block_txids oracle op (specified for VNODE-534, not built); the frozen sample covers "
+    "the preview-history rows"
+)
+def test_preview_pre_conway_every_txid_is_haskells() -> None:
+    """Haskell's TxIds over every Alonzo and Babbage block equal vibe's ``txids_sha256``."""
+    oracle_full = HISTORY_SUMMARY["oracle_full"]
+    for era in PREVIEW_PRE_CONWAY:
+        d = HISTORY_SUMMARY["vibe"]["eras"][era]
+        assert oracle_full["eras"][era]["txids_sha256"] == d["txids_sha256"]
+
+
+# --- the walker's output check, on the fixture's Alonzo chunk and its mutants --------
+
+
+def _walk_fixture(chunk: int = 0):  # type: ignore[no-untyped-def]
+    from vibe.tools.oracle import preview_history as ph
+
+    spkp, k = ph.genesis_params()
+    return ph.walk_chunk(vectors.IMMUTABLE, chunk, spkp, k, "none", ph.PRE_CONWAY_TAGS)
+
+
+def test_the_walker_checks_every_alonzo_output() -> None:
+    """Fixture chunk 00000: every output of its Alonzo transactions is checked and counted;
+    the Conway fixture chunk has no pre-Conway block to walk.
+    """
+    res = _walk_fixture()
+    assert res.failures == []
+    counts, raw = res.txouts[5]
+    assert counts["outputs"] == res.checks["txout"] == sum(r.outputs for r in res.rows) > 0
+    assert counts["bytes"] == len(raw) and counts["array_form"] == counts["outputs"]
+    assert _walk_fixture(30380).rows == []
+
+
+def test_the_walker_catches_a_wrong_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mutations of vibe's side: a standalone output decode that differs, or a datum the
+    bytes do not spell, is a ``txout`` failure.
+    """
+    from vibe.cardano.ledger.eras.conway import tx_out
+    from vibe.tools.oracle import preview_history as ph
+
+    real = tx_out.decode_tx_out_bytes
+    other = bytes.fromhex("82581d60" + "e1" * 28 + "1a004c4b40")  # [enterprise addr, 5 ADA]
+    for target, name, value in (
+        (tx_out, "decode_tx_out_bytes", lambda _raw, v, *a: real(other, v)),
+        (ph, "tx_out_shape", lambda raw: (False, True, False, False)),
+    ):
+        with monkeypatch.context() as m:
+            m.setattr(target, name, value)
+            res = _walk_fixture()
+            assert {f["kind"] for f in res.failures} == {"txout"}, name
+
+
+def test_tx_out_shape_reads_the_forms() -> None:
+    """The array and map forms, datum hash, inline datum and reference script, from bytes."""
+    from vibe.tools.oracle.preview_history import tx_out_shape
+
+    addr = bstr(b"\x60" + b"\xe1" * 28)
+    dh = bstr(b"\xd0" * 32)
+    assert tx_out_shape(arr(addr, uint(1))) == (False, False, False, False)
+    assert tx_out_shape(arr(addr, uint(1), dh)) == (False, True, False, False)
+    assert tx_out_shape(cmap((uint(0), addr), (uint(1), uint(1)))) == (True, False, False, False)
+    inline = arr(uint(1), tag(24, bstr(uint(7))))
+    ref = tag(24, bstr(arr(uint(0), arr(uint(0), bstr(b"\xc1" * 28)))))
+    assert tx_out_shape(
+        cmap((uint(0), addr), (uint(1), uint(1)), (uint(2), arr(uint(0), dh)))
+    ) == (
+        True,
+        True,
+        False,
+        False,
+    )
+    assert tx_out_shape(
+        cmap((uint(0), addr), (uint(1), uint(1)), (uint(2), inline), (uint(3), ref))
+    ) == (True, False, True, True)

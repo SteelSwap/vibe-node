@@ -33,7 +33,16 @@ index code (:mod:`vibe.cardano.storage.immutable_db`, M7.2.1):
   original bytes are its slice, and the typed transaction's ``toCBORForMempoolSubmission``
   is ``[body, wits, flag, aux / null]`` over the slices (``alonzoSegwitTx``,
   Alonzo/BlockBody/Internal.hs:294-309); its size is ``sizeTxF`` (``sizeAlonzoTxF``,
-  Alonzo/Tx.hs:377-385) and its output count ``length (outputsTxBodyL)``.
+  Alonzo/Tx.hs:377-385) and its output count ``length (outputsTxBodyL)``;
+* every output of a pre-Conway transaction (M7.1.15, VNODE-561): each item of the
+  body's key 1 and its key 16 (Babbage's collateral return) is the decoded output's
+  original bytes, and decodes on its own with the era's output decoder at the era's
+  ``eraProtVerLow`` to an equal output with those original bytes (Alonzo's
+  ``AlonzoTxOut``, eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxOut.hs ``DecCBOR
+  (AlonzoTxOut era)``; Babbage's ``decodeBabbageTxOut``, Babbage/TxOut.hs:555-616). Its
+  datum hash, inline datum and reference script are the ones its bytes spell
+  (:func:`tx_out_shape`). Haskell keeps each output's bytes (``Sized``/``MemoBytes``),
+  so the outputs' bytes are a slice of the body Haskell hashed for the TxId.
 
 Haskell's side is ``db-analyser`` 11.2.4 (ouroboros-consensus 88ae3dbc
 ``Cardano/Tools/DBAnalyser/Analysis.hs``: ``--show-slot-block-no`` :321-333,
@@ -48,6 +57,12 @@ normal form, so their digests compare:
   block (``txBytes`` the sum of ``sizeTxF``);
 * TxIds: ``txId\\n`` per transaction, in chain order.
 
+Pre-Conway eras also get a ``txouts`` row (vibe only; db-analyser prints no outputs):
+the counts of outputs, collateral returns, array and map forms, datum hashes, inline
+datums and reference scripts, the outputs' bytes, and the SHA-256 of every output's
+original bytes concatenated in chain order (each transaction's key-1 items, then its
+key 16).
+
 Each is a SHA-256 per era (by disk tag; db-analyser prints no era, so its rows are
 split at the first slot of each era as the walk found it) and over the whole chain.
 
@@ -55,6 +70,12 @@ Usage::
 
     python -m vibe.tools.oracle.preview_history --immutable DIR --haskell DIR [--jobs N]
         [--oracle-sample] [--check]
+    python -m vibe.tools.oracle.preview_history --immutable DIR --pre-conway [--jobs N] [--check]
+
+``--pre-conway`` (M7.1.15's gate, VNODE-561) walks only the blocks of the pre-Conway
+disk tags (the chunks up to the first one that starts in Conway) and compares their
+era rows, and the ``txout`` check count, with the frozen summary; without ``--check``
+it writes those rows into it.
 
 ``--haskell`` names the db-analyser outputs (``show-slot-block-no.txt``,
 ``count-tx-outputs.txt``, ``show-block-header-size.txt``, ``show-block-txs-size.txt``,
@@ -105,6 +126,22 @@ OWNER = {
 
 FAILURES_KEPT = 20
 
+#: The pre-Conway disk tags (Shelley to Babbage): M7.1.15's eras (preview has 5 and 6).
+PRE_CONWAY_TAGS = frozenset({2, 3, 4, 5, 6})
+OWNER["txout"] = "M7.1.15 (pre-Conway TxOut)"
+
+#: The counters of a ``txouts`` row, in their order in the summary.
+TXOUT_COUNTS = (
+    "outputs",
+    "collateral_returns",
+    "array_form",
+    "map_form",
+    "datum_hashes",
+    "inline_datums",
+    "ref_scripts",
+    "bytes",
+)
+
 
 # ---------------------------------------------------------------------------
 # One chunk
@@ -138,6 +175,8 @@ class ChunkResult:
     nbytes: dict[int, int]
     sample: list[dict[str, Any]]
     decode_seconds: dict[int, float] = field(default_factory=dict)
+    #: Per pre-Conway tag: the :data:`TXOUT_COUNTS` and the outputs' bytes, in order.
+    txouts: dict[int, tuple[dict[str, int], bytearray]] = field(default_factory=dict)
 
 
 _setup_done = False
@@ -172,6 +211,92 @@ def _outputs(era: str, tx: Any) -> int:
     return len(tx.body.tx_body.outputs or ())
 
 
+def tx_out_shape(raw: bytes) -> tuple[bool, bool, bool, bool]:
+    """``(map form, datum hash, inline datum, reference script)`` as an output's bytes spell them.
+
+    Bytes only, no vibe decoder: the array form is ``[address, value, ? datum hash]``
+    (``AlonzoTxOut``; Babbage's legacy form), the map form has key 2 ``[0, hash]`` or
+    ``[1, tag24 data]`` (``DecCBOR (Datum era)``, Babbage/TxOut.hs:555-616) and key 3
+    the reference script.
+    """
+    from vibe.cardano.testing.tx_walk import _items, _pairs, _uint
+
+    if raw[0] >> 5 == 4:
+        return False, len(_items(raw, 0)[0]) == 3, False, False
+    dh = inline = ref = False
+    for k, v in _pairs(raw, 0):
+        key = _uint(raw, k)
+        if key == 2:
+            # ``[0, hash]`` or ``[1, data]``: a one-byte list head, then the summand.
+            dh, inline = raw[v + 1] == 0, raw[v + 1] == 1
+        elif key == 3:
+            ref = True
+    return True, dh, inline, ref
+
+
+def body_tx_out_slices(body: bytes) -> tuple[list[bytes], bytes | None]:
+    """A body's outputs (the items of key 1) and its collateral return (key 16), as slices."""
+    from vibe.cardano.testing.tx_walk import _items, _pairs, _skip, _uint
+
+    outs: list[bytes] = []
+    ret = None
+    for k, v in _pairs(body, 0):
+        key = _uint(body, k)
+        if key == 1:
+            outs = [body[i : _skip(body, i)] for i in _items(body, v)[0]]
+        elif key == 16:
+            ret = body[v : _skip(body, v)]
+    return outs, ret
+
+
+def check_tx_outs(era: str, tx: Any, counts: dict[str, int], out_bytes: bytearray) -> list[str]:
+    """Check every output of a pre-Conway transaction; returns what differs (empty: none).
+
+    Each output (key 1's items, then the collateral return) is the decoded output's
+    original bytes; decoded on its own at the era's ``eraProtVerLow``
+    (:func:`vibe.cardano.ledger.eras.conway.tx_out.decode_tx_out_bytes`) it is an equal
+    output with the same original bytes; its datum hash, inline datum and reference
+    script are the ones :func:`tx_out_shape` reads from the bytes. Adds to ``counts``
+    and appends each output's bytes to ``out_bytes``.
+    """
+    from vibe.cardano.core_types import original_cbor
+    from vibe.cardano.ledger.eras import block as lb
+    from vibe.cardano.ledger.eras.conway.tx_out import decode_tx_out_bytes
+
+    version = int(lb.era_version(era))
+    tb = tx.body.tx_body
+    outs, ret = body_tx_out_slices(tx.body.original_bytes())
+    decoded = list(tb.outputs or ())
+    slices = list(outs)
+    returned = getattr(tb, "collateral_return", None)
+    if ret is not None or returned is not None:
+        slices.append(ret)
+        decoded.append(returned)
+    bad: list[str] = []
+    if len(outs) != len(tb.outputs or ()) or len(slices) != len(decoded):
+        return [f"{len(slices)} output slices, {len(decoded)} decoded outputs"]
+    for j, (raw, out) in enumerate(zip(slices, decoded, strict=True)):
+        what = "collateral return" if j >= len(outs) else f"output {j}"
+        if raw is None or out is None:
+            bad.append(f"{what}: only one of the slice and the decoded output")
+            continue
+        alone = decode_tx_out_bytes(raw, version)
+        shape = tx_out_shape(raw)
+        typed = (out.datum_hash is not None, out.datum is not None, out.script is not None)
+        if original_cbor(out) != raw or original_cbor(alone) != raw or alone != out:
+            bad.append(f"{what}: original bytes or standalone decode differ")
+        elif typed != shape[1:]:
+            bad.append(f"{what}: datum hash, inline datum, script {typed} != bytes {shape[1:]}")
+        counts["collateral_returns" if j >= len(outs) else "outputs"] += 1
+        counts["map_form" if shape[0] else "array_form"] += 1
+        counts["datum_hashes"] += shape[1]
+        counts["inline_datums"] += shape[2]
+        counts["ref_scripts"] += shape[3]
+        counts["bytes"] += len(raw)
+        out_bytes += raw
+    return bad
+
+
 def _raw_parts_decode(raw: bytes, era: str) -> Any:
     """The block with its transaction parts kept as raw slices: tells a part failure apart."""
     from vibe.cardano.binary.decoder import decode_full
@@ -191,11 +316,13 @@ def walk_chunk(
     slots_per_kes_period: int,
     security_param: int,
     sample_policy: str = "none",
+    tags: frozenset[int] | None = None,
 ) -> ChunkResult:
     """Check every block of one chunk; see the module docstring for the checks.
 
     ``sample_policy`` is ``"first"`` (keep the transactions of the first non-empty
-    block for the oracle sample), ``"all"`` (every transaction) or ``"none"``.
+    block for the oracle sample), ``"all"`` (every transaction) or ``"none"``. With
+    ``tags``, the blocks of any other disk tag are skipped (not checked, no row).
     """
     from vibe.cardano.binary.decoder import decode_full
     from vibe.cardano.binary.decoding import Version
@@ -220,6 +347,7 @@ def walk_chunk(
     nbytes: dict[int, int] = {}
     sample: list[dict[str, Any]] = []
     decode_seconds: dict[int, float] = {}
+    txouts: dict[int, tuple[dict[str, int], bytearray]] = {}
 
     def ok(name: str) -> None:
         checks[name] = checks.get(name, 0) + 1
@@ -249,6 +377,8 @@ def walk_chunk(
         raw = data[e.block_offset : e.block_offset + w.block_size]
         at = e.block_offset
         tag = raw[1] if len(raw) > 1 else -1
+        if tags is not None and tag not in tags:
+            continue
         era = ERA_OF_TAG.get(tag, f"tag{tag}")
         t0 = time.perf_counter()
         if zlib.crc32(raw) == e.checksum:
@@ -331,6 +461,15 @@ def walk_chunk(
                 txids.append(tid.hex())
                 tx_bytes += tx.size()
                 outputs += _outputs(era, tx)
+                if tag in PRE_CONWAY_TAGS:
+                    counts, out_bytes = txouts.setdefault(
+                        tag, (dict.fromkeys(TXOUT_COUNTS, 0), bytearray())
+                    )
+                    n0 = counts["outputs"] + counts["collateral_returns"]
+                    for what in check_tx_outs(era, tx, counts, out_bytes):
+                        fail("txout", at, f"tx {i}: {what}", era)
+                    n1 = counts["outputs"] + counts["collateral_returns"]
+                    checks["txout"] = checks.get("txout", 0) + n1 - n0
                 if sample_policy == "all" or (sample_policy == "first" and not sampled_first):
                     sample.append(
                         {
@@ -364,12 +503,16 @@ def walk_chunk(
                 txids,
             )
         )
-    return ChunkResult(chunk, rows, failures, checks, seconds, nbytes, sample, decode_seconds)
+    return ChunkResult(
+        chunk, rows, failures, checks, seconds, nbytes, sample, decode_seconds, txouts
+    )
 
 
-def _walk_task(args: tuple[str, list[int], int, int, dict[int, str]]) -> list[ChunkResult]:
-    imm, chunks_, spkp, k, policy = args
-    return [walk_chunk(Path(imm), c, spkp, k, policy.get(c, "none")) for c in chunks_]
+def _walk_task(
+    args: tuple[str, list[int], int, int, dict[int, str], frozenset[int] | None],
+) -> list[ChunkResult]:
+    imm, chunks_, spkp, k, policy, tags = args
+    return [walk_chunk(Path(imm), c, spkp, k, policy.get(c, "none"), tags) for c in chunks_]
 
 
 # ---------------------------------------------------------------------------
@@ -385,6 +528,22 @@ def genesis_params() -> tuple[int, int]:
     """``(slotsPerKESPeriod, securityParam)`` of the preview Shelley genesis."""
     g = json.loads(GENESIS.read_text())
     return g["slotsPerKESPeriod"], g["securityParam"]
+
+
+@dataclass
+class _TxOutAcc:
+    """An era's ``txouts`` row: the counts, and the SHA-256 of the outputs' bytes in order."""
+
+    counts: dict[str, int] = field(default_factory=lambda: dict.fromkeys(TXOUT_COUNTS, 0))
+    sha: Any = field(default_factory=hashlib.sha256)
+
+    def add(self, counts: dict[str, int], raw: bytes) -> None:
+        for k, n in counts.items():
+            self.counts[k] += n
+        self.sha.update(raw)
+
+    def out(self) -> dict[str, Any]:
+        return {**self.counts, "sha256": self.sha.hexdigest()}
 
 
 @dataclass
@@ -439,21 +598,27 @@ def walk(
     batch: int = 25,
     sample: bool = False,
     progress: Callable[[str], None] | None = None,
+    tags: frozenset[int] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Walk every chunk; returns the vibe half of the summary and the sample rows.
 
     Chunks fan out over ``jobs`` processes in batches of ``batch``; the results are
     merged in chunk order, so the digests do not depend on ``jobs``. With ``sample``,
-    the oracle sample's transactions are kept (:func:`sample_policy`).
+    the oracle sample's transactions are kept (:func:`sample_policy`). With ``tags``
+    (disk tags, which never decrease along the chain), only the chunks up to the last
+    one that starts with one of them are walked, and only those tags' blocks.
     """
     spkp, k = genesis_params()
     numbers = chunk_numbers(immutable)
+    if tags is not None:
+        numbers = chunks_up_to_tags(immutable, numbers, tags)
     policy = sample_policy(immutable, numbers) if sample else {}
     tasks = [
-        (str(immutable), numbers[i : i + batch], spkp, k, policy)
+        (str(immutable), numbers[i : i + batch], spkp, k, policy, tags)
         for i in range(0, len(numbers), batch)
     ]
     eras: dict[str, _EraAcc] = {}
+    txo: dict[str, _TxOutAcc] = {}
     total = _EraAcc()
     checks: dict[str, int] = {}
     failures: dict[str, list[dict[str, Any]]] = {}
@@ -482,6 +647,8 @@ def walk(
             dsecs[ERA_OF_TAG[tag]] = dsecs.get(ERA_OF_TAG[tag], 0.0) + s
         for tag, n in res.nbytes.items():
             nbytes[ERA_OF_TAG[tag]] = nbytes.get(ERA_OF_TAG[tag], 0) + n
+        for tag, (counts, raw) in res.txouts.items():
+            txo.setdefault(ERA_OF_TAG[tag], _TxOutAcc()).add(counts, bytes(raw))
         for r in res.rows:
             era = ERA_OF_TAG[r.tag]
             acc = eras.setdefault(era, _EraAcc())
@@ -522,6 +689,7 @@ def walk(
                 **acc.out(),
                 "decode_failures": nfail.get(era, 0),
                 "failures": failures.get(era, []),
+                **({"txouts": txo[era].out()} if era in txo else {}),
             }
             for era, acc in eras.items()
         },
@@ -565,6 +733,21 @@ def _last_tag(immutable: Path, chunk: int) -> int:
     with (immutable / f"{chunk:05d}.chunk").open("rb") as f:
         f.seek(off)
         return f.read(2)[1]
+
+
+def chunks_up_to_tags(immutable: Path, numbers: list[int], tags: frozenset[int]) -> list[int]:
+    """The chunks up to the last one whose first block has a tag in ``tags`` (an empty
+    chunk is kept: it has no block to skip).
+    """
+    top = max(tags)
+    out = []
+    for c in numbers:
+        with (immutable / f"{c:05d}.chunk").open("rb") as f:
+            head = f.read(2)
+        if len(head) == 2 and head[1] > top:
+            break
+        out.append(c)
+    return out
 
 
 def era_change_chunks(immutable: Path, numbers: list[int]) -> list[int]:
@@ -847,6 +1030,61 @@ def disagreements(summary: dict[str, Any]) -> list[str]:
     return out
 
 
+#: The per-block checks :func:`walk_chunk` counts once per checked block.
+PER_BLOCK_CHECKS = (
+    "crc",
+    "decode",
+    "header-slice",
+    "header-hash",
+    "slot",
+    "integrity",
+    "reencode",
+)
+PRE_CONWAY_ERAS = frozenset(ERA_OF_TAG[t] for t in PRE_CONWAY_TAGS)
+
+
+def pre_conway_differences(vibe: dict[str, Any], frozen: dict[str, Any]) -> list[str]:
+    """Where a pre-Conway walk's vibe half differs from the frozen summary (empty: none).
+
+    M7.1.15's gate (VNODE-561): the walk's era rows (counters, digests, failures and the
+    ``txouts`` row) are the frozen ones, they agree with the frozen db-analyser half on
+    every compared counter and digest, every block passed every check, and the ``txout``
+    check ran once per output and collateral return.
+    """
+    out: list[str] = []
+    fv, fh = frozen["vibe"], frozen["haskell"]
+    want = sorted(e for e in fv["eras"] if e in PRE_CONWAY_ERAS)
+    if sorted(vibe["eras"]) != want:
+        out.append(f"eras {sorted(vibe['eras'])} != frozen {want}")
+    for era, row in vibe["eras"].items():
+        frozen_row = fv["eras"].get(era, {})
+        for key in sorted(set(row) | set(frozen_row)):
+            if row.get(key) != frozen_row.get(key):
+                out.append(f"{era}.{key}: walk {row.get(key)} != frozen {frozen_row.get(key)}")
+        for key in COMPARED:
+            if row.get(key) != fh["eras"].get(era, {}).get(key):
+                out.append(f"{era}.{key}: vibe {row.get(key)} != db-analyser")
+        if row.get("decode_failures") or row.get("failures"):
+            out.append(f"{era}: {row.get('decode_failures')} failures")
+    checks = vibe["checks"]
+    eras = vibe["eras"].values()
+    blocks = sum(e["blocks"] for e in eras)
+    for name in (*PER_BLOCK_CHECKS, "link"):
+        if checks.get(name) != blocks:
+            out.append(f"check {name}: {checks.get(name)} != {blocks} blocks")
+    if checks.get("tx") != sum(e["txs"] for e in eras):
+        out.append(f"check tx: {checks.get('tx')} != the transactions")
+    n_out = sum(e["txouts"]["outputs"] + e["txouts"]["collateral_returns"] for e in eras)
+    if checks.get("txout") != n_out or checks.get("txout") != fv["checks"].get("txout"):
+        out.append(
+            f"check txout: {checks.get('txout')} != {n_out} outputs (frozen "
+            f"{fv['checks'].get('txout')})"
+        )
+    if vibe["link_breaks"]:
+        out.append(f"link breaks: {vibe['link_breaks'][:3]}")
+    return out
+
+
 def build_summary(
     immutable: Path, haskell: Path, jobs: int, sample: bool, progress: Callable[[str], None]
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
@@ -883,15 +1121,25 @@ def _sample_lines(answers: list[dict[str, Any]]) -> str:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--immutable", type=Path, required=True, help="the ImmutableDB's immutable/")
-    p.add_argument("--haskell", type=Path, required=True, help="the db-analyser outputs")
+    p.add_argument("--haskell", type=Path, help="the db-analyser outputs (not with --pre-conway)")
     p.add_argument("--jobs", type=int, default=1)
     p.add_argument("--oracle-sample", action="store_true", help="ask the pinned oracle too")
     p.add_argument("--oracle-jobs", type=int, default=4)
     p.add_argument("--check", action="store_true", help="compare with the frozen files")
+    p.add_argument(
+        "--pre-conway",
+        action="store_true",
+        help="M7.1.15: walk the pre-Conway blocks only, against the frozen summary's rows",
+    )
     args = p.parse_args(argv)
 
     def progress(msg: str) -> None:
         print(msg, file=sys.stderr, flush=True)
+
+    if args.pre_conway:
+        return _main_pre_conway(args.immutable, args.jobs, args.check, progress)
+    if args.haskell is None:
+        p.error("--haskell is required (except with --pre-conway)")
 
     summary, timing, rows = build_summary(
         args.immutable, args.haskell, args.jobs, args.oracle_sample, progress
@@ -948,6 +1196,31 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     print(f"wrote {SUMMARY.relative_to(REPO)}; {len(bad)} disagreements: {bad[:10]}")
+    return 1 if bad else 0
+
+
+def _main_pre_conway(
+    immutable: Path, jobs: int, check: bool, progress: Callable[[str], None]
+) -> int:
+    """``--pre-conway``: walk the pre-Conway blocks; compare with (or write into) the summary."""
+    result, _ = walk(immutable, jobs=jobs, progress=progress, tags=PRE_CONWAY_TAGS)
+    print(json.dumps(result["timing"], sort_keys=True), file=sys.stderr)
+    vibe = result["vibe"]
+    frozen = json.loads(SUMMARY.read_text())
+    if not check:
+        # The rows this walk owns: the pre-Conway eras and the ``txout`` check count.
+        frozen["vibe"]["eras"].update(vibe["eras"])
+        frozen["vibe"]["checks"]["txout"] = vibe["checks"].get("txout", 0)
+        frozen["vibe"]["checks"] = dict(sorted(frozen["vibe"]["checks"].items()))
+        SUMMARY.write_text(_dumps(frozen))
+    bad = pre_conway_differences(vibe, frozen)
+    for line in bad[:20]:
+        print(line, file=sys.stderr)
+    eras = {
+        e: (r["blocks"], r["txs"], r.get("txouts", {}).get("outputs"))
+        for e, r in vibe["eras"].items()
+    }
+    print(f"pre-Conway (blocks, txs, outputs) {eras}; {len(bad)} differences")
     return 1 if bad else 0
 
 

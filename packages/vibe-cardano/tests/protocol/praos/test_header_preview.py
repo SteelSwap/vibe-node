@@ -341,6 +341,7 @@ def test_preview_history_every_txid_is_haskells() -> None:
 
 
 @pytest.mark.devnet
+@pytest.mark.timeout(1800)  # a walk of the history takes minutes
 @needs_preview_db
 def test_full_preview_history() -> None:
     """Every preview block, checked by a fresh walk, equals the frozen walk.
