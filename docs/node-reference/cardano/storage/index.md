@@ -777,6 +777,22 @@ Hypothesis port of `prop_isReachable` and the ChainDB reference model's `chains`
       show_source: false
       members_order: source
 
+### Opening the ChainDB
+
+`chain_db/impl.py` is `Ouroboros.Consensus.Storage.ChainDB.Impl` (m7.6.7b): `open_db_internal`
+opens the ImmutableDB, the VolatileDB and the LedgerDB, runs `initialChainSelection`, builds
+the one `ChainDbEnv` (`chain_db/types.py`) and returns the `ChainDB` record
+(`ChainDbRecord`, every field through `getEnv`) and the tests' `Internal` record; with
+`launch_bg_tasks` it starts `background.launch_bg_tasks` (`addBlockRunner`,
+`ledgerDbTaskWatcher`, the GC schedule and the copy runner). The node does not call it until
+the cutover (6.9). See
+[ChainDB open, records and runners](../../../development/subsystems/chaindb-ledgerdb.md#chaindb-open-records-and-runners-67b-vnode-558).
+
+::: vibe.cardano.storage.chain_db.impl
+    options:
+      show_source: false
+      members_order: source
+
 ### LedgerDB API
 
 ::: vibe.cardano.storage.ledger_db.api

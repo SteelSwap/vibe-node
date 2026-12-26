@@ -22,7 +22,9 @@ Positive evidence: the five hard-fork-level ``Result_*`` goldens, written by
 415-500) and re-encoded byte for byte; and the two ``MsgResult`` payloads of
 the live 11.2.4 LocalStateQuery capture (``GetSystemStart``, ``GetChainPoint``,
 tests/conformance/vectors/network/n2c_sessions.jsonl). The negative cases are
-the decoders' Haskell branch order and ``fail`` texts.
+the decoders' Haskell branch order and ``fail`` texts. The Shelley-era results
+inside the ``[result]`` envelope are m7.8.13a's, checked against their goldens
+in ``test_shelley_query_result_codec.py``.
 """
 
 from __future__ import annotations
@@ -342,15 +344,20 @@ def test_either_mismatch_envelope_failures() -> None:
         assert _decode_block_result(data, other) == MISMATCH_SHELLEY
 
 
-def test_era_results_wait_for_their_era_codecs() -> None:
+def test_era_results_go_to_their_era_codecs() -> None:
     """A ``Right`` goes to the era's ``encodeBlockQueryResult`` (SerialiseNodeToClient.hs:527-541)."""
-    # Shelley through Conway: encodeShelleyResult is m7.8.13's.
+    # Shelley through Conway: encodeShelleyResult (m7.8.13a), inside the one-element list.
     for era in range(CardanoEra.SHELLEY, CardanoEra.CONWAY + 1):
         query = q.QueryIfCurrent(era, sq.GetEpochNo())
+        golden = _golden(f"Result_{CardanoEra(era).name.title()}_EpochNo")
+        assert hfr.encode_block_query_result(query, 10, V19) == golden
+        assert _decode_block_result(golden, query) == 10
+        # A constructor a later m7.8.13 part ports still names it.
+        later = q.QueryIfCurrent(era, sq.GetStakePools())
         with pytest.raises(NotImplementedError, match="m7.8.13"):
-            hfr.encode_block_query_result(query, 10, V19)
+            hfr.encode_block_query_result(later, frozenset(), V19)
         with pytest.raises(NotImplementedError, match="m7.8.13"):
-            _decode_block_result(_golden("Result_Shelley_EpochNo"), query)
+            _decode_block_result(b"\x81\x80", later)
     # Byron is DEFER-LOW; Dijkstra is the upgrade track.
     for era_index, era_query, error in (
         (0, BYRON_QUERY, ByronBlockNotSupported),

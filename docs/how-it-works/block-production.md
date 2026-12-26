@@ -85,19 +85,52 @@ index is in range. An invalid-transaction list that is in range but out of
 order still decodes, as in Haskell, whose node throws an exception only
 later, when it builds the transactions.
 
+Inside a Conway block every transaction part is decoded too, with the same
+decoders a lone transaction gets: the body, the witness set and the auxiliary
+data, each at Conway's decoder version. So a block that carries one bad part
+(a 63-byte signature, a duplicate map key, an empty certificate list, a
+witness with a trailing item) cannot be decoded at all, exactly as the Haskell
+node refuses it, while spellings Haskell accepts (a non-minimal fee, an
+open-ended body map, a repeated key witness) decode. The decoded parts are
+kept, so the block's transactions come out typed, with the TxIds Haskell
+computes from the original body bytes.
+
+```mermaid
+flowchart LR
+    B["Conway block bytes"] --> D["strict block codec<br/>(eraProtVerLow 9)"]
+    D --> P1["each body:<br/>ConwayTxBody"]
+    D --> P2["each witness set:<br/>TxWits"]
+    D --> P3["each aux data:<br/>TxAuxData"]
+    P1 & P2 & P3 -- "alonzoSegwitTx + IsValid flags" --> T["typed ConwayTx list (abbTxs)"]
+    T -- "from_txs: original part bytes" --> R["rebuilt body = same bytes, same hash"]
+    P1 -. "any part refused" .-> X["block undecodable"]
+```
+
 For forging, vibe-node ports the constructor Haskell uses. It builds the
 segments from each transaction's original part bytes, with definite lengths
 up to 23 items and open-ended lists above that, so a body built with it has
 the body hash every Haskell node computes. Rebuilt from their transactions,
 the 866 fixture bodies with definite-length segments come out byte for byte.
+`AlonzoBlockBody.from_txs` takes typed transactions (a decoded block's
+`ConwayTx` values, or the mempool's) and does the same: over the typed
+transactions of the 460 fixture Conway blocks it gives the exact bytes and
+hash of the 434 with definite segments, and the same parts under Haskell's
+own heads for the other 26.
 
 vibe-node ports both bodies (`vibe.cardano.ledger.eras.shelley.block_body`,
 `vibe.cardano.ledger.eras.alonzo.block_body`) and the per-era block codec
 (`vibe.cardano.ledger.eras.block`). They are checked against 892 blocks an
 11.2.4 Haskell node wrote and adopted, the ledger's Alonzo goldens and 202
-Haskell verdicts on deliberately malformed bodies. The forge itself still
-builds its body with its own code until the forging module (M7.8.8) switches
-to this constructor.
+Haskell verdicts on deliberately malformed bodies. The Conway transaction
+parts (`vibe.cardano.ledger.eras.conway.block_body`, `TX_PARTS`) are checked against
+the TxIds the Haskell oracle gives for all 418 fixture transactions and its
+verdicts on 80 blocks with one mutated part. Pre-Conway transactions inside a
+body still stop the strict codec with an error naming their module (M7.1.15).
+Since M7.8.8a the forge builds its body with this constructor too, stamps the
+header with the node's protocol version (11.6 for cardano-node 11.2.4) and
+writes the block with the era tag of the era it was forged in. Re-forged from
+their own transactions, 1,125 blocks Haskell's `db-synthesizer` made and 434
+preview blocks come out byte for byte.
 
 ## The Operational Certificate
 

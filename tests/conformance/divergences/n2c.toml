@@ -28,17 +28,10 @@ owner_branch = "m7.8.10-local-txsubmission"
 raises = ["CodecError"]
 note = "vibe's MsgSubmitTx codec expects a flat [0, era, bytes] and rejects Haskell's [0, [era_index, #6.24(tx)]] (LocalTxSubmission/Codec.hs:112-115, AcrossEras.hs:128-138, Shelley/Ledger/Mempool.hs:280-290); once the frame decodes, a GenTx that does not decode (1.13 gentx-codecs) must still be a codec error, never MsgRejectTx"
 
-# --- m7.0.4 golden corpus (VNODE-447): LocalStateQuery results (m7.8.13), ApplyTxErr (m7.8.10), LedgerConfig (m7.8.12), SlotNo (m7.8.11) and their Dijkstra cases (upgrade track).
+# --- m7.0.4 golden corpus (VNODE-447): ApplyTxErr (m7.8.10), LedgerConfig (m7.8.12) and the Dijkstra cases (upgrade track). The SlotNo entries were deleted by m7.8.11a, and the Shelley-era LocalStateQuery results pass since m7.8.13a.
 # Each entry is one vendored golden file (case id in brackets); see
 # docs/development/test-matrix.md for the per-kind table. The owner deletes the
 # entries its PR turns into XPASS.
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/QueryVersion3/ByronNodeToClientVersion1/SlotNo]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Allegra]"
@@ -160,286 +153,6 @@ raises = ["UnsupportedEra"]
 note = "cardano/n2c/Query Dijkstra: the m7.8.6a hard fork query decoder raises UnsupportedEra for era index 7 (Haskell enables the era at CardanoNodeToClientVersion19); the era is NEW (plan §7.1)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_EmptyPParams]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result allegra EmptyPParams: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_EpochNo]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result allegra EpochNo: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_GenesisConfig]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result allegra GenesisConfig: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_GetAllLedgerPeerSnapshot]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result allegra GetAllLedgerPeerSnapshot: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_GetBigLedgerPeerSnapshotAtOrigin]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result allegra GetBigLedgerPeerSnapshotAtOrigin: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_GetBigLedgerPeerSnapshot]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result allegra GetBigLedgerPeerSnapshot: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_LedgerTip]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result allegra LedgerTip: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_MaxMajorProtocolVersion]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result allegra MaxMajorProtocolVersion: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_NonMyopicMemberRewards]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result allegra NonMyopicMemberRewards: the golden adapter cannot name the query yet (GetNonMyopicMemberRewards is m7.8.6b's) and the Shelley result is m7.8.13's"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Allegra_StakeDistribution2]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result allegra StakeDistribution2: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_EmptyPParams]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result alonzo EmptyPParams: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_EpochNo]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result alonzo EpochNo: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_GenesisConfig]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result alonzo GenesisConfig: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_GetAllLedgerPeerSnapshot]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result alonzo GetAllLedgerPeerSnapshot: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_GetBigLedgerPeerSnapshotAtOrigin]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result alonzo GetBigLedgerPeerSnapshotAtOrigin: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_GetBigLedgerPeerSnapshot]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result alonzo GetBigLedgerPeerSnapshot: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_LedgerTip]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result alonzo LedgerTip: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_MaxMajorProtocolVersion]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result alonzo MaxMajorProtocolVersion: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_NonMyopicMemberRewards]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result alonzo NonMyopicMemberRewards: the golden adapter cannot name the query yet (GetNonMyopicMemberRewards is m7.8.6b's) and the Shelley result is m7.8.13's"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Alonzo_StakeDistribution2]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result alonzo StakeDistribution2: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_EmptyPParams]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result babbage EmptyPParams: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_EpochNo]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result babbage EpochNo: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_GenesisConfig]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result babbage GenesisConfig: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_GetAllLedgerPeerSnapshot]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result babbage GetAllLedgerPeerSnapshot: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_GetBigLedgerPeerSnapshotAtOrigin]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result babbage GetBigLedgerPeerSnapshotAtOrigin: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_GetBigLedgerPeerSnapshot]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result babbage GetBigLedgerPeerSnapshot: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_LedgerTip]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result babbage LedgerTip: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_MaxMajorProtocolVersion]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result babbage MaxMajorProtocolVersion: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_NonMyopicMemberRewards]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result babbage NonMyopicMemberRewards: the golden adapter cannot name the query yet (GetNonMyopicMemberRewards is m7.8.6b's) and the Shelley result is m7.8.13's"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Babbage_StakeDistribution2]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result babbage StakeDistribution2: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_EmptyPParams]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result conway EmptyPParams: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_EpochNo]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result conway EpochNo: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_GenesisConfig]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result conway GenesisConfig: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_GetAllLedgerPeerSnapshot]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result conway GetAllLedgerPeerSnapshot: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_GetBigLedgerPeerSnapshotAtOrigin]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result conway GetBigLedgerPeerSnapshotAtOrigin: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_GetBigLedgerPeerSnapshot]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result conway GetBigLedgerPeerSnapshot: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_LedgerTip]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result conway LedgerTip: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_MaxMajorProtocolVersion]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result conway MaxMajorProtocolVersion: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_NonMyopicMemberRewards]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result conway NonMyopicMemberRewards: the golden adapter cannot name the query yet (GetNonMyopicMemberRewards is m7.8.6b's) and the Shelley result is m7.8.13's"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Conway_StakeDistribution2]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result conway StakeDistribution2: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Dijkstra_EmptyPParams]"
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
@@ -510,202 +223,6 @@ raises = ["UnsupportedEra"]
 note = "cardano/n2c/Result Dijkstra: the m7.8.12a hard fork result decoder raises UnsupportedEra for era index 7 (Haskell enables the era at CardanoNodeToClientVersion19); the era is NEW (plan §7.1)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_EmptyPParams]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result mary EmptyPParams: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_EpochNo]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result mary EpochNo: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_GenesisConfig]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result mary GenesisConfig: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_GetAllLedgerPeerSnapshot]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result mary GetAllLedgerPeerSnapshot: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_GetBigLedgerPeerSnapshotAtOrigin]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result mary GetBigLedgerPeerSnapshotAtOrigin: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_GetBigLedgerPeerSnapshot]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result mary GetBigLedgerPeerSnapshot: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_LedgerTip]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result mary LedgerTip: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_MaxMajorProtocolVersion]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result mary MaxMajorProtocolVersion: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_NonMyopicMemberRewards]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result mary NonMyopicMemberRewards: the golden adapter cannot name the query yet (GetNonMyopicMemberRewards is m7.8.6b's) and the Shelley result is m7.8.13's"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Mary_StakeDistribution2]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result mary StakeDistribution2: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_EmptyPParams]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result shelley EmptyPParams: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_EpochNo]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result shelley EpochNo: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_GenesisConfig]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result shelley GenesisConfig: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_GetAllLedgerPeerSnapshot]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result shelley GetAllLedgerPeerSnapshot: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_GetBigLedgerPeerSnapshotAtOrigin]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result shelley GetBigLedgerPeerSnapshotAtOrigin: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_GetBigLedgerPeerSnapshot]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result shelley GetBigLedgerPeerSnapshot: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_LedgerTip]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result shelley LedgerTip: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_MaxMajorProtocolVersion]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result shelley MaxMajorProtocolVersion: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_NonMyopicMemberRewards]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result shelley NonMyopicMemberRewards: the golden adapter cannot name the query yet (GetNonMyopicMemberRewards is m7.8.6b's) and the Shelley result is m7.8.13's"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Result_Shelley_StakeDistribution2]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Result shelley StakeDistribution2: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Allegra]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Alonzo]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Babbage]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Byron]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Conway]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Dijkstra]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Mary]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Shelley]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/ApplyTxErr]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
@@ -719,82 +236,406 @@ owner_branch = "m7.8.12-lsq-server-forker"
 raises = ["MissingCodecError"]
 note = "shelley/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result). Held off by m7.8.12b, which answers DebugLedgerConfig with UnsupportedQuery: the Cardano result also needs the Byron encoder (DEFER-LOW, M7.4.27)"
 
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_EmptyPParams]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["MissingCodecError"]
-note = "shelley/n2c/Result shelley EmptyPParams: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
+# --- m7.8.17a (N2C-16): cardano-cli 11.7.0.0 against a live 11.2.4 node
+# (tests/conformance/vectors/network/n2c_cli.jsonl, captured through a recording
+# proxy by infra/ledger-oracle/scripts/n2c_cli_capture.py). Tests 7-8 decode and
+# re-encode every message cardano-cli and the node exchanged; test 9 replays each
+# LocalStateQuery connection into the m7.8.12b server over the capture's own
+# snapshot. A connection id is "<command>/<connection index>"; connection 0 of
+# every query is the same era probe (GetCurrentEra, GetGenesisConfig), tested once
+# under query-tip/0. The owner deletes the entries its PR turns into XPASS.
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_EpochNo]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["MissingCodecError"]
-note = "shelley/n2c/Result shelley EpochNo: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_version_query_connection_closes_like_haskell"
+finding = "N2C-16"
+owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["Failed"]
+match = "held the version-query connection open"
+note = "after MsgQueryReply the 11.2.4 node ends the connection at once (ConnectionHandler.hs:474-479 writes HandshakeConnectionQuery, ConnectionManager/Core.hs:903-905 terminateInboundWithErrorOrQuery removes it; the capture's server close came within a few ms of the reply); vibe's listener waits handshake_QUERY_SHUTDOWN_DELAY (20 s) first"
+
+# The same held-off close, seen by m7.8.1c's cardano-cli handshake differential
+# (tests/conformance/test_n2c_cli_handshake_vectors.py). These skip until
+# n2c_cli_haskell.json is captured; then the node's end comes first and the
+# frozen vibe half's (n2c_cli_vibe.json) does not. The owner's fix re-captures
+# the vibe half and deletes these with the entry above.
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_GenesisConfig]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["MissingCodecError"]
-note = "shelley/n2c/Result shelley GenesisConfig: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
+test_id = "tests/conformance/test_n2c_cli_handshake_vectors.py::test_cli_connection_ends_like_haskell[ping-query]"
+finding = "N2C-16"
+owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["AssertionError"]
+note = "cardano-cli ping --mode query -j: the 11.2.4 node ends the connection right after MsgQueryReply (closed_by server, as ping-query in n2c_cli.jsonl); vibe's listener holds it 20 s, so cardano-cli ends first (closed_by client in n2c_cli_vibe.json)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_GetAllLedgerPeerSnapshot]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["MissingCodecError"]
-note = "shelley/n2c/Result shelley GetAllLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
+test_id = "tests/conformance/test_n2c_cli_handshake_vectors.py::test_cli_connection_ends_like_haskell[ping-query-text]"
+finding = "N2C-16"
+owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["AssertionError"]
+note = "cardano-cli ping --mode query (text output): the same version-query close as ping-query; vibe's listener holds the connection 20 s after MsgQueryReply, the 11.2.4 node closes it at once"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_GetBigLedgerPeerSnapshotAtOrigin]"
-finding = "N2C-06"
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-utxo-whole/1]"
+finding = "N2C-16"
 owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["MissingCodecError"]
-note = "shelley/n2c/Result shelley GetBigLedgerPeerSnapshotAtOrigin: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
+raises = ["NotImplementedError"]
+note = "query-utxo-whole/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_GetBigLedgerPeerSnapshot]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["MissingCodecError"]
-note = "shelley/n2c/Result shelley GetBigLedgerPeerSnapshot: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-utxo-address/1]"
+finding = "N2C-16"
+owner_branch = "m7.1.4b-core-types-swap"
+raises = ["NotImplementedError"]
+note = "query-utxo-address/1: the GetUTxOByAddress (2, 6) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_LedgerTip]"
-finding = "N2C-06"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["MissingCodecError"]
-note = "shelley/n2c/Result shelley LedgerTip: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-utxo-txin/1]"
+finding = "N2C-16"
+owner_branch = "m7.1.4b-core-types-swap"
+raises = ["NotImplementedError"]
+note = "query-utxo-txin/1: the GetUTxOByTxIn (2, 15) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_MaxMajorProtocolVersion]"
-finding = "N2C-06"
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-stake-pools/1]"
+finding = "N2C-16"
 owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["MissingCodecError"]
-note = "shelley/n2c/Result shelley MaxMajorProtocolVersion: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
+raises = ["NotImplementedError"]
+note = "query-stake-pools/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_NonMyopicMemberRewards]"
-finding = "N2C-06"
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-pool-state/1]"
+finding = "N2C-16"
 owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["MissingCodecError"]
-note = "shelley/n2c/Result shelley NonMyopicMemberRewards: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
+raises = ["NotImplementedError"]
+note = "query-pool-state/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/Result_StakeDistribution2]"
-finding = "N2C-06"
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-spo-stake-distribution-all/1]"
+finding = "N2C-16"
 owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["MissingCodecError"]
-note = "shelley/n2c/Result shelley StakeDistribution2: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
+raises = ["NotImplementedError"]
+note = "query-spo-stake-distribution-all/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/SlotNo]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-spo-stake-distribution-all/2]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["NotImplementedError"]
+note = "query-spo-stake-distribution-all/2: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-spo-stake-distribution-all/3]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["NotImplementedError"]
+note = "query-spo-stake-distribution-all/3: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-stake-address-info/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["NotImplementedError"]
+note = "query-stake-address-info/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-ledger-state/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["NotImplementedError"]
+note = "query-ledger-state/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-protocol-state/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["NotImplementedError"]
+note = "query-protocol-state/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-stake-snapshot-all/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["NotImplementedError"]
+note = "query-stake-snapshot-all/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-gov-state/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["NotImplementedError"]
+note = "query-gov-state/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-constitution/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["NotImplementedError"]
+note = "query-constitution/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-drep-state-all/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.6c-lsq-gov-query-args"
+raises = ["NotImplementedError"]
+note = "query-drep-state-all/1: cardano-cli's GetDRepState (2, 25) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-drep-state-all/2]"
+finding = "N2C-16"
+owner_branch = "m7.8.6c-lsq-gov-query-args"
+raises = ["NotImplementedError"]
+note = "query-drep-state-all/2: cardano-cli's GetDRepStakeDistr (2, 26) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-committee-state/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.6c-lsq-gov-query-args"
+raises = ["NotImplementedError"]
+note = "query-committee-state/1: cardano-cli's GetCommitteeMembersState (4, 27) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-treasury/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["NotImplementedError"]
+note = "query-treasury/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-proposals-all/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.6c-lsq-gov-query-args"
+raises = ["NotImplementedError"]
+note = "query-proposals-all/1: cardano-cli's GetProposals (2, 31) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-ratify-state/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["NotImplementedError"]
+note = "query-ratify-state/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-future-pparams/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["NotImplementedError"]
+note = "query-future-pparams/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-leadership-schedule-current/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["NotImplementedError"]
+note = "query-leadership-schedule-current/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-kes-period-info/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["NotImplementedError"]
+note = "query-kes-period-info/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[submit-double-spend/0]"
+finding = "N2C-16"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+note = "submit-double-spend/0: MsgRejectTx's reason is [[6, ApplyTxError]] (encodeEitherMismatch Right, Serialisation/Common.hs:540-550); the Conway ApplyTxError payload (one ConwayMempoolFailure) is the LTX-13 stub until m7.4.21"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-tip/0]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-tip/0: the server fails closed (UnsupportedQuery) on GetGenesisConfig, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-protocol-parameters/2]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-protocol-parameters/2: the server fails closed (UnsupportedQuery) on GetCurrentPParams, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-utxo-whole/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-utxo-whole/1: the server fails closed (UnsupportedQuery) on GetUTxOWhole, a Conway era query m7.8.13 answers (it also needs the snapshot's UTxO tables in the test's LedgerDB)"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-utxo-address/1]"
+finding = "N2C-16"
+owner_branch = "m7.1.4b-core-types-swap"
+raises = ["AssertionError"]
+note = "query-utxo-address/1: the GetUTxOByAddress (2, 6) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub; the server then needs m7.8.13's UTxO answers and the snapshot's tables"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-utxo-txin/1]"
+finding = "N2C-16"
+owner_branch = "m7.1.4b-core-types-swap"
+raises = ["AssertionError"]
+note = "query-utxo-txin/1: the GetUTxOByTxIn (2, 15) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub; the server then needs m7.8.13's UTxO answers and the snapshot's tables"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-stake-pools/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-stake-pools/1: the server fails closed (UnsupportedQuery) on GetStakePools, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-pool-state/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-pool-state/1: the server fails closed (UnsupportedQuery) on GetEpochNo, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-stake-distribution/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-stake-distribution/1: the server fails closed (UnsupportedQuery) on GetStakeDistribution2, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-spo-stake-distribution-all/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-spo-stake-distribution-all/1: the server fails closed (UnsupportedQuery) on GetSPOStakeDistr, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-spo-stake-distribution-all/2]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-spo-stake-distribution-all/2: the server fails closed (UnsupportedQuery) on GetCBOR, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-spo-stake-distribution-all/3]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-spo-stake-distribution-all/3: the server fails closed (UnsupportedQuery) on GetFilteredVoteDelegatees, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-stake-address-info/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-stake-address-info/1: the server fails closed (UnsupportedQuery) on GetFilteredDelegationsAndRewardAccounts, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-ledger-state/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-ledger-state/1: the server fails closed (UnsupportedQuery) on GetCBOR, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-protocol-state/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-protocol-state/1: the server fails closed (UnsupportedQuery) on GetCBOR, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-stake-snapshot-all/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-stake-snapshot-all/1: the server fails closed (UnsupportedQuery) on GetCBOR, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-gov-state/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-gov-state/1: the server fails closed (UnsupportedQuery) on GetGovState, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-constitution/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-constitution/1: the server fails closed (UnsupportedQuery) on GetConstitution, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-drep-state-all/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.6c-lsq-gov-query-args"
+raises = ["AssertionError"]
+note = "query-drep-state-all/1: cardano-cli's GetDRepState (2, 25) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-drep-state-all/2]"
+finding = "N2C-16"
+owner_branch = "m7.8.6c-lsq-gov-query-args"
+raises = ["AssertionError"]
+note = "query-drep-state-all/2: cardano-cli's GetDRepStakeDistr (2, 26) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-committee-state/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.6c-lsq-gov-query-args"
+raises = ["AssertionError"]
+note = "query-committee-state/1: cardano-cli's GetCommitteeMembersState (4, 27) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-treasury/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-treasury/1: the server fails closed (UnsupportedQuery) on GetAccountState, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-proposals-all/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.6c-lsq-gov-query-args"
+raises = ["AssertionError"]
+note = "query-proposals-all/1: cardano-cli's GetProposals (2, 31) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-ratify-state/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-ratify-state/1: the server fails closed (UnsupportedQuery) on GetRatifyState, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-future-pparams/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-future-pparams/1: the server fails closed (UnsupportedQuery) on GetFuturePParams, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-ledger-peer-snapshot/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-ledger-peer-snapshot/1: the server fails closed (UnsupportedQuery) on GetLedgerPeerSnapshot, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-leadership-schedule-current/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-leadership-schedule-current/1: the server fails closed (UnsupportedQuery) on GetCurrentPParams, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-kes-period-info/1]"
+finding = "N2C-16"
+owner_branch = "m7.8.13-lsq-shelley-results"
+raises = ["AssertionError"]
+note = "query-kes-period-info/1: the server fails closed (UnsupportedQuery) on GetGenesisConfig, a Conway era query m7.8.13 answers"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_vectors.py::test_running_listener_query_tip"
+finding = "N2C-16"
+owner_branch = "m7.8.12-lsq-server-forker"
+raises = ["AssertionError"]
+note = "run_n2c_server still serves the pre-M7 LocalStateQuery body: it fails on cardano-cli's first message, MsgAcquire VolatileTip [8] ('Unknown local state-query message ID: 8'), and closes the connection with no reply; the wiring of the m7.8.12b server into the listener (VNODE-546) fixes that, and the session's GetGenesisConfig needs m7.8.13's era results"
 
 # m7.0.9 tx differential, N2C sink (VNODE-552): vibe's LocalTxSubmission server
 # against a live 11.2.4 node's answers (accept, MsgRejectTx bytes, or a closed

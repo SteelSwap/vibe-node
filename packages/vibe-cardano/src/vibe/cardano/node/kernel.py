@@ -192,7 +192,7 @@ class NodeKernel:
         """True after initial immutable DB replay finishes."""
 
         self._snapshots_rotated_since_bootstrap: int = 0
-        """Count of rotations since bootstrap (gates is_forge_ready)."""
+        """Count of rotations since bootstrap."""
 
         self._compact_counter: int = 0
         """Throttle LedgerDB.compact() — every 21,600 blocks on live path."""
@@ -206,20 +206,6 @@ class NodeKernel:
     # ------------------------------------------------------------------
     # Properties
     # ------------------------------------------------------------------
-
-    @property
-    def is_forge_ready(self) -> bool:
-        """True when replay is done AND 2+ snapshot rotations have fired.
-
-        On a fresh Mithril bootstrap, forge is gated off for ~2 epochs.
-        Once both conditions are met, the property remains True (monotonic)
-        until an epoch-boundary rollback resets the rotation counter.
-
-        Returns:
-            ``True`` iff ``_replay_complete`` and
-            ``_snapshots_rotated_since_bootstrap >= 2``.
-        """
-        return self._replay_complete and self._snapshots_rotated_since_bootstrap >= 2
 
     @property
     def epoch_nonce(self) -> EpochNonce:

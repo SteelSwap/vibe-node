@@ -1,5 +1,86 @@
 {
 "cases": {
+"babbage/0/ctx": {
+"answer": {
+"data_sha256": "a035446a91899cb383175a068cb2c3120a76010ba418c45886304ebe5df396d5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2658407a8f3a5d2de30459abab36e8a247606ab43bcd3abbf2e11952f80eab35"
+},
+"babbage/0/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0da60ca3d292058c498f97504775e673d1ff359d371d82dd566ab7cb30b51b1e"
+},
+"babbage/0/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "aac3861866a85616b42c67d524a5864e0924ade98c39dfb3c2ccd30f712cf32c"
+},
+"babbage/0/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "74b907094218db50ae77ead07990c9a902c22459df28326e811ffdba773e4fd5"
+},
+"babbage/0/info": {
+"answer": {
+"data_sha256": "eed55361a99eeb5a10a7f55aa5b3e2a5738f6196ac1a9a62810a2509fc1396b3",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "34743af88b5a38424ad8cd92ae0915b2525bfa8670e70fe9e01416f1adcafee3"
+},
+"babbage/0/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d006564bb1899c92cfd025bafebe4c08282d2a11ce9a026528844d58f9c009ca"
+},
+"babbage/0/info-extra-field": {
+"answer": {
+"data_sha256": "a035446a91899cb383175a068cb2c3120a76010ba418c45886304ebe5df396d5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "6bac8697ef77e231dcafeec7d07f702df62ec8014073059b594f3c0e0c876125"
+},
+"babbage/0/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cde6d1919b61df3096ff6e99b082a08d0f3423685c4fda1d4f34701b153d16b8"
+},
+"babbage/0/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "ab5a71f124ba280ff1d7901f29fd3ce49f3863f56825daf991b352082dbdf65b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4841a600e819da4dc7ac53cc2a7fcb675d6c28f7b85177bf44cb3c718ad8eae2"
+},
+"babbage/0/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "88fe793a4f233c7d65c935b5376df771f38d4ce9e67b034e4a85d1edf79c1975"
+},
+"babbage/0/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6af9a7595230fcfae0c7d4e2b72841361dfb25391d7d66a8e6b7e176e933e797"
+},
 "babbage/1/ctx": {
 "answer": {
 "data_sha256": "e3393107b4f834ba5d1112509f7acf8ea5c03a66fa534b4dd952f8631e2e683a",
@@ -80,6 +161,411 @@
 "parsed": false
 },
 "request_sha256": "25afa57dc3da0cc2b13d4d48de9847aea73a407cbdad3db05e5d93fbe3f86de1"
+},
+"babbage/10/ctx": {
+"answer": {
+"data_sha256": "74d4cefe6685a616272a429219bd85fa2c84301b72f34e9c4fe5ef191ec7d708",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a29d7278fbc3bd2bbf555a2ddfa92111b7e44e1f07c67e6df49daca045d76dae"
+},
+"babbage/10/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "97d1ad52244d179b2fd6046d285b1a055492e5febfcb25db2ecfa4007994bd92"
+},
+"babbage/10/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c8ebe42a5aac039a0cbcfc29bf3a2045c3c937c7da54adda4a1da116abe93bac"
+},
+"babbage/10/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b79fb71bf64740ff720c744b03daf84e4360ec8a2c6c6a9cd77d6d00ee915090"
+},
+"babbage/10/info": {
+"answer": {
+"data_sha256": "8865d237286e8aec5d432affe9cfe311445e278ac13c24c54ecae24ea6f3a49d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a0f8642a442302de5b09e980c460f3e50efcbfc0aabdfd82147ae2ba8a89aa88"
+},
+"babbage/10/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b0026ab0dda2183a6ec38ae1128bcf87624f790481ea720f6824ce95113e9648"
+},
+"babbage/10/info-extra-field": {
+"answer": {
+"data_sha256": "74d4cefe6685a616272a429219bd85fa2c84301b72f34e9c4fe5ef191ec7d708",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "71857866856503fe7a3a8525d85e7cf2ad16ae5b540fb64664ef0dc5ba0cf138"
+},
+"babbage/10/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "de176d3b5e09521b4f7355ed5f0e948c956f0e883f318f02c37468ee5898ad2a"
+},
+"babbage/10/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "5dd019d402deb9fa49e2ec96835f24d3feedff5db3174af76df110fba6b1c259",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "71c9b73f48be3f41a733d5036a88845d606bfbb3c8cc27438fd5aafe1a4ddf21"
+},
+"babbage/10/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a5c6b6e6c16ac666d1d1e06077b58e830ea22647f0007eaf158ce0e999acd5d7"
+},
+"babbage/10/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9f617ed07d8cbc0bb852e2e504ce0976bd2a0c72e1ad7b8145877e24962f7a74"
+},
+"babbage/11/ctx": {
+"answer": {
+"data_sha256": "5b6493272233735b1bf94dbbaf3cc29018beb728c8513f584e35b6ef30c9f825",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "94ab0ac1db5dc37f72e077deea55a370cabc2fa34032a90842c4d25728ec7b45"
+},
+"babbage/11/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c70aa19024e62b17adefe57a2bc10d87828df6d4ef4f259ddb191061b501d62e"
+},
+"babbage/11/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4918e2df8f176bdb12a5f07ac81daeecf69841a70613c4cf255656b170b64186"
+},
+"babbage/11/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8f914b5d7742e65eb4ada1e69636307c542d174d40b41c85e2e05522d60bf3bb"
+},
+"babbage/11/info": {
+"answer": {
+"data_sha256": "dacd2c94b2ee6fda5ac79c91fbcf1413fab468b41bfe6c8f2ee9427e7140255b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "dc0c9fcba181b87edd2ee760872fea5afc2b9d12d0c7823017ef61de7fa8976b"
+},
+"babbage/11/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e2546aa054ddf3bdf20e476dd6b1459c81a02fc770e3c949562cb9f66a9f0aa1"
+},
+"babbage/11/info-extra-field": {
+"answer": {
+"data_sha256": "5b6493272233735b1bf94dbbaf3cc29018beb728c8513f584e35b6ef30c9f825",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5271b9d23bc583148c0b58a56ab4f7f7d1002eadb0f0f2235f81569999a80b82"
+},
+"babbage/11/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9c6c6f90e2359e85c1720cfa266600e285665c3a44083ca9628b26d74ca29011"
+},
+"babbage/11/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "06bca61a70500b0ce4456893fa07db21e2af6233da52f06291fc6c8f309e52fe",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7cc6d8341a4ee9622ccac2042c9055b572f9cf7b0a06db707d1bf693f6a2dad8"
+},
+"babbage/11/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "65d75efa1b0e89cf13508a505ebf1308c438b3652ba7313f5536a78edbb0d4cf"
+},
+"babbage/11/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d1ca8ea567f9dcaa2f2fd4a06aa65c33e7c008550b9444c919405354b66dbf93"
+},
+"babbage/12/ctx": {
+"answer": {
+"data_sha256": "792d23130b2fb9d1c7ae0bd6c0f05e3c363f651d95c8d3f02f6386a4fb60b6a3",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1081ea53c277037645e16ffe2e27de2cb0d667b8be1832d7c0e79973dde0ea2c"
+},
+"babbage/12/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9a45b0181f133ccef7f586c92a18904e52fc6ff486ee62b7f72302bccb0793ae"
+},
+"babbage/12/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9cdbc431c79bd0667199d67c2a88a93fa1c73c58c51c3f47f480df593912eb69"
+},
+"babbage/12/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5779d0d36a91d6279e2104fee97096ef2ec941ecfc717f1a63b02e59ec063d60"
+},
+"babbage/12/info": {
+"answer": {
+"data_sha256": "9e8257b3eb5d3f0164367485e7b3c09559f1d16ded47b4721d8bffc157ee6592",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "bbc45201437f19148b5b43c8648e1e8fd5b535c61726c9dacebb03dd8e492f48"
+},
+"babbage/12/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "289289fa56d8c23d3f4df5cea0b72983c2b2a77218366df0ba086fb9c167315c"
+},
+"babbage/12/info-extra-field": {
+"answer": {
+"data_sha256": "792d23130b2fb9d1c7ae0bd6c0f05e3c363f651d95c8d3f02f6386a4fb60b6a3",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8f553980286601f4edee1ede7ee46680cccdd66e67e6d8ec86ee84ba45219873"
+},
+"babbage/12/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f585441ad746779efae95a2ac04d725ba0153cbca99a56e890e3f2833e4a0866"
+},
+"babbage/12/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "f0971279e5ade2cbd7ea0ef1b6fda0c78ec0bb783ccdafa23c911966cc1d97c2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "27b3f2000e99610951ebabc0a583f8ef46dd87a0af9c65209d206d13e04854b8"
+},
+"babbage/12/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1a74d928d603cc0a834d124dc1e268933871b6a8bd3053d6b042e3e29329abe0"
+},
+"babbage/12/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cbffac1c205d4eb32f75929163d88d610b73d2f3fb95282f507133b80a311ada"
+},
+"babbage/13/ctx": {
+"answer": {
+"data_sha256": "1bf543d6149883a0066f66f323b982dc99a4d001e964efaab5a3c96cefdf47ce",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5a95efeb024077396f4fe9d9931bc1bf3da183764c007c4d8010a8f9548a1864"
+},
+"babbage/13/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "033b3993517476b4564b70841078e70b87101b174b86945b9cd51332da8f9e1a"
+},
+"babbage/13/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5b97d6be943ae2841f2d4a13dfbd0dcf586ffb9b5868748f104b56fb3efb9f5e"
+},
+"babbage/13/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ca7476e27f5608748968f9e79afc434b3a02b0120fb35e1ee0c9e7e3da32d6c5"
+},
+"babbage/13/info": {
+"answer": {
+"data_sha256": "d3ac13247cc82f736e4dca9f0a3684db2c9886ffcd6ac79198a24f603e652269",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "87d7f4036abdf3645d11c78888ab13b93f71b12d50aaab2251c5299d868be002"
+},
+"babbage/13/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3d65103dbce5a562e537d78879208668951091f9ea74554ec7c9887c3ee5ff4d"
+},
+"babbage/13/info-extra-field": {
+"answer": {
+"data_sha256": "1bf543d6149883a0066f66f323b982dc99a4d001e964efaab5a3c96cefdf47ce",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0e7ed6485dd3111c1cb7c27a4c63d99f660a374b7479e88fae4b4aada7f47dbd"
+},
+"babbage/13/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6e02145ee28ee778baa1c8eb73e2549bd16a05ae2af80f02c4fd63a84bbb42e4"
+},
+"babbage/13/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "28fd4b0f9e8a1b17ea3bdad5c8ca4799fe7e38e015cdd17990fb978426aa6ca6",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ae92ff25dfc7439f51c47a4c6b550491f7ae4de060491fceb0421e16831f406b"
+},
+"babbage/13/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "34e5326aff1507b03d13722d22395fdcbff6073aee1dac9e62352f9caeb75957"
+},
+"babbage/13/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1f0e90803a6a1bd5ce4d7a17c3b2d12478d9987e54ba2fb3f40fe8c023fabd27"
+},
+"babbage/14/ctx": {
+"answer": {
+"data_sha256": "c6bace4408b4385da978cbc0e36b0bf61cc6f3b34b2a6d893f040110541dcc72",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "41b6dc0bdce48e60c719afa60dc2d220eb38c4b8cf8645011991ee92a86b2459"
+},
+"babbage/14/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cb1c017d1f79cb9e6481defa67c824ae8e83ad57583758ded8affbeaec267964"
+},
+"babbage/14/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e0a04d175dacef7c767749121a2ce9e64e731a0002addf9789c9497d1d363c0c"
+},
+"babbage/14/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0d8719d423ef64dd0bf7f3ec9715aa550c33545c052f0dbff8dd14c3d28723ce"
+},
+"babbage/14/info": {
+"answer": {
+"data_sha256": "919a7660c15fbafb9bb91537a0eca33239bfa99ef9d94956f4d4209c7a4162bf",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "02f97becd54b49834948d6a1446f014ddf9ad12c96a56953da0015b4a715311d"
+},
+"babbage/14/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c11c4d5dc5966bd5a041bfce1d1a6ea9c2687a9c4b9ef3ec6886f84a45851ec2"
+},
+"babbage/14/info-extra-field": {
+"answer": {
+"data_sha256": "c6bace4408b4385da978cbc0e36b0bf61cc6f3b34b2a6d893f040110541dcc72",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "99f2df5b132a93213ac5d1680aa5749c7dfbd9d2b101ffd94028b8642a6dcc19"
+},
+"babbage/14/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "fff1be77c27db4f6ff5b5ec923bdd8ae52934bdfb191d8eecb7e205cc22630d3"
+},
+"babbage/14/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "4df8d3c0dbde3c0131eae92f11ebd89b9f387723cdc9a54386d6f002afd1ef3c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "dee922fc09c8dc28c0d0cd0fab8f2719b78046a6db5114a2985ffaaf3c91ca48"
+},
+"babbage/14/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "50ce8c4c72d6936a5bd09ddcbbbb65664546cec3f9682a1aa92538f07ff6658c"
+},
+"babbage/14/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a64e19d74e874a4777a1493ac7a290cba778eb7ded1d2078eca63371ef03524f"
 },
 "babbage/15/ctx": {
 "answer": {
@@ -162,6 +648,1302 @@
 },
 "request_sha256": "d20d12a6869366b71b2e38afecd7f9bb9504b8a65aad5473e0efa48c57575115"
 },
+"babbage/16/ctx": {
+"answer": {
+"data_sha256": "0c3d7b4a29f46c5394bdbc58cc3853af6b7ffb7f97f9b880f684bffacb3e23d3",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f9015f361b13305c96d14d9ee760eda7d8e4ea2f1be593e4c42ceb3a3cd89ed5"
+},
+"babbage/16/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ad926e54b40ff1537a4a3c2d582825a06f6d33aaefd4017c5c64238616fc6ec2"
+},
+"babbage/16/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "af51a67227df7a7cb3b0ac707f5fc35d78d8a10fe3833fe75fd01b6c130c3474"
+},
+"babbage/16/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "77a7cd10e09e38990613d34dd6e2d16a983487cb7f1d192874e80f6a6bdcd8d2"
+},
+"babbage/16/info": {
+"answer": {
+"data_sha256": "8692b7b1dc37bddf1793323a78f11f410b4b83daa2b7cd06be789785dc30186e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0b0570ab548651ad58a882c48a1dd16b557826de067e8b3237b07fd7dc284c25"
+},
+"babbage/16/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8089971e960319833d4b0e11e0dedbb62f02387da16a73cfbe73f8112a8323b6"
+},
+"babbage/16/info-extra-field": {
+"answer": {
+"data_sha256": "0c3d7b4a29f46c5394bdbc58cc3853af6b7ffb7f97f9b880f684bffacb3e23d3",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ec0c992829c92446f492f6f23fea180cdb83d9b34484a42e44d9ee382a821e06"
+},
+"babbage/16/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "13b23dece2c40a0836f86b360eb3d9f453de9fc17c104f59ba568b02318966aa"
+},
+"babbage/16/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "dd453054445523565a228a6b396c4c7fb60979007bf85737b043961edb5577fc",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0fa1d75f07dd447b09090a802152fb2bc47319751cf876de20569b8e61a39721"
+},
+"babbage/16/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "542d0d076082ab809bc56c97aa8703db991ed38468fd1c2a04658c7cf2c2657c"
+},
+"babbage/16/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "19e9a4ef957fd9309bf9cc7deaa63a79bb97b6b04cd279cd1dcf0c0c4fea0750"
+},
+"babbage/17/ctx": {
+"answer": {
+"data_sha256": "a67a1b2b0fbe669b8ae0dcbc85c2041ed07d27b23476222cd8016bd4e78c85be",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "330a82484c04d9f7160436338adcfdd6f5d4cf9ea9bddb7f94bf1d0a411663a7"
+},
+"babbage/17/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ee5d526d07ed3adf7e20d1e8c8b03d123d7a4be6a7c53ce33e164bd623c14a3d"
+},
+"babbage/17/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "509b3cb0d4a385eb70bccb39d3f9fa0b7e88e1f2285ac36a84e972c0ea28ecfe"
+},
+"babbage/17/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3cb4ef5b022f6cd3f4f7e66e8758c044c5841eec025ccbbc6d0aef40c38026d6"
+},
+"babbage/17/info": {
+"answer": {
+"data_sha256": "3a7efa8234f2259d236ae57e41492a4fd7dc201bf26c662882bb38af77bacc5f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ff983236035b0e8d248adaf23871c8d06928507b15d770696e860db95e0be41a"
+},
+"babbage/17/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e075f35999db39203a65c04df1d1292930c83431f24b689271988ac6dc5627c8"
+},
+"babbage/17/info-extra-field": {
+"answer": {
+"data_sha256": "a67a1b2b0fbe669b8ae0dcbc85c2041ed07d27b23476222cd8016bd4e78c85be",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "db221dd43faab141c6980a797bd9fb393213acddec6c38c0c85452794cc84551"
+},
+"babbage/17/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "94298337bab4671d3602cd56d7b04c90aa814dc93d3ca0e36b2c39b5824ff54d"
+},
+"babbage/17/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "c8163b07d4b73a7c55c81191aa399adb5cc9911ca2e73264dd5e500b89a7d690",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0bea657c43a89d37d29ffb764779fe226c2c876527481c6abdae03a22e0eccc7"
+},
+"babbage/17/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2cdc8778b413a40872a7919a7fae732b3584926c576d97bd95642d4ad3420baa"
+},
+"babbage/17/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "53c5dc07bd6be91b61a417d33ebc81b4b688bbaa8fae3e7a67219a07c30ad444"
+},
+"babbage/18/ctx": {
+"answer": {
+"data_sha256": "1da4a2a01ddddfde569a1bcd6b0f32bbb19642e0a7c8644cbcdef98c4b46b195",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "213349186a26cbc26e40cea738601965ce017db4d230303fadf40f5c133e9cc9"
+},
+"babbage/18/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0b1e71e8d42ff7db48265092f4a59d1bb2191fd360e6fdeb0c74966afd5d8ab7"
+},
+"babbage/18/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "217ab26fb7d71dd69efc708ef2c8f24526d113555983c55b5555b08f17b2d834"
+},
+"babbage/18/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "644c23df758bdf3bcf7e79e3ab6e71ada23d8c3f5e84e57dcdfec3875e2e4178"
+},
+"babbage/18/info": {
+"answer": {
+"data_sha256": "7bc6982576eef295521044065db1bec155d9f714cc0d75e4ba6d1439e395664f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "970cc3e54ce6bff59c2ff37040466051e909506f055cb996a9fe7fe972445ff4"
+},
+"babbage/18/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a9abcb18b9c8399d167ee809ccdf2c55fe9f078f09476c7708661b627c851a27"
+},
+"babbage/18/info-extra-field": {
+"answer": {
+"data_sha256": "1da4a2a01ddddfde569a1bcd6b0f32bbb19642e0a7c8644cbcdef98c4b46b195",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "120b2c535971ff47784322adca892037bd748d63e2d6bcda953bccd4a6dcadfb"
+},
+"babbage/18/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6d432a9f8355bd022a5b7eed8c3b080ca2357e64f8e90e674e44acd460156261"
+},
+"babbage/18/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "b54587eabf80b5a25f1bc7140dacebb230f951d918591244534b2752200986ea",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "87f8d805bc6a82bbfd5d024b78153b9fa1fade2aa09792cbfcffcbb70efe4eab"
+},
+"babbage/18/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "292772cf1183f1782ba9c13b97274c16562703d41aa93c9a4d249f584c5f521b"
+},
+"babbage/18/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a3546e10accc05c9534d6d4bbfb42fe5f5c739535c0b819caafca05a500f6883"
+},
+"babbage/19/ctx": {
+"answer": {
+"data_sha256": "e38b67f6342c4e20109fd4003b5c7e1899f8dd9b755863c47d93ba10496704db",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a5911140633a8dbcea8e568bb3d04968ace100298b79a7bd1916747d175354cd"
+},
+"babbage/19/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9ea324fd1e963804677738a91704a7aeebb26243c42078e5bf86a03de1233f51"
+},
+"babbage/19/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0f347e77ead263909fba1048be2636e47352ad3bbc183ab5911fc61cbfb66fbf"
+},
+"babbage/19/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1cb4b4a82727ada495aa4bb6506b688313e67f26798323f61fdb36ecb5f7f4cb"
+},
+"babbage/19/info": {
+"answer": {
+"data_sha256": "bd7d700f1be4d112e0ac833aac04b71d85f3b4cef41bacbb38e53c8b6d1c7ed8",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "16fcf6d6eb9d1aed5f8536cf19cf458ece8f87f4c791fa424b1ec6297a26269b"
+},
+"babbage/19/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "71f0ad17b258021d1fd8569dd0b3e74e01f3faf5c4d2542ac6a0531a92db08ce"
+},
+"babbage/19/info-extra-field": {
+"answer": {
+"data_sha256": "e38b67f6342c4e20109fd4003b5c7e1899f8dd9b755863c47d93ba10496704db",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4aec8cd03e414de0f7353c65ee4a924df04edc44c312fcc7f3f8e610627869d4"
+},
+"babbage/19/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a3eaf8721cb9b77e3889284ae23ba9d7e4913735339ca82a272a9d036489b666"
+},
+"babbage/19/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "6780689849a8354c5aff1060dea275b558302200539ee6cbd4badcdd83793bd6",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "df7ac67d0c64a806c003580cfaf6ea36bd69c09a967564d891f7198fcaed89cb"
+},
+"babbage/19/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a8e90de93cf3f7ac97e9211f9b86e9ec4929fa102abc9e67410f331e7a17f030"
+},
+"babbage/19/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "01661a2b0c5272ae0c08f14bdc18e76e2677f96831c8d6849a6df5faa7daca47"
+},
+"babbage/2/ctx": {
+"answer": {
+"data_sha256": "d56d232f59077278d045bfac79e2213e1c1566fbb303d5b4700ee4ded16c3a6d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b89b7f5582e151d338269081e27f7e2933a084b19af913ff0004cfada0644268"
+},
+"babbage/2/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a61b6ad0bf58569f9c415b5f9b63a1b5f4bcdb9f8d16be4e4ed3432648aa565d"
+},
+"babbage/2/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "fc085d94f1de1d8bd6da1d655732662acfa95c76488d7158ff33d8c184e5cbf6"
+},
+"babbage/2/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0e1e4f0015f07a6be83fc7cf9a764c291e712d97bca8b7c04ad6470e013fc907"
+},
+"babbage/2/info": {
+"answer": {
+"data_sha256": "6ce0410e0746f4dd3c280da34519df26e18888d1e3753c57cb36f14580a6f182",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d4fe44007b6c957873e0ff95d26a340f668052d4fd1912753540f854b5c3c686"
+},
+"babbage/2/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6de2029bb2aee5435d20ad9a4740b12378f0b43888c892374843de8ca12fe14f"
+},
+"babbage/2/info-extra-field": {
+"answer": {
+"data_sha256": "d56d232f59077278d045bfac79e2213e1c1566fbb303d5b4700ee4ded16c3a6d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d4415e0deef795d08cb41f6198550497af74b8e72abc302397f995abb4468abf"
+},
+"babbage/2/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "81dddc378b5f7805468234a9ce447c442eb128c90a6788dc37228eab213128d2"
+},
+"babbage/2/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "13f8f281f0cae328ab913e3132e04b61a3780330e84e7779478f8c70d292ff84",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3e926c2af5e05658afcfe80278884ce02680bef41fcd848a2c1ae1210050cc78"
+},
+"babbage/2/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d0a557ad21c8175d1cd6495b7a7b0fcd360788563584d8e6333e5e5dc1a0af51"
+},
+"babbage/2/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3e0e47ac2cb2c8be4a5e556aca540cb4e5173a6d5f03773839fa98866a6fa677"
+},
+"babbage/20/ctx": {
+"answer": {
+"data_sha256": "52a2609bc7b45aeb71ea965859265d2299fe222a54f30eff2b69f9320b4440a4",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0b7a01881e2ac06b087d24f8ac741a56116b83ac830c0c6f2874254c11f18ffc"
+},
+"babbage/20/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "dca4ee960ad535629c4c2bb85137dec6ec65d234e6953c358ea680fb53ae76f2"
+},
+"babbage/20/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "17a590c26ba569c0afc9ae5fa4f294fc63d21cf93d006d2edf9485a376abe7e2"
+},
+"babbage/20/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e895dea994f6ac81f35f6008f161073201bc5eb6616507294f9d4e4e0e2befa4"
+},
+"babbage/20/info": {
+"answer": {
+"data_sha256": "44eac1bd6fba72b8aea7dc917a5f04b34128b33d55d284ea5dcf2aba0b5206a0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a15d95227ea09ddc3183fee7f9a834ccc004e7512210d281ccb15b29344830be"
+},
+"babbage/20/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ddcdd0231b4d7fdfd9e83edcdac46e6aec8ae8b251b9a8c7dda3ee806c4d8ccf"
+},
+"babbage/20/info-extra-field": {
+"answer": {
+"data_sha256": "52a2609bc7b45aeb71ea965859265d2299fe222a54f30eff2b69f9320b4440a4",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "88ddae8e27479d78e9ab8524e84bdc8713a011612554a2d831c477122580439c"
+},
+"babbage/20/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "15cdd685d324f0171d898e662ddf53c53740527ffc0f705c64cb6169cf3580b8"
+},
+"babbage/20/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "ed4cd1e484f71c570e59b1b6ab4ea397fcdd95f84959f89e02a9e4dd1bf185ae",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "52dd1d4ee0a0dec21a752f07c3880cd0ce4627e517bbd7d5350d99f96495ef7e"
+},
+"babbage/20/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "eb96ed93017368b5a58eb753078b4a31483b4af7b5ba19fcab481f4b353f8b03"
+},
+"babbage/20/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b733e403394df02d9346690c359669ba58f2c85fec297cedd101d8c922fbac0a"
+},
+"babbage/21/ctx": {
+"answer": {
+"data_sha256": "f357516df0c5fb86c095b9fe1190d72bc936a255434918e62f8d61c2e9c486f5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "55ac0281c311e5cdd1856a5332dccaf6c3b9224a85e27d5b7468dc5976d152d9"
+},
+"babbage/21/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6bac392203d8ae63498d07d9da28b7504f298992fe1bc8dd0c62f06ed4b66b0e"
+},
+"babbage/21/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "614da76c5de507d90f0ec46376951b8f33ab48b8561ea423e71ee386087a1f5c"
+},
+"babbage/21/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7c62ea3a719503bf2f05f192999b50c8c670e40b0b5efdf53cad26b9487d0e3f"
+},
+"babbage/21/info": {
+"answer": {
+"data_sha256": "21492404eb64ab16a46afbcfbf7e3810981cff423b128d39f501d95a83252f52",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "22a7e034ef26585e742b9a45c470762780163987fba4a06a2f0ba0ab225f36a8"
+},
+"babbage/21/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ff820a15a4591f42c278c91f4b0054c1b8f27070c90cc6c2095fa1582e8d532c"
+},
+"babbage/21/info-extra-field": {
+"answer": {
+"data_sha256": "f357516df0c5fb86c095b9fe1190d72bc936a255434918e62f8d61c2e9c486f5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1709159a7008ad8b49dc04cb7832293269eb95918c43d91f38e3df7e387c51cf"
+},
+"babbage/21/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9dfc7b8c979f64c3055082a2a4a043931c2490640817f07a1211dc93b8fe1162"
+},
+"babbage/21/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "aa99618e2ef7f6a892bc2345942b650be508944b58c1d52694c81c8937c9c6ee",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "86e4465b93ec8d9a32b5240b562b855f5322ef18de6b18b4b7b4baa2c625621b"
+},
+"babbage/21/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "adfacbc1e476f0af04cd2e36be1f652b1fb053de94467f517b95f54e75fa9134"
+},
+"babbage/21/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f4e068ec49e9ca1459ecf050a84c90a6706bab6d6aed3f12212dd023a6a7a36a"
+},
+"babbage/22/ctx": {
+"answer": {
+"data_sha256": "a760c31279c3eb1f85d9c888c739b94467a474dfd8a8c228e891df1b8ccc02e5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "91d8d5814e5c87b766a9095d05f1f8e74f7d9628ce214249042c3e7c41318da4"
+},
+"babbage/22/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cc9e349b933989eb4f08f699dbc7f3c7dadb49f97c6f20cabc434fd1b68ad80d"
+},
+"babbage/22/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e52b20ec55c300f671ce6b76e25768b16e9a8bddecada9ec1b3a347953bdde83"
+},
+"babbage/22/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4a7a75f15dae0db96a396d927c9465aeff8888febf9821646e3934892803116c"
+},
+"babbage/22/info": {
+"answer": {
+"data_sha256": "f8f2bab4321392480109a89133cc13078c704c7109b8a14489cc085dac069b53",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "bb6f3c6c408daa6e9131a8a6cda84c562d2d0cc166db05d55a5932e1a090ef30"
+},
+"babbage/22/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f60de752497d0b7fea3b1808b8a92b434085631d1e645c034ce1ae236eff4ada"
+},
+"babbage/22/info-extra-field": {
+"answer": {
+"data_sha256": "a760c31279c3eb1f85d9c888c739b94467a474dfd8a8c228e891df1b8ccc02e5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "20d68eeee9f532f4f087671464d54cbeb0503ce71fcbd6f70771a23867ff98e2"
+},
+"babbage/22/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "aedb3657c8a81ef740eca084e78f4523827f8f3753a17ed6869ed7587d36dcc6"
+},
+"babbage/22/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "f24239c237638d81efa5c5df3364d1ffc186bed171d2e418a2c72733900b28e9",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0efd164089e93c4f42e4340a127a70c5052b4544d38b072b421053629c1ab34e"
+},
+"babbage/22/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2ca92c78f9558d7ec39c21cc7de706eda11e4791d8caa78fbbf6a9ec2b874cd8"
+},
+"babbage/22/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e69e5d46c7d858998b75a12714e6e5b61a29a387892d905d9a80173379d45d3a"
+},
+"babbage/23/ctx": {
+"answer": {
+"data_sha256": "966c0744500471ccd88826b6f527b5f82049249dbbb6e6e070127d5f8994e55f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1b43ea68a7157ec0f519977b571ffd0583a936b6d45369d97f2a09c0b682f718"
+},
+"babbage/23/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "84df783935f708171e378e50d08d4d342f4be2b5d790fe69088f9f2a4b1c8caf"
+},
+"babbage/23/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "fef84c4ee7a5b6a201d87857a416f2a22aa0f1b5cc57336f707ddd159d7d6269"
+},
+"babbage/23/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ebfa93b75446eaae81a23330de66f52716bb43d315cb988f544dcdd463b0cbb0"
+},
+"babbage/23/info": {
+"answer": {
+"data_sha256": "87e8986cbe401671caac9881afc1c088dd7042e94ea70db263c36e9885617bd8",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8878635c123a32c9a8378a71aee457400f59d35e84a8135d47e1ed5076268478"
+},
+"babbage/23/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cbc159c15ac3c210b974d107b8b82731541a97003c7609ff6a6904a3eaf32110"
+},
+"babbage/23/info-extra-field": {
+"answer": {
+"data_sha256": "966c0744500471ccd88826b6f527b5f82049249dbbb6e6e070127d5f8994e55f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3aa1e1e90cc036812eeb37a6f2fa66ea053172b32bc23144926b36dcab2513d5"
+},
+"babbage/23/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6cc766355daeb8db72613f5c69b67ae431af476f8a9a0fc0558bfcced7f7db9e"
+},
+"babbage/23/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "fbb0a452ef3c3c9903f62851c68b77b4512574499d94c916e9fdc6be9d0588ba",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d6c1d18d850a8dc9a4ec68900839352a5d8c52052b45c902aff762ba1657ab5a"
+},
+"babbage/23/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3bc161c44915526c59efbee9e7a2b3613cfc3b4fc0a486aa127fa814db98f03a"
+},
+"babbage/23/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "358613b196561bb4a9e988f902802dfd8e1fcba9eeb0c014a62858a8375d7968"
+},
+"babbage/24/ctx": {
+"answer": {
+"data_sha256": "15b593b3789d16493fe406e4de2ae9686d93a68f81aa3c344dda4de3f984a56b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f2198d98bec7c958bd3e41bfb83a16b32d62036380b64fbbbcf2ec58bc263526"
+},
+"babbage/24/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a8b929440166a3e707871039b8f8158aaad679170ec20aeb2e70b8f491c468c7"
+},
+"babbage/24/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6dfc8e857eac766e334692873feabc41466eebde1f402cb0a85344dd5269ea13"
+},
+"babbage/24/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2a4a11b4f87ccc872dd08bb7d0d225bad04f8720337184050db176ea0ab4a5e5"
+},
+"babbage/24/info": {
+"answer": {
+"data_sha256": "ae04a23b0028ac457c61641b2c7447b47c23caf8a5e6260be0593184f60c4178",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5aa71da65abb80bd3e40db4f2fbc016af8398229e00e0280b70dd0891ab7becf"
+},
+"babbage/24/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a3617d9cc963d983b7fcf5246657e9e0d314c18701e23afa954262aaa48f96b7"
+},
+"babbage/24/info-extra-field": {
+"answer": {
+"data_sha256": "15b593b3789d16493fe406e4de2ae9686d93a68f81aa3c344dda4de3f984a56b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "520f3e47effbf7de96fcb84e08b0bdd1266ed5ea09af9446c06919548e1a9de7"
+},
+"babbage/24/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b380d1b4838898fe0ee3a7041653f499e953516a4ac145c05872e061000571d7"
+},
+"babbage/24/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "86f1247e69bb23a5e9a1dd91f4203fc8addde5cb478bc9a9d7f1568e34a53bdf",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "629c47051cdf198bac4e370cda17e4e474eef447ecca25167ff53583d730fac6"
+},
+"babbage/24/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3669603fa92a51ccb14112001ea883f7c9af1ec3e2f522f29b95f5622b5e92fe"
+},
+"babbage/24/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "45e90903043ac724bb30bd84d9676f339a868b45de245ec88429e022d341a7d3"
+},
+"babbage/25/ctx": {
+"answer": {
+"data_sha256": "abdb49ffcd83fb4407627259bd65f35025e9a7a2d087914376f4fb1c5e402ec0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "04b8a747e93672ffdd981ae8323b3e83f2eea400a30c1e426f517f086d02bf1f"
+},
+"babbage/25/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5dd3a7d3a861bf846e717530b2162a6d522f9a679a97f2b93948a280a24f81e0"
+},
+"babbage/25/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f8e06f7cd5a7c4782a8a820735bed5cc3c4543387dfd9dfac3abe0400201524d"
+},
+"babbage/25/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "42a285177d2e25032c4ad78c8e1dbc45ad27b0a74eea9736b34a2b3adf76f799"
+},
+"babbage/25/info": {
+"answer": {
+"data_sha256": "defbf5b10e4cc91d0b53501dd82638cb4a4fbd608eed0ed0324841b797ad256f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "fd1d021d39b0f2c74d2d0e367229eb1b9d581d507979990bfab2bdbee1fb4b46"
+},
+"babbage/25/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "dde2822c1c96c6b67fb709e47cbcbca36183765ee15e454a91c25291da710238"
+},
+"babbage/25/info-extra-field": {
+"answer": {
+"data_sha256": "abdb49ffcd83fb4407627259bd65f35025e9a7a2d087914376f4fb1c5e402ec0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3e6186365ce9050d5151876cbaf558bd01028e676993130016c1115a86a69c2b"
+},
+"babbage/25/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "29680e0096aac85bae4414ca32e9771fac6776d86bc2b97a84f6916fc2305865"
+},
+"babbage/25/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "c7b56c957f07007a3735c40f9a8bd55cc1374a7a83a56b7fc9c50db686df5f9c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7b031054a21e14048a3fae53be291a06aed29d1597ccb3948a35aef48f4d7d54"
+},
+"babbage/25/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "50fbc40ee30286b6b362820fd8f0b2b7430615ad868f9d3c207530af06aa1623"
+},
+"babbage/25/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d96615b1ed320ac3b833c1098eaa25571bd4bf4bac7cf8ef5196db9552da503d"
+},
+"babbage/26/ctx": {
+"answer": {
+"data_sha256": "867675446d25d69a8b3206ccf0d104a2905c610d53938be3445e33f2a563dbe7",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "240bc21d3b1cd5b9635ebc17a09dbe50e0f62ff1456066043be1091deefe45d2"
+},
+"babbage/26/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5d58e03d860657b08a338dfed28c50d9af2fe13576d39d4d72e750a53a16a140"
+},
+"babbage/26/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "69dc593132d22b70826e08db18825913b6b0a110d226be45bb72f19c5d0e4c74"
+},
+"babbage/26/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cfa5333956386c1ab2203acfa5ecb64cb409ace83a7a0a9022dd9feded2893c3"
+},
+"babbage/26/info": {
+"answer": {
+"data_sha256": "649436bd1172060107bcb12bf2a7d7b950903d2ca69c72bec72f14141e06664c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "446ea330f46c10179ce8f359876a1e01c507f68cdb414f0de54d3e562c4c7845"
+},
+"babbage/26/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "49a0a06bca669e301bf85560f10254ea9047e3b142853a282220420f9ea504ad"
+},
+"babbage/26/info-extra-field": {
+"answer": {
+"data_sha256": "867675446d25d69a8b3206ccf0d104a2905c610d53938be3445e33f2a563dbe7",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4adc71d35b2c91fca14e722446eced5543065032d7cb5f0ee3e5f1641e710840"
+},
+"babbage/26/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f6419e837b1c68d110767dc6c9bcca1a67301c588edc3699a86e1f2275c20b5c"
+},
+"babbage/26/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "db1ddf34f84df8bfaeb1e588621bcbc8d39b7713dbd44e92bdef635e521814de",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8495fa41b38d10f2485e810b857e351f61e9f320c31efa684811438ca933b0bf"
+},
+"babbage/26/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "083f00e7e08d14221f75a6c2969f62cdaf07d9b7be865594876a37ca13205c2b"
+},
+"babbage/26/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "614aba75153c710ac3693753b2e9935bc7e95b83b4c81f9fb3d82122f0c03ac1"
+},
+"babbage/27/ctx": {
+"answer": {
+"data_sha256": "2ad534223ad9137e23f5ab3ea91488b6baeb30563c18dfcd893484fb8e169394",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "35cab5095a64e2db6d25a7138bfbfde5caa426c9641f419e1de51876fd7a309c"
+},
+"babbage/27/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "df6520e0a6892e9b5df4aaea10ffecf8ceee3cf5be8da0bdd5d86c0505b4cae3"
+},
+"babbage/27/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "57a691af0f527ca70d29d9c6538c237ff6be5db37cc0a429b952c5584700e4ee"
+},
+"babbage/27/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0ef9cf746e840d34cdfd68b46a31b5868c1b4f9c27b4fd344dadf567e755868e"
+},
+"babbage/27/info": {
+"answer": {
+"data_sha256": "93b557cb9eeadbbb2a3006a3f5a48e39a499421a7a080fd4cc666e0cd7ff2262",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7a8001f4e5db02a28283a61b9cedd1a28ae52b2556c7b75af7be65e554d66170"
+},
+"babbage/27/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "bca93547d30e9fbcb5e73dfa74b92b72fef44eb08e4bb994fb413de334335b70"
+},
+"babbage/27/info-extra-field": {
+"answer": {
+"data_sha256": "2ad534223ad9137e23f5ab3ea91488b6baeb30563c18dfcd893484fb8e169394",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9e765bfbb9fa5fbd04b9d50227c9cd204acaeb709917dfa1e883095281a23fd3"
+},
+"babbage/27/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a47b02873cf2d6c89c9817c24c6a2b094ab7a228038fff6656b77cdba768e632"
+},
+"babbage/27/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "47ea60ccb0bc7d5c47303edd1f4c09f87992d255ab5a7b636c5dd4100a0fa69d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b8a6bd322c0e450a76f4a1cd08f9ed081bd1ab0cb27331d398de50b9f666a1a1"
+},
+"babbage/27/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d689ad3f47548a8719f74da9079bf7fc35e85e44e16b39a6b082f7aaf51b5a7e"
+},
+"babbage/27/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "26a395d6c8a059a74bf38fe0417a1378667820dffacc684a519682b2f49cdbea"
+},
+"babbage/28/ctx": {
+"answer": {
+"data_sha256": "8206e05f23f122f9c2a38b0e065a340316211ac84ccd318a898bce2113d7b439",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f9ecd0e814865e41361fd6b0b44a1b3b703e808c92a2071c632750481d9856f3"
+},
+"babbage/28/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d8252e64733531460d44b054dc1ec79b9cf0328554f2e23140c7aaa48a69d809"
+},
+"babbage/28/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "74cbacfc51210d0662ed326f5c2a8393323a67a86d2670e92764e67ea51d2d19"
+},
+"babbage/28/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "fa14521fa24b6d72a1dd41a9d109ab6f4b974a32cb6353a066863b68fc261011"
+},
+"babbage/28/info": {
+"answer": {
+"data_sha256": "9b3d503932b7ad7cdbbb2641365ce590b1c7b305901c045e0b124bffd88147aa",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1da1c6b93e9d622f73c9cff46cba731e6e0b33d5106f1d59ff7e883efd3b7303"
+},
+"babbage/28/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "48a5aa2e9e67b7f4a8da729d749b059d5951c27e719624cee13a15081e5eb925"
+},
+"babbage/28/info-extra-field": {
+"answer": {
+"data_sha256": "8206e05f23f122f9c2a38b0e065a340316211ac84ccd318a898bce2113d7b439",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8bb985350b0c4fcdbd8b0fd56efdd0c84635575861d76bcbcd6929e87e6eca85"
+},
+"babbage/28/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "04a92921348f99b1ff3f8ce71b289996ddf7bfba30ea8235888c61112a504e60"
+},
+"babbage/28/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "d92b65eb149bf2b7e730b224e74f73d0a5d3e94b08415a701209ace2b2c2395c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0dfb094705cc0c9e7108bede2d1cc82d86fe818d7d6fd7cd395c59f45a4bb56f"
+},
+"babbage/28/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cd0655e834a342cb64766d6cd2e1c5b075d7615da6ea175e088ea8f550ba98c9"
+},
+"babbage/28/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "15960d41d78ea56aaf34e26e7a104737df4f2798acd778e059024df7846b6595"
+},
+"babbage/29/ctx": {
+"answer": {
+"data_sha256": "984b5a9cb39b05c6c05a43ed1873cfbe4c98e4cb0e731a7832849c85abe22ceb",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "961ab17f0ee2054bda83fcfd8674189c732d107bfd6fb4f88c8a10a8224942d1"
+},
+"babbage/29/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "12f5ddf1fe182385125ea37c82773a2a39948502e72c28dcc8ee5d36036d0452"
+},
+"babbage/29/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "766c00bf3b280c4d5642d58ddfdd362b7e3db6ed5bd074614b7c2d4c01f67fc6"
+},
+"babbage/29/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6be6cda036bbb6ee233bffe7462d489d5300124a8846bb0e73b3251bba29f147"
+},
+"babbage/29/info": {
+"answer": {
+"data_sha256": "41dd592e0ae0a542669058865fca4d3c77d7d9ac6e388dedad18bafb3c8a2133",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "48a639c6f6028b6314db60721211845ed6f7fe48689ef7cfa48dfa881ad0e9da"
+},
+"babbage/29/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2018048045014370ac242bb2539497e87e5ab4b8a66543d0382d604236304b91"
+},
+"babbage/29/info-extra-field": {
+"answer": {
+"data_sha256": "984b5a9cb39b05c6c05a43ed1873cfbe4c98e4cb0e731a7832849c85abe22ceb",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "681a46d0e28acd8dc981c481152c461bb1c0f17b70ff7a21c88d99c1b5787d87"
+},
+"babbage/29/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "521763ccf956b46b5eaa6892a1e161e15a3fedf9b085ba693688fcbba4492c73"
+},
+"babbage/29/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "2e646a5bed44a0d44cec50b96544ff889bf16a7d8396208a9364fa26a7c82015",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b0befecd89e85b0933ab9d4033263b4bddf5a49bbf5e09030449ca3280c74be1"
+},
+"babbage/29/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3c5ebc0917a0da3964850df077f32278bb4b09f18ce41a3d2da75ff4b8a5d3a6"
+},
+"babbage/29/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3bb150c35046d9f08f6fe739cecb2cc5172843c88db5739cdb57e83e23b932ce"
+},
+"babbage/3/ctx": {
+"answer": {
+"data_sha256": "5a49fc6d27710e40f4223db299ca3a0eebb52b3b4287b9dfb261898ecd6be7d8",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "04544a8b83e2239f1dc38f582acdcec2bb41dca60d449360cbad20f9b34e5f47"
+},
+"babbage/3/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "47b73643671d2238513f319f40eb19dddb8e75cadd56297b8773589715e34ae5"
+},
+"babbage/3/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8c9a96de1bc5ca454feee2964260a9a23a1b29db511f0b62b86b4c433bbcd07d"
+},
+"babbage/3/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cfb9c138f72d302318e57c2e2eb78c5ccc0e165e634fd5124aabef0fadefd206"
+},
+"babbage/3/info": {
+"answer": {
+"data_sha256": "66d6cf94067eabc6298601293ab004fc5d02c43c4db63ec1911a9c9693faea66",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "01d40e379a9d6bf408037ac861c704a7be40f9a406cf9672d7799699b3b1b64a"
+},
+"babbage/3/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "79df72ff3035e5f3805b557e8afda0dba475de8374fa180e11eeeb65d3d10b20"
+},
+"babbage/3/info-extra-field": {
+"answer": {
+"data_sha256": "5a49fc6d27710e40f4223db299ca3a0eebb52b3b4287b9dfb261898ecd6be7d8",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "515efe348510b31491c3995ede11418f3dd4570ba9991a3fee496d78918a3cbe"
+},
+"babbage/3/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2c63f09c36aeda8ea8c678504f5425e1d1689d70349b5fb25ba10ff03b086c78"
+},
+"babbage/3/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "39e66adfb1bfa66241dcf0baa915578abd5065cf119b41cbe38b350283b9b2ce",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e303dbd76b659834e150ebc85cc43c0fb3c0a39e2279cc220a990b798135d540"
+},
+"babbage/3/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "879c3c2b2a5aa34bbbe76562747142fe9074a5b168b63c0a0d9b40e80127a24f"
+},
+"babbage/3/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "24e0b9f1c472addd9b84edb42412cda1d2c8539309c845565753fada955b3b42"
+},
 "babbage/30/ctx": {
 "answer": {
 "data_sha256": "4936c7f64c48fe23ee5f76eebf5fb351299a4395a12a27c87917ffc22085e55f",
@@ -242,6 +2024,1707 @@
 "parsed": false
 },
 "request_sha256": "7c836335c486cd81f88b86fbdd1fcf13f58c47c174341c4fbce9342cd619cd6a"
+},
+"babbage/31/ctx": {
+"answer": {
+"data_sha256": "44ea5398ea36d4d1827644d67db3fd818a355e1c7c1af513cd609934721ec921",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "6c0e0dacf7a70d94a224b1a68286372b26c2e0a4c30ae669d8cd718f93a8ce4a"
+},
+"babbage/31/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "80e85774adb4fb7694c0be6be83d3e64cbf2d84dc18df437535b3c63042dc3ff"
+},
+"babbage/31/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4f4edae36e5d8ea639cc2b74e636409a6135a86a2e5cc4fa9d0d14999df96b9f"
+},
+"babbage/31/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "56ff8d34c827e116897c83e3131739653b905725c08c02ae1b7f21f9cfda4940"
+},
+"babbage/31/info": {
+"answer": {
+"data_sha256": "a3af120d9766fb7e5a77a1bfc1d0f2a14e04873dd063bd6eefa50ae45d5ec580",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b7038cdcf1ac511c11a515d7b0f88a8fa121af7143d35a2943a073190af884bc"
+},
+"babbage/31/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "fcddd2f8d09b92eabc804ea8a52b331503d29261fbec5a1d623bc7c5442da95c"
+},
+"babbage/31/info-extra-field": {
+"answer": {
+"data_sha256": "44ea5398ea36d4d1827644d67db3fd818a355e1c7c1af513cd609934721ec921",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9fda766b088db4ef9f8d071c1ae8a624451909cf23df1057286f7f76078ed5fb"
+},
+"babbage/31/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b45eea09be3d4de5813cc5f154fddf7f4488fba6194bd262db6d3d1f49febb2d"
+},
+"babbage/31/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "bd0a6a8d62993affd2286701c03d520ed81fc9cdc3871ca47c0d78f483d2e0f8",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8003f0bd46b29d68a4921ed929b45f6939525e0e044d9dba7cc4c7789d660644"
+},
+"babbage/31/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "073c94a3e5e398a4beae714ea88d66b8b57f183112c9ec04157a4f994540c199"
+},
+"babbage/31/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e05290d49062be30b4e9282c5244f03d3ef8a2406c090abf07ea6a5bb3c25dc4"
+},
+"babbage/32/ctx": {
+"answer": {
+"data_sha256": "754844294cb813741e32e2fe2303b68f20dfef2d8cc39b34d0b63cc9cec3862b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "478351f2c7dd9402d07fa5de83a560fa6653920f2805edad9718f27237d9a407"
+},
+"babbage/32/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d60cecba782eeecb2ced3bfe4c775d1fb3de21a030bc6cba5f558173a39dc8bc"
+},
+"babbage/32/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4a3c356b0d4cda362421f67c12490dfdb8648f369bdf6eb13a90e953b8770544"
+},
+"babbage/32/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "858e495ae08b795ce4eaeb67a8b9e46c4204cba4cf913c577a8e97e34883d1ba"
+},
+"babbage/32/info": {
+"answer": {
+"data_sha256": "cde8c24301b3e8eda4ebacf3a40b1111039ed2d624a8417042fe0355ce514a0c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c956be2522c0510c3fd39bc144fb2a320b007c880b476fcafe68cf9c9eded2c4"
+},
+"babbage/32/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b5892da555b9e56b5453e7dc8852ee1774b87537833ade513d601147c00e8e17"
+},
+"babbage/32/info-extra-field": {
+"answer": {
+"data_sha256": "754844294cb813741e32e2fe2303b68f20dfef2d8cc39b34d0b63cc9cec3862b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "bceb797d10477d319af228eef7939396c308e2553d661c9aa390209442dbdda6"
+},
+"babbage/32/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "842f773a7a8aa213fa53a76c70c4ba1d2bd6779293435061ca5c094b6b72ae17"
+},
+"babbage/32/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "2feb10989d389a0750e8476aaa1c19187569e3a7f35a3cfee0fa0dbd768a665a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e4aa80220ce26f90eabff6aa50001c41c9cdfe7657434dd14b2ab58dada5b7f5"
+},
+"babbage/32/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b4b187f0adcbfc50c5870a853ffcbf910596488ad02ea5a636da5eb73edfcaca"
+},
+"babbage/32/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0f3bdae1e9263fa686add02527db7674c01f892833cfed48a8b5fefd5afe3ab4"
+},
+"babbage/33/ctx": {
+"answer": {
+"data_sha256": "ccf39aef80e339f44d8155b3d134c7012c25e84992300ca186d42b94bb5e2582",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3103fad48d89b4378d62a0e67c923a77ebec90eab174a33451ec14b08e80a75e"
+},
+"babbage/33/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1075bda4e7386a51f8b5f887ec372300aaab52b7f1e4bc7b9a59e8fc5fb76c97"
+},
+"babbage/33/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "155178060c1cbccf2df54dced95326870274db020f804cae6c595a0cc2893dab"
+},
+"babbage/33/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "87d1a8954a0e03565ed359720aeab216356f93a5b31b988b60c26913f184229a"
+},
+"babbage/33/info": {
+"answer": {
+"data_sha256": "cdff259c92c6d22d05d8ec3f53b5215102a2d801f14744c6f5ecccb11694ebeb",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e40e4eecc47b162a36f0780d5f473333f5fa77e081ef640fdd0dc6a87d19f1e8"
+},
+"babbage/33/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7a01061a9459e192da178799ab515222640c4309c6b935575c105c5426310a51"
+},
+"babbage/33/info-extra-field": {
+"answer": {
+"data_sha256": "ccf39aef80e339f44d8155b3d134c7012c25e84992300ca186d42b94bb5e2582",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5ffb4eef8f341c6ee7366509580137c16d6ed1cc5b136a2f038729b84c239688"
+},
+"babbage/33/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "420b6ef10ebdb1b73d296b35910829eb714a30174868a4a94338c0b6d262b5ef"
+},
+"babbage/33/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "fc598f18f12cabba48b89f28fcf27c56c4d814fd0031e65ddc1d33245d335254",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "af1b28770ed9a16a655fb00d73e78f689552ab65a0394a0ea2ec63fd150a1d0c"
+},
+"babbage/33/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "73a876fd545e3c082d6e9d370d371720369b7c31e9094f2c88ebcb066c3da485"
+},
+"babbage/33/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a9c96b8b6ff0a8bc32a644e357b525863375495dbfe405132cd56beb1feddf2a"
+},
+"babbage/34/ctx": {
+"answer": {
+"data_sha256": "6201f279481bca6f6bd0dd2c217b27287611673fbdc6d54cb49af9590692a80e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2848eefd288bd4a6e614b2e5a6f873dac4817b97d4e550f2019d240dc962009d"
+},
+"babbage/34/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d32694438efde98781d151b216eaf5aa9283e85ff70e1ffc17c1dc6e08e7926c"
+},
+"babbage/34/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3d5219cbd9fd022ea7145a3d6564e468ae2da7e4adcb622ea3111c618a27c3ff"
+},
+"babbage/34/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2e6202ab4ff33309fa5f60ea3d1c0b641220fe3733ed61482b0fcf2e122c7857"
+},
+"babbage/34/info": {
+"answer": {
+"data_sha256": "46f3c730a85467db69691650ba9311617d73a4ba096a881164f8a5fcb3aa6bdf",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2f8d4ab201c7445f8628f3017ce173a42a2f8b448ff31837ab7af090ca277694"
+},
+"babbage/34/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "995078e0f62e7d5cb90fc01c7187105db8b4eebb66e7d5c876fef936f2359d9b"
+},
+"babbage/34/info-extra-field": {
+"answer": {
+"data_sha256": "6201f279481bca6f6bd0dd2c217b27287611673fbdc6d54cb49af9590692a80e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "09b30b5325e0de715007d8218bfb7979b68acb4ae288305a318bc8921df23c0d"
+},
+"babbage/34/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0491b02b659e35c1c7ec06d432e7f8187bf308b66c67a00b8c50a5f605d6063a"
+},
+"babbage/34/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "6be680cc54d05a45ef97d2f70997d2a0a46a1ad0179514bca06fa259bf96a3a7",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e408a0d11b0998b47a13fe5929df89924f0174dc149a4474157f43acd6653fbd"
+},
+"babbage/34/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "509e53e75030eac1e68e442155ef22c817b7d567cdbd85791822a6508fb1ab23"
+},
+"babbage/34/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cffcd31e13352db36e54d442861610aa211ab521131fdc7a368e05295096d5c6"
+},
+"babbage/35/ctx": {
+"answer": {
+"data_sha256": "dc63904c663668549667ecc777660dfedaa2deb7792e4e3fb70f9d812577a423",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0cb10c0612a7da22631474c3f239fcd7666a34fdbac71a290a96477967f6e310"
+},
+"babbage/35/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d7de682e1c81af4a79899d12682147d307a88650e45bf5cafbaf1d632cf3a5f0"
+},
+"babbage/35/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "fec3dc11bbcc4255a23f85abd96a2236e16c613bb3964e6ae4067d6b4c7f7c59"
+},
+"babbage/35/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "65f05218022d85746086a7080b99cb8e882071fa6f56428467837fe8b05e853e"
+},
+"babbage/35/info": {
+"answer": {
+"data_sha256": "2e6c917404ba7a4ec781cd7b0a31325b0ae4884dfd2e236558a67008de7906ae",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "cb3004eb0c10566cb41021e29911afb7a683d35199a7af6eea04b6d62b3c6f22"
+},
+"babbage/35/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5a346874439f2446d612dab7ed00f92d194d41380cbd0704b44482050d01fc91"
+},
+"babbage/35/info-extra-field": {
+"answer": {
+"data_sha256": "dc63904c663668549667ecc777660dfedaa2deb7792e4e3fb70f9d812577a423",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "59f0a5d52479243e3ed0711a9999cab066d08374b77b2df033708f4d9bb85914"
+},
+"babbage/35/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "17b3fc26ceb72f80f2136990a03fbbb187f309c6655b5c71f38ca66d3abd9b03"
+},
+"babbage/35/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "94033ee9722964b9e590dcaa999431c2d6d2b5f073c64a25e2f448670ddac579",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9190e3ca3845602ee61a488a66271c610574d1dee446b71387247000cede1b71"
+},
+"babbage/35/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "bd88d2e89c9182ba30a33166b5cbc2ddfbe0007a801c1577f418fa5e3bf9afe5"
+},
+"babbage/35/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a38321be8f0e5e914bacd7b319dd0721898010b103508ad289b9bd270ff0cb24"
+},
+"babbage/36/ctx": {
+"answer": {
+"data_sha256": "7a15772e6f2e314297e63da679550e247fe9816fc95956825c4f530d63f1c958",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "aabac8c92d745c3d3071171e7b21de7bbcdb4510ff476ad7184ce091e4b0ac89"
+},
+"babbage/36/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c6c21a120e9e25b758445b2325680b8447c46e315dcccf2814b7ec7466b08aeb"
+},
+"babbage/36/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "67042c7a3791c8ac011da158279d3a7818c0444415f46c68be464bfd652a9dd1"
+},
+"babbage/36/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a44cd76fe0c71148ab7731b80e1059fe8405b57c645209c4c65405c66eb41594"
+},
+"babbage/36/info": {
+"answer": {
+"data_sha256": "debcba02f8bfd38c540351841ffe8ad491b98ac0195352b6e1a88650d10d95ee",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8f561a58f2a96999f87188616362377542a4f5039d6a549431e67ec40ed32015"
+},
+"babbage/36/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1dec6f78bdc340a39021a78f0a9319391b21b290fc452db74d28915182600fc2"
+},
+"babbage/36/info-extra-field": {
+"answer": {
+"data_sha256": "7a15772e6f2e314297e63da679550e247fe9816fc95956825c4f530d63f1c958",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "cb7b8038e1dc7fc13ba3fa82f6ae006700f91b13058ded4e559596aa0e1b65b2"
+},
+"babbage/36/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e848af224e0633e33f5e0b476e4c3ddb55d6b5fc732d34d662d070cec189ad8c"
+},
+"babbage/36/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "e9e90899946a7d287126bb5d8bede9b51b9725e72202e6690515a2c6b9b791bc",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "153dd204376a8fac8d1ec6425b525f88feb63c020b25331392de242505c69e77"
+},
+"babbage/36/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "441e3c65e4389bda2d67ef95c66e84d466f3b614db136d688840402b9bd5e2fc"
+},
+"babbage/36/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "01cee618e9b0e8db419ef7baf48522d45fdaf32bad312fc67a942c7f8071ec96"
+},
+"babbage/37/ctx": {
+"answer": {
+"data_sha256": "055e3e7b89af115c7d8e87213588c5724e31bd87c768fb501ebdca005d6d0c9e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e3fb8f52cab8be70506c457802322c750867045ec61e677d77123dd596cab945"
+},
+"babbage/37/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "73057668d1452e60af5b6cab0b00c1b00f8d0cf778ea3fcf00ed945115f700f5"
+},
+"babbage/37/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9955ab22d979a1fb84902687f183e99506c4489084dc0f1ad6a87f29dd1e4511"
+},
+"babbage/37/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d6dbceb7255d7178aad0c59c2206e2b92317b087457bc30e4c7cd53881019c4e"
+},
+"babbage/37/info": {
+"answer": {
+"data_sha256": "e7a1b4a517912ccdd0a06da4074e7a2cd501fa90ea2c2377714aed539d5bab3c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "717c4446470a36675b1029e2006d470fc1320592ab6d786e72e9cab235b77ae2"
+},
+"babbage/37/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "99c0784587a5b92672138cce3c571ec835567f6ff9ab1aa898813b8c7a5d9e82"
+},
+"babbage/37/info-extra-field": {
+"answer": {
+"data_sha256": "055e3e7b89af115c7d8e87213588c5724e31bd87c768fb501ebdca005d6d0c9e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "389c26b8ca6b1f5dced8d996452e49d1ba955ca3a590fb3992130a0c6a070f73"
+},
+"babbage/37/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7564793e52d76499a61a12b922ba9491b1602fe3350b607a25ddb2886169207b"
+},
+"babbage/37/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "5145936cc380e6c5c7a791e9ce3962fbef02dd3312056f1a00a6e74fd219b604",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5446f63c0d6a30da65ed777d65933bf9aeb642c70e46d0ce9e0e083491ea34d8"
+},
+"babbage/37/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e60a5611a69f02d26da0556e394b0f569c715ae0a0846a1c605e75e02d22394e"
+},
+"babbage/37/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f64f50b02f5bdea882c88b1aca119e42e597619c4fee282ca35ed81dd6e26beb"
+},
+"babbage/38/ctx": {
+"answer": {
+"data_sha256": "80b0ad8fd0324ccd5f8949e4adf84e3eded31ac874297b5a294167da785854b2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "387da2d86fb65d219de83e265e89ae3db26c2e4213c87e7b267ac81b4e71ca3d"
+},
+"babbage/38/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "079315e18825c5717761da4521a620c214fc5e5b1f67f745443cc19afaa326fd"
+},
+"babbage/38/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "96d1c8bb306bc6883e45be8e4f20e14d6c1f580e540b38dff801d78541f3947a"
+},
+"babbage/38/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "68b42314c19ee61e31f45b60ec2478f2c4ca25c8798e6163354f1a2729df84b1"
+},
+"babbage/38/info": {
+"answer": {
+"data_sha256": "36339436839b7b359c45fe5687a5b3cc5b6ac1b68111772359db7bb99614ea07",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d9a83dd3242667ed3c640429ba9be9464384bf010484f14081b67f5b96513ab2"
+},
+"babbage/38/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3701a8fa1afbd6f2c0a6b7135d5b4e0be285e96d82a2f3e0bbe3c3c95c0aeb41"
+},
+"babbage/38/info-extra-field": {
+"answer": {
+"data_sha256": "80b0ad8fd0324ccd5f8949e4adf84e3eded31ac874297b5a294167da785854b2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d91970add5f4f73ac78385c11c04113c13956aeb69f09fa357c4dbd84ce3dfb8"
+},
+"babbage/38/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6d20c989d4470fd87a7cef2eb1c4baa7592fd61b7d7bead77a1dbbaf075b90f7"
+},
+"babbage/38/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "363547cd270ad1f4cbfbb9fe0a002f81626aeb2543cf99ecaf24c1699091d08f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "dc02b42546225035416cf4581490a1cd56f2bd0fe77b82485d2b1018cb77d1e9"
+},
+"babbage/38/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f851a4e5c7ff12648a8d6b439ebe353b404684f8be5f3b9cd97007f31b4c4222"
+},
+"babbage/38/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "84969e7fd5f74f52817682ea6c72491d9ef07fe050f555aeebac0bcf32e25967"
+},
+"babbage/39/ctx": {
+"answer": {
+"data_sha256": "d0e832cf7f207e7efcc073d02a772cfbf58cfd4f6742d70e7879608ba3ee1509",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7984b1145b330f4c260676513760fbdd136fda0d1c23ac623a997903425706f6"
+},
+"babbage/39/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2ddf35f88f453bdbc2efa18024fec2ba64ded10a3e63f40cf5e51676a8dbef4c"
+},
+"babbage/39/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6031618bd7df691d475ca28ad66399b1ffe9dfd67c7d0bf06f82ceb8e8adefcd"
+},
+"babbage/39/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "835597005c6b81990b6e55b45f2b340470e6e8299d0cdfec6565ed2716e0197d"
+},
+"babbage/39/info": {
+"answer": {
+"data_sha256": "8fe8af36d48340a6e94c5c02095e8afd62b5e7bb6a88b3a8332e104ede7f804e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9bb3142b6fece475d67cf2cab1ef2f528543241bf698c3e432b56390a41d4c7d"
+},
+"babbage/39/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "065feeba37eb80fa7bffffb2602e8690bdd2e2169a9c19d0fe905ef8829a2559"
+},
+"babbage/39/info-extra-field": {
+"answer": {
+"data_sha256": "d0e832cf7f207e7efcc073d02a772cfbf58cfd4f6742d70e7879608ba3ee1509",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "6b1533f4651a47d8f3f0a993e8ad62fd7caea04610b8363ff77335533da8c6a6"
+},
+"babbage/39/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "45047fe7e8cff4bef3fe2696a9600ca40e8292bfa386d7915006513433c419e8"
+},
+"babbage/39/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "b8a69d08e591499220e43cd10a0c48bf4d2ecf7e9a29b4171336ad1c710458d8",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f67d72a3e30e3e1a65e180d3550ad6be58a9981ba17756da87ad6265bee11304"
+},
+"babbage/39/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "fa8f9030f11e9cf1bcca3b4ed9398216598f86abf395596e3b662395d5eb327c"
+},
+"babbage/39/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a4af08850bfa8e94b13eda8997ff36e40ea497c8b34d9a273e643d2e6f560a78"
+},
+"babbage/4/ctx": {
+"answer": {
+"data_sha256": "c454e6934c41e37d08d527ab002895324a851a00b8c4c2a9dc30ab1d1da8dc0d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5c1c05c982f568b90485254a0473c7c5b5c8f8bfee1b2250f726b58e1a134a56"
+},
+"babbage/4/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "96dfe6d4f2345045a7e28d20416114932eddd0734e1f662f32c3a3e1d6158dcb"
+},
+"babbage/4/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "125ba1e1f96f3fd2f28bd74bdc14f910e123faada34db8cd97a1f37346ffc671"
+},
+"babbage/4/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9f07bfdc88b58a5db556bc527b168468f8807330d5c5811265c08fb0dce6acb2"
+},
+"babbage/4/info": {
+"answer": {
+"data_sha256": "e271594c365a6e3a839052db062a0bde847e5a6d0b7b6033add12463d4ccff0e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9585960726c275ef09da5b8b326794a0c348da091106a890e9243e71dff4c118"
+},
+"babbage/4/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "11847f0cef924df6e7bbf3f0b264190a18380276a7b89e902e67b1577355278d"
+},
+"babbage/4/info-extra-field": {
+"answer": {
+"data_sha256": "c454e6934c41e37d08d527ab002895324a851a00b8c4c2a9dc30ab1d1da8dc0d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d4bc5e5708d68eae3611e833108534fa6da8741564caa1741381862bec4c4a3a"
+},
+"babbage/4/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "10b71cd14b83aaa0b1836c044da038007f3bb20b4f86778c2c82c2334293b09b"
+},
+"babbage/4/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "d509620b9bbdc431f53ebc40d8dd1ae6166967c765eb3ab057c94188e91e1d3c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2ffbbbb284ccc6812245d7c4807cf004f56ef0f002c3ff1052958e5b83285d86"
+},
+"babbage/4/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c10b33066ab29ba52cf3ad12ed80bb7bfe52a282ad3fe8d7f7807dc3574d074d"
+},
+"babbage/4/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8aff9dd7854cd9a6e762109f58dc3217d69ce61148c6e28929aa033aefc344b7"
+},
+"babbage/40/ctx": {
+"answer": {
+"data_sha256": "e59093a9c7b86610e5a67614994b9ca59cab1d5dc610522429df16b3ffdab39d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c04347fbbbac50a9a6351187d5a4f7a9ff5236d4df914a7de87bbb0bdf3715a2"
+},
+"babbage/40/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9c2d1d1157d93bbac93cddd26df0b54de0ccee41e08ebd20974c6d82c4026c00"
+},
+"babbage/40/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cdc3472a8359b530724fb59e40cd12a2d9149f3e9c6d1b425db9f5970a54ed08"
+},
+"babbage/40/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0c0c98dd14a6301258912cf3c47b4336e48cd6379c47f8afd4dcbed230098639"
+},
+"babbage/40/info": {
+"answer": {
+"data_sha256": "123947c8689a34794c7dfff2fc26ac2c0ea36a4a206929dcb5fcb172a6c9c34b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9bcdd49942f5365dd53b0705fb1c1b52043c1814636a0162dd0c98e918904c5a"
+},
+"babbage/40/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "481f1ef6c63bd3ed5d1d2dc4c6bef8571796a8b8676a6b2fae00e786dfff32cf"
+},
+"babbage/40/info-extra-field": {
+"answer": {
+"data_sha256": "e59093a9c7b86610e5a67614994b9ca59cab1d5dc610522429df16b3ffdab39d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a481f6797440b9d65f822c006eb53ca5a1c3eeb2fabd98e018c1dba75a41a198"
+},
+"babbage/40/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2499d931fc0e02d9bb845053fad0fa378db9e995339b6083427e00742c68299e"
+},
+"babbage/40/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "62cec5a85d3fc0830ecf63ee04b9c6fb3010dd48dc0802ce30851e21299d1890",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d015381ec15e09c4fccb2b299bfbfcc4e72410a0b9a2892684d3e07ef748ce47"
+},
+"babbage/40/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c42154ecabcb0b3944a6b2446f9d9ced021b7018d58f74a86fd929ac346e0732"
+},
+"babbage/40/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cfe34b860a76ab8e4a809f48571b4a993dbeb3238514d4bb2cc1acc6eb9affe1"
+},
+"babbage/41/ctx": {
+"answer": {
+"data_sha256": "185b5e3bbab8570850fc4865e277b5b6c2f5bf57e067c9ae610eb0b2d8ab4e71",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0f556528111ea1ca4b5b646eb1251bceb339c9b5fb87f8c2c5778010327c5d5d"
+},
+"babbage/41/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "03e71433f8d7ede9d670463f1e3ff40868ec1b65e7b8e396df95e39cb88e92a9"
+},
+"babbage/41/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c48887e2633080adea9510eaf45695d78c9dd1f65eee7ce4b192186d67f9a920"
+},
+"babbage/41/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9259444c73ba9385df7dc1cea04656df924a958cb5c4c222e66a0dc0b09eabf5"
+},
+"babbage/41/info": {
+"answer": {
+"data_sha256": "5907d014f40e0a5a75638db7568b8cdb8c797c8cf05d13a8f87a59ce5666a276",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "69886c5f04b16112a11fb795e9b9f2ec0622c527053529e4f1ecc98b261d492a"
+},
+"babbage/41/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "571d2903bf5a815b855912752404b6baf42d93163aa7b0393ff4a6a1c00061c1"
+},
+"babbage/41/info-extra-field": {
+"answer": {
+"data_sha256": "185b5e3bbab8570850fc4865e277b5b6c2f5bf57e067c9ae610eb0b2d8ab4e71",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9d19aa4923da02ffd84fb48ba8b89b290c70ddf710daad0559d6df5e7f6ba763"
+},
+"babbage/41/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "90428a41803a598d5a48a5fed250b677941908eb7d0d80f39130a0e4fd3f7847"
+},
+"babbage/41/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "c07dc7dd03421740bafc492f41e25ee3bda31686cf07f06b6f03a4ce652ebebd",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "435ca1b4e6ff9b0e79a05f7d13d79f617f74cc18c3b3b0c1d437c42a8404cdb1"
+},
+"babbage/41/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6148a46847eafd77c5c1574f8887178237b62a239331a6d908f8645321a7210c"
+},
+"babbage/41/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "aeac4956b23e727c28167463e263e8559f7eb91a77148eb371e2f88f862d153c"
+},
+"babbage/42/ctx": {
+"answer": {
+"data_sha256": "add89d2a9a507d8bea3359971fb78c3f32ca25bcdfc426a54d550771b0155305",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "bdab696edf0a186320a3503eadd3ae4e3bbce0e1a603d14a085b02d21c26c650"
+},
+"babbage/42/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0497f5d9aec2fb9f5bfd0fe19ad2b7c60a44fd6ff243eddb1c66e7bacb18bfec"
+},
+"babbage/42/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7812722771c3bcf88d8c9d956fc4d0400403a3ccf68c5345a191bea82fe75fd0"
+},
+"babbage/42/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "328f0387835ef47b96342fbf2d601a22cd0c485439016e0b9b9cdfd613a6495c"
+},
+"babbage/42/info": {
+"answer": {
+"data_sha256": "71b46f94140a369b15c7a1d3a5c50bd88f60b74273d4eb32fe3a7d20c3791042",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8644250efbdf77fae18ec32f4164377867e1186c91ec8bc6817f36fe63e21cb2"
+},
+"babbage/42/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0380dc3886579b0a882f8fa28b2d44a6340ed0c98fb2b050f80a6bd0e413fb51"
+},
+"babbage/42/info-extra-field": {
+"answer": {
+"data_sha256": "add89d2a9a507d8bea3359971fb78c3f32ca25bcdfc426a54d550771b0155305",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8a93370255cc59f8106312a6fb8f771459431af765635cdf0d6a8b4842048332"
+},
+"babbage/42/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "353b03f29f9bf52e619ba10757c8461b9bfb4da8cace7ea661bf78efe1035088"
+},
+"babbage/42/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "5cc5f4fce50271f93fbc4b4d9082270dfd0e39425a6184c40a8002b6e8edbec5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4d6a0dcc59ea55192eed591d6831c6a9c558ff3fad38138c557e3ac16583cd13"
+},
+"babbage/42/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c78e87842430876296178b7fd9d227637254181db60f5ca9f63ced066743bdfb"
+},
+"babbage/42/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "43fae9a075ec7b0b667eb956eae5e7c68cbd5e84fa398571af0a16a4c2413e95"
+},
+"babbage/43/ctx": {
+"answer": {
+"data_sha256": "c9aaa3b3951fbd1fec983980fc35391e6975bfbf76e878f02f66be51eab17ae6",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e6eaffd6bf83a792f20777bc027fc1e1d89e8412aebdf1a3debe35f97f093a2b"
+},
+"babbage/43/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "75af77928f4b4bfe2462922c13ca56d8bbc9466b2d787c5ec9015347f9c934bc"
+},
+"babbage/43/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "814113ebc8d93e9601dfea236225cd5d0832e9601bd60299dc9a76589f64777b"
+},
+"babbage/43/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "08cfae16f79b8737f398b5b0d28252a404f6b7a0b045ba5fa0f891fdc6faccd4"
+},
+"babbage/43/info": {
+"answer": {
+"data_sha256": "aab248eda917eca667f4c27eebb553db2b68c7d09a63ec1887215e8b3893becd",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e88487724c77d30c66b7228798b75cd2c2d72f70e2b43452eeffee747adfa57e"
+},
+"babbage/43/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "529686dca57c69c3a752b16a6f4e8f0472ca7b616ff3437ded957adb956fa4cc"
+},
+"babbage/43/info-extra-field": {
+"answer": {
+"data_sha256": "c9aaa3b3951fbd1fec983980fc35391e6975bfbf76e878f02f66be51eab17ae6",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f44c376ee9b75ff37ae8d908b94cca8bbae58c0a1429ee1e8d8dd84c9a062861"
+},
+"babbage/43/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f0b5e1a91183aefdfc2876c386d2b0dc18718f896c17549567a58dc801050ad2"
+},
+"babbage/43/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "b104c6852fec0295b5ce00cb2cfdcb93e49506f44cf0c4df19701def08ebb067",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5c8999c1652fea2b6cfe9d02355a283fd84a6e85388f59295d008e1bef957809"
+},
+"babbage/43/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cd9b6fc380f67b88eb414bf6abc532a5b4958426fb70e0a9a6cc6946147869f9"
+},
+"babbage/43/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6b77f30a2c29156104865883c119ff6a1fcddab3ade35f38c445a26ed84b727c"
+},
+"babbage/44/ctx": {
+"answer": {
+"data_sha256": "8059efb78842c1ee0ee9f0003113c296095e78f4bcaa7d30ba92cfde4f4ff61d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "490013e31b13f60414a48d72a28874cd366bf0d40cad1cdef6b2e2161dadb1d5"
+},
+"babbage/44/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0a1b58aba143df8e38b6954a53e38785f5a54ac3eea3b2918a2a5a22c48d5361"
+},
+"babbage/44/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b28a66f0743f81fc15f33bfa6d5918c273e544720e146d3ed24e87f6eda30e84"
+},
+"babbage/44/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6d02a701117e332d811a9f2f390c83a699be6f9a3a3f52079c206ad4af39598c"
+},
+"babbage/44/info": {
+"answer": {
+"data_sha256": "21ff7fb8e1dbd61296cb47c5d7a76d5cd5dce353b8aad5a481b18a96e5c7b8b6",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d742e8866771e68f73456c97a36d8082bd5260813da8126b9383db8e852d5b42"
+},
+"babbage/44/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0d8acc3f321b6dbb7bec1ca4364cd1d8d9eee5c2d02033c66d334c82558521fa"
+},
+"babbage/44/info-extra-field": {
+"answer": {
+"data_sha256": "8059efb78842c1ee0ee9f0003113c296095e78f4bcaa7d30ba92cfde4f4ff61d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7172f93d68d64377d1c3bd43b0a87dbae56c045acd51b9a2d6e4ded9e22e6ae1"
+},
+"babbage/44/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d5e842f0649001510313b83818de96d8a0ad4c9da767fd98bbd56560adb54690"
+},
+"babbage/44/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "0c2c208761d00d99a5bb360a4dca167860afe7657489458643c08c370d26660c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e182ac9bb8aee076764a236662b36ab27abb39f2c85ecadb8d4778fd0a8cc920"
+},
+"babbage/44/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4c31e6bc81649c13f82e39744307972bd363ababe59a5609a67b23e35f4e2792"
+},
+"babbage/44/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "252405acef6c829028772d72774a6061a87c63c29e6bbe77cb26af960daf5418"
+},
+"babbage/45/ctx": {
+"answer": {
+"data_sha256": "b852d14d4f6f9db59721f94856516786a8aaad4a48cb563e52e808013c1e21a4",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c779ac818e1904ce2fe6a87d506a650cbc2b83290e6488831e6d0e945543c0b0"
+},
+"babbage/45/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "19e331a1f00c25137263e5169d4ec0ffc6637c980bb4fc6ea1c62dc2ae722957"
+},
+"babbage/45/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6e68fcbec07764e7d6536fbb856ff8410f646915b8360958b972ca33a5867a52"
+},
+"babbage/45/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "fbd3d9814fc87959c193a0e10be3145f08694032ad88d3fde5ec962f37110d66"
+},
+"babbage/45/info": {
+"answer": {
+"data_sha256": "02d7d309734073ddaab125ca85d335c0a240769749251dc836b17b8ff4f38859",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5befc78e47f6df79218404a687bc68b864bf515ba11a134b94a8ce4c32792119"
+},
+"babbage/45/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ee98188e94fed006c24cf9a3e1f4e8022fdb4f2770db36b89577437df8cc1f38"
+},
+"babbage/45/info-extra-field": {
+"answer": {
+"data_sha256": "b852d14d4f6f9db59721f94856516786a8aaad4a48cb563e52e808013c1e21a4",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "61b563403f5dbcbf815e9ae8a0eb271d4c8f2ee14925fd0fd119d87a359beeba"
+},
+"babbage/45/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0c038aa494101e2351cf5e31d9e5117b5822ecae6b667344d0d8acbeab46c4c7"
+},
+"babbage/45/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "7f5de3d30e3d8d18659e366f804c89374c76baabb1b1f2c00fc23535b877357d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e896af0c727d34fb8d443e491ddcbccc466a8a8583567ac241017d6eac192453"
+},
+"babbage/45/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2db20ac7111a83739f3f9a9cd53de8fcace3e4cf08fbd6a5a91df97b543f5df1"
+},
+"babbage/45/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "24e74f43f080a90796a49ae4714b08d796af6808e582c46b27988cf8779db7b7"
+},
+"babbage/46/ctx": {
+"answer": {
+"data_sha256": "af274c2ba174bb103f9366bd0372cedaeb2d5a4673b843a16cb654121c7ddaa9",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "24f7d2579f7442ddf5c638017dc4da1672119a8df2d4820695216d791cef9620"
+},
+"babbage/46/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9d6825d0211d823ea9c07f46e3476f0a845db24d3d40806273e0383642011af5"
+},
+"babbage/46/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3da10cdeb53d67c9d0a69525d347e9427bff2b8acac3c70490f32b1bfd98ea27"
+},
+"babbage/46/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "07060ab55dd28faa3904ca73140abf4bdde47cd7739a5bcaafa2c2b57880cf86"
+},
+"babbage/46/info": {
+"answer": {
+"data_sha256": "23211a6b9d63acfeb60d1e8b0f2ca377b02c1047da38fffd3090b7d821542832",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "bd426b68d5fcc3b1e5394e7f9a4724bec86c73009c626e07e16aacb5077044a2"
+},
+"babbage/46/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "88862e3dc13a340e3c85488045e9883ed320d135d3a7622e03c466247039c300"
+},
+"babbage/46/info-extra-field": {
+"answer": {
+"data_sha256": "af274c2ba174bb103f9366bd0372cedaeb2d5a4673b843a16cb654121c7ddaa9",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3d5d125bc8b5fe7ddebfac1655236cae7340fc8324807a5e25a092f9bcc86351"
+},
+"babbage/46/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b4a6686b0e3708ef48837977cabc668c5cc1ab1211956126afb66d0fbb7566b4"
+},
+"babbage/46/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "efe3d8e8dc38c483420cec0e8419935d90367acd1a323e0203dda2fe67fa9e97",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ef43bec3a1055fa4fc1ca2b41e2838de563410f2a29cc9f30c4e8448b2d5eba1"
+},
+"babbage/46/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9af180efd4080449bd97bd149595613d9e8b8cbaad5ae0059dd0863472d4608a"
+},
+"babbage/46/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9fb7915e82e44be5e0a6401f30fc79a97774932bc526478a55f29d1f9e36c270"
+},
+"babbage/47/ctx": {
+"answer": {
+"data_sha256": "e2ff811eeb69f3bebd531f1f97728ed67f7f7cce4ea2e88dbdb3a6b2ee1f72c7",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3d93a07f0c1e0a625e94fe55b77ee59ebb15d7f5e391e698eb30892473d76df9"
+},
+"babbage/47/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f241e57de6ed9b468180067f0e8f084f0eab98c50908417d6bc2f9aa267a448c"
+},
+"babbage/47/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "46ddc06c8d4a105f06677ab6ffcfb0570a2599d65680eee0fd0041830c5c3ea6"
+},
+"babbage/47/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "835c44d8eaf7a1c8d6ddd04fb8ded1c99757245424b25b3b36ed78a8044b5489"
+},
+"babbage/47/info": {
+"answer": {
+"data_sha256": "e73d37c90a68590f7b0276714828b8e4a2d0dd409e257cafe492a0b3887048c9",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "40ea67a87378d63f0ebfddf4ac1dcbc21e8fff9a5fe70016c61c11c10d67cbbb"
+},
+"babbage/47/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "00878ad59ab752c1a35a05be8a4b4948555e58b427f3c715e2e468e1c9e773da"
+},
+"babbage/47/info-extra-field": {
+"answer": {
+"data_sha256": "e2ff811eeb69f3bebd531f1f97728ed67f7f7cce4ea2e88dbdb3a6b2ee1f72c7",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ba3d5c85e6229d542aa8d3c624a8bad1d3d46e7fd034d7af3b843b95a2a7b34c"
+},
+"babbage/47/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b3988e93a80f140d0cccd34e208f94413a586bff2876dec4ccc5bbd747d207ed"
+},
+"babbage/47/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "dd53428f0997a4a46851602027d52da185a46b0fed81ef7740c46e9c980d9312",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "91c2245ae17c63b4e3b536e2fd39241a393057a5c4028bdfe33741edeb538803"
+},
+"babbage/47/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "bf0d94df9e5abd35e3b95856fc9c393b7782e9ce0bbe805836956d4bb0ab9998"
+},
+"babbage/47/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "bdbd97699a22d94120e8e65e6d5b29dde3617277dde59ddc7bb94a3e3b351831"
+},
+"babbage/48/ctx": {
+"answer": {
+"data_sha256": "3a0296a952cc54b6bec61dfcf595ec24d75623f03c462473a6d77ab506ee0b91",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "fd40221dd1a7fe698842ebc92a7df76ffe08baad5e3195214b3a15fa265060d8"
+},
+"babbage/48/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5c359f1c63c47920bbc8cc468acc553193b838850efe402ec738a1e633cbba34"
+},
+"babbage/48/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "143bc4e43941d00ed4e8b373e8d1edbc9efcbb693b8fcdf1ece37067ccf5c4ba"
+},
+"babbage/48/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a4f6225b88155f62cd6b54dae45968099cd274cbc41c734e4e9dedf341bf3aef"
+},
+"babbage/48/info": {
+"answer": {
+"data_sha256": "5431b31d31ee2727fd2947a0d63c2743e5210546f0e1060183c9e1d05c7628ac",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9540a2acf998bcdb21bcb0ed506e5e3a2269de7a33d8844695d31bf137b4f92f"
+},
+"babbage/48/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ad73f501061626f1004a68d959b6c7aacb9ca2ca46e09dacef398038a46127d9"
+},
+"babbage/48/info-extra-field": {
+"answer": {
+"data_sha256": "3a0296a952cc54b6bec61dfcf595ec24d75623f03c462473a6d77ab506ee0b91",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "bd4ac5c3d620d708fc1cf2457d548c441dd8d319b4c8fb8ba298794f4d489a21"
+},
+"babbage/48/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "36cf197d4aecadf0c2a82954e41f55bd5cd1da20d6695bd6444fc55310bc747e"
+},
+"babbage/48/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "686836f639658c0467e0cc25ace7999ae6b06b1f2289495b76e265d7764c0f2c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5d0df70f6479acebfa51a15297c2ce1ee5d1336edd7e52e424e5797b8f33565d"
+},
+"babbage/48/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8902781935883503b7810421503573faf67dab2b89fe0c0f4c5f276bef8620ce"
+},
+"babbage/48/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ea2c6293544679bb85d2560481995fcc58b17419f194580f157efb015c6ef917"
+},
+"babbage/49/ctx": {
+"answer": {
+"data_sha256": "5a2caa8891ab85c49da5b6fd7d2e20cb89bffdde3b69b92c161e1e97b8733939",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c7ab498211720047733743f92ad03a00ffae458a5226ad056a011d6894349f5f"
+},
+"babbage/49/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d2e9ecfb71a7f0be0725958ffc7571d1e80879c93f02082eaa3057cf23e3c768"
+},
+"babbage/49/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8221ff4590411949e48716eef3f5d805279e516f59ddb39db288a67de72e30c5"
+},
+"babbage/49/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a18fa363d09efc1f6413dbfd99bbeaf035f063232c6f8b892bdeaac4ccf2773b"
+},
+"babbage/49/info": {
+"answer": {
+"data_sha256": "ad101dba6cc8afda60e343e8402ca2357f883f668dd64748f2e85fdc1dc81e99",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "fee91042f66532a0a5bedb55826d2bbbc5c74072c64fb74f16be0afd387ca216"
+},
+"babbage/49/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2558430acb85940ee56d1092d0b393debe1e30455f7d1f912e64d11194e5efe2"
+},
+"babbage/49/info-extra-field": {
+"answer": {
+"data_sha256": "5a2caa8891ab85c49da5b6fd7d2e20cb89bffdde3b69b92c161e1e97b8733939",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e018b2ef17380969cb2f2484689ee8f1c8d811467c09e7ace2b909e05bff9959"
+},
+"babbage/49/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cccca7576399d1ac4d4a3b81d49bb3325df14cac6bcf70a8796b101ea8f4e828"
+},
+"babbage/49/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "8b849b6e6cf3cd64bef8c0e4304f5f4e4721d92a57a0aa7b91fdc4a260fa0aea",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c282eaea687d355eb997e2594e26b7cb1c28627242c87da39a46fcb59165b06b"
+},
+"babbage/49/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "399207e092c0afca084c6715208245bb3c21425abae33fafbc60eb2b9eeec0a9"
+},
+"babbage/49/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "48d7d662e9ff522e42ccec09e39c4e32c9d519f75703c473776b15c7c8b062cf"
+},
+"babbage/5/ctx": {
+"answer": {
+"data_sha256": "f44ca1e556230abdef80387a251b469de74309170b50572ca62ae1c3758b437f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "473371fe01fd6abd2446da5eb832f4e558f44cf8393180ccceafe56872948c45"
+},
+"babbage/5/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0239376567da5624958e7e66ca18e5331ee951f629e22385aefb15687a5fb0b9"
+},
+"babbage/5/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2716d94b5cf584d2741b177cf80d025107e9f3bdebd44c672deb320584b14b43"
+},
+"babbage/5/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "da3be71b8ccc2aeead1896662047390ca425e688a5af66d2174400cfa1ab1a86"
+},
+"babbage/5/info": {
+"answer": {
+"data_sha256": "4a97164fc3ab9ee8a595c60718f01ae5616db669e0305544e496213f817171b2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "43503114bb3311d97b4abd5ed745496d8e73af67fb3130d5453fd29ea87df1ec"
+},
+"babbage/5/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "32ce05d132be9bcf3e72d146143f4c24459a8444ddee04f3320c6b99079435e6"
+},
+"babbage/5/info-extra-field": {
+"answer": {
+"data_sha256": "f44ca1e556230abdef80387a251b469de74309170b50572ca62ae1c3758b437f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "34fe5c1463e2ad3f58baf3f9be6d02507cec09520dc38ed9d7ea5e2433ef0496"
+},
+"babbage/5/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0b8c3418176f794ad5f77b7a54125a72c1eaf266a75b43777caa78c469c3c418"
+},
+"babbage/5/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "acda80eec6eac7cf1d45639955c4ceac0efc361fe06114e8774914a524ca1f95",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e9b7716b12c7755e24be38fb8e918aba60dbae34211f020b005bca06b8c23765"
+},
+"babbage/5/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d48827dac4984479420edd225c490069ef61450edee6c477d6c9b92eebcce8de"
+},
+"babbage/5/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e448e59843c8f3f89d269677a6f9fe6ec5f3cf4c490b48ff9e74119e690cdf17"
 },
 "babbage/50/ctx": {
 "answer": {
@@ -324,6 +3807,735 @@
 },
 "request_sha256": "0070a669ba6cef92052cf987e7763a1cb998d7c6c74419ee4ff4b7196425af9d"
 },
+"babbage/51/ctx": {
+"answer": {
+"data_sha256": "5d33b9e9c2e08686c448f64cb532f0e3bb9260edeb1604d92b0fbdaf8ac644a9",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b9c8bb0b51f128d3222262aa0b68af99df3ea19b20f2072b3e4f632951833e92"
+},
+"babbage/51/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3315f5eb8bb9d25d2d852d7af13fbbae02ea548dd0f962989015b097aaffdf29"
+},
+"babbage/51/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9023beddac2f8e1678e4721eea8a966288abbf12abe913db65b54a341272b426"
+},
+"babbage/51/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "46bd2b71af19a7df87d2dcb9820e15caa498be0cd1c380d7987e181baab12808"
+},
+"babbage/51/info": {
+"answer": {
+"data_sha256": "aa3f5e4e3367ea9415c190858bcf5c9ad60839a772f77865b70959fc8d74cf09",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2c33e51742ee7de30074af92ff3b522080412596bd12552a8497dac68f9d5eb6"
+},
+"babbage/51/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9fbdcd433c1df88bdff52579f31812c730cf2b147d386335e5c149c903eb6854"
+},
+"babbage/51/info-extra-field": {
+"answer": {
+"data_sha256": "5d33b9e9c2e08686c448f64cb532f0e3bb9260edeb1604d92b0fbdaf8ac644a9",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9c8c2e5f0d38d439553538e882547d00257c0f90e00af20e021ee2b81b961744"
+},
+"babbage/51/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "81363ff5cb374ae7e5c58b2bc196075031cf201019e15731173dd22e561be2ac"
+},
+"babbage/51/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "1588db2b9be87003685037706ab04f5d3b2284a9649dd91a2310e3a0b993173b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8de422108ca4c181966436391f97a1c94dd5b31862f5b6f334fdc121b15dca3d"
+},
+"babbage/51/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b706b9d2a6ef9475751e3d31e3d341e6264057fbcefd8ed980a77b5f45a31449"
+},
+"babbage/51/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1e141e5e1600e8286bb25b97d68a67878c2b6e78730a1730a6ee77e1c24f83ea"
+},
+"babbage/52/ctx": {
+"answer": {
+"data_sha256": "5ebb82f624cd3456c59960631d820dfb64c961f21737535223f013943798eb19",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0585bc7f7ea4792721be0127fa6855f72797a27f78065ba78e995d5929df49c2"
+},
+"babbage/52/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b9a35c0ea1dc081c10a9903fdea1434bd71e80e038068775f73da1026978a227"
+},
+"babbage/52/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "91de5102ef5932705e4213b717268f97caeb57ad11878230485b23f7ad83df52"
+},
+"babbage/52/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4ed27c7aac8f600412b10831424988668572c13ec69d1cd79e81466c8e0a6554"
+},
+"babbage/52/info": {
+"answer": {
+"data_sha256": "8f0502d4ca0cfba0efe3b0a380569641113d834ea6d382e4498cda9e3d8e1cff",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "60e902f461553931d4ffc67331b32c0872b61672758a041cf5953170981c243e"
+},
+"babbage/52/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2ed5d2c4848a13f4cdb72379931a7088df551dc50e2bc1db1e34e7eb8f175161"
+},
+"babbage/52/info-extra-field": {
+"answer": {
+"data_sha256": "5ebb82f624cd3456c59960631d820dfb64c961f21737535223f013943798eb19",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d3dd0eeb7f200b4b65835a132fd2326588f919628895f0434f57660b21476123"
+},
+"babbage/52/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "481e8cc999ad55ce865601d7fcc7c2f76bf1281bd88dc716114106a14780e3b9"
+},
+"babbage/52/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "b22870abbbd3f6656c1c308d2f062b370df3a06c4850e02ae7e33a2024c1eb93",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ba1d035247167cbd44e2cb1cd21c7979f60e70f225b34b07bd44841e0291280f"
+},
+"babbage/52/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a601daf2e4b5ad01d60612e478bff5409c1bdcc40f85cb5f5366e06a72bcfe3f"
+},
+"babbage/52/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "49ba775e71db12fdb9388ec9d438754c7964f07f47bb53306c6fcc01b7e138d6"
+},
+"babbage/53/ctx": {
+"answer": {
+"data_sha256": "002ec6424335c0217b246999216b36d5080178302ded0791843ab9b3de92e6e2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "374911bfd13fdcd6c5ed19f1114a590921b8a3ad5a42a20cbf0def5b9ac8e651"
+},
+"babbage/53/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2a8db760a5516f7659cf1e46128d6c0fa508e0f76ac7908f8bf3362462de01ce"
+},
+"babbage/53/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7d8f9fdf18432be6692acf66ffbb3673e763c2ad192cf34c7c79e403516f3c58"
+},
+"babbage/53/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "596cfd790744235e13f11b152f0801c34d53073cf3470f3db31ce98149abb8f2"
+},
+"babbage/53/info": {
+"answer": {
+"data_sha256": "5967396170a5610b896479279137fb53a41aaa3bf8f0a86ed4501f23cfe0543d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7f0a18503e0ede00d63c1219e56a3a9fb58df190c00226c9f332b55fb19bd98b"
+},
+"babbage/53/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1a1a76e41c19acf3dc25712d353f2885c6892e509f0b877ffadc7a1b4fddb5b7"
+},
+"babbage/53/info-extra-field": {
+"answer": {
+"data_sha256": "002ec6424335c0217b246999216b36d5080178302ded0791843ab9b3de92e6e2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1c17cc91298746c78d15b7d269e57f3c7e8a548d03d77d86e6ceea7e576289be"
+},
+"babbage/53/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "43b991926cb99dda9bf331581bc0a1e9330374923fde4445a891cbace84ed3ff"
+},
+"babbage/53/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "c7e4480ea2d1fa7a2912e942c164e544c8d450ea73a710c6c805a04b81f5d721",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "40b95e33d12128f041c005cf68d90e026c0ee489bed419f28ad78f1cf46ca00d"
+},
+"babbage/53/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a645393c67a7adf7449cc9c43ce00e69995f6f123e2b1f0723a853e1af28f217"
+},
+"babbage/53/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4e928d0a6bcf248a71926d4f073cd92e41c855289c13ffe63fd8cf9e81866d2d"
+},
+"babbage/54/ctx": {
+"answer": {
+"data_sha256": "b94eb8a0d3133db595a5efb0307156bd26ec6c261738ecdeba7a18170e7fb230",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "464b997d60edddd793a6aeae52eeabc66657402e022299ebd974598eb7d7c3bf"
+},
+"babbage/54/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "542a95c3bb2293fceec1baada0170d3b2b8a8eca51caead6f29fa53dbbe1184b"
+},
+"babbage/54/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "66ab6873596a2741d2d290c538d8b34be40a958bb84b529ecc6626679b004e81"
+},
+"babbage/54/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c4da15e9d8fb603ac0c233613160d70846590eb9158f85a63755a0cd46d51a75"
+},
+"babbage/54/info": {
+"answer": {
+"data_sha256": "a3ab41706f84bccff6d77c76d4c74ecb13c1665dad1755207bfd54d152403e74",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "474e3fce20955d02977d47949783dcb3f18c544180b45bdfb716e7e502bda663"
+},
+"babbage/54/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "306275df59f1514572adc91a48bb05ba1a7b80a77c15ba39353c5093e62024dd"
+},
+"babbage/54/info-extra-field": {
+"answer": {
+"data_sha256": "b94eb8a0d3133db595a5efb0307156bd26ec6c261738ecdeba7a18170e7fb230",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c6b4ac65e58cf0fe6e0843e8d3b5e7fa81fac41e0ce8c35bbbaec82cd97a9266"
+},
+"babbage/54/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a820089e7b64e586560cf5c920baf1130278459950e41070594aec86b28bbe43"
+},
+"babbage/54/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "574c06c0a030243d78de7eea7d7db1a9535150cd0b1daf9ab1ed115d7166da1c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "eb43fd4f5ec5d9ed2d4474ef469070e802dda6929c989d7944b7f759d019ebc5"
+},
+"babbage/54/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "93a44c87391ff29477026e2347782e903ab37109c05e94c5188a0d661f2ef8b9"
+},
+"babbage/54/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "36b431f1fbfec551e4318a482c6c0dd12e4426e4efcb8fd1e9ea063d0b6e0032"
+},
+"babbage/55/ctx": {
+"answer": {
+"data_sha256": "9d625fbd35b7347c1d7228fdd6b2f162a4111daff4fd2a9f058b72982573c659",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c83a53b6533115d2b590eefb14bf9281b9deaa9d1cb4e5b601ff3019bffd8d66"
+},
+"babbage/55/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6b38499eae3618e0bb0a021ab407d12a7235fe204586985bad7c89b4848b50a7"
+},
+"babbage/55/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5f06739f8ee0a5b845f2678adb719698f4dea3cd04c028d0ca779b00688fdfa2"
+},
+"babbage/55/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "63e388d6a551f546b404140042f9322e2d8a5c11822c6e0b8f9cc637aa14fe87"
+},
+"babbage/55/info": {
+"answer": {
+"data_sha256": "5c78de4dea5677a002f38816b4fd04c455c17d436b8963a4a2a603b7744eee35",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "803c503799d01be6f54ba918b799511a8f1ec0e27fa2816965883c12c8388f2e"
+},
+"babbage/55/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0257d372e28c3fbff735ce715a8032fac4bd3c2e7e3f903be1c33a7e9ba8d090"
+},
+"babbage/55/info-extra-field": {
+"answer": {
+"data_sha256": "9d625fbd35b7347c1d7228fdd6b2f162a4111daff4fd2a9f058b72982573c659",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "57949fc8415b5eff6f0556c57741f51ec5d07d6c50702f89fb99b1dc7086f27f"
+},
+"babbage/55/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1a990fd5c7432c50fc42cb42ce4b924d0ce6d815b1ca73e6ecc96123af794c95"
+},
+"babbage/55/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "b135334a48f54a283ab35cba332a0a223727f61853bcc4ba9862f831a7e9f0dc",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "58624ddc8d2393fc89bee3704c32662d16f56a11f44cfc1961eb1a9a861b2420"
+},
+"babbage/55/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a7996db573fa6ec0053920f93745eeaffcc2dd9b852bd803daa38d4cb5b09573"
+},
+"babbage/55/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f9b3dcefed07857ff6a43070d89c2cc72012c3472f9378fdd2638dabaa6d91b7"
+},
+"babbage/56/ctx": {
+"answer": {
+"data_sha256": "ff2df0be58d4d308d6613809bd614ec67a0acb52a1d852719ab5f7bd71581e75",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "19ba703bf590b3a6777c4b8d34b7a44766a560b4d890c05347acac264e528f28"
+},
+"babbage/56/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7f1f065d7e16edf4bc3eeafc19529616cd23661db1dbf8026af8c03a3565c23b"
+},
+"babbage/56/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "354e5e092c24139d913f4e8a32aef7d2446014ba91de5786faabe46156872b97"
+},
+"babbage/56/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9ac25dff4073a269e689fc2996dc5fb2ec11f2c071ad1c75792906cc376e88a7"
+},
+"babbage/56/info": {
+"answer": {
+"data_sha256": "cd523c9b702194307b6f182dc48a1cf359a9754867360d20176e20d68d8f0c95",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1129fdc96e29f1fc5abfde54fd73e676ccfd882f93d5fea2629f747a18f8d931"
+},
+"babbage/56/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "87d77e0f52d375524cd47fc5de20925e286423c0c60e9f46862a94b3163f664d"
+},
+"babbage/56/info-extra-field": {
+"answer": {
+"data_sha256": "ff2df0be58d4d308d6613809bd614ec67a0acb52a1d852719ab5f7bd71581e75",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "94ae6809ef32c2ea30243f122b0a4d1d9ff7415892b96bbedf3680c7227f201b"
+},
+"babbage/56/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "daecb117bad858c2497e3780da0aecc32951f1d4a97c4c40af14847012cfba77"
+},
+"babbage/56/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "dec9e5f5e59e517465d12ce0d759fedb496b2bbdf94e4876569851dc4c7b2ce0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e01c4c21e3ca3dbb877ce0b7fb431bebfb662e8a59d555d529a65e2fdaeeef27"
+},
+"babbage/56/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "29f8a41f3c05b4299b851a523a11a5e988c337c2ab7e860bfffac2d1b4161ddc"
+},
+"babbage/56/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7634805901417457a33ec142992078a007ea479e967cb8ed260c12405fb2be4b"
+},
+"babbage/57/ctx": {
+"answer": {
+"data_sha256": "96ce67f51fa84ecd3ef2e8a92eabc4f86d8ff9942c0b32bb9e11b637a52561e5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "19f73bc6c5e0466a9d8058df20451f4de9c71c1ba0132a55e948c5e2b6b99919"
+},
+"babbage/57/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3389aff2a566f375ab1362630476f10b2e094a19a024a19a8c3c9813c7f507c9"
+},
+"babbage/57/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a54499fea39a2dfaa857e937bdd1575f3c301d9161400e3d213e13448b2100f8"
+},
+"babbage/57/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f5a0e63e0c5b249497a80c108f81a4772e8f97e254de1308e4452cd150ac576c"
+},
+"babbage/57/info": {
+"answer": {
+"data_sha256": "18caed969ae4c929c69d25fe77a00df7346a780eb66080ce83d8819872cc25f1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "00da4f53946766fbbfaab7b162cf08fed93322167b1ea37e920628e3dbe3976d"
+},
+"babbage/57/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2311551f27f08bbebfee444f78ddd88af86ccb4803a0600d15fa801c3c82b85c"
+},
+"babbage/57/info-extra-field": {
+"answer": {
+"data_sha256": "96ce67f51fa84ecd3ef2e8a92eabc4f86d8ff9942c0b32bb9e11b637a52561e5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3a6a9f272d8b89e89ede9ee32861b5a42b55a1ca63eab3aa74c2f47c707e6d31"
+},
+"babbage/57/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "035a7cd362cd43878b924e7a6602e6357c32778336fc118da4d4b61a68dd0126"
+},
+"babbage/57/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "561b9323c7599b28e3e3374956ac02e9f807241921ef2ea48f1d794aea440556",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ea108550b48e0cbc1428de389a680d0c731a7c7385f2c20343f7cf8171e93d44"
+},
+"babbage/57/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a4f299b8ef54eff86f29f14de74c6969bfece49fb60304eeebab50a0d8575e84"
+},
+"babbage/57/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "409cee9ae911b2c52499c2c34b28b6d73f935a3ba79c8177af242af7a4797705"
+},
+"babbage/58/ctx": {
+"answer": {
+"data_sha256": "f1b84c47fbd4e1ac15e016e13b3a8306e228c4c925ac0d4618ff8a6e7bccadfb",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "25e1da8d60dcb247f3d660fded986c7be9a4101664513a5e28e62219365adb19"
+},
+"babbage/58/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a989285a3b781f5dd28b3b28e93ad839707869883911aec1e59b65fc78870945"
+},
+"babbage/58/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "91c6dcfdb1b9eb52633fbeaaa8a03f09e9b5d37088baaaaafb79f479dc7bc264"
+},
+"babbage/58/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6c733b7bfdb847813c39ffbbce836ea3be7c810aef1556d5339e54d94954f895"
+},
+"babbage/58/info": {
+"answer": {
+"data_sha256": "bc2dbd83492902965a35471f4c3a673d2f7b746853acd6662262c060daca8709",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f1113dec8c348c9369299cb3f36c114ae7e347f3f55a89bd17bd457c98732194"
+},
+"babbage/58/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5b8b16a8216cdcc9eae0201a07fd8f072fcf73e5a480a5c7b05f1ec1f0524e2c"
+},
+"babbage/58/info-extra-field": {
+"answer": {
+"data_sha256": "f1b84c47fbd4e1ac15e016e13b3a8306e228c4c925ac0d4618ff8a6e7bccadfb",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f77c4758674021a87156a050d3b988f561811ff8f5a95fde913d17b920171bc5"
+},
+"babbage/58/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c5c40311111b346dacd1732c0803b837dc6e2063eef7986d27de5f6e1a85f24a"
+},
+"babbage/58/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "3e496401b22bdf7678d5681fda2e68306e4abc37e0668e50581f25a0a4c6cba1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4bda85a5fdbce2f1566a57fa37a1f258f5b3366b168b8b433472405cf40e0c42"
+},
+"babbage/58/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9169bf813e146a250bc5fd44e738f16b836f1ad7b37966a91e22b400eef0953e"
+},
+"babbage/58/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0a980a2e31d52339073575bf2d3e419ac5bac536ade970e5c1c7a3f600a3846d"
+},
+"babbage/59/ctx": {
+"answer": {
+"data_sha256": "8b9e3bf69d57bd197ff40d15abb235e66155b015ee311b447e30679b7cef8510",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "fda37e7f45f477f0ab7dcca484d54c2e67b3b340417bd8274b0e043302e67877"
+},
+"babbage/59/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b4a3c49905aee79c896c87952c5942063109524d0f3c61ff9b1755161015bc90"
+},
+"babbage/59/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b8437127adde248f9bd890766a403f6f0e79ee6ef23fd94e9611cd17a477e9b7"
+},
+"babbage/59/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "231b2f4da4467d20197082de5efa7367ad1e3316dd020670be06657c9b2f7431"
+},
+"babbage/59/info": {
+"answer": {
+"data_sha256": "130e0421e06f6917194cbc49f08680df8bd52b6475f1061795a45172d5249c96",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "136f2a37fa6744db7877652d2d7c905d91ff82da262750ec4b9d96ca5cb626f5"
+},
+"babbage/59/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9297641223a05eb4f493354cc53d9747e2e46655b7b5a73e9b83a9fed77bc653"
+},
+"babbage/59/info-extra-field": {
+"answer": {
+"data_sha256": "8b9e3bf69d57bd197ff40d15abb235e66155b015ee311b447e30679b7cef8510",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "6300a52eaf79b2d504a9097b970bb0bd5ef990e59e27892ecb557d10a789f48a"
+},
+"babbage/59/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3c1f04f003b4d769402b1cfc9db0e29bf2cfe0cab7ba65ec9ae5fc8378c0f84e"
+},
+"babbage/59/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "8e03360187cd4338cff984e1af2c9406dbcabf90a48b3702ae2c38f4194a7fec",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9c67f0179f72a82aa583b667a864298f7df1b8246759a6cfe4123480539a91e9"
+},
+"babbage/59/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "257b76fd31d0258ebd9698fa5b9b059e589d5241aefbd07278ca5e631cd82525"
+},
+"babbage/59/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b6f37de6c0415019bb99718d4ab8d737b665198a81b6a99b529e4a753fed9f66"
+},
 "babbage/6/ctx": {
 "answer": {
 "data_sha256": "5d743199d848162841f1898ec1abc97ffc44a9221832fbf6dada773e1a72e931",
@@ -404,6 +4616,1221 @@
 "parsed": false
 },
 "request_sha256": "de90e33565b84eed345a623a5472aea42aaf1f88abd5f4dadf29f4cac212eec0"
+},
+"babbage/60/ctx": {
+"answer": {
+"data_sha256": "3d3d99387d9cf0c32aa7d465f878e8f28280530947b9b4a6a9af37a502f2f57e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3a254bd6d7fc672913427ae9b2e53f72b939737625e47f048bce4232fb87f5d9"
+},
+"babbage/60/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4e997bacf87a643c689319e64d13e61a0e32f8a456a47ad19aad0b189b496582"
+},
+"babbage/60/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4869fd022941c526905ca43824932136b47bf3e849a48ef65ad2d5cea55f8336"
+},
+"babbage/60/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3b484a0bd45a01b92c59cdd163b95173a69c356b358c5fb9396639914d729ab0"
+},
+"babbage/60/info": {
+"answer": {
+"data_sha256": "b5d2760630a81a7a6ed64077fcb22e4d77d95f5a4b987b1c016b670a2fe5a55d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "20a43c4bd890c3cf073d87a810842f16be4efb9303dd4149be5203e4981c962d"
+},
+"babbage/60/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f83025e0be572a3af97638cbb818c87e3f74f62a27070706f4770d845cb73353"
+},
+"babbage/60/info-extra-field": {
+"answer": {
+"data_sha256": "3d3d99387d9cf0c32aa7d465f878e8f28280530947b9b4a6a9af37a502f2f57e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3d8d4ac01bffa9469124447d9d081036fa625247f9fadd5ebbccec11a8122346"
+},
+"babbage/60/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c4e2759749c7417ce6eeb80b7f6902b88b95b395c7f41bb8915c6d9b34cd6871"
+},
+"babbage/60/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "423f227ca59caa647cb1b5eea45e9881086f751201697e561e5729214bdc5d4f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "bc5c447c47e54622aac6c2763a4a444b604dbc93d75b64e206aa9ad1660287a4"
+},
+"babbage/60/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7a200eec1479ceced173011a270550716ebc6d18f36e5c21fcab5be59e6ce74f"
+},
+"babbage/60/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "fc69fb8784ae0cf19082194133627b6327a0adf2260fba396600ba75899d67bd"
+},
+"babbage/61/ctx": {
+"answer": {
+"data_sha256": "7a5f6710a84c2a373015eaf384c89d91b9f36b6ad4b7d80fb8102766fd4557da",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f9761a30d36d4b0584b706499aeef539b51824902297592e22c29939c1fcbac4"
+},
+"babbage/61/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "23da397ea53b982d113ee138fd6f8f7146ecf10ff911e7bbd64a833a1c5a4ff9"
+},
+"babbage/61/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7fb6351ce5846293f0dfa14b10683c57ffb0aba9504a9a391a6ab9c69b696771"
+},
+"babbage/61/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9021193f2319afb8a9243a7f6349963929fc544ea2a664a50012ad4db5ca69d4"
+},
+"babbage/61/info": {
+"answer": {
+"data_sha256": "44253de4d15e1ac6b6fb219ef4f3bebc5d9f83bd0d94d3a70488fded81bef7c6",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "6de60478047ebe8bfd49ec50bf7f29d7bc1cf587eaa290576e51d276f6a038eb"
+},
+"babbage/61/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "846a98a60f05373cda29124134e1e818fea13372228a5d3286f20f97f64bad1a"
+},
+"babbage/61/info-extra-field": {
+"answer": {
+"data_sha256": "7a5f6710a84c2a373015eaf384c89d91b9f36b6ad4b7d80fb8102766fd4557da",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4c7f74b9044f9046d16f4acd168f49f6fc363082ca0c6196bcd67b5210c2cfbb"
+},
+"babbage/61/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6a26d7e8327fc2ceac8aa53202d090983981b39a43fd2ecee8fa0f9a193f3124"
+},
+"babbage/61/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "10c921df20afde0c1639684169be4be5de09d975a30dfc2fb15633d65e51c7b3",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "111018a4facbc127f2744f3dc34dd73f0fef626d5253e53b4e4966ce1be81dfe"
+},
+"babbage/61/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "101217fa677a97f47b1a239d6668a82afa407e5c11755c91e651640d5be8366a"
+},
+"babbage/61/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f31b099320cc437bb3feed04fc941940bdc55f7c2619b79aa31f052528861549"
+},
+"babbage/62/ctx": {
+"answer": {
+"data_sha256": "9fea2883d261621ce1b7a5d66e10f7a9d348dd3ecc942d05145903fee456fcea",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ddaf2e6eee94e48012287b6709c70e157e401aa378bd6013a1071a6d64230241"
+},
+"babbage/62/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "27fc58dab44dfc492722efaf805ca962c9013c009851be51fa967a2b144883f2"
+},
+"babbage/62/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1a86d84d4f289810bd4ced523e2f1c5e13e4afeaa8ad6a4a1526e7519982ab67"
+},
+"babbage/62/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "59733a627b9f6980fd8095dfc25cd86655a2952fd4c7b3bebf29d2ca53a7cf9d"
+},
+"babbage/62/info": {
+"answer": {
+"data_sha256": "8e24f65681bc0bd0ecec1ff34e51b012712536ffab750b1f8cc4e512813a34f2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a857ff6dba252a11c027c182ab38c757f65bf83ed70db08c210d449b65a26c0a"
+},
+"babbage/62/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6cae6e9c9108562d2d0e75708cd7f4547f94b255acfd2ea8e6dea51f53bc5cf4"
+},
+"babbage/62/info-extra-field": {
+"answer": {
+"data_sha256": "9fea2883d261621ce1b7a5d66e10f7a9d348dd3ecc942d05145903fee456fcea",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7472c31a4a53753bdfd381461fb002b87dd628ee4e6b616d90a66fcb3b2662bf"
+},
+"babbage/62/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6b6e8af08a059c7e3ebd0abb28dca08439aeebdf8df83187b990d1a83ede8c79"
+},
+"babbage/62/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "bd560ef82ef675edb90519a5c811d0cb679cc954907687fd4591a3012acfb05f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1f6f2c8490677152bb78eccfd512a18afcd76eae2ca972eb2f3d70c240fccdc5"
+},
+"babbage/62/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f37962b159e46eaeff80213d2b41cf28194c8404e667da1cd983f84c1d9b76e6"
+},
+"babbage/62/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0c9a2833d7a7132d432e9f8c51a1a7736acb50d7edf5ef68c6c977ea14f7d28d"
+},
+"babbage/63/ctx": {
+"answer": {
+"data_sha256": "70906caafc706fe237a0baec8bcf28cd4a8315356887f5e3f215ec870208282f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "6400db4a4de599ef2a0cf6be2fc5f81db1e0a40fd6e1156b6f391e915aaa5169"
+},
+"babbage/63/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6d444e476c3438daced55f36abd66110bcd7d00cd7a8562512d77f45a857f206"
+},
+"babbage/63/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5075db6ffcf0001b995113ade30d5c3ef17f7162dda8ac505d29e23208f97747"
+},
+"babbage/63/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "308a85f12ac4aa638c9382b959a9f701768acdb1b47650af5c95a9340f1b47a6"
+},
+"babbage/63/info": {
+"answer": {
+"data_sha256": "d478c7d6d4cbf07f1022519be838dbec6ae83726999477f8bbfd49e9e4ff0708",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "86cf9e1154de4c17af46fe436ba1d0848e131ae6c4b6f09038b1eda585e0458b"
+},
+"babbage/63/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "dd928afddc42f2185c0697832240c972da6232bf80c19dd8f2ec442d6f7b72cc"
+},
+"babbage/63/info-extra-field": {
+"answer": {
+"data_sha256": "70906caafc706fe237a0baec8bcf28cd4a8315356887f5e3f215ec870208282f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ef4b30cef7c10b0c786d506b3824bd8a4fd4b504b0c7755f7341bac2b21142e6"
+},
+"babbage/63/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0f8ffc806c56d79ec8ec741ef70253d4cbb545791da1dd4b526f81f27d8dcd60"
+},
+"babbage/63/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "150c6d5867a4b868e915b4a2b1d49e71c554d0bd4a7919850de701a8440e83c6",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a7fd67d21349c20a5b03dd82fb55cbcabd113436d59dacae0ea8527f1884d0bc"
+},
+"babbage/63/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "bc82220790cb681c5f8ab59c22d76dea96e89b0a75d9c4e39e1dacb5dcd2032c"
+},
+"babbage/63/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0cd4d31b6236cccbd90c7160229d3ba1d132f26664195116c2c482a43b83b1be"
+},
+"babbage/64/ctx": {
+"answer": {
+"data_sha256": "b25568b22ca3da56a1102548a84505dfa7e1f767ecce7314096b5262db97fb7e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "29b2ba9316bc099a3de12268ceb17ae48f2c52532a8b93ed66d59cf24ca1b5d0"
+},
+"babbage/64/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "440227d7650e6aa0dcd9a873d2bcf9c0b50c765ebd4a8dcaf91fb1bde1eaeafb"
+},
+"babbage/64/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "49fe67280bc5ebbe1d395aab351861c8172c223e8d263a80bfb9e50275a9f70e"
+},
+"babbage/64/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "86649133eeaf1ed62aca0d52b2fd0bd4d419a8a45be1f432976a095ab6c3d0fe"
+},
+"babbage/64/info": {
+"answer": {
+"data_sha256": "a0a723dc124dd38ed0dfebaf45861924bf5e6de0fdc97669dcebf878848f9744",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "acad84a931cbcea4ffa635982ef624f7d3569e962d3f194069104cb3a12b4a2b"
+},
+"babbage/64/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f6a6fcc3d6fae91f6b504403712619f1d1c24860b18977216649a7e8e6e46ebf"
+},
+"babbage/64/info-extra-field": {
+"answer": {
+"data_sha256": "b25568b22ca3da56a1102548a84505dfa7e1f767ecce7314096b5262db97fb7e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7cc1694daf6e676943488691a99db851c0537c141a27019617b94f9e8b8e0235"
+},
+"babbage/64/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6bca8fc5d076b7eb780be1848e1e30dd519a2476c44d15763d4179df4a3b9db0"
+},
+"babbage/64/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "31756b03ea2acd4a97c4293009f6d496df19cb808141739b2a9876295078c214",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "399540adfb8cf1931804b25ab286d99bd7a0e2917d34ad984a4527275cec0e6d"
+},
+"babbage/64/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4c2939c9cae6bb5d0ef61ec7c00ec84945a782c43f3f7579da143c7c0cc4fe2e"
+},
+"babbage/64/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5dea1e6d463d444ed927a238ecc0d85122a1172cdebded31561010cfe95b4a6d"
+},
+"babbage/65/ctx": {
+"answer": {
+"data_sha256": "cc244030f2e71a0b65ed058563cc647025626d44947c75637f8795e26d8986b6",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "86992c79dc420c109458ca1e8b8fc8f78081988b9f10799c353c0cecc399708a"
+},
+"babbage/65/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2574d4ef64fd7b8fa84460034cae80318dd80535f3e02ee68101aebaa03bcf60"
+},
+"babbage/65/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "38f4cf7ad29a039e09d6e8602a1e8e90083ff5175d2a6d785ddb67ce476afbe7"
+},
+"babbage/65/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "71155e9cb546737b0b7c944d307fe56fd376fa9fbb8403c0035da949039b9c07"
+},
+"babbage/65/info": {
+"answer": {
+"data_sha256": "1273fccc19f941457b7fdef3d4074406943fab044153d269dc5a438c02292778",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ea5ed9f756f90973f966ef8c8fe0fd735b5635c1cb34fe3aa8ff971b3007bb23"
+},
+"babbage/65/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e4cf94036949b075c2c713995440824b2aad07b3b8657b83ef0c681893bfbe25"
+},
+"babbage/65/info-extra-field": {
+"answer": {
+"data_sha256": "cc244030f2e71a0b65ed058563cc647025626d44947c75637f8795e26d8986b6",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "228299c76286b4d6ed933fe58499c8aad5c6d20d0c5afc9087b4db9597c34f60"
+},
+"babbage/65/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "88317ada3f039bc0fa9ab5e8641ad86d9fcae236cf3cdac4f9c1e97a3b8b1f18"
+},
+"babbage/65/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "92df5015436498d8de3797f579985912f3c2d985b4fa3abfab1b53f03535f100",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f5ef30ed20d453057a867fede071a79a010bdf12e07cc2098be7cce7439e2dae"
+},
+"babbage/65/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4ded717e0129feb8af8f9203eda531830925498c135231cf1ce0734c65ca20c1"
+},
+"babbage/65/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ee64cea52be66641fcaad761a69f8d39c1f035c9a091596de39b9ffc7834ed83"
+},
+"babbage/66/ctx": {
+"answer": {
+"data_sha256": "09c980a9fe77d03db1db8001f4acdd3700d3db461386418d443abf2221097eb3",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "05d7e829bb75fd978d57fb2a97ad3002b6fc6bb5c6067e2b12c2f97dca34bf20"
+},
+"babbage/66/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b3fd078a40e5d9129099ea8ce3c92232b675766a8ed37a220ad55677f499684a"
+},
+"babbage/66/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "fded36b832d729892ca8d0541d196b535c342680dcc7f4ba92f33eef7b713764"
+},
+"babbage/66/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "719a504777ce7bedc47e058d52369753d64bea4fa46e08857c15317ff29f168c"
+},
+"babbage/66/info": {
+"answer": {
+"data_sha256": "4d14d480aa28681c264ad464e9e216582fe4fa785767cbe91bfc3f57f4613885",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "103172ff5084ee0cb8bada817fe693172054bd905f821ca146d9a2aa9f7053cf"
+},
+"babbage/66/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ef47a81612ac0945de5fc14ba7ec62ab3c7debea5fba4a941b67142c352cf54d"
+},
+"babbage/66/info-extra-field": {
+"answer": {
+"data_sha256": "09c980a9fe77d03db1db8001f4acdd3700d3db461386418d443abf2221097eb3",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8846ce7e8206625a1556c10d882e47286092cfff6027c48bc60826a6b83ee134"
+},
+"babbage/66/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a0dc005670426dfd4e857474f1c6269bb587ed4b5c1e563f1b65175dac3e2b40"
+},
+"babbage/66/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "8fdd5ae29b8786612c8543f3230e0b21171a85ec0ae2a514e1fec93b287262a0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a6db4ec9b673f2d0493e716ec75bf6927b0dc03f386261a117fdb1e1377f4f6b"
+},
+"babbage/66/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f0e8247a98932549be70e08996a594f83ee2bffd3ea8c4543672912f678ec226"
+},
+"babbage/66/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d47accbe3bbed521cef7c53fcf037b0273c345b1c8d44db8da7266709af10120"
+},
+"babbage/67/ctx": {
+"answer": {
+"data_sha256": "7b4cc06cb0860d19401154c11f61baedba73455718d61019e891b9e04fa5434a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "369109c76238ca2b7a372053dc2bf95917e1ff1779c2890adafa64ace71fd29f"
+},
+"babbage/67/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ac6eb87e0b8430961c496e604bac45f454a56c8ead36a1ca9200c229737ede93"
+},
+"babbage/67/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b932156ca625683664e4b2a5194a32d451b9ad874d3e79381fdd959e8e6b4220"
+},
+"babbage/67/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f302e18a0944406df01289c537efa97d4a22af264f785d42f2d900c39285f642"
+},
+"babbage/67/info": {
+"answer": {
+"data_sha256": "f2a8895a06975dcb3f93b4643edacbd365c46159603d08c883caccf49740650c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9788e10d87859f271b6f6736b9a6b149c1ff829282f5a636e003192f6faec6f2"
+},
+"babbage/67/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ae0c41f9960382584a8b0d483acea7dcb6f8393e449c95da78d15cf1979dafa8"
+},
+"babbage/67/info-extra-field": {
+"answer": {
+"data_sha256": "7b4cc06cb0860d19401154c11f61baedba73455718d61019e891b9e04fa5434a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9e8c6d374615abc8cdb9431efe4c4aba603f1b5cc80f50fd20f5a9b38068b573"
+},
+"babbage/67/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "414444844553af51ff68320e9a736519fb0dbf4d8491ca6e817fa5e85f56580a"
+},
+"babbage/67/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "6dcfb4647449772e07a94379c38ff5b8dbeea99b04957b73ce3c0103e4e51f40",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0e70267330a0461fd91d061aaedcb2f1ec0022caa9b88be255fb7b51b717ab06"
+},
+"babbage/67/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "dbc7c618b6adbe3131b5216499df786baeb64f2ec4efec7a6cf0fc9562619f5d"
+},
+"babbage/67/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c6e3e3d606f19ce395c922bc509eb0b68ac043a17d490e448dde92ae0a7cc0b6"
+},
+"babbage/68/ctx": {
+"answer": {
+"data_sha256": "591066fbfd72b561c9b4710236b212224bdbc27b2cae09029e35b9997ad6a38f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a74ffd6c5a76d29edd72db59817459393198e3969f7ff0ab8fac9d6d6b5257c7"
+},
+"babbage/68/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4cefb9f01856a8c5dd5028404b544aafc59899dbe9e0093cb0da6731b527ef25"
+},
+"babbage/68/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d463e6a05f75c3781023940d5ad6ecd8c1f4bcfc783d92b25520bfbb5d270e05"
+},
+"babbage/68/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1556a97d884b831a00bcc8a58638d939b8a95a8bf5fbeac6edca86d93b4dc942"
+},
+"babbage/68/info": {
+"answer": {
+"data_sha256": "240f364cbaa05a8b92e89025b29af988465c3735ef0f55eef766ff63f2852062",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "6cb8a7f00f20138390ff75703efc29908e5136b66f31a0337853b751cbcb42d9"
+},
+"babbage/68/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "899a4b2160278fefed3e548b922caa564447c446172d5d781e1898507c00950c"
+},
+"babbage/68/info-extra-field": {
+"answer": {
+"data_sha256": "591066fbfd72b561c9b4710236b212224bdbc27b2cae09029e35b9997ad6a38f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "eaf77907f1ffe0b1929dd5e895ed7cbe2ac92b38e6b16c9d5e4bdc6f7eaf1fe9"
+},
+"babbage/68/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b9868aaaaa43f078bf5732644678bee2ca2e08d91409d4934cf0d3dde5a3f920"
+},
+"babbage/68/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "cd0b1f681a92081cf4f9f8554d5867eafcd905b98fa681362b651d2a078e12b7",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "befaf5b1ee7f4b3217e4263080ca01fdfc795340b19caa133c396701744ef38b"
+},
+"babbage/68/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "50917935cdba5820094037013fb161819748ac2159584e26b86c3b131c4051d3"
+},
+"babbage/68/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "305a8467d7d28b6a91546d4dd0a3a67287d06ae0eb6f36dd9261448fa35406ce"
+},
+"babbage/69/ctx": {
+"answer": {
+"data_sha256": "80ae1536601c2c88e9bd532c247d73fdc70eac3299228c2a2d3ba4ed6dd8bb7a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1c84b966e3f5083a527c13fc0e945c7d7aeb32c69a2e86df9f92af34b50ac361"
+},
+"babbage/69/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5dd2948615b63cd6cf66bffe91711034a87147312c49a9060632edf0d67ca239"
+},
+"babbage/69/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5ea9aa243818726feea09cadaeb3b1595876bb6eb825b47c1c7c218d67991a07"
+},
+"babbage/69/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3017fcea7f2b06ae2cc51fdc17c23f594fbb32bc78a9b8780523c1c7f8e243cd"
+},
+"babbage/69/info": {
+"answer": {
+"data_sha256": "f36fce2b9fc446b0d1dbf8debc992d6efbd85401524013c8a3b7f27cbe026e3c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ecf1c549494113e2b2c4a7ec870d4d38cf980994d3d0fa92da41d805e840b9ea"
+},
+"babbage/69/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1270206e786e7b5d4b6de7a50524426ba77824940b90f1ed09dbd97c0e825170"
+},
+"babbage/69/info-extra-field": {
+"answer": {
+"data_sha256": "80ae1536601c2c88e9bd532c247d73fdc70eac3299228c2a2d3ba4ed6dd8bb7a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "42d2268095d167dd23e17a25e8574825d438ad5dacb25cbdbaddc814d3aebad0"
+},
+"babbage/69/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "670c37fd7361ee7151610195b3513157c55daed21bcf43d485f9f8ca11f6665e"
+},
+"babbage/69/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "79786b518876c36b7cba2c5f2b584dac5674d8b014fdd4f005407dd5ff6f58cf",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "56d32cab2e577ae377bd104353f7e6664f21a8b3aa577fd06a42ecd29347903e"
+},
+"babbage/69/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f4de2269d303888df60e1b80fe77dc5f8120678cd7b8fb5a92f0a1a92e7ce0ab"
+},
+"babbage/69/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "11a278c28960c69a24340d75e4764f42b2c0b1309fc9fdbd26d44c2ef295396a"
+},
+"babbage/7/ctx": {
+"answer": {
+"data_sha256": "3f55c9be7d7d2a72e4b49ed77827cb214c6ce3e73e51c68ac9dfe0f6b61248e2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b89567a9cd79918f55b78af61def4c35c70f954e5e4555ee9eba482dc786be8c"
+},
+"babbage/7/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c992f028285ae016bbe43e910d2fc2baf66222faa2920b44b0f933f80cad968b"
+},
+"babbage/7/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "63acec3d5d3dffb7d7cd2f2f115583a4d6385b3fb402bba866af4bea31176ba1"
+},
+"babbage/7/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "922f8861276dfba06a4feb24b890da2824428a249b3e062d44224b585cb28b81"
+},
+"babbage/7/info": {
+"answer": {
+"data_sha256": "cf1a4170f5daae3f1700ff2c4b42486c3ae53c34f22d12afdaf88408a67c662e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0e1824c5488e6a7f9eece0722fc12e03abc622edc6415470f60e3bf28f938649"
+},
+"babbage/7/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e3fac59514d9764a41c99ad2d9aa5a740555e9d0a202a0d26d1591cf2d3883c6"
+},
+"babbage/7/info-extra-field": {
+"answer": {
+"data_sha256": "3f55c9be7d7d2a72e4b49ed77827cb214c6ce3e73e51c68ac9dfe0f6b61248e2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0512d82c16ca27b8390cddb91430d313c3055aa596b42c6bdebc6eb82e5b3d8f"
+},
+"babbage/7/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d968e668b06cf0f19846043a14c8d165feeb5a85cff1260e98b50a9ce65ca5ae"
+},
+"babbage/7/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "85712312d4fe6a234474f013e02b45c72c4e0fd72301c04e8c8f2f238e7c5be6",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "41ec055b41463d4689028a7445c80c7770058f0a08b474252afd5fd3ff3b882b"
+},
+"babbage/7/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0d934f25b6ba4a24479c818c27613fea030d1833716f75fc0c9c3c4f521148ce"
+},
+"babbage/7/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7cda325be42a39c92847a583a5d9a83f95f1282ccbe7e3797c90428c56d5dc8b"
+},
+"babbage/70/ctx": {
+"answer": {
+"data_sha256": "b782fc7ffeb642ae4c051c231d19ea6812d59c8104fc1b6329a96731494a8e67",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "dbd419ebada12d616556e882227ca478010e056a6c9e66fc568db4681ab29a1c"
+},
+"babbage/70/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b4017d924c6dc9dbb83bd2113f208a2eddb897835757cf02839f32aa2d4f9d57"
+},
+"babbage/70/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "19b7345231ba883ad515d4a9092687d76a606a0277f49467239d8c94a1e3ae30"
+},
+"babbage/70/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0bd9d1136b1369b384b574ecb428693d34d92fe75ab2fe05f34a7b7eb20111a8"
+},
+"babbage/70/info": {
+"answer": {
+"data_sha256": "4d738a93f808f6253e219864466d99a139b2de045ac30631350fcba2aeb45638",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "6b78bb4652ac255a48da131ca5aa64a0fe3db037e332e7ec9737d13813f8724c"
+},
+"babbage/70/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "567402c4caca0c4ad70b2bc7b02d3f79075d74ea4b79144574c667bf75b7f850"
+},
+"babbage/70/info-extra-field": {
+"answer": {
+"data_sha256": "b782fc7ffeb642ae4c051c231d19ea6812d59c8104fc1b6329a96731494a8e67",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "896cadf5379ac7d6704cd1010b12e35a9357837a163a6849dd322cc3c86c2906"
+},
+"babbage/70/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2dde28bb2b40394aefa91b6f983f1a1a197b3102bba6028b99ea94d7dbc6f9e7"
+},
+"babbage/70/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "21f971008d195b1025b23e3eae7edc65acf19081cabd18b601e89df4955d1d7f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "92cdda388d372c75b5951f80f708d2e904420b8b68a77ab4f65fcf0449d49572"
+},
+"babbage/70/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7ffab869948e195bf50b3250c48858c2591fe391882388f63bb8160ccc4ba11e"
+},
+"babbage/70/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "04d6704ea793b4b750c3d934a6de2074ba137976009c4009a241ad88bd9d58d3"
+},
+"babbage/71/ctx": {
+"answer": {
+"data_sha256": "d7260ca76adbb1c0401fe404f413ba016fc1baaedbdcb37f74287eda763234d0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "bfd870d1c26ea8ed041054e27a45ec927d2738e1b7cc7be21264046c248b3a0b"
+},
+"babbage/71/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5e2a40bba2687c871a8b57c5323e4fa2c0bc2e9ff6be4a809ec4f700b4398996"
+},
+"babbage/71/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c2b224354c77faa1ec35a85b8aff41c24837f421026721053386637707cc86a8"
+},
+"babbage/71/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6e0df429a6e8b90c6a8e88b385b682d37fe2b26393ce90f66abe23cc246e5455"
+},
+"babbage/71/info": {
+"answer": {
+"data_sha256": "605b74ddb404b84fc6ff0a388ed9ebb6388582531d30e990099bcdc63210c0da",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c39cb5acf0dc900daa3405d0c9914cc65961667b12efa8fec03294a932a04e50"
+},
+"babbage/71/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "af7076483d884bb06a408844f0cfb0ac4128a05d4f4e4720aab9412c8795065f"
+},
+"babbage/71/info-extra-field": {
+"answer": {
+"data_sha256": "d7260ca76adbb1c0401fe404f413ba016fc1baaedbdcb37f74287eda763234d0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "235d80a3b3a1db864eed3b423cd806f3760459128d21df4876c56610b0869ff2"
+},
+"babbage/71/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "81587a1212232b0629f52c8defeb74999e374f2f1ca16c044da57ab41c1779c5"
+},
+"babbage/71/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "0b44156bff5bd6282828f1697a9a9b4bc602e6bb172cbf76c55990bdb462039e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "fb9e5a7a313e7c14469f6c68a288ac216ed4aec1f77ffab125b67feae47a9fb5"
+},
+"babbage/71/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "31b6db2ee9977373f9a8b111dfdee2b8d6b3f1805b21beb707d0f471f8584c31"
+},
+"babbage/71/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d39fb7e41678b0033ef26c0c5ca843dc6ac5a5ece87b2e3720f6ad56ac4b47d2"
+},
+"babbage/72/ctx": {
+"answer": {
+"data_sha256": "d7f58cef5a4be764ffeec0565b2da2995a48b51bae48e2ad1210d1b29a80f207",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "20c9173b96a4258c1254c58497dbe2862d9c0268f762f3871bf1fe1ddf963b2e"
+},
+"babbage/72/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f570cfc913fe05d936a75475cb6dcc18eb1dab83cbc1fab0f20b3d5258a82cce"
+},
+"babbage/72/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5fcfe19823efbf337b0cb764e07339cc4ffaeaaac7937ff0634dab6afdfa08ad"
+},
+"babbage/72/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9522b929f5bda5fb164f8470dced6cdd34f0c8543f72608688792bf033d2c7e4"
+},
+"babbage/72/info": {
+"answer": {
+"data_sha256": "523cf056081fce8d9016c1cdb4843e8e207e16c8902aa72a849242b5b322d676",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "23bb74b33dc6068af8507498548322f71cbfa7f7e6162c8f9772345993f7add9"
+},
+"babbage/72/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "226f2af4dde80fd29b0915c7cc471ce3ccdc885411e56b6253c120897953fb5b"
+},
+"babbage/72/info-extra-field": {
+"answer": {
+"data_sha256": "d7f58cef5a4be764ffeec0565b2da2995a48b51bae48e2ad1210d1b29a80f207",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8da67d4610c09284085747c70a6e9a84c29d7d9857c6fd261859208952e75bfc"
+},
+"babbage/72/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ae00f07349b59b59a2dfb0ea572925ee2c342b610e295f7f613c7b3f48e3ac9e"
+},
+"babbage/72/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "ea07debc70e10569aed7556fe08b3240bbabc6df676d53fdd53f102d52502648",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2447ec6f56f65896a579a39f9f53081004d0d11d3723f633cfd178a7236b8862"
+},
+"babbage/72/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8522147f5deae1db97deb959fa1c6f423ecf7bf523e7953dd50c74d11b55d2cf"
+},
+"babbage/72/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7aced84f39052c1769b6bdd0cb495d62acc8ede6cd03acb9f0cca75db9dd8d03"
+},
+"babbage/73/ctx": {
+"answer": {
+"data_sha256": "597f77075eb5680acdec6ef0c6741cf00dd2a5772a4454c2f4b85d63a55963f1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "34662d6e3fd9b92809952edb9a24b78da7cb68590b5672495312491951c6ac9d"
+},
+"babbage/73/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3567b2ca30a3d17af4a98cb1dbde5e4a302859ecf2e843ffa39c82d94eebcae1"
+},
+"babbage/73/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "09d6fff57825fff493dc882cecdeeaf421f6d18ff81173114285c6b441b73464"
+},
+"babbage/73/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ebca6cf8a2db08a9f6300bfd8c3479ea73d6fa9da7a9b8bd24a9d528ef810621"
+},
+"babbage/73/info": {
+"answer": {
+"data_sha256": "f2a88564d934da0aae9ad587fff07d85a0516cac8066ebda936a0e47982a31e3",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "05715509745867586e1333c7719ff5c6486f96c8b13d4088d65211841e36746f"
+},
+"babbage/73/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "25c47cdc3667716111e8fbd53ad00601eeda890e659387379ad8aad02ceae5f9"
+},
+"babbage/73/info-extra-field": {
+"answer": {
+"data_sha256": "597f77075eb5680acdec6ef0c6741cf00dd2a5772a4454c2f4b85d63a55963f1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "bfb87d9e2953a92888ef1d3f085232ad051b5af535d60a80d2801d5e1fc52fe4"
+},
+"babbage/73/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "03ec1fce13779213c625836a224e6ed8ada1cb59207ad9c05e96c64522c0242a"
+},
+"babbage/73/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "46440bfad77c925fcc27d0305fb393e0f3e645a5cdd5c1c1b2a731b6fd1d3fe7",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f0dfba2f56ab0fdebf64bc14a0324b467a314703059e816fc7902ceeb1cbd9cd"
+},
+"babbage/73/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1da0a50e75ce2b59d5aa01967b083a8fee8540523b26adbbce38e076a0bc203d"
+},
+"babbage/73/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "81d92b4aa60920bbf14702537f5dcd934bfe8bdb949f248bd4972afc3982c097"
 },
 "babbage/74/ctx": {
 "answer": {
@@ -486,6 +5913,573 @@
 },
 "request_sha256": "a0c0100cfa2296994a0f784c49fb2f45a8eef56721d8b39ab41aabe09d6437e7"
 },
+"babbage/75/ctx": {
+"answer": {
+"data_sha256": "38861a95c26a434a339917881ee2b0c2964f7a063c816b291964d3699469bbb5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1c8f7b8db16f974cfac7a2768a792c2b5ea34d149a12945e840e7ddce4c426f8"
+},
+"babbage/75/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8cbb8b53769bfb8f5383d3897bf2118599e90cabbe33afd51eddf1171abd0319"
+},
+"babbage/75/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2fdcdfe601afb6434936208b95c984ca2fdd7bf9ccb8104eae226c6285f84d55"
+},
+"babbage/75/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7142a44e8129dcdb2ac3a116c8a4d8dab13e7fbd72c61d4cc61ce7aee244abf1"
+},
+"babbage/75/info": {
+"answer": {
+"data_sha256": "edf44b32dee48be40254263127976715adeed413ee6df2d48070d2e70f174d1d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "96747cb376ae81b4097ac3675b6ce9dbe7f631a370fbab157be5ee4eedac9f46"
+},
+"babbage/75/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ca2662eea665533649f54f039dfc5090d9334ae0d688d73fa46e977f3cd03e05"
+},
+"babbage/75/info-extra-field": {
+"answer": {
+"data_sha256": "38861a95c26a434a339917881ee2b0c2964f7a063c816b291964d3699469bbb5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "628f24b345fbb55434e27fd27bd6b7bf7afcef4c5dabe1a022b4b8e8c4d257a2"
+},
+"babbage/75/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9b92b434d984245aceb2eb2c0141d93472fcbd1abf0f87478d9c6e5ab6f9f933"
+},
+"babbage/75/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "9a670b433e317240dec240092f173101d7e4fbd4f70b0e9a5cad53e266f92ff2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "400d611f1e8d107bc75a123ba2240d7f52a250e646334643f8c5967b788a03ef"
+},
+"babbage/75/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "563cfe79b7b4ed839da6fce9295d63b0137c85e799a38f2ee10cbc925222b180"
+},
+"babbage/75/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ed339810965d1f73495dc2a0762ea951862507227edf8bbd236d0dfb21bf8a3a"
+},
+"babbage/76/ctx": {
+"answer": {
+"data_sha256": "a16a532e2e76b537416f8e195a6666f7c66fc7c4b9ce589469067f6e9d972388",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8e120300ba4486b384cb532e286e0e1dfa94a5992f0c82dcc915a0c3798a030a"
+},
+"babbage/76/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "bcd88b2d9fe0ca205b5fca691548ceab2651993d99e7121f2588ccfa48dabe90"
+},
+"babbage/76/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c35dc2c811230067093ef4f91f1fdc9db53a78a32accbf373daf6a440e2c1e2a"
+},
+"babbage/76/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c778a5e1aa80ec5d41fa618d22241ae7d866beb497cfb83f1d980b99614c4b4f"
+},
+"babbage/76/info": {
+"answer": {
+"data_sha256": "a67797eed57c3ce6622c37bc52d02bb835c499d99a155336abbb851b9cc625a7",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3edbf4189044b8c9a8a7a74aedd41da47a02a2b665fa7b7d7a70a8d70002d376"
+},
+"babbage/76/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "67275baed805ae6f19560cf0790feab963a404d6cf605696f635f77aee280313"
+},
+"babbage/76/info-extra-field": {
+"answer": {
+"data_sha256": "a16a532e2e76b537416f8e195a6666f7c66fc7c4b9ce589469067f6e9d972388",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "09fb6a6ba585cb3f2ff54e589142b2def4f9d14e324cc069fb5ed22ca9a24489"
+},
+"babbage/76/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "fbcdf4a528d8d40101e35fc6e1a81efa46655b82abfdfd7161ee91c6f82f4772"
+},
+"babbage/76/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "b0043cd25759a971ba4a63cd1baa0451bbe0f2bf00d095f927237bcc5d7771bb",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8a6f6ccb7f45e4b77468905930cae9f7ec7179dde53afaa1c0627b6e3aeb6bb1"
+},
+"babbage/76/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "edffd1a6914bccecbc7a31b5d5a84a11f600b24069705399240808c5bfa9c2f3"
+},
+"babbage/76/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0ea30f7ba2a91e78881c5e2c5296ee14b9fe46ee0b200081639f40fe96852d3d"
+},
+"babbage/77/ctx": {
+"answer": {
+"data_sha256": "1de21e74242e6085282ece4b72caee9dd51c0fe14c164ab6d86b2012fd262cfa",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "699a2c8e0699628bed93d212c3f1fa6b6d96d291f827b8f42859c4067e6320fc"
+},
+"babbage/77/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "bd8b7ae54bcfd9d3dc4c444fcd5a6df04d64cb29fce328531f6ab8bffd9da618"
+},
+"babbage/77/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f7e39e71875238db1a8c39dab46b096716ed31c317b520d302d3ac32415b082c"
+},
+"babbage/77/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "57921cfdeaaca4c66b0397c2730aaebf30496af61abd2a9a1b79b9030da64123"
+},
+"babbage/77/info": {
+"answer": {
+"data_sha256": "fdfaa21ccdbe2a7b2e5d7c507cb78cf50d08c3730962bc2e883253fb636e4b56",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3c96095adea266857f95c96982d082573b6c9c56ef87cb7d6e9ef2b6b464ad07"
+},
+"babbage/77/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b724efe98b5be87431bea3d1474cbf49409ad3c03dd05a0b33b86deac100389d"
+},
+"babbage/77/info-extra-field": {
+"answer": {
+"data_sha256": "1de21e74242e6085282ece4b72caee9dd51c0fe14c164ab6d86b2012fd262cfa",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f9bb0a024f16c7c1a8362042412b4338d19297579c3cb9e6ffa2e104927925c1"
+},
+"babbage/77/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "657bdee66d064f83762f1253bcdf714e42f204ef271b919ab30ac7730f82e243"
+},
+"babbage/77/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "984d1c5e3aaf4d6a2e261401e8a3bd33949c542ea5ff286f3dab626d23e9568f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1b0ce81bc47e66b51ee204fec944ddd460c6e653c7321a3093252a8e489c333a"
+},
+"babbage/77/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b58eafc0d61f386bc7584a947bfbd6f8dd78170b1f5f0b3b665bd323cd39a062"
+},
+"babbage/77/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "be995f06d39ccfd041851e67b66bea63c9f19dc0583c708b2024f97cbb192908"
+},
+"babbage/78/ctx": {
+"answer": {
+"data_sha256": "1bde716222febb1f838e9409b61836cc8855c14324cc33ccae2f24e9b63e790a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5bfe23a5d28db2432b18fd63e5ee1796ad404a780f5fb040db860f55b0b9d2a1"
+},
+"babbage/78/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ce0de2fa7f9728362eaefbb056360e758d2e0704e1b51b9634060d03f45720b6"
+},
+"babbage/78/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c89494e7bba0e8a82da2b1e1a71ba5f7f02bd0bf287fc1ef7b1b53010037866f"
+},
+"babbage/78/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5c87f07f99293d5097e4ea5fa33cd3d62944a3eb0bd78f467c23f382aea8d1f6"
+},
+"babbage/78/info": {
+"answer": {
+"data_sha256": "d1ee1711fbecb3160908a997bf2b3cd29459d73bae107f16bda57f04a7f21a94",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ace01e17664e58a3d636a325834b6fb9300bf52cd4668257afc3212d994a9d25"
+},
+"babbage/78/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "094ce7a956568541ab33cc2a1db700e02a7106e9f1484d2866f4ed359928e5e9"
+},
+"babbage/78/info-extra-field": {
+"answer": {
+"data_sha256": "1bde716222febb1f838e9409b61836cc8855c14324cc33ccae2f24e9b63e790a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7abf0cd660f986f9eaddd76902dd8f5b831effec32a611672ba0327baaffb48a"
+},
+"babbage/78/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "020a174ab3efeeafa8e46c7c69575f8970fa18d5b0a87f22c7b3dafa0970f802"
+},
+"babbage/78/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "82aded614625f6a538549c6f0a0055aaa2238d1a3db512165631f8e0043e0f26",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "6b2107eca4717744aa9bc5d880e88c2bb9e653cbe5b5e730b009e0bc48000bfb"
+},
+"babbage/78/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9db62051ec935ce6e6256699bc1354c24e81f7f62252f1cea9ef242ee1ac43e6"
+},
+"babbage/78/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ee79b10524adc82f97d189f003b67ac21d185b5669203335a3a6a14d9d0d5201"
+},
+"babbage/79/ctx": {
+"answer": {
+"data_sha256": "aeab7ec38c3d5eb1aaaba57efcab4fd7d2f868e231c21ffe66fcbdcde72a1fb0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "131279b5d1babd630f889d94d9ca102cc63e1e231069f81bb759f846b2ec6bd7"
+},
+"babbage/79/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5e3c81057551a78d5c774ee70bbca0e08a68665839edc3f704b835eeca3410ce"
+},
+"babbage/79/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "81c91938901bb6b58e0a7235d3670cf257939c3ee4a2d497bd569da874d98242"
+},
+"babbage/79/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1c1445b853dd17459e203a3ab9e0aff85d1057c1d64d4ff3a9cc9fbb9ddd123e"
+},
+"babbage/79/info": {
+"answer": {
+"data_sha256": "7c81c56b3bec85e930856592e0b3461091ca822ef15bf0ab4fbb5752b69bf460",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8853b7caebded534f98114cacbbd47364feb4cd2b47379e9cfbfdb4b34dd44c9"
+},
+"babbage/79/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cd5962adaa76ab5b6fc43b7a95ea78f0f2750fe7ba8af48947c1716e83075c8f"
+},
+"babbage/79/info-extra-field": {
+"answer": {
+"data_sha256": "aeab7ec38c3d5eb1aaaba57efcab4fd7d2f868e231c21ffe66fcbdcde72a1fb0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7d02727592b256f2e1a110c2ca7a7ea39cf6f46668838638b7ac7311e52ef343"
+},
+"babbage/79/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8e449ed2e2d67ca49b910fb66e6230d35a099d3731d42dda6df3d61d42386f49"
+},
+"babbage/79/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "6ca9bd98e68f9a6a23ac39a892059ae20ec77283618b0d758aadf52fd9b3fb7f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "88fc1ea05687a14bde4fa03b1d840877eda2d67e19c64386c071f534a922b7f5"
+},
+"babbage/79/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6b3e9a8e47f1114b356a8a2b8e25a1c21004f0ac07b0512d11d5b85d9f134ca3"
+},
+"babbage/79/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "59fd419d641bcc522f73b205d4fecdca884cbee6ab01a2f6472c1f1daace7302"
+},
+"babbage/8/ctx": {
+"answer": {
+"data_sha256": "07c04120651cc10a77636e1bbf3770933191c8fda976c9198d7d6fc45ea1c840",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e50582ba438979336b76b624ff5ee4cdae6f408b5f3914a04366f4eb7d0bb972"
+},
+"babbage/8/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ac6555b50de85495c7b4ad1c4a666c382c6a2daa3f45a97524ed3a460f8b118a"
+},
+"babbage/8/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0c91357b287efe8392535b45b617acc1bab9500fc1f69c67da287c7e8083dcc2"
+},
+"babbage/8/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3e8d94c0bb9c40c74a49a754db71315317efe36e9ab548a0f753c11732016983"
+},
+"babbage/8/info": {
+"answer": {
+"data_sha256": "4d0ba1939cd0a3b824e801df9fb68db52b2ffb1fd569b6777dcbaab0b43e916b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d71234b550bc57e497548c0da324521536f03bf9105237f4f97fef0bcdca0d11"
+},
+"babbage/8/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e5661d01c60f710124afd6dc97fcc924064195cbc4e5e6243c06898c2ac7bd0f"
+},
+"babbage/8/info-extra-field": {
+"answer": {
+"data_sha256": "07c04120651cc10a77636e1bbf3770933191c8fda976c9198d7d6fc45ea1c840",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "254578ecca5db83d863000eb0abde9287fb6364dd9bd3211f354d6666d4f26ef"
+},
+"babbage/8/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a0fbfb5f9f975e9b8d44edf5b4ab10050d0b10e46a3fb035e7964bae5cb75fef"
+},
+"babbage/8/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "4647b46f127bd7793c504f1e5b9b817145be136ce504ee7902e562165434416b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f089356b1424b9c8a06a0e444036a823614574e18ef61b32c2b0369812bf1e49"
+},
+"babbage/8/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7d2feb11fdb666a8506dd0267b8b1d8bfb6820ee9f4022a365e014d3c3b4eaee"
+},
+"babbage/8/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "df7a3ccb09f5c589988283c9b9dbe06c96f0d69f01d526f6e690648c17c9259e"
+},
+"babbage/80/ctx": {
+"answer": {
+"data_sha256": "8cc4d299032bdc734747bf8b663098f67b7a4f7824cd987249bd70f980dee41d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "32aa31ed786fb6fb2bb22b49905012b5208ea79b41dd5dfb73840c88ad153f06"
+},
+"babbage/80/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "41188508b661d6bf2b8c72b41ed046a781e5390191153c08915be640f4894fb8"
+},
+"babbage/80/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3e3db0206ffcfb2e3c70e7be1250679e698e669cb15bdc8aa19f0f030650933f"
+},
+"babbage/80/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4266f056bde1210871eb752dbf156c6c65aebb9389902d559678466419c13f74"
+},
+"babbage/80/info": {
+"answer": {
+"data_sha256": "b5fdf19d5d481eb13ced347ac5a78d3607c94b96ad5abf834179e7d1a2036e6b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "233e63165699f0ca94cc30a04bdf8317c974b1417b45f0340556ee67e2fc362f"
+},
+"babbage/80/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7dc26556b991be59afa37aa6a426bdb332711edab83979c3a802b2c9eb58eae0"
+},
+"babbage/80/info-extra-field": {
+"answer": {
+"data_sha256": "8cc4d299032bdc734747bf8b663098f67b7a4f7824cd987249bd70f980dee41d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "970d81fffe8f6d89f460ce5da69df9a402a15856baaa425a09ab705bbeeec67c"
+},
+"babbage/80/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "000d16acd67f628299ed2f208d0d102ffa07e0d1e51c93369dd16fed356b103f"
+},
+"babbage/80/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "ce084b6df93768a3f634d2973fa1262ac173b22d299537bd5c76e1b6896793aa",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9848115d46e720fc2634746ae996cc5b9bedd8853a63995dde35fab47988203c"
+},
+"babbage/80/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "90626e33e10973353e090b2902466a1e03f90d4a501b1f460f1cbe47feef23f3"
+},
+"babbage/80/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5fbe5b1d8fc059046f415ad330f8c4cb81c96b4c84ec601d2ef4737ea600ede8"
+},
 "babbage/81/ctx": {
 "answer": {
 "data_sha256": "332eb6c9d3901786cb8a539ac0c595109dcae4cd878315ef391cd6510215a5ba",
@@ -566,6 +6560,978 @@
 "parsed": false
 },
 "request_sha256": "c7da793415083c6a2ddd6ad2f132b8c5d9871875697ad2ebe77ec006b8289da9"
+},
+"babbage/82/ctx": {
+"answer": {
+"data_sha256": "91a1bd9609753a646b259a4e4e1fded643ee39fb57cd3fe2eb8de9f309fab3b2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8d7db5b1303a4953f32761dd2c0fc652c009329fadf3e6e447d79fa5a75137bb"
+},
+"babbage/82/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3ab68323c8be855b982ac1cf4aeeffebda85cf0a476990fa07743e6cb84f0b2d"
+},
+"babbage/82/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f972891d3276a229a9da52ff3d7163daa9ded02070a3c7b72f60a92fcb2ac1fc"
+},
+"babbage/82/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2407234fed3e3245c3ce0a7427ef0e6e35b75f2dd159774f5b9b9f69aad6b8bc"
+},
+"babbage/82/info": {
+"answer": {
+"data_sha256": "7dac5f287cab382a4ca2f5e705ddaec9a3be82fc0b56732a83477e529eb804cc",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8a5aeb43dec6ee84fb053cde0f1111c445501e151d7d064006369866a54369e8"
+},
+"babbage/82/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8d8f136de46ac630515b98500db600271dc9575ae7af91a418179a48f2124d67"
+},
+"babbage/82/info-extra-field": {
+"answer": {
+"data_sha256": "91a1bd9609753a646b259a4e4e1fded643ee39fb57cd3fe2eb8de9f309fab3b2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7de2ac59cd647d19c892362185f6b20067cb8dd765e3f9c4ad20e8e20f5990d7"
+},
+"babbage/82/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b3ab6b03e97cf02ccf9c0898f1e5e82924fcf1963da7de7c24821b7e559b05f2"
+},
+"babbage/82/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "05099fe1ffec5b30c12aab60450a377d81b27bdfd99a417e351c66b9fc6214bc",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5c77e0b2b1f391831777b97cd5d160ce486cc080548e00c092cc684230c08ee3"
+},
+"babbage/82/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "359c1e5d0c68dd201ca26741616a9ab78853a426e60d948d66a27a3ad6517b12"
+},
+"babbage/82/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "21dff8ff42954a9513799d3c9d9dc121cbc878f246de555cb7b600e3b7a4d908"
+},
+"babbage/83/ctx": {
+"answer": {
+"data_sha256": "ae19e4a171ea5b1b9f3ce5c33b301c0237bbc869dc809ba7f514277c4798632b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c8c4e0f6ff4bc657fe8ab841921562b5f76d12a3f78c73c3e0f118e4a7ef7926"
+},
+"babbage/83/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "23ed070bfee267eeb5ab4b99322392e3278ab1fa64ca392aafb7bc0e0827696d"
+},
+"babbage/83/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1b1f88e65bf26c4b5e98effe32e3641747cc38da71ff99991699f4d73c14b9b4"
+},
+"babbage/83/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "af4d0127ffd6cf1070ef42c6805664a84f1d926fec8b47a4e04de2eabe23773e"
+},
+"babbage/83/info": {
+"answer": {
+"data_sha256": "0aac2846c9f502bac7ed174660c906008f9d6e00e88a5d30621fce0ec52a3462",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ad3269dca3359a0e63d5d477e012582356e9a0826149217bd4fefcb7f2ba373e"
+},
+"babbage/83/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "20fd3363089cc6d55ef15d8dc8ccdebc3d7fe20ea0946c3adb9b23f59f5e2a5f"
+},
+"babbage/83/info-extra-field": {
+"answer": {
+"data_sha256": "ae19e4a171ea5b1b9f3ce5c33b301c0237bbc869dc809ba7f514277c4798632b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8a6a9c2b9d8ede2e28f11fb2f9108a5fee354451dd32a391cfd79795c77947bc"
+},
+"babbage/83/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cda2bc5db128674283c360131151c30eebd33fe3a7a56cacc8ff9e1b5cdabd36"
+},
+"babbage/83/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "a45a4d0fba46a13c4721b942a081b6675b8f9d18f82a307c910e9bca4ae9f8c0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "510225be4a71d82044c7e51841fd034abd9719c62af8862234918b84b8e3e408"
+},
+"babbage/83/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9256deb0a8077c49038b9da2d270c0209b61650f6e106411fecd85ebc1c0c15b"
+},
+"babbage/83/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "64e8dd331ca240e5a89731e642403d5074713ad7e6039cb93c24feefef0932f9"
+},
+"babbage/84/ctx": {
+"answer": {
+"data_sha256": "0f21d4d24cf3420991e07a0926fbab96b2d64859c6ddc83f857eadf6831d0055",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3adbc76b6093ef9948be42a70c4c4e24dac4281370e11fffaa8854beb08b6b4f"
+},
+"babbage/84/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e9524d6961a4f7b4213d60e9856e99f8344b26153bc13fb062e24dbfba3263e3"
+},
+"babbage/84/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6e4cb9631c6272243118742941e7cca78b484eeae16ddcbb809e6134bf562ff8"
+},
+"babbage/84/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "135893a0166b11671d74e9fc894a339deb50836edaba033bf126f4c7e6724395"
+},
+"babbage/84/info": {
+"answer": {
+"data_sha256": "d107a6191408b4f1a59904239f449e18ccf9143171ad7656800ab58e4d3c70f9",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c1c9301fd5c1647abd442f35999ba888daa19b4e02d509083cb53c8909e67ce7"
+},
+"babbage/84/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a0bf335e5b31b80dca740c3e8c6305f0674420df63c7b5e41e87ebb4fc2ade97"
+},
+"babbage/84/info-extra-field": {
+"answer": {
+"data_sha256": "0f21d4d24cf3420991e07a0926fbab96b2d64859c6ddc83f857eadf6831d0055",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "31594a3a6aa4ac5c7dfca70a8cd3c666efdd0e574c72430299f9248268b1f67a"
+},
+"babbage/84/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ef94f364aea1fd8287f2348df47334a8627cdaaff5fc2e3a46608d701c768c3a"
+},
+"babbage/84/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "cebc6a3be60c45f56e2db10f294f9f6fde58de473ba55d26f7c6980a35891d56",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3993e72f4dffc55edfd17d2afc4dc27c209c2d91e62ec470e0631631e49275ab"
+},
+"babbage/84/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "adc823580f073fe85c5a3c45055ea259344e6bc75e5dc7724eecdc085e3d1fb8"
+},
+"babbage/84/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "bcef075628f34a9060410afe915c632542bb3f123a416731004fddb2dfe896f7"
+},
+"babbage/85/ctx": {
+"answer": {
+"data_sha256": "aff412fd450cad49290e7b7f97c38cba4587ee63d57e9c492a811aa8eef9c0f9",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3b897ed5e5343fccdb2431586cd87366d05d27be659437ccfbfae911e1792cd6"
+},
+"babbage/85/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "dbdb5935cc6d148fab3add49946b919def07620cb39cff200afacdcfd6c8f712"
+},
+"babbage/85/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1a97b1999baebdd9ed5ca47a951ce849a02234573c92295ea2dbba642c05193b"
+},
+"babbage/85/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e949a6a26ef2f8ac4417a480c891d6a0a98ff10e6dbf070748e4e5afa03e96e2"
+},
+"babbage/85/info": {
+"answer": {
+"data_sha256": "d4ca6c59232e628eb6b54747e27174273b78d98c7ced077f8d60f580f5b69760",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0661d42cd7d9897ed29f706fb4104c08a47cb1143be1f262c4780739d764118f"
+},
+"babbage/85/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "aac9edfc605fee05109a933fb87071648f0ae285a5225750cc62f8dd114dfb94"
+},
+"babbage/85/info-extra-field": {
+"answer": {
+"data_sha256": "aff412fd450cad49290e7b7f97c38cba4587ee63d57e9c492a811aa8eef9c0f9",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "33eb5394b697f59ccb432a982b17f1119f2679e04a4f72b57852a644f2d7a168"
+},
+"babbage/85/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "02d6617dac73d20e2c3c36f9fabf3cb49c95192a754bc462c86e2855a6169bb9"
+},
+"babbage/85/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "e5ad3441b84949d641b2363f9f670f926efc09ff5d3342a472f511415fe8e8f2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d56b1244431b7c52d3c1dba28aa9d777c7be2a0d26e7b68e1d59085c45ed2c20"
+},
+"babbage/85/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1fa6cfa12f346dbbd093e76439df3cf666789a64cf8fae4e8ab468fe490940b2"
+},
+"babbage/85/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8c7859cb6ebb6257d6435d8721572828b308a03c1c969434311853c58ae0fcce"
+},
+"babbage/86/ctx": {
+"answer": {
+"data_sha256": "d035e690762e1b94b2fc0e864013bd0c26aa2683c9690963ba42af3010ddd95e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "665ee470a54f942a851d5475e533b8a961714be6847fedc78363f038a78daccd"
+},
+"babbage/86/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a451e94c1f8baeb3028e3cb8f087ee914f6c62ffa2d4522b3b2ced1b66aaafe9"
+},
+"babbage/86/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3145aff6234bbedc1da4ea4a979a22c1fb3665611810150af66340692ba2d534"
+},
+"babbage/86/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a1cf249ae5eea5eb58d6bd5892cc3d0e2ae928b58998846650d6b017521d9dd5"
+},
+"babbage/86/info": {
+"answer": {
+"data_sha256": "bdadc3a85edcef1444876949cc5f290f7400ba1cadfbb2084a26e0345d62c341",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "09b0cb85fa05ba8693d33cea880a2bb3af110a326257f9531471071dfee2d6d6"
+},
+"babbage/86/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "96e09c1d41526f8204ce5805f6248ee74f6cbabd06bf21293754cc707d3a9e58"
+},
+"babbage/86/info-extra-field": {
+"answer": {
+"data_sha256": "d035e690762e1b94b2fc0e864013bd0c26aa2683c9690963ba42af3010ddd95e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d07d6ebcc79eae03b622738937bdead805e13bc19e3728692f89e6f70533d5f2"
+},
+"babbage/86/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a8acb9c0539dddcb2f7cfa7864575c4df4709cef7a57e953bbc1e9f9cb8c3816"
+},
+"babbage/86/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "52c062b28c79a3888c0a48b33e1ef2a92690e39be138aea70b4ef5345cb59ef5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5ff84555ce5e4685032f13174e782309253a292bff6dcc9575993af31982a79f"
+},
+"babbage/86/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c574d7917180a8cb76ce504527fc8347dc03dcd35e3c66f9047e263c338af2ad"
+},
+"babbage/86/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "746ca0438600aa8404c6f3eff854c283624d4266c84db8819539888af732d868"
+},
+"babbage/87/ctx": {
+"answer": {
+"data_sha256": "c3fc747ef25d6191101af172722095b23b1974b80242c9177478a9a92d11f842",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8198cc691184fc364ab9fd81f1a0594188c017c8c0c3380828915dcc9977f62e"
+},
+"babbage/87/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ffb172537b8657067e272a0a976e5ad41d51a14506d780880e23eaab55fa6dee"
+},
+"babbage/87/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8baff1be7f0d8a0eef5ef45eaa7c6b44eeac9f97989f1662a1ab2146c9ca6f70"
+},
+"babbage/87/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c6d1110a31ce0266d1b49228387f43365ef7cb86a75de61fbe8b932d6b148f19"
+},
+"babbage/87/info": {
+"answer": {
+"data_sha256": "97642f18232fc0721e129ee137887b213da83a7ff43108dec587d7a362bdd118",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d15e639a1130d8afd0914b1d4af2bbfc99afd651bf48a8a3e33bbb6b7d5093b5"
+},
+"babbage/87/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "61dff4c32febe0da6127912a15742374c64aeff941b6d493bd2a108195f3dec2"
+},
+"babbage/87/info-extra-field": {
+"answer": {
+"data_sha256": "c3fc747ef25d6191101af172722095b23b1974b80242c9177478a9a92d11f842",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5152e99a52c35315dd3544116da06f9c2c9acb0109ddabd45ae30802059fc1bf"
+},
+"babbage/87/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "988ca0553ffb0e105957b4dfb6a178c77047aacf86ca0c5c63ec5a97e07e445d"
+},
+"babbage/87/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "7d9d34e647695c04e5a4ddbda276c75bc1f2fa4c2cdbcfa1ec8ed8ddca1f0e4b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4047a7d8e4253ebe01d97fb87ac3be163fb94d0c4b40ab92d21ace7440db1bdf"
+},
+"babbage/87/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "52c92fa3b65261859e5c35393d4f5d2a80e511f4e98173a3302be8c0bebb2842"
+},
+"babbage/87/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4b37564858b49c3ead6887c6941816499a3c7e0e0927d66467ca443677caf10a"
+},
+"babbage/88/ctx": {
+"answer": {
+"data_sha256": "178749ac8a62dee562bd50e3f02687c6434191156409307dee71d73612d256ea",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "021c0b5dccfa15ddae5dd571758d61206b2066d1e51f80c3d593f376905635f5"
+},
+"babbage/88/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "21e40d05b996f92b7eb94006d9cb9e84eea272e7943d064d7da90a2f8cd9b079"
+},
+"babbage/88/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "278e3036bd77c6eb305bc7191e5c92cf9ff00d616e680c5948ee75af6179026b"
+},
+"babbage/88/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f1550685e118b1794f50bc820e5627cff923ae8b1c85b03e293dfac7b75be99d"
+},
+"babbage/88/info": {
+"answer": {
+"data_sha256": "5782924808b8114fa34e33e9912bf4c22fe166fd5b3944f4b12c7c67d6a25011",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4ef7bd6628398a5216665c7f00fc8ffa9fe6aa985c0acbffbd5deaafe395575c"
+},
+"babbage/88/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "41c257bec1cf4cd9f4a49e1051811a7edd2731f565d2763e5efc83595a60c79b"
+},
+"babbage/88/info-extra-field": {
+"answer": {
+"data_sha256": "178749ac8a62dee562bd50e3f02687c6434191156409307dee71d73612d256ea",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b4edf4d79677626e658109a605a730e29d2bef4303712decc27a2c11a499aa49"
+},
+"babbage/88/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "af3443a05ded329dd339a796ee1eab24b4cc7c8970fa17666fc7634d51b64540"
+},
+"babbage/88/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "6f66325f1880427ca5114a1efc851e93332a090a6d140e9b321ad81338b1d103",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "36a40a013c7c850c7b243eb80c628cf0acd2f468a5b4854f904f9a2f626eb2d2"
+},
+"babbage/88/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "309747565d9944e56821629b26e5c96112890262396f49340c2ef994aff0bda1"
+},
+"babbage/88/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "45857370a993fb78ef64e34adf1612477077ee75cc6f9b15405a984b9013ac64"
+},
+"babbage/89/ctx": {
+"answer": {
+"data_sha256": "ac8e962c5eceb516afa1ae2cf9ad8726d80e604a1a0582bb6812c39dc1fc9405",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7d48b2403c141a2ec55e6b9b8a2c9fe36bf27932127429b6dbfc18d33d7ac464"
+},
+"babbage/89/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "19d203663e61f3aeb61b4f26732d0257491bfdbf1df17c4e3ae6569301fc2ced"
+},
+"babbage/89/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "71d43688aa0395c40da24542f34d1e919931e520541c45f99f56399af5e39089"
+},
+"babbage/89/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cfa3ec29ddecece673355fa15f393802276d698b4104807f9d3dd38ccc3942eb"
+},
+"babbage/89/info": {
+"answer": {
+"data_sha256": "11d4000faf73179af51a8926d4b807f84aa90dd1e74b2c6bed95551baaeb6521",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "29d4359b952e44adcfeda71bff06a828f34eaa1a671295147c567732da6e9a32"
+},
+"babbage/89/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7148f837870fbaa26d0a67a2749115e55682f4275cde68cb9f4306d6af609a1e"
+},
+"babbage/89/info-extra-field": {
+"answer": {
+"data_sha256": "ac8e962c5eceb516afa1ae2cf9ad8726d80e604a1a0582bb6812c39dc1fc9405",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "193bd843fc6717a00ef9e5a1501eee566be4dd93ae366a8cab4360c21c00113c"
+},
+"babbage/89/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3efe7fc4cd4107d9be92a09bb9a381829dcbe5d63185f7483221b4c20ca55c3c"
+},
+"babbage/89/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "77e2dcd3563b427b49d064b5ffbb2721730033a9f61724d64f2d08ce4eaaa7d2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "55a36a71f1b52f95a21b4fe9d875abe897a7f94e0e6ae972e097782d84b9353a"
+},
+"babbage/89/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "22cbbdef9ac47aba5a4a0465fecc51ef2d9557c57f24f810dd288d16684cba95"
+},
+"babbage/89/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c871ec2f59869f277b0488ecc38849ad8f03b2b2cb59e37a4c78d67b3e2555ff"
+},
+"babbage/9/ctx": {
+"answer": {
+"data_sha256": "906175c2c6d2f29d193dee337a347ea14170f301c644351c7c2ec6c2caa0bc03",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "aaa65f5d731bf064085cc823f31eab34ed414ba118ebe803ec2e7812046bb7d0"
+},
+"babbage/9/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "83520dfd4647d1c34229971e95f7f5d7282009b74ab87d63824158d24757fd97"
+},
+"babbage/9/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8ceed0dac20fb3c565ddcd7f45f233bb75d9bc9d3430f2145ee0a0ae2f7820a4"
+},
+"babbage/9/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b409206c1032adc0ed5cece51333e485b35a49efe5c0a41cd8706278e8a34d39"
+},
+"babbage/9/info": {
+"answer": {
+"data_sha256": "990dd37e7f0d7d2c77305b0874f795701a9acec31e2da9714fa47dbc55742f0d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "65b299b6cebc001aa168bedc6384f3afb5722cbf9b2ea6036fa7c6ecfbcdabb3"
+},
+"babbage/9/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6efd5dd04cc90655145cafbb2c68d6463e05b73f148d781bd56ba9ea838d55e2"
+},
+"babbage/9/info-extra-field": {
+"answer": {
+"data_sha256": "906175c2c6d2f29d193dee337a347ea14170f301c644351c7c2ec6c2caa0bc03",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4bc7916d649b9362ae07f4964166e2169321eb1e197faedaeebbfa5f59bcc150"
+},
+"babbage/9/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c659ef749ad7be93f566e617e7b4f567caf4b78fbb6e180d302c7f7c81637add"
+},
+"babbage/9/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "04c249c02f02b549f453ef6a079d31af642ff23c330d8afbaac830071de9ee1d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5abf71a06a06965270d2fba487d1c46e0a4bb9e6cd1742d6c14502ba7acf2993"
+},
+"babbage/9/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a6a3da961fc023c31c228f2f202ddd6fba1f929f07939c069337adb5c23358be"
+},
+"babbage/9/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ae45228a28875d3291d30eaa20993374400b8f2b06aeda53cb52425973d57f18"
+},
+"babbage/90/ctx": {
+"answer": {
+"data_sha256": "8f779f19e267311330badd408b88f0fb2bb7257174419443a7ab62147dc982bc",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "cb229f7a2506b655110bac41662f83571d205521f219d7b8ed2402ab68ef7039"
+},
+"babbage/90/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8e98fb5ddcf3c68938b4669ed825bd832c12de22ef5889c57d63444e2fa6de93"
+},
+"babbage/90/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f3539a7a08e17a95fb6e8df652cf1178c58ac3757d34886128efe6c3585e97dd"
+},
+"babbage/90/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "28403004e32f9523361fe3ecd50601f48ad90ec59d6c2c3754c48d8fac28d6b5"
+},
+"babbage/90/info": {
+"answer": {
+"data_sha256": "5ad0e2437b9c1c28514aa7cb79cd22e41abdb15df74a9b6d08000357667ce928",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "6cacfbbe4f46156c69c1160d62da049039815818fca8f740ca220010c60f33fb"
+},
+"babbage/90/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "666931a72dbd9bee5e136dd5891ca13e2176752a612d13c1385d3eb0d8725528"
+},
+"babbage/90/info-extra-field": {
+"answer": {
+"data_sha256": "8f779f19e267311330badd408b88f0fb2bb7257174419443a7ab62147dc982bc",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4fd29c437543263a73982dd8e8a9515bb387a99f8a69405b73c692ba8f0bba21"
+},
+"babbage/90/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c95747cd88559940eab8f8e31872090a144010f2f0c01f2c7c638d86a758b50b"
+},
+"babbage/90/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "c74fcc2aa67fc0f41d95563a6a5ee4bdb67a3ce12907932e19ea7c731ec06b62",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b1805436ac71f4ad7100ffed275d03d23f185fe25e6b6707555a9bf61227bef4"
+},
+"babbage/90/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8eda238769d48a4bac5b31793907fe3a7c3c2e55576329827f3ca8f3c6988abb"
+},
+"babbage/90/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f5ac4d481b96cb0ac88af303b56f8a8be04c0a36d065d65010df255c42075e84"
+},
+"babbage/91/ctx": {
+"answer": {
+"data_sha256": "ff8aa25d5312ff7ffadcfa6e7b94ac807b6f00e7e257d4af5f6d1e015a992f9b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ebb6cccc134eb64642f3f728cffd43519ba29e3b1256003af946feee58170073"
+},
+"babbage/91/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2203fd1eb4f8e99d465243d83df5145fa51a2a69f9dabbc59d955197799488a6"
+},
+"babbage/91/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f29c91dd8bb3672428dbc372818213c2fe290b8b34ebb7b17a3905ade2b548d7"
+},
+"babbage/91/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "527a1ec9aafee6a5289eeacea66d71dccd104451237ff6ec033f59103f7ed35e"
+},
+"babbage/91/info": {
+"answer": {
+"data_sha256": "4b6c9f4ede487149736de68d08c19be719ad935a4cdc87a898d0368229432e2e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "36259995ab8d94b3c8183d085726c287d4335facdc62ea3fc750c6349eba4903"
+},
+"babbage/91/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1dc3c5a14ad2eb7246d167c62078b12adc44379e935de2a702d1d5e3a043ff8f"
+},
+"babbage/91/info-extra-field": {
+"answer": {
+"data_sha256": "ff8aa25d5312ff7ffadcfa6e7b94ac807b6f00e7e257d4af5f6d1e015a992f9b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "867d8e4522f0cfd6255ff853f20a6a497b45d69d1704367144a7fd06421ee202"
+},
+"babbage/91/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "518e873e97788049dbe171c31fb131598ea1470672c8bce998efcb9e016daabd"
+},
+"babbage/91/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "eb43997783ffbb41fea3970a61e8ccc91d1aa4cb008a5a2c7d00991469a9aae0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e78f568163ad5a03221763512f09dc6cb1e698cd1fd3bd675db038ce67010516"
+},
+"babbage/91/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "69af36e28812f0401cfd06e97f13f6d397643d8768142f1824558da3a812cf64"
+},
+"babbage/91/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5345c5c08a181111b9870818061b03d556e8cad8597af1d1c7431f15a20a5536"
+},
+"babbage/92/ctx": {
+"answer": {
+"data_sha256": "07ca219538e95cc6d6d505653548a7a048c1503243d93ab163e1c4d500c60f2c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "240ce27d50876b429caf40012a44c495ba3b2191e7e33c1e402f38fda98096c0"
+},
+"babbage/92/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1bf2d3e5fc5479d0c4da0a8d1c4781f3e33192900f4c1296ba3edb941eefb6ae"
+},
+"babbage/92/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "07d53e58d4c88dd981e6ec7aaf965d8e3d57d8ff6a6aa1aab02d737c1211f23b"
+},
+"babbage/92/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f0ed9da85ee37a71808811e28f2b0ca12ceb44f6320804667414873c1755bcb4"
+},
+"babbage/92/info": {
+"answer": {
+"data_sha256": "734bc6c69c1e7e50e63aad57a5521f096c648d68fe400b3489c8a7098b934569",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "55d45563929f6e2b94b3aa80c0a7323fb8c53c00caec19f9d328221306bb9e01"
+},
+"babbage/92/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cb9ebbe588fd1cc00dd6f97fb1891a793cf53c7dce9c41dfb5d9465c7d065105"
+},
+"babbage/92/info-extra-field": {
+"answer": {
+"data_sha256": "07ca219538e95cc6d6d505653548a7a048c1503243d93ab163e1c4d500c60f2c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ec2f9ff1316ed314aba8547e7c2ce537ba988ca391dc246a99f58c8e546f4ed9"
+},
+"babbage/92/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "64ff8237b2ec6d8d52cf3160248584ad7617d52c8846294829a0021797f8fd89"
+},
+"babbage/92/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "bd9584af1d5dbb579cb25e08f22263d2557cebd052379ba51e5d6082f6cf617e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c35eea5246ebdcc68627f02fd5b5f5b49b360f58b3d3ce724048e3ec37747e45"
+},
+"babbage/92/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "afa3af02dda2b1cd19a6450f34750096be7b9f00d2642a53ccdd63efe02917c0"
+},
+"babbage/92/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4353af8e99ac8d8151c429ea3404b4ae640af6898c410ffc7f4126a6f5789de1"
 },
 "babbage/93/ctx": {
 "answer": {
@@ -729,6 +7695,249 @@
 },
 "request_sha256": "c68340eea20a6cb06a17a695170bd9a676aadfdf5c1e26e2c5fa75e76f025c2d"
 },
+"babbage/95/ctx": {
+"answer": {
+"data_sha256": "5461ba6910b7617fac85317f568ba016498c06c3ce03a2349e1091937b7b9462",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e41072aa6822409afc09559ec1f212608918f4b1f8e94aaba7f5c0dc65c0019e"
+},
+"babbage/95/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "fc5c92eef3c1560fb35a7e7956b010efab925300bb160cb889c63ce12ca0982b"
+},
+"babbage/95/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "661413f5fd050d4649dae4c205de1ce4eba7369f341d9bc0f5d815a05111f10e"
+},
+"babbage/95/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "546b9269851e8effde3f80efaf7f81b3549cbb29044287c12bfc6f35f420dbb3"
+},
+"babbage/95/info": {
+"answer": {
+"data_sha256": "1dbda92c1c19e0bffdf5bbf21ccb45a232abc398f316a55eb5798a268b976523",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "691b7e21fd8c0239e087c6379e1ed35160985871419c473ae8864c174156e3fe"
+},
+"babbage/95/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "beded1a2e7b8f99272c8b69263ed03e0da00cac4fd6762912e6f5fbec399a2db"
+},
+"babbage/95/info-extra-field": {
+"answer": {
+"data_sha256": "5461ba6910b7617fac85317f568ba016498c06c3ce03a2349e1091937b7b9462",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "40835dbacd46602498abcc86d133a041bf765c2e7a2639f5db5831ac70bd0ae1"
+},
+"babbage/95/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c57ad55a6c6e76de3a1a600b28077fdf13a1f549f61abe808c20626cf09a0d2b"
+},
+"babbage/95/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "64578d2063b94b1108416b5e2c869fe18c11d414b2810c8450cfe6890c8171d1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "677120072e987314cf860cb1260af0fcfe2391f9955044fe436858b56015e16d"
+},
+"babbage/95/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "eedb0f37a96063fa6c72821e053e10e4882aee0e4179fe7e71e3710941d1a129"
+},
+"babbage/95/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6921771c1cd37afc230f631c8166ae6ffc24918a19b0ec4c784333c9af6f7f82"
+},
+"babbage/96/ctx": {
+"answer": {
+"data_sha256": "91e46954f3a18f6f45c2cfa1cff1594a84c9144c575048f9b616dbe861ab8e8d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f3acb3bb07c05a3beffce7d5a04bc5050fc96f43b673785dac57625d6144b6a3"
+},
+"babbage/96/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "63f4214ad90f831d43f68ff634de57b4f7e94ea254c78e98772fe05f0ef183c0"
+},
+"babbage/96/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "352931895c70d12c59a58ce9a3c2491e2af1bb042bea995f1ebc21b9ad658e28"
+},
+"babbage/96/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "75a32937c09022361163143daf0a146f6e96f22114b51d4d4713ab7c0f76e2f0"
+},
+"babbage/96/info": {
+"answer": {
+"data_sha256": "e23d76dcfaa8f1ffedb700cd01e3caf79d69d2cdc6ae80a0c13f3a36cf3c9f42",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ed8efddf0d514a82e889d949cac53bc832bcaa4f038edfd2a3f30945b10816dd"
+},
+"babbage/96/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a2e5e8cb035bce341393339d5da789087a2dce1652b25c6d3b2d75d2d216b636"
+},
+"babbage/96/info-extra-field": {
+"answer": {
+"data_sha256": "91e46954f3a18f6f45c2cfa1cff1594a84c9144c575048f9b616dbe861ab8e8d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2d3d00abcca2d91c8298674bb54f6482f3854d18bc2a7bacf0557d6c3c4ce26d"
+},
+"babbage/96/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "157a90de8b0ff510aa9fd5f1022f9908d08d1f0b58a52beb075681109864b64d"
+},
+"babbage/96/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "ae6263506fb47900c0675f21d683f1deff7e106db5e43d7e12e8a3acaef32bbd",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "28e6db8258bca937686945e681c9e687a88031ed2c40812e2abb45558a0d36eb"
+},
+"babbage/96/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "65a2e81fc2dabaf2909ad6d90e4d0adb464ffcf48ba2a7ec79259eefe952b920"
+},
+"babbage/96/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5e0c5bda0d0b7181aee0878363af292ad1139eec3a09d64923263785b718d4e7"
+},
+"babbage/97/ctx": {
+"answer": {
+"data_sha256": "6382f68ce19b7f6b4e9c107fcb5645e0e6c0868ed0a9640d816e0a8a9a78ff08",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7a7fed127407d3d6f2d8a971fee24d97bc035024f4d36c4ab5887956f6fb8168"
+},
+"babbage/97/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0102b3813a16f7dc12c7408bb6b9b6efd096fc4fb95ed17b49c5ce8bff9d9b1a"
+},
+"babbage/97/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2d41ca68cb2652a394d06ffcda1426afb64720803dcada54ff495abfa989b8f8"
+},
+"babbage/97/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9c6dab8c658b179c0bc35367a32ddd19afddf523f1a9405f34a6b2295ab837ec"
+},
+"babbage/97/info": {
+"answer": {
+"data_sha256": "de1e79159296748992843d2966d67897a989043ac4f294e8037927af1f8519bd",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e2c26d2b4b71ce7a614d47b2b16113121fb780c240dc6ed9f30da2a28b3d2009"
+},
+"babbage/97/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d29ab0b912bc1f053c1f3fcf0a87a1612a8de4a6c7c82b0bcb21f5726af040d9"
+},
+"babbage/97/info-extra-field": {
+"answer": {
+"data_sha256": "6382f68ce19b7f6b4e9c107fcb5645e0e6c0868ed0a9640d816e0a8a9a78ff08",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "84e0d58dde5afd62e3792cd6e6a2cf620bb896636f95236a03193605c890a4b2"
+},
+"babbage/97/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b3bc4aa7d3734ce2281afa829a0c869285a4a60fda6e9b588e5735b818639b13"
+},
+"babbage/97/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "c7b4d945f07adcba41b4036a30c89e0eb9dae106af85f9e92a90cd7a1bcf1fc4",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d4076af8e4983d560e46a9a2d995218afc40d43188ba5376f0f946297dec43e9"
+},
+"babbage/97/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "9847372caf6788e1e4b7883a05c30841b72425fdc1489a4ce77f556e76f0832c"
+},
+"babbage/97/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2aa3dc224005907120b32d819add7685b074d80ab5a79261d6bd220b5f34b793"
+},
 "babbage/98/ctx": {
 "answer": {
 "data_sha256": "c9d563c1ccd5dd4c4db8ca28e7dd803d542ef2c45b6edf86d7743aecdfe59eda",
@@ -809,6 +8018,87 @@
 "parsed": false
 },
 "request_sha256": "ee9a42c0fccffb9348168045f8ca5c5676f20604c848a4fc254d8f762af93465"
+},
+"babbage/99/ctx": {
+"answer": {
+"data_sha256": "b392cf7f7683e517fb8889533d2376ac2f2cf6e94fd67bd8bc9a66355707af4f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3cadb4311cbca2acad78e661b571659c604dd238c334fa17151afa7012ed89db"
+},
+"babbage/99/ctx-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "93757382af54f9f2f841dd542a864ee3fb12310f9743e2e2aee269d6617cc83f"
+},
+"babbage/99/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "abb12958014abe15e2f8dedf690b35e4ac0dbb9e6d90bd2b759a871c957a610c"
+},
+"babbage/99/fee-as-integer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "33a97b501514f31fe538aaafb0f1027550fa3a2bc67fc83db43c5c17ee73d958"
+},
+"babbage/99/info": {
+"answer": {
+"data_sha256": "e294868d25c7b7a3ed308cc9793f9bfa38619e205594813ac3bc1d15cb29b127",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c9b1d1e17b90ca45b3d4183bfb1556b2b6493a4e5283ad5a46081af5568f60b9"
+},
+"babbage/99/info-as-other": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d2f41c31ad6b45558a4a9111c3da7fd49d6929c463de299ceee68e9def778803"
+},
+"babbage/99/info-extra-field": {
+"answer": {
+"data_sha256": "b392cf7f7683e517fb8889533d2376ac2f2cf6e94fd67bd8bc9a66355707af4f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "24c2359fd6bd7ba29d1f7a54d7d16523b1dd70f64d805fa21290d52171397aa6"
+},
+"babbage/99/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1f6e6172698ffcf00282f0d39fc0b0f363133a878c0d6bcb92eb64f535894233"
+},
+"babbage/99/mint-without-zero-ada": {
+"answer": {
+"data_sha256": "39151ae6798fcdeeb736f58c780cfb6154e8fe4781c2b3a7fb8f0106b0975fa3",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9c71b966d5fcc36d97d39d33a847500cad679f1d5290748a950351a802f5de2d"
+},
+"babbage/99/purpose-index-4": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "47cb899eb84296dbb5b4d5ba569168fd42d5b06bffd758fbcf18dd21184799c4"
+},
+"babbage/99/txid-bare": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "30b5448730b680d1b294d174d74281801536d13ee430f8408850fe02cdd6e884"
 },
 "conway/0/ctx": {
 "answer": {
@@ -6806,7 +14096,7 @@
 }
 },
 "oracle": {
-"image_id": "sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85",
+"image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
 "target": "cardano-node 11.2.4"
 },
 "regenerate": "python -m vibe.tools.oracle.script_context_vectors"

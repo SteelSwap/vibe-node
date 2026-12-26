@@ -27,6 +27,12 @@ vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:1
 and a mini-protocol that throws fails the whole mux
 (``MiniProtocolException``, vendor/ouroboros-network/network-mux/src/Network/Mux.hs:614-621),
 which closes the socket.
+
+Local tx-monitor (mini-protocol 9) is the M7 port (m7.8.11a): with the node's
+mempool the listener answers the frozen live 11.2.4 LocalTxMonitor session
+(``tests/conformance/vectors/network/n2c_sessions.jsonl``, m7.8.2a) byte for
+byte, restarts after ``MsgDone``, and closes the connection on bytes the
+codec rejects (``DecoderFailure``, Driver/Simple.hs:158-170).
 """
 
 from __future__ import annotations
@@ -134,6 +140,52 @@ async def n2c_socket() -> AsyncIterator[str]:
         shutdown.set()
         await asyncio.wait_for(task, 10)
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+_SESSIONS = _VECTORS / "n2c_sessions.jsonl"
+_SESSIONS_META = json.loads((_VECTORS / "n2c_sessions.meta.json").read_text())
+_LTM_ROWS = [
+    r
+    for r in (json.loads(x) for x in _SESSIONS.read_text().splitlines() if x.strip())
+    if r["session"] == "local-tx-monitor"
+]
+_DEVNET_PP = json.loads(
+    (_ROOT / "tests/conformance/vectors/mempool/capacity_devnet.json").read_text()
+)["protocol_parameters"]
+LOCAL_TX_MONITOR = 9
+
+
+@pytest.fixture
+async def n2c_socket_mempool() -> AsyncIterator[str]:
+    """``run_n2c_server`` with the node's mempool (fail closed, empty), at the frozen session's tip.
+
+    The mempool's parameters are those of ``capacity_devnet.json``, the frozen
+    session's (tests/mempool/test_capacity.py), and its ledger tip is the
+    session's slot 1326, so ``MsgAcquired`` carries 1327.
+    """
+    from vibe.cardano.mempool import node_ledger as nl
+    from vibe.cardano.network.block import Point
+    from vibe.core.resource_registry import with_registry
+
+    tmp = tempfile.mkdtemp(prefix="vn-n2c-")
+    path = os.path.join(tmp, "node.socket")
+    shutdown = asyncio.Event()
+    with with_registry() as reg:
+        tip = Point(_SESSIONS_META["tip"]["slot"], b"\x5a" * 32)
+        mempool, _ = nl.open_node_mempool(
+            reg, _DEVNET_PP, ledger=nl.InterimNodeLedger(nl.NodeMempoolLedgerState(tip))
+        )
+        task = asyncio.create_task(run_n2c_server(path, MAGIC, None, None, mempool, shutdown))
+        for _ in range(500):
+            if os.path.exists(path):
+                break
+            await asyncio.sleep(0.01)
+        try:
+            yield path
+        finally:
+            shutdown.set()
+            await asyncio.wait_for(task, 10)
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 async def _connect(path: str) -> Conn:
@@ -289,20 +341,21 @@ async def test_decoder_failure_in_one_protocol_closes_the_connection(n2c_socket:
 
 
 async def test_exception_in_one_protocol_closes_the_connection(
-    n2c_socket: str, monkeypatch: pytest.MonkeyPatch
+    n2c_socket_mempool: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Any exception of one mini-protocol tears the connection down (Mux.hs:614-621)."""
-    from vibe.cardano.network import local_txmonitor_protocol
+    from vibe.cardano.network.node_to_client.local_tx_monitor import server as ltm_server
 
     started = asyncio.Event()
 
-    async def failing_monitor(channel: object, **_kw: object) -> None:
+    async def failing_monitor(_codec: object, _channel: object, server: object) -> None:
         started.set()
+        server.close()  # type: ignore[attr-defined] - the unawaited server coroutine
         await asyncio.sleep(0.2)
         raise RuntimeError("injected fault in local tx-monitor")
 
-    monkeypatch.setattr(local_txmonitor_protocol, "run_local_tx_monitor_server", failing_monitor)
-    conn = await _handshake_v23(n2c_socket)
+    monkeypatch.setattr(ltm_server, "local_tx_monitor_server_peer", failing_monitor)
+    conn = await _handshake_v23(n2c_socket_mempool)
     try:
         await asyncio.wait_for(started.wait(), 1.0)
         assert await conn.closes_within(1.0)
@@ -334,6 +387,80 @@ async def test_responder_that_returns_is_restarted(n2c_socket: str) -> None:
         await conn.send(6, b"\x81\x03")
         assert not await conn.closes_within(0.3)
         await conn.send(6, b"\xff\xff")
+        assert await conn.closes_within(1.0)
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Local tx-monitor (mini-protocol 9, m7.8.11a)
+# ---------------------------------------------------------------------------
+
+
+async def _ltm_reply(conn: Conn, timeout: float = 2.0) -> bytes:
+    """One local tx-monitor message from the responder (every reply fits one SDU)."""
+    sdu = await conn.read_sdu(timeout)
+    assert sdu is not None, "the server closed the connection"
+    mode_proto, payload = sdu
+    assert mode_proto == _RESPONDER | LOCAL_TX_MONITOR, f"unexpected SDU header {mode_proto:#06x}"
+    return payload
+
+
+async def _replay_frozen_ltm(conn: Conn) -> None:
+    for row in _LTM_ROWS:
+        await conn.send(LOCAL_TX_MONITOR, bytes.fromhex(row["sent_hex"]))
+        if "received_hex" in row:
+            assert (await _ltm_reply(conn)).hex() == row["received_hex"], row
+
+
+async def test_local_tx_monitor_answers_the_frozen_session(n2c_socket_mempool: str) -> None:
+    """T2: the 11.2.4 node's answers, byte for byte, then a restart after ``MsgDone``.
+
+    Acquire ``820219052f``, GetSizes, GetMeasures, NextTx ``8106``, HasTx
+    ``8208f4``, Release and Done get no reply; the responder is restarted
+    (InboundGovernor.hs:458-470), so the same session runs again on the same
+    connection, and the connection stays open.
+    """
+    assert len(_LTM_ROWS) == 7
+    conn = await _handshake_v23(n2c_socket_mempool)
+    try:
+        await _replay_frozen_ltm(conn)
+        assert not await conn.closes_within(0.2)
+        await _replay_frozen_ltm(conn)
+        assert not await conn.closes_within(0.2)
+    finally:
+        conn.close()
+
+
+_H32 = bytes(range(32))
+
+#: (id, acquire first, bytes the codec rejects): Codec.hs:120-174, decodeNS,
+#: the 32-byte size guard and decodeByronGenTxId's tag range.
+_LTM_MALFORMED = [
+    ("hash-31-bytes", True, b"\x82\x07\x82\x06\x58\x1f" + _H32[:31]),
+    ("era-8", True, b"\x82\x07\x82\x08\x58\x20" + _H32),
+    ("byron-tag-4", True, b"\x82\x07\x82\x00\x82\x04\x58\x20" + _H32),
+    ("release-in-idle", False, b"\x81\x03"),
+    ("next-tx-in-idle", False, b"\x81\x05"),
+    ("done-in-acquired", True, b"\x81\x00"),
+    ("server-message", True, b"\x83\x0c\x00\xa0"),
+    ("indefinite-acquire", False, b"\x9f\x01\xff"),
+]
+
+
+@pytest.mark.parametrize(
+    ("acquire", "bad"), [m[1:] for m in _LTM_MALFORMED], ids=[m[0] for m in _LTM_MALFORMED]
+)
+async def test_local_tx_monitor_malformed_input_closes_the_connection(
+    n2c_socket_mempool: str, acquire: bool, bad: bytes
+) -> None:
+    """T7: a ``DecoderFailure`` fails the mux; the client gets no reply and EOF within 1 s."""
+    conn = await _handshake_v23(n2c_socket_mempool)
+    try:
+        if acquire:
+            await conn.send(LOCAL_TX_MONITOR, b"\x81\x01")
+            assert (await _ltm_reply(conn)).hex() == "820219052f"
+        await conn.send(LOCAL_TX_MONITOR, bad)
         assert await conn.closes_within(1.0)
     finally:
         conn.close()

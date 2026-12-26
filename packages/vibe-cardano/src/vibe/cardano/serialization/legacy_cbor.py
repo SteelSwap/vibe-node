@@ -111,6 +111,12 @@ pycardano imported):
 
 The differential check behind these lists is described in
 ``docs/reference/dependency-audit.md``.
+
+Part M7.1.14a deleted what no src path reached: ``dumps(canonical=True)`` (and its
+canonical map ordering) and the unused re-exports ``CBORDecodeError``,
+``CBOREncodeError``, ``CBORPreEncoded``, ``CBORSimpleValue`` and ``undefined``.
+The forbidden-imports guard keeps them retired, and it freezes the set of files
+that import this module: it may only shrink.
 """
 
 from __future__ import annotations
@@ -121,17 +127,13 @@ from collections.abc import Callable
 from typing import IO, Any
 
 import cbor2
-from cbor2 import CBORPreEncoded, CBORSimpleValue, CBORTag, frozendict, undefined
+from cbor2 import CBORTag, frozendict
 
 __all__ = [
     "CBORDecodeEOF",
-    "CBORDecodeError",
     "CBORDecodeValueError",
-    "CBOREncodeError",
     "CBOREncodeTypeError",
     "CBOREncodeValueError",
-    "CBORPreEncoded",
-    "CBORSimpleValue",
     "CBORTag",
     "IndefiniteArray",
     "IndefiniteByteString",
@@ -141,11 +143,7 @@ __all__ = [
     "frozendict",
     "load",
     "loads",
-    "undefined",
 ]
-
-CBORDecodeError = cbor2.CBORDecodeError
-CBOREncodeError = cbor2.CBOREncodeError
 
 
 class CBORDecodeValueError(cbor2.CBORDecodeError, ValueError):
@@ -358,17 +356,6 @@ def load(fp: IO[bytes], *, raw_tags: bool = False) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def _sorted_items(encoder: cbor2.CBOREncoder, value: dict) -> list[tuple[Any, Any]]:
-    # cbor2pure's encode_canonical_map: keys ordered by (length, bytes) of their
-    # canonical encoding, the order cbor2 6 also uses for canonical maps.
-    keyed = []
-    for k, v in value.items():
-        enc = cbor2.dumps(k, canonical=True, encoders=_ENCODERS)
-        keyed.append(((len(enc), enc), k, v))
-    keyed.sort(key=lambda item: item[0])
-    return [(k, v) for _, k, v in keyed]
-
-
 def _encode_indefinite_array(encoder: cbor2.CBOREncoder, value: IndefiniteArray) -> None:
     encoder.encode_length(4, None)
     for item in value:
@@ -378,8 +365,7 @@ def _encode_indefinite_array(encoder: cbor2.CBOREncoder, value: IndefiniteArray)
 
 def _encode_indefinite_map(encoder: cbor2.CBOREncoder, value: IndefiniteMap) -> None:
     encoder.encode_length(5, None)
-    items = _sorted_items(encoder, value) if encoder.canonical else value.items()
-    for k, v in items:
+    for k, v in value.items():
         encoder.encode_value(k)
         encoder.encode_value(v)
     encoder.encode_break()
@@ -415,9 +401,9 @@ _ENCODERS: dict[type, Callable[[cbor2.CBOREncoder, Any], None]] = {
 }
 
 
-def _dumps(obj: Any, canonical: bool) -> bytes:
+def _dumps(obj: Any) -> bytes:
     try:
-        return cbor2.dumps(obj, canonical=canonical, encoders=_ENCODERS)
+        return cbor2.dumps(obj, encoders=_ENCODERS)
     except CBOREncodeTypeError, CBOREncodeValueError:
         raise
     except cbor2.CBOREncodeTypeError as exc:
@@ -453,9 +439,22 @@ def _dumps(obj: Any, canonical: bool) -> bytes:
 # Plutus Data is such a chain: PlutusCore.Data.encodeData (Data.hs:149) writes a
 # constructor as a tag around its field list, which is indefinite when non-empty
 # (test/CBOR/DataStability.hs), four bytes per constructor, so a transaction can
-# hold about 4,000 nested constructors, beyond what 8 MB encodes (the legacy
-# compute_script_integrity_hash re-encoded decoded redeemers and datums through dumps;
-# it went with ledger/alonzo_types.py in m7.4.21).
+# hold about 4,000 nested constructors, beyond what 8 MB encodes.
+#
+# What still needs the deep stacks (m7.1.14a): the re-encodes of decoded peer and
+# disk data left on live paths, chiefly serialization/transaction.py's _tx_hash
+# over every tx body that decode_block_body_from_array decodes (node/peer_manager.py,
+# sync/replay.py) and the header re-encodes in serialization/block.py,
+# sync/replay.py, sync/mithril.py and storage/chaindb.py. They decode whatever the
+# peer or the store holds with no schema check first, so an item's depth is bounded
+# only by its size, not by the CDDL: a malformed body that chains indefinite
+# containers reaches dumps before any decoder could refuse it, where Haskell's
+# decoder (decodeDiskHfcBlock, the era's DecCBOR) rejects it and keeps the original
+# bytes for every hash (MemoBytes originalBytes). No live path re-encodes Plutus
+# Data through dumps any more: compute_script_integrity_hash went with
+# ledger/alonzo_types.py, and _validate_metadata_hash with ledger/alonzo.py, when
+# m7.4.21 deleted the flat legacy validators. The stacks go with this
+# module (M7.1.14, after M7.6.9 and M7.7.12 move those paths onto original bytes).
 #
 # NODE_THREAD_STACK_SIZE is the stack the node gives its threads
 # (configure_thread_stack_size, called by node/run.py before any thread starts):
@@ -478,13 +477,13 @@ def configure_thread_stack_size() -> None:
     threading.stack_size(NODE_THREAD_STACK_SIZE)
 
 
-def _dumps_on_deep_stack(obj: Any, canonical: bool) -> bytes:
+def _dumps_on_deep_stack(obj: Any) -> bytes:
     result: list[bytes] = []
     error: list[BaseException] = []
 
     def run() -> None:
         try:
-            result.append(_dumps(obj, canonical))
+            result.append(_dumps(obj))
         except BaseException as exc:  # re-raised in the caller's thread
             error.append(exc)
 
@@ -502,7 +501,7 @@ def _dumps_on_deep_stack(obj: Any, canonical: bool) -> bytes:
     return result[0]
 
 
-def dumps(obj: Any, *, canonical: bool = False) -> bytes:
+def dumps(obj: Any) -> bytes:
     """Encode ``obj``, writing the ``Indefinite*`` types back indefinite.
 
     Definite containers and tags nest up to the fork encoder's ``max_depth``
@@ -512,6 +511,6 @@ def dumps(obj: Any, *, canonical: bool = False) -> bytes:
     depth ``dumps`` accepts does not depend on which thread calls it.
     """
     try:
-        return _dumps(obj, canonical)
+        return _dumps(obj)
     except RecursionError:
-        return _dumps_on_deep_stack(obj, canonical)
+        return _dumps_on_deep_stack(obj)

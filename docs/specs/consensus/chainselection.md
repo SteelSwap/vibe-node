@@ -190,6 +190,19 @@ The implementation `addBlock` additionally provides client code with various not
     check it (`tests/conformance/storage/test_chaindb_chainsel_traces.py`); the Python-shape
     differences are in the [storage gap entries](../gaps/storage.md).
 
+    The Cardano instances are m7.6.6b: `vibe.cardano.consensus.hardfork.cardano.chain_sel`
+    builds ChainSel's config for `CardanoBlock` from the hard fork combinator's chain order
+    (`acrossEraSelection` over `hardForkChainSel`: no tiebreaker between Byron and Shelley,
+    the later era's Praos flavor between two Shelley-based eras), the select view read from
+    the header (both TPraos and Praos headers) and the Shelley and HFC diffusion-pipelining
+    criteria. Haskell's chain-order vectors check it across eras
+    (`tests/conformance/consensus/test_hfc_chain_order_vectors.py`), and preview headers run
+    through the ported ChainSel with it
+    (`packages/vibe-cardano/tests/storage/chain_db/test_chain_sel_cardano.py`). As in Haskell,
+    the initial selection sorts its candidates by the total `Ord` (the unrestricted VRF
+    order), so a lower-VRF sibling more than five slots from the tip, which Conway's
+    restricted tiebreaker never switches to, is selected after a restart.
+
 ### Ignore
 
 We can just ignore the block if any of the following is true.

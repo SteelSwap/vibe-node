@@ -12,11 +12,14 @@ What a ledger state *is* comes from a :class:`SnapshotCodec`, the Python
 stand-in for the ``CodecConfig blk`` codecs Haskell passes in
 (``decodeDiskExtLedgerState``, ``encodeDiskExtLedgerState``, the header-hash
 ``decode``, ``getTip``, ``decode/encodeTablesWithHint``). :func:`opaque_codec`
-keeps the ``ExtLedgerState`` items and the table entries as their exact bytes;
-the typed codec (``consensus.shelley.snapshot_codec``, then 3.14's
-``ExtLedgerState``) plugs into the same seam. ``StateRef`` operations
-(``implTakeSnapshot`` and ``loadSnapshot`` on a ``StateRef``, ``mkInitDb``,
-replay) are part 2: they need plan module 6.3's ``LedgerSeq``.
+keeps the ``ExtLedgerState`` items and the table entries as their exact bytes,
+for the container's own tests; the node's typed codec is
+:func:`vibe.cardano.consensus.ledger.snapshot.cardano_snapshot_codec` (part c,
+m7.6.4c), which plugs into the same seam. Part b (m7.6.4b) adds the
+``SnapshotManager`` record, ``snapshotsMapM_``, ``destroySnapshots`` and the
+``InvalidSnapshot`` trace; the ``StateRef`` operations live with the in-memory
+backend (:mod:`vibe.cardano.storage.ledger_db.v2.in_memory`) and
+``initialize`` with the LedgerDB API (:mod:`vibe.cardano.storage.ledger_db.api`).
 
 Haskell, paths under ``vendor/ouroboros-consensus/`` at 88ae3dbc (cardano-node
 11.2.4; ``OC`` is ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus``):
@@ -103,6 +106,7 @@ __all__ = [
     "SNAPSHOT_ENCODING_VERSION1",
     "DeletedSnapshot",
     "FallingEdgeWith",
+    "InvalidSnapshot",
     "InvalidSnapshotStart",
     "LoadedSnapshot",
     "OpaqueExtLedgerState",
@@ -110,6 +114,7 @@ __all__ = [
     "RisingEdge",
     "SnapshotBackend",
     "SnapshotCodec",
+    "SnapshotManager",
     "SnapshotMetadata",
     "TablesCodecVersion",
     "TookSnapshot",
@@ -121,6 +126,7 @@ __all__ = [
     "decode_snapshot_metadata",
     "default_delete_snapshot_if_temporary",
     "default_list_snapshots",
+    "destroy_snapshots",
     "disk_snapshot_is_permanent",
     "disk_snapshot_is_temporary",
     "encode_l",
@@ -139,6 +145,7 @@ __all__ = [
     "snapshot_to_metadata_path",
     "snapshot_to_state_path",
     "snapshot_to_tables_path",
+    "snapshots_map_m_",
     "take_snapshot",
     "trim_snapshots",
     "values_mk_decoder",
@@ -407,7 +414,59 @@ class TookSnapshot:
     edge: RisingEdge | FallingEdgeWith
 
 
-type SnapshotTracer = Callable[[DeletedSnapshot | TookSnapshot], None]
+@dataclass(frozen=True, slots=True)
+class InvalidSnapshot:
+    """An on-disk snapshot was skipped by ``initialize`` because it was invalid.
+
+    Haskell: ``TraceSnapshotEvent`` constructor ``InvalidSnapshot DiskSnapshot
+    (SnapshotFailure blk)`` (Snapshots.hs:1065-1066).
+    """
+
+    snapshot: DiskSnapshot
+    failure: SnapshotFailure
+
+
+type TraceSnapshotEvent = DeletedSnapshot | TookSnapshot | InvalidSnapshot
+"""The ported ``TraceSnapshotEvent`` constructors (Snapshots.hs:1062-1076);
+``ConfiguredSnapshotPolicy``, ``SnapshotRequestDelayed`` and
+``SnapshotRequestCompleted`` come with the snapshot policy (m7.6.4c)."""
+
+type SnapshotTracer = Callable[[TraceSnapshotEvent], None]
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotManager[St]:
+    """How a backend lists, deletes and takes snapshots.
+
+    ``take_snapshot(suffix, st)`` returns the snapshot and its tip if one was
+    written, ``None`` if not (the state is at ``Origin`` or the name is listed
+    already). ``St`` is what a snapshot is taken of: a ``StateRef`` in V2.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Snapshots.SnapshotManager``
+    (Snapshots.hs:279-293).
+    """
+
+    list_snapshots: Callable[[], list[DiskSnapshot]]
+    delete_snapshot_if_temporary: Callable[[DiskSnapshot], None]
+    take_snapshot: Callable[[str | None, St], tuple[DiskSnapshot, RealPoint] | None]
+
+
+def snapshots_map_m_(snap_manager: SnapshotManager[Any], f: Callable[[DiskSnapshot], Any]) -> None:
+    """Run ``f`` on every listed snapshot, newest first.
+
+    Haskell: ``snapshotsMapM_`` (Snapshots.hs:371-373).
+    """
+    for ds in snap_manager.list_snapshots():
+        f(ds)
+
+
+def destroy_snapshots(snap_manager: SnapshotManager[Any]) -> None:
+    """Testing only: delete every *temporary* snapshot; permanent ones survive.
+
+    Haskell: ``destroySnapshots = snapshotsMapM_ snapManager
+    (deleteSnapshotIfTemporary snapManager)`` (Snapshots.hs:375-380).
+    """
+    snapshots_map_m_(snap_manager, snap_manager.delete_snapshot_if_temporary)
 
 
 def default_delete_snapshot_if_temporary(
@@ -1076,7 +1135,8 @@ class LoadedSnapshot[S, T]:
     """A snapshot that loaded: the state, its tables and the tip.
 
     Haskell's ``loadSnapshot`` returns ``(StateRef extLedgerSt handle, pt)``;
-    making the handle (``newInMemoryLedgerTablesHandle``) is plan module 6.3's.
+    the in-memory backend's ``open_state_ref_from_snapshot`` makes the handle
+    from ``tables`` (``newInMemoryLedgerTablesHandle``, V2/InMemory.hs:274-275).
     """
 
     state: S

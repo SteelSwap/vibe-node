@@ -86,8 +86,9 @@ Conway (400 at f = 0.05, 100 at 0.2, 40 at 0.5) and the stability window
 (the forecast horizon and the HFC safe zone) is 3k/f (300, 75, 30). The
 candidate nonce therefore freezes inside each epoch, as on mainnet. The
 flip side is a short forecast horizon: if no block is forged for 3k/f slots,
-every node stops forging (`Forge.Loop.NoLedgerView`) and the chain halts for
-good. With two of the three pools forging that is about a 1 in 300 chance over
+every node stops forging (`TraceNoLedgerView`; vibe-node logs
+`With label "Cardano", Could not obtain ledger view for slot N` at ERROR) and
+the chain halts for good. With two of the three pools forging that is about a 1 in 300 chance over
 a 5-minute run at f = 0.5, and negligible at 0.2; a single pool alone halts
 within minutes.
 
@@ -1398,7 +1399,7 @@ runs are in `results/m7.0.14/`.
 - **No blocks.** The genesis `systemStart` is a few seconds after generation,
   and nodes forge from then on. At the default active slot coefficient of 0.05,
   with two of three pools running, expect a block about every 3 s.
-- **The chain stops at some slot and the logs show `Forge.Loop.NoLedgerView`.**
+- **The chain stops at some slot and vibe-node's log shows `With label "Cardano", Could not obtain ledger view for slot N`** (`TraceNoLedgerView`, with Haskell's `forHuman` text).
   No block was forged for 3k/f slots (the forecast horizon); see Profiles.
   Start again (`down -v`).
 - **`devnet-run` waits.** Another run holds the lock; its `HOLDER` line says
