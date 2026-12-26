@@ -239,9 +239,9 @@ name = "LEGACY_FILENAME"
 haskell = "none: there is no nonce oracle file (Ledger/Extended.hs:411-433)"
 replacement = "the LedgerDB snapshot (vibe.cardano.storage.ledger_db.snapshots)"
 findings = ["RUN-M1", "VNODE-710"]
+# No users left: M7.8.18a removed the legacy nonce file. The entry stays so a
+# new use is still flagged.
 [attribute.users]
-"vibe.cardano.consensus.praos_state" = "m7.6.9"
-"vibe.cardano.node.run" = "m7.6.9"
 
 # ---------------------------------------------------------------------------
 # Legacy on-disk file names (any non-docstring string constant containing them)
@@ -265,8 +265,9 @@ name = "praos_state.json"
 haskell = "none: there is no nonce oracle file (Ledger/Extended.hs:411-433)"
 replacement = "the LedgerDB snapshot in ledger/"
 findings = ["RUN-M1", "VNODE-710"]
+# No users left: M7.8.18a removed the legacy nonce file. The entry stays so a
+# new use is still flagged.
 [file_name.users]
-"vibe.cardano.consensus.praos_state" = "m7.6.9"
 
 [[file_name]]
 name = "replay.checkpoint.json"
