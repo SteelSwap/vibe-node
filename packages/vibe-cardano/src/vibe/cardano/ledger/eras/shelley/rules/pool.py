@@ -28,10 +28,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from vibe.cardano.core_types import KeyHash, VRFVerKeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import Mismatch, Network, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.keys import KeyHash, VRFVerKeyHash
 from vibe.cardano.ledger.core.state.cert_state import PState
 from vibe.cardano.ledger.core.state.stake_pool import mk_stake_pool_state
 from vibe.cardano.ledger.core.state_codec import enc_coin

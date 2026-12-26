@@ -209,6 +209,18 @@ Not ported, all start-up or connectivity only:
   `Run.hs:436-444`, `:710-738`);
 - SRV lookups (`RelayAccessSRVDomain`).
 
+## Ledger peer snapshot codec (M7.8.13a)
+
+`network/peer_selection/ledger_peers/type.py` mirrors
+`Ouroboros.Network.PeerSelection.LedgerPeers.Type` and
+`network/peer_selection/relay_access_point.py` mirrors the `LedgerRelayAccessPoint` part of
+`Ouroboros.Network.PeerSelection.RelayAccessPoint` (ouroboros-network f4bf3dd0). They hold the
+CBOR only: `LedgerBigPeerSnapshotV23`/`LedgerAllPeerSnapshotV23` with `encodeLedgerPeerSnapshot`/
+`decodeLedgerPeerSnapshot` (`Type.hs:252-381`) and the relay codec (`RelayAccessPoint.hs:245-295`),
+which the `GetLedgerPeerSnapshot` LocalStateQuery result needs
+([miniprotocols-n2c](miniprotocols-n2c.md#shelley-blockquery-results-m7813a)). Ledger peer
+selection itself, and reading a peer snapshot file at start-up, are not ported here.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

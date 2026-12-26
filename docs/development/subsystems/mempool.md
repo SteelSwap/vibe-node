@@ -190,7 +190,7 @@ sequenceDiagram
 | `chainDBLedgerInterface` | `node_ledger.InterimNodeLedger` | a `TVar` at `Origin` that nothing writes: the slot stays 0 (MEMP-3, RUN-M2 open until 8.9) |
 | `NodeToNode.hs:364-374`: the V1 inbound's reader and writer | `node.miniprotocol_bundle` | `map_tx_submission_mempool_reader(txForgetValidated, get_mempool_reader(...))`, `get_mempool_writer(...)`, over a registry of the connection's own |
 | `localTxSubmissionServer`: `addLocalTxs` | `node_ledger.submit_local_tx` | the add runs in a registry thread; the reject reason is a CBOR text, not the `ApplyTxErr` (M7.8.10) |
-| `localTxMonitorServer` | `node_ledger.TxMonitorSession` | acquire = capacity and snapshot in one read, slot = `snapshotSlotNo`; `NextTx`, `HasTx`, `GetSizes` on the acquired snapshot (the codec and `AwaitAcquire` are M7.8.11's) |
+| `localTxMonitorServer` | `consensus/miniprotocol/local_tx_monitor/server.py` (M7.8.11a, was `node_ledger.TxMonitorSession`) | acquire = capacity and snapshot in one read, slot = `snapshotSlotNo`; `NextTx`, `HasTx`, `GetSizes` on the acquired snapshot, `GetMeasures` on the remaining cursor, `AwaitAcquire` until `not isSameSnapshot`; see [N2C](miniprotocols-n2c.md#localtxmonitor-server-m7811a) |
 
 ```mermaid
 flowchart LR
@@ -217,7 +217,7 @@ flowchart LR
 * the node's `txId` of each Shelley-based `GenTx` golden of `CardanoNodeToNodeVersion2` is its `GenTxId` golden, and every era's `txWireSize` is the golden's length; `wrapCBORinCBOROverhead` at each CBOR head size;
 * the twelve m7.0.10b devnet submissions (`tests/conformance/vectors/ledger/n2c_submit.jsonl`): the node's id is the recorded body hash, and 11.2.4's `gentx_txid` where it decoded the tx;
 * failing closed: every golden and every devnet submission is rejected, remote and local, over N2N (a full V1 inbound session over the Cardano codec that ends at `MsgDone` with no error) and N2C, and the snapshot stays empty;
-* with a test-only instance that accepts every tx, `snapshotHasTx`, the reader's `mempoolHasTx` and LocalTxMonitor's `HasTx` find the Conway golden by its golden id, `NextTx` and `GetSizes` report it, and the monitor answers from the acquired snapshot;
+* with a test-only instance that accepts every tx, `snapshotHasTx`, the reader's `mempoolHasTx` and LocalTxMonitor's `HasTx` (through the M7.8.11a server and codec) find the Conway golden by its golden id, `NextTx` and `GetSizes` report it, and the monitor answers from the acquired snapshot;
 * the watcher, over a test-driven ledger `TVar`: slot 0 at `Origin`, tip slot + 1 after a tip change, `TraceMempoolSynced` per sync and `TraceMempoolSyncNotNeeded` when nothing changed; its failure reaches the registry's owner;
 * the bundle hands the inbound the node's reader and writer over its own registry, closed when the server ends.
 
@@ -226,7 +226,7 @@ The masked locks: `packages/vibe-core/tests/test_masked_sections.py` (`mask_`, i
 **Pending (devnet):** with two Haskell 11.2.4 nodes on the `conway` profile, vibe pulls their transactions over N2N and rejects them with no disconnect and no mux error; `cardano-cli conway transaction submit` to vibe is rejected; keep-alive and chain-sync of the other peers do not stall. `MsgAcquired`'s slot will be 0, not the tip slot + 1, until M7.8.9.
 
 ## Test Strategy
-The contract is checked field by field against the vendored Haskell records. 8.3 is checked against a live 11.2.4 node's `capacityInBytes` and the ported Haskell properties (section above). The generic mempool (8.7a) is replayed against Haskell's own mempool over the mock ledger and checked against ports of Haskell's mempool tests (section above); TxSubmission's reader and writer (8.7b) are checked over the same Haskell scripts, and the node wiring (8.7c) against the consensus goldens and the m7.0.10b devnet run (sections above). The Cardano instance (8.9) is to be verified against the 11.2.4 oracle (identical verdicts and `ApplyTxErr` bytes). `FakeMempool` (allow-list) in `vibe.cardano.testing.fakes.mempool` is for consumer unit tests only and never counts as Haskell verification.
+The contract is checked field by field against the vendored Haskell records. 8.3 is checked against a live 11.2.4 node's `capacityInBytes` and the ported Haskell properties (section above). The generic mempool (8.7a) is replayed against Haskell's own mempool over the mock ledger and checked against ports of Haskell's mempool tests (section above); TxSubmission's reader and writer (8.7b) are checked over the same Haskell scripts, and the node wiring (8.7c) against the consensus goldens and the m7.0.10b devnet run (sections above). The Cardano instance (8.9) is to be verified against the 11.2.4 oracle (identical verdicts and `ApplyTxErr` bytes) by the tx differential (m7.0.9): its `mempool` sink runs `MempoolImpl` over the fail-closed ledger on every decodable mutation and corpus kind, each pair a strict xfail owned by M7.8.9 in `tests/conformance/divergences/mempool-forge.toml` (see the [Testing Guide](../../reference/testing.md#tx-differential-m709)). `FakeMempool` (allow-list) in `vibe.cardano.testing.fakes.mempool` is for consumer unit tests only and never counts as Haskell verification.
 
 ## Phase Assignment
 **Implementation Phase:** 4; repaired in M7 (lane M7.8b).

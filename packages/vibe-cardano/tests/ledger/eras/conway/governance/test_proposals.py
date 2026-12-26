@@ -32,9 +32,9 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
-from vibe.cardano.ledger.core.credential import KeyHashObj
-from vibe.cardano.ledger.core.keys import KeyHash
-from vibe.cardano.ledger.core.tx_in import TxId
+from vibe.cardano.ledger.core.credential import (
+    key_hash_obj,
+)
 from vibe.cardano.ledger.eras.conway.governance.enact import action_priority, reorder_actions
 from vibe.cardano.ledger.eras.conway.governance.procedures import (
     Anchor,
@@ -76,7 +76,7 @@ from vibe.cardano.ledger.eras.conway.governance.proposals import (
 SETTINGS = settings(max_examples=150, derandomize=True, deadline=None)
 _FIELDS = ("gr_pparam_update", "gr_hard_fork", "gr_committee", "gr_constitution")
 _ANCHOR = Anchor("", b"\x00" * 32)  # type: ignore[arg-type]
-_RETURN = AccountAddress(0, AccountId(KeyHashObj(KeyHash(b"\x00" * 28))))
+_RETURN = AccountAddress(0, AccountId(key_hash_obj(b"\x00" * 28)))
 
 
 # ---------------------------------------------------------------------------
@@ -91,7 +91,7 @@ def _gid(r: random.Random) -> GovActionId:
     # Haskell's arbitrary ids are distinct with overwhelming probability; Hypothesis'
     # derandomized bytes are not (it shrinks toward zeros), so a serial keeps them apart.
     tx_id = r.randbytes(24) + next(_SERIAL).to_bytes(8, "big")
-    return GovActionId(TxId(tx_id), r.randrange(2**16))  # type: ignore[arg-type]
+    return GovActionId(tx_id, r.randrange(2**16))  # type: ignore[arg-type]
 
 
 def _gas(r: random.Random, action: GovAction) -> GovActionState:
@@ -300,10 +300,8 @@ def test_removing_root_nodes_keeps_proposals_consistent(r: random.Random) -> Non
 def test_adding_votes_preserves_consistency(r: random.Random) -> None:
     """Enactment: "Adding votes preserves consistency" (T/Proposals.hs:56-63)."""
     ps, to_enact, _, _ = _proposals_for_enactment(r)
-    cred = KeyHashObj(KeyHash(r.randbytes(28)))
-    voter = r.choice(
-        [CommitteeVoter(cred), DRepVoter(cred), StakePoolVoter(KeyHash(r.randbytes(28)))]
-    )
+    cred = key_hash_obj(r.randbytes(28))
+    voter = r.choice([CommitteeVoter(cred), DRepVoter(cred), StakePoolVoter(r.randbytes(28))])
     vote = Vote(r.randrange(3))
     if to_enact:
         ps2 = proposals_add_vote(voter, vote, to_enact[0].gas_id, ps)
@@ -405,7 +403,7 @@ def test_adding_a_vote_keeps_proposal_order(r: random.Random) -> None:
     ps = _gen_proposals(r, 2, 30)
     ids = proposals_ids(ps)
     gai = ids[r.randrange(len(ids))]
-    cred = KeyHashObj(KeyHash(r.randbytes(28)))
+    cred = key_hash_obj(r.randbytes(28))
     ps2 = proposals_add_vote(DRepVoter(cred), Vote.VOTE_YES, gai, ps)
     assert proposals_ids(ps2) == ids
     assert proposals_lookup_id(gai, ps2).gas_drep_votes[cred] == Vote.VOTE_YES  # type: ignore[union-attr]

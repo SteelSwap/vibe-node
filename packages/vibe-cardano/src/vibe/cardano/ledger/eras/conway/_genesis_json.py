@@ -24,7 +24,6 @@ from vibe.cardano.ledger.core.genesis_json import (
     parse_map,
     parse_word,
 )
-from vibe.cardano.ledger.core.keys import ScriptHash
 from vibe.cardano.ledger.core.plutus.cost_models import parse_cost_model_as_array
 from vibe.cardano.ledger.core.plutus.language import Language
 from vibe.cardano.ledger.eras.conway.genesis import (
@@ -60,9 +59,7 @@ def constitution_from_json(v: object) -> Constitution:
     o = a.with_object("Constitution", v)
     anchor = a.field(o, "anchor", parse_anchor)
     script = a.field_maybe(o, "script", parse_hash(_HASH28))
-    return Constitution(
-        anchor=anchor, guardrails_script_hash=None if script is None else ScriptHash(script)
-    )
+    return Constitution(anchor=anchor, guardrails_script_hash=None if script is None else script)
 
 
 def committee_from_json(v: object) -> Committee:

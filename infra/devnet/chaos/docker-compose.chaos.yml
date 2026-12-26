@@ -1,0 +1,117 @@
+# The power-loss chaos lane (m7.0.14, Plane VNODE-482): a compose override
+# for infra/devnet/docker-compose.yml. Use both files:
+#
+#   docker compose -f infra/devnet/docker-compose.yml \
+#       -f infra/devnet/chaos/docker-compose.chaos.yml \
+#       --profile vibe-relay --profile chaos ...
+#
+# Only infra/devnet/scripts/killcycle.sh MODE=power-loss runs it, inside
+# infra/devnet/devnet-run (the devnet lock).
+#
+# It puts two keyless relays' databases behind LazyFS (infra/devnet/chaos/README.md):
+#
+#   vibe-relay     the base file's keyless vibe-node relay, on the chaos image
+#                  built FROM its own image (vibe-devnet-vibe-node, which must
+#                  be built first: killcycle.sh builds the base file's
+#                  vibe-relay, then this file's)
+#   haskell-relay  the Haskell control: cardano-node 11.2.4, keyless, the same
+#                  role, topology (node3's: both Haskell producers) and
+#                  configuration as vibe-relay, killed under the same schedule
+#
+# In both, the service's volume stays at /data and holds what survives a
+# cut. lazyfs-run mounts LazyFS at /lazy over /data and execs the node with
+# --database-path /lazy/db; the socket stays on /data (LazyFS has no mknod).
+# The checker (killcheck.py --mode power-loss, chaos.py census) reads the
+# volume, so it sees exactly what a power cut leaves.
+#
+# FUSE in a container needs /dev/fuse, CAP_SYS_ADMIN (mount(2)) and an AppArmor
+# profile that allows the one FUSE mount: apparmor=vibe-devnet-lazyfs
+# (apparmor/vibe-devnet-lazyfs, installed once by hand on the devnet host; the
+# docker-default profile denies every mount). There is no unconfined fallback.
+# Nothing on the host changes at run time (no sudo, no host mount: the LazyFS
+# mount lives and dies in the container's own mount namespace).
+#
+# Keyless only: neither service names a key flag (killcycle.sh checks the
+# argv before the first start, and vibe's startup line after it).
+
+x-lazyfs: &lazyfs
+  devices:
+    - /dev/fuse:/dev/fuse
+  cap_add:
+    - SYS_ADMIN
+  security_opt:
+    - apparmor=vibe-devnet-lazyfs
+  environment: &lazyfs-env
+    LAZYFS_ROOT: /data
+    LAZYFS_MOUNT: /lazy
+    LAZYFS_WRITEBACK_S: ${LAZYFS_WRITEBACK_S:-30}
+
+services:
+  vibe-relay:
+    <<: *lazyfs
+    build:
+      context: chaos
+      dockerfile: Dockerfile
+      target: vibe
+      args:
+        VIBE_IMAGE: vibe-devnet-vibe-node:${VIBE_DEVNET_IMAGE_TAG:-local}
+      labels:
+        org.opencontainers.image.revision: ${VIBE_DEVNET_REVISION:-}
+    image: vibe-devnet-chaos-vibe:${VIBE_DEVNET_IMAGE_TAG:-local}
+    environment:
+      <<: *lazyfs-env
+      VIBE_TRACE_ADD_BLOCK: "1"
+    entrypoint: ["/usr/local/bin/lazyfs-run", "/app/.venv/bin/python", "-m", "vibe.cardano.node"]
+    command:
+      - run
+      - --config
+      - /env/configuration.yaml
+      - --topology
+      - /env/node-data/node3/topology.json
+      - --database-path
+      - /lazy/db
+      - --socket-path
+      - /data/node.socket
+      - --host-addr
+      - 0.0.0.0
+      - --port
+      - "3001"
+
+  haskell-relay:
+    <<: *lazyfs
+    profiles: [chaos]
+    build:
+      context: chaos
+      dockerfile: Dockerfile
+      target: haskell
+      args:
+        HASKELL_IMAGE: ${HASKELL_IMAGE:-vibe-node/haskell-oracle:11.2.4}
+      labels:
+        org.opencontainers.image.revision: ${VIBE_DEVNET_REVISION:-}
+    image: vibe-devnet-chaos-haskell:11.2.4
+    restart: "no"
+    depends_on:
+      devnet-init:
+        condition: service_completed_successfully
+    stop_grace_period: 30s
+    volumes:
+      - env:/env:ro
+      - haskell-relay:/data
+    entrypoint: ["/usr/local/bin/lazyfs-run", "cardano-node"]
+    command:
+      - run
+      - --config
+      - /env/configuration.yaml
+      - --topology
+      - /env/node-data/node3/topology.json
+      - --database-path
+      - /lazy/db
+      - --socket-path
+      - /data/node.socket
+      - --host-addr
+      - 0.0.0.0
+      - --port
+      - "3001"
+
+volumes:
+  haskell-relay:

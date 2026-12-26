@@ -27,7 +27,7 @@ from dataclasses import dataclass
 
 from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.binary.memo_bytes import MemoBytes
-from vibe.cardano.ledger.core.keys import BootstrapWitness, DataHash, ScriptHash, WitVKey
+from vibe.cardano.core_types import BootstrapWitness, DataHash, ScriptHash, WitVKey
 
 __haskell_api__ = "Cardano.Ledger.Alonzo.TxWits"
 

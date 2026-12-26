@@ -1,0 +1,218 @@
+{
+  "accepted": 953,
+  "mutation_bases": [
+    [
+      "conway tx.cbor golden",
+      "1d836f96a87b376f403e677d28873baa6cc2466439aad015b792eecefdeda140"
+    ],
+    [
+      "apply_tx 0",
+      "658abcacdf0a00cfc68ab8d2408195e5f0308e788ebb050dbfb971cc2a39fb54"
+    ],
+    [
+      "apply_tx 40",
+      "5ebddfb1c0fc34fd1c5ec676ede5f4cc7e515b71cd5d58293fe0b46e4df4ec72"
+    ],
+    [
+      "apply_tx 87",
+      "aa0a7eb5346efa3acafa8f05a8abdb73f35ce837e385ec17dbb4ebe07977c0a6"
+    ],
+    [
+      "apply_tx 129",
+      "7119aa9fca3341eb11b849b7ef8f10fc2e12a2fbc214719ef8e26d471a7a511e"
+    ],
+    [
+      "apply_tx 175",
+      "52c7e0cc05b07f90bafae2fec5f263842c336ca27dd3396eff32ad5ed923a092"
+    ],
+    [
+      "apply_tx 224",
+      "339cebb15db80955cac4beb9f825a49b8b0b5a9130f50ffc40e4307c344de43e"
+    ],
+    [
+      "apply_tx 283",
+      "6cddea23f41117bfe525556354ce20189da00cc9fa14408476ad6cfffd27a000"
+    ],
+    [
+      "apply_tx 357",
+      "ef599e111220b147054cf51246e81a2d9579c8c8bd719d1ce249d67745d01be3"
+    ],
+    [
+      "apply_tx 410",
+      "e0ca13125d583ab87df88dadb11ccb6cbde91471646defb3022b1ddd2504c3a1"
+    ],
+    [
+      "apply_tx 459",
+      "93cd77c9ac619748416e677d938349ad3c3c3b1907da5a2ce8de6dea27d20859"
+    ],
+    [
+      "preview tx 0",
+      "d9ce14b47fe5415a988f0c285637b9458dee2ed593fcc6f98705c6db80658e35"
+    ],
+    [
+      "preview tx 21",
+      "c29783b88435c3ee08f7e3cfb22fd2f8647cd5213744798547c9e3dbe35dce2a"
+    ],
+    [
+      "preview tx 42",
+      "55893997609457de3f74129340c6b9b359f639be66ef6d47dc07833a515b3f74"
+    ],
+    [
+      "preview tx 63",
+      "03a6d9f4f8a2e553f8d4b32df4c0c295852e9b77e35598acc06bf4fd9f1061b7"
+    ],
+    [
+      "preview tx 84",
+      "3afe5ebb3918d287db7f70a3b44ecd7964845475835afe30b656dc0a783054b1"
+    ],
+    [
+      "preview tx 105",
+      "fe725f2f79b56466b917c41c7665f29ce02c4a684d572e390787821fa4eca80b"
+    ],
+    [
+      "preview tx 126",
+      "bd066b7334650676106fc7ccecd1e06e15a87027250560210ba3a55faefa435d"
+    ],
+    [
+      "preview tx 147",
+      "e635ffbec3dc2598832fb03cbc7c5302edcba5f8ed0b4754a82214a612c8e677"
+    ],
+    [
+      "preview tx 168",
+      "01eb36f0d93b9798e21e28be4e15b7e2e64c52db9af3ab5517031ac25619ad56"
+    ],
+    [
+      "preview tx 189",
+      "4153f8c85c17104fb79b65c88e33d9519d42e8f19d8a2e525c2e407b666403a7"
+    ],
+    [
+      "preview tx 210",
+      "8c3e8edaa470b478c5419bfe68cafe45262232a5fd04c704c51cfa70921cec79"
+    ],
+    [
+      "preview tx 231",
+      "92d71011ebc120d5e0d46c273aa8351e1d1e9161df22fe6930943c9f9d6b54b6"
+    ],
+    [
+      "preview tx 252",
+      "565a9d3f8c30579fedd87215f075cdb3bee2e5416de68e740177ff3c777971aa"
+    ],
+    [
+      "preview tx 273",
+      "226ec6017c98d0831e57574fccc2b768bd79eceefa231aa7005c27db42160af0"
+    ],
+    [
+      "preview tx 294",
+      "20f67c61b4c9541db468c41fd3beac28f6f438767040121a73e520e00b378242"
+    ],
+    [
+      "preview tx 315",
+      "a68f726598b1993f5346eb602afa58e34b226438de2601d4550f1f68f7d67e9e"
+    ],
+    [
+      "preview tx 336",
+      "70e106545520016abb470fafc4f3618a2aa5f25a3c1cd9da75684e689dec9df2"
+    ],
+    [
+      "preview tx 357",
+      "4a763dea589a47b9a7e531c6b365f8e309fb977c65fccd84f6e71f764292db2d"
+    ],
+    [
+      "preview tx 378",
+      "4a83ab84dacc3d04f03f590d22cd3e0eedd63dd6091d6cf949a3579b63ed8c14"
+    ],
+    [
+      "preview tx 399",
+      "65b57f77630ab343a4b4809557431f41229df468379e628b510c3241326b1e77"
+    ],
+    [
+      "fork baseline",
+      "ee057c52cbbe60222302da0be06db5cc3a17e93ff3cadd52f29644daa41fc2d5"
+    ],
+    [
+      "fork valid: cert tag 9 abababab8102",
+      "c42c7a87bb84a4eee3606b792e7cead803cf300631b65d8c86455f851a0ab492"
+    ],
+    [
+      "fork valid: proposal update committee",
+      "40a0a61d5639757ddf67356522402e8942e2d789d9af38d31c4381bc5ef8c790"
+    ],
+    [
+      "fork body keys out of order",
+      "101981a8f0bf05c70243629927d3a70dee9eaa3c3afd5e3287417c8d0d6b681f"
+    ],
+    [
+      "fork s2 valid: output map form keys out of order",
+      "aa4cb82bd2bce5fa873391a02fce7aae2b49c0ce24999f849d460f2f14dff96d"
+    ],
+    [
+      "fork s3 ParameterChange a0 3/2",
+      "c32270cd1eddefb000c8fc8b6fd02056443b91ac53efa40707760447e2e7b09a"
+    ],
+    [
+      "fork s3 pool reg relay single host name dns 128 bytes",
+      "c08e33e3e5e46038b9de37017848dfcca0d7e8797bcc4b9c0beea787df690ed4"
+    ],
+    [
+      "fork s4 tx indefinite 3 elements with aux data",
+      "96e24a4a79483edee32034c050abd544e2e41725c4a5819c6f6adb5f07a3c13f"
+    ],
+    [
+      "fork s4 metadata label 2^64 - 1",
+      "b3bcda9b4bd2a3d4e16c47c6ae7695bb92b2d4c617ca1c5b43e21827626b596b"
+    ],
+    [
+      "fork s6 hot cred def",
+      "0990fbb38a8c48e9e7bd24d7a80509329eef729e867f6ed1f3f8df30b5add439"
+    ],
+    [
+      "fork s6 cert 4 def",
+      "5e86eae68c65fb692fffab29a6d94e63b2fd5dc7fb9cd01b13c654222e86d987"
+    ],
+    [
+      "fork s6 cert 16 def",
+      "6e972629fc9a093be1187d9cc8a9bc4593441e344dc1cff0d23785e9380a0bbf"
+    ],
+    [
+      "fork s6 voter committee key indef",
+      "419b550a1fa60976e656cc58e109fd393bbfaecd056d380262da1ff7b04be7d8"
+    ],
+    [
+      "fork s6 gov action 6 def",
+      "d273fb0647b59f935463f639081dba366837d9b192d680e81335d00465447795"
+    ],
+    [
+      "fork s6 bootstrap witness def",
+      "0d5634bf15bd81cc4e127684125c0846d0465459d06721c332cc52628098d5cb"
+    ],
+    [
+      "fork s6 collateral txin def",
+      "85a6554b063a0aa787a5ca6650b56e42ac222ae0eb56e8f2b52bb7e9ff8ba13c"
+    ],
+    [
+      "fork s6 byron valid in collateral return",
+      "ab49216a0ca66fd5c8cc95691e68f55444be0ed1c330a7498eec4ec92f7f185c"
+    ],
+    [
+      "fork s6 byron fuzz 83",
+      "f6cffa2a0cda76d29c11dd04dfbcb0b58fc66f069e04fdf62f5c5133fe72f72e"
+    ],
+    [
+      "fork s6 byron fuzz 147",
+      "efe9d57a7b6023e8b63fde92fafdb23aa51ab0bde21391de36097b18bc5d0da6"
+    ],
+    [
+      "fork s6 byron fuzz 233",
+      "6977811707426cb6032d269d12f5fef2658e69ff675aa3199361b6b817155c67"
+    ]
+  ],
+  "mutations": 1000,
+  "oracle": {
+    "image_id": "sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85",
+    "target": "cardano-node 11.2.4"
+  },
+  "preview": 418,
+  "probes": 320,
+  "regenerate": "python -m vibe.tools.oracle.conway_tx_vectors",
+  "rows": 1738
+}

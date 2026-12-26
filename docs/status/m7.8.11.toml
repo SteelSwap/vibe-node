@@ -1,0 +1,16 @@
+module = "m7.8.11"
+state = "merged"
+closes = ["N2C-11"]
+summary = "LocalTxMonitor server, live on N2C mini-protocol 9 (part a). Consensus's localTxMonitorServer (vibe.cardano.consensus.miniprotocol.local_tx_monitor.server: one STM read of capacity and snapshot on MsgAcquire, a cursor for MsgNextTx, MsgHasTx and MsgGetSizes on the acquired snapshot, MsgGetMeasures over the remaining cursor, MsgAwaitAcquire until not isSameSnapshot), ouroboros-network's localTxMonitorServerPeer under runPeer (DecoderFailure, no reply, on bytes the codec rejects) and cTxMonitorCodec with the new hard fork SlotNo codec (a Word64; the 10 SlotNo golden divergences are deleted) replace the pre-M7 local_txmonitor modules and TxMonitorSession, which are deleted. So the m7.8.2a codec (N2C-10, LTM-CODEC) is now live on the socket. Verified byte for byte against the frozen live 11.2.4 session (through the server and over the running listener's Unix socket, with a restart after MsgDone), the six m7.8.3b GetSizes/GetMeasures captures with capacity overrides, every era's GenTx and GenTxId golden, prop_channel and the example server; ten malformed inputs close the connection with no reply; every frame validates against local-tx-monitor.cddl. Pending on the devnet: a live session with transactions in the mempool (n2c_session_capture.py --ltm-mempool, its replay test skips until captured) and the cardano-cli query tx-mempool differential. The MsgAcquired slot stays the interim ledger's until m7.8.9 (MEMP-3)."
+
+[[evidence]]
+label = "the server against the frozen live 11.2.4 session, the six measure captures, the GenTx/GenTxId goldens, the cursor and AwaitAcquire rules, malformed inputs, prop_channel"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/n2c/test_local_tx_monitor_server.py"
+
+[[evidence]]
+label = "the frozen live session over the running N2C listener's socket, its restart after MsgDone, and malformed input closing the connection"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py"
+
+[[evidence]]
+label = "every frame the server writes is a localTxMonitorMessage (CDDL sidecar)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/cddl/test_n2c_local_tx_monitor.py"

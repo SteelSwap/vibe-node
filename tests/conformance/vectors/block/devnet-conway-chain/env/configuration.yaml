@@ -1,0 +1,108 @@
+{
+    "$schema": "https://raw.githubusercontent.com/IntersectMBO/cardano-config/v2/schemas/config.schema.json",
+    "Configuration": {
+        "HermodTracing": {
+            "TraceOptionMetricsPrefix": "cardano.node.metrics.",
+            "TraceOptions": {
+                "": {
+                    "backends": [
+                        "Stdout MachineFormat",
+                        "EKGBackend"
+                    ],
+                    "detail": "DNormal",
+                    "severity": "Notice"
+                },
+                "BlockFetch.Client.CompletedBlockFetch": {
+                    "maxFrequency": 2
+                },
+                "BlockFetch.Decision": {
+                    "severity": "Silence"
+                },
+                "ChainDB": {
+                    "severity": "Info"
+                },
+                "ChainDB.AddBlockEvent.AddBlockValidation": {
+                    "severity": "Silence"
+                },
+                "ChainDB.AddBlockEvent.AddBlockValidation.ValidCandidate": {
+                    "maxFrequency": 2
+                },
+                "ChainDB.AddBlockEvent.AddedBlockToQueue": {
+                    "maxFrequency": 2
+                },
+                "ChainDB.AddBlockEvent.AddedBlockToVolatileDB": {
+                    "maxFrequency": 2
+                },
+                "ChainDB.CopyToImmutableDBEvent.CopiedBlockToImmutableDB": {
+                    "maxFrequency": 2
+                },
+                "ChainSync.Client": {
+                    "severity": "Warning"
+                },
+                "Forge.Loop": {
+                    "severity": "Info"
+                },
+                "Forge.StateInfo": {
+                    "severity": "Info"
+                },
+                "LedgerMetrics": {
+                    "severity": "Silence"
+                },
+                "Mempool": {
+                    "severity": "Info"
+                },
+                "Net.ConnectionManager.Remote": {
+                    "severity": "Info"
+                },
+                "Net.InboundGovernor": {
+                    "severity": "Warning"
+                },
+                "Net.InboundGovernor.Remote": {
+                    "severity": "Info"
+                },
+                "Net.Mux.Remote": {
+                    "severity": "Info"
+                },
+                "Net.PeerSelection": {
+                    "severity": "Silence"
+                },
+                "Resources": {
+                    "severity": "Silence"
+                },
+                "Startup.DiffusionInit": {
+                    "severity": "Info"
+                }
+            }
+        },
+        "LocalConnections": {
+            "SocketPath": "db/node.socket"
+        },
+        "Network": {
+            "ExperimentalProtocolsEnabled": true,
+            "MaxConcurrencyBulkSync": 1,
+            "MaxConcurrencyDeadline": 2,
+            "PeerSharing": false
+        },
+        "Protocol": {
+            "AlonzoGenesisFile": "alonzo-genesis.json",
+            "AlonzoGenesisHash": "d9cb5f26ffb1f9d9cd16bb2921bb959ac405ded4dd338f11b21032378531a5bc",
+            "ByronGenesisFile": "byron-genesis.json",
+            "ByronGenesisHash": "ab131a1d0a6e6f6b5820787f64e84c03987c881df71af56c61b65325fade0c74",
+            "ConwayGenesisFile": "conway-genesis.json",
+            "ConwayGenesisHash": "5534d655743298071f7ba80011fd315d30426da16e5661c732d0acec1ede0b8e",
+            "RequiresNetworkMagic": "RequiresMagic",
+            "ShelleyGenesisFile": "shelley-genesis.json",
+            "ShelleyGenesisHash": "94e355013978929a8743266f25f49bcb14e69bbcb670e3148a9d504b976553b8"
+        },
+        "Testing": {
+            "ExperimentalHardForksEnabled": false,
+            "TestAllegraHardForkAtEpoch": 0,
+            "TestAlonzoHardForkAtEpoch": 0,
+            "TestBabbageHardForkAtEpoch": 0,
+            "TestConwayHardForkAtEpoch": 0,
+            "TestMaryHardForkAtEpoch": 0,
+            "TestShelleyHardForkAtEpoch": 0
+        }
+    },
+    "Version": 2
+}

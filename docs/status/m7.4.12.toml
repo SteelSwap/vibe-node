@@ -1,0 +1,18 @@
+module = "m7.4.12"
+vnode = "VNODE-521"
+pr = [273]
+state = "verified"
+closes = []
+summary = "The Conway GOV rule (eras/conway/rules/gov.py, conwayGovTransition with processProposal, Conway Rules/Gov.hs:445-631 at cardano-ledger 8af7a3a9): GovEnv and GovSignal, the 19 ConwayGovPredFailure constructors with their CBOR (tags 0-18), the GovNewProposals/GovRemovedVotes events, the who-may-vote predicates (Internal.hs:350-534), the bootstrap-phase checks and preceedingHardFork, plus succVersion and pvCanFollow with the Word32 minor wrap. Checked against Haskell: 59 hand-encoded, signed transactions at each of PV 9, 10 and 11 through the 11.2.4 ledger oracle's applyTx (pinned e3 image); 176 of 177 give the same verdict, failure bytes in order and post-state Proposals bytes; the other one is refused by Haskell's decoder (decodeProtVer's bound) and is M7.1.9's strict xfail. Haskell's GovSpec is transcribed at PV 9/10/11, including the last-epoch vote boundary (GovSpec.hs:798-810). The legacy proposal and vote validators and apply_conway_tx are deleted. Not on the live path. It ports the GOV part of LTX-8 and the pvCanFollow part of LTX-15, which M7.4.21 closes; it enables M7.4.21's GOV transaction verdicts and EPOCH-01's proposal side."
+
+[[evidence]]
+label = "GOV ledger-oracle vectors at PV 9, 10 and 11, compared offline (tests/conformance/test_gov_matches_haskell.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_gov_matches_haskell.py"
+
+[[evidence]]
+label = "Vector generator with --check against the pinned 11.2.4 ledger oracle (vibe.tools.oracle.gov_vectors)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-tools/src/vibe/tools/oracle/gov_vectors.py"
+
+[[evidence]]
+label = "GovSpec transcription (packages/vibe-cardano/tests/ledger/eras/conway/test_gov_spec_imp.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_gov_spec_imp.py"

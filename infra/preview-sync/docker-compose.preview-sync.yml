@@ -83,7 +83,7 @@ services:
     environment:
       # VNODE-416 Phase 2B: bootstrap_praos_nonce_from_immutabledb is
       # deterministic (Step 3 cbor2pure race fix) and era-aware (VNODE-420).
-      # bootstrap_stake_distribution + bootstrap_delegation_state still read
+      # bootstrap_ext_ledger_state + bootstrap_delegation_state still read
       # /mithril/db/ledger/* for cold-start ledger state. The node reads no
       # nonce or stake oracle file (RUN-14, M7.8.18a).
       VIBE_MITHRIL_SNAPSHOT_PATH: "/mithril/db"

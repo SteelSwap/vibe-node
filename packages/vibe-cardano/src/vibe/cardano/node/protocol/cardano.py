@@ -49,8 +49,8 @@ def decode_shelley_genesis(content: bytes) -> tuple[ShelleyGenesis, dict[str, An
     """``eitherDecodeStrict' :: ShelleyGenesis``; also the plain JSON object.
 
     The plain object is kept for the consumers that still read the genesis as
-    JSON (``initial_pool_stakes``, the ledger's genesis parameters), until
-    their modules take the typed record (m7.3.16, m7.4.18).
+    JSON (the ledger's genesis parameters), until their modules take the typed
+    record (m7.4.18).
     """
     from vibe.cardano.ledger.core import _aeson
     from vibe.cardano.ledger.eras.shelley.genesis import shelley_genesis_from_json

@@ -14,10 +14,11 @@ runs ``checkShouldForge`` (Block/Forging.hs:163-209) on the Praos
 * ``checkCanForge = praosCheckCanForge``: before the opcert's start period the
   slot traces ``TraceNodeCannotForge`` (``PraosCannotForgeKeyNotUsableYet``,
   Praos.hs:697-717) and forges nothing;
-* ``checkIsLeader`` reads sigma from the pool distribution in every slot, ``0``
-  for an absent pool (``meetsLeaderThreshold``, Praos.hs:541-561), so a pool
-  that leaves the distribution stops forging at once (EPOCH-M4), except with
-  ``f = 1``, where ``checkLeaderNatValue`` leads without reading sigma.
+* ``checkIsLeader`` reads sigma from the slot's ledger view in every slot
+  (``NodeKernel.ledger_view``, M7.3.11b), ``0`` for an absent pool
+  (``meetsLeaderThreshold``, Praos.hs:541-561), so a pool that leaves the
+  distribution stops forging at once (EPOCH-M4), except with ``f = 1``, where
+  ``checkLeaderNatValue`` leads without reading sigma.
 
 The loop runs for real on short slots against a fake ChainDB whose tip trails
 the wall clock, as in ``test_forge_loop_gates.py``.
@@ -51,6 +52,8 @@ from vibe.cardano.node.forge_loop import forge_loop
 from vibe.cardano.protocol.praos.header import OCert, ocert_signable
 from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.storage.chaindb import FragmentEntry
+
+from .test_forge_loop_gates import _sole_pool_view
 
 SLOT = 0.05
 K = 1
@@ -169,7 +172,7 @@ def _run(
     f: float = 0.999,
     start_slot: int = 100,
     seconds: float = 0.6,
-    stake: Callable[[bytes], dict[str, Any]] | None = None,
+    stake: Callable[[bytes], Any] | None = None,
     during: Callable[[_Run, Any, bytes, SlotConfig], None] | None = None,
     adopted: bool = False,
 ) -> _Run:
@@ -191,16 +194,13 @@ def _run(
     )
     sc = SlotConfig(system_start=start, slot_length=SLOT, epoch_length=10_000)
     pool_id = hashlib.blake2b(keys.cold_vk, digest_size=28).digest()
-    sources = (
-        stake(pool_id)
-        if stake is not None
-        else {"stake_tvar": {}, "stake_distribution": {pool_id: 1}}
-    )
+    # The slot's ledger view (NodeKernel.ledger_view, M7.3.11b): our pool alone
+    # at sigma 1 unless the case gives another; ``during`` may swap it.
     kernel = SimpleNamespace(
         epoch_nonce=SimpleNamespace(value=b"\x00" * 32),
-        stake_distribution=sources["stake_distribution"],
-        stake_tvar=SimpleNamespace(value=sources["stake_tvar"]),
+        view=stake(pool_id) if stake is not None else _sole_pool_view(pool_id),
     )
+    kernel.ledger_view = lambda _slot: kernel.view
 
     def _add_block_inline(**kw: Any) -> SimpleNamespace:
         run.added.append(kw)
@@ -369,42 +369,25 @@ def test_the_hot_key_is_finalized_once_when_the_thread_ends(
 # ---------------------------------------------------------------------------
 
 
-def _drop_pool_after_first_block(source: str) -> Callable[[_Run, Any, bytes, SlotConfig], None]:
-    def during(run: _Run, kernel: Any, pool_id: bytes, sc: SlotConfig) -> None:
-        deadline = time.monotonic() + 3
-        while not run.added and time.monotonic() < deadline:
-            time.sleep(0.005)
-        assert run.added, "never elected with all the stake"
-        other = b"\xee" * 28
-        if source == "stake_tvar":
-            kernel.stake_tvar.value = {other: SimpleNamespace(relative_stake=1.0)}
-        else:
-            kernel.stake_distribution = {other: 1}
-        run.switch_slot = wall_clock_to_slot(datetime.now(UTC), sc)  # type: ignore[attr-defined]
-        time.sleep(0.6)
-
-    return during
+def _drop_pool_after_first_block(run: _Run, kernel: Any, pool_id: bytes, sc: SlotConfig) -> None:
+    deadline = time.monotonic() + 3
+    while not run.added and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert run.added, "never elected with all the stake"
+    kernel.view = _sole_pool_view(b"\xee" * 28)
+    run.switch_slot = wall_clock_to_slot(datetime.now(UTC), sc)  # type: ignore[attr-defined]
+    time.sleep(0.6)
 
 
-@pytest.mark.parametrize("source", ["stake_tvar", "stake_distribution"])
 def test_a_pool_that_leaves_the_distribution_stops_forging(
-    monkeypatch: pytest.MonkeyPatch, source: str
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """F = 1/2 with all the stake, then a distribution without our pool: from the
+    """F = 1/2 with all the stake, then a ledger view without our pool: from the
     next slot on every check is ``TraceNodeNotLeader``. Before M7.8.15a the loop
     kept its last sigma (``stake_tvar``) or read ``stake_distribution`` only at
-    start, and kept forging.
+    start, and kept forging; since M7.3.11b the view is the only source.
     """
-
-    def stake(pool_id: bytes) -> dict[str, Any]:
-        if source == "stake_tvar":
-            return {
-                "stake_tvar": {pool_id: SimpleNamespace(relative_stake=1.0)},
-                "stake_distribution": {},
-            }
-        return {"stake_tvar": {}, "stake_distribution": {pool_id: 1}}
-
-    run = _run(monkeypatch, f=0.5, stake=stake, during=_drop_pool_after_first_block(source))
+    run = _run(monkeypatch, f=0.5, during=_drop_pool_after_first_block)
     switch = run.switch_slot  # type: ignore[attr-defined]
     assert all(kw["slot"] <= switch for kw in run.added)
     checked = [s for s in _slots(run, "StartLeadershipCheck") if s > switch]
@@ -418,11 +401,7 @@ def test_f_one_leads_with_our_pool_absent(monkeypatch: pytest.MonkeyPatch) -> No
     reading sigma (cardano-protocol BlockHeader.hs:377-406), so Haskell forges
     with sigma 0 at f = 1, and so does vibe.
     """
-
-    def stake(_pool_id: bytes) -> dict[str, Any]:
-        return {"stake_tvar": {}, "stake_distribution": {b"\xee" * 28: 1}}
-
-    run = _run(monkeypatch, f=1.0, stake=stake)
+    run = _run(monkeypatch, f=1.0, stake=lambda _pool_id: _sole_pool_view(b"\xee" * 28))
     assert run.added
     assert _slots(run, "NodeNotLeader") == []
 

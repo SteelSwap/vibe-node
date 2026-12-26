@@ -73,6 +73,7 @@ from vibe.cardano.consensus.protocol.praos_common import (
     PraosCanBeLeader,
     PraosNonces,
 )
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.crypto.vrf import (
     CertifiedVRF,
     hash_vrf_vkey,
@@ -88,7 +89,7 @@ from vibe.cardano.ledger.core.base_types import (
     compute_stability_window,
     nonce_combine,
 )
-from vibe.cardano.ledger.core.keys import KeyHash, VKey, hash_key
+from vibe.cardano.ledger.core.keys import VKey, hash_key
 from vibe.cardano.network.block import ORIGIN, Origin, WithOrigin
 
 if TYPE_CHECKING:
@@ -603,7 +604,7 @@ def _decode_ocert_counters(d: Decoder) -> Mapping[KeyHash, int]:
         if previous is not None and not key > previous:
             raise DecoderErrorCanonicityViolation("Map")
         previous = key
-        out[KeyHash(key)] = value
+        out[key] = value
     return MappingProxyType(out)
 
 

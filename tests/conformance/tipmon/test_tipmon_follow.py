@@ -764,7 +764,7 @@ def test_the_monitor_judges_followed_chains_through_the_follower_pool():
             t[0] += 1.0
         mon.finish()
         d = mon.summary.to_dict(t[0])
-        assert d["rule"] == "ancestry" and d["format"] == 2
+        assert d["rule"] == "ancestry" and d["format"] == 3
         assert d["classes"]["control"]["agreed"] == d["classes"]["control"]["rounds"] == 3
         assert d["classes"]["vibe"]["agreed"] == 3
         assert d["pairs"]["haskell-node-1|vibe"]["match"] == {"ancestor": 3}

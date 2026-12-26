@@ -334,8 +334,7 @@ class TestForgeLoop:
 
         kernel = SimpleNamespace(
             epoch_nonce=SimpleNamespace(value=b"\x00" * 32),
-            stake_distribution={},
-            stake_tvar=SimpleNamespace(value={}),
+            ledger_view=lambda _slot: None,
         )
 
         # Set shutdown immediately — forge loop should exit promptly.
