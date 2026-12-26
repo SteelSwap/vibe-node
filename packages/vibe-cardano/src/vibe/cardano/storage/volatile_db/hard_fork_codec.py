@@ -35,7 +35,8 @@ all at ouroboros-consensus ``88ae3dbc``):
   ``src/shelley/Ouroboros/Consensus/Shelley/Node/Serialisation.hs:86, :430-437``;
   ``decodeShelleyHeader = eraDecoder @era (mkShelleyHeader <$> decCBOR)``, B:347-357);
 * the header accessors ``extractBlockInfo`` reads (VolatileDB/Impl/Parser.hs:113-128)
-  through ``getHeader`` of ``HardForkBlock`` (HardFork/Combinator/Block.hs:58-60, 85-89).
+  through ``getHeader`` of ``HardForkBlock`` (HardFork/Combinator/Block.hs:58-60, 85-89),
+  :meth:`HardForkBlock.get_header`.
 
 Byron is DEFER-LOW: decoding a Byron block raises ``ByronBlockNotSupported``
 (a ``NotImplementedError``, not a ``DecoderError``), so the VolatileDB's
@@ -44,8 +45,6 @@ as the ported ChainSel refuses Byron headers.
 """
 
 from __future__ import annotations
-
-import dataclasses
 
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW
@@ -70,28 +69,11 @@ from vibe.cardano.serialization.cardano_block import (
     encode_disk_block,
 )
 
-__all__ = ["HardForkDbBlock", "HardForkVolatileCodec"]
+__all__ = ["HardForkVolatileCodec"]
 
 _TPRAOS_ERAS = frozenset(
     {CardanoEra.SHELLEY, CardanoEra.ALLEGRA, CardanoEra.MARY, CardanoEra.ALONZO}
 )
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class HardForkDbBlock(HardForkBlock):
-    """A :class:`HardForkBlock` with ``getHeader`` as a method, as the ChainDB reads it.
-
-    The extended ledger (``applyHelper``'s ``validateHeader``), the reapply-only
-    era ledger and the LedgerDB forker's tick read ``blk.get_header()``; the
-    block-fetch ``HardForkBlock`` has only ``get_header_fields``. This is the
-    same value with ``getHeader = HardForkHeader . oneEraBlockHeader .
-    getHardForkBlock`` (HardFork/Combinator/Block.hs:58-60). It collapses into
-    ``HardForkBlock`` once that type carries the method.
-    """
-
-    def get_header(self) -> HardForkHeader:
-        """``getHeader`` (HardFork/Combinator/Block.hs:58-60)."""
-        return cardano_chain_sel.get_header(self)  # type: ignore[no-any-return]
 
 
 def _decode_era_header(era_index: int, raw_header: bytes) -> HardForkHeader:
@@ -146,16 +128,18 @@ class HardForkVolatileCodec:
             raise ValueError("encodeDisk: a HardForkBlock without its envelope bytes")
         return encode_disk_block(blk.envelope)
 
-    def decode_disk(self, raw: bytes) -> HardForkDbBlock:
+    def decode_disk(self, raw: bytes) -> HardForkBlock:
         """``decodeDiskHfcBlock`` (N:181-207) of exactly ``raw``, then ``mkShelleyBlock``.
+
+        The value is the block type block fetch delivers and the forge builds,
+        :class:`HardForkBlock`, with ``getHeader`` (HardFork/Combinator/Block.hs:58-60).
 
         Raises the strict codec's ``DecoderError`` (``DecoderErrorLeftover`` for
         trailing bytes), ``ByronBlockNotSupported`` for Byron and
         ``UnsupportedEra`` for Dijkstra.
         """
         envelope, value = decode_full(MIN_VERSION, "CardanoBlock", decode_disk_block_strict, raw)
-        b = hard_fork_block(envelope.era_index, value, envelope)
-        return HardForkDbBlock(b.era_index, b.block, b.envelope)
+        return hard_fork_block(envelope.era_index, value, envelope)
 
     def decode_disk_dep(self, ctxt: object, raw_header: bytes) -> HardForkHeader:
         """``decodeDiskDep`` of the header sliced out of a block (SD:83-91).

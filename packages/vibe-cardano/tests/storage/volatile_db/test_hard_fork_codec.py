@@ -38,7 +38,7 @@ from vibe.cardano.storage.fs.api import (
     with_file,
 )
 from vibe.cardano.storage.immutable_db.api import BlockComponent
-from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkDbBlock, HardForkVolatileCodec
+from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
 from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs, open_db
 from vibe.cardano.storage.volatile_db.types import mk_blocks_per_file
 from vibe.cardano.testing.fakes.fs import SimHasFS
@@ -72,7 +72,8 @@ def test_codec_reproduces_haskells_index_for_every_block(
     assert len(chain) == len(listed) == 109
     for b, want in zip(chain, listed, strict=True):
         blk = codec.decode_disk(b.raw)
-        assert isinstance(blk, HardForkBlock) and isinstance(blk, HardForkDbBlock)
+        # The codec decodes into the block type block fetch delivers (m7.6.9c: no subclass).
+        assert type(blk) is HardForkBlock
         assert blk.era_index == CardanoEra.CONWAY
         # encodeDiskHfcBlock re-writes the bytes Haskell wrote.
         assert codec.encode_disk(blk) == b.raw, b.index
@@ -89,8 +90,12 @@ def test_codec_reproduces_haskells_index_for_every_block(
         hdr = codec.decode_disk_dep(ctxt, b.header)
         assert isinstance(hdr, HardForkHeader)
         assert hdr.get_header_fields().hash == b.hash
-        # getHeader (HardFork/Combinator/Block.hs:58-60) as the ledger reads it.
-        assert blk.get_header().get_header_fields() == hdr.get_header_fields()
+        # getHeader (HardFork/Combinator/Block.hs:58-60) as the ledger reads it: the
+        # header the ImmutableDB decodes from the header bytes, in the same era.
+        assert blk.get_header() == hdr
+        assert blk.get_header().header_is_ebb() is None
+        # Equal to the block fetch value of the same bytes (block_fetch_client decodes so).
+        assert blk == HardForkBlock(blk.era_index, blk.block, blk.envelope)
 
 
 def test_codec_refuses_what_haskells_decoder_refuses(
@@ -186,3 +191,13 @@ def test_a_byron_block_on_disk_stops_the_open_without_truncating(
         _open(fs, codec)
     with with_file(fs, path, ReadMode()) as h:
         assert fs.h_get_size(h) == len(data)
+
+
+def test_byron_has_no_get_header_or_header_is_ebb_yet() -> None:
+    """``getHeader`` and ``headerIsEBB`` of the hard fork block dispatch on the era
+    (HardFork/Combinator/Block.hs:58-60, 73-77); Byron's are DEFER-LOW (M7.4.27).
+    """
+    with pytest.raises(ByronBlockNotSupported):
+        HardForkBlock(CardanoEra.BYRON, object()).get_header()
+    with pytest.raises(ByronBlockNotSupported):
+        HardForkHeader(CardanoEra.BYRON, object()).header_is_ebb()
