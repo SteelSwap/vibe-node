@@ -40,16 +40,27 @@ undecodable. :func:`conway_seg_wit_tx` assembles a typed :class:`ConwayTx` from 
 parts (``alonzoSegwitTx``); :meth:`ConwayTx.seg_wit_tx` is what
 ``AlonzoBlockBody.from_txs`` reads.
 
+**The minimum fee (M7.4.5).** Conway's ``getMinFeeTx`` (``C``:94) is
+:func:`get_conway_min_fee_tx`: ``alonzoMinFeeTx`` of the transaction's ``sizeTxF`` and
+``getTotalExUnits`` plus a reference-script fee whose price per byte grows by a factor
+of ``ppRefScriptCostMultiplierG`` (6/5) every ``ppRefScriptCostStrideG`` (25 600) bytes
+(:func:`tier_ref_script_fee`). The ``UTxO``-aware ``getConwayMinFeeTxUtxo`` is in
+:mod:`vibe.cardano.ledger.eras.conway.utxo`.
+
 Haskell counterpart (11.2.4 pins, ``T`` =
 vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Tx.hs; ``I`` =
-vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/BlockBody/Internal.hs).
+vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/BlockBody/Internal.hs;
+``C`` = vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Tx.hs).
 """
 
 from __future__ import annotations
 
 import hashlib
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
+from typing import TYPE_CHECKING
 
 from vibe.cardano.binary.decoding import Decoder, DecoderErrorDeserialiseFailure
 from vibe.cardano.core_types import (
@@ -60,7 +71,21 @@ from vibe.cardano.core_types import (
     TxWits,
     original_cbor,
 )
+from vibe.cardano.ledger.core.coin import Coin
+from vibe.cardano.ledger.eras.alonzo.tx import (
+    alonzo_min_fee_tx,
+    get_total_ex_units,
+    size_alonzo_tx,
+)
+from vibe.cardano.ledger.eras.conway.pparams import (
+    REF_SCRIPT_COST_MULTIPLIER,
+    REF_SCRIPT_COST_STRIDE,
+)
 from vibe.cardano.ledger.eras.conway.tx_body import ConwayTxBody, conway_tx_body_view
+
+if TYPE_CHECKING:
+    from vibe.cardano.ledger.core.plutus.ex_units import ExUnits
+    from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
 
 __haskell_api__ = "Cardano.Ledger.Alonzo.Tx"
 
@@ -73,9 +98,11 @@ __all__ = [
     "decode_conway_gen_tx_id_payload",
     "decode_conway_gen_tx_payload",
     "decode_conway_tx",
+    "get_conway_min_fee_tx",
+    "min_fee_of_size",
+    "tier_ref_script_fee",
 ]
 
-_LIST_LEN_3 = b"\x83"  # encodeListLen 3
 _LIST_LEN_4 = b"\x84"  # encodeListLen 4 (Rec AlonzoTx, 4 fields)
 _NULL = b"\xf6"  # encodeNull
 _TRUE = b"\xf5"
@@ -149,14 +176,17 @@ class ConwayTx:
         The is-valid flag is *not* counted, and the memoized parts contribute their
         original bytes. Serialised at ``eraProtVerLow @ConwayEra`` (9).
 
-        Haskell: ``sizeAlonzoTxF`` with ``toCBORForSizeComputation`` (T:377-385,
-        485-496); Conway ``sizeTxF = conwayTxL . sizeAlonzoTxF`` (Conway/Tx.hs:88).
+        Haskell: Conway ``sizeTxF = conwayTxL . sizeAlonzoTxF`` (C:88), ``sizeAlonzoTxF``
+        with ``toCBORForSizeComputation`` (T:377-385, 485-496):
+        :func:`~vibe.cardano.ledger.eras.alonzo.tx.size_alonzo_tx`.
+
+        Raises:
+            ValueError: the size is not a ``Word32`` (Haskell's ``errorFail``).
         """
-        return (
-            len(_LIST_LEN_3)
-            + len(self.body.original_bytes())
-            + len(_original(self.wits, "TxWits"))
-            + len(self._aux_bytes())
+        return size_alonzo_tx(
+            self.body.original_bytes(),
+            _original(self.wits, "TxWits"),
+            None if self.aux_data is None else _aux_bytes_of(self.aux_data),
         )
 
     def aux_data_hash(self) -> TxAuxDataHash | None:
@@ -209,6 +239,85 @@ class ConwayTx:
             self.is_valid,
             None if self.aux_data is None else _aux_bytes_of(self.aux_data),
         )
+
+
+# ---------------------------------------------------------------------------
+# The minimum fee: getConwayMinFeeTx and tierRefScriptFee (C:105-145)
+# ---------------------------------------------------------------------------
+
+
+def tier_ref_script_fee(
+    multiplier: Fraction, size_increment: int, base_fee: Fraction, size: int
+) -> Coin:
+    """The reference-script fee: a price per byte that grows by tiers.
+
+    Each full tier of ``size_increment`` bytes costs ``size_increment × price``; the
+    price is then multiplied by ``multiplier``. The remainder, fewer than
+    ``size_increment`` bytes, costs ``remainder × price``. The sum is exact
+    (``Rational``) and rounded down once, at the end.
+
+    Haskell: ``tierRefScriptFee`` (C:126-145), the strict accumulator loop
+    ``go acc curTierPrice n``, written as a loop here too.
+
+    Raises:
+        ValueError: ``multiplier <= 0`` or ``size_increment <= 0`` (Haskell's
+            ``error "Size increment and multiplier must be positive"``).
+    """
+    if multiplier <= 0 or size_increment <= 0:
+        raise ValueError("Size increment and multiplier must be positive")
+    acc = Fraction(0)
+    cur_tier_price = Fraction(base_fee)
+    n = size
+    step = Fraction(size_increment)
+    while n >= size_increment:
+        acc += step * cur_tier_price
+        cur_tier_price *= multiplier
+        n -= size_increment
+    # ``Coin $ floor (acc + toRational n * curTierPrice)``; ``floor`` of a Rational.
+    return Coin(math.floor(acc + n * cur_tier_price))
+
+
+def min_fee_of_size(
+    pp: ConwayPParams, size: int, total_ex_units: ExUnits, ref_scripts_size: int
+) -> Coin:
+    """:func:`get_conway_min_fee_tx` given the transaction's ``sizeTxF`` and
+    ``getTotalExUnits`` instead of the transaction.
+
+    For a caller that has the numbers and no decoded transaction (a size bound, a
+    test). ``alonzoMinFeeTx pp tx <+> refScriptsFee`` with ``refScriptsFee =
+    tierRefScriptFee (unboundRational ppRefScriptCostMultiplierG) (unNonZero
+    ppRefScriptCostStrideG) (unboundRational ppMinFeeRefScriptCostPerByteL)
+    refScriptsSize``; both getters are constants in Conway (PParams.hs:984-985).
+
+    Haskell: the body of ``getConwayMinFeeTx`` (C:105-122).
+    """
+    num, den = REF_SCRIPT_COST_MULTIPLIER
+    ref_scripts_fee = tier_ref_script_fee(
+        Fraction(num, den),
+        REF_SCRIPT_COST_STRIDE,
+        pp.cpp_min_fee_ref_script_cost_per_byte.unbound_rational(),
+        ref_scripts_size,
+    )
+    return alonzo_min_fee_tx(pp, size, total_ex_units) + ref_scripts_fee
+
+
+def get_conway_min_fee_tx(pp: ConwayPParams, tx: ConwayTx, ref_scripts_size: int) -> Coin:
+    """Conway's minimum fee of a transaction: ``alonzoMinFeeTx pp tx <+> refScriptsFee``.
+
+    ``alonzoMinFeeTx`` (T:498-508) reads ``tx ^. sizeTxF`` (:meth:`ConwayTx.size`, the
+    original bytes) and ``getTotalExUnits tx`` (T:330-331,
+    :func:`~vibe.cardano.ledger.eras.alonzo.tx.get_total_ex_units` of the witness set).
+
+    Haskell: ``getConwayMinFeeTx pp tx refScriptsSize`` (C:105-122), Conway's
+    ``getMinFeeTx`` (C:94).
+
+    Args:
+        pp: Conway protocol parameters.
+        tx: the transaction.
+        ref_scripts_size: ``txNonDistinctRefScriptsSize utxo tx``
+            (:func:`vibe.cardano.ledger.eras.conway.utxo.tx_non_distinct_ref_scripts_size`).
+    """
+    return min_fee_of_size(pp, tx.size(), get_total_ex_units(tx.wits), ref_scripts_size)
 
 
 _ALONZO_AUX_TAG = 259
