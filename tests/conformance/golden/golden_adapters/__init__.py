@@ -17,6 +17,22 @@ with no adapter fails with "no vibe codec registered". Either way the case is
 a registered divergence, never a skip.
 """
 
-from golden_adapters import consensus, genesis, ledger_state, ledger_tx, network, serialization
+from golden_adapters import (
+    consensus,
+    genesis,
+    ledger_state,
+    ledger_tx,
+    network,
+    plutus,
+    serialization,
+)
 
-__all__ = ["consensus", "genesis", "ledger_state", "ledger_tx", "network", "serialization"]
+__all__ = [
+    "consensus",
+    "genesis",
+    "ledger_state",
+    "ledger_tx",
+    "network",
+    "plutus",
+    "serialization",
+]

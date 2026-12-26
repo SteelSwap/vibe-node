@@ -25,324 +25,107 @@
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Allegra]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "cardano/disk/Block allegra: the block body holds allegra txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
+note = "cardano/disk/Block_Allegra: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Alonzo]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "cardano/disk/Block alonzo: the block body holds alonzo txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
+note = "cardano/disk/Block_Alonzo: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Babbage]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "cardano/disk/Block babbage: the block body holds babbage txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Conway]"
-finding = "SER-15"
-owner_branch = "m7.1.12-block-body-integrity-forge"
-raises = ["NotImplementedError"]
-note = "cardano/disk/Block conway: the header (m7.1.5) and the body segments (m7.1.12a) decode; the strict Conway tx decoder inside the body is m7.1.12b's"
+note = "cardano/disk/Block_Babbage: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Mary]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "cardano/disk/Block mary: the block body holds mary txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
+note = "cardano/disk/Block_Mary: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/disk/Block_Shelley]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "cardano/disk/Block shelley: the block body holds shelley txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
+note = "cardano/disk/Block_Shelley: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Allegra]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/Block allegra: the block body holds allegra txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
+note = "cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Allegra: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Alonzo]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/Block alonzo: the block body holds alonzo txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
+note = "cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Alonzo: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Babbage]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/Block babbage: the block body holds babbage txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Conway]"
-finding = "SER-15"
-owner_branch = "m7.1.12-block-body-integrity-forge"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/Block conway: the header (m7.1.5) and the body segments (m7.1.12a) decode; the strict Conway tx decoder inside the body is m7.1.12b's"
+note = "cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Babbage: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Mary]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/Block mary: the block body holds mary txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
+note = "cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Mary: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Shelley]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/Block shelley: the block body holds shelley txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Allegra]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx allegra: GenTx of an empty allegra tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Alonzo]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx alonzo: GenTx of an empty alonzo tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Babbage]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx babbage: GenTx of an empty babbage tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Conway]"
-finding = "EVID-5"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx conway: decode_gentx/encode_gentx are stubs (Shelley/Ledger/Mempool.hs:280-290)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Dijkstra]"
-finding = "BHFC-13"
-owner_branch = "upgrade-track (VNODE-598)"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Mary]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx mary: GenTx of an empty mary tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Shelley]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx shelley: GenTx of an empty shelley tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Allegra]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId allegra: the txId check decodes GenTx_Allegra, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Alonzo]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId alonzo: the txId check decodes GenTx_Alonzo, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Babbage]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId babbage: the txId check decodes GenTx_Babbage, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Conway]"
-finding = "EVID-5"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId conway: decode_gentxid stub, and txId of GenTx_Conway from its original body bytes must equal it (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Dijkstra]"
-finding = "BHFC-13"
-owner_branch = "upgrade-track (VNODE-598)"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Mary]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId mary: the txId check decodes GenTx_Mary, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Shelley]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId shelley: the txId check decodes GenTx_Shelley, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
+note = "cardano/QueryVersion3/CardanoNodeToClientVersion19/Block_Shelley: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Allegra]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/Block allegra: the block body holds allegra txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
+note = "cardano/CardanoNodeToNodeVersion2/Block_Allegra: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Alonzo]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/Block alonzo: the block body holds alonzo txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
+note = "cardano/CardanoNodeToNodeVersion2/Block_Alonzo: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Babbage]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/Block babbage: the block body holds babbage txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Conway]"
-finding = "SER-15"
-owner_branch = "m7.1.12-block-body-integrity-forge"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/Block conway: the header (m7.1.5) and the body segments (m7.1.12a) decode; the strict Conway tx decoder inside the body is m7.1.12b's"
+note = "cardano/CardanoNodeToNodeVersion2/Block_Babbage: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Mary]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/Block mary: the block body holds mary txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
+note = "cardano/CardanoNodeToNodeVersion2/Block_Mary: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Shelley]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/Block shelley: the block body holds shelley txs, which need the pre-Conway tx decoders (DEFER-LOW); the m7.1.7 envelope decodes"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Allegra]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx allegra: GenTx of an empty allegra tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Alonzo]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx alonzo: GenTx of an empty alonzo tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Babbage]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx babbage: GenTx of an empty babbage tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Conway]"
-finding = "EVID-5"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx conway: decode_gentx/encode_gentx are stubs (Shelley/Ledger/Mempool.hs:280-290)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Dijkstra]"
-finding = "BHFC-13"
-owner_branch = "upgrade-track (VNODE-598)"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Mary]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx mary: GenTx of an empty mary tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Shelley]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx shelley: GenTx of an empty shelley tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Allegra]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId allegra: the txId check decodes GenTx_Allegra, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Alonzo]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId alonzo: the txId check decodes GenTx_Alonzo, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Babbage]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId babbage: the txId check decodes GenTx_Babbage, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Conway]"
-finding = "EVID-5"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId conway: decode_gentxid stub, and txId of GenTx_Conway from its original body bytes must equal it (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Dijkstra]"
-finding = "BHFC-13"
-owner_branch = "upgrade-track (VNODE-598)"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Mary]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId mary: the txId check decodes GenTx_Mary, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Shelley]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId shelley: the txId check decodes GenTx_Shelley, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
+note = "cardano/CardanoNodeToNodeVersion2/Block_Shelley: m7.1.15a's era tx decoders decode the body's transactions, and the ledger example tx they hold carries a genesis delegation certificate (and a protocol-parameter update), which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Dijkstra]"
@@ -361,44 +144,44 @@ note = "dijkstra hashtx.hex = hashTx exampleDijkstraTx (Dijkstra GoldenSpec): ne
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/allegra/impl/golden/tx.cbor]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "allegra tx.cbor (cborAnnGoldenSpec at eraProtVerLow 3): no pre-Conway tx decoder (DEFER-LOW)"
+note = "ledger/allegra/impl/golden/tx.cbor: m7.1.15a's era decoder (cborAnnGoldenSpec at eraProtVerLow) reaches the ledger example's genesis delegation certificate and protocol-parameter update, which the pinned pycardano fork cannot decode as Haskell does; the 11.2.4 oracle accepts it and re-encodes it byte-identically (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/alonzo/impl/golden/tx.cbor]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "alonzo tx.cbor (cborAnnGoldenSpec at eraProtVerLow 5): no pre-Conway tx decoder (DEFER-LOW)"
+note = "ledger/alonzo/impl/golden/tx.cbor: m7.1.15a's era decoder (cborAnnGoldenSpec at eraProtVerLow) reaches the ledger example's genesis delegation certificate and protocol-parameter update, which the pinned pycardano fork cannot decode as Haskell does; the 11.2.4 oracle accepts it and re-encodes it byte-identically (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/babbage/impl/golden/tx.cbor]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "babbage tx.cbor (cborAnnGoldenSpec at eraProtVerLow 7): no pre-Conway tx decoder (DEFER-LOW)"
+note = "ledger/babbage/impl/golden/tx.cbor: m7.1.15a's era decoder (cborAnnGoldenSpec at eraProtVerLow) reaches the ledger example's genesis delegation certificate and protocol-parameter update, which the pinned pycardano fork cannot decode as Haskell does; the 11.2.4 oracle accepts it and re-encodes it byte-identically (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/dijkstra/impl/golden/tx.cbor]"
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
 raises = ["NotImplementedError"]
-note = "dijkstra tx.cbor at eraProtVerLow 12: Dijkstra tx decoding is NEW (plan §7.1)"
+note = "dijkstra tx.cbor at eraProtVerLow 12 holds Dijkstra-only content (23 body keys, PlutusV4): the m7.1.13b decode-only GenTx codec refuses it, as Conway's decoder does (the residual); the full Dijkstra tx decoder is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/mary/impl/golden/tx.cbor]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "mary tx.cbor (cborAnnGoldenSpec at eraProtVerLow 4): no pre-Conway tx decoder (DEFER-LOW)"
+note = "ledger/mary/impl/golden/tx.cbor: m7.1.15a's era decoder (cborAnnGoldenSpec at eraProtVerLow) reaches the ledger example's genesis delegation certificate and protocol-parameter update, which the pinned pycardano fork cannot decode as Haskell does; the 11.2.4 oracle accepts it and re-encodes it byte-identically (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/shelley/impl/golden/tx.cbor]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
 raises = ["NotImplementedError"]
-note = "shelley tx.cbor (cborAnnGoldenSpec at eraProtVerLow 2): no pre-Conway tx decoder (DEFER-LOW)"
+note = "ledger/shelley/impl/golden/tx.cbor: m7.1.15a's era decoder (cborAnnGoldenSpec at eraProtVerLow) reaches the ledger example's genesis delegation certificate and protocol-parameter update, which the pinned pycardano fork cannot decode as Haskell does; the 11.2.4 oracle accepts it and re-encodes it byte-identically (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/disk/Block]"
@@ -453,116 +236,18 @@ note = "shelley/n2n/GenTxId shelley: the txId check decodes GenTx_Shelley, which
 # infra/cddl sidecar (docs/reference/testing.md, "CDDL lane").
 
 [[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Allegra]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Alonzo]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Babbage]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
-
-[[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Byron]"
 finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
+owner_branch = "m7.4.27-byron-ledger-pbft"
 raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Conway]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Dijkstra]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Mary]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Shelley]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Allegra]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Alonzo]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Babbage]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
+note = "Byron's GenTxId codec (decodeByronGenTxId, Byron/Ledger/Mempool.hs) is DEFER-LOW: m7.1.13a's decoder raises ByronBlockNotSupported after enforceSize \"MempoolPayload\" 2"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Byron]"
 finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
+owner_branch = "m7.4.27-byron-ledger-pbft"
 raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Conway]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Dijkstra]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Mary]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Shelley]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
+note = "Byron's GenTx codec (decodeByronGenTx, Byron/Ledger/Mempool.hs) is DEFER-LOW: m7.1.13a's decoder raises ByronBlockNotSupported after enforceSize \"MempoolPayload\" 2"
 
 # --- m7.0.4b golden corpus extra roots (VNODE-447): the Alonzo test-suite blocks (eras/alonzo/test-suite/golden).
 # Each entry is one vendored golden file (case id in brackets); see
@@ -572,16 +257,9 @@ note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell'
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/block.cbor]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["MissingCodecError"]
-note = "cborAnnGoldenSpec of pleBlock ledgerExamplesAlonzo at eraProtVerLow 5 (Alonzo/Golden.hs:181-188): no pre-Conway block/tx decoder (DEFER-LOW)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/hex-block-node-issue-4228.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
-raises = ["MissingCodecError"]
-note = "decodeFullAnnotator of a mainnet Alonzo block at eraProtVerHigh 6, then alonzoMinFeeTx of its first tx = 1006053 (Alonzo/Golden.hs:229-262): no pre-Conway block/tx decoder (DEFER-LOW); the min-fee half is m7.4.5's"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "alonzo-suite/block.cbor: cborAnnGoldenSpec of pleBlock ledgerExamplesAlonzo at eraProtVerLow 5 (Alonzo/Golden.hs:181-188): m7.1.15a's Alonzo decoders reach the example tx's genesis delegation certificate, which the pinned pycardano fork cannot decode as Haskell does (VNODE-687: fork PR #18 and the M7.1.4e repin delete this entry)"
 
 # --- m7.1.8 value-txout (VNODE-511): the 11.2.4 oracle's TxOut and mint verdicts
 # (packages/vibe-cardano/tests/ledger/golden/tx_out.oracle.jsonl) the pinned
@@ -717,14 +395,14 @@ raises = ["AssertionError"]
 match = "vibe accepts, Haskell"
 note = "1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (44*assets + 28*policies > 65535, isMultiAssetSmallEnough, Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
 
-
 # --- m7.1.11 conway-tx (VNODE-526): the 11.2.4 oracle's tx verdicts
 # (packages/vibe-cardano/tests/ledger/golden/conway_tx.oracle.jsonl, and m7.1.6's
 # rows wrapped in a transaction) the pinned pycardano fork still gets wrong. Every one
 # is a tx validity divergence. The fork fixes are on fork main (PR #19) or the fork
-# branch m7.1.11-data-nesting-depth (3bc13de); the timelock rows are the witness-set
-# decoder's (M7.1.10). Held-off rows in docs/development/milestones.md (S1/S3/S5,
-# wave I).
+# branch m7.1.11-data-nesting-depth (3bc13de). M7.1.10b deleted the five out-of-range
+# timelock rows (dec_timelock is wired in) and seven tag and indefinite-bytes rows its
+# witness and auxiliary-data walkers now refuse; the 2000-deep timelock row stays the
+# fork's. Held-off rows in docs/development/milestones.md (S1/S3/S5, waves I and K).
 
 [[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[inline datum list nested 1000]"
@@ -894,7 +572,6 @@ raises = ["AssertionError"]
 match = "vibe refuses, Haskell accepts"
 note = "a witness datum nested 1000 deep: the pinned fork stops at cbor2's max_depth of 400. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
 
-
 [[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/plutus_v1/indef_bytes]"
 finding = "LTX-3"
@@ -920,14 +597,6 @@ match = "vibe accepts, Haskell refuses"
 note = "indefinite-length bytes where Haskell's decodeBytes takes definite ones only: the pinned fork accepts them. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
 
 [[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/sig_hash_indef_bytes]"
-finding = "LTX-3"
-owner_branch = "m7.1.4d-refuse-like-haskell"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell refuses"
-note = "indefinite-length bytes where Haskell's decodeBytes takes definite ones only: the pinned fork accepts them. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
-
-[[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[body/datum/inline_indef_outer_bytes]"
 finding = "PLU-M3"
 owner_branch = "m7.1.4d-refuse-like-haskell"
@@ -944,52 +613,12 @@ match = "vibe accepts, Haskell refuses"
 note = "indefinite-length bytes where Haskell's decodeBytes takes definite ones only: the pinned fork accepts them. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
 
 [[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/mof_int_max_plus_1]"
-finding = "LTX-3"
-owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell refuses"
-note = "a native script whose RequireMOf count is not an Int or whose slot is not a Word64: Haskell's Timelock decoder refuses (expected int / expected word); the fork's NativeScript accepts it, in a witness set, auxiliary data or a reference script. vibe's dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane fixes NativeScript"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/mof_int_min_minus_1]"
-finding = "LTX-3"
-owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell refuses"
-note = "a native script whose RequireMOf count is not an Int or whose slot is not a Word64: Haskell's Timelock decoder refuses (expected int / expected word); the fork's NativeScript accepts it, in a witness set, auxiliary data or a reference script. vibe's dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane fixes NativeScript"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/mof_bignum]"
-finding = "LTX-3"
-owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell refuses"
-note = "a native script whose RequireMOf count is not an Int or whose slot is not a Word64: Haskell's Timelock decoder refuses (expected int / expected word); the fork's NativeScript accepts it, in a witness set, auxiliary data or a reference script. vibe's dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane fixes NativeScript"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/start_word64_bignum]"
-finding = "LTX-3"
-owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell refuses"
-note = "a native script whose RequireMOf count is not an Int or whose slot is not a Word64: Haskell's Timelock decoder refuses (expected int / expected word); the fork's NativeScript accepts it, in a witness set, auxiliary data or a reference script. vibe's dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane fixes NativeScript"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/start_negative]"
-finding = "LTX-3"
-owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell refuses"
-note = "a native script whose RequireMOf count is not an Int or whose slot is not a Word64: Haskell's Timelock decoder refuses (expected int / expected word); the fork's NativeScript accepts it, in a witness set, auxiliary data or a reference script. vibe's dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane fixes NativeScript"
-
-[[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/nested_2000]"
 finding = "LTX-3"
-owner_branch = "m7.1.10-txwits-script-integrity"
+owner_branch = "m7.1.4d-refuse-like-haskell"
 raises = ["AssertionError"]
 match = "vibe refuses, Haskell accepts"
-note = "a native script nested 2000 deep: Haskell accepts; the fork's NativeScript.from_primitive recurses past Python's limit (cbor2's depth bound is lifted on fork branch m7.1.11-data-nesting-depth). vibe's iterative dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane makes NativeScript iterative"
+note = "a native script nested 2000 deep: Haskell accepts. The pinned fork stops at cbor2's max_depth of 400 before any vibe code runs (lifted on fork branch m7.1.11-data-nesting-depth), and its NativeScript.from_primitive then recurses past Python's limit (no fork branch yet). vibe's dec_timelock (m7.1.6) accepts it and is wired in by M7.1.10b, but only over bytes the fork has accepted. Needs the fork's NativeScript made iterative and the VNODE-686 repin"
 
 [[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 28 (shareable) around the inputs]"
@@ -1001,22 +630,6 @@ note = "a ledger value under tag 28: Haskell refuses it (cborg leaves the tag to
 
 [[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 28 (shareable) around the fee]"
-finding = "LTX-3"
-owner_branch = "m7.1.4d-refuse-like-haskell"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell refuses"
-note = "a ledger value under tag 28: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 28 (shared values) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 28 (shareable) around the witnesses]"
-finding = "LTX-3"
-owner_branch = "m7.1.4d-refuse-like-haskell"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell refuses"
-note = "a ledger value under tag 28: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 28 (shared values) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 28 (shareable) around the aux data]"
 finding = "LTX-3"
 owner_branch = "m7.1.4d-refuse-like-haskell"
 raises = ["AssertionError"]
@@ -1040,22 +653,6 @@ match = "vibe accepts, Haskell refuses"
 note = "a ledger value under tag 256: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 256 (string references) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
 
 [[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 256 (stringref namespace) around the witnesses]"
-finding = "LTX-3"
-owner_branch = "m7.1.4d-refuse-like-haskell"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell refuses"
-note = "a ledger value under tag 256: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 256 (string references) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 256 (stringref namespace) around the aux data]"
-finding = "LTX-3"
-owner_branch = "m7.1.4d-refuse-like-haskell"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell refuses"
-note = "a ledger value under tag 256: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 256 (string references) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
-
-[[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 55799 (self-describe) around the inputs]"
 finding = "LTX-3"
 owner_branch = "m7.1.4d-refuse-like-haskell"
@@ -1065,22 +662,6 @@ note = "a ledger value under tag 55799: Haskell refuses it (no ledger decoder sk
 
 [[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 55799 (self-describe) around the fee]"
-finding = "LTX-3"
-owner_branch = "m7.1.4d-refuse-like-haskell"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell refuses"
-note = "a ledger value under tag 55799: Haskell refuses it (no ledger decoder skips a tag); the pinned fork drops the tag. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 55799 (self-describe) around the witnesses]"
-finding = "LTX-3"
-owner_branch = "m7.1.4d-refuse-like-haskell"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell refuses"
-note = "a ledger value under tag 55799: Haskell refuses it (no ledger decoder skips a tag); the pinned fork drops the tag. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 55799 (self-describe) around the aux data]"
 finding = "LTX-3"
 owner_branch = "m7.1.4d-refuse-like-haskell"
 raises = ["AssertionError"]
@@ -1115,14 +696,6 @@ match = "vibe accepts, Haskell"
 note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
 
 [[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/conway/output/script_tag24_indef_bytes]"
-finding = "CDB-16"
-owner_branch = "m7.1.4d-refuse-like-haskell"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell"
-note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
-
-[[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/datum_null]"
 finding = "CDB-16"
 owner_branch = "m7.1.4d-refuse-like-haskell"
@@ -1147,14 +720,6 @@ match = "vibe accepts, Haskell"
 note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
 
 [[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/script_tag24_indef_bytes]"
-finding = "CDB-16"
-owner_branch = "m7.1.4d-refuse-like-haskell"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell"
-note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
-
-[[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/datum_null]"
 finding = "CDB-16"
 owner_branch = "m7.1.4d-refuse-like-haskell"
@@ -1177,14 +742,6 @@ owner_branch = "m7.1.4d-refuse-like-haskell"
 raises = ["AssertionError"]
 match = "vibe accepts, Haskell"
 note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/script_tag24_indef_bytes]"
-finding = "CDB-16"
-owner_branch = "m7.1.4d-refuse-like-haskell"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell"
-note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
 
 [[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/output/datum_null]"
@@ -1350,4 +907,386 @@ raises = ["AssertionError"]
 match = "vibe accepts, Haskell refuses"
 note = "Alonzo auxiliary data key 4 (PlutusV3 scripts) is null: Haskell refuses (\"expected list len or indef\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
 
+# --- m7.1.15a pre-conway-tx-decoders (VNODE-721): the 11.2.4 oracle's tx and gentx
+# verdicts (packages/vibe-cardano/tests/ledger/eras/golden/pre_conway_tx.oracle.jsonl) that
+# the pinned pycardano fork cannot give. A genesis delegation certificate and a
+# protocol-parameter update have no verdict yet (NotImplementedError naming VNODE-687;
+# the M7.1.4e repin deletes those entries). The fork defects are the ones the Conway rows
+# already carry (VNODE-686). Held-off rows in docs/development/milestones.md (S1/S3/S5, wave K).
 
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[allegra:body key 6]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "allegra gentx: a protocol-parameter update (body key 6), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[allegra:certificate genesis delegation (5)]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "allegra gentx: a genesis delegation certificate (5), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[alonzo:body key 6]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "alonzo gentx: a protocol-parameter update (body key 6), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[alonzo:certificate genesis delegation (5)]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "alonzo gentx: a genesis delegation certificate (5), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[alonzo:fork defect: 1489 assets under one policy]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "alonzo gentx: 1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound; then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[alonzo:fork defect: asset name as indefinite bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "alonzo gentx: an asset name as indefinite-length bytes: Haskell refuses (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19; the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[alonzo:fork defect: witness datum nested 450 deep]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "alonzo gentx: a witness datum nested 450 deep, which Haskell accepts; the pinned fork's data decoder stops at depth 400. Fixed on fork branch m7.1.11-data-nesting-depth; then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[babbage:body key 6]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "babbage gentx: a protocol-parameter update (body key 6), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[babbage:certificate genesis delegation (5)]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "babbage gentx: a genesis delegation certificate (5), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[babbage:fork defect: 1489 assets under one policy]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "babbage gentx: 1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound; then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[babbage:fork defect: asset name as indefinite bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "babbage gentx: an asset name as indefinite-length bytes: Haskell refuses (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19; the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[babbage:fork defect: plutus v3 reference script]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "babbage gentx: a PlutusV3 reference script: Babbage's mkPlutusScript refuses it (\"PlutusV3 isn't supported in the Babbage era\", Babbage Scripts.hs:65-69); the fork takes [3, bytes] at version 7. Fixed on fork branch m7.1.8-multiasset-compact-bound; then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[babbage:fork defect: witness datum nested 450 deep]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "babbage gentx: a witness datum nested 450 deep, which Haskell accepts; the pinned fork's data decoder stops at depth 400. Fixed on fork branch m7.1.11-data-nesting-depth; then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[mary:body key 6]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "mary gentx: a protocol-parameter update (body key 6), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[mary:certificate genesis delegation (5)]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "mary gentx: a genesis delegation certificate (5), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[mary:fork defect: 1489 assets under one policy]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "mary gentx: 1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound; then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[mary:fork defect: asset name as indefinite bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "mary gentx: an asset name as indefinite-length bytes: Haskell refuses (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19; the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[shelley:body key 6]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "shelley gentx: a protocol-parameter update (body key 6), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_gentx_verdict_is_haskells[shelley:certificate genesis delegation (5)]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "shelley gentx: a genesis delegation certificate (5), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[allegra:body key 6]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "allegra tx: a protocol-parameter update (body key 6), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[allegra:certificate genesis delegation (5)]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "allegra tx: a genesis delegation certificate (5), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[alonzo:body key 6]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "alonzo tx: a protocol-parameter update (body key 6), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[alonzo:certificate genesis delegation (5)]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "alonzo tx: a genesis delegation certificate (5), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[alonzo:fork defect: 1489 assets under one policy]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "alonzo tx: 1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound; then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[alonzo:fork defect: asset name as indefinite bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "alonzo tx: an asset name as indefinite-length bytes: Haskell refuses (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19; the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[alonzo:fork defect: witness datum nested 450 deep]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "alonzo tx: a witness datum nested 450 deep, which Haskell accepts; the pinned fork's data decoder stops at depth 400. Fixed on fork branch m7.1.11-data-nesting-depth; then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[babbage:body key 6]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "babbage tx: a protocol-parameter update (body key 6), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[babbage:certificate genesis delegation (5)]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "babbage tx: a genesis delegation certificate (5), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[babbage:fork defect: 1489 assets under one policy]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "babbage tx: 1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound; then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[babbage:fork defect: asset name as indefinite bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "babbage tx: an asset name as indefinite-length bytes: Haskell refuses (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19; the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[babbage:fork defect: plutus v3 reference script]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "babbage tx: a PlutusV3 reference script: Babbage's mkPlutusScript refuses it (\"PlutusV3 isn't supported in the Babbage era\", Babbage Scripts.hs:65-69); the fork takes [3, bytes] at version 7. Fixed on fork branch m7.1.8-multiasset-compact-bound; then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[babbage:fork defect: witness datum nested 450 deep]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "babbage tx: a witness datum nested 450 deep, which Haskell accepts; the pinned fork's data decoder stops at depth 400. Fixed on fork branch m7.1.11-data-nesting-depth; then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[mary:body key 6]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "mary tx: a protocol-parameter update (body key 6), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[mary:certificate genesis delegation (5)]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "mary tx: a genesis delegation certificate (5), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[mary:fork defect: 1489 assets under one policy]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "mary tx: 1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound; then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[mary:fork defect: asset name as indefinite bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "mary tx: an asset name as indefinite-length bytes: Haskell refuses (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19; the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[shelley:body key 6]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "shelley tx: a protocol-parameter update (body key 6), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py::test_probe_tx_verdict_is_haskells[shelley:certificate genesis delegation (5)]"
+finding = "EVID-5"
+owner_branch = "m7.1.4e-pre-conway-decode-coverage"
+raises = ["NotImplementedError"]
+note = "shelley tx: a genesis delegation certificate (5), which Haskell accepts; the pinned fork cannot decode it as Haskell does, so the decoder raises NotImplementedError naming VNODE-687 (fork PR #18, then the M7.1.4e repin)"
+
+# --- m7.1.10b txwits (VNODE-715): the oracle's witness group
+# (packages/vibe-cardano/tests/ledger/golden/conway_tx.oracle.jsonl, group "witness").
+# decode_conway_tx decodes every native script with dec_timelock and every WitVKey and
+# BootstrapWitness with Haskell's record and fixed-size decoders; the 10 rows below are
+# the deep native scripts, which the pinned fork refuses before vibe's check runs.
+# Held-off row in docs/development/milestones.md (S1/S3/S5, wave K).
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_wits.py::test_witness_verdict_is_haskells[native script nested 2000, witness key 1]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep (witness key 1): Haskell accepts. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet); vibe's dec_timelock only runs on bytes the fork accepted. Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_wits.py::test_witness_verdict_is_haskells[native script nested 2000, aux allegra]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep (aux allegra): Haskell accepts. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet); vibe's dec_timelock only runs on bytes the fork accepted. Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_wits.py::test_witness_verdict_is_haskells[native script nested 2000, aux alonzo]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep (aux alonzo): Haskell accepts. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet); vibe's dec_timelock only runs on bytes the fork accepted. Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_wits.py::test_witness_verdict_is_haskells[native script nested 2000, output ref]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep (output ref): Haskell accepts. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet); vibe's dec_timelock only runs on bytes the fork accepted. Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_wits.py::test_witness_verdict_is_haskells[native script nested 2000, collateral ref]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep (collateral ref): Haskell accepts. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet); vibe's dec_timelock only runs on bytes the fork accepted. Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_wits.py::test_witness_verdict_is_haskells[native script nested 15000, witness key 1]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep (witness key 1): Haskell accepts. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet); vibe's dec_timelock only runs on bytes the fork accepted. Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_wits.py::test_witness_verdict_is_haskells[native script nested 15000, aux allegra]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep (aux allegra): Haskell accepts. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet); vibe's dec_timelock only runs on bytes the fork accepted. Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_wits.py::test_witness_verdict_is_haskells[native script nested 15000, aux alonzo]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep (aux alonzo): Haskell accepts. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet); vibe's dec_timelock only runs on bytes the fork accepted. Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_wits.py::test_witness_verdict_is_haskells[native script nested 15000, output ref]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep (output ref): Haskell accepts. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet); vibe's dec_timelock only runs on bytes the fork accepted. Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_wits.py::test_witness_verdict_is_haskells[native script nested 15000, collateral ref]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep (collateral ref): Haskell accepts. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet); vibe's dec_timelock only runs on bytes the fork accepted. Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+# m7.0.9 tx differential, decode sink (VNODE-552): vibe's Conway Tx decoder against
+# Haskell's verdict on every mutation and corpus kind
+# (tests/conformance/differential/tx/). All 54 entries XPASSed in the wave K merge
+# (decode_conway_tx from m7.1.11 with m7.1.9's, m7.1.10b's and m7.1.8's decoders)
+# and were deleted: vibe's decode verdict is Haskell's on every row.

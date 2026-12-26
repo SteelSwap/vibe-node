@@ -191,25 +191,25 @@ flowchart LR
 
 ### Legacy CBOR codec
 
-`legacy_cbor`, the generic CBOR codec of the legacy modules (network codecs, `serialization/block.py` and `transaction.py`, forge, node, storage, sync, legacy ledger and Plutus glue). It keeps, on Elder's cbor2 6.x fork, what those modules saw at runtime from the `cbor2pure` 5.8 codec as patched by pycardano (tag 258 as `CBORTag(258, [...])` in wire order, indefinite-length types with their chunks, `raw_tags`, no nesting limit, `ValueError`/`EOFError` errors); module 1.1c replaced `cbor2pure` with it. Its docstring lists what changed from the deployed node, starting with indefinite arrays, which are now `list` subclasses that re-encode indefinite. New code uses the versioned decoder above instead; each legacy module moves off it in its own rework module.
+`legacy_cbor`, the generic CBOR codec of the legacy modules (network codecs, `serialization/block.py` and `transaction.py`, forge, node, storage, sync, legacy ledger and Plutus glue). It keeps, on Elder's cbor2 6.x fork, what those modules saw at runtime from the `cbor2pure` 5.8 codec as patched by pycardano (tag 258 as `CBORTag(258, [...])` in wire order, indefinite-length types with their chunks, `raw_tags`, no nesting limit, `ValueError`/`EOFError` errors); module 1.1c replaced `cbor2pure` with it. Its docstring lists what changed from the deployed node, starting with indefinite arrays, which are now `list` subclasses that re-encode indefinite. New code uses the versioned decoder above instead; each legacy module moves off it in its own rework module. Part m7.1.14a deleted what no src path used: `dumps(canonical=True)` and the re-exports `CBORDecodeError`, `CBOREncodeError`, `CBORPreEncoded`, `CBORSimpleValue` and `undefined`.
 
 ::: vibe.cardano.serialization.legacy_cbor
     options:
       show_source: false
       members_order: source
 
-### Block
+### Block (legacy)
 
-Block and header CBOR decoding across all eras (Byron through Conway). Includes block hash computation.
+The legacy header decoders (`decode_block_header`, `decode_block_header_from_array`, `decode_block_header_raw`) and `block_hash`, Shelley through Conway; Byron raises `ByronBlockNotSupported`. Every function is still reached from a src path (`select_view_bridge.py`, `storage/chaindb.py`, `node/peer_manager.py`, `node/run.py`, `sync/mithril.py`); the strict decoders are `vibe.cardano.ledger.eras.block` and `serialization/cardano_block.py`. Deleted with the module by M7.1.14.
 
 ::: vibe.cardano.serialization.block
     options:
       show_source: false
       members_order: source
 
-### Transaction
+### Transaction (legacy)
 
-Transaction body and witness set decoding. Handles multi-era transaction formats.
+`decode_block_body_from_array`, the legacy body decode of an already-decoded block array, called by `node/peer_manager.py` and `sync/replay.py`, and the helpers it uses (`_tx_hash` re-encodes each decoded tx body to hash it, where Haskell's `txIdTxBody` hashes the original bytes). The bytes-level `decode_block_body` and `decode_block_transactions` had no src caller and were deleted in part m7.1.14a. Deleted with the module by M7.1.14.
 
 ::: vibe.cardano.serialization.transaction
     options:

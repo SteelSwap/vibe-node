@@ -104,7 +104,7 @@ rework modules.
 | Encoding is pure Python: about 200 levels at the default recursion limit, about 20,000 under the shim, on any thread | The fork's encoder (6.1.5.post5, fork PR #3) is iterative: arrays, maps and tags nest on a heap stack, on any thread, up to `max_depth` (100,000 levels by default; deeper raises `CBOREncodeValueError`). Hooks in `encoders` that call back into the encoder recurse, one native re-entry per level | Definite nesting encodes on any thread (preview's 16,053-level metadata, a block-sized 90,112-level item); the 100,000 limit is above anything a block body can hold. The `Indefinite*` encoders are such hooks, so an indefinite chain (nested Plutus Data constructors) still recurses on the C stack, about 3,800 levels in 8 MB in the build measured: for those the node starts its threads with a 64 MiB stack and `dumps` retries an overflow on a 256 MiB thread |
 | `memoryview` cannot be encoded | Encoded as an array of integers | Refused, as before |
 | `CBORDecoder(fp).decode()` leaves `fp` just past the item | Same | `legacy_cbor.load(fp)` |
-| `canonical=True` sorts map keys by encoded length, then bytes | Same | Same, including for `IndefiniteMap` |
+| `canonical=True` sorts map keys by encoded length, then bytes | Same | Deleted in m7.1.14a: no src path encoded canonically, so `dumps` takes no `canonical` argument (it was the same, including for `IndefiniteMap`, while it existed) |
 
 **The behaviour changes**, each pinned with its count by
 `packages/vibe-cardano/tests/serialization/test_legacy_cbor.py`:
@@ -144,7 +144,8 @@ rework modules.
 428 vendored consensus and ledger `.cbor` files, 4,000 mutations of those files
 and 3,000 random byte strings) went through `cbor2pure.loads` with pycardano
 imported (on `main`'s environment) and `legacy_cbor.loads`, with and without
-`raw_tags`, then through `dumps` and `dumps(canonical=True)`. The deployed
+`raw_tags`, then through `dumps` and `dumps(canonical=True)` (the golden test
+checks only `dumps` since m7.1.14a deleted the canonical path). The deployed
 decoder accepts 3,860 of them (3,980 with `raw_tags`); `legacy_cbor` rejects
 130 of those (123 with `raw_tags`), all in the categories above, and accepts 1
 that `main` rejected (an empty bignum). Where both decode, the values are
@@ -257,6 +258,28 @@ re-encoding in `serialization/block.py`, `sync/replay.py`,
 datums in `ledger/alonzo_types.py`). That is wrong against Haskell, which
 hashes the bytes it received (`MemoBytes`, `Annotator`), with either CBOR
 library; their owning modules replace it.
+
+**What m7.1.14a removed, and the ratchet.** Part m7.1.14a (VNODE-714, under
+VNODE-553) deleted the parts of the three legacy modules that no src path
+reached, with the tests that only exercised them:
+`serialization/transaction.py`'s bytes-level `decode_block_body` and
+`decode_block_transactions` (the live body decode is
+`decode_block_body_from_array`, called by `node/peer_manager.py` and
+`sync/replay.py`), and in `legacy_cbor` the `canonical` argument of `dumps`
+(with its canonical map ordering) and the unused re-exports `CBORDecodeError`,
+`CBOREncodeError`, `CBORPreEncoded`, `CBORSimpleValue` and `undefined`.
+`serialization/block.py` lost nothing: every function in it is reached from
+`select_view_bridge.py`, `storage/chaindb.py`, `node/peer_manager.py`,
+`node/run.py` or `sync/mithril.py`. `test_forbidden_imports.py` keeps the
+deleted names out (`LEGACY_SERIALIZATION_DELETED`, also in `RETIRED_NAMES`,
+checked for imports and attribute use), and freezes the files that reach the
+three modules, by import in any spelling or a dotted-path string
+(`LEGACY_SERIALIZATION_IMPORTERS`: 60 files, 78 file-module pairs, 25 of them
+under `src/`). That set may only shrink, and a file that stops importing must
+leave the table. It closes no finding on its own: STOR-IV-5, CPH-17, LTX-6,
+EPOCH-07, SER-1, SER-2, SER-12, SER-16, SER-M2, CRYPTO-5, CRYPTO-6, EVID-MISS-2
+and BHFC-1's network residual close when the last live re-encoding path goes
+(M7.6.9, M7.7.12, M7.7.8, M7.8.9, M7.2.7), and M7.1.14 then deletes the modules.
 
 The interim cborg-semantics reader outside `binary/` (`ledger/core/_cbor.py`)
 was deleted: its codecs read through `VersionedDecoder` and write through
