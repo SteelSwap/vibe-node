@@ -15,7 +15,6 @@ Covers two major areas of Conway governance:
     - CC member hot key credential mapping
 
 **Governance bookkeeping**:
-    - Committee member resignation and re-registration
     - Proposal survival and expiry across epoch boundaries
     - DRep activity tracking and inactivity expiry
     - Governance action ordering (prior action dependency)
@@ -407,44 +406,6 @@ class TestReElectionAfterNoConfidence:
             state.committee[_cred(300 + i)] = 200
         assert len(state.committee) == 3
         assert all(v == 200 for v in state.committee.values())
-
-
-class TestCommitteeMemberResignation:
-    """Tests for CC member resignation and re-registration.
-
-    Spec ref: Conway formal spec — CC members can resign (be removed)
-    and new hot key credentials can be registered subsequently.
-    """
-
-    def test_committee_member_resignation(self):
-        """Resigning CC member should be removed from active committee.
-
-        Spec: After resignation, credential not in dom(committee).
-        """
-        state = _gov_state_with_committee(n_cc=5, expiry=100)
-        resigning = _cred(100)  # First member
-        assert resigning in state.committee
-
-        del state.committee[resigning]
-        assert resigning not in state.committee
-        assert len(state.committee) == 4
-
-    def test_committee_member_re_register_hot_key(self):
-        """After resignation, a new committee action can re-add the member.
-
-        Spec: UpdateCommittee can add previously-removed credentials back.
-        """
-        state = _gov_state_with_committee(n_cc=3, expiry=100)
-        member = _cred(100)
-
-        # Resign
-        del state.committee[member]
-        assert member not in state.committee
-
-        # Re-add with new expiry
-        state.committee[member] = 300
-        assert member in state.committee
-        assert state.committee[member] == 300
 
 
 class TestProposalLifecycle:

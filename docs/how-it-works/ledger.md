@@ -49,9 +49,33 @@ the same bytes. The Haskell ledger also keeps, for each pool and each DRep, the 
 accounts that delegate to it, and DELEG updates those sets one member at a time, as Haskell
 does. When the sets live on disk, a delegation therefore writes one row, not a whole set.
 201 certificate cases, at protocol versions 9, 10 and 11, give the same verdicts,
-state and error bytes as the Haskell node's ledger. These rules are not yet on the node's
-live path. The certificate dispatch and DRep certificates (M7.4.11) and the live
-certificate path (M7.4.26) come next.
+state and error bytes as the Haskell node's ledger.
+
+Above them, **CERTS** takes a transaction's certificates in the order they appear in the
+body. **CERT** sends each one to DELEG, POOL or **GOVCERT**, and each certificate is
+judged against the state the earlier ones left. GOVCERT covers the governance
+certificates:
+
+- It registers a DRep. The deposit must equal the current DRep deposit, and the DRep's
+  expiry is set `drepActivity` epochs ahead, less the dormant epochs from protocol
+  version 10.
+- It unregisters a DRep. The refund must equal the deposit the DRep paid, and every
+  account that delegated its vote to the DRep loses that delegation.
+- It updates a DRep's anchor, which also renews its expiry.
+- It authorizes a committee member's hot key, or records the member's resignation. The
+  member must be on the committee or be added by a pending `UpdateCommittee` proposal,
+  and a member who resigned cannot do either again.
+
+Before the certificates, the ledger checks the transaction's reward withdrawals. Each one
+must name a registered account on the right network and take its whole balance. From
+protocol version 10, a key-hash account must also have delegated its vote. The ledger
+then renews the expiry of every DRep that votes in the transaction, adds the dormant
+epochs to every DRep's expiry if the transaction has a proposal, and empties the
+withdrawn accounts. 195 such transactions, at protocol versions 9, 10 and 11, give the
+same verdicts, state and error bytes as the Haskell node's ledger.
+
+None of these rules is on the node's live path yet. The transaction rule that wraps them
+(LEDGER, M7.4.21) and the live certificate path (M7.4.26) come next.
 
 Proposals and votes go through the **GOV** rule, a port of the Haskell node's
 `Conway.Rules.Gov`. Each proposal must pay exactly the governance-action deposit, return

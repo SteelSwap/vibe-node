@@ -3502,7 +3502,6 @@ of exactly 0.5.
 | `GetNonMyopicMemberRewards` end to end over LSQ on the devnet. The function itself is checked against Haskell's (vectors above). | S8a (M7.8.12, M7.8.13) |
 | The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON` | S8a (Elder, 2026-12-25); the divergence register names `m7.8.13-lsq-shelley-results` |
 | Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`. | M7.4.20b (VNODE-695; Elder, 2026-12-25) |
-| `updateDormantDRepExpiry` lives in the query module (gap entry) | M7.4.11 |
 | `queryRatifyState`, and `queryCommitteeMembersState` whenever it needs the next committee, must finish a still-pulsing pulser, which runs RATIFY. Until RATIFY is ported, `dp_ratify` is `ratify_unavailable`, so these raise `NotImplementedError("m7.4.17-ratify-enact")` for most of each epoch. The stake queries never force RATIFY. | M7.4.17 |
 
 ### Staking certificates: Conway DELEG and Shelley POOL (m7.4.10)
@@ -3531,10 +3530,9 @@ existing pool or DRep stops being a store set, which is what a whole-set rewrite
 
 **Test tooling.** The certificate decoder is a stub until M7.1.9, so the vector generator
 hand-encodes the Conway certificates (`vibe.tools.oracle.deleg_pool_vectors.enc_cert`).
-The CERTS > CERT dispatch and the MEMPOOL > LEDGER failure nesting are test-only stand-ins
-(`vibe.tools.oracle.certs_standin`). The real rules are M7.4.11's (CERTS, CERT, GOVCERT)
-and M7.4.21's (LEDGER, MEMPOOL). The stand-ins copy Haskell's order: the `ApplyTxError`
-lists one certificate's failures newest first.
+The tests run the certificates through vibe's CERTS and CERT (M7.4.11, below) inside
+test-only MEMPOOL > LEDGER stand-ins (`vibe.tools.oracle.certs_standin`; the real rules are
+M7.4.21's). The `ApplyTxError` lists one certificate's failures newest first.
 
 **Not wired.** Nothing on the live path calls DELEG or POOL. The live certificate path
 (`ledger/delegation.py`, lenient) stays until M7.4.26, which also deletes what is left of
@@ -3581,20 +3579,107 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 
 | What | Owner |
 |---|---|
-| CERTS/CERT dispatch, GOVCERT (DRep and committee certificates) | M7.4.11 |
+| CERTS/CERT dispatch, GOVCERT (DRep and committee certificates) | done in M7.4.11 |
 | LEDGER/MEMPOOL failure nesting (the stand-in's other half) | M7.4.21 |
 | The certificate decoder (the hand encoder in the test tooling) | M7.1.9 |
 | The live certificate path and the rest of `shelley_delegation.py` | M7.4.26 |
 | `ShelleyProtocolParams` and the legacy validators | M7.4.21 |
 | Conway `DelegSpec` "Twice the same certificate" (`OSet` in the body). Through the oracle's `applyTx`, a body whose certificate set holds two byte-identical certificates fails at the decode stage at PV 9, 10 and 11; two different certificates with the same effect reach DELEG/POOL and agree with vibe. | M7.1.9 |
-| Conway `DelegSpec` "unregistered and reregistered DRep" (treasury withdrawals ratified) | M7.4.11, M7.4.17 |
+| Conway `DelegSpec` "unregistered and reregistered DRep" (treasury withdrawals ratified; GOVCERT is M7.4.11's, done) | M7.4.17 |
 | Conway `DelegSpec` "Delegate vote and unregister after hardfork" | M7.4.17, M7.4.23, M7.4.15 |
 | Conway `DelegSpec` "Transition creates the delegations" | M7.4.18 |
 | Shelley `PoolSpec` "owner w/o a vkey witness" (UTXOW) | M7.4.8 |
 | Shelley `PoolSpec` "Two Pools", Babbage `PoolSpec` "Pool to pool member rewards" (reward events) | M7.4.15 |
 | Pre-Conway DELEGS/DELPL/Shelley DELEG | DEFER-LOW |
-| EPOCH-M1's other half, split (Elder, 2026-12-25): its CERTS half (`Certs.hs:219-225`) | M7.4.11 |
+| EPOCH-M1's other half, split (Elder, 2026-12-25): its CERTS half (`Certs.hs:219-225`) | done in M7.4.11 |
 | EPOCH-M1's live verdict | M7.4.26 |
+
+### Certificates: Conway CERTS, CERT and GOVCERT (m7.4.11)
+
+The rules above DELEG and POOL, and the DRep and committee certificates, on
+`vibe.cardano.ledger.small_steps`. They judge the typed certificates of
+`eras/conway/tx_cert.py` in the body order that m7.1.9's decoder keeps (`ConwayTxBodyRaw.certs`,
+an `OSet`). This closes EPOCH-05 and EPOCH-M3 at the library level and EPOCH-M1's CERTS
+half. Line numbers are at cardano-ledger 8af7a3a9.
+
+| Haskell | vibe | Notes |
+|---|---|---|
+| Conway `Rules/Certs.hs:177-225` `CERTS`, `conwayCertsTransition` | `eras.conway.rules.certs.CERTS`, `conway_certs_transition` | `trans @CERTS` of all but the last certificate, then `trans @CERT` of the last. The recursion runs as a loop (`Rule.trans_snoc_fold`, below). `CertsEnv` carries the parameters, the epoch, the committee and the committee proposals. |
+| `Certs.hs:157-165, 274-284` `ConwayCertsPredFailure`, `CertEvent` | `CertFailure`, `CertEvent`, `enc_conway_certs_pred_failure` | `[1, cert failure]`. |
+| `Certs.hs:227-307` `updateDormantDRepExpiries`, `updateVotingDRepExpiries`, `updateDormantDRepExpiry` | `update_dormant_drep_expiries`, `update_voting_drep_expiries`, `update_dormant_drep_expiry` | LEDGER calls these before CERTS (Ledger.hs:399-403). `Word64` expiry sums. The dormant bump runs only for a transaction with proposals, and an expiry is bumped only if the sum is at least the current epoch. `queryDRepState` uses the same function (the copy in the query module is gone). |
+| Conway `Rules/Cert.hs:164-232` `CERT`, `certTransition` | `eras.conway.rules.cert.CERT`, `cert_transition` | DELEG gets `psStakePools` of the state CERT starts from. POOL runs on the `PState` and its result replaces it. GOVCERT gets `ConwayGovCertEnv`. POOL's events are wrapped in `PoolEvent`; DELEG and GOVCERT have none (`Void`). |
+| `Cert.hs:118-150, 234-281` `ConwayCertPredFailure` | `DelegFailure`, `PoolFailure`, `GovCertFailure`, `enc_conway_cert_pred_failure` | Tags 1-3. |
+| Conway `Rules/GovCert.hs:170-276` `conwayGovCertTransition` | `eras.conway.rules.govcert.GOVCERT`, `conway_gov_cert_transition` | Every check is `?!` or `failOnJust`, and the state is updated even when a check fails. **RegDRep**: not registered, deposit equals `ppDRepDeposit`; stores the parameter's deposit, an empty `drepDelegs` and `computeDRepExpiryVersioned` (dormant epochs counted from PV 10). **UnRegDRep**: registered, refund equals the paid deposit; `Map.delete`, then every account in its `drepDelegs` loses its DRep delegation, including a stale PV 9 entry. **UpdateDRep**: registered; renews the expiry (`computeDRepExpiry`) and the anchor. **Auth and Resign**: not resigned before (`failOnJust`), and a current member or one some `UpdateCommittee` proposal adds; then `Map.insert`. |
+| `GovCert.hs:108-146` `ConwayGovCertPredFailure` | the six failure dataclasses, `enc_conway_gov_cert_pred_failure` | Tags 0-5; a `Mismatch` is `ToGroup` (supplied, expected inline). |
+| `GovCert.hs:278-306` `computeDRepExpiryVersioned`, `computeDRepExpiry` | `compute_drep_expiry_versioned`, `compute_drep_expiry` | `Word64` subtraction. |
+| Core `State/Account.hs:198-278, 312-331` `withdrawalsThatDoNotDrainAccounts`, `drainAccounts` | `core.state.account.withdrawals_that_do_not_drain_accounts`, `drain_accounts` | LEDGER's withdrawal checks and drain. A wrong network counts as a missing account; the drain skips unregistered credentials. |
+| Conway `Governance/Proposals.hs:274-294` `proposalsWithPurpose` | `governance.proposals.proposals_with_purpose` | The committee proposals CERTS gets. |
+
+**Withdrawals are LEDGER's.** In this Haskell version CERTS does no withdrawals. LEDGER
+first checks `validateWithdrawalsDelegated` (from PV 10, on the accounts before the
+certificates; `ConwayWdrlNotDelegatedToDRep`), then `ConwayWithdrawalsMissingAccounts` and
+`ConwayIncompleteWithdrawals` (Shelley `testIncompleteAndMissingWithdrawals`). Next it
+applies the two DRep-expiry updates and `drainAccounts`, and only then runs CERTS and GOV
+(Ledger.hs:375-436, phase-2-valid transactions only). M7.4.11 ports the library pieces
+(the account functions, the expiry updates). The composition lives in the test-only
+LEDGER stand-in until M7.4.21 ports LEDGER. See gap entry 110.
+
+**The fold.** Haskell's CERTS nests one interpreter level per certificate, and each level
+prepends its sub-rule's failures one by one. With a few hundred certificates in one
+transaction, the literal recursion would hit Python's recursion limit.
+`Rule.trans_snoc_fold` (`small_steps.py`) computes the same failure list in a loop:
+`F(k) = reverse (wrap G(k)) ++ reverse F(k-1)`, with a deque and an orientation flag. It
+also passes on the same "already failing" flag at each step and appends events in
+certificate order. A unit test checks it against the literal recursion on 40 seeded
+certificate lists, with and without failures before CERTS, and runs 600 certificates.
+
+**Verification.**
+
+* Oracle: 65 transactions, each at PV 9, 10 and 11, applied with the 11.2.4 ledger
+  oracle's `applyTx` (pinned image e5) to a devnet state. The state has three DReps, one
+  with an old deposit and one with a stale delegator, seven accounts with balances and
+  every kind of DRep delegation, three dormant epochs, and m7.4.12's committee and
+  proposals. All 195 cases agree with vibe: verdict, `ApplyTxError` bytes, and the
+  post-state `CertState` and `Proposals` bytes. vibe reads every transaction with its own
+  decoder (`decode_conway_tx`), so the certificate order is the wire order. The cases cover:
+  - DRep registration, unregistration and update, including a refund against an old deposit, an unregistration that clears stale delegations, and a failed certificate followed by another;
+  - committee authorization and resignation for a member, a resigned member, a non-member holding a hot key, a member an `UpdateCommittee` proposal would add, and an unknown credential;
+  - certificate order across DELEG and GOVCERT;
+  - withdrawals: full, partial, unregistered, wrong network, every failure at once, a drain before an unregistration, and a delegation in the same transaction, which does not count;
+  - the DRep-expiry updates: a vote, a proposal (the dormant bump), both, and with registration, update or unregistration.
+
+  At PV 9 35 are accepted and 30 rejected; at PV 10 and 11, 32 and 33. The vectors are in
+  `tests/conformance/vectors/ledger/govcert`, compared offline by
+  `tests/conformance/test_govcert_matches_haskell.py` (in memory and on the store) and
+  re-checked by `python -m vibe.tools.oracle.govcert_vectors --check`
+  (`tests/conformance/test_govcert_oracle.py`, marked `oracle`). Removing any one of the
+  dormant bump, the voting renewal, the drain, the delegation clean-up or the versioned
+  expiry makes 8 to 17 cases fail.
+* Haskell's Imp specs, transcribed: Conway `GovCertSpec` (12 of 14 cases, 1 in part) and
+  `CertsSpec` (3 of 3, 1 in part), each at PV 9, 10 and 11
+  (`tests/ledger/eras/conway/test_govcert_spec_imp.py`). The Imp harness (`_certs.py`) now
+  registers and unregisters DReps with real certificates, and the DELEG and POOL
+  transcriptions run through the real CERTS and CERT.
+* Unit: the CBOR of the six GOVCERT failures, of CERT and CERTS, the expiry arithmetic,
+  the fold, the expiry updates, and the withdrawal functions
+  (`tests/ledger/eras/conway/test_govcert_rules.py`).
+
+**Not wired.** Nothing on the live path calls CERTS, CERT or GOVCERT. The live certificate
+path (`ledger/delegation.py`, which drops some tags and has no phase-2 filter) stays until
+M7.4.26.
+
+**Cleanup.** Deleted `TestCommitteeMemberResignation` from
+`tests/unit/test_conway_enact_drep.py`. It deleted a member from a dict, while Haskell
+records a resignation in the committee state and keeps the committee.
+
+**Deferred, with owners.**
+
+| What | Owner |
+|---|---|
+| LEDGER itself: the withdrawal checks, the expiry updates, the drain, the `isValid` gate, the treasury and reference-script checks, CERTS then GOV then UTXOW (`Ledger.hs:365-451`; the stand-in has this composition) | M7.4.21 |
+| `GovCertSpec` "the vote is counted / discarded" at PV 10 (RATIFY and ENACT) | M7.4.17 |
+| `GovCertSpec` "cannot vote until elected" (the vote failures are GOV's) and `CertsSpec` "wrong network" (`WrongNetworkWithdrawal` is UTXO's) | M7.4.12, M7.4.6 |
+| The live certificate path | M7.4.26 |
 
 ### Fees and minimum UTxO (m7.4.5)
 
