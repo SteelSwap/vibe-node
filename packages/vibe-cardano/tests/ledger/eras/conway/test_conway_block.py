@@ -367,16 +367,39 @@ def _part_check_failures() -> set[str]:
     return bad
 
 
+#: Classes the repinned fork refuses on its own since pycardano PR #19 (M7.1.4e: bytes
+#: are definite below version 12, tag 55799 is refused): Haskell refuses them, and with
+#: vibe's second decode off the block verdict is still Haskell's, so vibe's checks are a
+#: second layer there (the VNODE-686 cleanup row, milestones.md S1/S3/S5).
+FORK_REFUSES = frozenset(
+    {
+        "vkey_key_chunked",
+        "vkey_sig_chunked",
+        "boot_key_chunked",
+        "boot_sig_chunked",
+        "boot_cc_chunked",
+        "boot_attrs_chunked",
+        "aux_tag_55799_map",
+        "aux_tag_55799_tag_259",
+        "wits_tag_55799",  # cbor2 drops the self-describe tag; the fork now refuses it
+    }
+)
+
+
 @needs_goldens
 def test_part_checks_switched_off_are_caught(monkeypatch: pytest.MonkeyPatch) -> None:
     """Mutant: the witness-set and auxiliary-data part decoders without vibe's second
-    decode (the fork's verdict alone) accept what Haskell's block decoder refuses.
+    decode (the fork's verdict alone) accept what Haskell's block decoder refuses: the
+    native scripts out of ``Int`` / ``Word64`` at witness key 1 and in the auxiliary
+    data. The :data:`FORK_REFUSES` classes stay Haskell's verdict without the checks.
     """
     fork_part = conway_tx._fork_part
 
     def fork_only(d, label, decode, _check):  # type: ignore[no-untyped-def]
         return fork_part(d, label, decode, lambda c: c.skip_well_formed())
 
+    verdict = {r["id"].rsplit("/", 1)[1]: r["ok"] for r in PART_CHECKS}
+    assert not any(verdict[n] for n in FORK_REFUSES)
     monkeypatch.setattr(conway_tx, "_fork_part", fork_only)
     assert _part_check_failures() == {
         "native_mof_int_max_plus_1_wits",
@@ -387,15 +410,6 @@ def test_part_checks_switched_off_are_caught(monkeypatch: pytest.MonkeyPatch) ->
         "native_start_negative_aux",
         "native_expire_bignum_wits",
         "native_expire_bignum_aux",
-        "vkey_key_chunked",
-        "vkey_sig_chunked",
-        "boot_key_chunked",
-        "boot_sig_chunked",
-        "boot_cc_chunked",
-        "boot_attrs_chunked",
-        "aux_tag_55799_map",
-        "aux_tag_55799_tag_259",
-        "wits_tag_55799",  # cbor2 drops the self-describe tag; Haskell's map decoder does not
     }
 
 
