@@ -10,8 +10,9 @@
 
 -- | The ledger-state endpoints: @load_snapshot@, @tick@, @apply_tx@,
 -- @digests@ (module m7.0.10), @summary@ (module m7.3.12),
--- @ledger_view_forecast@ and @protocol_ledger_view@ (module m7.3.11a), and
--- @apply_block@ (module m7.0.11a).
+-- @ledger_view_forecast@ and @protocol_ledger_view@ (module m7.3.11a),
+-- @apply_block@ (module m7.0.11a), and @digests_ext@ (module m7.0.11c, the
+-- e7 image).
 --
 -- The oracle keeps ledger states in memory under small integer ids. Each
 -- step reuses the 11.2.4 code path the node itself runs; nothing here
@@ -38,6 +39,9 @@
 --   next transaction sees this one's outputs). Local submission uses
 --   'Intervene' (@Mempool/Update.hs:99-131@), which is the default here.
 -- * @digests@: hashes and encodings of the state; see 'digestsJson'.
+-- * @digests_ext@: only the @digests@ hash of the 'ExtLedgerState' as the
+--   snapshot @state@ file is written, and the chain-dependent state; it
+--   never encodes the UTxO (see 'digestsExtOp').
 -- * @summary@: the hard fork 'History.Summary' of a loaded (unticked) state,
 --   'hardForkSummary' of the HFC 'HasHardForkHistory' instance
 --   (@.../HardFork/Combinator/Ledger.hs:326-331@: 'State.reconstructSummaryLedger'
@@ -288,6 +292,7 @@ ledgerOps =
   , "tick"
   , "apply_tx"
   , "digests"
+  , "digests_ext"
   , "summary"
   , "ledger_view_forecast"
   , "protocol_ledger_view"
@@ -305,6 +310,7 @@ ledgerOp env op val = do
     "apply_tx" -> withParsed parseApply (applyTxOp env)
     "digests" -> withParsed parseDigests $ \(sid, wantNes) ->
       fmap (fmap (dropNes wantNes)) (digestsOp env sid)
+    "digests_ext" -> withParsed (A.withObject "digests_ext" (.: "state")) (digestsExtOp env)
     "summary" -> withParsed (A.withObject "summary" (.: "state")) (summaryOp env)
     "ledger_view_forecast" -> withParsed parseForecast (forecastOp env)
     "protocol_ledger_view" ->
@@ -536,10 +542,13 @@ data BlockReq = BlockReq
   , brBlock :: BSL.ByteString
   , brMode :: Text
   , brDigests :: Bool
+  , brExtDigest :: Bool
   }
 
 -- | @{"state": id, "block": hex (disk-encoded CardanoBlock), "mode":
--- "validate" | "reapply" (default validate), "digests": bool?}@.
+-- "validate" | "reapply" (default validate), "digests": bool?,
+-- "ext_digest": bool?}@. @ext_digest@ (e7) adds @ext_ledger_state_sha256@
+-- of the new state, the @digests_ext@ hash; absent, the answer is e6's.
 parseApplyBlock :: A.Value -> A.Parser BlockReq
 parseApplyBlock = A.withObject "apply_block" $ \o -> do
   sid <- o .: "state"
@@ -547,7 +556,8 @@ parseApplyBlock = A.withObject "apply_block" $ \o -> do
   raw <- either (fail . ("block is not hex: " <>)) pure (B16.decode (TE.encodeUtf8 (T.strip blockHex)))
   mode <- fromMaybe "validate" <$> o .:? "mode"
   dig <- fromMaybe False <$> o .:? "digests"
-  pure (BlockReq sid (BSL.fromStrict raw) mode dig)
+  extDig <- fromMaybe False <$> o .:? "ext_digest"
+  pure (BlockReq sid (BSL.fromStrict raw) mode dig extDig)
 
 -- | Apply one block to an unticked state, as the LedgerDB forker does for a
 -- block passed by value (@Storage/LedgerDB/Forker.hs:424-457@ 'applyBlock'):
@@ -593,7 +603,13 @@ applyBlockOp env req =
               -- Force the new state here, inside the op's 'try': a reapply of
               -- a block that is not valid on this state throws from a thunk.
               _ <- evaluate values'
-              _ <- evaluate (BSL.length (CBOR.toLazyByteString (encodeL (encodeDiskExtLedgerState (configCodec top)) ext')))
+              -- Hashing the encoding forces it as its length does; the
+              -- hash is computed only when asked for, so the default
+              -- answer and its cost are e6's.
+              extHash <-
+                if brExtDigest req
+                  then Just <$> evaluate (hex (sha256 (BSL.toStrict (extStateBytes top ext'))))
+                  else Nothing <$ evaluate (BSL.length (CBOR.toLazyByteString (encodeL (encodeDiskExtLedgerState (configCodec top)) ext')))
               sid' <- store env (Unticked top ext' values')
               dig <-
                 if brDigests req
@@ -607,6 +623,7 @@ applyBlockOp env req =
                 , "era" .= eraName (ledgerEraIndex (ledgerState ext'))
                 , "digests" .= dig
                 ]
+                  <> maybe [] (\h -> ["ext_ledger_state_sha256" .= h]) extHash
                   <> blockFields
                   <> pointJson (castPoint (getTip ext'))
         case brMode req of
@@ -749,6 +766,39 @@ digestsOp env sid =
           , "praos_state_cbor" .= A.Null
           ]
             <> view
+
+-- | @{"state": id}@ → @{"ok": true, "era", "ext_ledger_state_sha256",
+-- "praos_state_cbor", "tip_slot", "tip_hash"}@ of an unticked state (e7).
+--
+-- @ext_ledger_state_sha256@ is the @digests@ field of the same name: SHA-256
+-- of the 'ExtLedgerState' with 'EmptyMK' tables encoded as the V2 LedgerDB
+-- writes a snapshot's @state@ file ('writeExtLedgerState' of
+-- 'encodeDiskExtLedgerState' through 'encodeL',
+-- @ouroboros-consensus/.../Storage/LedgerDB/Snapshots.hs:401-414,467-469@;
+-- @V2/InMemory.hs:218@). The UTxO lives in the @tables@ file, not in these
+-- bytes, so unlike @digests@ (whose @utxo_sha256@ and the stowed
+-- 'NewEpochState' encode the whole UTxO) the cost does not grow with the
+-- UTxO. @praos_state_cbor@ is @digests@' (null for Byron). Any era,
+-- Byron included; a ticked state is an error object.
+digestsExtOp :: LedgerEnv -> Int -> IO (Either Text A.Value)
+digestsExtOp env sid =
+  lookupState env sid >>= \case
+    Left e -> pure (Left e)
+    Right TickedSt{} -> pure (Left "digests_ext needs an unticked state (load_snapshot or apply_block)")
+    Right (Unticked top ext _values) -> do
+      h <- evaluate (hex (sha256 (BSL.toStrict (extStateBytes top ext))))
+      pure . Right . A.object $
+        [ "ok" .= True
+        , "era" .= eraName (ledgerEraIndex (ledgerState ext))
+        , "ext_ledger_state_sha256" .= h
+        , "praos_state_cbor" .= fmap hex (chainDepBytes (State.tip (headerStateChainDep (headerState ext))))
+        ]
+          <> pointJson (castPoint (getTip ext))
+
+-- | The snapshot @state@ file's bytes for an unticked state: 'encodeL' of
+-- 'encodeDiskExtLedgerState' (@Snapshots.hs:409-414@), as @digests@ hashes it.
+extStateBytes :: TopLevelConfig Blk -> ExtLedgerState Blk EmptyMK -> BSL.ByteString
+extStateBytes top = CBOR.toLazyByteString . encodeL (encodeDiskExtLedgerState (configCodec top))
 
 -- | Digests of the current era's 'SL.NewEpochState', with the UTxO stowed
 -- back into it ('stowLedgerTables', @Shelley/Ledger/Ledger.hs:422-450@).
