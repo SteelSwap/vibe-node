@@ -1,0 +1,281 @@
+{
+  "control_ok": false,
+  "format": 1,
+  "plan": {
+    "actions": [
+      {
+        "at": 0.0,
+        "label": "start",
+        "op": "start"
+      },
+      {
+        "at": 69.0,
+        "label": "isolate",
+        "links": [
+          "h1-subject",
+          "h2-subject"
+        ],
+        "op": "cut"
+      },
+      {
+        "at": 99.9,
+        "label": "rejoin",
+        "links": [
+          "h1-subject",
+          "h2-subject"
+        ],
+        "op": "heal"
+      }
+    ],
+    "bridges": [],
+    "duration_s": 219.9,
+    "isolations": [
+      [
+        "isolate",
+        "rejoin"
+      ]
+    ],
+    "max_fork_s": 30.0,
+    "outages": [
+      [
+        "begin",
+        "start"
+      ]
+    ],
+    "params": {
+      "at_s": 69.0,
+      "cut_s": 30.9
+    },
+    "partitions": [],
+    "scenario": "relay-isolate",
+    "seed": 7,
+    "settle_bound_s": 120.0,
+    "settles": [
+      "start",
+      "rejoin"
+    ]
+  },
+  "runs": {
+    "haskell": {
+      "effects": [
+        {
+          "exercised": true,
+          "kind": "isolation",
+          "span": [
+            "isolate",
+            "rejoin"
+          ],
+          "subject_lag_blocks": 10
+        }
+      ],
+      "events": {
+        "begin": {
+          "call": 0.0,
+          "done": 0.0
+        },
+        "end": {
+          "call": 219.983,
+          "done": 219.983
+        },
+        "isolate": {
+          "call": 69.003,
+          "done": 69.355
+        },
+        "rejoin": {
+          "call": 99.96,
+          "done": 100.217
+        },
+        "start": {
+          "call": 0.0,
+          "done": 0.337
+        }
+      },
+      "exercised": true,
+      "genesis": {
+        "epoch_length": 500,
+        "f": "1/20",
+        "k": 5,
+        "slot_length_s": "1/10"
+      },
+      "images": {
+        "haskell-node-1": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+        "subject": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
+      },
+      "judges": {
+        "converged": {
+          "after_s": 1.0,
+          "converged": true,
+          "ok": true,
+          "probes": 1,
+          "reasons": [],
+          "tips": {
+            "haskell-node-1": {
+              "block_no": 84,
+              "hash": "d3132b58d76e50f1daa80b67b5733e986f38ef938e24438832cb0b16725f0421",
+              "slot": 2564
+            },
+            "haskell-node-2": {
+              "block_no": 84,
+              "hash": "d3132b58d76e50f1daa80b67b5733e986f38ef938e24438832cb0b16725f0421",
+              "slot": 2564
+            },
+            "subject": {
+              "block_no": 84,
+              "hash": "d3132b58d76e50f1daa80b67b5733e986f38ef938e24438832cb0b16725f0421",
+              "slot": 2564
+            }
+          }
+        },
+        "logs": {
+          "nodes": {
+            "haskell-node-1": {
+              "hard": {},
+              "records": 7902,
+              "unparsed_lines": 0,
+              "warning_or_above": {}
+            },
+            "haskell-node-2": {
+              "hard": {},
+              "records": 7937,
+              "unparsed_lines": 0,
+              "warning_or_above": {}
+            },
+            "haskell-subject": {
+              "hard": {},
+              "records": 202,
+              "unparsed_lines": 2,
+              "warning_or_above": {
+                "Warning BlockchainTime.CurrentSlotUnknown": 1,
+                "Warning ChainDB.LedgerEvent.Snapshot.ImplausibleSnapshotPolicy": 1,
+                "Warning Startup.DiffusionInit.InsecureLocalSocket.Permissions": 1,
+                "Warning Startup.WarningDevelopmentNodeToNodeVersions": 1
+              }
+            }
+          },
+          "ok": true,
+          "reasons": []
+        },
+        "settle": {
+          "ok": true,
+          "rows": [
+            {
+              "after": "start",
+              "bound_s": 120.0,
+              "settle_s": 1.613
+            },
+            {
+              "after": "rejoin",
+              "bound_s": 120.0,
+              "settle_s": 24.742
+            }
+          ]
+        },
+        "subject_running": {
+          "ok": true
+        },
+        "tips": {
+          "ok": false,
+          "reasons": [
+            "window 1798246703.2-1798246921.2: watchdog: 1 stall trip(s)"
+          ],
+          "windows": [
+            {
+              "forks": 0,
+              "since": 1798246703.159307,
+              "strict_classes": {
+                "control": {
+                  "agreed": 218,
+                  "failures": {},
+                  "rounds": 218
+                }
+              },
+              "unconfirmed_episodes": {},
+              "until": 1798246921.1924791,
+              "verdict": {
+                "control_agreed": true,
+                "ok": false,
+                "reasons": [
+                  "watchdog: 1 stall trip(s)"
+                ],
+                "run": "haskell-control",
+                "vibe_agreed": null,
+                "vibe_observed": null,
+                "watchdog_ok": false
+              },
+              "watchdog_trips": 1,
+              "window_classes": {
+                "control": {
+                  "agreed": 218,
+                  "failures": {},
+                  "max_depth": 553,
+                  "rounds": 218,
+                  "unconfirmed": 0
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ok": false,
+      "partition_risk": [],
+      "project_suffix": "h",
+      "reasons": [
+        "window 1798246703.2-1798246921.2: watchdog: 1 stall trip(s)"
+      ],
+      "reported": {
+        "subject": {
+          "forks": 0,
+          "haskell-node-1": {
+            "head_moves": {
+              "advance": 63,
+              "advance_multi": 8,
+              "max_advance": 2,
+              "switch": 0
+            },
+            "last_tip": {
+              "block": 85,
+              "hash": "0x98bce36814da348a936e0e43378f75cb3d7ceba3654f73512d74f570a15a4cbd",
+              "slot": 2610
+            }
+          },
+          "haskell-node-2": {
+            "head_moves": {
+              "advance": 63,
+              "advance_multi": 8,
+              "max_advance": 2,
+              "switch": 0
+            },
+            "last_tip": {
+              "block": 85,
+              "hash": "0x98bce36814da348a936e0e43378f75cb3d7ceba3654f73512d74f570a15a4cbd",
+              "slot": 2610
+            }
+          },
+          "haskell-subject": {
+            "head_moves": {
+              "advance": 49,
+              "advance_multi": 9,
+              "max_advance": 15,
+              "switch": 0
+            },
+            "last_tip": {
+              "block": 85,
+              "hash": "0x98bce36814da348a936e0e43378f75cb3d7ceba3654f73512d74f570a15a4cbd",
+              "slot": 2610
+            }
+          }
+        }
+      },
+      "rounds": 222,
+      "service": "haskell-subject",
+      "started_utc": "2026-12-26T00:58:21Z",
+      "subject": "haskell",
+      "t0": 1798246701.209
+    }
+  },
+  "scenario": "relay-isolate",
+  "seed": 7,
+  "tool": "vibe.tools.oracle.scenarios",
+  "vibe_counts": null,
+  "vibe_ok": null
+}

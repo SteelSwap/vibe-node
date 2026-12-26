@@ -284,6 +284,63 @@ def test_judged_windows_cut_out_each_outage_and_the_settle_after_it():
     assert w == [(T0 + 5, T0 + 29.5)]
 
 
+def test_the_watchdog_is_off_only_from_an_isolation_until_every_node_met_again():
+    w = sc.split_watchdog([(0, 100), (110, 200)], [(40, 70)])
+    assert w == [(0, 40, True), (40, 70, False), (70, 100, True), (110, 200, True)]
+    assert sc.split_watchdog([(0, 100)], [(90, 130)]) == [(0, 90, True), (90, 100, False)]
+    assert sc.split_watchdog([(0, 100)], []) == [(0, 100, True)]
+
+
+def test_an_isolated_subject_trips_no_watchdog_but_a_stall_elsewhere_does():
+    # Stall timeout max(60, 2 * horizon): a 0.1 s slot, k = 5, f = 0.05 genesis.
+    from vibe.tools.oracle.tipmon import Horizon
+
+    hz = Horizon.from_genesis(
+        {
+            "securityParam": 5,
+            "activeSlotsCoeff": 0.05,
+            "slotLength": 0.1,
+            "systemStart": "1970-01-12T13:46:40Z",  # T0
+        }
+    )
+    p = sc.make_plan("relay-isolate", 1)
+    cut, rejoin = 60.0, 140.0  # 80 s cut off: past the 60 s stall timeout
+    n = 220
+
+    def frozen(i, b):
+        return frozen.last if cut <= i < rejoin + 2 else setattr(frozen, "last", b) or b
+
+    frozen.last = None
+    r = steady_rounds(n, "vibe-relay", subject_heads=frozen)
+    events = ev(begin=0, start=0, isolate=cut, rejoin=rejoin, end=n - 5)
+    v = sc.judge_run(
+        p,
+        "vibe",
+        r.rounds,
+        events,
+        horizon=hz,
+        haskell_logs=_logs(),
+        final=_final(),
+        subject_running=True,
+    )
+    assert v["ok"], v["reasons"]
+    assert [w["watchdog"] for w in v["judges"]["tips"]["windows"]] == [True, False, True]
+    assert v["effects"][0]["exercised"] and v["effects"][0]["subject_lag_blocks"] > 0
+    # Without the isolation in the plan the same rounds are a stall.
+    q = sc.make_plan("relay-steady", 1, n)
+    v = sc.judge_run(
+        q,
+        "vibe",
+        r.rounds,
+        events,
+        horizon=hz,
+        haskell_logs=_logs(),
+        final=_final(),
+        subject_running=True,
+    )
+    assert any("watchdog" in x for x in v["reasons"])
+
+
 def test_judge_logs_counts_warnings_and_fails_on_a_hard_namespace():
     ok_lines = [
         json.dumps(
@@ -642,3 +699,34 @@ def test_to_scenario_report():
     }
     r = sc.to_scenario_report(rep)
     assert r.name == "relay-steady" and not r.passed and "vibe: FAIL x" in r.details
+
+
+# -- a recorded control run --------------------------------------------------
+
+REC = Path(__file__).parent / "recorded" / "relay-isolate-7-haskell"
+
+
+def test_the_recorded_isolate_control_passes_once_the_isolation_is_quiet(capsys):
+    """The devnet's relay-isolate control (seed 7): its 31 s cut plus the
+    Haskell relay's 24.7 s to reconnect tripped the 60 s stall watchdog on the
+    isolated node in the live run (the run's own verdict, before the watchdog
+    was quieted for planned isolations). Judged again, the rounds pass.
+    """
+    rc = sc.main(
+        [
+            "judge",
+            "--report",
+            str(REC / "report.json"),
+            "--samples",
+            str(REC / "samples.jsonl"),
+            "--genesis",
+            str(REC / "shelley-genesis.json"),
+            "--subject",
+            "haskell",
+        ]
+    )
+    v = json.loads(capsys.readouterr().out)
+    assert rc == 0 and v["ok"] and v["exercised"], v["reasons"]
+    assert [w["watchdog"] for w in v["judges"]["tips"]["windows"]] == [True, False, True]
+    live = json.loads((REC / "report.json").read_text())["runs"]["haskell"]
+    assert not live["ok"] and any("watchdog" in r for r in live["reasons"])

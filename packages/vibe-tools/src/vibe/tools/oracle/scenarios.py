@@ -164,7 +164,7 @@ MAX_FORK_S = 30.0
 WARMUP_BLOCKS = 10
 FINAL_TIMEOUT_S = 120.0
 STOP_TIMEOUT_S = 30
-MIN_WINDOW_S = 5.0
+MIN_WINDOW_S = 2.0
 #: A judged window ends this long before a planned outage begins (half a round).
 OUTAGE_MARGIN_S = 0.5
 
@@ -730,26 +730,57 @@ def _window_digest(summary: Mapping[str, Any]) -> dict[str, object]:
     }
 
 
+def split_watchdog(
+    windows: Sequence[tuple[float, float]], quiet: Sequence[tuple[float, float]]
+) -> list[tuple[float, float, bool]]:
+    """Split judged windows where the stall watchdog is off: ``(since, until, watchdog)``.
+
+    An isolated node sees no new block by design, so the watchdog
+    (``chainStallWatchdog``, ChainWatchdog.hs:93-169) would trip on it; the
+    window rule still judges those rounds, only without the watchdog, from
+    the cut until every node met again.
+    """
+    out: list[tuple[float, float, bool]] = []
+    for lo, hi in windows:
+        cur = lo
+        for a, b in sorted((max(lo, a), min(hi, b)) for a, b in quiet if a < hi and b > lo):
+            if a > cur:
+                out.append((cur, a, True))
+            if b > max(a, cur):
+                out.append((max(a, cur), b, False))
+            cur = max(cur, b)
+        if cur < hi:
+            out.append((cur, hi, True))
+    return out
+
+
 def judge_tips(
     rounds: Sequence[tipmon.Round],
     kind: str,
-    windows: Sequence[tuple[float, float]],
+    windows: Sequence[tuple[float, float, bool]],
     horizon: tipmon.Horizon | None,
+    t0: float = 0.0,
 ) -> dict[str, object]:
-    """The tip monitor's window rule over each judged window (all must be ok)."""
+    """The tip monitor's window rule over each judged window (all must be ok).
+
+    ``t0`` (the timeline's begin) only labels the windows in the reasons.
+    """
     nodes = _node_specs(kind)
     out = []
     ok = bool(windows)
     reasons = [] if windows else ["no judged window"]
-    for since, until in windows:
+    for since, until, watchdog in windows:
+        tag = f"window +{since - t0:.1f}..+{until - t0:.1f} s"
         if until - since < MIN_WINDOW_S:
-            out.append({"since": since, "until": until, "skipped": "shorter than 5 s"})
+            out.append(
+                {"since": since, "until": until, "skipped": f"shorter than {MIN_WINDOW_S:g} s"}
+            )
             continue
         try:
             s = tipmon.replay(
                 rounds,
                 nodes,
-                horizon=horizon,
+                horizon=horizon if watchdog else None,
                 since=since,
                 until=until,
                 haskell_control=kind == "haskell",
@@ -758,15 +789,17 @@ def judge_tips(
             )
         except ValueError as exc:
             ok = False
-            reasons.append(f"window {since:.1f}-{until:.1f}: {exc}")
+            reasons.append(f"{tag}: {exc}")
             out.append({"since": since, "until": until, "error": str(exc)})
             continue
         d = _window_digest(s)
-        out.append({"since": since, "until": until, **d})
+        out.append(
+            {"since": since, "until": until, "watchdog": watchdog and horizon is not None, **d}
+        )
         v = s["verdict"]
         if not v["ok"]:  # type: ignore[index]
             ok = False
-            reasons.extend(f"window {since:.1f}-{until:.1f}: {r}" for r in v["reasons"])  # type: ignore[index]
+            reasons.extend(f"{tag}: {r}" for r in v["reasons"])  # type: ignore[index]
     return {"ok": ok, "reasons": reasons, "windows": out}
 
 
@@ -938,7 +971,19 @@ def judge_run(
     end_ts = min(events["end"]["done"], rounds[-1].ts) if "end" in events else rounds[-1].ts
     missing = [b for _a, b in plan.outages if b not in events]
     windows = [] if missing else judged_windows(plan, events, settles, end_ts)
-    tips = judge_tips(rounds, kind, windows, horizon)
+    quiet = []
+    for a, b in plan.isolations:
+        if a in events and b in events:
+            sb = settles.get(b)
+            quiet.append(
+                (
+                    event_time(events, a, ops.get(a)),
+                    event_time(events, b, ops.get(b))
+                    + (plan.settle_bound_s if sb is None else sb),
+                )
+            )
+    begin = events["begin"]["done"] if "begin" in events else rounds[0].ts
+    tips = judge_tips(rounds, kind, split_watchdog(windows, quiet), horizon, begin)
     reasons.extend(tips["reasons"])  # type: ignore[arg-type]
     judges: dict[str, object] = {
         "tips": tips,
@@ -1498,6 +1543,7 @@ def compact(report: Mapping[str, Any]) -> dict[str, object]:
                     "since": round(w["since"] - (r.get("t0") or 0), 1) if "since" in w else None,
                     "until": round(w["until"] - (r.get("t0") or 0), 1) if "until" in w else None,
                     "ok": (w.get("verdict") or {}).get("ok"),
+                    "watchdog": w.get("watchdog"),
                     "window_classes": w.get("window_classes"),
                     "forks": w.get("forks"),
                 }
@@ -1602,7 +1648,24 @@ def _cmd_judge(a: argparse.Namespace) -> int:
         k: {"call": v["call"] + t0, "done": v["done"] + t0} for k, v in run["events"].items()
     }
     horizon = tipmon.load_horizon(Path(a.genesis)) if a.genesis else None
-    v = judge_run(plan, a.subject, rounds, events, horizon=horizon)
+    # The live-only judges (the final probe, the subject's state, the traces)
+    # are taken from the recorded run as they were.
+    recorded = run.get("judges") or {}
+    running = (recorded.get("subject_running") or {}).get("ok")
+    v = judge_run(
+        plan,
+        a.subject,
+        rounds,
+        events,
+        horizon=horizon,
+        final=recorded.get("converged"),
+        subject_running=running,
+    )
+    if "logs" in recorded:
+        v["judges"]["logs"] = recorded["logs"]  # type: ignore[index]
+        if not recorded["logs"].get("ok"):
+            v["ok"] = False
+            v["reasons"] = [*v["reasons"], *recorded["logs"].get("reasons", [])]  # type: ignore[misc]
     print(json.dumps(v, indent=2, sort_keys=True, default=str))
     return 0 if v["ok"] else 1
 
