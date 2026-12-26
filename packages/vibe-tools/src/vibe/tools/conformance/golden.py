@@ -250,12 +250,10 @@ DECODE_GAPS: Mapping[str, str] = {
     "not-compared-with-the-haskell-example",
     "byron-crypto/json": "conformance-the-byron-legacy-protocolmagic-goldens-are-decoded-but-"
     "not-compared-with-the-haskell-examples",
-    "alonzo-suite/min-fee-block": "conformance-the-alonzo-node-issue-4228-block-is-decoded-but-"
-    "its-minimum-fee-is-not-checked",
 }
 """Decode-only kinds whose Haskell test does more than decode: it compares the
-decoded value with an example (or, for the min-fee block, computes the fee
-from it), while vibe's ``decode`` check stops at the decode. Each is a gap in
+decoded value with an example, while vibe's ``decode`` check stops at the
+decode. Each is a gap in
 ``docs/specs/gap-analysis.md`` (value: the heading's anchor), to deepen later
 (Elder's decision, 2026-12-23). The other decode-only checks match Haskell's:
 ``ledger/pparams-json`` (``goldenJsonPParamsSpec`` decodes and forces the
@@ -270,10 +268,12 @@ DECODE_COMPARED: Mapping[str, str] = {
     "tests/conformance/genesis_examples.py",
     "shelley-suite/genesis-json": "exampleShelleyGenesis (Shelley/Serialisation/Golden/"
     "Genesis.hs:192-285), ported in tests/conformance/genesis_examples.py",
+    "alonzo-suite/min-fee-block": "alonzoMinFeeTx of the first tx = 1006053 (Alonzo/Golden.hs:"
+    "257-268), computed in tests/conformance/golden/golden_adapters/serialization.py (M7.4.5)",
 }
 """Decode-only kinds whose Haskell test compares the decoded value with an
-example, and whose vibe adapter does the same comparison (value: the ported
-example). With :data:`DECODE_GAPS` these are every comparing decode-only kind
+example (or, for the min-fee block, computes the fee from it), and whose vibe
+adapter does the same comparison (value: the ported example or computation). With :data:`DECODE_GAPS` these are every comparing decode-only kind
 (``test_check_modes.py``)."""
 
 ROUND_TRIP_VALUE_GAP = (

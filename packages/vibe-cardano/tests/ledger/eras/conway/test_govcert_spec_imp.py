@@ -21,9 +21,10 @@ Transcribed: 15 of the 17 cases, 2 of them in part. Not transcribed, or in part,
 * GovCertSpec "from protocol version 11, cannot vote until elected" (:247-263), in part:
   the hot-key authorization of a proposed member is here; the vote failures
   (``UnelectedCommitteeVoters``, ``VotersDoNotExist``) are GOV's (M7.4.12).
-* CertsSpec "Withdrawing with the wrong network" (CertsSpec.hs:88-103), in part:
-  ``ConwayWithdrawalsMissingAccounts`` is here; ``WrongNetworkWithdrawal`` is UTXO's
-  (M7.4.6), reported after it.
+* CertsSpec "Withdrawing with the wrong network" (CertsSpec.hs:91-105), in part:
+  ``ConwayWithdrawalsMissingAccounts`` is here; the whole list, UTXO's
+  ``WrongNetworkWithdrawal`` first, through the real LEDGER rule, is M7.4.6's
+  (rules/test_utxo_spec_imp.py::test_certs_spec_withdrawing_with_the_wrong_network).
 """
 
 from __future__ import annotations
@@ -320,8 +321,9 @@ def test_withdrawing_from_an_unregistered_staking_address(pv: int) -> None:
 
 @PVS
 def test_withdrawing_with_the_wrong_network(pv: int) -> None:
-    """CertsSpec.hs:88-103, LEDGER's part: a registered credential on the wrong network is
-    a missing account (``WrongNetworkWithdrawal`` is UTXO's).
+    """CertsSpec.hs:91-105, LEDGER's part: a registered credential on the wrong network is
+    a missing account (``WrongNetworkWithdrawal`` is UTXO's: the whole list is M7.4.6's
+    ``test_certs_spec_withdrawing_with_the_wrong_network``).
     """
     imp = Imp(pv)
     addr = imp.register_account_address()
