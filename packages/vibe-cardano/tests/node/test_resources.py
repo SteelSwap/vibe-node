@@ -772,13 +772,42 @@ def _outlived_report() -> str:
         for t in threading.enumerate()
         if t.name in labels and t.ident in frames
     ]
+    import gc
+    import io
+
+    loops = []
+    for o in gc.get_objects():
+        try:
+            if isinstance(o, asyncio.AbstractEventLoop) and not o.is_closed():
+                loops.append(o)
+        except Exception:  # noqa: BLE001 - diagnostics only
+            pass
+    tasks = []
+    for lp in loops:
+        try:
+            for task in asyncio.all_tasks(lp):
+                buf = io.StringIO()
+                task.print_stack(file=buf)
+                tasks.append(f"task {task!r}:\n{buf.getvalue()}")
+        except Exception as exc:  # noqa: BLE001 - diagnostics only
+            tasks.append(f"loop {lp!r}: {exc!r}")
+    servers = []
+    for o in gc.get_objects():
+        try:
+            if isinstance(o, asyncio.base_events.Server):
+                servers.append(
+                    f"server clients={o._clients!r} waiters={o._waiters!r} "
+                    f"serving={o.is_serving()}"
+                )
+        except Exception:  # noqa: BLE001 - diagnostics only
+            pass
     start = time.monotonic()
     while _labels() & labels and time.monotonic() - start < 10.0:
         time.sleep(0.01)
     left = sorted(_labels() & labels)
     return (
         f"the threads outlived the node; after {time.monotonic() - start:.2f} s more: {left}\n"
-        + "\n".join(stacks)
+        + "\n".join(stacks + tasks + servers)
     )
 
 
