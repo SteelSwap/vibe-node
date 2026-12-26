@@ -70,8 +70,8 @@ SITES: tuple[Site, ...] = (
         (180,),
         "hardforkBabbageForgoRewardPrefilter",
         "m7.4.15",
-        None,
-        None,
+        "eras/shelley/pulsing_reward.py",
+        "hardfork_babbage_forgo_reward_prefilter",
     ),
     # Shelley DELEG's MIR (no MIR certificate in Conway; pre-Conway eras are not ported)
     Site(
@@ -214,17 +214,31 @@ SITES: tuple[Site, ...] = (
         "conway_deleg_preserve_incorrect_delegation",
     ),
     # RATIFY and the voting thresholds (M7.4.17)
-    Site(CO + "Rules/Ratify.hs", (219,), "hardforkConwayBootstrapPhase", "m7.4.17", None, None),
+    Site(
+        CO + "Rules/Ratify.hs",
+        (219,),
+        "hardforkConwayBootstrapPhase",
+        "m7.4.17",
+        "eras/conway/rules/ratify.py",
+        "hardfork_conway_bootstrap_phase",
+    ),
     Site(
         CO + "Governance/Internal.hs",
         (473, 525),
         "hardforkConwayBootstrapPhase",
         "m7.4.17",
-        None,
-        None,
+        "eras/conway/governance/thresholds.py",
+        "hardfork_conway_bootstrap_phase",
     ),
     # HARDFORK (M7.4.23): era.hard_fork_state_update is its table
-    Site(CO + "Rules/HardFork.hs", (73, 75), "natVersion @1", "m7.4.23", None, None),
+    Site(
+        CO + "Rules/HardFork.hs",
+        (73, 75),
+        "natVersion @1",
+        "m7.4.23",
+        "eras/conway/rules/hard_fork.py",
+        "hard_fork_state_update",
+    ),
     # BBODY (M7.4.22)
     Site(
         CO + "Rules/Bbody.hs",
