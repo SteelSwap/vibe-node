@@ -567,8 +567,10 @@ expired, resigned, key-less and key-sharing members, the bootstrap phase, zero
 thresholds and the 2^64 wrap. In each, Haskell's ratification result, as it writes it
 into the ledger state after a tick, is reproduced byte for byte
 ([ratify vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/ratify)).
-Haskell's ratification property specs (committee, DRep and pool ratios) and its RATIFY
-and ENACT scenario specs are transcribed too.
+Haskell's ratification property specs (committee, DRep and pool ratios) and all of its
+RATIFY and ENACT scenario specs (46 and 16 cases) are transcribed too; the ones that
+depend on epoch timing, such as how long a newly elected committee member's vote counts,
+run through vibe's GOV and its epoch boundary.
 
 **RATIFY inside the pulser (M7.4.16b).** Every DRep pulser carries vibe's RATIFY, so
 whenever the pulser finishes (after its last chunk, at the next boundary, or early for

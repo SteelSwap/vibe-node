@@ -3816,8 +3816,25 @@ runs before C2.
   and the pulser: not enacted after two boundaries, then the extra UTxO stake, balance,
   deposit or delegation switch, then enacted two boundaries later.
 
-**Not yet:** the RATIFY/ENACT Imp cases that test GOV and the committee max-term-length
-cases are still M7.4.17's (milestones row). A Haskell pulser that has pulsed part way
+**The rest of RatifySpec (M7.4.17, wave V).** The three `Committee members can serve
+full CommitteeMaxTermLength` cases (RatifySpec.hs:1852-2026) are transcribed in
+`test_ratify_committee_max_term_imp.py` at PV 10 and 11, through a new Imp harness
+(`tests/ledger/eras/conway/_imp_epoch.py`): the proposals and votes go through vibe's
+GOV, the hot keys through GOVCERT, and each `passEpoch` is TICK's
+`solidifyNextEpochPParams` and then EPOCH with the pulser's RATIFY and ENACT. A member
+elected with expiry `e + 1 + maxTermLength` is enacted two boundaries later and its vote
+counts only while the pulser's `reCurrentEpoch` is at most its expiry: with term 0 or 1
+the hard fork is never enacted, with term 2 it is, and the protocol version moves. At
+PV 11 the vote of the not-yet-elected member fails in GOV with
+`UnelectedCommitteeVoters`, as the case expects. Three mutants are killed: `>=` for
+`>` in the committee expiry test (Ratify.hs:138-165), `<` for `<=` in
+`validCommitteeTerm` (:370-384), and the fresh pulser started at `eNo - 1`. With them,
+the citation audit finds all 46 RatifySpec and all 16 EnactSpec cases cited (eight
+were already transcribed under a bare `:line` reference, now prefixed with the file).
+The proposals and votes of `test_ratify_imp_specs.py` are written into the state
+directly; the parts of a case that check GOV itself are GovSpec's (M7.4.12).
+
+A Haskell pulser that has pulsed part way
 is never observable: the encoder writes the finished form, and a loaded state holds
 `DRComplete`, which a pulse leaves alone. So the partial pulses are checked against the
 finished Haskell result, which is all Haskell itself exposes (`Eq`, `EncCBOR`, queries).
