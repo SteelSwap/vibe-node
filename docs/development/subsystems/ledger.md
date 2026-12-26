@@ -3742,13 +3742,27 @@ and `conway/test_tick_vectors.py` (29):
 Since M7.4.15b the pulsing RUPD is `TICK.rupd`, and six reward-window ticks (devnet to
 1401, 1450 and 1499; `chain-e1` to 901, 950 and 999) compare `nesRu` byte for byte.
 
+**Preview `EpochInfo` (wave V verification).** `test_epoch_info_preview.py` builds the
+`EpochInfo` from `infra/preview-deploy/haskell-preview/config` with the era transitions of
+the HFC telescope Haskell wrote into preview snapshot A (Byron to Mary end at slot 0,
+Alonzo at epoch 3, Babbage at 646; checked against A's and B's `state` files where
+`VIBE_PREVIEW_SNAPSHOT_A`/`_B` are set). It gives every telescope bound back, the epoch of
+each of the 51 digested blocks of the frozen preview replay equals Haskell's (1038 to slot
+89,769,383, 1039 from 89,769,610), and TICK keeps epoch 1038 at slot 89,769,599 and runs
+NEWEPOCH into 1039 at 89,769,600. A Byron era of one epoch instead of none moves the
+crossing (caught). On preview every Shelley-based era has 86,400-slot epochs and Byron
+has none, so `slot // 86400` would agree here too: the `// epoch_length` guard, not this
+test, keeps the division out. Preprod and mainnet need a Haskell answer that is not on
+hand (held row).
+
 **Not yet** (rows in the milestones held-off table): NEWEPOCH's and EPOCH's events
 surfacing through TICK (M7.4.23); un-skipping the future-branch and boundary-tick rows of
 `tests/conformance/consensus/test_ledger_view_forecast_vectors.py` and rewording the
 consensus pages that still call `future_forecast` a stub (M7.3.11b, which needs the
 HFC-completed ledger config in that test); the Byron to Shelley forecast and TPraos
 TICKF (M7.3.18); the live block-then-tick and `// epoch_length` sites (M7.4.25, M7.6,
-M7.3.11b, M7.8).
+M7.3.11b, M7.8); preprod's and mainnet's `EpochInfo` against a Haskell answer (M7.4.24
+itself: a Haskell `Summary` or epoch numbers of a preprod and a mainnet state).
 
 ### RATIFY inside the DRep pulser (m7.4.16b)
 
