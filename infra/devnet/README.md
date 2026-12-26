@@ -1128,7 +1128,11 @@ Haskell 11.2.4 node in pool 3's place (the **control**), then with vibe-node's
 keyless relay. Judges that share no code with vibe give each run its verdict.
 A vibe result counts only next to a control of the same scenario and seed
 that passed and whose disruptions had their effect (`vibe_counts`). That
-shows the scenario is fair, as the power-loss lane's control does.
+shows the scenario is fair, as the power-loss lane's control does. The
+runner's exit status (and so `scenario.sh --all`'s) follows the same rule
+(`report_passes`): 0 only when every run passed, the control also exercised
+its disruptions, and a vibe run has such a control beside it. A vibe run
+alone (`--subject vibe`), or beside a control that did nothing, exits 1.
 
 The Haskell counterpart is ouroboros-consensus's ThreadNet harness
 (`ouroboros-consensus-diffusion/src/unstable-diffusion-testlib/Test/ThreadNet/`),
@@ -1159,7 +1163,11 @@ name only on a network both containers share, so a cut link stays cut until
 the heal (`docker network connect` with the service's aliases). The control
 subject `haskell-subject` is cardano-node 11.2.4 with `vibe-relay`'s flags,
 node3's topology and no key flag. A forge guard refuses to start either
-subject if its argv names a key.
+subject if its argv names a key, and an image pin check fails the run before
+the timeline if either producer, or the control subject, runs an image that
+is not a pinned Haskell 11.2.4 build (`unpinned_haskell`, against
+`vibe.tools.oracle.toolbox.PINNED_IMAGES`; the pins are in
+`infra/haskell-oracle/README.md`).
 
 | Scenario | Timeline (seeded) | Evidence that it did something (`effects`) |
 |---|---|---|

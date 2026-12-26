@@ -16,7 +16,9 @@
 # Every argument after the scenario name goes to
 # `python3 -m vibe.tools.oracle.scenarios run` (--seed, --subject
 # both|haskell|vibe, --duration, --warmup-blocks); `--all` runs every
-# scenario in turn with the same arguments and exits non-zero if any run failed.
+# scenario in turn with the same arguments and exits non-zero if any scenario
+# did not pass (a run failed, the control did not exercise its disruptions, or
+# a vibe run has no such control beside it).
 # `python3 -m vibe.tools.oracle.scenarios list` names the scenarios and
 # `... plan NAME --seed N` prints a plan without docker.
 #

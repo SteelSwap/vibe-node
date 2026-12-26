@@ -590,6 +590,18 @@ def test_final_convergence_waits_for_one_tip_on_every_node():
     assert not r["converged"]
 
 
+def test_every_haskell_container_must_run_a_pinned_image():
+    from vibe.tools.oracle.toolbox import PINNED_IMAGES
+
+    pin = PINNED_IMAGES[-1]
+    ok = {"haskell-node-1": pin.config_digest, "haskell-node-2": pin.manifest_digest}
+    assert sc.unpinned_haskell({**ok, "subject": "sha256:vibe"}, "vibe") == []
+    assert sc.unpinned_haskell({**ok, "subject": pin.config_digest}, "haskell") == []
+    assert sc.unpinned_haskell({**ok, "subject": "sha256:other"}, "haskell") == ["subject"]
+    assert sc.unpinned_haskell({**ok, "subject": None}, "haskell") == ["subject"]
+    assert sc.unpinned_haskell({"haskell-node-1": pin.config_digest}, "vibe") == ["haskell-node-2"]
+
+
 def test_the_forge_guard_names_any_key_flag():
     assert sc.forge_guard(["run", "--config", "c", "--port", "3001"]) == []
     assert sc.forge_guard(["run", "--shelley-kes-key", "k"]) == ["--shelley-kes-key"]
@@ -638,6 +650,47 @@ def test_a_control_whose_partition_did_nothing_does_not_count():
     assert not sc.control_counts({"ok": True, "exercised": False})
     assert not sc.control_counts({"ok": False, "exercised": True})
     assert not sc.control_counts(None)
+
+
+def _rep(**runs: dict) -> dict:
+    control = runs.get("haskell")
+    return {
+        "scenario": "producer-partition",
+        "runs": runs,
+        "vibe_counts": None if "vibe" not in runs else sc.control_counts(control),
+    }
+
+
+@pytest.mark.parametrize(
+    ("runs", "passes"),
+    [
+        ({"haskell": {"ok": True, "exercised": True}, "vibe": {"ok": True}}, True),
+        ({"haskell": {"ok": True, "exercised": True}}, True),
+        # run-b's producer-partition: the control did nothing, so nothing counts.
+        ({"haskell": {"ok": True, "exercised": False}, "vibe": {"ok": True}}, False),
+        ({"haskell": {"ok": True, "exercised": False}}, False),
+        # A vibe pass with no control beside it.
+        ({"vibe": {"ok": True}}, False),
+        ({"haskell": {"ok": True, "exercised": True}, "vibe": {"ok": False}}, False),
+        ({}, False),
+    ],
+)
+def test_the_exit_status_and_scenario_report_need_an_exercised_control(
+    runs, passes, monkeypatch, tmp_path, capsys
+):
+    rep = _rep(**runs)
+    assert sc.report_passes(rep) is passes
+    assert sc.to_scenario_report(rep).passed is passes
+    monkeypatch.setenv("PROJECT", "vibe-devshort-t-3")
+    monkeypatch.setenv("DEVNET_LOG_DIR", str(tmp_path))
+    monkeypatch.setattr(sc, "run_scenario", lambda *a, **k: rep)
+    monkeypatch.setattr(sc.signal, "signal", lambda *a: None)  # keep pytest's own SIGTERM
+    subject = {frozenset({"haskell", "vibe"}): "both", frozenset({"haskell"}): "haskell"}.get(
+        frozenset(runs), "vibe"
+    )
+    rc = sc.main(["run", "relay-steady", "--seed", "1", "--subject", subject])
+    capsys.readouterr()
+    assert rc == (0 if passes else 1)
 
 
 def test_tipmon_nodes_name_the_subject_by_its_kind():
@@ -718,6 +771,14 @@ def test_to_scenario_report():
     assert r.name == "relay-steady" and not r.passed and "vibe: FAIL x" in r.details
 
 
+def test_windows_all_too_short_to_judge_are_a_failure_not_agreement():
+    r = steady_rounds(10, "vibe-relay")
+    v = sc.judge_tips(r.rounds, "vibe", [(T0 + 1, T0 + 2, True), (T0 + 5, T0 + 6, True)], None)
+    assert not v["ok"] and any("no judged window" in x for x in v["reasons"])
+    v = sc.judge_tips(r.rounds, "vibe", [(T0 + 1, T0 + 2, True), (T0 + 2, T0 + 9, True)], None)
+    assert v["ok"], v["reasons"]
+
+
 # -- a recorded control run --------------------------------------------------
 
 REC = Path(__file__).parent / "recorded" / "relay-isolate-7-haskell"
@@ -747,3 +808,25 @@ def test_the_recorded_isolate_control_passes_once_the_isolation_is_quiet(capsys)
     assert [w["watchdog"] for w in v["judges"]["tips"]["windows"]] == [True, False, True]
     live = json.loads((REC / "report.json").read_text())["runs"]["haskell"]
     assert not live["ok"] and any("watchdog" in r for r in live["reasons"])
+
+
+@pytest.mark.parametrize("judge", ["logs", "converged", "subject_running"])
+def test_a_recorded_run_missing_a_live_judge_is_not_re_judged_as_passing(judge, tmp_path, capsys):
+    report = json.loads((REC / "report.json").read_text())
+    del report["runs"]["haskell"]["judges"][judge]
+    (tmp_path / "report.json").write_text(json.dumps(report))
+    rc = sc.main(
+        [
+            "judge",
+            "--report",
+            str(tmp_path / "report.json"),
+            "--samples",
+            str(REC / "samples.jsonl"),
+            "--genesis",
+            str(REC / "shelley-genesis.json"),
+            "--subject",
+            "haskell",
+        ]
+    )
+    v = json.loads(capsys.readouterr().out)
+    assert rc == 1 and not v["ok"] and any(judge in r for r in v["reasons"]), v["reasons"]

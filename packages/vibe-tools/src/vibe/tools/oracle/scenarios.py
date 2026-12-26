@@ -107,6 +107,7 @@ from pathlib import Path
 from typing import Any
 
 from vibe.tools.oracle import tipmon
+from vibe.tools.oracle.toolbox import PINNED_IMAGES
 from vibe.tools.oracle.types import ScenarioReport
 
 __all__ = [
@@ -800,6 +801,10 @@ def judge_tips(
         if not v["ok"]:  # type: ignore[index]
             ok = False
             reasons.extend(f"{tag}: {r}" for r in v["reasons"])  # type: ignore[index]
+    if windows and all("skipped" in w for w in out):
+        # Every window too short to judge: no round was judged, which is never agreement.
+        ok = False
+        reasons.append(f"no judged window of {MIN_WINDOW_S:g} s or longer")
     return {"ok": ok, "reasons": reasons, "windows": out}
 
 
@@ -1216,6 +1221,18 @@ def due_at(a: Action) -> float:
     return a.earliest if a.when is not None and a.earliest is not None else a.at
 
 
+def unpinned_haskell(images: Mapping[str, str | None], kind: str) -> list[str]:
+    """The Haskell containers whose image is not a pinned cardano-node 11.2.4 build.
+
+    The producers always, and the control subject: a run on any other image is
+    no Haskell evidence (``vibe.tools.oracle.toolbox.PINNED_IMAGES``, either
+    store's ID; ``infra/haskell-oracle/README.md``).
+    """
+    pinned = {d for p in PINNED_IMAGES for d in (p.manifest_digest, p.config_digest)}
+    names = [*PRODUCERS, *(["subject"] if kind == "haskell" else [])]
+    return [n for n in names if images.get(n) not in pinned]
+
+
 def forge_guard(argv: Sequence[str]) -> list[str]:
     """The argv words that name a key: the node under test must be keyless."""
     return [w for w in argv if any(w.startswith(f) for f in _KEY_FLAGS)]
@@ -1337,10 +1354,15 @@ def run_subject(
         keys = forge_guard(dn.argv_of("subject"))
         if keys:
             raise RuntimeError(f"forge guard: the node under test's argv names keys {keys}")
-        result["images"] = {
+        images = {
             "subject": dn.image_id("subject"),
             "haskell-node-1": dn.image_id("haskell-node-1"),
+            "haskell-node-2": dn.image_id("haskell-node-2"),
         }
+        result["images"] = images
+        unpinned = [] if dry_run else unpinned_haskell(images, kind)
+        if unpinned:
+            raise RuntimeError(f"image pin: {unpinned} not a pinned Haskell 11.2.4 image")
         env = {
             "TIPMON_NODES": tipmon_nodes_env(kind),
             "TIPMON_DURATION": str(int(plan.duration_s + 60)),
@@ -1485,6 +1507,22 @@ def control_counts(control: Mapping[str, object] | None) -> bool:
     return control is not None and bool(control.get("ok")) and bool(control.get("exercised"))
 
 
+def report_passes(report: Mapping[str, Any]) -> bool:
+    """A scenario report's pass: what the CLI's exit status and ScenarioReport say.
+
+    Every requested run passed; a control run also exercised every planned
+    disruption (an unexercised control is no evidence); and a vibe run counts
+    only beside such a control of the same plan (``vibe_counts``), so a vibe
+    pass alone, or beside a control that did nothing, is not a pass.
+    """
+    runs = report.get("runs") or {}
+    if not runs or not all(bool(r.get("ok")) for r in runs.values()):
+        return False
+    if "haskell" in runs and not control_counts(runs["haskell"]):
+        return False
+    return "vibe" not in runs or report.get("vibe_counts") is True
+
+
 def run_scenario(
     plan: Plan,
     subjects: Sequence[str],
@@ -1530,7 +1568,7 @@ def run_scenario(
 def to_scenario_report(report: Mapping[str, Any], artifacts: Sequence[str] = ()) -> ScenarioReport:
     """The report as :class:`vibe.tools.oracle.types.ScenarioReport` (passed: every requested run ok)."""
     runs = report.get("runs") or {}
-    passed = bool(runs) and all(bool(r.get("ok")) for r in runs.values())
+    passed = report_passes(report)
     details = "; ".join(
         f"{k}: {'ok' if r.get('ok') else 'FAIL ' + ' | '.join(r.get('reasons') or [])}"
         for k, r in runs.items()
@@ -1647,8 +1685,11 @@ def _cmd_run(a: argparse.Namespace) -> int:
         plan, subjects, project, out_dir, dry_run=a.dry_run, warmup_blocks=a.warmup_blocks
     )
     print("SCENARIO-REPORT " + json.dumps(compact(report), sort_keys=True))
-    runs = report["runs"]
-    return 0 if all(bool(r.get("ok")) for r in runs.values()) else 1  # type: ignore[union-attr]
+    if report_passes(report):
+        return 0
+    if all(bool(r.get("ok")) for r in report["runs"].values()):  # type: ignore[union-attr]
+        print("scenario: every run ok, but no passing, exercised control backs it: not a pass")
+    return 1
 
 
 def _cmd_judge(a: argparse.Namespace) -> int:
@@ -1680,6 +1721,11 @@ def _cmd_judge(a: argparse.Namespace) -> int:
         if not recorded["logs"].get("ok"):
             v["ok"] = False
             v["reasons"] = [*v["reasons"], *recorded["logs"].get("reasons", [])]  # type: ignore[misc]
+    # A recorded run without a live-only judge cannot be re-judged as passing.
+    absent = [j for j in ("logs", "converged", "subject_running") if j not in recorded]
+    if absent:
+        v["ok"] = False
+        v["reasons"] = [*v["reasons"], f"judge: the recorded run has no {', '.join(absent)}"]  # type: ignore[misc]
     print(json.dumps(v, indent=2, sort_keys=True, default=str))
     return 0 if v["ok"] else 1
 
