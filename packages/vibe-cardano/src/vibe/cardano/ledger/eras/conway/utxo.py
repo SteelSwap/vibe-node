@@ -165,24 +165,24 @@ def get_script_witness_conway_tx_cert(cert: ConwayTxCert) -> ScriptHash | None:
     """
     match cert:
         case ConwayRegCert(credential=cred, deposit=deposit):
-            return None if deposit is None else _cred_script_hash(cred)
+            return None if deposit is None else cred_script_hash(cred)
         case (
             ConwayUnRegCert(credential=cred)
             | ConwayDelegCert(credential=cred)
             | ConwayRegDelegCert(credential=cred)
         ):
-            return _cred_script_hash(cred)
+            return cred_script_hash(cred)
         case RegPool() | RetirePool():
             return None
         case (
             ConwayAuthCommitteeHotKey(cold_credential=cred)
             | ConwayResignCommitteeColdKey(cold_credential=cred)
         ):
-            return _cred_script_hash(cred)
+            return cred_script_hash(cred)
         case ConwayRegDRep(credential=cred) | ConwayUnRegDRep(credential=cred):
-            return _cred_script_hash(cred)
+            return cred_script_hash(cred)
         case ConwayUpdateDRep(credential=cred):
-            return _cred_script_hash(cred)
+            return cred_script_hash(cred)
     raise TypeError(f"not a ConwayTxCert: {type(cert).__name__}")
 
 
