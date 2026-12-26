@@ -32,21 +32,21 @@ note = "ApplyTxError.to_cbor is m7.4.21's and gives every frozen rejection byte 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/FailureDescription.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.9b-utxos-phase2"
+owner_branch = "m7.4.6-conway-utxo"
 raises = ["MissingCodecError"]
 note = "itGoldenToJSON of PlutusFailure (ToJSON == golden; Alonzo/Golden.hs:215-216): no FailureDescription JSON codec"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/IsValid.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.9b-utxos-phase2"
+owner_branch = "m7.4.6-conway-utxo"
 raises = ["MissingCodecError"]
 note = "aesonGoldenSpec of [Phase2Valid, Phase2Invalid] (Alonzo/Golden.hs:211-214): no IsValid JSON codec"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/TagMismatchDescription.json]"
 finding = "EVID-5"
-owner_branch = "m7.4.9b-utxos-phase2"
+owner_branch = "m7.4.6-conway-utxo"
 raises = ["MissingCodecError"]
 note = "itGoldenToJSON of [PassedUnexpectedly, FailedUnexpectedly ..] (Alonzo/Golden.hs:217-220): no TagMismatchDescription JSON codec"
 
