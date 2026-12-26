@@ -1331,13 +1331,16 @@ stateDiagram-v2
   part) gives Haskell's hash of a `ConnectionId SockAddr`, and `Int` for
   the test peers. The IPv4 host is network's `HostAddress`, `ntohl` of the
   octets read as a little-endian word, as on every host the node is built
-  for. The hash and the order were checked against 400 cases exported from
+  for. The hash and the order were checked against 420 cases exported from
   Haskell by a new image, `vibe-node/peer-hash-traces:11.2.4-m77712d`
   (`infra/ledger-oracle/peer-hash-traces/`; IPv4, IPv6, Unix, edge salts
-  and ports). The IPv4 cases are all in `192.0.2.0/24`, so only the last
-  octet varies: the export pins the `HostAddress` word and the hash, but no
-  pair in it orders differently by that word than by the octets (a
-  held-off row).
+  and ports). In the 400 seeded cases the IPv4 addresses are in
+  `192.0.2.0/24`, where only the last octet varies, so word order and octet
+  order agree. The other 20 are loopback pairs in `127.0.0.0/8` that vary
+  the second, third and fourth octets, so that the two orders disagree
+  (`127.0.1.0` against `127.0.0.2`, `127.1.0.0` against `127.0.255.255`,
+  and so on, at equal and different ports). Haskell orders all of them by
+  the port, then the word, and an `Ord` over the octets fails the replay.
 - **Slot times.** `SlotTimeHeaderChecks` keeps the stand-in's
   no-validation behaviour and gives each header its slot time: the
   intersection's ledger from `getPastLedger` (an error if the ChainDB has

@@ -14,7 +14,12 @@ The inputs come from :func:`generate_case` (seeded): IPv4 addresses in
 ``192.0.2.0/24``, IPv6 addresses in ``2001:db8::/32`` (both documentation
 ranges), Unix socket names, ports and salts at their extremes and in
 between, and connection ids that share one address or none, so that every
-branch of both ``Ord`` instances is reached.
+branch of both ``Ord`` instances is reached. After them come
+:data:`LOOPBACK_PAIRS` (:func:`loopback_cases`): IPv4 addresses in
+``127.0.0.0/8`` that vary the second, third and fourth octets, paired so
+that the ``HostAddress`` word and the octets order them oppositely. Only
+they can tell Haskell's host-byte-order ``Ord`` from plain octet order,
+since in ``192.0.2.0/24`` only the last octet varies.
 
 The replay is ``tests/conformance/network/test_peer_hash_vectors.py``.
 
@@ -41,14 +46,17 @@ from vibe.tools.oracle.toolbox import ImagePin
 
 __all__ = [
     "COUNT",
+    "LOOPBACK_PAIRS",
     "DEFAULT_IMAGE",
     "HASKELL_SOURCES",
     "OUT",
     "PINNED_IMAGES",
     "SEED",
+    "all_cases",
     "generate_case",
     "is_pinned",
     "load",
+    "loopback_cases",
     "main",
 ]
 
@@ -139,6 +147,55 @@ def generate_case(i: int) -> dict[str, Any]:
     return {"id": i, "salt": salt, "conn": [local, remote], "other": other}
 
 
+#: IPv4 pairs ``(port_a, octets_a, port_b, octets_b)`` in ``127.0.0.0/8``. In
+#: each pair the ``HostAddress`` words (first octet lowest) and the octets
+#: (first octet highest) order the two addresses oppositely; with equal ports
+#: that is the address order, with different ports the port decides first.
+LOOPBACK_PAIRS: tuple[tuple[int, tuple[int, ...], int, tuple[int, ...]], ...] = (
+    (3001, (127, 0, 1, 0), 3001, (127, 0, 0, 2)),
+    (3001, (127, 1, 0, 0), 3001, (127, 0, 255, 255)),
+    (0, (127, 0, 0, 1), 0, (127, 255, 255, 0)),
+    (65535, (127, 2, 0, 1), 65535, (127, 1, 0, 2)),
+    (3001, (127, 255, 0, 0), 3001, (127, 0, 0, 255)),
+    (1, (127, 0, 2, 1), 1, (127, 0, 1, 2)),
+    (40000, (127, 10, 20, 30), 40000, (127, 30, 20, 10)),
+    (3001, (127, 128, 0, 1), 3001, (127, 1, 0, 128)),
+    (3001, (127, 0, 0, 2), 3002, (127, 0, 1, 0)),
+    (1, (127, 0, 1, 0), 256, (127, 0, 0, 2)),
+)
+_LOOPBACK_REMOTE = ["inet", 3001, [127, 0, 0, 1]]
+
+
+def loopback_cases() -> list[dict[str, Any]]:
+    """Two cases per :data:`LOOPBACK_PAIRS` entry ``(a, b)``, ids from :data:`COUNT`.
+
+    The first is ``conn = [a, b]`` and ``other = [b, a]``: ``compare_addrs``
+    is ``compare a b`` and ``compare_other`` ``compare b a`` (the remote
+    addresses differ, so they decide). The second is ``conn = [a, r]`` and
+    ``other = [b, r]`` with one remote ``r``: the local addresses decide.
+    """
+    out: list[dict[str, Any]] = []
+    for k, (pa, oa, pb, ob) in enumerate(LOOPBACK_PAIRS):
+        a, b = ["inet", pa, list(oa)], ["inet", pb, list(ob)]
+        salt = _EDGE_SALTS[k % len(_EDGE_SALTS)]
+        i = COUNT + 2 * k
+        out.append({"id": i, "salt": salt, "conn": [a, b], "other": [b, a]})
+        out.append(
+            {
+                "id": i + 1,
+                "salt": salt,
+                "conn": [a, _LOOPBACK_REMOTE],
+                "other": [b, _LOOPBACK_REMOTE],
+            }
+        )
+    return out
+
+
+def all_cases() -> list[dict[str, Any]]:
+    """Every exported case: ``generate_case(i)`` for ``i < COUNT``, then :func:`loopback_cases`."""
+    return [generate_case(i) for i in range(COUNT)] + loopback_cases()
+
+
 def is_pinned(iid: str | None) -> bool:
     """True if ``iid`` is one of :data:`PINNED_IMAGES` (either store's ID)."""
     return iid is not None and any(
@@ -168,7 +225,7 @@ def load(data: bytes) -> list[dict[str, Any]]:
 
 
 def _build(iid: str) -> tuple[list[dict[str, Any]], bytes]:
-    cases = [generate_case(i) for i in range(COUNT)]
+    cases = all_cases()
     out = _docker(iid, ["run"], b"".join(_line(c) for c in cases))
     answers = [json.loads(line) for line in out.splitlines() if line.strip()]
     assert len(answers) == len(cases), (len(answers), len(cases))
@@ -215,6 +272,14 @@ def meta_for(vectors: list[dict[str, Any]], data: bytes, iid: str, version: str)
             "seed": SEED,
             "count": COUNT,
             "rule": "case i (from 0): generate_case(i) of vibe.tools.oracle.peer_hash_traces",
+            "loopback": {
+                "count": 2 * len(LOOPBACK_PAIRS),
+                "rule": (
+                    f"cases {COUNT} on: loopback_cases() of vibe.tools.oracle.peer_hash_traces, "
+                    "IPv4 pairs in 127.0.0.0/8 that HostAddress order and octet order "
+                    "order oppositely"
+                ),
+            },
         },
         "files": {OUT.name: hashlib.sha256(data).hexdigest()},
         "coverage": coverage(vectors),

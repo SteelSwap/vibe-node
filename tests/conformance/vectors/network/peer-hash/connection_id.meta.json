@@ -1,18 +1,18 @@
 {
   "coverage": {
     "addresses": {
-      "inet": 959,
+      "inet": 1039,
       "inet6": 490,
       "unix": 151
     },
-    "cases": 400,
+    "cases": 420,
     "orderings": {
       "compare_addrs EQ": 3,
-      "compare_addrs GT": 199,
-      "compare_addrs LT": 198,
+      "compare_addrs GT": 205,
+      "compare_addrs LT": 212,
       "compare_other EQ": 105,
-      "compare_other GT": 121,
-      "compare_other LT": 174
+      "compare_other GT": 131,
+      "compare_other LT": 184
     }
   },
   "exporter": {
@@ -26,10 +26,14 @@
     "version": "peer-hash-traces 0.1.0.0 (hashable 1.5.1.0, network 3.2.9.0, ouroboros-network 2.1.1.0)"
   },
   "files": {
-    "connection_id.jsonl": "24c23b7ddb980479a56476226a98c2999909a043addb8fb4643a912b08845739"
+    "connection_id.jsonl": "561bfd6606aa11d1b3734ab8d9ad4e44c44c1c4fbe91093cc8765cdee0103010"
   },
   "generation": {
     "count": 400,
+    "loopback": {
+      "count": 20,
+      "rule": "cases 400 on: loopback_cases() of vibe.tools.oracle.peer_hash_traces, IPv4 pairs in 127.0.0.0/8 that HostAddress order and octet order order oppositely"
+    },
     "rule": "case i (from 0): generate_case(i) of vibe.tools.oracle.peer_hash_traces",
     "seed": 771204
   },

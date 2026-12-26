@@ -1,7 +1,9 @@
 """Replay Haskell's hash and order of the node's N2N peer type (m7.7.12d).
 
 The vectors (``tests/conformance/vectors/network/peer-hash/``) hold, for 400
-generated ``ConnectionId SockAddr`` values and salts, what the libraries of
+generated ``ConnectionId SockAddr`` values and salts and 20 loopback cases
+(``ph.loopback_cases``: IPv4 pairs whose ``HostAddress`` word and octets
+order them oppositely), what the libraries of
 the cardano-node 11.2.4 build answer, as the ``peer-hash-traces`` exporter
 computed them (:mod:`vibe.tools.oracle.peer_hash_traces`,
 infra/ledger-oracle/README.md "Peer-hash traces"): ``hashWithSalt`` of the
@@ -71,7 +73,7 @@ def test_meta_matches_files_and_vendored_sources() -> None:
         assert hashlib.sha256((REPO / "vendor" / rel).read_bytes()).hexdigest() == digest, rel
     vectors = _vectors()
     assert ph.coverage(vectors) == meta["coverage"]
-    assert [v["case"] for v in vectors] == [ph.generate_case(i) for i in range(ph.COUNT)]
+    assert [v["case"] for v in vectors] == ph.all_cases()
 
 
 def test_every_hash_is_haskells() -> None:
@@ -94,6 +96,40 @@ def test_every_order_is_haskells() -> None:
         assert _order(conn.local_address, conn.remote_address) == h["compare_addrs"], c["id"]
         assert _order(conn, other) == h["compare_other"], c["id"]
         assert (conn == other) == (h["compare_other"] == "EQ")
+
+
+def test_loopback_pairs_order_by_host_address_not_octets() -> None:
+    """Haskell orders IPv4 peers by port, then the ``HostAddress`` word (first octet lowest).
+
+    For every equal-port loopback pair the octets give the opposite answer,
+    so an ``Ord`` over the octets fails here even though every hash and word
+    still matches.
+    """
+    flip = {"LT": "GT", "GT": "LT", "EQ": "EQ"}
+    by_id = {v["case"]["id"]: v["haskell"] for v in _vectors()}
+    told_apart = 0
+    for k, (pa, oa, pb, ob) in enumerate(ph.LOOPBACK_PAIRS):
+        swapped, by_local = by_id[ph.COUNT + 2 * k], by_id[ph.COUNT + 2 * k + 1]
+        word = _order(
+            (pa, int.from_bytes(bytes(oa), "little")), (pb, int.from_bytes(bytes(ob), "little"))
+        )
+        octets = _order((pa, oa), (pb, ob))
+        # [a, b] against [b, a]: the remote addresses decide; [a, r] against [b, r]: the local ones.
+        assert (
+            swapped["compare_addrs"],
+            flip[swapped["compare_other"]],
+            by_local["compare_other"],
+        ) == (
+            word,
+            word,
+            word,
+        ), (k, octets)
+        a, b = SockAddrInet(pa, bytes(oa)), SockAddrInet(pb, bytes(ob))
+        assert _order(a, b) == word, k
+        if pa == pb:
+            assert octets != word, k
+            told_apart += 1
+    assert told_apart >= 8
 
 
 def test_sorting_follows_haskells_pairwise_order() -> None:

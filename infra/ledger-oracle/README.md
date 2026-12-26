@@ -1667,7 +1667,11 @@ Design:
 - **The inputs** are 400 seeded cases (`generate_case`): IPv4 addresses in
   `192.0.2.0/24`, IPv6 in `2001:db8::/32`, Unix socket names, edge ports
   and salts, and second connection ids that share the remote address, the
-  local one, everything or nothing.
+  local one, everything or nothing. Then 20 loopback cases
+  (`loopback_cases`): IPv4 pairs in `127.0.0.0/8` that vary the second,
+  third and fourth octets, chosen so that the `HostAddress` word and the
+  octets order them oppositely. Only these tell Haskell's word order from
+  octet order, since in `192.0.2.0/24` only the last octet varies.
 
 ```bash
 # from the repository root; reuses the cached deps image
