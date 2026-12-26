@@ -3454,7 +3454,8 @@ store (a LedgerDB snapshot taken mid-epoch) streams its balance and `fvAddrsRew`
 fresh `rupd` group (`dec_pulser_into_store`); `ledger_state_groups` keeps that group
 alive while a version refers to it. The accumulated answer (`RewardAccum`) is
 persistent and chunked, so a pulse appends its chunk without copying the earlier ones;
-like Haskell's `Map`, it is in RAM, and so is a `Complete` update's `rs`.
+like Haskell's `Map`, it is in RAM, and so is a `Complete` update's `rs` (moving them to
+the store is VNODE-699's, with the reward-balance apply; memory, not a verdict).
 Measured (`tests/benchmark/test_bench_rupd_pulser.py`, `tracemalloc`: Python heap
 retained while the decoded value is held, and its peak; SQLite's page cache is bounded
 by the store's `cache_size` and not counted):

@@ -481,6 +481,11 @@ class RewardAccum(Mapping[Credential, Reward]):
     pulse: it appends one chunk and leaves this map (an older LedgerDB version's) as it
     was. Keys that would break the order (only a hand-made answer has them) are merged
     into one new chunk with ``Map.insert``'s replacement, the slow but exact path.
+
+    Held in RAM, as Haskell's ``Map`` is: by the end of the epoch it holds every
+    rewarded delegator (and a ``Complete`` update's ``rs`` the same again). Keeping it
+    in the store is a memory item, not a verdict: owner VNODE-699 (M7.4.23, S4b store
+    card), with the reward-balance apply that reads it.
     """
 
     __slots__ = ("_chunks", "_last", "_n")
