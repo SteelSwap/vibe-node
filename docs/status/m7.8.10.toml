@@ -1,0 +1,26 @@
+module = "m7.8.10"
+vnode = "VNODE-531"
+pr = 289
+state = "merged"
+closes = ["N2C-SUBMIT-CODEC", "BHFC-M1", "N2C-08", "LTX-13", "SER-6", "MEMP-7", "N2C-09"]
+summary = "LocalTxSubmission server, live on N2C mini-protocol 6. Part a ported ouroboros-network's localTxSubmissionServerPeer under runPeer (a codec failure, a GenTx that does not decode included, is DecoderFailure: no reply, the mux closes the connection), consensus's localTxSubmissionServer (TraceReceivedTx, then addLocalTxs on a registry thread, so the reply waits for a blocking add while the event loop runs), cTxSubmissionCodec and the hard fork N2C ApplyTxErr codec (encodeEitherMismatch over the NS, every version branch). Part b wires it: inbound_server.run_local_tx_submission_server is aTxSubmissionServer over the node's mempool with node_ledger.node_codec_local_tx_submission (the production GenTx codec, never the envelope decoder), registered on protocol 6 when the listener has a mempool. The pre-M7 network/local_txsubmission*.py (a flat [0, era, bytes] codec) and node_ledger.submit_local_tx with its CBOR text reasons are deleted. While the mempool fails closed (until M7.8.9) a refused tx gets no reply (MempoolFailClosedNoReply ends the run), so no vibe-only reject bytes exist. Verified against Haskell: the ApplyTxErr_WrongEra goldens decode and re-encode byte for byte; all 275 ledger-oracle rejections and the live node's two MsgRejectTx round-trip; through the wired run the live node's 8101 for control_valid and 82 02 plus the ApplyTxErr_WrongEraShelley golden for a golden rejection; over the running listener's socket wrong heads close at once, the legacy flat frame is a codec failure, and none of the 12 frames a live 11.2.4 node received gets a reply (its recorded answer for the nine short signatures); the nine short-signature frames never get a reply from the node's codec even over a mempool that admits everything. The tx differential's n2c sink runs the wired server in process. Open in other modules: the GenTx payload (m7.1.13), the era ApplyTxError payloads (m7.4.21), the Cardano LedgerSupportsMempool that ends the fail-closed rule (m7.8.9). Pending on the devnet: the cardano-cli transaction submit differential (M7.8.17), the short-signature probe n2c_submit.py against the vibe socket, full-mempool blocking and the MempoolTxTooSlow soft timeout against a live node, and the live protocol-6 bad-prefix differential (VNODE-729)."
+
+[[evidence]]
+label = "part a: the server and the ApplyTxErr codec against the vendored goldens, 275 oracle rejections, the live node's answers, prop_channel and the 60 Haskell mempool scripts"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/node_to_client/test_local_tx_submission_server.py"
+
+[[evidence]]
+label = "part b: the wired run (accept, golden reject, fail-closed no reply, full-mempool blocking, indefinite arrays, the short-signature guard)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/n2c/test_local_tx_submission_wiring.py"
+
+[[evidence]]
+label = "part b: protocol 6 over the running N2C listener's socket (wrong heads, the legacy flat frame, the 12 frozen frames, restart after MsgDone)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py"
+
+[[evidence]]
+label = "the 12 MsgSubmitTx frames a live 11.2.4 node received and its answers (the node codec's split is a strict xfail until m7.1.13)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_ledger_n2c_submit_vectors.py"
+
+[[evidence]]
+label = "every frame the server writes is a localTxSubmissionMessage (CDDL sidecar)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/cddl/test_encode_network.py"

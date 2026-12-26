@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import enum
 import ipaddress
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable
 from dataclasses import dataclass
 from typing import Protocol as TypingProtocol
 from typing import Union
@@ -50,6 +50,18 @@ from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.binary.reader import CborReader
 from vibe.cardano.network.mux.api import LONG_WAIT, WAIT_FOREVER
 from vibe.core.protocols.agency import Agency, Message, Protocol, ProtocolError
+from vibe.core.protocols.cbor_framing import CborHead
+from vibe.core.protocols.cbor_prefix import (
+    decode_list_len,
+    decode_list_len_or_indef,
+    decode_sequence_len_indef,
+    decode_sequence_len_n,
+    decode_word,
+    decode_word8,
+    decode_word16,
+    decode_word32,
+    fail,
+)
 from vibe.core.protocols.codec import CodecError
 
 __all__ = [
@@ -83,6 +95,7 @@ __all__ = [
     "encode_share_peers",
     "encode_share_request",
     "is_ip_literal",
+    "peer_sharing_prefix_check",
 ]
 
 PEER_SHARING_PROTOCOL_ID: int = 10
@@ -423,8 +436,10 @@ def decode_message(cbor_bytes: bytes, state: PeerSharingState | None = None) -> 
     ``state`` is the state the message is received in (Haskell's ``stok``);
     ``None`` reads it in the state of the agent that sends its key. The
     declared list lengths are ignored, as in Haskell. The input must be
-    exactly one message: leftover bytes raise, where Haskell would read them
-    as the start of the next message (see the gap entry).
+    exactly one message: leftover bytes raise. On the wire the driver frames
+    peer sharing by decoder (:attr:`PeerSharingCodec.frames_by_decoder`), so
+    it hands this function exactly the bytes Haskell's decoder reads, and
+    keeps the rest as the start of the next message.
 
     Raises:
         ValueError: on every failure Haskell's decoder reports, and on leftover input.
@@ -449,12 +464,91 @@ def decode_client_message(cbor_bytes: bytes) -> ClientMessage:
     return decode_message(cbor_bytes, PeerSharingState.StIdle)  # type: ignore[return-value]
 
 
+def _address_decode(head: CborHead) -> Generator[None, CborHead]:
+    """``decodeRemoteAddress`` (PeerSelection/PeerSharing/Codec.hs:49-65) head by head.
+
+    ``_ <- decodeListLen`` (the length is not checked), ``tok <- decodeWord``;
+    0: ``decodeWord32`` and the port (``decodePortNumber = decodeWord16``,
+    :18-19); 1: four ``decodeWord32`` and the port; else ``fail``.
+    """
+    decode_list_len(head)
+    tok = decode_word((yield))
+    if tok == _ADDR_IPV4:
+        decode_word32((yield))
+        decode_word16((yield))
+        return
+    if tok == _ADDR_IPV6:
+        for _ in range(4):
+            decode_word32((yield))
+        decode_word16((yield))
+        return
+    fail(f"Serialise.decode.SockAddr unexpected tok {tok}")
+
+
+def _peer_sharing_decode(state: PeerSharingState) -> Generator[None, CborHead]:
+    """``decodeMsg stok`` of ``codecPeerSharing`` as a prefix check.
+
+    Haskell: ouroboros-network f4bf3dd0,
+    ``ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/PeerSharing/Codec.hs:58-93``:
+    ``_ <- decodeListLen``, ``key <- decodeWord``, then ``case (stok, key)``:
+    ``(SingIdle, 0)`` reads the amount with ``CBOR.decode`` at ``Word8``
+    (``decodeWord8``; ``PeerSharingAmount`` derives ``Serialise`` via ``Word8``,
+    Type.hs:29-31); ``(SingBusy, 1)`` reads ``decodeListWith decodeAddress``
+    (``decodeListLenOrIndef``, then ``decodeSequenceLenIndef`` or
+    ``decodeSequenceLenN``, :88-93); ``(SingIdle, 2)`` is ``MsgDone``; any
+    other key ``fail``s.
+
+    No declared length is checked, so this check, not the CBOR item, decides
+    where the message ends: it returns exactly where Haskell's decoder returns.
+    """
+    decode_list_len((yield))
+    key = decode_word((yield))
+    if state is PeerSharingState.StIdle and key == _MSG_SHARE_REQUEST:
+        decode_word8((yield))
+        return
+    if state is PeerSharingState.StBusy and key == _MSG_SHARE_PEERS:
+        n = decode_list_len_or_indef((yield))
+        if n is None:
+            yield from decode_sequence_len_indef((yield), _address_decode)
+        else:
+            yield from decode_sequence_len_n(n, _address_decode)
+        return
+    if state is PeerSharingState.StIdle and key == _MSG_DONE:
+        return
+    fail(f"codecPeerSharing.{state.name}: unexpected key: {key}")
+
+
+def peer_sharing_prefix_check(token: object) -> Generator[None, CborHead] | None:
+    """The prefix check for a peer-sharing message awaited in ``token`` (the state).
+
+    ``None`` for ``StDone``, which is never awaited (``notActiveState``,
+    Codec.hs:77), and for anything that is not a peer-sharing state.
+    """
+    if not isinstance(token, PeerSharingState) or token is PeerSharingState.StDone:
+        return None
+    return _peer_sharing_decode(token)
+
+
 class PeerSharingCodec:
     """``codecPeerSharing encodeRemoteAddress decodeRemoteAddress`` for ``ProtocolRunner``.
 
     The runner's ``decode`` is given no state, so this decodes in the
     sender's state and the runner checks the agency.
+
+    ``frames_by_decoder``: the decoder ignores the declared lengths, so the
+    driver ends each message where :meth:`prefix_check` ends, as Haskell's
+    driver ends it where ``decodeMsg`` returns (``mkCodecCborLazyBS`` with
+    ``runDecoderWithLimit``, ouroboros-network
+    ``framework/lib/Ouroboros/Network/Driver/Limits.hs:325-328``), and the
+    bytes after it start the next message.
     """
+
+    frames_by_decoder = True
+
+    @staticmethod
+    def prefix_check(token: object) -> Generator[None, CborHead] | None:
+        """:func:`peer_sharing_prefix_check`."""
+        return peer_sharing_prefix_check(token)
 
     def encode(self, message: Message[PeerSharingState]) -> bytes:
         try:
@@ -487,8 +581,8 @@ def _require_active(state: PeerSharingState) -> None:
 class PeerSharingByteLimits:
     """``byteLimitsPeerSharing`` (Codec.hs:132-142): 5752 bytes in both active states.
 
-    Satisfies ``vibe.cardano.network.mux.api.ProtocolSizeLimits``; the driver
-    (m7.7.3) enforces it.
+    Satisfies ``vibe.cardano.network.mux.api.ProtocolSizeLimits``; the
+    runners pass it to the driver, which enforces it.
     """
 
     def size_limit_for_state(self, state: PeerSharingState) -> int:

@@ -33,13 +33,20 @@ order and once, as soon as the head's bytes have arrived (before a string's
 payload), and that raises :class:`CborFramingError` on the first head the
 Haskell decoder would reject. :mod:`vibe.core.protocols.cbor_prefix` has the
 token decoders it is written with.
+
+Item framing assumes the decoder ends where the item ends. That holds for every
+codec that checks its declared lengths. ``codecPeerSharing`` does not
+(``_ <- decodeListLen``), so its messages end where the decoder stops, which can
+be before or after the end of the item. :class:`CborHeadStream` frames those:
+it walks heads with no item structure and ends the message at the check's last
+head.
 """
 
 from __future__ import annotations
 
 from collections.abc import Generator
 
-__all__ = ["CborFramingError", "CborHead", "CborItemScanner", "PrefixCheck"]
+__all__ = ["CborFramingError", "CborHead", "CborHeadStream", "CborItemScanner", "PrefixCheck"]
 
 #: One item head as the scanner sends it to a check: ``(major type,
 #: additional information, argument)``. The argument is ``-1`` for an
@@ -247,5 +254,108 @@ class CborItemScanner:
             else:
                 self._pos = pos
                 return pos
+        self._pos = pos
+        return None
+
+
+class CborHeadStream:
+    """Ends a message where its decoder stops: ``cborg``'s view of the input.
+
+    The input is a stream of tokens with no item structure. Each head is parsed
+    (RFC 8949 section 3) and sent to ``check`` once, as soon as its bytes have
+    arrived. When ``check`` returns, the message ends just past that head, or
+    past its payload if it is a definite byte or text string. While ``check``
+    still runs, a string payload is skipped before the next head is read. An
+    indefinite-length head and a break go to ``check`` like any other head, and
+    the check decides what they mean.
+
+    Haskell counterpart: ``runDecoderWithLimit``
+    (vendor/ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/Driver/Limits.hs:281-331)
+    over a decoder built by typed-protocols' ``mkCodecCborLazyBS``: ``None`` is
+    ``DecodePartial``, an offset is ``DecodeDone x trailing`` (the bytes after
+    it are the trailing input, Limits.hs:325-328), and an exception is
+    ``DecodeFail``. A decoder that ignores declared lengths
+    (``codecPeerSharing.decodeMsg``,
+    ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/PeerSharing/Codec.hs:62-70)
+    ends a message wherever its last token is.
+
+    Reserved additional information (28-30) and an indefinite length on major
+    types 0, 1 and 6 are not well-formed tokens; ``cborg``'s token reader fails
+    on them, so they raise :class:`CborFramingError` before ``check`` sees them.
+
+    Args:
+        start: Offset of the message's first byte in the buffers passed to
+            :meth:`scan`.
+        check: The message's decoder as a :data:`PrefixCheck`. Required: a
+            token stream with no decoder has no end. It is primed here.
+    """
+
+    __slots__ = ("_pos", "_check", "_end")
+
+    def __init__(self, start: int, check: PrefixCheck) -> None:
+        if check is None:
+            raise TypeError(
+                "CborHeadStream needs a check: the decoder decides where a message ends"
+            )
+        self._pos = start
+        self._end: int | None = None
+        self._check: PrefixCheck | None = check
+        try:
+            next(check)
+        except StopIteration:
+            # A decoder that reads no token ends at once.
+            self._check = None
+            self._end = start
+
+    def scan(self, buf: bytes | bytearray | memoryview) -> int | None:
+        """Continue scanning ``buf``; return the end offset of the message or ``None``.
+
+        ``buf`` must start with the same bytes as the previous call's buffer
+        (it may only have grown at the end).
+
+        Raises:
+            CborFramingError: A token is not well-formed, or ``check`` rejected
+                a head (:class:`~vibe.core.protocols.cbor_prefix.PrefixDecodeFailure`).
+        """
+        n = len(buf)
+        if self._end is not None:
+            return self._end if self._end <= n else None
+        check = self._check
+        assert check is not None
+        pos = self._pos
+        while pos < n:
+            ib = buf[pos]
+            major = ib >> 5
+            ai = ib & 0x1F
+            if ai < 24:
+                arg = ai
+                hl = 1
+            elif ai < 28:
+                k = 1 << (ai - 24)
+                if pos + 1 + k > n:
+                    break
+                arg = int.from_bytes(buf[pos + 1 : pos + 1 + k], "big")
+                hl = 1 + k
+            elif ai == 31:
+                if major in (0, 1, 6):
+                    raise CborFramingError(
+                        f"indefinite length on major type {major} at offset {pos}"
+                    )
+                arg = -1
+                hl = 1
+            else:
+                raise CborFramingError(f"reserved additional information {ai} at offset {pos}")
+            # A definite string's payload follows its head.
+            nxt = pos + hl + (arg if (major == 2 or major == 3) and arg > 0 else 0)
+            try:
+                check.send((major, ai, arg))
+            except StopIteration:
+                self._check = None
+                self._end = nxt
+                self._pos = nxt
+                return nxt if nxt <= n else None
+            # The head is sent once: the next call resumes past it (and past
+            # its payload, which a later call waits for if it is incomplete).
+            pos = nxt
         self._pos = pos
         return None

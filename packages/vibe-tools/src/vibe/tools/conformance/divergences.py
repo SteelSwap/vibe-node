@@ -95,6 +95,7 @@ RAISES: Mapping[str, str] = {
     "CodecError": "vibe.core.protocols.codec.CodecError",
     "NameError": "builtins.NameError",
     "UnsupportedEra": "vibe.cardano.consensus.hardfork.cardano.eras.UnsupportedEra",
+    "MempoolFailClosedNoReply": "vibe.cardano.mempool.node_ledger.MempoolFailClosedNoReply",
     "Failed": "_pytest.outcomes.Failed",
 }
 """The closed vocabulary of ``raises`` names and the classes they stand for.
@@ -109,6 +110,8 @@ RAISES: Mapping[str, str] = {
 * ``NameError``: a bug in vibe code, named by the entry's note.
 * ``UnsupportedEra``: a strict codec met the Dijkstra era (index 7), which the
   11.2.4 repair target stops on (upgrade track).
+* ``MempoolFailClosedNoReply``: the node's LocalTxSubmission run ended with no
+  reply because the fail-closed mempool refused the tx (until M7.8.9).
 * ``Failed``: ``pytest.fail``; needs ``match``.
 
 Broad classes (``Exception``, ``ValueError``, ``KeyError``...) are left out on

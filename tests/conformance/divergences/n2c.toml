@@ -17,18 +17,21 @@
 # with "Failed" (pytest.fail).
 # A test_id may appear in only one file. See docs/reference/testing.md.
 
+# Local chain-sync (m7.8.14b): the M7 server answers the captured 11.2.4
+# sessions byte for byte, but the node still registers the pre-M7 one.
+
+[[divergence]]
+test_id = "tests/conformance/network/test_local_chain_sync_session_differential.py::test_the_pre_m7_local_chain_sync_roll_forward_is_not_haskells"
+finding = "N2C-13"
+owner_branch = "m7.8.14c-local-chainsync-cutover"
+raises = ["AssertionError"]
+note = "N2C-13 on the live path until m7.8.14c: the pre-M7 local_chainsync.encode_n2c_roll_forward writes the block as a plain byte string, where 11.2.4 writes #6.24 of the stored bytes (SerialiseNodeToClient.hs:351-356, Block.hs:495-499); m7.8.14c deletes the test with the module"
+
 # Raw N2C MsgSubmitTx run (m7.0.10b): a live cardano-node 11.2.4 closed the
 # connection on every 63-byte-signature GenTx and accepted/rejected the
 # controls (tests/conformance/vectors/ledger/n2c_submit.jsonl).
 
-[[divergence]]
-test_id = "tests/conformance/test_ledger_n2c_submit_vectors.py::test_vibe_n2c_codec_reads_the_frames_like_haskell"
-finding = "N2C-SUBMIT-CODEC"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["CodecError"]
-note = "vibe's MsgSubmitTx codec expects a flat [0, era, bytes] and rejects Haskell's [0, [era_index, #6.24(tx)]] (LocalTxSubmission/Codec.hs:112-115, AcrossEras.hs:128-138, Shelley/Ledger/Mempool.hs:280-290); once the frame decodes, a GenTx that does not decode (1.13 gentx-codecs) must still be a codec error, never MsgRejectTx"
-
-# --- m7.0.4 golden corpus (VNODE-447): ApplyTxErr (m7.8.10), LedgerConfig (m7.8.12) and the Dijkstra cases (upgrade track). The SlotNo entries were deleted by m7.8.11a, and the Shelley-era LocalStateQuery results pass since m7.8.13a.
+# --- m7.0.4 golden corpus (VNODE-447): ApplyTxErr (era payloads, m7.4.21), LedgerConfig (M7.4.27, m7.8.13) and the Dijkstra cases (upgrade track). The SlotNo entries were deleted by m7.8.11a, and the Shelley-era LocalStateQuery results pass since m7.8.13a.
 # Each entry is one vendored golden file (case id in brackets); see
 # docs/development/test-matrix.md for the per-kind table. The owner deletes the
 # entries its PR turns into XPASS.
@@ -36,28 +39,28 @@ note = "vibe's MsgSubmitTx codec expects a flat [0, era, bytes] and rejects Hask
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Allegra]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
+owner_branch = "m7.4.21-conway-ledger-mempool"
 raises = ["NotImplementedError"]
 note = "cardano/n2c/ApplyTxErr allegra: the m7.8.10a HFC ApplyTxErr codec reads the [[2, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Alonzo]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
+owner_branch = "m7.4.21-conway-ledger-mempool"
 raises = ["NotImplementedError"]
 note = "cardano/n2c/ApplyTxErr alonzo: the m7.8.10a HFC ApplyTxErr codec reads the [[4, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Babbage]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
+owner_branch = "m7.4.21-conway-ledger-mempool"
 raises = ["NotImplementedError"]
 note = "cardano/n2c/ApplyTxErr babbage: the m7.8.10a HFC ApplyTxErr codec reads the [[5, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Conway]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
+owner_branch = "m7.4.21-conway-ledger-mempool"
 raises = ["NotImplementedError"]
 note = "cardano/n2c/ApplyTxErr conway: the m7.8.10a HFC ApplyTxErr codec reads the [[6, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
 
@@ -71,23 +74,23 @@ note = "cardano/n2c/ApplyTxErr Dijkstra: the m7.8.10a HFC ApplyTxErr codec raise
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Mary]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
+owner_branch = "m7.4.21-conway-ledger-mempool"
 raises = ["NotImplementedError"]
 note = "cardano/n2c/ApplyTxErr mary: the m7.8.10a HFC ApplyTxErr codec reads the [[3, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Shelley]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
+owner_branch = "m7.4.21-conway-ledger-mempool"
 raises = ["NotImplementedError"]
 note = "cardano/n2c/ApplyTxErr shelley: the m7.8.10a HFC ApplyTxErr codec reads the [[1, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/LedgerConfig]"
 finding = "N2C-07"
-owner_branch = "m7.8.12-lsq-server-forker"
+owner_branch = "m7.4.27-byron-ledger-pbft"
 raises = ["MissingCodecError"]
-note = "cardano/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result). Held off by m7.8.12b: the Byron PerEraLedgerConfig encoder is DEFER-LOW (M7.4.27), so answer_query raises UnsupportedQuery for DebugLedgerConfig and the connection closes (gap entry: LocalStateQuery fails closed)"
+note = "cardano/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result); the Cardano result needs Byron's PerEraLedgerConfig encoder, DEFER-LOW (M7.4.27). answer_query raises UnsupportedQuery for DebugLedgerConfig until M7.4.27 (DEFER-LOW), and the connection closes (gap entry: LocalStateQuery fails closed)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Dijkstra_GetAllLedgerPeerSnapshot]"
@@ -225,25 +228,25 @@ note = "cardano/n2c/Result Dijkstra: the m7.8.12a hard fork result decoder raise
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/ApplyTxErr]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
+owner_branch = "m7.4.21-conway-ledger-mempool"
 raises = ["MissingCodecError"]
-note = "shelley/n2c/ApplyTxErr shelley: no vibe HFC ApplyTxErr codec (LocalTxSubmission MsgRejectTx payload; WrongEra via the HFC)"
+note = "shelley/n2c/ApplyTxErr shelley: no golden adapter for the bare Shelley block's ApplyTxErr; its codec is toEraCBOR of the same era ApplyTxError payload the hard fork codec carries (Shelley/Node/Serialisation.hs:398-401), a stub until m7.4.21 (the m7.8.10a HFC envelope is done)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/LedgerConfig]"
 finding = "N2C-07"
-owner_branch = "m7.8.12-lsq-server-forker"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "shelley/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result). Held off by m7.8.12b, which answers DebugLedgerConfig with UnsupportedQuery: the Cardano result also needs the Byron encoder (DEFER-LOW, M7.4.27)"
+note = "shelley/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result); the Shelley block's LedgerConfig N2C codec is a Shelley result codec (m7.8.13). answer_query answers DebugLedgerConfig with UnsupportedQuery: the Cardano result also needs the Byron encoder (DEFER-LOW, M7.4.27)"
 
 # --- m7.8.17a (N2C-16): cardano-cli 11.7.0.0 against a live 11.2.4 node
 # (tests/conformance/vectors/network/n2c_cli.jsonl, captured through a recording
 # proxy by infra/ledger-oracle/scripts/n2c_cli_capture.py). Tests 7-8 decode and
 # re-encode every message cardano-cli and the node exchanged; test 9 replays each
 # LocalStateQuery connection into the m7.8.12b server over the capture's own
-# snapshot. A connection id is "<command>/<connection index>"; connection 0 of
-# every query is the same era probe (GetCurrentEra, GetGenesisConfig), tested once
-# under query-tip/0. The owner deletes the entries its PR turns into XPASS.
+# snapshot and through the running listener (m7.8.12c). A connection id is
+# "<command>/<connection index>"; connection 0 of every query is the same era
+# probe (GetCurrentEra, GetGenesisConfig), tested once under query-tip/0. The owner deletes the entries its PR turns into XPASS.
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_version_query_connection_closes_like_haskell"
@@ -283,16 +286,16 @@ note = "query-utxo-whole/1: the Conway era's query result (decodeShelleyResult, 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-utxo-address/1]"
 finding = "N2C-16"
-owner_branch = "m7.1.4b-core-types-swap"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["NotImplementedError"]
-note = "query-utxo-address/1: the GetUTxOByAddress (2, 6) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub"
+note = "query-utxo-address/1: cardano-cli's GetUTxOByAddress (2, 6) query: its argument decodes since m7.1.4b; the Conway era's GetUTxOByAddress result (encodeShelleyResult/decodeShelleyResult, Shelley/Ledger/Query.hs:891-981) has no vibe codec yet"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-utxo-txin/1]"
 finding = "N2C-16"
-owner_branch = "m7.1.4b-core-types-swap"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["NotImplementedError"]
-note = "query-utxo-txin/1: the GetUTxOByTxIn (2, 15) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub"
+note = "query-utxo-txin/1: cardano-cli's GetUTxOByTxIn (2, 15) query: its argument decodes since m7.1.4b; the Conway era's GetUTxOByTxIn result (encodeShelleyResult/decodeShelleyResult, Shelley/Ledger/Query.hs:891-981) has no vibe codec yet"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-stake-pools/1]"
@@ -374,23 +377,23 @@ note = "query-constitution/1: the Conway era's query result (decodeShelleyResult
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-drep-state-all/1]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["NotImplementedError"]
-note = "query-drep-state-all/1: cardano-cli's GetDRepState (2, 25) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-drep-state-all/1: cardano-cli's GetDRepState (2, 25) query: its argument decodes since m7.8.6c; the Conway era's GetDRepState result (encodeShelleyResult/decodeShelleyResult, Shelley/Ledger/Query.hs:891-981) has no vibe codec yet"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-drep-state-all/2]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["NotImplementedError"]
-note = "query-drep-state-all/2: cardano-cli's GetDRepStakeDistr (2, 26) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-drep-state-all/2: cardano-cli's GetDRepStakeDistr (2, 26) query: its argument decodes since m7.8.6c; the Conway era's GetDRepStakeDistr result (encodeShelleyResult/decodeShelleyResult, Shelley/Ledger/Query.hs:891-981) has no vibe codec yet"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-committee-state/1]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["NotImplementedError"]
-note = "query-committee-state/1: cardano-cli's GetCommitteeMembersState (4, 27) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-committee-state/1: cardano-cli's GetCommitteeMembersState (4, 27) query: its argument decodes since m7.8.6c; the Conway era's GetCommitteeMembersState result (encodeShelleyResult/decodeShelleyResult, Shelley/Ledger/Query.hs:891-981) has no vibe codec yet"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-treasury/1]"
@@ -402,9 +405,9 @@ note = "query-treasury/1: the Conway era's query result (decodeShelleyResult, Sh
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-proposals-all/1]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["NotImplementedError"]
-note = "query-proposals-all/1: cardano-cli's GetProposals (2, 31) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-proposals-all/1: cardano-cli's GetProposals (2, 31) query: its argument decodes since m7.8.6c; the Conway era's GetProposals result (encodeShelleyResult/decodeShelleyResult, Shelley/Ledger/Query.hs:891-981) has no vibe codec yet"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-ratify-state/1]"
@@ -437,7 +440,7 @@ note = "query-kes-period-info/1: the Conway era's query result (decodeShelleyRes
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[submit-double-spend/0]"
 finding = "N2C-16"
-owner_branch = "m7.8.10-local-txsubmission"
+owner_branch = "m7.4.21-conway-ledger-mempool"
 raises = ["NotImplementedError"]
 note = "submit-double-spend/0: MsgRejectTx's reason is [[6, ApplyTxError]] (encodeEitherMismatch Right, Serialisation/Common.hs:540-550); the Conway ApplyTxError payload (one ConwayMempoolFailure) is the LTX-13 stub until m7.4.21"
 
@@ -465,16 +468,16 @@ note = "query-utxo-whole/1: the server fails closed (UnsupportedQuery) on GetUTx
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-utxo-address/1]"
 finding = "N2C-16"
-owner_branch = "m7.1.4b-core-types-swap"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["AssertionError"]
-note = "query-utxo-address/1: the GetUTxOByAddress (2, 6) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub; the server then needs m7.8.13's UTxO answers and the snapshot's tables"
+note = "query-utxo-address/1: the argument decodes since m7.1.4b; the server then fails closed (UnsupportedQuery) on GetUTxOByAddress, a Conway era query m7.8.13 answers (it also needs the snapshot's UTxO tables in the test's LedgerDB)"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-utxo-txin/1]"
 finding = "N2C-16"
-owner_branch = "m7.1.4b-core-types-swap"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["AssertionError"]
-note = "query-utxo-txin/1: the GetUTxOByTxIn (2, 15) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub; the server then needs m7.8.13's UTxO answers and the snapshot's tables"
+note = "query-utxo-txin/1: the argument decodes since m7.1.4b; the server then fails closed (UnsupportedQuery) on GetUTxOByTxIn, a Conway era query m7.8.13 answers (it also needs the snapshot's UTxO tables in the test's LedgerDB)"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-stake-pools/1]"
@@ -563,23 +566,23 @@ note = "query-constitution/1: the server fails closed (UnsupportedQuery) on GetC
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-drep-state-all/1]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["AssertionError"]
-note = "query-drep-state-all/1: cardano-cli's GetDRepState (2, 25) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-drep-state-all/1: the argument decodes since m7.8.6c; the server then fails closed (UnsupportedQuery) on GetDRepState, a Conway era query m7.8.13 answers"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-drep-state-all/2]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["AssertionError"]
-note = "query-drep-state-all/2: cardano-cli's GetDRepStakeDistr (2, 26) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-drep-state-all/2: the argument decodes since m7.8.6c; the server then fails closed (UnsupportedQuery) on GetDRepStakeDistr, a Conway era query m7.8.13 answers"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-committee-state/1]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["AssertionError"]
-note = "query-committee-state/1: cardano-cli's GetCommitteeMembersState (4, 27) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-committee-state/1: the argument decodes since m7.8.6c; the server then fails closed (UnsupportedQuery) on GetCommitteeMembersState, a Conway era query m7.8.13 answers"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-treasury/1]"
@@ -591,9 +594,9 @@ note = "query-treasury/1: the server fails closed (UnsupportedQuery) on GetAccou
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-proposals-all/1]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["AssertionError"]
-note = "query-proposals-all/1: cardano-cli's GetProposals (2, 31) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-proposals-all/1: the argument decodes since m7.8.6c; the server then fails closed (UnsupportedQuery) on GetProposals, a Conway era query m7.8.13 answers"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-ratify-state/1]"
@@ -630,391 +633,282 @@ owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["AssertionError"]
 note = "query-kes-period-info/1: the server fails closed (UnsupportedQuery) on GetGenesisConfig, a Conway era query m7.8.13 answers"
 
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_running_listener_query_tip"
-finding = "N2C-16"
-owner_branch = "m7.8.12-lsq-server-forker"
-raises = ["AssertionError"]
-note = "run_n2c_server still serves the pre-M7 LocalStateQuery body: it fails on cardano-cli's first message, MsgAcquire VolatileTip [8] ('Unknown local state-query message ID: 8'), and closes the connection with no reply; the wiring of the m7.8.12b server into the listener (VNODE-546) fixes that, and the session's GetGenesisConfig needs m7.8.13's era results"
-
 # m7.0.9 tx differential, N2C sink (VNODE-552): vibe's LocalTxSubmission server
 # against a live 11.2.4 node's answers (accept, MsgRejectTx bytes, or a closed
 # connection for an undecodable GenTx) (tests/conformance/differential/tx/).
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-sig_63]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation sig_63: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-sig_65]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation sig_65: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-vkey_31]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation vkey_31: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-vkey_33]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation vkey_33: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-dup_key_body]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation dup_key_body: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-dup_key_wits]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation dup_key_wits: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-trailing_byte]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation trailing_byte: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-empty_certs_tagged]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation empty_certs_tagged: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-empty_certs_untagged]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation empty_certs_untagged: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-empty_vkey_wits_tagged]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation empty_vkey_wits_tagged: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+# Since m7.8.10b the sink runs the node's wired server in process; each entry is
+# owned by its kind's first blocker by Haskell verdict: undecodable m7.1.13,
+# accepted m7.8.9, ledger_reject m7.4.21 (m7.8.9 is needed there too).
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-untagged_inputs]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation untagged_inputs: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation untagged_inputs: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-indef_tx]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation indef_tx: Haskell 12 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation indef_tx: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply (the fail-closed mempool, no reply) until m7.8.9; Haskell accepts (MsgAcceptTx) on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-indef_body]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation indef_body: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation indef_body: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-indef_inputs]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation indef_inputs: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation indef_inputs: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-indef_wits]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation indef_wits: Haskell 12 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation indef_wits: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply (the fail-closed mempool, no reply) until m7.8.9; Haskell accepts (MsgAcceptTx) on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-nonminimal_fee]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation nonminimal_fee: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation nonminimal_fee: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-nonminimal_wits_key]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation nonminimal_wits_key: Haskell 12 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation nonminimal_wits_key: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply (the fail-closed mempool, no reply) until m7.8.9; Haskell accepts (MsgAcceptTx) on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-nonminimal_wits_len]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation nonminimal_wits_len: Haskell 12 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-is_valid_int]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation is_valid_int: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation nonminimal_wits_len: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply (the fail-closed mempool, no reply) until m7.8.9; Haskell accepts (MsgAcceptTx) on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-is_valid_false]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation is_valid_false: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation is_valid_false: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-tx_3_elements]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation tx_3_elements: Haskell 12 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-tx_5_elements]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation tx_5_elements: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation tx_3_elements: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply (the fail-closed mempool, no reply) until m7.8.9; Haskell accepts (MsgAcceptTx) on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-pool_metadata_hash_31]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation pool_metadata_hash_31: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation pool_metadata_hash_31: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-pool_metadata_hash_32]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation pool_metadata_hash_32: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-fee_negative]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation fee_negative: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation pool_metadata_hash_32: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-network_id_wrong]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation network_id_wrong: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation network_id_wrong: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-output_network_wrong]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation output_network_wrong: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-dup_input]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation dup_input: Haskell 12 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation output_network_wrong: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-missing_input]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation missing_input: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation missing_input: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-ttl_at_slot]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation ttl_at_slot: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation ttl_at_slot: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-ttl_after_slot]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation ttl_after_slot: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation ttl_after_slot: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-start_at_slot]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation start_at_slot: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation start_at_slot: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-start_after_slot]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation start_after_slot: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation start_after_slot: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-oversize_at_limit]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation oversize_at_limit: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation oversize_at_limit: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-oversize_over_limit]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation oversize_over_limit: Haskell 12 ledger_reject at txMeasurePhase1; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation oversize_over_limit: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr at txMeasurePhase1 on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-redeemer_index_oob_map]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation redeemer_index_oob_map: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation redeemer_index_oob_map: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-redeemer_index_oob_list]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "mutation redeemer_index_oob_list: Haskell 12 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "mutation redeemer_index_oob_list: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_fanout]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus fanout transactions: Haskell 3 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus fanout transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply (the fail-closed mempool, no reply) until m7.8.9; Haskell accepts (MsgAcceptTx) on all 3"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_valid]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus valid transactions: Haskell 175 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus valid transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply (the fail-closed mempool, no reply) until m7.8.9; Haskell accepts (MsgAcceptTx) on all 175"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_unknown_input]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus unknown_input transactions: Haskell 30 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus unknown_input transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 30"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_too_big]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus too_big transactions: Haskell 10 ledger_reject at txMeasurePhase1; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus too_big transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr at txMeasurePhase1 on all 10"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_output_too_small]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus output_too_small transactions: Haskell 20 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus output_too_small transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 20"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_wrong_network]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus wrong_network transactions: Haskell 15 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus wrong_network transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 15"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_missing_witness]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus missing_witness transactions: Haskell 25 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus missing_witness transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 25"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_valid_chained]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus valid_chained transactions: Haskell 40 accepted; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus valid_chained transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply (the fail-closed mempool, no reply) until m7.8.9; Haskell accepts (MsgAcceptTx) on all 40"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_bad_signature]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus bad_signature transactions: Haskell 30 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus bad_signature transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 30"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_double_spend]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus double_spend transactions: Haskell 25 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus double_spend transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 25"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_fee_too_small]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus fee_too_small transactions: Haskell 25 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus fee_too_small transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 25"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_expired]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus expired transactions: Haskell 20 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus expired transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 20"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_not_yet_valid]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus not_yet_valid transactions: Haskell 20 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_short_signature]"
-finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus short_signature transactions: Haskell 7 undecodable; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus not_yet_valid transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 20"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_wrong_signer]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus wrong_signer transactions: Haskell 15 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus wrong_signer transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 15"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_value_not_conserved]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus value_not_conserved transactions: Haskell 25 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus value_not_conserved transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 25"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_resubmit]"
 finding = "LTX-13"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus resubmit transactions: Haskell 15 ledger_reject; vibe has no N2C LocalTxSubmission server for the sink to submit to"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
+note = "the m7.0.10 corpus resubmit transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 15"
