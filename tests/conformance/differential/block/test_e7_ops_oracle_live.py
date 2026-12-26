@@ -7,14 +7,19 @@ source; the e7 image is not built yet. Needs Docker and a pinned image whose
 ``version()`` lists the op, so ``oracle``: never in CI. Until e7 is built and
 pinned the tests skip (``--require-oracles`` turns that into a failure).
 
-Every expectation is Haskell's own output, frozen before e7 existed:
+Every expectation was frozen before e7 existed, from Haskell's own output:
 
 * the m7.4.25 transaction chain (``vectors/block/devnet-conway-tx-chain``,
-  forged by a live cardano-node 11.2.4 producer): ``chain.json`` records each
-  transaction's id as ``cardano-cli`` computed it, its block, its index and
-  its ``IsValid`` flag. ``block_txids`` of each block in the chain's
-  ImmutableDB must list exactly those, in order, with the header hash the
-  ImmutableDB's secondary index records;
+  forged by a live cardano-node 11.2.4 producer from transactions
+  ``cardano-cli`` built): ``chain.json`` records each transaction's block,
+  index, ``IsValid`` flag (the producer block's invalid-transaction list) and
+  id. The id is the generator's blake2b-256 of the body bytes as the
+  producer's block carries them (infra/devnet/scripts/tx_block_chain.py
+  ``block_txs``; ``txIdTx``'s definition, cardano-ledger-core
+  Cardano/Ledger/Core.hs:671-675), not a ``cardano-cli`` answer.
+  ``block_txids`` of each block in the chain's ImmutableDB must list exactly
+  those, in order, with the header hash the ImmutableDB's secondary index
+  records;
 * the e5 replay freeze of that chain (``vectors/block/tx-chain-replay``):
   ``apply_block`` with ``ext_digest`` from the slot-95 snapshot must give, after
   every block, the ``ext_ledger_state_sha256`` e5's ``digests`` froze, and

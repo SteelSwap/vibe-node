@@ -1061,8 +1061,10 @@ the control with the local image and skips without one that has
 
 `test_e7_ops_oracle_live.py` (marker `oracle`; m7.0.11c) checks the e7
 source's ops against Haskell output frozen before e7: `block_txids` of every
-tx-chain block against the TxIds and `IsValid` flags the 11.2.4 producer's
-`cardano-cli` recorded in `devnet-conway-tx-chain/chain.json`, and
+tx-chain block against the TxIds and `IsValid` flags of the 11.2.4
+producer's blocks recorded in `devnet-conway-tx-chain/chain.json` (the TxIds
+are the generator's blake2b-256 of the blocks' body bytes, `txIdTx`'s
+definition, not a `cardano-cli` answer), and
 `digests_ext` and `apply_block`'s `ext_digest` against e5's per-block
 `ext_ledger_state_sha256` in `tx-chain-replay` and the db-analyser
 snapshots' `state` files. The e7 image is not built yet, so it skips, naming
