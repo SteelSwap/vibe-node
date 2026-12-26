@@ -71,6 +71,8 @@ module LedgerOracle.Ledger (
   newLedgerEnv,
   ledgerOp,
   ledgerOps,
+  decodeDiskBlock,
+  extErrPath,
 ) where
 
 import qualified Cardano.Crypto.Hash as Hash

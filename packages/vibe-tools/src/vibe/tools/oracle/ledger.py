@@ -8,8 +8,11 @@ implements the ``LedgerOracle`` contract (:mod:`vibe.tools.oracle.types`,
 module m7.0.2): decode (m7.0.8), the ledger-binary primitive decoders and the
 ledger-state endpoints ``load_snapshot``/``tick``/``apply_tx``/``digests``
 (m7.0.10), the encoders ``encode``/``update_cost_models`` (m7.0.10b), and
-the plutus-ledger-api ``plutus.*`` endpoints (m7.5.7) and ``apply_block``
-(m7.0.11a: the LedgerDB forker's ``tickThenApply``/``tickThenReapply``).
+the plutus-ledger-api ``plutus.*`` endpoints (m7.5.7), ``apply_block``
+(m7.0.11a: the LedgerDB forker's ``tickThenApply``/``tickThenReapply``) and the
+ChainDB session ops ``chaindb_*`` (m7.0.11 part b: a real ChainDB's
+``addBlockAsync``, ``getTipPoint``, ``getCurrentChain`` and
+``getIsInvalidBlock``).
 
 The image is pinned by image ID, like the toolbox (:data:`PINNED_IMAGES`,
 ``infra/ledger-oracle/README.md`` "Pinned image"): the client refuses an image
@@ -144,6 +147,11 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060",
         config_digest="sha256:79cf65c86805dacb025671758eaf63b6cdd9d3a86d6fdfe10a66735868b5c60e",
     ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:56c884a4f9039bd6bbd31a7f7c1dddc2b70a1bb34a7a079ebf74378bf1d5b900",
+        config_digest="sha256:c0c024df525f2e2b6467d6a7adae794f6d61079f4293f6c37d54af63f64cc7d9",
+    ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
 m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
@@ -165,7 +173,10 @@ e3 (m7.5.7r plus wave E3's ops: m7.3.8b's ``envelope_checks`` and
 ``decode_snapshot_envelope``, and VNODE-624's ``map_term`` and ``set_term`` primitive
 decoders; ``11.2.4-e4`` and, uncached, ``11.2.4-e4-c``), then e5 (e4 plus m7.0.11a's
 ``apply_block``: the LedgerDB forker's ``tickThenApply``/``tickThenReapply`` of one
-disk-encoded block on a held state; ``11.2.4-e5`` and, uncached, ``11.2.4-e5-c``).
+disk-encoded block on a held state; ``11.2.4-e5`` and, uncached, ``11.2.4-e5-c``),
+then e6 (e5 plus m7.0.11 part b's ChainDB session ops ``chaindb_open``,
+``chaindb_add_block``, ``chaindb_tip``, ``chaindb_reopen``, ``chaindb_blocks`` and
+``chaindb_close``; ``11.2.4-e6`` and, uncached, ``11.2.4-e6-c``).
 Each later build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,
@@ -989,6 +1000,64 @@ class SubprocessLedgerOracle:
             tip_hash=_unhex(a.get("tip_hash")),
             block_no=a.get("block_no"),  # type: ignore[arg-type]
         )
+
+    # -- ChainDB sessions (m7.0.11 part b; the e6 image or later) ----------
+
+    def chaindb_open(self, config: str, from_db: str | None = None) -> dict[str, object]:
+        """Open a ChainDB session: the node's ``openChainDB`` over a fresh directory.
+
+        ``config`` is the node configuration file (its genesis files define the
+        initial ledger); ``from_db`` an existing ChainDB directory whose
+        ``immutable/`` and ``volatile/`` are copied in first, so the answer is
+        Haskell's initial chain selection over what that ChainDB recorded. Both
+        must lie under a directory given in ``mounts``. The answer is
+        ``{session, k, tip_slot, tip_hash, tip_block_no, anchor, chain, invalid,
+        events}`` (infra/ledger-oracle/README.md, "ChainDB session endpoints").
+
+        Haskell: ``openChainDB`` (ouroboros-consensus-diffusion
+        Ouroboros/Consensus/Node.hs:869-883), ``ChainDB.openDB``
+        (Storage/ChainDB/Impl.hs:125-139).
+        """
+        payload: dict[str, object] = {"op": "chaindb_open", "config": os.path.abspath(config)}
+        if from_db is not None:
+            payload["from"] = os.path.abspath(from_db)
+        return self._checked(payload, "session")
+
+    def chaindb_add_block(self, session: int, block_cbor: bytes) -> dict[str, object]:
+        """Give one disk-encoded block to the session's ChainDB and wait for chain selection.
+
+        The answer is ``{given, written, block_slot, block_no, block_hash,
+        in_fragment, valid, block_invalid, events}`` plus the state fields of
+        :meth:`chaindb_tip`; bytes that do not decode are ``{given: false,
+        stage: "decode", err_text}``.
+
+        Haskell: ``addBlockAsync`` then ``blockWrittenToDisk`` and
+        ``blockProcessed`` (Storage/ChainDB/API.hs:180-204, 543-591).
+        """
+        return self._checked(
+            {"op": "chaindb_add_block", "session": session, "block": block_cbor.hex()}, "given"
+        )
+
+    def chaindb_tip(self, session: int) -> dict[str, object]:
+        """The session's tip, current chain fragment and invalid blocks (``getTipPoint``,
+        ``getCurrentChain``, ``getIsInvalidBlock`` of every block given).
+        """
+        return self._checked({"op": "chaindb_tip", "session": session}, "chain", "open")
+
+    def chaindb_reopen(self, session: int) -> dict[str, object]:
+        """``closeDB`` then ``openDB`` on the same directory: a restart's initial chain selection."""
+        return self._checked({"op": "chaindb_reopen", "session": session}, "chain")
+
+    def chaindb_blocks(self, session: int) -> list[dict[str, object]]:
+        """The selected chain from genesis (``streamAll`` of the raw block): ``{slot, hash,
+        block_no, cbor}`` each, ``cbor`` the disk encoding as hex.
+        """
+        a = self._checked({"op": "chaindb_blocks", "session": session}, "blocks")
+        return list(a["blocks"])  # type: ignore[arg-type]
+
+    def chaindb_close(self, session: int) -> None:
+        """``closeDB``, close the session's registry and remove its directory."""
+        self._checked({"op": "chaindb_close", "session": session}, "ok")
 
     def model_traces(self, model: str, seed: int, count: int) -> object:
         """Storage reference-model traces: m7.0.10b adds this endpoint."""

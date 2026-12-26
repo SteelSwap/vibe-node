@@ -997,6 +997,79 @@ flowchart LR
 the control with the local image and skips without one that has
 `apply_block`.
 
+## Chain-selection differential (m7.0.11 part b)
+
+`tests/conformance/differential/chainsel/` asks vibe and Haskell the
+question of chain selection: given these blocks in this order, which chain
+is selected after each one? Haskell's answers come from a real 11.2.4
+ChainDB held open by the ledger oracle ("ChainDB session endpoints" in
+`infra/ledger-oracle/README.md`: `openDB`, `addBlockAsync`, `getTipPoint`,
+`getCurrentChain`, `getIsInvalidBlock`, and a restart), frozen from the
+pinned e6 image by `python -m vibe.tools.oracle.chaindb_vectors` into
+`tests/conformance/vectors/chaindb/`.
+
+```mermaid
+flowchart LR
+    F["fork_chains.py<br/>db-synthesizer: one prefix,<br/>7 pool sets, 7 ChainDBs"] --> X["chaindb_open from=<br/>chaindb_blocks<br/>(recorded tip, blocks)"]
+    X --> B["blocks.bin + chains.json"]
+    B --> S["scenarios<br/>linear, reverse, duplicate, pair,<br/>tie, interleaved, invalid_*"]
+    S --> H["fresh ChainDB session (e6)<br/>chaindb_add_block per block,<br/>chaindb_tip, chaindb_reopen"]
+    H --> O["scenarios.jsonl<br/>+ control"]
+    O --> V["vibe chain sink<br/>(ChainDB tip per block)"]
+```
+
+* **The forks.** `infra/devnet/scripts/fork_chains.py` runs the 11.2.4
+  `db-synthesizer` offline in the devnet-init image over the `conway`
+  profile (k 5): a 300-slot prefix forged by all three pools, then 300 more
+  slots on a copy of that ChainDB for each pool set (all, each pool alone,
+  each pair). Each set leads different slots, so the seven ChainDBs fork at
+  the prefix's end or later, with 20 to 33 blocks. The oracle opens each one
+  (`chaindb_open` with `from`: Haskell's verdict on what db-synthesizer's
+  ChainDB recorded) and streams its chain (`chaindb_blocks`); 55 distinct
+  blocks are frozen once, with their SHA-256 and header hash.
+* **The scenarios** (`vibe.tools.conformance.chainsel_diff.build_scenarios`,
+  380 of them): each fork in order, newest first and twice; one fork then
+  the rest of another (longer, shorter, or forking more than `k` back); two
+  forks cut to the same length after their fork point, in both orders; every
+  block of every fork by slot and in reverse; the better fork with one block
+  made invalid, keeping its hash (an indefinite-length body) or not (a
+  flipped KES signature), then the genuine block; and a fork whose block `i`
+  arrives body-mutated before the genuine one. Each runs on a fresh ChainDB.
+* **What is recorded.** After every block: the tip, whether the block was
+  written, `getIsValid`, its invalid-set entry and the chain-selection trace
+  events. After the last: the fragment, its anchor and every invalid block;
+  the same after `closeDB` and `openDB` (initial chain selection).
+* **The control** (Haskell against Haskell). Each fork given block by block
+  ends at the tip and fragment db-synthesizer's ChainDB recorded. A restart
+  selects the incremental tip except in 73 scenarios, all with two
+  candidates of the same length (72 ties and one invalid-body case): the
+  restart compares the candidates from the ImmutableDB tip at once, while
+  incremental selection keeps the incumbent.
+* **Haskell behaviour the tests pin.** A longer fork wins only within `k`
+  blocks of rollback; an equal-length fork wins only by the Praos tiebreaker
+  (2 of 176 ties); a block whose predecessor is missing is stored and nothing
+  is selected until the chain connects; a same-hash invalid block
+  (`ExtValidationErrorLedger`, BBODY) blocks the genuine block of that hash
+  for good, as `chainSelSync` ignores a known-invalid hash
+  (`ChainSel.hs:433-447`). (Over N2N such a block never reaches the ChainDB:
+  BlockFetch first checks the body against its header's body hash,
+  `blockMatchesHeader` in `MiniProtocol/BlockFetch/ClientInterface.hs:161-164`
+  and `Shelley/Ledger/Block.hs:218`; the scenario is what the ChainDB itself
+  does.) A flipped KES signature
+  (`ExtValidationErrorHeader`) has a new hash, so the genuine block wins.
+* **Today.** The legacy ChainDB (`LegacyChainDBSink`) agrees on every
+  linear, duplicate, pair, tie and interleaved scenario. It selects a
+  disconnected block (`reverse`, `interleaved_reverse`: CDB-08) and adopts
+  invalid blocks (`invalid_body`, `invalid_kes`, `invalid_first`: CDB-01).
+  Each kind is one test (the ties one per first fork), stopping at its first
+  differing scenario; the five
+  that differ are strict xfails in
+  `tests/conformance/divergences/conformance.toml`, owned by the m7.6.9
+  cutover.
+
+`test_chainsel_oracle_live.py` (marker `oracle`) replays every scenario on
+the local image and skips without one that has the ChainDB session ops.
+
 ## Running Subsets
 
 ```bash
