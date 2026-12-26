@@ -1506,7 +1506,7 @@ def bootstrap_delegation_state(
         # The previous source was ``nes[3][1][1][4]`` (NonMyopic
         # individual_stake) which mixed pre-aggregated reward-ranking data
         # across MARK/SET/GO and yielded ~21× too many entries with ~2×
-        # inflated totals — the original ``stake_oracle`` workaround paper.
+        # inflated totals.
         # MARK matches Haskell's ``ssStakeMark.ssStake`` semantics: the
         # snapshot used as the basis for the next epoch's leader-check
         # rotation chain.

@@ -95,9 +95,12 @@ vibe-node ports both bodies (`vibe.cardano.ledger.eras.shelley.block_body`,
 `vibe.cardano.ledger.eras.alonzo.block_body`) and the per-era block codec
 (`vibe.cardano.ledger.eras.block`). They are checked against 892 blocks an
 11.2.4 Haskell node wrote and adopted, the ledger's Alonzo goldens and 202
-Haskell verdicts on deliberately malformed bodies. The forge itself still
-builds its body with its own code until the forging module (M7.8.8) switches
-to this constructor.
+Haskell verdicts on deliberately malformed bodies. Since M7.8.8a the forge
+builds its body with this constructor too, stamps the header with the node's
+protocol version (11.6 for cardano-node 11.2.4) and writes the block with the
+era tag of the era it was forged in. Re-forged from their own transactions,
+1,125 blocks Haskell's `db-synthesizer` made and 434 preview blocks come out
+byte for byte.
 
 ## The Operational Certificate
 

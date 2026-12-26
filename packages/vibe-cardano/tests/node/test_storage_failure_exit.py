@@ -40,8 +40,10 @@ from unittest.mock import patch
 import pytest
 
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+from vibe.cardano.consensus.hardfork.cardano.protocol_params import read_cardano_protocol_params
 from vibe.cardano.consensus.slot_arithmetic import SlotConfig
 from vibe.cardano.node import exit as node_exit
+from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.config import NodeConfig, PeerAddress
 from vibe.cardano.node.db_marker import NoDbMarkerAndNotEmpty
 from vibe.cardano.node.exit import ExitReason, is_storage_failure, to_exit_reason
@@ -60,7 +62,14 @@ from vibe.cardano.storage.volatile_db import api as vol
 from vibe.cardano.testing.chain_blocks import add, add_inline, open_volatile_db, synth_block
 from vibe.core.resource_registry import ExceptionInLinkedThread, with_registry
 
-from .test_forge_loop_gates import SLOT, _Lock, _TrailingFragment, _TrailingTip
+from .test_forge_loop_gates import (
+    DEVNET,
+    SLOT,
+    _Lock,
+    _sole_pool_view,
+    _TrailingFragment,
+    _TrailingTip,
+)
 from .test_node import _make_pool_keys
 
 MAGIC = 42
@@ -485,25 +494,6 @@ def test_the_copy_legacy_catch_all_still_skips_a_not_newer_append(tmp_path: Path
 # ---------------------------------------------------------------------------
 
 
-def _sole_pool_view(pool_id: bytes) -> Any:
-    """A ledger view whose ``plvPoolDistr`` holds only ``pool_id``, at sigma 1.
-
-    The forge loop reads its stake only from ``NodeKernel.ledger_view``
-    (``getLedgerView``, Forge.hs:325-352; M7.3.11b).
-    """
-    from fractions import Fraction
-
-    from vibe.cardano.consensus.protocol.praos import PraosLedgerView
-    from vibe.cardano.ledger.core.base_types import ProtVer, unsafe_non_zero
-    from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-    from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake, PoolDistr
-
-    entry = IndividualPoolStake(Fraction(1), CompactCoin(1), b"\x00" * 32, None)
-    return PraosLedgerView(
-        PoolDistr({pool_id: entry}, unsafe_non_zero(Coin(1))), 1100, 65536, ProtVer(10, 0)
-    )
-
-
 def _run_forge_loop_until_store(error: BaseException) -> tuple[BaseException | None, int]:
     keys = _make_pool_keys()
     start = datetime.now(UTC) - timedelta(seconds=100 * SLOT)
@@ -515,6 +505,11 @@ def _run_forge_loop_until_store(error: BaseException) -> tuple[BaseException | N
         security_param=1,
         active_slot_coeff=0.999,
         system_start=start,
+        # forgeShelleyBlock reads its block config from the node's protocol
+        # parameters (M7.8.8a), as the gates test does.
+        cardano_protocol_params=read_cardano_protocol_params(
+            build_node_configuration(["run", "--config", str(DEVNET)]).protocol_config
+        ),
     )
     sc = SlotConfig(system_start=start, slot_length=SLOT, epoch_length=10_000)
     pool_id = hashlib.blake2b(keys.cold_vk, digest_size=28).digest()

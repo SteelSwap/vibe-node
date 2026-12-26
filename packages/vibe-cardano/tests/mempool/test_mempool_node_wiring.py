@@ -592,6 +592,10 @@ def test_bundle_hands_the_inbound_the_node_reader_and_writer(
                 protocol_id=TX_SUBMISSION_N2N_ID, is_initiator=False
             )
         }
+        # The responder starts on demand (StartOnDemand, Network/Mux.hs:581-606):
+        # queue the peer's MsgInit ([6]) so the run starts.
+        init = b"\x81\x06"
+        channels[TX_SUBMISSION_N2N_ID].ingress.queue(init, 8 + len(init))
         tasks = await launch_responder_bundle(
             channels, None, mp, stop, peer_info="t", tx_submission_init_delay=None
         )

@@ -152,10 +152,10 @@ def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbA
       layout branches: the ImmutableDB cutover (M7.2.7), then the ChainDB
       cutover (M7.6.9) with ``ChainDB.open_db``. The VolatileDB is already
       the Haskell-format port (M7.2.6), opened with ``NoValidation``;
-    * the Praos nonce cache, the ``VIBE_USE_LEGACY_PRAOS_ORACLE`` oracle and
-      the Mithril nonce bootstrap and volatile replay (RUN-14): the
-      ChainDB/LedgerDB system (M7.3.3 deletes the oracle branch, M7.3.14 the
-      nonce bootstrap, M7.6.9 the rest);
+    * the Praos nonce cache and the Mithril nonce bootstrap and volatile
+      replay: the ChainDB/LedgerDB system (M7.3.14 the nonce bootstrap,
+      M7.6.9 the rest). The env-gated legacy nonce oracle branch is gone
+      (RUN-14, M7.8.18a);
     * the Arrow ledger snapshot restore, the Mithril stake, delegation and
       protocol-parameter seeding and the ``replay_cred_stakes`` pass: the
       LedgerDB and ledger systems (M7.6.x, M7.3.16);
@@ -625,78 +625,22 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         config.security_param,
         config.active_slot_coeff,
     )
-    # B-2 Step 4: oracle retirement.
-    #
-    # Before B-2 we restored the per-epoch nonce from praos_state.json (a
-    # Koios-anchored oracle snapshot). After Step 3 (cbor2pure race fix) and
-    # Step 5 (2k checkpoint retention) the ImmutableDB bootstrap is
-    # deterministic and self-sufficient, so the oracle branch is removed.
-    #
-    # Migration: if the legacy praos_state.json file is still present from a
-    # previous deployment, log a loud WARNING and IGNORE it. The deterministic
-    # bootstrap below will recompute the nonce. A fresh praos_state.cache.json
-    # (v3 format) is written by ChainDB on the next checkpoint after boot.
-    import os
-
+    # No nonce oracle file (RUN-14, removed in M7.8.18a). Haskell's
+    # chain-dependent PraosState comes only from LedgerDB.initialize: a disk
+    # snapshot or genesis, then an ImmutableDB replay (ouroboros-consensus
+    # Storage/LedgerDB/API.hs:532-653 at 88ae3dbc). checkIsLeader takes
+    # eta0 from praosStateEpochNonce of that state (Protocol/Praos.hs:426).
+    # The computed cache and the Mithril bootstrap below are vibe's own
+    # derivations of that state; M7.6.9 replaces them with the LedgerDB.
     from vibe.cardano.consensus.praos_state import PraosState
-
-    _legacy_oracle_path = db_path / PraosState.LEGACY_FILENAME
-    _legacy_oracle_loaded = False
-    if _legacy_oracle_path.exists():
-        if os.environ.get("VIBE_USE_LEGACY_PRAOS_ORACLE", "").lower() == "true":
-            # Env-gated escape hatch (Phase 2B-C). A previous deployment's
-            # Koios-anchored v2 oracle snapshot is being re-asserted as the
-            # nonce source. This OVERRIDES both the v3 cache AND the Mithril
-            # bootstrap. Use only when the deterministic bootstrap is known
-            # to be wrong (e.g. cbor2pure regression, ImmutableDB era-7
-            # walk stop) and you have a trusted v2 praos_state.json to
-            # fall back on.
-            try:
-                _legacy_praos = PraosState.load_legacy_v2(_legacy_oracle_path)
-                chain_db._ledger_seq._anchor_state = _legacy_praos
-                chain_db._ledger_seq._checkpoints.clear()
-                # Publish full state alongside bytes so candidate/evolving
-                # nonces are visible to downstream consumers.
-                chain_db.praos_state_tvar._write(_legacy_praos)
-                chain_db.praos_nonce_tvar._write(_legacy_praos.epoch_nonce)
-                logger.warning(
-                    "VIBE_USE_LEGACY_PRAOS_ORACLE=true — using legacy %s "
-                    "as authoritative nonce source (epoch=%d, "
-                    "epoch_nonce=%s, window=%s); overriding both the v3 "
-                    "cache and the Mithril bootstrap",
-                    _legacy_oracle_path,
-                    _legacy_praos.current_epoch,
-                    _legacy_praos.epoch_nonce.hex(),
-                    _legacy_praos.randomness_stabilisation_window,
-                )
-                _mithril_praos_state = None  # skip Mithril bootstrap
-                _legacy_oracle_loaded = True
-            except Exception as exc:
-                logger.error(
-                    "VIBE_USE_LEGACY_PRAOS_ORACLE=true but legacy file at "
-                    "%s failed to load (%s); falling back to deterministic "
-                    "bootstrap",
-                    _legacy_oracle_path,
-                    exc,
-                )
-        else:
-            logger.warning(
-                "Pre-Step-4 oracle file detected at %s — safe to delete; "
-                "bootstrap is now self-sufficient. Ignoring. "
-                "(Set VIBE_USE_LEGACY_PRAOS_ORACLE=true to force-load it.)",
-                _legacy_oracle_path,
-            )
 
     # Try to restore the deterministic cache (praos_state.cache.json). This is
     # written by ChainDB after every block — a node that was cleanly running
     # B-2 code before a restart can short-circuit the ImmutableDB replay by
     # picking up where it left off. If the file is missing or older than the
     # current PERSIST_VERSION, fall through to the Mithril bootstrap.
-    #
-    # If the env-gated legacy oracle was just loaded, skip the cache entirely —
-    # the oracle is authoritative for this boot.
     _cache_path = db_path / PraosState.PERSIST_FILENAME
-    if _cache_path.exists() and not _legacy_oracle_loaded:
+    if _cache_path.exists():
         try:
             _cached_praos = PraosState.load(_cache_path)
             if _cached_praos is None:
