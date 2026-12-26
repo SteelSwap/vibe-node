@@ -428,7 +428,7 @@ connection to a Haskell peer (findings NET-3, TXSUB-ACK).
 | `network/txsubmission/cardano_codec.py` | the hard-fork `GenTxId`/`GenTx` `encodeNodeToNode`/`decodeNodeToNode` at `CardanoNodeToNodeVersion2` (interim, until m7.1.13) |
 | `network/txsubmission/inbound_v1.py` | `TxSubmission.Inbound.V1.txSubmissionInbound` under `txSubmissionServerPeerPipelined` |
 | `network/txsubmission/null_mempool.py` | an empty reader and a discarding writer, for tests of the inbound alone |
-| `network/txsubmission_protocol.py` | the client loop the peer manager runs (not yet `txSubmissionOutbound`) |
+| `network/txsubmission_protocol.py` | the stub loop the node still runs until M7.7.11b (announces no transactions) |
 
 What the build changed:
 
@@ -485,11 +485,105 @@ sequenceDiagram
 The tests are `packages/vibe-cardano/tests/network/test_txsubmission.py`
 (goldens, the decode table, `encodeTxSubmission2` bytes, the 44- and
 84-byte NET-18 shapes) and `test_txsubmission_inbound.py`. The second runs
-the inbound against a port of Haskell's `txSubmissionOutbound` and Haskell's
-`prop_txSubmission` (`AppV1.hs:146-205`), and walks the V1 scenarios above.
+the inbound against `network/txsubmission/outbound.py` (the next section)
+over a `Mempool.Simple` mempool and Haskell's `prop_txSubmission`
+(`AppV1.hs:146-205`), and walks the V1 scenarios above.
 The CDDL lanes validate the messages against `tx-submission2.cddl`. The
 gaps still open are in
 [the N2N mini-protocol gaps](../../specs/gaps/miniprotocols_n2n.md).
+
+## Tx-submission outbound (M7.7.11a)
+
+The outbound side is the one that offers our mempool's transactions to a
+peer. It only answers: the peer's inbound asks for txids, then for the
+transactions it wants. M7.7.11a ports Haskell's
+`TxSubmission.Outbound.txSubmissionOutbound` and its driver
+`TxSubmission2.Client.txSubmissionClientPeer` (ouroboros-network f4bf3dd0 =
+2.1.1.0) as a library. Nothing in the node calls it yet: the initiator
+bundle and the peer manager still run the stub loop of
+`network/txsubmission_protocol.py`, which announces nothing. M7.7.11b swaps
+it in, inside the C2 train after M7.8.9, so the node never relays a
+transaction it has not validated (finding NET-11).
+
+| vibe module | Haskell |
+|---|---|
+| `network/txsubmission/outbound.py` | `TxSubmission.Outbound.txSubmissionOutbound` (`Outbound.hs:85-255`), `TraceTxSubmissionOutbound`, `TxSubmissionProtocolError` with its `displayException` texts, and `TxSubmission2.Client.txSubmissionClientPeer` (`Client.hs:85-109`) |
+| `network/txsubmission/simple_mempool.py` | `TxSubmission.Mempool.Simple` (`MempoolSeq`, `new`, `empty`, `read`, `getReader`), for tests and the vector replay |
+| `network/txsubmission/mempool.py` `TxSubmissionMempoolReaderSTM` | vibe-only: `mempoolGetSnapshot` as an STM action inside the caller's transaction (the record keeps it as a coroutine) |
+
+Why it matters for the verdict: every request a Haskell inbound sends is
+checked by this code once vibe relays transactions. A request the Haskell
+outbound would reject must be rejected here with the same error, and a
+valid one must be answered with the same txids and transactions.
+
+- **The window.** The client keeps the unacknowledged `(txid, idx)`
+  entries (oldest first), the indices of those the peer already requested,
+  and `lastIdx`, the last mempool index it announced. A `MsgRequestTxIds
+  blocking ack req` must not acknowledge more than the window holds
+  (`ProtocolErrorAckedTooManyTxids`). It must not ask for more than
+  `maxUnacked - (window - ack)` (`ProtocolErrorRequestedTooManyTxids`). A
+  blocking request must ask for at least one txid
+  (`ProtocolErrorRequestedNothing`) and must leave the window empty
+  (`ProtocolErrorRequestBlocking`). A non-blocking one must acknowledge or
+  ask for something (`ProtocolErrorRequestedNothing`) and must leave an entry
+  (`ProtocolErrorRequestNonBlocking`). The checks run in that order, and the
+  state changes only after all of them pass.
+- **The requested-index rule (2.1.1.0).** A requested txid is served from
+  its oldest window entry that was not requested yet. A tx that left the
+  mempool and came back is announced again under a new index, so its txid
+  can be requested once per entry. A txid twice in one request, or a txid
+  all of whose entries were requested, is `ProtocolErrorDuplicateTxIds`. A
+  txid not in the window is `ProtocolErrorRequestedUnavailableTx`. An
+  acknowledgement frees the indices it drops.
+- **Right to left.** Haskell checks a `MsgRequestTxs` with a `foldr`, so
+  the last txid is looked at first and the first fault from the right is
+  the error. For a window `[x]` the request `[y, x, x]` is
+  `ProtocolErrorDuplicateTxIds x`, not `ProtocolErrorRequestedUnavailableTx`.
+  The reply keeps the request's order.
+- **Removed transactions.** A requested tx that has left the mempool is left
+  out of `MsgReplyTxs` (`mapMaybe mempoolLookupTx`), and its index still
+  counts as requested.
+- **The blocking wait.** A blocking request waits in one STM transaction,
+  as `timeoutWithControlMessage`: `Terminate` answers `MsgDone` and wins over
+  available transactions. `Continue` and `Quiesce` wait until the mempool
+  has a tx after `lastIdx`. vibe runs it with `atomically_off_loop`: one try
+  on the event loop, then a waiting `atomically` in a thread of the caller's
+  registry, which a cancel ends. vibe's control message is a callable, so a
+  `Terminate` set during the wait is seen at the transaction's next re-run
+  (the gap entry below).
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle: MsgInit, window empty, lastIdx = mempoolZeroIdx
+    Idle --> Idle: MsgRequestTxIds non-blocking ack req, drop ack entries, append new txids after lastIdx
+    Idle --> Waiting: MsgRequestTxIds blocking ack req, window empty after the ack
+    Waiting --> Idle: mempool has txs after lastIdx, append up to req
+    Waiting --> Done: control message is Terminate, MsgDone
+    Idle --> Idle: MsgRequestTxs txids, mark the served entries requested
+    Idle --> Error: a check fails, TxSubmissionProtocolError
+    Error --> [*]: the mux takes the connection down
+    Done --> [*]
+```
+
+The evidence:
+
+- `packages/vibe-cardano/tests/network/test_txsubmission_outbound.py`
+  transcribes Haskell's six outbound properties
+  (`Test/Ouroboros/Network/TxSubmission/Outbound.hs`), with Hypothesis and
+  fixed seeds. They are the window properties, the scripted-inbound
+  properties with `reAddAnnounced` over the real codec and runner, and
+  `prop_ackOlderEntry`. Unit cases cover every error with its
+  `displayException` text, the check order, the right-to-left lookup,
+  removed transactions, the wait (woken by a commit, ended by `Terminate`,
+  cancelled), the driver, and the node's own mempool reader.
+- `tests/conformance/network/test_txsubmission_outbound_vectors.py` replays
+  643 cases that Haskell's own `txSubmissionOutbound` answered over
+  `Mempool.Simple` in io-sim (`vibe-node/txsubmission-outbound-traces:11.2.4-m7711a`,
+  infra/ledger-oracle/README.md "Tx-submission outbound traces"). Every
+  answer matches, including the error, its `show` arguments, its text, and
+  whether a blocking request waited. A left-to-right lookup fails 2 of the
+  hand-written cases and dozens of the random ones.
+- `test_txsubmission_inbound.py` now runs the V1 inbound against this port.
 
 ## Chain-sync server (M7.7.7b, VNODE-703)
 

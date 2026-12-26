@@ -201,3 +201,29 @@ The entry below comes from the kept-divergence review of 2026-12-21. The status 
 **Implications:** This affects diagnostics only. The 44- and 84-byte failures of NET-18 have the size of a `MsgReplyTxIds` with one or two Conway `GenTxId`s. Both shapes now decode (`test_net18_44_and_84_byte_reply_tx_ids_decode`). A packet capture on the devnet is still needed to confirm that hypothesis.
 **Our status:** kept (diagnostics only). The devnet packet capture for NET-18 is owed by lane S7 under M7.7.6 (VNODE-474).
 **Discovered during:** m7.7.6a (VNODE-672), finding NET-18
+
+---
+
+## Miniprotocols (N2N) — the node relays no transactions: its tx-submission outbound announces none
+
+**Spec reference:** Ouroboros network spec (`docs/network-spec/miniprotocols.tex`), section "Tx-Submission mini-protocol" (the client side offers the transactions of its mempool). Haskell: `hTxSubmissionClient = txSubmissionOutbound tracer (NumTxIdsToAck maxUnacknowledgedTxIds) (mapTxSubmissionMempoolReader txForgetValidated $ getMempoolReader getMempool) version controlMessageSTM` (ouroboros-consensus 88ae3dbc, `Ouroboros/Consensus/Network/NodeToNode.hs:336-347`), run by `aTxSubmission2Client` under `runPeerWithLimits` (NodeToNode.hs:935-956)
+**Era:** all
+**Spec says:** the client announces the txids of its mempool and sends the transactions the server asks for.
+**Haskell does:** every N2N initiator connection runs `txSubmissionOutbound` (ouroboros-network f4bf3dd0, `TxSubmission/Outbound.hs:85-255`) over the node's mempool reader, so a transaction in a Haskell node's mempool reaches every peer that pulls it.
+**Delta:** the initiator bundle and the peer manager still run the stub loop of `network/txsubmission_protocol.py` (`node/miniprotocol_bundle.py`, `node/peer_manager.py`), whose callbacks announce nothing: a blocking `MsgRequestTxIds` waits until the connection's stop event and is then answered with `MsgDone`, and a non-blocking one gets an empty reply. M7.7.11a ported `txSubmissionOutbound` and `txSubmissionClientPeer` as a library (`network/txsubmission/outbound.py`, with `simple_mempool.py` and the vibe-only `TxSubmissionMempoolReaderSTM` accessor), checked against Haskell's six outbound properties and 643 cases that Haskell's own outbound answered (`tests/conformance/network/test_txsubmission_outbound_vectors.py`). Nothing calls it yet.
+**Implications:** a transaction submitted to vibe over N2C reaches the Haskell nodes only inside a block vibe forges. Relaying is not a validity verdict, but once relaying starts, every request of a Haskell inbound is checked by the ported code, and a wrong error, or no error, tears down or keeps a connection where Haskell would not.
+**Our status:** library ported in M7.7.11a (finding NET-11, library form). It goes live in M7.7.11b: the C2-train cutover after M7.8.9 (so vibe never relays a transaction it has not validated) and M7.7.12, which swaps the stubs for `tx_submission_outbound` over `map_tx_submission_mempool_reader(txForgetValidated, get_mempool_reader(...))` with `maxUnacknowledgedTxIds = 10` and deletes `txsubmission_protocol.py`. The devnet checks (a tx submitted to vibe in both Haskell mempools and in a Haskell-forged block, 6 h of load without `TxSubmissionProtocolError`) are owed there.
+**Discovered during:** M7.7.11a (finding NET-11)
+
+---
+
+## Miniprotocols (N2N) — the tx-submission outbound sees `Terminate` at its next STM re-run, not at once
+
+**Spec reference:** none (the control message is not in the spec). Haskell: `timeoutWithControlMessage` (ouroboros-network f4bf3dd0, `ouroboros-network/api/lib/Ouroboros/Network/ControlMessage.hs:43-55`), used by the blocking branch of `txSubmissionOutbound` (`TxSubmission/Outbound.hs:164-172`)
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** the blocking `MsgRequestTxIds` waits in one STM transaction that reads the `ControlMessageSTM` and, `orElse`, the mempool snapshot. The control message is backed by a `TVar`, so a `Terminate` wakes the waiting thread at once and it answers `MsgDone`.
+**Delta:** vibe's control message is a callable (`vibe.cardano.network.chainsync_client.ControlMessage`), not a `TVar`. The waiting transaction (`network/txsubmission/outbound.py`, in a registry thread through `atomically_off_loop`) re-reads it only when it re-runs: on any `TVar` commit in the process, or at `vibe.core.stm.atomically`'s 1 s re-check. A setter that calls `vibe.core.stm.wake_retrying()` makes it immediate (the tests do). `Terminate` still wins over available transactions, as the left branch of `orElse` does.
+**Implications:** wire behaviour is identical: `MsgDone` after a blocking request. Without `wake_retrying()` the `MsgDone` can come up to 1 s later than Haskell's. No verdict depends on it.
+**Our status:** kept until the connection's control message is a `TVar` (M7.7.12 owns the `ControlMessage` wiring).
+**Discovered during:** M7.7.11a
