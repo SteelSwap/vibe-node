@@ -34,7 +34,7 @@ import pytest
 from vibe.cardano.binary.decoding import Version
 from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.consensus.shelley import snapshot_codec as sc
-from vibe.cardano.ledger.core.tx_in import TxIn
+from vibe.cardano.core_types import TxIn
 from vibe.cardano.ledger.core.tx_out import CompactTxOut
 from vibe.cardano.ledger.state_store.store import StateStore
 from vibe.cardano.storage.ledger_db.v2.backend import GenLabel
@@ -83,7 +83,7 @@ def _enc_utxo(entries: list[tuple[TxIn, CompactTxOut]]) -> bytes:
         e.encode_map_len_indef()
     for k, v in entries:
         e.encode_list_len(2)
-        e.encode_bytes(bytes(k.tx_id))
+        e.encode_bytes(bytes(k.transaction_id))
         e.encode_word16(k.index)
         _enc_ada_only_tx_out(e, v)
     if len(entries) > 23:
@@ -125,7 +125,7 @@ def test_get_utxo_whole_content_is_the_haskell_utxo(tmp_path: Path) -> None:
     want = meta["snapshot_digests"]
     _conway, read, values = _whole_utxo(tmp_path)
     keys = [k for k, _ in read]
-    assert keys == sorted(keys, key=lambda t: (bytes(t.tx_id), t.index))  # Ord TxIn
+    assert keys == sorted(keys, key=lambda t: (bytes(t.transaction_id), t.index))  # Ord TxIn
     assert dict(read) == values
     assert {v.tag for _, v in read} <= {0, 2}
     enc = _enc_utxo(read)

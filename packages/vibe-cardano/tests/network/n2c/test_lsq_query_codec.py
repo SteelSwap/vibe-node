@@ -70,11 +70,15 @@ from vibe.cardano.consensus.hardfork.combinator.network_version import (
 from vibe.cardano.consensus.ledger import query as q
 from vibe.cardano.consensus.shelley import query as sq
 from vibe.cardano.consensus.shelley.network_protocol_version import ShelleyNodeToClientVersion
+from vibe.cardano.core_types import Credential, KeyHash, ScriptHash, TxId, TxIn
 from vibe.cardano.ledger.api.state_query import MemberStatus
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
-from vibe.cardano.ledger.core.tx_in import TxId, TxIn
+from vibe.cardano.ledger.core.credential import (
+    credential_hash,
+    is_key_hash_obj,
+    key_hash_obj,
+    script_hash_obj,
+)
 from vibe.cardano.ledger.eras.conway.governance.procedures import GovActionId
 from vibe.cardano.ledger.eras.conway.tx_cert import (
     DRepAlwaysAbstain,
@@ -127,9 +131,7 @@ H3 = _mk_dummy_hash28(3)
 
 # ``leRewardsCredentials`` (cardano-ledger Shelley/Examples.hs:189-194, the same
 # set in Alonzo/Examples.hs:144-149), the argument of every era's example.
-REWARDS_CREDENTIALS = frozenset(
-    {Coin(100), ScriptHashObj(ScriptHash(H1)), KeyHashObj(KeyHash(H2))}
-)
+REWARDS_CREDENTIALS = frozenset({Coin(100), script_hash_obj(H1), key_hash_obj(H2)})
 
 # Shelley/Examples.hs:125-136.
 SHELLEY_EXAMPLES: dict[str, sq.ShelleyBlockQuery] = {
@@ -528,16 +530,16 @@ def _hash(h: bytes) -> str:
     return "581c" + h.hex()
 
 
-def _cred(c: KeyHashObj | ScriptHashObj) -> str:
+def _cred(c: Credential) -> str:
     """``EncCBOR (Credential kr)``: ``[0, keyhash]`` / ``[1, scripthash]`` (Credential.hs:322-325)."""
-    if isinstance(c, KeyHashObj):
-        return "8200" + _hash(c.key_hash)
-    return "8201" + _hash(c.script_hash)
+    if is_key_hash_obj(c):
+        return "8200" + _hash(credential_hash(c))
+    return "8201" + _hash(credential_hash(c))
 
 
-SC1 = ScriptHashObj(ScriptHash(H1))
-KC2 = KeyHashObj(KeyHash(H2))
-KC3 = KeyHashObj(KeyHash(H3))
+SC1 = script_hash_obj(H1)
+KC2 = key_hash_obj(H2)
+KC3 = key_hash_obj(H3)
 # Haskell's derived Ord: every ScriptHashObj first (Credential.hs:98-100), then
 # the hash bytes. H2 < H3 < H1 as bytes, so the credential order SC1 < KC2 <
 # KC3 is not the byte order of the encodings (8200... sorts before 8201...).
@@ -721,8 +723,8 @@ def test_filtered_delegations_use_the_era_set_rules() -> None:
         "Final number of elements: 1 does not match the total count that was decoded: 2"
     )
     # Past 23 elements the era encoding is indefinite (variableListLenEncoding).
-    many = [KeyHashObj(KeyHash(_mk_dummy_hash28(i))) for i in range(24)]
-    body = "".join(_cred(c) for c in sorted(many, key=lambda c: c.key_hash))
+    many = [key_hash_obj(_mk_dummy_hash28(i)) for i in range(24)]
+    body = "".join(_cred(c) for c in sorted(many, key=credential_hash))
     big = sq.GetFilteredDelegationsAndRewardAccounts(frozenset(many))
     _check(conway, "820a " + SET + "9f" + body + "ff", big)
     _check(CardanoEra.ALONZO, "820a 9f" + body + "ff", big)
@@ -801,7 +803,7 @@ def test_utxo_by_address() -> None:
     from vibe.cardano.ledger.core.address import ShelleyAddr
     from vibe.cardano.ledger.core.credential import StakeRefNull
 
-    addr = ShelleyAddr(0, KeyHashObj(KeyHash(H1)), StakeRefNull())
+    addr = ShelleyAddr(0, key_hash_obj(H1), StakeRefNull())
     value = sq.GetUTxOByAddress(frozenset({addr}))
     _check(CardanoEra.CONWAY, "8206 " + SET + "81 581d60" + H1.hex(), value)
     assert value.footprint is q.QueryFootprint.QFTraverseTables

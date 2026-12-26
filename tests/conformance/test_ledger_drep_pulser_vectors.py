@@ -31,13 +31,12 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder
+from vibe.cardano.core_types import KeyHash, ScriptHash, TxId
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
 from vibe.cardano.ledger.core.state_codec import cred_ord, enc_credential
-from vibe.cardano.ledger.core.tx_in import TxId
 from vibe.cardano.ledger.eras.conway.governance import _wire as w
 from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
     DRComplete,
@@ -102,7 +101,7 @@ def _haskell_pulser_parts(gov_raw: bytes) -> dict[str, Any]:
         d.decode_term()
         d.decode_term()
         h = ra[1:]
-        cred = ScriptHashObj(ScriptHash(h)) if ra[0] & 0x10 else KeyHashObj(KeyHash(h))
+        cred = script_hash_obj(ScriptHash(h)) if ra[0] & 0x10 else key_hash_obj(KeyHash(h))
         props.append(
             GovActionState(
                 gid,

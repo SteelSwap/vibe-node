@@ -46,10 +46,12 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.binary.decoder import VersionedDecoder, decode_record_sum
-from vibe.cardano.binary.decoding import Decoder, DecoderErrorUnknownTag, Version
+from vibe.cardano.binary.decoder import VersionedDecoder
+from vibe.cardano.binary.decoding import Decoder, Version
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
+from vibe.cardano.ledger.core.credential import (
+    is_key_hash_obj,
+)
 from vibe.cardano.ledger.core.state.governance import DefinitePParamsUpdate, NoPParamsUpdate
 from vibe.cardano.ledger.eras.conway.governance import _wire
 from vibe.cardano.ledger.eras.conway.governance.drep_pulser import DRComplete
@@ -204,24 +206,8 @@ def _emit(leaf: OpaqueLeaf) -> bytes:
     return leaf.raw
 
 
-def _credential(d: Decoder) -> Any:
-    """``DecCBOR (Credential kr)`` below version 12: ``Summands "Credential"`` of
-    ``[0, keyhash]`` / ``[1, scripthash]`` (Credential.hs:327-344).
-    """
-
-    def by_tag(d: Decoder, tag: int) -> tuple[int, Any]:
-        if tag == 0:
-            return 2, KeyHashObj(_wire.dec_key_hash(d))
-        if tag == 1:
-            return 2, ScriptHashObj(_wire.dec_script_hash(d))
-        raise DecoderErrorUnknownTag("Credential", tag)
-
-    return decode_record_sum(d, "Credential", by_tag)
-
-
 @pytest.fixture
 def stand_ins(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_wire, "dec_credential", _credential)
     monkeypatch.setattr(_wire, "dec_proposal_procedure", _opaque)
     monkeypatch.setattr(_wire, "enc_proposal_procedure", _emit)
     monkeypatch.setattr(_wire, "dec_pparams", _opaque)
@@ -263,7 +249,7 @@ def test_query_proposals_values(stand_ins: None) -> None:
     # mkGid 4: DRep votes {KeyHashObj 4: Abstain, ScriptHashObj 5: VoteYes}; the Map
     # orders the script credential first (:582-586).
     drep4 = list(gass[3].gas_drep_votes.items())
-    assert [type(c) for c, _ in drep4] == [ScriptHashObj, KeyHashObj]
+    assert [is_key_hash_obj(c) for c, _ in drep4] == [False, True]
     assert [v for _, v in drep4] == [Vote.VOTE_YES, Vote.ABSTAIN]
 
 
@@ -295,7 +281,7 @@ def test_query_ratify_state_values(stand_ins: None) -> None:
     es = full.rs_enact_state
     assert es.ens_treasury == Coin(1_000_000_000)
     assert sorted(c.un_coin for c in es.ens_withdrawals.values()) == [250_000_000, 500_000_000]
-    assert [type(c) for c in es.ens_withdrawals] == [ScriptHashObj, KeyHashObj]
+    assert [is_key_hash_obj(c) for c in es.ens_withdrawals] == [False, True]
     assert [g.gas_proposed_in for g in full.rs_enacted] == [100]
     assert len(full.rs_expired) == 1
     assert full.rs_delayed is True

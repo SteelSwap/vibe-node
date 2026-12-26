@@ -7,7 +7,7 @@ replay, and asserts:
   * final ``_cred_stakes`` matches the hand-computed expected value
     (5 credentials tested)
   * ``rotate_snapshots`` fired exactly once
-  * PoolInfo for pool P carries the POST-promotion VRF VK
+  * the next epoch's PoolDistr for pool P carries the POST-promotion VRF key hash
   * ``bulk_load_from_replay`` called exactly once with the final UTxO set
   * Checkpoint file written at the boundary, schema_version=1,
     replay_complete=True

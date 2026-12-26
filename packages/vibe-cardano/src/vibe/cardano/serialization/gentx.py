@@ -21,7 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from vibe.cardano.binary.decoding import Decoder
-from vibe.cardano.ledger.core.tx_in import TxId
+from vibe.cardano.core_types import TxId
 
 __haskell_api__ = "Ouroboros.Consensus.Shelley.Ledger.Mempool"
 

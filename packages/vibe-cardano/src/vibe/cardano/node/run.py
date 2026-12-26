@@ -506,8 +506,7 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
     # the forge loop has correct stake after restarts.
     _mithril_praos_state = None
     _mithril_protocol_params = None
-    _mithril_stake_dist: dict[bytes, int] | None = None
-    _mithril_total_stake: int = 0
+    _mithril_ext_ledger_state: Any = None
     _mithril_delegations = None
     if config.mithril_snapshot_path is not None:
         # --- One-time block import (first boot only) ---
@@ -579,12 +578,12 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
 
             from vibe.cardano.sync.mithril import (
                 bootstrap_delegation_state,
-                bootstrap_stake_distribution,
+                bootstrap_ext_ledger_state,
             )
 
-            _mithril_stake_dist, _mithril_total_stake = bootstrap_stake_distribution(
-                snapshot_dir=config.mithril_snapshot_path,
-            )
+            # The snapshot's typed ExtLedgerState (3.14a's decoder): the source of
+            # the ledger view (M7.3.11b), in place of the raw nesPd read.
+            _mithril_ext_ledger_state = bootstrap_ext_ledger_state(config.mithril_snapshot_path)
             _mithril_delegations = bootstrap_delegation_state(
                 snapshot_dir=config.mithril_snapshot_path,
             )
@@ -592,6 +591,7 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
             logger.warning("Mithril bootstrap failed: %s", exc)
 
     tip = await chain_db.get_tip()
+    _db_empty = tip is None
     # Ledger restore
     snapshot_dir = db_path / "ledger-snapshots"
     if snapshot_dir.exists():
@@ -897,10 +897,9 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         for cred, pool in deleg_map.items():
             node_kernel._delegation_state.delegations[cred] = pool
         for pid, params in pool_params.items():
-            # Phase 2B / VNODE-416: seed real PoolParams so build_pool_info_map
-            # can read vrf_keyhash. Empty-dict seeding silently produced
-            # PoolInfo.vrf_vk == b"" and broke inbound header validation for
-            # every Mithril-seeded pool.
+            # Phase 2B / VNODE-416: seed real PoolParams so the boundary hook's
+            # mark_pool_distr can read vrf_keyhash (an empty dict would give
+            # an empty VRF key hash in the next epoch's PoolDistr).
             if pid not in node_kernel._delegation_state.pools:
                 node_kernel._delegation_state.pools[pid] = params
         node_kernel._cred_stakes = cred_stakes
@@ -913,30 +912,23 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
             len(pool_params),
         )
 
-    # Phase 2B: seed mark=set=go=<Mithril snapshot> through the
-    # SnapShots ring. Until rotate_snapshots fires on 2 real epoch
-    # boundaries, NodeKernel.is_forge_ready returns False (interlock).
-    if _mithril_stake_dist:
-        # NOTE: total_stake must be the NETWORK total (compact_total_stake from
-        # nesPd[1]), NOT sum(_mithril_stake_dist.values()). Summing per-pool
-        # absolute stakes excludes undelegated registered credentials and gives
-        # sigmas ~2.4× too high on preview, which manifests as
-        # VRFLeaderValueTooBig at the leader check.
-        node_kernel.bootstrap_snapshots_from_mithril(
-            pool_stakes_direct=_mithril_stake_dist,
-            total_stake=_mithril_total_stake,
+    # The ledger view's source (M7.3.11b): the Mithril snapshot's ExtLedgerState,
+    # whose nesPd is the exact leader-check stake (getLedgerView). An empty DB
+    # with no snapshot starts from ``pInfoInitLedger`` (M7.3.16): the genesis
+    # ExtLedgerState ``protocolInfoCardano`` built at start-up, which the
+    # LedgerDB starts from on an empty database (``initialize`` falling back to
+    # ``initFromGenesis``, LedgerDB/API.hs:532-658; that path is plan module 6.4's).
+    # Its nesPd is the genesis staking, so the node leads from slot 0 as the
+    # Haskell nodes do.
+    if _mithril_ext_ledger_state is not None and config.cardano_protocol_params is not None:
+        from vibe.cardano.consensus.hardfork.cardano.node import cardano_ledger_config
+
+        node_kernel.set_ext_ledger_state(
+            cardano_ledger_config(config.cardano_protocol_params), _mithril_ext_ledger_state
         )
-        logger.info(
-            "Phase 2B snapshot ring seeded from Mithril: %d pools, total=%d",
-            len(_mithril_stake_dist),
-            _mithril_total_stake,
-        )
-    elif config.initial_pool_stakes:
-        total_stake = sum(config.initial_pool_stakes.values())
-        node_kernel.bootstrap_snapshots_from_mithril(
-            pool_stakes_direct=dict(config.initial_pool_stakes),
-            total_stake=total_stake,
-        )
+    elif _db_empty and config.protocol_info is not None:
+        pinfo = config.protocol_info
+        node_kernel.set_ext_ledger_state(pinfo.pinfo_config.ledger, pinfo.pinfo_init_ledger)
     _final_params = (
         _mithril_protocol_params if _mithril_protocol_params else config.protocol_params
     )

@@ -23,6 +23,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_full
+from vibe.cardano.core_types import KeyHash, VRFVerKeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import AccountId
 from vibe.cardano.ledger.core.base_types import (
@@ -33,8 +34,7 @@ from vibe.cardano.ledger.core.base_types import (
     UnitInterval,
 )
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, VRFVerKeyHash
+from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
 from vibe.cardano.ledger.core.rewards import Reward, RewardType, reward_set_from_list
 from vibe.cardano.ledger.core.state.snapshots import StakePoolSnapShot, max_pool, max_pool_
 from vibe.cardano.ledger.eras.shelley import rewards as R
@@ -87,7 +87,7 @@ def _snap(
         spss_cost=Coin(cost),
         spss_margin=_ui(margin),
         spss_num_delegators=delegators,
-        spss_account_id=AccountId(KeyHashObj(account or _kh(0xAA))),
+        spss_account_id=AccountId(key_hash_obj(account or _kh(0xAA))),
     )
 
 
@@ -124,9 +124,9 @@ ALICE_POOL = _kh(0x01)
 ALICE_STAKE = _kh(0x02)
 BOB_STAKE = _kh(0x03)
 CARL_STAKE = _kh(0x04)
-ALICE_CRED = KeyHashObj(ALICE_STAKE)
-BOB_CRED = KeyHashObj(BOB_STAKE)
-CARL_CRED = KeyHashObj(CARL_STAKE)
+ALICE_CRED = key_hash_obj(ALICE_STAKE)
+BOB_CRED = key_hash_obj(BOB_STAKE)
+CARL_CRED = key_hash_obj(CARL_STAKE)
 
 
 def _alice_go_snapshot_ex8() -> tuple[StakePoolSnapShot, int]:
@@ -297,8 +297,8 @@ def _info(
 
 
 def test_reward_one_pool_member_prefilter_owner_and_zero() -> None:
-    cred = KeyHashObj(_kh(0x11))
-    script = ScriptHashObj(_kh(0x11))
+    cred = key_hash_obj(_kh(0x11))
+    script = script_hash_obj(_kh(0x11))
     info = _info(pot=1000, owners=frozenset({_kh(0x11)}))
     babbage, alonzo = ProtVer(7, 0), ProtVer(6, 0)
     # before Babbage an unregistered credential gets nothing; from Babbage it is not filtered
@@ -314,7 +314,7 @@ def test_reward_one_pool_member_prefilter_owner_and_zero() -> None:
 
 
 def test_reward_one_pool_member_forces_the_share_only_when_haskell_does() -> None:
-    cred = KeyHashObj(_kh(0x11))
+    cred = key_hash_obj(_kh(0x11))
     pv = ProtVer(9, 0)
     # pot <= cost: calcStakePoolMemberReward is mempty, ``c % 0`` never forced
     assert (

@@ -1,42 +1,54 @@
-"""NodeKernel -- delegation, stake, and protocol parameter tracking.
+"""NodeKernel -- the ledger view, delegation and protocol parameter tracking.
 
 ChainDB is the source of truth for the selected chain and Praos nonce state
 (via LedgerSeq). NodeKernel holds the remaining protocol-level state:
-- Delegation state
-- Stake distribution
-- Protocol parameters
+- the tip's ``ExtLedgerState`` and the ledger view the forge loop's leader
+  check reads (:meth:`NodeKernel.ledger_view`, ``getLedgerView``);
+- the legacy delegation and stake copy the epoch-boundary hook reads;
+- protocol parameters.
 
 The epoch nonce TVar is wired to ChainDB.praos_nonce_tvar so that the forge
 loop can read the nonce atomically via STM.
 
 Haskell reference:
-    Ouroboros.Consensus.NodeKernel (initNodeKernel, NodeKernel)
+    Ouroboros.Consensus.NodeKernel (initNodeKernel, NodeKernel);
+    Ouroboros.Consensus.NodeKernel.Forge (getLedgerView).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import threading
 from collections import deque
+from dataclasses import dataclass
 from typing import Any
 
 from vibe.cardano.consensus.epoch_boundary import StakeSnapshot
+from vibe.cardano.consensus.forecast import (
+    OutsideForecastRange,
+    ledger_view_forecast_at,
+    protocol_ledger_view,
+)
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.consensus.journal import StakeJournalEntry
 from vibe.cardano.consensus.nonce import EpochNonce
+from vibe.cardano.consensus.protocol.praos import PraosLedgerView
 from vibe.cardano.consensus.snap import (
     SnapShots,
-    build_pool_info_map,
+    mark_pool_distr,
     take_mark_snapshot,
 )
 from vibe.cardano.consensus.snap import (
     rotate_snapshots as _rotate_snapshots_pure,
 )
+from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
 from vibe.cardano.ledger.delegation import (
     DelegationState,
     apply_block_certs,
-    compute_pool_stake_distribution,
 )
 from vibe.cardano.ledger.shelley_delegation import promote_future_pools
+from vibe.cardano.network.block import Origin
 
 logger = logging.getLogger(__name__)
 
@@ -52,32 +64,72 @@ def _empty_snapshot() -> StakeSnapshot:
 
 
 __all__ = [
+    "NoHeldLedgerView",
     "NodeKernel",
-    "StakeDistribution",
+    "OutsideForecastRange",
     "StakeJournalEntry",
 ]
 
+#: The eras whose ledger view is Praos's (``LedgerSupportsProtocol (ShelleyBlock
+#: (Praos c) era)``, SupportsProtocol.hs:79-127). The TPraos eras are M7.3.18's.
+_PRAOS_ERAS = frozenset({CardanoEra.BABBAGE, CardanoEra.CONWAY})
 
-class StakeDistribution:
-    """Snapshot of stake distribution for VRF leader election."""
 
-    def __init__(self, pool_stakes: dict[bytes, int], total_stake: int) -> None:
-        self.pool_stakes = pool_stakes
-        self.total_stake = total_stake
+class NoHeldLedgerView(Exception):
+    """The kernel holds no ledger view for the slot (an interim exit, decision D-I2).
 
-    def relative_stake(self, pool_id: bytes) -> float:
-        if self.total_stake == 0:
-            return 0.0
-        return self.pool_stakes.get(pool_id, 0) / self.total_stake
+    Haskell's only exit from ``getLedgerView`` is ``OutsideForecastRange``
+    (``TraceNoLedgerView``). vibe-node's held ledger state is not yet advanced by
+    block application (M7.4.25, M7.6.9), so it also stops here when it has no
+    state, when the state is not in a Praos era, when the slot is before the held
+    tip, or when no exact pool distribution is known for the slot's epoch. The
+    forge loop treats it as ``TraceNoLedgerView``: it forges nothing in the slot.
+    """
+
+    def __init__(self, slot: int, reason: str) -> None:
+        super().__init__(f"no ledger view for slot {slot}: {reason}")
+        self.slot = slot
+        self.reason = reason
+
+
+@dataclass(frozen=True, slots=True)
+class _HeldLedgerState:
+    """The ledger state the kernel answers :meth:`NodeKernel.ledger_view` from.
+
+    ``cfg`` is the era's ``ShelleyLedgerConfig``; ``state`` the current era's
+    ``ShelleyLedgerState`` of the held ``ExtLedgerState``; ``era_start`` and
+    ``epoch_size`` the current era's start ``Bound`` and ``EraParams`` epoch size,
+    which give the epoch of a slot while no era transition is known.
+    """
+
+    cfg: Any
+    state: Any
+    era: CardanoEra
+    era_start_slot: int
+    era_start_epoch: int
+    epoch_size: int
+
+    @property
+    def epoch(self) -> int:
+        """``nesEL``: the epoch of the held ``NewEpochState``."""
+        return self.state.shelley_ledger_state.nes_el
+
+    def epoch_of(self, slot: int) -> int:
+        """The epoch of ``slot`` in the current era (``slotToEpoch`` of its ``EraSummary``).
+
+        Haskell: ``slotToEpoch'`` over the era's ``EraParams``
+        (HardFork/History/Qry.hs, ``slotToEpoch``), with no later era.
+        """
+        return self.era_start_epoch + (slot - self.era_start_slot) // self.epoch_size
 
 
 class NodeKernel:
-    """Delegation, stake, and protocol parameter tracking.
+    """The ledger view, delegation and protocol parameter tracking.
 
     ChainDB owns the Praos nonce state via LedgerSeq. NodeKernel holds:
-    - nonce_tvar / stake_tvar (TVars read by the forge loop)
-    - Delegation state
-    - Stake distribution
+    - nonce_tvar (read by the forge loop)
+    - the tip's ``ExtLedgerState`` and :meth:`ledger_view` (``getLedgerView``)
+    - the legacy delegation state and stake copy (the epoch-boundary hook's input)
     - Protocol parameters
 
     Haskell reference:
@@ -104,7 +156,13 @@ class NodeKernel:
         # Wired to ChainDB.praos_state_tvar by ``init_nonce`` when chain_db
         # is provided.
         self.praos_state_tvar: TVar = TVar(None)
-        self.stake_tvar: TVar = TVar({})
+
+        # The ledger state the ledger view is read from (set_ext_ledger_state),
+        # and the exact pool distributions of the epochs after it.
+        self._ext_ledger_state: Any = None
+        self._held: _HeldLedgerState | None = None
+        self._pool_distrs: dict[int, PoolDistr] = {}
+        """Epoch -> ``PoolDistr`` for the epochs after the held ``NewEpochState``."""
 
         # Delegation state tracking
         self._delegation_state: DelegationState = DelegationState()
@@ -112,9 +170,6 @@ class NodeKernel:
         # Protocol parameters
         self._protocol_params: dict[str, Any] = {}
         self._pending_param_updates: list[dict[str, Any]] = []
-
-        # Per-pool stake distribution (pool_key_hash -> total lovelace)
-        self._stake_distribution: dict[bytes, int] = {}
 
         # ------------------------------------------------------------------
         # Phase 2B: SnapShots ring, journal, opcert counters, forge interlock
@@ -179,10 +234,6 @@ class NodeKernel:
         return self._delegation_state
 
     @property
-    def stake_distribution(self) -> dict[bytes, int]:
-        return self._stake_distribution
-
-    @property
     def protocol_params(self) -> dict[str, Any]:
         return self._protocol_params
 
@@ -242,112 +293,127 @@ class NodeKernel:
             current_epoch,
         )
 
-    def update_stake_distribution(
-        self,
-        utxo_stakes: dict[bytes, int],
-        *,
-        pool_stakes_direct: dict[bytes, int] | None = None,
-    ) -> dict[bytes, int]:
-        """Recompute the per-pool stake distribution.
+    # ------------------------------------------------------------------
+    # The ledger view (getLedgerView)
+    # ------------------------------------------------------------------
 
-        If pool_stakes_direct is provided (keyed by pool_id -> lovelace),
-        use it directly instead of computing from delegation state + UTxO.
-        This is used for genesis initialization where the delegation state
-        is not yet populated but initial pool stakes are known.
+    @property
+    def ext_ledger_state(self) -> Any:
+        """The held ``ExtLedgerState`` (``None`` until :meth:`set_ext_ledger_state`)."""
+        return self._ext_ledger_state
+
+    def set_ext_ledger_state(self, ledger_cfg: Any, ext: Any) -> None:
+        """Hold ``ext`` as the tip's ``ExtLedgerState``, the source of :meth:`ledger_view`.
+
+        ``ledger_cfg`` is the Cardano ``HardForkLedgerConfig``
+        (``cardano_ledger_config``); ``ext`` an ``ExtLedgerState`` whose ledger
+        state is the HFC telescope (a Mithril or LedgerDB snapshot's,
+        ``decode_ext_ledger_state``, or the genesis state, M7.3.16). The current
+        era's ``ShelleyLedgerConfig``, start bound and epoch size are kept with it.
+
+        Besides the held epoch's ``nesPd``, the next epoch's pool distribution is
+        exact from the held state alone: it is ``ssStakeMarkPoolDistr`` of the held
+        snapshots, which NEWEPOCH installs as the next ``nesPd`` and TICKF forecasts
+        (Conway Rules/NewEpoch.hs:178, Rules/Tickf.hs:47). It replaces any earlier
+        per-epoch pool distributions.
+
+        Haskell: the state ``getLedgerView`` reads is the forker's at ``bcPrevPoint``
+        (NodeKernel/Forge.hs:91-100); vibe-node holds one state until per-block
+        application lands (M7.4.25, M7.6.9).
         """
-        if pool_stakes_direct is not None:
-            self._stake_distribution = dict(pool_stakes_direct)
-        else:
-            self._stake_distribution = compute_pool_stake_distribution(
-                self._delegation_state,
-                utxo_stakes,
-            )
-        self.stake_tvar._write(dict(self._stake_distribution))
-        total = sum(self._stake_distribution.values())
+        from vibe.cardano.ledger.eras.conway.rules.new_epoch import new_epoch_pool_distr
+
+        hfs = ext.ledger_state
+        era = hfs.era
+        current = hfs.current
+        held = _HeldLedgerState(
+            cfg=ledger_cfg.per_era[era].shelley_ledger_config if era != CardanoEra.BYRON else None,
+            state=current.current_state,
+            era=era,
+            era_start_slot=current.current_start.bound_slot,
+            era_start_epoch=current.current_start.bound_epoch,
+            epoch_size=ledger_cfg.shape.eras[era].era_epoch_size,
+        )
+        pool_distrs: dict[int, PoolDistr] = {}
+        if era in _PRAOS_ERAS:
+            nes = held.state.shelley_ledger_state
+            pool_distrs[nes.nes_el + 1] = new_epoch_pool_distr(nes.nes_es)
+        with self._journal_lock:
+            self._ext_ledger_state = ext
+            self._held = held
+            self._pool_distrs = pool_distrs
         logger.info(
-            "Stake distribution updated: %d pools, total stake=%d",
-            len(self._stake_distribution),
-            total,
-            extra={
-                "event": "stake.updated",
-                "pool_count": len(self._stake_distribution),
-                "total_stake": total,
-            },
+            "Ledger view source: %s ledger state at epoch %s, tip slot %s",
+            era.name,
+            held.epoch if era in _PRAOS_ERAS else "-",
+            held.state.ledger_tip_slot() if era in _PRAOS_ERAS else "-",
+            extra={"event": "kernel.ledger_state", "era": era.name},
         )
-        return self._stake_distribution
 
-    def bootstrap_snapshots_from_mithril(
-        self,
-        pool_stakes_direct: dict[bytes, int],
-        total_stake: int,
-    ) -> None:
-        """Compat shim for run.py Phase 2B-era call site.
+    def ledger_view(self, slot: int) -> PraosLedgerView:
+        """The Praos ledger view for ``slot``: ``getLedgerView``'s ``forecastFor``.
 
-        The full SnapShots(mark, set, go) ring + journal that Phase 2B
-        introduced is not present on this branch (working tree was
-        reverted; tracked under task #20). For the immediate goal of
-        landing a forge, we route the Mithril-seeded per-pool stakes
-        through ``update_stake_distribution`` so ``stake_distribution``
-        and ``stake_tvar`` are populated. forge_loop reads from both
-        and can run its leader check correctly.
+        At the held state's tip slot this is exactly ``forecastFor
+        (ledgerViewForecastAt cfg (ledgerState unticked)) slot``: the view of the
+        ``currentForecast`` (``plvPoolDistr = nesPd``, the ledger's size limits and
+        protocol version). Elsewhere it follows the interim of decision D-I2,
+        because the held state is not advanced by block application (M7.4.25,
+        M7.6.9) and a forecast from it would leave the range ``3k/f`` slots after
+        its tip:
 
-        Stake oracle override (task #23): if ``/data/stake_oracle.json``
-        exists, prefer its per-pool stakes over the Mithril seed. This
-        is a band-aid for VRFLeaderValueTooBig caused by Mithril's
-        stake distribution being 2.4× too high vs Haskell's set
-        snapshot. The oracle is hand-seeded from
-        ``cardano-cli query stake-snapshot --all-stake-pools`` so the
-        sigma we compute matches Haskell's leader-check threshold.
-        Remove once the proper SNAP rotation is in place.
+        * a later slot of the held epoch: ``protocolLedgerView`` of the held state
+          ticked within its epoch. Within the forecast range this is what Haskell's
+          ``futureForecast`` gives (TICKF changes nothing inside an epoch); past it
+          Haskell exits with ``OutsideForecastRange`` and this does not (the
+          caller still applies the range bound of the chain's tip, as the forge
+          loop does with ``bcPrevPoint``);
+        * a slot of a later epoch: the same view with the exact pool distribution
+          held for that epoch (:meth:`set_ext_ledger_state` for the next epoch, the
+          epoch-boundary hook :meth:`rotate_snapshots` after that). The size limits
+          and protocol version stay the held state's (the TICKF pparams half is
+          M7.4.24's); the leader check reads only the pool distribution.
+
+        Raises:
+            OutsideForecastRange: from the library forecast (not raised by the
+                interim branches).
+            NoHeldLedgerView: no held state, a non-Praos era, a slot before the
+                held tip, or no pool distribution for the slot's epoch.
+
+        Haskell: ``getLedgerView`` (ouroboros-consensus-diffusion
+        Ouroboros/Consensus/NodeKernel/Forge.hs:325-352); ``ledgerViewForecastAt``
+        and ``protocolLedgerView`` of the Praos instance
+        (ouroboros-consensus-cardano Shelley/Ledger/SupportsProtocol.hs:79-127).
         """
-        import json
-        from pathlib import Path
+        from vibe.cardano.consensus.shelley.ledger import TickedShelleyLedgerState
 
-        oracle_path = Path("/data/stake_oracle.json")
-        if oracle_path.exists():
-            try:
-                data = json.loads(oracle_path.read_text())
-                pool_stakes_direct = {
-                    bytes.fromhex(k): int(v) for k, v in data["pool_stakes"].items()
-                }
-                logger.info(
-                    "Stake oracle override active: loaded %d pools from %s "
-                    "(spec-non-compliant — see task #23)",
-                    len(pool_stakes_direct),
-                    oracle_path,
-                )
-            except Exception as exc:
-                logger.warning(
-                    "Stake oracle present but parse failed (%s); falling back to Mithril seed",
-                    exc,
-                )
-
-        self.update_stake_distribution(
-            utxo_stakes={},
-            pool_stakes_direct=pool_stakes_direct,
+        with self._journal_lock:
+            held = self._held
+            pool_distrs = self._pool_distrs
+        if held is None:
+            raise NoHeldLedgerView(slot, "no ledger state is held")
+        if held.era not in _PRAOS_ERAS:
+            raise NoHeldLedgerView(
+                slot, f"the held state is in {held.era.name}, not a Praos era (M7.3.18)"
+            )
+        st = held.state
+        forecast = ledger_view_forecast_at(held.cfg, st)
+        at = forecast.forecast_at
+        if not isinstance(at, Origin):
+            if slot == at:
+                return forecast.forecast_for(slot)
+            if slot < at:
+                raise NoHeldLedgerView(slot, f"before the held ledger tip at slot {at}")
+        ticked = TickedShelleyLedgerState(
+            st.shelley_ledger_tip, st.shelley_ledger_transition, st.shelley_ledger_state
         )
-
-        # Phase 2B: also seed the SnapShots ring with mark=set=go=<snap>
-        # so the forge interlock can observe a non-bootstrap snapshot
-        # immediately. ``_snapshots_rotated_since_bootstrap`` stays at 0
-        # so ``is_forge_ready`` remains False until two real epoch
-        # boundaries fire (interlock invariant).
-        # total_stake is the network-wide registered total (Mithril's
-        # compact_total_stake from nesPd[1]). Falling back to the per-pool sum
-        # gives sigmas ~2.4× too high — same bug the stake_oracle workaround
-        # papered over. When caller passes 0 (no Mithril data), fall back to
-        # the pool sum so a devnet/test path still seeds something.
-        effective_total = total_stake if total_stake > 0 else sum(pool_stakes_direct.values())
-        seed_snapshot = StakeSnapshot(
-            pool_stakes=dict(pool_stakes_direct),
-            total_stake=effective_total,
-            pool_params=dict(self._delegation_state.pools),
-        )
-        self._snapshots = SnapShots(
-            mark=seed_snapshot,
-            set=seed_snapshot,
-            go=seed_snapshot,
-        )
+        view = protocol_ledger_view(held.cfg, ticked)
+        epoch = held.epoch_of(slot)
+        if epoch == held.epoch:
+            return view
+        pool_distr = pool_distrs.get(epoch)
+        if pool_distr is None:
+            raise NoHeldLedgerView(slot, f"no pool distribution is known for epoch {epoch}")
+        return dataclasses.replace(view, plv_pool_distr=pool_distr)
 
     # ------------------------------------------------------------------
     # Protocol parameters
@@ -376,23 +442,31 @@ class NodeKernel:
     # ------------------------------------------------------------------
 
     async def rotate_snapshots(self, epoch: int) -> None:
-        """Rotate the SnapShots ring at an epoch boundary.
+        """Rotate the SnapShots ring at an epoch boundary, and record the next epoch's stake.
 
         Implements the two-epoch-lag: ``mark -> set -> go``. Promotes
         ``future_pools`` BEFORE taking the mark snapshot (Haskell SNAP
-        semantics), calls :func:`take_mark_snapshot` off the asyncio main
-        loop via ``run_in_executor`` (the call can be 10-50 ms on mainnet
-        delegation set sizes), pure-rotates the ring, builds the published
-        ``PoolInfo`` map from the NEW ring's ``set`` snapshot, and writes
-        ``stake_tvar`` atomically.
+        semantics), calls :func:`take_mark_snapshot` and
+        :func:`~vibe.cardano.consensus.snap.mark_pool_distr` off the asyncio
+        main loop via ``run_in_executor`` (10-50 ms on mainnet delegation set
+        sizes) and pure-rotates the ring.
+
+        The mark's exact ``PoolDistr`` (``calculatePoolDistr``, SnapShots.hs:647-667)
+        is the ``nesPd`` NEWEPOCH installs at the *next* boundary
+        (``ssStakeMarkPoolDistr``, Conway Rules/NewEpoch.hs:178), so it is recorded
+        for ``epoch + 1`` in the per-epoch pool distributions :meth:`ledger_view`
+        reads. An epoch whose distribution is already held (the one after the held
+        ``NewEpochState``, exact from it) keeps it. This is the interim source of
+        decision D-I2: its input is the legacy stake copy, exact only as far as
+        that copy is (M7.4.23a, M7.4.15b, M7.4.25 / M7.6.9).
 
         A synthetic :class:`StakeJournalEntry` is appended (slot=epoch*
         ``epoch_length``, virtual) recording the PRE-rotation ring and the
-        PRE-publication ``stake_tvar`` value so a rollback that crosses
-        the boundary can restore both.
+        PRE-rotation pool distributions so a rollback that crosses the
+        boundary can restore both.
 
         Args:
-            epoch: The epoch number that just crossed.
+            epoch: The epoch number that just started.
         """
         import asyncio
 
@@ -410,21 +484,24 @@ class NodeKernel:
                 self._cred_stakes,
                 self._delegation_state,
             )
+            new_mark_pool_distr = await loop.run_in_executor(
+                None,
+                mark_pool_distr,
+                self._cred_stakes,
+                self._delegation_state,
+            )
         except Exception as exc:  # pragma: no cover - defensive
             logger.error("take_mark_snapshot failed: %s", exc)
             return
 
         # Mutation + journal append serialised by _journal_lock so a
         # concurrent unwind_journal cannot interleave with the ring +
-        # tvar publication.
+        # pool-distribution publication.
         with self._journal_lock:
-            # 3) Capture the PRE-rotation ring + PRE-publication tvar
-            #    value -- these are what we need to restore on rollback.
+            # 3) Capture the PRE-rotation ring + pool distributions --
+            #    these are what we need to restore on rollback.
             prev_ring = self._snapshots
-            prev_tvar = self.stake_tvar.value
-            prev_pool_info: dict[bytes, Any] = (
-                dict(prev_tvar) if isinstance(prev_tvar, dict) else {}
-            )
+            prev_pool_distrs = self._pool_distrs
 
             # 4) Pure rotation: new ring is (new_mark, prev.mark, prev.set).
             new_ring = _rotate_snapshots_pure(prev_ring, new_mark)
@@ -433,32 +510,22 @@ class NodeKernel:
             #    tests assert ``kernel._snapshots is post_ring``).
             self._snapshots = new_ring
 
-            # 6) Build the published map from the NEW ring's SET snapshot.
-            #    NOTE: Haskell publishes the SNAPSHOT-frozen pool_params,
-            #    not the live delegation_state.pools. The set snapshot
-            #    carries its own pool_params captured when it was taken
-            #    (i.e., one rotation ago).
-            pool_info_map = build_pool_info_map(
-                new_ring.set,
-                new_ring.set.pool_params,
-                self._opcert_counters,
-            )
+            # 6) The next epoch's exact pool distribution (one new dict,
+            #    published with a single assignment). Epochs before this one
+            #    are no longer read.
+            pool_distrs = {e: pd for e, pd in prev_pool_distrs.items() if e >= epoch}
+            pool_distrs.setdefault(epoch + 1, new_mark_pool_distr)
+            self._pool_distrs = pool_distrs
 
-            # 7) Atomically publish to stake_tvar (single write).
-            self.stake_tvar._write(pool_info_map)
-
-            # Diagnostic: emit the SET snapshot's totals + this pool's sigma so
-            # boot-time replay can be cross-checked against Haskell's
-            # ``cardano-cli query stake-snapshot`` per epoch. Cheap (one log
-            # line per epoch boundary, ~70 lines for a fresh Mithril replay).
-            set_total = new_ring.set.total_stake
-            n_pools_in_set = len(new_ring.set.pool_stakes)
+            # Diagnostic: the totals per epoch boundary, so boot-time replay
+            # can be cross-checked against Haskell's stake snapshot queries.
+            next_pd = pool_distrs[epoch + 1]
             logger.info(
-                "rotate_snapshots epoch=%d: set_total=%d set_pools=%d "
+                "rotate_snapshots epoch=%d: next-epoch pools=%d total_active=%d "
                 "ring(mark_total=%d, set_total=%d, go_total=%d)",
                 epoch,
-                set_total,
-                n_pools_in_set,
+                len(next_pd.un_pool_distr),
+                next_pd.pd_total_active_stake.un_non_zero.un_coin,
                 new_ring.mark.total_stake,
                 new_ring.set.total_stake,
                 new_ring.go.total_stake,
@@ -479,7 +546,7 @@ class NodeKernel:
                 created_deltas=[],
                 cert_delta=None,
                 rotated_snapshot=prev_ring,
-                prev_pool_info=prev_pool_info,
+                prev_pool_distrs=prev_pool_distrs,
             )
             self._stake_journal.append(entry)
 
@@ -488,7 +555,7 @@ class NodeKernel:
 
         Pops up to ``depth`` entries from ``_stake_journal`` and applies
         their inverse deltas to ``_cred_stakes``, ``_delegation_state``,
-        ``_snapshots``, and ``stake_tvar``. Operates under
+        ``_snapshots``, and the per-epoch pool distributions. Operates under
         ``_journal_lock`` to serialise with concurrent appends.
 
         The journal protects ONLY the in-memory kernel state. The
@@ -553,6 +620,6 @@ class NodeKernel:
                         self._snapshots_rotated_since_bootstrap - 1,
                     )
 
-                # 4) Restore stake_tvar (single atomic write).
-                if entry.prev_pool_info is not None:
-                    self.stake_tvar._write(entry.prev_pool_info)
+                # 4) Restore the per-epoch pool distributions (one assignment).
+                if entry.prev_pool_distrs is not None:
+                    self._pool_distrs = entry.prev_pool_distrs

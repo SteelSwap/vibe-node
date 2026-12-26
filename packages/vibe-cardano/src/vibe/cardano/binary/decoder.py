@@ -257,9 +257,42 @@ class VersionedDecoder(CborReader):
             return self.decode_bytes_def_or_indef()
         return CborReader.decode_bytes(self)
 
+    def decode_byte_array_definite(self) -> bytes:
+        """A definite byte string; fails with cborg's ``expected string``.
+
+        Haskell: ``decodeByteArrayDefinite = fromPlainDecoder C.decodeByteArray``
+        (Decoder.hs:1376-1377).
+        """
+        return CborReader.decode_byte_array(self)
+
+    def decode_byte_array_indef_len(self) -> bytes:
+        """``0x5f`` then definite chunks until a break, each read as a ``ByteArray``.
+
+        Haskell: ``decodeByteArrayIndefLen`` (Decoder.hs:1614-1622).
+        """
+        self.decode_bytes_indef()
+        chunks = []
+        while not self.decode_break_or():
+            chunks.append(CborReader.decode_byte_array(self))
+        return b"".join(chunks)
+
+    def decode_byte_array_def_or_indef(self) -> bytes:
+        """Haskell: ``decodeByteArrayDefOrIndef`` (Decoder.hs:1625-1630)."""
+        if self.peek_token_type() is TokenType.BYTES_INDEF:
+            return self.decode_byte_array_indef_len()
+        return CborReader.decode_byte_array(self)
+
     def decode_byte_array(self) -> bytes:
-        """Haskell: ``decodeByteArray`` (Decoder.hs:1379-1384); same gate as ``decode_bytes``."""
-        return self.decode_bytes()
+        """Definite below version 12, either form from 12, failing as cborg's ``ByteArray``.
+
+        A sibling of :meth:`decode_bytes` with the same version gate but its own
+        error text: ``expected string`` where ``decode_bytes`` says ``expected bytes``.
+
+        Haskell: ``decodeByteArray`` (Decoder.hs:1379-1384).
+        """
+        if self._version >= _V12:
+            return self.decode_byte_array_def_or_indef()
+        return CborReader.decode_byte_array(self)
 
     def decode_fixed_sized(self, size: int) -> bytes:
         """Bytes of exactly ``size`` octets.

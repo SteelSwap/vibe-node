@@ -24,7 +24,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from vibe.cardano.ledger.core.credential import ScriptHashObj
+from vibe.cardano.ledger.core.credential import cred_script_hash
 from vibe.cardano.ledger.eras.conway.governance.procedures import (
     ParameterChange,
     ProposalProcedure,
@@ -52,12 +52,10 @@ from vibe.cardano.ledger.eras.conway.tx_cert import (
 from vibe.cardano.ledger.eras.conway.tx_fee import get_conway_min_fee_tx
 
 if TYPE_CHECKING:
+    from vibe.cardano.core_types import ScriptHash, TxIn
     from vibe.cardano.ledger.core.coin import Coin
-    from vibe.cardano.ledger.core.credential import Credential
-    from vibe.cardano.ledger.core.keys import ScriptHash
     from vibe.cardano.ledger.core.plutus.ex_units import ExUnits
     from vibe.cardano.ledger.core.state.utxo import UTxO
-    from vibe.cardano.ledger.core.tx_in import TxIn
     from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
 
 __all__ = [
@@ -132,15 +130,6 @@ def get_conway_min_fee_tx_utxo(
 # ---------------------------------------------------------------------------
 
 
-def _cred_script_hash(cred: Credential) -> ScriptHash | None:
-    """``credScriptHash`` (cardano-ledger-core Credential.hs): the hash of a script credential.
-
-    Written over main's credential classes; #265 brings ``cred_script_hash`` to
-    :mod:`vibe.cardano.ledger.core.credential`, which replaces this.
-    """
-    return cred.script_hash if isinstance(cred, ScriptHashObj) else None
-
-
 def get_script_witness_conway_tx_cert(cert: ConwayTxCert) -> ScriptHash | None:
     """The script that must witness a certificate, if its credential is a script.
 
@@ -152,24 +141,24 @@ def get_script_witness_conway_tx_cert(cert: ConwayTxCert) -> ScriptHash | None:
     """
     match cert:
         case ConwayRegCert(credential=cred, deposit=deposit):
-            return None if deposit is None else _cred_script_hash(cred)
+            return None if deposit is None else cred_script_hash(cred)
         case (
             ConwayUnRegCert(credential=cred)
             | ConwayDelegCert(credential=cred)
             | ConwayRegDelegCert(credential=cred)
         ):
-            return _cred_script_hash(cred)
+            return cred_script_hash(cred)
         case RegPool() | RetirePool():
             return None
         case (
             ConwayAuthCommitteeHotKey(cold_credential=cred)
             | ConwayResignCommitteeColdKey(cold_credential=cred)
         ):
-            return _cred_script_hash(cred)
+            return cred_script_hash(cred)
         case ConwayRegDRep(credential=cred) | ConwayUnRegDRep(credential=cred):
-            return _cred_script_hash(cred)
+            return cred_script_hash(cred)
         case ConwayUpdateDRep(credential=cred):
-            return _cred_script_hash(cred)
+            return cred_script_hash(cred)
     raise TypeError(f"not a ConwayTxCert: {type(cert).__name__}")
 
 

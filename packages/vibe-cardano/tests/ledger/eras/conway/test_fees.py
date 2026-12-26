@@ -22,10 +22,10 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from vibe.cardano.binary.decoding import Decoder
+from vibe.cardano.core_types import TxId, TxIn
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.plutus.ex_units import ExUnits
 from vibe.cardano.ledger.core.state.utxo import UTxO
-from vibe.cardano.ledger.core.tx_in import TxId, TxIn
 from vibe.cardano.ledger.eras.alonzo.tx import alonzo_min_fee_tx, size_alonzo_tx
 from vibe.cardano.ledger.eras.babbage.tx_out import babbage_min_utxo_value
 from vibe.cardano.ledger.eras.conway.tx_fee import get_conway_min_fee_tx, tier_ref_script_fee

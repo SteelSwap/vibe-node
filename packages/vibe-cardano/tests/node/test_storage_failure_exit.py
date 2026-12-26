@@ -485,6 +485,25 @@ def test_the_copy_legacy_catch_all_still_skips_a_not_newer_append(tmp_path: Path
 # ---------------------------------------------------------------------------
 
 
+def _sole_pool_view(pool_id: bytes) -> Any:
+    """A ledger view whose ``plvPoolDistr`` holds only ``pool_id``, at sigma 1.
+
+    The forge loop reads its stake only from ``NodeKernel.ledger_view``
+    (``getLedgerView``, Forge.hs:325-352; M7.3.11b).
+    """
+    from fractions import Fraction
+
+    from vibe.cardano.consensus.protocol.praos import PraosLedgerView
+    from vibe.cardano.ledger.core.base_types import ProtVer, unsafe_non_zero
+    from vibe.cardano.ledger.core.coin import Coin, CompactCoin
+    from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake, PoolDistr
+
+    entry = IndividualPoolStake(Fraction(1), CompactCoin(1), b"\x00" * 32, None)
+    return PraosLedgerView(
+        PoolDistr({pool_id: entry}, unsafe_non_zero(Coin(1))), 1100, 65536, ProtVer(10, 0)
+    )
+
+
 def _run_forge_loop_until_store(error: BaseException) -> tuple[BaseException | None, int]:
     keys = _make_pool_keys()
     start = datetime.now(UTC) - timedelta(seconds=100 * SLOT)
@@ -499,10 +518,10 @@ def _run_forge_loop_until_store(error: BaseException) -> tuple[BaseException | N
     )
     sc = SlotConfig(system_start=start, slot_length=SLOT, epoch_length=10_000)
     pool_id = hashlib.blake2b(keys.cold_vk, digest_size=28).digest()
+    view = _sole_pool_view(pool_id)
     kernel = SimpleNamespace(
         epoch_nonce=SimpleNamespace(value=b"\x00" * 32),
-        stake_distribution={pool_id: 1},
-        stake_tvar=SimpleNamespace(value={}),
+        ledger_view=lambda _slot: view,
     )
     stores = [0]
 

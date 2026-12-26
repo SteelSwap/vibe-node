@@ -46,10 +46,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.credential import key_hash_obj
 from vibe.cardano.ledger.core.state.stake import StakeWithDelegation
 from vibe.cardano.ledger.state_store import StateStore
 from vibe.cardano.ledger.state_store.changelog import StaleVersionError
@@ -63,7 +63,7 @@ _GONE = (RuntimeError, StaleVersionError, sqlite3.Error)  # the store closed und
 
 
 def _cred(rng: random.Random) -> Any:
-    return KeyHashObj(KeyHash(rng.randbytes(28)))
+    return key_hash_obj(rng.randbytes(28))
 
 
 def _watchdog(deadline: list[Any]) -> None:

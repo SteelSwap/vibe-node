@@ -17,56 +17,23 @@
 # with "Failed" (pytest.fail).
 # A test_id may appear in only one file. See docs/reference/testing.md.
 
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/test_ledger_state_golden.py::test_utxo_state_accepts_cbor_tx_out"
-finding = "CDB-16"
-owner_branch = "m7.1.8-value-txout"
-raises = ["NotImplementedError"]
-note = "UTxOState entries in CBOR TxOut form (pre-MemPack snapshots) need m7.1.8's BabbageTxOut decoder"
-
-# m7.4.3: the typed governance-state golden round trips need leaf decoders that are
-# still stubs (credentials m7.1.4, proposal procedures m7.1.9, protocol parameters
-# m7.4.2). The same goldens pass today with those leaves opaque
-# (test_golden_structure_roundtrip). Whichever owner lands last sees the XPASS.
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/governance/test_gov_state_goldens.py::test_golden_roundtrip[queryProposals]"
-finding = "EPOCH-01"
-owner_branch = "m7.1.9-certs-governance"
-raises = ["NotImplementedError"]
-note = "GovActionState holds ProposalProcedure (decode_proposal_procedure stub, m7.1.9; PParamsUpdate m7.4.2) and credential vote keys (decode_credential stub, m7.1.4)"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/governance/test_gov_state_goldens.py::test_golden_roundtrip[queryRatifyState]"
-finding = "EPOCH-01"
-owner_branch = "m7.1.4-ledger-core-types"
-raises = ["NotImplementedError"]
-note = "EnactState holds credentials (decode_credential stub, m7.1.4) and enacted ProposalProcedures (m7.1.9); ConwayPParams decodes since #189"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/governance/test_gov_state_goldens.py::test_golden_roundtrip[queryGovState]"
-finding = "EPOCH-01"
-owner_branch = "m7.1.4-ledger-core-types"
-raises = ["NotImplementedError"]
-note = "ConwayGovState holds committee credentials (decode_credential stub, m7.1.4); ConwayPParams decodes since #189"
-
-# m7.4.19: the typed GovState of a real 11.2.4 snapshot needs the same stub leaves
-# (credentials m7.1.4, DRepState m7.1.0b, proposal procedures m7.1.9). The same
-# snapshots pass today with those leaves by stand-ins (test_typed_gov_state_round_trips).
+# m7.4.19: the typed GovState of a real 11.2.4 snapshot needs the DRepState leaf, still a
+# stub (m7.1.0b); credentials landed with m7.1.4 and proposal procedures with m7.1.9. The
+# same snapshots pass today with that leaf by a stand-in (test_typed_gov_state_round_trips).
 
 [[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/test_mithril_nes.py::test_typed_gov_state_without_stand_ins[devnet-1349]"
 finding = "EPOCH-10"
-owner_branch = "m7.1.4-ledger-core-types"
+owner_branch = "m7.1.0b-drep-hashes"
 raises = ["NotImplementedError"]
-note = "The DRep pulser's DRep-state map is keyed by credentials (decode_credential stub, m7.1.4), its values are DRepState (m7.1.0b); proposals would need m7.1.9"
+note = "The DRep pulser's DRep-state map holds DRepState values (m7.1.0b stub); its credential keys decode since m7.1.4 and its proposals since m7.1.9"
 
 [[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/test_mithril_nes.py::test_typed_gov_state_without_stand_ins[devnet-1358]"
 finding = "EPOCH-10"
-owner_branch = "m7.1.4-ledger-core-types"
+owner_branch = "m7.1.0b-drep-hashes"
 raises = ["NotImplementedError"]
-note = "The DRep pulser's DRep-state map is keyed by credentials (decode_credential stub, m7.1.4), its values are DRepState (m7.1.0b); proposals would need m7.1.9"
+note = "The DRep pulser's DRep-state map holds DRepState values (m7.1.0b stub); its credential keys decode since m7.1.4 and its proposals since m7.1.9"
 
 # m7.4.19: the snapshot ExtLedgerState strip keeps the WithOrigin AnnTip and the
 # PerasState as well-formed terms, so a malformed one that 11.2.4 refuses is read.
@@ -167,27 +134,6 @@ note = "shelley pparams-update.json (encodePretty, JSON.hs:78-87): vibe has type
 # Each entry is one vendored golden file (case id in brackets); see
 # docs/development/test-matrix.md for the per-kind table. The owner deletes the
 # entries its PR turns into XPASS.
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryGovState.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.1.4-ledger-core-types"
-raises = ["NotImplementedError"]
-note = "ledger-api conway queryGovState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): ConwayGovState holds committee credentials (decode_credential stub, m7.1.4); every other leaf decodes"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryProposals.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.1.9-certs-governance"
-raises = ["NotImplementedError"]
-note = "ledger-api conway queryProposals (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): GovActionState holds ProposalProcedures (decode_proposal_procedure stub, m7.1.9) and credential vote keys (decode_credential stub, m7.1.4)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/cbor/queryRatifyState.cbor]"
-finding = "EVID-5"
-owner_branch = "m7.1.4-ledger-core-types"
-raises = ["NotImplementedError"]
-note = "ledger-api conway queryRatifyState (cborGoldenSpec at eraProtVerHigh 11, QuerySpec.hs:95-101): EnactState holds credentials (decode_credential stub, m7.1.4) and enacted ProposalProcedures (decode_proposal_procedure stub, m7.1.9)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger-api/conway/json/queryAccountsDeposits.json]"
@@ -693,42 +639,3 @@ owner_branch = "upgrade-track (VNODE-598)"
 raises = ["MissingCodecError"]
 note = "ledger-api dijkstra queryStakeSnapshots (itGoldenToJSON, QuerySpec.hs:95-101): Dijkstra query results are NEW (11.3 watch list)"
 
-# --- m7.4.20 state queries: the in-package goldens built from the Examples.hs states.
-# The query answers equal the examples; encoding a GovActionState needs the proposals'
-# return addresses (serialise_account_address stub, m7.1.4), and decoding the
-# governance results needs the m7.1.4 and m7.1.9 leaf decoders.
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/api/test_state_query.py::test_query_proposals"
-finding = "EVID-5"
-owner_branch = "m7.1.4-ledger-core-types"
-raises = ["NotImplementedError"]
-note = "queryProposals golden from the Examples.hs proposals: the ProposalProcedure return address needs serialise_account_address (m7.1.4)"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/api/test_state_query.py::test_query_ratify_state"
-finding = "EVID-5"
-owner_branch = "m7.1.4-ledger-core-types"
-raises = ["NotImplementedError"]
-note = "queryRatifyState golden: the enacted GovActionState's return address needs serialise_account_address (m7.1.4)"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/api/test_state_query.py::test_query_result_decode_reencode[queryGovState]"
-finding = "EVID-5"
-owner_branch = "m7.1.4-ledger-core-types"
-raises = ["NotImplementedError"]
-note = "ConwayGovState holds committee credentials (decode_credential stub, m7.1.4)"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/api/test_state_query.py::test_query_result_decode_reencode[queryProposals]"
-finding = "EVID-5"
-owner_branch = "m7.1.9-certs-governance"
-raises = ["NotImplementedError"]
-note = "GovActionState holds ProposalProcedures (decode_proposal_procedure stub, m7.1.9) and credential vote keys (decode_credential stub, m7.1.4)"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/api/test_state_query.py::test_query_result_decode_reencode[queryRatifyState]"
-finding = "EVID-5"
-owner_branch = "m7.1.4-ledger-core-types"
-raises = ["NotImplementedError"]
-note = "EnactState holds credentials (decode_credential stub, m7.1.4) and enacted ProposalProcedures (decode_proposal_procedure stub, m7.1.9)"

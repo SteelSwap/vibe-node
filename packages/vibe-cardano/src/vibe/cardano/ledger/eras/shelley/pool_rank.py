@@ -41,10 +41,10 @@ from vibe.cardano.binary.decoder import (
     decode_seq,
     decode_vmap,
 )
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import ActiveSlotCoeff, UnitInterval
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.core.state_codec import Interns, dec_coin, dec_key_hash, enc_coin
 
 __all__ = [

@@ -48,7 +48,7 @@ from vibe.cardano.ledger.core.base_types import (
     PositiveUnitInterval,
     mk_active_slot_coeff,
 )
-from vibe.cardano.ledger.core.keys import KeyHash, VKey, hash_key
+from vibe.cardano.ledger.core.keys import VKey, hash_key
 from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.protocol.praos.header import OCert
 
@@ -441,7 +441,7 @@ def test_tick_at_an_epoch_boundary_moves_the_epoch_nonces() -> None:
 
 
 def test_nonces_and_counters_views() -> None:
-    kh = KeyHash(b"\x07" * 28)
+    kh = b"\x07" * 28
     st = _state(praos_state_ocert_counters={kh: 3})
     nonces = P.get_praos_nonces(st)
     assert nonces.previous_lab_nonce == st.praos_state_last_epoch_block_nonce
@@ -465,7 +465,7 @@ def test_hash_key_matches_haskell_counter_keys() -> None:
 
 def test_encoder_rejects_what_haskell_cannot_represent() -> None:
     with pytest.raises(ValueError):
-        P.encode_praos_state(_state(praos_state_ocert_counters={KeyHash(b"\x00" * 27): 0}))
+        P.encode_praos_state(_state(praos_state_ocert_counters={(b"\x00" * 27): 0}))
     with pytest.raises(ValueError):
         P.encode_praos_state(_state(praos_state_last_slot=2**64))
 

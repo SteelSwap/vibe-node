@@ -34,6 +34,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from vibe.cardano.core_types import Credential
 from vibe.cardano.ledger.api import query_codec as q
 from vibe.cardano.ledger.api import state_query as sq
 from vibe.cardano.ledger.core._encoder import Enc
@@ -46,7 +47,7 @@ from vibe.cardano.ledger.core.base_types import (
     ProtVer,
 )
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj
+from vibe.cardano.ledger.core.credential import key_hash_obj
 from vibe.cardano.ledger.core.state.cert_state import (
     CommitteeHotCredential,
     CommitteeMemberResigned,
@@ -369,7 +370,7 @@ def _non_myopic_state(g: _Gen) -> tuple[NewEpochState, list[Credential]]:
             delegs.append(c)
             accts[c] = account(pool=p)
             inst[c] = CompactCoin(r.choice([r.randint(10**6, 10**13), r.randint(10**12, 10**15)]))
-        owner_cred = KeyHashObj(owner)
+        owner_cred = key_hash_obj(owner)
         own_stake = r.randint(0, 10**12)
         if r.random() < 0.8:
             delegs.append(owner_cred)
