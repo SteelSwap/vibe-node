@@ -1197,6 +1197,26 @@ On the fork branch, the fork alone gives Haskell's verdict on all 119 rows of th
 
 ---
 
+## Serialization — the pycardano fork's metadata decode stops at Python's recursion limit; Haskell's has no depth bound
+
+**Spec reference:** Shelley CDDL `transaction_metadatum` (a recursive list or map of metadata, no depth bound); Haskell: `decodeMetadatum` (`vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Metadata.hs:154-260`), reached from every era's `TxAuxData` decoder (`DecCBOR (Annotator (AlonzoTxAuxData era))`, `vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxAuxData.hs:215-340`).
+
+**Era:** Shelley to Conway (every era with metadata)
+
+**Spec says:** a metadatum is an integer, a byte or text string of at most 64 bytes, or a list or map of metadata. Nothing bounds the nesting.
+
+**Haskell does:** `decodeMetadatum` recurses on GHC's growable stack, so a metadatum nests as deep as the transaction's size allows. Preview has two such transactions in blocks the 11.2.4 node adopted: `ede279c9cf7f9d4bb909f03ae06af5afedada6aaa9ca305c2cd6df3a4fd179e5` (block 4,821,137, a 16,384-byte transaction whose auxiliary data nests lists about 16,050 deep) and `bf46b72495aeaa95cfaf93714d8818527ce018baaa2789b16f1b0990a6ca15b9` (block 4,821,415, about 4,000 deep). The e4 oracle decodes both (`decode` kind `tx`) with those TxIds and re-encodes each to its bytes.
+
+**Delta:** vibe takes the auxiliary data from the pycardano fork (`decode_conway_tx_aux_data`, and the whole transaction's `decode_conway_tx`). At fork main 796d8a8 the fork's `serialization._normalize_immutable` (cbor2's tuples and frozen maps back to lists and dicts) and `metadata._check_metadatum` (Haskell's metadatum rules over the original bytes) each recurse once per nesting level, so a metadatum past about 989 levels raises `RecursionError`. The fork's cbor2 decode itself is not the limit. Synthetic Shelley-form metadata `{1: [[...[0]...]]}` decodes at 989 levels and is refused at 990; the Alonzo tag-259 form decodes at 500 and is refused at 1,000.
+
+**Implications:** a validity disagreement. vibe refuses both preview blocks (its walk records them as `tx-part-Conway` failures), and would refuse either transaction at mempool admission, though Haskell accepts both. A local fork patch makes both helpers walk an explicit stack in the recursive order. The fork's own 8,945 tests pass on it, and its results equal the recursive helpers' on 40,000 generated metadata items (verdicts, offsets and texts) and on 20,000 nested values. With vibe's `pycardano` pointed at the patch, both blocks pass every walker check, and both transactions decode with Haskell's TxIds and bytes. Until the fork PR merges and vibe repins, three strict xfails hold the gap in `tests/conformance/divergences/serialization.toml`: the C2 gate (`test_preview_history_gate_holds`) and the two transactions (`test_deep_metadata_transaction_decodes_as_haskells`). After the repin the preview-history summary is frozen again. Other code that walks a decoded metadatum must not recurse either: equality, `repr` and the fork's re-encode do. vibe hashes and sends the original bytes.
+
+**Status:** open; held off (milestones, S1/S3/S5, wave R2): the fork patch, the fork PR and the repin.
+
+**Discovered during:** M7.1.12 block-body-integrity-forge (VNODE-534), the C2 gate over the PV 11 preview tail (wave R2).
+
+---
+
 ## Serialization — Conway transaction decode failures: same verdict, the offset and text are the fork's
 
 **Spec reference:** none (failure offsets and texts are not specified). Haskell: `DecoderErrorDeserialiseFailure "Tx" (DeserialiseFailure offset text)` from `decodeFullAnnotator`.
