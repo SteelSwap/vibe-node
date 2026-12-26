@@ -1478,6 +1478,13 @@ def run_subject(
     return result
 
 
+def control_counts(control: Mapping[str, object] | None) -> bool:
+    """Does a control run make the scenario fair: it passed, and every
+    disruption had its effect (``exercised``)?
+    """
+    return control is not None and bool(control.get("ok")) and bool(control.get("exercised"))
+
+
 def run_scenario(
     plan: Plan,
     subjects: Sequence[str],
@@ -1512,8 +1519,9 @@ def run_scenario(
         "runs": runs,
         "control_ok": None if control is None else bool(control.get("ok")),
         "vibe_ok": None if vibe is None else bool(vibe.get("ok")),
-        # A vibe result counts only beside a passing control of the same plan.
-        "vibe_counts": None if vibe is None else (control is not None and bool(control.get("ok"))),
+        # A vibe result counts only beside a passing control of the same plan
+        # whose disruptions did something.
+        "vibe_counts": None if vibe is None else control_counts(control),
     }
     (out_dir / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     return report

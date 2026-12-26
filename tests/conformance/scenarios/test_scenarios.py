@@ -633,6 +633,13 @@ def test_a_vibe_result_counts_only_beside_a_passing_control(tmp_path):
     assert rep["control_ok"] is None and rep["vibe_counts"] is False
 
 
+def test_a_control_whose_partition_did_nothing_does_not_count():
+    assert sc.control_counts({"ok": True, "exercised": True})
+    assert not sc.control_counts({"ok": True, "exercised": False})
+    assert not sc.control_counts({"ok": False, "exercised": True})
+    assert not sc.control_counts(None)
+
+
 def test_tipmon_nodes_name_the_subject_by_its_kind():
     assert sc.tipmon_nodes_env("vibe").endswith("vibe-relay=vibe:n2n:tipmon-subject:3001")
     assert "haskell-subject=haskell:n2n:tipmon-subject:3001" in sc.tipmon_nodes_env("haskell")
