@@ -1,0 +1,21 @@
+{
+  "oracle": {
+    "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+    "target": "cardano-node 11.2.4"
+  },
+  "fixture": "tests/conformance/vectors/ledger/devnet-conway",
+  "pv": 10,
+  "cases": [
+    "k01-stake-in-out",
+    "k02-pool-rereg-dup-regdeleg",
+    "k03-invalid-staked-collateral"
+  ],
+  "summary": {
+    "accepted": 3,
+    "rejected": 0
+  },
+  "sha256": {
+    "pre.nes.cbor": "ad007a8de651042fccceda8d27d8864244a6e3ceec4455c518253dccd555b184",
+    "cases.jsonl": "68c710f67ec608a4ba762efd73497e9c92a289d070c65b89c072a82a2f85e5ec"
+  }
+}

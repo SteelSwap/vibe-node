@@ -24,9 +24,16 @@ Not here yet (each named in docs/development/subsystems/ledger.md, "Conway UTXO"
   ``OutputTooBigUTxO``, ``ScriptsNotPaidUTxO``, ``CollateralContainsNonADA``,
   ``BabbageOutputTooSmallUTxO``): m7.1.8 (``MaryValue``, the ``BabbageTxOut`` encoder)
   and #265 (address serialisation);
-* the validators over outputs, values, addresses and the epoch info, and the rule
-  itself (``conwayUtxoTransition``, Utxo.hs:226-256, which calls UTXOS, m7.4.9a): m7.1.8,
-  m7.1.10, m7.1.11, #265, m7.4.11 and m7.3.0b.
+* the validators over outputs, values, addresses and the epoch info, and with them
+  ``babbageUtxoValidation`` as one step (:func:`babbage_utxo_validation` raises
+  ``NotImplementedError``): m7.1.8, m7.1.10, m7.1.11, #265, m7.4.11 and m7.3.0b.
+
+The rule (m7.4.9a): :class:`UTXO` (``instance STS (UTXO era)``, Utxo.hs:262-299) with
+``conwayUtxoTransition`` (Utxo.hs:226-256): ``babbageUtxoValidation``, then the UTXOS
+sub-rule (:class:`~vibe.cardano.ledger.eras.conway.rules.utxos.UTXOS`, embedded by
+``wrapFailed = UtxosFailure``, ``wrapEvent = Alonzo.UtxosEvent``, Utxo.hs:301-310), then
+``Babbage.updateUTxOState`` on ``updateTreasuryDonation tx utxos`` (Utxo.hs:216-224).
+:func:`conway_utxo_transition_after_validation` is those last two steps.
 
 Nothing on the live path calls this module before checkpoint C2.
 """
@@ -49,6 +56,7 @@ from vibe.cardano.ledger.eras.allegra.scripts import (
 )
 from vibe.cardano.ledger.eras.conway.era import babbage_check_disjoint_ref_inputs
 from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+from vibe.cardano.ledger.small_steps import STS, TRC
 
 __all__ = [
     "BabbageNonDisjointRefInputs",
@@ -69,15 +77,20 @@ __all__ = [
     "OutsideForecast",
     "OutsideValidityIntervalUTxO",
     "ScriptsNotPaidUTxO",
+    "UTXO",
     "TooManyCollateralInputs",
     "UtxosFailure",
     "ValueNotConservedUTxO",
     "WrongNetwork",
     "WrongNetworkInTxBody",
     "WrongNetworkWithdrawal",
+    "babbage_utxo_validation",
     "coll_ada_balance",
+    "conway_utxo_transition",
+    "conway_utxo_transition_after_validation",
     "disjoint_ref_inputs",
     "enc_conway_utxo_pred_failure",
+    "update_treasury_donation",
     "validate_bad_inputs_utxo",
     "validate_collateral_eq_balance",
     "validate_ex_units_too_big_utxo",
@@ -95,9 +108,13 @@ __all__ = [
 def _enc_tx_in(e: Encoder, txin: TxIn) -> None:
     """``encCBOR (TxIn txId index) = encodeListLen 2 <> encCBOR txId <> encCBOR index``
     (cardano-ledger-core TxIn.hs:124-128): the 32 id bytes and the ``Word16`` index.
+
+    ``TxIn`` is the pycardano fork's (#265): the id is read as its exact bytes.
     """
+    from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
+
     e.encode_list_len(2)
-    e.encode_bytes(bytes(txin.transaction_id))
+    e.encode_bytes(tx_in_id_bytes(txin))
     e.encode_word16(txin.index)
 
 
@@ -607,3 +624,105 @@ def validate_no_collateral_inputs(utxo_collateral: Mapping[TxIn, Any] | Sequence
     Haskell: ``validateTotalCollateral`` (Babbage/Rules/Utxo.hs:231-257, part 7).
     """
     return [NoCollateralInputs()] if len(utxo_collateral) == 0 else []
+
+
+# ---------------------------------------------------------------------------
+# The rule: conwayUtxoTransition and its STS (Utxo.hs:216-310), m7.4.9a
+# ---------------------------------------------------------------------------
+
+
+def update_treasury_donation(tx: Any, utxos: Any) -> Any:
+    """``updateTreasuryDonation tx utxos`` (Utxo.hs:216-224).
+
+    ``Phase2Valid``: ``utxosDonationL <>~ tx ^. bodyTxL . treasuryDonationTxBodyL``;
+    ``Phase2Invalid``: unchanged.
+    """
+    import dataclasses
+
+    if not tx.is_valid:
+        return utxos
+    return dataclasses.replace(
+        utxos, utxos_donation=utxos.utxos_donation + Coin(tx.body.raw.treasury_donation)
+    )
+
+
+def babbage_utxo_validation(r: Any) -> None:
+    """``Babbage.babbageUtxoValidation`` (Babbage/Rules/Utxo.hs:340-427) as one rule step.
+
+    Its validators are this module's ``validate_*`` (and those still held off, see the
+    module doc); composing them in Haskell's order into the rule is module 4.6's
+    (``m7.4.6``), which owns ``ConwayUtxoPredFailure`` and the validators.
+
+    Raises:
+        NotImplementedError: always, until module 4.6 composes the validators.
+    """
+    raise NotImplementedError("m7.4.6: babbageUtxoValidation")
+
+
+def conway_utxo_transition_after_validation(r: Any) -> Any:
+    """The steps of ``conwayUtxoTransition`` after ``babbageUtxoValidation`` (Utxo.hs:250-256).
+
+    ``() <- trans @(EraRule "UTXOS" era) $ TRC ((), (), stAnnTx)``, then
+    ``Babbage.updateUTxOState pp certState tx (updateTreasuryDonation tx utxos)``. The
+    state update runs even when UTXOS failed (``trans`` records the failure and goes on);
+    the rule's result is discarded then.
+    """
+    from vibe.cardano.ledger.eras.babbage.rules.utxo import update_utxo_state
+    from vibe.cardano.ledger.eras.conway.rules.utxos import UTXOS
+
+    ctx = r.judgment_context()
+    env, utxos, st_ann_tx = ctx.env, ctx.state, ctx.signal
+    tx = st_ann_tx.tx
+    r.trans(UTXOS, TRC(None, None, st_ann_tx))
+    return update_utxo_state(
+        r, env.ue_pparams, env.ue_cert_state, tx, update_treasury_donation(tx, utxos)
+    )
+
+
+def conway_utxo_transition(r: Any) -> Any:
+    """``conwayUtxoTransition`` (Utxo.hs:226-256): validation, UTXOS, then the state update.
+
+    ``TRC (Shelley.UtxoEnv _ pp certState, utxos, stAnnTx)``: the environment is a
+    :class:`~vibe.cardano.ledger.eras.shelley.rules.utxo.UtxoEnv`, the state a
+    ``UTxOState``, the signal an :class:`~vibe.cardano.ledger.eras.alonzo.tx.AlonzoStAnnTx`.
+    """
+    babbage_utxo_validation(r)
+    return conway_utxo_transition_after_validation(r)
+
+
+class UTXO(STS):
+    """``instance STS (UTXO ConwayEra)`` (Utxo.hs:262-299).
+
+    ``Environment = Shelley.UtxoEnv``, ``State = UTxOState``, ``Signal = StAnnTx TopTx
+    era``, ``PredicateFailure = ConwayUtxoPredFailure``, ``Event = Alonzo.AlonzoUtxoEvent``;
+    one transition rule, ``conwayUtxoTransition``. Its one assertion,
+    ``Shelley.validSizeComputationCheck`` (a ``PreCondition`` that ``sizeTxF`` equals the
+    serialised size), is not ported: vibe's ``size`` is computed from the bytes, so it
+    holds by construction, and the node runs with assertions off.
+
+    ``Embed (UTXOS era) (UTXO era)`` (Utxo.hs:301-310): ``wrapFailed = UtxosFailure``,
+    ``wrapEvent = Alonzo.UtxosEvent``.
+    """
+
+    name = "UTXO"
+
+    @classmethod
+    def transition_rules(cls) -> Sequence[Any]:
+        return (conway_utxo_transition,)
+
+    @classmethod
+    def wrap_failed(cls, sub: type, failure: Any) -> Any:
+        from vibe.cardano.ledger.eras.conway.rules.utxos import UTXOS
+
+        if sub is UTXOS:
+            return UtxosFailure(failure)
+        return super().wrap_failed(sub, failure)
+
+    @classmethod
+    def wrap_event(cls, sub: type, event: Any) -> Any:
+        from vibe.cardano.ledger.eras.alonzo.rules.utxo import UtxosEvent
+        from vibe.cardano.ledger.eras.conway.rules.utxos import UTXOS
+
+        if sub is UTXOS:
+            return UtxosEvent(event)
+        return super().wrap_event(sub, event)
