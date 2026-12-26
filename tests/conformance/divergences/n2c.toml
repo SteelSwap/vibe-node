@@ -302,41 +302,6 @@ raises = ["NotImplementedError"]
 note = "query-utxo-txin/1: the GetUTxOByTxIn (2, 15) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub"
 
 [[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[query-stake-address-info/1]"
-finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
-raises = ["NotImplementedError"]
-note = "query-stake-address-info/1: cardano-cli's GetProposals (2, 31) query: its argument decoder is a stub (VNODE-675)"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[query-drep-state-all/1]"
-finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
-raises = ["NotImplementedError"]
-note = "query-drep-state-all/1: cardano-cli's GetDRepState (2, 25) query: its argument decoder is a stub (VNODE-675)"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[query-drep-state-all/2]"
-finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
-raises = ["NotImplementedError"]
-note = "query-drep-state-all/2: cardano-cli's GetDRepStakeDistr (2, 26) query: its argument decoder is a stub (VNODE-675)"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[query-committee-state/1]"
-finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
-raises = ["NotImplementedError"]
-note = "query-committee-state/1: cardano-cli's GetCommitteeMembersState (4, 27) query: its argument decoder is a stub (VNODE-675)"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[query-proposals-all/1]"
-finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
-raises = ["NotImplementedError"]
-note = "query-proposals-all/1: cardano-cli's GetProposals (2, 31) query: its argument decoder is a stub (VNODE-675)"
-
-[[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[submit-valid/0]"
 finding = "N2C-16"
 owner_branch = "m7.1.13-gentx-codecs"
@@ -356,20 +321,6 @@ finding = "N2C-16"
 owner_branch = "m7.1.13-gentx-codecs"
 raises = ["NotImplementedError"]
 note = "submit-double-spend/0: the GenTx/GenTxId payload (encodeNodeToClient, SerialiseNodeToClient.hs:358-367; Shelley/Ledger/Mempool.hs:280-290) is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-tip/0]"
-finding = "N2C-16"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "query-tip/0: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-protocol-parameters/2]"
-finding = "N2C-16"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "query-protocol-parameters/2: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-utxo-whole/1]"
@@ -405,13 +356,6 @@ finding = "N2C-16"
 owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["NotImplementedError"]
 note = "query-pool-state/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-stake-distribution/1]"
-finding = "N2C-16"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "query-stake-distribution/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-spo-stake-distribution-all/1]"
@@ -524,13 +468,6 @@ finding = "N2C-16"
 owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["NotImplementedError"]
 note = "query-future-pparams/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-ledger-peer-snapshot/1]"
-finding = "N2C-16"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["NotImplementedError"]
-note = "query-ledger-peer-snapshot/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-leadership-schedule-current/1]"
