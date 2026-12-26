@@ -7,13 +7,17 @@ from cardano-ledger-conway 1.24.0.2:
 ``Cardano.Ledger.Alonzo.Plutus.Context``
 (``vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Plutus/Context.hs:116-128``).
 
-Real here: the ``ConwayContextError`` value types and their CBOR sum tags, and
-(module 5.9a, ``m7.5.9a-txinfo-common-v1v2``) the PlutusV1/V2 translations,
-which run in :mod:`vibe.cardano.ledger.eras.conway.tx_info_v1v2` (imported inside
-the functions, so this contract imports no implementation). Stubs: the PlutusV3
-translation, ``scriptPurposeToScriptInfo``, the PV 11 disjointness check and the
-CBOR encoder (module 5.9b ``m7.5.9b-txinfo-conway-v3``). Verified on the Conway
-``translations.cbor`` goldens and the live 11.2.4 oracle.
+Real here: the ``ConwayContextError`` value types and their CBOR sum tags, the
+PlutusV1/V2 translations (module 5.9a, ``m7.5.9a-txinfo-common-v1v2``), which run in
+:mod:`vibe.cardano.ledger.eras.conway.tx_info_v1v2`, and the PlutusV3 translation,
+``scriptPurposeToScriptInfo`` and the PV 11 disjointness check (module 5.9b,
+``m7.5.9b-txinfo-conway-v3``), which run in
+:mod:`vibe.cardano.ledger.eras.conway.tx_info_v3` (both imported inside the functions,
+so this contract imports no implementation). Verified on all 100 Conway
+``translations.cbor`` goldens (V1, V2 and V3) against the pinned 11.2.4 oracle.
+Still a stub: the CBOR encoder (``encode_conway_context_error``), text only, held
+with its owner in docs/development/milestones.md (the certificate, voter and purpose
+payload encoders it needs do not exist yet).
 
 Translation results are the plutus-ledger-api values of the language version
 (``PlutusLedgerApi.V<n>.TxInfo`` etc.: the facade's ``ledger_api_v1`` and
@@ -174,10 +178,14 @@ CONWAY_CONTEXT_ERROR_TAGS: dict[type, int] = {
 def encode_conway_context_error(err: ConwayContextError) -> bytes:
     """``EncCBOR (ConwayContextError era)`` (TxInfo.hs:244-268): ``[tag, payload]``.
 
-    Implemented by m7.5.9b-txinfo-conway-v3 (payload encoders come from the
-    owning contracts).
+    Held (text only: the N2C ``ApplyTxErr`` bytes, never a verdict): the payload
+    encoders for ``TxCert``, ``PlutusPurpose AsItem``/``AsIx`` and ``VotingProcedures``
+    do not exist yet. Owner M7.8.10 (N2C error text), with M7.1.9's certificate and
+    voter encoders; docs/development/milestones.md, wave K, M7.5.9b.
     """
-    raise NotImplementedError("m7.5.9b-txinfo-conway-v3 implements encode_conway_context_error")
+    raise NotImplementedError(
+        "encode_conway_context_error: held for M7.8.10 (needs M7.1.9's TxCert/Voter encoders)"
+    )
 
 
 # --- Translation (EraPlutusTxInfo l ConwayEra, TxInfo.hs:420-547) ------------
@@ -201,10 +209,16 @@ def to_plutus_tx_info(lang: Language, lti: LedgerTxInfo) -> object | ConwayConte
     ``guardConwayFeaturesForPlutusV1V2`` for V1/V2 and, from PV 11,
     ``checkReferenceInputsNotDisjointFromInputs`` for V3. V1/V2 are module 5.9a's
     (:func:`~vibe.cardano.ledger.eras.conway.tx_info_v1v2.conway_tx_info_v1`,
-    ``conway_tx_info_v2``); V3 is m7.5.9b-txinfo-conway-v3's.
+    ``conway_tx_info_v2``); V3 is module 5.9b's
+    (:func:`~vibe.cardano.ledger.eras.conway.tx_info_v3.conway_tx_info_v3`). PlutusV4
+    has no Conway instance (``SupportedLanguage`` stops at V3 before PV 12).
     """
+    if int(lang) == 2:
+        from vibe.cardano.ledger.eras.conway.tx_info_v3 import conway_tx_info_v3
+
+        return _run(lambda: conway_tx_info_v3(lti))
     if not _v1v2(lang):
-        raise NotImplementedError("m7.5.9b-txinfo-conway-v3 implements the PlutusV3 TxInfo")
+        raise ValueError(f"no EraPlutusTxInfo instance for language {int(lang)} in Conway")
     from vibe.cardano.ledger.eras.conway import tx_info_v1v2 as impl
 
     f = impl.conway_tx_info_v1 if int(lang) == 0 else impl.conway_tx_info_v2
@@ -217,10 +231,15 @@ def to_plutus_script_purpose(
     """The ``ScriptPurpose`` of ``purpose`` (a ``PlutusPurpose AsIxItem``) for ``lang``.
 
     Haskell: ``toPlutusScriptPurpose`` (Alonzo ``transPlutusPurpose`` with
-    ``transTxCertV1V2`` for V1/V2; ``transPlutusPurposeV3``, TxInfo.hs:640-659, 5.9b).
+    ``transTxCertV1V2`` for V1/V2; ``transPlutusPurposeV3 proxy (ltiProtVer lti)``,
+    TxInfo.hs:640-659, for V3).
     """
+    if int(lang) == 2:
+        from vibe.cardano.ledger.eras.conway.tx_info_v3 import trans_plutus_purpose_v3
+
+        return _run(lambda: trans_plutus_purpose_v3(lti.prot_ver, purpose))  # type: ignore[attr-defined]
     if not _v1v2(lang):
-        raise NotImplementedError("m7.5.9b-txinfo-conway-v3 implements transPlutusPurposeV3")
+        raise ValueError(f"no EraPlutusTxInfo instance for language {int(lang)} in Conway")
     from vibe.cardano.ledger.eras.conway.tx_info_v1v2 import trans_plutus_purpose_v1v2
 
     return _run(lambda: trans_plutus_purpose_v1v2(purpose))
@@ -239,8 +258,12 @@ def to_plutus_args(
     ``toPlutusV2Args``, ``toPlutusV3Args`` TxInfo.hs:742-767). ``purpose`` is a
     ``PlutusPurpose AsIxItem``.
     """
+    if int(lang) == 2:
+        from vibe.cardano.ledger.eras.conway.tx_info_v3 import to_plutus_v3_args
+
+        return _run(lambda: to_plutus_v3_args(lti, tx_info, purpose, redeemer))  # type: ignore[arg-type]
     if not _v1v2(lang):
-        raise NotImplementedError("m7.5.9b-txinfo-conway-v3 implements toPlutusV3Args")
+        raise ValueError(f"no EraPlutusTxInfo instance for language {int(lang)} in Conway")
     from vibe.cardano.ledger.eras.conway.tx_info_v1v2 import to_plutus_args_v1v2
 
     return _run(lambda: to_plutus_args_v1v2(lang, lti, tx_info, purpose, redeemer))
@@ -249,9 +272,12 @@ def to_plutus_args(
 def script_purpose_to_script_info(script_purpose: object, spending_datum: object | None) -> object:
     """V3: ``ScriptPurpose`` plus the optional spending datum gives ``ScriptInfo``.
 
-    Haskell: ``scriptPurposeToScriptInfo`` (TxInfo.hs:769-777).
+    Haskell: ``scriptPurposeToScriptInfo`` (TxInfo.hs:769-777). ``spending_datum`` is
+    the ``Maybe PV1.Datum``; only ``SpendingScript`` carries it.
     """
-    raise NotImplementedError("m7.5.9b-txinfo-conway-v3 implements script_purpose_to_script_info")
+    from vibe.cardano.ledger.eras.conway.tx_info_v3 import script_purpose_to_script_info as f
+
+    return f(script_purpose, spending_datum)  # type: ignore[arg-type]
 
 
 def guard_conway_features_for_plutus_v1v2(lti: LedgerTxInfo) -> ConwayContextError | None:
@@ -274,6 +300,12 @@ def check_reference_inputs_not_disjoint_from_inputs(
 ) -> ReferenceInputsNotDisjointFromInputs | None:
     """PV 11: a reference input that is also a spending input is an error.
 
-    Haskell: ``checkReferenceInputsNotDisjointFromInputs`` (TxInfo.hs:825-836).
+    Haskell: ``checkReferenceInputsNotDisjointFromInputs`` (TxInfo.hs:825-836): the
+    shared inputs in ascending order. ``toPlutusTxInfo`` runs it for V3 only, from
+    protocol version 11, after the inputs and reference inputs are translated.
     """
-    raise NotImplementedError("m7.5.9b-txinfo-conway-v3 implements this check")
+    from vibe.cardano.ledger.eras.conway.tx_info_v3 import (
+        check_reference_inputs_not_disjoint_from_inputs as check,
+    )
+
+    return _run(lambda: check(tx_body))  # type: ignore[return-value]

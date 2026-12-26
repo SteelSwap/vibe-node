@@ -115,13 +115,15 @@ Entire epoch boundary subsystem is missing:
 **Evidence:** all 74 Conway and the 10 decodable Babbage PlutusV1/V2 `translations.cbor` instances byte-identical to the 11.2.4 oracle's `toData`; the V1 restrictions (reference inputs, reference scripts, inline datums, Byron addresses, Conway-only fields) give Haskell's `ContextError` in Haskell's order on 665 cases; 924 vibe-built and mutated contexts get plutus-ledger-api's `fromData` verdict. Details: [Plutus gaps, script context](gaps/plutus.md#script-context-m759a-plutusv1v2-translation).
 **Open:** the Alonzo/Babbage `EraPlutusContext` instances (M7.5.11), wiring into UTXOS (M7.4.9b), pre-Conway genesis-delegation and MIR certificates (M7.1.15).
 
-### V3 ScriptContext uses ScriptPurpose not ScriptInfo
-**Status:** MISSING (from earlier agent audit; module 5.9b)
-**Our code:** `plutus/context.py` `build_script_context_v3` uses V1/V2 ScriptPurpose
-**Haskell:** V3 uses ScriptInfo (6 constructors, SpendingScript carries datum inline)
+### PlutusV3 TxInfo and ScriptContext
+**Status:** ADDRESSED for Conway (M7.5.9b, Plane VNODE-564; closes PLU-11 and PLU-12 with M7.5.9a)
+**Our code:** `ledger/eras/conway/tx_info_v3.py` (the V3 half of `Cardano.Ledger.Conway.TxInfo`) behind the contract `ledger/eras/conway/tx_info.py`, over the facade's `ledger_api_v3` types (the uplc fork's PlutusLedgerApi.V3, uplc#22). The old `plutus/context.py` (`build_v3`, `build_script_context_v3`, which used V1/V2's `ScriptPurpose`) is deleted.
+**Haskell:** `toPlutusTxInfo` of the V3 instance (Conway/TxInfo.hs:497-543), `toPlutusV3Args` (:742-767), `scriptPurposeToScriptInfo` (:769-777): the `ScriptInfo` has 6 constructors and `SpendingScript` carries the datum
+**Evidence:** all 26 PlutusV3 `translations.cbor` instances byte-identical to the 11.2.4 oracle's `toData`, so all 100 Conway instances now match; seven mutants fail goldens; 439 vibe-built and mutated V3 contexts get plutus-ledger-api's `fromData` verdict; the PV 11 disjointness rule is pinned against the Haskell source. Details: [Plutus gaps, script context](gaps/plutus.md#script-context-m759b-plutusv3-translation).
+**Open:** the live `ContextError` check (an oracle operation, VNODE-564) and the cardano-cli reject battery (M7.5.10); the `ContextError` CBOR encoder (M7.8.10).
 
 ### V2/V3 TxOut missing 4th field
-**Status:** ADDRESSED for V2 (M7.5.9a: `transTxOutV2` gives the `OutputDatum` sum and the reference-script hash); V3 is module 5.9b's
+**Status:** ADDRESSED (M7.5.9a: `transTxOutV2` gives the `OutputDatum` sum and the reference-script hash; M7.5.9b: V3 reuses it, `transTxInInfoV3`, Conway/TxInfo.hs:359-373)
 **Haskell:** V2+ has 4 fields: Address, Value, OutputDatum (3-constructor sum), Maybe ScriptHash
 
 ### Reference script collection not implemented
@@ -326,7 +328,7 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Spec says:** the context is abstract; the Plutus ledger API fixes its shape per language.
 **Haskell does:** decodes each `TranslationInstance` of `golden/translations.cbor` (protocol version, language, UTxO, transaction, Plutus purpose, and the expected `VersionedTxInfo`), recomputes the TxInfo with `mkPlutusTxInfo` (:69), and asserts it equals the stored one (`assertEqual errorMessage expected $ toVersionedTxInfo slang actual`, :70). The file is never re-encoded.
 **Delta:** vibe's three cases (`ledger/{alonzo,babbage,conway}/impl/golden/translations.cbor`, check mode `round-trip`) would pass on a byte-identical decode and re-encode, without computing a TxInfo, the thing the golden exists to check.
-**Implications:** none today: the three cases are strict xfails (`MissingCodecError`; owners `m7.5.11-txinfo-alonzo-babbage-eras` and `m7.5.9b-txinfo-conway-v3`). Deepen later, as the decode-only gaps: once vibe can decode the instances, compute each TxInfo with vibe's translation and compare it with the stored result. The Dijkstra `translations.cbor` is read by no Haskell test at the pin, so it is skipped (`UNREAD`), not divergent.
+**Implications:** since M7.5.9b the Conway case recomputes, as Haskell does: the `ledger/translations` adapter (`tests/conformance/golden/golden_adapters/plutus.py`) decodes all 100 instances, translates each with vibe's `toPlutusTxInfo` and compares its `toData` bytes with Haskell's `tiResult` (frozen from the pinned oracle in the uplc fork's golden), so it passes on the full check. The Alonzo and Babbage cases are still strict xfails (`MissingCodecError`; owner `m7.5.11-txinfo-alonzo-babbage-eras`), and the gap stays listed at kind level in `CHECK_GAPS` until they recompute too (a per-case `check_gap` is held, milestones.md wave K). The Dijkstra `translations.cbor` is read by no Haskell test at the pin, so it is skipped (`UNREAD`), not divergent.
 **Discovered during:** M7.0.4b adversarial review, comparing each kind's check with the Haskell test that reads its files.
 
 ### Conformance — the gen-header vectors compare the PraosValidationErr constructor, not its fields

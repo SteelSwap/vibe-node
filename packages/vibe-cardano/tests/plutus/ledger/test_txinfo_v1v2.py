@@ -45,8 +45,6 @@ from pathlib import Path
 
 import pytest
 
-from vibe.cardano.binary.decoder import VersionedDecoder
-from vibe.cardano.binary.decoding import Version
 from vibe.cardano.core_types import (
     Tx,
     TxIn,
@@ -72,7 +70,13 @@ from vibe.tools.oracle.ledger import (
     is_pinned,
 )
 
-from .translation_instance import ERA_PROT_VER_HIGH, Instance, ledger_tx_info, read_golden
+from .translation_instance import (
+    ERA_PROT_VER_HIGH,
+    Instance,
+    ledger_tx_info,
+    read_golden,
+    rewrite_tx,
+)
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
@@ -191,43 +195,6 @@ def test_tx_info_bytes_match_live_oracle(oracle: SubprocessLedgerOracle) -> None
 # --- acceptance 2: the V1 restrictions --------------------------------------------------
 
 
-def _map_header(n: int) -> bytes:
-    return bytes([0xA0 + n]) if n < 24 else bytes([0xB8, n])
-
-
-def _rewrite_tx(
-    raw: bytes, version: int, drop: set[int] = frozenset(), add: dict | None = None
-) -> bytes:
-    """The transaction ``raw`` with body keys ``drop`` removed and ``add`` (key -> CBOR bytes) set."""
-    v = Version(version)
-    d = VersionedDecoder(raw, v)
-    d.decode_list_len()
-    body_start = d.offset()
-    n = d.decode_map_len()
-    entries: dict[int, bytes] = {}
-    for _ in range(n):
-        key = d.decode_word()
-        s = d.offset()
-        d.skip_term()
-        entries[key] = raw[s : d.offset()]
-    body_end = d.offset()
-    for k in drop:
-        entries.pop(k, None)
-    entries.update(add or {})
-    body = _map_header(len(entries)) + b"".join(_uint(k) + entries[k] for k in sorted(entries))
-    return raw[:body_start] + body + raw[body_end:]
-
-
-def _uint(n: int) -> bytes:
-    if n < 24:
-        return bytes([n])
-    if n < 256:
-        return bytes([0x18, n])
-    if n < 65536:
-        return bytes([0x19]) + n.to_bytes(2, "big")
-    return bytes([0x1A]) + n.to_bytes(4, "big")
-
-
 def _tx(inst: Instance, drop: set[int] = frozenset(), add: dict | None = None) -> Tx:
     """The instance's transaction, rewritten; certificates dropped when the facade cannot decode them."""
     if inst.tx is None:
@@ -235,7 +202,7 @@ def _tx(inst: Instance, drop: set[int] = frozenset(), add: dict | None = None) -
     if not drop and not add:
         return inst.tx  # type: ignore[return-value]
     v = ERA_PROT_VER_HIGH[inst.era]
-    return Tx.from_cbor(_rewrite_tx(inst.tx_bytes, v, drop, add), protocol_version=v)
+    return Tx.from_cbor(rewrite_tx(inst.tx_bytes, v, drop, add), protocol_version=v)
 
 
 def _lti(inst: Instance, tx: Tx, utxo: dict | None = None) -> object:
