@@ -282,6 +282,9 @@ IMAGES = {
     "probe": "vibe-devnet-init:11.2.4",
     "haskell-node-1": "vibe-node/haskell-oracle:11.2.4",
     "haskell-node-2": "vibe-node/haskell-oracle:11.2.4",
+    # The m7.0.12 scenario override (infra/devnet/scenarios/docker-compose.scenarios.yml).
+    "haskell-subject": "vibe-node/haskell-oracle:11.2.4",
+    "tipmon": "vibe-devnet-init:11.2.4",
     **{
         svc: os.environ.get("STUB_REPO_REF", "{repo}:{tag}").format(repo=repo, tag=TAG)
         for svc, repo in REPO_SERVICES.items()
