@@ -72,7 +72,7 @@ The checks against cardano-node 11.2.4 itself (the marker bytes it writes, lock 
 
 The main thread owns the registry and only waits. Its linked threads:
 
-- **`vibe-receive`:** peer connections, chain-sync and block-fetch clients (one asyncio loop);
+- **`vibe-receive`:** outbound peer connections and their muxes (one asyncio loop). Today it also runs the legacy chain-sync and block-fetch clients; from the m7.7.12c cutover each upstream peer's chain-sync, block-fetch and keep-alive clients each get an OS thread and event loop of their own and reach the mux through `LoopChannel` (`node/n2n_apps.py`, decided by Elder 2026-12-26; 3 threads and about 290 KiB peak RSS per peer, measured locally);
 - **`vibe-serve`:** inbound N2N and N2C servers (one asyncio loop);
 - **`vibe-forge`** (block producers): slot-by-slot leadership check and block production;
 - **`vibe-chainsel`:** started by the legacy ChainDB itself, not yet on the registry (the ChainDB cutover moves it);

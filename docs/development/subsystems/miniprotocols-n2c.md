@@ -416,9 +416,9 @@ On the wire:
 * **the fail-closed rule.** While the mempool fails closed (until M7.8.9), it refuses every transaction with the
   vibe-only `MempoolFailClosed`. The node cannot state Haskell's answer for such a tx, so the node's reject encoder
   (`node_ledger.encode_node_apply_tx_err`) raises `MempoolFailClosedNoReply` instead: the run ends with nothing
-  written and the mux closes the connection. No non-Haskell reject bytes exist anywhere. No reply is the choice as
-  built, pending Elder's decision; the alternative is a vibe-only `MsgRejectTx` reason, which gives cardano-cli an
-  error message but puts bytes on the wire that Haskell never sends;
+  written and the mux closes the connection. No non-Haskell reject bytes exist anywhere. No reply was decided by
+  Elder (2026-12-26), as built, over a vibe-only `MsgRejectTx` reason, which would give cardano-cli an error message
+  but put bytes on the wire that Haskell never sends; it lasts until M7.8.9;
 * `MsgAcceptTx [1]` as soon as the mempool admits a tx (none does until M7.8.9; a test instance proves the path).
 
 **The short-signature guard.** The node's codec is the production `GenTx` codec (`serialization.gentx`), never the

@@ -1878,7 +1878,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** one extra cross-thread hop per message and three OS threads per upstream peer. No verdict on blocks, transactions or the tip depends on it; the memory per peer is the cost to watch against the memory gate.
 
-**Status:** kept (library in m7.7.12b, VNODE-567), as built and pending Elder's decision on the thread model (the alternative: one shared receive loop, with the punishment and the registries' `throwTo` retargeted to asyncio tasks). The node runs it from the m7.7.12c cutover, where the RSS per peer is measured against the Haskell node on the devnet.
+**Status:** kept (library in m7.7.12b, VNODE-567); the thread per mini-protocol client was decided by Elder (2026-12-26), as built, over one shared receive loop with the punishment and the registries' `throwTo` retargeted to asyncio tasks. The node runs it from the m7.7.12c cutover, where the RSS per peer is measured against the Haskell node on the devnet.
 
 **Discovered during:** m7.7.12b (VNODE-567)
 
