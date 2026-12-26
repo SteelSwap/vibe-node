@@ -959,6 +959,11 @@ batch's seed, and the SHA-256 of the content (and, for the samples, of the
 - `--preview DIR` is for a dev build: it writes to a scratch directory
   outside `tests/`.
 
+On 2026-12-26 (wave V) `--check --image vibe-node/ledger-oracle:11.2.4-e7` (the
+pinned e7 image, which carries the same `gen-header`) regenerated all 104
+batches byte for byte and re-validated the 7,000 samples with identical
+verdicts.
+
 The Docker-free tests are `tests/conformance/consensus/test_genheader_client.py`.
 They cover the parsers on recorded dev-build output (Haskell's `generate` and
 the seeded exporter's), the fail-closed paths, the seed and meta handling,
