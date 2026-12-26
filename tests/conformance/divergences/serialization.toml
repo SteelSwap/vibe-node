@@ -717,7 +717,6 @@ raises = ["AssertionError"]
 match = "vibe accepts, Haskell"
 note = "1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (44*assets + 28*policies > 65535, isMultiAssetSmallEnough, Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
 
-
 # --- m7.1.11 conway-tx (VNODE-526): the 11.2.4 oracle's tx verdicts
 # (packages/vibe-cardano/tests/ledger/golden/conway_tx.oracle.jsonl, and m7.1.6's
 # rows wrapped in a transaction) the pinned pycardano fork still gets wrong. Every one

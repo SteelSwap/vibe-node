@@ -84,6 +84,7 @@ from vibe.cardano.ledger.eras.conway.governance.procedures import Constitution, 
 from vibe.cardano.ledger.eras.conway.governance.proposals import GovActionState
 from vibe.cardano.ledger.eras.conway.governance.state import Committee, DefaultVote
 from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+from vibe.cardano.ledger.eras.conway.rules.certs import update_dormant_drep_expiry
 from vibe.cardano.ledger.eras.conway.state.account import ConwayAccounts, ConwayAccountState
 from vibe.cardano.ledger.eras.conway.state.cert_state import ConwayCertState
 from vibe.cardano.ledger.eras.conway.state.stake import ConwayInstantStake
@@ -699,7 +700,7 @@ def test_query_drep_state() -> None:
 def test_update_dormant_drep_expiry_wraps_as_word64() -> None:
     """``binOpEpochNo (+)`` is ``Word64`` addition (Certs.hs:304)."""
     vs = VState({key(1): DRepState(W64 - 1, None, CompactCoin(0), NONE)}, CommitteeState({}), 2)
-    out = sq.update_dormant_drep_expiry(0, vs)
+    out = update_dormant_drep_expiry(0, vs)
     assert out.vs_dreps[key(1)].drep_expiry == 1 and out.vs_num_dormant_epochs == 0
 
 
