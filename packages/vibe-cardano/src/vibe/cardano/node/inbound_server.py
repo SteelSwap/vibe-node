@@ -21,8 +21,8 @@ from typing import Any
 
 from vibe.cardano.network.chainsync import CHAIN_SYNC_N2C_ID
 from vibe.cardano.network.local_statequery import LOCAL_STATE_QUERY_PROTOCOL_ID
-from vibe.cardano.network.local_txmonitor import LOCAL_TX_MONITOR_ID
 from vibe.cardano.network.local_txsubmission import LOCAL_TX_SUBMISSION_ID
+from vibe.cardano.network.node_to_client.local_tx_monitor.server import LOCAL_TX_MONITOR_ID
 from vibe.cardano.network.node_to_node import (
     DEFAULT_MINI_PROTOCOL_PARAMETERS,
     node_to_node_protocols,
@@ -379,13 +379,14 @@ def _n2c_responders(
     called again each time a run returns (:func:`_n2c_responder`).
 
     The four node-to-client mini-protocols (``nodeToClientProtocols``,
-    cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:147-189). The
-    server bodies are the pre-M7 ones; their ports are m7.8.10 to m7.8.14.
+    cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:147-189).
+    Local tx-monitor is the M7 port (m7.8.11a); the other server bodies are
+    still the pre-M7 ones, whose ports are m7.8.10, m7.8.12 and m7.8.14.
     """
     from vibe.cardano.network.local_chainsync_protocol import create_local_chainsync_server
     from vibe.cardano.network.local_statequery_protocol import run_local_state_query_server
-    from vibe.cardano.network.local_txmonitor_protocol import run_local_tx_monitor_server
     from vibe.cardano.network.local_txsubmission_protocol import run_local_tx_submission_server
+    from vibe.cardano.network.node_to_client.local_tx_monitor import server as ltm_server
 
     responders: list[tuple[str, Any]] = []
 
@@ -404,7 +405,7 @@ def _n2c_responders(
     # mempool (MiniProtocol/LocalTxSubmission/Server.hs:30-36), which rejects
     # every tx until M7.8.9 (vibe.cardano.mempool.node_ledger). Each run has
     # its own registry for the thread the blocking add runs in.
-    from vibe.cardano.mempool.node_ledger import TxMonitorSession, submit_local_tx
+    from vibe.cardano.mempool.node_ledger import submit_local_tx
     from vibe.core.resource_registry import with_registry
 
     async def _local_tx_submission() -> None:
@@ -436,21 +437,38 @@ def _n2c_responders(
     else:
         logger.warning("N2C local state-query: skipped (no LedgerDB available)")
 
-    # Local tx-monitor server (protocol 9): localTxMonitorServer over the
-    # node's mempool (MiniProtocol/LocalTxMonitor/Server.hs:20-100), one
-    # acquired snapshot per run.
-    async def _local_tx_monitor() -> None:
-        with with_registry() as registry:
-            session = TxMonitorSession(mempool, registry)
-            await run_local_tx_monitor_server(
-                channels[LOCAL_TX_MONITOR_ID],
-                acquire_snapshot=session.acquire,
-                get_next_tx=session.next_tx,
-                has_tx_in_snapshot=session.has_tx,
-                get_mempool_sizes=session.sizes,
-            )
+    # Local tx-monitor server (protocol 9): aTxMonitorServer, ``runPeer
+    # cTxMonitorCodec channel (localTxMonitorServerPeer (localTxMonitorServer
+    # getMempool))`` (ouroboros-consensus-diffusion
+    # Ouroboros/Consensus/Network/NodeToClient.hs:145-147, 224-233, 481-491).
+    # Each run has its own registry for the threads a waiting acquire runs
+    # in; it closes when the run ends. In production the node always passes a
+    # mempool (run.py); without one (tests of the listener alone) the
+    # responder is skipped, as chain-sync and state-query are without theirs.
+    if mempool is not None:
+        from vibe.cardano.consensus.hardfork.cardano.node_to_client_versions import (
+            CARDANO_NODE_TO_CLIENT_VERSION_19,
+        )
+        from vibe.cardano.consensus.miniprotocol.local_tx_monitor.codec import (
+            default_codec_local_tx_monitor,
+        )
+        from vibe.cardano.consensus.miniprotocol.local_tx_monitor.server import (
+            local_tx_monitor_server,
+        )
 
-    responders.append(("n2c-local-txmonitor", _local_tx_monitor))
+        async def _local_tx_monitor() -> None:
+            with with_registry() as registry:
+                await ltm_server.local_tx_monitor_server_peer(
+                    default_codec_local_tx_monitor(CARDANO_NODE_TO_CLIENT_VERSION_19),
+                    channels[LOCAL_TX_MONITOR_ID],
+                    # The dictionary the mempool was opened with: txForgetValidated
+                    # and Measure.zero of the block's TxMeasure.
+                    local_tx_monitor_server(mempool, registry, mempool.mp_env.mp_env_instances),
+                )
+
+        responders.append(("n2c-local-txmonitor", _local_tx_monitor))
+    else:
+        logger.warning("N2C local tx-monitor: skipped (no mempool available)")
     return responders
 
 

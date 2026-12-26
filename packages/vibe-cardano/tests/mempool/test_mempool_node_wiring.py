@@ -20,8 +20,9 @@ are ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Mempool/``
   ``Origin`` (Common.hs:338-357); a sync is enclosed in
   ``TraceMempoolSynced`` (Update.hs:546), and one with neither tip nor slot
   changed traces ``TraceMempoolSyncNotNeeded`` (Update.hs:566);
-* ``localTxMonitorServer`` (``MiniProtocol/LocalTxMonitor/Server.hs:36-100``)
-  and ``localTxSubmissionServer`` (``MiniProtocol/LocalTxSubmission/Server.hs:30-36``);
+* ``localTxMonitorServer`` (``MiniProtocol/LocalTxMonitor/Server.hs:21-106``,
+  the m7.8.11a port, through its peer and ``cTxMonitorCodec``) and
+  ``localTxSubmissionServer`` (``MiniProtocol/LocalTxSubmission/Server.hs:30-36``);
 * ``Network/NodeToNode.hs:364-374`` (the V1 inbound's reader and writer).
 
 The fail-closed verdict (every transaction rejected) is Elder's decision on
@@ -346,12 +347,54 @@ def _accepting_mempool(reg: ResourceRegistry) -> MempoolImpl:
     )
 
 
+class _LtmClient:
+    """consensus's ``localTxMonitorServer`` over ``mp`` through its peer, on an in-memory channel (m7.8.11a)."""
+
+    def __init__(self, mp: MempoolImpl, reg: ResourceRegistry) -> None:
+        from vibe.cardano.consensus.hardfork.cardano.node_to_client_versions import (
+            CARDANO_NODE_TO_CLIENT_VERSION_19,
+        )
+        from vibe.cardano.consensus.miniprotocol.local_tx_monitor import codec as ltm_codec
+        from vibe.cardano.consensus.miniprotocol.local_tx_monitor import server as ltm_cserver
+        from vibe.cardano.network.node_to_client.local_tx_monitor import server as ltm_server
+
+        self.c2s: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self.s2c: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self.task = asyncio.ensure_future(
+            ltm_server.local_tx_monitor_server_peer(
+                ltm_codec.default_codec_local_tx_monitor(CARDANO_NODE_TO_CLIENT_VERSION_19),
+                _End(self.s2c, self.c2s),
+                ltm_cserver.local_tx_monitor_server(mp, reg, nl.FailClosedCardanoMempool()),
+            )
+        )
+
+    async def ask(self, msg: bytes) -> bytes:
+        await self.c2s.put(msg)
+        got = await asyncio.wait_for(self.s2c.get(), 10)
+        assert got is not None
+        return got
+
+    async def close(self) -> None:
+        self.task.cancel()
+        await asyncio.gather(self.task, return_exceptions=True)
+
+
+# LocalTxMonitor messages (ouroboros-network LocalTxMonitor/Codec.hs:59-113).
+_ACQUIRE, _NEXT_TX, _GET_SIZES = b"\x81\x01", b"\x81\x05", b"\x81\x09"
+
+
+def _has_tx(txid: bytes) -> bytes:
+    return b"\x82\x07" + txid
+
+
 def test_a_golden_in_the_mempool_is_found_by_its_golden_id_everywhere() -> None:
     """``snapshotHasTx``, the reader's ``mempoolHasTx`` and LocalTxMonitor ``HasTx`` all answer true on ``GenTxId_Conway``.
 
-    And LocalTxMonitor's ``NextTx`` gives the tx back (``txForgetValidated``,
-    Server.hs:63-64), ``GetSizes`` counts it (Server.hs:67-75), and an id
-    not in the mempool answers false.
+    And LocalTxMonitor's ``NextTx`` gives the golden ``GenTx`` back
+    (``txForgetValidated``, Server.hs:58-63), ``GetSizes`` counts it
+    (Server.hs:66-74), and an id not in the mempool answers false. The
+    LocalTxMonitor answers go through the node's server
+    (``vibe.cardano.consensus.miniprotocol.local_tx_monitor``, m7.8.11a).
     """
     golden_id, _ = run_decoder(decode_wire_gentxid, _golden("GenTxId_Conway"))
     other_id, _ = run_decoder(decode_wire_gentxid, _golden("GenTxId_Babbage"))
@@ -362,19 +405,21 @@ def test_a_golden_in_the_mempool_is_found_by_its_golden_id_everywhere() -> None:
             INST.tx_forget_validated, get_mempool_reader(mp, INST, reg)
         )
         rsnap = await reader.mempool_get_snapshot()
-        session = nl.TxMonitorSession(mp, reg)
-        slot = await session.acquire()
-        return {
-            "reader": (rsnap.mempool_has_tx(golden_id), rsnap.mempool_has_tx(other_id)),
-            "ids_after": rsnap.mempool_tx_ids_after(reader.mempool_zero_idx),
-            "monitor": (
-                await session.has_tx(golden_id.raw_hash),
-                await session.has_tx(other_id.raw_hash),
-            ),
-            "slot": slot,
-            "next": [await session.next_tx(), await session.next_tx()],
-            "sizes": await session.sizes(),
-        }
+        ltm = _LtmClient(mp, reg)
+        try:
+            return {
+                "reader": (rsnap.mempool_has_tx(golden_id), rsnap.mempool_has_tx(other_id)),
+                "ids_after": rsnap.mempool_tx_ids_after(reader.mempool_zero_idx),
+                "acquired": await ltm.ask(_ACQUIRE),
+                "monitor": (
+                    await ltm.ask(_has_tx(_golden("GenTxId_Conway"))),
+                    await ltm.ask(_has_tx(_golden("GenTxId_Babbage"))),
+                ),
+                "next": [await ltm.ask(_NEXT_TX), await ltm.ask(_NEXT_TX)],
+                "sizes": await ltm.ask(_GET_SIZES),
+            }
+        finally:
+            await ltm.close()
 
     with with_registry() as reg:
         mp = _accepting_mempool(reg)
@@ -382,68 +427,97 @@ def test_a_golden_in_the_mempool_is_found_by_its_golden_id_everywhere() -> None:
         snap = _snapshot(mp)
         assert snap.snapshot_has_tx(golden_id) and not snap.snapshot_has_tx(other_id)
         got = asyncio.run(main(reg, mp))
+    size = len(_golden("GenTx_Conway"))
     assert got["reader"] == (True, False)
-    assert got["ids_after"] == [(golden_id, 1, len(_golden("GenTx_Conway")))]
-    assert got["monitor"] == (True, False)
-    assert got["slot"] == 0  # minimumPossibleSlotNo at Origin (Common.hs:355-357)
-    assert got["next"] == [(6, conway.tx_bytes), None]
-    assert got["sizes"] == (1, len(_golden("GenTx_Conway")), 2 * (1 << 20))
+    assert got["ids_after"] == [(golden_id, 1, size)]
+    assert (
+        got["acquired"] == b"\x82\x02\x00"
+    )  # minimumPossibleSlotNo at Origin (Common.hs:355-357)
+    assert got["monitor"] == (b"\x82\x08\xf5", b"\x82\x08\xf4")
+    assert got["next"] == [b"\x82\x06" + _golden("GenTx_Conway"), b"\x81\x06"]
+    # [10, [capacity, size, count]] (Codec.hs:98-103): 2 * 2^20 = 0x200000.
+    assert got["sizes"] == b"\x82\x0a\x83\x1a\x00\x20\x00\x00" + _word(size) + b"\x01"
+
+
+def _word(n: int) -> bytes:
+    """A CBOR unsigned head, written out (RFC 8949 §3.1)."""
+    if n < 24:
+        return bytes([n])
+    if n < 0x100:
+        return bytes([0x18, n])
+    if n < 0x10000:
+        return b"\x19" + n.to_bytes(2, "big")
+    return b"\x1a" + n.to_bytes(4, "big")
 
 
 def test_tx_monitor_snapshot_is_the_acquired_one() -> None:
-    """``HasTx`` and ``NextTx`` read the snapshot of the ``Acquire``, not the mempool now (Server.hs:44-66)."""
+    """``HasTx`` and ``NextTx`` read the snapshot of the ``Acquire``, not the mempool now (Server.hs:37-65)."""
     conway, babbage = _gentx("Conway"), _gentx("Babbage")
 
-    async def main(reg: ResourceRegistry, mp: MempoolImpl) -> tuple[bool, Any, bool]:
-        session = nl.TxMonitorSession(mp, reg)
-        await session.acquire()
-        mp.add_tx(LOCAL, babbage)
-        before = await session.has_tx(INST.tx_id(babbage).raw_hash)
-        first = await session.next_tx()
-        await session.acquire()
-        after = await session.has_tx(INST.tx_id(babbage).raw_hash)
-        return before, first, after
+    async def main(reg: ResourceRegistry, mp: MempoolImpl) -> tuple[bytes, bytes, bytes]:
+        ltm = _LtmClient(mp, reg)
+        try:
+            await ltm.ask(_ACQUIRE)
+            mp.add_tx(LOCAL, babbage)
+            before = await ltm.ask(_has_tx(_golden("GenTxId_Babbage")))
+            first = await ltm.ask(_NEXT_TX)
+            await ltm.c2s.put(b"\x81\x03")  # MsgRelease
+            await ltm.ask(_ACQUIRE)
+            after = await ltm.ask(_has_tx(_golden("GenTxId_Babbage")))
+            return before, first, after
+        finally:
+            await ltm.close()
 
     with with_registry() as reg:
         mp = _accepting_mempool(reg)
         mp.add_tx(LOCAL, conway)
         before, first, after = asyncio.run(main(reg, mp))
-    assert before is False
-    assert first == (6, conway.tx_bytes)
-    assert after is True
+    assert before == b"\x82\x08\xf4"
+    assert first == b"\x82\x06" + _golden("GenTx_Conway")
+    assert after == b"\x82\x08\xf5"
 
 
 def test_tx_monitor_acquire_waits_off_the_loop_while_the_state_is_held() -> None:
-    """``recvMsgAcquire`` is one ``atomically`` that waits on a held state; other coroutines keep running."""
+    """``recvMsgAcquire`` is one ``atomically`` that waits on a held state; other coroutines keep running.
+
+    And cancelling the server (the connection going down) while it waits
+    ends the registry thread it waits in.
+    """
+    from vibe.cardano.consensus.miniprotocol.local_tx_monitor.server import ACQUIRE_THREAD_LABEL
     from vibe.core.stm import put_tmvar, take_tmvar
 
-    async def main(reg: ResourceRegistry, mp: MempoolImpl) -> tuple[int, int]:
+    def waiting() -> list[threading.Thread]:
+        return [t for t in threading.enumerate() if t.name == ACQUIRE_THREAD_LABEL]
+
+    async def main(reg: ResourceRegistry, mp: MempoolImpl) -> tuple[bytes, int]:
         var = mp.mp_env.mp_env_state_var
         held = atomically(lambda t: take_tmvar(t, var))
-        task = asyncio.ensure_future(nl.TxMonitorSession(mp, reg).acquire())
-        ticks = 0
-        for _ in range(20):
-            await asyncio.sleep(0.01)
-            ticks += 1
-        assert not task.done()
+        ltm = _LtmClient(mp, reg)
+        try:
+            task = asyncio.ensure_future(ltm.ask(_ACQUIRE))
+            ticks = 0
+            for _ in range(20):
+                await asyncio.sleep(0.01)
+                ticks += 1
+            assert not task.done()
+            assert len(waiting()) == 1
+            atomically(lambda t: put_tmvar(t, var, held))
+            reply = await asyncio.wait_for(task, 10)
+            # Hold the state again and close while the next acquire waits.
+            await ltm.c2s.put(b"\x81\x03")  # MsgRelease
+            held = atomically(lambda t: take_tmvar(t, var))
+            await ltm.c2s.put(_ACQUIRE)
+            await asyncio.to_thread(_wait, lambda: len(waiting()) == 1)
+        finally:
+            await ltm.close()
+        assert waiting() == []
         atomically(lambda t: put_tmvar(t, var, held))
-        return await asyncio.wait_for(task, 10), ticks
+        return reply, ticks
 
     with with_registry() as reg:
         mp, _ = nl.open_node_mempool(reg)
-        slot, ticks = asyncio.run(main(reg, mp))
-    assert (slot, ticks) == (0, 20)
-
-
-def test_tx_monitor_without_a_mempool_is_empty() -> None:
-    """The pre-M7 N2C server may run with no mempool (tests of the server alone): an empty one at slot 0."""
-
-    async def main(reg: ResourceRegistry) -> tuple[Any, ...]:
-        s = nl.TxMonitorSession(None, reg)
-        return await s.acquire(), await s.next_tx(), await s.has_tx(b"\x00" * 32), await s.sizes()
-
-    with with_registry() as reg:
-        assert asyncio.run(main(reg)) == (0, None, False, (0, 0, 0))
+        reply, ticks = asyncio.run(main(reg, mp))
+    assert (reply, ticks) == (b"\x82\x02\x00", 20)
 
 
 # --------------------------------------------------------------------------

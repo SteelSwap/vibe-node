@@ -122,8 +122,9 @@ sequenceDiagram
   as the local inbound governor restarts it (`InboundGovernor.hs:458-470`), so a client can run a protocol again
   after its `MsgDone`.
 - Every connection is one task the listener tracks; on shutdown it cancels them.
-- The local chain-sync, tx-submission, state-query and tx-monitor server bodies are still the pre-M7 ones; their
-  ports are m7.8.10 to m7.8.14.
+- Local tx-monitor (9) runs the M7 port (m7.8.11a, [below](#localtxmonitor-server-m7811a)); the local
+  chain-sync, tx-submission and state-query server bodies are still the pre-M7 ones until their ports (m7.8.10,
+  m7.8.12, m7.8.14) are wired.
 
 Three behaviours no spec states, all followed from Haskell and recorded in the
 [gap analysis](../../specs/gaps/miniprotocols_n2c.md): the magic is a `Word32` although the CDDL says `uint`; version
@@ -178,7 +179,7 @@ flowchart LR
   BIN["binary/ reader + encoder<br/>(cborg rules)"] --> DRV
   DRV --> LTS & LTM & LSQ
   LTS -.-> S10["LTS server (m7.8.10)"]
-  LTM -.-> S11["LTM server (m7.8.11)"]
+  LTM --> S11["LTM server (m7.8.11a, live)"]
   LSQ -.-> S12["LSQ server (m7.8.12)"]
   Q86["HFC query codecs (m7.8.6)"] -.-> LSQ
 ```
@@ -198,8 +199,9 @@ accepted and indefinite lengths rejected exactly as cborg does. The LocalTxMonit
 N2C has no per-state byte or time limits in Haskell (the servers run under `runPeer`, not `runPeerWithLimits`), and
 the mux ingress limit is `0xffffffff` bytes per protocol; see the [N2C gap entries](../../specs/gaps/miniprotocols_n2c.md).
 
-The flat pre-M7 modules `network/local_txsubmission*.py`, `local_txmonitor*.py` and `local_statequery*.py` still back
-the running servers; the server modules m7.8.10-12 switch to the new codecs and delete them.
+The flat pre-M7 modules `network/local_txsubmission*.py` and `local_statequery*.py` still back the running
+servers; the server modules m7.8.10 and m7.8.12 switch to the new codecs and delete them. `local_txmonitor*.py` was
+deleted by m7.8.11a.
 
 ## LocalTxSubmission server and the `ApplyTxErr` codec (m7.8.10a)
 
@@ -274,6 +276,92 @@ Still open (m7.8.10b): wiring into the N2C responder, deleting `network/local_tx
 `_validate_and_add_tx`, flipping the `n2c_submit` xfail once m7.1.13/m7.1.10 decode the `GenTx`, and the
 devnet runs: the `cardano-cli transaction submit` differential, the short-signature probe, full-mempool blocking
 against a live node and the `MempoolTxTooSlow` soft-timeout rejection.
+
+## LocalTxMonitor server (m7.8.11a)
+
+Mini-protocol 9 now runs the M7 port: consensus's `localTxMonitorServer` over the node's mempool, driven by
+ouroboros-network's `localTxMonitorServerPeer` under `runPeer`, with Cardano's `cTxMonitorCodec`. The pre-M7
+`network/local_txmonitor.py` (its own tag numbering, never Haskell's), `local_txmonitor_protocol.py` and
+`TxMonitorSession` are deleted. A node without a mempool registers no tx-monitor responder.
+
+```mermaid
+stateDiagram-v2
+  [*] --> StIdle
+  StIdle --> StAcquiring: MsgAcquire [1]
+  StIdle --> StDone: MsgDone [0]
+  StAcquiring --> StAcquired: MsgAcquired [2, slot]
+  StAcquired --> StBusy_NextTx: MsgNextTx [5]
+  StBusy_NextTx --> StAcquired: MsgReplyNextTx [6] / [6, gentx]
+  StAcquired --> StBusy_HasTx: MsgHasTx [7, txid]
+  StBusy_HasTx --> StAcquired: MsgReplyHasTx [8, bool]
+  StAcquired --> StBusy_GetSizes: MsgGetSizes [9]
+  StBusy_GetSizes --> StAcquired: MsgReplyGetSizes [10, [cap, size, n]]
+  StAcquired --> StBusy_GetMeasures: MsgGetMeasures [11]
+  StBusy_GetMeasures --> StAcquired: MsgReplyGetMeasures [12, n, map]
+  StAcquired --> StAcquiring: MsgAwaitAcquire [1] (blocks until the snapshot changes)
+  StAcquired --> StIdle: MsgRelease [3]
+  StDone --> [*]
+```
+
+| vibe (`packages/vibe-cardano/src/vibe/cardano/…`) | Haskell counterpart (11.2.4 pins) |
+|---|---|
+| `network/node_to_client/local_tx_monitor/server.py`: `ServerStIdle`, `ServerStAcquired`, the `SendMsg*` replies, `local_tx_monitor_server_peer`, `LOCAL_TX_MONITOR_ID` | `Ouroboros.Network.Protocol.LocalTxMonitor.Server` (`Server.hs:37-191`) run by `Driver.Simple.runPeer` (`Simple.hs:158-170`: no limits, `DecoderFailure` on a decode failure); `localTxMonitorMiniProtocolNum = 9` (`cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:133`) |
+| `consensus/miniprotocol/local_tx_monitor/server.py`: `local_tx_monitor_server`, `is_same_snapshot`, `mk_measures_map`, the four measure names | `Ouroboros.Consensus.MiniProtocol.LocalTxMonitor.Server` (`Server.hs:21-155`) |
+| `consensus/miniprotocol/local_tx_monitor/codec.py`: `default_codec_local_tx_monitor` | `cTxMonitorCodec` of `defaultCodecs` (`Network/NodeToClient.hs:183-213`) over `Cardano.Network.Protocol.LocalTxMonitor.Codec` (always `LocalTxMonitor_V2`) |
+| `consensus/hardfork/combinator/serialise_node_to_client.py`: `encode_slot_no`, `decode_slot_no` | `SerialiseNodeToClient (HardForkBlock xs) SlotNo` (`SerialiseNodeToClient.hs:376-381`), the era instances (`Byron/Node/Serialisation.hs:185-187`, `Shelley/Node/Serialisation.hs:423-425`): `Serialise.encode`/`decode`, a `Word64` |
+| `node/inbound_server.py` `_n2c_responders`: mini-protocol 9 | `aTxMonitorServer` (`Network/NodeToClient.hs:481-491`), `hTxMonitorServer = localTxMonitorServer getMempool` (`:145-147`) |
+
+Payloads at `CardanoNodeToClientVersion19`:
+
+| Payload | Wire | Codec today |
+|---|---|---|
+| `SlotNo` | a `Word64` (golden `SlotNo` = `182a`) | `encode_slot_no`/`decode_slot_no` |
+| `GenTxId` | `[era, bytes .size 32]` (Byron `[0, [tag, h32]]`) | the interim `WireGenTxId` codec (`network/txsubmission/cardano_codec.py`) |
+| `GenTx` | `[era, #6.24(tx)]` | the interim `WireGenTx` codec, until m7.1.13's `serialization/gentx.py` lands |
+| sizes | `[capacity, bytes, count]`, each a `Word32` | `MempoolSizeAndCapacity` |
+| measures | `[count, {name: [used, capacity]}]` | `mk_measures_map` |
+
+The N2C and N2N `GenTx`/`GenTxId` goldens are byte-identical, so the interim codecs read and write the N2C forms.
+`HasTx` compares the hash only, as `OneEraGenTxId`'s `Eq` ignores the era (`AcrossEras.hs:449-463`).
+
+**What the server reads.** `MsgAcquire` is one STM read of `(getCapacity, getSnapshot)`; `MsgAcquired` carries
+`snapshotSlotNo`, the slot the mempool validates against (tip + 1). `MsgNextTx` pops a cursor over `snapshotTxs`.
+`MsgHasTx` and `MsgGetSizes` read the acquired snapshot whatever the cursor. `MsgGetMeasures` sums the measures of
+the remaining cursor only, and its count is the cursor's length (`Server.hs:75-84`). `MsgAwaitAcquire` blocks until
+`not (isSameSnapshot old new)`: other tickets or another slot (`Server.hs:85-106`).
+
+**The thread bridge.** Both reads go through m7.8.7c's `atomically_off_loop`: on the event loop when the
+transaction needs no wait, else in a thread of the connection's `ResourceRegistry` (the state is held by a writer,
+or `AwaitAcquire`'s `check` retries). Cancelling the connection ends that thread.
+
+**Verified against Haskell** (`packages/vibe-cardano/tests/network/n2c/test_local_tx_monitor_server.py` unless named):
+
+1. The frozen live 11.2.4 session (`n2c_sessions.jsonl`, `local-tx-monitor`) through the server on a mempool at
+   the session's tip and parameters gives every reply byte for byte: `MsgAcquired 1327`, the sizes, the measures,
+   `8106`, `8208f4`.
+2. The same session over the running listener's Unix socket, twice on one connection (the restart after `MsgDone`),
+   in `test_n2c_server_cutover.py`.
+3. Every GetSizes/GetMeasures session of m7.8.3b's six live captures with capacity overrides
+   (`measures_devnet.json`), byte for byte.
+4. `NextTx` gives each era's `GenTx` golden back, and `HasTx` finds each Shelley-based era's `GenTxId` golden. Byron's
+   golden id is `CC.exampleTxId`, not the example tx's hash (`Byron/Examples.hs:262-266`), so it is absent.
+5. GetMeasures sums the remaining cursor; `mkMeasuresMap` names and reads every metric.
+6. Acquire pins the snapshot; AwaitAcquire waits until an add or a slot change, waits off the loop, and leaves no
+   thread when the connection closes.
+7. Ten malformed inputs (31-byte hash, era 8, Byron tag 4, a message in the wrong state, a server message, an
+   indefinite array, end of input) are a `DecoderFailure` with no reply, and over the socket close the connection
+   within a second.
+8. The 10 `SlotNo` goldens decode and re-encode in the golden harness; their divergences are deleted.
+9. `prop_channel` (ouroboros-network `LocalTxMonitor/Test.hs`) over random splits, and the example server's exact
+   bytes.
+10. `tests/conformance/cddl/test_n2c_local_tx_monitor.py` (CDDL sidecar): every frame the server writes in the frozen
+    session, the six measure sessions and a session over every era's golden is a `localTxMonitorMessage`.
+
+**Not verified here (devnet).** A live session with transactions in the mempool
+(`n2c_session_capture.py --ltm-mempool`, replayed by `test_ltm_mempool_live_session_replays`, which skips until it is
+captured), and the `cardano-cli query tx-mempool` differential against an 11.2.4 node. Until m7.8.9 gives the mempool
+the real ledger tip, `MsgAcquired` carries the interim ledger's slot. See the
+[gap entries](../../specs/gaps/miniprotocols_n2c.md).
 
 ## LocalStateQuery `Query` codec (m7.8.6a, m7.8.6b)
 

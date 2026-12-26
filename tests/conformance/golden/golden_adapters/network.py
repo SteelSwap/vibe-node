@@ -50,6 +50,18 @@ of a ``HardForkApplyTxErr`` at ``CardanoNodeToClientVersion19``
   per-era ones reach the era payload hook: ``ApplyTxError.from_cbor`` raises
   ``NotImplementedError`` for Shelley to Conway until m7.4.21, Byron raises
   ``ByronBlockNotSupported`` (DEFER-LOW) and Dijkstra ``UnsupportedEra``.
+
+LocalTxMonitor ``SlotNo`` goldens (m7.8.11a) are ``encodeNodeToClient`` of
+``exampleSlotNo = 42`` (``testSlotNo``, Golden.hs; the file is ``182a``):
+
+* ``cardano/n2c/SlotNo``: the hard fork instance, ``Serialise.encode`` at every
+  era (SerialiseNodeToClient.hs:376-381);
+* ``byron/n2c/SlotNo``: ``ByronBlock``'s ``toByronCBOR`` (Byron/Node/Serialisation.hs:185-187);
+* ``shelley/n2c/SlotNo``: ``ShelleyBlock``'s ``toCBOR`` (Shelley/Node/Serialisation.hs:423-425).
+
+All three are the ``Word64`` of
+``vibe.cardano.consensus.hardfork.combinator.serialise_node_to_client.encode_slot_no``
+/ ``decode_slot_no``.
 """
 
 from __future__ import annotations
@@ -239,5 +251,18 @@ register_codec(
             value,  # type: ignore[arg-type]
             _block_version(case),  # type: ignore[arg-type]
         ),
+    )
+)
+
+
+# ---------------------------------------------------------------------------
+# LocalTxMonitor SlotNo (m7.8.11a)
+# ---------------------------------------------------------------------------
+
+register_codec(
+    Adapter(
+        kinds=frozenset({"byron/n2c/SlotNo", "shelley/n2c/SlotNo", "cardano/n2c/SlotNo"}),
+        dec=lambda case: decode_full(0, "SlotNo", hfc_n2c.decode_slot_no, case.data),
+        enc=lambda value, _case: hfc_n2c.encode_slot_no(value),  # type: ignore[arg-type]
     )
 )
