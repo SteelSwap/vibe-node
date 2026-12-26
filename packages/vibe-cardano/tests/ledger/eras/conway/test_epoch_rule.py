@@ -37,6 +37,7 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.core_types import TxId
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import ProtVer, UnitInterval
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
@@ -46,7 +47,6 @@ from vibe.cardano.ledger.core.state.governance import (
     PotentialPParamsUpdate,
 )
 from vibe.cardano.ledger.core.state.snapshots import SnapShots
-from vibe.cardano.ledger.core.tx_in import TxId
 from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
     DRComplete,
     DRPulsing,

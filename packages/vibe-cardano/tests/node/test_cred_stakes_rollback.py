@@ -58,7 +58,7 @@ async def test_rollback_unwinds_snapshot_ring() -> None:
                 created_deltas=[],
                 cert_delta=None,
                 rotated_snapshot=pre_ring,
-                prev_pool_info={},
+                prev_pool_distrs={},
             )
         )
 
@@ -68,14 +68,18 @@ async def test_rollback_unwinds_snapshot_ring() -> None:
 
 
 @pytest.mark.asyncio
-async def test_rollback_republishes_prev_pool_info_atomically() -> None:
-    from vibe.cardano.consensus.snap import PoolInfo
+async def test_rollback_restores_the_previous_pool_distrs() -> None:
+    """A rollback across a boundary restores the per-epoch pool distributions the
+    ledger view read before the rotation (one assignment, no float map).
+    """
+    from vibe.cardano.ledger.core.base_types import unsafe_non_zero
+    from vibe.cardano.ledger.core.coin import Coin
+    from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
 
     kernel = NodeKernel(chain_db=None)
     kernel._replay_complete = True
-    pid = b"\x01" * 28
-    prev_info = {pid: PoolInfo(b"v" * 32, 0.5, b"c" * 28, 0)}
-    kernel.stake_tvar._write({pid: PoolInfo(b"NEW" * 11, 0.99, b"NEW" * 10, 1)})
+    prev = {1: PoolDistr({}, unsafe_non_zero(Coin(5)))}
+    kernel._pool_distrs = {1: prev[1], 2: PoolDistr({}, unsafe_non_zero(Coin(9)))}
 
     pre_ring = SnapShots(
         mark=StakeSnapshot(),
@@ -92,12 +96,12 @@ async def test_rollback_republishes_prev_pool_info_atomically() -> None:
                 created_deltas=[],
                 cert_delta=None,
                 rotated_snapshot=pre_ring,
-                prev_pool_info=prev_info,
+                prev_pool_distrs=prev,
             )
         )
 
     await kernel.unwind_journal(1)
-    assert kernel.stake_tvar.value == prev_info
+    assert kernel._pool_distrs is prev
 
 
 @pytest.mark.asyncio

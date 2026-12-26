@@ -215,8 +215,15 @@ def atomically(fn: Callable[[Transaction], T], max_retries: int = 1000) -> T:
                 # Re-validate — if already invalid, retry immediately
                 if not tx._validate():
                     continue
-                # Wait for any TVar change notification
-                _retry_cond.wait(timeout=1.0)
+                # Under ``mask`` a blocking ``retry`` is interruptible (GHC
+                # base): a throw deferred for this masked thread ends the wait
+                # here, with nothing committed (m7.8.7c).
+                interrupted = _masked_interrupt_pending()
+                if not interrupted:
+                    # Wait for any TVar change notification
+                    _retry_cond.wait(timeout=1.0)
+            if interrupted:
+                _raise_masked_interrupt()
             continue
 
         # Attempt to commit
@@ -231,6 +238,22 @@ def atomically(fn: Callable[[Transaction], T], max_retries: int = 1000) -> T:
             continue
 
     raise RuntimeError(f"STM transaction failed after {max_retries} retries")
+
+
+def _masked_interrupt_pending() -> bool:
+    """Whether this thread is masked with a throw deferred (``vibe.core.resource_registry``).
+
+    Only that module masks threads, so until it is imported nothing is
+    pending. Looked up in ``sys.modules`` rather than imported: the registry
+    imports this module lazily, and this module does not import it.
+    """
+    registry = sys.modules.get("vibe.core.resource_registry")
+    return registry is not None and registry._masked_interrupt_pending()
+
+
+def _raise_masked_interrupt() -> None:
+    """Raise the deferred throw of this masked thread (see :func:`_masked_interrupt_pending`)."""
+    sys.modules["vibe.core.resource_registry"]._raise_masked_interrupt()
 
 
 def wake_retrying() -> None:
@@ -343,24 +366,33 @@ def with_tmvar_and[A, B, C](
     that takes waits without bound (:data:`BLOCKING`), as Haskell's does.
 
     Haskell: ``Ouroboros.Consensus.Util.STM.withTMVarAnd`` (ouroboros-consensus
-    ``Ouroboros/Consensus/Util/STM.hs:236-264``), a ``generalBracket``.
-    Haskell's bracket masks asynchronous exceptions between the take and the
-    handler; here an exception thrown into the thread in that window (after
-    the take commits, before the ``try``) would leave the ``TMVar`` empty.
-    The window is a few bytecodes; ``docs/specs/gaps/mempool.md`` records it.
+    ``Ouroboros/Consensus/Util/STM.hs:236-264``), a ``generalBracket``: the
+    take and the put run masked, the action in the caller's masking state, so
+    an asynchronous exception can never leave the ``TMVar`` empty. Here it is
+    ``vibe.core.resource_registry.general_bracket`` (m7.8.7c): the take is
+    masked, and its wait (an STM ``retry``) is interruptible, so a cancel ends
+    a waiting take with nothing taken.
     """
+    from vibe.core.resource_registry import ExitCaseSuccess, general_bracket
 
-    def acquire(tx: Transaction) -> tuple[A, B]:
+    def take(tx: Transaction) -> tuple[A, B]:
         value = take_tmvar(tx, tmvar)
         return value, guard(tx, value)
 
-    original, guarded = atomically(acquire, max_retries=BLOCKING)
-    try:
-        result, new_value = action(original, guarded)
-    except BaseException:
-        atomically(lambda tx: put_tmvar(tx, tmvar, original), max_retries=BLOCKING)
-        raise
-    atomically(lambda tx: put_tmvar(tx, tmvar, new_value), max_retries=BLOCKING)
+    def acquire() -> tuple[A, B]:
+        return atomically(take, max_retries=BLOCKING)
+
+    def release(acquired: tuple[A, B], exit_case: Any) -> None:
+        if isinstance(exit_case, ExitCaseSuccess):
+            value = exit_case.value[1]  # ExitCaseSuccess (_, newState)
+        else:
+            value = acquired[0]  # ExitCaseException _: origState
+        atomically(lambda tx: put_tmvar(tx, tmvar, value), max_retries=BLOCKING)
+
+    def use(acquired: tuple[A, B]) -> tuple[C, A]:
+        return action(acquired[0], acquired[1])
+
+    (result, _new_value), _ = general_bracket(acquire, release, use)
     return result
 
 

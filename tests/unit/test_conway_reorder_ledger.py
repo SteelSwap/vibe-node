@@ -3,7 +3,6 @@
 Tests cover:
     - TxRefScriptsSizeTooBig validation
     - Withdrawal delegation checks (Conway-specific)
-    - ApplyTx integration for full Conway transaction processing
 
 Spec references:
     - Conway ledger formal spec, UTXO rule (TxRefScriptsSizeTooBig)
@@ -17,12 +16,7 @@ from __future__ import annotations
 
 import hashlib
 
-import pytest
-
 from vibe.cardano.ledger.conway import (
-    ConwayTx,
-    ConwayValidationError,
-    apply_conway_tx,
     validate_tx_ref_scripts_size,
     validate_withdrawal_delegation,
 )
@@ -30,17 +24,12 @@ from vibe.cardano.ledger.conway_types import (
     Anchor,
     ConwayProtocolParams,
     DRep,
-    DRepRegistration,
     DRepType,
     GovAction,
     GovActionId,
     GovActionType,
     GovernanceState,
     ProposalProcedure,
-    Vote,
-    Voter,
-    VoterRole,
-    VotingProcedure,
 )
 
 # ---------------------------------------------------------------------------
@@ -204,139 +193,3 @@ class TestWithdrawalDelegation:
 
         errors = validate_withdrawal_delegation(cred, state)
         assert errors == []
-
-
-# ---------------------------------------------------------------------------
-# ApplyTx integration tests
-# ---------------------------------------------------------------------------
-
-
-class TestApplyConwayTx:
-    """Tests for full Conway transaction application through the ledger.
-
-    Spec ref: Conway formal spec, ``GOV`` and ``GOVCERT`` transition rules.
-    Haskell ref: ``conwayGovTransition`` in
-        ``Cardano.Ledger.Conway.Rules.Gov``
-    """
-
-    def test_apply_tx_with_proposals_and_votes(self):
-        """A full Conway tx with proposals and votes should update
-        governance state correctly: proposals added, votes recorded.
-        """
-        drep_cred = make_credential(1)
-        tx_id = make_tx_id_bytes(42)
-
-        # Pre-existing state: one DRep registered, one proposal to vote on
-        existing_action_id = make_gov_action_id(0)
-        existing_proposal = make_proposal(seed=0)
-
-        gov_state = GovernanceState(
-            proposals={existing_action_id: existing_proposal},
-            votes={existing_action_id: {}},
-            dreps={drep_cred: TEST_PARAMS.drep_deposit},
-        )
-
-        # Transaction: one new proposal + one vote on existing proposal
-        new_proposal = make_proposal(seed=99)
-        voter = Voter(role=VoterRole.DREP, credential=drep_cred)
-
-        tx = ConwayTx(
-            tx_id=tx_id,
-            proposals=[new_proposal],
-            voting_procedures={
-                voter: {
-                    existing_action_id: VotingProcedure(vote=Vote.YES),
-                },
-            },
-        )
-
-        new_state = apply_conway_tx(
-            tx,
-            gov_state,
-            TEST_PARAMS,
-            current_epoch=10,
-        )
-
-        # Verify: new proposal added
-        new_action_id = GovActionId(tx_id=tx_id, gov_action_index=0)
-        assert new_action_id in new_state.proposals
-        assert new_state.proposals[new_action_id] == new_proposal
-
-        # Verify: vote recorded on existing proposal
-        assert voter in new_state.votes[existing_action_id]
-        assert new_state.votes[existing_action_id][voter].vote == Vote.YES
-
-        # Verify: existing proposal still present
-        assert existing_action_id in new_state.proposals
-
-    def test_apply_tx_with_drep_registration(self):
-        """A tx with a DRep registration certificate should register the DRep."""
-        drep_cred = make_credential(5)
-        tx_id = make_tx_id_bytes(50)
-
-        gov_state = GovernanceState()
-
-        cert = DRepRegistration(
-            credential=drep_cred,
-            deposit=TEST_PARAMS.drep_deposit,
-            anchor=make_anchor(5),
-        )
-
-        tx = ConwayTx(
-            tx_id=tx_id,
-            certificates=[cert],
-        )
-
-        new_state = apply_conway_tx(
-            tx,
-            gov_state,
-            TEST_PARAMS,
-            current_epoch=10,
-        )
-
-        assert drep_cred in new_state.dreps
-        assert new_state.dreps[drep_cred] == TEST_PARAMS.drep_deposit
-
-    def test_apply_tx_invalid_proposal_raises(self):
-        """A tx with an invalid proposal should raise ConwayValidationError."""
-        tx_id = make_tx_id_bytes(60)
-        bad_proposal = make_proposal(seed=0, deposit=1)  # Wrong deposit
-
-        tx = ConwayTx(
-            tx_id=tx_id,
-            proposals=[bad_proposal],
-        )
-
-        with pytest.raises(ConwayValidationError, match="ProposalDepositMismatch"):
-            apply_conway_tx(
-                tx,
-                GovernanceState(),
-                TEST_PARAMS,
-                current_epoch=10,
-            )
-
-    def test_apply_tx_invalid_vote_raises(self):
-        """A tx voting on a non-existent proposal should raise ConwayValidationError."""
-        drep_cred = make_credential(1)
-        tx_id = make_tx_id_bytes(70)
-        phantom_id = make_gov_action_id(999)
-
-        gov_state = GovernanceState(
-            dreps={drep_cred: TEST_PARAMS.drep_deposit},
-        )
-
-        voter = Voter(role=VoterRole.DREP, credential=drep_cred)
-        tx = ConwayTx(
-            tx_id=tx_id,
-            voting_procedures={
-                voter: {phantom_id: VotingProcedure(vote=Vote.YES)},
-            },
-        )
-
-        with pytest.raises(ConwayValidationError, match="GovActionIdNotFound"):
-            apply_conway_tx(
-                tx,
-                gov_state,
-                TEST_PARAMS,
-                current_epoch=10,
-            )

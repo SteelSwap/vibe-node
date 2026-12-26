@@ -77,8 +77,8 @@ from vibe.cardano.ledger.eras.shelley.rules.snap import SNAP, SnapEnv
 from vibe.cardano.ledger.small_steps import STS, TRC, Rule, STSFailures, apply_sts
 
 if TYPE_CHECKING:
+    from vibe.cardano.core_types import Credential
     from vibe.cardano.ledger.core.base_types import Globals
-    from vibe.cardano.ledger.core.credential import Credential
     from vibe.cardano.ledger.core.state.account import Accounts
     from vibe.cardano.ledger.core.state.cert_state import DState
     from vibe.cardano.ledger.core.state.chain_account import ChainAccountState

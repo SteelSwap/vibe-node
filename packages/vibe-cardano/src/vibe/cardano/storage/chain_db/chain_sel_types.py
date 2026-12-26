@@ -1,0 +1,851 @@
+"""The chain-selection parts of ``ChainDB.Impl.Types``: invalid blocks, the queue, ``cdbChain``, traces.
+
+Haskell: ``Ouroboros.Consensus.Storage.ChainDB.Impl.Types``
+(vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Types.hs,
+``T`` below), ouroboros-consensus 5.5.0.0 (88ae3dbc). Plan module 6.6
+(m7.6.6a). The rest of that module (``ChainDbEnv``, the handle, ``Internal``)
+is plan module 6.7's; the follower and iterator types are 6.5's.
+
+What is here, in Haskell order:
+
+* ``InternalChain`` (T:255-292) and :class:`ChainVar`, the ``cdbChain`` TVar;
+* ``InvalidBlocks`` and ``InvalidBlockInfo`` (T:539-574);
+* ``ChainSelQueue``, ``BlockToAdd``, ``ChainSelMessage`` and their operations
+  (T:576-797). Only the ``ChainSelAddBlock`` message is ported:
+  ``ChainSelReprocessLoEBlocks`` (the Limit on Eagerness) and
+  ``ChainSelAddPerasCert`` are NEW (plan §7.2);
+* the chain-selection trace types (T:802-1158): ``TraceAddBlockEvent``,
+  ``SelectionChangedInfo``, ``TraceValidationEvent``,
+  ``TracePipeliningEvent``, ``TraceInitChainSelEvent`` and
+  ``TraceChainSelStarvationEvent``, without the LoE and Peras constructors.
+
+Python shapes of the STM pieces (the storage gap entry "ChainDB and LedgerDB
+publish state through one immutable snapshot swap, not STM"):
+
+* a ``StrictTVar`` holding an immutable value is a :class:`Var`: readers take
+  the one published reference without a lock; writers swap it under a leaf
+  lock;
+* a ``StrictTMVar`` that is filled once (``varBlockWrittenToDisk``,
+  ``varBlockProcessed``) is a :class:`PromiseVar`, awaitable from any event
+  loop and waitable from a thread;
+* the ``TBQueue`` plus the ``MultiSet`` of queued points is one
+  :class:`ChainSelQueue` under one lock, so a write and its point insertion are
+  one step as in ``addBlockToAdd``'s transaction. Writers (peer tasks) await
+  space; the reader is the chain-selection thread, which blocks.
+"""
+
+# Haskell counterpart: Ouroboros.Consensus.Storage.ChainDB.Impl.Types. An
+# implementation module, not a plan §2.2 contract, so no ``__haskell_api__`` marker.
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from collections import Counter, deque
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from vibe.cardano.consensus.block.real_point import RealPoint, block_real_point
+from vibe.cardano.network.anchored_fragment import AnchoredFragment
+from vibe.cardano.network.block import (
+    NO_MAX_SLOT_NO,
+    MaxSlotNo,
+    PointOrOrigin,
+    max_slot_no_from_maybe,
+)
+from vibe.cardano.network.blockfetch.consensus_interface import (
+    ChainSelStarvation,
+    ChainSelStarvationEndedAt,
+    ChainSelStarvationOngoing,
+)
+from vibe.cardano.storage.chain_db.api import (
+    AddBlockResult,
+    FailedToAddBlock,
+    InvalidBlockPunishment,
+)
+from vibe.cardano.storage.chain_db.follower_impl import FollowerEnv
+
+__all__ = [
+    "CHAIN_SEL_POLL_S",
+    "PIPELINING_NOT_TRACED",
+    "AddBlockTraceEvent",
+    "AddBlockValidation",
+    "AddedBlockToQueue",
+    "AddedBlockToVolatileDB",
+    "AddedToCurrentChain",
+    "BlockToAdd",
+    "ChainSelAddBlock",
+    "ChainSelMessage",
+    "ChainSelQueue",
+    "ChainSelStarvationEvent",
+    "ChainSelStarvationTraceEvent",
+    "ChainSelectionLoEDebug",
+    "ChainVar",
+    "ChangingSelection",
+    "FallingEdgeWith",
+    "IgnoreBlockAlreadyInVolatileDB",
+    "IgnoreBlockOlderThanImmTip",
+    "IgnoreInvalidBlock",
+    "InitChainSelTraceEvent",
+    "InitChainSelValidation",
+    "InitialChainSelected",
+    "InternalChain",
+    "InvalidBlock",
+    "InvalidBlockInfo",
+    "InvalidBlocks",
+    "OutdatedTentativeHeader",
+    "PipeliningEvent",
+    "PoppedBlockFromQueue",
+    "PoppingFromQueue",
+    "PromiseVar",
+    "RisingEdge",
+    "SelectionChangedInfo",
+    "SetTentativeHeader",
+    "StartedInitChainSelection",
+    "StoreButDontChange",
+    "SwitchedToAFork",
+    "TrapTentativeHeader",
+    "TryAddToCurrentChain",
+    "TrySwitchToAFork",
+    "UpdateLedgerDbTraceEvent",
+    "ValidCandidate",
+    "Var",
+    "WeightedSelectView",
+    "add_block_to_add",
+    "check_internal_chain",
+    "close_chain_sel_queue",
+    "get_chain_sel_message",
+    "get_max_slot_no_chain_sel_queue",
+    "member_chain_sel_queue",
+    "new_chain_sel_queue",
+    "processed_chain_sel_message",
+]
+
+#: How often a thread blocked on the queue looks for an asynchronous
+#: exception (vibe-only): CPython delivers one only between bytecodes, so the
+#: chain-selection thread waits in slices instead of one unbounded C call.
+CHAIN_SEL_POLL_S = 0.1
+
+
+# ---------------------------------------------------------------------------
+# STM shapes: StrictTVar and a once-filled StrictTMVar
+# ---------------------------------------------------------------------------
+
+
+class Var[A]:
+    """A ``StrictTVar`` over an immutable value: lock-free reads, swaps under a leaf lock."""
+
+    __slots__ = ("_lock", "_value")
+
+    def __init__(self, value: A) -> None:
+        self._value = value
+        self._lock = threading.Lock()
+
+    def read(self) -> A:
+        """``readTVar``: the published value (one reference, never torn)."""
+        return self._value
+
+    def write(self, value: A) -> None:
+        """``writeTVar``."""
+        with self._lock:
+            self._value = value
+
+    def swap(self, value: A) -> A:
+        """``swapTVar``: write ``value``, return the old one."""
+        with self._lock:
+            old, self._value = self._value, value
+        return old
+
+    def modify(self, f: Callable[[A], A]) -> None:
+        """``modifyTVar``."""
+        with self._lock:
+            self._value = f(self._value)
+
+
+def _wake_all(waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]]) -> None:
+    for loop, ev in waiters:
+        try:
+            loop.call_soon_threadsafe(ev.set)
+        except RuntimeError:  # that loop has closed: nobody is waiting there any more
+            pass
+
+
+class PromiseVar[A]:
+    """A ``StrictTMVar`` that is filled at most once and read many times.
+
+    Haskell's ``putTMVar`` blocks while the variable is full; chain selection
+    puts each promise variable once (``deliverWrittenToDisk``,
+    ``deliverProcessed``) and the error paths use ``tryPutTMVar``, so a second
+    :meth:`put` is a bug and raises.
+    """
+
+    __slots__ = ("_done", "_full", "_lock", "_value", "_waiters")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._full = False
+        self._value: A | None = None
+        self._done = threading.Event()
+        self._waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+
+    def try_put(self, value: A) -> bool:
+        """``tryPutTMVar``: fill the variable if empty; ``False`` if it was full."""
+        with self._lock:
+            if self._full:
+                return False
+            self._value, self._full = value, True
+            waiters, self._waiters = self._waiters, []
+            self._done.set()
+        _wake_all(waiters)
+        return True
+
+    def put(self, value: A) -> None:
+        """``putTMVar`` on an empty variable."""
+        if not self.try_put(value):
+            raise RuntimeError("putTMVar on a full promise variable")
+
+    def poll(self) -> tuple[bool, A | None]:
+        """``tryReadTMVar``: ``(True, value)`` once filled, else ``(False, None)``."""
+        with self._lock:
+            return self._full, self._value
+
+    async def read(self) -> A:
+        """``readTMVar``: wait until filled, return the value (the variable stays full)."""
+        while True:
+            with self._lock:
+                if self._full:
+                    return self._value  # type: ignore[return-value]
+                ev = asyncio.Event()
+                self._waiters.append((asyncio.get_running_loop(), ev))
+            await ev.wait()
+
+    def read_blocking(self, timeout: float | None = None) -> A:
+        """``readTMVar`` from a thread; raises ``TimeoutError`` after ``timeout`` seconds."""
+        if not self._done.wait(timeout):
+            raise TimeoutError("promise variable not filled")
+        return self._value  # type: ignore[return-value]
+
+
+# ---------------------------------------------------------------------------
+# InternalChain and cdbChain (T:255-292, :300)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class InternalChain[H]:
+    """The current chain fragment, without and with the slot times of its headers.
+
+    INVARIANT: ``ic_with_time`` mapped through ``hwt_header`` is
+    ``ic_without_time`` (:func:`check_internal_chain`).
+
+    Haskell: ``data InternalChain blk = InternalChain {icWithoutTime, icWithTime}`` (T:263-267).
+    """
+
+    ic_without_time: AnchoredFragment[H]
+    ic_with_time: AnchoredFragment[Any]
+
+
+def check_internal_chain(ic: InternalChain[Any]) -> str | None:
+    """``None`` if the two fragments have the same anchor and points, else the complaint.
+
+    Haskell: ``checkInternalChain`` (T:271-292).
+    """
+    a = (ic.ic_without_time.anchor_point(), _points(ic.ic_without_time))
+    b = (ic.ic_with_time.anchor_point(), _points(ic.ic_with_time))
+    if a == b:
+        return None
+    return f"cdbChain and cdbChainWithTime were out of sync:\n{a!r}\n{b!r}"
+
+
+def _points(frag: AnchoredFragment[Any]) -> list[PointOrOrigin]:
+    from vibe.cardano.network.block import block_point
+
+    return [block_point(h) for h in frag.to_newest_first()]
+
+
+class ChainVar[H]:
+    """``cdbChain``: the :class:`InternalChain`, published together with the followers' view.
+
+    The followers read ``icWithoutTime`` as ``FollowerEnv.chain`` under
+    ``FollowerEnv.lock``, the lock of the ChainDB's STM sections over
+    ``cdbChain``, ``cdbTentativeHeader`` and ``cdbFollowers``. :meth:`write`
+    sets both under that lock, so followers and readers of :meth:`read` see
+    the same chain. ``newTVarWithInvariantIO checkInternalChain``
+    (Impl.hs:244) becomes the check in :meth:`write`.
+
+    Haskell: ``cdbChain :: StrictTVar m (InternalChain blk)`` (T:300).
+    """
+
+    __slots__ = ("_env", "_value")
+
+    def __init__(self, env: FollowerEnv[Any, H], ic: InternalChain[H]) -> None:
+        self._env = env
+        self._value = ic
+        self.write(ic)
+
+    @property
+    def env(self) -> FollowerEnv[Any, H]:
+        """The followers' environment whose ``chain`` mirrors ``icWithoutTime``."""
+        return self._env
+
+    @property
+    def lock(self) -> threading.RLock:
+        """The lock of the ChainDB's STM sections (``FollowerEnv.lock``)."""
+        return self._env.lock
+
+    def read(self) -> InternalChain[H]:
+        """``readTVar cdbChain``: one consistent value, no lock."""
+        return self._value
+
+    def write(self, ic: InternalChain[H]) -> None:
+        """``writeTVar cdbChain``: publish ``ic`` and wake blocked followers."""
+        problem = check_internal_chain(ic)
+        if problem is not None:
+            raise AssertionError(problem)
+        with self._env.lock:
+            self._value = ic
+            self._env.write_chain(ic.ic_without_time)
+
+
+# ---------------------------------------------------------------------------
+# Invalid blocks (T:539-574)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class InvalidBlockInfo:
+    """Why a block is invalid, and its slot (so garbage collection can forget it).
+
+    Haskell: ``data InvalidBlockInfo blk = InvalidBlockInfo {invalidBlockReason, invalidBlockSlotNo}`` (T:551-554).
+    """
+
+    invalid_block_reason: Any  # ExtValidationError blk
+    invalid_block_slot_no: int
+
+
+type InvalidBlocks = Mapping[bytes, InvalidBlockInfo]
+"""Haskell: ``type InvalidBlocks blk = Map (HeaderHash blk) (InvalidBlockInfo blk)`` (T:545)."""
+
+
+# ---------------------------------------------------------------------------
+# The ChainSel queue (T:576-797)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class BlockToAdd[Blk]:
+    """A queued block with its punishment and the two promise variables.
+
+    Haskell: ``data BlockToAdd m blk = BlockToAdd {blockPunish, blockToAdd,
+    varBlockWrittenToDisk, varBlockProcessed}`` (T:598-607).
+    """
+
+    block_punish: InvalidBlockPunishment
+    block_to_add: Blk
+    var_block_written_to_disk: PromiseVar[bool]
+    var_block_processed: PromiseVar[AddBlockResult]
+
+
+@dataclass(frozen=True, slots=True)
+class ChainSelAddBlock[Blk]:
+    """Haskell: constructor ``ChainSelAddBlock !(BlockToAdd m blk)`` of ``ChainSelMessage`` (T:611-612).
+
+    The other constructors (``ChainSelAddPerasCert``, ``ChainSelReprocessLoEBlocks``)
+    are NEW (plan §7.2).
+    """
+
+    block_to_add: BlockToAdd[Blk]
+
+
+type ChainSelMessage = ChainSelAddBlock[Any]
+"""Haskell: ``data ChainSelMessage m blk`` (T:610-622), its ``ChainSelAddBlock`` constructor only."""
+
+
+class _AddBlockPromise[Blk]:
+    """``AddBlockPromise`` over a :class:`BlockToAdd`'s variables (``readTMVar`` of each)."""
+
+    __slots__ = ("_processed", "_written")
+
+    def __init__(self, written: PromiseVar[bool], processed: PromiseVar[AddBlockResult]) -> None:
+        self._written = written
+        self._processed = processed
+
+    async def block_written_to_disk(self) -> bool:
+        return await self._written.read()
+
+    async def block_processed(self) -> AddBlockResult:
+        return await self._processed.read()
+
+
+class ChainSelQueue:
+    """The bounded FIFO of messages plus the multiset of the queued blocks' points.
+
+    INVARIANT (T:584-588): counted with multiplicity, the points hold exactly
+    the queued blocks' points, or those plus the one block chain selection is
+    processing (removed by :func:`processed_chain_sel_message`).
+
+    Haskell: ``data ChainSelQueue m blk = ChainSelQueue {varChainSelQueue :: TBQueue,
+    varChainSelPoints :: StrictTVar (MultiSet (RealPoint blk))}`` (T:590-594).
+    """
+
+    __slots__ = ("_cond", "_items", "_lock", "_points", "_space_waiters", "capacity")
+
+    def __init__(self, capacity: int) -> None:
+        if capacity < 1:
+            raise ValueError("the queue capacity must be positive (newTBQueue)")
+        self.capacity = capacity
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._items: deque[ChainSelMessage] = deque()
+        self._points: Counter[RealPoint] = Counter()
+        self._space_waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+
+    def __len__(self) -> int:
+        """``lengthTBQueue``."""
+        with self._lock:
+            return len(self._items)
+
+    async def _write(self, msg: ChainSelMessage, pt: RealPoint) -> int:
+        """``writeTBQueue`` and the ``MultiSet.insert``, one step; returns the new length."""
+        while True:
+            with self._lock:
+                if len(self._items) < self.capacity:
+                    self._items.append(msg)
+                    self._points[pt] += 1
+                    self._cond.notify_all()
+                    return len(self._items)
+                ev = asyncio.Event()
+                self._space_waiters.append((asyncio.get_running_loop(), ev))
+            await ev.wait()
+
+    def _pop_locked(self) -> ChainSelMessage:
+        msg = self._items.popleft()
+        waiters, self._space_waiters = self._space_waiters, []
+        _wake_all(waiters)
+        return msg
+
+    def try_read(self) -> ChainSelMessage | None:
+        """``tryReadTBQueue``."""
+        with self._lock:
+            return self._pop_locked() if self._items else None
+
+    def read_blocking(self) -> ChainSelMessage:
+        """``readTBQueue`` from the chain-selection thread (waits in :data:`CHAIN_SEL_POLL_S` slices)."""
+        with self._lock:
+            while not self._items:
+                self._cond.wait(CHAIN_SEL_POLL_S)
+            return self._pop_locked()
+
+    def flush(self) -> list[ChainSelMessage]:
+        """``flushTBQueue``: take every message."""
+        with self._lock:
+            out = list(self._items)
+            self._items.clear()
+            waiters, self._space_waiters = self._space_waiters, []
+        _wake_all(waiters)
+        return out
+
+    def _delete_point(self, pt: RealPoint) -> None:
+        with self._lock:
+            n = self._points[pt] - 1
+            if n > 0:
+                self._points[pt] = n
+            else:
+                self._points.pop(pt, None)
+
+    def _member(self) -> Callable[[RealPoint], bool]:
+        with self._lock:
+            snapshot = frozenset(self._points)
+        return snapshot.__contains__
+
+    def _max_point(self) -> RealPoint | None:
+        with self._lock:
+            # ``Ord RealPoint`` orders by slot first (RealPoint.hs), so the
+            # maximal key has the greatest slot.
+            return max(self._points, key=lambda p: (p.slot, p.hash), default=None)
+
+
+def new_chain_sel_queue(capacity: int) -> ChainSelQueue:
+    """Haskell: ``newChainSelQueue`` (T:624-633)."""
+    return ChainSelQueue(capacity)
+
+
+async def add_block_to_add[Blk](
+    tracer: Callable[[Any], None],
+    queue: ChainSelQueue,
+    punish: InvalidBlockPunishment,
+    blk: Blk,
+) -> _AddBlockPromise[Blk]:
+    """Queue ``blk`` for chain selection; waits while the queue is full.
+
+    ``tracer`` takes ``TraceAddBlockEvent``s: ``AddedBlockToQueue pt
+    RisingEdge`` before and ``FallingEdgeWith`` the new queue length after.
+
+    Haskell: ``addBlockToAdd`` (T:635-669).
+    """
+    written: PromiseVar[bool] = PromiseVar()
+    processed: PromiseVar[AddBlockResult] = PromiseVar()
+    to_add = BlockToAdd(punish, blk, written, processed)
+    pt = block_real_point(blk)  # type: ignore[arg-type]
+    tracer(AddedBlockToQueue(pt, RisingEdge()))
+    size = await queue._write(ChainSelAddBlock(to_add), pt)
+    tracer(AddedBlockToQueue(pt, FallingEdgeWith(size)))
+    return _AddBlockPromise(written, processed)
+
+
+def get_chain_sel_message(
+    starvation_tracer: Callable[[ChainSelStarvationEvent], None],
+    starvation_var: Var[ChainSelStarvation],
+    queue: ChainSelQueue,
+) -> ChainSelMessage:
+    """The oldest message; while the queue is empty, record and trace the starvation.
+
+    Blocks the calling (chain-selection) thread.
+
+    Haskell: ``getChainSelMessage`` (T:710-745).
+    """
+    msg = queue.try_read()
+    if msg is not None:
+        return msg
+    # startStarvationMeasure
+    prev = starvation_var.swap(ChainSelStarvationOngoing())
+    if prev is not ChainSelStarvationOngoing():
+        starvation_tracer(ChainSelStarvationEvent(RisingEdge()))
+    msg = queue.read_blocking()
+    # terminateStarvationMeasure: only a ChainSelAddBlock ends it with a point.
+    pt = block_real_point(msg.block_to_add.block_to_add)
+    starvation_tracer(ChainSelStarvationEvent(FallingEdgeWith(pt)))
+    starvation_var.write(ChainSelStarvationEndedAt(time.monotonic()))
+    return msg
+
+
+def close_chain_sel_queue(queue: ChainSelQueue) -> None:
+    """Flush the queue and fail every flushed block's ``block_processed`` promise.
+
+    Haskell: ``closeChainSelQueue`` (T:747-759): ``tryPutTMVar
+    (varBlockProcessed ab) (FailedToAddBlock "Queue flushed")``.
+    """
+    for msg in queue.flush():
+        msg.block_to_add.var_block_processed.try_put(FailedToAddBlock("Queue flushed"))
+
+
+def processed_chain_sel_message(queue: ChainSelQueue, msg: ChainSelMessage) -> None:
+    """Drop the processed block's point from the multiset.
+
+    Haskell: ``processedChainSelMessage`` (T:762-774).
+    """
+    queue._delete_point(block_real_point(msg.block_to_add.block_to_add))
+
+
+def member_chain_sel_queue(queue: ChainSelQueue) -> Callable[[RealPoint], bool]:
+    """Membership in the multiset of queued points.
+
+    Haskell: ``memberChainSelQueue`` (T:776-781).
+    """
+    return queue._member()
+
+
+def get_max_slot_no_chain_sel_queue(queue: ChainSelQueue) -> MaxSlotNo:
+    """The greatest slot of a queued block, ``NoMaxSlotNo`` if none.
+
+    Haskell: ``getMaxSlotNoChainSelQueue`` (T:783-797).
+    """
+    pt = queue._max_point()
+    return NO_MAX_SLOT_NO if pt is None else max_slot_no_from_maybe(pt.slot)
+
+
+# ---------------------------------------------------------------------------
+# Traces (T:802-1158)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RisingEdge:
+    """Haskell: ``Enclosing'`` constructor ``RisingEdge`` (Ouroboros/Consensus/Util/Enclose.hs)."""
+
+
+@dataclass(frozen=True, slots=True)
+class FallingEdgeWith[A]:
+    """Haskell: ``Enclosing'`` constructor ``FallingEdgeWith a`` (Ouroboros/Consensus/Util/Enclose.hs)."""
+
+    value: A
+
+
+# --- TraceEvent: the wrappers chain selection uses (T:802-818) ---------------------
+
+
+@dataclass(frozen=True, slots=True)
+class AddBlockTraceEvent:
+    """Haskell: constructor ``TraceAddBlockEvent`` of ``TraceEvent`` (T:803)."""
+
+    event: Any
+
+
+@dataclass(frozen=True, slots=True)
+class InitChainSelTraceEvent:
+    """Haskell: constructor ``TraceInitChainSelEvent`` of ``TraceEvent`` (T:807)."""
+
+    event: Any
+
+
+@dataclass(frozen=True, slots=True)
+class ChainSelStarvationTraceEvent:
+    """Haskell: constructor ``TraceChainSelStarvationEvent`` of ``TraceEvent`` (T:816)."""
+
+    event: Any
+
+
+# --- SelectionChangedInfo (T:870-909) -----------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class WeightedSelectView[TV]:
+    """The select view of a fragment's tip with its Peras weight boost.
+
+    The boost is always 0: the weight snapshot is empty in 11.2.4 (Peras is NEW).
+
+    Haskell: ``data WeightedSelectView proto = WeightedSelectView {wsvBlockNo,
+    wsvWeightBoost, wsvTiebreaker}`` (Ouroboros/Consensus/Peras/SelectView.hs:41-48).
+    """
+
+    wsv_block_no: int
+    wsv_weight_boost: int
+    wsv_tiebreaker: TV
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionChangedInfo:
+    """What changed when the selection moved to a new tip.
+
+    Haskell: ``data SelectionChangedInfo blk`` (T:870-909).
+    """
+
+    new_tip_point: RealPoint
+    new_tip_epoch: int
+    new_tip_slot_in_epoch: int
+    new_tip_trigger: RealPoint | None
+    new_suffix_select_view: WeightedSelectView[Any]
+    old_suffix_select_view: WeightedSelectView[Any] | None
+
+
+# --- TraceAddBlockEvent (T:911-990) --------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class IgnoreBlockOlderThanImmTip:
+    """Haskell: ``IgnoreBlockOlderThanImmTip (RealPoint blk)`` (T:913)."""
+
+    point: RealPoint
+
+
+@dataclass(frozen=True, slots=True)
+class IgnoreBlockAlreadyInVolatileDB:
+    """Haskell: ``IgnoreBlockAlreadyInVolatileDB (RealPoint blk)`` (T:915)."""
+
+    point: RealPoint
+
+
+@dataclass(frozen=True, slots=True)
+class IgnoreInvalidBlock:
+    """Haskell: ``IgnoreInvalidBlock (RealPoint blk) (ExtValidationError blk)`` (T:917)."""
+
+    point: RealPoint
+    reason: Any
+
+
+@dataclass(frozen=True, slots=True)
+class AddedBlockToQueue:
+    """Haskell: ``AddedBlockToQueue (RealPoint blk) (Enclosing' Word)`` (T:920)."""
+
+    point: RealPoint
+    edge: RisingEdge | FallingEdgeWith[int]
+
+
+@dataclass(frozen=True, slots=True)
+class PoppingFromQueue:
+    """Haskell: ``PoppingFromQueue`` (T:923)."""
+
+
+@dataclass(frozen=True, slots=True)
+class PoppedBlockFromQueue:
+    """Haskell: ``PoppedBlockFromQueue (RealPoint blk)`` (T:926)."""
+
+    point: RealPoint
+
+
+@dataclass(frozen=True, slots=True)
+class AddedBlockToVolatileDB:
+    """Haskell: ``AddedBlockToVolatileDB (RealPoint blk) BlockNo IsEBB Enclosing`` (T:933).
+
+    ``edge`` is ``RisingEdge`` before the write and ``FallingEdgeWith`` the
+    elapsed seconds after it (``encloseWith``).
+    """
+
+    point: RealPoint
+    block_no: int
+    is_ebb: bool
+    edge: RisingEdge | FallingEdgeWith[float]
+
+
+@dataclass(frozen=True, slots=True)
+class TryAddToCurrentChain:
+    """Haskell: ``TryAddToCurrentChain (RealPoint blk)`` (T:936)."""
+
+    point: RealPoint
+
+
+@dataclass(frozen=True, slots=True)
+class TrySwitchToAFork:
+    """Haskell: ``TrySwitchToAFork (RealPoint blk) (ChainDiff (HeaderFields blk))`` (T:939)."""
+
+    point: RealPoint
+    diff: Any
+
+
+@dataclass(frozen=True, slots=True)
+class StoreButDontChange:
+    """Haskell: ``StoreButDontChange (RealPoint blk)`` (T:942)."""
+
+    point: RealPoint
+
+
+@dataclass(frozen=True, slots=True)
+class ChainSelectionLoEDebug:
+    """The current chain and the LoE fragment; ``loe`` is ``None`` for ``LoEDisabled``.
+
+    The LoE is NEW (plan §7.2), so ``loe`` is always ``None``.
+
+    Haskell: ``ChainSelectionLoEDebug (AnchoredFragment (Header blk)) (LoE ...)`` (T:944).
+    """
+
+    cur_chain: AnchoredFragment[Any]
+    loe: None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AddedToCurrentChain:
+    """Haskell: ``AddedToCurrentChain [LedgerEvent blk] (SelectionChangedInfo blk) old new reason`` (T:948-954)."""
+
+    events: Sequence[Any]
+    info: SelectionChangedInfo
+    old_chain: AnchoredFragment[Any]
+    new_chain: AnchoredFragment[Any]
+    reason: Any
+
+
+@dataclass(frozen=True, slots=True)
+class SwitchedToAFork:
+    """Haskell: ``SwitchedToAFork [LedgerEvent blk] (SelectionChangedInfo blk) old new reason`` (T:958-964)."""
+
+    events: Sequence[Any]
+    info: SelectionChangedInfo
+    old_chain: AnchoredFragment[Any]
+    new_chain: AnchoredFragment[Any]
+    reason: Any
+
+
+@dataclass(frozen=True, slots=True)
+class AddBlockValidation:
+    """Haskell: ``AddBlockValidation (TraceValidationEvent blk)`` (T:966)."""
+
+    event: Any
+
+
+@dataclass(frozen=True, slots=True)
+class PipeliningEvent:
+    """Haskell: ``PipeliningEvent (TracePipeliningEvent blk)`` (T:969)."""
+
+    event: Any
+
+
+@dataclass(frozen=True, slots=True)
+class ChangingSelection:
+    """Haskell: ``ChangingSelection (Point blk)`` (T:972)."""
+
+    point: PointOrOrigin
+
+
+# --- TraceValidationEvent (T:992-1000) ----------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class InvalidBlock:
+    """Haskell: ``InvalidBlock (ExtValidationError blk) (RealPoint blk)`` (T:994-996)."""
+
+    error: Any
+    point: RealPoint
+
+
+@dataclass(frozen=True, slots=True)
+class ValidCandidate:
+    """Haskell: ``ValidCandidate (AnchoredFragment (Header blk))`` (T:998)."""
+
+    fragment: AnchoredFragment[Any]
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateLedgerDbTraceEvent:
+    """Haskell: ``UpdateLedgerDbTraceEvent (LedgerDB.TraceValidateEvent blk)`` (T:999)."""
+
+    event: Any
+
+
+# --- TracePipeliningEvent (T:1015-1022) ---------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class SetTentativeHeader:
+    """Haskell: ``SetTentativeHeader (Header blk) Enclosing`` (T:1017)."""
+
+    header: Any
+    edge: RisingEdge | FallingEdgeWith[float]
+
+
+@dataclass(frozen=True, slots=True)
+class TrapTentativeHeader:
+    """Haskell: ``TrapTentativeHeader (Header blk)`` (T:1019)."""
+
+    header: Any
+
+
+@dataclass(frozen=True, slots=True)
+class OutdatedTentativeHeader:
+    """Haskell: ``OutdatedTentativeHeader (Header blk)`` (T:1022)."""
+
+    header: Any
+
+
+#: ``nullTracer`` for the pipelining events of initial chain selection (ChainSel.hs:278-279).
+PIPELINING_NOT_TRACED: Callable[[Any], None] = lambda _ev: None  # noqa: E731
+
+
+# --- TraceInitChainSelEvent (T:1027-1036) -------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class StartedInitChainSelection:
+    """Haskell: ``StartedInitChainSelection`` (T:1030)."""
+
+
+@dataclass(frozen=True, slots=True)
+class InitialChainSelected:
+    """Haskell: ``InitialChainSelected`` (T:1032)."""
+
+
+@dataclass(frozen=True, slots=True)
+class InitChainSelValidation:
+    """Haskell: ``InitChainSelValidation (TraceValidationEvent blk)`` (T:1035)."""
+
+    event: Any
+
+
+# --- TraceChainSelStarvationEvent (T:1133-1135) -------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ChainSelStarvationEvent:
+    """Haskell: ``newtype TraceChainSelStarvationEvent blk = ChainSelStarvation (Enclosing' (RealPoint blk))`` (T:1133-1135)."""
+
+    edge: RisingEdge | FallingEdgeWith[RealPoint]

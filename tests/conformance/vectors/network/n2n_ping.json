@@ -1,0 +1,162 @@
+{
+  "captured_utc": "2026-12-25T15:08:57Z",
+  "cardano_cli_version": "cardano-cli 11.7.0.0 - linux-aarch64 - ghc-9.6\ngit rev 206291115de9cc2c6661827e60748468062f421b",
+  "image": "vibe-devnet-init:11.2.4",
+  "vibe_network_magic": 42,
+  "vibe_peer_sharing": true,
+  "script": "tests/conformance/network_oracle/capture_n2n_ping.py",
+  "cases": [
+    {
+      "label": "query",
+      "args": [
+        "--mode",
+        "query",
+        "-m",
+        "42",
+        "-j",
+        "-q"
+      ],
+      "exit_code": 0,
+      "stdout": "{\"NodeToNodeV_14\":{\"diffusionMode\":\"InitiatorAndResponderDiffusionMode\",\"networkMagic\":42,\"peerSharing\":\"PeerSharingEnabled\",\"perasSupport\":\"PerasUnsupported\",\"query\":false},\"host\":\"<proxy>\"}\n{\"NodeToNodeV_15\":{\"diffusionMode\":\"InitiatorAndResponderDiffusionMode\",\"networkMagic\":42,\"peerSharing\":\"PeerSharingEnabled\",\"perasSupport\":\"PerasUnsupported\",\"query\":false},\"host\":\"<proxy>\"}\n",
+      "stderr": "",
+      "connections": [
+        {
+          "closed_by": "cli",
+          "sdus": [
+            {
+              "from": "cli",
+              "num": 0,
+              "initiator_dir": true,
+              "payload_hex": "8200a30e84182af500f50f84182af500f51085182af500f5f5"
+            },
+            {
+              "from": "vibe",
+              "num": 0,
+              "initiator_dir": false,
+              "payload_hex": "8203a20e84182af401f40f84182af401f4"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "query-wrong-magic",
+      "args": [
+        "--mode",
+        "query",
+        "-m",
+        "2",
+        "-j"
+      ],
+      "exit_code": 1,
+      "stdout": "{\"host\":\"<proxy>\",\"network_rtt\":5.07542e-4}\n{\"handshake rtt\":8.52167e-4,\"host\":\"<proxy>\"}\n",
+      "stderr": "host.docker.internal: <proxy>\n",
+      "connections": [
+        {
+          "closed_by": "vibe",
+          "sdus": [
+            {
+              "from": "cli",
+              "num": 0,
+              "initiator_dir": true,
+              "payload_hex": "8200a30e8402f500f50f8402f500f5108502f500f5f5"
+            },
+            {
+              "from": "vibe",
+              "num": 0,
+              "initiator_dir": false,
+              "payload_hex": "820283020f79018a76657273696f6e2064617461206d69736d617463683a204e6f6465546f4e6f646556657273696f6e44617461207b6e6574776f726b4d61676963203d204e6574776f726b4d616769632034322c20646966667573696f6e4d6f6465203d20496e69746961746f72416e64526573706f6e646572446966667573696f6e4d6f64652c207065657253686172696e67203d205065657253686172696e67456e61626c65642c207175657279203d2046616c73652c207065726173537570706f7274203d205065726173556e737570706f727465647d202f3d204e6f6465546f4e6f646556657273696f6e44617461207b6e6574776f726b4d61676963203d204e6574776f726b4d6167696320322c20646966667573696f6e4d6f6465203d20496e69746961746f724f6e6c79446966667573696f6e4d6f64652c207065657253686172696e67203d205065657253686172696e6744697361626c65642c207175657279203d20547275652c207065726173537570706f7274203d205065726173556e737570706f727465647d"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "ping",
+      "args": [
+        "--mode",
+        "ping",
+        "-c",
+        "1",
+        "-m",
+        "42",
+        "-j",
+        "-q"
+      ],
+      "exit_code": 0,
+      "stdout": "{\"cookie\":0,\"host\":\"<proxy>\",\"max\":6.43625e-4,\"mean\":6.43625e-4,\"median\":6.43625e-4,\"min\":6.43625e-4,\"p90\":6.43625e-4,\"sample\":6.43625e-4,\"std\":null,\"timestamp\":\"2026-12-25T15:08:53.724726381Z\"}\n",
+      "stderr": "",
+      "connections": [
+        {
+          "closed_by": "cli",
+          "sdus": [
+            {
+              "from": "cli",
+              "num": 0,
+              "initiator_dir": true,
+              "payload_hex": "8200a30e84182af500f40f84182af500f41085182af500f4f5"
+            },
+            {
+              "from": "cli",
+              "num": 8,
+              "initiator_dir": true,
+              "payload_hex": "820000"
+            },
+            {
+              "from": "cli",
+              "num": 8,
+              "initiator_dir": true,
+              "payload_hex": "8102"
+            },
+            {
+              "from": "vibe",
+              "num": 0,
+              "initiator_dir": false,
+              "payload_hex": "83010f84182af500f4"
+            },
+            {
+              "from": "vibe",
+              "num": 8,
+              "initiator_dir": false,
+              "payload_hex": "820100"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "ping-wrong-magic",
+      "args": [
+        "--mode",
+        "ping",
+        "-c",
+        "1",
+        "-m",
+        "2",
+        "-j"
+      ],
+      "exit_code": 1,
+      "stdout": "{\"host\":\"<proxy>\",\"network_rtt\":5.77959e-4}\n{\"handshake rtt\":1.073541e-3,\"host\":\"<proxy>\"}\n",
+      "stderr": "host.docker.internal: <proxy>\n",
+      "connections": [
+        {
+          "closed_by": "vibe",
+          "sdus": [
+            {
+              "from": "cli",
+              "num": 0,
+              "initiator_dir": true,
+              "payload_hex": "8200a30e8402f500f40f8402f500f4108502f500f4f5"
+            },
+            {
+              "from": "vibe",
+              "num": 0,
+              "initiator_dir": false,
+              "payload_hex": "820283020f79018b76657273696f6e2064617461206d69736d617463683a204e6f6465546f4e6f646556657273696f6e44617461207b6e6574776f726b4d61676963203d204e6574776f726b4d616769632034322c20646966667573696f6e4d6f6465203d20496e69746961746f72416e64526573706f6e646572446966667573696f6e4d6f64652c207065657253686172696e67203d205065657253686172696e67456e61626c65642c207175657279203d2046616c73652c207065726173537570706f7274203d205065726173556e737570706f727465647d202f3d204e6f6465546f4e6f646556657273696f6e44617461207b6e6574776f726b4d61676963203d204e6574776f726b4d6167696320322c20646966667573696f6e4d6f6465203d20496e69746961746f724f6e6c79446966667573696f6e4d6f64652c207065657253686172696e67203d205065657253686172696e6744697361626c65642c207175657279203d2046616c73652c207065726173537570706f7274203d205065726173556e737570706f727465647d"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

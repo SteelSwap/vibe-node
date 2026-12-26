@@ -60,7 +60,7 @@ from vibe.cardano.ledger.core.base_types import (
     PositiveUnitInterval,
     mk_active_slot_coeff,
 )
-from vibe.cardano.ledger.core.keys import KeyHash, VKey
+from vibe.cardano.ledger.core.keys import VKey
 from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake, PoolDistr
 
 pytestmark = pytest.mark.golden
@@ -225,7 +225,7 @@ def _ticked(nonce: Nonce, distr: PoolDistr) -> TickedPraosState:
 def _distr(rows: list) -> PoolDistr:
     return PoolDistr(
         un_pool_distr={
-            KeyHash(bytes.fromhex(p)): IndividualPoolStake(
+            bytes.fromhex(p): IndividualPoolStake(
                 individual_pool_stake=Fraction(*s),
                 individual_total_pool_stake=1,  # type: ignore[arg-type]
                 individual_pool_stake_vrf=bytes.fromhex(v),  # type: ignore[arg-type]
@@ -264,7 +264,7 @@ def test_check_is_leader_agrees_with_haskell():
             assert got is None, r["case"]
         # meetsLeaderThreshold on Haskell's certified VRF and the vrfLeaderValue natural.
         rho = CertifiedVRF(bytes.fromhex(r["vrf_output"]), bytes.fromhex(r["vrf_proof"]))
-        pool = KeyHash(bytes.fromhex(r["cold_key_hash"]))
+        pool = bytes.fromhex(r["cold_key_hash"])
         assert (
             meets_leader_threshold(cfg, ticked.ticked_praos_state_ledger_view, pool, rho)
             == (r["is_leader"])

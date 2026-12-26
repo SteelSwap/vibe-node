@@ -18,11 +18,12 @@ here instead of raising Haskell's ``ParseError`` (recorded in
 ``docs/specs/gaps/storage.md``).
 
 A Byron block (disk tag 0 or 1) is decoded in full by Byron's own decoders
-(:mod:`vibe.cardano.consensus.byron.serialisation`, m7.2.13a) when the
-caller passes the Byron epoch size (``byron_epoch_slots``, Haskell's
-``CodecConfig ByronBlock``); without it a Byron tag on a 3-item list raises
-``ByronBlockNotSupported`` and on any other item fails to decode, as the
-Byron decoder does. The node passes no epoch size yet (part b of m7.2.13).
+(:mod:`vibe.cardano.consensus.byron.serialisation`, m7.2.13a) with the Byron
+epoch size, Haskell's ``CodecConfig ByronBlock``: the ``byron_epoch_slots``
+argument, else the process's (:func:`register_byron_codec_config`, which the
+node calls at boot with its Byron genesis's ``kEpochSlots``, m7.2.13b). With
+neither, a Byron tag on a 3-item list raises ``ByronBlockNotSupported`` and
+on any other item fails to decode, as the Byron decoder does.
 
 Haskell counterparts (``N`` =
 vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs):
@@ -59,10 +60,46 @@ __all__ = [
     "CardanoDiskBlock",
     "CardanoDiskHeader",
     "CardanoNestedCtxt",
+    "byron_epoch_slots_of",
     "cbor_item_end",
     "decode_cardano_disk_block",
     "decode_cardano_disk_header",
+    "register_byron_codec_config",
 ]
+
+
+_byron_epoch_slots: int | None = None
+"""The process's Byron epoch size (``getByronEpochSlots`` of the node's
+``CodecConfig ByronBlock``), ``None`` until :func:`register_byron_codec_config`."""
+
+
+def register_byron_codec_config(cfg: Any) -> None:
+    """Set the Byron epoch size the adapter decodes Byron blocks with when a
+    caller passes none: ``cfg`` is a
+    :class:`~vibe.cardano.consensus.byron.serialisation.ByronCodecConfig`.
+    Once per process, as ``register_byron_codecs`` for the HFC codecs (a
+    second registration is a ``ValueError``).
+
+    Haskell has no process state: every ``decodeDisk ccfg`` gets the Byron
+    entry of ``CardanoCodecConfig`` (``decodeDiskHfcBlock``, N:181-207), built
+    once at start-up by ``mkByronCodecConfig`` from the Byron genesis
+    (``getByronEpochSlots = configEpochSlots cfg``,
+    vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Ledger/Config.hs:72-81)
+    and passed to the ImmutableDB and VolatileDB as ``immCodecConfig`` and
+    ``volCodecConfig``. The node registers that one value at boot
+    (``node/run.py`` ``run_node``), so every call site, the ChainDB's
+    included, decodes with it (gap "Byron block decoders need the epoch
+    size", docs/specs/gaps/serialization.md).
+    """
+    global _byron_epoch_slots
+    if _byron_epoch_slots is not None:
+        raise ValueError(f"a Byron epoch size is already registered ({_byron_epoch_slots})")
+    _byron_epoch_slots = cfg.epoch_slots
+
+
+def byron_epoch_slots_of(explicit: int | None = None) -> int | None:
+    """``explicit`` if given, else the registered Byron epoch size (or ``None``)."""
+    return explicit if explicit is not None else _byron_epoch_slots
 
 
 def _era_name_of_tag(tag: int) -> str:
@@ -127,11 +164,17 @@ class CardanoDiskBlock:
         raw: The disk encoding, kept byte for byte (``encodeDisk``).
         header: The decoded header.
         header_offset: Where ``header.raw`` starts in ``raw``.
+        byron_size_hint: For a Byron block, ``byronHeaderBlockSizeHint`` of
+            ``getHeader blk``: the block annotation's length plus 9
+            (Byron/Ledger/Block.hs:154-174), the size in the nested context
+            the VolatileDB keeps for it (``unnest (getHeader blk)``);
+            ``None`` for the Shelley-based eras, whose context has no size.
     """
 
     raw: bytes
     header: CardanoDiskHeader
     header_offset: int
+    byron_size_hint: int | None = None
 
     def get_header(self) -> CardanoDiskHeader:
         return self.header
@@ -199,7 +242,8 @@ def _byron_block(d: Decoder, tag: int, raw: bytes, epoch_slots: int) -> CardanoD
     else:
         blk = bs.decode_byron_regular_block(cfg, d)
     offset, _size = bs.byron_binary_block_info(blk)
-    return CardanoDiskBlock(raw, _byron_header(tag, bs.get_header(blk)), offset)
+    hdr = bs.get_header(blk)
+    return CardanoDiskBlock(raw, _byron_header(tag, hdr), offset, hdr.block_size_hint)
 
 
 def _tag(d: Decoder, *, byron: bool = False) -> int:
@@ -240,7 +284,8 @@ def decode_cardano_disk_block(
     """THE adapter: decode the disk encoding of a block far enough for the
     ImmutableDB and the VolatileDB. Raises the decoder's ``DecoderError``\\ s
     (``DecoderErrorLeftover`` for trailing bytes). A Byron block is decoded in
-    full with ``byron_epoch_slots``; without it, it raises
+    full with ``byron_epoch_slots``, else with the registered epoch size
+    (:func:`register_byron_codec_config`); with neither, it raises
     ``ByronBlockNotSupported`` (see :func:`_tag`).
 
     Haskell: ``decodeDiskHfcBlock`` (N:181-207) for the envelope;
@@ -248,13 +293,14 @@ def decode_cardano_disk_block(
     block's header starts after the 2-byte ``[tag,`` envelope and the era
     block's own list head.
     """
+    epoch_slots = byron_epoch_slots_of(byron_epoch_slots)
 
     def block(d: Decoder) -> CardanoDiskBlock:
         enforce_size(d, "CardanoBlock", 2)
-        tag = _tag(d, byron=byron_epoch_slots is not None)
+        tag = _tag(d, byron=epoch_slots is not None)
         if tag in (0, 1):
-            assert byron_epoch_slots is not None
-            return _byron_block(d, tag, raw, byron_epoch_slots)
+            assert epoch_slots is not None
+            return _byron_block(d, tag, raw, epoch_slots)
         n_items = d.decode_list_len()
         header_offset = d.offset()
         header = _decode_header(d, tag, raw)
@@ -268,7 +314,7 @@ def decode_cardano_disk_block(
         era = _era_name_of_tag(raw[1] if len(raw) > 1 else -1)
     except UnknownBlockTag:
         era = "Conway"
-    if era == "Byron" and byron_epoch_slots is None:
+    if era == "Byron" and epoch_slots is None:
         era = "Conway"  # Byron fails in ``_tag`` before any version-gated decode
     return decode_full(ERA_PROT_VER_LOW[era], "CardanoBlock", block, raw)
 
@@ -279,7 +325,8 @@ def decode_cardano_disk_header(
     """Decode a header sliced out of a block (the header half of the adapter).
 
     A Byron header (the header's annotation) is decoded with
-    ``byron_epoch_slots``; without it, it raises ``ByronBlockNotSupported``.
+    ``byron_epoch_slots``, else the registered epoch size; with neither, it
+    raises ``ByronBlockNotSupported``.
 
     Haskell: ``decodeDiskDep`` for ``NestedCtxt Header`` (via the
     ``CardanoBlock`` HFC instance); Byron's is
@@ -288,11 +335,12 @@ def decode_cardano_disk_header(
     (Byron/Node/Serialisation.hs:255-276).
     """
     if ctxt.disk_tag in (0, 1):
-        if byron_epoch_slots is None:
+        epoch_slots = byron_epoch_slots_of(byron_epoch_slots)
+        if epoch_slots is None:
             raise ByronBlockNotSupported("disk header", is_ebb=ctxt.disk_tag == 0)
         from vibe.cardano.consensus.byron import serialisation as bs
 
-        cfg = bs.ByronCodecConfig(byron_epoch_slots)
+        cfg = bs.ByronCodecConfig(epoch_slots)
         is_ebb = ctxt.disk_tag == 0
         hdr = decode_full(
             ERA_PROT_VER_LOW["Byron"],

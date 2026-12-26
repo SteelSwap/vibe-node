@@ -23,10 +23,17 @@ import capture_chainsync_client as cap  # noqa: E402
 CLIENT_PORT, SERVER_PORT = 40001, 3001
 
 
-def _tcp_ipv4(sport: int, dport: int, seq: int, payload: bytes) -> bytes:
+def _tcp_ipv4(
+    sport: int,
+    dport: int,
+    seq: int,
+    payload: bytes,
+    src: bytes = b"\x7f\0\0\1",
+    dst: bytes = b"\x7f\0\0\1",
+) -> bytes:
     tcp = struct.pack(">HHIIBBHHH", sport, dport, seq, 0, 5 << 4, 0x18, 65535, 0, 0) + payload
     total = 20 + len(tcp)
-    ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, total, 0, 0, 64, 6, 0, b"\x7f\0\0\1", b"\x7f\0\0\1")
+    ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, total, 0, 0, 64, 6, 0, src, dst)
     return ip + tcp
 
 
@@ -85,3 +92,35 @@ def test_extract_reassembles_and_orders_both_directions() -> None:
         {"kind": "chain-sync", "dir": "client", "hex": req.hex()},
         {"kind": "chain-sync", "dir": "server", "hex": found.hex()},
     ]
+
+
+def test_extract_by_address_when_both_ends_use_the_n2n_port() -> None:
+    """Two Haskell nodes: both ends bind the N2N port (ConnectionManager/Core.hs:1482-1490).
+
+    The connection is duplex, so each TCP direction also carries the other
+    node's chain-sync instance (direction bit 0x8000 on the client's side,
+    clear on the server's), which the extract drops.
+    """
+    a, b = b"\xc0\0\x02\x02", b"\xc0\0\x02\x03"  # 192.0.2.2 (RFC 5737) is the client
+    find = b"\x82\x04\x9f\x80\xff"
+    found = b"\x83\x05\x80\x82\x80\x00"
+    req = b"\x81\x00"
+    await_reply = b"\x81\x01"
+    c1 = _sdu(2, find, initiator=True) + _sdu(
+        2, await_reply, initiator=False
+    )  # the 2nd: a's server
+    c2 = _sdu(2, req, initiator=True)
+    s1 = _sdu(2, req, initiator=True) + _sdu(2, found, initiator=False)  # the 1st: b's client
+    pk = [
+        _tcp_ipv4(SERVER_PORT, SERVER_PORT, 500, c1, src=a, dst=b),
+        _tcp_ipv4(SERVER_PORT, SERVER_PORT, 900, s1, src=b, dst=a),
+        _tcp_ipv4(SERVER_PORT, SERVER_PORT, 500 + len(c1), c2, src=a, dst=b),
+    ]
+    rows = cap.extract(_pcap(pk), SERVER_PORT, client_addr="192.0.2.2")
+    assert rows == [
+        {"kind": "chain-sync", "dir": "client", "hex": find.hex()},
+        {"kind": "chain-sync", "dir": "server", "hex": found.hex()},
+        {"kind": "chain-sync", "dir": "client", "hex": req.hex()},
+    ]
+    # by port alone every segment looks like the client's: the reason for --client-addr
+    assert {r["dir"] for r in cap.extract(_pcap(pk), SERVER_PORT)} == {"client"}

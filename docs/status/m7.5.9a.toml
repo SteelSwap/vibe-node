@@ -1,0 +1,18 @@
+module = "m7.5.9a"
+vnode = "VNODE-555"
+pr = 274
+state = "verified"
+closes = []
+summary = "The PlutusV1/V2 ledger translation for Babbage and Conway, ported from cardano-ledger 8af7a3a9 over the facade's Tx/TxOut/TxIn (decision 1) and the uplc fork's PlutusLedgerApi.V1/V2 types (uplc#19, vendor/uplc repinned to 9fcabb1d, which also folds in uplc#21; re-exported as core_types.ledger_api_v1/ledger_api_v2): Cardano.Ledger.Plutus.TxInfo and ToPlutusData, Cardano.Ledger.Alonzo.Plutus.{Context,TxInfo}, Cardano.Ledger.Babbage.TxInfo and the V1/V2 half of Cardano.Ledger.Conway.TxInfo (the contract's to_plutus_tx_info, to_plutus_script_purpose, to_plutus_args and guard_conway_features_for_plutus_v1v2 for V1/V2). Checked against Haskell: all 74 Conway V1/V2 translations.cbor instances and the 10 Babbage ones the facade decodes give toData bytes identical to the pinned 11.2.4 oracle's (frozen and live); 665 V1-restriction, missing-input, Byron and Conway-field cases give the Haskell source's ContextError in its order; 924 vibe-built and mutated V1/V2 ScriptContext/TxInfo values get plutus-ledger-api's fromBuiltinData verdict (frozen and live); three implementation mutants fail 10, 84 and 84 byte-identity cases, and unit tests pin the rules the goldens cannot reach. The legacy V1/V2 builders of plutus/context.py and their tests are deleted. Closes no finding: it is the V1/V2 half of PLU-11/PLU-12 (closed by M7.5.9b) and unblocks 5.9b, 5.10 and M7.4.9b."
+
+[[evidence]]
+label = "byte identity on the Conway and Babbage translations.cbor goldens, the V1 restrictions, and plutus-ledger-api fromData on vibe's contexts"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/ledger/test_txinfo_v1v2.py"
+
+[[evidence]]
+label = "the rules the goldens cannot reach (intervals, past horizon, values, withdrawals, redeemers, certificates, ToPlutusData)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/ledger/test_tx_info_helpers.py"
+
+[[evidence]]
+label = "the frozen 11.2.4 ledger oracle fromData verdicts (image sha256:04ad95cf), regenerated with python -m vibe.tools.oracle.script_context_vectors"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/ledger/golden/script_context_from_data.golden.json"

@@ -177,6 +177,19 @@ Before we process the new block, we first run chain selection on any blocks that
 
 The implementation `addBlock` additionally provides client code with various notifications throughout the process ("block added", "chain selection run", etc.). We will not describe these notifications here.
 
+!!! note "vibe-node"
+    `vibe.cardano.storage.chain_db.chain_sel` ports this chapter's implementation, Haskell's
+    `Ouroboros.Consensus.Storage.ChainDB.Impl.ChainSel` of ouroboros-consensus 5.5.0.0 (plan
+    module 6.6, m7.6.6a): `initialChainSelection` (the candidates anchored at the immutable
+    tip, best first, invalid blocks marked and the candidates recomputed), `chainSelSync` for a
+    new block (ignore, store, extend or switch to a fork, the `TraceAddBlockEvent` notifications),
+    `validateCandidate` with the invalid-block map and its punishments, and `switchTo`. The
+    5.5.0.0 code has no in-future check (the section below describes an older design): headers
+    from the future are handled by the chain-sync client. Limit on Eagerness and Peras weights
+    are not ported (LoE disabled, no Peras certificates). Haskell's ChainDB state-machine traces
+    check it (`tests/conformance/storage/test_chaindb_chainsel_traces.py`); the Python-shape
+    differences are in the [storage gap entries](../gaps/storage.md).
+
 ### Ignore
 
 We can just ignore the block if any of the following is true.

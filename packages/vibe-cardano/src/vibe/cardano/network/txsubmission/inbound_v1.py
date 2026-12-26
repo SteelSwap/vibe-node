@@ -369,7 +369,7 @@ class _Inbound(Generic[TxId, Tx]):
             txids_seq = [t for t, _ in txids]
             txids_map = dict(txids)
             st.requested_tx_ids_in_flight = (st.requested_tx_ids_in_flight - collect.req) & _WORD16
-            snapshot = self.reader.mempool_get_snapshot()
+            snapshot = await self.reader.mempool_get_snapshot()
             return acknowledge_tx_ids(st, txids_seq, txids_map, snapshot)
 
         if not isinstance(reply, MsgReplyTxs):  # pragma: no cover - the runner checks

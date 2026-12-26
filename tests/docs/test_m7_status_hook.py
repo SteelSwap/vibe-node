@@ -78,20 +78,22 @@ def test_findings_per_session_match_plan():
     # half) and PLU-M3 with m7.1.11 (S1, the tx decoder that calls the strict Data
     # decode at the decode site), not m7.5.2 (S5). NET-19, found after the review
     # by the m7.7.3 limits differential, closes with m7.7.6 (S7), 2026-12-24.
+    # BHFC-1 closes with m7.1.14 (S1, the network path) after m7.2.13 (S2)
+    # closed its decode and storage half, 2026-12-25.
     expected = {
         "S0a": 2,
         "S0b": 12,
-        "S1": 25,
-        "S2": 26,
+        "S1": 26,
+        "S2": 25,
         "S3a": 28,
         "S3b": 20,
         "S4a": 23,
         "S4b": 20,
         "S5": 17,
         "S6": 36,
-        "S7": 28,
+        "S7": 27,
         "S8a": 26,
-        "S8b": 28,
+        "S8b": 29,
     }
     report = hook.load()
     got: dict[str, int] = {}

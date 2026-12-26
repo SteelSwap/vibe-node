@@ -105,9 +105,9 @@ def _with_deposits(
 
 
 def _reap(nes: Any) -> Any:
+    from vibe.cardano.core_types import VRFVerKeyHash
     from vibe.cardano.ledger.core.address import AccountAddress, AccountId
     from vibe.cardano.ledger.core.coin import Coin
-    from vibe.cardano.ledger.core.keys import VRFVerKeyHash
 
     es, ls, cs, ps = _parts(nes)
     pools, (p1, p2, p3), deleg, vrf = _pools(ps)
@@ -135,9 +135,10 @@ def _reap(nes: Any) -> Any:
 
 
 def _promote(nes: Any) -> Any:
+    from vibe.cardano.core_types import KeyHash, VRFVerKeyHash
     from vibe.cardano.ledger.core.base_types import UnitInterval
     from vibe.cardano.ledger.core.coin import Coin
-    from vibe.cardano.ledger.core.keys import KeyHash, VRFVerKeyHash
+    from vibe.cardano.ledger.core.credential import cred_key_hash
 
     es, ls, cs, ps = _parts(nes)
     pools, (p1, p2, p3), deleg, vrf = _pools(ps)
@@ -150,7 +151,7 @@ def _promote(nes: Any) -> Any:
             p1,
             spp_cost=Coin(400_000_000),
             spp_margin=margin,
-            spp_owners=frozenset({deleg[p1].key_hash}),
+            spp_owners=frozenset({cred_key_hash(deleg[p1])}),
         ),
         p2: _spp(pools, p2, spp_vrf=new_vrf),
         p9: _spp(pools, p3, spp_id=p9, spp_vrf=v9),
@@ -167,9 +168,9 @@ def _promote(nes: Any) -> Any:
 
 
 def _zero(nes: Any) -> Any:
+    from vibe.cardano.core_types import KeyHash, VRFVerKeyHash
     from vibe.cardano.ledger.core.coin import CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash, VRFVerKeyHash
+    from vibe.cardano.ledger.core.credential import key_hash_obj
     from vibe.cardano.ledger.core.state.snapshots import mk_stake_pool_snap_shot
     from vibe.cardano.ledger.core.state.stake_pool import mk_stake_pool_state
     from vibe.cardano.ledger.eras.conway.state.account import ConwayAccountState
@@ -178,7 +179,7 @@ def _zero(nes: Any) -> Any:
     pools, (p1, p2, p3), deleg, vrf = _pools(ps)
     p4, p5 = KeyHash(b"\x44" * 28), KeyHash(b"\x55" * 28)
     v4, v5 = VRFVerKeyHash(b"\x44" * 32), VRFVerKeyHash(b"\x55" * 32)
-    d5 = KeyHashObj(KeyHash(b"\x5d" * 28))
+    d5 = key_hash_obj(KeyHash(b"\x5d" * 28))
     acc = cs.dstate.ds_accounts
     acc2 = acc.with_delta(
         {

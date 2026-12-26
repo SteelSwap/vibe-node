@@ -47,8 +47,7 @@ Threading Model
 ---------------
 The helper is synchronous and **must be called from the asyncio main
 loop thread** -- the same thread that owns ``LedgerDB``,
-``node_kernel._cred_stakes``, ``node_kernel._delegation_state``, and
-``node_kernel._stake_distribution``.
+``node_kernel._cred_stakes`` and ``node_kernel._delegation_state``.
 
 The helper runtime-checks this invariant by capturing the calling
 thread on first invocation and asserting it on every subsequent call
@@ -63,8 +62,8 @@ Threads in play:
    ``_diffs`` via chain-selection ``_process_block``. Does NOT call
    this helper and does NOT touch ``_cred_stakes`` /
    ``_delegation_state``.
-3. **vibe-forge** (forge loop). Reads ``stake_tvar.value`` (snapshot)
-   and forges. **MUST NOT call this helper directly.** Self-forged
+3. **vibe-forge** (forge loop). Reads ``node_kernel.ledger_view(slot)``
+   (M7.3.11b) and forges. **MUST NOT call this helper directly.** Self-forged
    blocks are intentionally OUT of scope for Phase 2A; the
    forge_loop currently bypasses all post-adoption bookkeeping for
    its own blocks. Phase 2B will marshal the helper call onto the
@@ -84,16 +83,10 @@ lock the moment a second writer is introduced (forge thread, chain-sel
 thread, or anywhere off-loop). A ``TODO(VNODE-XXX-phase-2b-lock)``
 marker is placed at every site that becomes lock-sensitive.
 
-TVar publish: ``update_stake_distribution`` calls
-``stake_tvar._write(dict(self._stake_distribution))`` after rebinding
-``self._stake_distribution`` to a brand-new dict. The forge thread
-reads ``stake_tvar.value``, which on CPython is a single-attribute
-read of ``TVar._value`` -- atomic under the GIL because no transaction
-is involved. We do NOT claim STM semantics here; the safety comes from
-(a) wholesale dict-replacement (no in-place mutation that could tear
-a concurrent iteration), and (b) the GIL guaranteeing single-attribute
-read atomicity. If either assumption is ever broken, the forge thread
-may observe a partially-published distribution.
+Publication: the epoch-boundary hook (``NodeKernel.rotate_snapshots``)
+publishes the next epoch's exact ``PoolDistr`` by assigning a brand-new
+per-epoch dict under the kernel's journal lock; ``ledger_view`` reads it
+under the same lock (M7.3.11b). No float stake map is published any more.
 
 Intentional Deltas (deliberate divergences from pre-refactor code)
 ------------------------------------------------------------------
@@ -194,8 +187,8 @@ class EpochCursor:
        NOT thread-safe. The cursor must be owned by exactly one
        thread (the asyncio main loop in Phase 2A). Sharing a cursor
        across threads invites a torn RMW on the ``epoch >
-       cursor.value`` check and a concurrent
-       ``update_stake_distribution`` fire. Phase 2B work that adds
+       cursor.value`` check and a concurrent ``rotate_snapshots``
+       fire. Phase 2B work that adds
        off-loop callers MUST allocate a separate cursor per writer
        AND coordinate the recompute fire via a lock.
 
@@ -271,9 +264,9 @@ def _update_opcert_counters(
 
     The block header carries the issuing pool's operational certificate.
     The certificate sequence number (``c0``) is monotonically
-    non-decreasing across rotations -- we record the maximum seen value
-    so SnapShots ring publication via :func:`build_pool_info_map` exposes
-    the correct counter to the forge loop.
+    non-decreasing across rotations -- we record the maximum seen value.
+    Nothing on the leader-check path reads it (the float ``PoolInfo`` map
+    that carried it is gone, M7.3.11b).
 
     Layout:
 
@@ -693,10 +686,9 @@ async def apply_adopted_block(
         if node_kernel is None:
             return
         # Phase 2B: rotate the SnapShots ring AT the boundary. This
-        # awaits ``take_mark_snapshot`` in an executor so the asyncio
-        # main loop is not stalled for ~10-50ms. The 70%-floor guard
-        # now lives inside ``rotate_snapshots`` and is no longer
-        # duplicated here.
+        # awaits ``take_mark_snapshot`` and ``mark_pool_distr`` in an
+        # executor so the asyncio main loop is not stalled for ~10-50ms;
+        # the latter is the next epoch's exact ledger-view stake (M7.3.11b).
         if hasattr(node_kernel, "rotate_snapshots"):
             try:
                 await node_kernel.rotate_snapshots(epoch)
@@ -707,13 +699,6 @@ async def apply_adopted_block(
                     slot,
                     exc,
                 )
-        else:
-            # Legacy path: minimal back-compat for callers without a
-            # Phase 2B kernel (tests that mock node_kernel). The
-            # interlock keeps forge gated off anyway.
-            utxo_stakes = getattr(node_kernel, "_cred_stakes", None) or {}
-            if utxo_stakes:
-                node_kernel.update_stake_distribution(utxo_stakes)
 
     # --- Phase 2B: throttled LedgerDB compaction ------------------------
     # Live near-tip path only. Replay does NOT run this -- it batch-loads

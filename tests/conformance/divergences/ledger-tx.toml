@@ -19,21 +19,8 @@
 
 # EVID-6 vectors (m7.0.10): 500 devnet transactions, every verdict agreed by a
 # live cardano-node 11.2.4 and the ledger oracle
-# (tests/conformance/vectors/ledger/apply_tx.jsonl). vibe's side is stubbed.
-
-[[divergence]]
-test_id = "tests/conformance/test_ledger_apply_tx_vectors.py::test_vibe_decodes_and_hashes_the_vectors_like_haskell"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "decode_conway_tx and ConwayTx.tx_id are stubs; Haskell txIdTx hashes the body's original bytes (cardano-ledger-core Core.hs:671-672)"
-
-[[divergence]]
-test_id = "tests/conformance/test_ledger_apply_tx_vectors.py::test_vibe_rejects_what_haskell_cannot_decode"
-finding = "LTX-3"
-owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["NotImplementedError"]
-note = "a 63-byte vkey signature must fail WitVKey's fixed 64-byte decode (WitVKey.hs:106-110, FixedSizeCodec.hs:51-52); vibe's WitVKey decoder and (m7.1.11) Conway tx decoder are stubs"
+# (tests/conformance/vectors/ledger/apply_tx.jsonl). vibe decodes them since m7.1.11;
+# its ApplyTxError codec and MEMPOOL rule are still stubs.
 
 [[divergence]]
 test_id = "tests/conformance/test_ledger_apply_tx_vectors.py::test_vibe_apply_tx_error_cbor_round_trips"
@@ -81,3 +68,266 @@ finding = "EVID-5"
 owner_branch = "m7.4.6-conway-utxo"
 raises = ["MissingCodecError"]
 note = "aesonGoldenSpec of four ValidityInterval values (ToJSON == golden, FromJSON round-trip; Alonzo/Golden.hs:193-210): no ValidityInterval JSON codec"
+
+# m7.0.9 tx differential, library sink (VNODE-552): the ledger's MEMPOOL entry
+# point against Haskell's applyTx verdict and ApplyTxErr bytes, for the kinds
+# Haskell decodes and measures (tests/conformance/differential/tx/).
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-untagged_inputs]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation untagged_inputs: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-indef_tx]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation indef_tx: Haskell 12 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-indef_body]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation indef_body: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-indef_inputs]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation indef_inputs: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-indef_wits]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation indef_wits: Haskell 12 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-nonminimal_fee]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation nonminimal_fee: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-nonminimal_wits_key]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation nonminimal_wits_key: Haskell 12 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-nonminimal_wits_len]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation nonminimal_wits_len: Haskell 12 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-is_valid_false]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation is_valid_false: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-tx_3_elements]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation tx_3_elements: Haskell 12 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-pool_metadata_hash_31]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation pool_metadata_hash_31: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-pool_metadata_hash_32]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation pool_metadata_hash_32: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-network_id_wrong]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation network_id_wrong: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-output_network_wrong]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation output_network_wrong: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-missing_input]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation missing_input: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-ttl_at_slot]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation ttl_at_slot: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-ttl_after_slot]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation ttl_after_slot: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-start_at_slot]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation start_at_slot: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-start_after_slot]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation start_after_slot: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-oversize_at_limit]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation oversize_at_limit: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-redeemer_index_oob_map]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation redeemer_index_oob_map: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-redeemer_index_oob_list]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "mutation redeemer_index_oob_list: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_fanout]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus fanout transactions: Haskell 3 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_valid]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus valid transactions: Haskell 175 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_unknown_input]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus unknown_input transactions: Haskell 30 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_output_too_small]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus output_too_small transactions: Haskell 20 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_wrong_network]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus wrong_network transactions: Haskell 15 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_missing_witness]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus missing_witness transactions: Haskell 25 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_valid_chained]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus valid_chained transactions: Haskell 40 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_bad_signature]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus bad_signature transactions: Haskell 30 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_double_spend]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus double_spend transactions: Haskell 25 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_fee_too_small]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus fee_too_small transactions: Haskell 25 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_expired]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus expired transactions: Haskell 20 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_not_yet_valid]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus not_yet_valid transactions: Haskell 20 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_wrong_signer]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus wrong_signer transactions: Haskell 15 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_value_not_conserved]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus value_not_conserved transactions: Haskell 25 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_resubmit]"
+finding = "LTX-8"
+owner_branch = "m7.4.21-conway-ledger-mempool"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus resubmit transactions: Haskell 15 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"

@@ -1,0 +1,149 @@
+{
+  "coverage": {
+    "cases": 600,
+    "deadline_probabilities": {
+      "0": 2909,
+      "1": 3181
+    },
+    "final_decisions": {
+      "bulk FetchDeclineAlreadyFetched": 92,
+      "bulk FetchDeclineBytesInFlightLimit": 6,
+      "bulk FetchDeclineChainIntersectionTooDeep": 29,
+      "bulk FetchDeclineChainNotPlausible": 455,
+      "bulk FetchDeclineConcurrencyLimit": 49,
+      "bulk FetchDeclineInFlightOtherPeer": 82,
+      "bulk FetchDeclineInFlightThisPeer": 15,
+      "bulk FetchDeclinePeerBusy": 34,
+      "bulk FetchDeclinePeerShutdown": 46,
+      "bulk FetchDeclinePeerSlow": 42,
+      "bulk FetchDeclinePeerStarting": 46,
+      "bulk FetchDeclineReqsInFlightLimit": 69,
+      "bulk request": 54,
+      "deadline FetchDeclineAlreadyFetched": 77,
+      "deadline FetchDeclineBytesInFlightLimit": 12,
+      "deadline FetchDeclineChainIntersectionTooDeep": 42,
+      "deadline FetchDeclineChainNotPlausible": 482,
+      "deadline FetchDeclineConcurrencyLimit": 46,
+      "deadline FetchDeclineInFlightThisPeer": 17,
+      "deadline FetchDeclinePeerBusy": 29,
+      "deadline FetchDeclinePeerShutdown": 48,
+      "deadline FetchDeclinePeerSlow": 45,
+      "deadline FetchDeclinePeerStarting": 54,
+      "deadline FetchDeclineReqsInFlightLimit": 92,
+      "deadline request": 67
+    },
+    "gsv_pairs_within_5_percent": 3480,
+    "modes": {
+      "bulk/const-true": 40,
+      "bulk/praos": 262,
+      "deadline/const-true": 38,
+      "deadline/praos": 260
+    },
+    "peers": 2030,
+    "plausible": {
+      "False": 937,
+      "True": 1093
+    },
+    "stages": {
+      "not_fetched FetchDeclineAlreadyFetched": 169,
+      "not_fetched FetchDeclineChainIntersectionTooDeep": 71,
+      "not_fetched FetchDeclineChainNotPlausible": 937,
+      "not_fetched request": 853,
+      "not_in_flight_other FetchDeclineAlreadyFetched": 169,
+      "not_in_flight_other FetchDeclineChainIntersectionTooDeep": 71,
+      "not_in_flight_other FetchDeclineChainNotPlausible": 937,
+      "not_in_flight_other FetchDeclineInFlightOtherPeer": 69,
+      "not_in_flight_other FetchDeclineInFlightThisPeer": 32,
+      "not_in_flight_other request": 752,
+      "not_in_flight_peer FetchDeclineAlreadyFetched": 169,
+      "not_in_flight_peer FetchDeclineChainIntersectionTooDeep": 71,
+      "not_in_flight_peer FetchDeclineChainNotPlausible": 937,
+      "not_in_flight_peer FetchDeclineInFlightThisPeer": 32,
+      "not_in_flight_peer request": 821,
+      "prioritised FetchDeclineAlreadyFetched": 169,
+      "prioritised FetchDeclineChainIntersectionTooDeep": 71,
+      "prioritised FetchDeclineChainNotPlausible": 937,
+      "prioritised FetchDeclineInFlightThisPeer": 32,
+      "prioritised request": 821,
+      "suffixes FetchDeclineChainIntersectionTooDeep": 71,
+      "suffixes FetchDeclineChainNotPlausible": 937,
+      "suffixes request": 1022
+    }
+  },
+  "exporter": {
+    "command": [
+      "decide"
+    ],
+    "compiler": "ghc 9.6.7",
+    "dockerfile": "infra/ledger-oracle/fetch-decision-traces/Dockerfile",
+    "freeze": "infra/ledger-oracle/cabal.project.freeze (cardano-node 11.2.4)",
+    "image": "vibe-node/fetch-decision-traces:11.2.4-m7710",
+    "image_id": "sha256:f6a484489275c02dca110300b435c7a761eb5b37963e0b0ac1fdcaf8b056144d",
+    "packages": {
+      "aeson": "2.2.5.1",
+      "base": "4.18.3.0",
+      "cardano-crypto-class": "2.6.0.1",
+      "cardano-ledger-core": "1.23.0.0",
+      "hashable": "1.5.1.0",
+      "ouroboros-consensus": "5.5.0.0",
+      "ouroboros-network": "2.1.1.0",
+      "time": "1.12.2"
+    }
+  },
+  "files": {
+    "decisions_00.jsonl": "9c45ea39ebe035760c2623c3f42a67d6c964977d5d553975953beccd0711a544",
+    "decisions_01.jsonl": "e1da49c3a30c9cc2cb232d36d70959b105d07f99f8874c67fc9bd722ca753dd0",
+    "decisions_02.jsonl": "09de630866ae0a49b0911b9cda739a113a03080639e63b779e8e1ea26c23c957",
+    "decisions_03.jsonl": "6822411a35f43ef08c8d354f453ff4c0d4bf6deeb1770bf4762323cb1731af92"
+  },
+  "generation": {
+    "count": 600,
+    "part_files": "case i goes to part i // 150",
+    "rule": "case i (from 0): Batch(kind='mixed').generate(i), that is generate_case(seed0 + i, i) of vibe.tools.oracle.fetch_decision_traces",
+    "seed0": 771000000
+  },
+  "haskell": {
+    "function": "fetchDecisions (Decision.hs:251-318) and its exported stages, each through the library's own function",
+    "hashable": {
+      "hashable-1.5.1.0/src/Data/Hashable/Class.hs": "00b27734d2fa5c2b57b67860ca08a38a1c5638510e49f9508277b9c9009af880",
+      "hashable-1.5.1.0/src/Data/Hashable/LowLevel.hs": "6881edc7706771c8de6ed2ad2241963bae08608065364bfbea508645e8b44556",
+      "hashable-1.5.1.0/src/Data/Hashable/Mix.hs": "4a9bcdbd9d28446585af4aec95c4cc0a4c1c2eb73bfeccf29f7bd9556080412f"
+    },
+    "ouroboros_consensus_commit": "88ae3dbc203891130b77247d9efd0f5606da1533",
+    "ouroboros_network_commit": "f4bf3dd066553e48695800a4df0c5b0870060400",
+    "packages": [
+      "ouroboros-network-2.1.1.0",
+      "ouroboros-consensus-5.5.0.0"
+    ],
+    "sources": {
+      "ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/BlockFetch/ClientInterface.hs": "91203183efd98c2e8ddc66a0eea55fb675a92ced46f698d72bb1243e18482acb",
+      "ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/AnchoredFragment.hs": "15441f4201ad3285133e52cfd302959eda88815ac3617ed744d5dd8493409d15",
+      "ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/AnchoredFragment.hs": "6f748601705b69b7016d136637426f57e0992a2f0754b11d417f146d752c1195",
+      "ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/AnchoredSeq.hs": "5836b1269ac408e9356bb5fd85746f188f23b4472297a9913795864582cd04e6",
+      "ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/BlockFetch/ConsensusInterface.hs": "396f794b8d905c4828728b38ed7c48ac5676f57c14cbddb5b80de981ac83c0b1",
+      "ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/Hashable.hs": "5a2331719be6263c93d3e43413be29cb62597060ce50a05cad881c0f7bfe1b54",
+      "ouroboros-network/ouroboros-network/lib/Ouroboros/Network/BlockFetch/ClientState.hs": "b21e39a34757392ac5cacdefd7f44af55bd037408f00496293c9184f8d323e94",
+      "ouroboros-network/ouroboros-network/lib/Ouroboros/Network/BlockFetch/Decision.hs": "1fb7a99478c86e72edbbd60f597dc6aa5288987d9e7f1ddc0e41742f90a848de",
+      "ouroboros-network/ouroboros-network/lib/Ouroboros/Network/BlockFetch/DeltaQ.hs": "c1ba7cd4e63d87ba4b9fb77ff028e9bf742ba9a457b95524e78663ad22dc773e",
+      "ouroboros-network/ouroboros-network/lib/Ouroboros/Network/DeltaQ.hs": "ba0a6d659c2f086a3706a178296cfc40ffcc3e5afe46fbe8c2d9d915e713f1a3"
+    },
+    "target": "cardano-node 11.2.4"
+  },
+  "json_form": {
+    "anchor": "null (AnchorGenesis) or [slot, hash, block_no]",
+    "block row": "[hash, slot, block_no, prev hash or null, issuer, issue_no, vrf, size]",
+    "comparison": "\"praos\": readChainComparison with an empty Peras snapshot; \"const-true\": the same but plausibleCandidateChain always True (to reach FetchDeclineChainIntersectionTooDeep)",
+    "decision": "{\"decline\": constructor, \"args\": [...]} or {\"fragments\": [fragment, ...]}; ConcurrencyLimit's first argument is the FetchMode constructor name",
+    "estimates": "per peer, for requested 0, 65536, 1000000 bytes: duration (estimateExpectedResponseDuration, ps) and probability (estimateResponseDeadlineProbability, deadline 2 s)",
+    "flavor": "null = UnrestrictedVRFTiebreaker, n = RestrictedVRFTiebreaker n",
+    "fragment": "{\"anchor\": anchor, \"blocks\": [hash, ...]} (oldest first)",
+    "gsv": "[g_out, s_out, v_out, g_in, s_in, v_in] in picoseconds (s per byte): ballisticGSV g s (degenerateDistribution v), sampleTime = Time 0",
+    "issuer": "the Ed25519 key of seed replicate 32 issuer (only equality matters)",
+    "matrices": "gsv_compare[i][j] = comparePeerGSV' salt (i) (j); gsv_compare_active the same with the peers that have requests in flight active; chain_compare / chain_prefer: compareCandidateChains / shouldSwitch . preferAnchoredCandidate of the input chains i and j, null when they do not intersect",
+    "stages": "suffixes / not_fetched / not_in_flight_peer: per input peer, decline or {suffix, full[, fragments]}; prioritised / not_in_flight_other / staged / decisions: in priority order, {peer, result|decision}",
+    "status": "{\"tag\": \"shutdown\" | \"starting\" | \"aberrant\" | \"busy\"} or {\"tag\": \"ready\", \"blocks\": [hash], \"idle\": bool}",
+    "vrf": "mkTestOutputVRF vrf (64 bytes, big-endian)"
+  },
+  "regenerate": "python -m vibe.tools.oracle.fetch_decision_traces",
+  "replay": "tests/conformance/network/test_fetch_decision_vectors.py"
+}

@@ -23,19 +23,57 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[NodeConfig]:
     import vibe.cardano.node.run as run_module
 
     monkeypatch.setattr(run_module, "run_node", calls.append)
-    monkeypatch.delenv("VIBE_PEERS", raising=False)
     monkeypatch.delenv("VIBE_MITHRIL_SNAPSHOT_PATH", raising=False)
     return calls
 
 
-def test_devnet_relay_starts(started: list[NodeConfig], tmp_path: Path) -> None:
+@pytest.fixture
+def topology(tmp_path: Path) -> str:
+    """The devnet's pool-3 topology as ``infra/devnet/scripts/init_env.py``
+    writes it (its two local roots are the Haskell nodes): runNode reads
+    ``--topology`` before it starts (Run.hs:366-370), so every run needs one.
+    """
+    path = tmp_path / "topology.json"
+    path.write_text(
+        json.dumps(
+            {
+                "bootstrapPeers": None,
+                "localRoots": [
+                    {
+                        "accessPoints": [
+                            {"address": "haskell-node-1", "port": 3001},
+                            {"address": "haskell-node-2", "port": 3001},
+                        ],
+                        "advertise": False,
+                        "behindFirewall": False,
+                        "diffusionMode": "InitiatorAndResponder",
+                        "hotValency": 2,
+                        "trustable": True,
+                        "warmValency": 2,
+                    }
+                ],
+                "publicRoots": [{"accessPoints": [], "advertise": False}],
+                "useLedgerAfterSlot": -1,
+            }
+        )
+    )
+    return str(path)
+
+
+def test_devnet_relay_starts(
+    started: list[NodeConfig], tmp_path: Path, topology: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     if not (DEVNET_ENV / "configuration.yaml").exists():
         pytest.skip("devnet vectors not present")
+    # The peers come from --topology only; the old VIBE_PEERS variable is ignored.
+    monkeypatch.setenv("VIBE_PEERS", "elsewhere.example.org:1")
     status = entry.main(
         [
             "run",
             "--config",
             str(DEVNET_ENV / "configuration.yaml"),
+            "--topology",
+            topology,
             "--database-path",
             str(tmp_path / "db"),
             "--socket-path",
@@ -48,6 +86,8 @@ def test_devnet_relay_starts(started: list[NodeConfig], tmp_path: Path) -> None:
     )
     assert status == 0
     (config,) = started
+    assert [str(p) for p in config.peers] == ["haskell-node-1:3001", "haskell-node-2:3001"]
+    assert config.topology is not None
     sg = json.loads((DEVNET_ENV / "shelley-genesis.json").read_text())
     assert config.network_magic == sg["networkMagic"]
     assert config.epoch_length == sg["epochLength"]
@@ -164,7 +204,7 @@ def test_world_readable_vrf_key_exits_1_before_anything_is_read(
 
 
 def test_network_magic_and_system_start_come_from_byron(
-    started: list[NodeConfig], tmp_path: Path
+    started: list[NodeConfig], tmp_path: Path, topology: str
 ) -> None:
     """The HFC takes both from its first era (getSameConfigValue; the cross-era
     equality assertion is compiled out of release builds).
@@ -184,7 +224,7 @@ def test_network_magic_and_system_start_come_from_byron(
     new_hash = hashlib.blake2b(sg_path.read_bytes(), digest_size=32).hexdigest()
     cfg_path = tmp_path / "configuration.yaml"
     cfg_path.write_text(cfg_path.read_text().replace(old_hash, new_hash))
-    assert entry.main(["run", "--config", str(cfg_path)]) == 0
+    assert entry.main(["run", "--config", str(cfg_path), "--topology", topology]) == 0
     (config,) = started
     bg = json.loads((tmp_path / "byron-genesis.json").read_text())
     from datetime import UTC, datetime
@@ -202,7 +242,7 @@ def test_version(capsys: pytest.CaptureFixture) -> None:
 
 
 def test_mempool_override_flag_warns(
-    started: list[NodeConfig], tmp_path: Path, capsys: pytest.CaptureFixture
+    started: list[NodeConfig], tmp_path: Path, capsys: pytest.CaptureFixture, topology: str
 ) -> None:
     """cardano-node.hs:54 (warnIfSet) warns on stderr before runNode; the
     envelope resolution then refuses the node-only flag (Resolve.hs:333-346).
@@ -210,7 +250,7 @@ def test_mempool_override_flag_warns(
     if not (DEVNET_ENV / "configuration.yaml").exists():
         pytest.skip("devnet vectors not present")
     argv = ["run", "--config", str(DEVNET_ENV / "configuration.yaml")]
-    argv += ["--database-path", str(tmp_path / "db")]
+    argv += ["--database-path", str(tmp_path / "db"), "--topology", topology]
     assert entry.main([*argv, "--no-mempool-capacity-override"]) == 1
     err = capsys.readouterr().err
     warning = err.index("WARNING: Option --mempool-capacity-override was set via CLI flags")
@@ -232,3 +272,47 @@ def test_vibe_node_run_alias_passes_help_and_flags_through() -> None:
     result = CliRunner().invoke(cli.app, ["run", "--port", "x"])
     assert result.exit_code == 1
     assert "PORT must be a decimal number, but was: x" in result.output
+
+
+def test_topology_is_read_after_the_genesis_files(
+    started: list[NodeConfig], tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """The protocol comes first: runNode builds it (genesis files, credentials,
+    mkConsensusProtocol, Run.hs:208-214) before it reads the topology
+    (:366-370): with a tampered genesis and a missing topology the genesis
+    error is the one printed.
+    """
+    if not (DEVNET_ENV / "configuration.yaml").exists():
+        pytest.skip("devnet vectors not present")
+    for f in DEVNET_ENV.iterdir():
+        shutil.copy(f, tmp_path / f.name)
+    sg = tmp_path / "shelley-genesis.json"
+    sg.write_bytes(sg.read_bytes() + b" ")
+    argv = ["run", "--config", str(tmp_path / "configuration.yaml")]
+    assert entry.main([*argv, "--topology", str(tmp_path / "missing.json")]) == 1
+    err = capsys.readouterr().err
+    assert "GenesisHashMismatch" in err and "readTopologyFile" not in err
+    assert started == []
+
+
+def test_missing_default_topology_exits_1(
+    started: list[NodeConfig], tmp_path: Path, capsys: pytest.CaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    """With no ``--topology`` the file is the parser's default,
+    ``configuration/cardano/mainnet-topology.json`` (nodeRunParser), relative to
+    the working directory; when it is absent readTopologyFileOrError stops the
+    node before the database is opened (Run.hs:370 comes before :496).
+    """
+    if not (DEVNET_ENV / "configuration.yaml").exists():
+        pytest.skip("devnet vectors not present")
+    monkeypatch.chdir(tmp_path)
+    argv = ["run", "--config", str(DEVNET_ENV / "configuration.yaml")]
+    assert entry.main([*argv, "--database-path", str(tmp_path / "db")]) == 1
+    assert capsys.readouterr().err.splitlines()[0] == (
+        "vibe-node: Cardano.Node.Configuration.TopologyP2P.readTopologyFile: "
+        "Cardano.Node.Configuration.Topology.readTopologyFile: "
+        "configuration/cardano/mainnet-topology.json: withBinaryFile: does not exist "
+        "(No such file or directory)"
+    )
+    assert started == [] and not (tmp_path / "db").exists()

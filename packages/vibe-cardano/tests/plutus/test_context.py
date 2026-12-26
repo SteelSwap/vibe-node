@@ -16,14 +16,11 @@ from vibe.cardano.core_types import (
     PlutusByteString,
     PlutusConstr,
     PlutusInteger,
-    PlutusList,
     PlutusMap,
 )
 from vibe.cardano.plutus.context import (
     TxInfoBuilder,
     address_to_data,
-    build_script_context_v1,
-    build_script_context_v2,
     build_script_context_v3,
     certifying_purpose,
     interval_to_data,
@@ -245,52 +242,6 @@ class TestTxInfoBuilder:
         """Create a dummy base address."""
         return bytes([0x00]) + b"\x11" * 28 + b"\x22" * 28
 
-    def test_build_v1_basic(self) -> None:
-        builder = TxInfoBuilder()
-        builder.add_input(
-            tx_id=b"\xaa" * 32,
-            index=0,
-            address_bytes=self._make_address(),
-            coin=5_000_000,
-        )
-        builder.add_output(
-            address_bytes=self._make_address(),
-            coin=3_000_000,
-        )
-        builder.set_fee(200_000)
-        builder.set_tx_id(b"\xbb" * 32)
-
-        tx_info = builder.build_v1()
-        assert isinstance(tx_info, PlutusConstr)
-        assert tx_info.constructor == 0
-        # V1 TxInfo has 10 fields
-        assert len(tx_info.fields) == 10
-
-    def test_build_v2_has_reference_inputs(self) -> None:
-        builder = TxInfoBuilder()
-        builder.add_input(
-            tx_id=b"\xaa" * 32,
-            index=0,
-            address_bytes=self._make_address(),
-            coin=5_000_000,
-        )
-        builder.add_reference_input(
-            tx_id=b"\xcc" * 32,
-            index=1,
-            address_bytes=self._make_address(),
-            coin=10_000_000,
-        )
-        builder.set_tx_id(b"\xbb" * 32)
-
-        tx_info = builder.build_v2()
-        assert isinstance(tx_info, PlutusConstr)
-        # V2 TxInfo has 12 fields
-        assert len(tx_info.fields) == 12
-        # Reference inputs is the second field
-        ref_inputs = tx_info.fields[1]
-        assert isinstance(ref_inputs, PlutusList)
-        assert len(ref_inputs.value) == 1
-
     def test_build_v3_has_governance_fields(self) -> None:
         builder = TxInfoBuilder()
         builder.set_tx_id(b"\xdd" * 32)
@@ -301,39 +252,6 @@ class TestTxInfoBuilder:
         assert isinstance(tx_info, PlutusConstr)
         # V3 TxInfo has 16 fields
         assert len(tx_info.fields) == 16
-
-    def test_build_v1_with_signatories(self) -> None:
-        builder = TxInfoBuilder()
-        builder.add_signatory(b"\x11" * 28)
-        builder.add_signatory(b"\x22" * 28)
-        builder.set_tx_id(b"\xff" * 32)
-
-        tx_info = builder.build_v1()
-        # Signatories are field index 7 in V1
-        sigs = tx_info.fields[7]
-        assert isinstance(sigs, PlutusList)
-        assert len(sigs.value) == 2
-
-    def test_build_v1_with_minted(self) -> None:
-        builder = TxInfoBuilder()
-        policy_id = b"\xab" * 28
-        builder.set_minted({policy_id: {b"TOKEN": 50}})
-        builder.set_tx_id(b"\xff" * 32)
-
-        tx_info = builder.build_v1()
-        # Minted is field index 3 in V1
-        minted = tx_info.fields[3]
-        assert isinstance(minted, PlutusMap)
-
-    def test_build_v1_with_valid_range(self) -> None:
-        builder = TxInfoBuilder()
-        builder.set_valid_range(lower_bound=1000, upper_bound=2000)
-        builder.set_tx_id(b"\xff" * 32)
-
-        tx_info = builder.build_v1()
-        # Valid range is field index 6 in V1
-        valid_range = tx_info.fields[6]
-        assert isinstance(valid_range, PlutusConstr)
 
     def test_v3_treasury_none(self) -> None:
         builder = TxInfoBuilder()
@@ -357,37 +275,10 @@ class TestTxInfoBuilder:
 class TestScriptContext:
     """Tests for full ScriptContext construction."""
 
-    def _make_minimal_tx_info_v1(self) -> PlutusConstr:
-        builder = TxInfoBuilder()
-        builder.set_tx_id(b"\xaa" * 32)
-        return builder.build_v1()
-
-    def _make_minimal_tx_info_v2(self) -> PlutusConstr:
-        builder = TxInfoBuilder()
-        builder.set_tx_id(b"\xaa" * 32)
-        return builder.build_v2()
-
     def _make_minimal_tx_info_v3(self) -> PlutusConstr:
         builder = TxInfoBuilder()
         builder.set_tx_id(b"\xaa" * 32)
         return builder.build_v3()
-
-    def test_v1_script_context(self) -> None:
-        tx_info = self._make_minimal_tx_info_v1()
-        purpose = minting_purpose(b"\xbb" * 28)
-        ctx = build_script_context_v1(tx_info, purpose)
-        assert isinstance(ctx, PlutusConstr)
-        assert ctx.constructor == 0
-        # V1 ScriptContext: [TxInfo, ScriptPurpose]
-        assert len(ctx.fields) == 2
-
-    def test_v2_script_context(self) -> None:
-        tx_info = self._make_minimal_tx_info_v2()
-        out_ref = tx_out_ref_to_data(b"\xcc" * 32, 0)
-        purpose = spending_purpose(out_ref)
-        ctx = build_script_context_v2(tx_info, purpose)
-        assert isinstance(ctx, PlutusConstr)
-        assert len(ctx.fields) == 2
 
     def test_v3_script_context_includes_redeemer(self) -> None:
         tx_info = self._make_minimal_tx_info_v3()
@@ -427,99 +318,9 @@ class TestScriptContextVersionIncompatibility:
     def _make_address(self) -> bytes:
         return bytes([0x00]) + b"\x11" * 28 + b"\x22" * 28
 
-    def test_v1_txinfo_has_10_fields(self) -> None:
-        """V1 TxInfo must have exactly 10 fields."""
-        builder = TxInfoBuilder()
-        builder.set_tx_id(b"\xaa" * 32)
-        tx_info = builder.build_v1()
-        assert len(tx_info.fields) == 10
-
-    def test_v2_txinfo_has_12_fields(self) -> None:
-        """V2 TxInfo must have exactly 12 fields."""
-        builder = TxInfoBuilder()
-        builder.set_tx_id(b"\xaa" * 32)
-        tx_info = builder.build_v2()
-        assert len(tx_info.fields) == 12
-
     def test_v3_txinfo_has_16_fields(self) -> None:
         """V3 TxInfo must have exactly 16 fields."""
         builder = TxInfoBuilder()
         builder.set_tx_id(b"\xaa" * 32)
         tx_info = builder.build_v3()
         assert len(tx_info.fields) == 16
-
-    def test_v1_txinfo_field_count_differs_from_v2(self) -> None:
-        """V1 TxInfo cannot be mistaken for V2 TxInfo (different field count).
-
-        If a script expects V2 TxInfo (12 fields) but receives V1 TxInfo
-        (10 fields), accessing field index 10 or 11 would fail.
-        """
-        builder = TxInfoBuilder()
-        builder.set_tx_id(b"\xaa" * 32)
-        v1_info = builder.build_v1()
-        v2_info = builder.build_v2()
-        assert len(v1_info.fields) != len(v2_info.fields), (
-            "V1 and V2 TxInfo should have different field counts"
-        )
-
-    def test_v1_txinfo_field_count_differs_from_v3(self) -> None:
-        """V1 TxInfo cannot be mistaken for V3 TxInfo (different field count)."""
-        builder = TxInfoBuilder()
-        builder.set_tx_id(b"\xaa" * 32)
-        v1_info = builder.build_v1()
-        v3_info = builder.build_v3()
-        assert len(v1_info.fields) != len(v3_info.fields), (
-            "V1 and V3 TxInfo should have different field counts"
-        )
-
-    def test_v2_txinfo_field_count_differs_from_v3(self) -> None:
-        """V2 TxInfo cannot be mistaken for V3 TxInfo (different field count)."""
-        builder = TxInfoBuilder()
-        builder.set_tx_id(b"\xaa" * 32)
-        v2_info = builder.build_v2()
-        v3_info = builder.build_v3()
-        assert len(v2_info.fields) != len(v3_info.fields), (
-            "V2 and V3 TxInfo should have different field counts"
-        )
-
-    def test_v1_v2_script_context_same_shape_different_txinfo(self) -> None:
-        """V1 and V2 ScriptContext have same outer shape (2 fields) but different TxInfo.
-
-        Both have [TxInfo, ScriptPurpose], but the TxInfo differs.
-        A V1 context in a V2 validator would have wrong TxInfo field count.
-        """
-        builder = TxInfoBuilder()
-        builder.set_tx_id(b"\xaa" * 32)
-        purpose = minting_purpose(b"\xbb" * 28)
-
-        ctx_v1 = build_script_context_v1(builder.build_v1(), purpose)
-        ctx_v2 = build_script_context_v2(builder.build_v2(), purpose)
-
-        # Both have 2 fields at the ScriptContext level
-        assert len(ctx_v1.fields) == 2
-        assert len(ctx_v2.fields) == 2
-
-        # But the TxInfo inside has different field count
-        v1_txinfo = ctx_v1.fields[0]
-        v2_txinfo = ctx_v2.fields[0]
-        assert len(v1_txinfo.fields) != len(v2_txinfo.fields)
-
-    def test_v3_script_context_has_different_shape(self) -> None:
-        """V3 ScriptContext has 3 fields (TxInfo, Redeemer, ScriptPurpose).
-
-        A V1/V2 context (2 fields) passed to a V3 validator would fail
-        because the validator expects 3 fields.
-        """
-        builder = TxInfoBuilder()
-        builder.set_tx_id(b"\xaa" * 32)
-        purpose = minting_purpose(b"\xbb" * 28)
-        redeemer = PlutusConstr(0, [PlutusInteger(42)])
-
-        ctx_v1 = build_script_context_v1(builder.build_v1(), purpose)
-        ctx_v3 = build_script_context_v3(builder.build_v3(), redeemer, purpose)
-
-        assert len(ctx_v1.fields) == 2
-        assert len(ctx_v3.fields) == 3
-        assert len(ctx_v1.fields) != len(ctx_v3.fields), (
-            "V1 and V3 ScriptContext must have different field counts"
-        )

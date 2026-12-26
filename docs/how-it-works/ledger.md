@@ -19,11 +19,88 @@ When a transaction arrives, the ledger runs it through a gauntlet of checks:
 - **Do the inputs exist?** Every UTxO being consumed must actually exist and not have been spent already.
 - **Are the signatures valid?** The owner of each input must have signed the transaction.
 - **Does the balance add up?** Total inputs must equal total outputs plus the fee. No ADA can appear or vanish.
-- **Is the fee sufficient?** The fee must meet the minimum required by the current protocol parameters.
+- **Is the fee sufficient?** The fee must meet the minimum required by the current protocol parameters: a fixed part, a price per byte of the transaction, the price of the script execution budgets it declares, and, since Conway, a fee for the reference scripts it uses. That last fee gets dearer by tiers: every 25,600 bytes of reference script the price per byte goes up by a factor of 1.2, and the total is rounded down only once, at the end. The size that counts is the size of the bytes the transaction arrived with (without its is-valid flag), never a re-encoding. Every output must also hold a minimum amount of ADA: 160 bytes of overhead plus the output's own size, times the per-byte price. vibe-node's fee, size and minimum-ADA arithmetic is checked against the numbers the Haskell node reported for 500 test transactions.
 - **Are native tokens balanced?** If the transaction involves tokens (NFTs, fungible tokens), those must balance too.
-- **Do scripts pass?** If any input is locked by a smart contract, that contract must approve the spend (see [Script Evaluation](plutus.md)).
+- **Do scripts pass?** If any input is locked by a smart contract, that contract must approve the spend (see [Script Evaluation](plutus.md)). The simplest scripts, native scripts, are just rules about signatures and time: "signed by this key", "all of", "any of", "at least m of" these rules, "not before slot s", "not after slot s". The time rules are judged against the transaction's own validity interval, not against the slot the node happens to be at: a "not before slot s" rule holds only if the transaction itself says it is invalid before some slot at or after s; a transaction with no such lower bound never satisfies it, however late it is submitted. Only ordinary key witnesses count as signatures. The scripts a transaction must run are found by position: each certificate, proposal, withdrawal, vote or input that needs a script gets the index it has among all items of its kind, and that index is how a redeemer points at it.
+- **Is it on time?** A transaction may say "not valid before slot a" and "not valid from slot b on"; the slot it is applied in must fall inside that window.
+- **Is it small enough?** The transaction must fit the maximum size, its scripts' declared budgets must fit the per-transaction limit (memory and steps each), and it may use only so many collateral inputs.
+- **Does an input appear twice?** At protocol versions 9 and 10 an input may not be both spent and referenced; from version 11 that is allowed.
+
+In the Haskell node, which vibe-node copies, the checks of one rule do not stop at the first problem: they all run, and the transaction is rejected with the list of everything that failed, in a fixed order. The error the node sends back is that list, encoded the same way every time, and vibe-node's encoding of these failures is checked byte for byte against the Haskell node's answers for 75 rejected test transactions.
 
 The ledger also handles staking operations (delegation, pool registration), governance actions (votes, proposals), and protocol parameter updates — each with their own set of rules.
+
+Staking certificates go through two of those rules, ported from the Haskell node. **DELEG**
+covers stake keys:
+
+- It registers a key, and the deposit must equal the current key deposit.
+- It unregisters a key. The key must have a zero reward balance, and the refund must equal the deposit the key actually paid.
+- It delegates a key's stake to a registered pool, its vote to a registered DRep (or "always abstain" / "always no confidence"), or both.
+- It can do a registration and a delegation in one certificate.
+
+**POOL** covers stake pools:
+
+- It registers a pool. The cost must be at least the minimum, the reward account must be on the right network, and the metadata hash must be at most 32 bytes. From protocol version 11, the VRF key must not belong to another pool.
+- It re-registers a pool. The new parameters wait for the next epoch, and a pending retirement is cancelled.
+- It schedules a retirement for an epoch after the current one and at most `eMax` epochs ahead.
+
+Every failure is reported exactly as the Haskell node reports it, in the same order and with
+the same bytes. The Haskell ledger also keeps, for each pool and each DRep, the set of
+accounts that delegate to it, and DELEG updates those sets one member at a time, as Haskell
+does. When the sets live on disk, a delegation therefore writes one row, not a whole set.
+201 certificate cases, at protocol versions 9, 10 and 11, give the same verdicts,
+state and error bytes as the Haskell node's ledger.
+
+Above them, **CERTS** takes a transaction's certificates in the order they appear in the
+body. **CERT** sends each one to DELEG, POOL or **GOVCERT**, and each certificate is
+judged against the state the earlier ones left. GOVCERT covers the governance
+certificates:
+
+- It registers a DRep. The deposit must equal the current DRep deposit, and the DRep's
+  expiry is set `drepActivity` epochs ahead, less the dormant epochs from protocol
+  version 10.
+- It unregisters a DRep. The refund must equal the deposit the DRep paid, and every
+  account that delegated its vote to the DRep loses that delegation.
+- It updates a DRep's anchor, which also renews its expiry.
+- It authorizes a committee member's hot key, or records the member's resignation. The
+  member must be on the committee or be added by a pending `UpdateCommittee` proposal,
+  and a member who resigned cannot do either again.
+
+Before the certificates, the ledger checks the transaction's reward withdrawals. Each one
+must name a registered account on the right network and take its whole balance. From
+protocol version 10, a key-hash account must also have delegated its vote. The ledger
+then renews the expiry of every DRep that votes in the transaction, adds the dormant
+epochs to every DRep's expiry if the transaction has a proposal, and empties the
+withdrawn accounts. 195 such transactions, at protocol versions 9, 10 and 11, give the
+same verdicts, state and error bytes as the Haskell node's ledger.
+
+None of these rules is on the node's live path yet. The transaction rule that wraps them
+(LEDGER, M7.4.21) and the live certificate path (M7.4.26) come next.
+
+Proposals and votes go through the **GOV** rule, a port of the Haskell node's
+`Conway.Rules.Gov`. Each proposal must pay exactly the governance-action deposit, return
+it to a registered stake account on the right network, be well formed (no empty or
+out-of-range parameter change, no zero treasury withdrawal), carry the constitution's
+guardrails script hash when it changes parameters or withdraws from the treasury, and
+point at the right parent: the last enacted action of its kind or a pending one of the
+same kind. A hard fork must step to the next version (the next minor, or the next major
+with minor 0). Each vote must come from a known voter (a committee hot key, a registered
+DRep or a registered pool), name a live action, and be one that voter may cast: pools
+do not vote on a new constitution or treasury withdrawals, the committee does not vote
+on its own replacement or on no-confidence. In the bootstrap phase (protocol version 9)
+only parameter changes, hard forks and info actions may be proposed, the committee and
+pools vote only on those, and DReps only on info actions. The failures, their order and their bytes are checked against the Haskell node's
+`applyTx` at protocol versions 9, 10 and 11 (59 transactions at each, frozen in
+`tests/conformance/vectors/ledger/gov/`), and the Haskell node's own GOV tests are
+transcribed.
+
+```mermaid
+flowchart TD
+    T["transaction:<br/>proposals + votes"] --> U{"PV 11+:<br/>unelected committee voters?"}
+    U --> P["each proposal in order:<br/>bootstrap, hard-fork step, well-formed,<br/>accounts, deposit, network,<br/>guardrails, parent"]
+    P --> V["votes: voters exist?<br/>actions exist? bootstrap?<br/>expired? allowed?"]
+    V --> A["add proposals and votes;<br/>drop votes of DReps<br/>unregistered by this tx"]
+```
 
 Governance votes are weighed by stake: a DRep's vote counts as much ADA as is delegated
 to it. Adding that up for every stake account at once would make one block slow at the

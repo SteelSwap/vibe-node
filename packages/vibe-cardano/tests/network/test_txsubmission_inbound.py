@@ -140,7 +140,7 @@ class Mempool:
     def contents(self) -> list[Tx]:
         return [tx for tx, _ in self.txs]
 
-    def mempool_get_snapshot(self) -> Snapshot:
+    async def mempool_get_snapshot(self) -> Snapshot:
         return Snapshot(list(self.txs))
 
     def mempool_zero_idx(self) -> int:
@@ -211,7 +211,7 @@ async def tx_submission_outbound(
                     raise OutboundProtocolError("ProtocolErrorRequestedNothing")
                 if unacked:  # Outbound.hs:158-159
                     raise OutboundProtocolError("ProtocolErrorRequestBlocking")
-                new = mempool.mempool_get_snapshot().mempool_tx_ids_after(last_idx)
+                new = (await mempool.mempool_get_snapshot()).mempool_tx_ids_after(last_idx)
                 if not new:
                     assert done_when_drained
                     await runner.send_message(ts.MsgDone())
@@ -221,7 +221,7 @@ async def tx_submission_outbound(
                     raise OutboundProtocolError("ProtocolErrorRequestedNothing")
                 if not unacked:  # Outbound.hs:184-185
                     raise OutboundProtocolError("ProtocolErrorRequestNonBlocking")
-                new = mempool.mempool_get_snapshot().mempool_tx_ids_after(last_idx)
+                new = (await mempool.mempool_get_snapshot()).mempool_tx_ids_after(last_idx)
             new = new[:num]
             unacked += [(t, i) for t, i, _ in new]
             if new:
@@ -243,7 +243,7 @@ async def tx_submission_outbound(
                 else:
                     raise OutboundProtocolError("ProtocolErrorRequestedUnavailableTx")
             requested |= set(idxs)
-            snap = mempool.mempool_get_snapshot()
+            snap = await mempool.mempool_get_snapshot()
             txs = [tx for tx in (snap.mempool_lookup_tx(i) for i in idxs) if tx is not None]
             await runner.send_message(ts.MsgReplyTxs(tuple(txs)))
 

@@ -1,0 +1,28 @@
+{
+  "oracle": {
+    "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+    "target": "cardano-node 11.2.4"
+  },
+  "fixture": "tests/conformance/vectors/ledger/devnet-conway",
+  "pv": 10,
+  "cases": [
+    "v01-plain",
+    "v02-donation",
+    "v03-deposits",
+    "v04-refunds-only",
+    "v05-reg-unreg-same-tx",
+    "i01-collateral-return",
+    "i02-collateral-no-return",
+    "i03-collateral-certs-donation",
+    "i04-two-collateral-inputs",
+    "r01-failing-script-flagged-valid"
+  ],
+  "summary": {
+    "accepted": 9,
+    "rejected": 1
+  },
+  "sha256": {
+    "pre.nes.cbor": "6561db4660df3c9346874d4f1bdfdb4542fa5c864f63a9d53ca6a16b666eaafa",
+    "cases.jsonl": "0ca5f45b4c16f5367317a8ea409f3eb60f2fe392aa1a4fbb8176309165156075"
+  }
+}

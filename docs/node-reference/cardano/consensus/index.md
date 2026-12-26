@@ -338,8 +338,9 @@ and the block and header codecs of `Byron.Ledger.Serialisation` and `Byron.Node.
 codecs (`decodeDiskDepIx`, `decodeDiskDep`, the `GenDepPair`) and the N2N block and header
 codecs. Every decoder takes a `ByronCodecConfig(epoch_slots)` (`CodecConfig ByronBlock`).
 `register_byron_codecs(cfg)` installs the decoders for disk tags 0 and 1 and the Byron
-header in the HFC's strict codecs (`serialization.cardano_block`); the node does that with
-its Byron genesis's epoch size in part b, so until then the node still refuses Byron blocks.
+header in the HFC's strict codecs (`serialization.cardano_block`); `run_node` does that once at
+boot with its Byron genesis's epoch size (`kEpochSlots`, M7.2.13b), and registers the same
+config with the storage adapter (`storage.cardano_disk.register_byron_codec_config`).
 The ledger-side decoders are `vibe.cardano.ledger.eras.byron.chain` (`Cardano.Chain.Block`,
 `.Common`, `.Delegation`, `.Slotting`, `.Ssc`, `.Update`, `.UTxO`).
 
@@ -382,6 +383,33 @@ oracle image. Their vectors are frozen
 agrees on all eleven rows (`tests/conformance/test_era_translation_vectors.py`).
 The Babbage to Conway row agrees since M7.4.15a's typed `nesRu` codecs, which
 write the pulsing reward update at Conway's encoding as Haskell does.
+
+Three more checks run on every `translate_era` answer (VNODE-530):
+
+- **The table diff.** Haskell's translation returns a UTxO table diff: Byron →
+  Shelley inserts the translated UTxO, Shelley → Allegra deletes the AVVM
+  stash, every other boundary has none (`noNewTickingDiffs`). vibe's
+  translations carry no diff (the LedgerDB, module 6.3, owns the tables), so
+  `vibe.tools.oracle.era_translation_vectors.vibe_translation_diff` derives
+  vibe's counts from its input and output states. They equal the answer's
+  `diff_inserts` / `diff_deletes` on all five rows.
+- **No undecoded passthrough.** `undecoded_terms` walks every translated
+  ledger and protocol state: none holds an `UndecodedTerm`, which would be
+  written back at the source era's version. The inputs hold five (the gov
+  state of each ledger golden, which the translations type first; the
+  Shelley AVVM stash is a typed `UTxO` since M7.1.8).
+- **Memoised datum and script bytes.**
+  `tests/conformance/vectors/consensus/era-translation/datum_memo_probes.json`
+  (`python -m vibe.tools.oracle.datum_memo_probe_vectors`) holds 18 probes:
+  the golden `LedgerState_Alonzo` and `LedgerState_Babbage` with their UTxO
+  replaced by outputs carrying datum hashes, inline datums with non-canonical
+  CBOR, an inline datum that is not `Data`, and native and Plutus reference
+  scripts. Haskell's `upgradeTxOut` keeps the memoised bytes, and vibe writes
+  the same translated state for all 11 accepted probes. Haskell refuses the
+  other 7 (unknown `Datum`, script and `TxOut` tags, Plutus V3 in Babbage, an
+  undecodable native script, Babbage's inline-datum and reference-script
+  outputs in an Alonzo state), and vibe refuses each at the same byte
+  (`tests/conformance/test_datum_memo_probe_vectors.py`).
 
 ::: vibe.cardano.consensus.hardfork.cardano.can_hard_fork
     options:

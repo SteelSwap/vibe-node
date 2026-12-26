@@ -7,8 +7,11 @@ Startup follows ``Cardano.Node.Run.runNode``
 (vendor/cardano-node/cardano-node/src/Cardano/Node/Run.hs): resolve the
 configuration (``buildNodeConfiguration``), then instantiate the protocol from
 the genesis files, the leader credentials and the checkpoints file
-(``mkSomeConsensusProtocolCardano``, Protocol/Cardano.hs:63-153). Any error
-there stops the node, with exit status 1, before it opens a socket.
+(``mkSomeConsensusProtocolCardano``, Protocol/Cardano.hs:63-153), then read
+the topology (``readTopologyFileOrError``, Run.hs:366-370) and trace it
+(:371-382). Any error there stops the node, with exit status 1, before it
+opens the database or a socket. The outbound peers are the topology's roots
+and bootstrap peers (:func:`topology_peers`).
 
 A setting vibe-node cannot honour yet is refused here, loudly, rather than
 silently ignored (:func:`check_supported`). Configuration is not read from
@@ -18,6 +21,7 @@ and are listed in docs/reference/cli-reference.md.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import platform
@@ -35,6 +39,26 @@ from vibe.cardano.node.configuration import (
     MultipleDbPaths,
     NodeConfiguration,
     NoShutdown,
+    has_protocol_file,
+)
+from vibe.cardano.node.topology import (
+    Always,
+    DontUseLedgerPeers,
+    LocalRootConfig,
+    NetworkConfigUpdateInfo,
+    NetworkConfigUpdateWarning,
+    NetworkTopology,
+    PeerAdvertise,
+    PeerTrustable,
+    Provenance,
+    RelayAccessAddress,
+    RelayAccessDomain,
+    RelayAccessSRVDomain,
+    UseBootstrapPeers,
+    UseLedgerPeers,
+    producer_addresses,
+    read_topology_file_or_error,
+    show_ip,
 )
 
 __all__ = [
@@ -42,9 +66,11 @@ __all__ = [
     "VRFPrivateKeyFilePermissionError",
     "check_supported",
     "check_vrf_file_permissions",
-    "initial_pool_stakes",
     "main",
+    "network_config_for_machine",
+    "read_network_topology",
     "runtime_config",
+    "topology_peers",
 ]
 
 logger = logging.getLogger("vibe.cardano.node")
@@ -138,58 +164,195 @@ def check_vrf_file_permissions(path: str) -> None:
         )
 
 
-def initial_pool_stakes(sg: dict[str, Any]) -> dict[bytes, int]:
-    """The initial stake per pool from a Shelley genesis's ``staking`` section.
+def _protocol_info(nc: NodeConfiguration, params: Any) -> Any:
+    """``protocolInfoCardano shelleyGenesisFS params`` (Protocol/Cardano.hs:156; Run.hs:234)."""
+    from vibe.cardano.consensus.hardfork.cardano.node import protocol_info_cardano
+    from vibe.cardano.storage.fs.api import MountPoint
+    from vibe.cardano.storage.fs.io import io_has_fs
 
-    Sums ``initialFunds`` through the ``staking.stake`` delegations (a base
-    address carries its staking credential in its last 28 bytes) and falls
-    back to the pools' pledges when no funds are delegated. Haskell builds the
-    distribution from ``sgStaking`` when it registers the genesis staking
-    (cardano-ledger ``Cardano.Ledger.Shelley.Transition``).
+    # ``MountPoint (takeDirectory genesisFile)``.
+    genesis_dir = os.path.dirname(nc.protocol_config.shelley.genesis_file) or "."
+    return protocol_info_cardano(io_has_fs(MountPoint(genesis_dir)), params)
+
+
+# ---------------------------------------------------------------------------
+# The topology: read, traced and turned into the peers vibe dials
+# ---------------------------------------------------------------------------
+
+
+def _rap_for_machine(rap: RelayAccessDomain | RelayAccessSRVDomain | RelayAccessAddress) -> Any:
+    """``ToJSON RelayAccessPoint`` (ouroboros-network api/lib/Ouroboros/Network/
+    PeerSelection/RelayAccessPoint.hs:108-122): ``show ip`` for an address.
     """
-    staking = sg.get("staking") or {}
-    pools_data = staking.get("pools") or {}
-    stake_delegations = staking.get("stake") or {}
-    initial_funds = sg.get("initialFunds") or {}
-
-    pool_stakes: dict[bytes, int] = {}
-    if initial_funds and stake_delegations:
-        staker_to_pool = {
-            staker_hex.lower(): bytes.fromhex(pool_hex)
-            for staker_hex, pool_hex in stake_delegations.items()
-        }
-        for addr_hex, lovelace in initial_funds.items():
-            if len(addr_hex) >= 114:
-                pool_id = staker_to_pool.get(addr_hex[-56:].lower())
-                if pool_id is not None:
-                    pool_stakes[pool_id] = pool_stakes.get(pool_id, 0) + lovelace
-    if not pool_stakes and pools_data:
-        for pool_hex, pool_info in pools_data.items():
-            pool_stakes[bytes.fromhex(pool_hex)] = pool_info.get("pledge", 0)
-    return pool_stakes
+    if isinstance(rap, RelayAccessDomain):
+        return {"address": rap.domain, "port": rap.port}
+    if isinstance(rap, RelayAccessSRVDomain):
+        return {"address": rap.domain}
+    return {"address": show_ip(rap.ip), "port": rap.port}
 
 
-def _peers_from_env() -> list[PeerAddress]:
-    """``VIBE_PEERS`` (``host:port,...``): the outbound peers until the
-    topology module (M7.2.10) reads ``--topology``.
+def _local_root_config_for_machine(c: LocalRootConfig) -> dict[str, Any]:
+    """``ToJSON (LocalRootConfig extraFlags)`` (ouroboros-network orphan-instances/
+    Ouroboros/Network/OrphanInstances.hs:470-485) with the Cardano
+    ``peerTrustable`` field (cardano-diffusion orphan-instances/Cardano/Network/
+    OrphanInstances.hs:56-61); ``diffusionMode`` is ``show``.
     """
+    return {
+        "behindFirewall": c.local_provenance is Provenance.INBOUND,
+        "diffusionMode": c.diffusion_mode.value,
+        "peerAdvertise": c.peer_advertise is PeerAdvertise.DO_ADVERTISE_PEER,
+        "peerTrustable": c.extra_local_root_flags is PeerTrustable.IS_TRUSTABLE,
+    }
+
+
+def network_config_for_machine(nt: NetworkTopology) -> dict[str, Any]:
+    """The ``NetworkConfig`` startup trace runNode emits after reading the
+    topology (Run.hs:371-376), as ``forMachine`` renders it
+    (cardano-node/src/Cardano/Node/Tracing/Tracers/Startup.hs:233-242).
+
+    A ``Map`` with a non-text key is a list of ``[key, value]`` pairs in key
+    order (``ToJSONKey RelayAccessPoint`` is the default, OrphanInstances.hs:540);
+    ``useLedgerAfter`` is ``ToJSON UseLedgerPeers`` (OrphanInstances.hs:259-263:
+    -1, 0 for ``Always``, else the slot).
+    """
+    local, public = producer_addresses(nt)
+    ulp = nt.use_ledger_peers
+    if isinstance(ulp, DontUseLedgerPeers):
+        use_ledger_after = -1
+    else:
+        assert isinstance(ulp, UseLedgerPeers)
+        use_ledger_after = 0 if isinstance(ulp.after_slot, Always) else ulp.after_slot.slot_no
+    return {
+        "kind": "NetworkConfig",
+        "localRoots": [
+            [
+                hot,
+                warm,
+                [[_rap_for_machine(k), _local_root_config_for_machine(v)] for k, v in m.items()],
+            ]
+            for hot, warm, m in local
+        ],
+        "peerSnapshotFile": nt.peer_snapshot_path,
+        "publicRoots": [
+            [_rap_for_machine(k), v is PeerAdvertise.DO_ADVERTISE_PEER] for k, v in public.items()
+        ],
+        "useLedgerAfter": use_ledger_after,
+    }
+
+
+def _startup_trace(level: int, trace: dict[str, Any], text: str) -> None:
+    """Emit one ``Startup`` trace: ``text`` is its ``forHuman`` (here the message
+    itself, ``ppStartupInfoTrace``, Tracers/Startup.hs:619-624) and ``trace`` its
+    ``forMachine`` value, kept on the record as ``startup_trace``.
+    """
+    logger.log(level, text, extra={"event": f"startup.{trace['kind']}", "startup_trace": trace})
+
+
+def _trace_topology_update(tr: NetworkConfigUpdateWarning | NetworkConfigUpdateInfo) -> None:
+    """``readTopologyFile``'s traces at their severities (Tracers/Startup.hs:397-398:
+    ``NetworkConfigUpdateInfo`` Info, ``NetworkConfigUpdateWarning`` Warning) and
+    ``forMachine`` (:227-232).
+    """
+    kind = type(tr).__name__
+    level = logging.WARNING if isinstance(tr, NetworkConfigUpdateWarning) else logging.INFO
+    _startup_trace(level, {"kind": kind, "message": tr.message}, tr.message)
+
+
+_PEER_SHARING_BP_WARNING = (
+    "Mainnet block producers may not meet the Praos performance guarantees "
+    "and host IP address will be leaked since peer sharing is enabled."
+)
+"""Run.hs:377-382."""
+
+
+def read_network_topology(nc: NodeConfiguration) -> NetworkTopology:
+    """Read and trace the topology as runNode does (Run.hs:366-382).
+
+    ``readTopologyFileOrError`` (raises
+    :class:`~vibe.cardano.node.topology.TopologyFileError`, which ``main``
+    prints as ``vibe-node: <message>`` with exit status 1), with its
+    ``NetworkConfigUpdateWarning``/``Info`` traces; then the ``NetworkConfig``
+    trace of ``producerAddresses`` (Info, the default severity); then, on a
+    block producer (``hasProtocolFile``) with ``PeerSharingEnabled``, the
+    peer-sharing warning.
+
+    Not ported (gap "no peer-selection governor ... static peers only"): the
+    root-peer TVars (Run.hs:384-388), the start-up peer-snapshot read with its
+    fatal refusals (``updateLedgerPeerSnapshot``, :388-395 and :742-790) and
+    the ``SIGHUP`` re-read (``updateTopologyConfiguration``, :436-444 and
+    :710-738).
+    """
+    nt = read_topology_file_or_error(nc, _trace_topology_update)
+    trace = network_config_for_machine(nt)
+    _startup_trace(logging.INFO, trace, f"NetworkConfig: {json.dumps(trace)}")
+    if nc.peer_sharing and has_protocol_file(nc.protocol_files):
+        _trace_topology_update(NetworkConfigUpdateWarning(_PEER_SHARING_BP_WARNING))
+    return nt
+
+
+def topology_peers(nt: NetworkTopology) -> list[PeerAddress]:
+    """The peers vibe dials: every local-root group's access points, in group
+    order and within a group in ``Map`` order, then the public roots, from
+    ``producerAddresses`` (Topology.hs:94-125); then, with ``UseBootstrapPeers``,
+    the bootstrap peers in file order (``isBootstrapPeersEnabled``,
+    cardano-diffusion api/lib/Cardano/Network/PeerSelection/Bootstrap.hs:31-33).
+    A peer is dialled once: Haskell's ``Eq RelayAccessPoint``, under which an
+    IPv4 address equals its IPv4-mapped form, and the first occurrence wins.
+
+    Haskell has no such list: its peer-selection governor takes the roots as
+    targets with valencies and uses bootstrap peers only while the ledger is
+    ``TooOld`` (``requiresBootstrapPeers``, Bootstrap.hs:44-46). vibe dials them
+    all for the whole run, the kept static-peers divergence (gap "no
+    peer-selection governor ... static peers only", NET-15). The same gap
+    covers local roots with ``behindFirewall`` (``Provenance`` ``Inbound``):
+    vibe dials them, where Haskell's connection manager opens no outbound
+    connection for them and only reuses the peer's inbound one
+    (``InboundConnectionNotFound``, ouroboros-network framework/lib/Ouroboros/
+    Network/ConnectionManager/Core.hs:1390-1397), because vibe has no
+    duplex-connection reuse.
+
+    An address is dialled as ``show ip``; a domain without aeson's trailing
+    ``.`` (``fullyQualified``, RelayAccessPoint.hs:85-87): the OS resolver
+    does not find ``/etc/hosts`` names (Docker ``extra_hosts``) spelled with
+    it (measured, glibc 2.36). An SRV access point (CIP-155) cannot be dialled,
+    as there is no SRV lookup: it is skipped with a warning, never refused.
+    """
+    local, public = producer_addresses(nt)
+    aps = [ap for _, _, m in local for ap in m]
+    aps += list(public)
+    if isinstance(nt.extra_config, UseBootstrapPeers):
+        aps += nt.extra_config.peers
     peers: list[PeerAddress] = []
-    for p in os.environ.get("VIBE_PEERS", "").split(","):
-        p = p.strip()
-        if not p:
+    seen: set[RelayAccessDomain | RelayAccessSRVDomain | RelayAccessAddress] = set()
+    for ap in aps:
+        if ap in seen:
             continue
-        if ":" in p:
-            h, pt = p.rsplit(":", 1)
-            peers.append(PeerAddress(host=h, port=int(pt)))
+        seen.add(ap)
+        if isinstance(ap, RelayAccessSRVDomain):
+            logger.warning(
+                "Topology access point %s has no port (an SRV domain); vibe-node has no "
+                "SRV lookup and does not dial it",
+                ap.domain,
+                extra={"event": "startup.topology.srv_skipped", "domain": ap.domain},
+            )
+        elif isinstance(ap, RelayAccessDomain):
+            peers.append(PeerAddress(host=ap.domain.removesuffix("."), port=ap.port))
         else:
-            peers.append(PeerAddress(host=p, port=3001))
+            peers.append(PeerAddress(host=show_ip(ap.ip), port=ap.port))
     return peers
 
 
-def runtime_config(nc: NodeConfiguration, files: Any, params: Any = None) -> NodeConfig:
+def runtime_config(
+    nc: NodeConfiguration,
+    files: Any,
+    params: Any = None,
+    topology: NetworkTopology | None = None,
+) -> NodeConfig:
     """Build the runtime :class:`NodeConfig` from the resolved configuration, the
-    checked protocol files (a ``CardanoGenesisFiles``) and the
-    ``CardanoProtocolParams`` built from them.
+    checked protocol files (a ``CardanoGenesisFiles``), the
+    ``CardanoProtocolParams`` built from them and the topology
+    (:func:`read_network_topology`), whose peers become ``peers``
+    (:func:`topology_peers`); with no topology there are none.
 
     The network magic and the system start are the Byron genesis's, as the
     hard-fork combinator's ``getNetworkMagic``/``getSystemStart`` give them
@@ -203,6 +366,12 @@ def runtime_config(nc: NodeConfiguration, files: Any, params: Any = None) -> Nod
 
     if params is None:
         params = protocol_params_from_files(nc.protocol_config, files)
+    # ``Api.protocolInfo runP`` (cardano-node Run.hs:234), before the database is
+    # opened: ``protocolInfoCardano`` with the Shelley genesis directory as its
+    # ``SomeHasFS`` (``shelleyGenesisFS``, Protocol/Cardano.hs:156). Building the
+    # genesis ExtLedgerState here is where a bad genesis staking or funds entry
+    # stops the node, as in 11.2.4 (``injectIntoTestState``, M7.3.16).
+    pinfo = _protocol_info(nc, params)
     network_magic, system_start = files.byron.protocol_magic, files.byron.system_start
     sg = files.shelley
     # Era parameters Haskell divides by lazily: cardano-node 11.2.4 opens its
@@ -256,6 +425,11 @@ def runtime_config(nc: NodeConfiguration, files: Any, params: Any = None) -> Nod
 
     sock = nc.socket_config
     mithril = os.environ.get("VIBE_MITHRIL_SNAPSHOT_PATH")
+    # initTraceDispatcher reads the tracing settings after the protocol is
+    # instantiated (Run.hs:234-257); a refusal there ends start-up.
+    from vibe.cardano.node.trace_config import read_trace_config
+
+    trace_config = read_trace_config(nc.config_file)
     return NodeConfig(
         network_magic=network_magic,
         slot_length=slot_length,
@@ -267,15 +441,17 @@ def runtime_config(nc: NodeConfiguration, files: Any, params: Any = None) -> Nod
         port=sock.node_port_number or 0,
         socket_path=sock.socket_path,
         pool_keys=pool_keys,
-        peers=_peers_from_env(),
+        peers=topology_peers(topology) if topology is not None else [],
         db_path=Path(nc.database_file.path),
         shelley_genesis_hash=files.shelley_hash,
         protocol_params=files.shelley_json.get("protocolParams"),
         slots_per_kes_period=slots_per_kes_period,
-        initial_pool_stakes=initial_pool_stakes(files.shelley_json),
+        protocol_info=pinfo,
         cardano_protocol_params=params,
         mithril_snapshot_path=Path(mithril) if mithril else None,
         peer_sharing=nc.peer_sharing,
+        topology=topology,
+        trace_config=trace_config,
     )
 
 
@@ -360,7 +536,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         check_supported(nc)
         files = read_genesis_files(nc.protocol_config, nc.protocol_files)
         params = protocol_params_from_files(nc.protocol_config, files)
-        config = runtime_config(nc, files, params)
+        # Run.hs:366-382: the topology, after the protocol (:208-214) and before
+        # Node.run opens the database (:496). The lazily forced zero era
+        # parameters runtime_config refuses come later in Haskell too.
+        topology = read_network_topology(nc)
+        config = runtime_config(nc, files, params, topology)
     except CliHelpRequested:
         print(USAGE)
         return 0

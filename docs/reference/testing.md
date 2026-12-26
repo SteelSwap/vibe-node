@@ -209,27 +209,96 @@ infra/devnet/devnet-run --exclusive --purpose "memory soak" --duration 1h \
 infra/devnet/devnet-run --purpose "tip monitor" --duration 2h30m \
     -- sh -c 'TIPMON_SUFFIX=p PARTITION_SECONDS=25 infra/devnet/scripts/tipmon-check.sh partition; \
         infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze'
+
+# Power loss (criterion 8): the Haskell control, then vibe, the same seed (LazyFS)
+infra/devnet/devnet-run --purpose "power loss control" --duration 3h \
+    -- env MODE=power-loss SERVICE=haskell-relay SEED=1414 CYCLES=50 infra/devnet/scripts/killcycle.sh
+infra/devnet/devnet-run --purpose "power loss vibe" --duration 6h \
+    -- env MODE=power-loss SERVICE=vibe-relay SEED=1414 CYCLES=50 infra/devnet/scripts/killcycle.sh
 ```
+
+### Power-loss chaos (criterion 8)
+
+A process kill keeps the page cache. A power cut does not. The power-loss
+lane (m7.0.14, Plane VNODE-482) puts a keyless relay's database on LazyFS
+(`infra/devnet/chaos/`, pinned by source commit and base digest). LazyFS
+writes file data to the volume only on `fsync` or at a 30 s writeback
+checkpoint, as the kernel's flusher would. `killcycle.sh MODE=power-loss`
+cuts the power 50 times on a seeded schedule. The cuts lean towards the
+writes that matter: an ImmutableDB chunk append, a VolatileDB block write, a
+ledger snapshot write (a LazyFS crash armed on that file class), or a timed
+cut. Each cut ends with `docker kill -s KILL`. Blocks may be lost, because
+nothing is fsynced, as in Haskell. The invariant is recovery with no
+intervention:
+
+- the clean-shutdown marker is gone (the census);
+- vibe's database opens with the node's code (`killcheck --mode power-loss`);
+- the restart traces `LastShutdownUnclean` (Recovery.hs:82);
+- the node resyncs past its pre-cut tip, and at the end is on both Haskell
+  nodes' tip.
+
+The keyless Haskell 11.2.4 relay `haskell-relay`, under the same LazyFS mount
+and the same seed, is the control. It must recover in every cycle before a
+vibe result counts. Every vibe failure is registered under its storage or
+runtime module. The local tests
+(`packages/vibe-cardano/tests/storage/test_power_loss_harness.py`, and the
+power-loss cases of `test_killcheck.py`) cover the schedule, the cut
+patterns against both layouts, the census, LazyFS's log reader, the report
+rules, the dry run and the compose override, without docker. The details
+are in `infra/devnet/README.md` ("Power-loss cycles") and
+`infra/devnet/chaos/README.md` (what LazyFS keeps and drops).
 
 ### Tip monitor (criterion 7)
 
 `vibe.tools.oracle.tipmon` (m7.0.7, m7.0.7b) measures acceptance criterion 7
-on the devnet. Since m7.0.7b it follows every node's chain, Haskell and vibe
+on the devnet: vibe "agrees on tip selection to within a generous 2160 slots
+for the entirety of that 10 days". It judges tip selection only; block and
+transaction validity are judged by the 0.9 and 0.11 differentials against
+the Haskell oracle. Since m7.0.7b it follows every node's chain, Haskell and vibe
 alike, over node-to-node chain-sync as a Haskell client does (handshake V14
 or V15, initiator-only; `MsgFindIntersect`, then `MsgRequestNext` with
 `MsgRollForward`, `MsgRollBackward` and `MsgAwaitReply`; keep-alive). Each
 follower keeps its node's chain as headers, hashed by the monitor
 (Blake2b-256 of the header bytes) and bounded to 2160 slots, and checks that
 every header extends it and every rollback lands on it. Every second the
-monitor judges each pair by exact ancestry: two heads agree when they are the
-same block, or the lower one is an ancestor of the other, within 2160 slots.
-A burst of blocks is therefore never a divergence, and a fork (two blocks at
-one height, a partition) is one for as long as it lasts; each diverged pair
-records its proof (`same_slot`, `fork` or `unknown`), and the summary lists
-every fork the monitor received (`forks`), including one settled between two
-rounds. A vibe head must
-also reach a Haskell node's followed chain within 10 s (`unconfirmed`
-otherwise), so a vibe chain no Haskell node adopts never agrees. vibe is
+monitor judges each pair twice:
+
+- **The window judgement** (`--rule window`, the default, pending Elder's
+  confirmation) is criterion 7's own wording. The monitor walks both heads'
+  parents down to the followed chains' common ancestor; the pair agrees when
+  both heads are at most 2160 slots above it. A node behind, a slot battle
+  and a partition whose sides stay within 2160 slots of the fork point all
+  agree; a side that grows further is `outside_window`, and so is genesis
+  against a head more than 2160 slots up. A walk that meets a header no
+  follower delivered fails closed (`unknown_ancestry`). Each node is judged
+  from its first reachable round, the first in which it has a head or fails
+  with anything but not being up yet (`unreachable`, `timeout`, `syncing`):
+  a node that answers wrongly (`invalid_header`, `protocol`, ...) is judged
+  from that round. Earlier rounds are `not_started` and not judged, but a node not reachable within `--startup-timeout` (120 s) of the
+  first round fails the run, and unreachability after the first reachable
+  round counts as usual.
+- **The strict judgement** (`--rule strict`) is a diagnostic: exact ancestry
+  in every round, start-up included. Two heads agree when they are the same
+  block, or the lower one is an ancestor of the other, within 2160 slots. A
+  burst of blocks is never a divergence, and a fork (two blocks at one
+  height, a partition) is one for as long as it lasts; each diverged pair
+  records its proof (`same_slot`, `fork` or `unknown`), and the summary lists
+  every fork the monitor received (`forks`), including one settled between
+  two rounds. No honest devnet passes it: a 15-minute devnet soak's
+  Haskell-only control failed it in 14 of 990 rounds, including 10 start-up
+  rounds and 3 slot-battle forks.
+
+`summary.json` keeps every strict count at the top level, adds the window
+counts under `window` and both verdicts under `verdicts`; `verdict_rule`
+says which decided `verdict` and the exit status. Under strict a vibe head
+must also reach a Haskell node's followed chain within 10 s (`unconfirmed`
+otherwise); under the window judgement that count is kept as a diagnostic,
+since the validity of vibe's blocks is the differentials' question, but a
+tip no Haskell node adopts may last at most the window: once a vibe node's
+head has been unconfirmed, round after round, while the Haskell tip grew
+more than 2160 slots, its pairs fail as `unconfirmed_too_long`
+(`window.unconfirmed_episodes` gives each vibe node's episode count and
+longest episode in slots and seconds). vibe is
 checked against each Haskell node, and the two Haskell nodes against each
 other as the control. It fails closed: a node that cannot be followed is a
 classified failure (`unreachable`, `timeout`, `handshake`, `protocol`,
@@ -247,7 +316,8 @@ output is `samples.jsonl` (each round's heads and new headers) plus a
 citations and the phases of `tipmon-check.sh` (which ends with the m7.0.7b
 acceptance checks, `acceptance.json`) are in `infra/devnet/README.md`, "The
 tip monitor". Nodes read with `cardano-cli` (`cli`, `ping`) are still judged
-by the m7.0.7 sampled rule, and `tipmon replay` judges the stored m7.0.7 runs
+by the m7.0.7 sampled rule, which has only the strict judgement (no headers,
+so no common ancestor), and `tipmon replay` judges the stored m7.0.7 runs
 (`infra/devnet/results/m7.0.7/`) with it. In that run's 2 h control the two
 Haskell nodes agreed in 7,058 of 7,059 rounds; the one exception was a false
 divergence on a burst of four blocks, which the follower removes.
@@ -255,7 +325,8 @@ divergence on a burst of four blocks, which the follower removes.
 The verdict needs vibe: a run in which vibe produced nothing is not ok, even
 though nothing disagreed. `ok` needs at least one monitored vibe node; every
 vibe node must report a tip past genesis (`vibe_observed`) and agree with both
-Haskell nodes in every judged round, besides the control and the watchdog;
+Haskell nodes in every judged round under the verdict rule, besides the
+control and the watchdog;
 every Haskell node must report a tip past genesis too (two nodes still at
 genesis agree with each other); `reasons` lists every failed condition. A
 Haskell-only run is judged without vibe only when it is declared a control
@@ -270,7 +341,12 @@ connections), the
 follower on transcripts recorded from a Haskell 11.2.4 node and from vibe on
 the devnet, the ancestry rule (identical chains, a node behind, a burst, a
 fork at one height, a partition that heals, vibe heads no Haskell node
-adopts), the sampled rule, every fail-closed path and the watchdog.
+adopts), the window judgement (a slot battle and a partition within 2160
+slots of the fork point agree, one beyond fails, start-up rounds are not
+judged, a node never reachable or reachable too late fails, an unknown
+header fails closed, genesis against a head more than 2160 slots up fails),
+the sampled rule, every fail-closed path and the watchdog, under both
+verdict rules.
 
 The tests in `tests/integration/devnet/` get the node's address and the
 network magic from the `devnet` fixture (`VIBE_DEVNET_N2N`,
@@ -634,6 +710,7 @@ repository as `golden` vectors, each with the command that regenerates it:
 | `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl`: the oracle's `decodeFullDecoder` verdict on all 769 (case, version) rows of the m7.1.1 primitive corpus | `decode_primitive` | `packages/vibe-cardano/tests/binary/test_decoder_oracle.py`: the corpus's own expectations and vibe's decoder both equal it | `python -m vibe.tools.oracle.primitive_table` (`--check` to compare) |
 | `tests/conformance/vectors/ledger/apply_tx.jsonl` + `apply_tx.meta.json` + `devnet-conway/`: 500 devnet transactions, each accepted (with its TxId) or rejected (with the `ApplyTxErr` text and N2C CBOR, or the decoder failure), from a real 11.2.4 ledger snapshot ticked to `S + 1` | `load_snapshot`, `tick`, `apply_tx` in order, and a live cardano-node 11.2.4 answering `cardano-cli transaction submit` at the same tip; nothing is frozen unless the two agree on every transaction | `tests/conformance/test_ledger_apply_tx_vectors.py` | `infra/ledger-oracle/README.md`, "Ledger-rule vectors" |
 | `tests/conformance/vectors/ledger/n2c_submit.jsonl` + `n2c_submit.meta.json` + `devnet-conway-n2c/`: the short-signature case over raw N2C. The seven 63-byte-signature corpus transactions and five controls, sent as `MsgSubmitTx` to a live 11.2.4 node: its answer (connection closed by a codec failure, `MsgAcceptTx`, or `MsgRejectTx` with reason bytes), trace lines, mempool and tip | a live cardano-node 11.2.4 (`infra/ledger-oracle/scripts/n2c_submit.py`) and the oracle's `n2c-gentx`, `apply_tx` and `n2c-apply-tx-err`; frozen only because they agree on all 12 steps | `tests/conformance/test_ledger_n2c_submit_vectors.py` (vibe's N2C codec: strict xfail, N2C-SUBMIT-CODEC, m7.8.10) | `infra/ledger-oracle/README.md`, "Raw N2C submission" |
+| `tests/conformance/differential/tx/vectors/mutations.jsonl.gz` + `mutations.meta.json`: the tx differential's mutation corpus, 444 seeded edits (37 kinds, 12 each) of the transactions Haskell accepted in the m7.0.10 corpus, each with Haskell's verdict (accepted with its TxId, rejected with the `ApplyTxErr` CBOR and constructor classes, or undecodable) and the N2C GenTx codec's answer | the pinned oracle image `11.2.4-e3` (`sha256:04ad95cf…`): `load_snapshot`, `tick`, the corpus threaded, then `apply_tx` of each mutation against the state before its base, `decode` (`tx`, `n2c-gentx`) | `tests/conformance/differential/tx/test_tx_differential.py` (pin, counts, seed reproducibility, the short-signature class; vibe's four sinks are strict xfails) | `python -m vibe.tools.conformance.txdiff --freeze` (`--check` replays and compares) |
 | `packages/vibe-cardano/tests/ledger/golden/encode.oracle.jsonl` + meta: 86 Haskell encodings around the 23-entry threshold (`BlocksMade` at versions 1/2/9/10, `PParams`, `PParamsUpdate`, committee and DRep vote maps, `VotingProcedures`, `CostModels`, `updateCostModels` cases) | `encode`, `update_cost_models` | `packages/vibe-cardano/tests/ledger/core/test_encode_oracle.py` (`BlocksMade`; the rest wait for m7.4.2 and m7.4.3) | `python -m vibe.tools.oracle.encode_vectors` (`--check` to compare) |
 | `tests/conformance/vectors/consensus/gen-header/` (`contexts.jsonl`, `samples.jsonl.gz`, `invalid.jsonl`, each with a meta): 7,000 Praos headers, 1,000 per `Mutation`, drawn by Haskell's `genSample` from seeds 0 to 103 (104 batches of 100), with the context each was made in and Haskell's verdict: every `NoMutation` header accepted, every mutated one rejected with `expectedError`'s `PraosValidationErr` constructor, none `Invalid` | the pinned oracle image `11.2.4-m7010c` (`sha256:df7a7c36…`): `gen-header-seeded`, then Haskell's `gen-header validate` | `tests/conformance/consensus/test_genheader_vectors.py` (files, metas, pin, seeds and verdicts; vibe's header decode of all 7,000 passes; vibe's Praos checks (m7.3.9a) give all 7,000 Haskell's verdict through the product `validate_view` (m7.3.5)) | `python -m vibe.tools.oracle.genheader_vectors --run` (`--check` regenerates from the seeds and re-validates) |
 | `tests/conformance/vectors/consensus/gen-header-crafted/` (`verdicts.jsonl.gz` + meta): 23,000 edits of the frozen gen-header samples, each labelled `NoMutation`, with Haskell's verdict and its `show` of every rejection (all eleven `PraosValidationErr` constructors with their fields) | the same pinned image: Haskell's `gen-header validate` on the samples `vibe.tools.oracle.genheader_crafted` builds | `tests/conformance/consensus/test_genheader_vectors.py` (meta, the SHA-256 of every rebuilt sample, and vibe's error rendered as Haskell's `show`, equal on every row) | `python -m vibe.tools.oracle.genheader_crafted --run` (`--check` rebuilds, re-validates, compares) |
@@ -650,6 +727,68 @@ minimum, the wrong network, oversized transactions, resubmissions, and
 side of these checks is registered as strict-xfail entries in
 `tests/conformance/divergences/ledger-tx.toml`, owned by the modules that
 implement the Conway transaction decoder and the mempool rule.
+
+### Tx differential (m7.0.9)
+
+The same transaction bytes go to Haskell and to vibe, and the verdicts are
+compared (`vibe.tools.conformance.txdiff`). A verdict has four outcomes, not
+two: `accepted`, `ledger_reject` (`MsgRejectTx` with the `ApplyTxErr`),
+`undecodable` and `timeout`. `undecodable` is what Haskell does with a GenTx
+its codec cannot read: over N2C the codec failure ends the connection and the
+client sees EOF, with no `MsgRejectTx` (the live run in `n2c_submit.jsonl`).
+
+```mermaid
+flowchart LR
+    C["apply_tx.jsonl<br/>500 cardano-cli txs"] --> M["mutations.py<br/>37 kinds, seed 9"]
+    M --> X["TxCase bytes"]
+    C --> X
+    X --> H["Haskell: OracleVerdicts<br/>(frozen: FrozenVerdicts)"]
+    X --> V["vibe: decode / library /<br/>mempool / n2c sinks"]
+    H --> K{"compare"}
+    V --> K
+    K --> R["stage, TxId,<br/>ApplyTxErr bytes or class"]
+```
+
+**Mutations** (`vibe.tools.conformance.mutations`) edit a byte-exact item
+tree, so what a mutation does not touch keeps its bytes and its TxId. Nothing
+is re-signed (the devnet keys never leave the devnet host): a mutation either
+leaves the body alone or changes it, and then Haskell also reports the broken
+witnesses. The short-signature class (signature 63/65 bytes, vkey 31/33)
+comes first, then what the decoders check (duplicate keys, trailing bytes,
+empty sets with and without tag 258, indefinite containers, non-minimal
+integers, the is-valid flag, 3- and 5-element transactions, a 31-byte pool
+metadata hash, a negative fee) and ledger cases that need no keys (wrong
+network, a duplicated or missing input, TTL and validity-start edges, a
+transaction of exactly `maxTxSize` and one byte over, an out-of-range
+redeemer index). Haskell's answers, frozen from the pinned image:
+
+| Haskell verdict | Kinds |
+|---|---|
+| undecodable | the short-signature class, duplicate body or witness keys, a trailing byte, empty certificates (tagged or not), an empty tagged vkey-witness set, a duplicated input, a negative fee, an integer is-valid flag, a 5-element transaction |
+| accepted (the base's TxId) | an indefinite transaction array or witness set, a non-minimal witness-set key or length, the 3-element form without the flag |
+| ledger_reject | everything else, including the 31-byte pool metadata hash (it decodes, and gets the same classes as the 32-byte control) and `maxTxSize + 1` (`MaxTxSizeUTxO` at `txMeasurePhase1`) |
+
+**Sinks.** `decode` (the Conway `Tx` decoder; decodability and TxId),
+`library` (the ledger's `MEMPOOL` entry point; only cases that reach
+Haskell's `applyTx`), `mempool` (`MempoolImpl` over the fail-closed ledger,
+which rejects every transaction until M7.8.9) and `n2c` (LocalTxSubmission,
+a skeleton until M7.8.10 gives vibe a server). Each `(sink, kind)` pair is one
+test, `test_vibe_matches_haskell[<sink>-<kind>]`, registered as a strict xfail
+in the owning system's file (serialization, ledger-tx, mempool-forge, n2c).
+A decoder or rule module plugs in by deleting the entries its PR flips.
+
+**Comparison.** The stage, then an accepted case's TxId and a rejection's
+`ApplyTxErr`: byte-equal when both sides have the N2C bytes, else the
+constructor classes parsed from Haskell's `show` text (until
+`ApplyTxError.to_cbor` lands). An undecodable case compares the stage only.
+Each vibe verdict carries `elapsed_ns`, the timing column; it is never
+compared or frozen.
+
+```bash
+# Freeze (pinned image only), or replay and compare
+python -m vibe.tools.conformance.txdiff --freeze
+python -m vibe.tools.conformance.txdiff --check
+```
 
 ### Haskell storage-model traces (m7.0.10b)
 
@@ -842,6 +981,61 @@ reads all of them and vibe's Praos checks (m7.3.9a) give every one Haskell's ver
 error, rendered as Haskell's `show`, equals each one. The tests call the
 checks directly and change nothing on the live path.
 
+## Block differential (m7.0.11a)
+
+`tests/conformance/differential/block/` puts one question to vibe and to
+Haskell: does this block extend this chain? Haskell's answers come from the
+ledger oracle's `apply_block` op (the LedgerDB forker's `tickThenApply`,
+`Storage/LedgerDB/Forker.hs:424-457`; "Block application endpoint" in
+`infra/ledger-oracle/README.md`), frozen from the pinned e5 image by
+`python -m vibe.tools.oracle.block_vectors` into
+`tests/conformance/vectors/block/`.
+
+```mermaid
+flowchart LR
+    S["db-synthesizer chain<br/>(devnet conway profile)<br/>ImmutableDB + snapshots"] --> M["blockdiff mutations<br/>kes_flip, body_indefinite,<br/>foreign_body, duplicate, orphan"]
+    S --> H["apply_block (e5)<br/>tickThenApply / tickThenReapply"]
+    M --> H
+    H --> V["verdicts.jsonl<br/>+ control"]
+    V --> T1["vibe chain sink<br/>(ChainDB tip)"]
+    V --> T2["vibe ledger sink<br/>(tick_then_apply)"]
+```
+
+* **The chain.** `infra/devnet/scripts/block_chain.py` runs the 11.2.4
+  `db-synthesizer` offline in the devnet-init image over the devnet `conway`
+  profile (k 5, epochs of 500 slots): 109 blocks across three epochs, with
+  db-analyser snapshots after the first block and near slots 700, 1300 and
+  the tip. The ImmutableDB, the snapshots and the genesis files are kept;
+  the keys are not.
+* **The cases** (`vibe.tools.conformance.blockdiff`), each applied to its
+  parent's state: every block (validated, and reapplied with the same
+  digests), the block with one KES-signature byte flipped, the body re-encoded
+  as an indefinite-length list (one byte longer, so BBODY's size and hash
+  checks fail), a foreign Conway body (every ninth block), the parent block
+  given again (a duplicate) and the next block (an orphan). A case stores its
+  bytes' SHA-256, never the bytes; the test rebuilds them from the chain.
+* **The control.** `apply_block` from the first snapshot reaches the tip and
+  every digest (`ext_ledger_state`, UTxO, governance, protocol parameters,
+  pool distribution, Praos state) db-analyser stored at each later snapshot,
+  Haskell against Haskell.
+* **The vibe side.** A `VibeLedgerSink` (`load`, `apply`) compares case by
+  case and a `VibeChainSink` (`add_block`, `tip`) compares the tip after each
+  step of a chain scenario. `chain_scenario` takes only cases whose hash
+  differs from the valid block's or that repeat a stored one: a body
+  mutation keeps its header's hash, and what a ChainDB does with a second
+  block of a known hash is part b's question (ChainDB session ops on the
+  oracle). Verdicts agree when both accept, or both reject with the same
+  first two constructors of the error path (`compare_verdicts`).
+* **Today.** The legacy ChainDB agrees on the valid chain and on duplicates
+  and adopts every flipped-KES block (EVID-MISS-1, owned by m7.6.9). The
+  ledger sink stops at `protocol_info_cardano` (m7.3.16), then needs the HFC
+  apply (m7.3.13) and the Shelley block body rules (m7.4.22, m7.4.25). Each is
+  a strict xfail in `tests/conformance/divergences/conformance.toml`.
+
+`test_block_oracle_live.py` (marker `oracle`) recomputes every verdict and
+the control with the local image and skips without one that has
+`apply_block`.
+
 ## Running Subsets
 
 ```bash
@@ -869,3 +1063,24 @@ uv run pytest "packages/vibe-cardano/tests/consensus/test_praos_contracts.py::te
 | **pytest-benchmark** | Benchmarks | `--benchmark-enable` (off by default) |
 | **pytest-sugar** | Pretty output | disabled in CI with `-p no:sugar` |
 | **pytest-timeout** | Prevent hangs | 300 s default, 60 s in CI |
+
+### Long sweeps under xdist
+
+CI runs the suite with `-n auto`, and xdist's default `load` scheduling hands
+each test (each parametrized case) to one worker. Two rules keep a long sweep
+from becoming the job's tail:
+
+* **Shard it.** Parametrize the sweep over shards, where shard *s* of *n* takes
+  every *n*-th landing point. Together the shards cover every point, and they
+  run on different workers. The ledger store's injection sweeps do this
+  (`_SHARDS` in `packages/vibe-cardano/tests/ledger/test_state_store_masked_locks.py`),
+  and every shard still returns the sweep's full totals, so the count
+  assertions do not change.
+* **Give a sweep that collects garbage its own process.** `gc.collect()` costs
+  as much as the heap, and an xdist worker's heap holds every test it ran
+  before. A sweep that collects after every run took about 45 minutes on one
+  CI worker, against 7 minutes for its whole file run alone. Mark such a test
+  `@pytest.mark.fresh_heap` (`packages/vibe-cardano/tests/ledger/conftest.py`):
+  it then runs as `python -m pytest <node id>` in a child process, with the
+  same parameters and timeout marker, and the child's failure or skip is the
+  test's.

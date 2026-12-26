@@ -332,6 +332,11 @@ def test_a_linked_failure_at_any_point_of_a_store_lock_never_strands_it(
 # -- review: a throw at every eval-breaker point, as the registry's ``_throw_to`` delivers it ---
 
 _MON_TOOL = 4  # a sys.monitoring tool id (as ``test_state_store_cancellation``'s injector)
+# The largest sweeps run as this many tests, each taking every ``_SHARDS``-th point
+# (``_sweep``'s ``shard``), so xdist spreads them over its workers; together they cover
+# every point, as one test did.
+_SHARDS = 4
+_SHARD_IDS = [f"shard{s}" for s in range(_SHARDS)]
 _SWEEP_FILES = frozenset(
     {
         *(str(p) for p in Path(_store_mod.__file__).parent.glob("*.py")),
@@ -476,19 +481,23 @@ def _sweep[T](
     *,
     gate: Callable[[], bool] | None = None,
     files: frozenset[str] = _SWEEP_FILES,
+    shard: tuple[int, int] = (0, 1),
 ) -> int:
     """``run(k)`` with a throw at its ``k``-th point, for k = 1, 2, ... past its last point.
 
     ``gate``: only the points where it holds are counted (``_in_finally_of``). ``files``:
-    the files whose points are counted.
+    the files whose points are counted. ``shard`` = (s, n): only the points k with
+    k = s + 1 (mod n), so n tests (``_SHARDS``) together cover every point and xdist can run
+    them on different workers. Returns the number of points, whichever the shard: the run
+    past the last point counts every point it passes (``inj.n``).
     """
     inj = _ThrowInjector()
     inj.gate = gate
     inj.files = files
     me = threading.get_ident()
-    fired_at = 0
+    s, n_shards = shard
     with inj.installed():
-        for k in range(1, 100_000):
+        for k in range(1 + s, 100_000, n_shards):
             inj.arm(k)
             try:
                 run(k)
@@ -503,8 +512,7 @@ def _sweep[T](
             except AssertionError as e:
                 raise AssertionError(f"point {k}: {inj.where}: {e}") from e
             if not inj.fired:
-                return fired_at
-            fired_at += 1
+                return inj.n
     raise AssertionError("the sweep never ran past its last point")  # pragma: no cover
 
 
@@ -556,6 +564,7 @@ def test_a_throw_at_every_point_of_a_tip_flush_leaves_the_writer_consistent(
 
 
 @pytest.mark.timeout(600)
+@pytest.mark.fresh_heap
 def test_a_throw_at_every_point_of_a_scan_never_loses_its_connection(tmp_path: Path) -> None:
     """Review of part b: a scan thrown into at each point gives its connection back.
 
@@ -765,7 +774,9 @@ def _caused_by(exc: BaseException, err: BaseException) -> bool:
 
 
 def _error_sweep(
-    run: Callable[[_ErrorThenThrow], None], check: Callable[[_ErrorThenThrow], None]
+    run: Callable[[_ErrorThenThrow], None],
+    check: Callable[[_ErrorThenThrow], None],
+    shard: tuple[int, int] = (0, 1),
 ) -> tuple[int, int]:
     """Every interleaving of one ordinary error and one throw in ``run``.
 
@@ -774,14 +785,17 @@ def _error_sweep(
     before the operation). Each run must raise the throw if it was delivered (GHC's delivery
     at the unmask point replaces the exception being handled), else the error (or nothing,
     where the store handles it), leave nothing deferred or masked, and pass ``check``.
-    Returns the steps and the (step, point) pairs with a throw delivered.
+    Returns the steps and the (step, point) pairs with a throw delivered. ``shard`` = (s, n):
+    for each step only the points k = s + 1 (mod n), as in ``_sweep``; the pairs returned
+    are still all of them (each step's run past its last point counts its points).
     """
     inj = _ErrorThenThrow()
+    s, n_shards = shard
     me = threading.get_ident()
     pairs = 0
     with inj.installed():
         for j in range(1, 10_000):
-            for k in range(1, 100_000):
+            for k in range(1 + s, 100_000, n_shards):
                 inj.arm_error(j, k)
                 raised: BaseException | None = None
                 try:
@@ -813,8 +827,8 @@ def _error_sweep(
                 except AssertionError as e:
                     raise AssertionError(f"{at}: {e}") from e
                 if not inj.fired:
+                    pairs += inj.n  # this step's points, every shard's
                     break
-                pairs += 1
     raise AssertionError("the sweep never ran past its last step")  # pragma: no cover
 
 
@@ -862,6 +876,7 @@ def _rows_of(store: StateStore) -> dict[bytes, int]:
 
 
 @pytest.mark.timeout(900)
+@pytest.mark.fresh_heap
 def test_an_error_then_a_throw_in_its_handler_never_leaves_a_flush_half_done(
     tmp_path: Path,
 ) -> None:
@@ -908,6 +923,7 @@ def test_an_error_then_a_throw_in_its_handler_never_leaves_a_flush_half_done(
 
 
 @pytest.mark.timeout(900)
+@pytest.mark.fresh_heap
 def test_an_error_then_a_throw_in_its_handler_never_leaves_a_build_half_done(
     tmp_path: Path,
 ) -> None:
@@ -939,6 +955,7 @@ def test_an_error_then_a_throw_in_its_handler_never_leaves_a_build_half_done(
 
 
 @pytest.mark.timeout(900)
+@pytest.mark.fresh_heap
 def test_an_error_then_a_throw_in_its_handler_never_leaves_an_in_place_load_half_done(
     tmp_path: Path,
 ) -> None:
@@ -972,8 +989,10 @@ def test_an_error_then_a_throw_in_its_handler_never_leaves_an_in_place_load_half
 
 
 @pytest.mark.timeout(900)
+@pytest.mark.fresh_heap
+@pytest.mark.parametrize("shard", range(_SHARDS), ids=_SHARD_IDS)
 def test_an_error_then_a_throw_in_its_handler_never_leaves_a_fresh_load_half_done(
-    tmp_path: Path,
+    tmp_path: Path, shard: int
 ) -> None:
     """Elder's follow-up 1 (2026-12-24), a fresh load and its swap: an error, then a throw.
 
@@ -1028,13 +1047,14 @@ def test_an_error_then_a_throw_in_its_handler_never_leaves_a_fresh_load_half_don
                 state["group"] = anchor_group()
             _next_flush_works(store, keys)
 
-        steps, pairs = _error_sweep(run, check)
+        steps, pairs = _error_sweep(run, check, (shard, _SHARDS))
         assert steps >= 10 and pairs >= 100, (steps, pairs)
     finally:
         store.close()
 
 
 @pytest.mark.timeout(600)
+@pytest.mark.fresh_heap
 def test_a_throw_at_every_point_of_parallel_reads_unmaps_and_returns_every_reader(
     tmp_path: Path,
 ) -> None:
@@ -1276,8 +1296,9 @@ def _assert_on_the_store_file(store: StateStore) -> None:
 
 @pytest.mark.timeout(900)
 @pytest.mark.parametrize("what", ["flush", "build", "in-place load", "fresh load"])
+@pytest.mark.parametrize("shard", range(_SHARDS), ids=_SHARD_IDS)
 def test_an_error_then_two_throws_never_leave_a_rollback_half_done(
-    tmp_path: Path, what: str
+    tmp_path: Path, what: str, shard: int
 ) -> None:
     """Adversarial review of the follow-ups: an ordinary error, a throw, then a second throw.
 
@@ -1326,17 +1347,20 @@ def test_an_error_then_two_throws_never_leave_a_rollback_half_done(
 
     Each run ends with a collection (the tracebacks hold cursors), so the sweep runs in a
     subprocess, as the lock stress does. A collection costs as much as the heap, and an
-    xdist worker's heap is a whole suite's.
+    xdist worker's heap is a whole suite's. Each operation runs as ``_SHARDS`` tests, each
+    taking every ``_SHARDS``-th first throw (``_two_throw_sweep``'s ``shard``); the counts
+    above are the shards' sums.
     """
     code = (
         "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
         "import ledger.test_state_store_masked_locks as t; "
-        "import json; p, r, left = t._two_throw_sweep(Path(sys.argv[2]), sys.argv[3]); "
+        "import json; p, r, left = t._two_throw_sweep(Path(sys.argv[2]), sys.argv[3], "
+        "(int(sys.argv[4]), int(sys.argv[5]))); "
         "print('RESULT', p, r, json.dumps(left))"
     )
     tests = str(Path(__file__).parents[1])
     result = subprocess.run(
-        [sys.executable, "-c", code, tests, str(tmp_path), what],
+        [sys.executable, "-c", code, tests, str(tmp_path), what, str(shard), str(_SHARDS)],
         capture_output=True,
         text=True,
         timeout=850,
@@ -1369,11 +1393,16 @@ def _residual_left(store: StateStore) -> str:
     return "only the caches"
 
 
-def _two_throw_sweep(tmp_path: Path, what: str) -> tuple[int, int, dict[str, int]]:
+def _two_throw_sweep(
+    tmp_path: Path, what: str, shard: tuple[int, int] = (0, 1)
+) -> tuple[int, int, dict[str, int]]:
     """The sweep of ``test_an_error_then_two_throws_never_leave_a_rollback_half_done``.
 
     Returns the pairs checked, the residual cases and what each left (``_residual_left``).
+    ``shard`` = (s, n): for each step only the first throws at points k = s + 1 (mod n), as
+    in ``_sweep``; the counts returned are this shard's.
     """
+    s, n_shards = shard
     store, m, keys = _seeded(tmp_path, 15)
     blobs = [r[0] for r in store._db.execute(f"SELECT key FROM {INSTANT_STAKE.name} LIMIT 5")]
     owner = b"\x01" * 28
@@ -1407,7 +1436,7 @@ def _two_throw_sweep(tmp_path: Path, what: str) -> tuple[int, int, dict[str, int
     try:
         with inj.installed():
             for j in range(1, 10_000):
-                for k in range(1, 10_000):
+                for k in range(1 + s, 10_000, n_shards):
                     for d in range(1, _SECOND_WITHIN + 1):
                         inj.arm_two(j, k, d)
                         raised: BaseException | None = None
@@ -1468,6 +1497,7 @@ _SECTIONS = ["in-place load", "fresh load", "build", "bulk section", "mapped rea
 
 @pytest.mark.timeout(600)
 @pytest.mark.parametrize("what", _SECTIONS)
+@pytest.mark.fresh_heap
 def test_a_throw_in_contextlib_frames_of_a_store_section_leaves_nothing_held(
     tmp_path: Path, what: str
 ) -> None:
@@ -1687,6 +1717,7 @@ def _drop_and_checkpoint_work(store: StateStore) -> bool:
 
 @pytest.mark.timeout(600)
 @pytest.mark.parametrize("what", ["build", "in-place load"])
+@pytest.mark.fresh_heap
 def test_a_rollback_redone_after_a_throw_leaves_no_cursor_alive_once_dropped(
     tmp_path: Path, what: str
 ) -> None:
@@ -1797,8 +1828,10 @@ def test_a_wal_busy_swap_resumes_the_old_stores_maintenance(tmp_path: Path) -> N
 
 
 @pytest.mark.timeout(900)
+@pytest.mark.fresh_heap
+@pytest.mark.parametrize("shard", range(_SHARDS), ids=_SHARD_IDS)
 def test_an_error_then_a_throw_in_a_fresh_load_never_drops_the_old_stores_backlog(
-    tmp_path: Path,
+    tmp_path: Path, shard: int
 ) -> None:
     """Review of the final follow-ups: decision 2 on every failure path, not three of them.
 
@@ -1835,7 +1868,7 @@ def test_an_error_then_a_throw_in_a_fresh_load_never_drops_the_old_stores_backlo
             store._detach_maintenance_driver(cur["driver"])
             store.close()
 
-    steps, pairs = _error_sweep(run, check)
+    steps, pairs = _error_sweep(run, check, (shard, _SHARDS))
     assert steps >= 30 and pairs >= 1_000, (steps, pairs)
 
 
@@ -1861,6 +1894,7 @@ def _in_frame_of(fn: Callable[..., Any]) -> Callable[[], bool]:
 
 @_needs_devnet
 @pytest.mark.timeout(600)
+@pytest.mark.fresh_heap
 def test_a_throw_at_every_point_of_the_new_marks_pools_transaction_ends_it(
     tmp_path: Path,
 ) -> None:
@@ -1927,6 +1961,7 @@ class _StepsIn(_ErrorThenThrow):
 
 @_needs_devnet
 @pytest.mark.timeout(600)
+@pytest.mark.fresh_heap
 def test_an_error_then_a_throw_in_the_new_marks_pools_transaction_never_leaves_it_open(
     tmp_path: Path,
 ) -> None:

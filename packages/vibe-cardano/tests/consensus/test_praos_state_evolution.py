@@ -1,7 +1,7 @@
 """Regression tests for per-block PraosState evolution.
 
-These tests defend against the silent-stale-nonce bug diagnosed in
-``project_nonce_drift_investigation.md`` and codified in the
+These tests defend against the silent-stale-nonce bug diagnosed in the
+devnet nonce-drift investigation and codified in the
 candidate-evolution fix:
 
   * ``reupdate_praos_state`` MUST advance ``evolving_nonce`` on every
@@ -393,8 +393,11 @@ PREVIEW_EPOCH_1318_NONCE_HEX = "f9d4b9a9e2088f2b163364b1e219d0bff9e4aeb1ca5610d2
     True,
     reason=(
         "Requires preview-net block fixtures spanning the 1317→1318 "
-        "boundary. Add the fixtures and remove the skip to enable. "
-        "Expected epoch-1318 nonce: " + PREVIEW_EPOCH_1318_NONCE_HEX
+        "boundary. Held for later: this tests the legacy PraosState, which "
+        "the M7.3.3 wiring deletes (VNODE-638, after C2); the new PraosState "
+        "is checked against Haskell-written preview states across an epoch "
+        "boundary in test_praos_chain_dep_state.py. Expected epoch-1318 nonce: "
+        + PREVIEW_EPOCH_1318_NONCE_HEX
     ),
 )
 def test_preview_epoch_1318_nonce_matches_haskell():

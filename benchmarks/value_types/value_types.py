@@ -16,8 +16,13 @@ slots), ``msgspec`` (Struct frozen, array_like), ``msgspec_nogc`` (same, gc=Fals
 ``packed`` (a ``bytes`` subclass with ``__slots__ = ()`` and property accessors over the
 Haskell byte layout), ``bytes`` (plain ``bytes`` over the same layout, fields read by
 module-level functions: a ``bytes`` subclass is a heap type, so CPython gives it a GC
-header and tracks every instance; plain ``bytes`` is untracked), ``pycardano`` (its own
-class where it has one), ``pydantic`` (reference row only, if importable).
+header and tracks every instance; plain ``bytes`` is untracked), ``pycardano`` (the
+pycardano fork's class where it has one: since m7.1.4 ``txin`` and ``credential`` are the
+fork's lean types as vibe holds them, through ``vibe.cardano.core_types``, which loads
+libsecp256k1 through uplc, so set ``PYSECP_SO`` if it is not on the library path;
+``txout`` is the facade's ``TxOut`` since m7.1.8, decoded from the output's wire bytes as
+vibe holds a transaction's outputs, original bytes included), ``pydantic`` (reference
+row only, if importable).
 
 Every (type, candidate) runs in a fresh interpreter. Memory: RSS delta of building N
 instances from the wire bytes (no tracemalloc), then the tracemalloc delta of a second
@@ -61,7 +66,7 @@ from _common import (  # noqa: E402
     run_child,
     write_results,
 )
-from _mempack import read_tx_out, tx_out_coin, write_tx_out  # noqa: E402
+from _mempack import _datum, _sbs, read_tx_out, tx_out_coin, write_tx_out  # noqa: E402
 from _preview_db import (  # noqa: E402
     chunk_numbers,
     db_path,
@@ -422,75 +427,101 @@ def build_candidate(kind: str, cand: str):
     return cls, lambda w: cls(*parse(w)), getter, "." + HOT_FIELD[kind], note
 
 
-def _import_pycardano():
-    vend = REPO / "vendor" / "pycardano"
-    if (vend / "pycardano" / "__init__.py").exists() and str(vend) not in sys.path:
-        sys.path.insert(0, str(vend))
-    import warnings
+def _cbor_head(major: int, n: int) -> bytes:
+    if n < 24:
+        return bytes([major << 5 | n])
+    for ai, width in ((24, 1), (25, 2), (26, 4), (27, 8)):
+        if n < 1 << (8 * width):
+            return bytes([major << 5 | ai]) + n.to_bytes(width, "big")
+    raise ValueError(n)
 
-    warnings.filterwarnings("ignore")
-    import pycardano
 
-    return pycardano
+def _cbor_bytes(b: bytes) -> bytes:
+    return _cbor_head(2, len(b)) + b
+
+
+def _wire_tx_out(address, coin, multi_asset, datum_hash, inline_datum, script) -> bytes:
+    """The Conway map-form output (``{0: addr, 1: value, ? 2: datum, ? 3: script}``)."""
+    value = _cbor_head(0, coin)
+    if multi_asset:
+        ma = _cbor_head(5, len(multi_asset))
+        for pid, assets in sorted(multi_asset.items()):
+            ma += _cbor_bytes(pid) + _cbor_head(5, len(assets))
+            for name, q in sorted(assets.items()):
+                ma += _cbor_bytes(name) + _cbor_head(0, q)
+        value = b"\x82" + value + ma
+    fields = [b"\x00" + _cbor_bytes(address), b"\x01" + value]
+    if datum_hash is not None:
+        fields.append(b"\x02\x82\x00" + _cbor_bytes(datum_hash))
+    elif inline_datum is not None:
+        fields.append(b"\x02\x82\x01\xd8\x18" + _cbor_bytes(inline_datum))
+    if script is not None:  # MemPack AlonzoScript: 0 native, or 1 and the language
+        if script[0] == 0:
+            inner = b"\x82\x00" + _sbs(script, 1)[0]
+        else:
+            inner = b"\x82" + _cbor_head(0, script[1] + 1) + _cbor_bytes(_sbs(script, 2)[0])
+        fields.append(b"\x03\xd8\x18" + _cbor_bytes(inner))
+    return _cbor_head(5, len(fields)) + b"".join(fields)
 
 
 def _pycardano(kind: str):
-    pc = _import_pycardano()
-    src = "vendor/pycardano" if "vendor" in pc.__file__ else "installed pycardano"
     if kind == "txin":
-
-        def mk(tx_id, index):
-            return pc.TransactionInput(pc.TransactionId(tx_id), index)
+        from vibe.cardano.core_types import TxIn
+        from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
 
         return (
-            mk,
-            lambda w: mk(w[:32], int.from_bytes(w[32:34], "little")),
-            lambda o: (o.transaction_id.payload, o.index),
+            TxIn,
+            lambda w: TxIn(w[:32], int.from_bytes(w[32:34], "little")),
+            lambda o: (tx_in_id_bytes(o), o.index),
             ".index",
-            f"TransactionInput ({src})",
+            "TxIn (the fork's TransactionInput, vibe.cardano.core_types)",
         )
     if kind == "credential":
+        from vibe.cardano.ledger.core.credential import (
+            credential_hash,
+            is_script_hash_obj,
+            key_hash_obj,
+            script_hash_obj,
+        )
 
         def mk(tag, h):
-            return pc.StakeCredential(pc.VerificationKeyHash(h) if tag == 0 else pc.ScriptHash(h))
+            return key_hash_obj(h) if tag == 0 else script_hash_obj(h)
 
         return (
             mk,
             lambda w: mk(w[0], w[1:29]),
-            lambda o: (
-                0 if isinstance(o.credential, pc.VerificationKeyHash) else 1,
-                o.credential.payload,
-            ),
+            lambda o: (int(is_script_hash_obj(o)), credential_hash(o)),
             ".credential",
-            f"StakeCredential ({src})",
+            "Credential (the fork's StakeCredential, vibe.cardano.core_types)",
         )
     if kind == "txout":
         from _mempack import address28, unpack_multi_asset
 
+        from vibe.cardano.core_types import TxOut
+
         def mk(tag, address, coin, ma, datum, script):
             raw = address28(address) if tag in (2, 3) else address
-            amount: Any = coin
-            if ma is not None:
-                amount = pc.Value(
-                    coin,
-                    pc.MultiAsset(
-                        {
-                            pc.ScriptHash(p): pc.Asset({pc.AssetName(n): q for n, q in a.items()})
-                            for p, a in unpack_multi_asset(ma).items()
-                        }
-                    ),
+            dh = datum if tag == 1 else None
+            if tag == 3:  # DataHash32: four native-order Word64s (Alonzo/TxOut.hs:287-293)
+                dh = b"".join(
+                    int.from_bytes(datum[i : i + 8], "little").to_bytes(8, "big")
+                    for i in range(0, 32, 8)
                 )
-            dh = pc.DatumHash(datum) if tag in (1, 3) else None
-            dt = pc.RawCBOR(datum) if tag in (4, 5) else None
-            sc = pc.PlutusV2Script(script) if script is not None else None
-            return pc.TransactionOutput(pc.Address.from_primitive(raw), amount, dh, dt, sc)
+            inline = datum if tag == 4 else None
+            if tag == 5:  # the packed Datum: 0 none, 1 hash, 2 inline BinaryData
+                body = _datum(datum, 0)[0]
+                dh, inline = (body, None) if datum[0] == 1 else (None, body)
+            ma_map = unpack_multi_asset(ma) if ma is not None else None
+            wire = _wire_tx_out(raw, coin, ma_map, dh, inline, script)
+            return TxOut.from_cbor(wire, protocol_version=9)
 
         return (
             mk,
             lambda w: mk(*read_tx_out(w)),
             None,
             ".amount",
-            f"TransactionOutput ({src}); address and multi-asset expanded",
+            "TxOut (the fork's TransactionOutput, vibe.cardano.core_types), decoded from "
+            "its wire bytes at version 9; address and multi-asset expanded",
         )
     return None
 

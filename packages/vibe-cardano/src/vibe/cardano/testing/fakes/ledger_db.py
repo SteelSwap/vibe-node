@@ -9,15 +9,17 @@ meant to be loaded from golden ``ExtLedgerState`` bytes with
 What it does not model: ``validate_fork`` (chain selection, plan 6.6 tests
 against Haskell model traces instead), garbage collection and snapshots
 (no-ops), and the ``PointTooOld`` / ``PointNotOnChain`` distinction (unknown
-points give ``PointNotOnChain``).
+points give ``PointNotOnChain``). Like the contract, it is synchronous; a
+forker commits inside :meth:`FakeLedgerDB.publish_txn`.
 
 Imports only contract modules (``CONVENTIONS.md`` §2).
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Hashable, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -40,7 +42,7 @@ from vibe.cardano.storage.ledger_db.api import (
     VolatileTip,
 )
 
-__all__ = ["FakeForker", "FakeLedgerDB", "FakeLedgerEntry"]
+__all__ = ["FakeForker", "FakeLedgerDB", "FakeLedgerEntry", "FakePublishTxn"]
 
 RANGE_QUERY_BATCH = 100_000
 """Values per range read: Haskell's ``DefaultQueryBatchSize`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Args.hs:115)."""
@@ -77,14 +79,14 @@ class FakeForker[L]:
     def _tip(self) -> FakeLedgerEntry[L]:
         return self._pushed[-1] if self._pushed else self._db.entries[self._base_index]
 
-    async def forker_close(self) -> None:
+    def forker_close(self) -> None:
         self.closed = True
 
-    async def forker_read_tables(self, keys: AbstractSet[Any]) -> Mapping[Any, Any]:
+    def forker_read_tables(self, keys: Collection[Any]) -> Mapping[Any, Any]:
         tables = self._tip().tables
         return {k: tables[k] for k in keys if k in tables}
 
-    async def forker_range_read_tables(
+    def forker_range_read_tables(
         self, prev: RangeQueryPrevious
     ) -> tuple[Mapping[Any, Any], Any | None]:
         if isinstance(prev, PreviousQueryWasFinal):
@@ -99,21 +101,18 @@ class FakeForker[L]:
     def forker_get_ledger_state(self) -> L:
         return self._tip().state
 
-    async def forker_read_statistics(self) -> Statistics:
+    def forker_read_statistics(self) -> Statistics:
         return Statistics(len(self._tip().tables))
 
-    async def forker_push(self, state: L, diffs: Diff) -> None:
+    def forker_push(self, state: L, diffs: Diff) -> None:
         tables = _apply_diff(self._tip().tables, diffs)
         point = self._db.point_of(state) if self._db.point_of else len(self._pushed)
         self._pushed.append(FakeLedgerEntry(point, state, tables))
 
-    def forker_commit(self) -> Callable[[], Awaitable[None]]:
-        self._db.entries[self._base_index + 1 :] = self._pushed
-
-        async def _cleanup() -> None:
-            return None
-
-        return _cleanup
+    def forker_commit(self, txn: FakePublishTxn) -> Callable[[], None]:
+        new = [*txn.ledger_seq[: self._base_index + 1], *self._pushed]
+        txn.set_ledger_seq(new)
+        return lambda: None
 
     # ReadOnlyForker view of the same handle.
     roforker_close = forker_close
@@ -121,6 +120,24 @@ class FakeForker[L]:
     roforker_range_read_tables = forker_range_read_tables
     roforker_get_ledger_state = forker_get_ledger_state
     roforker_read_statistics = forker_read_statistics
+
+
+class FakePublishTxn:
+    """The fake's publish transaction: staged entries, swapped in at the end."""
+
+    def __init__(self, entries: list[Any]) -> None:
+        self._staged = entries
+        self._actions: list[Callable[[], None]] = []
+
+    @property
+    def ledger_seq(self) -> list[Any]:
+        return self._staged
+
+    def set_ledger_seq(self, new: list[Any]) -> None:
+        self._staged = new
+
+    def on_commit(self, action: Callable[[], None]) -> None:
+        self._actions.append(action)
 
 
 class FakeLedgerDB[L]:
@@ -176,32 +193,41 @@ class FakeLedgerDB[L]:
             raise NotImplementedError("pass header_state_history= to FakeLedgerDB")
         return self._header_state_history
 
-    async def open_forker_at_target(self, target: Target) -> FakeForker[L] | GetForkerError:
+    @contextmanager
+    def publish_txn(self) -> Iterator[FakePublishTxn]:
+        """Stage changes; they replace ``entries`` only if the block completes."""
+        txn = FakePublishTxn(list(self.entries))
+        yield txn
+        self.entries = txn.ledger_seq
+        for action in txn._actions:
+            action()
+
+    def open_forker_at_target(self, target: Target) -> FakeForker[L] | GetForkerError:
         i = self._index(target)
         return PointNotOnChain() if i is None else FakeForker(self, i)
 
-    async def validate_fork(
+    def validate_fork(
         self,
         trace: Callable[[TraceValidateEvent], None],
         block_cache: Mapping[bytes, Any],
         num_rollbacks: int,
         hdrs: Sequence[Any],
-        on_success: Callable[[Any], Awaitable[None]],
+        on_success: Callable[[Any], None],
     ) -> ValidateResult:
         raise NotImplementedError("FakeLedgerDB does not validate blocks (plan 6.3/6.6)")
 
     def get_prev_applied(self) -> AbstractSet[RealPoint]:
         return frozenset()
 
-    async def garbage_collect(self, slot: int) -> None:
+    def garbage_collect(self, slot: int) -> None:
         return None
 
-    async def try_take_snapshot(self) -> None:
+    def try_take_snapshot(self) -> None:
         return None
 
     @property
     def snapshot_request_queue(self) -> Any:
         return None
 
-    async def close_db(self) -> None:
+    def close_db(self) -> None:
         self.closed = True

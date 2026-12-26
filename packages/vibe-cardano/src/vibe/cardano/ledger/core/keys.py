@@ -1,9 +1,13 @@
-"""Keys, key hashes and key witnesses: the contract for ``Cardano.Ledger.Keys``.
+"""Keys and key witnesses: ``Cardano.Ledger.Keys``.
 
-Also holds the fixed-size hash newtypes of ``Cardano.Ledger.Hashes``
-(``ScriptHash``, ``DataHash``, ...): vibe has no separate hashes contract, and
-the credential, address and witness contracts need them at import time. Module
-m7.1.4 (ledger-core-types) fills the stubs; m7.1.3 provides ``hash_annotated``.
+The hash types (``KeyHash``, ``ScriptHash``, ``DataHash``, ``VRFVerKeyHash``, ...)
+and the witnesses (``WitVKey``, ``BootstrapWitness``) are the pycardano fork's,
+re-exported by ``vibe.cardano.core_types`` under their Haskell names (one owner per
+type). A hash there is a ``bytes`` subclass that equals, hashes and orders as its
+bytes, so the ledger state holds standalone hashes as exact ``bytes`` (no
+per-object garbage-collector header) and they still meet typed hashes as equal dict
+keys. This module keeps what the fork lacks: the verification-key newtype, the
+genesis delegation records, ``hashKey`` and the bootstrap-witness functions.
 
 Haskell counterparts (11.2.4 pins, ``LC`` =
 vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger):
@@ -13,70 +17,27 @@ vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger):
 * ``Cardano.Ledger.Hashes``: LC/Hashes.hs
 
 Key roles (``KeyRole``: ``Payment``, ``Staking``, ``Witness``, ``StakePool``,
-...) are phantom types in Haskell and are not modelled: a ``KeyHash`` here is
-any role.
+...) are phantom types in Haskell and are not modelled: a ``KeyHash`` is any role.
 """
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import NewType
 
-from vibe.cardano.binary.decoding import Decoder
-from vibe.cardano.binary.memo_bytes import SafeHash
+from vibe.cardano.core_types import BootstrapWitness, KeyHash, VRFVerKeyHash
+from vibe.cardano.crypto.dsign import SigDSIGN, VerKeyDSIGN, ed25519_verify
 
 __haskell_api__ = "Cardano.Ledger.Keys"
-
-# ---------------------------------------------------------------------------
-# Hashes (Cardano.Ledger.Hashes / Cardano.Ledger.Keys.Internal)
-# ---------------------------------------------------------------------------
 
 VKey = NewType("VKey", bytes)
 """A 32-byte Ed25519 verification key.
 
 Haskell: ``newtype VKey (kd :: KeyRole) = VKey {unVKey :: VerKeyDSIGN DSIGN}``
-(LC/Keys/Internal.hs:118).
-"""
-
-KeyHash = NewType("KeyHash", bytes)
-"""A 28-byte Blake2b-224 hash of a verification key.
-
-Haskell: ``newtype KeyHash (r :: KeyRole) = KeyHash (Hash ADDRHASH (VerKeyDSIGN DSIGN))``
-with ``type ADDRHASH = Blake2b_224`` (LC/Keys/Internal.hs:132-136).
-"""
-
-ScriptHash = NewType("ScriptHash", bytes)
-"""A 28-byte Blake2b-224 hash of a language tag and script bytes.
-
-Haskell: ``newtype ScriptHash = ScriptHash (Hash ADDRHASH EraIndependentScript)``
-(LC/Hashes.hs:175-176).
-"""
-
-DataHash = NewType("DataHash", SafeHash)
-"""Hash of a Plutus datum's original bytes.
-
-Haskell: ``type DataHash = SafeHash EraIndependentData`` (LC/Hashes.hs:150).
-"""
-
-TxAuxDataHash = NewType("TxAuxDataHash", SafeHash)
-"""Hash of a transaction's auxiliary data (original bytes).
-
-Haskell: ``newtype TxAuxDataHash = TxAuxDataHash (SafeHash EraIndependentTxAuxData)``
-(LC/Hashes.hs:228-231).
-"""
-
-ScriptIntegrityHash = NewType("ScriptIntegrityHash", SafeHash)
-"""Hash committing to redeemers, datums and language views.
-
-Haskell: ``type ScriptIntegrityHash = SafeHash EraIndependentScriptIntegrity``
-(vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxBody.hs:129).
-"""
-
-VRFVerKeyHash = NewType("VRFVerKeyHash", bytes)
-"""A 32-byte Blake2b-256 hash of a VRF verification key.
-
-Haskell: ``newtype VRFVerKeyHash (r :: KeyRoleVRF)`` (LC/Hashes.hs:202).
+(LC/Keys/Internal.hs:118). Raw key bytes: pycardano's ``VerificationKey`` is a
+key-file wrapper (type, description, payload), not the ledger's value type.
 """
 
 
@@ -123,95 +84,38 @@ def hash_key(vk: VKey) -> KeyHash:
     rawSerialiseVerKeyDSIGN`` with ``ADDRHASH = Blake2b_224`` (the raw 32-byte
     Ed25519 key, no CBOR framing).
     """
-    import hashlib
-
-    return KeyHash(hashlib.blake2b(vk, digest_size=28).digest())
+    return hashlib.blake2b(vk, digest_size=28).digest()
 
 
 # ---------------------------------------------------------------------------
-# Witnesses (Cardano.Ledger.Keys.WitVKey / Cardano.Ledger.Keys.Bootstrap)
+# Bootstrap witnesses (Cardano.Ledger.Keys.Bootstrap)
 # ---------------------------------------------------------------------------
 
-
-@dataclass(frozen=True, slots=True)
-class WitVKey:
-    """A verification-key witness: a key and its signature of the TxId.
-
-    On the wire a 2-element record ``[vkey, signature]``, both decoded with
-    ``decodeFixedSized`` (32 and 64 bytes). Haskell orders witnesses by key hash
-    and then by signature hash (WitVKey.hs:70-80); set membership and encoding
-    order follow that ``Ord``.
-
-    Haskell: ``data WitVKey kr = WitVKeyInternal {wvkKey, wvkSignature, wvkKeyHash}``
-    and ``pattern WitVKey`` (LC/Keys/WitVKey.hs:54-61, 112-124); codec
-    WitVKey.hs:100-108.
-
-    Attributes:
-        vk: The 32-byte verification key (``wvkKey``).
-        signature: The 64-byte Ed25519 signature of the TxId (``wvkSignature``).
-    """
-
-    vk: VKey
-    signature: bytes
-
-    def key_hash(self) -> KeyHash:
-        """Haskell: ``witVKeyHash`` (cached ``wvkKeyHash``) (LC/Keys/WitVKey.hs:126-127)."""
-        raise NotImplementedError("m7.1.4 ledger-core-types")
-
-
-def decode_wit_vkey(d: Decoder) -> WitVKey:
-    """Haskell: ``DecCBOR (WitVKey kr)``: ``decodeRecordNamed "WitVKey" (const 2)``
-    (LC/Keys/WitVKey.hs:104-108).
-    """
-    raise NotImplementedError("m7.1.4 ledger-core-types")
-
-
-ChainCode = NewType("ChainCode", bytes)
-"""The 32-byte BIP32 chain code of a Byron key.
-
-Haskell: ``newtype ChainCode = ChainCode {unChainCode :: ByteArray}``
-(LC/Keys/Bootstrap.hs:74).
-"""
-
-
-@dataclass(frozen=True, slots=True)
-class BootstrapWitness:
-    """A Byron-address witness.
-
-    On the wire a 4-element record ``[vkey, signature, chain_code, attributes]``.
-    Haskell orders bootstrap witnesses by ``bootstrapWitKeyHash``
-    (Bootstrap.hs:115-116).
-
-    Haskell: ``data BootstrapWitness = BootstrapWitness {bwKey, bwSignature,
-    bwChainCode, bwAttributes}`` (LC/Keys/Bootstrap.hs:87-92); codec
-    Bootstrap.hs:100-113.
-    """
-
-    key: VKey
-    signature: bytes
-    chain_code: ChainCode
-    attributes: bytes
-
-
-def decode_bootstrap_witness(d: Decoder) -> BootstrapWitness:
-    """Haskell: ``DecCBOR BootstrapWitness`` (LC/Keys/Bootstrap.hs:109-113)."""
-    raise NotImplementedError("m7.1.4 ledger-core-types")
+#: CBOR of ``[0, [0, bytes(64) ...`` up to the key: a 3-element list, the address
+#: type 0, then the 2-element spending data ``[0, xpub]`` whose 64-byte string is the
+#: key followed by the chain code (Bootstrap.hs:172-182).
+_ADDR_ROOT_PREFIX = b"\x83\x00\x82\x00\x58\x40"
 
 
 def bootstrap_wit_key_hash(w: BootstrapWitness) -> KeyHash:
     """The Byron address root a bootstrap witness commits to.
 
-    Blake2b-224 of SHA3-256 over the fixed prefix ``83 00 82 00 58 40``, the key,
-    the chain code and the attributes.
+    Blake2b-224 of SHA3-256 over the fixed prefix ``83 00 82 00 58 40``, the 32-byte
+    key, the chain code and the attributes, all as raw bytes.
 
     Haskell: ``bootstrapWitKeyHash`` (LC/Keys/Bootstrap.hs:158-194).
     """
-    raise NotImplementedError("m7.1.4 ledger-core-types")
+    payload = _ADDR_ROOT_PREFIX + w.vkey.payload + w.chain_code + w.attributes
+    root = hashlib.blake2b(hashlib.sha3_256(payload).digest(), digest_size=28).digest()
+    return root
 
 
-def verify_bootstrap_wit(tx_body_hash: SafeHash, w: BootstrapWitness) -> bool:
+def verify_bootstrap_wit(tx_body_hash: bytes, w: BootstrapWitness) -> bool:
     """Check a bootstrap witness's Ed25519 signature of the tx body hash.
 
-    Haskell: ``verifyBootstrapWit`` (LC/Keys/Bootstrap.hs:207-216).
+    Haskell: ``verifyBootstrapWit txbodyHash witness = verifySignedDSIGN (bwKey
+    witness) txbodyHash (coerce $ bwSignature witness)`` (LC/Keys/Bootstrap.hs:207-216):
+    the signed message is the 32 hash bytes (``getSignableRepresentation`` of a
+    ``Hash``).
     """
-    raise NotImplementedError("m7.1.4 ledger-core-types")
+    return ed25519_verify(VerKeyDSIGN(w.vkey.payload), bytes(tx_body_hash), SigDSIGN(w.signature))
