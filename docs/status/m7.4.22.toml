@@ -1,0 +1,13 @@
+module = "m7.4.22"
+vnode = "VNODE-522"
+state = "merged"
+closes = ["CRYPTO-7", "LTX-MISS-1"]
+summary = "BBODY for Shelley, Alonzo and Conway and the shared LEDGERS rule (eras/{shelley,alonzo,conway}/rules/bbody.py, eras/shelley/rules/ledgers.py; Conway Rules/Bbody.hs, Alonzo Rules/Bbody.hs, Shelley Rules/Bbody.hs and Rules/Ledgers.hs, cardano-ledger 8af7a3a9) with the block-body hash and size checks and the total ex-units bound, and the ledger-level block API (eras/shelley/api/validation.py). CRYPTO-7 and LTX-MISS-1 are closed in the library and go live at C2; enables LTX-7 (with M7.4.21) and EVID-MISS-3."
+
+[[evidence]]
+label = "BBODY against the Haskell block differential (tests/conformance/differential/block/test_bbody_differential.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/block/test_bbody_differential.py"
+
+[[evidence]]
+label = "BBODY rule tests (packages/vibe-cardano/tests/ledger/eras/conway/test_bbody_rule.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_bbody_rule.py"

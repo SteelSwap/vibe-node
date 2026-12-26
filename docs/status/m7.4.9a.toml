@@ -1,0 +1,13 @@
+module = "m7.4.9a"
+vnode = "VNODE-487"
+state = "merged"
+closes = []
+summary = "UTXOS structure for Alonzo, Babbage and Conway (eras/{alonzo,babbage,conway}/rules/utxos.py; Rules/Utxos.hs of each era, cardano-ledger 8af7a3a9): conwayUtxosTransition with the isValid split, updateUTxOState (deposits, refunds, fees, treasury donation, the collateral return of Babbage), the stake-pointer and instant-stake updates. Script evaluation is M7.4.9b; this part enables LTX-5, LTX-12, PLU-1 and PLU-M1 for it. Library only: it goes live at the C2 cutover."
+
+[[evidence]]
+label = "UTXOS against the 11.2.4 ledger oracle (tests/conformance/test_utxos_matches_haskell.py, test_utxos_oracle.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_utxos_matches_haskell.py"
+
+[[evidence]]
+label = "Frozen UTXOS and instant-stake vectors (tests/conformance/vectors/ledger/utxos, utxos-stake)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/utxos"
