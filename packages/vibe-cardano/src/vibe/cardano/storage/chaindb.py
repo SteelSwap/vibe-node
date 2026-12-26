@@ -1509,69 +1509,122 @@ class ChainDB:
         point_from: Any,
         point_to: Any,
     ) -> list[bytes] | None:
-        """Get blocks in a range [point_from, point_to] for block-fetch.
+        """The blocks of the range ``[point_from, point_to]`` for block-fetch,
+        oldest first, or ``None`` (``MsgNoBlocks``) for an unknown range.
 
-        Walks backward from point_to through VolatileDB predecessor
-        links to build the path, then serves block CBOR bytes from
-        VolatileDB/ImmutableDB. The chain fragment is NOT used.
+        Haskell: ``ChainDB.stream`` with ``StreamFromInclusive`` and
+        ``StreamToInclusive`` (``newIterator``, ouroboros-consensus 88ae3dbc,
+        Storage/ChainDB/Impl/Iterator.hs:254-450), as the block-fetch server
+        opens it (``blockFetchServer'``, MiniProtocol/BlockFetch/Server.hs:87-146),
+        across both databases:
 
-        Haskell ref:
-            ChainDB.stream in Iterator.hs — creates an iterator that
-            walks backward from end through VolatileDB (computePath
-            in Paths.hs), then serves from both ImmutableDB and
-            VolatileDB. getAnyBlockComponent in Query.hs — searches
-            VolatileDB first, then ImmutableDB.
+        * an end at or below the ImmutableDB tip is streamed from the
+          ImmutableDB (``streamFromImmutableDB``, :276-337, :357-377), both
+          bounds checked by hash and slot (``MissingBlock`` otherwise);
+        * else the path is walked back from the end through the VolatileDB
+          (``computePath``, Paths.hs:148-212): complete if it reaches the
+          start (``CompletelyInVolatileDB``), unknown if the end is not there
+          (``NotInVolatileDB``, ``ForkTooOld``) or it reaches genesis
+          (``InvalidIteratorRange``); if it leaves the VolatileDB first
+          (``PartiallyInVolatileDB``) the start must be in the ImmutableDB and
+          the path must rest on its tip, or pass through it, which is then
+          the switchover (``streamFromBoth``, Iterator.hs:385-450).
+
+        Every ``UnknownRange`` is ``None``. A VolatileDB block garbage-collected
+        before it is read is read from the ImmutableDB (Iterator.hs:188-190);
+        one in neither is ``None`` too, where Haskell's iterator gives
+        ``IteratorBlockGCed`` and the server throws ``BlockGCed``.
+
+        M7.7.7e interim (before: the walk stopped at the first block the
+        VolatileDB did not have and served the rest, so a range starting in the
+        ImmutableDB lost its first blocks), deleted with the legacy server
+        (M7.7.12).
         """
-        from vibe.cardano.network.chainsync import ORIGIN, Point
+        from vibe.cardano.network.chainsync import Point
 
-        # Extract hashes from points
-        if point_to is ORIGIN or point_to == ORIGIN:
+        if not isinstance(point_from, Point) or not isinstance(point_to, Point):
+            # A bound at genesis: Haskell's server throws NoGenesisBlock.
             return None
-        if not isinstance(point_to, Point):
+        if point_from.slot > point_to.slot:
+            # validBounds (Iterator.hs:255-257): InvalidIteratorRange.
             return None
-        end_hash = point_to.hash
+        imm = self.immutable_db
+        tip_slot, tip_hash = imm.get_tip_slot(), imm.get_tip_hash()
+        if tip_slot is not None and tip_hash is not None and point_to.slot <= tip_slot:
+            return self._immutable_range(point_from, point_to)
 
-        if point_from is ORIGIN or point_from == ORIGIN:
-            start_hash = None  # Walk all the way back
-        elif isinstance(point_from, Point):
-            start_hash = point_from.hash
-        else:
-            start_hash = None
-
-        # Walk backward from end_hash through VolatileDB predecessor links
-        # to collect the path of block hashes from start to end.
-        # Haskell ref: computePath / computeReversePath in Paths.hs
-        path: list[bytes] = []
         info_of = self.volatile_db.get_block_info()
-        h = end_hash
-        while h is not None:
-            info = info_of(h)
-            if info is None:
-                # Block not in VolatileDB — might be in ImmutableDB.
-                # For now, stop the backward walk here. A full
-                # implementation would switch to ImmutableDB iteration.
+        info = info_of(point_to.hash)
+        if info is None or info.slot_no != point_to.slot:
+            return None  # NotInVolatileDB: ForkTooOld
+        path: list[BlockInfo] = []
+        rests_on: bytes | None = None
+        while True:
+            path.append(info)
+            if info.hash == point_from.hash and info.slot_no == point_from.slot:
+                break  # CompletelyInVolatileDB
+            prev = _prev_bytes(info)
+            if prev == _ZERO_HASH:
+                return None  # StoppedAtGenesis with an inclusive start
+            nxt = info_of(prev)
+            if nxt is None:
+                rests_on = prev  # PartiallyInVolatileDB
                 break
-            path.append(h)
-            if start_hash is not None and h == start_hash:
-                break  # Reached the start point
-            h = _prev_bytes(info)
-            # Safety: limit to 2*k to avoid infinite loops on corrupt data
-            if len(path) > self._k * 2:
-                break
-
-        if not path:
-            return None
-
-        # Reverse to get oldest-first order
+            info = nxt
         path.reverse()
 
-        # Fetch CBOR bytes for each block in the path
         blocks: list[bytes] = []
-        for block_hash in path:
-            cbor = await self.get_block(block_hash)
-            if cbor is not None:
-                blocks.append(cbor)
-        return blocks if blocks else None
+        if rests_on is not None:
+            if tip_slot is None or tip_hash is None:
+                return None  # streamFromBoth on an empty ImmutableDB: ForkTooOld
+            hashes = [i.hash for i in path]
+            if rests_on == tip_hash:
+                pass
+            elif tip_hash in hashes:
+                path = path[hashes.index(tip_hash) + 1 :]
+            else:
+                return None  # the path never fitted onto the tip: ForkTooOld
+            from_immutable = self._immutable_range(point_from, Point(slot=tip_slot, hash=tip_hash))
+            if from_immutable is None:
+                return None
+            blocks = from_immutable
+        for i in path:
+            cbor = await self.get_block(i.hash)
+            if cbor is None:
+                return None
+            blocks.append(cbor)
+        return blocks
+
+    def _immutable_range(self, point_from: Any, point_to: Any) -> list[bytes] | None:
+        """``ImmutableDB.stream (StreamFromInclusive point_from)
+        (StreamToInclusive point_to)``'s blocks, or ``None`` for
+        ``MissingBlock`` (a bound not stored at its slot).
+
+        Haskell: ``streamImpl`` (ouroboros-consensus 88ae3dbc,
+        Storage/ImmutableDB/Impl/Iterator.hs:119-279).
+
+        M7.7.7e interim, deleted with the legacy server (M7.7.12).
+        """
+        imm = self.immutable_db
+        if not imm.has_point(point_from.slot, point_from.hash):
+            return None
+        if not imm.has_point(point_to.slot, point_to.hash):
+            return None
+        first = point_from.hash[:32].ljust(32, b"\x00")
+        last = point_to.hash[:32].ljust(32, b"\x00")
+        blocks: list[bytes] = []
+        started = False
+        for entry in imm.entries_between(point_from.slot, point_to.slot):
+            started = started or entry.block_hash == first
+            if not started:
+                continue
+            raw = imm._read_block(entry.chunk_number, entry.offset, entry.size)
+            if raw is None:
+                return None
+            blocks.append(raw)
+            if entry.block_hash == last:
+                return blocks
+        return None
 
     # ------------------------------------------------------------------
     # Chain selection helpers (out-of-order safe)
