@@ -31,12 +31,14 @@ and a rollback to a point the client does not have is
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from vibe.cardano.network import blockfetch_protocol as bfp
 from vibe.cardano.network.anchored_fragment import AnchoredFragment, anchor_from_point
 from vibe.cardano.network.block import ORIGIN, Point
 from vibe.cardano.network.chainsync_protocol import (
@@ -48,7 +50,7 @@ from vibe.cardano.network.chainsync_protocol import (
     CsMsgRollForward,
 )
 from vibe.cardano.storage.chain_follower import ChainFollower
-from vibe.cardano.storage.chaindb import ChainDB
+from vibe.cardano.storage.chaindb import ChainDB, RangeBlockGone
 
 from .test_chain_follower_net_m1 import Chain, Peer, T, _add, _forward_raw, _new_db
 
@@ -412,3 +414,114 @@ async def test_block_fetch_unknown_ranges_are_no_blocks(chain: Chain) -> None:
     chain.make("11'", "10")
     await _add(chain, "11'", "10")
     assert await db.get_blocks(chain.point("11'"), chain.point("12")) is None
+
+
+async def test_block_fetch_reads_the_immutable_db_one_block_at_a_time(chain: Chain) -> None:
+    """``ChainDB.stream`` checks the range, then reads one block per
+    ``iteratorNext`` (Storage/ChainDB/Impl/Iterator.hs:357-377, 518-600): a
+    request for the whole ImmutableDB never holds it in memory.
+    """
+    await _linear(chain, 1, 12)
+    db = chain.db
+    imm = db.immutable_db
+    reads: list[int] = []
+    read_block = imm._read_block
+
+    def counting(chunk: int, offset: int, size: int) -> bytes | None:
+        reads.append(offset)
+        return read_block(chunk, offset, size)
+
+    imm._read_block = counting  # type: ignore[method-assign]
+    stream = await db.stream_blocks(chain.point("1"), chain.point(_imm_tip_name(chain)))
+    assert stream is not None
+    assert reads == []  # the range was checked, no block read yet
+    first = await stream.__anext__()
+    assert first == chain.blocks["1"].raw
+    assert len(reads) == 1
+    rest = [b async for b in stream]
+    assert [first, *rest] == _raws(
+        chain, [str(i) for i in range(1, int(_imm_tip_name(chain)) + 1)]
+    )
+
+
+async def test_block_fetch_unknown_range_is_found_before_any_read(chain: Chain) -> None:
+    """``Left UnknownRange`` comes before ``MsgStartBatch``
+    (MiniProtocol/BlockFetch/Server.hs:120-131).
+    """
+    await _linear(chain, 1, 12)
+    b3 = chain.blocks["3"]
+    ghost = Point(slot=b3.slot, hash=b"\x05" * 32)
+    assert await chain.db.stream_blocks(ghost, chain.point("10")) is None
+    assert await chain.db.stream_blocks(ghost, chain.point("4")) is None
+
+
+class _Feed:
+    def __init__(self, *chunks: bytes) -> None:
+        self.queue: asyncio.Queue[bytes] = asyncio.Queue()
+        self.sent: list[bytes] = []
+        for c in chunks:
+            self.queue.put_nowait(c)
+
+    async def send(self, data: bytes) -> None:
+        self.sent.append(data)
+
+    async def recv(self) -> bytes:
+        return await self.queue.get()
+
+
+class _StreamingProvider(bfp.BlockProvider):
+    """Records how many messages the server had sent when each block was asked for."""
+
+    def __init__(self, feed: _Feed, blocks: list[bytes], gone_after: int | None = None) -> None:
+        self.feed = feed
+        self.blocks = blocks
+        self.gone_after = gone_after
+        self.sent_when_asked: list[int] = []
+
+    async def get_blocks(self, a, b):  # pragma: no cover - the server streams
+        raise AssertionError("the server must stream")
+
+    async def stream_blocks(self, a, b):
+        async def gen():
+            for i, blk in enumerate(self.blocks):
+                self.sent_when_asked.append(len(self.feed.sent))
+                if self.gone_after is not None and i == self.gone_after:
+                    raise RangeBlockGone(b"\x00" * 32)
+                yield blk
+
+        return gen()
+
+
+def _request(chain: Chain, a: str, b: str) -> bytes:
+    codec = bfp.BlockFetchCodec()
+    return codec.encode(bfp.BfMsgRequestRange(point_from=chain.point(a), point_to=chain.point(b)))
+
+
+async def test_block_fetch_server_sends_each_block_before_reading_the_next(chain: Chain) -> None:
+    """``sendBlocks`` sends ``MsgBlock`` for each ``iteratorNext`` before the
+    next one (MiniProtocol/BlockFetch/Server.hs:133-146).
+    """
+    await _linear(chain, 1, 4)
+    codec = bfp.BlockFetchCodec()
+    feed = _Feed(_request(chain, "1", "3"), codec.encode(bfp.BfMsgClientDone()))
+    raws = _raws(chain, ["1", "2", "3"])
+    provider = _StreamingProvider(feed, raws)
+    await asyncio.wait_for(bfp.run_block_fetch_server(feed, provider), 5)
+    # StartBatch went out before block 1 was read, block 1 before block 2 ...
+    assert provider.sent_when_asked == [1, 2, 3]
+    assert len(feed.sent) == 1 + 3 + 1  # StartBatch, 3 x Block, BatchDone
+
+
+async def test_block_fetch_server_ends_the_connection_on_a_block_gone_mid_batch(
+    chain: Chain,
+) -> None:
+    """``IteratorBlockGCed`` after ``MsgStartBatch``: Haskell's server throws
+    ``BlockGCed`` (MiniProtocol/BlockFetch/Server.hs:144-146); no
+    ``MsgBatchDone`` and no ``MsgNoBlocks`` follow.
+    """
+    await _linear(chain, 1, 4)
+    feed = _Feed(_request(chain, "1", "3"))
+    provider = _StreamingProvider(feed, _raws(chain, ["1", "2", "3"]), gone_after=1)
+    with pytest.raises(RangeBlockGone):
+        await asyncio.wait_for(bfp.run_block_fetch_server(feed, provider), 5)
+    assert len(feed.sent) == 2  # StartBatch, Block 1
