@@ -46,7 +46,7 @@ graph LR
     END -- "power loss, kill -9, disk corruption" --> N["No clean"]
 ```
 
-The full check is switched on now. The VolatileDB the node runs is the Haskell-format store: on every start it reads all of its files, and it cuts a file off at a block that was only half written when the power went or that it cannot decode. The extra per-block integrity check the Haskell node adds after an unclean stop (its `ValidateAll` policy) needs the header signature checks, which are not ported yet, so for now the node logs the policy and opens the VolatileDB without it. The ImmutableDB check comes with the new ImmutableDB, which is being ported from Haskell.
+The full check is switched on now. The VolatileDB the node runs is the Haskell-format store: on every start it reads all of its files, and it cuts a file off at a block that was only half written when the power went or that it cannot decode. After an unclean stop it also checks every recent block's signature and body hash, as the Haskell node does (its `ValidateAll` policy), and cuts the file at the first damaged block, so a block a power cut or a flipped bit spoiled is never selected or served; the blocks after it are fetched again from peers. The check takes well under a millisecond per block. The ImmutableDB check comes with the new ImmutableDB, which is being ported from Haskell.
 
 ## Upgrading a Database From an Older vibe-node
 

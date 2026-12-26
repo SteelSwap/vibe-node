@@ -21,7 +21,6 @@ from vibe.cardano.storage.fs.io import io_has_fs
 from vibe.cardano.storage.immutable_db.api import BlockComponent
 from vibe.cardano.storage.volatile_db.cardano_codec import (
     CardanoNestedCtxt,
-    cardano_check_integrity,
 )
 from vibe.cardano.storage.volatile_db.parser import parse_block_file
 from vibe.cardano.storage.volatile_db.types import BlockValidationPolicy
@@ -166,25 +165,6 @@ def test_validate_all_accepts_the_file(tmp_path: Path) -> None:
     assert seen == [b.hash for b in EXPECTED]
     assert len(db._env.state.rev_map) == 774
     assert sha256(path) == FIXTURE_SHA256
-    db.close_db()
-
-
-def test_cardano_integrity_fails_closed(tmp_path: Path) -> None:
-    """Until consensus M7.3.8 lands ``verify_block_integrity``, ValidateAll on
-    Cardano blocks stops instead of passing blocks it cannot check, and leaves
-    the file alone.
-    """
-    path = copy_fixture(tmp_path)
-    with pytest.raises(NotImplementedError, match="verify_block_integrity"):
-        open_dir(
-            tmp_path,
-            check_integrity=cardano_check_integrity(129_600),
-            policy=BlockValidationPolicy.VALIDATE_ALL,
-        )
-    assert sha256(path) == FIXTURE_SHA256
-    db = open_dir(tmp_path, check_integrity=cardano_check_integrity(129_600))
-    with pytest.raises(NotImplementedError):
-        db.get_block_component(BlockComponent.GET_VERIFIED_BLOCK, EXPECTED[0].hash)
     db.close_db()
 
 

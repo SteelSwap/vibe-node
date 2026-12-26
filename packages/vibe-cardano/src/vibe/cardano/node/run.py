@@ -36,7 +36,6 @@ row); ``_legacy_open_chain_db_and_ledger`` is the seam other modules replace.
 from __future__ import annotations
 
 import asyncio
-import enum
 import logging
 import signal
 import threading
@@ -54,6 +53,7 @@ from vibe.cardano.consensus.slot_arithmetic import (
 )
 from vibe.cardano.storage.fs.api import MountPoint
 from vibe.cardano.storage.immutable_db.types import ValidationPolicy
+from vibe.cardano.storage.volatile_db.types import BlockValidationPolicy
 from vibe.core.resource_registry import ResourceRegistry, with_registry
 from vibe.core.rwlock import RWLock
 
@@ -91,18 +91,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # ChainDB arguments: the validation policies an unclean shutdown switches on
 # ---------------------------------------------------------------------------
-
-
-class BlockValidationPolicy(enum.Enum):
-    """Whether the VolatileDB checks every block it parses when it opens.
-
-    Haskell: ``Ouroboros.Consensus.Storage.VolatileDB.Impl.Types.BlockValidationPolicy``
-    (.../Storage/VolatileDB/Impl/Types.hs:63-66). Moves to the VolatileDB
-    port's types module.
-    """
-
-    NO_VALIDATION = "NoValidation"
-    VALIDATE_ALL = "ValidateAll"
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,7 +139,7 @@ def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbA
       ``initial_chain_selection``) and the Mithril import and legacy chunk
       layout branches: the ImmutableDB cutover (M7.2.7), then the ChainDB
       cutover (M7.6.9) with ``ChainDB.open_db``. The VolatileDB is already
-      the Haskell-format port (M7.2.6), opened with ``NoValidation``;
+      the Haskell-format port (M7.2.6), opened with its policy;
     * the Praos nonce cache and the Mithril nonce bootstrap and volatile
       replay: the ChainDB/LedgerDB system (M7.3.14 the nonce bootstrap,
       M7.6.9 the rest). The env-gated legacy nonce oracle branch is gone
@@ -161,19 +149,20 @@ def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbA
       LedgerDB and ledger systems (M7.6.x, M7.3.16);
     * ``NodeKernel`` construction: M7.8.18.
 
-    ``chain_db_args`` carries the validation policies. They are only logged
-    here: the legacy ImmutableDB does not validate on open, and the VolatileDB
-    opens with ``NoValidation`` until ``ValidateAll`` can run, which needs
-    ``verify_block_integrity`` (M7.3.8; the Cardano integrity check fails
-    closed until then, so honouring ``ValidateAll`` after an unclean stop
-    would stop the node at boot).
+    ``chain_db_args`` carries the validation policies. The VolatileDB opens
+    with ``vol_validation_policy``: after an unclean stop that is
+    ``ValidateAll``, so every volatile block's KES signature and body hash are
+    checked and a file is truncated at the first block that fails, as Haskell's
+    ``openChainDB`` does with ``nodeCheckIntegrity`` (Node.hs:869-879; m7.2.6b).
+    The ImmutableDB policy is only logged: the legacy ImmutableDB does not
+    validate on open until M7.2.7 switches the node to the Haskell-format one.
     """
     logger.info(
         "ChainDB arguments: ImmutableDB %s, VolatileDB %s",
         chain_db_args.imm_validation_policy.value,
         chain_db_args.vol_validation_policy.value,
     )
-    components = asyncio.run(_legacy_async_init(config))
+    components = asyncio.run(_legacy_async_init(config, chain_db_args))
     _legacy_replay_cred_stakes(
         config, components["chain_db"], components["node_kernel"], components["ledger_db"]
     )
@@ -181,12 +170,21 @@ def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbA
     return components
 
 
-def _open_volatile_db(volatile_dir: Path, slots_per_kes_period: int) -> Any:
-    """Open the VolatileDB in ``volatile_dir`` with Haskell's default arguments.
+def _open_volatile_db(
+    volatile_dir: Path,
+    slots_per_kes_period: int,
+    validation_policy: BlockValidationPolicy = BlockValidationPolicy.NO_VALIDATION,
+) -> Any:
+    """Open the VolatileDB in ``volatile_dir`` with Haskell's default arguments
+    and ``validation_policy``.
 
-    1000 blocks per file and ``NoValidation`` (``defaultArgs``,
-    VolatileDB/Impl.hs:179-189). Names without a file id, such as the
-    pre-cutover ``<hash>.block`` files, are ignored and traced
+    1000 blocks per file (``defaultArgs``, VolatileDB/Impl.hs:179-189), the
+    Cardano ``nodeCheckIntegrity`` as ``volCheckIntegrity`` (Node.hs:869-879),
+    and the policy the run shell chose: ``NoValidation`` by default,
+    ``ValidateAll`` after an unclean stop (``maybeValidateAll``,
+    Node.hs:516-522), when ``parseBlockFile`` checks every block and truncates
+    its file at the first that fails (Parser.hs:98-107). Names without a file
+    id, such as the pre-cutover ``<hash>.block`` files, are ignored and traced
     (State.hs:303-343 ``mkOpenState``, ``InvalidFileNames``); a torn last
     block is truncated (Parser.hs ``parseBlockFile``) and traced.
 
@@ -217,14 +215,31 @@ def _open_volatile_db(volatile_dir: Path, slots_per_kes_period: int) -> Any:
                 "VolatileDB: truncated %s at offset %d (%s)", ev.path, ev.offset, ev.error
             )
 
-    return open_db(
+    integrity = cardano_check_integrity(slots_per_kes_period)
+    checked = 0
+
+    def check_integrity(blk: Any) -> bool:
+        nonlocal checked
+        checked += 1
+        return integrity(blk)
+
+    started = time.monotonic()
+    db = open_db(
         VolatileDbArgs(
-            check_integrity=cardano_check_integrity(slots_per_kes_period),
+            check_integrity=check_integrity,
             codec=CardanoVolatileCodec(),
             has_fs=io_has_fs(MountPoint(str(volatile_dir))),
             tracer=trace,
+            validation_policy=validation_policy,
         )
     )
+    if validation_policy is BlockValidationPolicy.VALIDATE_ALL:
+        logger.info(
+            "VolatileDB: ValidateAll checked %d blocks in %.2f s",
+            checked,
+            time.monotonic() - started,
+        )
+    return db
 
 
 async def _immutable_tip_header(immutable_db: Any) -> Any:
@@ -432,9 +447,11 @@ async def _reconcile_praos_cache(
         )
 
 
-async def _legacy_async_init(config: NodeConfig) -> dict:
+async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs) -> dict:
     """Async initialisation: storage, Mithril import, ledger restore.
 
+    ``chain_db_args`` carries the validation policies; the VolatileDB opens
+    with ``vol_validation_policy`` (see :func:`_legacy_open_chain_db_and_ledger`).
     Returns a dict of initialised components for the threading phase.
     """
     import os
@@ -466,7 +483,9 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         base_dir=db_path / "immutable",
         epoch_size=config.epoch_length,
     )
-    volatile_db = _open_volatile_db(db_path / "volatile", config.slots_per_kes_period)
+    volatile_db = _open_volatile_db(
+        db_path / "volatile", config.slots_per_kes_period, chain_db_args.vol_validation_policy
+    )
     ledger_db = LedgerDB(
         k=config.security_param,
         snapshot_dir=db_path / "ledger-snapshots",

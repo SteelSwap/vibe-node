@@ -36,15 +36,18 @@ __all__ = [
 
 
 def cardano_check_integrity(slots_per_kes_period: int) -> Callable[[CardanoDiskBlock], bool]:
-    """The Cardano ``volCheckIntegrity``: ``nodeCheckIntegrity``, which for a
-    Shelley-based block is ``verifyBlockIntegrity`` (the header's KES
-    signature and the body hash).
+    """The Cardano ``volCheckIntegrity`` (and ``immCheckIntegrity``):
+    ``nodeCheckIntegrity (configStorage cfg)``, which ``openChainDB`` gives
+    both block stores (Node.hs:869-879).
 
-    Fails closed until consensus M7.3.8 implements
-    :func:`vibe.cardano.consensus.shelley.integrity.verify_block_integrity`:
-    the predicate raises ``NotImplementedError`` instead of passing a block
-    it cannot check, so opening with ``ValidateAll`` or reading
-    ``GET_VERIFIED_BLOCK`` stops with that error.
+    For a Shelley-based block it is ``verifyBlockIntegrity`` (the header's KES
+    signature, then the body hash): see
+    :func:`vibe.cardano.consensus.hardfork.combinator.init_storage.node_check_integrity`,
+    which also says where it raises (Byron until m7.4.27, Dijkstra, a body
+    Haskell cannot build) and why a block the era decoder rejects answers
+    ``False``. ``parseBlockFile`` runs it on every block under ``ValidateAll``
+    (Parser.hs:98-107), ``GET_VERIFIED_BLOCK`` on the block it reads
+    (Impl.hs:308-314).
 
     Haskell: ``nodeCheckIntegrity`` of the HFC block, which dispatches to
     the era
@@ -52,14 +55,17 @@ def cardano_check_integrity(slots_per_kes_period: int) -> Callable[[CardanoDiskB
     for a Shelley-based era ``verifyBlockIntegrity
     (shelleyStorageConfigSlotsPerKESPeriod cfg)``
     (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Node/Common.hs:113-114,
-    .../Shelley/Ledger/Integrity.hs:14-22).
+    .../Shelley/Ledger/Integrity.hs:15-22).
     """
+    from vibe.cardano.consensus.hardfork.combinator.init_storage import (
+        CardanoStorageConfig,
+        node_check_integrity,
+    )
+
+    cfg = CardanoStorageConfig(slots_per_kes_period)
 
     def check(blk: CardanoDiskBlock) -> bool:
-        raise NotImplementedError(
-            "ValidateAll needs verify_block_integrity (consensus M7.3.8, "
-            f"slots_per_kes_period={slots_per_kes_period}) for block {blk.header.hash.hex()}"
-        )
+        return node_check_integrity(cfg, blk)
 
     return check
 

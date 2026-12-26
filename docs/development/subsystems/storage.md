@@ -63,6 +63,19 @@ See **[Data Architecture](../data-architecture.md)** for the design and its rati
 - **Contract conformance** (`tests/conformance/storage/test_storage_runtime_contracts.py`, `golden` marker): reads the Haskell record and constructor definitions from the vendored 11.2.4 sources (and from a frozen fs-api 0.4.0.0 excerpt, since fs-api is not vendored) and checks that every contract field, constructor and constant matches, in order, and that the fakes implement exactly the record.
 - **Behaviour** is verified by the implementing modules against Haskell-written databases (ImmutableDB chunk/primary/secondary files, VolatileDB files, the `lock`, `protocolMagicId` and `clean` markers).
 - **Byron chunks** (m7.2.13b, `packages/vibe-cardano/tests/storage/immutable_db/test_byron_chunks.py`, `volatile_db/test_byron_blocks.py`): preprod chunks `00000`-`00003` as cardano-node 11.2.4 wrote them (46 Byron blocks, the genesis EBB included; `tests/fixtures/haskell-db/preprod/`) parse to Haskell's secondary entries, and 3,598 corrupted copies (every byte of three blocks bumped by one, sampled bytes of the rest, every block cut in its middle) are replayed against `db-analyser --db-validation validate-all-blocks --verbose` 11.2.4: `ValidateAllChunks` gives db-analyser's trace, tip and files byte for byte, and the VolatileDB parser stops at the block where Haskell's decoder failed. The capture script (`capture_byron_db_analyser.py`) records the vectors from the pinned oracle image. The epoch size comes from the Byron genesis, registered once by `run_node` (`packages/vibe-cardano/tests/node/test_byron_codec_boot.py`).
+- **Block integrity after an unclean stop** (m7.2.6b, `packages/vibe-cardano/tests/storage/volatile_db/test_integrity.py`, `test_crash_cut.py`, `packages/vibe-cardano/tests/node/test_volatile_validate_all.py`, `packages/vibe-cardano/tests/storage/immutable_db/test_validation_corpus.py`): the Cardano `nodeCheckIntegrity` (`consensus/hardfork/combinator/init_storage.py`, the era dispatch of `HardFork/Combinator/Node/InitStorage.hs:32-41` over Shelley's `verifyBlockIntegrity`) is true on all 774 blocks of the Haskell-written `blocks-6.dat` and on all 892 blocks of the preview ImmutableDB fixture, and false on a flipped KES-signature byte and a swapped body, so `ValidateAll` keeps the Haskell file byte for byte and cuts a damaged one at the damaged block (`Truncate (BlockCorruptedErr hash)`, Parser.hs:98-107). Bodies the 11.2.4 decoder rejects (the frozen `block_body.oracle.jsonl` verdicts) answer `False`, the ones it throws on raise. The run shell opens the VolatileDB with the policy `maybeValidateAll` chose. The ImmutableDB corpus gave Haskell's tip and files on all 10,731 cases with the real check as with the oracle check; the suite keeps the cases the check decides. Live against 11.2.4: the `block_integrity` oracle op agrees with the storage check on every request (`tests/conformance/consensus/test_block_integrity_oracle.py`); the VolatileDB corruption differential with the new flipped-signature and swapped-body cases needs the Linux oracle host.
+
+```mermaid
+flowchart LR
+    M{"clean marker?"} -- "missing" --> E["ChainDbArgs.ensure_validate_all<br/>(Args.hs:162-175)"]
+    M -- "present" --> N["NoValidation"]
+    E --> O["_open_volatile_db(VALIDATE_ALL)<br/>(Node.hs:869-879)"]
+    N --> O2["_open_volatile_db(NO_VALIDATION)"]
+    O --> P["parse_block_file<br/>(Parser.hs:68-107)"]
+    P --> C["node_check_integrity<br/>(InitStorage.hs:32-41)"]
+    C -- "True" --> K["keep the block"]
+    C -- "False" --> T["Truncate (BlockCorruptedErr hash)<br/>file cut at the block"]
+```
 
 ## Phase Assignment
 **Implementation Phase:** 3
