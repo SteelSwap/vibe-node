@@ -27,13 +27,14 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable
-from typing import Generic, Protocol, TypeVar
+from typing import Any, Generic, Protocol, TypeVar, runtime_checkable
 
 __haskell_api__ = "Ouroboros.Network.TxSubmission.Mempool.Reader"
 
 __all__ = [
     "MempoolSnapshot",
     "TxSubmissionMempoolReader",
+    "TxSubmissionMempoolReaderSTM",
     "TxSubmissionMempoolWriter",
     "map_mempool_snapshot",
     "map_tx_submission_mempool_reader",
@@ -90,6 +91,34 @@ class TxSubmissionMempoolReader(Protocol[TxId, Tx, Idx]):
         ...
 
 
+@runtime_checkable
+class TxSubmissionMempoolReaderSTM(TxSubmissionMempoolReader[TxId, Tx, Idx], Protocol):
+    """A reader that also gives ``mempoolGetSnapshot`` as an STM action (vibe-only, m7.7.11a).
+
+    Haskell's field ``mempoolGetSnapshot :: STM m (MempoolSnapshot txid tx
+    idx)`` (Reader.hs:19-22) is one STM action that callers compose: the
+    outbound side runs it inside ``timeoutWithControlMessage``'s
+    transaction, so its blocking ``MsgRequestTxIds`` waits for the mempool
+    and for ``Terminate`` at once (Outbound.hs:164-169). The record above
+    gives the field as a coroutine (``atomically mempoolGetSnapshot``) and
+    keeps exactly Haskell's two members, so this sub-Protocol adds the
+    action itself. Readers the outbound is given implement it
+    (``vibe.cardano.mempool.tx_submission.MempoolReader``, the mapped reader
+    below, ``null_mempool.EmptyMempoolReader``,
+    ``simple_mempool.SimpleMempoolReader``). ``tx`` is a
+    ``vibe.core.stm.Transaction``, typed ``Any`` so this contract imports
+    only the standard library.
+    """
+
+    def mempool_get_snapshot_stm(self, tx: Any) -> MempoolSnapshot[TxId, Tx, Idx]:
+        """The ``mempoolGetSnapshot`` STM action, run inside the caller's transaction ``tx``.
+
+        It may ``retry`` (the node's mempool waits while a writer holds the
+        state) and never writes.
+        """
+        ...
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class _MappedMempoolSnapshot(Generic[TxId, Tx, Tx2, Idx]):
     """``snap { mempoolLookupTx = fmap f . mempoolLookupTx snap }``."""
@@ -128,6 +157,13 @@ class _MappedMempoolReader(Generic[TxId, Tx, Tx2, Idx]):
 
     async def mempool_get_snapshot(self) -> MempoolSnapshot[TxId, Tx2, Idx]:
         return map_mempool_snapshot(self.f, await self.rdr.mempool_get_snapshot())
+
+    def mempool_get_snapshot_stm(self, tx: Any) -> MempoolSnapshot[TxId, Tx2, Idx]:
+        """``mapMempoolSnapshot f <$> mempoolGetSnapshot rdr`` inside ``tx``.
+
+        Needs a :class:`TxSubmissionMempoolReaderSTM` underneath.
+        """
+        return map_mempool_snapshot(self.f, self.rdr.mempool_get_snapshot_stm(tx))  # type: ignore[attr-defined]
 
     @property
     def mempool_zero_idx(self) -> Idx:

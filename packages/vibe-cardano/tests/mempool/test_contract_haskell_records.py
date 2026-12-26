@@ -356,7 +356,7 @@ TYPE_LEVEL = {
     "castForgeStateUpdateInfo",
     # re-exports owned elsewhere
     "SizeInBytes",  # ouroboros-network SizeInBytes (m7.7.0): an int
-    "TraceForgeEvent",  # Node.Tracers; its constructors live in forge.api (m7.8.15)
+    "TraceForgeEvent",  # Node.Tracers; its constructors live in forge.trace (m7.8.15a)
 }
 
 # Haskell constructor names re-used as the Python sum type's name.

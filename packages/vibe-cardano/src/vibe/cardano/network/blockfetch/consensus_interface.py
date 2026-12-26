@@ -5,14 +5,18 @@ loop (m7.7.10) and clients (m7.7.9) read candidate chains, the current chain
 and the fetch mode through this interface, and hand fetched blocks back
 through ``mk_add_fetched_block``. Consensus builds it in
 ``Ouroboros.Consensus.MiniProtocol.BlockFetch.ClientInterface.mkBlockFetchConsensusInterface``
-(m7.7.12 wires it). ``WithFingerprint`` and ``ChainSelStarvation`` are also
+(the decision loop that reads it is m7.7.12a; the node's binding is m7.7.12). ``WithFingerprint`` and ``ChainSelStarvation`` are also
 the ChainDB contract's types (``getIsInvalidBlock``, ``getChainSelStarvation``).
 
 Haskell: ``Ouroboros.Network.BlockFetch.ConsensusInterface``
 (vendor/ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/BlockFetch/ConsensusInterface.hs).
 
-STM reads (``STM m x``) are synchronous methods returning a consistent
-snapshot; monadic actions (``m ()``) are coroutines.
+STM reads (``STM m x``) are synchronous methods that take the running
+``vibe.core.stm.Transaction`` as ``tx`` and read inside it, so the block-fetch
+decision loop composes them into its one blocking transaction
+(``readStateVariables``) and wakes when a ``TVar`` they read changes. The
+parameter is typed ``Any``: a contract imports only the standard library and
+other contracts. Monadic actions (``m ()``) are coroutines.
 
 Three cardano-diffusion api pieces that the fetch mode reads are here too
 (m7.7.10): :class:`LedgerStateJudgement`, :func:`requires_bootstrap_peers` and
@@ -28,7 +32,7 @@ import dataclasses
 import enum
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
-from typing import Generic, NewType, Protocol, TypeVar
+from typing import Any, Generic, NewType, Protocol, TypeVar
 
 from vibe.cardano.network.anchored_fragment import AnchoredFragment
 from vibe.cardano.network.block import MaxSlotNo, PointOrOrigin
@@ -264,23 +268,25 @@ class BlockFetchConsensusInterface(Protocol[Peer, Header, Block, MatchedBlock]):
     (ConsensusInterface.hs:61-146).
     """
 
-    def read_candidate_chains(self) -> Mapping[Peer, AnchoredFragment[Header]]:
+    def read_candidate_chains(self, tx: Any) -> Mapping[Peer, AnchoredFragment[Header]]:
         """``readCandidateChains``: each peer's validated candidate K-suffix."""
         ...
 
-    def read_current_chain(self) -> AnchoredFragment[Header]:
+    def read_current_chain(self, tx: Any) -> AnchoredFragment[Header]:
         """``readCurrentChain``: the K-suffix of our current chain."""
         ...
 
-    def read_fetch_mode(self) -> FetchMode:
+    def read_fetch_mode(self, tx: Any) -> FetchMode:
         """``readFetchMode``: deadline near the wall-clock tip, else bulk sync."""
         ...
 
-    def read_fetched_blocks(self) -> Callable[[PointOrOrigin], bool]:
+    def read_fetched_blocks(self, tx: Any) -> Callable[[PointOrOrigin], bool]:
         """``readFetchedBlocks``: has this block (within the last K) been fetched?"""
         ...
 
-    def mk_add_fetched_block(self) -> Callable[[PointOrOrigin, MatchedBlock], Awaitable[None]]:
+    def mk_add_fetched_block(
+        self, tx: Any
+    ) -> Callable[[PointOrOrigin, MatchedBlock], Awaitable[None]]:
         """``mkAddFetchedBlock``: allocate the per-client ``addFetchedBlock``.
 
         Once ``addFetchedBlock`` completes, ``read_fetched_blocks`` must
@@ -288,11 +294,11 @@ class BlockFetchConsensusInterface(Protocol[Peer, Header, Block, MatchedBlock]):
         """
         ...
 
-    def read_fetched_max_slot_no(self) -> MaxSlotNo:
+    def read_fetched_max_slot_no(self, tx: Any) -> MaxSlotNo:
         """``readFetchedMaxSlotNo``: the highest stored or downloaded slot."""
         ...
 
-    def read_chain_comparison(self) -> WithFingerprint[ChainComparison[Header]]:
+    def read_chain_comparison(self, tx: Any) -> WithFingerprint[ChainComparison[Header]]:
         """``readChainComparison``."""
         ...
 
@@ -311,7 +317,7 @@ class BlockFetchConsensusInterface(Protocol[Peer, Header, Block, MatchedBlock]):
         """``headerForgeUTCTime``: when the header's block was forged (UTC)."""
         ...
 
-    def read_chain_sel_starvation(self) -> ChainSelStarvation:
+    def read_chain_sel_starvation(self, tx: Any) -> ChainSelStarvation:
         """``readChainSelStarvation``."""
         ...
 

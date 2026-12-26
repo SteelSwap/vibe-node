@@ -1273,9 +1273,29 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** this is reachable from a node path, so it is a **defect**. Measured in the M7.3 devnet run `20261223t213008-5da2` (2026-12-23): the two Haskell nodes logged 20 `ChainSync.Client.Exception InvalidIntersection (Point Origin)` (10 each) against vibe-node's server, and each one tears down the connection. The Haskell nodes adopted 33 of vibe-node's blocks in that run, against 51 in run `20261223t211054-42ef`, which had none of these exceptions. Forged blocks stop propagating to Haskell, so the nodes can disagree on the tip. It does not change which blocks vibe-node accepts.
 
-**Status:** interim repair in M7.7.7 (VNODE-484, LIVE-6); devnet verification pending. `ChainFollower.find_intersect` now does what Haskell's `forward` does (`ChainDB/Impl/Follower.hs:444-489`, `findM checkIfPointOnChain`). It answers with the first offered point that is on vibe-node's chain, where a point matches on both slot and hash, or with Origin when the client offered it. Otherwise it returns `MsgIntersectNotFound` and leaves the follower where it was. The interim follower sees only the in-memory fragment, so a point older than the fragment is still not found; Haskell would find it in the ImmutableDB. The `FollowerState` port (M7.6.5) and the new servers (rest of M7.7.7) close that. The same branch cancels each inbound connection's waiter on the shutdown event, which used to leak one task per reconnect. M7.7.7b (VNODE-703) adds the new server, `chainsync_server.chain_sync_server_for_follower` over the ChainDB follower (`ChainDB/Impl/Follower.hs`), which looks in the ImmutableDB too. Its replies agree byte for byte with Haskell's own server (`immdb-server`) for the unknown, wrong-hash, first-of-several, Origin, mid-chain and tip intersections (`tests/conformance/network/test_chainsync_server_vectors.py`). The live node moves to it at the C2 cutover (M7.6.9, M7.7.12); devnet verification is pending.
+**Status:** interim repair in M7.7.7 (VNODE-484, LIVE-6); devnet verification pending. `ChainFollower.find_intersect` now does what Haskell's `forward` does (`ChainDB/Impl/Follower.hs:444-489`, `findM checkIfPointOnChain`). It answers with the first offered point that is on vibe-node's chain, where a point matches on both slot and hash, or with Origin when the client offered it. Otherwise it returns `MsgIntersectNotFound` and leaves the follower where it was. The interim follower sees only the in-memory fragment, so a point older than the fragment is still not found; Haskell would find it in the ImmutableDB. The `FollowerState` port (M7.6.5) and the new servers (rest of M7.7.7) close that. The same branch cancels each inbound connection's waiter on the shutdown event, which used to leak one task per reconnect. M7.7.7b (VNODE-703) adds the new server, `chainsync_server.chain_sync_server_for_follower` over the ChainDB follower (`ChainDB/Impl/Follower.hs`), which looks in the ImmutableDB too. Its replies agree byte for byte with Haskell's own server (`immdb-server`) for the unknown, wrong-hash, first-of-several, Origin, mid-chain and tip intersections (`tests/conformance/network/test_chainsync_server_vectors.py`). The live node moves to it at the C2 cutover (M7.6.9, M7.7.12); devnet verification is pending. The "unconditional rollbacks; skipped headers" clause of NET-9 is repaired on the live server by M7.7.7d: see "the live (legacy) chain-sync server skipped a header or went silent in `StMustReply` after a fork switch" below.
 
 **Discovered during:** fidelity review (NET-9); measured in the M7.3.6 devnet re-run (2026-12-23).
+
+---
+
+## Networking — the live (legacy) chain-sync server skipped a header or went silent in `StMustReply` after a fork switch (NET-M1, interim M7.7.7d)
+
+**Spec reference:** Haskell (ouroboros-consensus 88ae3dbc): `chainSyncServerForFollower` (`Ouroboros/Consensus/MiniProtocol/ChainSync/Server.hs:99-166`); `instructionSTM` and `switchFork` (`Storage/ChainDB/Impl/Follower.hs:418-442, 540-564`); `getBlockComponentFromHeader` (`Follower.hs:313-345`) and `getAnyKnownBlockComponent`/`getAnyBlockComponent` (`Storage/ChainDB/Impl/Query.hs:558-626`); `switchTo` (`Storage/ChainDB/Impl/ChainSel.hs:908-957`). `pointOnFragment` (ouroboros-network f4bf3dd0, `ouroboros-network/api/lib/Ouroboros/Network/AnchoredFragment.hs:428-432`).
+
+**Era:** all
+
+**Spec says:** the server answers each `MsgRequestNext` with `MsgRollForward` or `MsgRollBackward`, at once or after `MsgAwaitReply`.
+
+**Haskell does:** `handleRequestNext` sends exactly one update per request: `followerInstruction` gives `Just update` (sent at once) or `Nothing` (`MsgAwaitReply`, then `followerInstructionBlocking` and exactly one update); `sendNext` is total over `AddBlock` and `RollBack`. The header is the stored one: from the in-memory chain, or read from the VolatileDB and then the ImmutableDB, and a block in neither is `ChainDbMissingBlock`, thrown. On a fork switch `switchTo` writes `cdbChain` and calls `fhSwitchFork` on every follower in one STM transaction, and `switchFork` sends back only a follower whose point (or pending `RollBackTo` target) is on the orphaned suffix, the anchor excluded. An exception in the server ends it, and the mux tears the connection down.
+
+**Delta:** before M7.7.7d the live server (`chainsync_protocol.run_chain_sync_server` over `storage/chain_follower.ChainFollower`) had four faults. (1) A fragment entry with no header data (a fork-switch rebuild that could not read it, logged as `ChainDB.RebuildMissingHeader`, or a block added without one) was turned into `"await"` after the follower had already moved past the block, so the header was skipped and the client's next header did not fit. (2) The same case after `MsgAwaitReply` sent nothing, and the server then tried to receive in `StMustReply`. (3) Every exception, cancellation included, was swallowed into a clean return, so the bundle restarted the server in `StIdle` while the client still waited in `StMustReply`: a trustable local-root Haskell client then waits forever. (4) Every fork switch set a rollback to the intersection on every follower, before the fragment was rebuilt and from another thread. A follower behind the intersection was sent a point its client does not have (`RolledBackPastIntersection`, `ChainSync/Client.hs:1549-1582`), a second switch overwrote a pending rollback with a newer intersection, and a follower reading between the notify and the fragment write rolled forward onto a block that was about to be orphaned.
+
+**Implications:** this is reachable from a node path: a Haskell node that follows vibe-node disconnects, or stays stuck, and vibe-node's blocks stop reaching it, so the nodes can disagree on the tip. It does not change which blocks vibe-node accepts.
+
+**Status:** interim repair in M7.7.7d; devnet verification pending; deleted at M7.7.12, when the live node moves to `run_chain_sync_headers_server` (the M7.7.7b server already closes NET-M1 in library form). `run_chain_sync_server` now sends exactly one update per request through `_send_update` (`sendNext`), which raises rather than skip; exceptions propagate. `ChainFollower._try_advance` reads a missing header with `ChainDB._stored_wrapped_header` (VolatileDB `GetNestedCtxt`/`GetRawHeader`, then the ImmutableDB at or below its tip slot, byte-exact, checked against the `disk/Block_*` and `CardanoNodeToNodeVersion2/Header_*` goldens) and raises `ChainDbMissingBlock` before it moves if neither has the block; the rebuild and the start-up volatile load use the same lookup. `ChainFollower.notify_fork_switch` is `switchFork`. `ChainDB._follower_view_lock` makes the tip and fragment write and the follower notification one step against the followers' reads, in `switchTo`'s order (chain, then followers). Tests: `packages/vibe-cardano/tests/node/test_chain_follower_net_m1.py`, with a client model on the `AnchoredFragment` port, `prop_switchFork` and `chainSyncForkExperiment` (ouroboros-network `protocols/tests-lib`). Differences that remain on the legacy path until M7.7.12: a follower whose point has left the k-block fragment is rolled back to the fragment's oldest block instead of being streamed from the ImmutableDB (`FollowerInImmutableDB`, `Follower.hs:260-289`); there is no initial `MsgRollBackward` after `MsgIntersectFound` (`Follower.hs:471`) or for a fresh follower (`FollowerInit`, `Follower.hs:245-246`), which Haskell clients accept; a Byron header goes out as `[0, #6.24(header)]` without Byron's `[[0 | 1, size], ...]` context (not used on the Conway-from-genesis devnet); and `ChainDbMissingBlock` ends only the connection, not the node as a `ChainDbFailure` does in Haskell. An exception now closes the connection, so a peer that the old code kept connected in a wedged state reconnects instead.
+
+**Discovered during:** fidelity review (NET-M1, NET-9); M7.7.7d.
 
 ---
 
@@ -1316,7 +1336,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Delta:** `vibe.core.multiplexer` ports the egress (`Egress.hs`, `muxChannel` send), the demuxer (`Ingress.hs` `demuxer`, all its branches), the SDU codec and the socket bearer sizes. The rest is not ported:
 
-- the protocol runner owns starting and restarting; the mux only records each channel's `MiniProtocolStatus`, which the runner sets with `mark_running`, `mark_idle` and `kill`. There is no end-of-run `UnexpectedIngress` check and no push-back: bytes left in a channel stay there, and the next run of that responder reads them;
+- the on-demand start is ported since M7.7.4c: `MiniProtocolChannel.start` is `runMiniProtocolSTM` with the monitor's `EventStartOnDemand` and `EventStartOnDemandAny` (`Mux.hs`:581-606, 694-803), and every N2N responder starts through it. The job pool is not: the callers run each mini-protocol as a task of their own after `start` returns and call `mark_idle` after a clean end. There is no end-of-run `UnexpectedIngress` check and no push-back of the driver's trailing bytes: the SDUs a run did not read stay in the channel and start the next run at once, but bytes the runner already read past its last message (`ProtocolRunner._buf`) are lost when the run ends. A Haskell client does not send after `MsgDone` in the same SDU, so no observed case;
 - the mux does not own the mini-protocol tasks, so it cannot cancel them as `withJobPool` does when the mux stops or fails (`Mux.hs`:280-290). Instead closing a channel (which `Multiplexer.run` and `Multiplexer.close` do to every channel) wakes a `send` blocked at the 0x3ffff soft limit, and it raises `MuxClosedError`, so the send never outlives the mux, as in Haskell, where the `retry` (`Mux.hs`:887-893) runs inside the cancelled job;
 - `recv` returns one SDU payload per call rather than all queued bytes at once. The byte count is Haskell's: the first read of a batch empties the counter, as `takeIngressQueue` does;
 - a peer close or a socket error ends `Multiplexer.run` normally, whether or not a protocol runs;
@@ -1325,7 +1345,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** a node-to-node peer that floods a mini-protocol past its budget is disconnected, as by Haskell; the keep-alive flood's strict xfail was deleted by M7.7.4a. A stalled peer is not dropped. A peer that leaves mid-protocol is cleaned up like a normal close, so the connection still ends, but it is not counted as a failure. Valid traffic is unaffected: the bytes on the wire, the SDU order and the teardown on bad SDUs match Haskell.
 
-**Status:** open. M7.7.3 (the protocol runner) owns the job structure, the end-of-run checks and push-back. The node-to-node ingress budgets are set since M7.7.4a (VNODE-671). The SDU timeouts and the treatment of a peer close are for the connection-manager work (NET-15). Devnet verification of the M7.7.2 part is pending: the pcap check (`tests/conformance/network_oracle/pcap_sdus.py`), a message over 65,535 bytes to a Haskell 11.2.4 node, and the teardown vectors (`tests/conformance/network_oracle/capture_mux_teardown.py`).
+**Status:** open. The on-demand start of responders is repaired in M7.7.4c (VNODE-460). The job pool (`withJobPool`), the end-of-run checks and push-back stay open (M7.7.4 runner work, VNODE-460). The node-to-node ingress budgets are set since M7.7.4a (VNODE-671). The SDU timeouts and the treatment of a peer close are for the connection-manager work (NET-15). Devnet verification of the M7.7.2 part is pending: the pcap check (`tests/conformance/network_oracle/pcap_sdus.py`), a message over 65,535 bytes to a Haskell 11.2.4 node, and the teardown vectors (`tests/conformance/network_oracle/capture_mux_teardown.py`).
 
 **Discovered during:** M7.7.2 mux egress and ingress (VNODE-446).
 
@@ -1383,7 +1403,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** an unexpected reply to an idle initiator is queued, not `UnexpectedIngress`.
 
-**Status:** the handshake half is repaired in M7.7.4b (VNODE-691) and verified on the devnet (2026-12-25: the 31 raw proposals match a live 11.2.4 node byte for byte, `tests/conformance/vectors/network/n2n_handshake.json`; both N2N directions with two 11.2.4 nodes for an hour with no handshake error; the mux-teardown recapture, `tests/conformance/network_oracle/vectors/mux_teardown.json`). Both N2N entry points (`run_n2n_server` and `PeerManager._connect_peer`) run the handshake on the bearer (`network/handshake/server.py` `run_n2n_handshake_server`, `network/handshake/client.py` `run_n2n_handshake_client_on_bearer`) and build the mux only after an agreed version, so an SDU on protocol 0 is `UnknownMiniProtocol 0` (`handshake-after-handshake` in `tests/conformance/network_oracle/mux_peer.py`; `packages/vibe-cardano/tests/network/n2n/test_n2n_handshake_on_bearer.py`). The start modes are still open; they come with the protocol runner, M7.7.3 (VNODE-452).
+**Status:** since M7.7.4c (VNODE-460) the responders start by `miniProtocolStart` through `MiniProtocolChannel.start`; the initiators are still registered `StartOnDemand` and do not start through it (M7.7.3, VNODE-452). The handshake half is repaired in M7.7.4b (VNODE-691) and verified on the devnet (2026-12-25: the 31 raw proposals match a live 11.2.4 node byte for byte, `tests/conformance/vectors/network/n2n_handshake.json`; both N2N directions with two 11.2.4 nodes for an hour with no handshake error; the mux-teardown recapture, `tests/conformance/network_oracle/vectors/mux_teardown.json`). Both N2N entry points (`run_n2n_server` and `PeerManager._connect_peer`) run the handshake on the bearer (`network/handshake/server.py` `run_n2n_handshake_server`, `network/handshake/client.py` `run_n2n_handshake_client_on_bearer`) and build the mux only after an agreed version, so an SDU on protocol 0 is `UnknownMiniProtocol 0` (`handshake-after-handshake` in `tests/conformance/network_oracle/mux_peer.py`; `packages/vibe-cardano/tests/network/n2n/test_n2n_handshake_on_bearer.py`). The start modes are still open; they come with the protocol runner, M7.7.3 (VNODE-452).
 
 **Discovered during:** M7.7.4a (VNODE-671).
 
@@ -1439,11 +1459,11 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Haskell does:** an inbound or duplex connection on which no responder data has arrived runs no keep-alive thread and so no 97 s timer. The thread, and its timer, start on the first ingress data for keep-alive or for any other `StartOnDemand` responder (chain-sync, block-fetch, tx-submission, peer-sharing). After `MsgDone` the responder is restarted on demand and is idle again.
 
-**Delta:** the M7.7.5a runner first armed the 97 s limit on its very first wait and again on every restart, so an idle or restarted responder raised `ExceededTimeLimit` after 97 s and was gone while the connection stayed open. A Haskell peer that later promoted the connection to warm got no echo and timed out after 60 s. Now `run_keep_alive_server` waits for the first message of each run with no limit and applies StClient only after it. One difference remains: vibe starts the clock on keep-alive's own first message, where `StartOnDemandAny` also starts it on data for another responder. vibe is the more lenient side: it never times out where Haskell would not.
+**Delta:** the M7.7.5a runner first armed the 97 s limit on its very first wait and again on every restart, so an idle or restarted responder raised `ExceededTimeLimit` after 97 s and was gone while the connection stayed open. A Haskell peer that later promoted the connection to warm got no echo and timed out after 60 s. M7.7.5a made `run_keep_alive_server` wait for the first message of each run with no limit, a stand-in for the on-demand start that started the clock only on keep-alive's own first message. Since M7.7.4c the mux starts the keep-alive run `StartOnDemandAny` (`MiniProtocolChannel.start`): on its own first ping or when any `StartOnDemand` responder of the connection starts, and `run_keep_alive_server` applies StClient from its first wait, as `aKeepAliveServer` under `runPeerWithLimits` does (ouroboros-consensus 88ae3dbc, `Ouroboros/Consensus/Network/NodeToNode.hs:1113-1127`). vibe is no longer more lenient there.
 
-**Implications:** without the fix, an idle duplex connection lost its keep-alive responder and Haskell then dropped the connection, which breaks the devnet criterion of zero keep-alive timeouts. The remaining difference affects only a peer that sends other responder traffic but no keep-alive ping for 97 s; Haskell's own keep-alive client pings as soon as it starts.
+**Implications:** without the fix, an idle duplex connection lost its keep-alive responder and Haskell then dropped the connection, which breaks the devnet criterion of zero keep-alive timeouts. A peer that sends other responder traffic but no keep-alive ping for 97 s is now disconnected, as by Haskell; Haskell's own keep-alive client pings as soon as it starts. One residual: a responder vibe does not run (no chain DB, or no mempool, as on the outbound duplex side) has no waiter, so its data does not start keep-alive, where Haskell's would.
 
-**Status:** repaired in M7.7.5a (VNODE-653), with the residual difference open until the vibe mux has an on-demand start mode (m7.7.2). A responder timeout now fails the whole connection, as any mini-protocol failure does (`run_miniprotocol`, M7.7.3; network-mux `Mux.hs:607-621`).
+**Status:** repaired in M7.7.5a (VNODE-653); the on-demand start, and with it the StClient clock on other responders' data, in M7.7.4c (VNODE-460). Devnet verification pending (no keep-alive `ExceededTimeLimit StClient` against two Haskell 11.2.4 nodes over a 70-minute `n2n_both_ways.sh` run). A responder timeout now fails the whole connection, as any mini-protocol failure does (`run_miniprotocol`, M7.7.3; network-mux `Mux.hs:607-621`).
 
 **Discovered during:** M7.7.5a (VNODE-653) adversarial review.
 
@@ -1583,7 +1603,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** `network/blockfetch_decision.py` follows Haskell, and `test_fetch_decision_vectors.py` checks it against Haskell's own `fetchDecisions` on 720 inputs. Nothing changes on a running node until m7.7.12 wires the decision in.
 
-**Status:** ported in m7.7.10 (VNODE-547). Wiring in and the live check against two Haskell nodes: m7.7.12 (VNODE-567).
+**Status:** ported in m7.7.10 (VNODE-547). The loop that calls it with the registries' per-peer state is ported in m7.7.12a (VNODE-567, `test_blockfetch_logic.py` runs `blockFetchExample1` with real fetch clients). Wiring in and the live check against two Haskell nodes: the m7.7.12 cutover (VNODE-567).
 
 **Discovered during:** m7.7.10 (VNODE-547)
 
@@ -1599,11 +1619,11 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Haskell does:** the 11.2.4 node runs in Praos mode, where the fetch mode is always `PraosFetchMode` and the Genesis decision (`Decision/Genesis.hs`) is never called. The block-fetch interface passes an empty Peras weight snapshot, so the comparisons always take their `isEmptyPerasWeightSnapshot` branch.
 
-**Delta:** only the Praos decision and the empty-snapshot branches are ported. `read_fetch_mode_default` still returns `GenesisFetchMode` in Genesis mode, as `mkReadFetchMode` does, but there is no decision for it. The node still fetches through `PeerManager`'s range queues (`_RangeTracker`). The pure decision has no caller yet.
+**Delta:** only the Praos decision and the empty-snapshot branches are ported. `read_fetch_mode_default` still returns `GenesisFetchMode` in Genesis mode, as `mkReadFetchMode` does, but there is no decision for it: `fetch_decisions_for_state_snapshot` (m7.7.12a) raises `NotImplementedError` on a Genesis snapshot. The node still fetches through `PeerManager`'s range queues (`_RangeTracker`). The decision loop (`blockfetch_state.py`, `blockfetch_logic.py`, m7.7.12a) calls the decision, but the node does not run the loop yet.
 
 **Implications:** none until a Genesis-mode or Peras-enabled node is the target. Then the Genesis decision and the weighted comparisons must be ported. Until m7.7.12, the block-fetch gaps above (the range queues, the unbounded initiator budget) still apply.
 
-**Status:** open, assigned: m7.7.12 (VNODE-567) wires the decision loop in and replaces `_RangeTracker`. Genesis and Peras: not scheduled (not in 11.2.4).
+**Status:** open, assigned: the loop is ported in m7.7.12a (VNODE-567); the m7.7.12 cutover (VNODE-567) runs it in the node and replaces `_RangeTracker`. Genesis and Peras: not scheduled (not in 11.2.4). The Genesis variants of the `blockFetchExample` properties (`prop_blockFetchStatic*Genesis`, `prop_terminateGenesis`) are not transcribed for the same reason.
 
 **Discovered during:** m7.7.10 (VNODE-547)
 
@@ -1740,7 +1760,8 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Spec says:** A responder mini-protocol starts when the multiplexer first sees ingress on it.
 **Haskell does:** The same. The responder's driver, and so its `timeLimitsChainSync` clock (`defaultChainSyncIdleTimeout = 3373 s`, `Configuration.hs:81`), starts only with the peer's first message. A duplex connection whose far side never starts its chain-sync client never times out on it.
 **Delta:** vibe starts its chain-sync responder when the connection comes up, so it waits in `StIdle` from the start. On the M7.7.4b devnet run (2026-12-25) both Haskell 11.2.4 nodes kept their own outbound connections to vibe for chain-sync and never ran a client on vibe's outbound connections. After 3373 s vibe closed both with `ExceededTimeLimit (StIdle)` and redialled one second later.
-**Implications:** No verdict changes (vibe redials at once, and the Haskell side never used that direction), but vibe churns every outbound connection about once an hour. Held off to the per-connection runner (M7.7.4c, VNODE-460): start every N2N responder on demand as Haskell does.
+**Implications:** No verdict changes (vibe redials at once, and the Haskell side never used that direction), but vibe churns every outbound connection about once an hour.
+**Status:** repaired in M7.7.4c (VNODE-460); devnet verification pending. `MiniProtocolChannel.start` (`vibe/core/multiplexer/mux.py`) ports `runMiniProtocolSTM` and the monitor's on-demand start (network-mux `Mux.hs:581-606, 694-803, 930-990`), and `launch_responder_bundle` (`node/miniprotocol_bundle.py`) runs every N2N responder through it, restarting it on demand after a clean end (`InboundGovernor.hs:433-475`). The chain-sync follower is opened only once the run starts (`aChainSyncServer`, consensus `NodeToNode.hs:858-880`). Tests: `packages/vibe-core/tests/multiplexer/test_on_demand_start.py` (with a port of `prop_mux_start`, `network-mux/test/Test/Mux.hs:1762-1810, 2040-2068`) and `packages/vibe-cardano/tests/node/test_responder_on_demand.py`. To verify: rerun `infra/devnet/scripts/n2n_both_ways.sh` for at least 70 minutes with two Haskell 11.2.4 nodes; vibe logs no `ExceededTimeLimit (StIdle)` and no redial on its outbound connections, and opens no chain-sync follower on them while Haskell runs no client there.
 **Discovered during:** M7.7.4b devnet verification (wave G captures), `infra/devnet/scripts/n2n_both_ways.sh`.
 
 ## Networking — block-fetch client: Byron and Dijkstra pairs fail closed
@@ -1800,5 +1821,45 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept. M7.7.12 may hand the client a `TVar` control message, which would remove the poll.
 
 **Discovered during:** M7.7.9b (VNODE-705)
+
+---
+
+## Networking — the fetch-client registries' `throwTo` and `uninterruptibleMask` on OS threads
+
+**Spec reference:** Haskell: `bracketFetchClient` and `bracketSyncWithFetchClient` (ouroboros-network f4bf3dd0, `ouroboros-network/lib/Ouroboros/Network/BlockFetch/ClientRegistry.hs:75-257`), `bracketKeepAliveClient` (`ouroboros-network/lib/Ouroboros/Network/KeepAlive/Registry.hs:43-96`); `throwTo` and `uninterruptibleMask` (io-classes `MonadThrow`, `MonadFork`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the chain-sync side ends a peer's fetch client by setting its status to `Shutdown` and waiting at most 300 s (1 s after an exception) for it to finish; then it `throwTo`s it. The keep-alive side `throwTo`s the fetch client at once and marks it dying. Each unregister waits for the fetch client under `uninterruptibleMask_`, so no asynchronous exception can cut the wait short. GHC delivers a `throwTo` at the target's next safe point, including while it blocks in an STM `retry` or `threadDelay`.
+
+**Delta:** vibe's registries run on OS threads with `vibe.core.stm`. `throwTo` is `PyThreadState_SetAsyncExc` (`resource_registry._throw_to`), which takes effect at the target's next bytecode: a thread inside a blocking C call (a long `time.sleep`, a socket read without a timeout) sees it only when the call returns. An STM retry wakes on every commit and at least once a second, so a thread blocked in `atomically` sees it within a second. `uninterruptibleMask_` is emulated: the unregister wait catches an asynchronous exception thrown at the waiting thread, keeps the first, waits again, and raises it after the cleanup. `timeout` and `registerDelay` are one timer thread that writes a `TVar` (`vibe.core.timer`).
+
+**Implications:** the outcome of every step of `unit_bracketSyncWithFetchClient` is Haskell's (`test_blockfetch_client_registry.py`). A fetch client that blocks in C for longer than a timeout is stopped late, not never; the clients the cutover registers run on an asyncio loop whose waits are short. No verdict on blocks, transactions or the tip depends on it.
+
+**Status:** kept. The cutover (m7.7.12) must run each registered client so its waits return within a second.
+
+**Discovered during:** m7.7.12a (VNODE-567)
+
+---
+
+## Networking — the decision loop wakes only on a `TVar` commit
+
+**Spec reference:** Haskell: `readStateVariables` and `fetchLogicIteration` (ouroboros-network f4bf3dd0, `ouroboros-network/lib/Ouroboros/Network/BlockFetch/State.hs:122-199`, `:385-441`), `BlockFetchConsensusInterface` (`ouroboros-network/api/lib/Ouroboros/Network/BlockFetch/ConsensusInterface.hs`), whose readers are `STM m` actions.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the loop blocks in one `atomically` until the current chain's head, a candidate's head, a peer's status or the chain comparison's fingerprint changes. Every one of those is a `TVar` (ChainDB's `cdbChain`, chain-sync's candidate variables), so any change wakes it.
+
+**Delta:** vibe's STM retry wakes on a commit through `vibe.core.stm` (and re-checks once a second). The interface's readers take the transaction (`read_current_chain(tx)` and the rest), so they are STM reads as in Haskell; a reader that returns state changed outside `vibe.core.stm`, such as the current ChainDB's lock-guarded chain, is seen only at the next commit or the one-second re-check.
+
+**Implications:** a candidate or current chain that is not a `TVar` delays the next fetch decision by up to a second. That is a timing difference, not a different decision, but it slows sync and block propagation.
+
+**Status:** open, assigned: the m7.7.12 cutover (VNODE-567) binds the interface to `TVar`s (the ChainDB's current chain, the chain-sync candidates).
+
+**Discovered during:** m7.7.12a (VNODE-567)
 
 ---
