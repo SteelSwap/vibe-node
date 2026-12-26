@@ -18,10 +18,10 @@ import pytest
 
 from vibe.cardano.binary.decoding import Version
 from vibe.cardano.binary.encoder import Encoder, serialize
+from vibe.cardano.core_types import TxId, TxIn
 from vibe.cardano.ledger.core.base_types import Network, ProtVer
 from vibe.cardano.ledger.core.coin import Coin, DeltaCoin
 from vibe.cardano.ledger.core.plutus.ex_units import ExUnits, OrdExUnits
-from vibe.cardano.ledger.core.tx_in import TxId, TxIn
 from vibe.cardano.ledger.eras.allegra.scripts import ValidityInterval
 from vibe.cardano.ledger.eras.alonzo.tx import size_alonzo_tx
 from vibe.cardano.ledger.eras.conway.rules import utxo as U
