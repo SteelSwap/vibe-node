@@ -1661,7 +1661,7 @@ Design:
   `Types.hsc`, fetched with `cabal get`
   (`vibe.tools.oracle.peer_hash_traces.HASKELL_SOURCES`, `HACKAGE_SOURCES`).
 - **The host's byte order shows.** `HostAddress` is `ntohl` of the octets,
-  so on a little-endian host (the arm64 build here, and x86-64) the first
+  so on a little-endian host (arm64, as in the image IDs below, and x86-64) the first
   octet is the low byte, and both the hash and the order of IPv4 peers
   follow that word. The vectors record it (`host_address`).
 - **The inputs** are 400 seeded cases (`generate_case`): IPv4 addresses in
