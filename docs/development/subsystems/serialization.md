@@ -125,17 +125,21 @@ and `decode_tx_in` are vibe's (`Summands`/`RecordNamed` through `vibe.cardano.bi
 building the fork types. `from_cbor_both_addr` and `from_cbor_account_address` read the
 address bytes with `decode_byte_array` (cborg's `decodeByteArray`, `expected string` on
 anything but a definite byte string below version 12). A malformed address fails inside the decoder (`DeserialiseFailure`, Haskell's text and offset); the ledger-state codec's account address uses the same port. The pin is the fork's `main` at
-91a27fc (fork PRs #15 and #16); the
+049db84 (fork PRs #15 to #19; M7.1.4e moved it from 91a27fc, the #16 merge); the
 [dependency audit](../../reference/dependency-audit.md#cbor2-6x-fork) has it.
 
-What the fork's two PRs give vibe, and how it is checked against Haskell
+What the fork's PRs give vibe, and how it is checked against Haskell
 (`packages/vibe-cardano/tests/ledger/core/test_fork_record_differential.py`, which reads
-the fork's frozen `conway_tx_decode.json`, 1500 verdicts of the 11.2.4 ledger):
+the fork's frozen `conway_tx_decode.json`, 2778 verdicts of the 11.2.4 ledger: 1500 to
+PR #16, 1278 added by PRs #18 and #19):
 
 | Fork PR | What changed | vibe path checked |
 |---|---|---|
 | #15 | lean, immutable hash, credential and `TxIn` types; Haskell's address decoder and its error texts, Byron attributes included | facade `Tx` on every row; `from_cbor_both_addr`/`from_cbor_account_address` on the 408 refused address rows (Haskell's `DeserialiseFailure`: same text and offset) and on the Byron addresses of the 94 accepted Byron rows; the CIP-19 test vectors |
 | #16 | Haskell's three record decoders (`decodeRecordSum`, `decodeRecordNamed`, `RecD`) on the tx, certificate and governance path, `invalidKey` texts, legacy outputs per era, repeated map keys | facade `Tx`; the mempool admission path (`LedgerTxValidator`, `Mempool.add_tx`) on every Conway row; vibe's `decode_credential`/`decode_tx_in` on the 50 stage-6 record forms (constructor and fields of Haskell's error) |
+| #17 | upstream pycardano sync | the whole facade suite |
+| #18 (M7.1.4e) | genesis delegation and MIR certificates (`TxCert.hs` tags 5 and 6), the `Update` of body key 6 with each era's `PParamsUpdate` (`PParams.hs`, the eras' `eraPParams`) | facade `Tx` on every row, the six Babbage certificate rows with Haskell's TxId; M7.1.15's era decoders on the 1207 pre-Conway rows (`test_pre_conway_tx.py`) |
+| #19 (M7.1.4d part) | indefinite byte and text strings and tag 55799 refused below version 12, malformed tag-30 rationals refused, `decodeInteger`'s bignum rules for MIR deltas and update rationals | `decode_conway_tx` on the 1571 Conway rows; the tx-out, Conway-tx and pre-Conway strict xfails it fixed (28, deleted) |
 
 **Values and outputs (m7.1.8).** The facade also re-exports the fork's `TxOut`
 (`TransactionOutput`), `Value`, `MultiAsset`, `TxBody`, `TxWits`, `TxAuxData` and
@@ -151,20 +155,22 @@ be CBOR rather than MemPack (`DecShareCBOR`). The Shelley form is
 `decodeBabbageTxOut fromCborBackwardsBothAddr`, which reads the address leniently at
 every version and keeps the consumed bytes as they are. Shelley's stashed AVVM
 addresses are a typed `UTxO ShelleyEra`. The oracle differential has 265 rows
-(`txbody` and `tx` kinds, Conway at 9 and Babbage at 7). vibe agrees on 244 of them.
-The other 21 are strict xfails that the fork fixes (below): 9 from the build, and 12
-the wave I review added (a null datum or reference script key, and tag 24 over
-indefinite bytes).
+(`txbody` and `tx` kinds, Conway at 9 and Babbage at 7). vibe agrees on 253 of them.
+The other 12 are strict xfails that fork branches not yet pinned fix (below): the
+compact bound, the Babbage PlutusV3 reference script and a null datum or reference
+script key. The M7.1.4e repin onto fork main deleted the 9 rows with an indefinite-length
+asset name or tag 24 over indefinite bytes.
 
 Held for later (each is in the
 [credential gap entry](../../specs/gaps/serialization.md#serialization-credentials-are-pycardanos-role-blind-records-haskells-roles-are-phantoms)):
 
-- **M7.1.4d (VNODE-686):** the fork accepts indefinite-length byte strings in byte
-  fields other than addresses, and the cbor2 fork decodes `30([n, null])`; Haskell
-  refuses both.
-- **M7.1.4e (VNODE-687):** genesis delegation and MIR certificates (six Babbage rows
-  Haskell accepts and vibe refuses, held as strict checks) and the pre-Conway
-  `PParamsUpdate` inside `Update`.
+- **M7.1.4d (VNODE-686):** the cbor2 fork still decodes `30([n, null])` (pycardano's
+  own rational decoder refuses it since PR #19, so vibe's verdict is Haskell's), and the
+  repin onto fork PRs #20 and #21 with cbor2 6.3.0.post1. The indefinite-length byte
+  strings are refused since the M7.1.4e repin onto fork main (PR #19).
+- **M7.1.4e (VNODE-687):** done by the repin onto fork main 049db84: genesis
+  delegation and MIR certificates and the pre-Conway `PParamsUpdate` decode as Haskell
+  decodes them.
 - **Texts only:** an unknown credential tag (Haskell's `invalidKey` names the role) and
   the fork's text gaps listed in fork PR #16; the verdicts agree.
 - **Other systems:** the legacy block-body decoder's tx ids (it hashes a re-encoded body;
@@ -418,10 +424,12 @@ flowchart LR
 | `PreConwayTxBody.tx_id` | `txIdTxBody`: Blake2b-256 of the body's original bytes |
 | `_native_scripts`, `_check_ref_script`, `BABBAGE.ref_scripts` (wave K review) | every native script through `dec_timelock`: Allegra's `Timelock` (`Allegra/Scripts.hs:246-287`) and Shelley's `MultiSig` (`Shelley/Scripts.hs:271-285`), whose `RequireMOf` count is an `Int` and slots `Word64`, at witness key 1, in `[metadata, scripts]` and in tag-259 key 1; Babbage's key-3 reference script as `decodeCIC` reads it (`Babbage/TxOut.hs:778-785`: `decodeNestedCborBytes`, any tag head, definite bytes). The pinned fork takes the out-of-range integers; checked by `test_pre_conway_native_scripts.py` (97 oracle rows) |
 
-What the pinned fork cannot judge raises `NotImplementedError` naming VNODE-687, after
-the whole body's table has been walked (so a refusal elsewhere still wins): a genesis
-delegation or MIR certificate, and a protocol-parameter update (key 6, only when the
-fork accepts the rest of the body).
+Genesis delegation and MIR certificates (key 4, tags 5 and 6) and the protocol-parameter
+update (key 6) are the fork's decoders since the M7.1.4e repin onto fork main 049db84
+(pycardano PR #18: `DecCBOR (ShelleyTxCert era)` tags 5 and 6, `TxCert.hs:524-535`;
+`DecCBOR (Update era)` and `ProposedPPUpdates`, `PParams.hs:269-271, 292-313`, over each
+era's `PParamsUpdate`). The table walk reads both keys as raw items; before the repin it
+raised `NotImplementedError` (no verdict) for them.
 
 Checked by `packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py` against two
 files the pinned 11.2.4 oracle wrote (`python -m vibe.tools.oracle.pre_conway_tx_vectors`;
@@ -437,9 +445,17 @@ files the pinned 11.2.4 oracle wrote (`python -m vibe.tools.oracle.pre_conway_tx
   - the 2 Alonzo transactions of the preview chunks 00000-00001.
 
   Every accepted row has Haskell's TxId, re-encoding and `sizeTxF`; every refused row is
-  refused. 38 probe rows are strict xfails: 20 that the fork cannot judge (VNODE-687) and
-  18 fork defects that the Conway rows already carry (VNODE-686: indefinite asset name,
-  the 1489-asset bound, a PlutusV3 reference script in Babbage, data nested 450 deep).
+  refused. 6 probe rows (12 strict xfails, `tx` and `gentx`) are fork defects that the
+  Conway rows already carry (VNODE-686: the 1489-asset bound, a PlutusV3 reference script
+  in Babbage, data nested 450 deep). The M7.1.4e repin deleted 26 strict xfails: 20
+  on the genesis delegation and update rows that had no verdict (10 rows) and 6 on the
+  indefinite asset-name rows (3 rows).
+- **The fork's frozen pre-Conway verdicts, 1207 rows** (`conway_tx_decode.json` at
+  versions 2 to 8; 66 genesis delegation, 156 MIR and 481 update-proposal rows among
+  them): all agree through the era decoders, 536 accepted with Haskell's TxId and 671
+  refused. Decoding them at a neighbouring era's version gets wrong verdicts
+  (`test_the_era_version_gates_its_update_and_certificates`), so the version gate is
+  load-bearing.
 - **`pre_conway_apply_tx.oracle.jsonl`, 2398 rows: `matchTx` end to end.** Each accepted
   Conway `apply_tx` vector is turned into 11 Babbage transactions:
   - as is (Babbage refuses tag 258 at version 7);
@@ -532,9 +548,9 @@ Work in this lane that is known but held, as of 2026-12-24. Every row names the 
 
 | Held item | Why it is held | Owner | Unblocked when |
 |---|---|---|---|
-| The pycardano fork accepts indefinite-length byte strings in hash and bytes fields ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-accepts-indefinite-length-byte-strings-in-hash-and-bytes-fields)) | found after fork PR #16 merged; a validity risk | VNODE-686 (M7.1.4d), In Progress | the fork PR, the repin and an oracle differential |
-| The cbor2 fork accepts `30([n, null])` ([gap](../../specs/gaps/serialization.md#serialization-the-cbor2-fork-decodes-a-tag-30-rational-with-a-null-denominator)) | the fix is in another repository | VNODE-686 (M7.1.4d), In Progress | a cbor2 fork release, then the three forks are bumped together |
-| Genesis delegation and MIR certificates, and the `PParamsUpdate` inside `Update` ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-does-not-decode-genesis-delegation-or-mir-certificates)) | pre-Conway history only; 6 strict xfails in the fork | VNODE-687 (M7.1.4e), In Progress | the fork PR merges and vibe repins |
+| Done (M7.1.4e repin onto fork main 049db84, 2026-12-26): indefinite-length byte strings in hash and bytes fields are refused ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-accepts-indefinite-length-byte-strings-in-hash-and-bytes-fields)), and genesis delegation and MIR certificates and the `PParamsUpdate` inside `Update` decode ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-does-not-decode-genesis-delegation-or-mir-certificates)); 69 strict xfails deleted | done | VNODE-687 (M7.1.4e) and VNODE-686's PR #19 share | done |
+| The cbor2 fork accepts `30([n, null])` ([gap](../../specs/gaps/serialization.md#serialization-the-cbor2-fork-decodes-a-tag-30-rational-with-a-null-denominator)); pycardano's own rational decoder refuses it since PR #19, so vibe's verdict is Haskell's | the fix is in another repository | VNODE-686 (M7.1.4d), In Progress | a cbor2 fork release (6.3.0.post1), then the three forks are bumped together with fork PRs #20 and #21 |
+| A bignum where a tag-30 rational is due: vibe's `BoundedRatio.decode` fails after the tag ("Expected tag 30"), Haskell's `assertTag` at its start ("Expected tag"); fork row `s7 rational bignum as pool margin` (`OFFSET_ONLY` in `test_certs_governance.py`) | text and offset only, the verdict agrees | VNODE-465 (M7.4.1's decoder) | the decoder peeks the token type first |
 | The vibe repin onto the merged fork PRs #15 and #16 (branch `m7.1.4b-core-types-swap`, in the wave G PR): the fork's 1500 frozen 11.2.4 tx-decode verdicts through the facade `Tx` and mempool admission, the address and record differentials, and the 418 Conway transactions of three preview chunks (the `m7.1.4` status file lists the evidence) | in review | VNODE-492 (M7.1.4) and VNODE-674 (M7.1.4c) | the wave G PR merges |
 | Fork decode texts that differ while the verdict agrees: the withdrawal amount's `<what>:` prefix, credential role names, nested texts, short arrays; vibe's own `expected bytes` where Haskell says `expected string` ([gap](../../specs/gaps/serialization.md#serialization-some-pycardano-fork-decode-failures-are-worded-differently-from-haskells-the-verdicts-agree)) | text only; decode failures reach traces only | no card yet | a test compares whole texts, or an N2C reply carries one |
 | cardano-ledger-binary failure texts: 81 oracle rows worded differently ([gap](../../specs/gaps/serialization.md#serialization-cardano-ledger-binary-failure-messages-are-worded-differently-from-haskells)) | text only; m7.1.1 stays *merged* until it is done | VNODE-465 (M7.1.1) | the `Buildable DecoderError` rendering is ported |
@@ -544,15 +560,14 @@ Work in this lane that is known but held, as of 2026-12-24. Every row names the 
 | 1.10b (VNODE-715): the real-chain `script_data_hash` sweep over the 184 Plutus transactions of the preview chunks 30380-30382, and so `docs/status/m7.1.10.toml`; the native scripts nested 2000 and 15,000 deep (11 strict xfails, [gap](../../specs/gaps/serialization.md#serialization-the-pycardano-forks-nativescript-takes-out-of-range-integers-and-stops-at-deep-nesting)) | the sweep needs preview's cost models at epoch 1519 and the spent reference scripts' languages; the deep scripts are the fork's (`NativeScript` recursion, cbor2's depth bound) | ledger-oracle snapshots (S0a); the pycardano fork lane (VNODE-686 comment) | a preview snapshot for the oracle; the fork's iterative `NativeScript` and the repin |
 | 1.12b's C2 gate: the full-preview-history check (`test_full_preview_history`, skipped: 0 decode failures, every header hash equal to Haskell's ImmutableDB index hash, the previously failing 4,985-block set) and the full-history decode benchmark; then `docs/status/m7.1.12.toml`. The Conway tx decode inside block bodies, the TxId gate on the fixture chunks and the three `Block_Conway` golden xfails are done (M7.1.12b) | needs a preview ImmutableDB on the devnet host | VNODE-719 (M7.1.12b), on VNODE-534 | a preview ImmutableDB is on the devnet host (Elder decides) |
 | GenTx codecs, after m7.1.13a (VNODE-718: the registry, the Conway codec and the `matchTx` pieces, 1179 oracle rows), m7.1.15a (Shelley to Babbage, VNODE-721) and m7.1.13b (VNODE-720: Dijkstra, decode-only): a Dijkstra transaction of Dijkstra-only content is a decode failure where Haskell answers `WrongEra`, and the full Dijkstra decoder is the upgrade track's (VNODE-598); Byron is M7.4.27's; the live paths switch in M7.6, M7.8.7, M7.8.9 and M7.8.10 ([gap](../../specs/gaps/serialization.md#serialization-matchtx-decodes-another-eras-gentx-again-as-a-transaction-of-the-ledgers-era)) | the era codecs and the wiring are other modules' | VNODE-598 (upgrade track), the wiring modules' cards | each registers with `register_gentx_era` or switches to `decode_gentx` |
-| 1.11: tx verdicts the pinned fork gets wrong, 32 strict xfails in `serialization.toml` (39 before M7.1.10b's walkers refused 7 of them): Plutus data nested past 400 levels (21), tags 28 and 256 that cbor2 resolves itself (4), tag 55799 (2), indefinite-length bytes (5) ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-refuses-deep-plutus-data-and-takes-tags-cbor2-resolves-itself)) | the fixes are in the fork: 55799 and indefinite bytes on fork main (PR #19); depth and reference tags on fork branch `m7.1.11-data-nesting-depth` (3bc13de), PR not opened | VNODE-686 (M7.1.4d repin) | the fork PR merges and vibe repins; the entries then XPASS and are deleted |
+| 1.11: tx verdicts the pinned fork gets wrong, 25 strict xfails in `serialization.toml` (39 before M7.1.10b's walkers refused 7 and the M7.1.4e repin onto fork main fixed 7: tag 55799 (2) and indefinite-length bytes (5)): Plutus data nested past 400 levels (21), tags 28 and 256 that cbor2 resolves itself (4) ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-refuses-deep-plutus-data-and-takes-tags-cbor2-resolves-itself)) | the fixes are on fork branch `m7.1.11-data-nesting-depth` (3bc13de), PR not opened | VNODE-686 (M7.1.4d repin) | the fork PR merges and vibe repins; the entries then XPASS and are deleted |
 | 1.11: a Conway tx decode failure is reported at the tx's start with the fork's text ([gap](../../specs/gaps/serialization.md#serialization-conway-transaction-decode-failures-same-verdict-the-offset-and-text-are-the-forks)) | text only, the verdicts agree | pycardano fork lane (VNODE-686 comment) | the fork's decoders carry offsets |
 | The other strict xfails that wait for S1 modules: m7.1.0b (2: the two Mithril `NewEpochState` typed gov-state checks). The m7.1.4 repin cleared the two genesis `initialFunds` bad-address start-ups and the `queryGovState` golden; m7.1.9 cleared the `queryProposals` and `queryRatifyState` goldens (its proposal decoders), so the two Mithril rows now wait on m7.1.0b alone; m7.1.8 deleted its CDB-16 row (the CBOR `TxOut` in a `UTxOState`) | their decoder is a stub on main (`DRepState`) | m7.1.0b has no `registry.toml` row yet | each module merges and deletes its rows in `tests/conformance/divergences/` |
-| 1.8: five output verdicts the pinned fork gets wrong, 21 oracle rows and 40 strict xfails in `serialization.toml` (16 from the build, 24 from the wave I review: (d) a null under output key 2 or 3, fixed on the fork branch at c277475 ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-read-a-null-under-an-optional-map-key-as-an-absent-field)); (e) tag 24 over indefinite bytes in an inline datum or reference script, fixed by fork PR #19). (a) An asset name given as indefinite-length bytes. (b) A multi-asset map over `isMultiAssetSmallEnough` (`44*assets + 28*policies > 65535`, Mary `Value.hs:331-341, 743-745`), in an output or in the mint; 1489 assets under one policy fit in a 16 KiB tx. (c) A PlutusV3 reference script in a Babbage output ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-has-no-multiasset-size-bound-and-takes-plutusv3-reference-scripts-in-babbage)) | the fixes are in the fork: (a) fork PR #19, merged; (b) and (c) fork branch `m7.1.8-multiasset-compact-bound`, whose PR is not opened yet | VNODE-686 (M7.1.4d repin) | the fork PR merges and vibe repins; the 40 entries then XPASS and are deleted |
+| 1.8: output verdicts the pinned fork gets wrong, 12 oracle rows and 22 strict xfails in `serialization.toml` (the M7.1.4e repin onto fork main deleted 15: (a) an asset name given as indefinite-length bytes and (e) tag 24 over indefinite bytes in an inline datum or reference script, both fixed by fork PR #19). Left: (d) a null under output key 2 or 3, fixed on the fork branch at c277475 ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-read-a-null-under-an-optional-map-key-as-an-absent-field)). (b) A multi-asset map over `isMultiAssetSmallEnough` (`44*assets + 28*policies > 65535`, Mary `Value.hs:331-341, 743-745`), in an output or in the mint; 1489 assets under one policy fit in a 16 KiB tx. (c) A PlutusV3 reference script in a Babbage output ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-has-no-multiasset-size-bound-and-takes-plutusv3-reference-scripts-in-babbage)) | the fixes are on fork branch `m7.1.8-multiasset-compact-bound`, whose PR is not opened yet | VNODE-686 (M7.1.4d repin) | the fork PR merges and vibe repins; the 22 entries then XPASS and are deleted |
 | 1.8: failure offsets inside an output. vibe reports the output's start and the fork's text; Haskell reports the offset where cborg stopped ([gap](../../specs/gaps/serialization.md#serialization-a-txout-decode-failure-is-reported-at-the-outputs-start-not-where-haskell-stopped)) | text only, the verdicts agree; the fork tracks no offsets | pycardano fork lane (VNODE-686 comment) | the fork's decoders carry offsets |
 | 1.8: `TxOut.to_cbor()` of a decoded output whose inline datum is a CBOR list raises `TypeError` | encode only; vibe writes outputs from `original_cbor`, and no verdict re-encodes an output | pycardano fork lane | something re-encodes a decoded output |
 | 1.8: a CBOR `TxOut` in an Allegra, Mary or Alonzo `UTxOState` (`ShelleyTxOut` with a Mary value, `AlonzoTxOut`) raises `NotImplementedError` | pre-Babbage states only (DEFER-LOW) | VNODE-561 (M7.1.15) | M7.1.15 |
 | 1.15: the full-history gate, so that every pre-Conway tx of the preview and preprod histories decodes with Haskell's TxIds | needs a preview or preprod ImmutableDB on the devnet host; the fixture has 2 Alonzo txs | VNODE-561 (M7.1.15) | the ImmutableDB is on the devnet host |
-| 1.15a: genesis delegation and MIR certificates and protocol-parameter updates in Shelley to Babbage txs raise `NotImplementedError` (20 probe rows, the 5 `tx.cbor` goldens, 15 `Block_*` goldens and the Alonzo `block.cbor`: strict xfails re-owned to M7.1.4e) | the pinned fork cannot decode them (pin 91a27fc lacks fork PRs #18 and #19) | VNODE-687 (M7.1.4e) | the repin |
 | 1.15a: `matchTx` rows for Shelley, Allegra, Mary and Alonzo `GenTx`s | the oracle's `apply_tx` takes Babbage, Conway and Dijkstra only | the oracle lane (VNODE-721) | the image has the op; then `run_apply` takes an era |
 | 1.15a: the 4228 block's minimum fee (1006053) | `alonzoMinFeeTx` is M7.4.5's, not on the base | VNODE-561 comment (M7.4.5 fees-minutxo) | M7.4.5 lands an Alonzo fee function |
 | Dijkstra goldens and the draft-13 batch VRF vectors (14 xfails) | not in cardano-node 11.2.4 | upgrade track, VNODE-598 | an 11.3.x becomes the stable release |

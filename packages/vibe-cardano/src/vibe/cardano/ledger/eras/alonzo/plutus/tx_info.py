@@ -21,7 +21,8 @@ instances call (Babbage/TxInfo.hs, Conway/TxInfo.hs:520-559). The Alonzo era's o
 | :func:`trans_policy_id`, :func:`trans_asset_name`, :func:`trans_multi_asset` | (:377-391) |
 | :func:`trans_mint_value` | ``transMintValue`` (:399-400): **always** has the zero-ADA entry |
 | :func:`trans_value` | ``transValue`` (:402-403) |
-| :func:`trans_tx_cert`, :func:`trans_tx_cert_common` | ``transTxCert`` (:408-417), ``transTxCertCommon`` (:420-441) |
+| :func:`trans_tx_cert`, :func:`trans_tx_cert_common` | ``transTxCert`` (:429-438), ``transTxCertCommon`` (:441-460) |
+| :class:`GenesisDelegTxCert`, :class:`MirTxCert` | the ``GenesisDelegTxCert`` and ``MirTxCert`` patterns ``transTxCert`` matches (Shelley ``TxCert.hs:524-535``) |
 | :func:`trans_plutus_purpose` | ``transPlutusPurpose`` (:443-462) |
 | :func:`to_plutus_v1_args`, :func:`to_legacy_plutus_args` | ``toPlutusV1Args`` (:172-192), ``toLegacyPlutusArgs`` (:194-209) |
 
@@ -116,6 +117,8 @@ __all__ = [
     "req_signer_hashes_tx_body",
     "to_legacy_plutus_args",
     "to_plutus_v1_args",
+    "GenesisDelegTxCert",
+    "MirTxCert",
     "trans_asset_name",
     "trans_lookup_tx_out",
     "trans_mint_value",
@@ -290,8 +293,11 @@ def certs_tx_body(body: TxBody, era: PlutusEra) -> list[object]:
     (M7.1.9). From version 9 the field is an ``OSet`` (``decodeOSet``: a repeated
     certificate keeps its first position); before 9 a ``StrictSeq``. Shelley's
     certificate tags 0-4 have Conway's wire shape (Conway tags 0 and 1 are the
-    deposit-less registration forms); genesis delegation (5) and MIR (6) are
-    pre-Conway certificates, M7.1.15's (they raise ``NotImplementedError``).
+    deposit-less registration forms). Genesis delegation (5) and MIR (6), before
+    version 9 only, are :class:`GenesisDelegTxCert` and :class:`MirTxCert` over the
+    certificate's original bytes: the transaction decoder (the pycardano fork's, since
+    the M7.1.4e repin) has already judged them, and ``transTxCert`` reads only which
+    one it is.
     """
     from vibe.cardano.ledger.eras.conway.tx_cert import decode_conway_tx_cert
 
@@ -305,10 +311,12 @@ def certs_tx_body(body: TxBody, era: PlutusEra) -> list[object]:
         if version < 9:
             peek = VersionedDecoder(raw, version, offset=d.offset())
             peek.decode_list_len_or_indef()
-            if peek.decode_word() in (5, 6):
-                raise NotImplementedError(
-                    "pre-Conway genesis delegation and MIR certificates: M7.1.15"
-                )
+            tag = peek.decode_word()
+            if tag in (5, 6):
+                start = d.offset()
+                d.skip_term()
+                cert = raw[start : d.offset()]
+                return GenesisDelegTxCert(cert) if tag == 5 else MirTxCert(cert)
         return decode_conway_tx_cert(d)
 
     certs = _seq_at(raw, off, version, element)
@@ -688,12 +696,34 @@ def trans_tx_cert_common(era: PlutusEra, cert: object) -> ledger_api_v1.DCert:
     raise era.fail_alonzo(CertificateNotSupported(cert))
 
 
-def trans_tx_cert(era: PlutusEra, cert: object) -> ledger_api_v1.DCert:
-    """``transTxCert`` (TxInfo.hs:408-417): genesis delegation and MIR, then the common ones.
-
-    Up to Babbage only (``AtMostEra "Babbage"``). vibe decodes no pre-Conway genesis
-    delegation or MIR certificate yet (M7.1.15), so this is ``trans_tx_cert_common``.
+@dataclass(frozen=True, slots=True)
+class GenesisDelegTxCert:
+    """A genesis delegation certificate (``ShelleyTxCertGenesisDeleg``, tag 5), as its
+    original bytes: ``transTxCert`` maps it to ``DCertGenesis`` without its fields.
     """
+
+    raw: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class MirTxCert:
+    """A MIR certificate (``ShelleyTxCertMir``, tag 6), as its original bytes:
+    ``transTxCert`` maps it to ``DCertMir`` without its fields.
+    """
+
+    raw: bytes
+
+
+def trans_tx_cert(era: PlutusEra, cert: object) -> ledger_api_v1.DCert:
+    """``transTxCert`` (TxInfo.hs:429-438): genesis delegation and MIR, then the common ones.
+
+    Up to Babbage only (``AtMostEra "Babbage"``): ``GenesisDelegTxCert {}`` is
+    ``PV1.DCertGenesis`` and ``MirTxCert {}`` is ``PV1.DCertMir``, whatever their fields.
+    """
+    if isinstance(cert, GenesisDelegTxCert):
+        return PV1.DCertGenesis()
+    if isinstance(cert, MirTxCert):
+        return PV1.DCertMir()
     return trans_tx_cert_common(era, cert)
 
 

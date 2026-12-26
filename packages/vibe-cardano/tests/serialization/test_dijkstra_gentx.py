@@ -229,14 +229,13 @@ def test_every_row_outcome_is_haskells() -> None:
         except AssertionError as e:
             bad.append(f"{r['case']} {r['name']}: {e}")
     assert not bad, bad[:20]
-    # Rows whose Conway decode is already wrong in vibe (the data-nesting limit and the
-    # indefinite-length vkey of the pinned fork; the VNODE-686 repin): counted, not judged.
-    # M7.1.10b's witness walker (``tx_wits.check_tx_wits``) refuses the chunked vkey, so
-    # with it on the branch the 2 vkey rows agree and only the 50 deep-data rows remain.
-    from vibe.cardano.ledger.eras.conway import tx_wits
-
+    # Rows whose Conway decode is already wrong in vibe: counted, not judged. The 50
+    # hold Plutus data nested past 400 levels, which the pinned fork refuses (fork branch
+    # m7.1.11-data-nesting-depth, the VNODE-686 repin). The 2 indefinite-length vkey rows
+    # agree: M7.1.10b's ``tx_wits.check_tx_wits`` refuses them, and so does the fork
+    # since the repin onto its main (pycardano PR #19, M7.1.4e).
     inherited = sum(n for (_, cls), n in seen.items() if cls == "inherited")
-    assert inherited == (50 if hasattr(tx_wits, "check_tx_wits") else 52), seen
+    assert inherited == 50, seen
     assert seen[("corpus", "accepted")] > 1400 and seen[("corpus", "refused here")] > 400, seen
     assert seen[("mutation", "refused here")] > 350 and seen[("mutation", "residual")] > 30, seen
 

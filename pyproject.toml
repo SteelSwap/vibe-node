@@ -38,10 +38,12 @@ cbor2 = { index = "cbor2-fork" }
 # pycardano fork on cbor2 6 (theeldermillenial/pycardano#11) with the Conway strict
 # decode (#12, brought onto main by #13), the lean, immutable hash, credential
 # and TxIn types with Haskell's address decoder (#15), and Haskell's definite or
-# indefinite record decoders (#16). The rev is the fork's main at the #16 merge;
-# vendor/pycardano is the same commit. Only vibe.cardano.core_types may import it;
+# indefinite record decoders (#16), the upstream sync (#17), Haskell's pre-Conway
+# genesis delegation, MIR and update-proposal decoders (#18, M7.1.4e) and the
+# refusal of indefinite byte strings and malformed rationals (#19, M7.1.4d). The
+# rev is the fork's main at the #19 merge; vendor/pycardano is the same commit. Only vibe.cardano.core_types may import it;
 # tests/contracts/test_core_types_facade.py lists the legacy importers.
-pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "91a27fcc37cf7bd9555f719237e46831ee417f56" }
+pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "049db849dab9501f5719ac12f0251550b107b9e4" }
 # uplc fork: the vendor/uplc submodule, pinned at the head of the fork PR
 # theeldermillenial/uplc#22 (the PlutusLedgerApi.V3 types, module 5.9b) on the
 # fork's master at the #19 merge (on top of #18 and #21: plutus 1.71 core,

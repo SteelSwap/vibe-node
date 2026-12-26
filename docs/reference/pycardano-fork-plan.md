@@ -1,8 +1,8 @@
 # pycardano Fork Plan
 
 ## Package Info
-- **Current version:** 0.20.0 (fork `theeldermillenial/pycardano`, the fork's `main` at `91a27fc`, the merge of PR #16)
-- **Role since m7.1.4:** the wire layer for the ledger's hashes, credentials, `TxIn`, witnesses and address parsing, re-exported under Haskell names by `vibe.cardano.core_types` (the only importer outside the legacy allowlist). PR #15 made the hash types `bytes` subclasses with no `__dict__`, the credentials immutable two-slot records (tag, exact hash bytes) and `TransactionInput` a two-slot record (exact tx-id bytes, index), at memory parity with vibe's former dataclasses (decisions E1-E6, 2026-12-23). PR #15 also ported Haskell's address decoder and error texts, and PR #16 Haskell's definite or indefinite record decoders and `invalidKey` texts on the transaction, certificate and governance path.
+- **Current version:** 0.20.0 (fork `theeldermillenial/pycardano`, the fork's `main` at `049db84`, the merge of PR #19)
+- **Role since m7.1.4:** the wire layer for the ledger's hashes, credentials, `TxIn`, witnesses and address parsing, re-exported under Haskell names by `vibe.cardano.core_types` (the only importer outside the legacy allowlist). PR #15 made the hash types `bytes` subclasses with no `__dict__`, the credentials immutable two-slot records (tag, exact hash bytes) and `TransactionInput` a two-slot record (exact tx-id bytes, index), at memory parity with vibe's former dataclasses (decisions E1-E6, 2026-12-23). PR #15 also ported Haskell's address decoder and error texts, PR #16 Haskell's definite or indefinite record decoders and `invalidKey` texts on the transaction, certificate and governance path, PR #18 the pre-Conway genesis delegation, MIR and update-proposal decoders, and PR #19 the refusal of indefinite byte strings and malformed rationals below version 12.
 - **PyPI:** https://pypi.org/project/pycardano/
 - **Source:** https://github.com/Python-Cardano/pycardano
 - **Our usage:** 13 files, 32 import sites

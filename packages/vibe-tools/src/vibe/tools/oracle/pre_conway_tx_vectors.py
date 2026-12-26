@@ -28,7 +28,8 @@ Groups, per era:
 * ``mutation``: a seeded Hypothesis corpus (``@seed``) of 1000 mutations of
   Haskell-written transactions of the era: the ``GenTx_<Era>`` consensus golden's, the
   era's ``tx.cbor`` ledger golden without its update and genesis/MIR certificates
-  (forms the pinned fork cannot judge, VNODE-687), the Alonzo transactions of the
+  (forms the fork could not judge when the corpus was frozen; since the M7.1.4e repin
+  the whole goldens decode, in ``test_codec_goldens.py``), the Alonzo transactions of the
   preview chunks 00000-00001 (as Alonzo and Babbage, and as three items for the
   Shelley-family eras) and accepted Conway ``apply_tx`` vectors (as Babbage). Byte
   flips, inserts, deletes, truncations and appends, envelope edits (flag, length) and
@@ -504,7 +505,11 @@ def _gentx_tx(era: str) -> bytes:
 
 
 def _ledger_golden_without_unjudgeable(era: str) -> bytes:
-    """The era's ``tx.cbor`` without key 6 and without certificates 5 and 6 (VNODE-687)."""
+    """The era's ``tx.cbor`` without key 6 and without certificates 5 and 6.
+
+    The mutation base of the frozen corpus, chosen before the fork decoded those forms
+    (pycardano PR #18, M7.1.4e); kept so the frozen rows stand.
+    """
     from vibe.cardano.testing.tx_walk import _pairs, _skip, _uint
 
     raw = (LEDGER / era / "impl/golden/tx.cbor").read_bytes()

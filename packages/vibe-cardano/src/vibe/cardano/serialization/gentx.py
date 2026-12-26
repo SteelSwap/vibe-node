@@ -18,10 +18,9 @@ decoders (``ledger/eras/<era>/tx.py``, each at its ``eraProtVerLow``) and
 ``ShelleyTx.to_cbor`` / ``AlonzoTx.to_cbor``; Dijkstra (7) here too, from m7.1.13b's
 decode-only ``decode_dijkstra_tx`` and ``DijkstraTx.to_cbor`` (Dijkstra's envelope and
 refusals over Conway's decoder: a transaction of Dijkstra-only content is a decode
-failure, where Haskell decodes it and its Conway mempool answers ``WrongEra``). A
-pre-Conway transaction the pinned pycardano fork cannot judge (a genesis delegation or
-MIR certificate, a protocol-parameter update: VNODE-687) raises ``NotImplementedError``
-naming the owner: that is no verdict. Byron (index 0) is a different codec (a
+failure, where Haskell decodes it and its Conway mempool answers ``WrongEra``). Pre-Conway
+genesis delegation and MIR certificates and protocol-parameter updates are the pycardano
+fork's decoders (M7.1.4e). Byron (index 0) is a different codec (a
 ``MempoolPayload`` list, not tag 24) and raises ``ByronBlockNotSupported``
 after its one structural check (M7.4.27 / M7.2.13).
 

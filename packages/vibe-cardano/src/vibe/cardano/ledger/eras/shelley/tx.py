@@ -28,11 +28,13 @@ part's bytes (:class:`EraTxRules`):
   Allegra and Mary a map or ``[metadata, scripts]`` (``AllegraTxAuxData``, anything
   else ``"Failed to decode AuxiliaryDataRaw"``), Alonzo onwards also tag 259.
 
-Where the pinned fork (91a27fc) cannot give Haskell's answer the decoder raises
-``NotImplementedError`` (no verdict) naming the owner: a body with a protocol-parameter
-update (key 6; the fork keeps ``ProposedPPUpdates`` undecoded) and a genesis-delegation
-or MIR certificate (tags 5, 6; the fork refuses them before version 9). Both wait on the
-fork repin with pycardano PR #18 (M7.1.4e, VNODE-687).
+The protocol-parameter update (body key 6) and the genesis-delegation and MIR
+certificates (tags 5, 6 of key 4) are the fork's own decoders since the repin onto its
+main at 049db84 (pycardano PR #18, M7.1.4e): ``Update`` (``RecD Update``) over the
+era's ``PParamsUpdate`` (``SparseKeyed``, the era's ``eraPParams``) and ``ShelleyTxCert``
+tags 5 (``GenesisDelegCert``, three hashes) and 6 (``MIRCert``, the pot and the
+``MIRTarget``), each at the era's version as above. The table walk below reads key 4
+and key 6 as raw items only.
 
 Haskell counterparts (11.2.4 pins, under vendor/cardano-ledger/):
 
@@ -44,6 +46,12 @@ Haskell counterparts (11.2.4 pins, under vendor/cardano-ledger/):
 * eras/allegra/impl/src/Cardano/Ledger/Allegra/TxBody.hs: ``DecCBOR (AllegraTxBodyRaw
   ma l era)`` (:140-157), ``bodyFields`` (:197-225); Mary's ``MaryTxBodyRaw = AllegraTxBodyRaw
   MultiAsset`` (eras/mary/impl/src/Cardano/Ledger/Mary/TxBody.hs:93);
+* eras/shelley/impl/src/Cardano/Ledger/Shelley/TxCert.hs: ``DecCBOR (ShelleyTxCert
+  era)`` (``decodeRecordSum "ShelleyTxCert"``, tags 5 and 6 at :524-535), ``DecCBOR
+  MIRTarget`` (:366-372) and ``DecCBOR MIRCert`` (:404-406), in the fork's
+  ``certificate.py``; eras/shelley/impl/src/Cardano/Ledger/Shelley/PParams.hs:
+  ``DecCBOR (Update era)`` (:269-271) and ``ProposedPPUpdates`` (:292-313), in the
+  fork's ``update.py``;
 * eras/shelley/impl/src/Cardano/Ledger/Shelley/TxWits.hs: ``DecCBOR (Annotator
   (ShelleyTxWitsRaw era))`` (:242-274);
 * eras/shelley/impl/src/Cardano/Ledger/Shelley/TxAuxData.hs (:60-70) and
@@ -91,22 +99,10 @@ __all__ = [
     "decode_shelley_era_tx",
     "decode_shelley_tx",
     "era_tx_part_decoders",
-    "fork_owner_message",
 ]
 
 _LIST_LEN_3 = b"\x83"  # encodeListLen 3 (Rec ShelleyTx, 3 fields)
 _NULL = b"\xf6"  # encodeNull
-
-#: Who gives the answers the pinned fork cannot (the decoder raises NotImplementedError).
-FORK_REPIN_OWNER = "M7.1.4e pycardano repin with fork PR #18, VNODE-687"
-
-
-def fork_owner_message(what: str) -> str:
-    """The no-verdict text for a pre-Conway form the pinned fork cannot judge."""
-    return (
-        f"{what}: the pinned pycardano fork cannot decode it as Haskell does ({FORK_REPIN_OWNER})"
-    )
-
 
 _LISTS = frozenset({TokenType.LIST_LEN, TokenType.LIST_LEN64, TokenType.LIST_LEN_INDEF})
 _MAPS = frozenset({TokenType.MAP_LEN, TokenType.MAP_LEN64, TokenType.MAP_LEN_INDEF})
@@ -221,25 +217,6 @@ def _check_coin_amounts(d: Decoder) -> None:
             raise DecoderErrorDeserialiseFailure("TxOut", at + head[1][1], "expected word")
 
 
-def _check_certs(d: Decoder) -> str | None:
-    """Key 4: a genesis-delegation (5) or MIR (6) certificate has no verdict yet (VNODE-687).
-
-    Returns what to name in the ``NotImplementedError``, raised after the whole body's
-    table has been walked, so a refusal later in the map still wins.
-    """
-    from vibe.cardano.binary.decoder import VersionedDecoder
-
-    for _at, item in _list_items(d):
-        head = _head_items(item, d.version, 1)  # type: ignore[attr-defined]
-        if head and head[0][0] is TokenType.UINT:
-            c = VersionedDecoder(item, d.version)  # type: ignore[attr-defined]
-            c.decode_list_len_or_indef()  # type: ignore[attr-defined]
-            tag = c.decode_word()  # type: ignore[attr-defined]
-            if tag in (5, 6):
-                return "a genesis delegation certificate" if tag == 5 else "a MIR certificate"
-    return None
-
-
 def _native_scripts(d: Decoder) -> None:
     """A list of native scripts through vibe's ``dec_timelock`` (M7.1.6).
 
@@ -323,8 +300,6 @@ _NULL_FIELD_FAILURE: dict[int, str] = {
 @dataclass(slots=True)
 class _BodyShape:
     keys: set[int]
-    update: bool = False
-    cert: str | None = None  # an unjudgeable certificate (5 or 6), named
     unit_mint_at: tuple[int, int] | None = None  # (key start, value end) of Allegra's key 9
 
 
@@ -375,8 +350,6 @@ def _body_shape(rules: EraTxRules, raw: bytes, version: Version) -> _BodyShape:
         DecoderError: Haskell's refusal (an unknown or repeated key, a missing required
             key, Allegra's key 9 not null, a multi-asset value before Mary); offsets
             are into ``raw``.
-        NotImplementedError: a certificate 5 or 6, which the pinned fork cannot judge
-            (after the walk; key 6 is the caller's, after the fork's decode).
     """
     from vibe.cardano.binary.decoder import VersionedDecoder
 
@@ -388,8 +361,6 @@ def _body_shape(rules: EraTxRules, raw: bytes, version: Version) -> _BodyShape:
             # decoder reads its own type (``field`` / ``ofield`` ``From``). The fork
             # takes ``null`` as an absent optional field (keys 7, 11, 15, 16).
             d.fail(_NULL_FIELD_FAILURE.get(k, "expected a value, not null"))
-        if k == 6:
-            shape.update = True
         if k == 9 and rules.unit_mint:
             _decode_unit(d)
             shape.unit_mint_at = (key_start, d.offset())
@@ -401,15 +372,11 @@ def _body_shape(rules: EraTxRules, raw: bytes, version: Version) -> _BodyShape:
             decode_list(d, _check_ref_script)
         elif k == 16 and rules.ref_scripts:
             _check_ref_script(d)
-        elif k == 4:
-            shape.cert = shape.cert or _check_certs(d)
         else:
             _skip(d)
 
     d = VersionedDecoder(raw, version)
     shape.keys = _sparse_keys(d, rules.body_name, rules.body_keys, rules.required, field)
-    if shape.cert is not None:
-        raise NotImplementedError(fork_owner_message(shape.cert))
     return shape
 
 
@@ -592,9 +559,6 @@ def decode_era_tx_body(rules: EraTxRules, d: Decoder) -> PreConwayTxBody:
     if shape.unit_mint_at is not None:
         fork_raw = _without(raw, shape.unit_mint_at, len(shape.keys))
     body = _fork_decode(TxBody, fork_raw, version, start, "TxBody")
-    if shape.update:
-        # The fork keeps key 6 undecoded: only its refusals elsewhere are a verdict.
-        raise NotImplementedError(fork_owner_message("a protocol-parameter update (body key 6)"))
     return PreConwayTxBody(rules.era, body, raw)
 
 
@@ -718,7 +682,6 @@ def decode_shelley_tx(rules: EraTxRules, d: Decoder) -> ShelleyTx:
 
     Raises:
         DecoderError: Haskell's refusals (``decodeRecordNamed``'s size check, a part's).
-        NotImplementedError: a form the pinned fork cannot judge (see the module).
     """
     from vibe.cardano.binary.decoder import decode_rec_d
 
