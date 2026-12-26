@@ -210,6 +210,17 @@ Module 1.1c moved the head parsing onto the cbor2 fork's token reader. On the ma
 
 Across all nine blocks `decode_term` takes 9 to 17% less time and `skip_term` 7 to 24% less. Mapping failures to cborg's offsets (the head check before each typed read) left the Alonzo and Conway timings within about 3% of these, inside run-to-run noise. Per-token dispatch in Python still dominates. Peak RSS of the benchmark process went from 20.9 MiB to 22.1 MiB (the Rust extension module), and the allocations of one decoded mainnet block stayed at 402 KiB.
 
+Module 1.12b measured the strict Conway block decode with typed transaction parts (`benchmarks/block_decode/conway_block_decode.py`): the 460 Conway blocks of the preview fixture chunks 30380-30382 (1,422,044 bytes, 418 transactions), best of five passes, CPython 3.14, one machine. `cbor2pure.loads` of the same bytes (cbor2pure 5.8.0, the 1.1 baseline, run in its own environment) is the reference:
+
+| Decode | Time | MB/s | vs `cbor2pure.loads` |
+|---|---|---|---|
+| `cbor2pure.loads` (generic term, no checks) | 14.6 ms | 97.6 | 1.0x |
+| `skip_term` (well-formedness walk) | 13.3 ms | 106.8 | 0.9x |
+| strict block, raw parts (1.12a: header, segments, index checks) | 30.9 ms | 46.0 | 2.1x |
+| strict block, typed Conway parts (1.12b) | 95.2 ms | 14.9 | 6.5x |
+
+About 70% of the typed decode is the pycardano fork's `from_cbor` of the bodies and witness sets (cProfile). The typed decode is not yet within 1.14's 20% bound of the baseline; the full-history benchmark of the C2 gate is held with it (milestones, S1/S3/S5, wave K).
+
 ### MemoBytes, the encoder and the Coders
 
 Module 1.3 fills the `MemoBytes` contract and adds the encoding half of `cardano-ledger-binary`, which every later codec writes with.
@@ -389,7 +400,7 @@ Work in this lane that is known but held, as of 2026-12-24. Every row names the 
 | The oracle half of `test_term_ord.py` (`map_term`, `set_term`) | the oracle op is written but not in a pinned image | no card for the image rebuild (see the [milestones](../milestones.md#split-parts-and-held-work-2026-12-24)) | a rebuilt, pinned ledger-oracle image |
 | `legacy_cbor`'s 64 MiB thread stacks and 256 MiB retry | the `Indefinite*` encoder hooks still recurse on the C stack | VNODE-553 (M7.1.14), comment on the card | 1.14 removes `legacy_cbor` |
 | 1.10b: `WitVKey`, bootstrap witnesses and the full witness-set decoder. m7.1.11 deleted the LTX-3 strict xfail (`test_vibe_rejects_what_haskell_cannot_decode`): `decode_conway_tx` refuses the 63-byte signature through the fork's `WitVKey`. 1.10b also takes the native-script rows: the fork's `NativeScript` takes an out-of-range `RequireMOf` count or slot and stops at a 2000-deep script, in witnesses, auxiliary data and reference scripts, 6 strict xfails in `test_conway_tx.py` ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-forks-nativescript-takes-out-of-range-integers-and-stops-at-deep-nesting)) | needs the M7.1.4 core types | no card yet (on VNODE-519) | M7.1.4 merges; 1.10a (VNODE-682) goes first |
-| 1.12b: the Conway tx decode inside block bodies, the TxId gate, the full-preview-history header check (`test_full_preview_history`, skipped) and the three `Block_Conway` golden xfails | needs M7.1.11 and a preview ImmutableDB on the devnet host | no card yet (on VNODE-534) | M7.1.11 (VNODE-526) merges, and the preview data is there |
+| 1.12b's C2 gate: the full-preview-history check (`test_full_preview_history`, skipped: 0 decode failures, every header hash equal to Haskell's ImmutableDB index hash, the previously failing 4,985-block set) and the full-history decode benchmark; then `docs/status/m7.1.12.toml`. The Conway tx decode inside block bodies, the TxId gate on the fixture chunks and the three `Block_Conway` golden xfails are done (M7.1.12b) | needs a preview ImmutableDB on the devnet host | VNODE-719 (M7.1.12b), on VNODE-534 | a preview ImmutableDB is on the devnet host (Elder decides) |
 | GenTx codecs (20 golden xfails). m7.1.11 cleared the three Conway tx xfails (the `tx.cbor` golden, the CDDL check, the apply-tx vector TxIds) and exports the Conway payload decoders for 1.13 to register | needs 1.11 | VNODE-543 (M7.1.13), Todo | 1.11 merges |
 | 1.11: tx verdicts the pinned fork gets wrong, 39 strict xfails in `serialization.toml`: Plutus data nested past 400 levels (21), tags 28 and 256 that cbor2 resolves itself (8), tag 55799 (4), indefinite-length bytes (6) ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-refuses-deep-plutus-data-and-takes-tags-cbor2-resolves-itself)) | the fixes are in the fork: 55799 and indefinite bytes on fork main (PR #19); depth and reference tags on fork branch `m7.1.11-data-nesting-depth` (3bc13de), PR not opened | VNODE-686 (M7.1.4d repin) | the fork PR merges and vibe repins; the entries then XPASS and are deleted |
 | 1.11: a Conway tx decode failure is reported at the tx's start with the fork's text ([gap](../../specs/gaps/serialization.md#serialization-conway-transaction-decode-failures-same-verdict-the-offset-and-text-are-the-forks)) | text only, the verdicts agree | pycardano fork lane (VNODE-686 comment) | the fork's decoders carry offsets |
