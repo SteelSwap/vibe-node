@@ -1,8 +1,8 @@
 {
  "chunks": {
-  "count": 20781,
+  "count": 30475,
   "first": 0,
-  "last": 20780
+  "last": 30474
  },
  "era_change_chunks": [
   60,
@@ -44,67 +44,206 @@
     "txs": 4820144
    },
    "Conway": {
-    "blocks": 1214954,
+    "blocks": 2654024,
     "first_block_no": 2344009,
     "first_slot": 55814440,
-    "last_block_no": 3558962,
-    "last_hash": "4ac8bf7229b0c3db8080d645b05fa65cc5ea61fc6566eaf6550e04bfec2ae487",
-    "last_slot": 89771093,
-    "listing_sha256": "f80bab999bde0a366129768ccb3edf10a73cadc6558e2f84edf1b3d0e18dddad",
-    "outputs": 4103660,
-    "tuples_sha256": "799aa0c2e36d8b8efd28d7289a207ba20624b928694fd9574fb5488e6b42848f",
-    "tx_bytes": 1561789487,
-    "txs": 1069626
+    "last_block_no": 4998032,
+    "last_hash": "c7a517e1d4c573e30473b619975c47a36e3bd8975bf4741cf4bf1672ced970b7",
+    "last_slot": 131648911,
+    "listing_sha256": "b64cb0e0714d652c1635f5ac35852309b2563382bd372864e7685ebb20558300",
+    "outputs": 8825496,
+    "tuples_sha256": "047fd94874c57b57be039d0c108efdf278c2e188532221f0244e8b335cfea6ba",
+    "tx_bytes": 3847293798,
+    "txs": 2381183
    }
   },
   "image": "vibe-devnet-init:11.2.4",
   "image_id": "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1",
+  "protocol_versions": {
+   "10": {
+    "blocks": 1667855,
+    "first_block_no": 2234093,
+    "first_epoch": 611,
+    "first_hash": "b3ad7ae0957e508157a522d8738b316975fccd1fcfc8704f74eba9c9148b9600",
+    "first_slot": 52873445,
+    "last_block_no": 4372303,
+    "last_epoch": 1325,
+    "last_hash": "b1ee2a239d915981b43d4b47debea946f9da9e2e7d01b576c184f643921255d4",
+    "last_slot": 114562573,
+    "listing_sha256": "49250615e58c8054c03b7e1a7bdaaa024842635057acab8fb50d569e36d24b14",
+    "outputs": 5449237,
+    "tuples_sha256": "bf59dbdaed892f16defcc16844f4791a53212234df97215c31e09efdcc0c20d1",
+    "tx_bytes": 2173533395,
+    "txs": 1490410
+   },
+   "11": {
+    "blocks": 739398,
+    "first_block_no": 4200964,
+    "first_epoch": 1271,
+    "first_hash": "4c7dd0a5b34c250a0fd7f9f5354dca2315ff1d8d8127e244292145cc0da9c4ae",
+    "first_slot": 109853590,
+    "last_block_no": 4998012,
+    "last_epoch": 1523,
+    "last_hash": "f1a5398d0fc55eb11bf419d3cbc2d916d1598eac7a8c19cbfb131da7bab55d52",
+    "last_slot": 131648510,
+    "listing_sha256": "c3f852836a46656f0e6f67f3671fcd491c75bbff551833005e925586d645fcb0",
+    "outputs": 2627666,
+    "tuples_sha256": "ba0c57a53f46c00d676261aed91b0817d49e64cf24993bf5bd89f5f1e0a8b0d5",
+    "tx_bytes": 1450246991,
+    "txs": 707086
+   },
+   "12": {
+    "blocks": 4591,
+    "first_block_no": 4259486,
+    "first_epoch": 1290,
+    "first_hash": "990f4404b5d4004ddd0cf111a82a8fa3b2a48286015d07228af05b6446a5431d",
+    "first_slot": 111472002,
+    "last_block_no": 4998032,
+    "last_epoch": 1523,
+    "last_hash": "c7a517e1d4c573e30473b619975c47a36e3bd8975bf4741cf4bf1672ced970b7",
+    "last_slot": 131648911,
+    "listing_sha256": "81f98f5626401dd7737672884f8419627d850c717f62ef6e04681c348720a69d",
+    "outputs": 8282,
+    "tuples_sha256": "61cdc115f87b4d600e33e875c39efbef7720fbb6902f2d2b62e1b57bc4aa0796",
+    "tx_bytes": 3314731,
+    "txs": 2548
+   },
+   "6": {
+    "blocks": 12952,
+    "first_block_no": 20,
+    "first_epoch": 0,
+    "first_hash": "724889c09c36cd56d67bb7437b51541799462cffd3f77c8b20267c055b6f475b",
+    "first_slot": 400,
+    "last_block_no": 13011,
+    "last_epoch": 2,
+    "last_hash": "0ad91d3bbe350b1cfa05b13dba5263c47c5eca4f97b3a3105eba96416785a487",
+    "last_slot": 259180,
+    "listing_sha256": "db96c4ec0230d20a0ecfaceadebc26f6f80a67e15c280820cda85d2d9d7b9765",
+    "outputs": 0,
+    "tuples_sha256": "5fcea0b16813bfe5fb8a7cea1f7533a9655404dd841a05e4900497a4b93d1b37",
+    "tx_bytes": 0,
+    "txs": 0
+   },
+   "7": {
+    "blocks": 21757,
+    "first_block_no": 0,
+    "first_epoch": 0,
+    "first_hash": "268ae601af8f9214804735910a3301881fbe0eec9936db7d1fb9fc39e93d1e37",
+    "first_slot": 0,
+    "last_block_no": 88801,
+    "last_epoch": 21,
+    "last_hash": "884945ad1e59bead6eb5406afdd0368705426ee7252cbb5d3f4f601c4f8f3210",
+    "last_slot": 1899617,
+    "listing_sha256": "80900d28c8ace526b0adf648608365be5d9acc1784a44bc40997ac2d9f7cbcce",
+    "outputs": 6734,
+    "tuples_sha256": "3a1298709cf8d94a2f0b1fbcc65e3d443d2cc4d190dbed6af5ea533d488cecb0",
+    "tx_bytes": 3719240,
+    "txs": 2850
+   },
+   "8": {
+    "blocks": 1419196,
+    "first_block_no": 13012,
+    "first_epoch": 3,
+    "first_hash": "447cc9cf7c5d71c99693f587b4b1c3b7d88a0f67f00ce6deaceb65f6012f7e11",
+    "first_slot": 259215,
+    "last_block_no": 2344008,
+    "last_epoch": 645,
+    "last_hash": "bdd4baa2c81d0500a695f836332193ea06c2ce364e585057142220fc0782144c",
+    "last_slot": 55814394,
+    "listing_sha256": "ac40688f8f0d55f9f868d5c93aef8fc1b6ea7ddf4f82fcaa285a8bc0036181ae",
+    "outputs": 13340223,
+    "tuples_sha256": "7abe2039608f9379d7cd90fce48cce141a294daa8582571b5ef203ce946170e0",
+    "tx_bytes": 5214741911,
+    "txs": 3848570
+   },
+   "9": {
+    "blocks": 1132282,
+    "first_block_no": 720261,
+    "first_epoch": 188,
+    "first_hash": "0016fd3d8eb24aec9a51b7fba6e8f8dbe92e10ca9155670cafb30ad5d011f9bc",
+    "first_slot": 16273085,
+    "last_block_no": 2645975,
+    "last_epoch": 742,
+    "last_hash": "f1ce3cbbfcf26bf6bfba533be30ab91d1880d68b2bd9f7abfcca84aa1c0db2fb",
+    "last_slot": 64195073,
+    "listing_sha256": "33487f2ee6856945ed52673bfaa7e66c8b7cdddb0aacfeae774f59011754077c",
+    "outputs": 5953028,
+    "tuples_sha256": "8bf399fd3527313ef1c79c93c57684605c3c50ee17b41f94d87f4bb4b9635406",
+    "tx_bytes": 1843885893,
+    "txs": 1149848
+   },
+   "unknown": {
+    "blocks": 2,
+    "first_block_no": 4821137,
+    "first_epoch": 1470,
+    "first_hash": "e5a2152e974d69023be7e7bb8e96141e65d28c2473836285ef06f4575833cb87",
+    "first_slot": 127055999,
+    "last_block_no": 4821415,
+    "last_epoch": 1470,
+    "last_hash": "1b5ef922899e26ed1a0f9f450e669d0aaea714d63f7341a2d3910d62cd2710c7",
+    "last_slot": 127062625,
+    "listing_sha256": "84b714289038b3dfe5dc00aa6da4bfa928f8688daa8375161e30f9c7e2b7072b",
+    "outputs": 36,
+    "tuples_sha256": "5e08079ec88d9eb046bc8b44e4890989829c3577c6830a1368877a298d9a2943",
+    "tx_bytes": 51114,
+    "txs": 19
+   }
+  },
   "tip": {
-   "block_no": 3558962,
-   "hash": "4ac8bf7229b0c3db8080d645b05fa65cc5ea61fc6566eaf6550e04bfec2ae487",
-   "slot": 89771093
+   "block_no": 4998032,
+   "hash": "c7a517e1d4c573e30473b619975c47a36e3bd8975bf4741cf4bf1672ced970b7",
+   "slot": 131648911
   },
   "tool": "db-analyser (cardano-node 11.2.4, ouroboros-consensus 88ae3dbc)",
   "total": {
-   "blocks": 3558963,
+   "blocks": 4998033,
    "first_block_no": 0,
    "first_slot": 0,
-   "last_block_no": 3558962,
-   "last_hash": "4ac8bf7229b0c3db8080d645b05fa65cc5ea61fc6566eaf6550e04bfec2ae487",
-   "last_slot": 89771093,
-   "listing_sha256": "a8ff9b64ab3d4c3824f5ea9d605da028092849e2ea0e2c8707ad853537aab5ba",
-   "outputs": 22663370,
-   "tuples_sha256": "19917483329c55cc364567658aaaece6dee6bd55bc752a19534a42330629d007",
-   "tx_bytes": 8403988964,
-   "txs": 5889774
+   "last_block_no": 4998032,
+   "last_hash": "c7a517e1d4c573e30473b619975c47a36e3bd8975bf4741cf4bf1672ced970b7",
+   "last_slot": 131648911,
+   "listing_sha256": "23a2178e1fa0da391a887796a75133e537265f40e4dd11b52bbbbe99ed09ec2c",
+   "outputs": 27385206,
+   "tuples_sha256": "4f60e1d436a5b272f3fa4d51f0e30a0d4e27253be37a3c1925e71dbe96483374",
+   "tx_bytes": 10689493275,
+   "txs": 7201331
   }
  },
  "oracle_sample": {
   "image": "vibe-node/ledger-oracle:11.2.4-e4",
   "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
   "refused": 0,
-  "rows": 7434,
-  "sha256": "566a684082a9f948633cfabf9b35f946ef8b2fb48aa922b9942544a479d2379f"
+  "rows": 10390,
+  "rows_by_major": {
+   "10": 2593,
+   "11": 1424,
+   "12": 96,
+   "7": 6,
+   "8": 4410,
+   "9": 1861
+  },
+  "sha256": "75f663597739d459dc26c25cd4663d9cdc3f059aacc6a2da735c6caad3133529"
  },
  "protocol_magic_id": 2,
- "provenance": "a preview ImmutableDB written by a 10.x Haskell node, chunks 00000-20780",
+ "provenance": "a preview ImmutableDB, chunks 00000-30474: written by a 10.x Haskell node up to slot 89,771,093 and by a cardano-node 11.2.4 after it; ImmutableDB tip slot 131,648,911 hash c7a517e1d4c573e30473b619975c47a36e3bd8975bf4741cf4bf1672ced970b7, block 4,998,032",
  "tip": {
-  "block_no": 3558962,
-  "hash": "4ac8bf7229b0c3db8080d645b05fa65cc5ea61fc6566eaf6550e04bfec2ae487",
-  "slot": 89771093
+  "block_no": 4998032,
+  "hash": "c7a517e1d4c573e30473b619975c47a36e3bd8975bf4741cf4bf1672ced970b7",
+  "slot": 131648911
  },
  "vibe": {
   "checks": {
-   "crc": 3558963,
-   "decode": 3558963,
-   "header-hash": 3558963,
-   "header-slice": 3558963,
-   "integrity": 3558963,
-   "link": 3558963,
-   "primary-index": 20781,
-   "reencode": 3558963,
-   "slot": 3558963,
-   "tx": 5889774,
+   "crc": 4998033,
+   "decode": 4998031,
+   "header-hash": 4998031,
+   "header-slice": 4998031,
+   "integrity": 4998031,
+   "link": 4998029,
+   "link-break": 2,
+   "primary-index": 30475,
+   "reencode": 4998031,
+   "slot": 4998031,
+   "tx": 7201312,
    "txout": 19664815
   },
   "eras": {
@@ -163,41 +302,305 @@
     "txs": 4820144
    },
    "Conway": {
-    "blocks": 1214954,
-    "decode_failures": 0,
-    "failures": [],
+    "blocks": 2654022,
+    "decode_failures": 2,
+    "failures": [
+     {
+      "chunk": 29411,
+      "era": "Conway",
+      "error": "DecoderErrorDeserialiseFailure: CardanoBlock: at byte 9765: maximum recursion depth exceeded",
+      "kind": "tx-part-Conway",
+      "major": null,
+      "offset": 28594
+     },
+     {
+      "chunk": 29412,
+      "era": "Conway",
+      "error": "DecoderErrorDeserialiseFailure: CardanoBlock: at byte 22855: maximum recursion depth exceeded",
+      "kind": "tx-part-Conway",
+      "major": null,
+      "offset": 1121521
+     }
+    ],
     "first_block_no": 2344009,
     "first_slot": 55814440,
-    "last_block_no": 3558962,
-    "last_hash": "4ac8bf7229b0c3db8080d645b05fa65cc5ea61fc6566eaf6550e04bfec2ae487",
-    "last_slot": 89771093,
-    "listing_sha256": "f80bab999bde0a366129768ccb3edf10a73cadc6558e2f84edf1b3d0e18dddad",
-    "outputs": 4103660,
-    "tuples_sha256": "799aa0c2e36d8b8efd28d7289a207ba20624b928694fd9574fb5488e6b42848f",
-    "tx_bytes": 1561789487,
-    "txids_sha256": "e89f9f71294c56dd9b007f013921332a1f861d5c95920f4f8984452cf726ae1c",
-    "txs": 1069626
+    "last_block_no": 4998032,
+    "last_hash": "c7a517e1d4c573e30473b619975c47a36e3bd8975bf4741cf4bf1672ced970b7",
+    "last_slot": 131648911,
+    "listing_sha256": "90897615edf5d3b314c0f7872f7c65711438deef09215410abdcf4fb0686a9c0",
+    "outputs": 8825460,
+    "tuples_sha256": "314a5619a168725e426fc66d185baca12fee3331f51bab0ce9c8623bcad72115",
+    "tx_bytes": 3847242684,
+    "txids_sha256": "37c28737effcc7b19a9bdb5b25b0636e7fb58a8c0a48b110293c89ef2e014221",
+    "txs": 2381164
    }
   },
-  "link_breaks": [],
+  "link_breaks": [
+   "29411: block 4821138 prev e5a2152e974d69023be7e7bb8e96141e65d28c2473836285ef06f4575833cb87",
+   "29412: block 4821416 prev 1b5ef922899e26ed1a0f9f450e669d0aaea714d63f7341a2d3910d62cd2710c7"
+  ],
+  "protocol_versions": {
+   "10": {
+    "blocks": 1667855,
+    "checks": {
+     "crc": 1667855,
+     "decode": 1667855,
+     "header-hash": 1667855,
+     "header-slice": 1667855,
+     "integrity": 1667855,
+     "link": 1667855,
+     "reencode": 1667855,
+     "slot": 1667855,
+     "tx": 1490410,
+     "txout": 1167
+    },
+    "decode_failures": 0,
+    "eras": {
+     "Babbage": 554,
+     "Conway": 1667301
+    },
+    "first_block_no": 2234093,
+    "first_epoch": 611,
+    "first_hash": "b3ad7ae0957e508157a522d8738b316975fccd1fcfc8704f74eba9c9148b9600",
+    "first_slot": 52873445,
+    "last_block_no": 4372303,
+    "last_epoch": 1325,
+    "last_hash": "b1ee2a239d915981b43d4b47debea946f9da9e2e7d01b576c184f643921255d4",
+    "last_slot": 114562573,
+    "listing_sha256": "49250615e58c8054c03b7e1a7bdaaa024842635057acab8fb50d569e36d24b14",
+    "outputs": 5449237,
+    "tuples_sha256": "bf59dbdaed892f16defcc16844f4791a53212234df97215c31e09efdcc0c20d1",
+    "tx_bytes": 2173533395,
+    "txids_sha256": "a954b92907a31c42834bb5ef30c220429895aae0d83a7873e8bd25655aa3e240",
+    "txs": 1490410
+   },
+   "11": {
+    "blocks": 739398,
+    "checks": {
+     "crc": 739398,
+     "decode": 739398,
+     "header-hash": 739398,
+     "header-slice": 739398,
+     "integrity": 739398,
+     "link": 739396,
+     "link-break": 2,
+     "reencode": 739398,
+     "slot": 739398,
+     "tx": 707086
+    },
+    "decode_failures": 0,
+    "eras": {
+     "Conway": 739398
+    },
+    "first_block_no": 4200964,
+    "first_epoch": 1271,
+    "first_hash": "4c7dd0a5b34c250a0fd7f9f5354dca2315ff1d8d8127e244292145cc0da9c4ae",
+    "first_slot": 109853590,
+    "last_block_no": 4998012,
+    "last_epoch": 1523,
+    "last_hash": "f1a5398d0fc55eb11bf419d3cbc2d916d1598eac7a8c19cbfb131da7bab55d52",
+    "last_slot": 131648510,
+    "listing_sha256": "c3f852836a46656f0e6f67f3671fcd491c75bbff551833005e925586d645fcb0",
+    "outputs": 2627666,
+    "tuples_sha256": "ba0c57a53f46c00d676261aed91b0817d49e64cf24993bf5bd89f5f1e0a8b0d5",
+    "tx_bytes": 1450246991,
+    "txids_sha256": "eae069ec3db75da78e22b0e8d2d3d0f7b9fd8408f77b18348700a930de9e1c56",
+    "txs": 707086
+   },
+   "12": {
+    "blocks": 4591,
+    "checks": {
+     "crc": 4591,
+     "decode": 4591,
+     "header-hash": 4591,
+     "header-slice": 4591,
+     "integrity": 4591,
+     "link": 4591,
+     "reencode": 4591,
+     "slot": 4591,
+     "tx": 2548
+    },
+    "decode_failures": 0,
+    "eras": {
+     "Conway": 4591
+    },
+    "first_block_no": 4259486,
+    "first_epoch": 1290,
+    "first_hash": "990f4404b5d4004ddd0cf111a82a8fa3b2a48286015d07228af05b6446a5431d",
+    "first_slot": 111472002,
+    "last_block_no": 4998032,
+    "last_epoch": 1523,
+    "last_hash": "c7a517e1d4c573e30473b619975c47a36e3bd8975bf4741cf4bf1672ced970b7",
+    "last_slot": 131648911,
+    "listing_sha256": "81f98f5626401dd7737672884f8419627d850c717f62ef6e04681c348720a69d",
+    "outputs": 8282,
+    "tuples_sha256": "61cdc115f87b4d600e33e875c39efbef7720fbb6902f2d2b62e1b57bc4aa0796",
+    "tx_bytes": 3314731,
+    "txids_sha256": "000cd2ba6976c466007098956c7c31a021793fe265c145558f42edfeb80c737b",
+    "txs": 2548
+   },
+   "6": {
+    "blocks": 12952,
+    "checks": {
+     "crc": 12952,
+     "decode": 12952,
+     "header-hash": 12952,
+     "header-slice": 12952,
+     "integrity": 12952,
+     "link": 12952,
+     "reencode": 12952,
+     "slot": 12952
+    },
+    "decode_failures": 0,
+    "eras": {
+     "Alonzo": 12952
+    },
+    "first_block_no": 20,
+    "first_epoch": 0,
+    "first_hash": "724889c09c36cd56d67bb7437b51541799462cffd3f77c8b20267c055b6f475b",
+    "first_slot": 400,
+    "last_block_no": 13011,
+    "last_epoch": 2,
+    "last_hash": "0ad91d3bbe350b1cfa05b13dba5263c47c5eca4f97b3a3105eba96416785a487",
+    "last_slot": 259180,
+    "listing_sha256": "db96c4ec0230d20a0ecfaceadebc26f6f80a67e15c280820cda85d2d9d7b9765",
+    "outputs": 0,
+    "tuples_sha256": "5fcea0b16813bfe5fb8a7cea1f7533a9655404dd841a05e4900497a4b93d1b37",
+    "tx_bytes": 0,
+    "txids_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "txs": 0
+   },
+   "7": {
+    "blocks": 21757,
+    "checks": {
+     "crc": 21757,
+     "decode": 21757,
+     "header-hash": 21757,
+     "header-slice": 21757,
+     "integrity": 21757,
+     "link": 21757,
+     "reencode": 21757,
+     "slot": 21757,
+     "tx": 2850,
+     "txout": 6792
+    },
+    "decode_failures": 0,
+    "eras": {
+     "Alonzo": 60,
+     "Babbage": 21697
+    },
+    "first_block_no": 0,
+    "first_epoch": 0,
+    "first_hash": "268ae601af8f9214804735910a3301881fbe0eec9936db7d1fb9fc39e93d1e37",
+    "first_slot": 0,
+    "last_block_no": 88801,
+    "last_epoch": 21,
+    "last_hash": "884945ad1e59bead6eb5406afdd0368705426ee7252cbb5d3f4f601c4f8f3210",
+    "last_slot": 1899617,
+    "listing_sha256": "80900d28c8ace526b0adf648608365be5d9acc1784a44bc40997ac2d9f7cbcce",
+    "outputs": 6734,
+    "tuples_sha256": "3a1298709cf8d94a2f0b1fbcc65e3d443d2cc4d190dbed6af5ea533d488cecb0",
+    "tx_bytes": 3719240,
+    "txids_sha256": "af056f674ff4e4fc6dae9f9ad39d141960580c87e96ba0b19ac887fb44436ea4",
+    "txs": 2850
+   },
+   "8": {
+    "blocks": 1419196,
+    "checks": {
+     "crc": 1419196,
+     "decode": 1419196,
+     "header-hash": 1419196,
+     "header-slice": 1419196,
+     "integrity": 1419196,
+     "link": 1419196,
+     "reencode": 1419196,
+     "slot": 1419196,
+     "tx": 3848570,
+     "txout": 13976611
+    },
+    "decode_failures": 0,
+    "eras": {
+     "Babbage": 1419196
+    },
+    "first_block_no": 13012,
+    "first_epoch": 3,
+    "first_hash": "447cc9cf7c5d71c99693f587b4b1c3b7d88a0f67f00ce6deaceb65f6012f7e11",
+    "first_slot": 259215,
+    "last_block_no": 2344008,
+    "last_epoch": 645,
+    "last_hash": "bdd4baa2c81d0500a695f836332193ea06c2ce364e585057142220fc0782144c",
+    "last_slot": 55814394,
+    "listing_sha256": "ac40688f8f0d55f9f868d5c93aef8fc1b6ea7ddf4f82fcaa285a8bc0036181ae",
+    "outputs": 13340223,
+    "tuples_sha256": "7abe2039608f9379d7cd90fce48cce141a294daa8582571b5ef203ce946170e0",
+    "tx_bytes": 5214741911,
+    "txids_sha256": "2cdda07b691d33e32a4187eca472ffbd39e7019a2589c3c55e33a5d97a9f4c65",
+    "txs": 3848570
+   },
+   "9": {
+    "blocks": 1132282,
+    "checks": {
+     "crc": 1132282,
+     "decode": 1132282,
+     "header-hash": 1132282,
+     "header-slice": 1132282,
+     "integrity": 1132282,
+     "link": 1132282,
+     "reencode": 1132282,
+     "slot": 1132282,
+     "tx": 1149848,
+     "txout": 5680245
+    },
+    "decode_failures": 0,
+    "eras": {
+     "Babbage": 889550,
+     "Conway": 242732
+    },
+    "first_block_no": 720261,
+    "first_epoch": 188,
+    "first_hash": "0016fd3d8eb24aec9a51b7fba6e8f8dbe92e10ca9155670cafb30ad5d011f9bc",
+    "first_slot": 16273085,
+    "last_block_no": 2645975,
+    "last_epoch": 742,
+    "last_hash": "f1ce3cbbfcf26bf6bfba533be30ab91d1880d68b2bd9f7abfcca84aa1c0db2fb",
+    "last_slot": 64195073,
+    "listing_sha256": "33487f2ee6856945ed52673bfaa7e66c8b7cdddb0aacfeae774f59011754077c",
+    "outputs": 5953028,
+    "tuples_sha256": "8bf399fd3527313ef1c79c93c57684605c3c50ee17b41f94d87f4bb4b9635406",
+    "tx_bytes": 1843885893,
+    "txids_sha256": "e42539a08094dfed6760f101749c2675f04e66f6a7b848c521c55c034dc6d371",
+    "txs": 1149848
+   },
+   "unknown": {
+    "decode_failures": 2
+   }
+  },
   "total": {
-   "blocks": 3558963,
-   "decode_failures": 0,
+   "blocks": 4998031,
+   "decode_failures": 2,
    "first_block_no": 0,
    "first_slot": 0,
-   "last_block_no": 3558962,
-   "last_hash": "4ac8bf7229b0c3db8080d645b05fa65cc5ea61fc6566eaf6550e04bfec2ae487",
-   "last_slot": 89771093,
-   "listing_sha256": "a8ff9b64ab3d4c3824f5ea9d605da028092849e2ea0e2c8707ad853537aab5ba",
-   "outputs": 22663370,
-   "tuples_sha256": "19917483329c55cc364567658aaaece6dee6bd55bc752a19534a42330629d007",
-   "tx_bytes": 8403988964,
-   "txids_sha256": "ed9ae6a99e6eaa9dd41edbea3a0672477fa148d1f399dffe4a5bc6572db533dd",
-   "txs": 5889774
+   "last_block_no": 4998032,
+   "last_hash": "c7a517e1d4c573e30473b619975c47a36e3bd8975bf4741cf4bf1672ced970b7",
+   "last_slot": 131648911,
+   "listing_sha256": "5684a0854be025e5c619a973b50b8b44567d8a3d4e3f503e1b7ba4112e9d2390",
+   "outputs": 27385170,
+   "tuples_sha256": "81c317c04a859dd1c53d1a94ea9293ffeff93232c7dbd163748e3e74b2f81fb6",
+   "tx_bytes": 10689442161,
+   "txids_sha256": "825cf55d1f92de668bc1db64514c2ff9853268b8dcf862eff6163f3248d237dc",
+   "txs": 7201312
   }
  },
  "vibe_sample": {
-  "rows": 7434,
-  "sha256": "566a684082a9f948633cfabf9b35f946ef8b2fb48aa922b9942544a479d2379f"
+  "rows": 10390,
+  "rows_by_major": {
+   "10": 2593,
+   "11": 1424,
+   "12": 96,
+   "7": 6,
+   "8": 4410,
+   "9": 1861
+  },
+  "sha256": "75f663597739d459dc26c25cd4663d9cdc3f059aacc6a2da735c6caad3133529"
  }
 }
