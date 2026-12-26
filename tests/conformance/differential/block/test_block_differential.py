@@ -61,9 +61,9 @@ from vibe.tools.conformance.blockdiff import (
     LegacyChainDBSink,
     LibraryExtLedgerSink,
     VibeVerdict,
-    _devnet_top_level_config,
     chain_scenario,
     compare_verdicts,
+    devnet_protocol_info,
     load_cases,
     read_immutable,
     vibe_err_path,
@@ -345,8 +345,8 @@ def test_ledger_placeholder_premise_holds(chain: list[ChainBlock], meta: dict) -
     codec = HardForkVolatileCodec()
     genesis_file = json.loads((CHAIN / "env/shelley-genesis.json").read_text())
     epoch_length = genesis_file["epochLength"]
-    f = _devnet_top_level_config(CHAIN / "env/configuration.yaml").protocol.per_era[6]
-    f = f.praos_leader_f
+    pinfo, _storage = devnet_protocol_info(CHAIN / "env/configuration.yaml")
+    f = pinfo.pinfo_config.protocol.per_era[6].praos_leader_f
     epoch3_blocks = [b for b in chain if b.slot // epoch_length == 3]
     assert epoch3_blocks and epoch3_blocks[-1].index == 108
     for b in chain:
@@ -355,6 +355,40 @@ def test_ledger_placeholder_premise_holds(chain: list[ChainBlock], meta: dict) -
         view = validate_view(get_header(codec.decode_disk(b.raw).block))
         for pd in (pd0, pd3):
             P.do_validate_vrf_signature(nonce3.praos_state_epoch_nonce, pd.un_pool_distr, f, view)
+
+
+def test_chain_sel_sink_opens_through_open_chain_db(
+    chain_sel_sink: ChainSelSink, chain: list[ChainBlock]
+) -> None:
+    """The sink's ChainDB is ``openChainDB``'s (m7.6.9c): ``openDBInternal``'s open traces in
+    Haskell's order (Storage/ChainDB/Impl.hs:165-231), the ImmutableDB tip block 0, an empty
+    ``cdbChain`` anchored there, and the LedgerDB's state the slot-0 snapshot's.
+    """
+    from vibe.cardano.network.block import Point
+    from vibe.cardano.storage.chain_db.impl import ChainDbRecord
+    from vibe.cardano.storage.chain_db.types import OpenedDB, OpenedImmutableDB, TraceOpenEvent
+
+    assert isinstance(chain_sel_sink.chain_db, ChainDbRecord)
+    opens = [e.event for e in chain_sel_sink.trace if isinstance(e, TraceOpenEvent)]
+    assert [type(e).__name__ for e in opens] == [
+        "StartedOpeningDB",
+        "StartedOpeningImmutableDB",
+        "OpenedImmutableDB",
+        "StartedOpeningVolatileDB",
+        "OpenedVolatileDB",
+        "StartedOpeningLgrDB",
+        "OpenedLgrDB",
+        "OpenedDB",
+    ]
+    block0 = Point(chain[0].slot, chain[0].hash)
+    assert next(e for e in opens if isinstance(e, OpenedImmutableDB)).immutable_tip == block0
+    opened = next(e for e in opens if isinstance(e, OpenedDB))
+    assert (opened.immutable_tip, opened.tip) == (block0, block0)
+    assert chain_sel_sink.top_level_config.protocol.k == 5
+    want = decode_ext_ledger_state((CHAIN / "snapshot/0_db-analyser/state").read_bytes())
+    assert encode_header_state(chain_sel_sink.current_ledger().header_state) == (
+        encode_header_state(want.header_state)
+    )
 
 
 def test_chain_sel_sink_valid_chain(
