@@ -813,7 +813,7 @@ Held for later, each with its owner:
 
 **Implications:** wherever Haskell would force such a block (opening the ImmutableDB or VolatileDB with block validation, M7.2.2 and M7.2.7; applying it in BBODY, M7.4.22; the receive path, M7.7.9), vibe must reproduce what that exception does to the Haskell node at that point, not invent a validation failure. That is for those modules to measure against the oracle or the devnet.
 
-**Status:** kept (Haskell's behaviour), documented here; the downstream effect is owned by M7.2.2, M7.2.7, M7.4.22 and M7.7.9.
+**Status:** kept (Haskell's behaviour), documented here; the downstream effect is owned by M7.2.2, M7.2.7, M7.4.22 and M7.7.9. M7.4.22: BBODY builds the block's transactions (`tx_seq_block_body`) before its first check, so such a body raises `AlignedValidFlagsError` and BBODY reports no failure; by the strictness above a Haskell block value with that body never reaches BBODY.
 
 **Discovered during:** M7.1.12a (block-body-segments), the 11.2.4 ledger-oracle table
 

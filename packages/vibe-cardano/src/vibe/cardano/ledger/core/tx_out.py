@@ -374,6 +374,71 @@ class CompactTxOut:
         h = self.packed[lo + 1 + _HASH28 : hi]
         return script_hash_obj(h) if header & 0x20 else key_hash_obj(h)
 
+    def _after_value(self) -> Unpacker:
+        """An unpacker positioned after the address and value of tags 0, 1, 4 and 5."""
+        u = Unpacker(self.packed)
+        u.tag()
+        u.short_bytes()
+        _compact_value(u, Packer())
+        return u
+
+    def datum(self) -> _NoDatum | DatumHash | InlineDatum:
+        """The output's datum: ``datumTxOutF`` of the compact constructors.
+
+        Tags 0 and 2 have none, 1 and 3 a datum hash (3 as ``DataHash32``,
+        ``decodeDataHash32``), 4 an inline ``BinaryData``, 5 its ``Datum`` field
+        (``getDatumBabbageTxOut``, Babbage/TxOut.hs:756-765; ``decodeDataHash32``,
+        Alonzo/TxOut.hs:208-216).
+        """
+        tag = self.tag
+        if tag in (0, 2):
+            return NO_DATUM
+        if tag == 3:
+            u = Unpacker(self.packed)
+            u.tag()
+            u.tag()
+            u.raw(_HASH28 + 32)
+            u.tag()
+            u.var_len(_WORD64_BITS, "Word64")
+            return DatumHash(_decode_data_hash32(u.raw(32)))
+        u = self._after_value()
+        if tag == 1:
+            return DatumHash(u.raw(_HASH32))
+        if tag == 4:
+            return InlineDatum(u.short_bytes())
+        d = u.tag()  # tag 5: MemPack (Datum era)
+        if d == 0:
+            return NO_DATUM
+        if d == 1:
+            return DatumHash(u.raw(_HASH32))
+        return InlineDatum(u.short_bytes())
+
+    def data_hash(self) -> bytes | None:
+        """``dataHashTxOutL``: the datum hash, ``None`` for no datum or an inline one."""
+        d = self.datum()
+        return d.data_hash if isinstance(d, DatumHash) else None
+
+    def reference_script(self) -> NativeScript | PlutusScript | None:
+        """``referenceScriptTxOutL`` (``referenceScriptBabbageTxOutL``, Babbage/TxOut.hs:274-286): only tag 5 (``TxOutCompactRefScript``)
+        holds one.
+
+        The native script is its original CBOR bytes (``Timelock`` is ``MemoBytes``),
+        a Plutus script its language index and flat bytes (``MemPack (AlonzoScript
+        era)``, Alonzo/Scripts.hs:518-532).
+        """
+        if self.tag != 5:
+            return None
+        u = self._after_value()
+        d = u.tag()
+        if d == 1:
+            u.raw(_HASH32)
+        elif d == 2:
+            u.short_bytes()
+        if u.tag() == 0:
+            return NativeScript(u.short_bytes())
+        lang = u.tag()
+        return PlutusScript(lang, u.short_bytes())
+
 
 # ---------------------------------------------------------------------------
 # Address28 / DataHash32 (Alonzo/TxOut.hs)
@@ -409,6 +474,13 @@ def _encode_data_hash32(h: bytes) -> bytes:
     """``encodeDataHash32`` (Alonzo/TxOut.hs:287-293): big-endian words, packed native."""
     return b"".join(
         int.from_bytes(h[i : i + 8], "big").to_bytes(8, "little") for i in range(0, 32, 8)
+    )
+
+
+def _decode_data_hash32(raw: bytes) -> bytes:
+    """``decodeDataHash32`` (Alonzo/TxOut.hs:208-216): the inverse of ``_encode_data_hash32``."""
+    return b"".join(
+        int.from_bytes(raw[i : i + 8], "little").to_bytes(8, "big") for i in range(0, 32, 8)
     )
 
 

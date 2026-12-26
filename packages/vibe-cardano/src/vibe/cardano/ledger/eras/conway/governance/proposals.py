@@ -559,6 +559,24 @@ def proposals_lookup_id(gai: GovActionId, proposals: Proposals) -> GovActionStat
     return proposals.p_props.get(gai)
 
 
+def proposals_with_purpose(
+    field: str, proposals: Proposals
+) -> Mapping[GovPurposeId, GovActionState]:
+    """The active actions of one purpose, by purpose id: ``field`` is the
+    ``GovRelation`` field (``"gr_committee"`` for ``grCommitteeL``, ...).
+
+    Every node of the purpose's graph looked up in ``pProps`` (``Map.traverseWithKey``
+    over ``unPGraph (pGraph ^. propL)``), in ``Map`` order. The graph and the actions are
+    consistent by construction; Haskell's slow fallback for an inconsistent state
+    (``assert False``) is not ported, a missing action raises ``KeyError``.
+
+    Haskell: Cardano.Ledger.Conway.Governance.Proposals.proposalsWithPurpose
+    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/Proposals.hs:274-294).
+    """
+    graph = getattr(proposals.p_graph, field).un_p_graph
+    return {pid: proposals.p_props[pid] for pid in sorted(graph)}
+
+
 def to_prev_gov_action_ids(
     roots: GovRelation[PRoot[GovPurposeId]],
 ) -> GovRelation[GovPurposeId | None]:
