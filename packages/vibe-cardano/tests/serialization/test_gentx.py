@@ -22,9 +22,10 @@ Evidence, all Haskell's:
   the connection on every 63-byte-signature ``GenTx`` and passed the controls to
   its mempool.
 
-Rows whose era has no registered codec yet (Shelley to Babbage: m7.1.15a; Dijkstra:
-m7.1.13b; Byron: M7.4.27) must raise ``NotImplementedError`` naming the owner; their
-Haskell verdicts are frozen for those owners.
+Rows whose era has no registered codec yet (Dijkstra: m7.1.13b; Byron: M7.4.27) must
+raise ``NotImplementedError`` naming the owner; their Haskell verdicts are frozen for
+those owners. Shelley to Babbage are registered by m7.1.15a, so their rows get
+Haskell's verdict here (``test_pre_conway_tx.py`` checks those eras in depth).
 """
 
 from __future__ import annotations
@@ -66,11 +67,6 @@ N2C = CONSENSUS / "QueryVersion3/CardanoNodeToClientVersion19"
 #: ``vibe-node/ledger-oracle:11.2.4-e4`` (infra/ledger-oracle/README.md, "Pinned image").
 PINNED_IMAGE = "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f"
 UNREGISTERED = {
-    1: "m7.1.15a",
-    2: "m7.1.15a",
-    3: "m7.1.15a",
-    4: "m7.1.15a",
-    5: "m7.1.15a",
     7: "m7.1.13b",
 }
 

@@ -33,8 +33,9 @@ installs :func:`decode_block` for every Shelley-based block tag in
 :mod:`vibe.cardano.serialization.cardano_block`, where the HFC envelope runs
 it at the era's ``eraProtVerLow``. Inside a strict decode each transaction
 part goes through the era's :class:`~vibe.cardano.ledger.eras.shelley.block_body.TxPartDecoders`;
-until the era's owner registers them (:func:`register_tx_part_decoders`:
-m7.1.12b for Conway, m7.1.15 for Shelley to Babbage) the first part raises
+Shelley to Babbage are registered at import from m7.1.15a's era decoders
+(:func:`vibe.cardano.ledger.eras.shelley.tx.era_tx_part_decoders`); until
+Conway's owner registers its parts (m7.1.12b) the first Conway part raises
 ``NotImplementedError`` naming the owner, so the strict codec never accepts
 a transaction Haskell would reject. A body with no transactions decodes in
 full. :func:`decode_block` with the default ``RAW_TX_PARTS`` keeps parts as
@@ -164,11 +165,11 @@ def block_body_size(body: BlockBody, version: Version | None = None) -> int:
 
 #: Which module owns each era's transaction part decoders.
 _TX_PARTS_OWNER = {
-    "Shelley": "m7.1.15 pre-conway-tx-decoders",
-    "Allegra": "m7.1.15 pre-conway-tx-decoders",
-    "Mary": "m7.1.15 pre-conway-tx-decoders",
-    "Alonzo": "m7.1.15 pre-conway-tx-decoders",
-    "Babbage": "m7.1.15 pre-conway-tx-decoders",
+    "Shelley": "m7.1.15a pre-conway-tx-decoders",
+    "Allegra": "m7.1.15a pre-conway-tx-decoders",
+    "Mary": "m7.1.15a pre-conway-tx-decoders",
+    "Alonzo": "m7.1.15a pre-conway-tx-decoders",
+    "Babbage": "m7.1.15a pre-conway-tx-decoders",
     "Conway": "m7.1.12b conway-tx-in-block",
 }
 
@@ -197,7 +198,7 @@ _TX_PARTS: dict[str, TxPartDecoders] = dict(_DEFAULT_TX_PARTS)
 
 
 def register_tx_part_decoders(era: str, parts: TxPartDecoders) -> None:
-    """Install the era's strict transaction part decoders, once (m7.1.12b Conway, m7.1.15 the rest).
+    """Install the era's strict transaction part decoders, once (m7.1.12b Conway, m7.1.15a the rest).
 
     Raises:
         ValueError: not a Shelley-based era, or already registered.
@@ -240,3 +241,21 @@ def era_version(era: str) -> Version:
     """The era's ``eraProtVerLow`` (``eraDecoder``'s version)."""
     _check_era(era)
     return ERA_PROT_VER_LOW[era]
+
+
+def _register_pre_conway_tx_parts() -> None:
+    """Shelley to Babbage: each element of a body's segments through the era's own part
+    decoders at its ``eraProtVerLow`` (m7.1.15a; Shelley/BlockBody/Internal.hs:254-262,
+    Alonzo/BlockBody/Internal.hs:212-224).
+    """
+    from vibe.cardano.ledger.eras.allegra.tx import ALLEGRA
+    from vibe.cardano.ledger.eras.alonzo.tx import ALONZO
+    from vibe.cardano.ledger.eras.babbage.tx import BABBAGE
+    from vibe.cardano.ledger.eras.mary.tx import MARY
+    from vibe.cardano.ledger.eras.shelley.tx import SHELLEY, era_tx_part_decoders
+
+    for rules in (SHELLEY, ALLEGRA, MARY, ALONZO, BABBAGE):
+        register_tx_part_decoders(rules.era, era_tx_part_decoders(rules))
+
+
+_register_pre_conway_tx_parts()
