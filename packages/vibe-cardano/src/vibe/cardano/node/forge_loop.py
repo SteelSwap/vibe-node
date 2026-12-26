@@ -37,6 +37,7 @@ from vibe.cardano.network.anchored_fragment import (
 from vibe.cardano.network.block import HeaderFields, Point
 
 from .config import NodeConfig
+from .exit import is_storage_failure
 
 __all__ = ["current_chain", "forge_loop", "get_block_context"]
 
@@ -720,4 +721,13 @@ def forge_loop(
                 epoch_nonce.hex(),
             )
         except Exception as exc:
+            # Haskell stores the forged block through addBlockAsync, and a
+            # failed ChainDB runner ends the node through its link
+            # (NodeKernel/Forge.hs:279-300; Storage/ChainDB/Impl/
+            # Background.hs:684-719). vibe stores it on this thread
+            # (add_block_inline), a linked thread, so a storage failure is
+            # let out here with the same result. Other errors are logged, as
+            # before.
+            if is_storage_failure(exc):
+                raise
             logger.error("Failed to forge block at slot %d: %s", slot, exc)

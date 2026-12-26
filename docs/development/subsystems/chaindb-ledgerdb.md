@@ -405,6 +405,11 @@ snapshot runner) waits for ChainSel (6.6) and the LedgerDB's `initialize` (6.4b/
   `scheduleGC`, `computeTimeForGC`, `roundUpToInterval`, `gcScheduleRunner`,
   `dumpGcSchedule`). The two runners start as ResourceRegistry linked threads under Haskell's
   labels (`launch_copy_and_gc_tasks`, the two lines of `launchBgTasks` they need).
+* The node does not run these yet. Its legacy stand-ins, the block processors and the
+  ledger snapshot loop, are linked tasks of the node's registry as of M7.2.8b (VNODE-711),
+  under the `ChainDB.addBlockRunner` and `ChainDB.snapshotRunner` labels, and a storage
+  failure in them, in the inline copy to the ImmutableDB or in the forge loop's store ends
+  the node with exit status 1 ([gap entry](../../specs/gaps/storage.md#storage-the-legacy-block-processor-catches-every-non-storage-exception)).
 * `chain_db/query.py`: `getCurrentChain(WithTime)`, `getTipBlock`, `getTipHeader`,
   `getTipPoint`, `getBlockComponent`, `getIsFetched`, `getIsInvalidBlock`, `getMaxSlotNo`, the
   LedgerDB queries and read-only forkers, `getStatistics`, `getAnyKnownBlock(Component)` and
