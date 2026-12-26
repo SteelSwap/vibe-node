@@ -325,10 +325,18 @@ def test_dispatch_over_the_consensus_disk_goldens(era: str) -> None:
     assert cardano_check_integrity(TEST_SPKP)(blk) is want
 
 
-def test_byron_fails_closed(tmp_path: Path) -> None:
-    """A Byron block raises, naming m7.4.27, under ``ValidateAll``; ``NoValidation``
-    never calls the check.
+def test_byron_blocks_are_checked(tmp_path: Path) -> None:
+    """All 46 Haskell-written preprod Byron blocks (the genesis EBB first) in
+    one file pass Byron's check under ``ValidateAll`` with the preprod
+    ``ByronBlockConfig`` (protocol magic 1, ``10 k`` = 21600), as
+    ``verifyBlockIntegrity . getByronBlockConfig`` passes them (Byron/Node.hs:
+    333; cardano-node 11.2.4's own open is compared in
+    ``immutable_db/test_byron_node_integrity.py``). Without a Byron entry the
+    check refuses a Byron block (``NoByronStorageConfig``); ``NoValidation``
+    never calls it.
     """
+    from vibe.cardano.consensus.byron.integrity import ByronBlockConfig
+    from vibe.cardano.consensus.hardfork.combinator.init_storage import NoByronStorageConfig
     from vibe.cardano.storage.fs.api import MountPoint
     from vibe.cardano.storage.fs.io import io_has_fs
     from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs, open_db
@@ -338,17 +346,22 @@ def test_byron_fails_closed(tmp_path: Path) -> None:
     data = b"".join(fixture_files()[name(c, "chunk")] for c in CHUNKS)
     (tmp_path / "blocks-0.dat").write_bytes(data)
 
-    def args(policy: BlockValidationPolicy) -> VolatileDbArgs:
+    def args(policy: BlockValidationPolicy, check: object) -> VolatileDbArgs:
         return VolatileDbArgs(
-            check_integrity=CHECK,
+            check_integrity=check,  # type: ignore[arg-type]
             codec=CardanoVolatileCodec(EPOCH_SLOTS),
             has_fs=io_has_fs(MountPoint(str(tmp_path))),
             validation_policy=policy,
         )
 
-    with pytest.raises(NotImplementedError, match="m7.4.27"):
-        open_db(args(BlockValidationPolicy.VALIDATE_ALL))
-    db = open_db(args(BlockValidationPolicy.NO_VALIDATION))
+    preprod = cardano_check_integrity(SPKP, ByronBlockConfig(1, EPOCH_SLOTS))
+    db = open_db(args(BlockValidationPolicy.VALIDATE_ALL, preprod))
+    assert len(db._env.state.rev_map) == 46
+    db.close_db()
+    assert (tmp_path / "blocks-0.dat").read_bytes() == data
+    with pytest.raises(NoByronStorageConfig):
+        open_db(args(BlockValidationPolicy.VALIDATE_ALL, CHECK))
+    db = open_db(args(BlockValidationPolicy.NO_VALIDATION, CHECK))
     assert len(db._env.state.rev_map) == 46
     db.close_db()
     assert (tmp_path / "blocks-0.dat").read_bytes() == data

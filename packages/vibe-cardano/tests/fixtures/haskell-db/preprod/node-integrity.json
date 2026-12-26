@@ -1,0 +1,1277 @@
+[
+ {
+  "case": "imm-untouched",
+  "description": "the four chunks as Haskell wrote them",
+  "events": [
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "0",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "1",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "1",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "2",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "2",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "3",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "3",
+     "kind": "TraceImmutableDBEvent.RewritePrimaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewritePrimaryIndex"
+   },
+   {
+    "data": {
+     "blockNo": "45",
+     "chunkNo": "3",
+     "immTip": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+     "kind": "ValidatedLastLocation"
+    },
+    "ns": "ImmDbEvent.ValidatedLastLocation"
+   }
+  ],
+  "immutable": {
+   "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+   "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+   "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+   "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+   "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+   "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+   "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+   "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+   "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28",
+   "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
+   "00003.primary": "14d207ab1f4fb0acf5050ae07398030adc2f4bf70a1cf66a1a60de56a88373b6",
+   "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
+  },
+  "opened_immutable_tip": {
+   "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+   "kind": "BlockPoint",
+   "slot": 84242
+  },
+  "opened_tip": {
+   "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+   "kind": "BlockPoint",
+   "slot": 84242
+  },
+  "rc": 130,
+  "volatile": {
+   "blocks-0.dat": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+ },
+ {
+  "case": "imm-no-secondary",
+  "description": "every .secondary removed: all 46 blocks go through the integrity check",
+  "events": [
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "0",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.MissingSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.MissingSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.RewriteSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewriteSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "1",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "1",
+     "kind": "TraceImmutableDBEvent.MissingSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.MissingSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "1",
+     "kind": "TraceImmutableDBEvent.RewriteSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewriteSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "1",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "2",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "2",
+     "kind": "TraceImmutableDBEvent.MissingSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.MissingSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "2",
+     "kind": "TraceImmutableDBEvent.RewriteSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewriteSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "2",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "3",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "3",
+     "kind": "TraceImmutableDBEvent.MissingSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.MissingSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "3",
+     "kind": "TraceImmutableDBEvent.RewriteSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewriteSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "3",
+     "kind": "TraceImmutableDBEvent.RewritePrimaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewritePrimaryIndex"
+   },
+   {
+    "data": {
+     "blockNo": "45",
+     "chunkNo": "3",
+     "immTip": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+     "kind": "ValidatedLastLocation"
+    },
+    "ns": "ImmDbEvent.ValidatedLastLocation"
+   }
+  ],
+  "immutable": {
+   "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+   "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+   "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+   "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+   "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+   "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+   "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+   "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+   "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28",
+   "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
+   "00003.primary": "14d207ab1f4fb0acf5050ae07398030adc2f4bf70a1cf66a1a60de56a88373b6",
+   "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
+  },
+  "opened_immutable_tip": {
+   "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+   "kind": "BlockPoint",
+   "slot": 84242
+  },
+  "opened_tip": {
+   "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+   "kind": "BlockPoint",
+   "slot": 84242
+  },
+  "rc": 130,
+  "volatile": {
+   "blocks-0.dat": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+ },
+ {
+  "case": "imm-crc-ebb",
+  "description": "the genesis EBB's recorded CRC changed, the block intact",
+  "events": [
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "0",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.RewriteSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewriteSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "1",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "1",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "2",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "2",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "3",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "3",
+     "kind": "TraceImmutableDBEvent.RewritePrimaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewritePrimaryIndex"
+   },
+   {
+    "data": {
+     "blockNo": "45",
+     "chunkNo": "3",
+     "immTip": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+     "kind": "ValidatedLastLocation"
+    },
+    "ns": "ImmDbEvent.ValidatedLastLocation"
+   }
+  ],
+  "immutable": {
+   "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+   "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+   "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+   "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+   "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+   "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+   "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+   "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+   "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28",
+   "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
+   "00003.primary": "14d207ab1f4fb0acf5050ae07398030adc2f4bf70a1cf66a1a60de56a88373b6",
+   "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
+  },
+  "opened_immutable_tip": {
+   "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+   "kind": "BlockPoint",
+   "slot": 84242
+  },
+  "opened_tip": {
+   "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+   "kind": "BlockPoint",
+   "slot": 84242
+  },
+  "rc": 130,
+  "volatile": {
+   "blocks-0.dat": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+ },
+ {
+  "case": "imm-crc-0-2",
+  "description": "the recorded CRC of chunk 0 block 2 (with transactions) changed",
+  "events": [
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "0",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.RewriteSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewriteSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "1",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "1",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "2",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "2",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "3",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "3",
+     "kind": "TraceImmutableDBEvent.RewritePrimaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewritePrimaryIndex"
+   },
+   {
+    "data": {
+     "blockNo": "45",
+     "chunkNo": "3",
+     "immTip": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+     "kind": "ValidatedLastLocation"
+    },
+    "ns": "ImmDbEvent.ValidatedLastLocation"
+   }
+  ],
+  "immutable": {
+   "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+   "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+   "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+   "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+   "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+   "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+   "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+   "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+   "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28",
+   "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
+   "00003.primary": "14d207ab1f4fb0acf5050ae07398030adc2f4bf70a1cf66a1a60de56a88373b6",
+   "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
+  },
+  "opened_immutable_tip": {
+   "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+   "kind": "BlockPoint",
+   "slot": 84242
+  },
+  "opened_tip": {
+   "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+   "kind": "BlockPoint",
+   "slot": 84242
+  },
+  "rc": 130,
+  "volatile": {
+   "blocks-0.dat": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+ },
+ {
+  "case": "imm-crc-3-10",
+  "description": "the recorded CRC of the last block (chunk 3 block 10) changed",
+  "events": [
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "0",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "1",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "1",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "2",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "2",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "3",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "3",
+     "kind": "TraceImmutableDBEvent.RewriteSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewriteSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "3",
+     "kind": "TraceImmutableDBEvent.RewritePrimaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewritePrimaryIndex"
+   },
+   {
+    "data": {
+     "blockNo": "45",
+     "chunkNo": "3",
+     "immTip": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+     "kind": "ValidatedLastLocation"
+    },
+    "ns": "ImmDbEvent.ValidatedLastLocation"
+   }
+  ],
+  "immutable": {
+   "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+   "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+   "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+   "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+   "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+   "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+   "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+   "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+   "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28",
+   "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
+   "00003.primary": "14d207ab1f4fb0acf5050ae07398030adc2f4bf70a1cf66a1a60de56a88373b6",
+   "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
+  },
+  "opened_immutable_tip": {
+   "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+   "kind": "BlockPoint",
+   "slot": 84242
+  },
+  "opened_tip": {
+   "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+   "kind": "BlockPoint",
+   "slot": 84242
+  },
+  "rc": 130,
+  "volatile": {
+   "blocks-0.dat": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+ },
+ {
+  "case": "imm-sig-0-2",
+  "description": "a byte of chunk 0 block 2's block signature bumped",
+  "events": [
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "0",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "block": "b2d1112289e287c56a44dca19bd49b86ce215cbc3c8e01d8c7462879fe27b089@2163",
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.InvalidChunkFile.ChunkErrCorrupt"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.InvalidChunkFile"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.RewriteSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewriteSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.RewritePrimaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewritePrimaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "1",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "actualPrevHash": "\\\u0099\u0099\u00c1\u00e6\u00ba\u000f*\u00d1\u00b8\u00c8\\\u00f7\u00c0\u00a6f=\u00dd\u0081\u00e4XJ\u0093\u0004\u001d\u00af\u0087\u00de\u00b82]:",
+     "expectedPrevHash": "\u001d\u0003\u001d\u00afG(\u001fi\u00cd\u0095\u00ab\u0092\u009c&\u009f\u00d2k\u00144\u00a5j[\u00bb\u00d6[z\u00fe\u0085\u00ef\u0096\u00b23",
+     "kind": "ChunkFileDoesntFit"
+    },
+    "ns": "ImmDbEvent.ChunkFileDoesntFit"
+   },
+   {
+    "data": {
+     "blockNo": "1",
+     "chunkNo": "0",
+     "immTip": "1d031daf47281f69cd95ab929c269fd26b1434a56a5bbbd65b7afe85ef96b233",
+     "kind": "ValidatedLastLocation"
+    },
+    "ns": "ImmDbEvent.ValidatedLastLocation"
+   }
+  ],
+  "immutable": {
+   "00000.chunk": "08810e5218064eea175b66919024645ba47559bf4c815435bec8e833cdc8426f",
+   "00000.primary": "16c57c5f185956f73b5aba8be6c81382429f9c968557af70296f0947e039f9b8",
+   "00000.secondary": "6474d1f005eb085c1241b8548d217b2087a3411925851f656901aae55d7d20e9"
+  },
+  "opened_immutable_tip": {
+   "headerHash": "1d031daf47281f69cd95ab929c269fd26b1434a56a5bbbd65b7afe85ef96b233",
+   "kind": "BlockPoint",
+   "slot": 2
+  },
+  "opened_tip": {
+   "headerHash": "1d031daf47281f69cd95ab929c269fd26b1434a56a5bbbd65b7afe85ef96b233",
+   "kind": "BlockPoint",
+   "slot": 2
+  },
+  "rc": 130,
+  "volatile": {
+   "blocks-0.dat": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+ },
+ {
+  "case": "imm-sig-2-7",
+  "description": "a byte of chunk 2 block 7's block signature bumped",
+  "events": [
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "0",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "1",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "1",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "2",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "block": "7e1bf358ca163861e9d2ff72fb652c9f4848e23dad8d934ab3380f710b693a1b@51843",
+     "chunkNo": "2",
+     "kind": "TraceImmutableDBEvent.InvalidChunkFile.ChunkErrCorrupt"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.InvalidChunkFile"
+   },
+   {
+    "data": {
+     "chunkNo": "2",
+     "kind": "TraceImmutableDBEvent.RewriteSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewriteSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "2",
+     "kind": "TraceImmutableDBEvent.RewritePrimaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewritePrimaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "2",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "3",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "actualPrevHash": "\u00e9\u00baI\t\u00cb6\u0019[X\u00de\u009a'$nC\f`\"\u0019\u00de\u009dy\u00d50{\u00d4t#IAC\u00ba",
+     "expectedPrevHash": "\u00b5\u00a1Y\u00c7N\u00e9\u00f0\u00f1\u0084\u00e4\u0089\u0096\u00e5[lo\u0089f\u00fa\u00c0i\u0097\u0006\u00e1:R\u00da3\u00f5\u00a2DS",
+     "kind": "ChunkFileDoesntFit"
+    },
+    "ns": "ImmDbEvent.ChunkFileDoesntFit"
+   },
+   {
+    "data": {
+     "blockNo": "27",
+     "chunkNo": "2",
+     "immTip": "b5a159c74ee9f0f184e48996e55b6c6f8966fac0699706e13a52da33f5a24453",
+     "kind": "ValidatedLastLocation"
+    },
+    "ns": "ImmDbEvent.ValidatedLastLocation"
+   }
+  ],
+  "immutable": {
+   "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+   "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+   "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+   "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+   "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+   "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+   "00002.chunk": "d961a8d630775567f18fd043da4fead2bcbb6a9befaaa7be024ee32d5affa065",
+   "00002.primary": "c3bbeee4fdf319c559fd3c1229e150d0502df98d490dec171e45c81889cc94b7",
+   "00002.secondary": "63e159b97cb50ee063771d5bad11ddd650709bafc7cb74544aaca394c8a7a456"
+  },
+  "opened_immutable_tip": {
+   "headerHash": "b5a159c74ee9f0f184e48996e55b6c6f8966fac0699706e13a52da33f5a24453",
+   "kind": "BlockPoint",
+   "slot": 49682
+  },
+  "opened_tip": {
+   "headerHash": "b5a159c74ee9f0f184e48996e55b6c6f8966fac0699706e13a52da33f5a24453",
+   "kind": "BlockPoint",
+   "slot": 49682
+  },
+  "rc": 130,
+  "volatile": {
+   "blocks-0.dat": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+ },
+ {
+  "case": "imm-magic-0-1",
+  "description": "chunk 0 block 1's header protocol magic bumped (1 to 2)",
+  "events": [
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "0",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "block": "0a431b1ccfdd06bcb3b72d16c58849a88ebce7c4e64044dbb27c349246e0ea0e@2",
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.InvalidChunkFile.ChunkErrCorrupt"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.InvalidChunkFile"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.RewriteSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewriteSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.RewritePrimaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewritePrimaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "1",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "actualPrevHash": "\\\u0099\u0099\u00c1\u00e6\u00ba\u000f*\u00d1\u00b8\u00c8\\\u00f7\u00c0\u00a6f=\u00dd\u0081\u00e4XJ\u0093\u0004\u001d\u00af\u0087\u00de\u00b82]:",
+     "expectedPrevHash": "\u009a\u00d7\u00ff2\f\u009c\u00f7N\u000f^\u00e7\u008d\"\u00a8\\\u00e4+\u00b0\u00a4\u0087\u00d0Pk\u00f6\f\u00fbZ\u0091\u00eaD\u0097\u00d2",
+     "kind": "ChunkFileDoesntFit"
+    },
+    "ns": "ImmDbEvent.ChunkFileDoesntFit"
+   },
+   {
+    "data": {
+     "blockNo": "0",
+     "chunkNo": "0",
+     "immTip": "9ad7ff320c9cf74e0f5ee78d22a85ce42bb0a487d0506bf60cfb5a91ea4497d2",
+     "kind": "ValidatedLastLocation"
+    },
+    "ns": "ImmDbEvent.ValidatedLastLocation"
+   }
+  ],
+  "immutable": {
+   "00000.chunk": "aa00b6b148ad5b055473a595697d0c61aa351e86825f2b492f74a4a1acad7551",
+   "00000.primary": "e35a86854f21edd9f3519c6581ec6f45678e1488879610d9b0bfe04affb6eb15",
+   "00000.secondary": "e837b760b825b28fcf2031893d000dbeaa9af83c528def9c3a2c5dc47a34e4ed"
+  },
+  "opened_immutable_tip": {
+   "headerHash": "9ad7ff320c9cf74e0f5ee78d22a85ce42bb0a487d0506bf60cfb5a91ea4497d2",
+   "kind": "BlockPoint",
+   "slot": 0
+  },
+  "opened_tip": {
+   "headerHash": "9ad7ff320c9cf74e0f5ee78d22a85ce42bb0a487d0506bf60cfb5a91ea4497d2",
+   "kind": "BlockPoint",
+   "slot": 0
+  },
+  "rc": 130,
+  "volatile": {
+   "blocks-0.dat": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+ },
+ {
+  "case": "imm-ebb-prev-hash",
+  "description": "a byte of the genesis EBB's previous hash bumped",
+  "events": [
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "0",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "hashPrevBlock": "&\u00b5f\u0087\u00ef\u00f6\u0093\u00e0\u0013P\u00d1\u00d2\u001b\u00d1\u00ce\u0090+\u00b2\u0019\u00c3\u00b2\u000eN\u001f\u00aax\u00b4\u00b6\u0091Tj8",
+     "kind": "TraceImmutableDBEvent.InvalidChunkFile.ChunkErrHashMismatch",
+     "prevHashOfBlock": "\u009a\u00d7\u00ff2\f\u009c\u00f7N\u000f^\u00e7\u008d\"\u00a8\\\u00e4+\u00b0\u00a4\u0087\u00d0Pk\u00f6\f\u00fbZ\u0091\u00eaD\u0097\u00d2"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.InvalidChunkFile"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.RewriteSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewriteSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.RewritePrimaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewritePrimaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "1",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "actualPrevHash": "\\\u0099\u0099\u00c1\u00e6\u00ba\u000f*\u00d1\u00b8\u00c8\\\u00f7\u00c0\u00a6f=\u00dd\u0081\u00e4XJ\u0093\u0004\u001d\u00af\u0087\u00de\u00b82]:",
+     "expectedPrevHash": "&\u00b5f\u0087\u00ef\u00f6\u0093\u00e0\u0013P\u00d1\u00d2\u001b\u00d1\u00ce\u0090+\u00b2\u0019\u00c3\u00b2\u000eN\u001f\u00aax\u00b4\u00b6\u0091Tj8",
+     "kind": "ChunkFileDoesntFit"
+    },
+    "ns": "ImmDbEvent.ChunkFileDoesntFit"
+   },
+   {
+    "data": {
+     "blockNo": "0",
+     "chunkNo": "0",
+     "immTip": "26b56687eff693e01350d1d21bd1ce902bb219c3b20e4e1faa78b4b691546a38",
+     "kind": "ValidatedLastLocation"
+    },
+    "ns": "ImmDbEvent.ValidatedLastLocation"
+   }
+  ],
+  "immutable": {
+   "00000.chunk": "94cb5a036702395a61f509d4006511934f66089c2f55b01124fbbb6ee19d6cac",
+   "00000.primary": "e35a86854f21edd9f3519c6581ec6f45678e1488879610d9b0bfe04affb6eb15",
+   "00000.secondary": "f3255e670ad921d2f2828ef8e9209271ab12499e76e272b25fa37de057723884"
+  },
+  "opened_immutable_tip": {
+   "headerHash": "26b56687eff693e01350d1d21bd1ce902bb219c3b20e4e1faa78b4b691546a38",
+   "kind": "BlockPoint",
+   "slot": 0
+  },
+  "opened_tip": null,
+  "rc": 1,
+  "volatile": {
+   "blocks-0.dat": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+ },
+ {
+  "case": "vol-chunk0",
+  "description": "an empty ImmutableDB; chunk 0's 11 blocks (the EBB first) in the VolatileDB",
+  "events": [
+   {
+    "data": {
+     "kind": "NoValidLastLocation"
+    },
+    "ns": "ImmDbEvent.NoValidLastLocation"
+   }
+  ],
+  "immutable": {
+   "00000.chunk": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "00000.primary": "957b88b12730e646e0f33d3618b77dfa579e8231e3c59c7104be7165611c8027",
+   "00000.secondary": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "opened_immutable_tip": {
+   "kind": "GenesisPoint"
+  },
+  "opened_tip": {
+   "headerHash": "5c9999c1e6ba0f2ad1b8c85cf7c0a6663ddd81e4584a93041daf87deb8325d3a",
+   "kind": "BlockPoint",
+   "slot": 19445
+  },
+  "rc": 130,
+  "volatile": {
+   "blocks-0.dat": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b"
+  }
+ },
+ {
+  "case": "vol-chunk3",
+  "description": "chunks 0-2 immutable; chunk 3's 11 blocks in the VolatileDB",
+  "events": [
+   {
+    "data": {
+     "finalChunk": "2",
+     "initialChunk": "0",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "2",
+     "initialChunk": "1",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "1",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "2",
+     "initialChunk": "2",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "2",
+     "kind": "TraceImmutableDBEvent.RewritePrimaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewritePrimaryIndex"
+   },
+   {
+    "data": {
+     "blockNo": "34",
+     "chunkNo": "2",
+     "immTip": "e9ba4909cb36195b58de9a27246e430c602219de9d79d5307bd47423494143ba",
+     "kind": "ValidatedLastLocation"
+    },
+    "ns": "ImmDbEvent.ValidatedLastLocation"
+   }
+  ],
+  "immutable": {
+   "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+   "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+   "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+   "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+   "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+   "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+   "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+   "00002.primary": "9ed1622afe7627370cdf9b97cb9dfdca2d745387973638f50cca5474e007c4c0",
+   "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28"
+  },
+  "opened_immutable_tip": {
+   "headerHash": "e9ba4909cb36195b58de9a27246e430c602219de9d79d5307bd47423494143ba",
+   "kind": "BlockPoint",
+   "slot": 62641
+  },
+  "opened_tip": {
+   "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
+   "kind": "BlockPoint",
+   "slot": 84242
+  },
+  "rc": 130,
+  "volatile": {
+   "blocks-0.dat": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121"
+  }
+ },
+ {
+  "case": "vol-sig-3-5",
+  "description": "as vol-chunk3, a byte of block 5's block signature bumped",
+  "events": [
+   {
+    "data": {
+     "finalChunk": "2",
+     "initialChunk": "0",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "2",
+     "initialChunk": "1",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "1",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "2",
+     "initialChunk": "2",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "2",
+     "kind": "TraceImmutableDBEvent.RewritePrimaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewritePrimaryIndex"
+   },
+   {
+    "data": {
+     "blockNo": "34",
+     "chunkNo": "2",
+     "immTip": "e9ba4909cb36195b58de9a27246e430c602219de9d79d5307bd47423494143ba",
+     "kind": "ValidatedLastLocation"
+    },
+    "ns": "ImmDbEvent.ValidatedLastLocation"
+   },
+   {
+    "data": {
+     "blockOffset": "BlockOffset {unBlockOffset = 3138}",
+     "file": "blocks-0.dat",
+     "kind": "Truncate",
+     "parserError": "BlockCorruptedErr 0db80ce1afeb2a8d13f8e91074f4268b07cb3b2c65ce6e1ab3a041bae2ef912f"
+    },
+    "ns": "VolatileDbEvent.Truncate"
+   }
+  ],
+  "immutable": {
+   "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+   "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+   "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+   "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+   "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+   "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+   "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+   "00002.primary": "9ed1622afe7627370cdf9b97cb9dfdca2d745387973638f50cca5474e007c4c0",
+   "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28"
+  },
+  "opened_immutable_tip": {
+   "headerHash": "e9ba4909cb36195b58de9a27246e430c602219de9d79d5307bd47423494143ba",
+   "kind": "BlockPoint",
+   "slot": 62641
+  },
+  "opened_tip": {
+   "headerHash": "24548e18fd482de699cd77ffcd6fbff55332688d1a2901fc6da11d14c0459345",
+   "kind": "BlockPoint",
+   "slot": 73444
+  },
+  "rc": 130,
+  "volatile": {
+   "blocks-0.dat": "fa4d1ac77d6c2854767575f8fd4a8b681700486fff7dc9230608e122be59894d"
+  }
+ },
+ {
+  "case": "vol-magic-3-2",
+  "description": "as vol-chunk3, block 2's header protocol magic bumped (1 to 2)",
+  "events": [
+   {
+    "data": {
+     "finalChunk": "2",
+     "initialChunk": "0",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "2",
+     "initialChunk": "1",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "1",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "2",
+     "initialChunk": "2",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "chunkNo": "2",
+     "kind": "TraceImmutableDBEvent.RewritePrimaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewritePrimaryIndex"
+   },
+   {
+    "data": {
+     "blockNo": "34",
+     "chunkNo": "2",
+     "immTip": "e9ba4909cb36195b58de9a27246e430c602219de9d79d5307bd47423494143ba",
+     "kind": "ValidatedLastLocation"
+    },
+    "ns": "ImmDbEvent.ValidatedLastLocation"
+   },
+   {
+    "data": {
+     "blockOffset": "BlockOffset {unBlockOffset = 1254}",
+     "file": "blocks-0.dat",
+     "kind": "Truncate",
+     "parserError": "BlockCorruptedErr c94384ecf79570566e14496b3ec625817a0e71cc2679bfafb3c6eec129d1ad52"
+    },
+    "ns": "VolatileDbEvent.Truncate"
+   }
+  ],
+  "immutable": {
+   "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+   "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+   "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+   "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+   "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+   "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+   "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+   "00002.primary": "9ed1622afe7627370cdf9b97cb9dfdca2d745387973638f50cca5474e007c4c0",
+   "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28"
+  },
+  "opened_immutable_tip": {
+   "headerHash": "e9ba4909cb36195b58de9a27246e430c602219de9d79d5307bd47423494143ba",
+   "kind": "BlockPoint",
+   "slot": 62641
+  },
+  "opened_tip": {
+   "headerHash": "1a9af41581b673f18e2d451ee78edaf9ac55306679fba0aafa2110bcde0b324c",
+   "kind": "BlockPoint",
+   "slot": 66963
+  },
+  "rc": 130,
+  "volatile": {
+   "blocks-0.dat": "a0e15820fa39c68e81682f16042a7642508a634974ca1dd59681e785793d4881"
+  }
+ }
+]

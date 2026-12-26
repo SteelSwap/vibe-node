@@ -174,12 +174,15 @@ def _open_volatile_db(
     volatile_dir: Path,
     slots_per_kes_period: int,
     validation_policy: BlockValidationPolicy = BlockValidationPolicy.NO_VALIDATION,
+    byron_block_config: Any = None,
 ) -> Any:
     """Open the VolatileDB in ``volatile_dir`` with Haskell's arguments.
 
     1000 blocks per file (``defaultArgs``, VolatileDB/Impl.hs:179-189),
     ``nodeCheckIntegrity`` as ``volCheckIntegrity`` (ChainDB/Impl/Args.hs:
-    211,219) and ``validation_policy`` as the run shell chose it:
+    211,219; its Byron entry is ``byron_block_config``,
+    :func:`node_byron_block_config`) and ``validation_policy`` as the run
+    shell chose it:
     ``ValidateAll`` after an unclean stop (``ensureValidateAll``, Args.hs:
     162-175), which checks every block with the integrity check and
     truncates a file at the first block that fails it (Parser.hs
@@ -215,7 +218,7 @@ def _open_volatile_db(
                 "VolatileDB: truncated %s at offset %d (%s)", ev.path, ev.offset, ev.error
             )
 
-    integrity = cardano_check_integrity(slots_per_kes_period)
+    integrity = cardano_check_integrity(slots_per_kes_period, byron_block_config)
     checked = 0
 
     def check_integrity(blk: Any) -> bool:
@@ -244,6 +247,38 @@ def _open_volatile_db(
     return db
 
 
+def node_byron_block_config(config: NodeConfig) -> Any:
+    """The Byron entry of the node's ``StorageConfig``, as the integrity check reads it.
+
+    Haskell builds it once from the Byron genesis: ``protocolInfoCardano``
+    runs ``protocolInfoByron`` on ``byronGenesis`` (ouroboros-consensus-cardano
+    Cardano/Node.hs:568-601), which takes ``compactedGenesisConfig =
+    compactGenesisConfig genesisConfig`` (Byron/Node.hs:255; compacting empties
+    ``gdAvvmDistr`` only, Byron/Ledger/Config.hs:105-112), builds
+    ``blockConfig = mkByronConfig compactedGenesisConfig pVer sVer``
+    (Byron/Node.hs:257, 276-286) and stores ``topLevelConfigStorage =
+    ByronStorageConfig blockConfig`` (Byron/Node.hs:236), which
+    ``CardanoStorageConfig`` takes as its Byron entry (Cardano/Node.hs:866-867).
+    Byron's ``nodeCheckIntegrity = verifyBlockIntegrity . getByronBlockConfig``
+    (Byron/Node.hs:333) then reads two projections of it
+    (Byron/Ledger/Config.hs:59-66): ``byronProtocolMagicId``, the genesis's
+    ``gdProtocolMagicId`` (``configProtocolMagicId``), and
+    ``byronEpochSlots = configEpochSlots``, ``kEpochSlots gdK`` = ``10 * k``
+    (cardano-ledger Cardano/Chain/Genesis/Config.hs:91-113,
+    Cardano/Chain/ProtocolConstants.hs:44-45);
+    :func:`vibe.cardano.consensus.byron.integrity.byron_block_config` takes
+    exactly those two from the parsed genesis.
+
+    ``None`` for a config built without the genesis files (tests), whose
+    stores hold no Byron blocks.
+    """
+    from vibe.cardano.consensus.byron.integrity import byron_block_config
+
+    if config.cardano_protocol_params is None:
+        return None
+    return byron_block_config(config.cardano_protocol_params.byron_protocol_params.byron_genesis)
+
+
 def node_immutable_db_chunk_info(config: NodeConfig) -> Any:
     """The ImmutableDB's chunk info for ``config``: ``nodeImmutableDbChunkInfo``.
 
@@ -269,6 +304,7 @@ def _open_immutable_db(
     chunk_info: Any,
     validation_policy: ValidationPolicy,
     slots_per_kes_period: int,
+    byron_block_config: Any = None,
 ) -> Any:
     """Open the ImmutableDB **in place** in ``immutable_dir``, the
     ``immutable/`` directory of the database (for a Mithril-restored
@@ -280,17 +316,17 @@ def _open_immutable_db(
     blocks decode with the codec config ``run_node`` registers),
     ``nodeCheckIntegrity`` as ``immCheckIntegrity``
     (:func:`~vibe.cardano.storage.volatile_db.cardano_codec.cardano_check_integrity`,
-    the same predicate the VolatileDB gets), ``validation_policy`` as the
-    run shell chose it (``ValidateAllChunks`` after an unclean stop, else
-    ``ValidateMostRecentChunk``) and the default index cache. Validation
-    keeps a block whose CRC-32 matches its secondary entry without calling
-    the integrity check; a block with no entry or another CRC is kept when
-    the check passes and truncates the chunk when it fails
-    (``checkEntries``, ImmutableDB/Impl/Parser.hs:118-150). Any exception
-    from the open propagates, as ``openDB`` raises it; the Byron integrity
-    check is not ported, so a Byron block without its CRC raises before
-    anything is truncated (gap entry "the Byron integrity check fails
-    closed").
+    the same predicate the VolatileDB gets, its Byron entry
+    ``byron_block_config`` from :func:`node_byron_block_config`),
+    ``validation_policy`` as the run shell chose it (``ValidateAllChunks``
+    after an unclean stop, else ``ValidateMostRecentChunk``) and the default
+    index cache. Validation keeps a block whose CRC-32 matches its secondary
+    entry without calling the integrity check; a block with no entry or
+    another CRC is kept when the check passes and truncates the chunk when
+    it fails (``checkEntries``, ImmutableDB/Impl/Parser.hs:118-150), Byron
+    blocks as the Shelley-based eras' (an EBB always passes,
+    Byron/Ledger/Integrity.hs:58-68). Any exception from the open
+    propagates, as ``openDB`` raises it.
 
     Haskell: ``ImmutableDB.openDB`` (ImmutableDB/Impl.hs:239-251) with the
     ``cdbImmDbArgs`` of ``openChainDB`` (Node.hs:869-879:
@@ -355,7 +391,7 @@ def _open_immutable_db(
         ImmutableDbArgs(
             has_fs=io_has_fs(MountPoint(str(immutable_dir))),
             chunk_info=chunk_info,
-            check_integrity=cardano_check_integrity(slots_per_kes_period),
+            check_integrity=cardano_check_integrity(slots_per_kes_period, byron_block_config),
             codec_config=CardanoImmutableCodec(),
             tracer=trace,
             validation_policy=validation_policy,
@@ -624,11 +660,16 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
 
     # The ImmutableDB, opened in place (M7.2.7): <db>/immutable is the
     # Haskell node's (or the Mithril download's) directory as it is.
+    # One Byron BlockConfig for both stores: openChainDB passes
+    # nodeCheckIntegrity (configStorage cfg) as immCheckIntegrity and
+    # volCheckIntegrity (Node.hs:869-879).
+    byron_block_config = node_byron_block_config(config)
     immutable_db = _open_immutable_db(
         db_path / "immutable",
         node_immutable_db_chunk_info(config),
         chain_db_args.imm_validation_policy,
         config.slots_per_kes_period,
+        byron_block_config,
     )
     if mithril_db:
         # TODO(chaindb-ledgerdb: delete with replay.py): the replay anchor,
@@ -637,7 +678,10 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
 
         ensure_mithril_anchor(db_path / MITHRIL_ANCHOR_FILENAME, immutable_db, config.epoch_length)
     volatile_db = _open_volatile_db(
-        db_path / "volatile", config.slots_per_kes_period, chain_db_args.vol_validation_policy
+        db_path / "volatile",
+        config.slots_per_kes_period,
+        chain_db_args.vol_validation_policy,
+        byron_block_config,
     )
     ledger_db = LedgerDB(
         k=config.security_param,

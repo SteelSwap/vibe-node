@@ -14,6 +14,7 @@ vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-c
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from vibe.cardano.network.block import ChainHash
 from vibe.cardano.storage.cardano_disk import (
@@ -23,6 +24,9 @@ from vibe.cardano.storage.cardano_disk import (
     decode_cardano_disk_block,
     decode_cardano_disk_header,
 )
+
+if TYPE_CHECKING:
+    from vibe.cardano.consensus.byron.integrity import ByronBlockConfig
 
 __all__ = [
     "CardanoDiskBlock",
@@ -35,7 +39,9 @@ __all__ = [
 ]
 
 
-def cardano_check_integrity(slots_per_kes_period: int) -> Callable[[CardanoDiskBlock], bool]:
+def cardano_check_integrity(
+    slots_per_kes_period: int, byron: ByronBlockConfig | None = None
+) -> Callable[[CardanoDiskBlock], bool]:
     """The Cardano ``nodeCheckIntegrity``: the ``checkIntegrity`` predicate
     both stores get, ``immCheckIntegrity`` and ``volCheckIntegrity``
     (``completeChainDbArgs``,
@@ -51,9 +57,14 @@ def cardano_check_integrity(slots_per_kes_period: int) -> Callable[[CardanoDiskB
     (shelleyStorageConfigSlotsPerKESPeriod cfg)``
     (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Node/Common.hs:113-114,
     .../Shelley/Ledger/Integrity.hs:15-22), the header's KES signature and
-    the body hash. That function says where it raises (a Byron block, a
-    Dijkstra block, a body Haskell cannot build) and why a block the era
-    decoder rejects answers ``False``. ``parseBlockFile`` runs it on every
+    the body hash; for Byron ``verifyBlockIntegrity . getByronBlockConfig``
+    (.../byron/Ouroboros/Consensus/Byron/Node.hs:333) with ``byron``, the
+    Byron ``BlockConfig`` the node builds from its Byron genesis
+    (``node/run.py`` ``node_byron_block_config``): the block signature, the
+    protocol magic and the body proof, ``True`` for an EBB. That function
+    says where it raises (a Byron block without ``byron``, a Dijkstra block,
+    a body Haskell cannot build) and why a block the era decoder rejects
+    answers ``False``. ``parseBlockFile`` runs it on every
     block under ``ValidateAll`` (Parser.hs:98-107), ``GET_VERIFIED_BLOCK`` on
     the block it reads (Impl.hs:308-314), and the ImmutableDB's
     ``checkEntries`` on a block without a matching CRC (Parser.hs:145-157).
@@ -66,7 +77,7 @@ def cardano_check_integrity(slots_per_kes_period: int) -> Callable[[CardanoDiskB
         node_check_integrity,
     )
 
-    cfg = CardanoStorageConfig(slots_per_kes_period)
+    cfg = CardanoStorageConfig(slots_per_kes_period, byron)
 
     def check(blk: CardanoDiskBlock) -> bool:
         return node_check_integrity(cfg, blk)
