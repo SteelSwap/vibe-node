@@ -203,3 +203,16 @@ The two entries below come from porting `Ouroboros.Network.Protocol.{LocalTxSubm
 **Implications:** a devnet whose Byron `startTime` and Shelley `systemStart` differ reports the Byron one in `GetSystemStart`, and so does vibe. The m7.8.12b session replay pins this with a block config whose Shelley entries hold a wrong start. The Byron block config keeps only the two fields this needs, `startTime` and the protocol magic. The rest of `ByronConfig` is DEFER-LOW (M7.4.27).
 **Our status:** MATCHES (m7.8.12b).
 **Discovered during:** M7.8.12b LSQ server (VNODE-708, part of VNODE-546)
+
+---
+
+## Miniprotocols (N2C) — after `MsgQueryReply` the node closes the connection at once, not after `handshake_QUERY_SHUTDOWN_DELAY`
+
+**Spec reference:** the handshake state machine: `MsgQueryReply` moves to `StDone` (`vendor/ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/Protocol/Handshake/Type.hs:107-111`); `handshake-node-to-client.cddl` defines the message, not what follows it. Haskell: `makeConnectionHandler` (`ouroboros-network/framework/lib/Ouroboros/Network/ConnectionHandler.hs:474-479`), the connection manager's `HandshakeConnectionQuery` arm (`ConnectionManager/Core.hs:903-905`) and `terminateInboundWithErrorOrQuery` (`ConnectionManager/Core.hs:997-1075`).
+**Era:** all (node-to-client `NodeToClientV_23`)
+**Spec says:** the handshake ends after `MsgQueryReply`. Nothing says which side closes the socket, or when.
+**Haskell does:** the connection handler writes `HandshakeConnectionQuery` to its promise and then runs `threadDelay handshake_QUERY_SHUTDOWN_DELAY` (20 s, "wait for client to receive response, who should close the connection"). The connection manager reads the promise first and terminates the connection (`ConnectionDisconnectedByHandshakeQuery`). The m7.8.17a capture measured the result: on the `ping-query` connection (`cardano-cli ping --mode query`, proposal `8200a119801782182af5`), the 11.2.4 node's end closed 1 ms after the connection opened, the same millisecond as `MsgQueryReply`, and cardano-cli closed its end after that (`tests/conformance/vectors/network/n2c_cli.jsonl`, `close_order` and `close_ms`). The m7.8.1a capture shows the same in the node's traces: `HandshakeQuery`, then `ConnectionManagerCounters` at zero inbound connections 37 µs after `Send.QueryReply` (`n2c_handshake.jsonl`, row `query`).
+**Delta:** reading `ConnectionHandler.hs` alone suggests a 20 s hold. The node does not hold the connection; the 20 s delay only keeps the handler thread alive.
+**Implications:** vibe's listener (`run_n2c_server`, `vibe.cardano.node.inbound_server`) waits `HANDSHAKE_QUERY_SHUTDOWN_DELAY_S` before it closes. The reply bytes are Haskell's, so `cardano-cli ping` prints the same thing; only the close comes later. No block, transaction or tip verdict depends on it. `tests/conformance/test_n2c_cli_vectors.py::test_version_query_connection_closes_like_haskell` pins Haskell's behaviour and is a strict xfail owned by m7.8.1 (`tests/conformance/divergences/n2c.toml`).
+**Our status:** DIVERGENT, held off (m7.8.1, the N2C handshake listener).
+**Discovered during:** M7.8.17a cardano-cli N2C transcripts (N2C-16)
