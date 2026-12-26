@@ -78,11 +78,22 @@ chance one side forges more than k = 5 is 0.056, both sides 0.0032.
 
 | Failure | Seen in | Owner |
 |---|---|---|
-| The monitor's chain-sync follower intersects vibe at Origin, and the first header vibe then sends does not have genesis as its parent (`UnexpectedPrevHash`, a different recent hash on each reconnect). The follower never accepts a tip from vibe, so no round agrees and no settle is reached. vibe itself synced from both producers (its ChainDB adopted the chain). This matches the chain-sync server finding (FindIntersect answered at Origin, then headers from elsewhere): the m7.0.7 monitor runs saw the same server from `cardano-cli ping`. | every vibe run | m7.7.7 chainsync-blockfetch-servers (NET-9, LIVE-6) |
-| As the producers' only path, vibe did not carry their blocks: they were apart 159 s of 180 s and on different tips at the end. The producers traced nothing at the default configuration's filters about the link (their chain-sync client traces only at Warning and above). The same chain-sync server is the first suspect; the run does not show which side stops. | run-b `relay-bridge` | m7.7.7 chainsync-blockfetch-servers (NET-9), with m7.7.12 n2n-diffusion-wiring if the server port does not fix it |
+| The monitor's chain-sync follower intersects vibe at Origin, and the first header vibe then sends does not have genesis as its parent (`UnexpectedPrevHash`, a different recent hash on each reconnect). The follower never accepts a tip from vibe, so no round agrees and no settle is reached. vibe itself synced from both producers (its ChainDB adopted the chain). This matches the chain-sync server finding (FindIntersect answered at Origin, then headers from elsewhere): the m7.0.7 monitor runs saw the same server from `cardano-cli ping`. | every vibe run before m7.7.7e; fixed in its re-run | m7.7.7 chainsync-blockfetch-servers (NET-9, LIVE-6) |
+| As the producers' only path, vibe did not carry their blocks: they were apart 159 s of 180 s and on different tips at the end. The producers traced nothing at the default configuration's filters about the link (their chain-sync client traces only at Warning and above). The same chain-sync server is the first suspect; the run does not show which side stops. | run-b `relay-bridge`; still in the m7.7.7e re-run | m7.7.12 n2n-diffusion-wiring (NET-7, CDB-12): the m7.7.7e server port did not fix it |
 
 A vibe pass needs these fixed, then this battery (`scenario.sh --all --seed
 7`) again in the long slot.
+
+**Re-run with m7.7.7e (VNODE-735):** the seed-7 battery in the long slot,
+with every control passing and every vibe result counted. vibe passes five of
+six: `relay-steady`, `relay-late-join`, `relay-restart`, `relay-isolate` and
+`producer-partition`. So the first row above is fixed by m7.7.7e's chain-sync
+server. `relay-bridge` still fails (producers apart 144 s, 18 blocks across):
+vibe's legacy peer manager runs chain-sync from its first connected peer
+only, so with the producers cut apart the second producer's chain never
+enters vibe. That is the second row's m7.7.12 branch (NET-7, CDB-12). The
+reports and their reproduction are in
+[`vibe-7.7.7e/`](vibe-7.7.7e/README.md).
 
 ## Reproduce
 
