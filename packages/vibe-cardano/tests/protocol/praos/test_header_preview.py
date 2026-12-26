@@ -521,3 +521,59 @@ def test_walker_catches_wrong_answers(tmp_path: Path, monkeypatch: pytest.Monkey
         with monkeypatch.context() as m:
             m.setattr(target, name, value)
             assert kind in _kinds(_walk(imm)), kind
+
+
+def test_walker_catches_wrong_tx_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mutations of the per-transaction check: a typed part whose original bytes are not
+    its slice, or a re-encoding that is not ``[body, wits, flag, aux / null]`` over the
+    slices, is a ``tx`` failure (each one alone; the TxId stays right).
+    """
+    from vibe.cardano import core_types
+    from vibe.cardano.ledger.eras.conway.tx import ConwayTx
+
+    imm = _mini_db(tmp_path)
+    real = core_types.original_cbor
+    for target, name, value in (
+        (core_types, "original_cbor", lambda x: b"\x00" + real(x)),
+        (ConwayTx, "to_cbor", lambda _self: b""),
+    ):
+        with monkeypatch.context() as m:
+            m.setattr(target, name, value)
+            assert "tx" in _kinds(_walk(imm)), name
+
+
+def test_walker_catches_a_wrong_slot(tmp_path: Path) -> None:
+    """An index entry whose slot is not the header's is a ``header`` failure."""
+    from dataclasses import replace
+
+    from vibe.cardano.storage.immutable_db.secondary import Block
+
+    def slot1(es):  # type: ignore[no-untyped-def]
+        e = es[1]
+        return [es[0], replace(e, block_or_ebb=Block(e.block_or_ebb.slot + 1)), *es[2:]]
+
+    res = _walk(_mini_db(tmp_path, edit_entries=slot1))
+    assert any(f["kind"] == "header" and f["error"].startswith("slot") for f in res.failures)
+
+
+def test_walker_catches_a_broken_link(tmp_path: Path) -> None:
+    """``hbPrev`` chains the blocks: a header whose prev hash is not its predecessor's
+    breaks two links (its own, and its successor's, whose prev is the old header hash).
+    """
+    from vibe.tools.oracle import preview_history as ph
+
+    def prev(blocks, es):  # type: ignore[no-untyped-def]
+        b = bytearray(blocks[2])
+        at = bytes(b).index(es[1].header_hash, es[2].header_offset)
+        b[at] ^= 1
+        return [*blocks[:2], bytes(b), *blocks[3:]]
+
+    walks = []
+    for sub, kw in (("clean", {}), ("prev", {"edit_blocks": prev})):
+        (tmp_path / sub).mkdir()
+        walks.append(ph.walk(_mini_db(tmp_path / sub, **kw))[0]["vibe"])
+    clean, bad = walks
+    # The copy starts mid-chain: its first block's predecessor is not in it.
+    assert clean["checks"]["link-break"] == 1 and len(clean["link_breaks"]) == 1
+    assert bad["checks"]["link-break"] == 3 and len(bad["link_breaks"]) == 3
+    assert bad["checks"]["link"] == clean["checks"]["link"] - 2
