@@ -24,12 +24,24 @@ frozen. `test_vibe_reapply_matches_haskell`
 and `test_vibe_reapply_rethreads_the_devnet_corpus` check `reapplyValidatedTx` and
 `reapplyTx` against the same verdicts.
 
+Through the consensus mempool instance (m7.8.9b),
+`tests/conformance/differential/tx/test_tx_corpus_consensus.py` runs every decodable
+case in `pureTryAddTx`'s step order (`txMeasurePhase1`, `applyMempoolDiffs` of the
+transaction's keys, `txMeasurePhase2`, `applyTx`) with
+`vibe.tools.conformance.tx_corpus_consensus.ConsensusSink`, so the 120 `txMeasure`
+cases per PV are judged too; the Plutus kinds must fail closed (`MempoolFailClosed`).
+
+| File | Contents |
+|---|---|
+| `do_not_intervene.jsonl.gz` | per PV and `n`: the oracle's `apply_tx` with `intervene: false` (a peer's transaction, `applyAlonzoBasedTx`) on the 90 decodable cases whose is-valid flag is `False`, against the state their `Intervene` verdict was judged on; same fields as the verdicts |
+| `do_not_intervene.meta.json` | its provenance (image ID, the corpus meta it belongs to, the file's hash); frozen by `python -m vibe.tools.conformance.tx_corpus_consensus --freeze-do-not-intervene` |
+
 Held off (each also named in the module docstring that owns it):
 
 | Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
 |---|---|---|---|---|
 | vibe's verdicts on the 15 `tx_corpus.PHASE2_KINDS` (430 cases per PV that provide a PlutusV3 script: collection and evaluation) | m7.4.9b utxos-phase2 (lane S4a/S5), finding LTX-12 | M7.4.9b card | `tx_corpus.PHASE2_KINDS`; `test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b`; 30 strict xfails in `tests/conformance/divergences/ledger-tx.toml` | m7.4.9b fills the phase-2 seam (`vibe.cardano.ledger.eras.alonzo.plutus.evaluate.PHASE2`) |
-| the mempool's own steps (`txMeasurePhase1`/`2`: 120 cases per PV, `ref_size_over_by_one` among them) and the N2C sink over the corpus | M7.8.9 / M7.8.10 (lane S8) | VNODE-573 | `tx_corpus.CorpusLibrarySink.applies` | the Cardano `LedgerSupportsMempool` instance and the LocalTxSubmission server land |
+| the N2C sink over the corpus (the mempool's own steps, `txMeasurePhase1`/`2`, are judged since m7.8.9b: below) | M7.8.10 (lane S8) | VNODE-573 | `tx_corpus` module docstring | the LocalTxSubmission server lands |
 | a PV 11 state from an enacted `HardForkInitiation` on the devnet (the corpus's PV 11 state is the PV 10 state edited as `HARDFORK` edits it) | m7.4.21 follow-up, devnet lane | none filed | `tx_corpus` module docstring | a devnet run that ratifies and enacts a hard fork to 11.0 is captured |
 | Plutus beyond one always-succeeding PlutusV3 script (failing scripts, V1/V2, datums) | M7.5.10 phase-2 battery (lane S5) | VNODE-571 | `tx_corpus_gen` module docstring | M7.5.10's cases merge into this corpus's base |
 | registering the meta with the M7.0.15 evidence gate | M7.0.15 (lane S0) | M7.0.15 card | this table | `tests/conformance/test_evidence_gate.py` is on the base |

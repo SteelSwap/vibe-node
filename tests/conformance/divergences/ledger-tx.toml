@@ -307,3 +307,40 @@ owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
 match = "m7\\.4\\.9b"
 note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+# m7.8.9b: the gate corpus through the consensus mempool instance
+# (ConwayLedgerSupportsMempool). The Plutus kinds fail closed (MempoolFailClosed)
+# until script evaluation lands; no wrong verdict is allowed meanwhile (the test
+# asserts that before it raises).
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus_consensus.py::test_phase2_kinds_through_the_instance_wait_on_m7_4_9b[10]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191): applyShelleyTx fails closed (MempoolFailClosed) on the 430 Plutus cases"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus_consensus.py::test_phase2_kinds_through_the_instance_wait_on_m7_4_9b[11]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191): applyShelleyTx fails closed (MempoolFailClosed) on the 430 Plutus cases"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus_consensus.py::test_do_not_intervene_plutus_waits_on_m7_4_9b[10]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "applyAlonzoBasedTx's DoNotIntervene flag flip (Shelley/Eras.hs:233-275) on plutus_is_valid_false needs the script run; the isIncorrectClaimedFlag reapply needs a failing script"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus_consensus.py::test_do_not_intervene_plutus_waits_on_m7_4_9b[11]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "applyAlonzoBasedTx's DoNotIntervene flag flip (Shelley/Eras.hs:233-275) on plutus_is_valid_false needs the script run; the isIncorrectClaimedFlag reapply needs a failing script"

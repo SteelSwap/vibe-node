@@ -225,8 +225,61 @@ The masked locks: `packages/vibe-core/tests/test_masked_sections.py` (`mask_`, i
 
 **Pending (devnet):** with two Haskell 11.2.4 nodes on the `conway` profile, vibe pulls their transactions over N2N and rejects them with no disconnect and no mux error; `cardano-cli conway transaction submit` to vibe is rejected; keep-alive and chain-sync of the other peers do not stall. `MsgAcquired`'s slot will be 0, not the tip slot + 1, until M7.8.9.
 
+## The Conway LedgerSupportsMempool instance (M7.8.9b)
+
+`vibe.cardano.consensus.shelley.mempool`, the module of `Ouroboros.Consensus.Shelley.Ledger.Mempool` that already held the 8.3 measures, now holds the rest of the Conway instance of `ShelleyBlock`. It runs over M7.4.21's ledger API (`vibe.cardano.ledger.api.mempool`) and calls it the way `applyShelleyTx` and `reapplyShelleyTx` do. Ticking, `getTip` and the hard-fork dispatch belong to 8.9c, and the node wiring to 8.9d. The node still runs the fail-closed interim instance of 8.7c.
+
+| Haskell (ouroboros-consensus 88ae3dbc) | vibe | Notes |
+|---|---|---|
+| `GenTx (ShelleyBlock proto era) = ShelleyTx !TxId !(Tx TopTx era)`, `mkShelleyTx` (Mempool.hs:135-140, 226-230) | `serialization.gentx.GenTx` at era 6, `mk_shelley_tx` | the HFC `NS` tag is folded into the value |
+| `ShelleyValidatedTx !TxId !(ValidatedTx era)`, its `Eq` on the txid, `mkShelleyValidatedTx` (:144-167, 232-239) | `ShelleyValidatedTx(tx_id, vtx)`, `mk_shelley_validated_tx` | frozen; `__eq__` and `__hash__` use `tx_id` only |
+| `applyShelleyTx` (:305-341): `stowLedgerTables`, `mkMempoolEnv`/`mkMempoolState`, `applyShelleyBasedTx`, `theLedgerLens`, `unstowLedgerTables`, `calculateDifference`, `trackingToDiffs` | `ConwayLedgerSupportsMempool.apply_tx` | `ValuesMK` in, `DiffMK` out (`storage.ledger_db.diff.diff`) |
+| `reapplyShelleyTx` (:343-372): `SL.reapplyValidatedTx` | `reapply_tx` | `ValuesMK` out |
+| `reapplyTxs` class default (SupportsMempool.hs:184-201) | `reapply_txs` | a left fold; the invalidated come out newest first; the tables are forgotten |
+| `applyAlonzoBasedTx` (Eras.hs:233-275) | `apply_alonzo_based_tx` | `DoNotIntervene` sets `Phase2Valid` first; on `isIncorrectClaimedFlag` it applies again with `Phase2Invalid` |
+| `isIncorrectClaimedFlag @ConwayEra` (Eras.hs:338-352) | `is_incorrect_claimed_flag` | true only for a single `ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch _ _)))` |
+| `txMeasureAlonzo` with `V.Validation` and `runValidation` (:376-396, 635-668) | `tx_measure_alonzo`, `Validation`, `lift_a2`, `run_validation` | both errors are kept, in order: `MaxTxSizeUTxO` then `ExUnitsTooBigUTxO` |
+| `txMeasureRefScripts` (:755-786) | `tx_measure_ref_scripts` | `txNonDistinctRefScriptsSize` over the `ValuesMK` must be at most 200 KiB, else `ConwayTxRefScriptsSizeTooBig` |
+| `wrapCBORinCBOROverhead`, `txWireSize` (:531-549, 893) | `wrap_cbor_in_cbor_overhead`, `tx_wire_size` | the one definition; 8.7c's `node_ledger` imports it |
+| `getTransactionKeySets = allInputsTxBodyF` (:219-223) | `get_transaction_key_sets` | spend, collateral and reference inputs |
+| `mkMempoolApplyTxError` via `mkEraMkMempoolApplyTxError` (:224; Eras.hs:177-215) | `mk_mempool_apply_tx_error` | Conway: `ConwayMempoolFailure txt`; pre-Conway: `None` (Haskell's `Nothing`) |
+| `blockCapacityTxMeasure` (:896) | `block_capacity_tx_measure` | 8.3's `block_capacity_tx_measure_conway` of the ticked pparams |
+| `show (ShelleyTxId i)` = `condense` (:302-312) | `show_tx_id` | `txid: TxId {unTxId = SafeHash "<hex>"}`, the soft-timeout text |
+| `Forge.hs:78-79` `extractTx (ShelleyValidatedTx _ vtx) = SL.extractValidatedTx vtx` | `forge.block._extract_tx` | `ConwayTx.seg_wit_tx()` of `extract_validated_tx(vtx)` |
+
+```mermaid
+flowchart LR
+  P1["txMeasurePhase1<br/>(EmptyMK)"] --> K["getTransactionKeySets<br/>+ forker read"]
+  K --> D["applyMempoolDiffs<br/>(ValuesMK)"]
+  D --> P2["txMeasurePhase2"]
+  P2 --> A["applyTx = applyShelleyTx<br/>stow, MEMPOOL/LEDGER, unstow"]
+  A -- "DiffMK, ShelleyValidatedTx" --> M["mempool state<br/>(prependMempoolDiffs)"]
+  A -. "NotImplementedError<br/>(Plutus, m7.4.9b)" .-> F["MempoolFailClosed"]
+```
+
+**Failing closed.** Some ledger rules are not ported yet, and the ledger raises `NotImplementedError` at them: a transaction that provides a Plutus script (m7.4.9b). There the instance raises `ApplyTxErrException(MempoolFailClosed(reason))`, and the reason names the owner. The transaction is not accepted, it gets no made-up ledger error, and the add thread does not crash. The node's LocalTxSubmission encoder already answers `MempoolFailClosed` with no reply. The pre-Conway Shelley-based eras get `PreConwayLedgerSupportsMempool`, which fails closed on every transaction (DEFER-LOW).
+
+**Gov state once per ticked state.** A ticked state loaded through the `StateStore` holds a `StoredPulserGovState`, and a state read from a snapshot holds an `UndecodedGovState`. The ledger API's `typed_gov_state` decodes either with `decode_conway_gov_state`. The instance keeps a one-entry identity cache, so each ticked state is decoded once, not once per transaction, and the states the instance returns already hold the typed value. This folds in the [StoredPulserGovState gap](../../specs/gaps/ledger.md#ledger-the-mempool-reads-a-stored-pulser-gov-state-by-decoding-it-once-per-ticked-state).
+
+**Verified against Haskell (11.2.4, oracle image e4).**
+
+* `tests/conformance/differential/tx/test_tx_corpus_consensus.py` runs the gate corpus through the instance in `pureTryAddTx`'s step order (phase 1, `applyMempoolDiffs` of the transaction's keys, phase 2, `applyTx`) at PV 10 and PV 11:
+    * 7,916 decodable non-Plutus cases per PV give Haskell's stage, mempool step, TxId and era-local `ApplyTxError` bytes. This includes the 120 `txMeasure` cases per PV (`MaxTxSizeUTxO`, `ExUnitsTooBigUTxO`, `ConwayTxRefScriptsSizeTooBig`, and the one-byte-over `ref_size_over_by_one`).
+    * 244 (PV 10) and 247 (PV 11) frozen post-`applyTx` states match byte for byte: the `DiffMK` applied to the anchor's table and stowed back.
+    * `reapplyTx` and `reapplyTxs` of every accepted case give the `applyTx` state.
+    * The 430 Plutus cases per PV fail closed, with no wrong verdict. Their Haskell verdicts are strict xfails owned by m7.4.9b.
+    * EVID-3: the 20 signed 31-byte pool-metadata-hash registrations are admitted, as Haskell admits them.
+    * A `StateStore`-backed state (`StoredPulserGovState`) gives the same verdicts and is decoded once.
+* `DoNotIntervene`: `do_not_intervene.jsonl.gz` freezes the oracle's `apply_tx` with `intervene: false` on the 90 decodable is-valid-false cases per PV. vibe matches all 60 non-Plutus cases per PV, and `mut_is_valid_false` flips from rejected to accepted. The 30 `plutus_is_valid_false` cases are a strict xfail owned by m7.4.9b.
+* `tests/conformance/test_ledger_apply_tx_vectors.py::test_vibe_mempool_instance_gives_the_haskell_verdicts`: the 500 EVID-6 devnet submissions give the same verdict, at the same stage, with the same `err_cbor`.
+* `ConwayMempoolFailure`: each of the frozen single-constructor rejections (`[[7, text]]`) equals the instance's `mk_mempool_apply_tx_error` of the same text, byte for byte.
+* `packages/vibe-cardano/tests/consensus/test_shelley_mempool_instance.py` covers the `Validation` order, `isIncorrectClaimedFlag` on constructed errors, the intervene arms, the fail-closed arm, `show_tx_id`, the head sizes of `wrapCBORinCBOROverhead`, and the table operations.
+* `packages/vibe-cardano/tests/forge/test_block.py::test_forge_takes_typed_shelley_validated_txs`: a Haskell-written preview block forged again from `ShelleyValidatedTx`s gives the same body, size and hash.
+
+Deviations: [Plutus and pre-Conway fail closed](../../specs/gaps/mempool.md#mempool-the-conway-instance-fails-closed-where-the-ledger-is-not-ported), [`txWireSize` of the re-encoding](../../specs/gaps/mempool.md#mempool-txwiresize-is-the-re-encodings-size-the-interim-node-instance-uses-the-bytes).
+
 ## Test Strategy
-The contract is checked field by field against the vendored Haskell records. 8.3 is checked against a live 11.2.4 node's `capacityInBytes` and the ported Haskell properties (section above). The generic mempool (8.7a) is replayed against Haskell's own mempool over the mock ledger and checked against ports of Haskell's mempool tests (section above); TxSubmission's reader and writer (8.7b) are checked over the same Haskell scripts, and the node wiring (8.7c) against the consensus goldens and the m7.0.10b devnet run (sections above). The Cardano instance (8.9) is to be verified against the 11.2.4 oracle (identical verdicts and `ApplyTxErr` bytes) by the tx differential (m7.0.9): its `mempool` sink runs `MempoolImpl` over the fail-closed ledger on every decodable mutation and corpus kind, each pair a strict xfail owned by M7.8.9 in `tests/conformance/divergences/mempool-forge.toml` (see the [Testing Guide](../../reference/testing.md#tx-differential-m709)). `FakeMempool` (allow-list) in `vibe.cardano.testing.fakes.mempool` is for consumer unit tests only and never counts as Haskell verification.
+The contract is checked field by field against the vendored Haskell records. 8.3 is checked against a live 11.2.4 node's `capacityInBytes` and the ported Haskell properties (section above). The generic mempool (8.7a) is replayed against Haskell's own mempool over the mock ledger and checked against ports of Haskell's mempool tests (section above); TxSubmission's reader and writer (8.7b) are checked over the same Haskell scripts, and the node wiring (8.7c) against the consensus goldens and the m7.0.10b devnet run (sections above). The Conway instance (8.9b) is verified against the 11.2.4 oracle on the gate corpus and the EVID-6 vectors (section above). The node-level Cardano mempool (8.9d) is to be verified by the tx differential (m7.0.9): its `mempool` sink runs `MempoolImpl` over the fail-closed ledger on every decodable mutation and corpus kind, each pair a strict xfail owned by M7.8.9 in `tests/conformance/divergences/mempool-forge.toml` (see the [Testing Guide](../../reference/testing.md#tx-differential-m709)). `FakeMempool` (allow-list) in `vibe.cardano.testing.fakes.mempool` is for consumer unit tests only and never counts as Haskell verification.
 
 ## Phase Assignment
 **Implementation Phase:** 4; repaired in M7 (lane M7.8b).

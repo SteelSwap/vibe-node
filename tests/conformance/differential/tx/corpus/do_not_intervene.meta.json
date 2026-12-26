@@ -1,0 +1,14 @@
+{
+  "cases_per_pv": 90,
+  "corpus_meta_sha256": "ff5298843d08a65f4b15cb64c55f2f39fee60a8574da4d46450ad0b1ba028b72",
+  "file": {
+    "bytes": 12924,
+    "sha256": "341b45471325e600e563f445ebfad75568c2c99ad4eaad6464ab1b0c84ef79ca"
+  },
+  "module": "m7.8.9b",
+  "oracle": {
+    "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+    "target": "cardano-node 11.2.4"
+  },
+  "what": "apply_tx with intervene=false (DoNotIntervene) for every decodable corpus case whose is-valid flag is False, against the state its intervene=true verdict was judged on"
+}
