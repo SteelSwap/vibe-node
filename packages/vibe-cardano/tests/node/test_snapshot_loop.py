@@ -187,12 +187,16 @@ async def test_shutdown_stops_snapshot_loop() -> None:
 
 @pytest.mark.asyncio
 async def test_snapshot_loop_handles_snapshot_failure() -> None:
-    """Snapshot failure is logged but does not crash the loop."""
+    """A non-storage snapshot failure is logged but does not crash the loop.
+
+    A storage failure (an ``OSError`` or ``FsError``) ends the loop, as
+    ``snapshotRunner`` does in Haskell: test_storage_failure_exit.py.
+    """
     ledger_db = FakeLedgerDB()
 
-    # Make snapshot raise an exception.
+    # Make snapshot raise an exception that is not a storage failure.
     async def failing_snapshot() -> SnapshotHandle:
-        raise OSError("disk full")
+        raise RuntimeError("snapshot bug")
 
     ledger_db.snapshot = failing_snapshot  # type: ignore[assignment]
 

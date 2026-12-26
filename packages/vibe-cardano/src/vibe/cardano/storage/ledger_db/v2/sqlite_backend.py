@@ -98,7 +98,7 @@ carries a label but no UTxO rows of this backend (``utxo_schema`` and
 with a label, a fresh load followed by a flush) is refused on open and by
 :meth:`SqliteTableBackend.committed` with the same error, never adopted as an
 empty UTxO. A snapshot restore must rebuild the tables and the UTxO together
-and open the backend after it (handle-style note §11; module 6.4,
+and open the backend after it (handle-style note §11; module 6.4c,
 VNODE-535).
 """
 
