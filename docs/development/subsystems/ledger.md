@@ -4565,10 +4565,53 @@ of an added pool registration, `MissingTxBodyMetadataHash`, `PPViewHashesDontMat
 against hand-built encodings, and the helpers against the cases of the Shelley, Alonzo,
 Babbage and Conway Imp `UtxowSpec`s.
 
+Against the card (VNODE-478), each item checked against Haskell:
+
+* **The Imp `UtxowSpec`s, whole transactions.**
+  `packages/vibe-cardano/tests/ledger/eras/conway/rules/test_utxow_spec_imp.py`
+  transcribes every case of the Shelley, Alonzo (`UtxowSpec/Valid.hs`, `Invalid.hs`),
+  Babbage (`UtxowSpec/Valid.hs`, `Invalid.hs`) and Conway `UtxowSpec`s that runs at
+  Conway, per language where Haskell loops over them, with Shelley `PoolSpec`'s owner
+  witness case. That is 104 tests, each citing its file and line. Each submits a
+  transaction to the Conway LEDGER rule on the devnet mempool state, as `trySubmitTx`
+  does, and a failing case expects exactly Haskell's failures, in order, typed and as
+  CBOR. The `BadTranslation` ones are compared typed only, because their encoder is
+  held for m7.8.10.
+
+  Three Imp cases submit values that the wire cannot carry: a metadatum over 64 bytes,
+  and duplicate certificates, which an `OSet` drops. For these the test checks the
+  rule's verdict on the value and also that the decoder rejects the bytes. Haskell's
+  decoder rejects them too: `decodeMetadatum`, and `decodeOSet` =
+  `decodeSetLikeEnforceNoDuplicates`.
+
+  The cases Haskell marks `disableInConformanceIt` are left out where a helper test
+  covers them: bootstrap witnesses, and malformed script witnesses.
+
+  Seven mutants of the Alonzo and Babbage validators are all killed: redeemer order,
+  supplemental datums, received datums, the PV 11 integrity gate, reference scripts in
+  `babbageMissingScripts`, native script validation and `UnspendableUTxONoDatumHash`.
+* **The short-signature class.** A signature or key one byte short or long goes through
+  the oracle in the M7.4.21 gate corpus and the transaction mutation corpus. Haskell
+  refuses these at decode, and so does vibe (`test_tx_corpus.py`,
+  `test_tx_differential.py`). The N2C half waits on m7.8.10.
+* **The integrity hash on preview.** For all 908 transactions of the M7.4.25 preview
+  window, vibe's `mkScriptIntegrity` hash equals the on-chain one, which is Haskell's
+  because `checkScriptIntegrityHash` passed. 659 of them are Plutus transactions: 582
+  use V2, 77 use V3, all at PV 10, and the parameters are the same on both sides of the
+  window's epoch boundary. The rows are frozen in
+  `tests/conformance/vectors/ledger/integrity-preview/`, written by
+  `vibe.tools.conformance.integrity_preview`, and
+  `tests/conformance/differential/tx/test_integrity_preview.py` recomputes them when
+  the preview inputs are set. When the preimage drops the datums, `--check` fails.
+  The window holds no PlutusV1 spend; the devnet transaction chain's V1 spend covers it.
+
+That makes the module verified.
+
 Held off, with owners: the CBOR of `MissingRedeemers` for a certifying purpose (the
-`ConwayTxCert` encoder, m7.1.9); the UTXO rule and the `UtxoEnv`/`AlonzoStAnnTx` types
-(m7.4.9a; UTXOW reads their fields by Haskell's names); the Plutus scripts with context
-for phase 2 (m7.4.9b); a ledger-level differential sink (m7.4.21).
+`ConwayTxCert` encoder, m7.1.9); the `ConwayContextError` CBOR inside `BadTranslation`
+(m7.8.10). Done since: the UTXO rule and the `UtxoEnv`/`AlonzoStAnnTx` types (m7.4.9a),
+the Plutus scripts with context for phase 2 (m7.4.9b), the ledger-level differential
+sink (m7.4.21).
 
 ### Block bodies: BBODY, the LEDGERS fold and `applyBlock` (m7.4.22)
 
