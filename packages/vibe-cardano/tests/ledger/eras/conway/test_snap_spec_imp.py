@@ -16,7 +16,9 @@ scenarios (no blocks), so nothing is lost by not running RUPD.
 Not transcribed, and why: "SPO voting stake exceeds leader election stake by the
 active proposal deposit" (SnapSpec.hs:168-181) and the #5014 cases built on an expired
 proposal (:188-198), an enacted treasury withdrawal (:206-211) and both (:213-220) need
-RATIFY over proposals and ENACT (M7.4.17).
+RATIFY over proposals and ENACT (M7.4.17). Held off, owner M7.4.23 (VNODE-577,
+docs/development/milestones.md). Their condition is met since M7.4.16b: every pulser runs
+RATIFY, and EPOCH can drive them as ``test_ratify_active_voting_stake.py`` does.
 """
 
 from __future__ import annotations

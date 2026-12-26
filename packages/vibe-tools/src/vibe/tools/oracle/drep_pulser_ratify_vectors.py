@@ -27,10 +27,25 @@ or counting one twice, flips the outcome.
   devnet pool votes yes on, the second no, the third abstains, so the ratio is
   ``S0 / (S0 + S1)`` (Ratify.hs:197-227). The first pool's delegators add instant stake,
   a balance (both through SNAP's stake snapshot) and a returned deposit (only through
-  the pulser, ``addToPoolDistr``, DRepPulser.hs:229-241), the second's instant stake and
+  the pulser, ``addToPoolDistr``, DRepPulser.hs:221-229), the second's instant stake and
   a deposit, to give ``S0 = 51M`` and ``S1 = 49M`` ada exactly; a child change that the
   third pool votes no on fails. ``spo_active_stake_low``: the first pool's deposit one
   lovelace less, so nothing passes.
+
+* ``spo_default_abstain``: the second devnet pool's reward account is delegated to
+  ``AlwaysAbstain``, so after bootstrap its non-vote abstains (``defaultStakePoolVote``,
+  Governance.hs:564-581, read from the pulser's ``reAccounts`` and ``reStakePools``;
+  ``spoAcceptedRatio``, Ratify.hs:197-227). With 5M ada more on each of the first two
+  pools, a security-group change the first pool votes yes on and the third no passes
+  at about 57%; counted as ``no`` the second pool's stake would sink it to about 36%.
+* ``ratify_priority_order``: the pulser's ``runConwayRatify`` sorts the proposals by
+  ``actionPriority`` before RATIFY (``reorderActions``, DRepPulser.hs:375-386;
+  Governance/Internal.hs:540-550). Four proposals that each pass alone are submitted in
+  reverse priority: a treasury withdrawal, a parameter change, a committee update and a
+  no-confidence motion. Haskell ratifies the motion first, which delays the rest, so it
+  is the only one enacted; RATIFY over the submission order would enact the first three
+  instead (Imp ``higher action priority wins``, EnactSpec.hs:409-443, through the
+  pulser).
 
 Forty more accounts without delegations make the pulse size 2 (``numAccounts / 4k``,
 Governance.hs:495), so the pulser's chunking runs too.
@@ -50,6 +65,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from fractions import Fraction
 from typing import Any
 
 from vibe.tools.oracle import ratify_vectors as rv
@@ -184,6 +200,35 @@ def _pool_proposals(d0: int) -> list[Any]:
     ]
 
 
+# -- a pool's default vote --------------------------------------------------------------
+
+ABSTAIN_ACCTS = (kc("abstain-acct", 0), kc("abstain-acct", 1))
+
+
+def _abstain_edit(parts: dict[str, Any]) -> None:
+    """5M ada of instant stake more on each of the first two devnet pools."""
+    from vibe.cardano.ledger.core.coin import CompactCoin
+
+    p0, p1, _ = sorted(parts["pools"])
+    for c, pool in zip(ABSTAIN_ACCTS, (p0, p1), strict=True):
+        _delegate(parts, c, _account(0, pool, None))
+        parts["instant"][c] = CompactCoin(5 * M)
+    _fillers(parts)
+
+
+# -- ratification order -----------------------------------------------------------------
+
+
+def _priority_proposals() -> list[Any]:
+    """Four proposals that each pass alone, in reverse ``actionPriority`` (Internal.hs:540-547)."""
+    return [
+        rv.P("avs-prio-tw", rv._tw((0, rv.X, 1 * rv.ADA))),
+        rv.P("avs-prio-pc", rv._pc(None, cpp_key_deposit=rv._cc(500_000))),
+        rv.P("avs-prio-uc", rv._uc(None, set(), {rv.M[8]: 40}, Fraction(1, 2)), spo="yy."),
+        rv.P("avs-prio-nc", rv._nc(), cc="....", drep="yyy.", spo="yyy"),
+    ]
+
+
 CASES: dict[str, rv.Case] = {
     "drep_active_stake": rv.Case(
         _drep_proposals(),
@@ -193,6 +238,14 @@ CASES: dict[str, rv.Case] = {
     ),
     "spo_active_stake": rv.Case(_pool_proposals(D0), edit=_pool_edit, expect_enacted=["avs-pc1"]),
     "spo_active_stake_low": rv.Case(_pool_proposals(D0 - 1), edit=_pool_edit),
+    "spo_default_abstain": rv.Case(
+        [rv.P("avs-abstain-pc", rv._pc(None, cpp_max_b_h_size=1_200), spo="y.n")],
+        edit=_abstain_edit,
+        expect_enacted=["avs-abstain-pc"],
+    ),
+    "ratify_priority_order": rv.Case(
+        _priority_proposals(), edit=_fillers, expect_enacted=["avs-prio-nc"]
+    ),
 }
 
 

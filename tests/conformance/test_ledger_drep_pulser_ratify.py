@@ -2,8 +2,9 @@
 
 Every frozen 11.2.4 ledger-oracle state that holds a fresh pulser is used: the DRep
 pulser's own (``tests/conformance/vectors/ledger/drep-pulser``), RATIFY's
-(``.../ledger/ratify``, M7.4.17) and the active-voting-stake cases
-(``.../ledger/drep-pulser-ratify``, ``python -m vibe.tools.oracle.drep_pulser_ratify_vectors``).
+(``.../ledger/ratify``, M7.4.17) and the pulser-RATIFY cases
+(``.../ledger/drep-pulser-ratify``, ``python -m vibe.tools.oracle.drep_pulser_ratify_vectors``:
+active voting stake, a pool's default abstain, ratification in priority order).
 Each is a devnet snapshot, edited, ticked across the boundary into epoch 3 by Haskell:
 EPOCH ends with ``setFreshDRepPulsingState``
 (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:462-520;
@@ -186,7 +187,9 @@ def test_running_pulser_writes_haskells_state_over_the_store(
 # The active-voting-stake cases: what Haskell enacted, and why it is on the margin
 # ---------------------------------------------------------------------------
 
-AVS_ROWS = [r for s, r in ROWS if s == "drep-pulser-ratify"]
+#: the cases on a voting-stake margin (the others are tested below)
+OTHER_CASES = ("spo_default_abstain", "ratify_priority_order")
+AVS_ROWS = [r for s, r in ROWS if s == "drep-pulser-ratify" and r["case"] not in OTHER_CASES]
 
 
 @pytest.mark.parametrize("row", AVS_ROWS, ids=[r["case"] for r in AVS_ROWS])
@@ -245,3 +248,121 @@ def test_active_voting_stake_cases(row: dict[str, Any]) -> None:
             avs.S1,
             avs.BASE_STAKE[2],
         ]
+
+
+# ---------------------------------------------------------------------------
+# runConwayRatify reorders the signal (``reorderActions``)
+# ---------------------------------------------------------------------------
+
+
+def _row(case: str) -> dict[str, Any]:
+    return next(r for s, r in ROWS if s == "drep-pulser-ratify" and r["case"] == case)
+
+
+PRIORITY_ROW = _row("ratify_priority_order")
+
+
+def test_pulser_ratifies_in_action_priority_order() -> None:
+    """``runConwayRatify`` sorts the pulser's proposals by ``actionPriority`` before RATIFY
+    (``reorderActions``, DRepPulser.hs:375-386; Governance/Internal.hs:540-550).
+
+    The proposals are in reverse priority (withdrawal, parameter change, committee update,
+    no confidence) and each passes alone. Haskell enacts only the motion (it is ratified
+    first and delays the rest); vibe's pulser must too. RATIFY over the submission order
+    enacts the first three instead, so the frozen state tells the two orders apart.
+    """
+    from vibe.cardano.ledger.eras.conway.governance.drep_pulser import _snapshot_and_env
+    from vibe.cardano.ledger.eras.conway.governance.enact import RatifySignal, RatifyState
+    from vibe.tools.oracle import drep_pulser_ratify_vectors as avs
+    from vibe.tools.oracle import ratify_vectors as rv
+
+    raw = bytes.fromhex(PRIORITY_ROW["nes_cbor"])
+    nes = nes_codec.decode_new_epoch_state(raw, nes_codec.CONWAY)
+    gov = _gov(raw)
+    case = avs.CASES["ratify_priority_order"]
+    names = {rv.gid(p.name): p.name for p in case.proposals}
+    haskell = gov.cgs_drep_pulsing_state.ratify_state
+    assert [names[g.gas_id] for g in haskell.rs_enacted] == ["avs-prio-nc"]
+    assert haskell.rs_delayed
+    p = fresh_drep_pulser(
+        nes.nes_el,
+        nes.nes_es.es_snapshots.ss_stake_mark_pool_distr,
+        _epoch_state(nes, gov),
+        SimpleNamespace(security_parameter=DEVNET_K),
+    )
+    assert [names[g.gas_id] for g in p.dp_proposals] == [p_.name for p_ in case.proposals]
+    _, rs = finish_drep_pulser(DRPulsing(p))
+    assert encode_ratify_state(rs) == encode_ratify_state(haskell)
+    # the submission order, unsorted, is a different answer
+    _, env = _snapshot_and_env(p)
+    start = RatifyState(p.dp_enact_state, (), frozenset(), False)
+    unsorted = ratify_transition(p.dp_globals, env, start, RatifySignal(p.dp_proposals))
+    assert [names[g.gas_id] for g in unsorted.rs_enacted] == [
+        "avs-prio-tw",
+        "avs-prio-pc",
+        "avs-prio-uc",
+    ]
+
+
+# ---------------------------------------------------------------------------
+# A pool's default vote, read from the pulser's accounts (``defaultStakePoolVote``)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("over_store", [False, True], ids=["in-memory", "store"])
+def test_pulser_reads_a_pools_default_abstain(over_store: bool, tmp_path: Path) -> None:
+    """After bootstrap a pool that does not vote takes its reward account's DRep as its
+    default (``defaultStakePoolVote``, Governance.hs:564-581, over ``reStakePools`` and
+    ``reAccounts = dpAccounts``, DRepPulser.hs:411-421; ``spoAcceptedRatio``,
+    Ratify.hs:197-227).
+
+    The second devnet pool's reward account is delegated to ``AlwaysAbstain`` and does
+    not vote, so its stake leaves the denominator and the change passes in Haskell and in
+    vibe's pulser, from memory and from the store's frozen ``drep_pulser`` group. Without
+    that account in ``reAccounts`` the default is ``DefaultNo`` and the change fails, so
+    the frozen state tells the two apart.
+    """
+    from vibe.cardano.ledger.eras.conway.governance.drep_pulser import _snapshot_and_env
+    from vibe.cardano.ledger.eras.conway.governance.enact import RatifySignal, RatifyState
+    from vibe.cardano.ledger.eras.conway.governance.state import (
+        DefaultVote,
+        default_stake_pool_vote,
+    )
+
+    row = _row("spo_default_abstain")
+    raw = bytes.fromhex(row["nes_cbor"])
+    gov = _gov(raw)
+    haskell = gov.cgs_drep_pulsing_state.ratify_state
+    assert len(haskell.rs_enacted) == 1
+    with StateStore.open(tmp_path) as store:
+        nes = nes_codec.decode_new_epoch_state(
+            raw, nes_codec.CONWAY, store if over_store else None
+        )
+        p = fresh_drep_pulser(
+            nes.nes_el,
+            nes.nes_es.es_snapshots.ss_stake_mark_pool_distr,
+            _epoch_state(nes, gov),
+            SimpleNamespace(security_parameter=DEVNET_K),
+        )
+        assert isinstance(p.dp_accounts, FrozenMap) == over_store
+        _, env = _snapshot_and_env(p)
+        p0, p1, p2 = sorted(env.re_voting_stake_pool_distr.vspd_individual_stake)
+        votes = haskell.rs_enacted[0].gas_stake_pool_votes
+        assert set(votes) == {p0, p2} and p1 not in votes
+        assert (
+            default_stake_pool_vote(p1, env.re_stake_pools, env.re_accounts)
+            == DefaultVote.DEFAULT_ABSTAIN
+        )
+        _, rs = finish_drep_pulser(DRPulsing(p))
+        assert encode_ratify_state(rs) == encode_ratify_state(haskell)
+        # the same pool with ``DefaultNo`` (its reward account not in ``reAccounts``)
+        reward = env.re_stake_pools[p1].sps_account_id.credential
+        accounts = {c: a for c, a in env.re_accounts.items() if c != reward}
+        start = RatifyState(p.dp_enact_state, (), frozenset(), False)
+        no = ratify_transition(
+            p.dp_globals,
+            dataclasses.replace(env, re_accounts=accounts),
+            start,
+            RatifySignal(p.dp_proposals),
+        )
+        assert no.rs_enacted == ()

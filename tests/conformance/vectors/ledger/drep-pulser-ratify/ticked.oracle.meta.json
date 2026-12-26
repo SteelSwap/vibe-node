@@ -2,7 +2,9 @@
   "cases": [
     "drep_active_stake",
     "spo_active_stake",
-    "spo_active_stake_low"
+    "spo_active_stake_low",
+    "spo_default_abstain",
+    "ratify_priority_order"
   ],
   "generator": "python -m vibe.tools.oracle.drep_pulser_ratify_vectors",
   "oracle": {

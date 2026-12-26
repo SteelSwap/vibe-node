@@ -441,7 +441,7 @@ def test_spo_proposal_deposits_contribute_directly() -> None:
     (RatifySpec.hs:1179-1228): pool #1's delegator has no stake but the 0.6 ada deposit
     of the proposal (0.6 : 1); a second proposal's deposit makes 1.2 : 1. A pool with no
     stake is still in the voting distribution, so the pulser credits it the deposits
-    (``addToPoolDistr``, DRepPulser.hs:229-241).
+    (``addToPoolDistr``, DRepPulser.hs:221-229).
     """
     w = _two_pools(0, 1_000_000)
     w.pp["cpp_gov_action_deposit"] = CompactCoin(600_000)

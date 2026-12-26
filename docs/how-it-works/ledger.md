@@ -472,13 +472,16 @@ whenever the pulser finishes (after its last chunk, at the next boundary, or ear
 a query or a state snapshot) it ratifies over its own totals. A ledger state written
 while the pulser is still running is written in its finished form, as Haskell writes
 it. For every frozen Haskell state that holds a fresh pulser, sixteen earlier ones and
-three new ones, vibe pulses its own pulser one chunk at a time and, after every chunk,
+five new ones, vibe pulses its own pulser one chunk at a time and, after every chunk,
 writes the ratification result, the governance state and the whole ledger state byte
-for byte as Haskell did, both in memory and with the accounts on disk. The three new
+for byte as Haskell did, both in memory and with the accounts on disk. Three of the new
 states put each kind of stake exactly on a voting threshold: a delegator's UTxO stake,
 its reward balance and the deposits of proposals paid back to it count for its DRep
 and its pool, so a lovelace less fails and the exact amount passes, in Haskell and in
 vibe ([pulser RATIFY vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/drep-pulser-ratify)).
+The other two check that a pool which does not vote takes its default from its reward
+account's delegation, and that the proposals are ratified in priority order (a
+no-confidence motion before a withdrawal), not in the order they were submitted.
 Haskell's own scenario tests for this ("Active voting stake") are transcribed and run
 through vibe's epoch boundary.
 

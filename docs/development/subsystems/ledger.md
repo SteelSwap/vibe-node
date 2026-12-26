@@ -3680,16 +3680,16 @@ runs before C2.
 (`vibe-node/ledger-oracle:11.2.4`, `sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85`).
 
 * `tests/conformance/test_ledger_drep_pulser_ratify.py`: every frozen state that holds a
-  fresh pulser, the 3 DRep pulser vectors, the 13 RATIFY vectors and 3 new ones. vibe
+  fresh pulser, the 3 DRep pulser vectors, the 13 RATIFY vectors and 5 new ones. vibe
   builds its own fresh pulser with its default rule and pulses it chunk by chunk. After
   every pulse, and once it completes, three things must be Haskell's bytes: the
   `RatifyState` of `finishDRepPulser`; the `ConwayGovState` holding the running pulser,
   with the future parameters re-predicted from it (`predict_future_pparams`, lazy until
   encoded); and the whole `NewEpochState`. This runs in memory and over the state store
   (the pulser and RATIFY's `reAccounts` page the frozen `drep_pulser` group).
-* The 3 new vectors (`python -m vibe.tools.oracle.drep_pulser_ratify_vectors`, written to
-  `tests/conformance/vectors/ledger/drep-pulser-ratify`) put Imp's `Active voting stake`
-  claims exactly on a threshold:
+* The 5 new vectors (`python -m vibe.tools.oracle.drep_pulser_ratify_vectors`, written to
+  `tests/conformance/vectors/ledger/drep-pulser-ratify`). The first three put Imp's
+  `Active voting stake` claims exactly on a threshold:
   * `drep_active_stake`: five treasury withdrawals, each voted yes by one DRep whose
     delegator holds 51M ada as UTxO stake only, as balance only, as returned deposits
     only, or a third of each. The fifth is one lovelace short. Haskell and vibe enact
@@ -3698,6 +3698,18 @@ runs before C2.
     at exactly 51% of pool stake, built from UTxO stake, a balance and a returned
     deposit (`addToPoolDistr`). It passes; one lovelace less of deposit fails.
 
+  The other two check what RATIFY reads from the pulser:
+
+  * `spo_default_abstain`: a pool that does not vote and whose reward account is
+    delegated to `AlwaysAbstain` abstains (`defaultStakePoolVote`, read from the
+    pulser's `reAccounts` and `reStakePools`), so a security-group change passes at
+    about 57%. Counted as `no` it would fail at about 36%.
+  * `ratify_priority_order`: four proposals that each pass alone, submitted in reverse
+    priority. `runConwayRatify` sorts them (`reorderActions`, :375-386;
+    Governance/Internal.hs:540-550), so the no-confidence motion is ratified first
+    and delays the rest. Haskell and vibe enact only the motion. In submission
+    order the first three would be enacted instead.
+
   Every new case has 40 more accounts, so the pulse size is 2 and the chunking runs.
   `ratify_vectors` gained two optional fields (`Case.edit`, `P.deposit`/`P.return_to`)
   and a `cases` argument. Its 13 frozen vectors still agree under `--check`.
@@ -3705,7 +3717,9 @@ runs before C2.
   with UTxO stake), dropping balances, dropping deposits from a pool's individual or
   total stake, RATIFY seeing the initial pool distribution or the partial DRep
   distribution, `reAccounts` empty (default votes), and a prediction that never sees an
-  enacted parameter change.
+  enacted parameter change. The adversarial review added: RATIFY over the unsorted
+  signal, and a pool's `AlwaysAbstain` default counted as `no`. Before it, only the
+  Imp unit tests caught the second, and no test caught the first.
 * `packages/vibe-cardano/tests/ledger/eras/conway/test_ratify_active_voting_stake.py`
   transcribes the 10 `Active voting stake` Imp cases (RatifySpec.hs:764-1283; the
   `Predefined DReps` cases are in `test_ratify_imp_specs.py`). They run through EPOCH
