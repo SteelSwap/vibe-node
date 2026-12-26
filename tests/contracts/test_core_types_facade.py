@@ -214,12 +214,6 @@ ALLOWED_DEFINITIONS: dict[tuple[str, str], str] = {
 _VC = "packages/vibe-cardano/src/vibe/cardano"
 _VT = "packages/vibe-cardano/tests"
 PYCARDANO_LEGACY: dict[str, str] = {
-    # The flat pycardano tx validators; deleted function by function, the files
-    # gone by conway-ledger-mempool (rework plan, cleanup ledger).
-    f"{_VC}/ledger/allegra_mary.py": "m7.4.21",
-    f"{_VC}/ledger/alonzo.py": "m7.4.21",
-    f"{_VC}/ledger/babbage.py": "m7.4.21",
-    f"{_VC}/ledger/shelley.py": "m7.4.21",
     # The Byron ledger belongs to the byron-genesis system (byron-ledger-pbft, which
     # is DEFER-LOW), not to the Shelley-family legacy removal.
     f"{_VC}/ledger/byron.py": "m7.4.27",
@@ -236,30 +230,16 @@ PYCARDANO_LEGACY: dict[str, str] = {
     f"{_VC}/mempool/validator.py": "m7.8.9",
     # The legacy block/transaction decode path.
     f"{_VC}/serialization/transaction.py": "m7.1.14",
-    # Tests of the legacy files above, deleted with them. A test that imports a flat
-    # validator (ledger/{shelley,allegra_mary,alonzo,babbage,conway}.py) must be gone
-    # when that file is, so it carries m7.4.21 even where an earlier module deletes it.
+    # Tests of the legacy files above, deleted with them. (The flat tx validators,
+    # ledger/{shelley,allegra_mary,alonzo,babbage,conway}.py, and their tests went with
+    # conway-ledger-mempool, m7.4.21.)
     f"{_VT}/ledger/test_conway_certs.py": "m7.4.26",
     f"{_VT}/ledger/test_delegation_state.py": "m7.4.26",
-    f"{_VT}/ledger/test_ledger_parity.py": "m7.4.21",
     f"{_VT}/ledger/test_stake_credential.py": "m7.4.26",
     f"{_VT}/sync/test_mithril_pool_params.py": "m7.4.26",
     f"{_VT}/mempool/test_mempool_validation.py": "m7.8.9",
-    "tests/property/test_era_type_roundtrips.py": "m7.4.21",
-    "tests/property/test_ledger_props.py": "m7.4.21",
-    "tests/unit/test_allegra_mary.py": "m7.4.21",
-    "tests/unit/test_allegra_mary_gaps.py": "m7.4.21",
-    "tests/unit/test_alonzo.py": "m7.4.21",
-    "tests/unit/test_alonzo_audit.py": "m7.4.21",
-    "tests/unit/test_alonzo_utxow_failures.py": "m7.4.21",
-    "tests/unit/test_alonzo_valid_bbody.py": "m7.4.21",
-    "tests/unit/test_babbage.py": "m7.4.21",
-    "tests/unit/test_babbage_audit.py": "m7.4.21",
     "tests/unit/test_byron_rules.py": "m7.4.27",
     "tests/unit/test_byron_types.py": "m7.4.27",
-    "tests/unit/test_shelley_pool_lifecycle.py": "m7.4.21",
-    "tests/unit/test_shelley_rules.py": "m7.4.21",
-    "tests/unit/test_shelley_witness_gaps.py": "m7.4.21",
     "tests/unit/test_block_body.py": "m7.1.14",
     "tests/property/test_cbor_roundtrip.py": "m7.1.14",
     # Records main's pre-m7.1.1c legacy CBOR baseline in the old environment.
@@ -268,7 +248,7 @@ PYCARDANO_LEGACY: dict[str, str] = {
     # txout candidate still builds pycardano's TransactionOutput and Value until
     # value-txout puts them behind the facade.
 }
-PYCARDANO_LEGACY_CEILING = 37
+PYCARDANO_LEGACY_CEILING = 19
 
 
 def _facade_sources() -> dict[str, tuple[str, str]]:

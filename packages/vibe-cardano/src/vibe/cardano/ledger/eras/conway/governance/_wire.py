@@ -329,13 +329,24 @@ def dec_drep(d: Decoder) -> DRep:
 
 
 def enc_drep_state(state: object) -> bytes:
-    """``EncCBOR DRepState`` (DRep.hs:192-200): the type is m7.1.0b's and not on main yet."""
-    raise NotImplementedError("DRepState lands in m7.1.0b-drep-hashes")
+    """``EncCBOR DRepState`` (DRep.hs:192-200): the ``VState`` codec's
+    (:func:`vibe.cardano.ledger.eras.conway.state.vstate.enc_drep_state`), at Conway's version.
+    """
+    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.ledger.eras.conway.state import vstate
+
+    e = Enc(int(_CONWAY_VERSION))
+    vstate.enc_drep_state(e, state)  # type: ignore[arg-type]
+    return e.result()
 
 
 def dec_drep_state(d: Decoder) -> object:
-    """``DecCBOR DRepState`` (DRep.hs:178-190): the type is m7.1.0b's and not on main yet."""
-    raise NotImplementedError("DRepState lands in m7.1.0b-drep-hashes")
+    """``DecCBOR DRepState`` (DRep.hs:178-190): the ``VState`` codec's
+    (:func:`vibe.cardano.ledger.eras.conway.state.vstate.dec_drep_state`).
+    """
+    from vibe.cardano.ledger.eras.conway.state import vstate
+
+    return vstate.dec_drep_state(d)  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------

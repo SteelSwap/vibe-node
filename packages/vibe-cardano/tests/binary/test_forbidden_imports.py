@@ -266,11 +266,11 @@ def test_retired_modules_are_gone_and_not_imported() -> None:
     assert not violations, "\n".join(violations)
 
 
-# Retired names: duplicates whose module still exists (their owner deletes them) but
-# that no vibe-node file may import again. ``compute_script_integrity_hash`` re-encoded
-# the redeemers and datums; the script integrity hash is taken over their original
-# bytes by ``ledger/eras/alonzo/script_integrity.py`` (m7.1.10a, SER-11). Its
-# definition in ``ledger/alonzo_types.py`` is S4a's to delete.
+# Retired names: duplicates that no vibe-node file may import again.
+# ``compute_script_integrity_hash`` re-encoded the redeemers and datums; the script
+# integrity hash is taken over their original bytes by
+# ``ledger/eras/alonzo/script_integrity.py`` (m7.1.10a, SER-11). Its module,
+# ``ledger/alonzo_types.py``, is gone (m7.4.21); the guard stays so it is not re-added.
 RETIRED_NAMES = ("vibe.cardano.ledger.alonzo_types.compute_script_integrity_hash",)
 
 

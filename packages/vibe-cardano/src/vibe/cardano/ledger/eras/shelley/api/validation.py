@@ -20,8 +20,9 @@ vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway.hs:59-62:
 ``vibe.cardano.ledger.eras.shelley.ledger_state``); the block is the ledger
 ``Block`` of a Conway block (``vibe.cardano.ledger.eras.block``, a Praos header and
 an ``AlonzoBlockBody``). BBODY is m7.4.22's
-(``vibe.cardano.ledger.eras.conway.rules.bbody``); its LEDGERS sub-rule waits on
-m7.4.21's LEDGER (a block with transactions raises ``NotImplementedError``). TICK is
+(``vibe.cardano.ledger.eras.conway.rules.bbody``); its default LEDGERS sub-rule is a
+seam until m7.4.25 injects M7.4.21's ``conway_ledgers()`` (a block with transactions
+raises ``NotImplementedError``). TICK is
 m7.4.24's; ``apply_tick`` is a stub until then.
 
 ``BlockTransitionError`` has no CBOR codec in 11.2.4 (``ShelleyLedgerError`` is
@@ -225,8 +226,8 @@ def apply_block(
     returned even when there are failures (callers must check them).
 
     ``bbody`` is the era's BBODY rule (default: Conway's,
-    :class:`vibe.cardano.ledger.eras.conway.rules.bbody.BBODY`); tests and m7.4.21
-    pass one built with ``make_conway_bbody``.
+    :class:`vibe.cardano.ledger.eras.conway.rules.bbody.BBODY`); tests and m7.4.25
+    pass one built with ``make_conway_bbody(conway_ledgers())``.
     """
     from vibe.cardano.ledger.eras.block import PraosBbodySignal
     from vibe.cardano.ledger.eras.shelley.rules.bbody import BbodyState

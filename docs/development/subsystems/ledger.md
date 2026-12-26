@@ -3548,7 +3548,7 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 - `tests/unit/test_shelley_delegation.py`;
 - the certificate tests of `test_shelley_pool_lifecycle.py`, `test_shelley_witness_gaps.py`, `test_shelley_rules.py`, `test_ledger_parity.py`, `test_conway.py`, `test_conway_enact_drep.py` and `test_conway_reorder_ledger.py`.
 
-`ShelleyProtocolParams` (`ledger/shelley.py`) stays: the legacy validators (`allegra_mary.py`, `alonzo.py`, `babbage.py`) build on it, and they go with M7.4.21.
+`ShelleyProtocolParams` (`ledger/shelley.py`) stays: the legacy validators (`allegra_mary.py`, `alonzo.py`, `babbage.py`) build on it, and they go with M7.4.21 (gone since; see "Conway LEDGER, MEMPOOL and the mempool API").
 
 **Verification.**
 
@@ -3782,14 +3782,15 @@ the N2C `ApplyTxErr` envelope equals the frozen `err_cbor` byte for byte; the 21
 accepted transactions pass them all
 (`packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxo.py`).
 
-Held off, with owners: the CBOR of the nine constructors that carry a `TxOut`, a
-`Value`, an `Addr` or an `AccountAddress` (m7.1.8, #265); value conservation (m7.1.8,
-m7.4.11's deposits and refunds); output minimums, sizes and boot-address attributes,
-address and withdrawal networks (m7.1.8, #265); `OutsideForecast` (the epoch info,
-m7.3.0b); the script and multi-asset parts of `validateTotalCollateral` (#265, m7.1.8);
-composing the validators into `babbageUtxoValidation` as one rule step (m7.4.6; the step,
-`babbage_utxo_validation`, raises `NotImplementedError` until then). The rule around it,
-`conwayUtxoTransition`, is built (next section).
+M7.4.21 filled the rest: the CBOR of the nine constructors that carry a `TxOut`
+(`BabbageTxOut`'s `EncCBOR`, `core.tx_out.enc_babbage_tx_out`), a `Value`
+(`MaryValue`, `eras.mary.value`), an `Addr` set or an `AccountAddress` set (in
+Haskell's `Ord`, Byron addresses by Byron's derived `Ord`); value conservation
+(`getConsumedMaryValue`, `conwayProducedValue`); output minimums, sizes and
+boot-address attributes; the address and withdrawal networks; `OutsideForecast`
+(`unsafeLinearExtendEpochInfo`); `validateTotalCollateral`'s script and multi-asset
+parts; and `babbage_utxo_validation` as one rule step in Haskell's order.
+The rule around it, `conwayUtxoTransition`, is built (next section).
 
 ### Conway UTXOS and the UTxO state update (m7.4.9a)
 
@@ -3993,11 +3994,56 @@ Alonzo `enforces ppMaxBlockExUnits`, Conway `BodyRefScriptsSizeTooBig`,
 `totalRefScriptSizeInBlock` and the collateral-return case, and the CBOR of every
 constructor.
 
-Held off, with owners: the LEDGER rule and `mkStAnnTx` (m7.4.21); the reference-script
-size of an in-state `CompactTxOut` (m7.4.4; the facade's `TxOut` is handled);
+Held off, with owners: injecting Conway's LEDGER (`conway_ledgers()`, M7.4.21's) as
+BBODY's default LEDGERS (m7.4.22/m7.4.25); the reference-script size of an in-state
+`CompactTxOut` is handled since M7.4.21;
 restoring the block's UTxO keys into the state before BBODY (the forker's tables, m7.4.25
 with the LedgerDB); `applyTick` (m7.4.24); the TPraos BBODY of the Shelley to Alonzo
 eras (not in scope). Nothing on the live path calls BBODY before checkpoint C2.
+
+### Conway LEDGER, MEMPOOL and the mempool API (m7.4.21)
+
+`vibe.cardano.ledger.eras.conway.rules.ledger` is Conway's LEDGER and
+`...rules.mempool` its MEMPOOL; `vibe.cardano.ledger.api.mempool` is the Shelley
+`API.Mempool` the node's mempool will call. All at cardano-ledger 8af7a3a9.
+
+```mermaid
+flowchart TD
+    A["apply_tx / reapply_tx<br/>(API/Mempool.hs:230-474)"] --> M["MEMPOOL<br/>(Mempool.hs:96-143)"]
+    M -->|"inputs all spent: ConwayMempoolFailure"| X[reject]
+    M --> L["LEDGER<br/>(Ledger.hs:335-451)"]
+    L --> T["treasury value, ref-script size,<br/>withdrawals (PV 10+), accounts"]
+    T --> C[CERTS] --> G[GOV] --> W["UTXOW (old CertState)"] --> U[UTXO] --> S[UTXOS]
+```
+
+| vibe | Haskell |
+|---|---|
+| `rules.ledger.ConwayLedgerPredFailure` (nine classes, tags 1-9), `enc_conway_ledger_pred_failure` | `ConwayLedgerPredFailure`, `EncCBOR` (Ledger.hs:121-131, 236-255) |
+| `rules.ledger.validate_treasury_value`, `validate_ref_script_size`, `validate_withdrawals_delegated`, `test_incomplete_and_missing_withdrawals` | Ledger.hs:453-498; Shelley Ledger.hs:356-374 |
+| `rules.ledger.LEDGER`, `conway_ledger_transition_trc`, `conway_mk_st_ann_tx`, `conway_ledgers` | `instance STS (LEDGER ConwayEra)`, `conwayLedgerTransitionTRC`, the `Embed`s (Ledger.hs:297-611); `mkAlonzoStAnnTx` (Alonzo.hs:127-170) |
+| `rules.mempool.MEMPOOL`, `mempool_transition` | Mempool.hs:67-177 |
+| `api.mempool.ApplyTxError.to_cbor`, `apply_tx`, `reapply_tx`, `apply_tx_with_full_validation`, `reapply_validated_tx`, `mk_mempool_env`, `mk_mempool_state` | Shelley API/Mempool.hs:169-474, Conway.hs:48-57 |
+| `eras.mary.value.MaryValue` | `MaryValue` and its CBOR (Mary/Value.hs:354-362, 613-741) |
+
+Evidence: the 500 frozen apply_tx vectors (cardano-node 11.2.4, oracle image
+`sha256:cc147188...`) run through `apply_tx_with_full_validation` in order: 218
+accepted, 275 rejected with byte-identical `ApplyTxError` CBOR, 7 refused by the
+decoder first; no disagreement (`tests/conformance/test_ledger_apply_tx_vectors.py`,
+`tests/conformance/differential/tx/test_tx_differential.py`). The Imp `LedgerSpec` and
+`MempoolSpec` are transcribed on the real devnet state with signed transactions
+(`packages/vibe-cardano/tests/ledger/eras/conway/rules/`). The consensus golden
+`ApplyTxErr_Conway` is reproduced inside its era envelope. `tests/ledger/test_pv_gates.py`
+audits every protocol-version gate of the rules against the Haskell sources.
+
+Removed with it: the flat legacy validators `ledger/{shelley,allegra_mary,alonzo,babbage,conway}.py`,
+their `*_types.py` and their tests (no live caller).
+
+Held off, with owners: `ApplyTxError.from_cbor` (m7.8.10, the only reader); Plutus
+transactions (`mkStAnnTx` stops at `NotImplementedError("m7.4.9b")`); the mempool state of
+a node whose gov state is in the state store (m7.8.9); the Shelley-era
+`ApplyTxErr` golden (pre-Conway rules are not ported); LEDGERS/BBODY's default LEDGER
+seam (m7.4.22/m7.4.25). Nothing on the live path calls these rules before checkpoint C2
+(M7.8.9).
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

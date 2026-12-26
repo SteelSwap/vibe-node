@@ -227,10 +227,14 @@ def test_era_payload_is_the_ledger_hook(name: str, raises: type[Exception]) -> N
 
 
 def test_era_encoder_is_the_ledger_hook() -> None:
-    """``toEraCBOR @era`` of the era's ``ApplyTxError`` (Shelley/Node/Serialisation.hs:398-401), a 4.21 stub."""
-    conway = HardForkApplyTxErrFromEra(CardanoEra.CONWAY, ApplyTxError((object(),)))
-    with pytest.raises(NotImplementedError, match="ApplyTxError.to_cbor"):
-        hfc.encode_hard_fork_apply_tx_err(conway, V19)
+    """``toEraCBOR @era`` of the era's ``ApplyTxError`` (Shelley/Node/Serialisation.hs:398-401):
+    M7.4.21's ``ApplyTxError.to_cbor``, inside ``[[6, payload]]``.
+    """
+    from vibe.cardano.ledger.eras.conway.rules.ledger import ConwayMempoolFailure
+
+    err = ApplyTxError((ConwayMempoolFailure("x"),))
+    conway = HardForkApplyTxErrFromEra(CardanoEra.CONWAY, err)
+    assert hfc.encode_hard_fork_apply_tx_err(conway, V19) == b"\x81\x82\x06" + err.to_cbor()
     with pytest.raises(ByronBlockNotSupported):
         hfc.encode_hard_fork_apply_tx_err(HardForkApplyTxErrFromEra(CardanoEra.BYRON, b"x"), V19)
     with pytest.raises(TypeError):
