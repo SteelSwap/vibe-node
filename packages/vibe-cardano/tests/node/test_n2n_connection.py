@@ -1,0 +1,630 @@
+"""The m7.7.12d initiator-side library: the connection runner, its contexts, codecs, RNG, Q5 read.
+
+* :class:`~vibe.cardano.node.n2n_connection.InitiatorConnection` against
+  Haskell's ``startProtocols`` / ``peerMonitoringLoop`` (ouroboros-network
+  f4bf3dd0, ``ouroboros-network/lib/Ouroboros/Network/PeerSelection/PeerStateActions.hs``,
+  PSA below) and the mux ``monitor`` (network-mux ``Network/Mux.hs:600-660``);
+* ``mkInitiatorContext`` (PSA:452-470) and the ``controlMessageBundle``
+  (``ConnectionHandler.hs:364-368``), written as ``closePeerConnection`` does
+  (one transaction, PSA:1057-1060);
+* ``_cardano_codecs`` over the ``CardanoNodeToNodeVersion2`` header goldens;
+* ``chainSyncRng``: one split of the apps' generator (cardano-diffusion
+  ``NodeToNode.hs:796``, NTN below), the same for every peer (NTN:835-837);
+* the Q5 read of the candidates' largest head block number.
+
+The end-to-end apps over the real ChainSel run through the same runner in
+``test_n2n_apps.py``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import random
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from vibe.cardano.network import control_message as cm
+from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, Anchor, AnchoredFragment
+from vibe.cardano.network.block import ORIGIN
+from vibe.cardano.network.chainsync_client import ControlMessage
+from vibe.cardano.network.chainsync_client_state import (
+    ChainSyncClientHandle,
+    ChainSyncState,
+    new_chain_sync_client_handle_collection,
+)
+from vibe.cardano.network.connection_id import ConnectionId, SockAddrInet
+from vibe.cardano.network.control_message import ControlMessageVar
+from vibe.cardano.network.node_to_node import (
+    BLOCK_FETCH_MINI_PROTOCOL_NUM,
+    CHAIN_SYNC_MINI_PROTOCOL_NUM,
+    KEEP_ALIVE_MINI_PROTOCOL_NUM,
+)
+from vibe.cardano.node import n2n_apps
+from vibe.cardano.node.kernel_fetch import CandidatePeerTip, max_candidate_head_block_no
+from vibe.cardano.node.n2n_connection import (
+    MUX,
+    ControlMessageBundle,
+    InitiatorConnection,
+    ProtocolTemperature,
+    mk_initiator_context,
+)
+from vibe.core.resource_registry import AsyncCancelled, with_registry
+from vibe.core.stm import TVar, atomically
+
+pytestmark = pytest.mark.unit
+
+REPO = Path(__file__).resolve().parents[4]
+N2N_GOLDEN = (
+    REPO
+    / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano/CardanoNodeToNodeVersion2"
+)
+CONN = ConnectionId(
+    SockAddrInet(3001, bytes([192, 0, 2, 1])), SockAddrInet(3001, bytes([192, 0, 2, 2]))
+)
+CS, BF, KA = (
+    CHAIN_SYNC_MINI_PROTOCOL_NUM,
+    BLOCK_FETCH_MINI_PROTOCOL_NUM,
+    KEEP_ALIVE_MINI_PROTOCOL_NUM,
+)
+
+
+def wait_until(cond: Any, timeout: float, what: str) -> None:
+    end = time.monotonic() + timeout
+    while not cond():
+        if time.monotonic() > end:
+            raise AssertionError(f"timed out waiting for {what}")
+        time.sleep(0.01)
+
+
+# ---------------------------------------------------------------------------
+# A mux that is not a network: channels are labels, run waits for close
+# ---------------------------------------------------------------------------
+
+
+class FakeMux:
+    def __init__(self) -> None:
+        self.added: list[int] = []
+        self.closed = threading.Event()
+        self._stop: asyncio.Event | None = None
+
+    def add_protocol(self, num: int) -> str:
+        self.added.append(num)
+        return f"channel {num}"
+
+    async def run(self) -> None:
+        self._stop = asyncio.Event()
+        await self._stop.wait()
+
+    async def close(self) -> None:
+        self.closed.set()
+        if self._stop is not None:
+            self._stop.set()
+
+    def end_from_peer(self, loop: asyncio.AbstractEventLoop) -> None:
+        """The bearer closed: ``run`` returns (``BearerClosed`` with protocols running)."""
+        assert self._stop is not None
+        loop.call_soon_threadsafe(self._stop.set)
+
+
+def _until(ctx: Any, msg: ControlMessage) -> None:
+    """A blocking app body: wait (in slices, so a ``throwTo`` lands) for ``msg``."""
+    while ctx.control_message() is not msg:
+        time.sleep(0.01)
+
+
+def _forever() -> None:
+    while True:
+        time.sleep(0.01)
+
+
+class FakeApps:
+    """Each app records its context and channel and runs the given body."""
+
+    def __init__(self, **bodies: Any) -> None:
+        self.calls: dict[str, tuple[Any, Any, Any]] = {}
+        self.bodies = bodies
+
+    def _call(self, name: str, version: Any, ctx: Any, channel: Any) -> Any:
+        self.calls[name] = (version, ctx, channel)
+        return self.bodies[name](ctx)
+
+    def a_chain_sync_client(self, version: Any, ctx: Any, channel: Any) -> Any:
+        return self._call("cs", version, ctx, channel)
+
+    def a_block_fetch_client(self, version: Any, ctx: Any, channel: Any) -> Any:
+        return self._call("bf", version, ctx, channel)
+
+    def a_keep_alive_client(self, version: Any, ctx: Any, channel: Any) -> Any:
+        return self._call("ka", version, ctx, channel)
+
+
+class Running:
+    """An ``InitiatorConnection`` run on a thread of its own registry."""
+
+    def __init__(self, conn: InitiatorConnection) -> None:
+        self.conn = conn
+        self.done = threading.Event()
+        self.result: dict[str, Any] | None = None
+        self._stack = contextlib.ExitStack()
+        reg = self._stack.enter_context(with_registry())
+        reg.fork_linked_thread("connection under test", self._run)
+
+    def _run(self) -> None:
+        try:
+            self.result = self.conn.run()
+        finally:
+            self.done.set()
+
+    def close(self) -> None:
+        self._stack.close()
+
+
+@pytest.fixture
+def running() -> Any:
+    started: list[Running] = []
+
+    def start(conn: InitiatorConnection) -> Running:
+        r = Running(conn)
+        started.append(r)
+        return r
+
+    yield start
+    for r in started:
+        r.close()
+
+
+# ---------------------------------------------------------------------------
+# The runner
+# ---------------------------------------------------------------------------
+
+
+def test_apps_get_the_temperature_contexts_and_their_channels(running: Any) -> None:
+    """``startProtocols`` (PSA:1149-1196): each app gets its temperature's ``mkInitiatorContext``
+    (the hot variable for chain-sync and block fetch, the established one for keep-alive) and a
+    ``LoopChannel`` over its own mux channel; the owned mux has exactly the three channels.
+    """
+    apps = FakeApps(
+        cs=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+        bf=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+        ka=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+    )
+    mux = FakeMux()
+    bundle = ControlMessageBundle()
+    conn = InitiatorConnection(
+        apps,  # type: ignore[arg-type]
+        "v14",
+        CONN,
+        mux,
+        control=bundle,
+        is_big_ledger_peer=True,
+        peer_trustable=True,
+    )
+    r = running(conn)
+    wait_until(lambda: len(apps.calls) == 3, 5, "the three apps start")
+    assert sorted(mux.added) == sorted([CS, BF, KA])
+    for name, var, num in (
+        ("cs", bundle.hot, CS),
+        ("bf", bundle.hot, BF),
+        ("ka", bundle.established, KA),
+    ):
+        version, ctx, channel = apps.calls[name]
+        assert version == "v14"
+        assert ctx.eic_connection_id == CONN
+        assert ctx.eic_control_message is var, name
+        assert ctx.eic_is_big_ledger_peer is True and ctx.eic_extra_flags is True
+        assert channel._channel == f"channel {num}"
+    bundle.terminate()
+    assert r.done.wait(5)
+    assert r.result is not None and set(r.result) == {
+        "ChainSyncClient",
+        "BlockFetchClient",
+        "KeepAliveClient",
+        MUX,
+    }
+    assert all(o.error is None for o in r.result.values())
+    assert mux.closed.is_set()
+
+
+def test_a_hot_return_deactivates_and_keeps_the_connection(running: Any) -> None:
+    """``WithHot MiniProtocolSuccess`` (PSA:746-748): ``deactivatePeerConnection`` writes
+    ``Terminate`` to the hot variable only (PSA:996-999), so block fetch ends and keep-alive
+    and the connection run on; the established return then closes it (PSA:762-767).
+    """
+    apps = FakeApps(
+        cs=lambda ctx: "rolled back",
+        bf=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+        ka=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+    )
+    mux = FakeMux()
+    conn = InitiatorConnection(apps, None, CONN, mux)  # type: ignore[arg-type]
+    r = running(conn)
+    wait_until(lambda: "BlockFetchClient" in conn.results(), 5, "block fetch ends")
+    assert conn.results()["ChainSyncClient"].result == "rolled back"
+    assert conn.control.hot() is ControlMessage.TERMINATE
+    assert conn.control.established() is ControlMessage.CONTINUE
+    time.sleep(0.2)
+    assert not r.done.is_set() and not mux.closed.is_set()
+    assert "KeepAliveClient" not in conn.results()
+    conn.control.established.write(ControlMessage.TERMINATE)
+    assert r.done.wait(5)
+    assert mux.closed.is_set()
+
+
+def test_an_established_return_closes_the_connection(running: Any) -> None:
+    """``WithEstablished MiniProtocolSuccess`` (PSA:762-767): ``closePeerConnection`` writes
+    ``Terminate`` to every variable; the hot apps end and so does the connection.
+    """
+    apps = FakeApps(
+        cs=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+        bf=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+        ka=lambda ctx: "done",
+    )
+    mux = FakeMux()
+    conn = InitiatorConnection(apps, None, CONN, mux)  # type: ignore[arg-type]
+    r = running(conn)
+    assert r.done.wait(5)
+    assert r.result is not None
+    assert all(o.error is None for o in r.result.values()), r.result
+    assert conn.control.warm() is ControlMessage.TERMINATE
+    assert mux.closed.is_set()
+
+
+def test_an_app_exception_tears_the_connection_down(running: Any) -> None:
+    """``MiniProtocolException`` fails the mux (Mux.hs:614-620): the runner closes it at once
+    and the other apps, which would run forever, end with ``AsyncCancelled``.
+    """
+    boom = ValueError("peer misbehaved")
+
+    def fail(_ctx: Any) -> None:
+        raise boom
+
+    apps = FakeApps(cs=fail, bf=lambda _c: _forever(), ka=lambda _c: _forever())
+    mux = FakeMux()
+    conn = InitiatorConnection(apps, None, CONN, mux)  # type: ignore[arg-type]
+    r = running(conn)
+    assert r.done.wait(5)
+    assert r.result is not None
+    assert r.result["ChainSyncClient"].error is boom
+    assert isinstance(r.result["BlockFetchClient"].error, AsyncCancelled)
+    assert isinstance(r.result["KeepAliveClient"].error, AsyncCancelled)
+    assert conn.failure is boom
+    assert mux.closed.is_set()
+
+
+def test_the_mux_ending_ends_the_apps(running: Any) -> None:
+    """The bearer closing ends ``Mx.run`` and with it the connection's protocols."""
+    apps = FakeApps(cs=lambda _c: _forever(), bf=lambda _c: _forever(), ka=lambda _c: _forever())
+    mux = FakeMux()
+    conn = InitiatorConnection(apps, None, CONN, mux)  # type: ignore[arg-type]
+    r = running(conn)
+    wait_until(lambda: len(apps.calls) == 3, 5, "the apps start")
+    assert conn._mux_loop is not None
+    mux.end_from_peer(conn._mux_loop)
+    assert r.done.wait(5)
+    assert r.result is not None and MUX in r.result
+    assert all(
+        isinstance(r.result[k].error, AsyncCancelled)
+        for k in ("ChainSyncClient", "BlockFetchClient", "KeepAliveClient")
+    )
+
+
+def test_deactivate_timeout_ends_the_connection(running: Any) -> None:
+    """A hot app that ignores ``Terminate`` past ``spsDeactivateTimeout`` stops the mux
+    (PSA:1024-1033); here with a test-scale timeout.
+    """
+    apps = FakeApps(cs=lambda _c: "done", bf=lambda _c: _forever(), ka=lambda _c: _forever())
+    mux = FakeMux()
+    conn = InitiatorConnection(apps, None, CONN, mux, deactivate_timeout=0.2)  # type: ignore[arg-type]
+    t0 = time.monotonic()
+    r = running(conn)
+    assert r.done.wait(5)
+    assert time.monotonic() - t0 >= 0.2
+    assert r.result is not None
+    assert isinstance(r.result["BlockFetchClient"].error, AsyncCancelled)
+    assert mux.closed.is_set()
+
+
+def test_held_protocols_start_on_request_from_another_thread(running: Any) -> None:
+    """``start_established=False`` holds keep-alive until ``startProtocols SingEstablished``."""
+    ka_started = threading.Event()
+
+    def ka(ctx: Any) -> None:
+        ka_started.set()
+        _until(ctx, ControlMessage.TERMINATE)
+
+    apps = FakeApps(
+        cs=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+        bf=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+        ka=ka,
+    )
+    conn = InitiatorConnection(apps, None, CONN, FakeMux(), start_established=False)  # type: ignore[arg-type]
+    r = running(conn)
+    wait_until(lambda: {"cs", "bf"} <= set(apps.calls), 5, "the hot apps start")
+    time.sleep(0.1)
+    assert not ka_started.is_set()
+    conn.start_protocols(ProtocolTemperature.ESTABLISHED)
+    assert ka_started.wait(5)
+    conn.control.terminate()
+    assert r.done.wait(5)
+
+
+def test_a_mux_running_elsewhere(running: Any) -> None:
+    """With ``channels`` and ``mux_loop`` the runner adds no channel and closes the mux on its loop."""
+    loop = asyncio.new_event_loop()
+    t = threading.Thread(target=loop.run_forever, name="mux loop under test", daemon=True)
+    t.start()
+    try:
+        mux = FakeMux()
+        channels = {CS: "cs-ch", BF: "bf-ch", KA: "ka-ch"}
+        apps = FakeApps(
+            cs=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+            bf=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+            ka=lambda _c: "done",
+        )
+        conn = InitiatorConnection(apps, None, CONN, mux, channels=channels, mux_loop=loop)  # type: ignore[arg-type]
+        r = running(conn)
+        assert r.done.wait(5)
+        assert mux.added == []
+        assert apps.calls["cs"][2]._channel == "cs-ch"
+        assert apps.calls["ka"][2]._mux_loop is loop
+        assert mux.closed.is_set()
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        t.join(5)
+        loop.close()
+    with pytest.raises(ValueError):
+        InitiatorConnection(FakeApps(), None, CONN, FakeMux(), channels={})  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# mkInitiatorContext and the control-message bundle
+# ---------------------------------------------------------------------------
+
+
+def test_mk_initiator_context_reads_its_temperatures_variable() -> None:
+    """``eicControlMessage = readTVar (getControlVar tok appHandles)`` (PSA:452-470)."""
+    bundle = ControlMessageBundle()
+    for temp, var in (
+        (ProtocolTemperature.HOT, bundle.hot),
+        (ProtocolTemperature.WARM, bundle.warm),
+        (ProtocolTemperature.ESTABLISHED, bundle.established),
+    ):
+        ctx = mk_initiator_context(temp, CONN, bundle, peer_trustable=True)
+        assert ctx.eic_control_message is var
+        assert ctx.eic_connection_id is CONN and ctx.eic_extra_flags is True
+        assert ctx.eic_is_big_ledger_peer is False
+        assert ctx.control_message() is ControlMessage.CONTINUE
+    bundle.hot.write(ControlMessage.QUIESCE)
+    hot = mk_initiator_context(ProtocolTemperature.HOT, CONN, bundle)
+    est = mk_initiator_context(ProtocolTemperature.ESTABLISHED, CONN, bundle)
+    assert hot.control_message() is ControlMessage.QUIESCE
+    assert est.control_message() is ControlMessage.CONTINUE
+
+
+def test_terminate_writes_the_bundle_in_one_transaction(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``closePeerConnection``'s three writes are one ``atomically`` (PSA:1057-1060)."""
+    calls: list[int] = []
+    real = cm.atomically
+
+    def counting(fn: Any, *a: Any, **k: Any) -> Any:
+        calls.append(1)
+        return real(fn, *a, **k)
+
+    monkeypatch.setattr(cm, "atomically", counting)
+    bundle = ControlMessageBundle()
+    bundle.terminate()
+    assert len(calls) == 1
+    assert all(
+        v() is ControlMessage.TERMINATE for v in (bundle.hot, bundle.warm, bundle.established)
+    )
+
+
+async def test_control_message_var_wakes_an_asyncio_waiter_from_another_thread() -> None:
+    """``wait_for`` returns when another thread writes the message, with no poll (row 515)."""
+    var = ControlMessageVar()
+    threading.Timer(0.05, lambda: var.write(ControlMessage.TERMINATE)).start()
+    t0 = time.monotonic()
+    await asyncio.wait_for(var.wait_for(ControlMessage.TERMINATE), 5)
+    assert time.monotonic() - t0 < 2
+    assert var._watchers == []  # the watch ends with the wait
+
+
+async def test_block_fetch_wait_is_woken_by_the_control_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``acknowledgeFetchRequest`` with no request returns ``Nothing`` once ``Terminate`` is
+    written (``timeoutWithControlMessage``, ControlMessage.hs:43-55), woken by the variable:
+    the fallback poll is an hour here.
+    """
+    from vibe.cardano.network import blockfetch_client_state as bcs
+
+    monkeypatch.setattr(bcs, "CONTROL_MESSAGE_POLL", 3600.0)
+    var = ControlMessageVar()
+    vars_ = bcs.new_fetch_client_state_vars()
+    threading.Timer(0.05, lambda: var.write(ControlMessage.TERMINATE)).start()
+    got = await asyncio.wait_for(bcs.acknowledge_fetch_request(lambda _e: None, var, vars_), 5)
+    assert got is None
+
+
+# ---------------------------------------------------------------------------
+# chainSyncRng: one split, the same generator for every peer
+# ---------------------------------------------------------------------------
+
+
+def test_chain_sync_rng_is_split_once_and_shared_by_every_peer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``(chainSyncRng, _) = splitGen rng`` once in ``mkApps`` (NTN:796); every peer's
+    ``aChainSyncClient`` starts its ``timeLimitsChainSync`` draws from ``chainSyncRng``
+    (NTN:835-837), so two peers draw the same sequence; another ``rng`` gives another.
+    """
+    draws: dict[Any, list[float]] = {}
+
+    async def client(_cfg: Any, _dyn: Any, _ch: Any, *, rnd: random.Random, **_k: Any) -> None:
+        draws[_ch] = [rnd.random() for _ in range(4)]
+
+    @contextlib.asynccontextmanager
+    async def bracket(_handles: Any, _peer: Any) -> Any:
+        yield None
+
+    monkeypatch.setattr(n2n_apps, "chain_sync_client", client)
+    monkeypatch.setattr(n2n_apps, "bracket_chain_sync_client", bracket)
+    monkeypatch.setattr(n2n_apps, "bracket_sync_with_fetch_client", lambda _r, _p, body: body())
+    monkeypatch.setattr(n2n_apps, "default_chain_db_view", lambda _db: None)
+    monkeypatch.setattr(
+        n2n_apps.DynamicEnv, "from_state_view", staticmethod(lambda *_a, **_k: None)
+    )
+    kernel = SimpleNamespace(
+        get_chain_sync_handles=None,
+        get_fetch_client_registry=None,
+        security_param=2,
+        get_chain_db=None,
+        header_checks=None,
+    )
+    apps = n2n_apps.mk_initiator_apps(
+        kernel, random.Random(7), mk_codecs=lambda _v: n2n_apps.N2NCodecs()
+    )  # type: ignore[arg-type]
+    assert apps.chain_sync_seed == random.Random(7).getrandbits(64)
+    bundle = ControlMessageBundle()
+    for peer in ("peer 1", "peer 2"):
+        apps.a_chain_sync_client(
+            None, mk_initiator_context(ProtocolTemperature.HOT, peer, bundle), peer
+        )
+    assert draws["peer 1"] == draws["peer 2"]
+    other = n2n_apps.mk_initiator_apps(
+        kernel, random.Random(8), mk_codecs=lambda _v: n2n_apps.N2NCodecs()
+    )  # type: ignore[arg-type]
+    other.a_chain_sync_client(
+        None, mk_initiator_context(ProtocolTemperature.HOT, "x", bundle), "peer 3"
+    )
+    assert draws["peer 3"] != draws["peer 1"]
+
+
+# ---------------------------------------------------------------------------
+# The strict Shelley-era header decoders through the initiator codecs (row 514)
+# ---------------------------------------------------------------------------
+
+needs_goldens = pytest.mark.skipif(
+    not (N2N_GOLDEN / "Header_Conway").exists(), reason="vendor/ouroboros-consensus goldens absent"
+)
+
+_ERAS = [
+    ("Header_Shelley", 1),
+    ("Header_Allegra", 2),
+    ("Header_Mary", 3),
+    ("Header_Alonzo", 4),
+    ("Header_Babbage", 5),
+    ("Header_Conway", 6),
+]
+
+
+@pytest.fixture
+def fresh_header_decoders(monkeypatch: pytest.MonkeyPatch) -> None:
+    from vibe.cardano.serialization import cardano_block as cb
+
+    monkeypatch.setattr(cb, "_HEADER_DECODERS", dict(cb._DEFAULT_HEADER_DECODERS))
+
+
+@needs_goldens
+@pytest.mark.parametrize(("name", "era"), _ERAS)
+def test_initiator_codecs_read_the_shelley_era_header_goldens(
+    fresh_header_decoders: None, name: str, era: int
+) -> None:
+    """``_cardano_codecs``' ``read_header`` decodes Haskell's golden ``Header`` of every
+    Shelley-based era (``decodeNodeToNode``, NTN:434-544; ``unwrapCBORinCBOR
+    decodeShelleyHeader``, ``Shelley/Ledger/Block.hs:347-357``): the ``NS`` index, the header's
+    hash over its original bytes, its slot and block number.
+    """
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.network.chainsync_client import ChainSyncClientCodec
+    from vibe.cardano.serialization import cardano_block as cb
+
+    golden = (N2N_GOLDEN / name).read_bytes()
+    codec = ChainSyncClientCodec(n2n_apps._cardano_codecs(None).read_header)
+    hdr = decode_full(0, "Header", codec._read_header, golden)
+    assert hdr.era_index == era
+    ser = decode_full(0, "SerialisedHeader", cb.decode_serialised_header, golden)
+    raw = hdr.header.shelley_header_raw
+    assert raw.memo.original_bytes == ser.raw
+    f = hdr.get_header_fields()
+    assert f.hash == hashlib.blake2b(ser.raw, digest_size=32).digest()
+    assert (f.slot, f.block_no) == (raw.body.slot_no, raw.body.block_no)
+
+
+@needs_goldens
+def test_registered_decoders_are_strict_and_idempotent(fresh_header_decoders: None) -> None:
+    """A second registration keeps the decoders; a truncated or extended header fails."""
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.ledger.eras.block import register_header_decoders
+    from vibe.cardano.serialization import cardano_block as cb
+
+    register_header_decoders()
+    before = dict(cb._HEADER_DECODERS)
+    register_header_decoders()
+    n2n_apps._cardano_codecs(None)
+    assert cb._HEADER_DECODERS == before
+    assert all(before[i] is not cb._DEFAULT_HEADER_DECODERS[i] for i in range(1, 7))
+    assert before[0] is cb._DEFAULT_HEADER_DECODERS[0]  # Byron's is register_byron_codecs'
+    golden = (N2N_GOLDEN / "Header_Conway").read_bytes()
+    assert decode_full(0, "Header", cb.decode_n2n_header_strict, golden)[0].era_index == 6
+    with pytest.raises(Exception):  # noqa: B017 - a truncated header is a codec failure
+        decode_full(0, "Header", cb.decode_n2n_header_strict, golden[:-1])
+    with pytest.raises(Exception):  # noqa: B017 - and so are trailing bytes
+        decode_full(0, "Header", cb.decode_n2n_header_strict, golden + b"\x00")
+
+
+# ---------------------------------------------------------------------------
+# Q5: the candidates' largest head block number
+# ---------------------------------------------------------------------------
+
+
+class _Hdr:
+    def __init__(self, slot: int, block_no: int) -> None:
+        self._f = SimpleNamespace(slot=slot, block_no=block_no, hash=bytes([block_no]) * 32)
+
+    def get_header_fields(self) -> Any:
+        return self._f
+
+    def header_point(self) -> Any:
+        return SimpleNamespace(slot=self._f.slot, hash=self._f.hash)
+
+
+def _handle(frag: AnchoredFragment[Any]) -> ChainSyncClientHandle:
+    return ChainSyncClientHandle(
+        csch_gdd_kill=lambda: None,
+        csch_on_gsm_state_changed=lambda *_a: None,
+        csch_state=TVar(ChainSyncState(cs_candidate=frag, cs_idling=False, cs_latest_slot=None)),
+        csch_jumping=TVar(None),
+        csch_jump_info=TVar(None),
+    )
+
+
+def test_max_candidate_head_block_no() -> None:
+    """``headBlockNo`` of each ``csCandidate``, the largest; ``Origin`` with no candidate past
+    genesis; not monotonic: a peer's handle leaving lowers it.
+    """
+    handles = new_chain_sync_client_handle_collection()
+    read = lambda: atomically(lambda tx: max_candidate_head_block_no(handles, tx))  # noqa: E731
+    tip = CandidatePeerTip(handles)
+    assert read() is ORIGIN and tip.value == 0
+    atomically(
+        lambda tx: handles.cschc_add_handle(
+            tx, "g", _handle(AnchoredFragment.empty(ANCHOR_GENESIS))
+        )
+    )
+    assert read() is ORIGIN and tip.value == 0
+    anchored = AnchoredFragment.empty(Anchor(50, b"\x05" * 32, 5))
+    atomically(lambda tx: handles.cschc_add_handle(tx, "a", _handle(anchored)))
+    assert read() == 5  # an empty candidate's head is its anchor (AnchoredFragment.hs:342-343)
+    longer = AnchoredFragment.from_oldest_first(ANCHOR_GENESIS, [_Hdr(10, 1), _Hdr(20, 9)])
+    atomically(lambda tx: handles.cschc_add_handle(tx, "b", _handle(longer)))
+    assert read() == 9 and tip.value == 9
+    atomically(lambda tx: handles.cschc_remove_handle(tx, "b"))
+    assert read() == 5 and tip.value == 5

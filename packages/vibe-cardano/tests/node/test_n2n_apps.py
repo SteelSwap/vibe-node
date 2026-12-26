@@ -29,6 +29,7 @@ import pytest
 from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
     DiffusionPipeliningSupport,
 )
+from vibe.cardano.network import blockfetch_client_state as bcs
 from vibe.cardano.network import chainsync_client as csc
 from vibe.cardano.network.block import block_point
 from vibe.cardano.network.blockfetch_client_registry import read_fetch_clients_status
@@ -162,7 +163,9 @@ def test_cannot_rollback(registry: Any) -> None:
 # 3. LinkedThreads.hs:61-117
 # ---------------------------------------------------------------------------
 
-#: Test-scale ``shortWait`` for ``StNext StCanAwait`` (Haskell: 10 s, LinkedThreads.hs:101).
+#: Test-scale ``shortWait`` for ``StNext StCanAwait``: the limit that fires is the peer
+#: simulator's ``canAwaitTimeout = shortWait`` (10 s, GenChains.hs:242), after the server's
+#: ``MsgAwaitReply`` (Handlers.hs:136-139).
 _SHORT = 0.5
 
 
@@ -390,29 +393,14 @@ def test_keep_alive_gates_the_fetch_client(registry: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_terminate_ends_the_apps_and_leaves_nothing_behind(registry: Any) -> None:
-    """``Terminate`` ends the three apps: chain-sync with ``AskedToTerminate`` at its next
-    message (``nextStep``, C:1258-1261), keep-alive with ``MsgDone`` after its pong, block fetch
-    with ``MsgClientDone``; each leaves its registry, and no thread or pending ``LoopChannel``
-    call is left.
+def _no_poll(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the block-fetch waiter's fallback poll far longer than any test wait (m7.7.12d, row 515):
+    an app that still ends promptly was woken by its control-message variable.
     """
-    node = H.Node(registry)
-    trunk = H.chain(4)
-    tree = H.BlockTree(trunk)
-    peer = node.connect(H.Peer(1, tree, H.banal(trunk[-2])))
-    node.wait_tip(trunk[-2])
-    atomically(lambda tx: tx.write(peer.control, ControlMessage.TERMINATE))
-    peer.set_state(
-        H.banal(trunk[-1])
-    )  # the chain-sync client reads the control message on its next message
-    assert peer.ended.wait(10)
-    outs = peer.outcomes
-    assert isinstance(outs["ChainSyncClient"].result, AskedToTerminate), outs
-    assert outs["KeepAliveClient"].error is None, outs
-    # The fetch client returns after MsgClientDone, unless the keep-alive client ended first:
-    # its unregister then throws AsyncCancelled to the peer's fetch client (R:43-96), in
-    # Haskell as here.
-    assert isinstance(outs["BlockFetchClient"].error, type(None) | AsyncCancelled), outs
+    monkeypatch.setattr(bcs, "CONTROL_MESSAGE_POLL", 3600.0)
+
+
+def _assert_left_cleanly(node: Any, peer: Any) -> None:
     fcr, kar = node.kernel.get_fetch_client_registry, node.kernel.get_keep_alive_registry
     assert atomically(lambda tx: read_fetch_clients_status(tx, fcr)) == {}
     assert atomically(lambda tx: read_peer_gsvs(tx, kar)) == {}
@@ -422,6 +410,76 @@ def test_terminate_ends_the_apps_and_leaves_nothing_behind(registry: Any) -> Non
     except AssertionError:
         raise AssertionError(f"threads left: {peer_threads(1)}") from None
     assert peer.pending_on_mux_loop == 0
+
+
+def test_terminate_ends_the_apps_and_leaves_nothing_behind(
+    registry: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``deactivatePeerConnection`` then ``closePeerConnection`` (PeerStateActions.hs:998-999,
+    1057-1060): ``Terminate`` to the hot variable ends chain-sync with ``AskedToTerminate`` at its
+    next message (``nextStep``, C:1258-1261) and block fetch with ``MsgClientDone``, while
+    keep-alive and the connection run on; ``Terminate`` to every variable then ends keep-alive
+    with ``MsgDone``, and the connection. Each app leaves its registry, and no thread or pending
+    ``LoopChannel`` call is left.
+    """
+    _no_poll(monkeypatch)
+    node = H.Node(registry)
+    trunk = H.chain(4)
+    tree = H.BlockTree(trunk)
+    peer = node.connect(H.Peer(1, tree, H.banal(trunk[-2])))
+    node.wait_tip(trunk[-2])
+    t0 = time.monotonic()
+    peer.control.hot.write(ControlMessage.TERMINATE)
+    peer.set_state(H.banal(trunk[-1]))  # chain-sync reads the control message on its next message
+    H.wait_until(
+        lambda: {"ChainSyncClient", "BlockFetchClient"} <= set(peer.outcomes),
+        5,
+        "the hot apps end",
+    )
+    assert time.monotonic() - t0 < 5
+    outs = peer.outcomes
+    assert isinstance(outs["ChainSyncClient"].result, AskedToTerminate), outs
+    assert outs["BlockFetchClient"].error is None, outs
+    time.sleep(0.2)
+    assert "KeepAliveClient" not in peer.outcomes and not peer.ended.is_set()
+    peer.control.terminate()
+    assert peer.ended.wait(5)
+    assert peer.outcomes["KeepAliveClient"].error is None, peer.outcomes
+    _assert_left_cleanly(node, peer)
+
+
+def test_close_at_once_tears_the_connection_down(
+    registry: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``closePeerConnection`` alone (``Terminate`` to every variable in one transaction): the
+    apps end without a poll. Keep-alive returns after its ``MsgDone``. If its ``unregister``
+    finds the fetch client still registered it throws ``AsyncCancelled`` to it (R:43-96); an
+    app killed by an asynchronous exception shuts the mux down (``miniProtocolKilled``,
+    network-mux ``Network/Mux.hs:547-575``), which cancels chain-sync, still waiting for the
+    server. Otherwise the fetch client returns after ``MsgClientDone`` and chain-sync ends at
+    its next message.
+    """
+    _no_poll(monkeypatch)
+    node = H.Node(registry)
+    trunk = H.chain(4)
+    tree = H.BlockTree(trunk)
+    peer = node.connect(H.Peer(1, tree, H.banal(trunk[-2])))
+    node.wait_tip(trunk[-2])
+    peer.control.terminate()
+    H.wait_until(lambda: "KeepAliveClient" in peer.outcomes, 5, "keep-alive ends")
+    peer.set_state(H.banal(trunk[-1]))
+    assert peer.ended.wait(5)
+    outs = peer.outcomes
+    assert outs["KeepAliveClient"].error is None, outs
+    bf, cs = outs["BlockFetchClient"], outs["ChainSyncClient"]
+    if isinstance(bf.error, AsyncCancelled):
+        assert isinstance(cs.error, AsyncCancelled) or isinstance(cs.result, AskedToTerminate), (
+            outs
+        )
+    else:
+        assert bf.error is None, outs
+        assert isinstance(cs.result, AskedToTerminate), outs
+    _assert_left_cleanly(node, peer)
 
 
 # ---------------------------------------------------------------------------

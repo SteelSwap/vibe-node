@@ -1,0 +1,435 @@
+"""The per-connection initiator runner: one outbound connection's initiator apps, each on its own thread.
+
+The N2N initiator apps (:mod:`vibe.cardano.node.n2n_apps`) are blocking
+functions of ``(version, context, channel)``. This module is the connection
+layer that starts them over a connection's
+:class:`~vibe.core.multiplexer.mux.Multiplexer` and ends the connection when
+one of them fails, as Haskell's connection handler, peer state actions and
+mux do:
+
+* ``ConnectionHandler.makeConnectionHandler``'s outbound handler (ouroboros-network
+  f4bf3dd0, ``ouroboros-network/framework/lib/Ouroboros/Network/ConnectionHandler.hs:339-394``):
+  after the handshake, a ``controlMessageBundle`` of three ``newTVarIO
+  Continue`` (hot, warm, established; :class:`ControlMessageBundle`), then
+  ``Mx.run mux bearer`` in the handler's thread (here the mux's own thread
+  and event loop, when the runner owns the mux);
+* ``startProtocols`` (``ouroboros-network/lib/Ouroboros/Network/PeerSelection/PeerStateActions.hs:1149-1196``):
+  for each initiator of a temperature, ``Mux.runMiniProtocol`` with the
+  context ``mkInitiatorContext tok isBigLedgerPeer extraFlags`` (:452-470,
+  :func:`mk_initiator_context`): the established protocols at
+  ``establishPeerConnection`` (:828-829), the hot ones at
+  ``activatePeerConnection`` (:979); the bundle is ``nodeToNodeProtocols``
+  (cardano-diffusion ``Cardano/Network/NodeToNode.hs:259-334``): chain-sync,
+  block-fetch and tx-submission hot, keep-alive and peer sharing established;
+* ``runMiniProtocol`` (network-mux ``Network/Mux.hs:1003-1060``): each runs
+  in a thread of the mux's job pool over ``muxChannel`` (:850-917); the
+  mux's ``monitor`` (:600-660) leaves a protocol that returns alone and
+  fails the mux with the exception of one that throws, which ends ``Mx.run``
+  and so the connection and every other protocol thread.
+
+* ``peerMonitoringLoop`` (PeerStateActions.hs:662-770): a hot protocol
+  that returns deactivates the connection (``deactivatePeerConnection``,
+  :985-1030: ``Terminate`` to the hot variable, the other hot protocols
+  given ``spsDeactivateTimeout``, 300 s, ``Diffusion/Policies.hs:31-32``,
+  to end); an established one that returns closes it
+  (``closePeerConnection``, :1048-1110: ``Terminate`` to every variable,
+  ``spsCloseConnectionTimeout``, 120 s, ``Diffusion/Policies.hs:41-42``).
+
+Here each app's thread is a linked thread of a registry private to the
+connection, and reaches the mux loop through a
+:class:`~vibe.core.multiplexer.thread_channel.LoopChannel` (the thread model
+Elder decided, 2026-12-26: three OS threads per upstream peer). The monitor
+waits in STM on the apps' results, on start requests and on the two
+timeouts (``registerDelay`` variables, :func:`vibe.core.timer.register_delay`),
+with no polling. The
+first app to raise, the mux's end, or a timeout ends the connection: the
+runner closes the mux and closing the registry cancels the other apps
+(``AsyncCancelled``, the job pool's cancel). Once every started app has
+returned, the runner closes the mux too. Tx-submission stays the legacy
+stub until m7.7.11b and peer sharing in the responder bundle, so the hot set
+here is chain-sync and block-fetch and the established set keep-alive. Peer
+selection's side of the loop (the peer status, ``PeerCooling``, the
+connection manager's demotions) is m7.7.12c's.
+
+m7.7.12d builds this as a library; ``node/peer_manager.py`` runs it from the
+m7.7.12c cutover, over the connection's existing mux and channels.
+
+Implementation module (a ``__haskell_api__`` marker belongs only on the
+contract paths); Haskell counterpart named above.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import enum
+import threading
+from collections.abc import Callable, Hashable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from vibe.cardano.network.chainsync_client import ControlMessage
+from vibe.cardano.network.control_message import ControlMessageVar, write_control_messages
+from vibe.cardano.network.node_to_node import (
+    BLOCK_FETCH_MINI_PROTOCOL_NUM,
+    CHAIN_SYNC_MINI_PROTOCOL_NUM,
+    KEEP_ALIVE_MINI_PROTOCOL_NUM,
+)
+from vibe.cardano.node.n2n_apps import ExpandedInitiatorContext, N2NInitiatorApps
+from vibe.core.multiplexer.thread_channel import LoopChannel
+from vibe.core.resource_registry import asyncio_run, with_registry
+from vibe.core.stm import BLOCKING, RetryTransaction, Transaction, TVar, atomically
+from vibe.core.timer import register_delay
+
+__all__ = [
+    "INITIATOR_PROTOCOLS",
+    "ControlMessageBundle",
+    "InitiatorConnection",
+    "MiniProtocolOutcome",
+    "ProtocolTemperature",
+    "mk_initiator_context",
+]
+
+
+class ProtocolTemperature(enum.Enum):
+    """``ProtocolTemperature`` (ouroboros-network ``Ouroboros/Network/Mux.hs``): ``Hot``, ``Warm``, ``Established``."""
+
+    HOT = "Hot"
+    WARM = "Warm"
+    ESTABLISHED = "Established"
+
+
+@dataclass(frozen=True, slots=True)
+class ControlMessageBundle:
+    """``TemperatureBundle (WithHot a) (WithWarm b) (WithEstablished c)`` of control-message variables.
+
+    Haskell: the ``controlMessageBundle`` of the connection handler, three
+    ``newTVarIO Continue`` (ConnectionHandler.hs:364-368), read with
+    ``getControlVar tok`` (PeerStateActions.hs:317-320).
+    """
+
+    hot: ControlMessageVar = field(default_factory=ControlMessageVar)
+    warm: ControlMessageVar = field(default_factory=ControlMessageVar)
+    established: ControlMessageVar = field(default_factory=ControlMessageVar)
+
+    def get(self, temperature: ProtocolTemperature) -> ControlMessageVar:
+        """``getControlVar tok``."""
+        if temperature is ProtocolTemperature.HOT:
+            return self.hot
+        if temperature is ProtocolTemperature.WARM:
+            return self.warm
+        return self.established
+
+    def terminate(self) -> None:
+        """``closePeerConnection``'s writes: ``Terminate`` to every temperature (PeerStateActions.hs:1058-1060)."""
+        write_control_messages(
+            (var, ControlMessage.TERMINATE) for var in (self.warm, self.established, self.hot)
+        )
+
+
+def mk_initiator_context(
+    temperature: ProtocolTemperature,
+    connection_id: Hashable,
+    bundle: ControlMessageBundle,
+    *,
+    is_big_ledger_peer: bool = False,
+    peer_trustable: bool = False,
+) -> ExpandedInitiatorContext:
+    """The context of an initiator of ``temperature`` on this connection.
+
+    Haskell: ``mkInitiatorContext tok isBigLedgerPeer extraFlags`` (PeerStateActions.hs:452-470):
+    ``eicConnectionId = connectionId``, ``eicControlMessage = readTVar
+    (getControlVar tok appHandles)``; ``extraFlags`` is ``PeerTrustable``.
+    """
+    return ExpandedInitiatorContext(
+        eic_connection_id=connection_id,
+        eic_control_message=bundle.get(temperature),
+        eic_is_big_ledger_peer=is_big_ledger_peer,
+        eic_extra_flags=peer_trustable,
+    )
+
+
+#: The initiators this runner starts, by temperature: ``(label, mini-protocol
+#: number, app)`` (``nodeToNodeProtocols``, NodeToNode.hs:259-334, less
+#: tx-submission and peer sharing; see the module docstring).
+INITIATOR_PROTOCOLS: dict[ProtocolTemperature, tuple[tuple[str, int, str], ...]] = {
+    ProtocolTemperature.ESTABLISHED: (
+        ("KeepAliveClient", KEEP_ALIVE_MINI_PROTOCOL_NUM, "a_keep_alive_client"),
+    ),
+    ProtocolTemperature.WARM: (),
+    ProtocolTemperature.HOT: (
+        ("ChainSyncClient", CHAIN_SYNC_MINI_PROTOCOL_NUM, "a_chain_sync_client"),
+        ("BlockFetchClient", BLOCK_FETCH_MINI_PROTOCOL_NUM, "a_block_fetch_client"),
+    ),
+}
+
+#: The label of the mux's outcome, when the runner runs the mux.
+MUX = "Mux"
+
+#: ``spsDeactivateTimeout = deactivateTimeout`` (Diffusion/Policies.hs:31-32).
+DEACTIVATE_TIMEOUT = 300.0
+#: ``spsCloseConnectionTimeout = closeConnectionTimeout`` (Diffusion/Policies.hs:41-42).
+CLOSE_CONNECTION_TIMEOUT = 120.0
+
+_TEMPERATURE_OF = {
+    label: temp for temp, protos in INITIATOR_PROTOCOLS.items() for label, _n, _a in protos
+}
+
+
+@dataclass(frozen=True, slots=True)
+class MiniProtocolOutcome:
+    """How one thread of the connection ended: its result, or what it raised.
+
+    Haskell: the ``Either SomeException a`` of ``runMiniProtocol``'s
+    completion action, ``MiniProtocolShutdown`` / ``MiniProtocolException``
+    of the mux's job results (Mux.hs:836-840).
+    """
+
+    result: Any = None
+    error: BaseException | None = None
+
+
+class InitiatorConnection:
+    """One outbound connection's initiator side: its apps on their threads, and their monitor.
+
+    Build it after the handshake, with the negotiated ``version``, the
+    connection's ``ConnectionId`` and either the channels of a mux that
+    runs elsewhere (``channels`` and ``mux_loop``: the node's connection
+    layer) or a mux that is not running yet (the runner adds the initiators'
+    channels and runs it on a thread of its own). Then call :meth:`run` in
+    the connection's thread: it blocks until the connection ends and returns
+    every thread's outcome.
+
+    Args:
+        apps: the kernel's initiator apps (:func:`~vibe.cardano.node.n2n_apps.mk_initiator_apps`).
+        version: the negotiated ``NodeToNodeVersion``.
+        connection_id: ``eicConnectionId``, the peer's registry key.
+        mux: the connection's mux; with no ``channels`` it must not be
+            running yet.
+        channels: the mux channels by mini-protocol number, when the mux
+            runs elsewhere.
+        mux_loop: the loop the mux runs on, with ``channels``.
+        control: the connection's control-message variables (a fresh
+            ``Continue`` bundle by default).
+        is_big_ledger_peer: ``IsBigLedgerPeer``.
+        peer_trustable: ``PeerTrustable`` (``IsTrustable``).
+        start_established: start the established protocols (keep-alive) at
+            once, as ``establishPeerConnection`` does; ``False`` holds them
+            until :meth:`start_protocols` (tests).
+        deactivate_timeout: ``spsDeactivateTimeout``.
+        close_timeout: ``spsCloseConnectionTimeout``.
+    """
+
+    def __init__(
+        self,
+        apps: N2NInitiatorApps,
+        version: object,
+        connection_id: Hashable,
+        mux: Any,
+        *,
+        channels: Mapping[int, Any] | None = None,
+        mux_loop: asyncio.AbstractEventLoop | None = None,
+        control: ControlMessageBundle | None = None,
+        is_big_ledger_peer: bool = False,
+        peer_trustable: bool = False,
+        start_established: bool = True,
+        deactivate_timeout: float = DEACTIVATE_TIMEOUT,
+        close_timeout: float = CLOSE_CONNECTION_TIMEOUT,
+    ) -> None:
+        if (channels is None) != (mux_loop is None):
+            raise ValueError("give both channels and mux_loop, or neither")
+        self.apps = apps
+        self.version = version
+        self.connection_id = connection_id
+        self.mux = mux
+        self.control = control if control is not None else ControlMessageBundle()
+        self.is_big_ledger_peer = is_big_ledger_peer
+        self.peer_trustable = peer_trustable
+        self._owns_mux = channels is None
+        self._channels: dict[int, Any] = dict(channels) if channels is not None else {}
+        if self._owns_mux:
+            for temp in INITIATOR_PROTOCOLS.values():
+                for _label, num, _app in temp:
+                    self._channels[num] = mux.add_protocol(num)
+        self._mux_loop = mux_loop
+        self._mux_ready = threading.Event()
+        #: ``label -> MiniProtocolOutcome``, written as each thread ends.
+        self.outcomes = TVar({})
+        #: Temperatures asked for while the runner runs (from any thread).
+        self._requests = TVar(())
+        self._initial = [ProtocolTemperature.ESTABLISHED] if start_established else []
+        self._initial.append(ProtocolTemperature.HOT)
+        self._started: set[ProtocolTemperature] = set()
+        self._expected: set[str] = set()
+        self.deactivate_timeout = deactivate_timeout
+        self.close_timeout = close_timeout
+
+    # -- reading ----------------------------------------------------------------
+
+    def results(self) -> dict[str, MiniProtocolOutcome]:
+        """The outcomes so far (``atomically`` of the completion actions)."""
+        return dict(self.outcomes.value)
+
+    @property
+    def failure(self) -> BaseException | None:
+        """The first exception that ended a thread of the connection, if any."""
+        for o in self.results().values():
+            if o.error is not None:
+                return o.error
+        return None
+
+    # -- the connection ---------------------------------------------------------
+
+    def _record(self, label: str, body: Callable[[], Any]) -> Callable[[], None]:
+        def run() -> None:
+            try:
+                out = MiniProtocolOutcome(result=body())
+            except BaseException as exc:
+                out = MiniProtocolOutcome(error=exc)
+
+            def stm(tx: Transaction) -> None:
+                tx.write(self.outcomes, {**tx.read(self.outcomes), label: out})
+
+            atomically(stm, max_retries=BLOCKING)
+
+        return run
+
+    def _run_mux(self) -> None:
+        async def main() -> None:
+            self._mux_loop = asyncio.get_running_loop()
+            self._mux_ready.set()
+            await self.mux.run()
+
+        asyncio_run(main())
+
+    def _close_mux(self) -> None:
+        loop = self._mux_loop
+        if loop is None or loop.is_closed():
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(self.mux.close(), loop).result(5)
+        except Exception:  # the loop stopped, or the close failed: the mux is down either way
+            pass
+
+    def start_protocols(self, temperature: ProtocolTemperature) -> None:
+        """``startProtocols tok``: ask for each initiator of ``temperature`` to be started.
+
+        Callable from any thread while :meth:`run` runs: the connection's
+        thread forks them (PeerStateActions.hs:1149-1196, ``activatePeerConnection``
+        starting the hot protocols on a running connection). A temperature
+        starts once.
+        """
+        atomically(lambda tx: tx.write(self._requests, (*tx.read(self._requests), temperature)))
+
+    def _fork(self, registry: Any, temperature: ProtocolTemperature) -> None:
+        if temperature in self._started:
+            return
+        self._started.add(temperature)
+        ctx = mk_initiator_context(
+            temperature,
+            self.connection_id,
+            self.control,
+            is_big_ledger_peer=self.is_big_ledger_peer,
+            peer_trustable=self.peer_trustable,
+        )
+        loop = self._mux_loop
+        assert loop is not None
+        for label, num, app in INITIATOR_PROTOCOLS[temperature]:
+            self._expected.add(label)
+            channel = LoopChannel(self._channels[num], loop)
+            fn = getattr(self.apps, app)
+            registry.fork_linked_thread(
+                f"{label} {self.connection_id}",
+                self._record(label, lambda fn=fn, channel=channel: fn(self.version, ctx, channel)),
+            )
+
+    def run(self) -> dict[str, MiniProtocolOutcome]:
+        """Run the connection's initiator side until it ends; return every thread's outcome.
+
+        The monitor (``monitor``, Mux.hs:600-660, and ``peerMonitoringLoop``,
+        PeerStateActions.hs:662-770) waits in STM for a start request or an
+        outcome it has not seen:
+
+        * an exception, or the mux's end: the connection ends now;
+        * a hot app's return: ``Terminate`` to the hot variable, and the
+          other hot apps have ``deactivate_timeout`` to end, else the
+          connection ends;
+        * an established app's return: ``Terminate`` to every variable, and
+          every app has ``close_timeout`` to end, else the connection ends;
+        * every started app returned: the connection ends.
+
+        The runner then closes the mux, and leaving the registry cancels the
+        threads still running.
+        """
+        with with_registry() as reg:
+            if self._owns_mux:
+                reg.fork_linked_thread(
+                    f"Mux {self.connection_id}", self._record(MUX, self._run_mux)
+                )
+                # in slices, so that a throwTo (the parent registry's cancel) lands
+                while not self._mux_ready.wait(0.05):
+                    if MUX in self.outcomes.value:
+                        break
+            if self._mux_loop is not None:
+                for temp in self._initial:
+                    self._fork(reg, temp)
+                self._monitor(reg)
+            self._close_mux()
+            if self._owns_mux:
+                self._await_mux_end()
+        return self.results()
+
+    def _await_mux_end(self, timeout: float = 5.0) -> None:
+        """Let the closed mux's thread return before the registry cancels it (at most ``timeout``)."""
+        expired = register_delay(timeout)
+
+        def ended(tx: Transaction) -> None:
+            if MUX not in tx.read(self.outcomes) and not tx.read(expired):
+                raise RetryTransaction
+
+        atomically(ended, max_retries=BLOCKING)
+
+    def _monitor(self, reg: Any) -> None:
+        seen: set[str] = set()
+        hot_timeout: TVar | None = None  # registerDelay spsDeactivateTimeout
+        close_timeout: TVar | None = None  # registerDelay spsCloseConnectionTimeout
+
+        def wait(
+            tx: Transaction,
+        ) -> tuple[tuple[ProtocolTemperature, ...], dict[str, Any], bool, bool]:
+            requests = tx.read(self._requests)
+            outs = tx.read(self.outcomes)
+            if requests:
+                tx.write(self._requests, ())
+            fresh = {k: v for k, v in outs.items() if k not in seen}
+            hot = hot_timeout is not None and bool(tx.read(hot_timeout))
+            close = close_timeout is not None and bool(tx.read(close_timeout))
+            if requests or fresh or hot or close:
+                return requests, fresh, hot, close
+            raise RetryTransaction
+
+        while True:
+            requests, fresh, hot_expired, close_expired = atomically(wait, max_retries=BLOCKING)
+            if close_timeout is None:
+                for temp in requests:
+                    self._fork(reg, temp)
+            for label, out in fresh.items():
+                seen.add(label)
+                if out.error is not None or label == MUX:
+                    return  # Mux.hs:614-620: the mux fails, every protocol with it
+                temp = _TEMPERATURE_OF.get(label)
+                if temp is ProtocolTemperature.HOT and hot_timeout is None:
+                    # deactivatePeerConnection (PeerStateActions.hs:996-1004)
+                    self.control.hot.write(ControlMessage.TERMINATE)
+                    hot_timeout = register_delay(self.deactivate_timeout)
+                elif temp is ProtocolTemperature.ESTABLISHED and close_timeout is None:
+                    # closePeerConnection (PeerStateActions.hs:1048-1110)
+                    self.control.terminate()
+                    close_timeout = register_delay(self.close_timeout)
+            running = self._expected - seen
+            if not running or close_expired:
+                return
+            if hot_timeout is not None:
+                if not any(_TEMPERATURE_OF[lbl] is ProtocolTemperature.HOT for lbl in running):
+                    hot_timeout = None  # deactivated: back to established
+                elif hot_expired:
+                    return  # deactivate timed out: Mux.stop (PeerStateActions.hs:1024-1033)
