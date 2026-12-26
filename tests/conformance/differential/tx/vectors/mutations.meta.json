@@ -1,0 +1,182 @@
+{
+  "check": "python -m vibe.tools.conformance.txdiff --check",
+  "counts": {
+    "by_kind": {
+      "dup_input": {
+        "undecodable": 12
+      },
+      "dup_key_body": {
+        "undecodable": 12
+      },
+      "dup_key_wits": {
+        "undecodable": 12
+      },
+      "empty_certs_tagged": {
+        "undecodable": 12
+      },
+      "empty_certs_untagged": {
+        "undecodable": 12
+      },
+      "empty_vkey_wits_tagged": {
+        "undecodable": 12
+      },
+      "fee_negative": {
+        "undecodable": 12
+      },
+      "indef_body": {
+        "ledger_reject": 12
+      },
+      "indef_inputs": {
+        "ledger_reject": 12
+      },
+      "indef_tx": {
+        "accepted": 12
+      },
+      "indef_wits": {
+        "accepted": 12
+      },
+      "is_valid_false": {
+        "ledger_reject": 12
+      },
+      "is_valid_int": {
+        "undecodable": 12
+      },
+      "missing_input": {
+        "ledger_reject": 12
+      },
+      "network_id_wrong": {
+        "ledger_reject": 12
+      },
+      "nonminimal_fee": {
+        "ledger_reject": 12
+      },
+      "nonminimal_wits_key": {
+        "accepted": 12
+      },
+      "nonminimal_wits_len": {
+        "accepted": 12
+      },
+      "output_network_wrong": {
+        "ledger_reject": 12
+      },
+      "oversize_at_limit": {
+        "ledger_reject": 12
+      },
+      "oversize_over_limit": {
+        "ledger_reject": 12
+      },
+      "pool_metadata_hash_31": {
+        "ledger_reject": 12
+      },
+      "pool_metadata_hash_32": {
+        "ledger_reject": 12
+      },
+      "redeemer_index_oob_list": {
+        "ledger_reject": 12
+      },
+      "redeemer_index_oob_map": {
+        "ledger_reject": 12
+      },
+      "sig_63": {
+        "undecodable": 12
+      },
+      "sig_65": {
+        "undecodable": 12
+      },
+      "start_after_slot": {
+        "ledger_reject": 12
+      },
+      "start_at_slot": {
+        "ledger_reject": 12
+      },
+      "trailing_byte": {
+        "undecodable": 12
+      },
+      "ttl_after_slot": {
+        "ledger_reject": 12
+      },
+      "ttl_at_slot": {
+        "ledger_reject": 12
+      },
+      "tx_3_elements": {
+        "accepted": 12
+      },
+      "tx_5_elements": {
+        "undecodable": 12
+      },
+      "untagged_inputs": {
+        "ledger_reject": 12
+      },
+      "vkey_31": {
+        "undecodable": 12
+      },
+      "vkey_33": {
+        "undecodable": 12
+      }
+    },
+    "by_stage": {
+      "accepted": 60,
+      "ledger_reject": 216,
+      "undecodable": 168
+    },
+    "cases": 444
+  },
+  "generator": {
+    "kinds": [
+      "sig_63",
+      "sig_65",
+      "vkey_31",
+      "vkey_33",
+      "dup_key_body",
+      "dup_key_wits",
+      "trailing_byte",
+      "empty_certs_tagged",
+      "empty_certs_untagged",
+      "empty_vkey_wits_tagged",
+      "untagged_inputs",
+      "indef_tx",
+      "indef_body",
+      "indef_inputs",
+      "indef_wits",
+      "nonminimal_fee",
+      "nonminimal_wits_key",
+      "nonminimal_wits_len",
+      "is_valid_int",
+      "is_valid_false",
+      "tx_3_elements",
+      "tx_5_elements",
+      "pool_metadata_hash_31",
+      "pool_metadata_hash_32",
+      "fee_negative",
+      "network_id_wrong",
+      "output_network_wrong",
+      "dup_input",
+      "missing_input",
+      "ttl_at_slot",
+      "ttl_after_slot",
+      "start_at_slot",
+      "start_after_slot",
+      "oversize_at_limit",
+      "oversize_over_limit",
+      "redeemer_index_oob_map",
+      "redeemer_index_oob_list"
+    ],
+    "module": "vibe.tools.conformance.mutations",
+    "mutations_sha256": "c8ea8be0f029861f29199885afc5e76acd483c2976fd6b0fb23826ba3fedeac4",
+    "per_kind": 12,
+    "seed": 9
+  },
+  "gzip": {
+    "bytes": 78020,
+    "sha256": "8417b879949edc4dc17205ddb62fdff0857656e0bffb92ee98d360a316b875a6"
+  },
+  "ledger": {
+    "base_corpus": "tests/conformance/vectors/ledger/apply_tx.jsonl",
+    "mempool_slot": 1350,
+    "snapshot": "1349_db-analyser"
+  },
+  "oracle": {
+    "image_id": "sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85",
+    "target": "cardano-node 11.2.4"
+  }
+}

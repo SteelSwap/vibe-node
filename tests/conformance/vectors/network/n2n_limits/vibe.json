@@ -11,7 +11,7 @@
     "chainsync-idle-oversize-over-limit": {
       "bytes": 65536,
       "open": false,
-      "closed_after_s": 0.013,
+      "closed_after_s": 0.007,
       "version": 15
     },
     "blockfetch-idle-oversize-at-limit": {
@@ -53,11 +53,11 @@
     "txsub-init-bytes-head": {
       "bytes": 5,
       "open": false,
-      "closed_after_s": 0.003,
+      "closed_after_s": 0.001,
       "version": 15
     },
     "txsub-txids-blocking-bad-key": {
-      "first_request_after_s": 0.05,
+      "first_request_after_s": 60.039,
       "bytes": 2,
       "open": false,
       "closed_after_s": 0.001,
@@ -91,24 +91,24 @@
       "version": 15
     },
     "txsub-txids-blocking-silent": {
-      "first_request_after_s": 0.05,
+      "first_request_after_s": 60.046,
       "hold_s": 60.0,
       "open": true,
       "node_messages": [
-        "8400f5000a"
+        "8400f50003"
       ],
       "closed_after_request_s": null,
       "version": 15
     },
     "txsub-after-reply-silent": {
-      "first_request_after_s": 0.05,
+      "first_request_after_s": 60.041,
       "hold_s": 60.0,
       "open": false,
       "node_messages": [
-        "8400f5000a",
-        "82029f82065820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fff"
+        "8400f50003",
+        "82029f82065820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fff8400f40003"
       ],
-      "closed_after_request_s": 9.951,
+      "closed_after_request_s": 9.952,
       "version": 15
     },
     "no-miniprotocol-idle": {

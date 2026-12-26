@@ -140,9 +140,9 @@ def _with_deposits(
 
 
 def _reap(nes: Any) -> Any:
+    from vibe.cardano.core_types import VRFVerKeyHash
     from vibe.cardano.ledger.core.address import AccountAddress, AccountId
     from vibe.cardano.ledger.core.coin import Coin
-    from vibe.cardano.ledger.core.keys import VRFVerKeyHash
 
     es, ls, cs, ps = _parts(nes)
     pools, (p1, p2, p3), deleg, vrf = _pools(ps)
@@ -170,9 +170,10 @@ def _reap(nes: Any) -> Any:
 
 
 def _promote(nes: Any) -> Any:
+    from vibe.cardano.core_types import KeyHash, VRFVerKeyHash
     from vibe.cardano.ledger.core.base_types import UnitInterval
     from vibe.cardano.ledger.core.coin import Coin
-    from vibe.cardano.ledger.core.keys import KeyHash, VRFVerKeyHash
+    from vibe.cardano.ledger.core.credential import cred_key_hash
 
     es, ls, cs, ps = _parts(nes)
     pools, (p1, p2, p3), deleg, vrf = _pools(ps)
@@ -185,7 +186,7 @@ def _promote(nes: Any) -> Any:
             p1,
             spp_cost=Coin(400_000_000),
             spp_margin=margin,
-            spp_owners=frozenset({deleg[p1].key_hash}),
+            spp_owners=frozenset({cred_key_hash(deleg[p1])}),
         ),
         p2: _spp(pools, p2, spp_vrf=new_vrf),
         p9: _spp(pools, p3, spp_id=p9, spp_vrf=v9),
@@ -202,9 +203,9 @@ def _promote(nes: Any) -> Any:
 
 
 def _zero(nes: Any) -> Any:
+    from vibe.cardano.core_types import KeyHash, VRFVerKeyHash
     from vibe.cardano.ledger.core.coin import CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash, VRFVerKeyHash
+    from vibe.cardano.ledger.core.credential import key_hash_obj
     from vibe.cardano.ledger.core.state.snapshots import mk_stake_pool_snap_shot
     from vibe.cardano.ledger.core.state.stake_pool import mk_stake_pool_state
     from vibe.cardano.ledger.eras.conway.state.account import ConwayAccountState
@@ -213,7 +214,7 @@ def _zero(nes: Any) -> Any:
     pools, (p1, p2, p3), deleg, vrf = _pools(ps)
     p4, p5 = KeyHash(b"\x44" * 28), KeyHash(b"\x55" * 28)
     v4, v5 = VRFVerKeyHash(b"\x44" * 32), VRFVerKeyHash(b"\x55" * 32)
-    d5 = KeyHashObj(KeyHash(b"\x5d" * 28))
+    d5 = key_hash_obj(KeyHash(b"\x5d" * 28))
     acc = cs.dstate.ds_accounts
     acc2 = acc.with_delta(
         {
@@ -323,7 +324,7 @@ def _gov_with_versions(nes: Any, cur: tuple[int, int], future: tuple[int, int]) 
 
 def _dreps(cs: Any) -> tuple[list[Any], dict[Any, Any], list[Any]]:
     """chain-e1's three accounts in key order, their DReps, and the DReps' credentials."""
-    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.core.credential import key_hash_obj
     from vibe.cardano.ledger.core.state_codec import cred_ord
     from vibe.cardano.ledger.eras.conway.tx_cert import DRepKeyHash
 
@@ -333,9 +334,9 @@ def _dreps(cs: Any) -> tuple[list[Any], dict[Any, Any], list[Any]]:
     of = []
     for c in creds:
         d = acc[c].drep_delegation
-        if not isinstance(d, DRepKeyHash) or dreps[KeyHashObj(d.key_hash)].drep_delegs != {c}:
+        if not isinstance(d, DRepKeyHash) or dreps[key_hash_obj(d.key_hash)].drep_delegs != {c}:
             raise ValueError("expected chain-e1's accounts each delegating to its own DRep")
-        of.append(KeyHashObj(d.key_hash))
+        of.append(key_hash_obj(d.key_hash))
     if len(creds) != 3 or len(dreps) != 3:
         raise ValueError("expected chain-e1's three accounts and three DReps")
     return creds, dreps, of
@@ -350,7 +351,7 @@ def _with_vstate_dstate(nes: Any, dreps: dict[Any, Any], accounts_delta: dict[An
 
 
 def _dangling(nes: Any, *, inconsistent: bool) -> Any:
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.core_types import KeyHash
     from vibe.cardano.ledger.eras.conway.tx_cert import DRepAlwaysNoConfidence, DRepKeyHash
 
     _es, _ls, cs, _ps = _parts(nes)
@@ -377,7 +378,7 @@ def _hf10_minor(nes: Any) -> Any:
 
 
 def _hf11(nes: Any) -> Any:
-    from vibe.cardano.ledger.core.keys import VRFVerKeyHash
+    from vibe.cardano.core_types import VRFVerKeyHash
 
     _es, ls, cs, ps = _parts(nes)
     pools, (p1, p2, p3), _deleg, vrf = _pools(ps)
@@ -459,7 +460,8 @@ def _potential_none(nes: Any) -> Any:
 
 
 def _gendelegs(nes: Any) -> Any:
-    from vibe.cardano.ledger.core.keys import GenDelegPair, KeyHash, VRFVerKeyHash
+    from vibe.cardano.core_types import KeyHash, VRFVerKeyHash
+    from vibe.cardano.ledger.core.keys import GenDelegPair
     from vibe.cardano.ledger.core.state.cert_state import FutureGenDeleg
 
     es, ls, cs, _ps = _parts(nes)

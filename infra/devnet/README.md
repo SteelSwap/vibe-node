@@ -51,8 +51,8 @@ To select another profile (see below), run `PROFILE=conway-experimental docker c
 vibe-node joins as pool 3 with `--profile vibe`. It starts with the same
 `run` flags, `configuration.yaml`, `topology.json` and pool keys as the Haskell
 nodes (`init_env.py` makes every key file 0600, which the node checks for its
-VRF key as cardano-node does). Until m7.2.10 reads peers from `topology.json`,
-the `VIBE_PEERS` variable in the compose file lists its outbound peers.
+VRF key as cardano-node does). It dials the local roots of its `--topology`
+file (node 3's: `haskell-node-1` and `haskell-node-2`), as do the two relays below.
 The `vibe-uv-standin` relay (profile `standin`) uses the same `run` flags
 without keys, on its own `standin` volume. The `vibe-relay` service (profile
 `vibe-relay`) is the keyless vibe-node for the kill cycles below: the vibe-node
@@ -144,6 +144,28 @@ infra/devnet/devnet-run --exclusive --purpose "memory soak" --duration 1h \
 # The M7.2.6 kill cycles (100 SIGKILLs of a keyless vibe-node relay):
 infra/devnet/devnet-run --purpose "m7.2.6 kill cycles" --duration 4h \
     -- infra/devnet/scripts/killcycle.sh
+
+# The M7.7.4b N2N handshake both ways (a keyless vibe-node relay that dials and
+# is dialled by both Haskell nodes for an hour, after the raw handshake and
+# mux-teardown captures against haskell-node-1):
+infra/devnet/devnet-run --purpose "m7.7.4b N2N both ways" --duration 80m \
+    -- infra/devnet/scripts/n2n_both_ways.sh
+
+# The m7.7.8 chain-sync client pcap (Haskell as the client; a tcpdump sidecar,
+# vibe-devnet-tcpdump:local, in haskell-node-1's namespace; the raw pcap is
+# deleted on the host and only the extracted payload hex is kept):
+infra/devnet/devnet-run --purpose "m7.7.8 chain-sync client pcap" --duration 20m \
+    -- infra/devnet/scripts/chainsync_pcap.sh
+
+# The M7.2.11b metrics scrape (PrometheusSimple on 127.0.0.1:12798 in every
+# node's container; Mem.resident against the process's RSS around each scrape,
+# for haskell-node-1 and vibe-node):
+infra/devnet/devnet-run --purpose "M7.2.11b metrics scrape" --duration 20m \
+    -- infra/devnet/scripts/metrics_scrape.sh
+
+# The m7.0.14 power-loss cycles: the Haskell control first, then vibe (LazyFS):
+infra/devnet/devnet-run --purpose "m7.0.14 power loss" --duration 4h \
+    -- env MODE=power-loss SERVICE=haskell-relay CYCLES=50 infra/devnet/scripts/killcycle.sh
 ```
 
 ```mermaid
@@ -802,7 +824,9 @@ smoke check runs no vibe-node, so its result is labelled
 ## The tip monitor (m7.0.7, m7.0.7b)
 
 `vibe.tools.oracle.tipmon` measures acceptance criterion 7 ("agrees on tip
-selection to within 2160 slots") on the devnet. It runs as the `tipmon`
+selection to within a generous 2160 slots for the entirety of that 10 days")
+on the devnet. It judges tip selection only: block and transaction validity
+are judged by the 0.9 and 0.11 differentials against the Haskell oracle. It runs as the `tipmon`
 service (profile `monitor`) on the toolbox image (`vibe-devnet-init`: python3
 plus the 11.2.4 binaries), with `packages/vibe-tools/src` mounted read-only.
 It needs only the Python standard library and imports no vibe-node code: it
@@ -814,7 +838,7 @@ chain-sync, Haskell and vibe alike, instead of sampling tips:
 ```mermaid
 flowchart LR
     subgraph tm["tipmon (python3, stdlib)"]
-        f1["follower"] --- ev["ancestry rule<br/>every 1 s"]
+        f1["follower"] --- ev["window + strict<br/>judgements, every 1 s"]
         f2["follower"] --- ev
         fv["follower"] --- ev
         ev --> out["samples.jsonl<br/>summary.json"]
@@ -878,8 +902,33 @@ stateDiagram-v2
   the previous block as the tip. After a disconnect the follower
   reconnects and offers its head, points back at 1, 2, 4, 8 ... and its
   oldest point; if the node has none of them it follows from Origin again.
-- **Agreement: exact ancestry.** Every second a round snapshots every
-  follower's head and the headers it added. Two heads agree when they are
+- **Agreement: the window judgement (criterion 7, `--rule window`, the
+  default pending Elder's confirmation).** Every second a round snapshots
+  every follower's head and the headers it added. For each pair the monitor
+  walks both heads' prev hashes down to where the two followed chains meet,
+  their common ancestor. The pair is within the window when both heads are
+  at most 2160 slots above it (inclusive): one head a few blocks behind the
+  other, a slot battle (two blocks at one height), or a partition whose two
+  sides stay within 2160 slots of the fork point all agree; a side that
+  grows past 2160 slots above the fork point is `outside_window`. Genesis is
+  a common ancestor of everything, so a node still at genesis is outside
+  the window once the other head is more than 2160 slots up. A walk that
+  meets a header no follower delivered fails closed (`unknown_ancestry`).
+  Each node is judged from its first reachable round, the first in which it
+  has a head or fails with anything but not being up yet (`unreachable`,
+  `timeout`, `syncing`; a node that answers wrongly, `invalid_header`,
+  `protocol` and the rest, is judged from that round): earlier rounds of its
+  pairs are `not_started` and not judged, until `--startup-timeout` (120 s)
+  after the first round, when a node not yet reachable starts counting as a
+  failure; a node never reachable, or first reachable after the timeout,
+  fails the run. After the first reachable round, unreachability counts as
+  before. This is the criterion's own wording ("to within a generous 2160
+  slots"). A 15-minute devnet soak showed why the strict judgement below
+  cannot be it: its Haskell-only control failed 14 of 990 rounds under it,
+  including 10 start-up rounds before the nodes were listening and 3
+  slot-battle forks. No honest devnet passes that.
+- **Agreement: the strict judgement (`--rule strict`, a diagnostic).** Every
+  round, start-up included. Two heads agree when they are
   the same block, one is genesis, or the one in the lower slot is an
   ancestor of the other (walk the higher head's prev hashes down to the lower
   slot), and their slots are at most 2160 apart. Two heads in one slot, or a
@@ -899,11 +948,20 @@ stateDiagram-v2
   node's followed chain within 10 s (`--grace`) of the round; until then the
   round is `unconfirmed`. That keeps a vibe chain that extends the Haskell
   tip with blocks no Haskell node adopts (a block they rejected, or garbage)
-  from counting as agreement, and gives a block vibe forged time to reach
-  them. Why ancestry rather than "shared prefix and tips within 2160 slots":
-  two nodes on different forks share a prefix too, so that formulation would
-  score a fork as agreement whenever the fork point is recent; Pi's
-  criterion is agreement on tip selection, which a fork is not.
+  from counting as agreement under strict, and gives a block vibe forged time
+  to reach them. Under the window judgement `unconfirmed` is a diagnostic
+  count (`window.classes.vibe.unconfirmed`): such a vibe head is within the
+  window, and whether its block was valid is the differentials' question.
+  A vibe tip no Haskell node adopts is still a tip disagreement, allowed at
+  most the window: an unconfirmed episode (consecutive rounds of a vibe
+  node with an unconfirmed head, ended only by a confirmed one) longer than
+  2160 slots of Haskell tip growth fails that node's pairs as
+  `unconfirmed_too_long`; `window.unconfirmed_episodes` has each vibe
+  node's count, `max_slots` and `max_seconds`.
+  Both judgements are always computed: `summary.json` keeps every strict
+  count at the top level (`classes`, `pairs`, `spans`, `diverged_evidence`,
+  `forks`), adds the window counts under `window` and the verdict under each
+  rule under `verdicts`, and `verdict_rule` says which one decided `verdict`.
 - **Fail closed.** A node the monitor cannot follow is a failure, never
   agreement. The follower's kinds: `unreachable` (connect refused, DNS,
   connection closed), `timeout` (no handshake, intersection or
@@ -932,7 +990,9 @@ stateDiagram-v2
   slots, a 10 s lookahead, fork evidence (two blocks at one height void a
   match), vibe tips vouched for by a Haskell node. `tipmon replay` judges the
   stored m7.0.7 samples (`results/m7.0.7/`, `samples.jsonl` lines without
-  `"format"`) with that rule. The two kinds of node cannot be mixed in one
+  `"format"`) with that rule. Sampled rounds carry no headers, so there is no
+  common ancestor to find: a sampled run has only the strict judgement
+  (`verdict_rule: strict`, `window: null`) whatever `--rule` says. The two kinds of node cannot be mixed in one
   run. The `cli` and `ping` modes are removed once the m7.0.7b acceptance
   pass below has run on the devnet host (VNODE-643, lane S0b).
 - **The verdict needs vibe.** A run in which vibe produced nothing is not
@@ -941,8 +1001,10 @@ stateDiagram-v2
   node reported a tip past genesis in a judged round), `vibe_agreed`,
   `control_agreed`, `watchdog_ok`, `ok`, and `reasons` (one line per failed
   condition, empty when `ok`). For a normal run, `ok` needs a monitored vibe
-  node, a Haskell node to compare it with, `vibe_observed` and every vibe
-  round agreed, besides the control and the watchdog. A run with no vibe
+  node, a Haskell node to compare it with, `vibe_observed` and every judged
+  vibe round agreed under the verdict rule, besides the control and the
+  watchdog (and, under the window rule, every node reachable within the
+  start-up timeout). A run with no vibe
   node in `TIPMON_NODES`, or one whose vibe only ever reported genesis
   (genesis is on every chain), fails closed. A Haskell-only run is judged
   without vibe only when it says so: `--haskell-control` (for the service,
@@ -980,8 +1042,11 @@ stateDiagram-v2
   and failures by kind; it lists the divergence spans and the watchdog
   trips. Summary `format` 2 adds `rule` and each node's `head_moves`
   (rounds whose head advanced one block, several at once, or switched
-  forks). `tipmon replay --samples ... --since T --until T` recomputes it for
-  any time range, with the rule of the samples. `tipmon follow --record DIR`
+  forks); `format` 3 adds `verdict_rule`, `verdicts` and `window` (its
+  `startup`, and per class and pair the counts plus `not_started`,
+  `unconfirmed` and `max_depth`, the deepest common ancestor in slots).
+  `tipmon replay --samples ... --since T --until T [--rule window|strict]`
+  recomputes it for any time range, with the rule of the samples. `tipmon follow --record DIR`
   follows nodes for a while and writes each one's SDU transcript (both
   directions, no addresses); the recorded-bytes tests replay such transcripts
   (`tests/conformance/tipmon/recorded/`, `scripts/tipmon-capture.sh`).
@@ -1063,9 +1128,7 @@ each block to the VolatileDB before chain selection can adopt it (as Haskell's
 `chainSelSync`, ChainSel.hs:450-457), so data written before chain selection
 stays in the page cache when the process dies. This is *not* the power-loss
 invariant: a process kill keeps the page cache, a power cut does not. The
-checker's `--mode power-loss` is the extension point for m7.0.14 (no
-corruption, recovery without intervention, an ImmutableDB tip that never
-regresses below what was fsynced); it is not implemented.
+power cut is `MODE=power-loss` (m7.0.14), below.
 
 ```bash
 infra/devnet/devnet-run --purpose "m7.2.6 kill cycles" --duration 4h \
@@ -1201,6 +1264,108 @@ the defaults a cycle takes about 35 s of sync, plus the check and the restart
 (about 30 to 60 s together), so 100 cycles take about 1.5 to 2.5 hours, plus
 the image builds and the warm-up. Ask `devnet-run` for `--duration 4h`.
 
+## Power-loss cycles (`killcycle.sh MODE=power-loss`, m7.0.14)
+
+Acceptance criterion 8 is recovery from a power loss at any time, with no
+intervention (Plane VNODE-482, finding EVID-10). With `MODE=power-loss`
+the same harness cuts the power to a keyless relay whose database is on
+LazyFS (`chaos/`, and `chaos/README.md` for what LazyFS keeps and drops): the
+override `chaos/docker-compose.chaos.yml` puts `vibe-relay`, and the Haskell
+control `haskell-relay` (cardano-node 11.2.4, keyless, the same flags and
+node3's topology), on the chaos images, with the database at `/lazy/db` and
+the volume at `/data`.
+
+**Invariant: after a power cut at any moment the node opens its database
+and re-converges on the Haskell tip with no intervention. Blocks may be
+lost.** Neither Haskell nor vibe-node fsyncs block or snapshot data
+(`LedgerDB/Snapshots.hs:548`), so a cut can take the last blocks. Haskell's
+recovery is the clean-shutdown marker (`Ouroboros.Consensus.Node.Recovery`,
+Recovery.hs:28-113). The marker is removed once the ChainDB is open, so a
+cut leaves it missing, and the next start traces `TraceLastShutdownUnclean`
+(Recovery.hs:82) and validates everything. The Haskell control must pass
+every cycle under the same seeded schedule before any vibe result counts.
+That is the evidence that the harness cuts fairly.
+
+```bash
+# The Haskell control, then vibe, with the same seed:
+infra/devnet/devnet-run --purpose "m7.0.14 control" --duration 3h \
+    -- env MODE=power-loss SERVICE=haskell-relay SEED=1414 CYCLES=50 infra/devnet/scripts/killcycle.sh
+infra/devnet/devnet-run --purpose "m7.0.14 vibe" --duration 6h \
+    -- env MODE=power-loss SERVICE=vibe-relay SEED=1414 CYCLES=50 infra/devnet/scripts/killcycle.sh
+# The schedule and the commands, without docker:
+DRY_RUN=1 MODE=power-loss SERVICE=haskell-relay SEED=1414 CYCLES=5 infra/devnet/scripts/killcycle.sh
+```
+
+```mermaid
+sequenceDiagram
+    participant K as killcycle.sh MODE=power-loss
+    participant R as relay (LazyFS at /lazy over /data)
+    participant L as LazyFS (in R)
+    participant C as checker (census; vibe: killcheck)
+    loop CYCLES times
+        K->>K: sleep the seeded time; draw the file class (seeded, weighted)
+        K->>R: probe the tip before the cut; still running?
+        alt immutable-chunk, volatile-block, ledger-snapshot
+            K->>L: lazyfs-ctl crash write PATTERN
+            L->>L: before the next matching write: un-fsynced report, SIGKILL itself
+            K->>K: wait for "Killing LazyFS pid" (<= ARM_TIMEOUT_S, else by the clock)
+        else timed
+            K->>L: lazyfs-ctl report
+        end
+        K->>R: docker kill -s KILL (LazyFS's un-fsynced pages die with it)
+        K->>C: read the volume: no clean marker; vibe: open a copy with the node's code
+        K->>R: docker start (a fresh LazyFS over the volume)
+        K->>R: LastShutdownUnclean traced? tip past the pre-cut tip or at a Haskell tip?
+    end
+    K->>R: final: the same tip as both Haskell nodes, still running
+```
+
+How it works, where it differs from the kill cycles:
+
+- **Who may be cut.** `SERVICE` is `vibe-relay` or `haskell-relay`; anything
+  else exits 2 before any docker call (and `haskell-relay` is refused in
+  process-kill mode). Both relays are keyless. The argv guard runs on both,
+  and the vibe startup-line guard and the `VIBE_TRACE_ADD_BLOCK=1` check run
+  on vibe. Only `SIGNAL=KILL` is accepted.
+- **The schedule.** `vibe.tools.oracle.chaos schedule` gives each cycle a sync
+  time (`MIN_S`..`MAX_S`) and a file class drawn by `WEIGHTS` (default
+  `immutable-chunk=3,volatile-block=3,ledger-snapshot=2,timed=2`), both from
+  `random.Random(SEED)`. The control and vibe runs share the seed.
+- **The cut.** A targeted class arms a LazyFS crash before the next write to
+  that class (the patterns are in `chaos/README.md`, one per class for both
+  layouts). LazyFS logs its un-fsynced data report and kills itself, so
+  nothing written later lands. If the write does not come within
+  `ARM_TIMEOUT_S` (60 s), the cut is made by the clock (`timed-fallback`). A
+  timed cut asks for the report first. Then `docker kill -s KILL` ends the
+  container. A node that stops before its cut is due, or during the arm
+  window before the fault fires, fails the cycle (`died`). A node that stops
+  after LazyFS fired lost its file system, so it was cut.
+- **The check.** The checker reads the stopped container's volume read-only.
+  For both nodes, `chaos census` lists files and bytes per class and empty
+  files, and fails if the clean-shutdown marker survived the cut. For
+  Haskell, the census runs in `vibe-devnet-init` with the tools tree mounted.
+  For vibe it runs inside `killcheck --mode power-loss`, which also opens a
+  copy with the node's storage code (an exception fails) and counts adopted
+  blocks the copy no longer holds as `lost_adopted`, which does not fail.
+- **The restart.** It must trace `LastShutdownUnclean` (Haskell:
+  `ChainDB.LastShutdownUnclean`; vibe: `TraceLastShutdownUnclean` in
+  `node/recovery.py`), then resync past the higher of the pre-cut tip (the
+  probe's, else vibe's trace) and the checker's restored tip, or onto a
+  Haskell tip, within `RESTART_TIMEOUT_S`.
+- **LazyFS write-back.** `LAZYFS_WRITEBACK_S` (30) is the checkpoint period
+  in the relay. `0` means nothing is written back, so a cut loses everything
+  since the container started.
+
+Results go to `$VIBE_DEVNET_DIR/logs/<project>.powerloss-<service>/`, with the
+same files as the kill cycles (`<service>.log` for the node's log) plus
+`checks/cycle-NNN.lazyfs.log` (LazyFS's lines of the run the cut ended). Each
+`cycles.jsonl` line has `cut_class`, `cut` (`fault`, `timed`,
+`timed-fallback` or `died`), `running_at_cut`, `tip_before_cut`, `lazyfs`
+(armed, fired, un-fsynced bytes and files per class, checkpoints), `check`,
+`unclean_traced` and `restart_to_resync_s`. `report.json` adds cuts by kind
+and class, the un-fsynced bytes dropped, and lost adopted blocks. Recorded
+runs are in `results/m7.0.14/`.
+
 ## Files
 
 | Path | What it is |
@@ -1214,7 +1379,9 @@ the image builds and the warm-up. Ask `devnet-run` for `--duration 4h`.
 | `scripts/smoke.sh` | the acceptance smoke check |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
 | `scripts/probe_tip.py` | a stdlib N2N client that prints each node's tip (chain-sync `FindIntersect`) |
-| `scripts/killcycle.sh` | the M7.2.6 kill cycles (`vibe.tools.devnet.killcycle` on the host, `vibe.tools.devnet.killcheck` in the vibe image) |
+| `scripts/killcycle.sh` | the M7.2.6 kill cycles (`vibe.tools.devnet.killcycle` on the host, `vibe.tools.devnet.killcheck` in the vibe image) and, with `MODE=power-loss`, the m7.0.14 power-loss cycles (`vibe.tools.oracle.chaos`) |
+| `chaos/` | the power-loss lane: the LazyFS image (two targets), `lazyfs-run`, `lazyfs-ctl`, the compose override with `haskell-relay` (see `chaos/README.md`) |
+| `results/m7.0.14/` | recorded power-loss runs (no host details) |
 | `scripts/run_devnet_tests.sh` | runs `tests/integration/devnet` against `haskell-node-1`, sampling its query answers into the dump volume |
 | `scripts/run_f_one.sh` | the M7.3.6 check on an `activeSlotsCoeff = 1` devnet with vibe-node as pool 3 |
 | `scripts/sample_haskell_queries.sh` | one sample of `query tip`, `protocol-state` and `era-history`, run inside `haskell-node-1` |

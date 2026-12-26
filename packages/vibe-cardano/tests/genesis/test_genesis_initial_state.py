@@ -24,14 +24,17 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from vibe.cardano.core_types import TxIn
 from vibe.cardano.ledger.core import _aeson as a
 from vibe.cardano.ledger.core.base_types import Network, ProtVer
 from vibe.cardano.ledger.core.coin import CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+from vibe.cardano.ledger.core.credential import (
+    credential_hash,
+    key_hash_obj,
+    script_hash_obj,
+)
 from vibe.cardano.ledger.core.plutus.language import Language
 from vibe.cardano.ledger.core.state.snapshots import calculate_pool_distr, empty_snap_shots
-from vibe.cardano.ledger.core.tx_in import TxIn
 from vibe.cardano.ledger.eras.alonzo.genesis import alonzo_genesis_from_json
 from vibe.cardano.ledger.eras.conway import _transition as T
 from vibe.cardano.ledger.eras.conway.genesis import conway_genesis_from_json
@@ -203,7 +206,7 @@ def test_inject_initial_funds_and_staking_devnet() -> None:
     stake = dict(es.es_l_state.ls_utxo_state.utxos_instant_stake.cis_credential_stake)
     base = [addr for addr, _ in funds if addr[0] >> 4 == 0]
     assert len(base) == 3
-    assert stake == {KeyHashObj(KeyHash(addr[29:57])): CompactCoin(FUND) for addr in base}
+    assert stake == {key_hash_obj(addr[29:57]): CompactCoin(FUND) for addr in base}
     # Pools: mkStakePoolState epoch 0, poolDeposit, delegators added by the credentials.
     cs = es.es_l_state.ls_cert_state
     pp = es.es_l_state.ls_utxo_state.utxos_gov_state.cgs_cur_pparams
@@ -212,11 +215,13 @@ def test_inject_initial_funds_and_staking_devnet() -> None:
     assert set(pools) == {k for k, _ in sg.sg_extra_config.sec_stake_pools.data}
     for pool_id, sps in pools.items():
         assert sps.sps_deposit == pp.cpp_pool_deposit
-        assert set(sps.sps_delegators) == {KeyHashObj(k) for k, p in creds.items() if p == pool_id}
+        assert set(sps.sps_delegators) == {
+            key_hash_obj(k) for k, p in creds.items() if p == pool_id
+        }
     # Accounts: registerConwayAccount (KeyHashObj k) keyDeposit (Just (DelegStake pool)).
     accounts = dict(cs.dstate.ds_accounts.accounts_map)
     assert accounts == {
-        KeyHashObj(k): ConwayAccountState(CompactCoin(0), pp.cpp_key_deposit, pool, None)
+        key_hash_obj(k): ConwayAccountState(CompactCoin(0), pp.cpp_key_deposit, pool, None)
         for k, pool in creds.items()
     }
 
@@ -233,7 +238,7 @@ def test_inject_dreps_then_delegs_devnet() -> None:
     for cred, delegatee in delegs.items():
         assert isinstance(delegatee, DelegVote)
         assert accounts[cred].drep_delegation == delegatee.drep
-        assert cred in dreps[KeyHashObj(delegatee.drep.key_hash)].drep_delegs
+        assert cred in dreps[key_hash_obj(delegatee.drep.key_hash)].drep_delegs
     # The stake delegation of injectStakeCredentials is kept.
     assert all(accounts[c].stake_pool_delegation is not None for c in delegs)
 
@@ -335,7 +340,7 @@ def test_delegation_to_unregistered_pool_is_an_error() -> None:
     """``delegationInvariantMsg`` (CT.hs:227, 239-244)."""
     tc = _tc()
     nes = T.create_initial_state(tc)
-    source = EmbeddedInjection(((KeyHash(b"\x01" * 28), KeyHash(b"\x02" * 28)),))
+    source = EmbeddedInjection((((b"\x01" * 28), (b"\x02" * 28)),))
     with pytest.raises(RuntimeError, match="^Delegation of .* to an unregistered stake pool "):
         T.inject_stake_credentials(Network.TESTNET, None, source, nes)
 
@@ -418,11 +423,9 @@ def test_fold_injection_file_key_error(tmp_path: Path) -> None:
 # processDelegation (Conway Rules/Deleg.hs:308-380)
 # ---------------------------------------------------------------------------
 
-_POOLS = [KeyHash(bytes([0xA0 + i]) * 28) for i in range(3)]
-_DREPS = [KeyHashObj(KeyHash(bytes([0xD0 + i]) * 28)) for i in range(3)]
-_CREDS = [KeyHashObj(KeyHash(bytes([0x10 + i]) * 28)) for i in range(4)] + [
-    ScriptHashObj(ScriptHash(b"\x55" * 28))
-]
+_POOLS = [(bytes([0xA0 + i]) * 28) for i in range(3)]
+_DREPS = [key_hash_obj(bytes([0xD0 + i]) * 28) for i in range(3)]
+_CREDS = [key_hash_obj(bytes([0x10 + i]) * 28) for i in range(4)] + [script_hash_obj(b"\x55" * 28)]
 
 
 def _build_staked_nes() -> Any:
@@ -480,7 +483,7 @@ def _keep_dreps(nes: Any) -> EmbeddedInjection:
 
 def test_process_delegation_redelegates(staked_nes: Any) -> None:
     c = _CREDS[0]
-    d0, d1 = (DRepKeyHash(x.key_hash) for x in _DREPS[:2])
+    d0, d1 = (DRepKeyHash(credential_hash(x)) for x in _DREPS[:2])
     nes = _delegate(staked_nes, [(c, DelegStakeVote(_POOLS[0], d0))])
     nes = _delegate(nes, [(c, DelegStake(_POOLS[1])), (c, DelegVote(d1))])
     cs = nes.nes_es.es_l_state.ls_cert_state
@@ -494,7 +497,7 @@ def test_process_delegation_redelegates(staked_nes: Any) -> None:
 
 def test_process_delegation_predefined_drep_clears_reverse(staked_nes: Any) -> None:
     c = _CREDS[1]
-    nes = _delegate(staked_nes, [(c, DelegVote(DRepKeyHash(_DREPS[2].key_hash)))])
+    nes = _delegate(staked_nes, [(c, DelegVote(DRepKeyHash(credential_hash(_DREPS[2]))))])
     nes = _delegate(nes, [(c, DelegVote(DRepAlwaysAbstain()))])
     cs = nes.nes_es.es_l_state.ls_cert_state
     assert c not in cs.vstate.vs_dreps[_DREPS[2]].drep_delegs
@@ -503,8 +506,10 @@ def test_process_delegation_predefined_drep_clears_reverse(staked_nes: Any) -> N
 
 def test_process_delegation_unregistered_credential(staked_nes: Any) -> None:
     """No account: ``adjustAccountState`` is a no-op, the reverse delegations are added."""
-    c = KeyHashObj(KeyHash(b"\x99" * 28))
-    nes = _delegate(staked_nes, [(c, DelegStakeVote(_POOLS[2], DRepKeyHash(_DREPS[0].key_hash)))])
+    c = key_hash_obj(b"\x99" * 28)
+    nes = _delegate(
+        staked_nes, [(c, DelegStakeVote(_POOLS[2], DRepKeyHash(credential_hash(_DREPS[0]))))]
+    )
     cs = nes.nes_es.es_l_state.ls_cert_state
     assert c not in cs.dstate.ds_accounts.accounts_map
     assert c in cs.pstate.ps_stake_pools[_POOLS[2]].sps_delegators
@@ -515,12 +520,12 @@ _DELEGATEE = st.one_of(
     st.builds(DelegStake, st.sampled_from(_POOLS)),
     st.builds(
         DelegVote,
-        st.sampled_from([DRepKeyHash(d.key_hash) for d in _DREPS] + [DRepAlwaysAbstain()]),
+        st.sampled_from([DRepKeyHash(credential_hash(d)) for d in _DREPS] + [DRepAlwaysAbstain()]),
     ),
     st.builds(
         DelegStakeVote,
         st.sampled_from(_POOLS),
-        st.sampled_from([DRepKeyHash(d.key_hash) for d in _DREPS] + [DRepAlwaysAbstain()]),
+        st.sampled_from([DRepKeyHash(credential_hash(d)) for d in _DREPS] + [DRepAlwaysAbstain()]),
     ),
 )
 
@@ -542,5 +547,9 @@ def test_process_delegation_keeps_reverse_maps_exact(
             c for c, s in accounts.items() if s.stake_pool_delegation == pool
         }
     for drep, ds in cs.vstate.vs_dreps.items():
-        want = {c for c, s in accounts.items() if s.drep_delegation == DRepKeyHash(drep.key_hash)}
+        want = {
+            c
+            for c, s in accounts.items()
+            if s.drep_delegation == DRepKeyHash(credential_hash(drep))
+        }
         assert set(ds.drep_delegs) == want

@@ -42,6 +42,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, NewType
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_rational, decode_rec_d
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import (
     BlocksMade,
@@ -56,8 +57,7 @@ from vibe.cardano.ledger.core.coin import (
     compact_coin_or_error,
     rational_to_coin_via_floor,
 )
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.credential import cred_key_hash
 from vibe.cardano.ledger.core.rewards import Reward, RewardSet, RewardType
 from vibe.cardano.ledger.core.state.snapshots import StakePoolSnapShot, max_pool_
 from vibe.cardano.ledger.eras.conway.era import (
@@ -333,9 +333,8 @@ def dec_pool_reward_info(d: VersionedDecoder, ix: Interns | None = None) -> Pool
 
 def not_pool_owner(owners: Container[KeyHash], cred: Credential) -> bool:
     """``notPoolOwner`` (Rewards.hs:282-288): a script credential is never an owner."""
-    if isinstance(cred, KeyHashObj):
-        return cred.key_hash not in owners
-    return True
+    kh = cred_key_hash(cred)
+    return kh is None or kh not in owners
 
 
 def reward_one_pool_member(

@@ -165,9 +165,11 @@ for p in "$@"; do
 import json, sys
 s = json.load(open(sys.argv[1]))
 c = s["classes"]
-print(f"tipmon-check: phase {sys.argv[2]}: verdict {json.dumps(s['verdict'])}")
+print(f"tipmon-check: phase {sys.argv[2]}: verdict ({s.get('verdict_rule')}) {json.dumps(s['verdict'])}")
 for k, t in c.items():
-    print(f"  {k}: {t['agreed']}/{t['rounds']} agreed, max slot distance {t['max_slot_distance']}, failures {t['failures']}")
+    print(f"  {k} (strict): {t['agreed']}/{t['rounds']} agreed, max slot distance {t['max_slot_distance']}, failures {t['failures']}")
+for k, t in ((s.get("window") or {}).get("classes") or {}).items():
+    print(f"  {k} (window): {t['agreed']}/{t['rounds']} agreed, not started {t['not_started']}, max depth {t['max_depth']}, unconfirmed {t['unconfirmed']}, failures {t['failures']}")
 print(f"  watchdog trips: {[(t['node'], t['elapsed_s']) for t in s['watchdog']['trips']]}")
 EOF
 done

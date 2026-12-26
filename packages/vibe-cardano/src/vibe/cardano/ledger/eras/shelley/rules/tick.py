@@ -41,7 +41,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from vibe.cardano.ledger.core.keys import GenDelegPair, GenDelegs, KeyHash
+from vibe.cardano.core_types import KeyHash
+from vibe.cardano.ledger.core.keys import GenDelegPair, GenDelegs
 from vibe.cardano.ledger.core.slot import get_the_slot_of_no_return
 from vibe.cardano.ledger.small_steps import STS, TRC, Rule
 

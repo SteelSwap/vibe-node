@@ -1,13 +1,21 @@
 """CBOR for the foreign leaf types inside the Conway governance state.
 
-Owner of the ported wire-type codecs below: m7.1.4 (credentials and hashes) and
-m7.1.9 (procedure wire types). Those modules move them into their own contracts;
-until then they live here and the governance codecs import them from here only.
+Owner of the ported wire-type codecs below: m7.1.9 (procedure wire types). Its
+contract decoders (``decode_conway_tx_cert`` in ``tx_cert.py``,
+``decode_voting_procedures``/``decode_proposal_procedure``/``decode_gov_action`` in
+``procedures.py``) are built from the leaf codecs here (``dec_anchor``,
+``dec_gov_action_id``, ``dec_vote``, ``dec_constitution``, ``dec_drep``, ...), so the
+state codecs and the transaction decoders share one port of each. m7.1.4 has landed: credentials decode with
+``vibe.cardano.ledger.core.credential.decode_credential`` (the pycardano fork's
+``Credential``, through ``vibe.cardano.core_types``) and sort with ``cred_ord``;
+the in-state key and script hashes this module decodes stay exact ``bytes``
+(decision E6), and ``enc_credential`` writes the tag and the hash bytes.
 
 The governance state records (``GovActionState``, ``Proposals``, ``EnactState``,
 ``RatifyState``, ``ConwayGovState``, ``PulsingSnapshot``) hold values whose types
-other lanes own: credentials and key hashes (m7.1.4), the procedure wire types
-(m7.1.9), ``DRep``/``DRepState`` (m7.1.0b), protocol parameters (m7.4.2) and the
+other lanes own: credentials and key hashes (m7.1.4, landed), the procedure wire types
+(m7.1.9), ``DRep``/``DRepState`` (m7.1.0b; ``DRepState``'s codec delegates to the
+voting state's port in ``eras/conway/state/vstate.py`` until then), protocol parameters (m7.4.2) and the
 base types (m7.4.1). This module is the one place the governance codecs reach those
 leaves through, so a leaf codec can be swapped in one line when its owner lands it.
 
@@ -23,7 +31,7 @@ Rule for each leaf:
   ``Anchor`` (with its ``Url`` bound read on the node ``Decoder``, whose text
   decoding is version-gated), ``Constitution`` and ``DRep``) it is ported here from the Haskell
   instance cited on each function, and is replaced by the owner's codec when one is
-  published (m7.1.4 credentials and hashes, m7.1.0b ``DRep``, m7.1.9 procedure types).
+  published (m7.1.0b ``DRep``).
 
 Encoders return the bytes the serialization layer's ``Encoder``
 (``vibe.cardano.binary.encoder``, cborg's writer) produces for what
@@ -40,7 +48,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from vibe.cardano.binary.decoder import (
     decode_list_like,
@@ -49,17 +57,23 @@ from vibe.cardano.binary.decoder import (
     decode_record_sum,
     match_size,
 )
-from vibe.cardano.binary.decoding import Decoder, DecoderErrorUnknownTag, Version
+from vibe.cardano.binary.decoding import Decoder, Version
 from vibe.cardano.binary.encoder import (
     SET_TAG,
     Encoder,
     variable_list_len_encoding,
     variable_map_len_encoding,
 )
+from vibe.cardano.core_types import Credential, KeyHash, ScriptHash
+from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
-from vibe.cardano.ledger.core.tx_in import TxId
+from vibe.cardano.ledger.core.credential import (
+    KEY_HASH_TAG,
+    SCRIPT_HASH_TAG,
+    cred_ord,
+    credential_hash,
+    is_key_hash_obj,
+)
 from vibe.cardano.ledger.eras.conway.governance.procedures import (
     Anchor,
     Constitution,
@@ -82,6 +96,9 @@ from vibe.cardano.ledger.eras.conway.tx_cert import (
     DRepKeyHash,
     DRepScriptHash,
 )
+
+if TYPE_CHECKING:
+    from vibe.cardano.ledger.eras.conway.state.vstate import DRepState
 
 T = TypeVar("T")
 K = TypeVar("K")
@@ -247,13 +264,14 @@ def dec_key_hash(d: Decoder) -> KeyHash:
     """``decCBOR @(KeyHash r)``: ``hashFromPackedBytes <$> decCBOR`` of 28 bytes.
 
     vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/DecCBOR.hs:555-561.
+    Held as exact ``bytes``, the state form of a hash (equal to the ``KeyHash``).
     """
-    return KeyHash(d.decode_fixed_sized(_ADDR_HASH_SIZE))
+    return d.decode_fixed_sized(_ADDR_HASH_SIZE)  # type: ignore[return-value]
 
 
 def dec_script_hash(d: Decoder) -> ScriptHash:
-    """``decCBOR @ScriptHash``: 28 hash bytes (DecCBOR.hs:555-561)."""
-    return ScriptHash(d.decode_fixed_sized(_ADDR_HASH_SIZE))
+    """``decCBOR @ScriptHash``: 28 hash bytes (DecCBOR.hs:555-561), as exact ``bytes``."""
+    return d.decode_fixed_sized(_ADDR_HASH_SIZE)  # type: ignore[return-value]
 
 
 def dec_safe_hash(d: Decoder) -> bytes:
@@ -266,27 +284,8 @@ def enc_credential(c: Credential) -> bytes:
 
     vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Credential.hs:322-325.
     """
-    if isinstance(c, KeyHashObj):
-        return _sum_head(2, 0) + enc_hash(c.key_hash)
-    return _sum_head(2, 1) + enc_hash(c.script_hash)
-
-
-def credential_key(c: Credential) -> tuple[int, bytes]:
-    """Haskell's derived ``Ord (Credential kr)``: every ``ScriptHashObj`` first.
-
-    ``data Credential kr = ScriptHashObj !ScriptHash | KeyHashObj !(KeyHash kr)``
-    (Credential.hs:98-100); hashes compare as their bytes.
-    """
-    if isinstance(c, ScriptHashObj):
-        return (0, c.script_hash)
-    return (1, c.key_hash)
-
-
-def dec_credential(d: Decoder) -> Credential:
-    """``DecCBOR (Credential kr)``: the owner's decoder (m7.1.4, credential.py)."""
-    from vibe.cardano.ledger.core.credential import decode_credential
-
-    return decode_credential(d)
+    tag = KEY_HASH_TAG if is_key_hash_obj(c) else SCRIPT_HASH_TAG
+    return _sum_head(2, tag) + enc_hash(credential_hash(c))
 
 
 def enc_drep(drep: DRep) -> bytes:
@@ -315,8 +314,10 @@ def dec_drep(d: Decoder) -> DRep:
     """``DecCBOR DRep`` below version 12: ``Summands "DRep"`` (DRep.hs:90-110).
 
     Both branches (``Summands`` and, from 12, ``decodeRecordSum``) check the list
-    length against the constructor's arity.
+    length against the constructor's arity; another tag is ``invalidKey`` at
+    ``(Int, DRep)`` (Coders.hs:486; cardano-ledger-binary Plain.hs:95-98).
     """
+    from vibe.cardano.binary.coders import invalid_key
 
     def by_tag(d: Decoder, tag: int) -> tuple[int, DRep]:
         if tag == 0:
@@ -327,19 +328,37 @@ def dec_drep(d: Decoder) -> DRep:
             return 1, DRepAlwaysAbstain()
         if tag == 3:
             return 1, DRepAlwaysNoConfidence()
-        raise DecoderErrorUnknownTag("DRep", tag)
+        invalid_key(tag, "(Int,DRep)")
 
     return decode_record_sum(d, "DRep", by_tag)
 
 
-def enc_drep_state(state: object) -> bytes:
-    """``EncCBOR DRepState`` (DRep.hs:192-200): the type is m7.1.0b's and not on main yet."""
-    raise NotImplementedError("DRepState lands in m7.1.0b-drep-hashes")
+def enc_drep_state(state: DRepState) -> bytes:
+    """``EncCBOR DRepState`` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/
+    Ledger/DRep.hs:192-199): ``Rec DRepState`` of the expiry, the ``StrictMaybe`` anchor
+    (a list of 0 or 1), the compact deposit and the delegators' ``Set``.
+
+    The one port is the voting state's (``eras/conway/state/vstate.enc_drep_state``),
+    written here at the Conway encoder version; the type moves to ``ledger/core/drep.py``
+    with m7.1.0b without changing shape. Byte-exact on the 18 frozen epoch-boundary gov
+    states (``test_gov_state_drep_state_leaf.py``).
+    """
+    from vibe.cardano.ledger.eras.conway.state import vstate
+
+    e = Enc(int(_CONWAY_VERSION))
+    vstate.enc_drep_state(e, state)
+    return e.result()
 
 
-def dec_drep_state(d: Decoder) -> object:
-    """``DecCBOR DRepState`` (DRep.hs:178-190): the type is m7.1.0b's and not on main yet."""
-    raise NotImplementedError("DRepState lands in m7.1.0b-drep-hashes")
+def dec_drep_state(d: Decoder) -> DRepState:
+    """``DecCBOR DRepState = decNoShareCBOR`` (DRep.hs:178-190): ``RecD DRepState`` of 4
+    fields (the pulser snapshot's DRep-state map is decoded without interns).
+
+    Delegates to the voting state's port (``eras/conway/state/vstate.dec_drep_state``).
+    """
+    from vibe.cardano.ledger.eras.conway.state import vstate
+
+    return vstate.dec_drep_state(d)  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------
@@ -402,7 +421,7 @@ def dec_gov_action_id(d: Decoder) -> GovActionId:
     """``DecCBOR GovActionId``: ``[TxId, Word16]``, ``RecD`` below version 12 (Procedures.hs:181-188)."""
 
     def body(d: Decoder) -> GovActionId:
-        return GovActionId(TxId(dec_safe_hash(d)), d.decode_word16())  # type: ignore[arg-type]
+        return GovActionId(dec_safe_hash(d), d.decode_word16())  # type: ignore[arg-type]
 
     return rec_d_below_12(d, "GovActionId", 2, body)
 
@@ -418,6 +437,61 @@ def dec_vote(d: Decoder) -> Vote:
     if not 0 <= n <= 2:
         d.fail(f"Failed to decode an Enum: {n} for TypeRep: Vote")
     return Vote(n)
+
+
+def voter_key(v: Any) -> tuple[int, tuple[int, bytes] | bytes]:
+    """Haskell's derived ``Ord Voter``: constructor order, then the credential or pool id.
+
+    ``data Voter = CommitteeVoter !(Credential HotCommitteeRole) | DRepVoter !(Credential
+    DRepRole) | StakePoolVoter !(KeyHash StakePool)`` (Procedures.hs:351-355); credentials
+    compare script hashes first (``cred_ord``).
+    """
+    from vibe.cardano.ledger.core.state_codec import cred_ord
+    from vibe.cardano.ledger.eras.conway.governance.procedures import (
+        CommitteeVoter,
+        DRepVoter,
+    )
+
+    if isinstance(v, CommitteeVoter):
+        return (0, cred_ord(v.credential))
+    if isinstance(v, DRepVoter):
+        return (1, cred_ord(v.credential))
+    return (2, bytes(v.pool_id))
+
+
+def enc_voter(v: Any) -> bytes:
+    """``EncCBOR Voter``: ``[0|1, hot]``, ``[2|3, drep]`` or ``[4, pool]`` (key hash, then
+    script hash; Procedures.hs:394-406). The tag is an ``encodeWord8``.
+    """
+    from vibe.cardano.ledger.core.state_codec import cred_ord
+    from vibe.cardano.ledger.eras.conway.governance.procedures import (
+        CommitteeVoter,
+        DRepVoter,
+    )
+
+    if isinstance(v, CommitteeVoter | DRepVoter):
+        is_script, h = cred_ord(v.credential)
+        base = 0 if isinstance(v, CommitteeVoter) else 2
+        return _sum_head(2, base + (1 if is_script == 0 else 0)) + enc_hash(h)
+    return _sum_head(2, 4) + enc_hash(bytes(v.pool_id))
+
+
+def enc_voting_procedure(vp: Any) -> bytes:
+    """``EncCBOR (VotingProcedure era)``: ``[vote, anchor / null]`` (``Rec``, Procedures.hs:514-519)."""
+    return _list_len(2) + enc_vote(vp.vote) + enc_null_strict_maybe(vp.anchor, enc_anchor)
+
+
+def enc_voting_procedures(vps: Any) -> bytes:
+    """``EncCBOR (VotingProcedures era)``: ``encodeMap`` of voters to ``encodeMap`` of
+    action ids to procedures (newtype-derived, Procedures.hs:431-435): keys ascending,
+    variable length.
+    """
+    return enc_map(
+        vps.procedures,
+        enc_voter,
+        lambda votes: enc_map(votes, enc_gov_action_id, enc_voting_procedure),
+        voter_key,
+    )
 
 
 def enc_anchor(a: Anchor) -> bytes:
@@ -475,7 +549,7 @@ def account_address_key(a: Any) -> tuple[int, tuple[int, bytes]]:
     ``data AccountAddress = AccountAddress !Network !AccountId`` with ``Network`` =
     ``Testnet | Mainnet`` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Address.hs:183-191).
     """
-    return (a.network_id, credential_key(a.account_id.credential))
+    return (a.network_id, cred_ord(a.account_id.credential))
 
 
 def enc_account_address(a: Any) -> bytes:
@@ -523,8 +597,8 @@ def enc_gov_action(ga: GovAction) -> bytes:
         return (
             _sum_head(5, 4)
             + gid(ga.prev_gov_action_id, enc_gov_action_id)
-            + enc_set(ga.members_to_remove, enc_credential, credential_key)
-            + enc_map(ga.members_to_add, enc_credential, enc_word, credential_key)
+            + enc_set(ga.members_to_remove, enc_credential, cred_ord)
+            + enc_map(ga.members_to_add, enc_credential, enc_word, cred_ord)
             + enc_unit_interval(ga.threshold)
         )
     if isinstance(ga, NewConstitution):
@@ -553,7 +627,10 @@ def enc_proposal_procedure(pp: ProposalProcedure) -> bytes:
 
 
 def dec_proposal_procedure(d: Decoder) -> ProposalProcedure:
-    """``DecCBOR (ProposalProcedure era)``: the owner's decoder (m7.1.9, procedures.py)."""
+    """``DecCBOR (ProposalProcedure era)``: the contract's ``decode_proposal_procedure``.
+
+    m7.1.9's decoder (procedures.py; Procedures.hs:567-580), read on ``d`` at its version.
+    """
     from vibe.cardano.ledger.eras.conway.governance.procedures import decode_proposal_procedure
 
     return decode_proposal_procedure(d)

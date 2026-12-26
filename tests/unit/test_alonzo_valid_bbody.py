@@ -59,6 +59,7 @@ from vibe.cardano.ledger.alonzo import (
     _insufficient_collateral,
     _total_ex_units,
     calculate_script_fee,
+    constructed_script_integrity_hash,
     validate_alonzo_tx,
     validate_alonzo_utxo,
     validate_alonzo_witnesses,
@@ -70,7 +71,6 @@ from vibe.cardano.ledger.alonzo_types import (
     Prices,
     Redeemer,
     RedeemerTag,
-    compute_script_integrity_hash,
 )
 from vibe.cardano.ledger.core.base_types import NonNegativeInterval
 from vibe.cardano.ledger.core.plutus.ex_units import point_wise_ex_units
@@ -209,7 +209,7 @@ def make_script_integrity_hash(
         cost_models = {Language.PlutusV1: [1]}
     if languages is None:
         languages = {Language.PlutusV1}
-    return compute_script_integrity_hash(redeemers, datums, cost_models, languages, 5)
+    return constructed_script_integrity_hash(redeemers, datums, cost_models, languages)
 
 
 # ---------------------------------------------------------------------------
@@ -808,8 +808,8 @@ class TestUtxowValidPaths:
         languages = {Language.PlutusV1}
 
         # Compute the integrity hash
-        integrity_hash = compute_script_integrity_hash(
-            redeemers, datums, cost_models, languages, 5
+        integrity_hash = constructed_script_integrity_hash(
+            redeemers, datums, cost_models, languages
         )
         assert len(integrity_hash) == 32
 

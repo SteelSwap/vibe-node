@@ -18,7 +18,12 @@ from vibe.cardano.ledger.core import _aeson as a
 from vibe.cardano.ledger.core import _ledger_json as j
 from vibe.cardano.ledger.core.base_types import Network
 from vibe.cardano.ledger.core.coin import CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
+from vibe.cardano.ledger.core.credential import (
+    is_key_hash_obj,
+    is_script_hash_obj,
+    key_hash_obj,
+    script_hash_obj,
+)
 from vibe.cardano.ledger.core.state.stake_pool import MultiHostName, SingleHostAddr
 from vibe.cardano.ledger.eras.conway._genesis_json import delegatee_from_json
 from vibe.cardano.ledger.eras.conway.tx_cert import (
@@ -60,8 +65,8 @@ def _pool(**over: object) -> dict[str, object]:
 
 def test_credential_key_forms() -> None:
     """``parseCredential`` (Credential.hs:173-190)."""
-    assert j.parse_credential_key("keyHash-" + H28) == KeyHashObj(bytes.fromhex(H28))  # type: ignore[arg-type]
-    assert j.parse_credential_key("scriptHash-" + H28) == ScriptHashObj(bytes.fromhex(H28))  # type: ignore[arg-type]
+    assert j.parse_credential_key("keyHash-" + H28) == key_hash_obj(bytes.fromhex(H28))  # type: ignore[arg-type]
+    assert j.parse_credential_key("scriptHash-" + H28) == script_hash_obj(bytes.fromhex(H28))  # type: ignore[arg-type]
     with pytest.raises(a.JsonParseError, match=r'^Invalid hash: "zz"$'):
         j.parse_credential_key("keyHash-zz")
     with pytest.raises(a.JsonParseError, match=r'^Invalid credential: "keyHash"$'):
@@ -71,9 +76,9 @@ def test_credential_key_forms() -> None:
 def test_credential_object_forms() -> None:
     """``parseJSON :: Credential`` (Credential.hs:159-165): both spellings of each key."""
     for key in ("keyHash", "key hash"):
-        assert isinstance(j.parse_credential({key: H28}), KeyHashObj)
+        assert is_key_hash_obj(j.parse_credential({key: H28}))
     for key in ("scriptHash", "script hash"):
-        assert isinstance(j.parse_credential({key: H28}), ScriptHashObj)
+        assert is_script_hash_obj(j.parse_credential({key: H28}))
     assert _err(j.parse_credential, {"other": H28}) == "Error in $: empty"
 
 

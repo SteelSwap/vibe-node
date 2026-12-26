@@ -1,0 +1,76 @@
+{
+  "captured_utc": "2026-12-25T19:16:48Z",
+  "node_version": "cardano-node 11.2.4 - linux-x86_64 - ghc-9.6",
+  "settle_s": 5.0,
+  "results": [
+    {
+      "script": "unknown-mini-protocol",
+      "handshake": "accepted",
+      "torn_down": true,
+      "how": "reset",
+      "after_s": 0.0,
+      "replies": [],
+      "haskell_ref": "UnknownMiniProtocol (network-mux Ingress.hs:130)"
+    },
+    {
+      "script": "keep-alive-ingress-flood",
+      "handshake": "accepted",
+      "torn_down": true,
+      "how": "reset",
+      "after_s": 0.001,
+      "replies": [],
+      "haskell_ref": "IngressQueueOverRun past maximumIngressQueue (Ingress.hs:146-161)"
+    },
+    {
+      "script": "zero-length-sdu",
+      "handshake": "accepted",
+      "torn_down": true,
+      "how": "reset",
+      "after_s": 0.001,
+      "replies": [],
+      "haskell_ref": "SDUDecodeError \"short SDU\" (Codec.hs:75-83)"
+    },
+    {
+      "script": "peer-sharing-not-negotiated",
+      "handshake": "accepted",
+      "torn_down": true,
+      "how": "reset",
+      "after_s": 0.001,
+      "replies": [],
+      "haskell_ref": "UnknownMiniProtocol 10: peer sharing not agreed (NodeToNode.hs:325-333, Ingress.hs:130)"
+    },
+    {
+      "script": "initiator-only-reverse-direction",
+      "handshake": "accepted",
+      "torn_down": true,
+      "how": "reset",
+      "after_s": 0.001,
+      "replies": [],
+      "haskell_ref": "InitiatorOnly 8: no initiator direction on an initiator-only connection (Ingress.hs:131-132)"
+    },
+    {
+      "script": "handshake-after-handshake",
+      "handshake": "accepted",
+      "torn_down": true,
+      "how": "reset",
+      "after_s": 0.001,
+      "replies": [],
+      "haskell_ref": "UnknownMiniProtocol 0: the handshake is not in the mux (ConnectionHandler.hs:455-458, Ingress.hs:130)"
+    },
+    {
+      "script": "keep-alive-ping",
+      "handshake": "accepted",
+      "torn_down": false,
+      "how": "open",
+      "after_s": 5.025,
+      "replies": [
+        [
+          8,
+          false,
+          "820107"
+        ]
+      ],
+      "haskell_ref": "control: a valid message keeps the connection"
+    }
+  ]
+}

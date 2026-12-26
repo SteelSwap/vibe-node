@@ -34,6 +34,8 @@ import pytest
 from cddl_helpers import cardano_overrides
 
 from vibe.cardano.binary.decoding import Decoder
+from vibe.cardano.binary.reader import CborReader
+from vibe.cardano.binary.term import decode_term
 from vibe.cardano.network import (
     chainsync,
     keepalive,
@@ -43,6 +45,13 @@ from vibe.cardano.network.block import encode_point, read_point
 from vibe.cardano.network.blockfetch import codec as blockfetch
 from vibe.cardano.network.handshake import api as handshake_api
 from vibe.cardano.network.handshake import codec as handshake
+from vibe.cardano.network.handshake.node_to_node_version import (
+    NodeToNodeVersion as N2NVersion,
+)
+from vibe.cardano.network.handshake.node_to_node_version import (
+    node_to_node_version_codec,
+    node_to_node_version_data_codec,
+)
 from vibe.cardano.network.node_to_client.local_state_query import codec as lsq_codec
 from vibe.cardano.network.node_to_client.local_state_query import type as lsq
 from vibe.cardano.network.node_to_client.local_tx_monitor import codec as ltm_codec
@@ -67,21 +76,12 @@ class MissingDecoder(NotImplementedError):
     """vibe has no decoder for this message."""
 
 
-def _handshake_n2n(data: bytes) -> object:
-    term = cbor2.loads(data)
-    if isinstance(term, list) and term and term[0] == 0:
-        raise MissingDecoder("vibe has no MsgProposeVersions decoder (server side is inline)")
-    return handshake.decode_handshake_response(data)
-
-
-def _handshake_n2c(data: bytes) -> object:
-    """``nodeToClientHandshakeCodec`` in ``SingPropose`` or ``SingConfirm`` (Main.hs:854-858)."""
+def _handshake(version_number_codec: object, data: bytes) -> object:
+    """``codecHandshake`` in ``SingPropose`` or ``SingConfirm`` (Main.hs:842-863)."""
     errors = []
     for state in (handshake_api.HandshakeState.StPropose, handshake_api.HandshakeState.StConfirm):
         try:
-            msg, consumed = handshake.decode_handshake_message(
-                node_to_client_version_codec, state, data
-            )
+            msg, consumed = handshake.decode_handshake_message(version_number_codec, state, data)
         except Exception as exc:  # noqa: BLE001 - any decoder failure counts
             errors.append(f"{state.name}: {exc}")
             continue
@@ -91,8 +91,36 @@ def _handshake_n2c(data: bytes) -> object:
     raise ValueError("; ".join(errors))
 
 
-def _version_data(data: bytes) -> object:
-    return handshake._decode_version_data(cbor2.loads(data))
+def _handshake_n2n(data: bytes) -> object:
+    """``nodeToNodeHandshakeCodec`` in ``SingPropose`` or ``SingConfirm`` (Main.hs:842-851)."""
+    return _handshake(node_to_node_version_codec, data)
+
+
+def _handshake_n2c(data: bytes) -> object:
+    """``nodeToClientHandshakeCodec`` in ``SingPropose`` or ``SingConfirm`` (Main.hs:854-863)."""
+    return _handshake(node_to_client_version_codec, data)
+
+
+def _version_data_at(*versions: N2NVersion) -> Callable[[bytes], object]:
+    """``validateVersionDataDecoder`` for each version (Main.hs:705-744, 995-1007).
+
+    Haskell requires every instance to decode at *every* listed version
+    (``forM_ [NodeToNodeV_14 .. NodeToNodeV_15]``), so one decoder checks them all.
+    """
+
+    def decode(data: bytes) -> object:
+        r = CborReader(data)
+        term = decode_term(r)
+        if not r.at_end():
+            raise ValueError("trailing bytes")
+        out = None
+        for v in versions:
+            out = node_to_node_version_data_codec.decode_data(v, term)
+            if isinstance(out, str):
+                raise ValueError(f"{v.name}: {out}")
+        return out
+
+    return decode
 
 
 def _raw(b: bytes) -> bytes:
@@ -189,7 +217,14 @@ LSQ_DECODERS = tuple(
 DECODERS: dict[str, tuple[tuple[Callable[[bytes], object], ...], str | None]] = {
     "network/handshake-node-to-node-v14": ((_handshake_n2n,), "handshake"),
     "network/handshake-node-to-client": ((_handshake_n2c,), "handshake"),
-    "network/node-to-node-version-data-v14": ((_version_data,), None),
+    "network/node-to-node-version-data-v14": (
+        (_version_data_at(N2NVersion.NodeToNodeV_14, N2NVersion.NodeToNodeV_15),),
+        None,
+    ),
+    "network/node-to-node-version-data-v16": (
+        (_version_data_at(N2NVersion.NodeToNodeV_16),),
+        None,
+    ),
     "network/chain-sync": (
         (chainsync.decode_client_message, chainsync.decode_server_message),
         None,

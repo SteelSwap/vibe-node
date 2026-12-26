@@ -13,11 +13,12 @@ Three sets of frozen answers, all written by the pinned e3 oracle image:
   ``protocolLedgerView`` after ``applyChainTick`` (TICK).
 
 The ``EpochInfo`` is the HFC's for the devnet at each state's tip
-(``_boundary.devnet_globals``), as the oracle's is. The Conway gov state is not
-decoded yet (m7.1.4): the genesis gov state stands in for it with the vector's own
-current, previous and future parameters (``test_hard_fork._typed_with_versions``), so
-the DRep pulser and the proposals are not compared; everything else TICK touches is,
-byte for byte where vibe encodes it. Slots inside the reward-update window raise
+(``_boundary.devnet_globals``), as the oracle's is. Each pre-state's own Conway gov
+state is decoded typed (``test_hard_fork._typed_with_versions``: the credential leaf of
+m7.1.4 and the ``DRepState`` leaf of m7.4.23a), so TICK's result is compared with
+Haskell's post-state part by part and then as the whole ``NewEpochState``, byte for
+byte: the DRep pulser, the proposals and the future parameters across a boundary
+included. Slots inside the reward-update window raise
 ``NotImplementedError("m7.4.15b-rupd-pulser")``.
 """
 
@@ -78,7 +79,7 @@ def _bytes(fn: Any, v: Any) -> bytes:
     return e.result()
 
 
-def _compare(got: Any, post: Any, pd_cbor: bytes, pre_el: int) -> None:
+def _compare(got: Any, post: Any, pd_cbor: bytes, post_cbor: bytes) -> None:
     assert (got.nes_el, got.nes_bprev, got.nes_bcur) == (
         post.nes_el,
         post.nes_bprev,
@@ -97,9 +98,9 @@ def _compare(got: Any, post: Any, pd_cbor: bytes, pre_el: int) -> None:
     gov = us.utxos_gov_state
     want_cur, want_prev, want_future = _pparams(want_us.utxos_gov_state.raw)
     assert (gov.cgs_cur_pparams, gov.cgs_prev_pparams) == (want_cur, want_prev)
-    if got.nes_el != pre_el:
-        return  # a boundary: the future update is EPOCH's fresh prediction (the pulser's)
     assert gov.cgs_future_pparams == want_future
+    # and the whole state, the gov state (pulser, proposals, prediction) included
+    assert nes_codec.encode_new_epoch_state(got, CONWAY) == post_cbor
 
 
 def _ids(c: tuple[str, dict[str, Any]]) -> str:
@@ -122,7 +123,7 @@ def test_tick_matches_haskell(case: tuple[str, dict[str, Any]] | None) -> None:
         EventPolicy.EVENT_POLICY_RETURN, g, _typed_with_versions(pre), c["tick_slot"]
     )
     assert events == ()  # no reward pulsing; NEWEPOCH's events are not produced yet
-    _compare(got, post, files["post.pd.cbor"], pre.nes_el)
+    _compare(got, post, files["post.pd.cbor"], files["post.nes.cbor"])
 
 
 def _tick_case(name: str) -> tuple[Any, Any]:

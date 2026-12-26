@@ -504,7 +504,8 @@ def _encode_sets(
 def reference_encoding(owners: list[bytes], sets: dict[bytes, list[bytes]]) -> bytes:
     """The node's own ``Enc.set_`` over in-memory sets (sorted by ``cred_ord`` there)."""
     from vibe.cardano.ledger.core._encoder import Enc
-    from vibe.cardano.ledger.core.state_codec import cred_ord, enc_credential
+    from vibe.cardano.ledger.core.credential import cred_ord
+    from vibe.cardano.ledger.core.state_codec import enc_credential
     from vibe.cardano.ledger.state_store.rows import key_cred
 
     h = hashlib.sha256()

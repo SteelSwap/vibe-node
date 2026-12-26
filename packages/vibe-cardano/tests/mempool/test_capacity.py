@@ -18,14 +18,23 @@ Evidence, strongest first:
 3. The constants read from the vendored Haskell sources, and the ``Word32``
    cases of ``Capacity.hs:79-90`` and ``Shelley/Ledger/Mempool.hs:414-439``.
 
-The ExUnits and reference-script components of the capacity are checked
-against the formula only: the live check of those needs LocalTxMonitor
-``GetMeasures`` (module 8.2), which is deferred.
+4. Every component of the capacity (bytes, ExUnits memory and steps,
+   reference-script bytes; m7.8.3b) against ``MsgReplyGetMeasures`` bytes a
+   live 11.2.4 node wrote: the frozen devnet session
+   ``tests/conformance/vectors/network/n2c_sessions.jsonl`` (no override),
+   whose protocol parameters are shown to be those of
+   ``capacity_devnet.json`` (``test_frozen_session_shares_the_devnet_pparams``),
+   and ``tests/conformance/vectors/mempool/measures_devnet.json``, sizes,
+   measures and protocol parameters recorded together in one run per case,
+   with and without ``MempoolCapacityBytesOverride``, by
+   ``tests/conformance/mempool_oracle/capture_mempool_measures.py`` under the
+   devnet lock. That test skips while the file is absent.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import importlib.util
 import json
 import re
 from pathlib import Path
@@ -34,6 +43,8 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from vibe.cardano.binary.decoding import MIN_VERSION, Decoder
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.consensus.ledger.supports_mempool import (
     ByteSize32,
     TrivialTxMeasurePhase2,
@@ -62,6 +73,9 @@ from vibe.cardano.mempool.capacity import (
     mempool_capacity_from_unit,
     mempool_capacity_unit_count,
 )
+from vibe.cardano.network.node_to_client.local_tx_monitor import codec as ltm_codec
+from vibe.cardano.network.node_to_client.local_tx_monitor import type as ltm
+from vibe.cardano.network.node_to_client.version import NodeToClientVersion
 
 ROOT = Path(__file__).resolve().parents[4]
 OC = ROOT / "vendor/ouroboros-consensus"
@@ -356,3 +370,310 @@ def test_capacity_in_bytes_matches_devnet_node() -> None:
     pp = _pp(pp_json["maxBlockBodySize"], ex["memory"], ex["steps"])
     cap = compute_mempool_capacity(_ConwayLimits(), None, pp, NO)
     assert _bytes(cap) == doc["tx_mempool_info"]["capacityInBytes"]
+
+
+# ---------------------------------------------------------------------------
+# Every component against a live 11.2.4 MsgReplyGetMeasures (m7.8.3b)
+# ---------------------------------------------------------------------------
+
+N2C_SESSIONS = ROOT / "tests/conformance/vectors/network/n2c_sessions.jsonl"
+N2C_SESSIONS_META = ROOT / "tests/conformance/vectors/network/n2c_sessions.meta.json"
+SESSION_CAPTURE = ROOT / "infra/ledger-oracle/scripts/n2c_session_capture.py"
+SESSION_CHAIN = ROOT / "infra/ledger-oracle/scripts/apply_tx_corpus.py"
+DEVNET_CONWAY_ENV = ROOT / "tests/conformance/vectors/ledger/devnet-conway/env"
+DB_SYNTHESIZER_HS = OC / "ouroboros-consensus-cardano/app/db-synthesizer.hs"
+LTM_SERVER_HS = (
+    OC / "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/"
+    "LocalTxMonitor/Server.hs"
+)
+MEASURES_VECTOR = ROOT / "tests/conformance/vectors/mempool/measures_devnet.json"
+MEASURES_CAPTURE = ROOT / "tests/conformance/mempool_oracle/capture_mempool_measures.py"
+TEMPLATE_CONFIG = ROOT / "vendor/cardano-node/configuration/cardano/testnet-template-config.json"
+
+
+def _raw(b: bytes) -> bytes:
+    return b
+
+
+def _read_raw(d: Decoder) -> bytes:
+    return d.with_slice(lambda d: d.skip_term())[1]  # type: ignore[attr-defined]
+
+
+def _word64(n: int) -> bytes:
+    e = Encoder(MIN_VERSION)
+    e.encode_word64(n)
+    return e.result()
+
+
+#: vibe's LocalTxMonitor codec at NodeToClientV_23 (tx ids and txs opaque).
+LTM = ltm_codec.cardano_codec_local_tx_monitor(
+    NodeToClientVersion.NodeToClientV_23,
+    _raw,
+    _read_raw,
+    _raw,
+    _read_raw,
+    _word64,
+    lambda d: d.decode_word64(),
+)
+GET_SIZES = ltm.StBusy(ltm.StBusyKind.GetSizes)
+GET_MEASURES = ltm.StBusy(ltm.StBusyKind.GetMeasures)
+
+#: The ``MeasureName`` patterns of Server.hs:142-152.
+MEASURE_NAMES = {
+    "TransactionBytes": "transaction_bytes",
+    "ExUnitsSteps": "ex_units_steps",
+    "ExUnitsMemory": "ex_units_memory",
+    "ReferenceScriptsBytes": "reference_scripts_bytes",
+}
+
+
+def _mk_measures_map(size: TxMeasure, capacity: TxMeasure) -> dict:  # type: ignore[type-arg]
+    """``mkMeasuresMap`` (Server.hs:105-140): each metric of the mempool's size and of its capacity.
+
+    The byte metrics are ``fromIntegral . unByteSize32``, the ExUnits ones
+    ``fromIntegral`` of the ``Natural``s (Server.hs:139-140).
+    """
+    sc = ltm.SizeAndCapacity
+    return {
+        MEASURE_NAMES["TransactionBytes"]: sc(
+            size.tx_measure_metric_tx_size_bytes().un_byte_size32,
+            capacity.tx_measure_metric_tx_size_bytes().un_byte_size32,
+        ),
+        MEASURE_NAMES["ExUnitsMemory"]: sc(
+            size.tx_measure_metric_ex_units_memory(),
+            capacity.tx_measure_metric_ex_units_memory(),
+        ),
+        MEASURE_NAMES["ExUnitsSteps"]: sc(
+            size.tx_measure_metric_ex_units_steps(),
+            capacity.tx_measure_metric_ex_units_steps(),
+        ),
+        MEASURE_NAMES["ReferenceScriptsBytes"]: sc(
+            size.tx_measure_metric_ref_scripts_size_bytes().un_byte_size32,
+            capacity.tx_measure_metric_ref_scripts_size_bytes().un_byte_size32,
+        ),
+    }
+
+
+def _expected_measures(capacity: TxMeasure) -> ltm.MsgReplyGetMeasures:  # type: ignore[type-arg]
+    """``recvMsgGetMeasures`` on an empty snapshot (Server.hs:75-84).
+
+    ``txsMeasures = foldl plus zero []`` is the Conway ``zero`` and ``txCount``
+    is 0.
+    """
+    zero = TxMeasure(AlonzoMeasure.zero(), RefScriptSize.zero())
+    return ltm.MsgReplyGetMeasures(ltm.MempoolMeasures(0, _mk_measures_map(zero, capacity)))
+
+
+def _check_ltm_session(rows: list[dict], capacity: TxMeasure) -> None:  # type: ignore[type-arg]
+    """The node's ``MsgReplyGetSizes`` and ``MsgReplyGetMeasures`` against vibe's ``capacity``.
+
+    Sizes: ``capacityInBytes = unByteSize32 (txMeasureByteSize capacity)`` on an
+    empty mempool (Server.hs:66-74). Measures: decoded with vibe's codec and
+    compared field by field, then vibe's expected reply re-encoded and compared
+    with the node's bytes.
+    """
+    sizes = [r for r in rows if r.get("reply_state") == "StBusy GetSizes"]
+    measures = [r for r in rows if r.get("reply_state") == "StBusy GetMeasures"]
+    assert len(sizes) == len(measures) == 1, rows
+    wire = bytes.fromhex(sizes[0]["received_hex"])
+    got_sizes, rest = LTM.decode(GET_SIZES, wire)
+    assert rest == b""
+    assert got_sizes == ltm.MsgReplyGetSizes(
+        ltm.MempoolSizeAndCapacity(
+            capacity_in_bytes=_bytes(capacity), size_in_bytes=0, number_of_txs=0
+        )
+    )
+    wire = bytes.fromhex(measures[0]["received_hex"])
+    got, rest = LTM.decode(GET_MEASURES, wire)
+    assert rest == b""
+    want = _expected_measures(capacity)
+    assert got == want
+    assert LTM.encode(want) == wire
+
+
+def _session_rows() -> list[dict]:
+    if not N2C_SESSIONS.is_file():
+        pytest.fail(f"{N2C_SESSIONS.relative_to(ROOT)} missing (it is committed)")
+    return [
+        r
+        for r in (json.loads(x) for x in N2C_SESSIONS.read_text().splitlines() if x)
+        if r["session"] == "local-tx-monitor"
+    ]
+
+
+def _devnet_doc() -> dict:
+    if not DEVNET_VECTOR.is_file():
+        pytest.fail(f"{DEVNET_VECTOR.relative_to(ROOT)} missing (it is committed)")
+    return json.loads(DEVNET_VECTOR.read_text())
+
+
+def _pp_of(pp_json: dict) -> ConwayPParams:
+    """The parameters the capacity reads, by their ``query protocol-parameters`` names."""
+    ex = pp_json["maxBlockExecutionUnits"]
+    return _pp(pp_json["maxBlockBodySize"], ex["memory"], ex["steps"], pp_json["maxTxSize"])
+
+
+def test_measure_names_match_the_haskell_source() -> None:
+    """The four ``MeasureName`` patterns (Server.hs:142-152)."""
+    found = dict(re.findall(r'^pattern (\w+) = MeasureName "(\w+)"$', _src(LTM_SERVER_HS), re.M))
+    assert found == MEASURE_NAMES
+
+
+def test_frozen_session_shares_the_devnet_pparams() -> None:
+    """The frozen GetMeasures session and ``capacity_devnet.json`` ran on the same parameters.
+
+    The session file records no protocol parameters, so this shows, from the
+    repo, that the parameters ``computeMempoolCapacity`` reads were those
+    ``capacity_devnet.json`` recorded:
+
+    * the session's chain is ``apply_tx_corpus.chain``, a fresh
+      ``init_env.py --profile conway`` environment (cardano-testnet
+      ``create-env`` defaults; no flag changes a block limit), and the
+      capacity capture's profile is ``conway`` too;
+    * the frozen ``devnet-conway`` environment, an earlier output of the same
+      ``apply_tx_corpus.chain``, has the recorded ``maxBlockBodySize``,
+      ``maxTxSize``, ``maxBlockExUnits`` and protocol version in its genesis;
+    * the session's chain is forged by ``db-synthesizer``, whose ``genTxs``
+      is ``pure []`` (ouroboros-consensus-cardano app/db-synthesizer.hs:42):
+      no transaction, so no governance action, so its Conway parameters stay
+      the genesis ones at every epoch;
+    * both nodes answered the same ``capacityInBytes``.
+    """
+    meta = json.loads(N2C_SESSIONS_META.read_text())
+    assert meta["target"] == "cardano-node 11.2.4" and meta["network_magic"] == 42
+    assert meta["tip"]["era"] == "Conway"
+    assert "corpus.chain(args.out)" in _src(SESSION_CAPTURE)
+    assert re.search(r'"/opt/devnet/init_env\.py", "--profile", "conway"', _src(SESSION_CHAIN)), (
+        "the session chain's profile"
+    )
+    assert re.search(r"^  genTxs _ _ _ _ = pure \[\]$", _src(DB_SYNTHESIZER_HS), re.M)
+
+    doc = _devnet_doc()
+    assert doc["meta"]["profile"] == "conway" and doc["tip"]["era"] == "Conway"
+    pp_json = doc["protocol_parameters"]
+    shelley = json.loads((DEVNET_CONWAY_ENV / "shelley-genesis.json").read_text())
+    alonzo = json.loads((DEVNET_CONWAY_ENV / "alonzo-genesis.json").read_text())
+    assert shelley["protocolParams"]["maxBlockBodySize"] == pp_json["maxBlockBodySize"]
+    assert shelley["protocolParams"]["maxTxSize"] == pp_json["maxTxSize"]
+    assert shelley["protocolParams"]["protocolVersion"] == pp_json["protocolVersion"]
+    assert alonzo["maxBlockExUnits"] == pp_json["maxBlockExecutionUnits"]
+
+    sizes = [r for r in _session_rows() if r.get("reply_state") == "StBusy GetSizes"]
+    got, _ = LTM.decode(GET_SIZES, bytes.fromhex(sizes[0]["received_hex"]))
+    assert got.sizes.capacity_in_bytes == doc["tx_mempool_info"]["capacityInBytes"]
+
+
+@pytest.mark.conformance
+def test_every_capacity_component_matches_the_frozen_get_measures() -> None:
+    """The vibe capacity at the devnet parameters, every component, against the node's GetMeasures.
+
+    The node is the frozen m7.8.2a session (no ``MempoolCapacityBytesOverride``):
+    ``830c00a4...`` carries ``transaction_bytes`` 129024, ``ex_units_memory``
+    124000000, ``ex_units_steps`` 40000000000 and ``reference_scripts_bytes``
+    2097152, each against a size of 0. Its parameters are
+    ``capacity_devnet.json``'s (the test above).
+    """
+    pp = _pp_of(_devnet_doc()["protocol_parameters"])
+    cap = compute_mempool_capacity(_ConwayLimits(), None, pp, NO)
+    _check_ltm_session(_session_rows(), cap)
+
+
+def _measures_cases() -> list[dict]:
+    if not MEASURES_VECTOR.is_file():
+        return []
+    return json.loads(MEASURES_VECTOR.read_text())["cases"]
+
+
+@pytest.mark.conformance
+@pytest.mark.parametrize(
+    "case", _measures_cases() or [None], ids=lambda c: c["label"] if c else "absent"
+)
+def test_every_capacity_component_matches_cardano_node(case: dict | None) -> None:
+    """Sizes, measures and parameters from one 11.2.4 node run per case, with and without an override.
+
+    The parameters are the node's own ``query protocol-parameters`` answer in
+    the same run, so the comparison needs no provenance argument.
+    """
+    if case is None:
+        pytest.skip(
+            "tests/conformance/vectors/mempool/measures_devnet.json absent: run "
+            "infra/devnet/devnet-run --purpose 'm7.8.3b mempool measures' --duration 20m -- "
+            "python3 tests/conformance/mempool_oracle/capture_mempool_measures.py"
+        )
+    meta = json.loads(MEASURES_VECTOR.read_text())["meta"]
+    assert meta["target"] == "cardano-node 11.2.4" and meta["profile"] == "conway"
+    assert case["tip"]["era"] == "Conway"
+    override = NO if case["override"] is None else _ov(case["override"])
+    cap = compute_mempool_capacity(
+        _ConwayLimits(), None, _pp_of(case["protocol_parameters"]), override
+    )
+    _check_ltm_session(case["local_tx_monitor"], cap)
+
+
+def _measures_capture():
+    spec = importlib.util.spec_from_file_location("capture_mempool_measures", MEASURES_CAPTURE)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_measures_capture_plan_is_vibes_encoding() -> None:
+    """Every message the capture sends is vibe's encoding of the intended message in its state."""
+    sent: list[tuple[str, bytes]] = []
+
+    def send(state: str, msg: bytes, _reply: str | None) -> None:
+        sent.append((state, msg))
+
+    _measures_capture().ltm_plan(send)
+    states = {"StIdle": ltm.StIdle, "StAcquired": ltm.StAcquired}
+    kinds = []
+    for state, msg in sent:
+        decoded, rest = LTM.decode(states[state], msg)
+        assert rest == b"" and decoded.from_state == states[state]
+        assert LTM.encode(decoded) == msg
+        kinds.append(type(decoded))
+    assert kinds == [
+        ltm.MsgAcquire,
+        ltm.MsgGetSizes,
+        ltm.MsgGetMeasures,
+        ltm.MsgRelease,
+        ltm.MsgDone,
+    ]
+
+
+def test_the_measures_capture_config_is_cardano_nodes_template() -> None:
+    """The capture's legacy configuration is cardano-node's testnet template on the env's genesis.
+
+    ``TEMPLATE`` is ``configuration/cardano/testnet-template-config.json`` less
+    the genesis file names, ``DijkstraGenesisFile`` and ``TraceOptions``; the
+    override is the top-level ``MempoolCapacityBytesOverride`` key, absent
+    for the default (POM.hs:473-485).
+    """
+    mod = _measures_capture()
+    template = json.loads(_src(TEMPLATE_CONFIG))
+    for key in (
+        "ByronGenesisFile",
+        "ShelleyGenesisFile",
+        "AlonzoGenesisFile",
+        "ConwayGenesisFile",
+        "DijkstraGenesisFile",
+        "TraceOptions",
+    ):
+        template.pop(key)
+    assert mod.TEMPLATE == template
+
+    v2 = json.loads((DEVNET_CONWAY_ENV / "configuration.yaml").read_text())["Configuration"]
+    cfg = mod.legacy_config(DEVNET_CONWAY_ENV, 300_000)
+    assert cfg["MempoolCapacityBytesOverride"] == 300_000
+    assert "MempoolCapacityBytesOverride" not in mod.legacy_config(DEVNET_CONWAY_ENV, None)
+    for era in ("Byron", "Shelley", "Alonzo", "Conway"):
+        assert cfg[f"{era}GenesisFile"] == str(
+            DEVNET_CONWAY_ENV / v2["Protocol"][f"{era}GenesisFile"]
+        )
+        assert cfg[f"{era}GenesisHash"] == v2["Protocol"][f"{era}GenesisHash"]
+    assert {k: cfg[k] for k in v2["Testing"]} == v2["Testing"]
+    assert cfg["TestConwayHardForkAtEpoch"] == 0 and cfg["ExperimentalHardForksEnabled"] is False
+    labels = [c[0] for c in mod.CASES]
+    assert len(set(labels)) == len(labels)
+    assert [c for c in mod.CASES if c[1] == "v2"] == [("v2-env-default", "v2", None)]

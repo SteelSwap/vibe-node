@@ -566,15 +566,89 @@ def query_decode_node_to_client(
     return query
 
 
+class UnsupportedQuery(Exception):
+    """vibe cannot answer this query yet: it fails closed, and the connection is closed.
+
+    Haskell answers every query it decodes; vibe raises this instead of
+    answering wrongly. Nothing catches it in the LocalStateQuery server, so it
+    ends the mini-protocol thread and the N2C mux closes the connection, as an
+    exception from any Haskell mini-protocol thread does. ``reason`` names the
+    module that will answer it. A deliberate divergence (gap entry
+    "LocalStateQuery fails closed on the queries vibe cannot answer yet").
+
+    No Haskell counterpart.
+    """
+
+    def __init__(self, query: object, reason: str) -> None:
+        """Record the query and why it is not answered."""
+        super().__init__(f"{reason}: {query!r}")
+        self.query = query
+        self.reason = reason
+
+
 def answer_query(config: object, forker: object, query: Query) -> object:
     """Answer ``query`` against the ledger state a read-only forker holds.
 
     ``config`` is the ``ExtLedgerCfg``; ``forker`` is m7.6.1's read-only
-    ``Forker``. Unsupported queries fail closed (plan §2.4, m7.8.13).
+    ``Forker`` (``roforker_get_ledger_state`` is its STM read of the
+    ``ExtLedgerState``). The arms, in Haskell's order:
+
+    * ``BlockQuery``: by the block query's footprint, ``answerPureBlockQuery``
+      on the forker's ledger state (``QFNoTables``), or
+      ``answerBlockQueryLookup``/``answerBlockQueryTraverse`` on the forker.
+      vibe answers for the Cardano block, so these are the hard fork
+      instance's (``vibe.cardano.consensus.hardfork.combinator.query_answer``);
+    * ``GetSystemStart``: ``getSystemStart`` of the block config (for the
+      Cardano block the first era's, Byron's), as the ``UTCTime`` the result
+      codec writes (``vibe.cardano.consensus.ledger.query_result``);
+    * ``GetChainBlockNo``: ``headerStateBlockNo`` of the header state;
+    * ``GetChainPoint``: ``headerStatePoint`` of the header state;
+    * ``DebugLedgerConfig``: Haskell answers ``topLevelConfigLedger``; its
+      result encoder needs the Byron ledger config's (DEFER-LOW, M7.4.27), so
+      vibe raises :class:`UnsupportedQuery`.
 
     Haskell: ``answerQuery`` (.../Ouroboros/Consensus/Ledger/Query.hs:250-276).
     """
-    raise NotImplementedError("m7.8.12 implements answer_query")
+    from vibe.cardano.consensus.header_validation import (
+        header_state_block_no,
+        header_state_point,
+    )
+
+    match query:
+        case BlockQuery(block_query):
+            from vibe.cardano.consensus.hardfork.combinator import query_answer
+
+            match block_query.footprint:
+                case QueryFootprint.QFNoTables:
+                    return query_answer.answer_pure_block_query(
+                        config,
+                        block_query,
+                        forker.roforker_get_ledger_state(),  # type: ignore[attr-defined]
+                    )
+                case QueryFootprint.QFLookupTables:
+                    return query_answer.answer_block_query_lookup(config, block_query, forker)
+                case QueryFootprint.QFTraverseTables:
+                    return query_answer.answer_block_query_traverse(config, block_query, forker)
+            raise TypeError(f"not a QueryFootprint: {block_query.footprint!r}")
+        case GetSystemStart():
+            from vibe.cardano.consensus.config.supports_node import get_system_start
+            from vibe.cardano.consensus.ledger.query_result import utc_time_of_system_start
+
+            block_config = config.top_level_config.block  # type: ignore[attr-defined]
+            return utc_time_of_system_start(get_system_start(block_config))
+        case GetChainBlockNo():
+            ext = forker.roforker_get_ledger_state()  # type: ignore[attr-defined]
+            return header_state_block_no(ext.header_state)
+        case GetChainPoint():
+            ext = forker.roforker_get_ledger_state()  # type: ignore[attr-defined]
+            return header_state_point(ext.header_state)
+        case DebugLedgerConfig():
+            raise UnsupportedQuery(
+                query,
+                "DebugLedgerConfig: the LedgerConfig result needs the Byron ledger config "
+                "codec (DEFER-LOW, M7.4.27)",
+            )
+    raise TypeError(f"not a Query: {query!r}")
 
 
 __all__ = [
@@ -602,6 +676,7 @@ __all__ = [
     "QueryIfCurrent",
     "QueryVersion",
     "SingleEraInfo",
+    "UnsupportedQuery",
     "answer_query",
     "mk_era_mismatch",
     "node_to_client_version_to_query_version",

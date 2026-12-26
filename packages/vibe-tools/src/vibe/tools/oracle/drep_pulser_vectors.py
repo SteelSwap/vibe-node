@@ -101,10 +101,10 @@ def nes_span(state: bytes) -> tuple[int, int]:
 def _gov_action_state(i: int, deposit: int, cred: Any) -> bytes:
     """``EncCBOR (GovActionState era)`` of an ``InfoAction`` (Procedures.hs:333-343)."""
     from vibe.cardano.ledger.core._encoder import Enc
-    from vibe.cardano.ledger.core.credential import ScriptHashObj
+    from vibe.cardano.ledger.core.credential import credential_hash, is_script_hash_obj
 
-    is_script = isinstance(cred, ScriptHashObj)
-    h = cred.script_hash if is_script else cred.key_hash
+    is_script = is_script_hash_obj(cred)
+    h = credential_hash(cred)
     e = Enc(9)
     e.list_len(7)
     e.list_len(2)  # GovActionId
@@ -191,13 +191,17 @@ def _edit(nes: Any, fn: Callable[[dict[str, Any]], None]) -> Any:
 
 def _delegate(parts: dict[str, Any], cred: Any, account: Any) -> None:
     """Add an account; keep the DRep's and the pool's delegator sets consistent."""
-    from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
+    from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
     from vibe.cardano.ledger.eras.conway.tx_cert import DRepKeyHash, DRepScriptHash
 
     parts["accounts"][cred] = account
     d = account.drep_delegation
     if isinstance(d, (DRepKeyHash, DRepScriptHash)):
-        dc = KeyHashObj(d.key_hash) if isinstance(d, DRepKeyHash) else ScriptHashObj(d.script_hash)
+        dc = (
+            key_hash_obj(d.key_hash)
+            if isinstance(d, DRepKeyHash)
+            else script_hash_obj(d.script_hash)
+        )
         if dc in parts["dreps"]:
             st = parts["dreps"][dc]
             parts["dreps"][dc] = dataclasses.replace(st, drep_delegs=st.drep_delegs | {cred})
@@ -208,9 +212,9 @@ def _delegate(parts: dict[str, Any], cred: Any, account: Any) -> None:
 
 
 def _synthetic(parts: dict[str, Any]) -> None:
+    from vibe.cardano.core_types import KeyHash, ScriptHash
     from vibe.cardano.ledger.core.coin import CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+    from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
     from vibe.cardano.ledger.eras.conway.state.account import ConwayAccountState
     from vibe.cardano.ledger.eras.conway.state.vstate import DRepState
     from vibe.cardano.ledger.eras.conway.tx_cert import (
@@ -223,7 +227,7 @@ def _synthetic(parts: dict[str, Any]) -> None:
     d1, d2 = KeyHash(h28("drep", 1)), KeyHash(h28("drep", 2))
     d3 = ScriptHash(h28("drep", 3))
     unreg = KeyHash(h28("drep", 4))
-    for c in (KeyHashObj(d1), KeyHashObj(d2), ScriptHashObj(d3)):
+    for c in (key_hash_obj(d1), key_hash_obj(d2), script_hash_obj(d3)):
         parts["dreps"][c] = DRepState(40, None, CompactCoin(1_000_000), frozenset())
     dreps = [
         DRepKeyHash(d1),
@@ -238,9 +242,9 @@ def _synthetic(parts: dict[str, Any]) -> None:
     creds = []
     for i in range(48):
         c = (
-            ScriptHashObj(ScriptHash(h28("acct", i)))
+            script_hash_obj(ScriptHash(h28("acct", i)))
             if i % 5 == 0
-            else KeyHashObj(KeyHash(h28("acct", i)))
+            else key_hash_obj(KeyHash(h28("acct", i)))
         )
         creds.append(c)
         balance = (i * 7_919_993) % 50_000_000 if i % 4 else 0
@@ -250,8 +254,15 @@ def _synthetic(parts: dict[str, Any]) -> None:
         _delegate(parts, c, account)
         if i % 3:
             parts["instant"][c] = CompactCoin(1_000_000 + i * 104_729)
-    parts["instant"][KeyHashObj(KeyHash(h28("no-account", 0)))] = CompactCoin(77_000_000)
-    returns = [creds[1], creds[2], creds[6], creds[6], creds[13], KeyHashObj(KeyHash(h28("x", 0)))]
+    parts["instant"][key_hash_obj(KeyHash(h28("no-account", 0)))] = CompactCoin(77_000_000)
+    returns = [
+        creds[1],
+        creds[2],
+        creds[6],
+        creds[6],
+        creds[13],
+        key_hash_obj(KeyHash(h28("x", 0))),
+    ]
     parts["proposals"] += [
         _gov_action_state(i, 1_000_000 + i * 1_111, c) for i, c in enumerate(returns)
     ]
@@ -263,13 +274,13 @@ def _word64(parts: dict[str, Any]) -> None:
     deposit pot stay below ``2^64`` and the state still decodes (``Coin`` decodes a
     ``Word64``).
     """
+    from vibe.cardano.core_types import KeyHash
     from vibe.cardano.ledger.core.coin import CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.credential import key_hash_obj
     from vibe.cardano.ledger.eras.conway.state.account import ConwayAccountState
     from vibe.cardano.ledger.eras.conway.tx_cert import DRepAlwaysAbstain
 
-    big = [KeyHashObj(KeyHash(h28("big", i))) for i in range(2)]
+    big = [key_hash_obj(KeyHash(h28("big", i))) for i in range(2)]
     for i, c in enumerate(big):
         _delegate(
             parts,

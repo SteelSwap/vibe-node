@@ -36,13 +36,16 @@ vibe-tools = { workspace = true }
 # resolution, so a new fork release bumps all three together.
 cbor2 = { index = "cbor2-fork" }
 # pycardano fork on cbor2 6 (theeldermillenial/pycardano#11) with the Conway strict
-# decode (#12, brought onto main by #13), pinned at the fork's main: the merge of #14.
+# decode (#12, brought onto main by #13), the lean, immutable hash, credential
+# and TxIn types with Haskell's address decoder (#15), and Haskell's definite or
+# indefinite record decoders (#16). The rev is the fork's main at the #16 merge;
 # vendor/pycardano is the same commit. Only vibe.cardano.core_types may import it;
 # tests/contracts/test_core_types_facade.py lists the legacy importers.
-pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "a3a181e189cbebdd1c4a4d7c39b1413f3a72c644" }
+pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "91a27fcc37cf7bd9555f719237e46831ee417f56" }
 # uplc fork: the vendor/uplc submodule, pinned at the fork's master (the
-# theeldermillenial/uplc#18 merge: plutus 1.71 core, PlutusCore.Data codec,
-# costing, CEK machine and the plutus-ledger-api entry points, all on cbor2 6).
+# theeldermillenial/uplc#19 merge, on top of #18 and #21: plutus 1.71 core,
+# PlutusCore.Data codec, costing, CEK machine, the plutus-ledger-api entry points
+# and its V1/V2 script-context types, all on cbor2 6).
 # vibe reaches its types only through vibe.cardano.core_types.
 uplc = { path = "vendor/uplc", editable = true }
 
@@ -91,7 +94,7 @@ first_value = 0
 testpaths = ["tests", "packages/vibe-cardano/tests", "packages/vibe-core/tests", "packages/vibe-tools/tests"]
 asyncio_mode = "auto"
 timeout = 300
-addopts = "-m 'not tcp' --import-mode=importlib"
+addopts = "-m 'not tcp' --import-mode=importlib --dist worksteal"
 markers = [
     "unit: Unit tests — isolated function/module correctness",
     "property: Property tests — invariant verification via Hypothesis",
@@ -117,7 +120,7 @@ exclude = ["vendor/", ".venv/", "build/", "dist/", "*.egg-info"]
 # python3 (3.11 or later; m7.7.2), and the oracle capture scripts in
 # infra/ledger-oracle/scripts run inside the oracle and devnet images (3.11 or later).
 # tests/conformance/test_script_target_versions.py parses each file at its pinned grammar.
-per-file-target-version = { "infra/ledger-oracle/scripts/*.py" = "py311", "tests/conformance/network_oracle/mux_peer.py" = "py311", "tests/conformance/network_oracle/capture_mux_teardown.py" = "py311", "tests/conformance/network_oracle/pcap_sdus.py" = "py311", "infra/devnet/scripts/*.py" = "py313", "packages/vibe-tools/src/vibe/tools/oracle/memsampler.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon_cbor.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon_follow.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/toolbox.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/types.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/__init__.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/killcycle.py" = "py310" }
+per-file-target-version = { "infra/ledger-oracle/scripts/*.py" = "py311", "tests/conformance/network_oracle/mux_peer.py" = "py311", "tests/conformance/network_oracle/capture_mux_teardown.py" = "py311", "tests/conformance/network_oracle/pcap_sdus.py" = "py311", "infra/devnet/scripts/*.py" = "py313", "packages/vibe-tools/src/vibe/tools/oracle/memsampler.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon_cbor.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon_follow.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/toolbox.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/types.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/__init__.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/killcycle.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/chaos.py" = "py310" }
 
 [tool.ruff.lint]
 select = ["D", "E", "F", "I", "UP", "W"]

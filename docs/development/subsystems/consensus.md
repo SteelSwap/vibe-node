@@ -67,11 +67,13 @@ flowchart LR
 | `consensus/protocol/hotkey.py` | `Ouroboros.Consensus.Protocol.Ledger.HotKey` | m7.3.10 |
 | `consensus/header_validation.py` | `Ouroboros.Consensus.HeaderValidation`, `Ouroboros.Consensus.HeaderStateHistory` | m7.3.8a |
 | `consensus/hardfork/combinator/block.py` | `Ouroboros.Consensus.HardFork.Combinator.Block` (`OneEraTipInfo`, `distribAnnTip`, `BasicEnvelopeValidation (HardForkBlock xs)`) | m7.3.8a |
-| `consensus/shelley/block.py` | `Ouroboros.Consensus.Shelley.Ledger.Block` (+ `.Ledger.Protocol`, `.Protocol.Praos`, `.Protocol.EnvelopeChecks`) | m7.3.5 (views), m7.3.8a (header accessors and fields), m7.3.8b (`EnvelopeError`, `envelopeCheck`, `envelopeChecks`, `additionalEnvelopeChecks`), m7.3.8c (block wrappers, `blockMatchesHeader`) |
-| `consensus/shelley/integrity.py` | `Ouroboros.Consensus.Shelley.Ledger.Integrity` (+ `verifyHeaderIntegrity` of `.Protocol.Praos`) | m7.3.8b (`verifyHeaderIntegrity`), m7.3.8c (`verifyBlockIntegrity`) |
+| `consensus/shelley/block.py` | `Ouroboros.Consensus.Shelley.Ledger.Block` (+ `.Ledger.Protocol`, `.Protocol.Praos`, `.Protocol.EnvelopeChecks`) | m7.3.5 (views), m7.3.8a (header accessors and fields), m7.3.8b (`EnvelopeError`, `envelopeCheck`, `envelopeChecks`, `additionalEnvelopeChecks`), m7.3.8c (block wrappers, `pHeaderHash`, `pHeaderBodyHash`, `blockMatchesHeader`) |
+| `consensus/shelley/integrity.py` | `Ouroboros.Consensus.Shelley.Ledger.Integrity` (+ `verifyHeaderIntegrity` of `.Protocol.Praos`) | m7.3.8b (`verifyHeaderIntegrity`, Praos), m7.3.8c (`verifyBlockIntegrity`, the TPraos `verifyHeaderIntegrity`) |
 | `consensus/hardfork/combinator/basics.py` | `Ouroboros.Consensus.HardFork.Combinator.Basics` (`completeConsensusConfig'`, `completeLedgerConfig'`, `distribTopLevelConfig`) | m7.3.8b |
-| `consensus/forecast.py` | `Ouroboros.Consensus.Forecast`, `LedgerSupportsProtocol` (Praos instance) | m7.3.11a (`Forecast` and its bounds, `crossEraForecastBound`, `protocolLedgerView`, the view at the tip), m7.3.11b (the view at a later slot) |
+| `consensus/forecast.py` | `Ouroboros.Consensus.Forecast`, `LedgerSupportsProtocol` (Praos instance) | m7.3.11a (`Forecast` and its bounds, `crossEraForecastBound`, `protocolLedgerView`, the view at the tip) |
+| `node/kernel.py` (`NodeKernel.ledger_view`, `set_ext_ledger_state`) | `Ouroboros.Consensus.NodeKernel.Forge.getLedgerView` | m7.3.11b (the live ledger view of the forge loop, on one held `ExtLedgerState`; interim D-I2 for later slots) |
 | `protocol/tpraos/api.py` | `Cardano.Protocol.TPraos.API` (`TPraosLedgerView`) | m7.3.11a |
+| `consensus/hardfork/cardano/node.py` (`protocol_info_cardano`, `mk_init_ext_ledger_state_cardano`, `seed_initial_stake_snapshots`) | `Ouroboros.Consensus.Cardano.Node` (`protocolInfoCardano`, `mkInitExtLedgerStateCardano`, `seedInitialStakeSnapshots`), `HardFork.Combinator.Embed.Nary.injectInitialExtLedgerState` | m7.3.16 (the genesis `ExtLedgerState` of an empty-DB start) |
 
 Consumers unit-test against `FakeHeaderValidator`
 (`vibe.cardano.testing.fakes.header_validation`): it replays verdicts recorded
@@ -87,8 +89,9 @@ Haskell artifact is VNODE-637's oracle table: the `encode_real_point`,
 (`infra/ledger-oracle/src/LedgerOracle/RealPoint.hs`) answer `encodeRealPoint`,
 `decodeRealPoint`, `encodeWithOrigin` of it, and the LedgerDB snapshot
 envelope whose old format reads the tip with `decodeWithOrigin
-(decodeRealPoint decodeHash)`. The ops are written but not built, so the
-tests that read the table skip until the oracle is re-pinned.
+(decodeRealPoint decodeHash)`. The ops are in the pinned e4 image; the table
+is not recorded yet (held off until the next S3a PR, milestones "Held off"
+S0/S4), so the tests that read it skip.
 
 `block_matches_header`, `verify_block_integrity` and `verify_header_integrity`
 belong to plan module 3.8 (rework plan §2.3 #9), because the storage modules
@@ -110,9 +113,13 @@ Python names differ from Haskell in two places. `HeaderError`'s constructor
 `ShouldSwitchOutcome`, and `ShouldSwitch` the constructor keeps its name. The
 KES agent (`PraosCredentialsAgent`, `mkDynamicHotKey`) is NEW and not mirrored.
 
-`PoolInfo`, the interim stake entry the node publishes to `stake_tvar`, now
-lives in `consensus/snap.py`; the ledger's `PoolDistr` replaces it when
-m7.3.8 wires header validation.
+The leader check reads the ledger's `PoolDistr` through
+`NodeKernel.ledger_view(slot)` (`node/kernel.py`, `getLedgerView` of
+`Ouroboros.Consensus.NodeKernel.Forge`, m7.3.11b). The float `PoolInfo` map,
+`stake_tvar`, `NodeKernel.stake_distribution` and the `stake_oracle.json` read
+are deleted. The epoch-boundary hook (`NodeKernel.rotate_snapshots`) turns the
+legacy stake copy into an exact `PoolDistr` with `calculatePoolDistr`
+(`consensus/snap.mark_pool_distr`) for the epochs after the held state.
 
 ## PraosState (m7.3.3)
 
@@ -233,9 +240,86 @@ re-serialised header body. Evidence for 3.8b
   never in CI); the hard fork per-era wrapping stays supporting only. Devnet
   verification is pending.
 
-Left for m7.3.8c: the block wrappers (`mk_shelley_block`, `get_header`),
-`blockMatchesHeader` and `verify_block_integrity`. Byron's `TipInfoIsEBB`
-rules are DEFER-LOW (gap entry in `docs/specs/gaps/consensus.md`).
+m7.3.8c (VNODE-646) adds the block wrappers (`mk_shelley_block`,
+`get_header`, with `pHeaderHash` and `pHeaderBodyHash` for both protocol
+headers), `blockMatchesHeader` over m7.1.12a's body hash, the TPraos instance
+of `verifyHeaderIntegrity`, and `verify_block_integrity`. Evidence:
+
+- primary: the 892 Shelley-based blocks of the Haskell-written preview
+  ImmutableDB fixture (432 Alonzo, 460 Conway): `getHeader`'s hash is the
+  secondary index's, and `blockMatchesHeader` and `verify_block_integrity`
+  (129600 slots per KES period) are true on every one, as they were for the
+  Haskell node that adopted them;
+- the `disk/Block_*` and Alonzo `block.cbor` goldens: `blockMatchesHeader`
+  true; `verify_block_integrity` true for the TPraos examples (test globals'
+  20 slots per KES period) and false for Babbage and Conway, whose example
+  header carries the TPraos signature over a different body
+  (`translateHeader`, `Test/Consensus/Shelley/Examples.hs:258-276`); an 11.2.4
+  dev build of the `verify_header_integrity` op answered false for both;
+- swapped bodies (header N, body N+1): false whenever the two bodies' hashes
+  differ, true when they are equal (empty bodies), which is all Haskell's
+  `blockMatchesHeader` compares. The Haskell verdict on them comes from the
+  `block_integrity` oracle op (`infra/ledger-oracle/src/LedgerOracle/BlockIntegrity.hs`,
+  `tests/conformance/consensus/test_block_integrity_oracle.py`), first in the
+  pinned e4 ledger-oracle image: vibe gives Haskell's `matches_header` and
+  `integrity` on all 319 requests (the six `disk/Block_*` goldens, 105 preview
+  fixture blocks, the same 105 with a KES-signature byte flipped, 103 swapped
+  bodies). Devnet verification is pending;
+- the m7.1.12a oracle rows whose IsValid indices are unsorted or repeated:
+  Haskell throws when it forces the block (its `ShelleyBlock`, `SL.Block` and
+  `abbTxs` are strict), so `mk_shelley_block` raises `AlignedValidFlagsError`
+  there instead of letting the checks answer (gap entry in
+  `docs/specs/gaps/serialization.md`).
+
+Byron's `TipInfoIsEBB` rules are DEFER-LOW (gap entry in
+`docs/specs/gaps/consensus.md`).
+
+## The extended ledger state (m7.3.13b, m7.3.14a)
+
+`consensus/ledger/extended.py` ports `Ouroboros.Consensus.Ledger.Extended`:
+`apply_chain_tick` (the hard fork ledger tick after `extendToSlot`, the
+`protocolLedgerView` of the ticked ledger, the hard fork protocol tick with
+`align`), `apply_block`/`reapply_block` (`applyHelper`: ledger rules, then
+`validateHeader`, then the Peras certificate step, a no-op in 11.2.4),
+`tick_then_apply`/`tick_then_reapply` and their `LedgerResult` forms, and the
+generic `ExtLedgerState` codec (three fields written, two or three read).
+Each era's ledger comes from the `era_ledger` registry of
+`hardfork/combinator/ledger.py`, which is empty until m7.4.25; tests install
+`ReapplyOnlyEraLedger` with `with_era_ledgers`. Nothing on a live path calls
+any of it before m7.6.9.
+
+`consensus/ledger/snapshot.py` (m7.3.14a) is the Cardano disk codec of it:
+`decode_header_state`/`encode_header_state` (`[WithOrigin AnnTip,
+ChainDepState]` with the hard fork `AnnTip` and `ChainDepState` disk codecs),
+`decode_disk_ext_ledger_state`/`encode_disk_ext_ledger_state`, and
+`decode_ext_ledger_state` for a whole LedgerDB snapshot `state` file
+(`readExtLedgerState`: the `[1, ext]` envelope or the pre-versioned
+`[tip, chainLength, ext]`, any other version an explicit
+`UnknownSnapshotEncodingVersion`, the envelope code reused from
+`storage/ledger_db/snapshots.py`). It can stream the `NewEpochState` into a
+`StateStore`. The contract functions in `extended.py` delegate to it.
+
+Evidence:
+
+- `cardano/disk/ExtLedgerState_{Shelley..Conway}` and
+  `shelley/disk/ExtLedgerState` decode and re-encode byte for byte (golden
+  adapter), and each one's header state is the `ChainDepState_<era>` golden
+  with an `Origin` tip; a header state with the `AnnTip_Conway` golden as its
+  tip round-trips;
+- the encoded `ExtLedgerState_{Shelley..Conway}` validate against the
+  ouroboros-consensus disk CDDL (CDDL lane, `test_vibe_ext_ledger_state_validates`);
+- the `state` file `db-analyser` 11.2.4 wrote on the Conway devnet decodes to
+  the snapshot's tip (ledger tip, `AnnTip` and `PraosState` last slot all slot
+  1349 and its hash) and re-encodes byte for byte; the ledger lane's reader
+  (`shelley/snapshot_codec.py`) reads the same ledger and `ChainDepState`
+  values from it;
+- `tick_then_reapply` replays real preview Conway headers to the
+  `PraosState` a Haskell node wrote, inside epoch 1038 and across the
+  1038/1039 boundary (`tests/consensus/test_ext_ledger_tick_apply.py`).
+
+Left: starting the node from the snapshot's `HeaderState` and deleting the
+block-replay nonce bootstrap (M7.3.14b); the devnet wrong-era block check
+(M7.3.13c).
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
@@ -245,3 +329,42 @@ rules are DEFER-LOW (gap entry in `docs/specs/gaps/consensus.md`).
 
 ## Phase Assignment
 **Implementation Phase:** 4
+
+## Held for later (S3a and S3b)
+
+Work in the two consensus lanes that is known but held, as of 2026-12-24. Every row names the Plane card that owns it, or says it has none. A part named "no card yet" stays on its parent module's card. The [M7 milestones](../milestones.md#split-parts-and-held-work-2026-12-24) list the part cards across all lanes.
+
+**S3a: Praos and headers**
+
+| Held item | Why it is held | Owner | Unblocked when |
+|---|---|---|---|
+| 3.8b: the devnet check (crafted oversize headers against a live 11.2.4 node). Haskell's verdicts for crafted envelopes (`envelope_checks`, `verify_header_integrity`) agree on the e3 image pinned by PR #263 | no devnet | VNODE-645 (M7.3.8b), In Progress | a devnet run |
+| 3.8c: `block_matches_header` and `verify_block_integrity` | needs the body hash and body bytes | VNODE-646 (M7.3.8c), In Progress (branch `m7.3.8c-block-integrity`) | M7.1.12a (VNODE-679) merges |
+| 3.9b: every header of the last 3 or more preview epochs against `db-analyser --store-ledger`, crafted mutations against a live 11.2.4 node, and the 3.9 cleanup | blocked on ops data; the 3.11b side is unblocked (`NodeKernel.ledger_view` gives the exact `PoolDistr` with VRF key hashes 3.9a's checks read) | VNODE-683 (M7.3.9b), Backlog | the preview and preprod data exist |
+| 3.11b's held remainder. Built (branch `m7.3.11b-ledger-view-live`, VNODE-709): the kernel's `ledger_view` on one held `ExtLedgerState`, the Mithril boot feeding it, the exact `PoolDistr` of epoch e+1 (compared with Haskell's `ledgerViewForecastAt` and `protocolLedgerView` on the devnet snapshots) and the float-sigma cleanup. Held: (1) the future-branch slots of `test_ledger_view_forecast_vectors.py` (TICKF); (2) exactness from the second epoch after the held state (the boundary hook's input is the legacy stake copy); (3) the range exit of a ledger state that block application advances (decision D-I2, [gap](../../specs/gaps/consensus.md#consensus-the-forge-loops-ledger-view-comes-from-one-held-ledger-state)); (4) the chain-sync client's ledger view; (5) cross-era forecasts (the empty-DB feed is built by 3.16) | (1) M7.4.24; (2) M7.4.23a, M7.4.15b, per-block application; (3) M7.4.25 / M7.6.9; (4) M7.7.13; (5) M7.3.18 | (1) M7.4.24 (VNODE-581); (2) M7.4.23a, M7.4.15b, M7.4.25, M7.6.9 (VNODE-566); (3) M7.4.25, M7.6.9 (VNODE-566); (4) M7.7.13; (5) VNODE-585 | each owner lands |
+| The KES agent client (`PraosCredentialsAgent`, `mkDynamicHotKey`), mlocked and explicitly erased KES key memory, and the erased key Haskell keeps when `updateKES` fails | NEW items, not part of the M7 repair; kept as gaps | VNODE-639, Backlog (low) | the planning pass for NEW items, or earlier if the Haskell node at claim time needs the agent |
+| CPH-14 and FORGE-5: the forge loop's KES-expiry exit and early forging | the hot key (3.10) is a library until the forge port calls it | VNODE-580 (M7.3.10) with M7.8.15 (VNODE-579) | 8.15 calls the hot key, and a devnet KES-period run |
+| The live node's switch to the new `PraosState`, and deleting the legacy nonce code (with `test_preview_epoch_1318_nonce_matches_haskell`, skipped) | after checkpoint C2 | VNODE-638, Backlog | C2 |
+| Haskell-produced `RealPoint` vectors (`test_real_point.py` skips) | the oracle ops are written but not in a pinned image | VNODE-637, In Progress | a rebuilt, pinned ledger-oracle image |
+| TPraos header validation (Shelley to Alonzo) | DEFER-LOW: Mithril start, no genesis sync | VNODE-585 (M7.3.18), Backlog | Elder's go-ahead, after all of 3.9 and 3.15 |
+| Byron `TipInfoIsEBB` header rules and PBFT | DEFER-LOW | VNODE-584 (M7.4.27), Backlog | Elder's go-ahead |
+
+**S3b: hard fork combinator and time**
+
+| Held item | Why it is held | Owner | Unblocked when |
+|---|---|---|---|
+| 3.13b: `ExtLedgerState` tick-then-apply and its codec, as a library | in progress | VNODE-680 (M7.3.13b), In Progress | it merges |
+| 3.13c: the devnet wrong-era block check | no devnet | no card yet (on VNODE-516) | the `m7.int.c2` rehearsal |
+| 3.14a: `decode_ext_ledger_state` for the V2 snapshot `state` file | in progress | VNODE-681 (M7.3.14a), In Progress | it merges |
+| 3.14b: the `mithril.py` and `run.py` nonce-bootstrap deletions, the live Haskell protocol-state comparison from a Mithril start, and CPH-10, which closes with 3.14b (per VNODE-681). On main, CPH-10 holds 15 strict xfails (7 `ExtLedgerState` disk goldens and 8 CDDL checks); the 3.14a branch clears 13 of them and moves the Byron and Dijkstra rows to M7.4.27 and the upgrade track. Also held here: the two m7.3.14 EPOCH-10 xfails in `test_mithril_nes.py` (`test_a_malformed_ann_tip_is_refused`, `test_a_malformed_peras_state_is_refused`: the snapshot codec's strip skips the `AnnTip` and `PerasState` as one term, [gap](../../specs/gaps/storage.md#storage-the-snapshot-state-codec-reads-the-anntip-the-perasstate-and-the-default-govstate-as-opaque-terms)), which the 3.14a branch leaves in place | needs M7.2.7 and M7.8.7 first on `run.py` and `mithril.py` | no card yet (on VNODE-523) | M7.2.7 (VNODE-480, PR #230) and M7.8.7 (VNODE-551) merge |
+| 3.15: the devnet checks (the `PraosState` at slot 0 against `cardano-cli query protocol-state`, the Babbage-to-Conway `NewEpochState` against the oracle dump after the devnet fork epoch), the golden `LedgerState_Byron` row, and the module's status file. Done offline: all 11 `translate_era` / `translate_chain_dep_state` rows agree byte for byte (frozen since M7.4.15a), the 5 `translate_era` diff counts agree, no translated state keeps an `UndecodedTerm`, and the 18 datum and script probes (`datum_memo_probes.json`) give Haskell's bytes or refusal offset | no devnet; the Byron row needs the Byron ledger codec (M7.4.27, DEFER-LOW) | VNODE-530 (M7.3.15), In Progress; devnet lane M7.0.6 with 3.16's capture | a devnet run with 3.16's capture; M7.4.27 for the Byron row |
+| 3.16's held remainder. Built (branch `m7.3.16-cardano-initial-state`, VNODE-540, closes BHFC-7): `protocol_info_cardano` and the genesis `ExtLedgerState` (Byron `genesisUtxo` for `nonAvvmBalances`, `injectInitialExtLedgerState`, the current era's `injectIntoTestState` including the pre-Conway ones, `seedInitialStakeSnapshots`), fed to the kernel on an empty database; the two `shelley_initialfunds_neg_coin` start-up xfails pass; equal to the Haskell devnet snapshot at slot 1349. Held: (1) the 48 h devnet sync from slot 0 next to both Haskell nodes; (2) the `init_ext_ledger_state` oracle op (direct `pInfoInitLedger` check, skipped test); (3) AVVM balances (`makeRedeemAddress`); (4) Byron-from-genesis replay; (5) the `run.py` file order with 3.14b and 3.17b | (1) the devnet lane; (2) Elder's image order; (3) M7.4.27; (4) DEFER-LOW; (5) 3.14b and 3.17b merge main after 3.16 | (1) VNODE-540; (2) VNODE-540; (3) VNODE-584; (4) VNODE-584; (5) VNODE-523, VNODE-684 | each owner lands |
+| 3.17b: `SlotClock` and `SlotConfig` replaced by the HFC `BlockchainTime`, the epoch call sites swapped, `slot_arithmetic.py` deleted; moving `byronEraParams`/`shelleyEraParams` out of the live HFC test (VNODE-550 follow-up) | file order on `run.py`, `kernel.py` and `forge_loop.py` | VNODE-684 (M7.3.17b), Backlog | M7.3.14 and M7.3.16 merge |
+| M7.3.12's devnet era-transition check (R3) | no devnet; 3.12 stays *merged* | VNODE-512 (M7.3.12) | a devnet run |
+| The chain-order view read through the legacy header decoder | interim | 3.14b (on VNODE-523) and M7.6.9 (VNODE-566) | the ChainDB cutover |
+| Conway's next-epoch parameters read by projection from the undecoded gov state | the gov state is not typed in the `NewEpochState` codec | M7.4.3 (VNODE-491) | 4.3 types it |
+| The cross-era forecasts | need the TPraos forecast, 3.11b and TICKF | VNODE-585, VNODE-583, M7.4.24 (VNODE-581) | those land |
+| Genesis start-up error texts (JSON syntax errors, the hash/decode order, the Dijkstra section) | needs an Elder decision: port them or approve the gap | VNODE-632, Backlog; aeson texts VNODE-677 (M7.2.10c) | Elder's call |
+| Dijkstra, Peras round queries, Genesis mode | not in the 11.2.4 target (NEW items) | upgrade track, VNODE-598 | an 11.3.x becomes the stable release |
+
+**Both lanes:** the 70 numbered critical gaps at the top of the [consensus gap page](../../specs/gaps/consensus.md) that still say `Our status: TODO` (Phase 1 pipeline, M6.10 audit) were never triaged against the M7 modules. No card owns them yet; each needs closing, an owner, or a not-applicable note.

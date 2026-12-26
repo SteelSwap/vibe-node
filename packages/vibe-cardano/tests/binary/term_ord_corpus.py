@@ -35,8 +35,9 @@ docs/specs/gaps/serialization.md).
 
 ``to_jsonl()`` is the input of the oracle run
 (``python -m vibe.tools.oracle.primitive_table --corpus ... --out ...``); the
-answers are frozen in ``golden/term_ord.oracle.jsonl`` once the oracle image
-carries the ``map_term`` / ``set_term`` decoders (VNODE-624).
+answers go in ``golden/term_ord.oracle.jsonl``. The e4 oracle image carries the
+``map_term`` / ``set_term`` decoders (VNODE-624); the table is held off
+(docs/development/milestones.md, S0/S4).
 """
 
 from __future__ import annotations

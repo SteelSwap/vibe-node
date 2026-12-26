@@ -100,9 +100,9 @@ from vibe.cardano.network.chainsync_client_state import (
     DisengagedInitState,
     initial_chain_sync_state,
 )
+from vibe.cardano.network.chainsync_codec import ChainSyncCodec
 from vibe.cardano.network.chainsync_protocol import (
     DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT,
-    ChainSyncCodec,
     ChainSyncProtocol,
     ChainSyncState,
     CsMsgAwaitReply,

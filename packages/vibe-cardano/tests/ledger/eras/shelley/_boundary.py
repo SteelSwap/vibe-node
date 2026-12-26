@@ -23,6 +23,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from vibe.cardano.core_types import Credential, KeyHash, VRFVerKeyHash
 from vibe.cardano.ledger.core import _aeson as a
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import (
@@ -32,8 +33,7 @@ from vibe.cardano.ledger.core.base_types import (
     unsafe_non_zero,
 )
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, VRFVerKeyHash
+from vibe.cardano.ledger.core.credential import key_hash_obj
 from vibe.cardano.ledger.core.state.cert_state import CommitteeState
 from vibe.cardano.ledger.core.state.stake_pool import (
     StakePoolParams,
@@ -80,7 +80,7 @@ def vrf(n: int) -> VRFVerKeyHash:
 
 
 def cred(n: int) -> Credential:
-    return KeyHashObj(kh(n))
+    return key_hash_obj(kh(n))
 
 
 def params(

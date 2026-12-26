@@ -19,13 +19,13 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.binary.decoder import VersionedDecoder
+from vibe.cardano.binary.decoder import VersionedDecoder, decode_full
 from vibe.cardano.binary.reader import CborReader
+from vibe.cardano.core_types import ScriptHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import ProtVer, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import CompactCoin
-from vibe.cardano.ledger.core.credential import ScriptHashObj
-from vibe.cardano.ledger.core.keys import ScriptHash
+from vibe.cardano.ledger.core.credential import credential_hash, script_hash_obj
 from vibe.cardano.ledger.core.state.cert_state import add_vrf_key_hash_occurrence
 from vibe.cardano.ledger.core.state.governance import (
     DefinitePParamsUpdate,
@@ -33,6 +33,10 @@ from vibe.cardano.ledger.core.state.governance import (
 )
 from vibe.cardano.ledger.core.state.state_map import StateSet, set_with_delta
 from vibe.cardano.ledger.core.state_codec import cred_ord
+from vibe.cardano.ledger.eras.conway.governance.state import (
+    decode_conway_gov_state,
+    encode_conway_gov_state,
+)
 from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
 from vibe.cardano.ledger.eras.conway.rules.epoch import EPOCH, HardForkEvent, epoch_transition
 from vibe.cardano.ledger.eras.conway.rules.hard_fork import (
@@ -42,6 +46,7 @@ from vibe.cardano.ledger.eras.conway.rules.hard_fork import (
     old_populate_vrf_key_hashes,
     update_drep_delegations,
 )
+from vibe.cardano.ledger.eras.conway.rules.new_epoch import new_epoch_transition
 from vibe.cardano.ledger.eras.conway.state.cert_state import enc_conway_cert_state
 from vibe.cardano.ledger.eras.conway.state.vstate import DRepState
 from vibe.cardano.ledger.eras.conway.tx_cert import (
@@ -49,8 +54,14 @@ from vibe.cardano.ledger.eras.conway.tx_cert import (
     DRepAlwaysNoConfidence,
     DRepKeyHash,
     DRepScriptHash,
+    RegPool,
 )
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
+from vibe.cardano.ledger.eras.shelley.rules.pool import (
+    POOL,
+    PoolEnv,
+    VRFKeyHashAlreadyRegistered,
+)
 from vibe.cardano.ledger.small_steps import TRC, apply_sts_opts
 from vibe.cardano.ledger.state_store.store import StateStore
 
@@ -114,7 +125,7 @@ def _drep_world() -> Any:
         },
         dreps={
             cred(20): drep(delegs=(cred(15),)),
-            ScriptHashObj(sh): drep(delegs=(cred(14), cred(16))),
+            script_hash_obj(sh): drep(delegs=(cred(14), cred(16))),
         },
     )
 
@@ -126,7 +137,7 @@ def test_update_drep_delegations_rebuilds_the_sets_and_drops_dangling_delegation
     sets (15 and 16 stay); keeping 11's delegation; clearing AlwaysAbstain.
     """
     nes = _drep_world()
-    sh = ScriptHashObj(ScriptHash(bytes([30]) * 28))
+    sh = script_hash_obj(ScriptHash(bytes([30]) * 28))
     cs = update_drep_delegations(_cs(nes))
     dreps = dict(cs.vstate.vs_dreps)
     assert dreps[cred(20)].drep_delegs == frozenset({cred(10)})
@@ -323,7 +334,7 @@ def test_update_drep_delegations_on_the_store_matches_memory(tmp_path: Path) -> 
     assert acc[creds[0]].drep_delegation is None
     for d, s in mem.vstate.vs_dreps.items():
         assert set(s.drep_delegs) == {
-            c for c, a in acc.items() if a.drep_delegation == DRepKeyHash(d.key_hash)
+            c for c, a in acc.items() if a.drep_delegation == DRepKeyHash(credential_hash(d))
         }
 
 
@@ -379,9 +390,12 @@ def test_imp_retiring_a_pool_with_a_duplicate_vrf_after_the_v11_hard_fork() -> N
     """HardForkSpec.hs:54-82 "Retiring a stake pool with a duplicate VRF Keyhash after
     v11 HardFork", its boundary steps: three pools with one VRF before the fork give
     ``[(vrf, 3)]`` (:65); kh1 and kh2 retire at the next boundary, leaving
-    ``[(vrf, 1)]`` (:71); kh3 retires at the one after, leaving ``[]`` (:82). The
-    ``VRFKeyHashAlreadyRegistered`` failure and the re-registration (:73-78, :84-85) are
-    the POOL rule's (not in this module).
+    ``[(vrf, 1)]`` (:71); kh3 retires at the one after, leaving ``[]`` (:82). In between,
+    the POOL rule (``poolTransition``, eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/
+    Pool.hs:208-324, ported in M7.4.10) refuses a new pool with the still-registered VRF
+    (``VRFKeyHashAlreadyRegistered kh4 vrf``, :73-78) and accepts it once the count is
+    gone (:84-85). The retirements, the vote and the transaction around the certificates
+    are written directly.
     """
     pools = {
         kh(i): pool_state(params(kh(i), vrf(1), cred(10)), POOL_DEPOSIT, []) for i in (1, 2, 3)
@@ -397,9 +411,27 @@ def test_imp_retiring_a_pool_with_a_duplicate_vrf_after_the_v11_hard_fork() -> N
     nes = with_ledger(nes, retiring={kh(1): nes.nes_el + 1, kh(2): nes.nes_el + 1})
     nes = _boundary(nes)
     assert _counts(_cs(nes).pstate) == {vrf(1): 1}
+    # :73-78, registration of the same vrf is disallowed
+    _ps, failures = _pool(nes, RegPool(params(kh(4), vrf(1), cred(10))))
+    assert failures == (VRFKeyHashAlreadyRegistered(kh(4), vrf(1)),)
     nes = with_ledger(nes, retiring={kh(3): nes.nes_el + 1})
     nes = _boundary(nes)
     assert _counts(_cs(nes).pstate) == {}
+    # :84-85, and allowed once no pool holds it
+    ps, failures = _pool(nes, RegPool(params(kh(4), vrf(1), cred(10))))
+    assert failures == ()
+    assert _counts(ps) == {vrf(1): 1}
+
+
+def _pool(nes: Any, cert: Any) -> tuple[Any, tuple[Any, ...]]:
+    """One POOL step (Pool.hs:208-324) on ``nes``'s ``PState``, at its epoch and current
+    parameters (``PoolEnv``, Pool.hs:74-76).
+    """
+    cur = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.cgs_cur_pparams
+    (ps, failures), _events = apply_sts_opts(
+        POOL, OPTS, TRC(PoolEnv(nes.nes_el, cur), _cs(nes).pstate, cert), globals_()
+    )
+    return ps, tuple(failures)
 
 
 def test_the_hard_fork_event_is_wrapped_by_epoch() -> None:
@@ -455,17 +487,15 @@ def _pparams(raw_gov: bytes) -> tuple[Any, Any, Any]:
 
 
 def _typed_with_versions(nes: Any, raw_gov: bytes | None = None) -> Any:
-    """The genesis gov state stands in for the undecoded one (as in test_epoch_rule.py: the
-    credential and DRepState leaves of the gov-state decode are not in yet), with the
-    vector's own ``cur``, ``prev`` and ``future`` parameters, which carry the hard fork.
+    """``nes`` with the vector's own gov state decoded typed (``DecCBOR (ConwayGovState
+    era)``, Governance.hs:341-356): its ``cur``, ``prev`` and ``future`` parameters carry
+    the hard fork. ``raw_gov`` gives the bytes when ``nes`` holds the store's
+    ``StoredPulserGovState`` (which has no typed view yet, M7.4.3).
     """
     if raw_gov is None:
         raw_gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw
-    cur, prev, future = _pparams(raw_gov)
-    gov = base_nes().nes_es.es_l_state.ls_utxo_state.utxos_gov_state
-    gov = dataclasses.replace(
-        gov, cgs_cur_pparams=cur, cgs_prev_pparams=prev, cgs_future_pparams=future
-    )
+    gov = decode_full(CONWAY.version, "ConwayGovState", decode_conway_gov_state, raw_gov)
+    assert encode_conway_gov_state(gov) == raw_gov
     return with_ledger(nes, gov=gov)
 
 
@@ -486,6 +516,8 @@ def _compare_hard_fork(es: Any, post: Any) -> None:
     gov = us.utxos_gov_state
     want_cur, want_prev, _ = _pparams(want_us.utxos_gov_state.raw)
     assert (gov.cgs_cur_pparams, gov.cgs_prev_pparams) == (want_cur, want_prev)
+    # the whole gov state's bytes (the fresh pulser forced as EncCBOR forces it)
+    assert encode_conway_gov_state(gov) == want_us.utxos_gov_state.raw
 
 
 def _hf_names() -> list[str]:
@@ -512,6 +544,24 @@ def test_hard_fork_boundaries_match_haskell(name: str) -> None:
     new_pv = es.es_l_state.ls_utxo_state.utxos_gov_state.cgs_cur_pparams.cpp_protocol_version
     assert events[-1] == HardForkEvent(ConwayHardForkEvent(new_pv))
     _compare_hard_fork(es, post)
+
+
+@pytest.mark.parametrize("name", _hf_names())
+def test_hard_fork_boundaries_give_haskells_whole_state(name: str) -> None:
+    """NEWEPOCH (NewEpoch.hs:133-188) across each frozen hard-fork boundary gives
+    Haskell's post ``NewEpochState`` byte for byte. The pre-state's future is already
+    the definite version change, ``nesRu`` is ``SNothing`` and the tick is the epoch's
+    first slot, so TICK's other steps change nothing (Tick.hs:175-181).
+    """
+    if name not in HF_CASES:
+        pytest.skip("hard-fork vectors not recorded")
+    files = _hf_files(name)
+    pre = _typed_with_versions(nes_codec.decode_new_epoch_state(files["pre.nes.cbor"], CONWAY))
+    gov = pre.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+    assert isinstance(gov.cgs_future_pparams, DefinitePParamsUpdate)
+    assert pre.nes_ru is None
+    out = new_epoch_transition(globals_(), pre, pre.nes_el + 1)
+    assert nes_codec.encode_new_epoch_state(out, CONWAY) == files["post.nes.cbor"]
 
 
 @pytest.mark.parametrize("name", ["chain-e1-hf10", "chain-e1-hf11"])

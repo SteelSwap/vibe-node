@@ -22,8 +22,9 @@ import pytest
 from vibe.cardano.consensus.blockchain_time import SlotLength
 from vibe.cardano.consensus.hardfork.history.epoch_info import fixed_epoch_info
 from vibe.cardano.consensus.hardfork.history.qry import PastHorizonException
+from vibe.cardano.core_types import KeyHash, VRFVerKeyHash
 from vibe.cardano.ledger.core.base_types import BlocksMade
-from vibe.cardano.ledger.core.keys import GenDelegPair, GenDelegs, KeyHash, VRFVerKeyHash
+from vibe.cardano.ledger.core.keys import GenDelegPair, GenDelegs
 from vibe.cardano.ledger.core.slot import get_the_slot_of_no_return, slot_minus_duration
 from vibe.cardano.ledger.core.state.cert_state import FutureGenDeleg
 from vibe.cardano.ledger.core.state.governance import (

@@ -24,19 +24,15 @@ says. Header hashes stay Python ``int`` (``TestHeaderHash`` is an ``Int``):
 ``sorted`` over them is Haskell's ``Ord Int``, so successor sets are visited in
 ``Set.toList`` order and candidates come out in Haskell's order. The headers of
 a current chain are the storage-test ``TestHeader`` port
-(``packages/vibe-cardano/tests/storage/chain_db/testblock.py``). vibe's result
+(:mod:`vibe.cardano.testing.chain_db_test_block`). vibe's result
 is converted back to the same JSON form and must equal Haskell's field
 exactly; a mismatch reports the line index, the seed and both values.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from collections.abc import Callable
-from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import pytest
@@ -77,10 +73,8 @@ from vibe.cardano.storage.immutable_db.api import (
     StreamToInclusive,
 )
 from vibe.cardano.storage.volatile_db.api import BlockInfo
+from vibe.cardano.testing import chain_db_test_block as testblock
 from vibe.tools.oracle.storage_traces import OUT_DIR, SPECS, load
-
-ROOT = Path(__file__).resolve().parents[3]
-TESTBLOCK = ROOT / "packages/vibe-cardano/tests/storage/chain_db/testblock.py"
 
 #: The case count of each file: a truncated or extended file fails.
 CASE_COUNTS = {
@@ -92,26 +86,6 @@ CASE_COUNTS = {
 
 #: How many mismatches a failure message lists in full.
 SHOW = 5
-
-
-def _load_testblock() -> ModuleType:
-    """The storage-test ``TestBlock`` port, loaded from its file.
-
-    It lives with the package's ChainDB tests (one package, one subsystem);
-    this cross-package replay loads it by path rather than copying it.
-    """
-    name = "vibe_test_chaindb_testblock"
-    if name in sys.modules:
-        return sys.modules[name]
-    spec = importlib.util.spec_from_file_location(name, TESTBLOCK)
-    assert spec is not None and spec.loader is not None, TESTBLOCK
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-testblock = _load_testblock()
 
 
 # --------------------------------------------------------------------------

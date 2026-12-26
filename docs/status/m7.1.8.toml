@@ -1,0 +1,22 @@
+module = "m7.1.8"
+vnode = "VNODE-511"
+pr = 274
+state = "merged"
+closes = []
+summary = "Values and transaction outputs, and the S1 half of CDB-16 (the CBOR TxOut in a ledger state). Design D-I1: the wire TxOut is the pycardano fork's TransactionOutput behind the facade (vibe.cardano.core_types gains TxOut, Value, MultiAsset, TxBody, TxWits, TxAuxData and original_cbor); BabbageTxOut and ConwayTxOut are that type, and ledger/eras/conway/tx_out.py hands the next CBOR item to the fork at the decoder's version (decodeBabbageTxOut fromCborBothAddr), with SizedTxOut.size the item's length (decodeSized); there is no second TxOut decoder. ledger/core/tx_out.py gains tx_out_from_wire, mkTxOut of a decoded output (the AddrHash28 forms, the inline datum's BinaryData bytes, a native script's original bytes). The ledger state's DecShareCBOR TxOut now takes the CBOR alternative: Shelley's [CompactAddr, CompactForm Coin], and Babbage/Conway's decodeBabbageTxOut fromCborBackwardsBothAddr (lenient pointers, trailing address bytes dropped, the cropped bytes kept), in the UTxOState and in the V2 snapshot tables; Shelley's stashed AVVM addresses are a typed UTxO ShelleyEra with the derived Map codec. Evidence: 253 frozen 11.2.4 oracle verdicts (txbody and tx kinds, Conway at 9 and Babbage at 7: zero quantities in outputs and mint, empty asset maps, 32/33-byte asset names, repeated policies and assets, indefinite maps, legacy outputs with an inline-datum tag, 64/65-byte inline datums, malformed and era-gated reference scripts, non-canonical and out-of-range values, address and pointer forms, the 1488/1489-asset compact bound). vibe agrees on 244 rows; the other 9 (16 strict-xfail tests: the output alone and its container) are ones the pycardano fork fixes (indefinite-bytes asset names: fork PR #19, merged; the MultiAsset compact bound and Babbage PlutusV3 reference scripts: fork branch m7.1.8-multiasset-compact-bound), deleted by the VNODE-686 repin; with the fork fix all 253 agree. Every output of the Haskell-accepted txs decodes, keeps its bytes and converts: 471 outputs of 466 fork-vector txs, 1,103 of the 493 decodable apply_tx rows, 1,319 of the 418 preview-chunk txs; tx_out_from_wire rebuilds all 18 shapes of a Haskell LedgerDB's MemPack TxOut byte for byte. No Result_*UTxO* N2C golden is vendored at the pin. The wave I review added 12 oracle rows (265 in all) for a null under output keys 2 and 3 and for tag 24 over indefinite bytes, with 24 more strict xfails (40 in all), cleared by fork commit c277475 (fork PR #20) and fork PR #19. Failure offsets inside an output are the fork's (it reports the output's start), held off for the fork lane."
+
+[[evidence]]
+label = "TxOut and mint vs the 11.2.4 oracle (verdict per output and per container, version gates), fork-vector, apply_tx and preview-chunk outputs, tx_out_from_wire vs Haskell MemPack bytes"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py"
+
+[[evidence]]
+label = "frozen oracle table (253 rows) and its pinned image ID"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/golden/tx_out.oracle.jsonl"
+
+[[evidence]]
+label = "CBOR TxOut in a ledger state (Shelley and Conway, backwards address reading), Shelley stashed AVVM round trip; the CDB-16 strict xfail deleted"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_ledger_state_golden.py"
+
+[[evidence]]
+label = "the 16 strict xfails the fork repin deletes"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/divergences/serialization.toml"

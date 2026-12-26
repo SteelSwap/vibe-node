@@ -316,7 +316,7 @@ def test_language_not_available_before_its_protocol_version() -> None:
 @pytest.mark.devnet
 @pytest.mark.xfail(
     strict=True,
-    reason="m7.5.10: Plutus transactions on the devnet (script_data_hash of a "
+    reason="m7.5.10 (VNODE-571): Plutus transactions on the devnet (script_data_hash of a "
     "Haskell-accepted Plutus tx recomputed by vibe) run with phase-2 evaluation",
 )
 def test_devnet_script_data_hash_agrees_with_haskell() -> None:

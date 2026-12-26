@@ -53,9 +53,10 @@ from vibe.cardano.consensus.protocol.abstract import (
 if TYPE_CHECKING:
     from vibe.cardano.binary.decoding import Version
     from vibe.cardano.consensus.protocol.hotkey import HotKey
+    from vibe.cardano.core_types import KeyHash
     from vibe.cardano.crypto.kes import KesSecretKey
     from vibe.cardano.ledger.core.base_types import Nonce
-    from vibe.cardano.ledger.core.keys import KeyHash, VKey
+    from vibe.cardano.ledger.core.keys import VKey
     from vibe.cardano.protocol.praos.header import OCert
 
 __haskell_api__ = "Ouroboros.Consensus.Protocol.Praos.Common"
