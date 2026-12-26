@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
 """Record the N2C traffic of cardano-cli 11.7.0.0 against a live cardano-node 11.2.4.
 
-Module m7.8.17a (finding N2C-16): the evaluator drives a node with
-``cardano-cli``, so the N2C bytes cardano-cli sends, and the bytes the 11.2.4
-node answers, are frozen here as Haskell oracle data.
-``tests/conformance/test_n2c_cli_vectors.py`` replays them offline through
-vibe's codecs and library servers; ``vibe.tools.oracle.n2c_cli --diff`` runs
-the same commands against vibe and a Haskell node side by side.
+The evaluator drives a node with ``cardano-cli``, so the N2C bytes
+cardano-cli sends, and the bytes the 11.2.4 node answers, are frozen here as
+Haskell oracle data. One run records what two modules need:
+
+* m7.8.17a (finding N2C-16): every command of :data:`COMMANDS`.
+  ``tests/conformance/test_n2c_cli_vectors.py`` replays them offline through
+  vibe's codecs and library servers; ``vibe.tools.oracle.n2c_cli --diff`` runs
+  the same commands against vibe and a Haskell node side by side.
+* m7.8.1c (EVID-1): the eight handshake cases of :data:`CASES`, the Haskell
+  half of the cardano-cli handshake differential. The vibe half,
+  ``tests/conformance/network_oracle/capture_n2c_cli.py``, runs the same cases
+  with the same binary against vibe's N2C listener;
+  ``tests/conformance/test_n2c_cli_handshake_vectors.py`` compares the two.
+  Both halves take the case list and the connection row format
+  (:func:`handshake_connection`) from here, so they cannot drift apart.
 
 Runs inside the devnet-init image (the pinned 11.2.4 release binaries plus
 Debian's python3 3.13; standard library only, no 3.14-only syntax), through
@@ -34,6 +43,21 @@ cardano-testnet/src/Testnet/TestQueryCmds.hs), with the argv Haskell uses, plus
 ``ping`` in version-query mode and three ``transaction submit`` cases. The
 flags were checked against ``cardano-cli <cmd> --help`` in the image.
 
+The handshake cases run after the commands, on the same node, through a
+second :class:`RecordingProxy` listening on :data:`SOCKET` (``/ipc/node.socket``,
+the path the vibe half gives cardano-cli too, so ``WithHost``'s ``show host``
+is the same text, Ping.hs:1420-1432). What cardano-cli does there
+(vendor/ouroboros-network at the 11.2.4 pin,
+cardano-diffusion/ping/Cardano/Network/Ping.hs): an ``AF_UNIX`` address is
+``NodeToClient`` (:1158-1162); it proposes ``foldMapVersions`` over every
+``NodeToClientVersion`` (``[minBound .. maxBound]`` = ``[NodeToClientV_23]``)
+with ``NodeToClientVersionData {networkMagic = -m, query = mode == query}``
+(:1258-1270); a refusal is ``HandshakeException`` (:1276-1281); a
+``MsgQueryReply`` prints one ``LogNodeToClientVersionData`` per version
+(:1285-1298); after an accept N2C ``ping`` mode does nothing more
+(:1389-1392). ``query tip`` and ``transaction submit`` connect through
+cardano-api with the same handshake client.
+
 Output, in ``--out``:
 
 * ``n2c_cli.jsonl``: one row per command: ``id``, ``argv`` (paths replaced by
@@ -43,7 +67,12 @@ Output, in ``--out``:
 * ``n2c_cli.meta.json``: versions, the image IDs (from the wrapper), the
   network magic, the tip, ``chain.json`` and the handshake proposals seen;
 * ``n2c-cli/``: ``chain.json``, ``env/`` (genesis files and configuration, no
-  keys) and ``snapshot/<S>_db-analyser``.
+  keys) and ``snapshot/<S>_db-analyser``;
+* ``n2c_cli_haskell.json``: the handshake cases, one row per case: ``label``,
+  ``args``, ``exit_code``, ``timed_out``, ``stdout``, ``stderr``,
+  ``connections`` (:func:`handshake_connection`) and ``server_running``.
+
+Copy all four to ``tests/conformance/vectors/network/``.
 """
 
 from __future__ import annotations
@@ -82,10 +111,51 @@ SDU_HEADER = struct.Struct(">IHH")
 STDOUT_LIMIT = 1 << 20
 COMMAND_TIMEOUT = 180.0
 #: How long the proxy waits for both directions of a connection to end once
-#: cardano-cli has exited. A version query is closed by the node after
-#: ``handshake_QUERY_SHUTDOWN_DELAY`` (20 s, ouroboros-network
-#: framework/lib/Ouroboros/Network/Protocol/Handshake.hs:279-283).
+#: cardano-cli has exited. The 11.2.4 node closes a version-query connection at
+#: once (measured in ``n2c_cli.jsonl``, ``ping-query``; the gap entry in
+#: docs/specs/gaps/miniprotocols_n2c.md); the bound is for a server that holds
+#: it, as vibe's listener does for ``handshake_QUERY_SHUTDOWN_DELAY`` (20 s,
+#: ouroboros-network framework/lib/Ouroboros/Network/Protocol/Handshake.hs:279-283).
 DRAIN_TIMEOUT = 30.0
+
+#: The network magic of the capture chain (``apply_tx_corpus.MAGIC``) and of
+#: the vibe half's listener.
+MAGIC = 42
+#: The socket path cardano-cli is given in the handshake cases, on both halves.
+SOCKET = "/ipc/node.socket"
+#: The transaction file ``submit-wrong-magic`` reads, on both halves.
+TX_FILE = "/tx/tx.json"
+#: Where the vibe half mounts ``unix_tcp_relay.py`` in its container.
+RELAY = "/relay/unix_tcp_relay.py"
+#: The image both halves run cardano-cli from.
+IMAGE = "vibe-devnet-init:11.2.4"
+#: Seconds a handshake case's cardano-cli may run (coreutils ``timeout``, exit
+#: code 124). Only ``query-tip`` against a vibe listener with no ledger can hit
+#: it: the handshake is all that case compares.
+CLI_TIMEOUT_S = 20
+
+#: The handshake cases (m7.8.1c): label -> cardano-cli arguments. Magic 42 is
+#: the server's; 2 and 43 are not.
+CASES: dict[str, list[str]] = {
+    "ping-query": ["ping", "--mode", "query", "-m", str(MAGIC), "-j", "-q", SOCKET],
+    "ping-query-text": ["ping", "--mode", "query", "-m", str(MAGIC), "-q", SOCKET],
+    "ping-query-wrong-magic": ["ping", "--mode", "query", "-m", "2", "-j", SOCKET],
+    "ping-handshake": ["ping", "--mode", "ping", "-m", str(MAGIC), "-j", SOCKET],
+    "ping-handshake-wrong-magic": ["ping", "--mode", "ping", "-m", "2", "-j", SOCKET],
+    "query-tip-wrong-magic": ["query", "tip", "--socket-path", SOCKET, "--testnet-magic", "43"],
+    "submit-wrong-magic": [
+        "conway",
+        "transaction",
+        "submit",
+        "--socket-path",
+        SOCKET,
+        "--testnet-magic",
+        "43",
+        "--tx-file",
+        TX_FILE,
+    ],
+    "query-tip": ["query", "tip", "--socket-path", SOCKET, "--testnet-magic", str(MAGIC)],
+}
 
 
 # ---------------------------------------------------------------------------
@@ -271,6 +341,59 @@ class RecordingProxy:
         self._thread.join(5)
         with contextlib.suppress(FileNotFoundError):
             os.unlink(self.listen_path)
+
+
+def relay_connection(rec: dict) -> dict:
+    """A ``unix_tcp_relay.py`` record (both byte streams whole) as a :class:`Connection` record.
+
+    The vibe half records through that relay, since a host Unix socket does
+    not cross into a container on every Docker host; its streams are split
+    with the same :class:`SduParser`.
+    """
+    sdus: list[dict] = []
+    for direction, key in (("c2s", "up_hex"), ("s2c", "down_hex")):
+        parser = SduParser(direction, sdus.append)
+        parser.feed(bytes.fromhex(rec[key]))
+        parser.finish()
+    return {"sdus": sdus, "closed_by": rec["closed_by"], "error": rec["error"]}
+
+
+def handshake_connection(conn: dict) -> dict:
+    """A connection as a row of the handshake vectors (``n2c_cli_vibe.json``, ``n2c_cli_haskell.json``).
+
+    ``closed_by`` (the side whose stream ended first), ``error``, and the SDUs,
+    the client's then the server's, each with ``from`` (``"cli"`` or
+    ``"server"``), the mini-protocol ``num``, ``initiator_dir`` (mode bit 15
+    clear, Codec.hs:72-90) and ``payload_hex``; a cut-off tail is
+    ``partial_hex``. ``close_order`` and ``close_ms`` are kept where the
+    recorder has them.
+    """
+    sdus: list[dict] = []
+    for direction, who in (("c2s", "cli"), ("s2c", "server")):
+        for s in conn["sdus"]:
+            if s["dir"] != direction:
+                continue
+            if "raw_hex" in s:
+                sdus.append({"from": who, "partial_hex": s["raw_hex"]})
+            else:
+                sdus.append(
+                    {
+                        "from": who,
+                        "num": s["proto"],
+                        "initiator_dir": not s["mode"],
+                        "payload_hex": s["payload_hex"],
+                    }
+                )
+    row = {"closed_by": conn["closed_by"], "error": conn.get("error"), "sdus": sdus}
+    for key in ("close_order", "close_ms"):
+        if key in conn:
+            row[key] = conn[key]
+    return row
+
+
+def tx_envelope(tx_cbor: bytes) -> str:
+    """cardano-api's text envelope of a Conway tx, as ``vibe.tools.oracle.toolbox.text_envelope_tx``."""
+    return json.dumps({"type": "Tx ConwayEra", "description": "", "cborHex": tx_cbor.hex()})
 
 
 # ---------------------------------------------------------------------------
@@ -597,14 +720,40 @@ def fixture(out: Path, dest: Path) -> None:
     shutil.copytree(out / "snapshot", dest / "snapshot")
 
 
-def capture(out: Path) -> None:
+def run_case(label: str, args: list[str], proxy: RecordingProxy, node) -> dict:
+    """Run one handshake case (m7.8.1c) through ``proxy`` on :data:`SOCKET`."""
+    proxy.session = label
+    r = subprocess.run(
+        ["timeout", str(CLI_TIMEOUT_S), "cardano-cli", *args],
+        capture_output=True,
+        text=True,
+        timeout=CLI_TIMEOUT_S + 30,
+        check=False,
+    )
+    proxy.session = None
+    return {
+        "label": label,
+        "args": args,
+        "exit_code": r.returncode,
+        "timed_out": r.returncode == 124,
+        "stdout": r.stdout,
+        "stderr": r.stderr,
+        "connections": [handshake_connection(c) for c in proxy.take(label)],
+        "server_running": node.poll() is None,
+    }
+
+
+def capture(out: Path, tx_cbor: Path) -> None:
     import apply_tx_corpus as corpus
 
+    assert corpus.MAGIC == MAGIC, (corpus.MAGIC, MAGIC)
     work = out / "cli-work"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
     ctx = context(out, work)
+    Path(TX_FILE).write_text(tx_envelope(tx_cbor.read_bytes()))
     rows: list[dict] = []
+    cases: list[dict] = []
     with corpus.observer(out) as (node, _cli_env, tip, _log):
         upstream = _cli_env[-1]
         listen = str(work / "proxy.socket")
@@ -626,10 +775,32 @@ def capture(out: Path) -> None:
                     raise RuntimeError(f"the node exited during {spec.id}")
         finally:
             proxy.close()
+        # The handshake cases, after the commands: none of them changes the
+        # node's state (the submit is refused at the handshake).
+        proxy = RecordingProxy(SOCKET, upstream)
+        try:
+            for label, args in CASES.items():
+                cases.append(run_case(label, args, proxy, node))
+                print(json.dumps({k: cases[-1][k] for k in ("label", "exit_code")}), flush=True)
+        finally:
+            proxy.close()
     (out / "n2c_cli.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     images = {}
     with contextlib.suppress(FileNotFoundError):
         images = json.loads((out / "images.json").read_text())
+    haskell = {
+        "captured_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "half": "haskell",
+        "server": "cardano-node",
+        "node_version": _version("cardano-node", "--version"),
+        "cardano_cli_version": _version("cardano-cli", "--version"),
+        "image": images.get("image", IMAGE),
+        "image_id": images.get("image_id", ""),
+        "network_magic": MAGIC,
+        "script": "infra/ledger-oracle/scripts/n2c_cli_capture.py",
+        "cases": cases,
+    }
+    (out / "n2c_cli_haskell.json").write_text(json.dumps(haskell, indent=2) + "\n")
     meta = {
         "target": "cardano-node 11.2.4",
         "node_version": _version("cardano-node", "--version"),
@@ -654,10 +825,16 @@ def main() -> int:
 
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument(
+        "--tx-cbor",
+        type=Path,
+        required=True,
+        help="cardano-ledger's Conway golden tx.cbor, the tx submit-wrong-magic reads",
+    )
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     corpus.chain(args.out)
-    capture(args.out)
+    capture(args.out, args.tx_cbor)
     os.system(f"chmod -R a+rX {args.out}")  # noqa: S605 - readable for the copy back
     return 0
 

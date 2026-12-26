@@ -267,6 +267,26 @@ raises = ["Failed"]
 match = "held the version-query connection open"
 note = "after MsgQueryReply the 11.2.4 node ends the connection at once (ConnectionHandler.hs:474-479 writes HandshakeConnectionQuery, ConnectionManager/Core.hs:903-905 terminateInboundWithErrorOrQuery removes it; the capture's server close came within a few ms of the reply); vibe's listener waits handshake_QUERY_SHUTDOWN_DELAY (20 s) first"
 
+# The same held-off close, seen by m7.8.1c's cardano-cli handshake differential
+# (tests/conformance/test_n2c_cli_handshake_vectors.py). These skip until
+# n2c_cli_haskell.json is captured; then the node's end comes first and the
+# frozen vibe half's (n2c_cli_vibe.json) does not. The owner's fix re-captures
+# the vibe half and deletes these with the entry above.
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_handshake_vectors.py::test_cli_connection_ends_like_haskell[ping-query]"
+finding = "N2C-16"
+owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["AssertionError"]
+note = "cardano-cli ping --mode query -j: the 11.2.4 node ends the connection right after MsgQueryReply (closed_by server, as ping-query in n2c_cli.jsonl); vibe's listener holds it 20 s, so cardano-cli ends first (closed_by client in n2c_cli_vibe.json)"
+
+[[divergence]]
+test_id = "tests/conformance/test_n2c_cli_handshake_vectors.py::test_cli_connection_ends_like_haskell[ping-query-text]"
+finding = "N2C-16"
+owner_branch = "m7.8.1-n2c-handshake-v23"
+raises = ["AssertionError"]
+note = "cardano-cli ping --mode query (text output): the same version-query close as ping-query; vibe's listener holds the connection 20 s after MsgQueryReply, the 11.2.4 node closes it at once"
+
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[query-utxo-address/1]"
 finding = "N2C-16"
