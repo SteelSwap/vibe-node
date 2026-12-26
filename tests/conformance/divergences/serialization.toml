@@ -596,3 +596,390 @@ finding = "EVID-5"
 owner_branch = "m7.1.15-pre-conway-tx-decoders"
 raises = ["MissingCodecError"]
 note = "decodeFullAnnotator of a mainnet Alonzo block at eraProtVerHigh 6, then alonzoMinFeeTx of its first tx = 1006053 (Alonzo/Golden.hs:229-262): no pre-Conway block/tx decoder (DEFER-LOW); the min-fee half is m7.4.5's"
+
+# m7.0.9 tx differential, decode sink (VNODE-552): vibe's Conway Tx decoder against
+# Haskell's verdict on every mutation and corpus kind
+# (tests/conformance/differential/tx/). The owner is the decoder module that
+# flips the entry; decode_conway_tx (m7.1.11) is the first stub on every path.
+# The entries another decoder module owns (m7.1.10, m7.1.9, m7.1.8) also list
+# AssertionError: once m7.1.11 lands decode_conway_tx, they fail on the
+# comparison rather than the stub, as the mempool-forge entries already allow,
+# so m7.1.11's PR does not have to edit entries other modules own.
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-sig_63]"
+finding = "LTX-3"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation sig_63: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-sig_65]"
+finding = "LTX-3"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation sig_65: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-vkey_31]"
+finding = "LTX-3"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation vkey_31: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-vkey_33]"
+finding = "LTX-3"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation vkey_33: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-dup_key_body]"
+finding = "LTX-3"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation dup_key_body: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-dup_key_wits]"
+finding = "LTX-3"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation dup_key_wits: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-trailing_byte]"
+finding = "LTX-3"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation trailing_byte: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-empty_certs_tagged]"
+finding = "LTX-3"
+owner_branch = "m7.1.9-certs-governance"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation empty_certs_tagged: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-empty_certs_untagged]"
+finding = "LTX-3"
+owner_branch = "m7.1.9-certs-governance"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation empty_certs_untagged: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-empty_vkey_wits_tagged]"
+finding = "LTX-3"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation empty_vkey_wits_tagged: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-untagged_inputs]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation untagged_inputs: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-indef_tx]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation indef_tx: Haskell 12 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-indef_body]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation indef_body: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-indef_inputs]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation indef_inputs: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-indef_wits]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation indef_wits: Haskell 12 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-nonminimal_fee]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation nonminimal_fee: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-nonminimal_wits_key]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation nonminimal_wits_key: Haskell 12 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-nonminimal_wits_len]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation nonminimal_wits_len: Haskell 12 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-is_valid_int]"
+finding = "LTX-3"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation is_valid_int: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-is_valid_false]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation is_valid_false: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-tx_3_elements]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation tx_3_elements: Haskell 12 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-tx_5_elements]"
+finding = "LTX-3"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation tx_5_elements: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-pool_metadata_hash_31]"
+finding = "EVID-3"
+owner_branch = "m7.1.9-certs-governance"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation pool_metadata_hash_31: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-pool_metadata_hash_32]"
+finding = "EVID-3"
+owner_branch = "m7.1.9-certs-governance"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation pool_metadata_hash_32: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-fee_negative]"
+finding = "LTX-3"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation fee_negative: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-network_id_wrong]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation network_id_wrong: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-output_network_wrong]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.8-value-txout"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation output_network_wrong: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-dup_input]"
+finding = "LTX-3"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation dup_input: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-missing_input]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation missing_input: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-ttl_at_slot]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation ttl_at_slot: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-ttl_after_slot]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation ttl_after_slot: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-start_at_slot]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation start_at_slot: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-start_after_slot]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation start_after_slot: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-oversize_at_limit]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation oversize_at_limit: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-oversize_over_limit]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "mutation oversize_over_limit: Haskell 12 ledger_reject at txMeasurePhase1; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-redeemer_index_oob_map]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation redeemer_index_oob_map: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-redeemer_index_oob_list]"
+finding = "EVID-MISS-2"
+owner_branch = "m7.1.10-txwits-script-integrity"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation redeemer_index_oob_list: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_fanout]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus fanout transactions: Haskell 3 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_valid]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus valid transactions: Haskell 175 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_unknown_input]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus unknown_input transactions: Haskell 30 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_too_big]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus too_big transactions: Haskell 10 ledger_reject at txMeasurePhase1; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_output_too_small]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus output_too_small transactions: Haskell 20 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_wrong_network]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus wrong_network transactions: Haskell 15 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_missing_witness]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus missing_witness transactions: Haskell 25 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_valid_chained]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus valid_chained transactions: Haskell 40 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_bad_signature]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus bad_signature transactions: Haskell 30 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_double_spend]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus double_spend transactions: Haskell 25 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_fee_too_small]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus fee_too_small transactions: Haskell 25 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_expired]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus expired transactions: Haskell 20 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_not_yet_valid]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus not_yet_valid transactions: Haskell 20 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_short_signature]"
+finding = "LTX-3"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus short_signature transactions: Haskell 7 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_wrong_signer]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus wrong_signer transactions: Haskell 15 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_value_not_conserved]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus value_not_conserved transactions: Haskell 25 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_resubmit]"
+finding = "SER-10"
+owner_branch = "m7.1.11-conway-tx"
+raises = ["NotImplementedError"]
+note = "the m7.0.10 corpus resubmit transactions: Haskell 15 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"

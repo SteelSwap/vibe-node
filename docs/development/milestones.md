@@ -358,7 +358,7 @@ doc line that records it, and what it waits for. Each lane keeps its own subsect
 | A `Complete` reward update produced by Haskell's own pulser, and the memory of a decoded pulser balance | M7.4.15b, S4b | VNODE-692 | ledger record (M7.4.15a) | M7.4.15b |
 | Stale references to the deleted ppm-tolerance NES test; the "Forward references (not on main yet)" list in `ledger_state.py`'s docstring | done in this S4 wave (M7.4.20/M7.4.10 integration) | none, housekeeping by decision | ledger record, wave F decisions | Done |
 | CERTS/CERT dispatch and GOVCERT (DELEG and POOL run under a test-only stand-in) | M7.4.11, S4 | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.4.11 |
-| LEDGER/MEMPOOL failure nesting; `ShelleyProtocolParams` and the legacy validators | M7.4.21, S4 (Elder, 2026-12-25) | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.4.21 |
+| LEDGER/MEMPOOL failure nesting (DELEG/POOL's, and GOV's `ConwayGovFailure` wrap with `GovEnv` on the post-CERTS state, Ledger.hs:405-428); `ShelleyProtocolParams` and the legacy validators, with the flat-file fee, UTXO and timelock helpers and their tests (`shelley.py`, `allegra_mary.py`, `alonzo.py`, `babbage.py`), which M7.4.5, M7.4.6 and M7.4.7 replace | M7.4.21, S4 (Elder, 2026-12-25) | VNODE-513 (comment); M7.4.21's card | ledger record (M7.4.10, Deferred); `gov_standin` docstring | M7.4.21 |
 | The certificate decoder (the vectors hand-encode certificates), including the decode-stage rejection of two byte-identical certificates | M7.1.9, S1 | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.1.9 |
 | The live certificate path (`ledger/delegation.py`, lenient) and the rest of `shelley_delegation.py` | M7.4.26, S4 | VNODE-513 (comment) | ledger record (M7.4.10, "Not wired") | M7.4.26 |
 | Untranscribed Imp cases: Conway DelegSpec "unregistered and reregistered DRep" (M7.4.11, M7.4.17), "Delegate vote and unregister after hardfork" (M7.4.17, M7.4.23, M7.4.15), "Transition creates the delegations" (M7.4.18); Shelley PoolSpec "owner w/o a vkey witness" (M7.4.8); "Two Pools" and Babbage PoolSpec (M7.4.15) | as named, S4 | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | Each owner module |
@@ -366,6 +366,52 @@ doc line that records it, and what it waits for. Each lane keeps its own subsect
 | EPOCH-M1's CERTS half (`Certs.hs:219-225`) | M7.4.11, S4 (split, Elder 2026-12-25) | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.4.11 |
 | EPOCH-M1's live verdict | M7.4.26, S4 (split, Elder 2026-12-25) | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.4.26 |
 | Freezing the PV 9 (bootstrap) DELEG/POOL vectors | done in this S4 wave (Elder, 2026-12-25) | VNODE-513 (comment) | ledger record (M7.4.10, Verification) | Done |
+| Live-node verdicts for the tx differential (`cardano-cli` submit for decodable bytes, `n2c_submit.py` for the rest) and the node1 = node2 and oracle = node controls on 10k transactions | M7.0.9, S0a | VNODE-552 | this table; [testing](../reference/testing.md), "Tx differential (m7.0.9)" | A devnet-run slot and a scaled `apply_tx_corpus.py` |
+| Re-signed ledger mutations (fee, value, certificates, including a signed short pool-metadata hash so EVID-3 gets a full ledger verdict) and the 10k-transaction scale-up | M7.0.9, S0a (shares `apply_tx_corpus.py` with M7.0.10) | VNODE-552 | this table | A devnet run under the lock |
+| PV 11 and script-transaction corpus for the C2 gate | M7.0.9 with S0b's profiles | VNODE-552 (VNODE-184 question) | this table | A PV 11 snapshot or profile; Elder's answer on script-tx sourcing |
+| `MempoolImplSink`'s stand-in fail-closed instances, swapped for M7.8.7c's node adapter | M7.8.7c, S8b | VNODE-551 | `txdiff._fail_closed_instances` docstring | #268 / M7.8.7c merges |
+| The tx differential compares `ApplyTxErr` by failure class, not bytes | M7.4.21, S4a | none | `txdiff` module docstring | `ApplyTxError.to_cbor` lands |
+| Haskell's `elapsed_ns` for `apply_tx` (timing reference, optional) | ledger-oracle image, S0a | none | this table | The next oracle image |
+| `txdiff.devnet_globals` copies `test_ledger_apply_tx_vectors._devnet_globals` | M7.0.9, S0a | none | this table | Any time (style only) |
+| Rework plan C2 says the short-signature mutations give identical "ApplyTxErr bytes"; the undecodable ones have none | S0 lane owner | none | this table | Wording only |
+| ChainDB session ops on the ledger oracle (`chaindb_open`/`add_block`/`tip`/`close` over ChainDB.Impl; `ioHasFS`, or fs-sim if it is in the freeze set): chain-level verdicts for same-hash body swaps, forks and orphans | M7.0.11 part b, S0a | VNODE-712 | `blockdiff.py` docstring; [testing](../reference/testing.md), "Block differential (m7.0.11a)" | Part b starts; its fs-sim choice is checked against `cabal.project.freeze` |
+| Devnet-captured forks, and an ImmutableDB with transactions (non-empty bodies swapped within one chain) | M7.0.11 part b, S0a | VNODE-712 | this table | A devnet-run slot for a fork capture |
+| Re-signed header mutations (body size and hash, opcert counter, blockNo + 1000, VRF) | M7.0.11 part b, S0a | VNODE-712 | this table | A signing path (seeded gen-header, or test keys kept with the chain) |
+| db-analyser validate-all-blocks cross-check of the block chain | M7.0.11 part b, S0a | none | this table | M7.2.7 merges |
+| Mithril A→B block replay | M7.0.11 part b, S0a | none | this table | Part b |
+| A future-slot block case (ChainSync's InFutureCheck, not `apply_block`) | M7.7.13, S7 | none | this table | M7.7.13 |
+| `LibraryExtLedgerSink` with real tables (the snapshot's tables, then the block's key sets) | M7.3.13 / M7.6.3b | none | `blockdiff.py` adapter; `conformance.toml` notes | `protocol_info_cardano` (M7.3.16), then the HFC `ExtLedgerState` apply |
+| `compare_verdicts` goes from depth 2 to the era error constructors | M7.4.22 / M7.4.25, S4 | none | `blockdiff.py` docstring | vibe ports the BBODY/LEDGERS errors |
+| H2: the praos nonce cache is empty after a power cut, and the nonce is unknown after a post-restart rollback | M7.6.9, S6 | VNODE-710 | [power-loss results](https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/results/m7.0.14/README.md), caveat 1 | M7.6.9 retires the cache, or C2 starts |
+| H3: vibe keeps running after a storage `FsError` (Haskell's ChainDB stops the node with exit 1) | runtime (M7.8.x supervisor / M7.2.8 exit mapping) | VNODE-711 | power-loss results, caveat 2 | A runtime module picks it up |
+| Re-run the 50 vibe power-loss cycles on the Haskell-format stores | M7.0.14, S0b | VNODE-482 | power-loss results, caveat 3 | #230 (M7.2.7) and M7.3.8 merge |
+| The power-loss devnet evidence predates a12bd210's fault-arming change | M7.0.14, S0b | VNODE-482 | this table | The next VNODE-482 run confirms it |
+| A devnet snapshot policy so `ledger-snapshot` cuts can fire | S0b tooling | VNODE-482 (comment) | power-loss results | Wanted |
+| vibe's nonce digest after recovery against Haskell's `query protocol-state` | S0b / S6 | VNODE-482 (comment) | this table | vibe can be queried for it |
+| Nightly 50-cycle runs, an on-demand 1,000-cycle run, and a `tests/integration/devnet/test_power_loss.py` wrapper | M7.0.14, S0b | VNODE-482 | this table | A scheduler exists |
+| `host-run.sh` does not tag or count the chaos images | S0 devnet-run | none | this table | Low priority |
+| The `ProposalProcedure`/`VotingProcedures` decoders (strict xfail `test_gov_procedures_decode_from_the_transaction`) | M7.1.9, S1 | M7.1.9's card | `test_gov_matches_haskell.py`; `gov_vectors` docstring | The decoders land |
+| `decodeProtVer`'s bound (major above 12 in Conway) at decode (strict xfail on `11-a20-hf-after-g6-two-majors`) | M7.1.9, S1 | M7.1.9's card | [ledger gaps](../specs/gaps/ledger.md), "a hard-fork proposal two majors ahead"; `_DECODE_XFAIL` | The decoder raises `DecoderError` |
+| MEMPOOL's pre-PV 11 unelected-committee `ConwayMempoolFailure` (mempool only; block validation must not run it) | M7.4.21, S4a (live mempool M7.8.9) | M7.4.21's card | ledger gaps, "before PV 11, votes by unelected committee members"; `gov_standin` | The real MEMPOOL ports Mempool.hs:115-143 |
+| GovSpec's EPOCH/RATIFY/ENACT parts, not transcribed | M7.4.17, S4b | M7.4.17's card | `test_gov_spec_imp` docstring | RATIFY/ENACT are ported |
+| `gov_vectors.account_address_codec()` lends account-address bytes (a scoped patch of the `serialise_account_address` stub) | M7.1.4b, S1 (#265) | none | `gov_vectors` docstring | #265 merges; the patch then does nothing |
+| A frozen gov vector for a vote in the action's last epoch (an action with `expiresAfter` equal to the snapshot epoch; today a GovSpec.hs:798-810 transcription) | M7.4.12, S4b | VNODE-521 | this table | Optional; the next `gov_vectors` freeze |
+| Fold `eras/conway/tx_fee.py` into `eras/conway/tx.py`; `ConwayTx.size()` calls `size_alonzo_tx` | M7.4.5, S4a | VNODE-457 | `tx_fee.py` docstring | M7.1.11 merges |
+| `get_min_fee_tx` over a typed transaction (`sizeTxF`, `getTotalExUnits`) | M7.4.5, S4a | VNODE-457 | [ledger record](subsystems/ledger.md), "Fees and minimum UTxO" | M7.1.11 and M7.1.10 merge |
+| `getMinCoinTxOut` (re-serialised at the parameters' PV) | M7.4.5, S4a | VNODE-457 | `eras/babbage/tx_out.py` docstring | M7.1.8's `BabbageTxOut` encoder |
+| The `CompactTxOut` reference-script accessor (MemPack tag 5, original script size) | M7.4.4, S4b | VNODE-457 | `eras/conway/utxo.py` docstring | S4b adds it |
+| New apply_tx oracle cases: reference-script tiers, multi-asset, inline-datum and reference-script outputs, redeemer and collateral variants, reference-input overlap at PV 10 against PV 11, native-script-locked spends | M7.4.5/M7.4.6/M7.4.7, S4a | VNODE-713 (with VNODE-457/463/469) | ledger record, "Conway UTXO" | An edited-NES devnet snapshot, as #267 did |
+| An apply_tx row with collateral exactly at `collateralPercentage` (today a hand case on Alonzo/Rules/Utxo.hs:356) | M7.4.6, S4a | VNODE-463 | this table | With the new apply_tx oracle cases |
+| Optional oracle ops `min_fee`, `min_coin_txout`, `scripts_needed`, `eval_timelock` (cardano-ledger-api, already in the 11.2.4 set) | S0a (ledger oracle) | VNODE-713 | this table | When wanted; the apply_tx route gives the same numbers |
+| Voting and withdrawing scripts needed (`Ord` of `Voter` and `AccountAddress`); swap `_cred_script_hash` | M7.4.7, S4a | VNODE-469 | `eras/conway/utxo.py` docstring | #265 merges |
+| Spending and minting scripts needed; scripts provided | M7.4.7, S4a | VNODE-469 | `eras/conway/utxo.py` docstring | #265, M7.1.8 and M7.1.11 merge |
+| `validate_timelock` on real witnesses (`WitVKey.key_hash`) | M7.1.4, S1 (#265) | none | `eras/allegra/tx.py` | #265 merges |
+| The CBOR of the 9 `TxOut`/`Value`/`Addr`/`AccountAddress` UTXO failures; swap `_enc_tx_in` for #265's encoder | M7.4.6, S4a | VNODE-463 | `rules/utxo.py` docstring | M7.1.8 and #265 merge |
+| Value conservation (consumed and produced, with deposits, refunds, donation, withdrawals) | M7.4.6, S4a | VNODE-463 | ledger record, "Conway UTXO" | M7.1.8 and M7.4.11 merge |
+| Output min, too-big and bootstrap-attribute checks; `WrongNetwork`, `WrongNetworkWithdrawal` | M7.4.6, S4a | VNODE-463 | ledger record, "Conway UTXO" | M7.1.8 and #265 merge |
+| `OutsideForecast` | M7.4.6, S4a | VNODE-463 | ledger record, "Conway UTXO" | M7.3.0b's `EpochInfo` |
+| `validateTotalCollateral` parts 3-4 (`ScriptsNotPaid`, `CollateralContainsNonADA`) and the `feesOK` composition | M7.4.6, S4a | VNODE-463 | ledger record, "Conway UTXO" | #265, M7.1.8 and M7.1.10 merge |
+| `conwayUtxoTransition` (UTXOS, `updateUTxOState`, treasury donation) | M7.4.6, S4a | VNODE-463 | ledger record, "Conway UTXO" | M7.1.11's `StAnnTx` and M7.4.9a (S5) |
 
 #### S2/S6/S7/S8
 
