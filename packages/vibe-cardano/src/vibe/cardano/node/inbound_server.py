@@ -10,6 +10,8 @@ Haskell references:
     - Ouroboros.Network.Snocket.localSnocket -- Unix socket connections
     - Ouroboros.Network.ConnectionHandler.makeConnectionHandler -- the
       per-connection handshake, then the mux (N2C: :func:`run_n2c_server`)
+    - Ouroboros.Consensus.Network.NodeToClient.{mkHandlers,defaultCodecs,mkApps,responder}
+      -- the node-to-client application of an agreed version (:func:`_n2c_responders`)
 """
 
 from __future__ import annotations
@@ -20,8 +22,8 @@ import logging
 from typing import Any
 
 from vibe.cardano.network.chainsync import CHAIN_SYNC_N2C_ID
-from vibe.cardano.network.local_statequery import LOCAL_STATE_QUERY_PROTOCOL_ID
 from vibe.cardano.network.local_txsubmission import LOCAL_TX_SUBMISSION_ID
+from vibe.cardano.network.node_to_client.local_state_query.server import LOCAL_STATE_QUERY_ID
 from vibe.cardano.network.node_to_client.local_tx_monitor.server import LOCAL_TX_MONITOR_ID
 from vibe.cardano.network.node_to_node import (
     DEFAULT_MINI_PROTOCOL_PARAMETERS,
@@ -63,7 +65,7 @@ logger = logging.getLogger(__name__)
 N2C_PROTOCOL_IDS: list[int] = [
     CHAIN_SYNC_N2C_ID,  # 5
     LOCAL_TX_SUBMISSION_ID,  # 6
-    LOCAL_STATE_QUERY_PROTOCOL_ID,  # 7
+    LOCAL_STATE_QUERY_ID,  # 7
     LOCAL_TX_MONITOR_ID,  # 9
 ]
 
@@ -367,11 +369,45 @@ async def _n2c_responder(run_once: Any, name: str) -> None:
         await asyncio.sleep(0)
 
 
+class LocalStateQueryUnavailable(RuntimeError):
+    """A LocalStateQuery message reached a listener that has no ``TopLevelConfig`` or ChainDB.
+
+    Interim (vibe-only, listed in the C2 cutover manifest): Haskell always runs
+    ``aStateQueryServer`` over ``getChainDB`` (NodeToClient.hs:467-479). The
+    node passes ``pInfoConfig`` and the ChainDB at the ChainDB cutover.
+    """
+
+
+async def _local_state_query_unavailable(channel: MiniProtocolChannel) -> None:
+    """Protocol 7 when the listener has no ``TopLevelConfig`` or ChainDB: fail closed.
+
+    Waits for the client's first LocalStateQuery bytes and then raises
+    :class:`LocalStateQueryUnavailable`, which fails the mux and closes the
+    connection with no reply (network-mux Mux.hs:614-621). Nothing happens
+    before a message arrives, so the rest of the connection is untouched until
+    the client uses protocol 7; the end of input is a clean return. A
+    responder is always registered: a protocol-7 message with no reader would
+    leave the client waiting forever.
+
+    No Haskell counterpart (gap entry "LocalStateQuery fails closed"); the
+    ChainDB cutover (M7.6.9) deletes it.
+    """
+    data = await channel.recv()
+    if data is None:
+        return
+    raise LocalStateQueryUnavailable(
+        "LocalStateQuery needs the node's TopLevelConfig and ChainDB: the ChainDB "
+        "cutover (M7.6.9) and protocol_info_cardano (m7.3.16)"
+    )
+
+
 def _n2c_responders(
     channels: dict[int, MiniProtocolChannel],
     chain_db: Any,
-    ledger_db: Any,
     mempool: Any,
+    top_level_config: Any = None,
+    version: Any = None,
+    block_version: Any = None,
 ) -> list[tuple[str, Any]]:
     """The N2C responders of one connection, as ``(name, run_once)``.
 
@@ -379,12 +415,16 @@ def _n2c_responders(
     called again each time a run returns (:func:`_n2c_responder`).
 
     The four node-to-client mini-protocols (``nodeToClientProtocols``,
-    cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:147-189).
-    Local tx-monitor is the M7 port (m7.8.11a); the other server bodies are
-    still the pre-M7 ones, whose ports are m7.8.10, m7.8.12 and m7.8.14.
+    cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:147-189), as
+    ``responder version versionData Apps{..}`` registers them
+    (ouroboros-consensus-diffusion Ouroboros/Consensus/Network/NodeToClient.hs:499-520).
+    ``version`` and ``block_version`` are the agreed ``NodeToClientVersion``
+    and its ``BlockNodeToClientVersion`` (Node.hs:795-802); they pick the codecs.
+    Local state-query (m7.8.12c) and local tx-monitor (m7.8.11a) are the M7
+    ports; chain-sync and tx-submission are still the pre-M7 bodies, whose
+    ports are m7.8.14 and m7.8.10.
     """
     from vibe.cardano.network.local_chainsync_protocol import create_local_chainsync_server
-    from vibe.cardano.network.local_statequery_protocol import run_local_state_query_server
     from vibe.cardano.network.local_txsubmission_protocol import run_local_tx_submission_server
     from vibe.cardano.network.node_to_client.local_tx_monitor import server as ltm_server
 
@@ -424,18 +464,45 @@ def _n2c_responders(
 
     responders.append(("n2c-local-txsubmission", _local_tx_submission))
 
-    # Local state-query server (protocol 7).
-    if ledger_db is not None:
-        responders.append(
-            (
-                "n2c-local-statequery",
-                lambda: run_local_state_query_server(
-                    channels[LOCAL_STATE_QUERY_PROTOCOL_ID], ledgerdb=ledger_db
-                ),
-            )
+    # Local state-query server (protocol 7): aStateQueryServer, ``withRegistry
+    # $ \rr -> Stateful.runPeer cStateQueryCodec channel StateIdle
+    # (localStateQueryServerPeer (hStateQueryServer rr))`` with
+    # ``hStateQueryServer rr = localStateQueryServer (ExtLedgerCfg cfg) $
+    # \target -> ChainDB.allocInRegistryReadOnlyForkerAtPoint getChainDB target rr``
+    # (NodeToClient.hs:142-144, 215-223, 467-479). Each run (the responder is
+    # restarted after MsgDone) has its own registry, which closes a forker still
+    # acquired when the run ends. Without the node's TopLevelConfig and ChainDB
+    # (the running node until M7.6.9 and m7.3.16) protocol 7 fails closed.
+    lsq_channel = channels[LOCAL_STATE_QUERY_ID]
+    if top_level_config is not None and chain_db is not None:
+        from vibe.cardano.consensus.ledger.extended import ExtLedgerCfg
+        from vibe.cardano.consensus.miniprotocol.local_state_query.codec import (
+            default_codec_local_state_query,
         )
+        from vibe.cardano.consensus.miniprotocol.local_state_query.server import (
+            chain_db_get_view,
+            local_state_query_server,
+        )
+        from vibe.cardano.network.node_to_client.local_state_query.server import (
+            run_local_state_query_server_peer,
+        )
+
+        lsq_codec = default_codec_local_state_query(block_version, version)
+        ext_cfg = ExtLedgerCfg(top_level_config)
+
+        async def _local_state_query() -> None:
+            with with_registry() as rr:
+                server = local_state_query_server(ext_cfg, chain_db_get_view(chain_db, rr), rr)
+                await run_local_state_query_server_peer(server, lsq_codec, lsq_channel)
+
+        responders.append(("n2c-local-statequery", _local_state_query))
     else:
-        logger.warning("N2C local state-query: skipped (no LedgerDB available)")
+        logger.warning(
+            "N2C local state-query: fails closed (no TopLevelConfig and ChainDB until M7.6.9)"
+        )
+        responders.append(
+            ("n2c-local-statequery", lambda: _local_state_query_unavailable(lsq_channel))
+        )
 
     # Local tx-monitor server (protocol 9): aTxMonitorServer, ``runPeer
     # cTxMonitorCodec channel (localTxMonitorServerPeer (localTxMonitorServer
@@ -444,7 +511,7 @@ def _n2c_responders(
     # Each run has its own registry for the threads a waiting acquire runs
     # in; it closes when the run ends. In production the node always passes a
     # mempool (run.py); without one (tests of the listener alone) the
-    # responder is skipped, as chain-sync and state-query are without theirs.
+    # responder is skipped, as chain-sync is without its ChainDB.
     if mempool is not None:
         from vibe.cardano.consensus.hardfork.cardano.node_to_client_versions import (
             CARDANO_NODE_TO_CLIENT_VERSION_19,
@@ -472,7 +539,14 @@ def _n2c_responders(
     return responders
 
 
-async def _run_n2c_mux(bearer: Bearer, chain_db: Any, ledger_db: Any, mempool: Any) -> None:
+async def _run_n2c_mux(
+    bearer: Bearer,
+    chain_db: Any,
+    mempool: Any,
+    top_level_config: Any = None,
+    version: Any = None,
+    block_version: Any = None,
+) -> None:
     """Run the mux of an agreed N2C connection until it ends or fails.
 
     Haskell: ``Mx.run mux bearer`` (ConnectionHandler.hs:470-474) with the
@@ -489,7 +563,9 @@ async def _run_n2c_mux(bearer: Bearer, chain_db: Any, ledger_db: Any, mempool: A
             mux_task = tg.create_task(mux.run(), name="n2c-mux")
             protocols = [
                 tg.create_task(_n2c_responder(run_once, name), name=name)
-                for name, run_once in _n2c_responders(channels, chain_db, ledger_db, mempool)
+                for name, run_once in _n2c_responders(
+                    channels, chain_db, mempool, top_level_config, version, block_version
+                )
             ]
             await asyncio.wait([mux_task])
             # The client closed the connection: nothing is left to serve.
@@ -503,9 +579,10 @@ async def run_n2c_server(
     socket_path: str,
     network_magic: int,
     chain_db: Any,
-    ledger_db: Any,
     mempool: Any,
     shutdown_event: asyncio.Event,
+    *,
+    top_level_config: Any = None,
 ) -> None:
     """Run the Unix socket listener for N2C local client connections.
 
@@ -532,16 +609,28 @@ async def run_n2c_server(
          fails the mux and closes the socket (network-mux Mux.hs:614-621),
          and one that returns is restarted (InboundGovernor.hs:458-470).
 
+    The agreed ``NodeToClientVersion`` and its block version are the
+    handshake's application (``NTC.responder version versionData $ ntcApps
+    blockVersion version``, Node.hs:795-802): they pick each mini-protocol's
+    codec (``NTC.defaultCodecs codecConfig blockVersion networkVersion``,
+    Node.hs:713-717).
+
     Every connection is one task tracked here; on shutdown the listener
     stops accepting and cancels them.
 
     Args:
         socket_path: Path to the Unix domain socket.
         network_magic: Network magic for handshake negotiation.
-        chain_db: The ChainDB instance (for local chain-sync).
-        ledger_db: The LedgerDB instance (for local state-query).
+        chain_db: The ChainDB (``getChainDB``): local chain-sync, and the
+            read-only forkers local state-query acquires.
         mempool: The mempool (for local tx-submission and tx-monitor).
         shutdown_event: Set when the node is shutting down.
+        top_level_config: The node's ``TopLevelConfig`` (``pInfoConfig``,
+            ``NodeKernelArgs{cfg}``, NodeToClient.hs:132-148), which local
+            state-query answers with. Local state-query runs only with it and
+            an M7 ChainDB; without them protocol 7 fails closed
+            (:func:`_local_state_query_unavailable`). The node passes both at
+            the ChainDB cutover (M7.6.9).
     """
     from vibe.cardano.network.handshake import server as hs_server
     from vibe.cardano.network.handshake.api import (
@@ -554,14 +643,17 @@ async def run_n2c_server(
         local_responder_versions,
     )
 
-    def block_version_name(_version: Any, block: Any, _data: Any) -> str:
-        # The application of an agreed version, here only its block version
-        # for the log (``ntcApps blockVersion``, Ouroboros/Consensus/Node.hs:795-802).
+    def agreed_application(version: Any, block: Any, _data: Any) -> tuple[Any, Any]:
+        # The application of an agreed version: the network version and its
+        # block version (``ntcApps blockVersion version``, Node.hs:795-802).
+        return version, block
+
+    def block_version_name(block: Any) -> str:
         if block == CARDANO_NODE_TO_CLIENT_VERSION_19:
             return "CardanoNodeToClientVersion19"
         return repr(block)
 
-    versions = local_responder_versions(network_magic, block_version_name)
+    versions = local_responder_versions(network_magic, agreed_application)
     connections: set[asyncio.Task[Any]] = set()
 
     def answer(data: bytes) -> hs_server.HandshakeServerRun:
@@ -583,11 +675,12 @@ async def run_n2c_server(
             run = await hs_server.run_handshake_server_on_bearer(bearer, answer)
             outcome = run.outcome
             if isinstance(outcome, HandshakeNegotiationResult):
+                version, block_version = outcome.application
                 logger.info(
                     "N2C handshake accepted (%s, v%d, %s, query=%s)",
                     outcome.version_number.name,
                     int(outcome.version_number),
-                    outcome.application,
+                    block_version_name(block_version),
                     outcome.version_data.query,
                     extra={
                         "event": "n2c.handshake",
@@ -595,7 +688,9 @@ async def run_n2c_server(
                         "query": outcome.version_data.query,
                     },
                 )
-                await _run_n2c_mux(bearer, chain_db, ledger_db, mempool)
+                await _run_n2c_mux(
+                    bearer, chain_db, mempool, top_level_config, version, block_version
+                )
             elif isinstance(outcome, HandshakeQueryResult):
                 logger.info(
                     "N2C handshake version query answered",

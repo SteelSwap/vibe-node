@@ -1278,7 +1278,11 @@ def _run_serve_thread(
             )
         )
 
-        # N2C Unix socket server (if configured)
+        # N2C Unix socket server (if configured). No top_level_config yet: the
+        # legacy ChainDB has no read-only forker, so local state-query fails
+        # closed. The ChainDB cutover (M7.6.9) passes pInfoConfig and the M7
+        # ChainDB here (mkNodeToClientApps nodeKernelArgs nodeKernel,
+        # Ouroboros/Consensus/Node.hs:713-717).
         if config.socket_path is not None:
             tasks.append(
                 asyncio.create_task(
@@ -1286,7 +1290,6 @@ def _run_serve_thread(
                         config.socket_path,
                         config.network_magic,
                         chain_db,
-                        getattr(chain_db, "ledger_db", None),
                         mempool,
                         async_shutdown,
                     ),

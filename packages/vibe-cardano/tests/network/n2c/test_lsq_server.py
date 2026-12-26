@@ -24,9 +24,13 @@ Hypothesis runs derandomized (deterministic for a seed, as Antithesis needs).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
 import random
-from collections.abc import Collection, Mapping
+import shutil
+import tempfile
+from collections.abc import AsyncIterator, Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -644,14 +648,14 @@ def _session_rows() -> list[dict]:
     return [r for r in rows if r["session"] == "local-state-query"]
 
 
-def test_live_session_replays_byte_for_byte() -> None:
-    """Rows 0-10 sent to vibe's server give the 11.2.4 node's replies, byte for byte.
+def _live_fixture() -> tuple[list[dict], Any, FakeChainDB, ExtLedgerCfg]:
+    """The frozen session's rows, a LedgerDB at its tip, a ChainDB over it and the ``ExtLedgerCfg``.
 
-    The fixture's volatile tip is the capture's tip (``n2c_sessions.meta.json``:
-    slot 1326, block 70, hash ``bc4ac93e…``) with the devnet's ``k = 5``, so
-    the LedgerDB's anchor is five blocks back. Its Byron block config holds
-    the capture devnet's start, which every Shelley era's config contradicts:
-    the Cardano block answers ``GetSystemStart`` with the first era's value
+    The volatile tip is the capture's tip (``n2c_sessions.meta.json``: slot
+    1326, block 70, hash ``bc4ac93e…``) with the devnet's ``k = 5``, so the
+    LedgerDB's anchor is five blocks back. Its Byron block config holds the
+    capture devnet's start, which every Shelley era's config contradicts: the
+    Cardano block answers ``GetSystemStart`` with the first era's value
     (``getSameConfigValue``, Node.hs:43-56, no check in a release build).
     """
     rows = _session_rows()
@@ -682,6 +686,15 @@ def test_live_session_replays_byte_for_byte() -> None:
         *(ShelleyBlockConfig(None, wrong, 42) for _ in range(6)),
     )
     cfg = ExtLedgerCfg(TopLevelConfig(None, None, block_cfgs, None, None, {}))
+    return rows, db, cdb, cfg
+
+
+def test_live_session_replays_byte_for_byte() -> None:
+    """Rows 0-10 sent to vibe's server give the 11.2.4 node's replies, byte for byte.
+
+    The fixture is :func:`_live_fixture`.
+    """
+    rows, db, cdb, cfg = _live_fixture()
     before = db.handle_balance()
 
     async def run() -> None:
@@ -705,3 +718,189 @@ def test_live_session_replays_byte_for_byte() -> None:
     by_step = {r["step"]: r for r in rows}
     assert by_step[8]["received_hex"] == "820201"  # bogus point: PointNotOnChain
     assert by_step[9]["received_hex"] == "820200"  # Origin: PointTooOld
+
+
+def test_default_codec_round_trips_the_live_session() -> None:
+    """``default_codec_local_state_query`` reads and rewrites every message of rows 0-10.
+
+    ``cStateQueryCodec`` (NodeToClient.hs:215-223) at ``CardanoNodeToClientVersion19``
+    and ``NodeToClientV_23``: each client message decodes in its state and
+    re-encodes to the bytes the client sent, and each of the 11.2.4 node's
+    replies decodes in the state the query left and re-encodes to the node's bytes.
+    """
+    from vibe.cardano.consensus.miniprotocol.local_state_query.codec import (
+        default_codec_local_state_query,
+    )
+
+    codec = default_codec_local_state_query(V19)
+    state: tuple[Any, Any] = (lsq.StIdle, lsq.STATE_IDLE)
+    checked = 0
+    for row in _session_rows():
+        sent = bytes.fromhex(row["sent_hex"])
+        msg, rest = codec.decode(*state, sent)
+        assert rest == b""
+        assert codec.encode(state[1], msg) == sent, row
+        checked += 1
+        match msg:
+            case lsq.MsgAcquire() | lsq.MsgReAcquire():
+                state = (lsq.StAcquiring, lsq.STATE_ACQUIRING)
+            case lsq.MsgQuery(query=query):
+                state = (lsq.StQuerying, lsq.StateQuerying(query))
+            case lsq.MsgRelease():
+                state = (lsq.StIdle, lsq.STATE_IDLE)
+                continue
+            case lsq.MsgDone():
+                break
+        received = bytes.fromhex(row["received_hex"])
+        got, rest = codec.decode(*state, received)
+        assert rest == b""
+        assert codec.encode(state[1], got) == received, row
+        checked += 1
+        idle = isinstance(got, lsq.MsgFailure)
+        state = (lsq.StIdle, lsq.STATE_IDLE) if idle else (lsq.StAcquired, lsq.STATE_ACQUIRED)
+    assert checked == 11 + 8  # every row sent, and the eight replies
+
+
+# ---------------------------------------------------------------------------
+# 4. The server on the running N2C listener (m7.8.12c)
+# ---------------------------------------------------------------------------
+
+LOCAL_STATE_QUERY = 7
+_RESPONDER = 0x8000
+
+
+@contextlib.asynccontextmanager
+async def _listener(chain_db: Any, cfg: ExtLedgerCfg) -> AsyncIterator[str]:
+    """``run_n2c_server`` with the node's ``TopLevelConfig`` and ChainDB, on a fresh socket.
+
+    What the node passes at the ChainDB cutover (``mkHandlers NodeKernelArgs{cfg}
+    NodeKernel{getChainDB}``, NodeToClient.hs:132-148; Node.hs:713-717).
+    """
+    from vibe.cardano.node.inbound_server import run_n2c_server
+
+    from .test_n2c_server_cutover import MAGIC
+
+    tmp = tempfile.mkdtemp(prefix="vn-lsq-")
+    path = os.path.join(tmp, "node.socket")
+    shutdown = asyncio.Event()
+    task = asyncio.create_task(
+        run_n2c_server(
+            path, MAGIC, chain_db, None, shutdown, top_level_config=cfg.top_level_config
+        )
+    )
+    for _ in range(500):
+        if os.path.exists(path):
+            break
+        await asyncio.sleep(0.01)
+    try:
+        yield path
+    finally:
+        shutdown.set()
+        await asyncio.wait_for(task, 10)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+async def _lsq_reply(conn: Any, timeout: float = 5.0) -> bytes:
+    """One LocalStateQuery message from the responder (every reply here fits one SDU)."""
+    sdu = await conn.read_sdu(timeout)
+    assert sdu is not None, "the listener closed the connection"
+    mode_proto, payload = sdu
+    assert mode_proto == _RESPONDER | LOCAL_STATE_QUERY, f"unexpected SDU {mode_proto:#06x}"
+    return payload  # type: ignore[no-any-return]
+
+
+async def _balanced(db: Any, before: Any, timeout: float = 2.0) -> bool:
+    """True once the LedgerDB's handle balance is back to ``before`` (the server's side unwinds)."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while db.handle_balance() != before:
+        if asyncio.get_running_loop().time() > deadline:
+            return False
+        await asyncio.sleep(0.01)
+    return True
+
+
+async def test_live_session_over_the_running_listener() -> None:
+    """Rows 0-10 sent over the Unix socket get the 11.2.4 node's replies, then a restart.
+
+    ``aStateQueryServer``: ``withRegistry $ \\rr -> Stateful.runPeer ...
+    cStateQueryCodec channel StateIdle (localStateQueryServerPeer
+    (hStateQueryServer rr))`` (NodeToClient.hs:467-479), registered as the
+    responder of mini-protocol 7 (``responder``, NodeToClient.hs:513-515).
+    Row 8 (an unknown point) is ``PointNotOnChain`` ``820201``, row 9
+    (``Origin``, behind the anchor) ``PointTooOld`` ``820200``; rows 5 and 7
+    (``MsgRelease``) and 10 (``MsgDone``) get no reply. ``MsgDone`` is a clean
+    exit; the responder is started again with a fresh registry
+    (network-mux Mux.hs:364-395, InboundGovernor.hs:458-470), so a new
+    ``MsgAcquire`` in its own SDU is answered on the same connection.
+    """
+    from .test_n2c_server_cutover import _handshake_v23
+
+    rows, db, cdb, cfg = _live_fixture()
+    before = db.handle_balance()
+    async with _listener(cdb, cfg) as path:
+        conn = await _handshake_v23(path)
+        try:
+            for row in rows:
+                await conn.send(LOCAL_STATE_QUERY, bytes.fromhex(row["sent_hex"]))
+                if "received_hex" in row:
+                    assert (await _lsq_reply(conn)).hex() == row["received_hex"], row
+            assert await _balanced(db, before), "MsgDone left a forker open"
+            await conn.send(LOCAL_STATE_QUERY, bytes.fromhex("8108"))  # the restarted run
+            assert (await _lsq_reply(conn)).hex() == "8101"
+            await conn.send(LOCAL_STATE_QUERY, bytes.fromhex("82038103"))  # GetChainPoint
+            assert (await _lsq_reply(conn)).hex() == rows[2]["received_hex"]
+        finally:
+            conn.close()
+        assert await _balanced(db, before), "the closed connection left a forker open"
+
+
+async def test_unanswered_query_on_the_listener_closes_and_releases() -> None:
+    """``DebugLedgerConfig`` (``82038104``, Ledger/Query.hs:443-447) fails closed on the socket.
+
+    ``answer_query`` raises ``UnsupportedQuery`` (gap entry "LocalStateQuery
+    fails closed"); the exception fails the mux (Mux.hs:614-621), so the
+    client sees EOF with no ``MsgResult``, and ``withRegistry`` (NodeToClient.hs:473)
+    closes the acquired forker.
+    """
+    from .test_n2c_server_cutover import _handshake_v23
+
+    _rows, db, cdb, cfg = _live_fixture()
+    before = db.handle_balance()
+    async with _listener(cdb, cfg) as path:
+        conn = await _handshake_v23(path)
+        try:
+            await conn.send(LOCAL_STATE_QUERY, bytes.fromhex("8108"))
+            assert (await _lsq_reply(conn)).hex() == "8101"
+            assert db.handle_balance() != before  # the forker is open
+            await conn.send(LOCAL_STATE_QUERY, bytes.fromhex("82038104"))
+            assert await conn.closes_within(1.0), "the listener answered or kept the connection"
+        finally:
+            conn.close()
+        assert await _balanced(db, before), "the failed run left its forker open"
+
+
+async def test_client_closing_while_acquired_releases_the_forker() -> None:
+    """A client that closes in ``StAcquired`` without ``MsgRelease`` leaves no forker behind.
+
+    The mux ends, the responder is cancelled and its registry closes the
+    forker (``withRegistry``, NodeToClient.hs:473); the listener then serves a
+    new connection.
+    """
+    from .test_n2c_server_cutover import _handshake_v23
+
+    _rows, db, cdb, cfg = _live_fixture()
+    before = db.handle_balance()
+    async with _listener(cdb, cfg) as path:
+        conn = await _handshake_v23(path)
+        await conn.send(LOCAL_STATE_QUERY, bytes.fromhex("8108"))
+        assert (await _lsq_reply(conn)).hex() == "8101"
+        conn.close()
+        assert await _balanced(db, before), "the closed connection left its forker open"
+        conn2 = await _handshake_v23(path)
+        try:
+            await conn2.send(LOCAL_STATE_QUERY, bytes.fromhex("8108"))
+            assert (await _lsq_reply(conn2)).hex() == "8101"
+            await conn2.send(LOCAL_STATE_QUERY, bytes.fromhex("8105"))  # MsgRelease
+            assert await _balanced(db, before), "MsgRelease left the forker open"
+        finally:
+            conn2.close()

@@ -67,6 +67,7 @@ from vibe.core.protocols.limits import DecoderFailure
 from vibe.core.protocols.runner import ChannelReader
 
 __all__ = [
+    "LOCAL_STATE_QUERY_ID",
     "LocalStateQueryServer",
     "SendMsgAcquired",
     "SendMsgFailure",
@@ -80,6 +81,10 @@ __all__ = [
 
 A = TypeVar("A")
 Q = TypeVar("Q")
+
+#: ``localStateQueryMiniProtocolNum = MiniProtocolNum 7``
+#: (cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:129-130).
+LOCAL_STATE_QUERY_ID = 7
 
 
 @dataclass(frozen=True, slots=True)
