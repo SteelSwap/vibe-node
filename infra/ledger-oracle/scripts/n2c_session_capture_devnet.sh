@@ -35,4 +35,4 @@ docker run --rm --name "$PROJECT-n2c-sessions" --network none \
     python3 /scripts/n2c_session_capture.py --out /out
 
 echo "n2c_session_capture_devnet: results in $out"
-ls -la "$out"
+ls "$out"

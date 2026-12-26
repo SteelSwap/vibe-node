@@ -25,11 +25,10 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.core_types import TxId
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import KeyHashObj
-from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.core.state.cert_state import Obligations
 from vibe.cardano.ledger.core.state.governance import (
     DefinitePParamsUpdate,
@@ -40,7 +39,6 @@ from vibe.cardano.ledger.core.state.governance import (
     next_epoch_updated_pparams,
     solidify_future_pparams,
 )
-from vibe.cardano.ledger.core.tx_in import TxId
 from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
     DRComplete,
     DRepPulser,
@@ -69,6 +67,8 @@ from vibe.cardano.ledger.eras.conway.governance.state import (
 )
 from vibe.cardano.ledger.eras.conway.state.stake import ConwayInstantStake
 
+from ...shelley._boundary import cred
+
 CUR = SimpleNamespace(name="cur pparams")
 PREV = SimpleNamespace(name="prev pparams")
 ENACTED_PP = SimpleNamespace(name="ensCurPParams")
@@ -76,11 +76,6 @@ ENACTED_PP = SimpleNamespace(name="ensCurPParams")
 
 class RatifyBoom(Exception):
     """Raised by a RATIFY stand-in to show when the pulser is finished."""
-
-
-def cred(n: int) -> Any:
-    """The one place this file builds a staking credential (a key hash ``n``)."""
-    return KeyHashObj(KeyHash(bytes([n]) * 28))
 
 
 def gas(i: int, action: Any, deposit: int = 0) -> GovActionState:

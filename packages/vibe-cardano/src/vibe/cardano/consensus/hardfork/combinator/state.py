@@ -10,7 +10,8 @@ Haskell (paths relative to
   ``mostRecentTransitionInfo`` (:119-144), ``reconstructSummaryLedger``
   (:146-155), ``epochInfoLedger`` (:161-168),
   ``epochInfoPrecomputedTransitionInfo`` (:174-181), ``extendToSlot`` (:187-337);
-* ``HardFork/Combinator/State/Infra.hs`` — ``reconstructSummary`` (:194-302);
+* ``HardFork/Combinator/State/Infra.hs`` — ``Situated`` and ``situate``
+  (:109-127, plan module 8.12b), ``reconstructSummary`` (:194-302);
 * ``HardFork/Combinator/State/Instances.hs`` — ``encodeCurrent``/``decodeCurrent``
   and ``encodePast``/``decodePast`` (:126-154);
 * ``HardFork/Combinator/Serialisation/Common.hs`` — ``encodeTelescope``
@@ -85,6 +86,11 @@ __all__ = [
     "HardForkLedgerState",
     "HardForkState",
     "Past",
+    "Situated",
+    "SituatedCurrent",
+    "SituatedFuture",
+    "SituatedNext",
+    "SituatedPast",
     "TRANSITION_IMPOSSIBLE",
     "TransitionImpossible",
     "TransitionInfo",
@@ -107,6 +113,7 @@ __all__ = [
     "most_recent_transition_info",
     "reconstruct_summary",
     "reconstruct_summary_ledger",
+    "situate",
 ]
 
 
@@ -422,6 +429,86 @@ def extend_to_slot(
     if len(past) == len(st.past):
         return st
     return HardForkState(tuple(past), cur)
+
+
+# ---------------------------------------------------------------------------
+# Situated (State/Infra.hs:109-127)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class SituatedCurrent[T]:
+    """The era asked about is the current one. Haskell: ``SituatedCurrent`` (State/Infra.hs:110).
+
+    ``position`` is the era of the ``x`` this constructor sits at, the number
+    of ``SituatedShift`` around it; here the asked era itself.
+    """
+
+    current: Current[T]
+    position: int
+
+
+@dataclass(frozen=True, slots=True)
+class SituatedNext[T]:
+    """The era asked about is the one after the current era (``position``).
+
+    Haskell: ``SituatedNext`` (State/Infra.hs:111); the asked era is ``position + 1``.
+    """
+
+    current: Current[T]
+    position: int
+
+
+@dataclass(frozen=True, slots=True)
+class SituatedFuture[T]:
+    """The era asked about is at least two eras after the current one (``position``).
+
+    Haskell: ``SituatedFuture`` (State/Infra.hs:112); ``era`` is the asked era.
+    """
+
+    current: Current[T]
+    position: int
+    era: int
+
+
+@dataclass(frozen=True, slots=True)
+class SituatedPast:
+    """The era asked about (``position``) is a past era. Haskell: ``SituatedPast`` (State/Infra.hs:113)."""
+
+    past: Past
+    position: int
+
+
+type Situated[T] = SituatedCurrent[T] | SituatedNext[T] | SituatedFuture[T] | SituatedPast
+"""``Situated h f xs``: an era index set against a telescope (State/Infra.hs:109-114).
+
+``h`` is ``K ()`` (an ``EraIndex``), so the asked era is an ``int``. Haskell's
+``SituatedShift`` wrappers are flattened into each constructor's
+``position``: the era of the ``Past`` or ``Current`` it holds.
+"""
+
+
+def situate[T](era: int, st: HardForkState[T]) -> Situated[T]:
+    """``situate``: where era ``era`` lies relative to the telescope's current era.
+
+    With the current era at ``p = len(st.past)``: ``era < p`` is
+    ``SituatedPast`` (that era's bounds), ``era == p`` ``SituatedCurrent``,
+    ``era == p + 1`` ``SituatedNext`` and anything later ``SituatedFuture``,
+    the last three holding the current era. ``era`` is an ``EraIndex``, so a
+    position of the era list; its range is checked where it is decoded.
+
+    Haskell: ``situate`` (State/Infra.hs:116-127).
+    """
+    if era < 0:
+        raise ValueError(f"situate: negative era index {era}")
+    p = len(st.past)
+    if era < p:
+        return SituatedPast(st.past[era], era)
+    if era == p:
+        return SituatedCurrent(st.current, p)
+    if era == p + 1:
+        return SituatedNext(st.current, p)
+    return SituatedFuture(st.current, p, era)
 
 
 def match_era(other_era: int, st: HardForkState[Any]) -> MismatchEraInfo | None:

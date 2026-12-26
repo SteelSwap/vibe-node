@@ -15,6 +15,7 @@ from typing import Any
 
 from hypothesis import strategies as st
 
+from vibe.cardano.core_types import Credential, KeyHash, TxId
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import (
     EpochInterval,
@@ -23,10 +24,13 @@ from vibe.cardano.ledger.core.base_types import (
     unsafe_non_zero,
 )
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+from vibe.cardano.ledger.core.credential import (
+    credential_hash,
+    is_key_hash_obj,
+    key_hash_obj,
+    script_hash_obj,
+)
 from vibe.cardano.ledger.core.state.cert_state import CommitteeState
-from vibe.cardano.ledger.core.tx_in import TxId
 from vibe.cardano.ledger.eras.conway.governance.enact import (
     EnactState,
     RatifyEnv,
@@ -77,11 +81,11 @@ def h28(tag: int, i: int) -> bytes:
 
 
 def kcred(i: int, tag: int = 1) -> Credential:
-    return KeyHashObj(KeyHash(h28(tag, i)))
+    return key_hash_obj(h28(tag, i))
 
 
 def scred(i: int, tag: int = 1) -> Credential:
-    return ScriptHashObj(ScriptHash(h28(tag, i)))
+    return script_hash_obj(h28(tag, i))
 
 
 def pool_id(i: int) -> KeyHash:
@@ -338,9 +342,9 @@ def drep_of(c: Credential) -> Any:
     """``DRepCredential c``."""
     from vibe.cardano.ledger.eras.conway.tx_cert import DRepKeyHash, DRepScriptHash
 
-    if isinstance(c, KeyHashObj):
-        return DRepKeyHash(c.key_hash)
-    return DRepScriptHash(c.script_hash)
+    if is_key_hash_obj(c):
+        return DRepKeyHash(credential_hash(c))
+    return DRepScriptHash(credential_hash(c))
 
 
 def predefined(kind: str) -> Any:

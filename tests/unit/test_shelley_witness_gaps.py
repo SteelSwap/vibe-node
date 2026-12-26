@@ -1,4 +1,4 @@
-"""Tests for Shelley witness, epoch boundary, and pool registration validation gaps.
+"""Tests for Shelley witness and epoch boundary validation gaps.
 
 These tests cover validation rules that were missing or under-tested in the
 initial Shelley UTXO/UTXOW and delegation implementations:
@@ -7,44 +7,31 @@ initial Shelley UTXO/UTXOW and delegation implementations:
 2. MissingScriptWitnessesUTxOW -- script-locked input without script witness
 3. Extraneous script witnesses (Shelley allows them -- no rejection)
 4. Epoch boundary crossing -- TTL spans an epoch boundary
-5. Instant stake distribution -- delegation visible after epoch delay
-6. Pool metadata hash size validation
-7. VRF key uniqueness across pools
-8. Pool reward address wrong network ID
-9. Pool metadata URL too long (>64 bytes)
-10. Duplicate VRF on re-registration by a different pool
-11. VRF reuse after pool retirement
 12. Network ID in output address
+
+Items 5-11 (delegation and pool-registration checks) ran against the strict
+certificate path deleted in m7.4.10. POOL is now eras/shelley/rules/pool.py, tested
+by tests/ledger/eras/shelley/test_pool_spec_imp.py and the ledger-oracle vectors
+(tests/conformance/vectors/ledger/deleg-pool); the URL length (item 9) is a CDDL
+decoder check, M7.1.9's.
 
 Spec references:
     - Shelley ledger formal spec, Sections 9-10 (UTXO, UTXOW)
-    - Shelley ledger formal spec, Section 8 (DELEG, POOL rules)
     - Shelley CDDL: ``url = tstr .size (0..64)``, ``pool_metadata_hash = $hash32``
     - ``cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Utxow.hs``
-    - ``cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Pool.hs``
 """
 
 from __future__ import annotations
 
 import hashlib
-from fractions import Fraction
 
-import pytest
 from pycardano import (
     TransactionBody,
     TransactionInput,
     TransactionOutput,
 )
 from pycardano.address import Address
-from pycardano.certificate import (
-    PoolParams,
-    PoolRegistration,
-    StakeCredential,
-    StakeDelegation,
-)
 from pycardano.hash import (
-    PoolKeyHash,
-    PoolMetadataHash,
     ScriptHash,
     TransactionId,
     VerificationKeyHash,
@@ -52,18 +39,12 @@ from pycardano.hash import (
 from pycardano.key import PaymentSigningKey, PaymentVerificationKey
 from pycardano.nativescript import ScriptPubkey
 from pycardano.network import Network
-from pycardano.pool_params import PoolMetadata
 from pycardano.witness import TransactionWitnessSet, VerificationKeyWitness
 
 from vibe.cardano.ledger.shelley import (
     ShelleyProtocolParams,
     validate_shelley_utxo,
     validate_shelley_witnesses,
-)
-from vibe.cardano.ledger.shelley_delegation import (
-    DelegationError,
-    DelegationState,
-    process_certificate,
 )
 
 # ---------------------------------------------------------------------------
@@ -111,39 +92,6 @@ def _sign_tx_body(tx_body: TransactionBody, sk: PaymentSigningKey) -> Verificati
 def _make_script_address(script_hash_bytes: bytes, network: Network = Network.TESTNET) -> Address:
     """Create a Shelley script address (enterprise, script payment credential)."""
     return Address(payment_part=ScriptHash(script_hash_bytes), network=network)
-
-
-def _stake_credential(prefix: int = 0xAA) -> StakeCredential:
-    """Create a test StakeCredential with a fake verification key hash."""
-    return StakeCredential(VerificationKeyHash(_fake_hash(prefix)))
-
-
-def _pool_key_hash_obj(prefix: int = 0xBB) -> PoolKeyHash:
-    """Create a test PoolKeyHash."""
-    return PoolKeyHash(_fake_hash(prefix))
-
-
-def _pool_params(
-    operator_prefix: int = 0xBB,
-    vrf_prefix: int = 0xCC,
-    reward_account: bytes | None = None,
-    pool_metadata: PoolMetadata | None = None,
-) -> PoolParams:
-    """Create test PoolParams with configurable VRF key and metadata."""
-    if reward_account is None:
-        # Default: testnet reward address header 0xe0 (VKey, testnet network=0)
-        reward_account = bytes([0xE0]) + _fake_hash(0xDD)
-    return PoolParams(
-        operator=PoolKeyHash(_fake_hash(operator_prefix)),
-        vrf_keyhash=_fake_hash(vrf_prefix, size=32),
-        pledge=100_000_000,  # 100 ADA
-        cost=340_000_000,  # 340 ADA min cost
-        margin=Fraction(1, 100),  # 1% margin
-        reward_account=reward_account,
-        pool_owners=[VerificationKeyHash(_fake_hash(operator_prefix))],
-        relays=None,
-        pool_metadata=pool_metadata,
-    )
 
 
 # Test params: testnet (network_id=0) with small fees
@@ -391,363 +339,6 @@ class TestEpochBoundaryCrossing:
         errors = validate_shelley_utxo(tx_body, utxo_set, TEST_PARAMS, current_slot, tx_size=200)
         expired = [e for e in errors if "ExpiredUTxO" in e]
         assert len(expired) == 1, f"Tx should be expired at TTL, got: {errors}"
-
-
-# ===========================================================================
-# 5. Instant stake distribution (epoch delay)
-# ===========================================================================
-
-
-class TestInstantStakeDistribution:
-    """Test that delegation is recorded immediately but would only affect
-    stake distribution after the required epoch delay.
-
-    In Shelley, stake snapshots are taken at epoch boundaries. A delegation
-    made in epoch N takes effect in the stake distribution at epoch N+2
-    (the "two-epoch delay"). This test verifies the delegation state is
-    updated immediately, which is the prerequisite for the snapshot machinery.
-
-    Spec ref: Shelley ledger formal spec, Section 11 (SNAP rule, epoch boundary)
-    Haskell ref: ``snapShotsFee`` in ``Cardano.Ledger.Shelley.LedgerState``
-    """
-
-    def test_delegation_recorded_immediately(self):
-        """After delegation, the delegation map is updated in the current state."""
-        params = TEST_PARAMS
-        pool_hash = _fake_hash(0xBB)
-        cred_hash = _fake_hash(0xAA)
-
-        state = DelegationState(
-            rewards={cred_hash: 0},
-            pools={pool_hash: _pool_params(0xBB)},
-        )
-
-        cert = StakeDelegation(_stake_credential(0xAA), _pool_key_hash_obj(0xBB))
-        new_state = process_certificate(cert, state, params, current_epoch=200)
-
-        # Delegation is immediately recorded
-        assert new_state.delegations[cred_hash] == pool_hash
-
-    def test_delegation_not_in_original_state(self):
-        """The original state is not mutated -- the new delegation only exists
-        in the returned state, simulating that the snapshot for the current
-        epoch was already taken from the old state.
-        """
-        params = TEST_PARAMS
-        pool_hash = _fake_hash(0xBB)
-        cred_hash = _fake_hash(0xAA)
-
-        state = DelegationState(
-            rewards={cred_hash: 0},
-            pools={pool_hash: _pool_params(0xBB)},
-        )
-
-        cert = StakeDelegation(_stake_credential(0xAA), _pool_key_hash_obj(0xBB))
-        new_state = process_certificate(cert, state, params, current_epoch=200)
-
-        # Original state unchanged -- old snapshot doesn't see the delegation
-        assert cred_hash not in state.delegations
-        # New state has it
-        assert cred_hash in new_state.delegations
-
-
-# ===========================================================================
-# 6. Pool metadata hash size
-# ===========================================================================
-
-
-class TestPoolMetadataHashSize:
-    """Test that pool registration with a metadata hash that is not exactly
-    32 bytes is rejected.
-
-    Spec ref: Shelley CDDL -- ``pool_metadata_hash = $hash32``
-    Haskell ref: CDDL deserialization enforces hash32 = bytes .size 32
-    """
-
-    def test_metadata_hash_wrong_size_rejected(self):
-        """Pool registration with a non-32-byte metadata hash is rejected.
-
-        pycardano's PoolMetadataHash enforces [32,32] at construction, so we
-        bypass it to simulate malformed CBOR deserialization where the hash
-        field arrives with the wrong size.
-        """
-        # Create a PoolMetadataHash that bypasses the size check
-        short_hash = PoolMetadataHash.__new__(PoolMetadataHash)
-        object.__setattr__(short_hash, "_payload", b"\xaa" * 16)
-
-        metadata = PoolMetadata(
-            url="https://example.com/pool.json",
-            pool_metadata_hash=short_hash,
-        )
-        pp = _pool_params(operator_prefix=0xB1, pool_metadata=metadata)
-        cert = PoolRegistration(pp)
-
-        with pytest.raises(DelegationError, match="PoolMetadataHashWrongSizePOOL"):
-            process_certificate(cert, DelegationState(), TEST_PARAMS, current_epoch=200)
-
-    def test_metadata_hash_correct_size_accepted(self):
-        """Pool registration with a proper 32-byte metadata hash succeeds."""
-        good_hash = PoolMetadataHash(b"\xbb" * 32)
-        metadata = PoolMetadata(
-            url="https://example.com/pool.json",
-            pool_metadata_hash=good_hash,
-        )
-        pp = _pool_params(operator_prefix=0xB2, pool_metadata=metadata)
-        cert = PoolRegistration(pp)
-
-        new_state = process_certificate(cert, DelegationState(), TEST_PARAMS, current_epoch=200)
-        assert _fake_hash(0xB2) in new_state.pools
-
-
-# ===========================================================================
-# 7. VRF key uniqueness
-# ===========================================================================
-
-
-class TestVrfKeyUniqueness:
-    """Test that two different pools cannot register with the same VRF key.
-
-    Spec ref: Shelley ledger formal spec, Section 8 (POOL rule)
-        VRF keys must be unique across all registered pools.
-    Haskell ref: The invariant is maintained by the protocol -- duplicate VRF
-        keys would allow equivocation in leader election.
-    """
-
-    def test_duplicate_vrf_key_rejected(self):
-        """Second pool registration with same VRF key as existing pool fails."""
-        params = TEST_PARAMS
-        pool1_hash = _fake_hash(0xB1)
-        pool1 = _pool_params(operator_prefix=0xB1, vrf_prefix=0xCC)
-
-        # Pool 1 already registered
-        state = DelegationState(pools={pool1_hash: pool1})
-
-        # Pool 2 tries to register with the same VRF key (0xCC)
-        pool2 = _pool_params(operator_prefix=0xB2, vrf_prefix=0xCC)
-        cert = PoolRegistration(pool2)
-
-        with pytest.raises(DelegationError, match="StakePoolDuplicateVrfKeyPOOL"):
-            process_certificate(cert, state, params, current_epoch=200)
-
-    def test_different_vrf_keys_accepted(self):
-        """Two pools with different VRF keys can both be registered."""
-        params = TEST_PARAMS
-        pool1_hash = _fake_hash(0xB1)
-        pool1 = _pool_params(operator_prefix=0xB1, vrf_prefix=0xC1)
-        state = DelegationState(pools={pool1_hash: pool1})
-
-        pool2 = _pool_params(operator_prefix=0xB2, vrf_prefix=0xC2)
-        cert = PoolRegistration(pool2)
-
-        new_state = process_certificate(cert, state, params, current_epoch=200)
-        assert _fake_hash(0xB1) in new_state.pools
-        assert _fake_hash(0xB2) in new_state.pools
-
-
-# ===========================================================================
-# 8. Pool wrong network ID
-# ===========================================================================
-
-
-class TestPoolWrongNetworkId:
-    """Test that pool registration with a reward address having the wrong
-    network ID is rejected.
-
-    Spec ref: Shelley formal spec, POOL rule
-        netId (poolRewardAddr poolParams) = NetworkId
-    Haskell ref: ``WrongNetworkPOOL``
-    """
-
-    def test_wrong_network_in_reward_address_rejected(self):
-        """Pool reward address with mainnet network_id=1 on a testnet
-        (network_id=0) chain is rejected.
-        """
-        # Mainnet reward address: header 0xE1 (VKey, mainnet)
-        mainnet_reward = bytes([0xE1]) + _fake_hash(0xDD)
-        pp = _pool_params(
-            operator_prefix=0xB3,
-            reward_account=mainnet_reward,
-        )
-        cert = PoolRegistration(pp)
-
-        with pytest.raises(DelegationError, match="WrongNetworkPOOL"):
-            process_certificate(cert, DelegationState(), TEST_PARAMS, current_epoch=200)
-
-    def test_correct_network_in_reward_address_accepted(self):
-        """Pool reward address with matching network_id is accepted."""
-        # Testnet reward address: header 0xE0 (VKey, testnet)
-        testnet_reward = bytes([0xE0]) + _fake_hash(0xDD)
-        pp = _pool_params(
-            operator_prefix=0xB4,
-            reward_account=testnet_reward,
-        )
-        cert = PoolRegistration(pp)
-
-        new_state = process_certificate(cert, DelegationState(), TEST_PARAMS, current_epoch=200)
-        assert _fake_hash(0xB4) in new_state.pools
-
-
-# ===========================================================================
-# 9. Pool metadata URL too long
-# ===========================================================================
-
-
-class TestPoolMetadataUrlTooLong:
-    """Test that pool registration with a metadata URL exceeding 64 bytes
-    is rejected.
-
-    Spec ref: Shelley CDDL -- ``url = tstr .size (0..64)``
-    Haskell ref: CDDL deserialization enforces the 64-byte limit; the ledger
-        rule also checks ``StakePoolMetadataUrlTooLongPOOL`` in later eras.
-    """
-
-    def test_url_too_long_rejected(self):
-        """Metadata URL of 65+ bytes is rejected."""
-        long_url = "https://example.com/" + "a" * 50  # 70 bytes total
-        assert len(long_url.encode("utf-8")) > 64
-
-        metadata = PoolMetadata(
-            url=long_url,
-            pool_metadata_hash=PoolMetadataHash(b"\xcc" * 32),
-        )
-        pp = _pool_params(operator_prefix=0xB5, pool_metadata=metadata)
-        cert = PoolRegistration(pp)
-
-        with pytest.raises(DelegationError, match="PoolMetadataUrlTooLongPOOL"):
-            process_certificate(cert, DelegationState(), TEST_PARAMS, current_epoch=200)
-
-    def test_url_at_64_bytes_accepted(self):
-        """Metadata URL of exactly 64 bytes is accepted."""
-        # Build a URL of exactly 64 bytes
-        prefix = "https://x.co/"
-        url_64 = prefix + "b" * (64 - len(prefix))
-        assert len(url_64.encode("utf-8")) == 64
-
-        metadata = PoolMetadata(
-            url=url_64,
-            pool_metadata_hash=PoolMetadataHash(b"\xdd" * 32),
-        )
-        pp = _pool_params(operator_prefix=0xB6, pool_metadata=metadata)
-        cert = PoolRegistration(pp)
-
-        new_state = process_certificate(cert, DelegationState(), TEST_PARAMS, current_epoch=200)
-        assert _fake_hash(0xB6) in new_state.pools
-
-
-# ===========================================================================
-# 10. Duplicate VRF on re-registration (different pool)
-# ===========================================================================
-
-
-class TestDuplicateVrfOnReRegistration:
-    """Test that a pool trying to re-register (update params) with a VRF key
-    already in use by ANOTHER pool is rejected, but re-registering with your
-    OWN VRF key is allowed.
-
-    Spec ref: Shelley formal spec, POOL rule (VRF uniqueness invariant)
-    """
-
-    def test_reregister_own_vrf_key_accepted(self):
-        """A pool re-registering with the same VRF key it already has is fine."""
-        params = TEST_PARAMS
-        pool_hash = _fake_hash(0xBB)
-        pool = _pool_params(operator_prefix=0xBB, vrf_prefix=0xCC)
-        state = DelegationState(pools={pool_hash: pool})
-
-        # Re-register with same VRF key but updated pledge
-        updated = PoolParams(
-            operator=PoolKeyHash(_fake_hash(0xBB)),
-            vrf_keyhash=_fake_hash(0xCC, size=32),  # same VRF
-            pledge=200_000_000,  # changed
-            cost=340_000_000,
-            margin=Fraction(1, 100),
-            reward_account=bytes([0xE0]) + _fake_hash(0xDD),
-            pool_owners=[VerificationKeyHash(_fake_hash(0xBB))],
-        )
-        cert = PoolRegistration(updated)
-        new_state = process_certificate(cert, state, params, current_epoch=200)
-        assert new_state.pools[pool_hash].pledge == 200_000_000
-
-    def test_reregister_with_other_pools_vrf_rejected(self):
-        """Pool B trying to adopt Pool A's VRF key on re-registration is rejected."""
-        params = TEST_PARAMS
-        pool_a_hash = _fake_hash(0xA1)
-        pool_b_hash = _fake_hash(0xA2)
-        pool_a = _pool_params(operator_prefix=0xA1, vrf_prefix=0xC1)
-        pool_b = _pool_params(operator_prefix=0xA2, vrf_prefix=0xC2)
-
-        state = DelegationState(pools={pool_a_hash: pool_a, pool_b_hash: pool_b})
-
-        # Pool B tries to re-register with Pool A's VRF key
-        updated_b = PoolParams(
-            operator=PoolKeyHash(_fake_hash(0xA2)),
-            vrf_keyhash=_fake_hash(0xC1, size=32),  # Pool A's VRF!
-            pledge=100_000_000,
-            cost=340_000_000,
-            margin=Fraction(1, 100),
-            reward_account=bytes([0xE0]) + _fake_hash(0xDD),
-            pool_owners=[VerificationKeyHash(_fake_hash(0xA2))],
-        )
-        cert = PoolRegistration(updated_b)
-
-        with pytest.raises(DelegationError, match="StakePoolDuplicateVrfKeyPOOL"):
-            process_certificate(cert, state, params, current_epoch=200)
-
-
-# ===========================================================================
-# 11. VRF reuse after pool retirement
-# ===========================================================================
-
-
-class TestVrfReuseAfterRetirement:
-    """Test that after a pool retires and is removed from the active pool set,
-    a new pool can register with the retired pool's VRF key.
-
-    In Shelley, retirement is scheduled via RetirePool but the actual removal
-    happens at the epoch boundary (POOLREAP rule). Once removed from the pools
-    map, the VRF key is available for reuse.
-
-    Spec ref: Shelley formal spec, Section 8 (POOL rule, POOLREAP)
-    """
-
-    def test_vrf_available_after_pool_removed(self):
-        """After manually removing a retired pool from state, its VRF key
-        can be reused by a new pool registration.
-        """
-        params = TEST_PARAMS
-        old_pool_hash = _fake_hash(0xA3)
-        old_pool = _pool_params(operator_prefix=0xA3, vrf_prefix=0xC3)
-
-        # Simulate post-POOLREAP state: old pool is removed from pools map
-        # (retirement was scheduled and the epoch boundary processed it)
-        state = DelegationState(pools={})  # old pool already reaped
-
-        # New pool registers with the same VRF key
-        new_pool = _pool_params(operator_prefix=0xA4, vrf_prefix=0xC3)
-        cert = PoolRegistration(new_pool)
-
-        new_state = process_certificate(cert, state, params, current_epoch=300)
-        assert _fake_hash(0xA4) in new_state.pools
-
-    def test_vrf_still_blocked_before_pool_removal(self):
-        """If the retired pool is still in the pools map (retirement scheduled
-        but epoch boundary not yet processed), the VRF key is still locked.
-        """
-        params = TEST_PARAMS
-        old_pool_hash = _fake_hash(0xA3)
-        old_pool = _pool_params(operator_prefix=0xA3, vrf_prefix=0xC3)
-
-        # Pool is still active (retirement scheduled but not reaped)
-        state = DelegationState(
-            pools={old_pool_hash: old_pool},
-            retiring={old_pool_hash: 300},
-        )
-
-        new_pool = _pool_params(operator_prefix=0xA5, vrf_prefix=0xC3)
-        cert = PoolRegistration(new_pool)
-
-        with pytest.raises(DelegationError, match="StakePoolDuplicateVrfKeyPOOL"):
-            process_certificate(cert, state, params, current_epoch=299)
 
 
 # ===========================================================================

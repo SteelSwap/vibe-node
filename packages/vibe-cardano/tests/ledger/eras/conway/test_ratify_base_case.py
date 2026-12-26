@@ -19,12 +19,10 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.core_types import TxId
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import KeyHashObj
-from vibe.cardano.ledger.core.keys import KeyHash
-from vibe.cardano.ledger.core.tx_in import TxId
 from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
     DRComplete,
     DRepPulser,
@@ -52,14 +50,11 @@ from vibe.cardano.ledger.eras.conway.governance.proposals import GovActionState
 from vibe.cardano.ledger.eras.conway.rules.ratify import ratify_transition
 from vibe.cardano.ledger.eras.conway.state.stake import ConwayInstantStake
 
+from ..shelley._boundary import cred
+
 TREASURY = Coin(79_928_016_000)
 GLOBALS = SimpleNamespace(name="globals")
 ENV = SimpleNamespace(name="ratify env")
-
-
-def cred(n: int) -> Any:
-    """The one place this file builds a staking credential (a key hash ``n``)."""
-    return KeyHashObj(KeyHash(bytes([n]) * 28))
 
 
 def enact_state(treasury: Coin = TREASURY) -> EnactState:

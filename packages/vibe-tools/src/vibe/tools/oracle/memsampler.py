@@ -910,8 +910,21 @@ def _ps_check(snapshot_dir: Path) -> dict[str, object]:
 def _tip_agreement(path: Path) -> dict[str, object]:
     """The criterion-7 part of an m7.0.7 tip-monitor ``summary.json`` (vibe.tools.oracle.tipmon)."""
     s = json.loads(path.read_text())
-    keys = ("verdict", "classes", "failures_by_kind", "windows", "started", "ended", "interrupted")
+    keys = (
+        "verdict",
+        "verdict_rule",
+        "verdicts",
+        "classes",
+        "failures_by_kind",
+        "windows",
+        "started",
+        "ended",
+        "interrupted",
+    )
     out: dict[str, object] = {k: s.get(k) for k in keys}
+    # The window judgement's counts (summary format 3); None for older or sampled runs.
+    window = s.get("window") or {}
+    out["window_classes"] = window.get("classes")
     out["watchdog_trips"] = s.get("watchdog", {}).get("trip_count")
     out["source"] = path.name
     return out

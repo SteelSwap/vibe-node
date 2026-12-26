@@ -1,0 +1,6 @@
+{
+  "generator": "python -m vibe.tools.oracle.block_body_vectors",
+  "image": "vibe-node/ledger-oracle:11.2.4-m757r",
+  "image_id": "sha256:60b91defdec2f1d17af63328d6a69f54485777afbd4a42d362223fcfc862510e",
+  "rows": 202
+}

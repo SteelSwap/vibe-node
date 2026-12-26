@@ -65,12 +65,9 @@ The cases then add proposals with committee, DRep and SPO votes (``CASES``):
   of ``dRepAcceptedRatio`` wrap, so the withdrawal is rejected.
 
 The proposals are typed (vibe's ``GovActionState``) and written with vibe's encoders.
-``AccountAddress`` has no typed encoder on ``main`` yet (m7.1.4): :func:`standin_account_address`
-supplies ``putAccountAddress`` (Address.hs:306-316) for the key and script account
-addresses used here, for the generator and the test alike. The governance state is not
-decoded (its typed decoder needs m7.1.4's credentials): its seven fields are sliced and
-the proposals, committee, current parameters and future parameters replaced; in the
-``DRComplete`` only the enact state's committee.
+The governance state is decoded typed, the proposals, committee, current parameters
+and future parameters replaced (in the ``DRComplete``, only the enact state's committee),
+and encoded back; ``AccountAddress`` bytes are ``serialise_account_address``'s.
 
 Usage (needs a pinned oracle image)::
 
@@ -81,14 +78,13 @@ Usage (needs a pinned oracle image)::
 from __future__ import annotations
 
 import argparse
-import contextlib
 import dataclasses
 import hashlib
 import json
 import sys
 import tempfile
 import zlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -125,52 +121,20 @@ def h32(tag: str, i: int = 0) -> bytes:
 
 
 # ---------------------------------------------------------------------------
-# AccountAddress bytes (m7.1.4 stand-in)
-# ---------------------------------------------------------------------------
-
-
-def account_address_bytes(acct: Any) -> bytes:
-    """``putAccountAddress`` (Address.hs:306-316): ``0xE0 | network`` (``| 0x10`` for a
-    script), then the 28-byte credential hash.
-    """
-    from vibe.cardano.ledger.core.credential import ScriptHashObj
-
-    cred = acct.account_id.credential
-    is_script = isinstance(cred, ScriptHashObj)
-    header = 0xE0 | acct.network_id | (0x10 if is_script else 0)
-    return bytes([header]) + bytes(cred.script_hash if is_script else cred.key_hash)
-
-
-@contextlib.contextmanager
-def standin_account_address() -> Iterator[None]:
-    """Supply ``serialise_account_address`` (m7.1.4's, not on ``main``) while inside."""
-    from vibe.cardano.ledger.core import address
-
-    orig = address.serialise_account_address
-    address.serialise_account_address = account_address_bytes  # type: ignore[assignment]
-    try:
-        yield
-    finally:
-        address.serialise_account_address = orig  # type: ignore[assignment]
-
-
-# ---------------------------------------------------------------------------
 # The world every case shares
 # ---------------------------------------------------------------------------
 
 
 def _kc(tag: str, i: int = 0) -> Any:
-    from vibe.cardano.ledger.core.credential import KeyHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.credential import key_hash_obj
 
-    return KeyHashObj(KeyHash(h28(tag, i)))
+    return key_hash_obj(h28(tag, i))
 
 
 def _sc(tag: str, i: int = 0) -> Any:
-    from vibe.cardano.ledger.core.credential import ScriptHashObj
-    from vibe.cardano.ledger.core.keys import ScriptHash
+    from vibe.cardano.ledger.core.credential import script_hash_obj
 
-    return ScriptHashObj(ScriptHash(h28(tag, i)))
+    return script_hash_obj(h28(tag, i))
 
 
 #: Cold committee credentials m1..m8 (m2 a script) and hot credentials h1..h4.
@@ -267,7 +231,7 @@ class Case:
 
 
 def gid(name: str) -> Any:
-    from vibe.cardano.ledger.core.tx_in import TxId
+    from vibe.cardano.core_types import TxId
     from vibe.cardano.ledger.eras.conway.governance.procedures import GovActionId
 
     return GovActionId(TxId(h32(f"tx-{name}")), 0)
@@ -648,27 +612,6 @@ def typed_proposals(name: str, nes: Any, roots: Any = None) -> Any:
     return props
 
 
-def list_fields(raw: bytes, n: int | None = None) -> list[bytes]:
-    """The top-level item slices of the CBOR list ``raw`` (definite length)."""
-    from vibe.cardano.binary.decoder import VersionedDecoder
-
-    d = VersionedDecoder(raw, 9)
-    m = d.decode_list_len()
-    assert n is None or m == n, (m, n)
-    out: list[bytes] = []
-    for _ in range(m):
-        s = d.offset()
-        d.decode_term()
-        out.append(raw[s : d.offset()])
-    assert d.offset() == len(raw)
-    return out
-
-
-def _list(items: list[bytes]) -> bytes:
-    assert len(items) < 24
-    return bytes([0x80 + len(items)]) + b"".join(items)
-
-
 def _enc_committee(c: Any) -> bytes:
     from vibe.cardano.ledger.eras.conway.governance import _wire
     from vibe.cardano.ledger.eras.conway.governance.state import encode_committee
@@ -677,38 +620,51 @@ def _enc_committee(c: Any) -> bytes:
 
 
 def edit_gov_raw(gov_raw: bytes, name: str, nes: Any) -> bytes:
-    """The ``ConwayGovState`` with the case's proposals, committee and parameters."""
-    from vibe.cardano.binary.decoder import VersionedDecoder
-    from vibe.cardano.ledger.core.state.governance import NoPParamsUpdate, encode_future_pparams
-    from vibe.cardano.ledger.eras.conway.governance.proposals import encode_proposals
-    from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+    """The ``ConwayGovState`` with the case's proposals, committee and parameters.
+
+    Decoded typed (``DecCBOR (ConwayGovState era)``, Governance.hs:341-356), edited, and
+    written back with ``EncCBOR`` (:358-368); the source's own bytes round-trip first.
+    """
+    from vibe.cardano.binary.decoder import Version, decode_full
+    from vibe.cardano.ledger.core.state.governance import NoPParamsUpdate
+    from vibe.cardano.ledger.eras.conway.governance.drep_pulser import DRComplete
+    from vibe.cardano.ledger.eras.conway.governance.proposals import to_prev_gov_action_ids
+    from vibe.cardano.ledger.eras.conway.governance.state import (
+        decode_conway_gov_state,
+        encode_conway_gov_state,
+    )
 
     case = CASES[name]
-    f = list_fields(gov_raw, 7)
-    roots, omap = list_fields(f[0], 2)
-    assert omap == b"\x80", "the source snapshot has no proposals"
-    with standin_account_address():
-        props = encode_proposals(typed_proposals(name, nes))
-    assert props[1 : 1 + len(roots)] == roots  # no roots: every purpose's root is SNothing
-    f[0] = props
-    f[1] = _enc_committee(case.committee)
-    cur = ConwayPParams.decode(VersionedDecoder(f[3], 10))
-    f[3] = case.pparams(cur).to_cbor()
-    f[5] = encode_future_pparams(NoPParamsUpdate(), lambda pp: pp.to_cbor())
-    # DRComplete [snapshot, [enactState, enacted, expired, delayed]]: the committee
-    snap, rs = list_fields(f[6], 2)
-    es, enacted, expired, delayed = list_fields(rs, 4)
-    assert (enacted, expired) == (b"\x80", b"\xd9\x01\x02\x80")
-    es_f = list_fields(es, 7)
-    es_f[0] = _enc_committee(case.committee)
-    f[6] = _list([snap, _list([_list(es_f), enacted, expired, delayed])])
-    return _list(f)
+    gov = decode_full(Version(9), "ConwayGovState", decode_conway_gov_state, gov_raw)
+    assert encode_conway_gov_state(gov) == gov_raw
+    assert not gov.cgs_proposals.p_props, "the source snapshot has no proposals"
+    props = typed_proposals(name, nes)
+    # every purpose's root is SNothing, as in the source
+    assert to_prev_gov_action_ids(props.p_roots) == to_prev_gov_action_ids(
+        gov.cgs_proposals.p_roots
+    )
+    pulsing = gov.cgs_drep_pulsing_state
+    assert isinstance(pulsing, DRComplete)
+    rs = pulsing.ratify_state
+    assert (tuple(rs.rs_enacted), frozenset(rs.rs_expired)) == ((), frozenset())
+    rs2 = dataclasses.replace(
+        rs, rs_enact_state=dataclasses.replace(rs.rs_enact_state, ens_committee=case.committee)
+    )
+    gov2 = dataclasses.replace(
+        gov,
+        cgs_proposals=props,
+        cgs_committee=case.committee,
+        cgs_cur_pparams=case.pparams(gov.cgs_cur_pparams),
+        cgs_future_pparams=NoPParamsUpdate(),
+        cgs_drep_pulsing_state=dataclasses.replace(pulsing, ratify_state=rs2),
+    )
+    return encode_conway_gov_state(gov2)
 
 
 def _edit(nes: Any, name: str) -> Any:
     """The shared world and the case's accounts, DReps, hot keys and treasury."""
     from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.core.credential import credential_hash, is_key_hash_obj
     from vibe.cardano.ledger.core.state.cert_state import CommitteeState
     from vibe.cardano.ledger.eras.conway.state.account import ConwayAccounts, ConwayAccountState
     from vibe.cardano.ledger.eras.conway.state.stake import ConwayInstantStake
@@ -733,9 +689,8 @@ def _edit(nes: Any, name: str) -> Any:
     }
 
     def drep_of(c: Any) -> Any:
-        return (
-            DRepKeyHash(c.key_hash) if isinstance(c, KeyHashObj) else DRepScriptHash(c.script_hash)
-        )
+        h = credential_hash(c)
+        return DRepKeyHash(h) if is_key_hash_obj(c) else DRepScriptHash(h)
 
     def add(cred: Any, stake: int, drep: Any) -> None:
         _delegate(

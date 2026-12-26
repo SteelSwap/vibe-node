@@ -18,10 +18,11 @@ values, as ``extendToSlot`` calls them: ``translate_with(epoch, state)``. The
 ledger-table diffs of a translation are the LedgerDB's (plan module 6.3):
 ``extendToSlot`` translates the state without its tables
 (``forgetLedgerTables``), and every translation here either produces no diff
-(``noNewTickingDiffs``; ``upgradeTxOut`` keeps the bytes) or runs on an empty
-Byron UTxO / AVVM stash (a non-empty one raises ``ByronUTxONotTranslated``,
-DEFER-LOW). Dijkstra is the upgrade track: crossing into it raises
-``UnsupportedEra`` in ``extend_to_slot`` before this table is read.
+(``noNewTickingDiffs``; ``upgradeTxOut`` keeps the bytes), or, from Byron, moves
+the genesis UTxO into the Shelley state's tables (plan module 3.16; a non-empty
+AVVM stash still raises ``ByronUTxONotTranslated``, DEFER-LOW). Dijkstra is the
+upgrade track: crossing into it raises ``UnsupportedEra`` in ``extend_to_slot``
+before this table is read.
 
 Haskell (ouroboros-consensus 88ae3dbc):
 
@@ -120,9 +121,14 @@ def translate_ledger_state_byron_to_shelley(
 
     ``SL.translateToShelleyLedgerState (toFromByronTranslationContext
     (shelleyLedgerGenesis cfgShelley)) epochNo (byronLedgerState ledgerByron)``
-    with ``shelleyAfterVoting = 0``. The translated UTxO would become table
-    insertions (``valuesAsDiffs . unstowLedgerTables``); it is empty here.
+    with ``shelleyAfterVoting = 0``. The translated UTxO becomes table
+    insertions (``valuesAsDiffs . unstowLedgerTables``): the ``NewEpochState``
+    is returned with an empty UTxO and the outputs as its tables, so the
+    later translations (Shelley/Allegra stows only the AVVM stash) carry them
+    unchanged. An empty translated UTxO keeps ``shelley_ledger_tables =
+    None`` (no diff).
     """
+    from vibe.cardano.consensus.ledger.tables import unstow_ledger_tables
     from vibe.cardano.ledger.eras.shelley.api.byron_translation import (
         ByronUTxONotTranslated,
         to_from_byron_translation_context,
@@ -135,15 +141,19 @@ def translate_ledger_state_byron_to_shelley(
             f"{type(ledger_byron).__name__}"
         )
     genesis = cfg_shelley.shelley_ledger_config.shelley_ledger_genesis
+    nes = translate_to_shelley_ledger_state_from_utxo(
+        to_from_byron_translation_context(genesis), epoch_no, ledger_byron.cvs_utxo
+    )
+    tables = None
+    if nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo:
+        nes, tables = unstow_ledger_tables(nes)
     return ShelleyLedgerState(
         shelley_ledger_tip=translate_point_byron_to_shelley(
             ledger_byron.ledger_tip_point(), ledger_byron.byron_ledger_tip_block_no
         ),
-        shelley_ledger_state=translate_to_shelley_ledger_state_from_utxo(
-            to_from_byron_translation_context(genesis), epoch_no, ledger_byron.cvs_utxo
-        ),
+        shelley_ledger_state=nes,
         shelley_ledger_transition=ShelleyTransitionInfo(0),
-        shelley_ledger_tables=None,
+        shelley_ledger_tables=tables,
     )
 
 

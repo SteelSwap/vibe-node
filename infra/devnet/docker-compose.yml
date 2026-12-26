@@ -99,8 +99,8 @@ services:
         aliases: [tipmon-haskell-node-2]
 
   # Pool 3: vibe-node, with the same `run` flags, configuration and pool keys
-  # as the Haskell nodes. VIBE_PEERS supplies its outbound peers until m7.2.10
-  # reads them from topology.json.
+  # as the Haskell nodes. It dials the local roots of --topology (node3's:
+  # haskell-node-1 and haskell-node-2).
   vibe-node:
     profiles: [vibe]
     build:
@@ -113,8 +113,6 @@ services:
     depends_on:
       devnet-init:
         condition: service_completed_successfully
-    environment:
-      VIBE_PEERS: haskell-node-1:3001,haskell-node-2:3001
     volumes:
       - env:/env:ro
       - node3:/data
@@ -166,8 +164,8 @@ services:
   # The LIVE-7 shape, for scripts/memsoak.sh only: vibe-node started the way the
   # old images started it, `uv run python -m vibe.cardano.node`, so the
   # container's main process is the uv wrapper and the node is its python
-  # child. It runs as a relay (no keys) with the `run` flags, following
-  # haskell-node-1 through VIBE_PEERS until m7.2.10 reads topology.json. It
+  # child. It runs as a relay (no keys) with the `run` flags, following both
+  # Haskell nodes, the local roots of node3's topology.json. It
   # proves that the memory sampler (vibe.tools.oracle.memsampler) measures the
   # python child; memsoak.sh STANDIN=1 depends on its name and argv.
   vibe-uv-standin:
@@ -198,8 +196,6 @@ services:
       - 0.0.0.0
       - --port
       - "3001"
-    environment:
-      VIBE_PEERS: haskell-node-1:3001
     # Its own volume: with both profiles up it must not share pool 3's DB.
     volumes:
       - env:/env:ro
@@ -249,7 +245,7 @@ services:
   # --shelley-* key flag, and no key mount (it never forges; the shared env
   # volume it reads its config from also holds pools-keys/, as for
   # vibe-uv-standin, but no flag names a key). It follows both
-  # Haskell nodes through VIBE_PEERS until m7.2.10 reads topology.json, on its
+  # Haskell nodes, the local roots of node3's topology.json, on its
   # own `relay` volume. VIBE_TRACE_ADD_BLOCK=1 logs every change of its
   # selected chain (TraceAddBlockEvent AddedToCurrentChain / SwitchedToAFork),
   # which the harness records as the adopted blocks. restart "no": the harness
@@ -267,7 +263,6 @@ services:
       devnet-init:
         condition: service_completed_successfully
     environment:
-      VIBE_PEERS: haskell-node-1:3001,haskell-node-2:3001
       VIBE_TRACE_ADD_BLOCK: "1"
     volumes:
       - env:/env:ro

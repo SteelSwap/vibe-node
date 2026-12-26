@@ -1,0 +1,84 @@
+{
+  "coverage": {
+    "batched": 99,
+    "blocks": 49500,
+    "cases": 100,
+    "delay_ge_interval": 37,
+    "gcs": 2235,
+    "interval_divides_delay": 3,
+    "verdicts": {
+      "model_vs_impl holds": 100,
+      "overlap holds": 100,
+      "queue_length discarded": 63,
+      "queue_length holds": 37,
+      "unnecessary_overlap holds": 100
+    },
+    "zero_delay": 1
+  },
+  "exporter": {
+    "command": [
+      "gc-schedule",
+      "20261225",
+      "100",
+      "100"
+    ],
+    "compiler": "ghc 9.6.7",
+    "dockerfile": "infra/ledger-oracle/Dockerfile (target storage-traces)",
+    "freeze": "infra/ledger-oracle/cabal.project.freeze (cardano-node 11.2.4)",
+    "image": "vibe-node/storage-traces:11.2.4-m767a",
+    "image_id": "sha256:4625dfafc5d8b7737b21a200724139187c695f2f55aba4d546d269854f3459ee",
+    "packages": {
+      "QuickCheck": "2.18.0.0",
+      "aeson": "2.2.5.1",
+      "base": "4.18.3.0",
+      "cardano-slotting": "0.2.2.0",
+      "containers": "0.6.7",
+      "hashable": "1.5.1.0",
+      "io-classes": "1.8.0.1",
+      "io-sim": "1.8.0.1",
+      "ouroboros-consensus": "5.5.0.0",
+      "ouroboros-network": "2.1.1.0",
+      "splitmix": "0.1.3.2",
+      "tasty": "1.5.4",
+      "tasty-quickcheck": "0.11.1",
+      "time": "1.12.2"
+    }
+  },
+  "files": {
+    "gc-schedule_00.jsonl": "05c7a6ec52b6ec14b11b948eb87c8265ec9b40a88a631bb45ebb0e9fe648a30a",
+    "gc-schedule_01.jsonl": "ab6398a32413c9ddbe142290295dae5ae627dacd58c53eea2372936955f11f58",
+    "gc-schedule_02.jsonl": "b390907f1e94b6dcf45de774744c827a98be87b91d131af54ec893eac8668426",
+    "gc-schedule_03.jsonl": "2dc76f3976c9da0ee92aa6d01360c07e3c36f6cef6dd056dde4033af022338c2"
+  },
+  "generation": {
+    "count": 100,
+    "part_files": "case i goes to part i // 25",
+    "rule": "case i (from 0): unGen arbitrary (mkQCGen (seed0 + i)) (i mod sizes)",
+    "seed0": 20261225,
+    "sizes": 100
+  },
+  "haskell": {
+    "generator": "arbitrary :: Gen TestSetup (GcSchedule.hs:430-458)",
+    "impl": "runGcSchedule (GcSchedule.hs:353-397) in io-sim's runSimOrThrow",
+    "model": "computeTrace / processQueueToEnd (GcSchedule.hs:228-351)",
+    "modules": {
+      "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Background.hs": "7d8616901bc6df82ed1e300e83585dad2998f5055ac1e1d8adf7f8286b2478f3",
+      "ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/ChainDB/GcSchedule.hs": "ff18518c71cf31b76755a64605e1e16bfa4e7d6c0c230f6c63f365816e0e78f3"
+    },
+    "ouroboros_consensus_commit": "88ae3dbc203891130b77247d9efd0f5606da1533",
+    "package": "ouroboros-consensus-5.5.0.0",
+    "target": "cardano-node 11.2.4"
+  },
+  "json_form": {
+    "blocks": "[[slot, arrival time]] (Block n: slot n, arrival n s; GcSchedule.hs:148-156)",
+    "impl_gcs": "every GC the real gcScheduleRunner ran, newest first, as [[slot, time]]",
+    "impl_queues": "per block, the real GcSchedule's queue after it (dumpGcSchedule, head first) as [[scheduledGcTime, scheduledGcSlot]]",
+    "model": "per block, the model's GcStateSummary as [now, queue length, overlap, unnecessary]",
+    "model_gcs": "the model's processQueueToEnd, newest first, as [[slot, time]]",
+    "model_queues_equal_impl": "prop_model_vs_impl's first conjunct (the queues agree)",
+    "properties": "QuickCheck's verdict: holds, discarded or fails",
+    "time": "int: picoseconds since the simulation's start (diffTimeToPicoseconds)"
+  },
+  "regenerate": "python -m vibe.tools.oracle.gc_schedule_vectors",
+  "replay": "packages/vibe-cardano/tests/storage/chain_db/test_gc_schedule.py"
+}

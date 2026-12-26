@@ -9,7 +9,10 @@ writer with ``withTMVar``/``withTMVarAnd`` (``vibe.core.stm.with_tmvar_and``)
 and read by readers. Adders first queue in one or two FIFO ``MVar ()``
 (:class:`FifoMVar`): GHC serves blocked ``takeMVar`` callers in arrival
 order, and that order is what makes the mempool fair to large txs
-(``Test.Consensus.Mempool.Fairness``).
+(``Test.Consensus.Mempool.Fairness``). All three are brackets on
+``vibe.core.resource_registry.general_bracket`` (m7.8.7c): taken and given
+back masked, so a cancel of the adding thread cannot leave one held, and
+interruptible while they wait.
 
 **Timeouts.** Haskell runs the validation under ``timeout mempoolTimeoutHard``,
 which interrupts it. Python cannot interrupt a running computation, so the
@@ -21,7 +24,7 @@ records the difference.
 
 from __future__ import annotations
 
-import threading
+import itertools
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -70,8 +73,10 @@ from vibe.cardano.mempool.internal_state import (
 )
 from vibe.cardano.mempool.txseq import measure_le, split_after_ticket_no, to_list, to_size
 from vibe.cardano.network.block import point_hash
+from vibe.core.resource_registry import general_bracket
 from vibe.core.stm import (
     BLOCKING,
+    TMVar,
     Transaction,
     TVar,
     atomically,
@@ -116,27 +121,36 @@ SYNC_MAX_ITERS = 8
 class FifoMVar:
     """An ``MVar ()`` used as a lock, served first come first served, as GHC serves ``takeMVar``.
 
-    ``with fifo:`` is ``withMVar fifo $ \\() -> body``. A waiter queues a
+    :meth:`with_mvar` is ``withMVar fifo $ \\() -> body``. A waiter queues a
     ticket and blocks in an STM ``retry`` until the lock is free and its
-    ticket is first, so ``vibe.core.resource_registry``'s ``throwTo`` (a
-    cancel, a linked failure) can interrupt the wait; an interrupted waiter
-    leaves the queue. Haskell: ``withMVar`` of ``StrictMVar`` (io-classes
+    ticket is first. Haskell: ``withMVar`` of ``StrictMVar`` (io-classes
     ``strict-mvar``) on the two FIFOs of ``MempoolEnv`` (Common.hs:285-286).
+
+    ``withMVar`` is a bracket (GHC base: ``mask $ \\restore -> do { a <-
+    takeMVar m; b <- restore (io a) `onException` putMVar m a; putMVar m a;
+    return b }``), so here it is ``vibe.core.resource_registry.general_bracket``
+    (m7.8.7c): the take and the put run masked, the body unmasked. A ``throwTo``
+    (a cancel, a linked failure) that arrives while the lock is being taken or
+    given back lands once that is done, and the lock is given back whatever
+    the body does. The wait is interruptible, as a blocking ``takeMVar`` is
+    under ``mask``: the throw ends it and the waiter leaves the queue.
     """
 
-    __slots__ = ("_next", "_state", "_ticket_lock")
+    __slots__ = ("_next", "_state")
 
     def __init__(self) -> None:
         # (held, queue of waiting tickets)
         self._state = TVar((False, ()))
-        self._next = 0
-        # ``_next`` is only advanced under this lock.
-        self._ticket_lock = threading.Lock()
+        # ``next`` of an ``itertools.count`` is one C call: no lock needed.
+        self._next = itertools.count()
 
-    def __enter__(self) -> None:
-        with self._ticket_lock:
-            ticket = self._next
-            self._next += 1
+    def with_mvar[A](self, body: Callable[[], A]) -> A:
+        """``withMVar fifo (\\() -> body)``: hold the lock while ``body`` runs."""
+        return general_bracket(self._take, self._put, lambda _: body())[0]
+
+    def _take(self) -> None:
+        """``takeMVar``, masked: queue, then wait (interruptibly) to be first and the lock free."""
+        ticket = next(self._next)
 
         def enqueue(tx: Transaction) -> None:
             held, queue = tx.read(self._state)
@@ -155,10 +169,14 @@ class FifoMVar:
         try:
             atomically(acquire, max_retries=BLOCKING)
         except BaseException:
+            # Interrupted while waiting (or a signal handler raised): nothing is
+            # held; leave the queue so the next waiter is not held up.
             atomically(leave, max_retries=BLOCKING)
             raise
 
-    def __exit__(self, *exc_info: object) -> None:
+    def _put(self, _resource: None, _exit_case: object) -> None:
+        """``putMVar fifo ()``, masked."""
+
         def release(tx: Transaction) -> None:
             _, queue = tx.read(self._state)
             tx.write(self._state, (False, queue))
@@ -170,25 +188,29 @@ class ForkerVar:
     """The ``StrictMVar m (ReadOnlyForker m LedgerState blk)`` of ``MempoolEnv`` (Common.hs:270).
 
     :meth:`read` is ``readMVar``; :meth:`swap` is ``modifyMVar_`` closing the
-    old forker (Update.hs:682).
+    old forker (Update.hs:682). The ``MVar`` is a ``TMVar``, and ``swap`` is
+    ``vibe.core.stm.with_tmvar``, a ``generalBracket`` as ``modifyMVar_`` is
+    one (m7.8.7c): a cancel during the swap leaves a forker in the variable,
+    the new one if the old was closed, the old one if not.
     """
 
-    __slots__ = ("_forker", "_lock")
+    __slots__ = ("_var",)
 
     def __init__(self, forker: MempoolForker) -> None:
-        self._forker = forker
-        self._lock = threading.Lock()
+        self._var = TMVar(forker)
 
     def read(self) -> MempoolForker:
-        """``readMVar``."""
-        with self._lock:
-            return self._forker
+        """``readMVar``: waits while a swap holds the variable."""
+        return atomically(lambda tx: read_tmvar(tx, self._var), max_retries=BLOCKING)
 
     def swap(self, new: MempoolForker) -> None:
         """``modifyMVar_ forkerMVar (\\frkOld -> roforkerClose frkOld >> pure new)``."""
-        with self._lock:
-            self._forker.roforker_close()
-            self._forker = new
+
+        def close_old(old: MempoolForker) -> tuple[None, MempoolForker]:
+            old.roforker_close()
+            return None, new
+
+        with_tmvar(self._var, close_old)
 
 
 # ---------------------------------------------------------------------------
@@ -271,13 +293,14 @@ def impl_add_tx(
         ExnMempoolTimeout: validation exceeded the hard timeout and the tx
             could not be soft-rejected.
     """
+    all_fifo = mp_env.mp_env_add_txs_all_fifo
     if onbehalf is AddTxOnBehalfOf.ADD_TX_FOR_REMOTE_PEER:
         wti = WhetherToIntervene.DO_NOT_INTERVENE
-        with mp_env.mp_env_add_txs_remote_fifo, mp_env.mp_env_add_txs_all_fifo:
-            return _impl_add_tx_inner(mp_env, caller, wti, tx)
+        return mp_env.mp_env_add_txs_remote_fifo.with_mvar(
+            lambda: all_fifo.with_mvar(lambda: _impl_add_tx_inner(mp_env, caller, wti, tx))
+        )
     wti = WhetherToIntervene.INTERVENE
-    with mp_env.mp_env_add_txs_all_fifo:
-        return _impl_add_tx_inner(mp_env, caller, wti, tx)
+    return all_fifo.with_mvar(lambda: _impl_add_tx_inner(mp_env, caller, wti, tx))
 
 
 def _impl_add_tx_inner(

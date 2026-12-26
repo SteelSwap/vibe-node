@@ -59,7 +59,7 @@ from typing import TYPE_CHECKING
 
 from vibe.cardano.ledger.core.base_types import add_epoch_interval
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
+from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
 from vibe.cardano.ledger.core.state.cert_state import (
     CommitteeHotCredential,
     CommitteeMemberResigned,
@@ -89,8 +89,8 @@ from vibe.cardano.ledger.eras.conway.tx_cert import (
 )
 
 if TYPE_CHECKING:
+    from vibe.cardano.core_types import Credential
     from vibe.cardano.ledger.core.base_types import Globals, ProtVer
-    from vibe.cardano.ledger.core.credential import Credential
     from vibe.cardano.ledger.core.state.cert_state import CommitteeState
     from vibe.cardano.ledger.eras.conway.governance.enact import (
         RatifyEnv,
@@ -281,9 +281,9 @@ def drep_accepted_ratio(
         stake = cc.un_compact_coin
         if isinstance(drep, (DRepKeyHash, DRepScriptHash)):
             cred: Credential = (
-                KeyHashObj(drep.key_hash)
+                key_hash_obj(drep.key_hash)
                 if isinstance(drep, DRepKeyHash)
-                else ScriptHashObj(drep.script_hash)
+                else script_hash_obj(drep.script_hash)
             )
             st = drep_state.get(cred)
             if st is None or env.re_current_epoch > st.drep_expiry:

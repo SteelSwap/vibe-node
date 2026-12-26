@@ -8,6 +8,9 @@ decoder's ``Interns`` makes them. Each component is built in a fresh process thr
 the node's own record classes and measured as the growth of the process footprint
 (Linux ``VmRSS``; macOS ``phys_footprint``, which counts compressed pages too):
 
+* ``credentials``: the stake credentials themselves (the facade's ``Credential``,
+  held in a list); every other component shares one prebuilt set and leaves them out;
+* ``tx_ins``: ``N_UTXO`` facade ``TxIn`` keys (in a list), without their outputs;
 * ``accounts``: ``ConwayAccounts`` (``StateMap`` of ``ConwayAccountState``);
 * ``instant_stake``: ``ConwayInstantStake`` (``StateMap`` of ``CompactCoin``);
 * ``dreps``: ``VState``'s ``vs_dreps`` (``StateMap`` of ``DRepState`` with delegator sets);
@@ -39,6 +42,8 @@ import sys
 from array import array
 
 COMPONENTS = (
+    "credentials",
+    "tx_ins",
     "accounts",
     "instant_stake",
     "dreps",
@@ -69,13 +74,17 @@ def footprint() -> int:
 def measure(component: str, n_accounts: int, n_utxo: int) -> dict[str, float | int | str]:
     """Build one component in this process; return its footprint growth in MiB."""
     from vibe.cardano.consensus.ledger.tables import InMemoryUTxOTables, unstow_ledger_tables
+    from vibe.cardano.core_types import TxIn
     from vibe.cardano.ledger.core.coin import CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+    from vibe.cardano.ledger.core.credential import (
+        cred_ord,
+        credential_hash,
+        is_key_hash_obj,
+        key_hash_obj,
+        script_hash_obj,
+    )
     from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap
     from vibe.cardano.ledger.core.state.utxo import UTxO
-    from vibe.cardano.ledger.core.state_codec import cred_ord
-    from vibe.cardano.ledger.core.tx_in import TxIn
     from vibe.cardano.ledger.core.tx_out import mk_tx_out
     from vibe.cardano.ledger.eras.conway.state import (
         ConwayAccounts,
@@ -87,13 +96,11 @@ def measure(component: str, n_accounts: int, n_utxo: int) -> dict[str, float | i
 
     rng = random.Random(1300)
     creds = [
-        ScriptHashObj(ScriptHash(rng.randbytes(28)))
-        if i % 10 == 0
-        else KeyHashObj(KeyHash(rng.randbytes(28)))
+        script_hash_obj(rng.randbytes(28)) if i % 10 == 0 else key_hash_obj(rng.randbytes(28))
         for i in range(n_accounts)
     ]
-    pools = [KeyHash(rng.randbytes(28)) for _ in range(N_POOLS)]
-    dreps = [DRepKeyHash(KeyHash(rng.randbytes(28))) for _ in range(N_DREPS)]
+    pools = [rng.randbytes(28) for _ in range(N_POOLS)]
+    dreps = [DRepKeyHash(rng.randbytes(28)) for _ in range(N_DREPS)]
     abstain = DRepAlwaysAbstain()
     pool_ix = array("H", (rng.randrange(N_POOLS) if i % 20 else _NONE for i in range(n_accounts)))
     drep_ix = array(
@@ -107,7 +114,16 @@ def measure(component: str, n_accounts: int, n_utxo: int) -> dict[str, float | i
     base = footprint()
     entries: int
 
-    if component == "accounts":
+    if component == "credentials":
+        x: object = [
+            script_hash_obj(rng.randbytes(28)) if i % 10 == 0 else key_hash_obj(rng.randbytes(28))
+            for i in range(n_accounts)
+        ]
+        entries = len(x)  # type: ignore[arg-type]
+    elif component == "tx_ins":
+        x = [TxIn(rng.randbytes(32), rng.randrange(4)) for _ in range(n_utxo)]  # type: ignore[arg-type]
+        entries = len(x)  # type: ignore[arg-type]
+    elif component == "accounts":
 
         def account(i: int) -> ConwayAccountState:
             p, d = pool_ix[i], drep_ix[i]
@@ -118,7 +134,7 @@ def measure(component: str, n_accounts: int, n_utxo: int) -> dict[str, float | i
                 None if d == _NONE else (abstain if d == N_DREPS else dreps[d]),
             )
 
-        x: object = ConwayAccounts(
+        x = ConwayAccounts(
             InMemoryStateMap(cred_ord, ((c, account(i)) for i, c in enumerate(creds)))
         )
         entries = len(x.ca_states)  # type: ignore[attr-defined]
@@ -143,7 +159,7 @@ def measure(component: str, n_accounts: int, n_utxo: int) -> dict[str, float | i
             cred_ord,
             (
                 (
-                    KeyHashObj(d.key_hash),
+                    key_hash_obj(d.key_hash),
                     DRepState(500, None, CompactCoin(500_000_000), frozenset(s)),
                 )
                 for d, s in zip(dreps, sets, strict=True)
@@ -163,9 +179,9 @@ def measure(component: str, n_accounts: int, n_utxo: int) -> dict[str, float | i
 
         def addr() -> bytes:
             c = creds[rng.randrange(n_accounts)]
-            if isinstance(c, KeyHashObj):
-                return b"\x00" + rng.randbytes(28) + c.key_hash
-            return b"\x20" + rng.randbytes(28) + c.script_hash
+            if is_key_hash_obj(c):
+                return b"\x00" + rng.randbytes(28) + credential_hash(c)
+            return b"\x20" + rng.randbytes(28) + credential_hash(c)
 
         utxo = {
             TxIn(rng.randbytes(32), rng.randrange(4)): mk_tx_out(  # type: ignore[arg-type]

@@ -51,7 +51,7 @@ from vibe.cardano.ledger.eras.conway.governance.procedures import (
 from vibe.cardano.ledger.eras.conway.governance.state import Committee
 
 if TYPE_CHECKING:
-    from vibe.cardano.ledger.core.credential import Credential
+    from vibe.cardano.core_types import Credential
     from vibe.cardano.ledger.eras.conway.governance.enact import EnactState
     from vibe.cardano.ledger.eras.conway.governance.procedures import GovAction, GovActionId
 

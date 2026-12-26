@@ -24,10 +24,9 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.core_types import Credential, KeyHash, TxId
 from vibe.cardano.ledger.core.base_types import BlocksMade, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin, DeltaCoin
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj
-from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.core.rewards import Reward, RewardType, reward_set_from_list
 from vibe.cardano.ledger.core.state.governance import (
     DefinitePParamsUpdate,
@@ -35,7 +34,6 @@ from vibe.cardano.ledger.core.state.governance import (
     PotentialPParamsUpdate,
 )
 from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
-from vibe.cardano.ledger.core.tx_in import TxId
 from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
     DRComplete,
     DRepPulser,
@@ -66,7 +64,7 @@ from vibe.cardano.ledger.eras.shelley.pool_rank import NonMyopic
 from vibe.cardano.ledger.eras.shelley.reward_update import Complete, Pulsing, RewardUpdate
 from vibe.cardano.ledger.small_steps import TRC, apply_sts
 
-from ..shelley._boundary import base_nes, with_ledger
+from ..shelley._boundary import base_nes, cred, with_ledger
 
 pytestmark = pytest.mark.unit
 
@@ -75,11 +73,6 @@ E_L = 5
 ENACTED_PP = SimpleNamespace(name="ensCurPParams")
 MARK_PD = PoolDistr({}, unsafe_non_zero(Coin(7)))  # es0's mark distribution
 EPOCH_PD = PoolDistr({}, unsafe_non_zero(Coin(9)))  # what the EPOCH stand-in installs
-
-
-def cred(n: int) -> Credential:
-    """The one place this file builds a staking credential (a key hash ``n``)."""
-    return KeyHashObj(KeyHash(bytes([n]) * 28))
 
 
 def pool(n: int) -> KeyHash:

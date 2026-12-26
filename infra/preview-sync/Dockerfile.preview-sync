@@ -65,9 +65,8 @@ COPY --from=builder /app /app
 # Verify the _sodium (VRF) extension and PyNaCl (Ed25519, KES) load in the runtime image
 RUN /app/.venv/bin/python -c "from vibe.cardano.crypto import _sodium; import nacl.bindings; print('_sodium OK, libsodium', _sodium.SODIUM_VERSION)"
 
-# Outbound peers until vibe-node reads --topology (M7.2.10). Everything else
-# comes from the `run` flags the compose file passes.
-ENV VIBE_PEERS="preview-node.play.dev.cardano.org:3001"
+# Everything the node needs, its peers included (--topology), comes from the
+# `run` flags the compose file passes.
 
 # Auto-detect libsecp256k1, then exec the venv's python directly: the node is
 # the container's main process, with no `uv run` wrapper (LIVE-7), so the

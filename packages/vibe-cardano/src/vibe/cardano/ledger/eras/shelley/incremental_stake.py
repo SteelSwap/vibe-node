@@ -39,8 +39,8 @@ from vibe.cardano.ledger.eras.shelley.rewards import (
 from vibe.cardano.ledger.eras.shelley.rules.pool_reap import with_cert_state
 
 if TYPE_CHECKING:
+    from vibe.cardano.core_types import Credential
     from vibe.cardano.ledger.core.base_types import ProtVer
-    from vibe.cardano.ledger.core.credential import Credential
     from vibe.cardano.ledger.core.rewards import RewardSet
     from vibe.cardano.ledger.core.state.cert_state import DState
     from vibe.cardano.ledger.eras.shelley.ledger_state import EpochState

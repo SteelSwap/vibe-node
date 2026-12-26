@@ -13,6 +13,13 @@ Haskell: ``Ouroboros.Network.BlockFetch.ConsensusInterface``
 
 STM reads (``STM m x``) are synchronous methods returning a consistent
 snapshot; monadic actions (``m ()``) are coroutines.
+
+Three cardano-diffusion api pieces that the fetch mode reads are here too
+(m7.7.10): :class:`LedgerStateJudgement`, :func:`requires_bootstrap_peers` and
+:func:`mk_read_fetch_mode`. They use only the standard library. The
+consensus side of ``mkBlockFetchConsensusInterface`` (``readChainComparison``
+and ``readFetchModeDefault``) is an implementation, not a contract:
+:mod:`vibe.cardano.consensus.miniprotocol.blockfetch.client_interface`.
 """
 
 from __future__ import annotations
@@ -38,9 +45,12 @@ __all__ = [
     "FetchMode",
     "Fingerprint",
     "GenesisFetchMode",
+    "LedgerStateJudgement",
     "PraosFetchMode",
     "WithFingerprint",
     "initial_with_fingerprint",
+    "mk_read_fetch_mode",
+    "requires_bootstrap_peers",
 ]
 
 A = TypeVar("A")
@@ -191,6 +201,53 @@ class ChainComparison(Protocol[H_contra]):
         Precondition: the two fragments intersect.
         """
         ...
+
+
+class LedgerStateJudgement(enum.Enum):
+    """Whether the node is caught up or fell too far behind.
+
+    Haskell: ``data LedgerStateJudgement = YoungEnough | TooOld``
+    (cardano-diffusion/api/lib/Cardano/Network/LedgerStateJudgement.hs:10-12).
+    """
+
+    YOUNG_ENOUGH = "YoungEnough"
+    TOO_OLD = "TooOld"
+
+
+def requires_bootstrap_peers(
+    bootstrap_peers_enabled: bool, judgement: LedgerStateJudgement
+) -> bool:
+    """``TooOld`` with bootstrap peers enabled; never when ``YoungEnough``.
+
+    ``bootstrap_peers_enabled`` is ``isBootstrapPeersEnabled ubp``
+    (``UseBootstrapPeers``, not ``DontUseBootstrapPeers``).
+
+    Haskell: ``requiresBootstrapPeers`` and ``isBootstrapPeersEnabled``
+    (cardano-diffusion/api/lib/Cardano/Network/PeerSelection/Bootstrap.hs:31-46).
+    """
+    if judgement is LedgerStateJudgement.YOUNG_ENOUGH:
+        return False
+    return bootstrap_peers_enabled
+
+
+def mk_read_fetch_mode(
+    genesis_mode: bool,
+    judgement: Callable[[], LedgerStateJudgement],
+    praos_mode: Callable[[], PraosFetchMode],
+) -> FetchMode:
+    """Branch on the consensus mode.
+
+    Genesis mode: ``YoungEnough`` gives ``PraosFetchMode FetchModeDeadline``
+    and ``TooOld`` gives ``GenesisFetchMode``. Praos mode: ``PraosFetchMode``
+    of the Praos rule (only then is it evaluated).
+
+    Haskell: ``mkReadFetchMode`` (cardano-diffusion/api/lib/Cardano/Network/FetchMode.hs:19-32).
+    """
+    if genesis_mode:
+        if judgement() is LedgerStateJudgement.YOUNG_ENOUGH:
+            return PraosFetchMode.FetchModeDeadline
+        return GENESIS_FETCH_MODE
+    return praos_mode()
 
 
 # ---------------------------------------------------------------------------

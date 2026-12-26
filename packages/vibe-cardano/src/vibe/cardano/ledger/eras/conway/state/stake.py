@@ -18,17 +18,16 @@ from dataclasses import dataclass
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_map
 from vibe.cardano.binary.decoding import TokenType
+from vibe.cardano.core_types import Credential
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import CompactCoin
-from vibe.cardano.ledger.core.credential import Credential
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.credential import cred_ord
 from vibe.cardano.ledger.core.state.stake import ActiveStake, StakeWithDelegation
 from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap, as_state_map
 from vibe.cardano.ledger.core.state.utxo import UTxO
 from vibe.cardano.ledger.core.state_codec import (
     Interns,
-    cred_ord,
     dec_compact_coin,
     dec_credential,
     dec_credential_key,
@@ -116,7 +115,7 @@ class ConwayInstantStake:
         if scanned is not None:  # the VNODE-18 store: one SQL scan, already in Ord
             return ActiveStake(
                 {
-                    cred: StakeWithDelegation(unsafe_non_zero(CompactCoin(total)), KeyHash(pool))
+                    cred: StakeWithDelegation(unsafe_non_zero(CompactCoin(total)), pool)
                     for cred, total, pool in scanned
                 }
             )

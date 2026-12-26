@@ -97,6 +97,29 @@ the consensus `LedgerState_Conway` disk golden byte for byte (m7.4.3); the
       show_source: false
       members_order: source
 
+### State query API
+
+The pure `query*` functions local state query answers with, over a `NewEpochState`
+(`Cardano.Ledger.Api.State.Query`, M7.4.20), their result codecs, and the wallet's
+`getNonMyopicMemberRewards` with PoolRank's query-side ranking. The 24
+cardano-ledger-api Conway query goldens are rebuilt from the Haskell example states in
+`packages/vibe-cardano/tests/ledger/api/`.
+
+::: vibe.cardano.ledger.api.state_query
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.ledger.api.query_codec
+    options:
+      show_source: false
+      members_order: source
+
+::: vibe.cardano.ledger.eras.shelley.api.wallet
+    options:
+      show_source: false
+      members_order: source
+
 ### Block validation API
 
 ::: vibe.cardano.ledger.eras.shelley.api.validation

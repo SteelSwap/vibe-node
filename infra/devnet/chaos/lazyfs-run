@@ -1,0 +1,73 @@
+#!/bin/sh
+# lazyfs-run: the chaos images' entrypoint (m7.0.14). Mount LazyFS over the
+# container's persistent volume, then exec the node on the LazyFS mount.
+#
+#   lazyfs-run NODE-ARGV...
+#
+# Environment (neutral defaults):
+#   LAZYFS_ROOT=/data         the backing directory: the service's volume,
+#                             what survives a cut
+#   LAZYFS_MOUNT=/lazy        the LazyFS mount; the node's --database-path is
+#                             under it
+#   LAZYFS_FIFO=/run/lazyfs/faults.fifo
+#                             LazyFS's fault FIFO (lazyfs-ctl writes to it)
+#   LAZYFS_WRITEBACK_S=30     every this many seconds, lazyfs::cache-checkpoint
+#                             writes the un-fsynced data to the backing
+#                             directory (without fsync), as the kernel's
+#                             flusher writes back dirty pages older than
+#                             dirty_expire_centisecs (30 s by default); 0: never,
+#                             so a cut loses everything not fsynced since the start
+#
+# PID 1 is the node (exec): docker kill -s KILL ends the node, LazyFS and the
+# writeback loop together, and LazyFS's un-fsynced pages with them; the next
+# start mounts a fresh LazyFS (empty cache) over what the backing directory holds.
+set -eu
+
+ROOT="${LAZYFS_ROOT:-/data}"
+MOUNT="${LAZYFS_MOUNT:-/lazy}"
+FIFO="${LAZYFS_FIFO:-/run/lazyfs/faults.fifo}"
+WRITEBACK="${LAZYFS_WRITEBACK_S:-30}"
+case "$WRITEBACK" in
+    '' | *[!0-9]*) echo "lazyfs-run: LAZYFS_WRITEBACK_S must be a whole number of seconds" >&2; exit 2 ;;
+esac
+[ $# -gt 0 ] || { echo "lazyfs-run: no node command" >&2; exit 2; }
+
+mkdir -p "$ROOT" "$MOUNT" "$(dirname "$FIFO")"
+rm -f "$FIFO"
+CONFIG="$(dirname "$FIFO")/lazyfs.toml"
+sed "s#@FIFO@#$FIFO#" /usr/local/share/lazyfs/lazyfs.toml >"$CONFIG"
+
+mounted() { awk -v m="$MOUNT" '$2 == m { found = 1 } END { exit !found }' /proc/self/mounts; }
+if mounted; then
+    echo "lazyfs-run: $MOUNT is already a mount point" >&2
+    exit 1
+fi
+
+# -s: single-threaded FUSE loop (LazyFS's most tested mode); -f: foreground,
+# so it stays a child of this process and dies with the container.
+lazyfs "$MOUNT" --config-path "$CONFIG" -o allow_other -o modules=subdir \
+    -o "subdir=$ROOT" -s -f &
+LAZYFS_PID=$!
+
+i=0
+until mounted && [ -p "$FIFO" ]; do
+    if ! kill -0 "$LAZYFS_PID" 2>/dev/null; then
+        echo "lazyfs-run: lazyfs exited before mounting $MOUNT" >&2
+        exit 1
+    fi
+    i=$((i + 1))
+    [ "$i" -le 300 ] || { echo "lazyfs-run: $MOUNT not mounted after 30 s" >&2; exit 1; }
+    sleep 0.1
+done
+
+if [ "$WRITEBACK" -gt 0 ]; then
+    (
+        while sleep "$WRITEBACK"; do
+            kill -0 "$LAZYFS_PID" 2>/dev/null || exit 0
+            /usr/local/bin/lazyfs-ctl checkpoint || true
+        done
+    ) &
+fi
+
+echo "lazyfs-run: LazyFS on $MOUNT over $ROOT (pid $LAZYFS_PID, writeback ${WRITEBACK}s); starting the node"
+exec "$@"

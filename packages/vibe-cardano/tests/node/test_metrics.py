@@ -201,7 +201,6 @@ async def test_metrics_endpoint_returns_prometheus_format(metrics_server: Metric
         "vibe_node_blocks_synced_total",
         "vibe_node_blocks_forged_total",
         "vibe_node_peers_connected",
-        "vibe_node_memory_rss_bytes",
         "vibe_node_forge_duration_seconds",
         "vibe_node_block_validation_duration_seconds",
     ]

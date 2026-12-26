@@ -1,0 +1,138 @@
+"""``ReapplyOnlyEraLedger``: a placeholder era ledger that applies every block without checks.
+
+**Tests only; never on a live path on ``main``** (rework plan §2.4). Until plan
+module 4.25 registers the real ``ShelleyBlock`` ledger of an era, the HFC's
+:func:`~vibe.cardano.consensus.hardfork.combinator.ledger.era_ledger` has
+nothing for it. A test that needs the HFC and ``ExtLedgerState`` tick-then-apply
+paths to run end to end installs this placeholder with
+:func:`~vibe.cardano.consensus.hardfork.combinator.ledger.with_era_ledgers`.
+No module under ``src`` does (``tests/consensus/test_ext_ledger_tick_apply.py``
+checks it). There is no per-rule enablement: Conway's real rules replace the
+placeholder as a whole in 4.25, and the block path goes live only through plan
+module 6.9 at C2.
+
+What it keeps from Haskell is the consensus envelope of the Shelley-based
+``IsLedger``/``ApplyBlock`` instances; what it drops is the ledger rules:
+
+* tick: ``untickedShelleyLedgerTip`` is the state's tip, and
+  ``shelleyAfterVoting`` resets to 0 when ``slot`` is in a later epoch than the
+  tip (``isNewEpoch``); the ``NewEpochState`` is **not** run through ``TICK``
+  (``SL.applyTick``), so no epoch boundary work happens;
+* apply: the new tip is the block's slot, block number and hash, and
+  ``shelleyAfterVoting`` counts the block when its slot is at or after the
+  voting deadline (``startOfNextEpoch - 2 * stabilityWindow``); the
+  ``NewEpochState`` is **not** run through ``BBODY`` (``SL.applyBlockEither``),
+  so nothing is validated and nothing in the ledger state changes. It never
+  returns a ``LedgerErr``.
+
+Its results are therefore not Haskell's for any block that changes the ledger
+state; tests use it only to exercise dispatch, ordering and the envelope.
+
+Haskell: ``IsLedger LedgerState (ShelleyBlock proto era)``
+``applyChainTickLedgerResult`` and ``ApplyBlock``'s ``applyHelper``
+(vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Ledger.hs:538-563,
+:586-722).
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+from vibe.cardano.consensus.ledger.extended import ComputeLedgerEvents, LedgerResult
+from vibe.cardano.consensus.protocol.praos import is_new_epoch
+from vibe.cardano.consensus.shelley.ledger import (
+    ShelleyLedgerConfig,
+    ShelleyLedgerState,
+    ShelleyTip,
+    ShelleyTransitionInfo,
+    TickedShelleyLedgerState,
+)
+from vibe.cardano.ledger.small_steps import ValidationPolicy
+from vibe.cardano.network.block import ORIGIN
+
+__all__ = ["ReapplyOnlyEraLedger"]
+
+_log = logging.getLogger(__name__)
+_WORD64_MAX = (1 << 64) - 1
+_WARNED: set[str] = set()
+
+
+def _header_fields(blk: Any) -> Any:
+    """``blockSlot``, ``blockNo`` and ``blockHash`` of the block, through its header."""
+    return blk.get_header().get_header_fields()
+
+
+@dataclass(frozen=True, slots=True)
+class ReapplyOnlyEraLedger:
+    """An :class:`~vibe.cardano.consensus.hardfork.combinator.ledger.EraLedger` that never
+    rejects and never changes the ``NewEpochState`` (see the module docstring).
+
+    ``name`` names the era in the warning logged once per name, on first use.
+    """
+
+    name: str
+
+    def _warn(self) -> None:
+        if self.name in _WARNED:
+            return
+        _WARNED.add(self.name)
+        _log.warning(
+            "ReapplyOnlyEraLedger(%s): applying blocks without the ledger rules "
+            "(test placeholder; never live)",
+            self.name,
+        )
+
+    def apply_chain_tick_ledger_result(
+        self, evs: ComputeLedgerEvents, cfg: ShelleyLedgerConfig, slot: int, st: ShelleyLedgerState
+    ) -> LedgerResult[TickedShelleyLedgerState]:
+        """The tick envelope (LL:538-563) around an unticked ``NewEpochState``."""
+        self._warn()
+        tip = st.shelley_ledger_tip
+        reference = ORIGIN if tip is None else tip.shelley_tip_slot_no
+        ei = cfg.shelley_ledger_globals.epoch_info
+        transition = (
+            ShelleyTransitionInfo(0)
+            if is_new_epoch(ei, reference, slot)  # type: ignore[arg-type]
+            else st.shelley_ledger_transition
+        )
+        return LedgerResult(
+            (),
+            TickedShelleyLedgerState(
+                unticked_shelley_ledger_tip=tip,
+                ticked_shelley_ledger_transition=transition,
+                ticked_shelley_ledger_state=st.shelley_ledger_state,
+                ticked_shelley_ledger_tables=st.shelley_ledger_tables,
+            ),
+        )
+
+    def apply_block_ledger_result_with_validation(
+        self,
+        policy: ValidationPolicy,
+        evs: ComputeLedgerEvents,
+        cfg: ShelleyLedgerConfig,
+        blk: Any,
+        st: TickedShelleyLedgerState,
+    ) -> LedgerResult[ShelleyLedgerState]:
+        """``applyHelper``'s envelope (LL:661-722) around an unchanged ``NewEpochState``."""
+        self._warn()
+        fields = _header_fields(blk)
+        globals_ = cfg.shelley_ledger_globals
+        ei = globals_.epoch_info
+        start_of_next_epoch = ei.epoch_info_first(ei.epoch_info_epoch(fields.slot) + 1)  # type: ignore[attr-defined]
+        # subSlots: ``assert (x >= n)`` is compiled out of release builds, so a
+        # negative difference wraps as Word64 (History/Util.hs:25-26).
+        voting_deadline = (start_of_next_epoch - 2 * globals_.stability_window) & _WORD64_MAX
+        after = st.ticked_shelley_ledger_transition.shelley_after_voting
+        if fields.slot >= voting_deadline:
+            after += 1
+        return LedgerResult(
+            (),
+            ShelleyLedgerState(
+                shelley_ledger_tip=ShelleyTip(fields.slot, fields.block_no, bytes(fields.hash)),
+                shelley_ledger_state=st.ticked_shelley_ledger_state,
+                shelley_ledger_transition=ShelleyTransitionInfo(after),
+                shelley_ledger_tables=st.ticked_shelley_ledger_tables,
+            ),
+        )

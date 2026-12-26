@@ -37,6 +37,7 @@ sequenceDiagram
 | `allocate` / `release` / `unsafeRelease` / `releaseAll` / `closeRegistry` | `ResourceRegistry.allocate` / `release` / `unsafe_release` / `release_all` / `close_registry` | resources freed newest first, once each |
 | `forkLinkedThread` / `forkThread` | `ResourceRegistry.fork_linked_thread` / `fork_thread` | forge, mempool sync, ChainSel, network threads |
 | *(none: Haskell has no event loops)* | `ResourceRegistry.fork_linked_task` | asyncio tasks of the network threads |
+| *(none: Haskell has no event loops)* | `asyncio_run` | an event loop in a thread a registry cancels (the `PrometheusSimple` endpoint) |
 | `cancelThread` / `waitThread` | `Thread.cancel_thread` / `wait_thread` | |
 | `ExceptionInLinkedThread`, `AsyncCancelled` | `ExceptionInLinkedThread`, `AsyncCancelled` | asynchronous exceptions |
 | `RegistryClosedException`, `ResourceRegistryThreadException` | same names; the two constructors are subclasses | misuse of a registry |
@@ -52,7 +53,8 @@ sequenceDiagram
 | `cancelThread` waits until the thread ends | a thread blocked in C cannot be cancelled | waits at most `THREAD_CANCEL_GRACE_S` (1 s) per thread or per registry close; a stuck thread is abandoned and ends with the process (threads are daemon threads, as GHC threads end when `main` returns) |
 | `mask`: a `throwTo` to a masked thread waits until it unmasks (or blocks) | no masking | a per-thread mask depth that the registry's own `throwTo` honours: a throw to a masked thread is deferred and the thread raises it itself when it unmasks (m7.8.16b) |
 | `withMVar` / `RAWLock.withWriteAccess` (`bracket`): acquire and release masked, body unmasked | a failure landing just after a bare `threading.Lock` acquire leaves it held | `MaskedLock`: `with lock:` is `withMVar`, `with lock.masked():` is `withMVarMasked`; the registry's own locks use the masked form |
-| `closeRegistry` runs with exceptions masked | no masking | once closing starts, failures are recorded and raised after the close |
+| `closeRegistry` runs with exceptions masked; `cancelThread` is `uninterruptibleCancel` | no masking | the close is masked: a throw to the owner is raised after every thread is cancelled and waited for and every resource freed, and a close step a waiting lock acquire lets it interrupt is retried; the registry's own linked failures are recorded and raised after the close (m7.2.11c) |
+| a thread blocked in an interruptible operation receives a `throwTo` | asyncio is not safe against an exception at an arbitrary bytecode: a cancel inside it can wedge `asyncio.run`'s shut-down | `asyncio_run` runs the loop masked; a throw cancels the loop's main task and is raised once the loop has shut down (m7.2.11c) |
 | `linkTo` throws once; an owner that swallows it runs on | `except BaseException:` swallows it easily | the first linked failure is raised again when the `with_registry` block exits (deviation recorded in `docs/specs/gaps/block_production.md`) |
 
 ### Masked locks (m7.8.16b, VNODE-641)
@@ -83,6 +85,7 @@ sequenceDiagram
 * For cleanup that must never wait (a finaliser), `try_acquire()` and `release()` are `tryTakeMVar` and `putMVar`: never waiting, and bare, so the caller restores the count whatever lands. A re-entrant lock also has `owned()`, `held()` and `release_to(keep)`. They are vibe-only, since an MVar has no owner.
 * `ResourceRegistry.allocate` runs `alloc` and the registration masked, as `allocateEither` does (`mask_`): a failure lands before the resource is made or after it is registered, never in between, so nothing is made and lost. Like Haskell's, `alloc` must be fast or wait only in an interruptible `MaskedLock` acquire.
 * What stays unmasked: STM commits and signal handlers.
+* A deferred failure is raised as `try: raise deferred` / `finally: deferred = None`, and so are the registry's other rethrows (`_throw_to` to the calling thread, the release and close failures, `wait_thread`), and a registry thread clears its locals as it ends. A local that still held the exception would make a cycle with its traceback, and the caller's frames, with any SQLite cursor they hold, would outlive the dropped exception until the next collection. GHC exceptions hold no frames, so Haskell has no counterpart; `test_resource_registry_deferred_cycle.py` checks every site with the collector off.
 
 Fault injection runs in `packages/vibe-cardano/tests/node/test_resource_registry.py`. A linked thread fails while the owner is waiting for, holding or releasing a lock, with the owner on the main thread or on a worker. In every run the owner gets `ExceptionInLinkedThread` within 2 s and the lock is free afterwards. A separate subprocess stress test exits with status 1. Another stress test allocates in a tight loop while a linked thread fails at a random moment: no resource leaks in 450 runs (27 leaked in 150 runs unmasked), and a throw that arrives during `alloc` lands with the resource registered. The ledger store's locks move onto `MaskedLock` in a follow-up to #208 (its open question 39).
 

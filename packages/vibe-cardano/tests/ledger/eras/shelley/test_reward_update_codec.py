@@ -32,11 +32,11 @@ import pytest
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.binary.decoding import DecoderError
 from vibe.cardano.consensus.hardfork.combinator import serialise_disk as sd
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import ProtVer, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin, DeltaCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
 from vibe.cardano.ledger.core.rewards import Reward, RewardType
 from vibe.cardano.ledger.core.state.stake import StakeWithDelegation
 from vibe.cardano.ledger.core.state_codec import cred_ord
@@ -135,8 +135,8 @@ def test_oracle_pulsing_state_round_trips(v: dict) -> None:  # type: ignore[type
 
 POOL_A = KeyHash(bytes(range(28)))
 POOL_B = KeyHash(bytes(range(1, 29)))
-KEY = KeyHashObj(KeyHash(b"\x0a" * 28))  # type: ignore[arg-type]
-SCRIPT = ScriptHashObj(b"\x0b" * 28)  # type: ignore[arg-type]
+KEY = key_hash_obj(b"\x0a" * 28)
+SCRIPT = script_hash_obj(b"\x0b" * 28)
 LEADER = Reward(RewardType.LEADER_REWARD, POOL_A, Coin(7))
 MEMBER = Reward(RewardType.MEMBER_REWARD, POOL_B, Coin(5))
 

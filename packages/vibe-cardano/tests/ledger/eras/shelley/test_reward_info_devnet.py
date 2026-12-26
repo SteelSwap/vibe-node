@@ -35,11 +35,10 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_full, decode_rec_d
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import PositiveUnitInterval, ProtVer, mk_active_slot_coeff
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import Credential
-from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.core.rewards import Reward, RewardSet, reward_ord
 from vibe.cardano.ledger.eras.conway.governance._wire import dec_pparams
 from vibe.cardano.ledger.eras.shelley import pool_rank, rewards

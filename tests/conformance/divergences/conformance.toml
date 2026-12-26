@@ -16,3 +16,62 @@
 # An optional `match` regex narrows `raises` to a message; it is required
 # with "Failed" (pytest.fail).
 # A test_id may appear in only one file. See docs/reference/testing.md.
+
+# m7.0.11a block differential (tests/conformance/differential/block/): vibe
+# against the frozen Haskell apply_block verdicts of the e5 ledger oracle.
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_block_differential.py::test_chain_sink_rejects_kes_flips"
+finding = "EVID-MISS-1"
+owner_branch = "m7.6.9-chaindb-cutover"
+raises = ["AssertionError"]
+match = "after kes_flip/"
+note = "the legacy ChainDB validates no header: it adopts a block whose KES signature Haskell rejects (InvalidKesSignatureOCERT); ChainSel's validateCandidate arrives with the cutover"
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[valid]"
+finding = "CPH-4"
+owner_branch = "m7.3.13-hfc-apply-ext-ledger"
+raises = ["NotImplementedError"]
+note = "no vibe ExtLedgerState apply over the HFC yet; today the sink stops at protocol_info_cardano (m7.3.16), then needs m7.3.13 and the Shelley ledger (m7.4.22, m7.4.25)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[valid-reapply]"
+finding = "CPH-4"
+owner_branch = "m7.3.13-hfc-apply-ext-ledger"
+raises = ["NotImplementedError"]
+note = "tick_then_reapply over the HFC; blocked as test_ledger_sink_verdicts[valid]"
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[kes_flip]"
+finding = "CPH-4"
+owner_branch = "m7.3.13-hfc-apply-ext-ledger"
+raises = ["NotImplementedError"]
+note = "Haskell: ExtValidationErrorHeader (HeaderProtocolError ... InvalidKesSignatureOCERT) from validateHeader inside applyHelper; blocked as test_ledger_sink_verdicts[valid]"
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[duplicate]"
+finding = "CPH-4"
+owner_branch = "m7.3.13-hfc-apply-ext-ledger"
+raises = ["NotImplementedError"]
+note = "Haskell: ExtValidationErrorHeader (HeaderEnvelopeError (UnexpectedBlockNo ..)); blocked as test_ledger_sink_verdicts[valid]"
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[orphan]"
+finding = "CPH-4"
+owner_branch = "m7.3.13-hfc-apply-ext-ledger"
+raises = ["NotImplementedError"]
+note = "Haskell: ExtValidationErrorHeader (HeaderEnvelopeError (UnexpectedBlockNo ..)); blocked as test_ledger_sink_verdicts[valid]"
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[body_indefinite]"
+finding = "CPH-4"
+owner_branch = "m7.3.13-hfc-apply-ext-ledger"
+raises = ["NotImplementedError"]
+note = "Haskell: BBODY InvalidBodyHashBBODY and WrongBlockBodySizeBBODY; vibe's BBODY (m7.4.22) gives the same failures, as text, on every case (test_bbody_differential.py); the sink is blocked as test_ledger_sink_verdicts[valid] (getHeader of a CardanoBlock, m7.3.8c, then the HFC apply)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[foreign_body]"
+finding = "LTX-1"
+owner_branch = "m7.4.25-shelley-ledger-glue"
+raises = ["NotImplementedError"]
+note = "Haskell: LEDGERS failures of the foreign transactions, then BBODY's hash and size; vibe's BBODY (m7.4.22) gives the hash and size failures (test_bbody_differential.py) but its LEDGER is m7.4.21's seam (NotImplementedError); the sink is blocked as test_ledger_sink_verdicts[valid]"

@@ -1,0 +1,66 @@
+{
+ "module": "m7.7.7b / m7.7.7c",
+ "image": {
+  "tag": "vibe-node/n2n-server-traces:11.2.4-m777b",
+  "arm64_manifest": "sha256:d0de8458c6aecf9ded99bf8ce63a03c44049ec5b3e6f5278cf6ecdba5a596b96",
+  "arm64_config": "sha256:9fa86d7ee2b76f6737ffda0845cf52c31d842f7572037b81639dc6ec1f29d786"
+ },
+ "versions": {
+  "compiler": "ghc-9.6.7",
+  "packages": {
+   "cardano-config": "2.2.3.0",
+   "cardano-diffusion": "1.4.1.0",
+   "cardano-ledger-core": "1.23.0.0",
+   "cardano-protocol": "0.2.0.3",
+   "cborg": "0.2.10.0",
+   "network-mux": "1.2.0.0",
+   "optparse-applicative": "0.19.0.0",
+   "ouroboros-consensus": "5.5.0.0",
+   "ouroboros-network": "2.1.1.0",
+   "typed-protocols": "1.2.2.0",
+   "with-utf8": "1.1.0.0"
+  }
+ },
+ "haskell_sources": {
+  "vendor/ouroboros-consensus/ouroboros-consensus-cardano/app/immdb-server.hs": "c2d5f75f4900555e38858c7135249130ec0518188ae91b1eb1e6679789104c7b",
+  "vendor/ouroboros-consensus/ouroboros-consensus-cardano/app/db-synthesizer.hs": "6658069ceeb951dbedc0fb29f0a93826ee00fe4f2d4b48c4d2d417ddb6bed3c6",
+  "vendor/ouroboros-consensus/ouroboros-consensus-cardano/app/DBSynthesizer/Parsers.hs": "1a80b0469a7ed06838dffd6f44e56baa6c884a30ac879d7f6e67a474f0e83526",
+  "vendor/ouroboros-consensus/ouroboros-consensus-cardano/app/db-immutaliser.hs": "7773060244bc9f77ac3896905bca472563c377582cbaa883fe121bd6ecaa92cb",
+  "vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/unstable-cardano-tools/Cardano/Tools/ImmDBServer/MiniProtocols.hs": "346ad7e2faacc40cf8b6d08cba3ea60e74a2d14aae25ad2103075aad8bfc9737",
+  "vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/unstable-cardano-tools/Cardano/Tools/ImmDBServer/Diffusion.hs": "29df604f5ad714909c9332e9a1878e82a7a0d5f921cf04a80bf7f06020c2cdf4",
+  "vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Server.hs": "474be47c56a4210744cc3b55ecf1e49cc08ba0bb64020cde3982499a4734d0ef",
+  "vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/BlockFetch/Server.hs": "d8dc5172c88fc68ca8113f5a1857b4519a74088eaa9424f7182a30534ddeea36",
+  "vendor/ouroboros-network/ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/ChainSync/Codec.hs": "ba2c582fa0e4ae02f26c0e9f412da8a6ce3384599a76f55c671f7a916a8c3fb1",
+  "vendor/ouroboros-network/ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/ChainSync/Server.hs": "3d760e12acc98589601b55e02bd94150ac3ef9e5634d6e97f47278c56b19100a",
+  "vendor/ouroboros-network/ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/BlockFetch/Codec.hs": "812427f9cd4a8204b2f479c5aa5a1ff019f324d1a99a1709616d482a46f9d39c",
+  "vendor/ouroboros-network/ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/BlockFetch/Server.hs": "1d460557dfe01d8c56b758458b0144aad9f5f57b585309dda161fb01ca1d62ff"
+ },
+ "config": {
+  "alonzo-genesis.json": "16178168f22953bbd022de5bbf1e2a9ad72461f9056213a0b86b9389fe1f6e47",
+  "bulk-creds-k2.json": "c2f17355171f5744032232ec3c9fa2e66179750e7008f4bb944f5fedcd8248e8",
+  "byron-genesis.json": "4668269947885d54f9fa65695cc94a9defc27428cf5a6e901d670d4da6f641e8",
+  "config.json": "58994a585fa105bd4d063703cd31e48f9652d47459e9b682b5801b4e06fd16a8",
+  "conway-genesis.json": "e77fe858c38d97d5c7ff5df3fdcf4bc6e62739e0a6de8cbe285370d9aca86503",
+  "dijkstra-genesis.json": "86d8ff60d66435543c67bc70c1e0eb4b6e8c17117bce8b259e9e3cdab55c1847",
+  "shelley-genesis.json": "afb2d6bf62d811228240d615f9d270ba393115d18ddfa941e75697675e3ea50e"
+ },
+ "fixture": {
+  "synthesize": "db-synthesizer --config config.json --db chaindb --bulk-credentials-file bulk-creds-k2.json -s 21800 -f; db-immutaliser --immutable-db chaindb/immutable --volatile-db chaindb/volatile --config config.json",
+  "files": {
+   "00000.chunk": "4aaf6c9ca2efe2fc1c0dd67a4412d575f1caf4221f8eab3d57e892e670f0bad4",
+   "00000.primary": "dd3ca4a86385a257c5adcc033735b3cefce3152205de64b4a1271db824b6bb46",
+   "00000.secondary": "982bfc6d9da0ff59b45f815bffecdf367b5beb15ac8dbae8d39ac23151809790",
+   "00001.chunk": "5ecfa88416c4fd57fe803dab4e2dfdf3f0aa32dbec3e754a88f859896c4b52d1",
+   "00001.primary": "4d218cf3dfcdb613711e6f3497d000e0f8e41498a1ef03b5023843a7e390e895",
+   "00001.secondary": "501a94a53c672198f0e4a3c54d4faf49368d10369f783f6aa35f1f2b2b680c5d"
+  },
+  "blocks": 1125,
+  "tip": [
+   21765,
+   "d4f1e2c419d5c327f48bfa8a5d9ecf237bdcd219f582fe60f6423ff9f4fcf31e",
+   1124
+  ]
+ },
+ "traces_sha256": "c232db4b41e78cbf65db262b3fb6c7a443c050af22383b7f395ea894663a6d40",
+ "capture": "infra/ledger-oracle/n2n-server-traces/capture.sh capture"
+}

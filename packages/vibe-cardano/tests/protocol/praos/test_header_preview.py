@@ -193,7 +193,8 @@ def test_kes_period_is_slot_division() -> None:
 
 @pytest.mark.devnet
 @pytest.mark.skip(
-    reason="needs a full preview ImmutableDB on the devnet host; the gate check of m7.1.12 "
+    reason="needs a full preview ImmutableDB on the devnet host; the gate check of m7.1.12, "
+    "held for part 1.12b (no card yet; the work stays on VNODE-534) "
     "(rework plan §4.4: every header hash = the Haskell secondary-index hash)"
 )
 def test_full_preview_history() -> None:

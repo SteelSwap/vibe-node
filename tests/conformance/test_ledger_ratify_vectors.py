@@ -12,11 +12,10 @@ applied to each one it ratified.
 
 From the same state vibe builds the fresh pulser (``fresh_drep_pulser`` with
 ``rules.ratify.ratify_transition``), finishes it, and requires its ``RatifyState`` to be
-Haskell's bytes. The governance state has no typed decoder on ``main`` yet (m7.1.4's
-credentials), so it is read by a stand-in walk over its seven fields: the proposals and
-the committee vibe runs on are the generator's typed values, checked first to encode to
-the ticked state's own bytes; the constitution and the parameters are decoded from their
-slices. ``AccountAddress`` bytes come from the generator's ``standin_account_address``.
+Haskell's bytes. The ticked governance state is decoded typed (``DecCBOR (ConwayGovState
+era)``, Governance.hs:341-356) and must encode back to its own bytes; the generator's
+typed proposals and committee are checked first to equal it, and vibe's RATIFY runs on
+it.
 
 The DRep pulser's frozen ``synthetic`` vector (six ``InfoAction`` proposals,
 ``tests/conformance/vectors/ledger/drep-pulser``) is checked the same way: its
@@ -33,34 +32,25 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.binary.decoder import VersionedDecoder, decode_strict_maybe
-from vibe.cardano.ledger.core.address import AccountAddress, AccountId
+from vibe.cardano.binary.decoder import Version, decode_full
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
-from vibe.cardano.ledger.core.tx_in import TxId
-from vibe.cardano.ledger.eras.conway.governance import _wire as w
 from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
+    DRComplete,
     DRPulsing,
     finish_drep_pulser,
     fresh_drep_pulser,
 )
 from vibe.cardano.ledger.eras.conway.governance.enact import RatifyState, encode_ratify_state
-from vibe.cardano.ledger.eras.conway.governance.procedures import (
-    Anchor,
-    GovActionId,
-    InfoAction,
-    ProposalProcedure,
-)
+from vibe.cardano.ledger.eras.conway.governance.procedures import GovActionId, InfoAction
 from vibe.cardano.ledger.eras.conway.governance.proposals import (
-    GovActionState,
-    decode_prev_gov_action_ids,
     empty_proposals,
-    proposals_add_action,
-    to_prev_gov_action_ids,
+    encode_proposals,
 )
-from vibe.cardano.ledger.eras.conway.governance.state import decode_committee
-from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+from vibe.cardano.ledger.eras.conway.governance.state import (
+    ConwayGovState,
+    decode_conway_gov_state,
+    encode_conway_gov_state,
+)
 from vibe.cardano.ledger.eras.conway.rules.ratify import ratify_transition
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 from vibe.tools.oracle import ratify_vectors as rv
@@ -75,32 +65,23 @@ ROWS = [json.loads(line) for line in VECTORS.read_text().splitlines()]
 PULSER_ROWS = [json.loads(line) for line in PULSER_VECTORS.read_text().splitlines()]
 
 
-def _gov_fields(nes: Any) -> dict[str, bytes]:
-    """The seven ``ConwayGovState`` field slices, and the ``DRComplete`` ratify state's."""
+def _gov(nes: Any) -> ConwayGovState:
+    """The state's ``ConwayGovState``, decoded typed; it encodes back to Haskell's bytes."""
     raw = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw
-    f = rv.list_fields(raw, 7)
-    roots, omap = rv.list_fields(f[0], 2)
-    _snap, rs = rv.list_fields(f[6], 2)
-    return {
-        "roots": roots,
-        "omap": omap,
-        "committee": f[1],
-        "constitution": f[2],
-        "cur": f[3],
-        "prev": f[4],
-        "ratify_state": rs,
-    }
+    gov = decode_full(Version(9), "ConwayGovState", decode_conway_gov_state, raw)
+    assert encode_conway_gov_state(gov) == raw
+    return gov
 
 
-def _ratify(nes: Any, f: dict[str, bytes], props: Any, committee: Any) -> RatifyState:
+def _haskell_ratify_state(gov: ConwayGovState) -> bytes:
+    """The ``RatifyState`` of Haskell's ``DRComplete``, as bytes."""
+    pulsing = gov.cgs_drep_pulsing_state
+    assert isinstance(pulsing, DRComplete)
+    return encode_ratify_state(pulsing.ratify_state)
+
+
+def _ratify(nes: Any, gov: ConwayGovState) -> RatifyState:
     """Vibe's fresh pulser over the ticked state, finished with vibe's RATIFY."""
-    gov = SimpleNamespace(
-        cgs_proposals=props,
-        cgs_committee=committee,
-        cgs_constitution=w.dec_constitution(VersionedDecoder(f["constitution"], 10)),
-        cgs_cur_pparams=ConwayPParams.decode(VersionedDecoder(f["cur"], 10)),
-        cgs_prev_pparams=ConwayPParams.decode(VersionedDecoder(f["prev"], 10)),
-    )
     es = nes.nes_es
     ls = es.es_l_state
     epoch_state = SimpleNamespace(
@@ -131,17 +112,14 @@ def test_ratify_matches_haskell(row: dict[str, Any]) -> None:
     case = row["case"]
     nes = nes_codec.decode_new_epoch_state(bytes.fromhex(row["nes_cbor"]), nes_codec.CONWAY)
     assert nes.nes_el == rv.EPOCH
-    f = _gov_fields(nes)
+    gov = _gov(nes)
     spec = rv.CASES[case]
-    roots = decode_prev_gov_action_ids(VersionedDecoder(f["roots"], 9))
-    with rv.standin_account_address():
-        props = rv.typed_proposals(case, nes, empty_proposals())
-        # the typed inputs are, byte for byte, the ones Haskell ran RATIFY over
-        assert w.enc_seq(list(props.p_props.values()), _enc_gas) == f["omap"]
-        assert to_prev_gov_action_ids(props.p_roots) == roots
-        assert rv._enc_committee(spec.committee) == f["committee"]
-        rs = _ratify(nes, f, props, spec.committee)
-        assert encode_ratify_state(rs) == f["ratify_state"]
+    # the generator's typed inputs are, byte for byte, the ones Haskell ran RATIFY over
+    props = rv.typed_proposals(case, nes, empty_proposals())
+    assert encode_proposals(props) == encode_proposals(gov.cgs_proposals)
+    assert rv._enc_committee(spec.committee) == rv._enc_committee(gov.cgs_committee)
+    rs = _ratify(nes, gov)
+    assert encode_ratify_state(rs) == _haskell_ratify_state(gov)
     names = _names(case, nes)
     assert [names[g.gas_id] for g in rs.rs_enacted] == spec.expect_enacted
     assert sorted(names[g] for g in rs.rs_expired) == sorted(spec.expect_expired)
@@ -153,19 +131,11 @@ def test_ratify_matches_haskell(row: dict[str, Any]) -> None:
     )
 
 
-def _enc_gas(gas: GovActionState) -> bytes:
-    from vibe.cardano.ledger.eras.conway.governance.proposals import encode_gov_action_state
-
-    return encode_gov_action_state(gas)
-
-
 def test_mixed_enact_effects() -> None:
     """ENACT's effects in the ``mixed`` case, spelled out (the bytes already agree)."""
     row = next(r for r in ROWS if r["case"] == "mixed")
     nes = nes_codec.decode_new_epoch_state(bytes.fromhex(row["nes_cbor"]), nes_codec.CONWAY)
-    f = _gov_fields(nes)
-    with rv.standin_account_address():
-        rs = _ratify(nes, f, rv.typed_proposals("mixed", nes, empty_proposals()), rv.committee())
+    rs = _ratify(nes, _gov(nes))
     ens = rs.rs_enact_state
     ada = rv.ADA
     # tw1 to X, then tw3: X twice (testnet 5, mainnet 7: ``Map.mapKeys`` keeps the
@@ -190,48 +160,18 @@ def test_mixed_enact_effects() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _info_proposals(omap: bytes) -> list[GovActionState]:
-    """The ``InfoAction`` proposals of ``drep_pulser_vectors`` (no votes), by a walk."""
-    d = VersionedDecoder(omap, 9)
-    n = d.decode_list_len()
-    out: list[GovActionState] = []
-    for _ in range(n):
-        assert d.decode_list_len() == 7
-        assert d.decode_list_len() == 2
-        g = GovActionId(TxId(d.decode_bytes()), d.decode_word())
-        assert [d.decode_map_len() for _ in range(3)] == [0, 0, 0]
-        assert d.decode_list_len() == 4
-        deposit = d.decode_word()
-        ra = d.decode_bytes()
-        assert (d.decode_list_len(), d.decode_word()) == (1, 6)  # InfoAction
-        d.decode_term()
-        h = ra[1:]
-        cred = ScriptHashObj(ScriptHash(h)) if ra[0] & 0x10 else KeyHashObj(KeyHash(h))
-        proc = ProposalProcedure(
-            Coin(deposit),
-            AccountAddress(ra[0] & 0x0F, AccountId(cred)),
-            InfoAction(),
-            Anchor("", bytes(32)),
-        )
-        out.append(GovActionState(g, {}, {}, {}, proc, d.decode_word(), d.decode_word()))
-    return out
-
-
 def test_drep_pulser_synthetic_ratify_state_matches_haskell() -> None:
     row = next(r for r in PULSER_ROWS if r["case"] == "synthetic")
     nes = nes_codec.decode_new_epoch_state(bytes.fromhex(row["nes_cbor"]), nes_codec.CONWAY)
-    f = _gov_fields(nes)
+    gov = _gov(nes)
     # the devnet genesis committee: no members, threshold 0 (conway-genesis.json)
-    committee = decode_strict_maybe(VersionedDecoder(f["committee"], 9), decode_committee)
-    assert committee is not None and dict(committee.committee_members) == {}
-    assert rv._enc_committee(committee) == f["committee"]
-    gas = _info_proposals(f["omap"])
+    assert gov.cgs_committee is not None and dict(gov.cgs_committee.committee_members) == {}
+    gas = list(gov.cgs_proposals.p_props.values())
     assert len(gas) == 6
-    props = empty_proposals()
-    for g in gas:
-        nxt = proposals_add_action(g, props)
-        assert nxt is not None
-        props = nxt
-    rs = _ratify(nes, f, props, committee)
+    assert all(isinstance(g.gas_proposal_procedure.gov_action, InfoAction) for g in gas)
+    assert all(
+        not (g.gas_committee_votes or g.gas_drep_votes or g.gas_stake_pool_votes) for g in gas
+    )
+    rs = _ratify(nes, gov)
     assert (rs.rs_enacted, rs.rs_expired, rs.rs_delayed) == ((), frozenset(), False)
-    assert encode_ratify_state(rs) == f["ratify_state"]
+    assert encode_ratify_state(rs) == _haskell_ratify_state(gov)
