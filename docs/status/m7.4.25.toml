@@ -1,0 +1,21 @@
+module = "m7.4.25"
+vnode = "VNODE-529"
+state = "verified"
+closes = ["LTX-1"]
+summary = "The consensus ledger glue for Conway (consensus/shelley/ledger.py ShelleyEraLedger, registered in the HFC's era_ledger; ouroboros-consensus 88ae3dbc Shelley/Ledger/Ledger.hs:541-721 applyChainTickLedgerResult, applyBlockLedgerResultWithValidation, reapplyBlockLedgerResult, getBlockKeySets, applyHelper; Ledger/Abstract.hs:202-242 tickThenApply/tickThenReapply): the real TICK, BBODY and LEDGERS rules run on every block through ExtLedgerApplyBlock with the LedgerDB forker's restricted tables (the block's keys read, the diff written back). Checked against Haskell in both tickThenApply and tickThenReapply: all 659 m7.0.11a block cases and all 379 cases of a devnet chain whose 16 transactions cover payments, native and Plutus V1/V2/V3 scripts, reference scripts, IsValid=False with collateral, certificates, delegation, withdrawals and metadata; a Haskell NES digest after every block of that chain; 1,211 real preview blocks (621 with transactions, 543 with Plutus scripts, the epoch 1038/1039 boundary) from a db-analyser 11.2.4 snapshot to db-analyser's next one: Haskell's digests at 51 of them (e5, whose own end state equals db-analyser's), and vibe's end state and tables files equal db-analyser's byte for byte. The tx chain found one verdict-changing slip at the M7.4.9b seam (a Plutus transaction with a validity interval crashed; fixed in M7.4.9b). 26 of 29 mutants killed, 3 equivalent. Library only: the live path uses it at the C2 cutover (M7.6.9d / M7.7.12c)."
+
+[[evidence]]
+label = "Every m7.0.11a and tx-chain block case through ExtLedgerApplyBlock against frozen e5 verdicts: 659 + 379 cases, error paths to the era error, failures in Haskell's order (tests/conformance/differential/block/test_block_differential.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/block/test_block_differential.py"
+
+[[evidence]]
+label = "Both devnet chains block by block in tickThenApply and tickThenReapply: Haskell's ExtLedgerState and UTxO digests after every block, db-analyser's state and tables files byte-equal at each stored slot (tests/conformance/differential/block/test_era_ledger_matches_haskell.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/block/test_era_ledger_matches_haskell.py"
+
+[[evidence]]
+label = "Replay A to B: the tx chain with a Haskell NES digest after every block (always on), and 1,211 preview blocks to db-analyser's B snapshot byte for byte (gated on VIBE_PREVIEW_DB) (tests/conformance/differential/block/test_preview_replay.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/block/test_preview_replay.py"
+
+[[evidence]]
+label = "Frozen tx-bearing devnet chain, forged by cardano-node 11.2.4 (tests/conformance/vectors/block/devnet-conway-tx-chain)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/block/devnet-conway-tx-chain"

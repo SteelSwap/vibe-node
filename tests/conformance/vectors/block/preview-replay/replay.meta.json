@@ -1,10 +1,47 @@
 {
   "blocks": 1211,
   "blocks_with_txs": 621,
-  "control": null,
-  "digested": 0,
+  "control": {
+    "agrees": true,
+    "equal": {
+      "epoch": true,
+      "ext_ledger_state_sha256": true,
+      "gov_state_sha256": true,
+      "nes_sha256": true,
+      "pool_distr_sha256": true,
+      "pparams_sha256": true,
+      "praos_state_sha256": true,
+      "state_file": true,
+      "tip_hash": true,
+      "tip_slot": true,
+      "utxo_sha256": true
+    },
+    "snapshot": "89771093_db-analyser",
+    "state_file_sha256": "da9580ad2996d476e00f85d957b68ec4ff96f53650b7f5f3334cf0abaf1db8ef",
+    "tables_file_sha256": "7fbf4c0b8ee09cf442beb635811a2121b6771699f84cd15f25d51386fdcebeb9"
+  },
+  "digest_at": [
+    89769600
+  ],
+  "digest_every": 25,
+  "digested": 51,
+  "end": {
+    "epoch": 1039,
+    "ext_ledger_state_sha256": "da9580ad2996d476e00f85d957b68ec4ff96f53650b7f5f3334cf0abaf1db8ef",
+    "gov_state_sha256": "a583a9f3944559633d5cf7fa3796ae550fe5b4c534e0cd8928afa60b85a3bf1d",
+    "nes_sha256": null,
+    "pool_distr_sha256": "b7c0d8df7f1ae1f29099aa7fec0148c641ca260da8d6fc0366c7c94fc358d748",
+    "pparams_sha256": "806e39ae5b39f7751c1705ddafc775e949bbd889e4eeb3058fd5b15e671ae0a4",
+    "praos_state_sha256": "0db04bd45f682a6eaaf7d8b5891c49eb9c1ed0d096dea5510741eb64f2ebf9e1",
+    "tip_hash": "4ac8bf7229b0c3db8080d645b05fa65cc5ea61fc6566eaf6550e04bfec2ae487",
+    "tip_slot": 89771093,
+    "utxo_sha256": "5264252d1431b416b530d5081f652f39bf0fa0aed854be1283e04a3d4649c4ce"
+  },
   "end_slot": 89771093,
-  "end_snapshot": "89771093_db-analyser",
+  "epochs": [
+    1038,
+    1039
+  ],
   "files": {
     "chunks": {
       "20772.chunk": "50709e3c32845a803d72a1b06433eebf8bdfc88b91b179cc840803fe9d4b56e4",
@@ -40,8 +77,25 @@
       "tables": "b718136a1a6ddc89669fe8a9cd63e9008d3ea77698f495da1b421f33cf42a56e"
     }
   },
-  "oracle": null,
-  "rows_sha256": "ce1074cdf6b4b31eb801010557e59e2bcad5b021b60bd30cafd716bf44c7f7db",
+  "nes_every": 0,
+  "oracle": {
+    "ghcrts": "-c -M5g",
+    "image_id": "sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060",
+    "target": "cardano-node 11.2.4"
+  },
+  "rows_sha256": "3024359855187ade9ad2ccf2118a90793f16ff22673fd16da73cd202828a98a4",
+  "start": {
+    "epoch": 1038,
+    "ext_ledger_state_sha256": "bda1338487a7aeca99b6e1e7c1c6112ad6c3924095fe27548b9a7c38a944e796",
+    "gov_state_sha256": "f5b3ff92bd0b63020c58d656dc21f4ad89919b1e426310ee89ecc429bd68e704",
+    "nes_sha256": null,
+    "pool_distr_sha256": "cbd72e7db8c47de9f7dda4e185ac3afc76d28a5d81b753c6b63eb1e5b6c35730",
+    "pparams_sha256": "806e39ae5b39f7751c1705ddafc775e949bbd889e4eeb3058fd5b15e671ae0a4",
+    "praos_state_sha256": "739c378db4bfba668e7f3a6199659947ba96d47356b90162475d76701665dcf3",
+    "tip_hash": "5c4ae6a233f83e84ebe246fb0a4b57157fdaf35eb2386e45712790cabaf95545",
+    "tip_slot": 89735034,
+    "utxo_sha256": "653ad87f82e6266b386dc1345c42540d08fdab04f0ad03b20c0f78d48e54ac81"
+  },
   "start_slot": 89735034,
   "start_snapshot": "89735034_db-analyser",
   "txs": 908

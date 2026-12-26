@@ -4789,17 +4789,19 @@ Evidence:
     boundary at slot 89,769,600, 908 transactions in 621 blocks, 543 blocks with Plutus
     scripts (`vectors/block/preview-replay`, digests only: the blocks' slots, hashes and
     transaction counts, and the SHA-256 of every input file). That freeze is
-    `--inputs-only`, without the oracle: e5's `digests` op encodes the whole
+    e5's: the oracle replays A to B with `tickThenApply` and digests its state at 51
+    blocks (every 25th, the epoch-1039 block at slot 89,769,600, the first and the last),
+    and its end state equals db-analyser's B on all 11 control fields (tip, the six
+    digests, NES, epoch, and the state file). e5's `digests` op encodes the whole
     2.8-million-entry UTxO, measured at about 20 s and 6 GB a call (2.8 GB resident after
-    `load_snapshot`), so it needs `--rts "-c -M5g"` and about 6 GB of container memory to
-    itself; with less, the oracle was killed mid-replay. The
-    per-block Haskell digests and the Haskell control (the oracle's `tickThenApply` from A
-    against db-analyser's B) are therefore a held-off step; the end state is still
-    Haskell's, db-analyser's own snapshot B.
+    `load_snapshot`), so the freeze runs with `--rts "-c -M5g"`, about 6 GB of container
+    memory to itself and about 52 minutes; it digests every 25th block rather than every
+    block for that reason (held off below).
 
 Preview replay (acceptance (1) and (2)). From A, all 1,211 blocks are accepted in both
 `tick_then_apply` and `tick_then_reapply`, every block's tip is the ImmutableDB's, and at
-the end vibe's `state` and `tables` files are db-analyser's B files byte for byte
+at each of the 51 blocks Haskell digested vibe's `ExtLedgerState` and UTxO digests are
+Haskell's, and at the end vibe's `state` and `tables` files are db-analyser's B files byte for byte
 (14,415,469 and 524,980,625 bytes) in both modes. So 1,211 blocks of `tick_then_reapply`
 (more than the card's 1,000) end in exactly the state `db-analyser --store-ledger` wrote,
 and `tick_then_apply`, which runs every Plutus script, ends there too. A scratch run that
@@ -4843,9 +4845,8 @@ Cost, measured on the devnet and on preview (one process, pure Python):
 | UTxO digest (incremental `UtxoDigest`) | under 1 ms | 20 s to build, 0.51 s per digest |
 | whole replay with a digest after every block | 1.4 s, 125 MB peak | 21 min validate, 25 min reapply; 5.3 GB peak |
 
-The gated test digests only the blocks Haskell digested (none in an inputs-only freeze), so
-a preview run is mostly the load and the block applications: 178 s in `tick_then_apply`,
-132 s in `tick_then_reapply`, 4.3 GB peak.
+The gated test digests only the 51 blocks Haskell digested, so a preview run is mostly the
+load and the block applications: about 3 minutes per mode, 4.3 GB peak.
 
 The glue is checked against Haskell's own ledger states, not against our expectations.
 The m7.0.11a block differential replays a real 11.2.4 devnet chain, forged by
@@ -4866,8 +4867,7 @@ and the preview replay adds a real network's blocks, Plutus scripts included, an
 boundary (both above). Not yet covered: a hard-fork boundary (both frozen chains are
 Conway from their first block).
 
-Held off: the preview e5 freeze (per-block Haskell digests and the Haskell control; it
-needs about 6 GB of container memory to itself, see above); Haskell digests after *every* preview block
+Held off: Haskell digests after *every* preview block
 (the e5 `digests` op encodes the whole UTxO; an op that hashes only the `ExtLedgerState`
 would be a new op); a preview
 `NewEpochState` digest (the oracle client reads answers byte by byte, and a preview

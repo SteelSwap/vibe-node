@@ -58,10 +58,9 @@ Three instances:
   ``infra/preview-deploy/haskell-preview/config/config.json``; frozen in
   ``vectors/block/preview-replay``. Every input's SHA-256 is checked against the
   frozen meta before anything is replayed. None of these files is in the repository.
-  The committed freeze is ``--inputs-only`` (no oracle: the blocks' slots, hashes and
-  transaction counts and the input digests): the e5 freeze needs about 6 GB of container
-  memory to itself (replay_vectors), so the per-block Haskell digests wait for it, and the
-  end state compared is db-analyser's own B.
+  The committed freeze is e5's: Haskell's digests at every 25th block, the epoch-1039
+  block, the first and the last (51 blocks), and a Haskell control whose end state equals
+  db-analyser's B on every field (replay_vectors).
 
 Haskell: ``tickThenApply``/``tickThenReapply`` (Ledger/Abstract.hs:244-262) over
 ``ApplyBlock ExtLedgerState`` (Ledger/Extended.hs:371-405), the HFC ``ApplyBlock``
