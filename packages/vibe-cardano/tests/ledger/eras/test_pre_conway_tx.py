@@ -813,17 +813,28 @@ def test_the_walker_checks_every_alonzo_output() -> None:
 
 
 def test_the_walker_catches_a_wrong_output(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Mutations of vibe's side: a standalone output decode that differs, or a datum the
-    bytes do not spell, is a ``txout`` failure.
+    """Mutations of vibe's side: a standalone output decode that differs, a datum the
+    bytes do not spell, or a decoded output whose original bytes are not its slice, is a
+    ``txout`` failure.
     """
     from vibe.cardano.ledger.eras.conway import tx_out
     from vibe.tools.oracle import preview_history as ph
 
     real = tx_out.decode_tx_out_bytes
     other = bytes.fromhex("82581d60" + "e1" * 28 + "1a004c4b40")  # [enterprise addr, 5 ADA]
+    real_slices = ph.body_tx_out_slices
+
+    def respelled_slices(body: bytes) -> tuple[list[bytes], bytes | None]:
+        # Each array-form output spelled with an indefinite-length head: it decodes alone
+        # to an equal output (equality ignores the bytes) whose bytes are the slice, but
+        # the body's decoded output keeps the bytes Haskell wrote, which are not.
+        outs, ret = real_slices(body)
+        return [b"\x9f" + o[1:] + b"\xff" if o[0] in (0x82, 0x83) else o for o in outs], ret
+
     for target, name, value in (
         (tx_out, "decode_tx_out_bytes", lambda _raw, v, *a: real(other, v)),
         (ph, "tx_out_shape", lambda raw: (False, True, False, False)),
+        (ph, "body_tx_out_slices", respelled_slices),
     ):
         with monkeypatch.context() as m:
             m.setattr(target, name, value)
