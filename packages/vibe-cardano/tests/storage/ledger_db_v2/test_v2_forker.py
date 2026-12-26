@@ -267,8 +267,6 @@ def test_internals_push_and_reapply():
     assert db.ldb.get_volatile_tip().last_applied_point == chain[1].point()
     assert db.ldb.get_immutable_tip().last_applied_point == chain[1].point()
     assert db.handle_balance() == db.internals.get_num_ledger_tables_handles() == 1
-    with pytest.raises(NotImplementedError):
-        db.internals.take_snapshot_now(None, None)
 
 
 def test_garbage_collect_and_close_db():

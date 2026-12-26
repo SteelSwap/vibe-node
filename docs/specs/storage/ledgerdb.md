@@ -227,7 +227,48 @@ also wrong), where Haskell reports `ReadSnapshotFailed`. The texts inside
 the constructors are Haskell's.
 **Implications:** the opaque codec is for the container's own tests and for
 copying snapshots byte for byte; the node must load through the typed codecs
-(part 2 wires them). The oracle differential keeps every ledger field and MemPack
+(6.4c wires the Cardano one into `initialize`). The test-only `TestBlock` codec
+of 6.4b (`testing/ledger_db_test_block_codec.py`) runs the bare `TestBlock`
+ledger, so it *derives* the `ExtLedgerState` header state from the ledger tip
+(tip = the last applied point, block number = the hash path's length) instead
+of carrying it; its decoder refuses a header state that differs from that
+derivation. Nothing on the node path uses it. The oracle differential keeps every ledger field and MemPack
 value well-formed for that reason. `InitFailureGenesis` is not covered by the
 differential: no committed snapshot is at Origin.
 **Discovered during:** M7.6.4a (VNODE-651).
+
+## vibe-node: initialize and replay (M7.6.4b)
+
+`initialize` (`ledger_db/api.py`) ports `Ouroboros.Consensus.Storage.LedgerDB.API.initialize`
+and `replayStartingWith` (API.hs:532-707 at 88ae3dbc), and `ledger_db/open_db.py` ports
+`openDB` / `openDBInternal` (LedgerDB.hs:50-168). The snapshots on disk are tried newest
+first. A snapshot named after a slot above the replay goal (or equal to it when the goal is
+an EBB, or any snapshot when the goal is `Origin`) is too recent. A missing `meta`, a `meta`
+of another backend and a legacy (file) snapshot are traced and **kept**. Every other failure
+deletes a temporary snapshot first and then traces it. The first snapshot that loads is
+replayed forward through the ImmutableDB stream; with none, the replay starts at genesis.
+If the start point has left the stream, the replay stops with Haskell's "Critical invariant
+violation" text.
+
+### What was measured against Haskell
+
+- **Haskell's own LedgerDB state machine.** The 470 committed traces
+  (`tests/conformance/vectors/storage/ledgerdb-v2*/`, 1,978 `ForceTakeSnapshot`,
+  1,030 `TruncateSnapshots`, 1,002 `WipeLedgerDB`, 700 `DropAndRestore`) replay with every
+  response, both handle counts after every line, and the file listing after every
+  command that touches the disk: 5,180 listings (1,459 non-empty), each file's name and
+  byte size, 2,126 `meta` files among them. The snapshot files are written through a
+  `TestBlock` snapshot codec ported from the `serialise` instances the test block uses;
+  `meta` is 66 to 69 bytes depending on the digits of its CRC, so the listing also samples
+  the bytes of `state` and `tables`. (Writing the token set in reverse order changes no
+  size but makes 97 of the 470 traces fail on a `meta` length.)
+- **`initialize`'s decisions** transcribed from API.hs line by line
+  (`packages/vibe-cardano/tests/storage/ledger_db_v2/test_initialize.py`): genesis,
+  the newest snapshot at the goal, the EBB and `Origin` goals, each skip-not-delete
+  failure, each delete-then-trace failure (truncated `state`, CRC mismatch, invalid `meta`,
+  a state at `Origin`), the `InitLog` nesting, the trace order, the stream's critical
+  error, and the V2 internals (a permanent snapshot survives `wipeLedgerDB`;
+  `truncateSnapshots` empties only `state`; a snapshot taken at the volatile tip
+  reopens with nothing to replay).
+- After a power cut that left a snapshot without `meta`, Haskell skips it and keeps it,
+  and does not write that slot again (the name is listed): the same holds here.

@@ -67,6 +67,25 @@ stops the capture).
 Each row of ``--out/n2c_sessions.jsonl``: ``session``, ``step``,
 ``protocol``, ``state`` (the protocol state the message is sent in),
 ``sent_hex``, and for a server reply ``reply_state`` and ``received_hex``.
+
+``--ltm-mempool`` (module m7.8.11a) records instead one LocalTxMonitor
+session with transactions in the node's mempool, into
+``--out/n2c_ltm_mempool.jsonl`` and ``n2c_ltm_mempool.meta.json``. Two
+transactions are built with ``cardano-cli`` (tx 1 spends the first genesis
+UTxO to a fresh key, tx 2 spends tx 1's output, so it is valid only after tx 1)
+and the keys are deleted at once. Tx 1 is submitted (LocalTxSubmission,
+``MsgAcceptTx`` required), then: ``MsgAcquire``, ``MsgGetSizes``,
+``MsgGetMeasures``, ``MsgNextTx`` (tx 1), ``MsgGetMeasures`` (the cursor moved,
+ouroboros-consensus MiniProtocol/LocalTxMonitor/Server.hs:75-84),
+``MsgNextTx`` (none), ``MsgHasTx`` tx 1 (true), ``MsgHasTx`` absent (false),
+``MsgAwaitAcquire`` (Server.hs:85-92), answered once tx 2 is submitted on a
+second connection two seconds later (the row has ``submit_before_reply: 1``),
+``MsgNextTx`` three times, ``MsgRelease``, ``MsgDone``. The peerless,
+non-forging node never moves its tip, so nothing else changes the snapshot.
+The meta file records each tx's ``GenTx`` bytes (``gentx_hex``) and txid, the
+tip and ``query protocol-parameters``. The offline replay is
+``test_ltm_mempool_live_session_replays`` in
+packages/vibe-cardano/tests/network/n2c/test_local_tx_monitor_server.py.
 """
 
 from __future__ import annotations
@@ -75,7 +94,9 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -111,13 +132,14 @@ def _session(sock_path: str, magic: int, protocol: int, name: str, plan) -> list
         if not hs.startswith(b"\x83\x01" + raw._head(0, raw.N2C_V23)):
             raise RuntimeError(f"handshake refused: {hs.hex()}")
 
-        def send(state: str, msg: bytes, reply_state: str | None) -> bytes | None:
+        def send(state: str, msg: bytes, reply_state: str | None, **extra: object) -> bytes | None:
             row = {
                 "session": name,
                 "step": len(rows),
                 "protocol": protocol,
                 "state": state,
                 "sent_hex": msg.hex(),
+                **extra,
             }
             b.send(protocol, msg)
             answer = None
@@ -313,13 +335,129 @@ def capture(out: Path) -> None:
     )
 
 
+# ---------------------------------------------------------------------------
+# LocalTxMonitor with transactions in the mempool (m7.8.11a)
+# ---------------------------------------------------------------------------
+
+
+def ltm_txs(out: Path) -> list[bytes]:
+    """Tx 1 (genesis UTxO -> alice) and tx 2 (tx 1's output -> bob), signed; the keys are deleted."""
+    b = corpus.Builder(out)
+    vk = b.env / "utxo-keys" / "utxo1" / "utxo.vkey"
+    sk = b.env / "utxo-keys" / "utxo1" / "utxo.skey"
+    txin = corpus.run(
+        "cardano-cli",
+        "conway",
+        "genesis",
+        "initial-txin",
+        "--verification-key-file",
+        str(vk),
+        "--testnet-magic",
+        str(corpus.MAGIC),
+    ).stdout.strip()
+    sg = json.loads((b.env / "shelley-genesis.json").read_text())
+    funds = (sg.get("extraConfig") or {}).get("initialFunds", {}).get("data") or sg["initialFunds"]
+    info = corpus.run("cardano-cli", "conway", "address", "info", "--address", b.addr(vk)).stdout
+    total = int(funds[json.loads(info)["base16"]])
+    fee = 300_000
+    alice_vk, alice_sk = b.keygen("alice")
+    bob_vk, _ = b.keygen("bob")
+    tx1 = b.sign(b.build([txin], [(b.addr(alice_vk), total - fee)], fee), sk)
+    tx1_id = b.txid(tx1)
+    tx2 = b.sign(b.build([f"{tx1_id}#0"], [(b.addr(bob_vk), total - 2 * fee)], fee), alice_sk)
+    txs = [bytes.fromhex(tx1["cborHex"]), bytes.fromhex(tx2["cborHex"])]
+    if raw.txid_of(txs[0]) != tx1_id:
+        raise RuntimeError(f"txid_of disagrees with cardano-cli: {tx1_id}")
+    shutil.rmtree(b.tmp)  # the generated keys never leave the container
+    return txs
+
+
+def _ltm_mempool(sock: str, txs: list[bytes]):
+    def txid(tx: bytes) -> bytes:
+        return b"\x82\x06\x58\x20" + bytes.fromhex(raw.txid_of(tx))
+
+    def plan(send) -> None:
+        send("StIdle", b"\x81\x01", "StAcquiring")
+        send("StAcquired", b"\x81\x09", "StBusy GetSizes")
+        send("StAcquired", b"\x81\x0b", "StBusy GetMeasures")
+        send("StAcquired", b"\x81\x05", "StBusy NextTx")
+        send("StAcquired", b"\x81\x0b", "StBusy GetMeasures")
+        send("StAcquired", b"\x81\x05", "StBusy NextTx")
+        send("StAcquired", b"\x82\x07" + txid(txs[0]), "StBusy HasTx")
+        send("StAcquired", b"\x82\x07" + ABSENT_TXID, "StBusy HasTx")
+        results: list[dict] = []
+        timer = threading.Timer(
+            2.0, lambda: results.append(raw.submit_one(sock, corpus.MAGIC, txs[1]))
+        )
+        timer.start()
+        send("StAcquired", b"\x81\x01", "StAcquiring", submit_before_reply=1)
+        timer.join()
+        if not results or results[0].get("outcome") != "MsgAcceptTx":
+            raise RuntimeError(f"tx 2 was not accepted: {results}")
+        send("StAcquired", b"\x81\x05", "StBusy NextTx")
+        send("StAcquired", b"\x81\x05", "StBusy NextTx")
+        send("StAcquired", b"\x81\x05", "StBusy NextTx")
+        send("StAcquired", b"\x81\x03", None)
+        send("StIdle", b"\x81\x00", None)
+
+    return plan
+
+
+def capture_ltm_mempool(out: Path) -> None:
+    txs = ltm_txs(out)
+    with corpus.observer(out) as (node, cli_env, tip, _log):
+        sock = cli_env[-1]
+        time.sleep(2)
+        first = raw.submit_one(sock, corpus.MAGIC, txs[0])
+        if first.get("outcome") != "MsgAcceptTx":
+            raise RuntimeError(f"tx 1 was not accepted: {first}")
+        rows = _session(
+            sock,
+            corpus.MAGIC,
+            LOCAL_TX_MONITOR,
+            "local-tx-monitor-mempool",
+            _ltm_mempool(sock, txs),
+        )
+        pp = json.loads(
+            corpus.run("cardano-cli", "conway", "query", "protocol-parameters", *cli_env).stdout
+        )
+        if node.poll() is not None:
+            raise RuntimeError("the node exited")
+    (out / "n2c_ltm_mempool.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (out / "n2c_ltm_mempool.meta.json").write_text(
+        json.dumps(
+            {
+                "target": "cardano-node 11.2.4",
+                "handshake": "NodeToClientV_23",
+                "network_magic": corpus.MAGIC,
+                "tip": tip,
+                "protocol_parameters": pp,
+                "txs": [
+                    {"txid": raw.txid_of(tx), "gentx_hex": raw.gentx_n2c(tx).hex()} for tx in txs
+                ],
+                "script": "infra/ledger-oracle/scripts/n2c_session_capture.py --ltm-mempool",
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument(
+        "--ltm-mempool",
+        action="store_true",
+        help="record only the LocalTxMonitor session with transactions in the mempool (m7.8.11a)",
+    )
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     corpus.chain(args.out)
-    capture(args.out)
+    if args.ltm_mempool:
+        capture_ltm_mempool(args.out)
+    else:
+        capture(args.out)
     os.system(f"chmod -R a+rX {args.out}")  # noqa: S605 - readable for the copy back
     return 0
 

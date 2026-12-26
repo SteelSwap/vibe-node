@@ -1,0 +1,315 @@
+{
+  "captured_utc": "2026-12-26T00:58:44Z",
+  "half": "vibe",
+  "server": "vibe.cardano.node.inbound_server.run_n2c_server",
+  "cardano_cli_version": "cardano-cli 11.7.0.0 - linux-aarch64 - ghc-9.6\ngit rev 206291115de9cc2c6661827e60748468062f421b",
+  "image": "vibe-devnet-init:11.2.4",
+  "image_id": "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1",
+  "network_magic": 42,
+  "script": "tests/conformance/network_oracle/capture_n2c_cli.py",
+  "cases": [
+    {
+      "label": "ping-query",
+      "args": [
+        "ping",
+        "--mode",
+        "query",
+        "-m",
+        "42",
+        "-j",
+        "-q",
+        "/ipc/node.socket"
+      ],
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "{\"NodeToClientV_23\":{\"networkMagic\":42,\"query\":false},\"host\":\"/ipc/node.socket\"}\n",
+      "stderr": "",
+      "connections": [
+        {
+          "closed_by": "client",
+          "error": null,
+          "sdus": [
+            {
+              "from": "cli",
+              "num": 0,
+              "initiator_dir": true,
+              "payload_hex": "8200a119801782182af5"
+            },
+            {
+              "from": "server",
+              "num": 0,
+              "initiator_dir": false,
+              "payload_hex": "8203a119801782182af4"
+            }
+          ]
+        }
+      ],
+      "server_running": true
+    },
+    {
+      "label": "ping-query-text",
+      "args": [
+        "ping",
+        "--mode",
+        "query",
+        "-m",
+        "42",
+        "-q",
+        "/ipc/node.socket"
+      ],
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "/ipc/node.socket,                              NodeToClientV_23 NetworkMagic 42 False\n",
+      "stderr": "",
+      "connections": [
+        {
+          "closed_by": "client",
+          "error": null,
+          "sdus": [
+            {
+              "from": "cli",
+              "num": 0,
+              "initiator_dir": true,
+              "payload_hex": "8200a119801782182af5"
+            },
+            {
+              "from": "server",
+              "num": 0,
+              "initiator_dir": false,
+              "payload_hex": "8203a119801782182af4"
+            }
+          ]
+        }
+      ],
+      "server_running": true
+    },
+    {
+      "label": "ping-query-wrong-magic",
+      "args": [
+        "ping",
+        "--mode",
+        "query",
+        "-m",
+        "2",
+        "-j",
+        "/ipc/node.socket"
+      ],
+      "exit_code": 1,
+      "timed_out": false,
+      "stdout": "{\"host\":\"/ipc/node.socket\",\"network_rtt\":1.6333e-5}\n{\"handshake rtt\":4.564417e-3,\"host\":\"/ipc/node.socket\"}\n",
+      "stderr": "",
+      "connections": [
+        {
+          "closed_by": "server",
+          "error": null,
+          "sdus": [
+            {
+              "from": "cli",
+              "num": 0,
+              "initiator_dir": true,
+              "payload_hex": "8200a11980178202f5"
+            },
+            {
+              "from": "server",
+              "num": 0,
+              "initiator_dir": false,
+              "payload_hex": "8202830219801778a776657273696f6e2064617461206d69736d617463683a204e6f6465546f436c69656e7456657273696f6e44617461207b6e6574776f726b4d61676963203d204e6574776f726b4d616769632034322c207175657279203d2046616c73657d202f3d204e6f6465546f436c69656e7456657273696f6e44617461207b6e6574776f726b4d61676963203d204e6574776f726b4d6167696320322c207175657279203d20547275657d"
+            }
+          ]
+        }
+      ],
+      "server_running": true
+    },
+    {
+      "label": "ping-handshake",
+      "args": [
+        "ping",
+        "--mode",
+        "ping",
+        "-m",
+        "42",
+        "-j",
+        "/ipc/node.socket"
+      ],
+      "exit_code": 0,
+      "timed_out": false,
+      "stdout": "{\"host\":\"/ipc/node.socket\",\"network_rtt\":1.6583e-5}\n{\"handshake rtt\":4.324334e-3,\"host\":\"/ipc/node.socket\"}\n{\"host\":\"/ipc/node.socket\",\"negotiated_versions\":23}\n",
+      "stderr": "",
+      "connections": [
+        {
+          "closed_by": "client",
+          "error": null,
+          "sdus": [
+            {
+              "from": "cli",
+              "num": 0,
+              "initiator_dir": true,
+              "payload_hex": "8200a119801782182af4"
+            },
+            {
+              "from": "server",
+              "num": 0,
+              "initiator_dir": false,
+              "payload_hex": "830119801782182af4"
+            }
+          ]
+        }
+      ],
+      "server_running": true
+    },
+    {
+      "label": "ping-handshake-wrong-magic",
+      "args": [
+        "ping",
+        "--mode",
+        "ping",
+        "-m",
+        "2",
+        "-j",
+        "/ipc/node.socket"
+      ],
+      "exit_code": 1,
+      "timed_out": false,
+      "stdout": "{\"host\":\"/ipc/node.socket\",\"network_rtt\":2.7541e-5}\n{\"handshake rtt\":7.900084e-3,\"host\":\"/ipc/node.socket\"}\n",
+      "stderr": "",
+      "connections": [
+        {
+          "closed_by": "server",
+          "error": null,
+          "sdus": [
+            {
+              "from": "cli",
+              "num": 0,
+              "initiator_dir": true,
+              "payload_hex": "8200a11980178202f4"
+            },
+            {
+              "from": "server",
+              "num": 0,
+              "initiator_dir": false,
+              "payload_hex": "8202830219801778a876657273696f6e2064617461206d69736d617463683a204e6f6465546f436c69656e7456657273696f6e44617461207b6e6574776f726b4d61676963203d204e6574776f726b4d616769632034322c207175657279203d2046616c73657d202f3d204e6f6465546f436c69656e7456657273696f6e44617461207b6e6574776f726b4d61676963203d204e6574776f726b4d6167696320322c207175657279203d2046616c73657d"
+            }
+          ]
+        }
+      ],
+      "server_running": true
+    },
+    {
+      "label": "query-tip-wrong-magic",
+      "args": [
+        "query",
+        "tip",
+        "--socket-path",
+        "/ipc/node.socket",
+        "--testnet-magic",
+        "43"
+      ],
+      "exit_code": 1,
+      "timed_out": false,
+      "stdout": "",
+      "stderr": "\ncardano-cli: HandshakeError (Refused NodeToClientV_23 \"version data mismatch: NodeToClientVersionData {networkMagic = NetworkMagic 42, query = False} /= NodeToClientVersionData {networkMagic = NetworkMagic 43, query = False}\")",
+      "connections": [
+        {
+          "closed_by": "server",
+          "error": null,
+          "sdus": [
+            {
+              "from": "cli",
+              "num": 0,
+              "initiator_dir": true,
+              "payload_hex": "8200a119801782182bf4"
+            },
+            {
+              "from": "server",
+              "num": 0,
+              "initiator_dir": false,
+              "payload_hex": "8202830219801778a976657273696f6e2064617461206d69736d617463683a204e6f6465546f436c69656e7456657273696f6e44617461207b6e6574776f726b4d61676963203d204e6574776f726b4d616769632034322c207175657279203d2046616c73657d202f3d204e6f6465546f436c69656e7456657273696f6e44617461207b6e6574776f726b4d61676963203d204e6574776f726b4d616769632034332c207175657279203d2046616c73657d"
+            }
+          ]
+        }
+      ],
+      "server_running": true
+    },
+    {
+      "label": "submit-wrong-magic",
+      "args": [
+        "conway",
+        "transaction",
+        "submit",
+        "--socket-path",
+        "/ipc/node.socket",
+        "--testnet-magic",
+        "43",
+        "--tx-file",
+        "/tx/tx.json"
+      ],
+      "exit_code": 1,
+      "timed_out": false,
+      "stdout": "",
+      "stderr": "Command failed: transaction submit\nError: Error while submitting tx: HandshakeError (Refused NodeToClientV_23 \"version data mismatch: NodeToClientVersionData {networkMagic = NetworkMagic 42, query = False} /= NodeToClientVersionData {networkMagic = NetworkMagic 43, query = False}\")\nCallStack (from HasCallStack):\n  fromExceptTCli, called at src/Cardano/CLI/EraBased/Transaction/Run.hs:110:36 in cardano-cli-11.7.0.0-F7vHA5ed7B0GVVEjjIZLDa:Cardano.CLI.EraBased.Transaction.Run\n  runTransactionCmds, called at src/Cardano/CLI/EraBased/Run.hs:64:5 in cardano-cli-11.7.0.0-F7vHA5ed7B0GVVEjjIZLDa:Cardano.CLI.EraBased.Run\n  runCmds, called at src/Cardano/CLI/EraBased/Run.hs:36:35 in cardano-cli-11.7.0.0-F7vHA5ed7B0GVVEjjIZLDa:Cardano.CLI.EraBased.Run\n  runAnyEraCommand, called at src/Cardano/CLI/Run.hs:56:5 in cardano-cli-11.7.0.0-F7vHA5ed7B0GVVEjjIZLDa:Cardano.CLI.Run\n  runClientCommand, called at app/cardano-cli.hs:58:14 in cardano-cli-11.7.0.0-LMtxa0jWcj0H0fNk88CWCf-cardano-cli:Main\n\n",
+      "connections": [
+        {
+          "closed_by": "server",
+          "error": null,
+          "sdus": [
+            {
+              "from": "cli",
+              "num": 0,
+              "initiator_dir": true,
+              "payload_hex": "8200a119801782182bf4"
+            },
+            {
+              "from": "server",
+              "num": 0,
+              "initiator_dir": false,
+              "payload_hex": "8202830219801778a976657273696f6e2064617461206d69736d617463683a204e6f6465546f436c69656e7456657273696f6e44617461207b6e6574776f726b4d61676963203d204e6574776f726b4d616769632034322c207175657279203d2046616c73657d202f3d204e6f6465546f436c69656e7456657273696f6e44617461207b6e6574776f726b4d61676963203d204e6574776f726b4d616769632034332c207175657279203d2046616c73657d"
+            }
+          ]
+        }
+      ],
+      "server_running": true
+    },
+    {
+      "label": "query-tip",
+      "args": [
+        "query",
+        "tip",
+        "--socket-path",
+        "/ipc/node.socket",
+        "--testnet-magic",
+        "42"
+      ],
+      "exit_code": 124,
+      "timed_out": true,
+      "stdout": "",
+      "stderr": "",
+      "connections": [
+        {
+          "closed_by": "client",
+          "error": null,
+          "sdus": [
+            {
+              "from": "cli",
+              "num": 0,
+              "initiator_dir": true,
+              "payload_hex": "8200a119801782182af4"
+            },
+            {
+              "from": "cli",
+              "num": 7,
+              "initiator_dir": true,
+              "payload_hex": "8108"
+            },
+            {
+              "from": "server",
+              "num": 0,
+              "initiator_dir": false,
+              "payload_hex": "830119801782182af4"
+            }
+          ]
+        }
+      ],
+      "server_running": true
+    }
+  ]
+}

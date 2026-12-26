@@ -1,0 +1,22 @@
+module = "m7.8.1"
+vnode = "VNODE-486"
+pr = [254, 259]
+state = "merged"
+closes = ["NET-17", "N2C-01", "N2C-02", "N2C-14", "N2C-15", "N2C-M1", "EVID-1"]
+summary = "The N2C handshake at NodeToClientV_23, the only version 11.2.4 speaks. Part a (VNODE-654, PR #254) ported it as pure functions: the bit-15 nodeToClientVersionCodec and the [magic, query] data codec with acceptableVersion and its GHC-show refusal text (Cardano.Network.NodeToClient.Version), the {V23: CardanoNodeToClientVersion19} responder table (Ouroboros.Consensus.Cardano.Node, Ouroboros.Consensus.Node), acceptOrRefuse, handshakeServerPeer and codecHandshake with every refuse reason (N2C-01, N2C-02, N2C-14, and the N2C side of NET-17; its N2N half is m7.7.4's handshake, on the port since m7.7.4b); the pure server gives a live 11.2.4 node's bytes on 38 raw proposals. Part b (VNODE-668, PR #259) runs the Unix-socket listener on it: the V16-V20 table, its encoders and the version fallback are deleted (so the RefuseReasonDecodeError NameError path of N2C-M1 is gone), the handshake runs on the bearer before the mux with no time limit and a 20 s hold after MsgQueryReply, and each connection is one TaskGroup that a failing mini-protocol tears down (N2C-15); the running listener gives the same 38 answers. Part c turns the by-hand cardano-cli check into frozen evidence (EVID-1): cardano-cli 11.2.4 itself, through a byte-transparent relay that keeps AF_UNIX, against vibe's listener (eight cases: ping query in JSON and text, ping handshake, wrong magics, query tip, conway transaction submit). Its proposals equal rows of the raw 11.2.4 capture and vibe's wire replies equal the node's bytes; cardano-cli decodes vibe's query reply, accepts vibe's accept and reads its refusals; the submit refusal is byte for byte the toolbox recording against an 11.2.4 node. The same commands against a live 11.2.4 node (the Haskell half, through the devnet lock) are pending: those comparisons skip until captured. The C1 gate (cardano-cli against the running node in the 3-node devnet) stays with VNODE-668's devnet row."
+
+[[evidence]]
+label = "the pure N2C handshake server against a live 11.2.4 node, byte for byte, on 38 raw proposals"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_n2c_handshake_vectors.py"
+
+[[evidence]]
+label = "the running N2C listener on the same 38 proposals: same bytes, same closes, same silence; supervision of the N2C mux"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py"
+
+[[evidence]]
+label = "every handshake message the codec and the running listener write validates against handshake-node-to-client.cddl"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/cddl/test_n2c_handshake.py"
+
+[[evidence]]
+label = "cardano-cli 11.2.4 against vibe's listener (frozen) and against an 11.2.4 node (pending devnet capture)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_n2c_cli_handshake_vectors.py"
