@@ -518,8 +518,6 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
         {"block", "legacy_cbor"}
     ),
     "packages/vibe-cardano/src/vibe/cardano/forge/block.py": frozenset({"legacy_cbor"}),
-    "packages/vibe-cardano/src/vibe/cardano/ledger/alonzo.py": frozenset({"legacy_cbor"}),
-    "packages/vibe-cardano/src/vibe/cardano/ledger/alonzo_types.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/ledger/byron.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/mempool/node_ledger.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/network/blockfetch/codec.py": frozenset(
