@@ -721,7 +721,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must ensure all five preconditions are checked in order, that ExUnits uses component-wise comparison (both memory AND steps must be ≤ maxBlockExUnits), and that incrBlocks correctly tracks overlay slot membership for the block issuer.
 
-**Our status:** TODO
+**Our status:** matched for Conway (M7.4.22, `ledger/eras/alonzo/rules/bbody.py` run by `ledger/eras/conway/rules/bbody.py`). The Haskell code is Alonzo/Rules/Bbody.hs `bbodyTransition` (177-217): Shelley's size and hash checks, then LEDGERS, then `validateExUnits` (155-175), then `incrBlocks`; every check accumulates. `bBodySize` is the serialised size of the body's four segments (`blockBodySize`); the execution units are `foldMap getTotalExUnits txs` (each transaction's redeemer budgets, a repeated purpose counted once with its last budget) compared with `pointWiseExUnits (<=)`, so memory and steps must both be within the limit. From Babbage `ppDG` is `minBound`, so no slot is an overlay slot and every block counts for its issuer. Checked against the frozen 11.2.4 block verdicts (`tests/conformance/differential/block/test_bbody_differential.py`: the size and hash failures of 120 mutated bodies, and `BlocksMade` over three epochs) and by the Alonzo Imp `enforces ppMaxBlockExUnits` transcription. LEDGERS' LEDGER is M7.4.21's.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -973,7 +973,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must implement all aspects of the BBODY rule from scratch based on the spec. Tests must cover both precondition checks (size and hash matching), predicate failure cases, the overlay slot logic in incrBlocks, and correct threading of ledger state through the LEDGERS sub-transition.
 
-**Our status:** TODO
+**Our status:** matched for Conway (M7.4.22, `ledger/eras/shelley/rules/bbody.py`). The Haskell code is Shelley/Rules/Bbody.hs `validateBlockBodySize` (250-272) and `validateBlockBodyHash` (274-295), which every later era's BBODY calls; the mismatches are `supplied` = the body's actual value, `expected` = the header's claim. Both failures are reported when both checks fail (Haskell's `InvalidBodyHashBBODY :| [WrongBlockBodySizeBBODY]`, newest first), as on all 108 indefinite-length bodies of the frozen 11.2.4 block verdicts (`tests/conformance/differential/block/test_bbody_differential.py`). The Shelley Imp `WrongBlockBodySizeBBODY`, `InvalidBodyHashBBODY` and `LedgersFailure` specs are transcribed (`packages/vibe-cardano/tests/ledger/eras/conway/test_bbody_rule.py`). The Shelley era's own TPraos BBODY STS is not ported (the node validates Conway blocks only).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1279,7 +1279,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must be tested purely against the spec. Special attention to: the predicate failure types (WrongBlockBodySize, InvalidBodyHash), the overlay-slot conditional in incrBlocks, and correct threading of ledger state through LEDGERS.
 
-**Our status:** TODO
+**Our status:** matched for Conway (M7.4.22); see entry 54 for the size and hash checks and entry 40 for LEDGERS and `incrBlocks`. LEDGERS is Shelley/Rules/Ledgers.hs `ledgersTransition` (203-232): LEDGER for each `(TxIx, tx)` of `zip [minBound ..] txs` with `LedgerEnv slot (Just epoch) ix pp account`, each against the state the previous transaction left (`ledger/eras/shelley/rules/ledgers.py`; LEDGER itself is M7.4.21's).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
