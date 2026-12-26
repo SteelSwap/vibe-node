@@ -500,7 +500,7 @@ def test_watcher_follows_the_ledger_tip() -> None:
     events: list[Any] = []
     ledger = nl.InterimNodeLedger()
     with with_registry() as reg:
-        mp, got_ledger = nl.open_node_mempool(reg, ledger=ledger, tracer=events.append)
+        mp, got_ledger = nl.open_node_mempool(reg, interim_ledger=ledger, tracer=events.append)
         assert got_ledger is ledger
         assert SYNC_WATCHER_LABEL in {t.name for t in threading.enumerate()}
         _wait(lambda: sum(isinstance(e, TraceMempoolSynced) for e in events) >= 2)
@@ -520,7 +520,7 @@ def test_watcher_failure_takes_the_registry_owner_down() -> None:
     ledger = nl.InterimNodeLedger()
     with pytest.raises(ExceptionInLinkedThread) as info:
         with with_registry() as reg:
-            nl.open_node_mempool(reg, ledger=ledger)
+            nl.open_node_mempool(reg, interim_ledger=ledger)
             atomically(lambda t: t.write(ledger.var, object()))  # get_tip fails on it
             time.sleep(5)
     assert info.value.label == SYNC_WATCHER_LABEL  # type: ignore[attr-defined]

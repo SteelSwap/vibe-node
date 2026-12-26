@@ -167,8 +167,6 @@ class _EraApply:
 
 def test_apply_tx_matched_era_runs_the_era_and_wraps_its_error() -> None:
     st = _ticked_ledger("Conway")
-    with pytest.raises(NotImplementedError, match="m7.8.9b"):
-        hfm.apply_tx(_cfg(), None, 0, _tx(6), st)
     with pytest.raises(ByronBlockNotSupported):
         hfm.apply_tx(_cfg(), None, 0, _tx(0), _ticked_ledger("Byron"))
 

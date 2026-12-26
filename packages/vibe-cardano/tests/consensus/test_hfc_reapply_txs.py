@@ -182,8 +182,10 @@ def test_tx_forget_validated_dispatches_to_the_tx_s_era() -> None:
     with hfm.with_era_ledger_supports_mempool({BABBAGE: wrong}):
         with pytest.raises(RuntimeError, match="txForgetValidated"):
             hfm.tx_forget_validated(v)
-    with pytest.raises(NotImplementedError, match="m7.8.9b"):
-        hfm.tx_forget_validated(v)
+    from vibe.cardano.consensus.shelley.mempool import PreConwayLedgerSupportsMempool
+
+    # Without a fake the tx's era is m7.8.9b's real entry (m7.8.9d registers the table).
+    assert isinstance(hfm.era_ledger_supports_mempool(BABBAGE), PreConwayLedgerSupportsMempool)
 
 
 # ---------------------------------------------------------------------------

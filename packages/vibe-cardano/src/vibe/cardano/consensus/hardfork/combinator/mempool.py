@@ -34,13 +34,13 @@ with ``rematchValidatedTxs``
 :func:`era_ledger_supports_mempool` returns the :class:`EraLedgerSupportsMempool`
 of a ``CardanoEras`` index from a table, in the style of
 :func:`vibe.cardano.consensus.hardfork.combinator.ledger.era_ledger`. The
-table of the branch is empty: Conway's instance (``ConwayLedgerSupportsMempool``)
-and the fail-closed instances of the other Shelley-based eras are plan module
-8.9 part b's (m7.8.9b), and until they are registered a Shelley-based era
-raises ``NotImplementedError`` naming that part, never a verdict. Byron is
-DEFER-LOW (``ByronBlockNotSupported``); Dijkstra is the upgrade track
-(``UnsupportedEra``, VNODE-598). Tests install fakes with
-:func:`with_era_ledger_supports_mempool`; no fake reaches a live path.
+table holds m7.8.9b's instances (:func:`_real_era_mempools`, registered on
+first use by m7.8.9d): Conway's ``ConwayLedgerSupportsMempool`` at index 6 and
+the fail-closed ``PreConwayLedgerSupportsMempool`` of Shelley to Babbage
+(indices 1-5; DEFER-LOW, they never give a verdict). Byron is DEFER-LOW
+(``ByronBlockNotSupported``); Dijkstra is the upgrade track (``UnsupportedEra``,
+VNODE-598). Tests install fakes with :func:`with_era_ledger_supports_mempool`;
+no fake reaches a live path.
 
 **Era tags and tables.** A vibe ``GenTx`` carries its ``CardanoEras`` index,
 so ``injectNS``/``injectGenTx`` keep the value and only the HFC wrappers
@@ -273,8 +273,36 @@ _ERA_MEMPOOL_OVERRIDES: ContextVar[Mapping[int, EraLedgerSupportsMempool]] = Con
 """Era instances installed by :func:`with_era_ledger_supports_mempool` (tests only), per context."""
 
 _REAL_ERA_MEMPOOLS: dict[int, EraLedgerSupportsMempool] = {}
-"""The era instances of the branch, keyed by ``CardanoEras`` index. Empty until
-m7.8.9b registers Conway's (index 6) and the fail-closed ones of indices 1-5."""
+"""The era instances, keyed by ``CardanoEras`` index: filled on first use by
+:func:`_real_era_mempools` (m7.8.9d)."""
+
+
+def _real_era_mempools() -> Mapping[int, EraLedgerSupportsMempool]:
+    """The ``ShelleyBlock`` instances of m7.8.9b, registered on first use (m7.8.9d).
+
+    Index 6 is ``ConwayLedgerSupportsMempool``; indices 1-5 are
+    ``PreConwayLedgerSupportsMempool``, which fails closed on every transaction
+    (DEFER-LOW, VNODE-573 "Not in scope"). Imported lazily: this is a contract
+    module, the instances are an implementation module's.
+
+    Haskell: the ``LedgerSupportsMempool``/``TxLimits`` instances of
+    ``ShelleyBlock proto era`` that ``hcizipWith proxySingle`` picks by type
+    (Shelley/Ledger/Mempool.hs:207-229, 546-903).
+    """
+    if not _REAL_ERA_MEMPOOLS:
+        from vibe.cardano.consensus.shelley.mempool import (
+            CONWAY_LEDGER_SUPPORTS_MEMPOOL,
+            PreConwayLedgerSupportsMempool,
+        )
+
+        table: dict[int, EraLedgerSupportsMempool] = {
+            int(e): PreConwayLedgerSupportsMempool(e)
+            for e in CardanoEra
+            if CardanoEra.SHELLEY <= e < CardanoEra.CONWAY
+        }
+        table[int(CardanoEra.CONWAY)] = CONWAY_LEDGER_SUPPORTS_MEMPOOL
+        _REAL_ERA_MEMPOOLS.update(table)
+    return _REAL_ERA_MEMPOOLS
 
 
 @contextmanager
@@ -297,22 +325,18 @@ def with_era_ledger_supports_mempool(
 def era_ledger_supports_mempool(era_index: int) -> EraLedgerSupportsMempool:
     """The :class:`EraLedgerSupportsMempool` of ``era_index``: an installed one, else the real one.
 
-    With neither: Byron (0) raises ``ByronBlockNotSupported`` (DEFER-LOW),
-    Dijkstra (7) ``UnsupportedEra`` (upgrade track, VNODE-598), a
-    Shelley-based era ``NotImplementedError`` naming m7.8.9b, the owner of
-    the ``ShelleyBlock`` mempool instances. None of them is a verdict.
+    The real ones are m7.8.9b's (:func:`_real_era_mempools`). Byron (0) raises
+    ``ByronBlockNotSupported`` (DEFER-LOW) and Dijkstra (7) ``UnsupportedEra``
+    (upgrade track, VNODE-598); neither is a verdict.
     """
-    found = _ERA_MEMPOOL_OVERRIDES.get().get(era_index) or _REAL_ERA_MEMPOOLS.get(era_index)
+    found = _ERA_MEMPOOL_OVERRIDES.get().get(era_index) or _real_era_mempools().get(era_index)
     if found is not None:
         return found
     if era_index == CardanoEra.BYRON:
         raise ByronBlockNotSupported("transaction (Byron LedgerSupportsMempool)")
     if era_index == DIJKSTRA_ERA_INDEX:
         raise UnsupportedEra("Dijkstra")
-    raise NotImplementedError(
-        f"the {era_name(era_index)} LedgerSupportsMempool/TxLimits instance (ShelleyBlock) "
-        "lands in m7.8.9b"
-    )
+    raise ValueError(f"not a CardanoEras index: {era_index}")
 
 
 def _complete_ledger_config(
@@ -553,10 +577,11 @@ def _era_tx_wire_size(tx: GenTx) -> int:
     (cardano-ledger-core Core.hs:677-688) and ``wrapCBORinCBOROverhead`` adds
     tag 24 and the byte-string header (Shelley/Ledger/Mempool.hs:531-543), which
     is the length of :func:`~vibe.cardano.serialization.gentx.encode_gentx_payload`.
-    Byron's (``Byron/Ledger/Mempool.hs:150-157``) is DEFER-LOW.
+    Byron (``Byron/Ledger/Mempool.hs:150-157``): the ``MempoolPayload``'s
+    recovered bytes plus 2, which is the length of the stored ``[tag, payload]``
+    encoding that :func:`~vibe.cardano.serialization.gentx.encode_gentx_payload`
+    returns for Byron (m7.8.7d; the one definition since m7.8.9d).
     """
-    if tx.era_index == CardanoEra.BYRON:
-        raise ByronBlockNotSupported("transaction (Byron txWireSize)")
     return len(encode_gentx_payload(tx))
 
 
@@ -672,11 +697,11 @@ def tx_id(tx: GenTx) -> GenTxId:
     ``HardForkGenTxId . OneEraGenTxId . hcmap (WrapGenTxId . txId)``
     (Mempool.hs:567-573) over the Shelley-based ``txId (ShelleyTx i _) =
     ShelleyTxId i`` (Shelley/Ledger/Mempool.hs:256), which is
-    :func:`~vibe.cardano.serialization.gentx.gentx_id`. Byron's ``txId`` is
-    DEFER-LOW.
+    :func:`~vibe.cardano.serialization.gentx.gentx_id`, which also gives
+    Byron's (the payload's constructor kept, Byron/Ledger/Mempool.hs:222-232;
+    m7.8.7d). The node's ``HasTxId`` and ``txWireSize`` are these two
+    (:mod:`vibe.cardano.mempool.node_ledger`, m7.8.9d).
     """
-    if tx.era_index == CardanoEra.BYRON:
-        raise ByronBlockNotSupported("transaction (Byron txId)")
     return gentx_id(tx)
 
 

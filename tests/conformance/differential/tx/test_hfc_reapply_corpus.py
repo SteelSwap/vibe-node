@@ -14,7 +14,9 @@ branch, so the era entry is :class:`StandInConwayMempool`: the class default
 over ``vibe.cardano.ledger.api.mempool.reapply_validated_tx``, the call
 ``reapplyShelleyTx`` makes (Shelley/Ledger/Mempool.hs:350-380). It is installed
 with ``with_era_ledger_supports_mempool`` and never reaches ``src``. The real
-run, with m7.8.9b's instance, is m7.8.9d's.
+run, with m7.8.9b's instance under ``MempoolImpl``'s revalidation, is m7.8.9d's
+``test_cardano_mempool.py::test_revalidation_matches_haskell``; this file stays the
+check that the HFC injects the era's verdicts unchanged.
 
 The verdicts are also Haskell's frozen ones (``pv*/verdicts.jsonl.gz``): at the
 state ``applyTx`` validated against, every accepted case is validated again;
