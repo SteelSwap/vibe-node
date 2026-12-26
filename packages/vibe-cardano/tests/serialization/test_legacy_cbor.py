@@ -239,16 +239,21 @@ def test_decode_outcomes_match_main_runtime() -> None:
 # E = EOFError, T = TypeError. Each off-diagonal entry is a documented difference:
 EXPECTED_OUTCOMES: dict[tuple[str, str], int] = {
     ("ok", "ok"): 4094,
-    ("V", "V"): 1904,
-    ("E", "E"): 3195,
+    ("V", "V"): 1905,
+    ("E", "E"): 3181,
     # main read on past a lone break code or a 0xf8 simple value below 32 and ran
-    # out of input; cbor2 6 rejects the byte itself.
-    ("E", "V"): 79,
+    # out of input; cbor2 6 rejects the byte itself (79). Since cbor2 6.3.0.post1
+    # (M7.1.4d, theeldermillenial/cbor2#4 and #7) also a malformed tag-30 element
+    # that main read on past (14): cbor2 refuses it in place, "error decoding
+    # rational: expected integer", as Haskell's decodeRationalWithoutTag does.
+    ("E", "V"): 93,
     # malformed standard tags (tag 0/1 content, bignum content): main raised
     # TypeError from the tag decoder; now a decode error (a ValueError).
     ("T", "V"): 58,
-    # a length beyond sys.maxsize: main said ValueError, cbor2 6 says end of input.
-    ("V", "E"): 18,
+    # a length beyond sys.maxsize: main said ValueError, cbor2 6 says end of input
+    # (one more such row, behind a malformed tag-30 element, is a ValueError again
+    # since 6.3.0.post1, counted in ("V", "V")).
+    ("V", "E"): 17,
     # an empty bignum (c240, c25fff): main rejected it, cbor2 6 decodes 0.
     ("V", "ok"): 2,
     # main accepted, cbor2 6 rejects: a top-level lone break code, 0xf8 below 32,

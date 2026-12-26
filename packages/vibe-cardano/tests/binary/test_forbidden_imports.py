@@ -147,7 +147,7 @@ BASELINE_RECORDERS = {
     },
 }
 CBOR2_FORK = "github.com/theeldermillenial/cbor2"
-CBOR2_FORK_VERSION = "6.1.5.post5"
+CBOR2_FORK_VERSION = "6.3.0.post1"
 
 
 def _repo_python_files() -> list[Path]:
