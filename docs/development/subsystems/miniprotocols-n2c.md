@@ -154,10 +154,12 @@ Verification:
   every message the running listener writes to the 38 proposals is a `handshakeMessage`; the encode and decode
   lanes (`test_encode_network.py`, `test_decode_network.py`) check the ported codec, so their seven N2C handshake
   divergences are closed;
-- by hand, against the local listener: `cardano-cli ping --mode query` (cardano-cli 11.7.0.0, the 11.2.4 release)
-  prints `NodeToClientV_23 NetworkMagic 42 False`, the same output as for the 11.2.4 node's recorded reply to the
-  same proposal (`8200a119801782182af5`, the capture's `query` row), and `cardano-cli query tip` is accepted at
-  `NodeToClientV_23` (`CardanoNodeToClientVersion19`).
+- `tests/conformance/test_n2c_cli_vectors.py` (m7.8.17a, tests 5-6) replaces the earlier check by hand: both
+  proposals cardano-cli 11.7.0.0 sends (`8200a119801782182af4` for queries, `8200a119801782182af5` for
+  `ping --mode query`), as recorded from the 11.2.4 node, get the node's reply bytes from the pure server and
+  from the running listener. The same capture shows the node closing a version-query connection at once; the
+  listener's 20 s hold is a held-off divergence (see
+  [cardano-cli conformance](#cardano-cli-conformance-m7817a)).
 
 ## Protocol types and codecs (m7.8.2a, b)
 
@@ -742,6 +744,149 @@ The node still runs the pre-M7 server. The ChainDB cutover wires this one into t
 - The deferred devnet check runs `cardano-cli query tip` and `query era-history` against vibe and a Haskell node,
   and expects identical results once the server is wired.
 
+## cardano-cli conformance (m7.8.17a)
+
+The evaluator drives vibe with `cardano-cli`, so the N2C bytes `cardano-cli` 11.7.0.0 (the 11.2.4 release)
+exchanges with an 11.2.4 node are frozen and replayed through vibe (finding N2C-16, part a). Nothing here is
+from a spec: the oracle is the node's own replies.
+
+```mermaid
+sequenceDiagram
+  participant CLI as cardano-cli 11.7.0.0
+  participant P as RecordingProxy
+  participant N as cardano-node 11.2.4
+  participant T as n2c_cli.jsonl
+  participant V as vibe codecs and servers
+  Note over CLI,N: capture (n2c_cli_capture.py, one docker run, no network)
+  CLI->>P: SDUs (handshake, LSQ 7, LTS 6, LTM 9, chain-sync 5)
+  P->>N: the same bytes, verbatim
+  N->>P: replies
+  P->>CLI: the same bytes, verbatim
+  P->>T: every SDU per direction, with its time and who closed first
+  Note over T,V: offline replay (test_n2c_cli_vectors.py, every CI run)
+  T->>V: each message: decode, re-encode, compare bytes
+  T->>V: each LSQ connection: client messages into the m7.8.12b server
+  V-->>T: replies compared with the node's, byte for byte
+  Note over CLI,V: deferred two-socket differential (n2c_cli --diff, Linux, C3)
+  CLI->>N: each command against the Haskell node, then vibe, then Haskell again
+  CLI->>V: exit code, stdout, stderr and messages compared
+```
+
+`infra/ledger-oracle/scripts/n2c_cli_capture.py` builds the m7.0.10 apply-tx corpus chain (a one-pool Conway
+devnet, magic 42), boots a peerless 11.2.4 node on it, and runs 38 commands in the order of Haskell's
+`hprop_cli_queries` (`cardano-testnet/test/cardano-testnet-test/Cardano/Testnet/Test/Cli/Query.hs:80-541`),
+each through a fresh `RecordingProxy`. The proxy is two threads per connection that copy bytes unchanged and
+split them into SDUs (`Network/Mux/Codec.hs:39-90`) for the record only. It writes
+`tests/conformance/vectors/network/n2c_cli.jsonl` (one row per command: argv with the socket, key and work paths
+as placeholders, exit code, stdout, stderr, every connection's SDUs), `n2c_cli.meta.json` (node and cli versions,
+image ids, tip, chain, the context values) and `n2c-cli/` (the chain, the genesis files without keys, and the
+ledger snapshot at the capture's tip). `n2c_cli_capture_devnet.sh` runs it in one `docker run --network none`.
+
+What the capture shows about the client:
+
+- Every query opens an era probe first: `MsgAcquire VolatileTip` `[8]`, `GetCurrentEra`, the Shelley
+  `GetGenesisConfig` of that era, `MsgRelease`, `MsgDone`. Then one or more query connections, each with the
+  same acquire, the queries, `MsgRelease` before `MsgDone`. `query kes-period-info` also follows the chain with
+  local chain-sync (5).
+- `query tx-mempool` is the era probe plus one LocalTxMonitor connection; `tx-exists` opens one more
+  LocalStateQuery connection before it. `transaction submit` opens a single LocalTxSubmission connection, with no
+  probe.
+- `transaction submit` of a valid tx gets `MsgAcceptTx` `[1]`. A double spend gets `MsgRejectTx` whose reason is
+  `[[6, ApplyTxError]]` (`encodeEitherMismatch`'s `Right`, `Serialisation/Common.hs:540-550`), with one
+  `ConwayMempoolFailure` "All inputs are spent...". cardano-cli exits 1 for it.
+- A tx whose vkey witness signature is one byte short never reaches the node: cardano-cli refuses to read the
+  file ("PinnedSizedBytes 64: wrong length, expected 64 bytes but got 63") and opens no connection. So this
+  capture cannot test the node's answer to it; the raw-bytes probe is `n2c_submit.jsonl` (m7.8.10a), and the
+  differential runs the same command against both nodes.
+- `ping --mode query`: the node closes its end in the same millisecond as `MsgQueryReply`, before cardano-cli
+  closes its own ([gap analysis](../../specs/gaps/miniprotocols_n2c.md)).
+
+Two commands are not run: `query ref-script-size` (the capture chain holds no reference-script output;
+`Query.hs:332-350` builds one first) and `query stake-pool-default-vote` (Haskell's own test skips it,
+`Query.hs:306`).
+
+### State per command
+
+Each command's connections are replayed three ways: the client's messages through vibe's codecs (test 7), the
+node's replies through vibe's codecs (test 8), and the LocalStateQuery connections into the m7.8.12b server
+over the capture's snapshot (test 9). The era probe (connection 0) is the same for every query and is checked
+once. "pass" is green today; a module name is a strict xfail in `tests/conformance/divergences/n2c.toml`
+(finding N2C-16) that the owner's PR turns into an XPASS and deletes.
+
+| Command | Connections (after the probe) | Exit | Codecs (tests 7-8) | LSQ server (test 9) |
+|---|---|---|---|---|
+| `ping-query` | handshake only | 0 | pass | — |
+| `query-tip` | the era probe itself, then LSQ | 0 | m7.8.13 (the probe); the LSQ connection passes | m7.8.13 (the probe); the LSQ connection passes |
+| `query-era-history` | LSQ | 0 | pass | pass |
+| `query-protocol-parameters` | LSQ, LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-utxo-whole` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-utxo-address` | LSQ | 0 | m7.1.4b | m7.1.4b, then m7.8.13 |
+| `query-utxo-txin` | LSQ | 0 | m7.1.4b | m7.1.4b, then m7.8.13 |
+| `query-stake-pools` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-pool-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-stake-distribution` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-spo-stake-distribution-all` | LSQ ×3 | 0 | m7.8.13 | m7.8.13 |
+| `query-stake-address-info` | LSQ | 0 | m7.8.6c, m7.8.13 | m7.8.13 |
+| `query-ledger-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-protocol-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-stake-snapshot-all` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-gov-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-constitution` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-drep-state-all` | LSQ, LSQ | 0 | m7.8.6c | m7.8.6c |
+| `query-drep-stake-distribution-all` | LSQ (the same bytes as `drep-state-all`'s second) | 0 | m7.8.6c | m7.8.6c |
+| `query-committee-state` | LSQ | 0 | m7.8.6c | m7.8.6c |
+| `query-treasury` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-proposals-all` | LSQ | 0 | m7.8.6c | m7.8.6c |
+| `query-ratify-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-future-pparams` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-ledger-peer-snapshot` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-slot-number` | LSQ | 0 | pass | pass |
+| `query-leadership-schedule-current` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-kes-period-info` | LSQ, chain-sync | 0 | m7.8.13 | m7.8.13 |
+| `query-tx-mempool-info-empty` | LTM | 0 | pass | — |
+| `query-tx-mempool-next-tx-empty` | LTM | 0 | pass | — |
+| `submit-valid` | LTS (no probe) | 0 | m7.1.13 | — |
+| `query-tx-mempool-info-one` | LTM | 0 | pass | — |
+| `query-tx-mempool-next-tx-one` | LTM | 0 | m7.1.13 | — |
+| `query-tx-mempool-tx-exists` | LSQ, LTM | 0 | m7.1.13 | pass |
+| `submit-double-spend` | LTS (no probe) | 1 | m7.1.13, m7.8.10 | — |
+| `submit-short-signature` | none: refused by cardano-cli | 1 | — | — |
+
+Owners: m7.1.4b (the `TxIn` and `Addr` decoders), m7.1.13 (the `GenTx`/`GenTxId` payloads), m7.8.6c (the
+`GetDRepState`, `GetDRepStakeDistr`, `GetCommitteeMembersState` and `GetProposals` arguments, VNODE-675),
+m7.8.10 (the Conway `ApplyTxError` of `MsgRejectTx`, with m7.4.21), and m7.8.13 (the Conway era results). The
+probe's `GetGenesisConfig` result is m7.8.13's, so every query's first connection waits for it; `query tip`'s own
+connection (`GetChainPoint`, `GetChainBlockNo`, the HFC queries) already gets Haskell's bytes from the server.
+
+Two more checks fail today on the running listener and are held off:
+
+- `test_running_listener_query_tip` sends `query tip`'s connections to `run_n2c_server`; its pre-M7 LSQ body
+  fails on `MsgAcquire VolatileTip` `[8]` and closes the connection (m7.8.12, the server wiring);
+- `test_version_query_connection_closes_like_haskell`: the listener holds a version-query connection 20 s
+  (m7.8.1).
+
+### The differential (deferred to C3)
+
+`python -m vibe.tools.oracle.n2c_cli --diff --haskell-socket A --vibe-socket B --magic M --out report.json` runs
+every command against both sockets through a recording proxy on each side, with the pinned toolbox image. Each
+query runs Haskell, vibe, Haskell: a field that differs between the two Haskell runs is reported as unstable,
+not as a vibe difference. The stateful commands (submit, then the mempool queries) run once per side, so both
+nodes must be peerless on the same ImmutableDB. It compares the exit code, stdout (as JSON, with `syncProgress`
+allowed to differ by the measured spread of the two Haskell runs), stderr, and every message per protocol and
+direction, and reports the first differing message. It refuses to run on macOS (Unix sockets do not cross the
+Docker Desktop VM) and needs the servers wired: LTS 8.10b, LSQ 8.12, era answers 8.13, local chain-sync 8.14b.
+`--check` validates the frozen transcript only.
+
+Evidence:
+
+- `tests/conformance/test_n2c_cli_vectors.py`: the proxy forwards bytes unchanged and keeps a partial SDU
+  (tests 1-2); messages split on CBOR term boundaries, not SDUs; the differential's comparison on synthetic
+  rows (including the Haskell-vibe-Haskell order and the unstable flag); the capture's meta is the 11.2.4 node
+  at cardano-node `20629111`; `query tip` stdout agrees with the capture's `chain.json`; the handshake replies
+  (pure server and running listener); tests 7-9 above; and the submit rows.
+- `tests/conformance/vectors/network/n2c_cli.jsonl`, `n2c_cli.meta.json` and `n2c-cli/`: the capture.
+- `python -m vibe.tools.oracle.n2c_cli --check`: the transcript is well formed.
+
 ## Module Decomposition
 - Handshake (shared framework with N2N) and the N2C version
 - Local chain-sync
@@ -761,7 +906,11 @@ consensus N2C goldens (`GenTx`, `GenTxId`, `ApplyTxErr`, `SlotNo`, `Query`, `Res
 every vibe-encoded message against the Haskell CDDL and decodes seeded generated instances at every agency
 (`tests/conformance/cddl/test_{encode,decode}_network.py`); and raw sessions against a live 11.2.4 node, frozen in
 `tests/conformance/vectors/network/n2c_sessions.jsonl` by `infra/ledger-oracle/scripts/n2c_session_capture.py` and
-replayed by `tests/conformance/test_n2c_session_vectors.py` (skips until the vectors are captured on the devnet). Codec and server modules are verified on the
+replayed by `tests/conformance/test_n2c_session_vectors.py` (skips until the vectors are captured on the devnet). The
+fourth leg is `cardano-cli` itself: every N2C message `cardano-cli` 11.7.0.0 exchanged with an 11.2.4 node on 38
+commands, frozen in `tests/conformance/vectors/network/n2c_cli.jsonl` and replayed through vibe's codecs and
+LocalStateQuery server by `tests/conformance/test_n2c_cli_vectors.py`, with a two-socket differential for C3
+([cardano-cli conformance](#cardano-cli-conformance-m7817a)). Codec and server modules are verified on the
 `CardanoNodeToClientVersion19` golden corpus, the CDDL specs and byte diffs against a live 11.2.4 socket.
 
 ## Phase Assignment
