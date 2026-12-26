@@ -158,19 +158,40 @@ by `golden/record_legacy_cbor_baseline.py` in `main`'s environment, which also
 checks the re-encodings `main` could not do against pycardano's
 `default_encoder`. The earlier golden, recorded without pycardano, is gone.
 
-**Install.** cbor2 comes from the fork's published `6.1.5.post5` release
-(tag `6.1.5.post5`, branch `cardano/6.1.5`: theeldermillenial/cbor2#1 token
-reader and strict options, #2 wheel builds, #3 iterative encoder). pycardano
-and uplc are pinned to commits on their forks' default branches:
+**Install.** cbor2 comes from the fork's published `6.3.0.post1` release
+(tag `6.3.0.post1`, 67 assets with a `SHA256SUMS`: upstream cbor2 6.3.0 merged
+into the cardano line by theeldermillenial/cbor2#6, on top of #1 token reader and
+strict options, #2 wheel builds, #3 iterative encoder, and the tag-30 work of #4
+and #7, below). Until M7.1.4d (VNODE-686) it was `6.1.5.post5` (#1 to #3).
+pycardano and uplc are pinned to commits on their forks:
+
+**The tag-30 change (6.3.0.post1, M7.1.4d).** cbor2's own tag-30 decoder reads
+a rational as cardano-ledger-binary's `decodeRationalWithoutTag` does
+(`Decoding/Decoder.hs:464-525`): a definite or indefinite array, every element
+through cborg's `decodeInteger` (an integer head, or a bignum whose tag head is the
+one byte `0xc2`/`0xc3` around a definite byte string), exactly two elements, and a
+denominator other than zero, each refusal with Haskell's text after `error decoding
+rational: `. Before it, `30([n, null])` decoded to `n`, and floats, wrong lengths,
+longer bignum heads and bignums over indefinite bytes were accepted. On the 1102
+rows of `conway_rationals.oracle.jsonl` whose rational starts with the one-byte
+tag-30 head, `cbor2.loads` now gives the 11.2.4 oracle's verdict and text on every
+row (`test_the_cbor2_fork_alone_reads_tag_30_as_haskell`); 6.1.5.post5 disagreed in
+verdict on 178 of them. The pycardano fork still decodes tag 30 with its own
+`semantic_decoders` entry (`_strict.decode_rational`), which takes the elements
+after cbor2 has resolved their tags, so a longer bignum head reaches it as a plain
+`BigNum` (held off: [milestones](../development/milestones.md), S1/S3/S5). vibe's
+Conway verdict does not depend on it: vibe's own certificate, proposal and
+`PParamsUpdate` decoders refuse those rows too.
+
 
 | Package | Source today | Why |
 |---|---|---|
-| `cbor2` | the release's prebuilt wheels, through an explicit flat index on its `expanded_assets` page | the fork's `6.1.5.post5` release; the pycardano and uplc forks name the same index, so the lock holds one cbor2 |
-| `pycardano` | git, `theeldermillenial/pycardano` commit `91a27fc`, the fork's `main` (the merge of #16); `vendor/pycardano` is the same commit | #11 (cbor2 6 backend), #12 (strict Conway decoding, brought onto `main` by #13), #14, #15 (lean, immutable hash, credential and `TxIn` types, Haskell's address decoder and texts, version 0.20.0) and #16 (Haskell's definite or indefinite record decoders and `invalidKey` texts on the transaction, certificate and governance path). Since m7.1.4 the fork is vibe's wire layer for hashes, credentials, inputs, witnesses and address parsing, through `vibe.cardano.core_types` only |
-| `uplc` | the `vendor/uplc` submodule (editable path source) at `b683ab15`, the merge of #18 on the fork's `master` | #11 to #18: cbor2 6, the plutus 1.71 core codecs, builtins, semantics variants and cost models (#11, #12), crypto loading (#14), costing (#15), the CEK machine (#16), plutus-core syntax only (#17) and the plutus-ledger-api evaluation entry points (#18); see the [uplc fork page](uplc-fork-plan.md) |
+| `cbor2` | the release's prebuilt wheels, through an explicit flat index on its `expanded_assets` page | the fork's `6.3.0.post1` release; the pycardano and uplc forks name the same index (theeldermillenial/pycardano#23, theeldermillenial/uplc#23), so the lock holds one cbor2 |
+| `pycardano` | git, `theeldermillenial/pycardano` commit `0890d5b`, the head of #23 (the cbor2 6.3.0.post1 bump, M7.1.4d) on the fork's `main` at the #22 merge (`796d8a8`), repinned to #23's merge commit once it merges; `vendor/pycardano` is the same commit | #11 (cbor2 6 backend), #12 (strict Conway decoding, brought onto `main` by #13), #14, #15 (lean, immutable hash, credential and `TxIn` types, Haskell's address decoder and texts, version 0.20.0) #16 (Haskell's definite or indefinite record decoders and `invalidKey` texts on the transaction, certificate and governance path), #17 (upstream sync), #18 (pre-Conway genesis delegation, MIR and update proposals, M7.1.4e), #19 (indefinite byte and text strings, tag 55799 and malformed rationals refused, M7.1.4d), #20 (the MultiAsset size bound, Babbage PlutusV3 reference scripts, a null under an optional key, M7.1.8), #21 (Plutus data at any depth, reference tags kept, M7.1.11), #22 (native scripts at any depth with Haskell's integer rules, M7.1.10b) and #23. Since m7.1.4 the fork is vibe's wire layer for hashes, credentials, inputs, witnesses and address parsing, through `vibe.cardano.core_types` only |
+| `uplc` | the `vendor/uplc` submodule (editable path source) at `2e35233`, the head of #23 (the cbor2 6.3.0.post1 bump) on the fork's `master` at the #22 merge, repinned to #23's merge commit once it merges | #11 to #18: cbor2 6, the plutus 1.71 core codecs, builtins, semantics variants and cost models (#11, #12), crypto loading (#14), costing (#15), the CEK machine (#16), plutus-core syntax only (#17) the plutus-ledger-api evaluation entry points (#18), then the V1/V2 and V3 script-context types (#19, #22), the CEK benchmark and random-term differential (#20), fork hygiene (#21) and the cbor2 6.3.0.post1 bump (#23); see the [uplc fork page](uplc-fork-plan.md) |
 
 `cbor2` is a direct dependency of `vibe-cardano` and `vibe-core`, pinned
-`==6.1.5.post5`, with this source in the root `pyproject.toml`:
+`==6.3.0.post1`, with this source in the root `pyproject.toml`:
 
 ```toml
 [tool.uv.sources]
@@ -178,7 +199,7 @@ cbor2 = { index = "cbor2-fork" }
 
 [[tool.uv.index]]
 name = "cbor2-fork"
-url = "https://github.com/theeldermillenial/cbor2/releases/expanded_assets/6.1.5.post5"
+url = "https://github.com/theeldermillenial/cbor2/releases/expanded_assets/6.3.0.post1"
 format = "flat"
 explicit = true
 ```
@@ -211,7 +232,7 @@ Neither image was rebuilt for this change (the devnet host is locked).
 
 **Guard.** `test_forbidden_imports.py` also checks the whole repository:
 no file imports `cbor2pure` (or the `cbor` and `flynn` packages); both
-`pyproject.toml` files pin `cbor2==6.1.5.post5`, the root source is the fork
+`pyproject.toml` files pin `cbor2==6.3.0.post1`, the root source is the fork
 (a 40-character commit or the explicit fork index), `uv.lock` holds one
 `cbor2`, from the fork, and no `cbor2pure`; and the installed distribution is
 the fork's (version, `CBORTokenReader`/`CBORPreEncoded`, and `direct_url.json`
@@ -332,7 +353,7 @@ disagreements over Wycheproof, ed25519-speccheck, 2,888 crafted edge cases and
 | Dependency | Fork? | Priority Fixes | Upstream PR? |
 |-----------|-------|---------------|-------------|
 | **cbor2pure** | Removed (m7.1.1c) | Replaced by `legacy_cbor` on the cbor2 6.x fork | N/A |
-| **cbor2** (6.x) | Yes → theeldermillenial/cbor2 `cardano/6.1.5` | Token reader with offsets, strictness options, pre-encoded splicing (#1), release wheels on the GitHub release (#2), iterative encoder (#3): all in the `6.1.5.post5` release | Yes (generic RFC 8949 features) |
+| **cbor2** (6.x) | Yes → theeldermillenial/cbor2 `cardano/6.1.5` | Token reader with offsets, strictness options, pre-encoded splicing (#1), release wheels on the GitHub release (#2), iterative encoder (#3), upstream 6.3.0 (#6), tag 30 read as Haskell's `decodeRationalWithoutTag` (#4, #7): all in the `6.3.0.post1` release | Yes for the generic RFC 8949 features; the tag-30 reading departs from the tag's registration and stays on the fork |
 | **uplc** | Yes → theeldermillenial/uplc (`vendor/uplc`) | owns the Plutus evaluation layer and the plutus-ledger-api types (decision B5); modules and pins on the [uplc fork page](uplc-fork-plan.md) | Yes |
 | **pycardano** | Yes → theeldermillenial/pycardano | cbor2 6 backend (#11), strict Conway decoding (#12, through #13), both merged on `main`; type stub completion | Yes |
 | **cryptography** | No | None: dropped from `vibe-cardano` (Ed25519 is PyNaCl via `dsign`) | N/A |

@@ -29,8 +29,9 @@ from Haskell are listed in the [uplc gap report](uplc-gap-report.md).
   (`uplc = { path = "vendor/uplc", editable = true }`), and `vibe-cardano`
   declares `uplc>=1.3.2`. The fork still carries upstream's version number,
   1.3.2.
-- **One cbor2.** The fork depends on the cbor2 6.x fork's `6.1.5.post5`
-  release and names the same wheel index as vibe-node and the pycardano fork.
+- **One cbor2.** The fork depends on the cbor2 6.x fork's `6.3.0.post1`
+  release (since theeldermillenial/uplc#23, M7.1.4d) and names the same wheel
+  index as vibe-node and the pycardano fork.
   uv refuses two different cbor2 sources in one resolution, so a new cbor2
   release bumps all three together.
 - **One import path.** vibe code imports uplc types only through
