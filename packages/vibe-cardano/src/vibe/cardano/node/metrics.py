@@ -424,11 +424,24 @@ class MetricsServer:
         )
 
     async def stop(self) -> None:
-        """Gracefully stop the metrics server."""
+        """Stop the metrics server: close the listening socket, then wait a bounded time for the clients.
+
+        ``Server.wait_closed`` waits until every client transport has detached
+        from the server. The run shell cancels the endpoint's thread with an
+        asynchronous exception, which can land inside the event loop between a
+        client transport's socket close and its detach
+        (``_SelectorTransport._call_connection_lost``); that transport never
+        detaches, and an unbounded wait kept the thread alive after the node
+        had stopped. The listening socket is closed at once either way.
+        """
         if self._server is not None:
-            self._server.close()
-            await self._server.wait_closed()
-            self._server = None
+            server, self._server = self._server, None
+            server.close()
+            try:
+                async with asyncio.timeout(_STOP_WAIT_S):
+                    await server.wait_closed()
+            except TimeoutError:
+                logger.debug("metrics server stopped with a client still attached")
 
     @property
     def is_running(self) -> bool:
@@ -449,6 +462,7 @@ class MetricsServer:
 PROMETHEUS_SIMPLE_LABEL = "PrometheusSimple server"
 """The server thread's label (``runServerName ++ " server"``, Prometheus/NetworkRun.hs:77)."""
 
+_STOP_WAIT_S = 0.5  # MetricsServer.stop: the longest wait for the clients to detach
 _RETRY_INITIAL_S = 1  # runPrometheusSimple: runInLoop ... 1 60 (Prometheus/TCPServer.hs:70)
 _RETRY_MAX_S = 60
 _WAKE_S = 0.05
