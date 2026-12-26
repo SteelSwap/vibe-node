@@ -4196,7 +4196,11 @@ flowchart LR
 
 Mutants of the spending order, the index counting only scripts, the voter order, the
 certificate order, the `ConwayRegCert` witness rule and each missing purpose are all
-caught. Not compared: Haskell's `getScriptsNeeded` list itself (the needed native scripts
+caught. One is not: reversing the withdrawals' order survives, because no Haskell case
+has two withdrawals (the preview window's 12 withdrawing transactions have one each), so
+the withdrawing index's `Ord AccountAddress` is pinned only through `cred_ord`, which the
+voter cases check (held off, S0/S4 table, owner M7.4.7). Not compared: Haskell's
+`getScriptsNeeded` list itself (the needed native scripts
 a reference input provides, and the indices of native-script purposes, which reach no
 verdict); it waits on a `scripts_needed` oracle op (held off, S0/S4 table). The 48
 `purposes` cases whose `CollectErrors` name a certificate or voter agree on the verdict
