@@ -1290,3 +1290,200 @@ note = "a native script nested 15000 deep (collateral ref): Haskell accepts. The
 # (tests/conformance/differential/tx/). All 54 entries XPASSed in the wave K merge
 # (decode_conway_tx from m7.1.11 with m7.1.9's, m7.1.10b's and m7.1.8's decoders)
 # and were deleted: vibe's decode verdict is Haskell's on every row.
+
+# --- m7.1.10c block-part-rows (VNODE-715): the deep native scripts of the block-level
+# part-mutation group (conway_block.oracle.jsonl). Haskell's block decoder accepts them;
+# the pinned fork refuses them first (as the tx-level entries above). The VNODE-686
+# repin, with the fork's NativeScript made iterative, deletes these entries.
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[multi/30380/3/tx0/native_nested_2000_wits]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep at witness key 1 of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[multi/30380/3/tx0/native_nested_2000_aux]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep at the auxiliary data of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[multi/30380/3/tx0/native_nested_2000_out_ref]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep at a reference script in an added output of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[multi/30380/3/tx0/native_nested_15000_wits]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep at witness key 1 of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[multi/30380/3/tx0/native_nested_15000_aux]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep at the auxiliary data of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[multi/30380/3/tx0/native_nested_15000_out_ref]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep at a reference script in an added output of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[multi/30380/3/tx1/native_nested_2000_wits]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep at witness key 1 of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[multi/30380/3/tx1/native_nested_2000_aux]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep at the auxiliary data of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[multi/30380/3/tx1/native_nested_2000_out_ref]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep at a reference script in an added output of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[multi/30380/3/tx1/native_nested_15000_wits]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep at witness key 1 of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[multi/30380/3/tx1/native_nested_15000_aux]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep at the auxiliary data of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[multi/30380/3/tx1/native_nested_15000_out_ref]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep at a reference script in an added output of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[indef/30380/66/tx0/native_nested_2000_wits]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep at witness key 1 of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[indef/30380/66/tx0/native_nested_2000_aux]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep at the auxiliary data of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[indef/30380/66/tx0/native_nested_2000_out_ref]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep at a reference script in an added output of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[indef/30380/66/tx0/native_nested_15000_wits]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep at witness key 1 of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[indef/30380/66/tx0/native_nested_15000_aux]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep at the auxiliary data of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[indef/30380/66/tx0/native_nested_15000_out_ref]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep at a reference script in an added output of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[aux/30380/36/tx1/native_nested_2000_wits]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep at witness key 1 of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[aux/30380/36/tx1/native_nested_2000_aux]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep at the auxiliary data of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[aux/30380/36/tx1/native_nested_2000_out_ref]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep at a reference script in an added output of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[aux/30380/36/tx1/native_nested_15000_wits]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep at witness key 1 of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[aux/30380/36/tx1/native_nested_15000_aux]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep at the auxiliary data of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py::test_part_check_verdict_is_haskells[aux/30380/36/tx1/native_nested_15000_out_ref]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 15000 deep at a reference script in an added output of a real Conway block: Haskell's block decoder (DecCBOR (Annotator (AlonzoBlockBody era)), Alonzo/BlockBody/Internal.hs:212-255) accepts it. The pinned fork stops at cbor2's max_depth of 400 (lifted on fork branch m7.1.11-data-nesting-depth), then NativeScript.from_primitive recurses past Python's limit (no fork fix yet). Needs the fork's NativeScript made iterative and the VNODE-686 repin"
