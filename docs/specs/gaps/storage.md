@@ -563,7 +563,19 @@ Each gap must be matched to Haskell behavior exactly.
 **Delta:** `ChainDB` reads the VRF output from the block's stored header too (`chaindb.header_vrf_output` over `GetNestedCtxt` and `GetRawHeader`), so a block restored from the VolatileDB after a restart carries the same value as before it. The value is the legacy header decoder's `vrf_output`: Babbage and Conway `vrf_result[0]`, which is Haskell's; Shelley to Alonzo `nonce_vrf[0]`, where Haskell uses the leader VRF. The comparison is the raw output bytes (lower wins, equal keeps the tip), without the issuer and issue-number rule or the Conway slot restriction. A test checks the value against the old stored one on all 1,666 Alonzo and Conway fixture blocks after a reload (`tests/storage/test_chaindb_volatile_cutover.py`).
 **Implications:** on preview and mainnet today (Conway) the value is Haskell's; a tie between Shelley-to-Alonzo blocks, and the issue-number and slot-distance rules, can still pick a different tip. M7.3.5 replaces the value with `PraosTiebreakerView`, and the chain selection module M7.6.6 ports `comparePraos`.
 **Status:** temporary; removed by M7.3.5 and M7.6.6.
+**Library port (M7.6.6b):** `vibe.cardano.consensus.hardfork.cardano.chain_sel` is Haskell's tiebreaker over typed headers: `PraosTiebreakerView` with the leader VRF under TPraos and `hbVrfRes` under Praos (`consensus/shelley/block.py` `p_tie_break_vrf_value`), `comparePraos` with each era's flavor and the across-era rule. The ported ChainSel uses it (`packages/vibe-cardano/tests/storage/chain_db/test_chain_sel_cardano.py`); the node keeps this legacy value until the 6.9 cutover deletes `storage/chaindb.py` and `select_view_bridge.py`.
 **Discovered during:** M7.2.6 (VNODE-470), VolatileDB cutover
+
+## Storage — `HardForkTiebreakerView` lives in `protocol_chain_sel.py`, not the HFC protocol module
+
+**Spec reference:** none. Haskell: `HardForkTiebreakerView`, its `Ord` and `ChainOrder` instances, `tiebreakerView` and `projectChainOrderConfig` of the `ConsensusProtocol (HardForkProtocol xs)` instance (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Protocol.hs:74-106`, `:161-183`); `acrossEraSelection` (`.../HardFork/Combinator/Protocol/ChainSel.hs:124-215`).
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** the view type and its instances sit next to the HFC `ConsensusProtocol` instance in `Protocol.hs`, which imports `acrossEraSelection` from `Protocol/ChainSel.hs`.
+**Delta:** vibe keeps the view, its `compare` and `preferCandidate`, `tiebreaker_view` and `project_chain_order_config` in `consensus/hardfork/combinator/protocol_chain_sel.py` with `across_era_selection`, and leaves `consensus/hardfork/combinator/protocol.py` (the header-validation half of the instance, owned by another module) untouched. The functions are the same and take the per-era instances explicitly (`SingleEraChainSel`), as Haskell's `hcmap` over the `SingleEraBlock` dictionaries does.
+**Implications:** none for behaviour; a reader looking for the select view of the HFC protocol finds it one module over.
+**Status:** permanent (module layout).
+**Discovered during:** M7.6.6b, ChainSel's Cardano instances
 
 ## Storage — a pre-cutover `volatile/` is ignored and the Praos nonce cache is not part of the ChainDB
 

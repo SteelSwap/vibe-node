@@ -1,0 +1,21 @@
+module = "m7.6.6"
+pr = [272]
+state = "merged"
+closes = ["STOR-IV-8", "STOR-IV-M1", "CDB-09", "CDB-11", "CDB-14", "RUN-7", "CDB-M1", "CDB-02"]
+summary = "ChainSel ported from Ouroboros.Consensus.Storage.ChainDB.Impl.ChainSel (ouroboros-consensus 5.5.0.0), with its Cardano instances; library form, live at 6.9. In two parts: 6.6a (VNODE-701, PR 272) the generic chain selection (addBlockAsync, chainSelSync, chainSelectionForBlock, constructPreferableCandidates, chainSelection, validateCandidate over the V2 LedgerDB's validateFork, switchTo, initialChainSelection, isPipelineable and the tentative-header trap), checked by Haskell's ChainDB state-machine traces (882 cases, every answer and every selected chain equal to Haskell's) and unit tests for each branch the traces cannot isolate; and 6.6b the Cardano instances: the hard fork chain order (acrossEraSelection over hardForkChainSel, no tiebreaker between Byron and Shelley, the later era's Praos flavor between two Shelley-based eras), HardForkTiebreakerView and its select view read from TPraos (leader VRF) and Praos headers, the PBFT tiebreaker, the Shelley (HotIdentity) and HFC diffusion-pipelining criteria, and cardano_chain_sel_config (HeaderWithTime and slotToEpoch' over the HFC summary). Checked against Haskell: the Haskell-written chain-order vectors replayed through the HFC layer in every Shelley-based era and across all 15 era pairs; prop_cardanoDiffusionPipeliningSubsequenceConsistency at a fixed seed; 148 preview headers through the ported ChainSel ending in the PraosState an 11.2.4 node wrote at slot 89771093; a header claiming tip + 1000 rejected with UnexpectedBlockNo, trapped and punished BlockItself (CDB-02); HigherOCert and restricted-VRF siblings switched to and selected again after a restart (CDB-M1, STOR-IV-M1), including Haskell's restart-time choice by the unrestricted order. CDB-01 stays open: its ledger half needs the era ledgers (M7.4.25) and the cutover (6.9). Pending: the 0.11 block differential, a kill-cycle restart on a VRF-tie fork against the Haskell node, TentativeChain followers pipelining to a Haskell peer, and the per-peer pipelining punishment in block fetch (6.9 and 7.7.12)."
+
+[[evidence]]
+label = "ChainSel on Haskell's ChainDB state-machine traces (6.6a)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/storage/test_chaindb_chainsel_traces.py"
+
+[[evidence]]
+label = "Hard fork chain order: the Haskell-written vectors in every Shelley-based era and across eras"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/consensus/test_hfc_chain_order_vectors.py"
+
+[[evidence]]
+label = "Cardano ChainSel on preview headers: adoption, the block-number jump trap, tiebreak and restart"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/chain_db/test_chain_sel_cardano.py"
+
+[[evidence]]
+label = "Shelley diffusion pipelining: the five branches and the subsequence-consistency property"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/consensus/test_shelley_diffusion_pipelining.py"

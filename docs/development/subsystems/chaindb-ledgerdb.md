@@ -348,8 +348,9 @@ stateDiagram-v2
 ### ChainSel (6.6a, VNODE-701)
 
 Module 6.6 is split in two. m7.6.6a (VNODE-701) is the generic chain selection below; 6.6b is
-the Cardano instances. `chain_db/chain_sel.py` ports `ChainDB.Impl.ChainSel` of
-ouroboros-consensus 5.5.0.0 without Cardano code: `addBlockAsync`, the `ChainSelAddBlock` arm of
+the Cardano instances (see
+[ChainSel's Cardano instances](#chainsels-cardano-instances-66b)). `chain_db/chain_sel.py`
+ports `ChainDB.Impl.ChainSel` of ouroboros-consensus 5.5.0.0 without Cardano code: `addBlockAsync`, the `ChainSelAddBlock` arm of
 `chainSelSync`, `chainSelectionForBlock`, `constructPreferableCandidates` (over the 6.2 paths),
 `chainSelection` and `validateCandidate` (over the V2 LedgerDB's `validate_fork`),
 `switchTo`, `initialChainSelection`, `getKnownHeaderThroughCache`, `mkChainSelEnv`,
@@ -427,6 +428,95 @@ the invalid-block map, `olderThanImmTip` or the EBB envelope check removed, the 
 The legacy `tests/unit/test_chaindb_out_of_order.py` and
 `packages/vibe-cardano/tests/storage/test_chaindb_gaps2.py` stay: they test the legacy
 `storage/chaindb.py`, which runs the node until 6.9.
+
+### ChainSel's Cardano instances (6.6b)
+
+m7.6.6b gives the generic ChainSel the Haskell node's Cardano chain order, select view and
+diffusion-pipelining criterion over typed `HardForkHeader`s. One factory,
+`cardano_chain_sel_config(top_level_config)` in `consensus/hardfork/cardano/chain_sel.py`,
+builds the `ChainSelConfig` that 6.7b's `openDBInternal` passes to the ChainDB; 7.7.12's
+`mkAddFetchedBlock` and `PraosChainComparison` take its select view and pipelining dictionary
+too. It is a library port: the node runs the legacy `storage/chaindb.py` (with the interim
+`select_view_bridge.py`) until the 6.9 cutover.
+
+| Haskell (ouroboros-consensus 5.5.0.0) | vibe |
+|---|---|
+| `HardFork.Combinator.Protocol.ChainSel`: `AcrossEraTiebreaker`, `AcrossEraMode`, `OneEraReasonForSwitch`, `acrossEras`, `acrossEraSelection` | `consensus/hardfork/combinator/protocol_chain_sel.py` |
+| `HardFork.Combinator.Protocol`: `HardForkTiebreakerView` with its `Ord` and `ChainOrder`, `tiebreakerView`, `projectChainOrderConfig` | `protocol_chain_sel.py` (placement gap entry in `docs/specs/gaps/storage.md`) |
+| `HardFork.Combinator.Node.DiffusionPipelining` | `consensus/hardfork/combinator/diffusion_pipelining.py` |
+| `Shelley.Node.DiffusionPipelining`: `HotIdentity`, `ShelleyTentativeHeaderState`, `ShelleyTentativeHeaderView` and the instance | `consensus/shelley/diffusion_pipelining.py` |
+| `Protocol.PBFT`: `PBftTiebreakerView`, `mkPBftTiebreakerView`, its `Ord`, `SimpleChainOrder` | `consensus/protocol/pbft.py` |
+| `Shelley.Protocol.TPraos`: `pHeaderIssuer`, `pHeaderIssueNo`, `pTieBreakVRFValue` (the leader VRF) | `consensus/shelley/block.py` (`tiebreaker_view`, `select_view` take both headers) |
+| `Cardano.CanHardFork`: `hardForkChainSel`; `HardFork.Combinator.Block`: `getHeader`, `headerIsEBB`; Byron's `SelectViewDiffusionPipelining` | `consensus/hardfork/cardano/chain_sel.py` |
+
+The across-era rule is the subtle part. Two equally long chains in different Shelley-based eras
+use the later era's chain-order config, and the reason is tagged with the later era. Byron and a
+Shelley-based era have no tiebreaker between them.
+
+```mermaid
+flowchart TD
+    S[preferCandidate on two HFC select views] --> L{block numbers differ?}
+    L -- yes --> LO[the longer wins: Longer]
+    L -- no --> E{same era?}
+    E -- yes --> EO[the era's own ChainOrder with its config<br/>reason tagged with that era]
+    E -- no --> B{one of them Byron?}
+    B -- yes --> BO[NoTiebreakerAcrossEras:<br/>EQ, ShouldNotSwitch EQ]
+    B -- no --> SO[SameTiebreakerAcrossEras:<br/>comparePraos with the LATER era's flavor<br/>on ours, cand; reason tagged with the later era]
+```
+
+The Shelley pipelining state keeps the block number of the last trap header and the hot
+identities (cold key hash and opcert issue number) that sent traps at it. The HFC wraps it per
+era and starts over from the era's initial state when the view's era is later; a view from an
+earlier era is never pipelined.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Origin: initialTentativeHeaderState (Origin, empty set)
+    Origin --> Trap: any header (GT): (bno, {id})
+    Trap --> Trap: same bno, new id (EQ): insert id
+    Trap --> Refused: same bno, known id (EQ) or lower bno (LT)
+    Trap --> Trap: higher bno (GT): reset to (bno', {id})
+    Refused --> Trap: state unchanged, the header is not pipelined
+```
+
+Verification:
+
+| Check | Evidence | Test |
+|---|---|---|
+| Same-era chain order: `preferCandidate` and `compare` on every exported case, each era with its Haskell flavor | Haskell-written vectors (pinned `consensus-traces:11.2.4`) | `tests/conformance/consensus/test_hfc_chain_order_vectors.py` |
+| Across eras: the later era's config and reason tag, both argument orders, all 15 Shelley-based pairs | the same vectors | same |
+| Byron against Shelley: `EQ` / `ShouldNotSwitch EQ`; Byron's `SimpleChainOrder` | ChainSel.hs:144-149, PBFT.hs:144-170 | same |
+| The Shelley criterion's five branches; `tentativeHeaderView` of a Conway and an Alonzo (TPraos) header; the TPraos tiebreak is the leader VRF | SDP:84-111, TPraos.hs:127-139, Haskell-written headers | `packages/vibe-cardano/tests/consensus/test_shelley_diffusion_pipelining.py` |
+| `prop_cardanoDiffusionPipeliningSubsequenceConsistency`, fixed seed | the Haskell generator, transcribed | same |
+| HFC pipelining: same era, later era from its initial state, earlier era refused | HDP:61-123 | `packages/vibe-cardano/tests/consensus/test_hfc_diffusion_pipelining.py` |
+| ChainSel adopts 148 preview blocks and ends in the `PraosState` an 11.2.4 node wrote at slot 89771093 | preview fixtures | `packages/vibe-cardano/tests/storage/chain_db/test_chain_sel_cardano.py` |
+| CDB-02: a header claiming `tip + 1000` is tried, pipelined, rejected with `UnexpectedBlockNo`, kept as a trap, punished `BlockItself`; the real next header is adopted and not pipelined | HeaderValidation.hs:368-397, CS:1216-1226, CS:1331-1340 | same |
+| CDB-M1 / STOR-IV-M1: a `HigherOCert` sibling, and a lower-VRF sibling 3 slots apart, are switched to and selected again after a restart | CS:115-266 | same |
+| CDB-11: a re-added block is `IgnoreBlockAlreadyInVolatileDB`, with no `validateFork` | CS:435-437 | same |
+
+Two Haskell behaviours the tests pin, both easy to get wrong. First, a block that turned out
+invalid is in the VolatileDB already (it is stored before it is validated), so adding it again is
+`IgnoreBlockAlreadyInVolatileDB`, not `IgnoreInvalidBlock`. That arm fires only once the
+VolatileDB no longer holds the block. Second, a restart can change the tip. Six slots apart,
+Conway's `RestrictedVRFTiebreaker 5` does not switch to a lower-VRF sibling, so the node stays on
+`A`. But `initialChainSelection` sorts its candidates by the total `Ord`, which is the
+unrestricted order, and takes the first valid one, so after a restart Haskell selects the
+lower-VRF `B`. vibe does the same.
+
+Each mutant was run once and was killed: an HFC that accepts an earlier-era view, a Shelley `EQ`
+branch that ignores the identity set, a `GT` branch that keeps the old identities, the earlier
+era's config across eras, the reason tagged with the earlier era, the across-era arguments
+flipped, a Byron/Shelley pair given the shared tiebreaker, the TPraos tiebreak on the nonce VRF,
+a select view without a tiebreaker, and a ChainSel that adopts without `validateCandidate`. The
+earlier-era and identity-set mutants are killed by the transcribed unit tests: the
+subsequence-consistency property cannot kill a more permissive criterion.
+
+Deferred to 6.9 (or 7.7.12): the 0.11 block differential (forks deeper than 1, duplicate and
+invalid blocks), the live CDB-M1 kill-cycle restart on a VRF-tie fork against the Haskell
+node's tip, `TentativeChain` followers pipelining to a Haskell peer, and the per-peer
+pipelining punishment in block fetch. Byron headers stay DEFER-LOW (gap entry in
+`docs/specs/gaps/consensus.md`). The Cardano `InspectLedger` (protocol-update and era
+warnings) is trace-only and keeps ChainSel's default of no events.
 
 ### ChainDB environment, copy, GC and queries (6.7a, VNODE-702)
 
