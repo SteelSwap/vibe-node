@@ -128,13 +128,6 @@ raises = ["NotImplementedError"]
 note = "cardano/n2c/GenTx babbage: the m7.1.13a GenTx registry has no babbage codec; m7.1.15a registers it (DEFER-LOW)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Dijkstra]"
-finding = "BHFC-13"
-owner_branch = "m7.1.13b-dijkstra-gentx"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx Dijkstra: the m7.1.13a GenTx registry has no Dijkstra codec (era index 7, enabled by Haskell at both versions); m7.1.13b registers it"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Mary]"
 finding = "EVID-5"
 owner_branch = "m7.1.15a-pre-conway-tx-decoders"
@@ -168,13 +161,6 @@ finding = "EVID-5"
 owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
 note = "cardano/n2c/GenTxId babbage: decode_gentxid decodes (DecCBOR TxId is the same in every era); the txId check decodes GenTx_Babbage, which needs m7.1.15a's babbage codec (DEFER-LOW)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Dijkstra]"
-finding = "BHFC-13"
-owner_branch = "m7.1.13b-dijkstra-gentx"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId Dijkstra: decode_gentxid decodes (DecCBOR TxId at version 12); the txId check decodes GenTx_Dijkstra, which m7.1.13b registers"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Mary]"
@@ -254,13 +240,6 @@ raises = ["NotImplementedError"]
 note = "cardano/n2n/GenTx babbage: the m7.1.13a GenTx registry has no babbage codec; m7.1.15a registers it (DEFER-LOW)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Dijkstra]"
-finding = "BHFC-13"
-owner_branch = "m7.1.13b-dijkstra-gentx"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx Dijkstra: the m7.1.13a GenTx registry has no Dijkstra codec (era index 7, enabled by Haskell at both versions); m7.1.13b registers it"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Mary]"
 finding = "EVID-5"
 owner_branch = "m7.1.15a-pre-conway-tx-decoders"
@@ -294,13 +273,6 @@ finding = "EVID-5"
 owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
 note = "cardano/n2n/GenTxId babbage: decode_gentxid decodes (DecCBOR TxId is the same in every era); the txId check decodes GenTx_Babbage, which needs m7.1.15a's babbage codec (DEFER-LOW)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Dijkstra]"
-finding = "BHFC-13"
-owner_branch = "m7.1.13b-dijkstra-gentx"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId Dijkstra: decode_gentxid decodes (DecCBOR TxId at version 12); the txId check decodes GenTx_Dijkstra, which m7.1.13b registers"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Mary]"
@@ -356,7 +328,7 @@ test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/di
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
 raises = ["NotImplementedError"]
-note = "dijkstra tx.cbor at eraProtVerLow 12: Dijkstra tx decoding is NEW (plan §7.1)"
+note = "dijkstra tx.cbor at eraProtVerLow 12 holds Dijkstra-only content (23 body keys, PlutusV4): the m7.1.13b decode-only GenTx codec refuses it, as Conway's decoder does (the residual); the full Dijkstra tx decoder is NEW (plan §7.1)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/mary/impl/golden/tx.cbor]"
@@ -458,13 +430,6 @@ finding = "CDDL-3"
 owner_branch = "m7.4.27-byron-ledger-pbft"
 raises = ["NotImplementedError"]
 note = "Byron's GenTx codec (decodeByronGenTx, Byron/Ledger/Mempool.hs) is DEFER-LOW: m7.1.13a's decoder raises ByronBlockNotSupported after enforceSize \"MempoolPayload\" 2"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Dijkstra]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13b-dijkstra-gentx"
-raises = ["NotImplementedError"]
-note = "vibe's GenTx registry has no Dijkstra codec yet (m7.1.13b); Haskell's bytes satisfy tx"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Mary]"

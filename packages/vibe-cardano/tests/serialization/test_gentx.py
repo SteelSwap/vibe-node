@@ -22,9 +22,11 @@ Evidence, all Haskell's:
   the connection on every 63-byte-signature ``GenTx`` and passed the controls to
   its mempool.
 
-Rows whose era has no registered codec yet (Shelley to Babbage: m7.1.15a; Dijkstra:
-m7.1.13b; Byron: M7.4.27) must raise ``NotImplementedError`` naming the owner; their
-Haskell verdicts are frozen for those owners.
+Rows whose era has no registered codec yet (Shelley to Babbage: m7.1.15a; Byron:
+M7.4.27) must raise ``NotImplementedError`` naming the owner; their Haskell verdicts are
+frozen for those owners. Dijkstra (index 7) is m7.1.13b's decode-only codec (its own
+evidence is ``test_dijkstra_gentx.py``); here its rows must give Haskell's era and TxId
+and write back Dijkstra's three-item re-encoding.
 """
 
 from __future__ import annotations
@@ -71,7 +73,6 @@ UNREGISTERED = {
     3: "m7.1.15a",
     4: "m7.1.15a",
     5: "m7.1.15a",
-    7: "m7.1.13b",
 }
 
 
@@ -134,6 +135,14 @@ def _check(raw: bytes, row: dict) -> str:
     if got != {"era_index": want["era_index"], "txid": want["txid"]}:
         raise AssertionError(f"differs from Haskell: {got} / {want}")
     inner = tx.tx.to_cbor()  # type: ignore[attr-defined]
+    if tx.era_index == 7:
+        # Haskell's re-encoding is recorded for Conway rows only: Dijkstra writes
+        # [body, wits, aux / null] (OmitC flag, Dijkstra/Tx.hs:500-514).
+        if not inner.startswith(b"\x83") or g.encode_gentx(tx) != encode_ns(
+            7, encode_serialised(inner)
+        ):
+            raise AssertionError("encode_gentx is not [7, tag24(Dijkstra's toCBOR tx)]")
+        return "accepted"
     hs = row["haskell"]
     same = (
         inner.hex() == hs["reencode"]

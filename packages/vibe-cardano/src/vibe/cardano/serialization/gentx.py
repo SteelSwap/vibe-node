@@ -13,10 +13,13 @@ included (``N``:288-316).
 Per-era registry (m7.1.13a). Each Shelley-based era's transaction codec is
 registered once by the module that owns it (:func:`register_gentx_era`):
 Conway (index 6) here, from m7.1.11's ``decode_conway_tx`` and
-``ConwayTx.to_cbor``; Shelley to Babbage (1-5) by m7.1.15a
-(pre-conway-tx-decoders); Dijkstra (7) by m7.1.13b (dijkstra-gentx). Until then
-a well-formed envelope of such an era raises ``NotImplementedError`` naming the
-owner: that is no verdict. Byron (index 0) is a different codec (a
+``ConwayTx.to_cbor``; Dijkstra (7) here too, from m7.1.13b's decode-only
+``decode_dijkstra_tx`` and ``DijkstraTx.to_cbor`` (Dijkstra's envelope and
+refusals over Conway's decoder: a transaction of Dijkstra-only content is a
+decode failure, where Haskell decodes it and its Conway mempool answers
+``WrongEra``); Shelley to Babbage (1-5) by m7.1.15a (pre-conway-tx-decoders).
+Until then a well-formed envelope of such an era raises ``NotImplementedError``
+naming the owner: that is no verdict. Byron (index 0) is a different codec (a
 ``MempoolPayload`` list, not tag 24) and raises ``ByronBlockNotSupported``
 after its one structural check (M7.4.27 / M7.2.13).
 
@@ -430,3 +433,25 @@ def _register_conway() -> None:
 
 
 _register_conway()
+
+
+# ---------------------------------------------------------------------------
+# Dijkstra (index 7)
+# ---------------------------------------------------------------------------
+
+
+def _register_dijkstra() -> None:
+    """Dijkstra's ``GenTx``, decode-only (m7.1.13b): ``decode_dijkstra_tx`` and
+    ``DijkstraTx.to_cbor``.
+
+    Haskell: ``DecCBOR (Annotator (DijkstraTx l era))`` (``decodeDijkstraTopTx``,
+    vendor/cardano-ledger/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Tx.hs:152-175)
+    and ``toCBORForMempoolSubmission`` (Tx.hs:500-514). Blocks and headers of the era
+    stay ``UnsupportedEra`` (upgrade track, VNODE-598).
+    """
+    from vibe.cardano.ledger.eras.dijkstra.tx import DijkstraTx, decode_dijkstra_tx
+
+    register_gentx_era(DIJKSTRA_ERA_INDEX, decode_dijkstra_tx, DijkstraTx.to_cbor)
+
+
+_register_dijkstra()

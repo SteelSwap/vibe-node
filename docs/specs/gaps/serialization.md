@@ -1251,13 +1251,13 @@ Held for later, each with its owner:
 
 **Spec reference:** none (the `GenTx` wire format is the consensus layer's, not the ledger specs'). Haskell: `fromCBOR` of `GenTx (ShelleyBlock proto era)` = `mkShelleyTx <$> unwrapCBORinCBOR (eraDecoder @era decCBOR)` (`vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Mempool.hs:285-290`), `fromSerialised` (`vendor/ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/Block.hs:475-504`), `decodeNS` (`.../HardFork/Combinator/AcrossEras.hs:140-158`).
 
-**Era:** all Shelley-based eras (Conway registered; Shelley to Babbage and Dijkstra wait on their codecs)
+**Era:** all Shelley-based eras (Conway and, decode-only, Dijkstra registered; Shelley to Babbage wait on their codecs)
 
 **Spec says:** nothing.
 
 **Haskell does:** decodes `[era index, tag 24(bytes)]`: the list must be a definite 2 (`decodeNS`), the index a `Word8` below 8 (non-minimal encodings accepted), the tag any encoding of 24, the bytes a definite byte string (any head width). The bytes are decoded as the era's transaction at its `eraProtVerLow`. A failure inside is reported by `fail` in the outer decoder, so its offset is the end of the tag-24 item, and its text is the inner failure's text (or `trailing bytes in CBOR-in-CBOR` when the transaction does not use up the bytes). The transaction id is `txIdTx`, the hash of the body's original bytes. N2N (`CardanoNodeToNodeVersion2`) and N2C (`CardanoNodeToClientVersion19`) decode identically, all eight eras enabled (`.../Cardano/Node.hs:288-316`).
 
-**Delta:** none in verdicts or offsets. On the 11.2.4 ledger oracle's 1179 rows (79 probes, including the 12 frames a live node answered, and 1100 seeded mutations of Haskell-written Conway transactions: shortened and lengthened signatures and keys, shortened and lengthened byte strings, truncations, trailing bytes, flips, wrong and non-minimal tags, no tag, indefinite and non-minimal byte strings, the `NS` list head, indices 8 to 65535), vibe's `decode_gentx` accepts the same 134 Conway GenTxs with the same era index and TxId, refuses 1002 at Haskell's byte offset and 21 more where Haskell also left input after the value, and raises `NotImplementedError` naming the owner on the 22 rows whose index names an era with no registered codec (Haskell refuses 18 of them and accepts 4, a Conway transaction under the Dijkstra index). The text differs inside tag 24: the transaction's own failure carries the pycardano fork's text (see "Conway transaction decode failures" above), not cardano-ledger's.
+**Delta:** none in verdicts or offsets. On the 11.2.4 ledger oracle's 1179 rows (79 probes, including the 12 frames a live node answered, and 1100 seeded mutations of Haskell-written Conway transactions: shortened and lengthened signatures and keys, shortened and lengthened byte strings, truncations, trailing bytes, flips, wrong and non-minimal tags, no tag, indefinite and non-minimal byte strings, the `NS` list head, indices 8 to 65535), vibe's `decode_gentx` accepts the same 134 Conway GenTxs with the same era index and TxId, refuses 1002 at Haskell's byte offset and 21 more where Haskell also left input after the value, and raises `NotImplementedError` naming the owner on the 18 rows whose index names an era with no registered codec (Haskell refuses them all). The 4 rows of a Conway transaction under the Dijkstra index, which Haskell accepts, decode with Haskell's era index and TxId since m7.1.13b registered Dijkstra. The text differs inside tag 24: the transaction's own failure carries the pycardano fork's text (see "Conway transaction decode failures" above), not cardano-ledger's.
 
 **Implications:** text only. A decode failure closes the N2C connection with no `MsgRejectTx` and disconnects an N2N peer, so the text reaches traces only. Evidence: `packages/vibe-cardano/tests/serialization/golden/gentx.oracle.jsonl` (`python -m vibe.tools.oracle.gentx_vectors`, image `11.2.4-e4`), `packages/vibe-cardano/tests/serialization/test_gentx.py`.
 
@@ -1297,10 +1297,55 @@ Held for later, each with its owner:
 
 **Haskell does:** a `GenTx` whose era is not the ledger's is re-serialised with its own era's `toCBOR` and decoded with the ledger era's `fromCBOR`, all bytes consumed. If that succeeds, the transaction is validated as the ledger era's; only if it fails is the answer `ApplyTxErrWrongEra` (`MismatchEraInfo`). A Byron `GenTx` is `[kind, payload]` (`vendor/cardano-ledger/eras/byron/ledger/impl/src/Cardano/Chain/MempoolPayload.hs:71-93`) and a Shelley-based one tag 24, so the two never decode each other. The oracle also shows that a Conway transaction sent under the Dijkstra index (7) decodes: the 4 such rows are accepted, while under the Shelley and Babbage indices they are refused.
 
-**Delta:** vibe has `decode_gentx_in_era`, `encode_gentx_payload` (`ser`) and `rematch_gentx` (`de`; the same era returns the transaction itself). The live `matchTx` (`consensus/hardfork/combinator/mempool.py` `_redecode_in_era`) still raises `NotImplementedError` between two Shelley-based eras; M7.8.9 switches it. Shelley to Babbage (M7.1.15a) and Dijkstra (M7.1.13b) have no registered codec, so a GenTx under their index raises `NotImplementedError` naming the owner, never a verdict.
+**Delta:** vibe has `decode_gentx_in_era`, `encode_gentx_payload` (`ser`) and `rematch_gentx` (`de`; the same era returns the transaction itself). The live `matchTx` (`consensus/hardfork/combinator/mempool.py` `_redecode_in_era`) still raises `NotImplementedError` between two Shelley-based eras; M7.8.9 switches it. Shelley to Babbage (M7.1.15a) have no registered codec, so a GenTx under their index raises `NotImplementedError` naming the owner, never a verdict. Dijkstra (7) is registered by M7.1.13b, decode-only ([next entry](#serialization-a-dijkstra-gentx-is-refused-where-conways-decoder-accepts-and-dijkstra-only-content-is-a-decode-failure)).
 
-**Implications:** a verdict once wired: a transaction sent under another era's index is accepted by Haskell when its bytes decode in the ledger's era. Until M7.1.13b registers Dijkstra, vibe cannot decode the Dijkstra-indexed GenTxs Haskell accepts.
+**Implications:** a verdict once wired: a transaction sent under another era's index is accepted by Haskell when its bytes decode in the ledger's era.
 
-**Status:** API ported (m7.1.13a, VNODE-718); wiring held for M7.8.9, eras for M7.1.15a and M7.1.13b (milestones, "Held off", Wave K).
+**Status:** API ported (m7.1.13a, VNODE-718); Dijkstra registered (m7.1.13b, VNODE-720); wiring held for M7.8.9, Shelley to Babbage for M7.1.15a (milestones, "Held off", Wave K).
 
 **Discovered during:** M7.1.13a gentx-codecs
+
+---
+
+## Serialization — a Dijkstra GenTx is refused where Conway's decoder accepts, and Dijkstra-only content is a decode failure
+
+**Spec reference:** none. Haskell: `decodeDijkstraTopTx` and `toCBORForMempoolSubmission` (`vendor/cardano-ledger/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Tx.hs:152-175, 500-514`), decoded at `eraProtVerLow @DijkstraEra` = 12; `matchTx` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/InjectTxs.hs:216-246`). Dijkstra is enabled at `CardanoNodeToNodeVersion2` and `CardanoNodeToClientVersion19` (`.../Ouroboros/Consensus/Cardano/Node.hs:288-316`).
+
+**Era:** Dijkstra transactions over a Conway ledger (era index 7 at protocol version 10/11)
+
+**Spec says:** nothing about a transaction of a later era sent before the fork.
+
+**Haskell does:** a `GenTx` under index 7 is decoded by Dijkstra's decoder at version 12. `matchTx` then writes it back with Dijkstra's `toCBOR`, always `[body, wits, aux / null]` (the flag is `OmitC`), and decodes those bytes with Conway's `fromCBOR` at version 9. The transaction reaches the Conway ledger when both decodes succeed; when the second fails the mempool answers `HardForkApplyTxErrWrongEra` (the oracle's `err_cbor` is `8282076844696a6b73747261820666436f6e776179`, stage `txMeasurePhase1`). At version 12 Dijkstra's decoder refuses some transactions Conway's accepts, and accepts some Conway's refuses:
+
+| Rule | Where | Dijkstra (version 12) | Conway (version 9) | Haskell | Failure (the oracle's offset) |
+|---|---|---|---|---|---|
+| D1 | the legacy fourth item | only `true` | `true` or `false` | Dijkstra Tx.hs:152-175 | `` Value `false` not allowed for `isPhase2Valid` ``, after the flag; reported after the body's and the witnesses' failures |
+| D2 | witness key 5 | the map form only | map or array | Alonzo TxWits.hs:566-576 | `List encoding of redeemers not supported starting with PV 12`, at the array's head |
+| D3 | witness key 0 | no duplicate `WitVKey` (key hash, then signature hash) | duplicates merged | Alonzo TxWits.hs:630-640; WitVKey.hs:71-81 | `Final number of elements: N does not match the total count that was decoded: M`, after the list |
+| D4 | witness key 2 | no duplicate by `bootstrapWitKeyHash` (key, chain code, attributes: a different signature is still a duplicate) | merged | Bootstrap.hs:115-116, 158-191 | as D3 |
+| D5 | witness key 1 | no duplicate native script (hash of the original bytes) | merged | Alonzo TxWits.hs:700-702; Annotated.hs:249-275 | `DecoderErrorCustom "Annotator" "Duplicates found, expected no duplicates"`, after the whole decode |
+| D6 | witness key 4 | no duplicate datum (`hashData` of the original bytes) | merged | Alonzo TxWits.hs:343-362 | as D5 |
+| D7 | a bootstrap witness's chain code | 32 bytes | any length | Bootstrap.hs:79-85 | `ChainCode is expected to be 32 bytes in size`, after the chain code |
+| D8 | certificate tags 0 and 1 | refused | accepted | Dijkstra TxCert.hs:239-241 | `Certificates without deposits are no longer supported`, after the tag |
+| D9 | a `[coin, multi-asset]` value (outputs, collateral return) | the multi-asset map non-empty | may be empty | Mary Value.hs:331-348 | `Empty Assets are not allowed`, after the map |
+| D10 | every `BoundedRatio`: pool margin, `PParamsUpdate` keys 9, 10, 11, 19, 25, 26, 33, the committee threshold | `decodeIntegralRational @Word64`: each component a `Word64` | `decodeRationalWithTag`: any `Integer` (negative, bignum), then reduced and bounded | BaseTypes.hs:417-428; DecCBOR.hs:271-280 | `expected word`, at the component |
+| A1, A2 | body key 14 | may be empty; guards may be credentials | non-empty key hashes | Dijkstra TxBody.hs | none in Dijkstra (Conway: `'Required Signer Hashes' must be non-empty`, `expected bytes`) |
+| A3-A9 | body keys 23-27, witness key 8 and auxiliary-data key 5 (PlutusV4), native-script tag 6, reference-script tag 4, redeemer purpose 6, `PParamsUpdate` keys 34-56 | decoded | refused | the Dijkstra decoders | none in Dijkstra |
+| A10-A13 | hard-fork major version 13, indefinite-length byte and text strings, indefinite tuples, a pool BLS key or null after the VRF key | decoded | refused | DecCBOR.hs:295-310; StakePool.hs:731-757 | none in Dijkstra |
+
+The rest is the same at both versions (checked in the sources): outputs, datums, scripts, auxiliary-data forms, governance records, certificates 2-4 and 7 onwards, the set and `OSet` duplicate rules, body sparse-keyed semantics and the mint (an empty mint is refused by both, with different texts).
+
+**Delta:** vibe's codec (`vibe.cardano.ledger.eras.dijkstra.tx`, registered at index 7) reads the envelope as `decodeDijkstraTopTx` does at version 12, decodes Dijkstra's re-encoding with Conway's decoder (`matchTx`'s `de`), then checks D1 to D10 over the original bytes in Haskell's order (the body and the witnesses in byte order, then D1, then D5 and D6). Where Conway's decoder accepts, vibe gives Haskell's verdict, TxId, re-encoding and offset (or the annotator's text). Where it refuses, vibe refuses at decode, including the A rules that Dijkstra decodes: Haskell answers `WrongEra` from the mempool instead. This residual is a different error class, never a different verdict. Blocks and headers of the era stay `UnsupportedEra`.
+
+**Implications:** a transaction under index 7 has Haskell's fate on a Conway ledger: accepted, refused by the ledger with the same `err_cbor`, or refused. For a residual transaction the session differs, though the transaction is refused either way. vibe's decode failure is a codec error, which ends the connection, where Haskell decodes it and its mempool refuses it: N2C local tx-submission answers `MsgRejectTx` with `WrongEra`, and N2N tx-submission drops it. This applies once those paths decode with `decode_gentx` (M7.6, M7.8.7, M7.8.10). Evidence, all from the 11.2.4 ledger oracle (`python -m vibe.tools.oracle.dijkstra_gentx_vectors`, tests in `packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py`):
+
+- 2525 transactions, each decoded as kind `tx` at version 12, as N2N and N2C `GenTx` at index 7, and as Conway (version 9) after Dijkstra's re-encoding. They are 139 probes (each rule and its control in both forms, several rules at once, the version-12 envelope), the 953 transactions Haskell's Conway decoder accepts in `conway_tx.oracle.jsonl` in the four-item and the three-item form (1906 rows), and 480 rules planted in them.
+- vibe agrees on all of them except 52 rows where vibe's Conway decoder already disagrees with Haskell's: Plutus data nested past 400 levels, and the indefinite-length vkey of the pinned fork (VNODE-686). That is 1513 accepted with Haskell's TxId and re-encoding, 906 refused at Haskell's offset, 11 refused by Conway's decoder in both, and 43 residual.
+- The devnet's 500 transactions were applied under index 7 to the Conway devnet snapshot, with 50 `WrongEra` and 50 decode-refused variants (600 rows). Each answer equals the one for Haskell's re-encoding applied as Conway (218 accepted, 275 refused by the ledger with the same `err_cbor`), and the final states have equal digests.
+- 11 planted bugs are each caught: one for each of D1, D2, D3-D4, D5-D6, D7, D8, D9 and D10, Conway's decode skipped, the flag written back, and the witnesses checked before the body.
+
+The cardano-ledger Dijkstra `golden/tx.cbor` holds Dijkstra-only content (23 body keys, a PlutusV4 script), so it is in the residual, and its golden stays an upgrade-track xfail.
+
+**Status:** decode-only port (m7.1.13b, VNODE-720). The full Dijkstra decoder, and the residual with it, is the upgrade track's (VNODE-598).
+
+**Discovered during:** M7.1.13b dijkstra-gentx

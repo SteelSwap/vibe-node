@@ -96,7 +96,7 @@ flowchart TD
 | `ledger/eras/conway/tx_wits.py` | `Cardano.Ledger.Alonzo.TxWits` | 1.10 txwits-script-integrity |
 | `ledger/eras/alonzo/script_integrity.py` | `Cardano.Ledger.Alonzo.Tx` (`ScriptIntegrity`, `hashScriptIntegrity`, `mkScriptIntegrity`) | 1.10a (done: the hash over the witness set's original redeemer and datum bytes, SER-11; [gap](../../specs/gaps/serialization.md#serialization-the-script-integrity-hash-is-over-the-witness-sets-original-redeemer-and-datum-bytes)) |
 | `ledger/eras/conway/{tx_body,tx}.py` | `Cardano.Ledger.Conway.TxBody`, `Cardano.Ledger.Alonzo.Tx` | 1.11 conway-tx |
-| `serialization/gentx.py` | `O.C.Shelley.Ledger.Mempool` (`GenTx`, `mkShelleyTx`), `O.C.HardFork.Combinator.InjectTxs` (`matchTx`), `O.N.Block` (`fromSerialised`) | 1.13a gentx-codecs (done: the registry, the Conway codec, the `matchTx` pieces; [gap](../../specs/gaps/serialization.md#serialization-a-gentx-decode-failure-has-haskells-verdict-and-offset-the-text-inside-tag-24-is-the-forks)); 1.13b Dijkstra, 1.15a Shelley to Babbage |
+| `serialization/gentx.py` | `O.C.Shelley.Ledger.Mempool` (`GenTx`, `mkShelleyTx`), `O.C.HardFork.Combinator.InjectTxs` (`matchTx`), `O.N.Block` (`fromSerialised`) | 1.13a gentx-codecs (done: the registry, the Conway codec, the `matchTx` pieces; [gap](../../specs/gaps/serialization.md#serialization-a-gentx-decode-failure-has-haskells-verdict-and-offset-the-text-inside-tag-24-is-the-forks)); 1.13b Dijkstra (done, decode-only: `ledger/eras/dijkstra/tx.py`, [gap](../../specs/gaps/serialization.md#serialization-a-dijkstra-gentx-is-refused-where-conways-decoder-accepts-and-dijkstra-only-content-is-a-decode-failure)); 1.15a Shelley to Babbage |
 
 **Wire types from the pycardano fork (m7.1.4).** The ledger's shared hash, credential,
 input and witness types are the pycardano fork's lean, immutable types, re-exported by
@@ -349,6 +349,43 @@ the Conway `GenTx` golden whose TxId is `GenTxId_Conway`, the typed body of the
 `tx.cbor` golden (19 certificates, 3 voters, 7 proposals), and six mutants of the
 original-bytes rules.
 
+### Dijkstra GenTx, decode-only (m7.1.13b)
+
+The node speaks N2N V2 and N2C V19, where Haskell enables Dijkstra, so a transaction
+can arrive under era index 7 while the ledger is Conway. Haskell decodes it with
+Dijkstra's decoder (version 12), and `matchTx` hands Conway the bytes Dijkstra writes
+back. `ledger/eras/dijkstra/tx.py` is that path and no more. It is registered at index 7
+of the `GenTx` registry, and blocks and headers of the era stay `UnsupportedEra`.
+
+```mermaid
+flowchart LR
+    G["GenTx [7, tag24(tx)]"] --> E["Dijkstra envelope (v12)<br/>3 items, or 4 with flag true"]
+    E --> C["Conway decode (v9) of<br/>[body, wits, aux / null]"]
+    C -->|refuses| R["decode failure<br/>(Haskell: WrongEra if Dijkstra accepts)"]
+    C -->|accepts| W["D1-D10 over the original bytes<br/>body, witnesses, flag, annotator"]
+    W -->|a rule fails| F["Haskell's failure and offset"]
+    W -->|clean| T["DijkstraTx: TxId = body hash,<br/>to_cbor = 3 items"]
+    T -->|rematch_gentx 6| CT["ConwayTx for the ledger"]
+```
+
+| vibe | Haskell counterpart (cardano-ledger at the 11.2.4 pin) |
+|---|---|
+| `decode_dijkstra_tx`, the envelope | `decodeDijkstraTopTx` (`Dijkstra/Tx.hs:152-175`), `decodeRecordNamed "DijkstraTx"` |
+| `DijkstraTx.to_cbor` | `toCBORForMempoolSubmission` (`Dijkstra/Tx.hs:500-514`): three items, `OmitC` flag |
+| `DijkstraTx.tx_id` | `txIdTx` over the body's original bytes (`Core.hs:671-672`) |
+| `_conway` | `matchTx`'s `de` (`InjectTxs.hs:216-246`) with Conway's `fromCBOR` (m7.1.11's `decode_conway_tx`) |
+| `_check_body`, `_check_wits` | the version-12 branches of the Alonzo witness decoders, `DijkstraTxCert`, `decodeMultiAsset`, `BoundedRatio`, `ChainCode` (table in the [gap](../../specs/gaps/serialization.md#serialization-a-dijkstra-gentx-is-refused-where-conways-decoder-accepts-and-dijkstra-only-content-is-a-decode-failure)) |
+
+A transaction of Dijkstra-only content (guards, PlutusV4, body keys 23-27, indefinite
+strings, pool BLS keys) is a decode failure here. Haskell decodes it and its Conway
+mempool answers `WrongEra`, so the transaction is refused either way. Checked by
+`packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py` against two frozen
+11.2.4 ledger-oracle files (`python -m vibe.tools.oracle.dijkstra_gentx_vectors`).
+`dijkstra_gentx.oracle.jsonl` holds 2525 transactions: the rule probes, every Conway-accepted
+corpus transaction in both forms, and 480 planted rules. `dijkstra_apply_tx.oracle.jsonl`
+holds the devnet's 500 transactions applied under index 7, each beside its re-encoding
+applied as Conway.
+
 ### The legacy codec
 
 Module 1.1c removed `cbor2pure`. The legacy modules (network codecs, `serialization/`, forge, node, storage, sync, the legacy ledger and Plutus glue, about 29 files) now import `vibe.cardano.serialization.legacy_cbor`, which reproduces on the cbor2 6.x fork what they saw at runtime. That is `cbor2pure` 5.8 *as patched by pycardano 0.19.2*, which the node always imported: tag 258 stays `CBORTag(258, [...])` in wire order, indefinite maps and strings keep their framing and chunks, `raw_tags` works, decoding has no nesting limit, and errors are still `ValueError`/`EOFError`. It does change some behaviour, each change pinned with its count by `packages/vibe-cardano/tests/serialization/test_legacy_cbor.py` against a 6,433-row golden recorded in `main`'s environment with pycardano imported: an indefinite array is now `IndefiniteArray`, a `list` subclass, where `main` had `IndefiniteFrozenList` (not a list), so the codecs check `type(msg) is list` to keep rejecting a message sent as an indefinite array, as Haskell's `decodeListLen` does; such arrays now re-encode indefinite, where `main` could not encode them and the tx-hash fallbacks wrote them definite; and a few malformed inputs change verdict or error class. Encoding runs on the cbor2 fork's iterative encoder (6.1.5.post5, fork PR #3): definite arrays, maps and tags nest without using the C stack, so preview's 16,053-level metadata and a block-sized item encode from an 8 MB thread, and the encoder refuses anything deeper than its `max_depth` of 100,000 levels (arrays, maps and tags; a set counts two) with a `CBOREncodeValueError`, which no valid item reaches (a block body is at most 90,112 bytes). `legacy_cbor`'s own encoders for indefinite containers are Python hooks that re-enter the encoder per level, so a chain of them, as in nested Plutus Data constructors, still recurses on the C stack (about 3,800 levels in 8 MB in the build measured; a transaction can nest about 4,000 constructors). For those the node keeps 64 MiB thread stacks and `dumps` keeps its retry on a 256 MiB thread. Both are deleted when module 1.14 (VNODE-553) removes `legacy_cbor`; VNODE-623 moved that deletion into 1.14's cleanup. The full list, and which module removes each user, is in the [dependency audit](../../reference/dependency-audit.md#cbor2-6x-fork). It is a bridge, not Haskell's semantics: the typed codecs of the rework modules replace it.
@@ -390,7 +427,7 @@ Work in this lane that is known but held, as of 2026-12-24. Every row names the 
 | `legacy_cbor`'s 64 MiB thread stacks and 256 MiB retry | the `Indefinite*` encoder hooks still recurse on the C stack | VNODE-553 (M7.1.14), comment on the card | 1.14 removes `legacy_cbor` |
 | 1.10b: `WitVKey`, bootstrap witnesses and the full witness-set decoder. m7.1.11 deleted the LTX-3 strict xfail (`test_vibe_rejects_what_haskell_cannot_decode`): `decode_conway_tx` refuses the 63-byte signature through the fork's `WitVKey`. 1.10b also takes the native-script rows: the fork's `NativeScript` takes an out-of-range `RequireMOf` count or slot and stops at a 2000-deep script, in witnesses, auxiliary data and reference scripts, 6 strict xfails in `test_conway_tx.py` ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-forks-nativescript-takes-out-of-range-integers-and-stops-at-deep-nesting)) | needs the M7.1.4 core types | no card yet (on VNODE-519) | M7.1.4 merges; 1.10a (VNODE-682) goes first |
 | 1.12b: the Conway tx decode inside block bodies, the TxId gate, the full-preview-history header check (`test_full_preview_history`, skipped) and the three `Block_Conway` golden xfails | needs M7.1.11 and a preview ImmutableDB on the devnet host | no card yet (on VNODE-534) | M7.1.11 (VNODE-526) merges, and the preview data is there |
-| GenTx codecs, after m7.1.13a (VNODE-718: the registry, the Conway codec and the `matchTx` pieces, 1179 oracle rows): Shelley to Babbage register in 1.15a and Dijkstra in 1.13b (24 golden and 6 CDDL strict xfails re-owned to them); Byron is M7.4.27's; the live paths switch in M7.6, M7.8.7, M7.8.9 and M7.8.10 ([gap](../../specs/gaps/serialization.md#serialization-matchtx-decodes-another-eras-gentx-again-as-a-transaction-of-the-ledgers-era)) | the era codecs and the wiring are other modules' | VNODE-543 (M7.1.13b), VNODE-561 (M7.1.15a), the wiring modules' cards | each registers with `register_gentx_era` or switches to `decode_gentx` |
+| GenTx codecs, after m7.1.13a (VNODE-718: the registry, the Conway codec and the `matchTx` pieces, 1179 oracle rows) and m7.1.13b (VNODE-720: Dijkstra, decode-only): Shelley to Babbage register in 1.15a (their strict xfails re-owned to it); a Dijkstra transaction of Dijkstra-only content is a decode failure where Haskell answers `WrongEra`, and the full Dijkstra decoder is the upgrade track's (VNODE-598); Byron is M7.4.27's; the live paths switch in M7.6, M7.8.7, M7.8.9 and M7.8.10 ([gap](../../specs/gaps/serialization.md#serialization-matchtx-decodes-another-eras-gentx-again-as-a-transaction-of-the-ledgers-era)) | the era codecs and the wiring are other modules' | VNODE-561 (M7.1.15a), VNODE-598 (upgrade track), the wiring modules' cards | each registers with `register_gentx_era` or switches to `decode_gentx` |
 | 1.11: tx verdicts the pinned fork gets wrong, 39 strict xfails in `serialization.toml`: Plutus data nested past 400 levels (21), tags 28 and 256 that cbor2 resolves itself (8), tag 55799 (4), indefinite-length bytes (6) ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-refuses-deep-plutus-data-and-takes-tags-cbor2-resolves-itself)) | the fixes are in the fork: 55799 and indefinite bytes on fork main (PR #19); depth and reference tags on fork branch `m7.1.11-data-nesting-depth` (3bc13de), PR not opened | VNODE-686 (M7.1.4d repin) | the fork PR merges and vibe repins; the entries then XPASS and are deleted |
 | 1.11: a Conway tx decode failure is reported at the tx's start with the fork's text ([gap](../../specs/gaps/serialization.md#serialization-conway-transaction-decode-failures-same-verdict-the-offset-and-text-are-the-forks)) | text only, the verdicts agree | pycardano fork lane (VNODE-686 comment) | the fork's decoders carry offsets |
 | The other strict xfails that wait for S1 modules: m7.1.0b (2: the two Mithril `NewEpochState` typed gov-state checks). The m7.1.4 repin cleared the two genesis `initialFunds` bad-address start-ups and the `queryGovState` golden; m7.1.9 cleared the `queryProposals` and `queryRatifyState` goldens (its proposal decoders), so the two Mithril rows now wait on m7.1.0b alone; m7.1.8 deleted its CDB-16 row (the CBOR `TxOut` in a `UTxOState`) | their decoder is a stub on main (`DRepState`) | m7.1.0b has no `registry.toml` row yet | each module merges and deletes its rows in `tests/conformance/divergences/` |
