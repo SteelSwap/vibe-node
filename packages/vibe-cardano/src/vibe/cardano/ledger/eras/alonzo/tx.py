@@ -144,8 +144,6 @@ def decode_alonzo_tx(rules: EraTxRules, d: Decoder) -> AlonzoTx:
 
     Raises:
         DecoderError: Haskell's refusals (the record's length, a part's).
-        NotImplementedError: a form the pinned fork cannot judge
-            (:mod:`vibe.cardano.ledger.eras.shelley.tx`).
     """
     from vibe.cardano.binary.decoder import decode_record_named
 
