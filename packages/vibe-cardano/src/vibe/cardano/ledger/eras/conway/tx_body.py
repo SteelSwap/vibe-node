@@ -67,6 +67,9 @@ __all__ = [
     "BODY_GUARDS",
     "ConwayTxBody",
     "ConwayTxBodyRaw",
+    "conway_proposals_deposits",
+    "conway_total_deposits_tx_body",
+    "conway_total_refunds_tx_body",
     "conway_tx_body_view",
     "decode_body_field",
     "decode_conway_tx_body",
@@ -182,6 +185,48 @@ class ConwayTxBody:
         (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Core.hs:674-675).
         """
         return TxId(bytes(self.safe_hash()))
+
+
+# ---------------------------------------------------------------------------
+# Deposits and refunds of a body (B:355-393)
+# ---------------------------------------------------------------------------
+
+
+def conway_proposals_deposits(pp: Any, body: ConwayTxBody) -> Any:
+    """``numProposals <×> ppGovActionDeposit`` (``conwayProposalsDeposits``, B:381-389).
+
+    The deposit *parameter* per proposal, not the proposal's own deposit field (GOV
+    checks that the two agree).
+    """
+    from vibe.cardano.ledger.core.coin import Coin
+
+    n = len(body.raw.proposal_procedures)
+    return Coin(n * pp.cpp_gov_action_deposit.un_compact_coin)
+
+
+def conway_total_deposits_tx_body(
+    pp: Any, is_pool_registered: Callable[[KeyHash], bool], body: ConwayTxBody
+) -> Any:
+    """``getTotalDepositsTxBody`` of ``EraTxBody ConwayEra``: certificates and proposals.
+
+    Haskell: ``conwayTotalDepositsTxBody`` (B:372-379):
+    ``getTotalDepositsTxCerts pp isPoolRegisted (txBody ^. certsTxBodyL) <+>
+    conwayProposalsDeposits pp txBody``.
+    """
+    from vibe.cardano.ledger.eras.conway.tx_cert import conway_total_deposits_tx_certs
+
+    return conway_total_deposits_tx_certs(
+        pp, is_pool_registered, body.raw.certs
+    ) + conway_proposals_deposits(pp, body)
+
+
+def conway_total_refunds_tx_body(
+    pp: Any, lookup_staking_deposit: Callable[[Any], Any], body: ConwayTxBody
+) -> Any:
+    """``getTotalRefundsTxBody`` of ``EraTxBody ConwayEra`` (B:357-358): the certificates' refunds."""
+    from vibe.cardano.ledger.eras.conway.tx_cert import conway_total_refunds_tx_certs
+
+    return conway_total_refunds_tx_certs(pp, lookup_staking_deposit, body.raw.certs)
 
 
 # ---------------------------------------------------------------------------
