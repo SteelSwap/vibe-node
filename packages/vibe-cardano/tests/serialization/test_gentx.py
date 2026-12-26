@@ -307,11 +307,30 @@ def test_other_eras_gentxids_round_trip(name: str) -> None:
     assert g.encode_gentxid(decode_full(0, "GenTxId", g.decode_gentxid, raw)) == raw
 
 
-def test_byron_gentx_and_gentxid_wait_on_their_owner() -> None:
+def test_byron_gentx_waits_on_its_owner() -> None:
+    """Byron's ``GenTx`` codec is the Byron ledger's (M7.4.27, DEFER-LOW)."""
     with pytest.raises(ByronBlockNotSupported):
         _decode(_require(N2N / "GenTx_Byron").read_bytes())
-    with pytest.raises(ByronBlockNotSupported):
-        decode_full(0, "GenTxId", g.decode_gentxid, _require(N2N / "GenTxId_Byron").read_bytes())
+
+
+def test_byron_gentxid_is_decode_byron_gen_tx_id() -> None:
+    """``decodeByronGenTxId`` (Byron/Ledger/Mempool.hs:365-386), ported in m7.8.7d.
+
+    ``enforceSize "GenTxId (ByronBlock cfg)" 2``, a ``Word8`` tag 0 to 3, then a
+    32-byte ``AbstractHash``; anything else fails.
+    """
+    raw = _require(N2N / "GenTxId_Byron").read_bytes()
+    txid = decode_full(0, "GenTxId", g.decode_gentxid, raw)
+    assert (txid.era_index, txid.byron_tag) == (0, 0)
+    assert g.encode_gentxid(txid) == raw
+    h = raw[-32:]
+    for bad in (
+        b"\x82\x00\x83\x00\x58\x20" + h + b"\x00",  # three items
+        b"\x82\x00\x82\x04\x58\x20" + h,  # tag 4
+        b"\x82\x00\x82\x00\x58\x1f" + h[:31],  # 31 bytes
+    ):
+        with pytest.raises(DecoderError):
+            decode_full(0, "GenTxId", g.decode_gentxid, bad)
 
 
 def test_every_shelley_based_era_is_registered() -> None:

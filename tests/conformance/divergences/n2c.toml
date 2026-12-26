@@ -278,27 +278,6 @@ raises = ["AssertionError"]
 note = "cardano-cli ping --mode query (text output): the same version-query close as ping-query; vibe's listener holds the connection 20 s after MsgQueryReply, the 11.2.4 node closes it at once"
 
 [[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[submit-valid/0]"
-finding = "N2C-16"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "submit-valid/0: the GenTx/GenTxId payload (encodeNodeToClient, SerialiseNodeToClient.hs:358-367; Shelley/Ledger/Mempool.hs:280-290) is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[query-tx-mempool-tx-exists/2]"
-finding = "N2C-16"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "query-tx-mempool-tx-exists/2: the GenTx/GenTxId payload (encodeNodeToClient, SerialiseNodeToClient.hs:358-367; Shelley/Ledger/Mempool.hs:280-290) is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[submit-double-spend/0]"
-finding = "N2C-16"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "submit-double-spend/0: the GenTx/GenTxId payload (encodeNodeToClient, SerialiseNodeToClient.hs:358-367; Shelley/Ledger/Mempool.hs:280-290) is a stub"
-
-[[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-utxo-whole/1]"
 finding = "N2C-16"
 owner_branch = "m7.8.13-lsq-shelley-results"
@@ -458,13 +437,6 @@ finding = "N2C-16"
 owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["NotImplementedError"]
 note = "query-kes-period-info/1: the Conway era's query result (decodeShelleyResult, Shelley/Ledger/Query.hs) has no vibe codec yet"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-tx-mempool-next-tx-one/1]"
-finding = "N2C-16"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "query-tx-mempool-next-tx-one/1: the GenTx/GenTxId payload (encodeNodeToClient, SerialiseNodeToClient.hs:358-367; Shelley/Ledger/Mempool.hs:280-290) is a stub"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[submit-double-spend/0]"

@@ -236,13 +236,6 @@ note = "shelley/n2n/GenTxId shelley: the txId check decodes GenTx_Shelley, which
 # infra/cddl sidecar (docs/reference/testing.md, "CDDL lane").
 
 [[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Byron]"
-finding = "CDDL-3"
-owner_branch = "m7.4.27-byron-ledger-pbft"
-raises = ["NotImplementedError"]
-note = "Byron's GenTxId codec (decodeByronGenTxId, Byron/Ledger/Mempool.hs) is DEFER-LOW: m7.1.13a's decoder raises ByronBlockNotSupported after enforceSize \"MempoolPayload\" 2"
-
-[[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Byron]"
 finding = "CDDL-3"
 owner_branch = "m7.4.27-byron-ledger-pbft"

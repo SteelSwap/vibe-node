@@ -464,7 +464,7 @@ connection to a Haskell peer (findings NET-3, TXSUB-ACK).
 | vibe module | Haskell |
 |---|---|
 | `network/txsubmission/codec.py` | `Protocol.TxSubmission2.Type` and `.Codec`: states, state tokens, messages, `byteLimitsTxSubmission2`, `timeLimitsTxSubmission2`, `codecTxSubmission2` (`encodeTxSubmission2`, `decodeTxSubmission2`) and the prefix check |
-| `network/txsubmission/cardano_codec.py` | the hard-fork `GenTxId`/`GenTx` `encodeNodeToNode`/`decodeNodeToNode` at `CardanoNodeToNodeVersion2` (interim, until m7.1.13) |
+| `network/txsubmission/cardano_codec.py` | `cTxSubmission2Codec`: the hard-fork `GenTxId`/`GenTx` `encodeNodeToNode`/`decodeNodeToNode` at `CardanoNodeToNodeVersion2`, over `serialization/gentx.py` since M7.8.7d (the Byron `GenTx` envelope decoded here until M7.4.27) |
 | `network/txsubmission/inbound_v1.py` | `TxSubmission.Inbound.V1.txSubmissionInbound` under `txSubmissionServerPeerPipelined` |
 | `network/txsubmission/null_mempool.py` | an empty reader and a discarding writer, for tests of the inbound alone |
 | `network/txsubmission_protocol.py` | the stub loop the node still runs until M7.7.11b (announces no transactions) |
@@ -485,6 +485,20 @@ What the build changed:
   string. Every `GenTxId_*`/`GenTx_*` golden of the consensus suite
   decodes and re-encodes byte for byte, alone and inside the messages. Ids
   compare by hash only, ignoring the era, as `OneEraGenTxId` does.
+- **The production `GenTx` (M7.8.7d).** The values are `gentx.GenTx` and
+  `gentx.GenTxId`, the types the node's mempool holds: a Shelley-based
+  transaction is decoded in full by its era's ledger decoder at
+  `eraProtVerLow`. One that does not decode (a 63-byte signature, a
+  duplicate map key, trailing bytes in the CBOR-in-CBOR) fails
+  `MsgReplyTxs`'s decode, so the inbound ends in `DecoderFailure` and the
+  connection closes, as `runPeerWithLimits` and the mux do in Haskell. A
+  Byron `GenTx` is decoded as far as its `MempoolPayload` envelope (the
+  Byron ledger codecs are M7.4.27) and the mempool rejects it, as Haskell's
+  Conway mempool does (`HardForkApplyTxErrWrongEra`). The interim
+  `WireGenTx`/`WireGenTxId`, which read only the envelope and the body
+  hash, are deleted. `cardano_codec_tx_submission2()` and the mempool
+  reader/writer interface keep their names and shapes; only the element
+  types changed (see the [mempool page](mempool.md#the-hard-fork-gentx-in-the-mempool-and-n2n-txsubmission-m787d)).
 - **Inbound V1.** This is the 11.2.4 default (`TxSubmissionLogicV1`). After
   `MsgInit` the inbound waits `TxSubmissionInitDelay` (60 s, NET-19). It
   then runs `serverIdle`/`handleReply`/`acknowledgeTxIds`/`serverReqTxs`/

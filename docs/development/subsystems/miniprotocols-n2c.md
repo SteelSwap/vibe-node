@@ -422,11 +422,11 @@ On the wire:
   but put bytes on the wire that Haskell never sends; it lasts until M7.8.9;
 * `MsgAcceptTx [1]` as soon as the mempool admits a tx (none does until M7.8.9; a test instance proves the path).
 
-**The short-signature guard.** The node's codec is the production `GenTx` codec (`serialization.gentx`), never the
-envelope decoder `decode_wire_gentx`, which reads only the envelope and the body hash and so would let a 63-byte
-signature through. `test_no_n2c_path_accepts_a_short_signature` runs the nine frames a live 11.2.4 node closed on
-through the node's codec over a mempool that admits everything: none gets a reply. The same frames under the envelope
-decoder get `8101`, which the test asserts as the documented hazard.
+**The short-signature guard.** The node's codec is the production `GenTx` codec (`serialization.gentx`).
+`test_no_n2c_path_accepts_a_short_signature` runs the nine frames a live 11.2.4 node closed on through the node's
+codec over a mempool that admits everything: none decodes, so none gets a reply. The interim envelope decoder
+`decode_wire_gentx`, which read only the envelope and the body hash and so let a 63-byte signature through, is deleted
+since M7.8.7d (the mempool and N2N TxSubmission use `serialization.gentx` too).
 
 **Evidence (b).** `packages/vibe-cardano/tests/network/n2c/test_local_tx_submission_wiring.py` (the live node's
 `8101` for `control_valid` through an accepting test mempool; `82 02 ‖ ApplyTxErr_WrongEraShelley` for a golden
@@ -483,12 +483,12 @@ Payloads at `CardanoNodeToClientVersion19`:
 | Payload | Wire | Codec today |
 |---|---|---|
 | `SlotNo` | a `Word64` (golden `SlotNo` = `182a`) | `encode_slot_no`/`decode_slot_no` |
-| `GenTxId` | `[era, bytes .size 32]` (Byron `[0, [tag, h32]]`) | the interim `WireGenTxId` codec (`network/txsubmission/cardano_codec.py`) |
-| `GenTx` | `[era, #6.24(tx)]` | the interim `WireGenTx` codec, until m7.1.13's `serialization/gentx.py` lands |
+| `GenTxId` | `[era, bytes .size 32]` (Byron `[0, [tag, h32]]`) | `serialization.gentx.encode_gentxid`/`decode_gentxid` (since M7.8.7d; Byron's `decodeByronGenTxId` ported) |
+| `GenTx` | `[era, #6.24(tx)]` | `serialization.gentx.encode_gentx`/`decode_gentx` (since M7.8.7d; Byron's is M7.4.27) |
 | sizes | `[capacity, bytes, count]`, each a `Word32` | `MempoolSizeAndCapacity` |
 | measures | `[count, {name: [used, capacity]}]` | `mk_measures_map` |
 
-The N2C and N2N `GenTx`/`GenTxId` goldens are byte-identical, so the interim codecs read and write the N2C forms.
+The N2C and N2N `GenTx`/`GenTxId` goldens are byte-identical, so the same codecs read and write both forms.
 `HasTx` compares the hash only, as `OneEraGenTxId`'s `Eq` ignores the era (`AcrossEras.hs:449-463`).
 
 **What the server reads.** `MsgAcquire` is one STM read of `(getCapacity, getSnapshot)`; `MsgAcquired` carries

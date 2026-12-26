@@ -9,14 +9,10 @@ hTxSubmissionServer))`` with ``hTxSubmissionServer = localTxSubmissionServer
 tracer getMempool`` (``mkHandlers``, NodeToClient.hs:132-141). Every test here
 drives it over an in-memory channel pair.
 
-The ``GenTx`` decoder of plan module m7.1.13 (:mod:`vibe.cardano.serialization.gentx`)
-is still a stub, so most tests inject the envelope decoder
-:func:`~vibe.cardano.network.txsubmission.cardano_codec.decode_wire_gentx`
-(``decodeNS`` and ``unwrapCBORinCBOR``) into the codec, exactly as the m7.8.10a
-tests do. The node itself never runs that decoder: it reads only the envelope
-and the body hash, so it would let a 63-byte signature through
-(:func:`test_no_n2c_path_accepts_a_short_signature` pins that the node's codec
-is the production one).
+The codec is the node's: the production ``GenTx`` decoder of plan module m7.1.13
+(:mod:`vibe.cardano.serialization.gentx`), so a 63-byte signature is a decoder
+failure (:func:`test_no_n2c_path_accepts_a_short_signature`). The interim
+envelope decoder the tests injected before m7.8.7d is gone.
 
 Expectations, all Haskell-produced or transcribed from Haskell:
 
@@ -74,11 +70,8 @@ from vibe.cardano.network.node_to_client.local_tx_submission import type as lts
 from vibe.cardano.network.node_to_client.local_tx_submission.codec import (
     local_tx_submission_prefix_check,
 )
-from vibe.cardano.network.txsubmission.cardano_codec import (
-    decode_wire_gentx,
-    encode_wire_gentx,
-)
 from vibe.cardano.node import inbound_server
+from vibe.cardano.serialization.gentx import encode_gentx, gentx_id
 from vibe.core.protocols.codec import CodecError
 from vibe.core.protocols.limits import DecoderFailure
 from vibe.core.protocols.runner import ChannelReader
@@ -162,12 +155,9 @@ def _channels() -> tuple[_End, _End, _Pipe]:
 
 
 def _injected_codec() -> Any:
-    """``cTxSubmissionCodec`` with the envelope decoder injected and the node's reject encoder."""
+    """``cTxSubmissionCodec`` with the production ``GenTx`` codec and the node's reject encoder."""
     return consensus_codec.default_codec_local_tx_submission(
-        V19,
-        decode_gentx=decode_wire_gentx,
-        encode_gentx=encode_wire_gentx,
-        encode_apply_tx_err=nl.encode_node_apply_tx_err(V19),
+        V19, encode_apply_tx_err=nl.encode_node_apply_tx_err(V19)
     )
 
 
@@ -273,8 +263,8 @@ async def test_a_tx_the_mempool_admits_gets_the_node_s_accept() -> None:
         assert reply is not None and reply.hex() == row["node"]["answer_hex"]
         await _finish(task)
         (vtx,) = _txs(mp)
-        assert vtx.tx_bytes == bytes.fromhex(row["cbor"])
-        assert vtx.tx_id.raw_hash.hex() == row["txid"]
+        assert encode_gentx(vtx) == _sent("control_valid")[2:]  # Haskell's re-encoding
+        assert vtx.era_index == 6 and bytes(vtx.tx_id).hex() == row["txid"]
 
 
 async def test_msg_done_ends_the_run_with_haskell_s_result() -> None:
@@ -373,7 +363,7 @@ async def test_a_full_mempool_holds_the_reply_and_the_loop_runs() -> None:
     coroutine keeps ticking; ``removeTxsEvenIfValid`` of the first frees the
     room, and the server answers ``MsgAcceptTx``.
     """
-    a, b = _sent("control_valid"), _sent("frozen_short_38")
+    a, b = _sent("control_valid"), b"\x82\x00" + _golden("GenTx_Conway")
     a_size, b_size = len(a) - 2, len(b) - 2  # the GenTx after [0, ...]: its txWireSize
     unit_bytes = max(a_size, b_size)
     assert a_size + b_size > unit_bytes
@@ -399,19 +389,11 @@ async def test_a_full_mempool_holds_the_reply_and_the_loop_runs() -> None:
             await asyncio.sleep(0.01)
             ticks += 1
         assert ticks == 20 and not pending.done() and not task.done()
-        await asyncio.to_thread(mp.remove_txs_even_if_valid, [va.tx_id])
+        await asyncio.to_thread(mp.remove_txs_even_if_valid, [gentx_id(va)])
         assert (await asyncio.wait_for(pending, 10)).hex() == "8101"
-        assert [v.tx_bytes for v in _txs(mp)] == [_tx_bytes(b)]
+        assert [encode_gentx(v) for v in _txs(mp)] == [b[2:]]
         await client.send(b"\x81\x03")
         assert await asyncio.wait_for(task, 5) is None
-
-
-def _tx_bytes(frame: bytes) -> bytes:
-    from vibe.cardano.network.node_to_client._cbor_codec import run_decoder
-
-    gtx, rest = run_decoder(decode_wire_gentx, frame[2:])
-    assert rest == b""
-    return gtx.tx_bytes
 
 
 # ---------------------------------------------------------------------------
@@ -461,24 +443,16 @@ async def test_no_n2c_path_accepts_a_short_signature(label: str) -> None:
     Haskell: the 64-byte ``SignedDSIGN`` read fails, ``decodeNodeToClient``
     of the ``GenTx`` fails, the codec throws ``DecoderFailure`` and the client
     sees EOF (the row's ``closed_by``). The node's codec is the production
-    ``GenTx`` decoder (a stub until m7.1.13, which raises; afterwards a
-    ``DecoderFailure``): the run must end with no reply. The contrast below is
-    the hazard this guards against: the envelope decoder reads only the
-    envelope and the body hash, so with it the same frame **is** accepted.
+    ``GenTx`` decoder: the run must end with a ``DecoderFailure`` and no reply.
     """
     frame = _sent(label)
     with with_registry() as reg:
         mp = _open(reg, _AcceptingCardanoMempool())
         reply, task = await _run_one(mp, frame, None)
         assert reply is None, f"the node's codec answered {reply!r} to a short signature"
-        with pytest.raises(Exception):  # noqa: B017, PT011 - the class depends on m7.1.13
+        with pytest.raises(DecoderFailure):
             await task
         assert _txs(mp) == []
-    with with_registry() as reg:
-        mp = _open(reg, _AcceptingCardanoMempool())
-        lenient, task = await _run_one(mp, frame, _injected_codec())
-        await _finish(task)
-        assert lenient == b"\x81\x01", "the envelope decoder must not be the node's (hazard)"
 
 
 def test_mini_protocol_6_is_local_tx_submission() -> None:

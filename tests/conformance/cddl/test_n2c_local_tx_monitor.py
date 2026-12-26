@@ -49,7 +49,7 @@ from vibe.cardano.mempool.init import open_mempool
 from vibe.cardano.network.block import Point
 from vibe.cardano.network.node_to_client._cbor_codec import run_decoder
 from vibe.cardano.network.node_to_client.local_tx_monitor import server as ltm_server
-from vibe.cardano.network.txsubmission.cardano_codec import decode_wire_gentx
+from vibe.cardano.network.txsubmission.cardano_codec import decode_node_to_node_gentx
 from vibe.core.resource_registry import with_registry
 from vibe.tools.oracle.cddl import CddlOracle
 
@@ -156,7 +156,7 @@ def _frames() -> list[tuple[str, bytes]]:
     pp = json.loads((VECTORS / "mempool/capacity_devnet.json").read_text())["protocol_parameters"]
     cases = json.loads((VECTORS / "mempool/measures_devnet.json").read_text())["cases"]
     golden = [(GOLDEN / f"GenTx_{era}").read_bytes() for era in ERAS]
-    txs = [run_decoder(decode_wire_gentx, g)[0] for g in golden]
+    txs = [run_decoder(decode_node_to_node_gentx, g)[0] for g in golden]
     ids = [(GOLDEN / f"GenTxId_{era}").read_bytes() for era in ERAS]
     unit = TxMeasure(
         AlonzoMeasure(ByteSize32(1 << 20), ExUnitsNatural(5_000_000, 9_000_000)),
