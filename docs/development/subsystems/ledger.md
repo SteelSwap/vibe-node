@@ -4645,8 +4645,16 @@ where the sum is over the limit and absent at it), BBODY's own failures as Haske
 with Haskell's required fee, which is computed over the transaction's real size on the
 block path (EVID-MISS-3). Mutants killed: LEDGERS not threading the state (LTX-7), `<`
 for `<=` in the ex-units check, the ex-units check moved before LEDGERS, a block-path
-transaction size of 0. Haskell answers with `Show` text: `BlockTransitionError` has no
-CBOR, so the comparison is constructor by constructor, with the payloads above.
+transaction size of 0. Haskell answers with `Show` text: `BlockTransitionError` itself
+has no `EncCBOR` (Shelley/API/Validation.hs:231-252), though its failures have one
+(Conway/Rules/Bbody.hs:132-145), and the oracle returns the text. So the comparison is
+constructor by constructor, down to each leaf failure, plus every failure's payload
+(the wave V review's `test_vibe_failure_payloads_are_haskells`): each hash and number of
+Haskell's text, in order, LEDGERS's nested failures included (values, collateral deltas,
+integrity hashes, redeemer purposes, credentials, ex-units, sizes), is vibe's. It kills a
+fifth mutant the other block tests missed: `ValueNotConservedUTxO` with consumed and
+produced swapped. Constructor names inside a payload (`KeyHashObj` or `ScriptHashObj`)
+are not compared.
 
 The preview replay of m7.4.25 (1,211 blocks from a db-analyser snapshot A to the next
 one, B, across the epoch 1038/1039 boundary, every block through `tickThenApply` with
@@ -4661,9 +4669,15 @@ LEDGER; with the real one in the oracle cases above), Alonzo `enforces
 ppMaxBlockExUnits` (:94-122), Conway `BodyRefScriptsSizeTooBig` (:43-84), `... with
 reference scripts in the same block` (:86-120, PV 11), `totalRefScriptSizeInBlock`
 (:122-190, all six transactions) and the collateral-return case (:195-240), and the
-CBOR of every constructor. Alonzo's `succeeds with eight Plutus scripts` (:49-91,
-disabled in conformance) is not transcribed; its kind of block is the transaction
-chain's block 2, which Haskell forged and vibe accepts with Haskell's state after it.
+CBOR of every constructor. Alonzo's `succeeds with eight Plutus scripts` (:49-91) is not
+transcribed, so m7.4.22 stays merged, not verified. `disableInConformanceIt` only turns
+off the post-submit conformance hook (Shelley/ImpTest.hs:836-842), and Conway runs the
+case for PlutusV1 to V3 through `Babbage.spec` and `Alonzo.spec` (Conway/Imp.hs:55, Babbage/Imp.hs:36,
+Alonzo/Imp.hs:32-34). The transaction chain's block 2, which Haskell forged and vibe
+accepts with Haskell's state after it, covers only part of it: seven transactions, V1 to
+V3 spends passing and V2/V3 spends failing phase 2, all with spending redeemers. The
+case's minting, withdrawing and certifying redeemers, passing and failing in one block,
+are not run on the block path.
 
 Held off, with owners: the TPraos BBODY of the Shelley to Alonzo eras (not in scope).
 Done since: Conway's LEDGER (`conway_ledgers()`, M7.4.21's) is BBODY's default LEDGERS,

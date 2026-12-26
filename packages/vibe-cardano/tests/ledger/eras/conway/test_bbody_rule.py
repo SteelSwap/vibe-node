@@ -24,10 +24,11 @@ vendor/cardano-ledger/eras/<era>/impl/testlib/Test/Cardano/Ledger/<Era>/Imp/):
   tests/conformance/differential/block/test_bbody_cases.py (``double_spend``);
 * Alonzo BbodySpec.hs:94-122 ``enforces ppMaxBlockExUnits``: :func:`test_too_many_ex_units`,
   and against the oracle in test_bbody_cases.py (``ex_units_*``). Alonzo BbodySpec.hs:49-91
-  ``succeeds with eight Plutus scripts`` (``disableInConformanceIt``) is not transcribed:
-  its kind of block, Plutus V1 to V3 scripts that pass and fail in one block, is the
+  ``succeeds with eight Plutus scripts`` is not transcribed (it runs at Conway for
+  PlutusV1 to V3; ``disableInConformanceIt`` only drops the conformance hook). The
   11.2.4 transaction chain's block 2, which Haskell forged and vibe accepts with
-  Haskell's state after it (test_block_differential.py, test_preview_replay.py);
+  Haskell's state after it (test_block_differential.py), covers its spending redeemers
+  only, not its minting, withdrawing and certifying ones;
 * Conway BbodySpec.hs:43-84 ``BodyRefScriptsSizeTooBig``:
   :func:`test_body_ref_scripts_size_too_big`; :86-120 ``BodyRefScriptsSizeTooBig with
   reference scripts in the same block`` (PV 11 on):
