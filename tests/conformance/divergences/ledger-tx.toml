@@ -186,3 +186,18 @@ owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
 match = "encode_conway_context_error"
 note = "verdict agrees; only the BadTranslation payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) is held (text only)"
+
+# --- M7.4.7's scripts-needed cases (tests/conformance/vectors/ledger/scripts-needed): 48
+# `purposes` cases where Haskell's CollectErrors hold a NoRedeemer of a certificate or a
+# voter. vibe rejects them with the same purposes in the same order
+# (test_vibe_mempool_rejects_the_held_purpose_cases_as_haskell); only the EncCBOR of
+# ConwayPlutusPurpose AsItem for a TxCert or Voter item (Conway/Scripts.hs:262-283) is
+# held with M7.8.10's TxCert/Voter encoders (`_enc_purpose_as_item`).
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_scripts_needed_oracle.py::test_vibe_mempool_held_purpose_bytes"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "EncCBOR of a purpose with tag"
+note = "verdict and NoRedeemer order agree; only the TxCert/Voter purpose item's EncCBOR is held (text only)"
