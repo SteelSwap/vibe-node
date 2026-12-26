@@ -499,7 +499,8 @@ def test_the_legacy_serialization_guard_sees_a_transitive_import() -> None:
 # ``test_legacy_serialization_importers_only_shrink``, and a file that stopped
 # importing must leave this table (``..._table_has_no_stale_entries``), so the
 # allowance cannot grow back. Frozen on the wave I base (60 files, 78 file-module
-# pairs, this guard excluded).
+# pairs, this guard excluded), plus the one file the wave K merge of origin/main
+# brought in.
 LEGACY_SERIALIZATION = ("block", "transaction", "legacy_cbor")
 _LEGACY_PREFIX = "vibe.cardano.serialization."
 LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
@@ -594,6 +595,10 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     "packages/vibe-cardano/tests/unit/test_serialization_parity.py": frozenset(
         {"block", "legacy_cbor", "transaction"}
     ),
+    # Entered with the wave K merge of origin/main (wave J's M7.0.11a block
+    # differential, built in parallel with the ratchet): its legacy-ChainDB adapter
+    # hands the header as ``legacy_cbor.CBORTag(24, ...)``. Leaves with M7.6.9.
+    "packages/vibe-tools/src/vibe/tools/conformance/blockdiff.py": frozenset({"legacy_cbor"}),
     "tests/benchmark/conftest.py": frozenset({"legacy_cbor"}),
     "tests/benchmark/test_bench_cbor.py": frozenset({"block", "legacy_cbor"}),
     "tests/benchmark/test_bench_forge.py": frozenset({"legacy_cbor"}),

@@ -224,13 +224,15 @@ def test_mutation_outcome_is_haskells(row: dict) -> None:
 
 
 def test_every_outcome_class_is_exercised() -> None:
-    """Accepted, refused at an offset, leftover, and unregistered (owner named)."""
+    """Accepted, refused at an offset, and leftover. With every Shelley-based era
+    registered (m7.1.13a, m7.1.15a, m7.1.13b) no row is left unregistered: all 1179
+    get Haskell's verdict (134 Conway and 4 Dijkstra-index rows accepted).
+    """
     seen: dict[str, int] = {}
     for r in ROWS:
         cls = _check(_row_bytes(r), r)
         seen[cls] = seen.get(cls, 0) + 1
-    assert seen.keys() == {"accepted", "refused", "leftover", "unregistered"}, seen
-    assert seen["refused"] > 900 and seen["accepted"] > 100, seen
+    assert seen == {"accepted": 138, "refused": 1020, "leftover": 21}, seen
 
 
 @pytest.mark.oracle

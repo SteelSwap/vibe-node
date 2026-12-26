@@ -349,9 +349,10 @@ def test_register_block_decoders_installs_conways_parts() -> None:
     with pytest.raises(ValueError, match="already registered"):
         lb.register_tx_part_decoders("Conway", TX_PARTS)
     for era in ("Shelley", "Allegra", "Mary", "Alonzo", "Babbage"):
-        # m7.1.15a registers these at import, not through _TX_PARTS_MODULE.
+        # m7.1.15a registers these at import, not through _TX_PARTS_MODULE, so after
+        # this file's fresh registry ``register_block_decoders`` leaves them alone.
         assert era not in lb._TX_PARTS_MODULE
-        assert lb._TX_PARTS[era] is not lb._DEFAULT_TX_PARTS[era]
+        assert lb._TX_PARTS[era] is lb._DEFAULT_TX_PARTS[era]
 
 
 def test_dijkstra_versions_are_upgrade_track() -> None:
