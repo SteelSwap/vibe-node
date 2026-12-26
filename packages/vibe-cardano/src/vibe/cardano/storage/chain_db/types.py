@@ -23,9 +23,10 @@ Python shape:
   ``cdbTentativeHeader``, ``cdbFollowers``, ``cdbNextFollowerKey``) live in
   :attr:`ChainDbEnv.follower_env`, the followers' view, under its re-entrant
   lock; ``cdbChain`` is the
-  :class:`~vibe.cardano.storage.chain_db.chain_sel_types.ChainVar` over it
-  (lock-free reads, writes under that lock, ``ChainVar.wait`` for a thread
-  that would ``retry``). The other TVars are
+  :class:`~vibe.cardano.storage.chain_db.chain_sel_types.ChainVar` over it:
+  a ``vibe.core.stm`` ``TVar`` (since m7.6.9c) committed under that lock, so
+  lock-free and in-transaction reads, and ``ChainVar.wait`` for a thread
+  that would ``retry``. The other TVars are
   :class:`~vibe.cardano.storage.chain_db.chain_sel_types.Var` s.
 * :attr:`ChainDbEnv.iterator_env` is ``fromChainDbEnv`` (Iterator.hs:192-236)
   built once, holding ``cdbIterators`` and ``cdbNextIteratorKey``.
@@ -308,8 +309,8 @@ class ChainDbEnv[Blk, Hdr]:
     * ``cdb_immutable_db``, ``cdb_immutable_db_lock``, ``cdb_volatile_db``,
       ``cdb_ledger_db`` (``cdbImmutableDB``, ``cdbImmutableDBLock``,
       ``cdbVolatileDB``, ``cdbLedgerDB``);
-    * ``cdb_chain`` (``cdbChain``): a ``ChainVar`` over the
-      ``InternalChain``. INVARIANT: its anchor is the tip of the
+    * ``cdb_chain`` (``cdbChain``): a ``ChainVar`` (a ``vibe.core.stm``
+      ``TVar``) over the ``InternalChain``. INVARIANT: its anchor is the tip of the
       ImmutableDB, so it never holds a block that is in the ImmutableDB; it
       may be shorter than ``k`` (a short chain, a damaged VolatileDB) or
       longer (blocks not copied yet);

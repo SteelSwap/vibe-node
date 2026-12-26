@@ -8,7 +8,8 @@ is plan module 6.7's; the follower and iterator types are 6.5's.
 
 What is here, in Haskell order:
 
-* ``InternalChain`` (T:255-292) and :class:`ChainVar`, the ``cdbChain`` TVar;
+* ``InternalChain`` (T:255-292) and :class:`ChainVar`, the ``cdbChain`` TVar (a
+  ``vibe.core.stm`` ``TVar`` since m7.6.9c);
 * ``InvalidBlocks`` and ``InvalidBlockInfo`` (T:539-574);
 * ``ChainSelQueue``, ``BlockToAdd``, ``ChainSelMessage`` and their operations
   (T:576-797). Only the ``ChainSelAddBlock`` message is ported:
@@ -270,25 +271,33 @@ def _points(frag: AnchoredFragment[Any], f: Callable[[Any], Any]) -> list[PointO
 
 
 class ChainVar[H]:
-    """``cdbChain``: the :class:`InternalChain`, published together with the followers' view.
+    """``cdbChain``: the :class:`InternalChain` in a ``vibe.core.stm`` ``TVar``, mirrored to the followers.
 
-    The followers read ``icWithoutTime`` as ``FollowerEnv.chain`` under
-    ``FollowerEnv.lock``, the lock of the ChainDB's STM sections over
-    ``cdbChain``, ``cdbTentativeHeader`` and ``cdbFollowers``. :meth:`write`
-    sets both under that lock, so followers and readers of :meth:`read` see
-    the same chain. ``newTVarWithInvariantIO checkInternalChain``
-    (Impl.hs:244) becomes the check in :meth:`write`. A thread that would
-    ``retry`` until ``cdbChain`` changes waits with :meth:`wait`.
+    The value lives in :attr:`tvar`, a :class:`vibe.core.stm.TVar`. Every
+    write is one ``vibe.core.stm`` commit (``writeTVar cdbChain``), so a
+    transaction that read ``cdbChain`` with :meth:`read_stm` (the block-fetch
+    decision loop's ``readCurrentChain``) is invalidated by the switch and a
+    transaction blocked in ``retry`` on it wakes at the commit, as in Haskell
+    (m7.6.9c). :meth:`write` commits under ``FollowerEnv.lock``, the lock of
+    the ChainDB's sections over ``cdbChain``, ``cdbTentativeHeader`` and
+    ``cdbFollowers``, and sets the followers' ``FollowerEnv.chain`` in the
+    same section, so the followers, lock-taking readers and :meth:`read` see
+    one chain. ``switchTo`` writes it inside its publish section
+    (:func:`~vibe.cardano.storage.chain_db.chain_sel.switch_to`), and so does
+    ``copyToImmutableDB``'s ``removeFromChain``.
+    ``newTVarWithInvariantIO checkInternalChain`` (Impl.hs:244) becomes the
+    check in :meth:`write`. A thread that would ``retry`` until ``cdbChain``
+    changes may also wait with :meth:`wait`.
 
     Haskell: ``cdbChain :: StrictTVar m (InternalChain blk)`` (T:300).
     """
 
-    __slots__ = ("_changed", "_env", "_value")
+    __slots__ = ("_changed", "_env", "_tvar")
 
     def __init__(self, env: FollowerEnv[Any, H], ic: InternalChain[H]) -> None:
         self._env = env
         self._changed = threading.Condition(env.lock)
-        self._value = ic
+        self._tvar = stm.TVar(ic)
         self.write(ic)
 
     @property
@@ -301,17 +310,33 @@ class ChainVar[H]:
         """The lock of the ChainDB's STM sections (``FollowerEnv.lock``)."""
         return self._env.lock
 
+    @property
+    def tvar(self) -> stm.TVar:
+        """The ``vibe.core.stm`` ``TVar`` holding the :class:`InternalChain`."""
+        return self._tvar
+
     def read(self) -> InternalChain[H]:
-        """``readTVar cdbChain``: one consistent value, no lock."""
-        return self._value
+        """``readTVarIO cdbChain``: the committed value, one reference, no lock."""
+        return self._tvar.value  # type: ignore[no-any-return]
+
+    def read_stm(self, tx: stm.Transaction) -> InternalChain[H]:
+        """``readTVar cdbChain`` inside the ``vibe.core.stm`` transaction ``tx``."""
+        return tx.read(self._tvar)  # type: ignore[no-any-return]
 
     def write(self, ic: InternalChain[H]) -> None:
-        """``writeTVar cdbChain``: publish ``ic``, wake blocked followers and :meth:`wait` ers."""
+        """``writeTVar cdbChain``: one ``vibe.core.stm`` commit of ``ic``; wake followers and waiters."""
         problem = check_internal_chain(ic)
         if problem is not None:
             raise AssertionError(problem)
+
+        def commit(tx: stm.Transaction) -> None:
+            tx.write(self._tvar, ic)
+
         with self._env.lock:
-            self._value = ic
+            # A write-only transaction: its one read is its own write, which no
+            # other writer races (every write holds this lock), so it commits
+            # at the first attempt.
+            stm.atomically(commit)
             self._env.write_chain(ic.ic_without_time)
             self._changed.notify_all()
 
@@ -328,7 +353,7 @@ class ChainVar[H]:
         """
         with self._changed:
             while True:
-                r = ready(self._value)
+                r = ready(self.read())
                 if r is not None:
                     return r
                 self._changed.wait(timeout=CHAIN_WAIT_RECHECK_S)
@@ -342,7 +367,7 @@ class ChainVar[H]:
         """
         while True:
             with self._env.lock:
-                r = ready(self._value)
+                r = ready(self.read())
                 if r is not None:
                     return r
                 ev = self._env._register_waiter()
