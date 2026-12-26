@@ -147,9 +147,11 @@ def test_tx_wire_size_of_each_golden_is_its_length(era: str) -> None:
 
 def test_wrap_cbor_in_cbor_overhead_matches_haskell_at_each_head_size() -> None:
     """``wrapCBORinCBOROverhead`` (Shelley/Ledger/Mempool.hs:531-544): 2 + head + size."""
+    from vibe.cardano.consensus.shelley.mempool import wrap_cbor_in_cbor_overhead
+
     expected = {0: 3, 0x17: 26, 0x18: 28, 0xFF: 259, 0x100: 261, 0xFFFF: 65540, 0x10000: 65543}
     for size, total in expected.items():
-        assert nl._wrap_cbor_in_cbor_overhead(size) == total  # noqa: SLF001
+        assert wrap_cbor_in_cbor_overhead(size) == total
 
 
 def test_tx_wire_size_is_of_the_reencoding_not_the_received_bytes() -> None:

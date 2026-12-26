@@ -414,13 +414,18 @@ On the wire:
   `GenTx` decoder is still a stub, whose `NotImplementedError` also closes the connection with no reply; the
   production decoder takes over with no change here;
 * the only `MsgRejectTx` payload the node can send is `encodeNodeToClient` of a `HardForkApplyTxErr`;
-* **the fail-closed rule.** While the mempool fails closed (until M7.8.9), it refuses every transaction with the
-  vibe-only `MempoolFailClosed`. The node cannot state Haskell's answer for such a tx, so the node's reject encoder
-  (`node_ledger.encode_node_apply_tx_err`) raises `MempoolFailClosedNoReply` instead: the run ends with nothing
-  written and the mux closes the connection. No non-Haskell reject bytes exist anywhere. No reply was decided by
-  Elder (2026-12-26), as built, over a vibe-only `MsgRejectTx` reason, which would give cardano-cli an error message
-  but put bytes on the wire that Haskell never sends; it lasts until M7.8.9;
-* `MsgAcceptTx [1]` as soon as the mempool admits a tx (none does until M7.8.9; a test instance proves the path).
+* **the fail-closed rule.** The node's mempool fails closed until the C2 swap (M7.6.9): it refuses every
+  transaction with the vibe-only `MempoolFailClosed`. Since m7.8.9d the library mempool over
+  `CardanoMempoolInstances` refuses that way only per tx: a Plutus script before m7.4.9b, or a pre-Conway, Byron
+  or Dijkstra ledger. The node cannot state Haskell's answer for such a tx, so the node's reject encoder
+  (`node_ledger.encode_node_apply_tx_err`) raises `MempoolFailClosedNoReply` instead, whether or not the refusal is
+  wrapped in `HardForkApplyTxErrFromEra`. The run ends with nothing written, and the mux closes the connection.
+  No non-Haskell reject bytes exist anywhere. Elder decided on no reply (2026-12-26), as built. The alternative,
+  a vibe-only `MsgRejectTx` reason, would give cardano-cli an error message but would put bytes on the wire that
+  Haskell never sends;
+* `MsgAcceptTx [1]` as soon as the mempool admits a tx. Over `CardanoMempoolInstances` the tx differential's N2C
+  sink (m7.8.9d) gets Haskell's `MsgAcceptTx` and Haskell's `MsgRejectTx` bytes on every corpus and mutation kind.
+  The node's run gets the same at the C2 swap.
 
 **The short-signature guard.** The node's codec is the production `GenTx` codec (`serialization.gentx`).
 `test_no_n2c_path_accepts_a_short_signature` runs the nine frames a live 11.2.4 node closed on through the node's

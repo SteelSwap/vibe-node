@@ -346,17 +346,27 @@ def _never(*_a: Any) -> Any:
     raise AssertionError("must not run")
 
 
-def test_era_table_fails_closed_without_an_instance() -> None:
-    """Byron is DEFER-LOW, Dijkstra the upgrade track; a Shelley-based era names m7.8.9b."""
+def test_era_table_holds_the_m7_8_9b_instances() -> None:
+    """Byron is DEFER-LOW and Dijkstra the upgrade track; Shelley..Babbage are m7.8.9b's
+    fail-closed entries and Conway its ``ConwayLedgerSupportsMempool``, registered on first
+    use (m7.8.9d). Anything else is not a ``CardanoEras`` index.
+    """
+    from vibe.cardano.consensus.shelley.mempool import (
+        CONWAY_LEDGER_SUPPORTS_MEMPOOL,
+        PreConwayLedgerSupportsMempool,
+    )
+
     with pytest.raises(ByronBlockNotSupported):
         hfm.era_ledger_supports_mempool(0)
     with pytest.raises(UnsupportedEra):
         hfm.era_ledger_supports_mempool(DIJKSTRA_ERA_INDEX)
-    for i in range(1, 7):
-        with pytest.raises(NotImplementedError, match="m7.8.9b") as ei:
-            hfm.era_ledger_supports_mempool(i)
-        assert not isinstance(ei.value, ByronBlockNotSupported)
-    assert hfm._REAL_ERA_MEMPOOLS == {}
+    for i in range(1, 6):
+        entry = hfm.era_ledger_supports_mempool(i)
+        assert isinstance(entry, PreConwayLedgerSupportsMempool)
+        assert int(entry.era) == i
+    assert hfm.era_ledger_supports_mempool(CONWAY) is CONWAY_LEDGER_SUPPORTS_MEMPOOL
+    with pytest.raises(ValueError, match="CardanoEras"):
+        hfm.era_ledger_supports_mempool(DIJKSTRA_ERA_INDEX + 1)
 
 
 def test_with_era_ledger_supports_mempool_is_scoped() -> None:
@@ -367,8 +377,9 @@ def test_with_era_ledger_supports_mempool_is_scoped() -> None:
             assert hfm.era_ledger_supports_mempool(CONWAY) is inner_c
             assert hfm.era_ledger_supports_mempool(BABBAGE) is outer_b
         assert hfm.era_ledger_supports_mempool(CONWAY) is outer_c
-    with pytest.raises(NotImplementedError, match="m7.8.9b"):
-        hfm.era_ledger_supports_mempool(CONWAY)
+    from vibe.cardano.consensus.shelley.mempool import CONWAY_LEDGER_SUPPORTS_MEMPOOL
+
+    assert hfm.era_ledger_supports_mempool(CONWAY) is CONWAY_LEDGER_SUPPORTS_MEMPOOL
 
 
 def test_with_era_ledger_supports_mempool_is_never_used_from_src() -> None:
@@ -445,10 +456,15 @@ def test_apply_tx_wraps_the_era_error() -> None:
     assert isinstance(ei.value.__cause__, ApplyTxErrException)
 
 
-def test_apply_tx_without_an_era_instance_is_no_verdict() -> None:
-    with pytest.raises(NotImplementedError, match="m7.8.9b") as ei:
-        hfm.apply_tx(_cfg(), DO_NOT_INTERVENE, 0, case_gentx("Babbage"), _ticked_ledger("Conway"))
-    assert not isinstance(ei.value, hfm.HardForkApplyTxErr)
+def test_apply_tx_of_an_unported_era_is_no_verdict() -> None:
+    """A pre-Conway ledger's entry fails closed (DEFER-LOW): the era's ``MempoolFailClosed``
+    inside ``HardForkApplyTxErrFromEra``, never an era ``ApplyTxError``; Byron raises.
+    """
+    from vibe.cardano.mempool.node_ledger import MempoolFailClosed
+
+    with pytest.raises(hfm.HardForkApplyTxErrFromEra) as ei:
+        hfm.apply_tx(_cfg(), DO_NOT_INTERVENE, 0, case_gentx("Babbage"), _ticked_ledger("Babbage"))
+    assert isinstance(ei.value.error, MempoolFailClosed)
     with pytest.raises(ByronBlockNotSupported):
         hfm.apply_tx(_cfg(), DO_NOT_INTERVENE, 0, _tx(0), _ticked_ledger("Byron"))
 
@@ -502,10 +518,12 @@ def test_tx_measure_of_a_redecoded_tx_runs_the_ledger_era(fn: str, measure: obje
 
 
 @pytest.mark.parametrize("fn", _MEASURES)
-def test_tx_measure_fails_closed_without_an_instance(fn: str) -> None:
-    with pytest.raises(NotImplementedError, match="m7.8.9b") as ei:
-        getattr(hfm, fn)(_cfg(), _ticked_ledger("Conway"), case_gentx("Conway"))
-    assert not isinstance(ei.value, ByronBlockNotSupported)
+def test_tx_measure_of_an_unported_era_fails_closed(fn: str) -> None:
+    from vibe.cardano.mempool.node_ledger import MempoolFailClosed
+
+    with pytest.raises(hfm.HardForkApplyTxErrFromEra) as ei:
+        getattr(hfm, fn)(_cfg(), _ticked_ledger("Babbage"), case_gentx("Babbage"))
+    assert isinstance(ei.value.error, MempoolFailClosed)
     with pytest.raises(ByronBlockNotSupported):
         getattr(hfm, fn)(_cfg(), _ticked_ledger("Byron"), _tx(0))
 

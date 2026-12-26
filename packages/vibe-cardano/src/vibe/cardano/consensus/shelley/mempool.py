@@ -1017,6 +1017,21 @@ class ConwayLedgerSupportsMempool:
         """``forgetLedgerTables``: the state with ``EmptyMK`` (``None``)."""
         return self.with_ledger_tables(st, None)
 
+    def apply_diffs(self, st_values: Any, st_diffs: Any) -> Any:
+        """``applyDiffs l1 l2 = ltwith l2 (ltliftA2 applyDiffsMK (ltprj l1) (ltprj l2))``:
+        ``st_diffs`` with ``st_values``'s values and its own diffs applied (``ValuesMK``;
+        Ledger/Tables/Utils.hs:157-179). The HFC ``reapplyTxs`` folds it over a batch
+        upgraded from another era (HardFork/Combinator/Mempool.hs:198-222; m7.8.9d).
+        """
+        from vibe.cardano.storage.ledger_db.diff import apply_diff
+
+        return self.with_ledger_tables(
+            st_diffs,
+            apply_diff(
+                self.project_ledger_tables(st_values), self.project_ledger_tables(st_diffs)
+            ),
+        )
+
 
 #: The Conway instance (one object: it holds no state).
 CONWAY_LEDGER_SUPPORTS_MEMPOOL = ConwayLedgerSupportsMempool()

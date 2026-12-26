@@ -426,7 +426,7 @@ the entry must be updated with the new reason. The vocabulary is closed
 | `CodecError` | A vibe protocol codec rejected Haskell's bytes (`vibe.core.protocols.codec`) |
 | `NameError` | A bug in vibe code, named by the note |
 | `UnsupportedEra` | A strict vibe codec met the Dijkstra era (index 7), which the 11.2.4 repair target stops on (`vibe.cardano.consensus.hardfork.cardano.eras`; upgrade track) |
-| `MempoolFailClosedNoReply` | The node's LocalTxSubmission run ended with no reply because the fail-closed mempool refused the tx (`vibe.cardano.mempool.node_ledger`; until M7.8.9) |
+| `MempoolFailClosedNoReply` | The node's LocalTxSubmission run ended with no reply because the mempool refused the tx per transaction (`MempoolFailClosed`: a Plutus script before m7.4.9b, a pre-Conway, Byron or Dijkstra ledger; and every tx in the node until the C2 swap) (`vibe.cardano.mempool.node_ledger`) |
 | `Failed` | `pytest.fail(...)`; needs `match` because the class alone says nothing |
 
 To find what a registered test raises, run it with `--runxfail`, which ignores
@@ -771,11 +771,12 @@ redeemer index). Haskell's answers, frozen from the pinned image:
 
 **Sinks.** `decode` (the Conway `Tx` decoder; decodability and TxId),
 `library` (the ledger's `MEMPOOL` entry point; only cases that reach
-Haskell's `applyTx`), `mempool` (`MempoolImpl` over the fail-closed ledger,
-which rejects every transaction until M7.8.9) and `n2c` (the node's wired
-LocalTxSubmission run, in process, one fresh mempool and channel per case:
-`txdiff.in_process_n2c_transport`, m7.8.10b; a closed connection counts only
-when the run ended with `DecoderFailure`, every other exception is re-raised). Each `(sink, kind)` pair is one
+Haskell's `applyTx`), `mempool` and `n2c`.
+
+- `mempool` is `MempoolImpl` over `CardanoMempoolInstances` (m7.8.9d) on the corpus's frozen ticked `NewEpochState`, with in-memory tables (`vibe.tools.conformance.cardano_mempool`). Each case is judged against the mempool state before its base.
+- `n2c` is the node's wired LocalTxSubmission run, in process (`txdiff.in_process_n2c_transport`, m7.8.10b), over the same mempool: one channel per case, and the mempool state restored to before the case's base. A closed connection counts only when the run ended with `DecoderFailure`; every other exception is re-raised.
+
+Since m7.8.9d every pair of both sinks passes. A transaction the ledger cannot judge yet (a Plutus script, m7.4.9b) would fail its pair with `NotImplementedError` naming `MempoolFailClosed`. Each `(sink, kind)` pair is one
 test, `test_vibe_matches_haskell[<sink>-<kind>]`, registered as a strict xfail
 in the owning system's file (serialization, ledger-tx, mempool-forge, n2c).
 A decoder or rule module plugs in by deleting the entries its PR flips.

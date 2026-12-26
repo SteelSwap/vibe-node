@@ -4336,7 +4336,8 @@ re-application) skips them. Each failure is lifted with `shelleyTo`/`alonzoTo`/
 constructor and raises, as Haskell's `error "Impossible"` does. The UTXO sub-rule is
 found when called: m7.4.9a builds it, so on this branch the rule raises
 `NotImplementedError` unless a test supplies one (`UTXOW.sub_rule`). Nothing on the live
-path calls the rule yet; the live mempool still fails closed until M7.8.9.
+path calls the rule yet; the node's mempool still fails closed until the C2 swap (M7.6.9), and the
+library mempool of M7.8.9d refuses a Plutus transaction per tx (`MempoolFailClosed`).
 
 Evidence (`packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxow.py`): every
 transaction of the frozen apply_tx corpus that the 11.2.4 ledger judged (413 of 500,

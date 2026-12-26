@@ -370,9 +370,10 @@ def test_transactions_must_be_in_the_ledger_era(forging: hff.HardForkBlockForgin
             )
         assert str(ei.value) == hff.UNTRANSLATABLE_IMPOSSIBLE
     assert stub.forged == []
-    # Without m7.8.9b's Babbage instance the forget step raises, still no block and no verdict.
-    with pytest.raises(NotImplementedError, match="m7.8.9b"):
-        rec.forge_block(_args(cfg, 6, txs=(validated("Babbage"),)))
+    # Without the fake, the table holds m7.8.9b's Babbage entry (registered since m7.8.9d).
+    from vibe.cardano.consensus.shelley.mempool import PreConwayLedgerSupportsMempool
+
+    assert isinstance(hfm.era_ledger_supports_mempool(5), PreConwayLedgerSupportsMempool)
     assert stub.forged == []
 
 
