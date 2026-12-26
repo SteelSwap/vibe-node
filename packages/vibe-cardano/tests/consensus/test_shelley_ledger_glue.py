@@ -259,7 +259,7 @@ def test_the_block_sets_the_tip(cfg: Any, st0: Any, chain: list[Any]) -> None:
         ((EPOCH - 16) // 2, True),  # deadline == the block's slot (16): counted (>=)
         ((EPOCH - 16) // 2 + 1, True),  # deadline before the block
         ((EPOCH - 16) // 2 - 1, False),  # deadline after the block
-        (300, False),  # the devnet's: 500 - 600 wraps as Word64, never reached
+        (300, False),  # the devnet's, epoch 0: 500 - 600 wraps as Word64, never reached
     ],
 )
 def test_after_voting_counts_blocks_at_or_after_the_voting_deadline(
@@ -267,8 +267,9 @@ def test_after_voting_counts_blocks_at_or_after_the_voting_deadline(
 ) -> None:
     """``(if blockSlot blk >= votingDeadline then succ else id)`` with ``votingDeadline =
     subSlots (2 * swindow) startOfNextEpoch`` (LL:698, :706-721); ``subSlots``'s ``assert`` is
-    off in release builds, so a window past the epoch start wraps (the devnet's case:
-    Haskell's snapshots keep ``shelleyAfterVoting`` 0 all along).
+    off in release builds, so a window past the epoch start wraps (the devnet's epoch 0;
+    from epoch 1 its deadline is before the epoch's first slot and every block counts,
+    :func:`test_after_voting_is_haskells_at_every_stored_snapshot`).
     """
     blk = _blk(chain[3].raw)
     assert chain[3].slot == 16
@@ -278,6 +279,35 @@ def test_after_voting_counts_blocks_at_or_after_the_voting_deadline(
         EVS, dataclasses.replace(cfg, shelley_ledger_globals=g), blk, ticked
     )
     assert res.lr_result.shelley_ledger_transition == sl.ShelleyTransitionInfo(6 if counted else 5)
+
+
+def test_after_voting_is_haskells_at_every_stored_snapshot(sink: Any, chain: list[Any]) -> None:
+    """Haskell's own count: in each db-analyser snapshot of the frozen chain,
+    ``shelleyAfterVoting`` is the number of the epoch's blocks up to the snapshot, and the
+    glue's replay from slot 0 reaches the same count.
+
+    The devnet's ``2 * stabilityWindow`` (600 slots, ``3k/f`` with k = 5, f = 0.05) is longer
+    than its 500-slot epochs, so ``votingDeadline = subSlots 600 startOfNextEpoch`` is
+    before the epoch's first slot from epoch 1 on (every block counts, LL:698) and wraps
+    as ``Word64`` in epoch 0 (no block counts); the tick resets the count at each epoch
+    (LL:553-559). Haskell: ``applyHelper`` (LL:639-721).
+    """
+    listed = json.loads((CHAIN / "chain.json").read_text())
+    snaps = {s["slot"]: s["snapshot"] for s in listed["snapshots"]}
+    st = sink.load_state(CHAIN / "snapshot" / snaps[0])
+    seen = {}
+    for b in chain[1:]:
+        st = sink.apply(st, b.raw, "validate").state
+        if b.slot in snaps:
+            seen[b.slot] = st.ext.ledger_state.current.current_state.shelley_ledger_transition
+    assert sorted(seen) == [671, 1293, 1812]
+    for slot, got in seen.items():
+        haskell = sink.load(CHAIN / "snapshot" / snaps[slot]).ledger_state.current.current_state
+        start = slot // EPOCH * EPOCH
+        in_epoch = sum(1 for b in chain[1:] if start <= b.slot <= slot)
+        assert haskell.shelley_ledger_transition == sl.ShelleyTransitionInfo(in_epoch), slot
+        assert got == haskell.shelley_ledger_transition, slot
+        assert in_epoch > 0
 
 
 def test_the_block_runs_on_the_stowed_values_and_returns_them_unstowed(
@@ -408,14 +438,15 @@ def test_needed_tx_ins_drop_the_outputs_of_the_blocks_own_transactions(
 ) -> None:
     """``Set.filter isNotNewInput (Set.unions allInputsTxBodyF)``: spending, collateral and
     reference inputs of every transaction, less those whose ``TxId`` is one of the
-    block's (Block.hs:99-109).
+    block's (Block.hs:99-109), a later transaction's as well as an earlier one's
+    (``newTxIds`` is every body of the block).
     """
     from vibe.cardano.ledger.eras.conway.rules import bbody
 
     a, b = bytes([1]) * 32, bytes([2]) * 32
     old = [TxIn(TxId(bytes([7]) * 32), i) for i in range(4)]
     txs = (
-        type("T", (), {"body": _Body(a, {old[0]}, {old[1]}, {old[2]})})(),
+        type("T", (), {"body": _Body(a, {old[0]}, {old[1], TxIn(TxId(b), 0)}, {old[2]})})(),
         type("T", (), {"body": _Body(b, {TxIn(TxId(a), 0)}, set(), {old[3], TxIn(TxId(a), 1)})})(),
     )
     monkeypatch.setattr(bbody, "tx_seq_block_body", lambda _body: txs)

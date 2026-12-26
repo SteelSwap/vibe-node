@@ -568,8 +568,9 @@ flowchart LR
 1. **The keys.** The node does not keep the whole UTxO inside the ledger state; it keeps
    it in tables next to it. Before a block is applied, the node asks which entries it
    reads: every input of every transaction (spent, collateral and reference inputs),
-   except outputs that an earlier transaction of the same block creates. Only those
-   entries are handed to the rules.
+   except outputs that a transaction of the same block creates (Haskell drops every
+   input whose transaction is in the block, earlier or later). Only those entries are
+   handed to the rules.
 2. **The tick.** Time passes before the block: the ledger is moved to the block's slot.
    If that crosses an epoch boundary, the epoch work (rewards, snapshots, governance)
    happens here, before any transaction of the new block is looked at.

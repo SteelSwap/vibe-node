@@ -4583,7 +4583,9 @@ What each step does:
   block's; `shelleyAfterVoting` counts the block when its slot is at or after the voting
   deadline `subSlots (2 * stabilityWindow) startOfNextEpoch`, a `Word64` subtraction
   that wraps when the window is longer than the epoch (the devnet's 500-slot epochs and
-  300-slot window: no block ever counts, and Haskell's snapshots agree). A
+  300-slot window: in epoch 0 the deadline wraps and no block counts; from epoch 1 it is
+  before the epoch's first slot and every block counts, as Haskell's stored snapshots
+  show, 13 blocks at slot 1812). A
   `BlockTransitionError` is the era's `Left`; the HFC wraps it as
   `HardForkLedgerErrorFromEra`, `applyHelper` as `ExtValidationErrorLedger`.
 - **Reapply.** The HFC reapplies through the same function under `ValidateNone` (and
@@ -4603,7 +4605,7 @@ Shelley/Ledger/Ledger.hs:773-868 is the ledger *state*'s, ported by m7.3.12).
 
 Evidence:
 
-- `packages/vibe-cardano/tests/consensus/test_shelley_ledger_glue.py` (19 tests, on the
+- `packages/vibe-cardano/tests/consensus/test_shelley_ledger_glue.py` (20 tests, on the
   frozen m7.0.11a Haskell devnet vectors): from Haskell's slot-0 snapshot, blocks 1 to 40
   (the first of epoch 1) end in Haskell's `ExtLedgerState`, byte for byte, through both
   `tick_then_apply` and `tick_then_reapply`; the tick, the tip, the deadline count and

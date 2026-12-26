@@ -136,8 +136,8 @@ def get_block_key_sets(blk: Any) -> frozenset[TxIn]:
 
     The HFC dispatches on the block's era (``hcimap``); Byron has no tables.
     A Shelley-based block's keys are its transactions' inputs (spending,
-    collateral and reference) minus the outputs created earlier in the same
-    block (cardano-ledger ``neededTxInsForBlock``, Block.hs:90-109), through
+    collateral and reference) minus those whose transaction is one of the
+    block's own, earlier or later (cardano-ledger ``neededTxInsForBlock``, Block.hs:90-109), through
     the era's ``getBlockKeySets``
     (:meth:`vibe.cardano.consensus.shelley.ledger.ShelleyEraLedger.get_block_key_sets`)
     on a ``ShelleyBlock``, a ``HardForkBlock`` (its ``.block``) or a raw
