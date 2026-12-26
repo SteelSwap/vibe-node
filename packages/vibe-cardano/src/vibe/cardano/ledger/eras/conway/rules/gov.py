@@ -42,12 +42,12 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
+from vibe.cardano.core_types import ScriptHash, TxId
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import AccountAddress
 from vibe.cardano.ledger.core.base_types import EpochInterval, Mismatch, Network, ProtVer
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.credential import Credential
-from vibe.cardano.ledger.core.keys import ScriptHash
 from vibe.cardano.ledger.core.state.account import is_account_registered
 from vibe.cardano.ledger.core.state.cert_state import (
     CommitteeState,
@@ -59,7 +59,6 @@ from vibe.cardano.ledger.core.state_codec import (
     enc_coin,
     enc_credential,
 )
-from vibe.cardano.ledger.core.tx_in import TxId
 from vibe.cardano.ledger.eras.conway.era import (
     hardfork_conway_bootstrap_phase,
     hardfork_conway_disallow_unelected_committee_from_voting,

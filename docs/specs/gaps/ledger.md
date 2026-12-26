@@ -631,7 +631,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must ensure: (1) DELPL correctly dispatches pool certificates to the POOL sub-transition, (2) only (slot, pp) are passed as environment to POOL (not ptr or acnt), (3) dstate is preserved unchanged when a pool certificate is processed, (4) pool and delegation certificates are mutually exclusive in dispatch. The existing Haskell test golden vector (DelegateeNotRegisteredDELEG with mkKeyHash 1) should be replicated for the delegation failure path.
 
-**Our status:** superseded for Conway: Conway has no DELPL. CERT dispatches a pool certificate to POOL and a delegation certificate to DELEG (Conway Cert.hs). M7.4.10 ports DELEG and POOL; the test tooling runs them through a CERTS/CERT stand-in that copies the dispatch and the failure nesting (`vibe.tools.oracle.certs_standin`, checked against the 11.2.4 ledger oracle's `ApplyTxError` bytes). The real CERTS/CERT rules are M7.4.11's. See entry 108.
+**Our status:** superseded for Conway: Conway has no DELPL. CERT dispatches a pool certificate to POOL and a delegation certificate to DELEG (Conway Cert.hs). M7.4.10 ports DELEG and POOL, and M7.4.11 ports CERTS and CERT (`eras/conway/rules/certs.py`, `cert.py`), checked against the 11.2.4 ledger oracle's `ApplyTxError` bytes. See entries 108 and 110.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1955,7 +1955,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** We follow Haskell. `ledger/eras/conway/rules/deleg.py` and `ledger/eras/shelley/rules/pool.py` port the rules, their failure types in constructor order and their CBOR. Every delegator-set change is one `set_with_delta` element, matching Haskell's `Set.insert` at Deleg.hs:346, 368 and the removals through `unDelegReDelegStakePool`/`unDelegReDelegDRep` at Deleg.hs:280-281, 347, 373. The golden test fails if a store-backed state's delegator set stops being a store set, which would mean the set had been rewritten whole. A spec-only POOL would accept transactions the Haskell node rejects (low cost, wrong network, duplicate VRF, out-of-range retirement).
 
-**Our status:** matches Haskell (M7.4.10). 67 certificate transactions run through the 11.2.4 ledger oracle's `applyTx` at PV 9 (the Conway bootstrap phase), PV 10 and PV 11, 201 cases in all. Every verdict, every post-state `CertState` and every predicate-failure byte agree (tests/conformance/vectors/ledger/deleg-pool, `deleg_pool_vectors --check`), and the Haskell Imp `DelegSpec` (Conway, Shelley) and `PoolSpec` (Shelley) transcriptions pass. The rules are not on the live path yet. CERTS/CERT dispatch and GOVCERT are M7.4.11's, the LEDGER/MEMPOOL nesting M7.4.21's, the live certificate path (`ledger/delegation.py`) M7.4.26's, and the certificate decoder M7.1.9's.
+**Our status:** matches Haskell (M7.4.10). 67 certificate transactions run through the 11.2.4 ledger oracle's `applyTx` at PV 9 (the Conway bootstrap phase), PV 10 and PV 11, 201 cases in all. Every verdict, every post-state `CertState` and every predicate-failure byte agree (tests/conformance/vectors/ledger/deleg-pool, `deleg_pool_vectors --check`), and the Haskell Imp `DelegSpec` (Conway, Shelley) and `PoolSpec` (Shelley) transcriptions pass. The rules are not on the live path yet. CERTS/CERT dispatch and GOVCERT are ported (M7.4.11, entry 110); the LEDGER/MEMPOOL nesting is M7.4.21's and the live certificate path (`ledger/delegation.py`) M7.4.26's.
 
 **Discovered during:** M7.4.10 (VNODE-513)
 
@@ -1978,6 +1978,26 @@ Each gap must be matched to Haskell behavior exactly.
 **Our status:** matches Haskell in the library (M7.4.6, VNODE-463); not on the live path.
 
 **Discovered during:** M7.4.6 Conway UTXO (VNODE-463)
+
+---
+
+## 110. Conway CERTS and GOVCERT: the formal spec's PRE-CERT against Haskell's LEDGER
+
+**Spec reference:** formal-ledger-specs 15b60af6, `Ledger.Conway.Specification.Certs` (src/Ledger/Conway/Specification/Certs.lagda.md: GOVCERT `GOVCERT-regdrep`, `GOVCERT-deregdrep`, `GOVCERT-ccreghot` :521-538; `PRE-CERT` and `CERTS` :568-612)
+
+**Era:** conway
+
+**Spec says:** CERTS is `RunTraceAfter PRE-CERT CERT`. PRE-CERT runs first and does three things. It requires every key-hash withdrawal credential to have a vote delegation and every withdrawal to equal its reward balance. It sets every voting DRep's expiry to `e + drepActivity`, with no dormant epochs. It sets the withdrawn rewards to zero. GOVCERT `regdrep` accepts `d ≡ drepDeposit` for a new DRep, or `d ≡ 0` for a registered one (a re-registration that renews the expiry to `e + drepActivity`). `deregdrep` needs only a registered DRep, and the refund field is not checked. `ccreghot` (hot-key authorization, and resignation as `nothing`) needs a credential in the environment's committee set that has not resigned. There are no failure types.
+
+**Haskell does:** cardano-ledger 8af7a3a9 does the withdrawals and the DRep-expiry updates in LEDGER, before CERTS (Conway Rules/Ledger.hs:388-403), and only for a phase-2-valid transaction. From PV 10, `validateWithdrawalsDelegated` reports the undelegated key hashes (`ConwayWdrlNotDelegatedToDRep`), on the accounts as they were before the certificates. `testIncompleteAndMissingWithdrawals` reports missing accounts (an unregistered credential or the wrong network) and incomplete withdrawals separately. `updateDormantDRepExpiries` adds the dormant epochs to every DRep's expiry and resets the counter, but only when the transaction has proposals. `updateVotingDRepExpiries` sets each voting DRep's expiry to `computeDRepExpiry`, which subtracts the dormant epochs. `drainAccounts` empties the withdrawn accounts. CERTS (Certs.hs:202-225) is a left fold. A re-registration of a DRep fails with `ConwayDRepAlreadyRegistered`; `ConwayUpdateDRep` is a separate certificate that renews the expiry and replaces the anchor. A registration's expiry counts the dormant epochs from PV 10 (`computeDRepExpiryVersioned`). An unregistration's refund must equal the paid deposit, and the DRep's delegators lose their delegations through `drepDelegs`. Committee certificates are accepted for a current member or a member of any pending `UpdateCommittee` proposal (`proposalsWithPurpose grCommitteeL`). Every check is non-fatal, and the failures are `ConwayGovCertPredFailure` (tags 0-5) inside `ConwayCertPredFailure` and `ConwayCertsPredFailure`.
+
+**Delta:** The spec places the withdrawal checks and expiry updates inside CERTS, with no PV gate, no dormant-epoch bookkeeping, no separate missing and incomplete failures, and a combined `ccreghot`. Haskell places them in LEDGER, before CERTS, with PV gates, dormant epochs and failure constructors, and has distinct update and resignation certificates. The spec's `regdrep` with `d ≡ 0` is Haskell's `ConwayUpdateDRep`. The spec keeps vote delegations in a forward map; Haskell also keeps each DRep's reverse `drepDelegs`.
+
+**Implications:** We follow Haskell. `eras/conway/rules/{certs,cert,govcert}.py` port the three rules, their failure types in constructor order and their CBOR. The withdrawal functions are in `core/state/account.py` and the expiry updates in `certs.py`, as in Haskell. The LEDGER composition is in the test-only stand-in (`vibe.tools.oracle.certs_standin`) until M7.4.21 ports LEDGER. A spec-only CERTS would accept a DRep re-registration with deposit 0 and a refund that does not match, and it would compute different expiries once there are dormant epochs. The Haskell node rejects the first two.
+
+**Our status:** matches Haskell (M7.4.11). 65 transactions run through the 11.2.4 ledger oracle's `applyTx` at PV 9, 10 and 11, 195 cases in all. Every verdict, every `ApplyTxError` byte and every post-state `CertState` and `Proposals` byte agree (tests/conformance/vectors/ledger/govcert, `govcert_vectors --check`). The Haskell Imp `GovCertSpec` and `CertsSpec` transcriptions pass. The rules are not on the live path yet; LEDGER is M7.4.21's and the live certificate path M7.4.26's.
+
+**Discovered during:** M7.4.11 (certs-govcert)
 
 ---
 
@@ -2194,9 +2214,9 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 
 ---
 
-## Ledger — `updateDormantDRepExpiry` is ported in the query module until CERTS owns it
+## Ledger — `updateDormantDRepExpiry` was ported in the query module until CERTS owned it
 
-**Spec reference:** Conway ledger spec, DRep activity (dormant epochs). Haskell (cardano-ledger 8af7a3a9): `eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Certs.hs:287-307`, called by `queryDRepState` (`libs/cardano-ledger-api/src/Cardano/Ledger/Api/State/Query.hs:191-205`).
+**Spec reference:** Conway ledger spec, DRep activity (dormant epochs). Haskell (cardano-ledger 8af7a3a9): `eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Certs.hs:286-307`, called by `queryDRepState` (`libs/cardano-ledger-api/src/Cardano/Ledger/Api/State/Query.hs:191-205`).
 
 **Era:** Conway
 
@@ -2204,11 +2224,11 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 
 **Haskell does:** `updateDormantDRepExpiry` is defined and exported by the CERTS rule module; `queryDRepState` applies it to the `VState` it reads. The addition is `Word64` (`binOpEpochNo (+)`), and an expiry is updated only if the sum is at least the current epoch.
 
-**Delta:** vibe's CERTS rule module does not export it yet. `ledger/api/state_query.py` holds a port (`update_dormant_drep_expiry`, including the `Word64` wrap), so the function lives in a different module from Haskell's.
+**Delta:** none now. Until M7.4.11, `ledger/api/state_query.py` held its own port.
 
-**Implications:** none for the answers. The function should move to the CERTS module when that module lands, so there is one copy.
+**Implications:** none for the answers.
 
-**Status:** structural; moves to the CERTS rule module, M7.4.11 (certs-govcert).
+**Status:** resolved (M7.4.11). The function lives in `eras/conway/rules/certs.py`, as in Haskell, and `query_drep_state` imports it, so there is one copy.
 
 **Discovered during:** M7.4.20 state queries (VNODE-572)
 
