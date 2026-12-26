@@ -394,7 +394,8 @@ class VibeVerdict:
     (:func:`vibe_err_path`); ``failures`` the constructor spine of every
     predicate failure of a ``BlockTransitionError``, in order
     (:func:`vibe_failure_spines`); ``state`` the new state of an accepted block
-    and ``diff`` the UTxO table diff the block wrote (``LedgerSinkState`` sinks).
+    and ``diff`` the UTxO table diff the block wrote (``LedgerSinkState`` sinks);
+    ``exception`` the rejection's ``ExtValidationError`` itself, where the sink keeps it.
     """
 
     accepted: bool
@@ -403,6 +404,7 @@ class VibeVerdict:
     state: Any = None
     failures: tuple[tuple[str, ...], ...] = ()
     diff: Any = None
+    exception: BaseException | None = None
 
 
 _VIBE_NAMES: Mapping[str, str] = {
@@ -1129,5 +1131,7 @@ class LibraryExtLedgerSink:
         try:
             new, d = f(ComputeLedgerEvents.OmitLedgerEvents, blk, state.ext, values)
         except ExtValidationError as e:
-            return VibeVerdict(False, vibe_err_path(e), str(e), failures=vibe_failure_spines(e))
+            return VibeVerdict(
+                False, vibe_err_path(e), str(e), failures=vibe_failure_spines(e), exception=e
+            )
         return VibeVerdict(True, state=LedgerSinkState(new, apply_diff(state.utxo, d)), diff=d)

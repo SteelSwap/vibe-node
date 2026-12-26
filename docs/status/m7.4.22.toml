@@ -1,9 +1,9 @@
 module = "m7.4.22"
 vnode = "VNODE-522"
 pr = [284]
-state = "merged"
-closes = ["CRYPTO-7", "LTX-MISS-1"]
-summary = "BBODY for Shelley, Alonzo and Conway and the shared LEDGERS rule (eras/{shelley,alonzo,conway}/rules/bbody.py, eras/shelley/rules/ledgers.py; Conway Rules/Bbody.hs, Alonzo Rules/Bbody.hs, Shelley Rules/Bbody.hs and Rules/Ledgers.hs, cardano-ledger 8af7a3a9) with the block-body hash and size checks and the total ex-units bound, and the ledger-level block API (eras/shelley/api/validation.py). CRYPTO-7 and LTX-MISS-1 are closed in the library and go live at C2; enables LTX-7 (with M7.4.21) and EVID-MISS-3."
+state = "verified"
+closes = ["CRYPTO-7", "LTX-MISS-1", "LTX-7", "EVID-MISS-3"]
+summary = "BBODY for Shelley, Alonzo and Conway and the shared LEDGERS rule (eras/{shelley,alonzo,conway}/rules/bbody.py, eras/shelley/rules/ledgers.py; Conway Rules/Bbody.hs, Alonzo Rules/Bbody.hs, Shelley Rules/Bbody.hs and Rules/Ledgers.hs, cardano-ledger 8af7a3a9) with the block-body hash and size checks and the total ex-units bound, and the ledger-level block API (eras/shelley/api/validation.py). Verified against Haskell: the Shelley, Alonzo and Conway Imp BbodySpecs transcribed with file:line; 8 blocks of the 11.2.4 transaction chain with their transactions twice over or their redeemer units at, and past, maxBlockExUnits, judged by the pinned e7 apply_block, give Haskell's BlockTransitionError in vibe (every failure in order, BBODY's as Haskell's Show text, BadInputsUTxO inputs and the block-path minimum fee lovelace for lovelace); the 108 body_indefinite and 12 foreign_body e5 cases; m7.4.25's 1,211-block preview replay A to B. 4 mutants killed (no LEDGERS fold, < for <=, ex-units order, block-path tx size 0). Closes CRYPTO-7, LTX-MISS-1, LTX-7 (the LEDGERS fold) and EVID-MISS-3 (real tx sizes on the block path) in the library; live at C2."
 
 [[evidence]]
 label = "BBODY against the Haskell block differential (tests/conformance/differential/block/test_bbody_differential.py)"
@@ -12,3 +12,11 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differ
 [[evidence]]
 label = "BBODY rule tests (packages/vibe-cardano/tests/ledger/eras/conway/test_bbody_rule.py)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_bbody_rule.py"
+
+[[evidence]]
+label = "Intra-block double spends and excess execution units against the pinned e7 apply_block (tests/conformance/differential/block/test_bbody_cases.py; vectors tests/conformance/vectors/block/bbody-cases)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/block/test_bbody_cases.py"
+
+[[evidence]]
+label = "No-false-reject preview replay, 1,211 blocks A to B through tickThenApply (m7.4.25, tests/conformance/differential/block/test_preview_replay.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/block/test_preview_replay.py"

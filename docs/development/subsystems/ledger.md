@@ -4630,12 +4630,40 @@ the frozen e5 `apply_block` verdicts):
   snapshot to the end of that epoch equals the `nesBprev` of the next snapshot (three
   epochs).
 
+Intra-block double spends and excess execution units
+(`tests/conformance/differential/block/test_bbody_cases.py`, frozen by
+`python -m vibe.tools.conformance.bbody_cases --freeze` with the pinned e7 image in
+`tests/conformance/vectors/block/bbody-cases`): blocks of the 11.2.4 transaction chain
+with their header kept and their body edited, so only the ledger can reject them.
+`double_spend` (blocks 1 to 5) repeats every transaction, as the Shelley Imp
+`LedgersFailure` does; `ex_units_*` (block 2, the Plutus block) raises redeemer units to
+`maxBlockExUnits` in memory, one over it, and over it in steps across two transactions.
+On all 8 vibe gives Haskell's `BlockTransitionError`: the same failures in the same
+order (20 to 30 LEDGERS failures on the repeated Plutus block, `TooManyExUnits` first
+where the sum is over the limit and absent at it), BBODY's own failures as Haskell's
+`Show` text, every `BadInputsUTxO` with Haskell's inputs, and every `FeeTooSmallUTxO`
+with Haskell's required fee, which is computed over the transaction's real size on the
+block path (EVID-MISS-3). Mutants killed: LEDGERS not threading the state (LTX-7), `<`
+for `<=` in the ex-units check, the ex-units check moved before LEDGERS, a block-path
+transaction size of 0. Haskell answers with `Show` text: `BlockTransitionError` has no
+CBOR, so the comparison is constructor by constructor, with the payloads above.
+
+The preview replay of m7.4.25 (1,211 blocks from a db-analyser snapshot A to the next
+one, B, across the epoch 1038/1039 boundary, every block through `tickThenApply` with
+`ValidateAll`, vibe's end state byte-equal to B) is the card's no-false-reject replay;
+it runs this BBODY and the LEDGERS fold on 621 blocks with transactions, intra-block
+chains among them.
+
 Unit tests (`packages/vibe-cardano/tests/ledger/eras/conway/test_bbody_rule.py`)
-transcribe the Imp specs that BBODY alone decides: Shelley `WrongBlockBodySizeBBODY`,
-`InvalidBodyHashBBODY` and `LedgersFailure` (the body's transactions repeated),
-Alonzo `enforces ppMaxBlockExUnits`, Conway `BodyRefScriptsSizeTooBig`,
-`totalRefScriptSizeInBlock` and the collateral-return case, and the CBOR of every
-constructor.
+transcribe the Imp `BbodySpec`s with their file:line: Shelley `WrongBlockBodySizeBBODY`
+(:28-41), `InvalidBodyHashBBODY` (:43-56) and `LedgersFailure` (:58-69, with a stub
+LEDGER; with the real one in the oracle cases above), Alonzo `enforces
+ppMaxBlockExUnits` (:94-122), Conway `BodyRefScriptsSizeTooBig` (:43-84), `... with
+reference scripts in the same block` (:86-120, PV 11), `totalRefScriptSizeInBlock`
+(:122-190, all six transactions) and the collateral-return case (:195-240), and the
+CBOR of every constructor. Alonzo's `succeeds with eight Plutus scripts` (:49-91,
+disabled in conformance) is not transcribed; its kind of block is the transaction
+chain's block 2, which Haskell forged and vibe accepts with Haskell's state after it.
 
 Held off, with owners: the TPraos BBODY of the Shelley to Alonzo eras (not in scope).
 Done since: Conway's LEDGER (`conway_ledgers()`, M7.4.21's) is BBODY's default LEDGERS,
