@@ -217,3 +217,62 @@ def test_vibe_mempool_gives_the_haskell_verdicts() -> None:
         else:
             assert isinstance(got, mempool.ApplyTxError), r["n"]
             assert got.to_cbor() == _era_local(r["err_cbor"]), r["n"]
+
+
+def test_vibe_mempool_instance_gives_the_haskell_verdicts() -> None:
+    """The consensus mempool instance (m7.8.9b) gives every verdict, at the right step.
+
+    ``ConwayLedgerSupportsMempool`` in ``pureTryAddTx``'s order (consensus
+    Mempool/Update.hs:209-347): ``txMeasurePhase1`` on the state without values, the
+    transaction's keys read from the anchor's table and ``applyMempoolDiffs``,
+    ``txMeasurePhase2``, ``applyTx`` (``Intervene``, a local client's submission);
+    each accepted transaction's diffs are prepended so the next one sees them. The
+    stage of each rejection is the one both Haskell sources reported; the bytes are the
+    era-local ``ApplyTxError``.
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.consensus.ledger.supports_mempool import (
+        ApplyTxErrException,
+        WhetherToIntervene,
+    )
+    from vibe.cardano.consensus.ledger.tables import unstow_ledger_tables
+    from vibe.cardano.consensus.shelley.ledger import (
+        ShelleyTransitionInfo,
+        TickedShelleyLedgerState,
+    )
+    from vibe.cardano.consensus.shelley.mempool import (
+        CONWAY_LEDGER_SUPPORTS_MEMPOOL as inst,
+    )
+    from vibe.cardano.consensus.shelley.mempool import ShelleyValidatedTx, mk_shelley_tx
+    from vibe.cardano.ledger.eras.shelley.ledger_state import decode_new_epoch_state
+
+    start = META["mempool_start"]
+    empty, tables = unstow_ledger_tables(decode_new_epoch_state(bytes.fromhex(start["nes_cbor"])))
+    st = TickedShelleyLedgerState(None, ShelleyTransitionInfo(0), empty, {})
+    cfg = SimpleNamespace(shelley_ledger_globals=_devnet_globals())
+    seen: dict[str, int] = {}
+    for r in ROWS:
+        if not r["accepted"] and r["stage"] == "decode":
+            continue
+        tx = mk_shelley_tx(CardanoEra.CONWAY, _conway_tx(r["cbor"]))
+        stage, err = None, None
+        try:
+            stage = "txMeasurePhase1"
+            inst.tx_measure_phase1(cfg, inst.forget_ledger_tables(st), tx)
+            keys = inst.get_transaction_key_sets(tx)
+            st1 = inst.apply_mempool_diffs(tables.read(keys), keys, st)
+            stage = "txMeasurePhase2"
+            inst.tx_measure_phase2(cfg, st1, tx)
+            stage = "applyTx"
+            st2, vtx = inst.apply_tx(cfg, WhetherToIntervene.INTERVENE, start["slot"], tx, st1)
+        except ApplyTxErrException as e:
+            err = e.err
+        if r["accepted"]:
+            assert err is None, (r["n"], err)
+            assert isinstance(vtx, ShelleyValidatedTx) and vtx.tx_id.hex() == r["txid"]
+            st = inst.prepend_mempool_diffs(st, st2)
+        else:
+            assert stage == r["stage"], r["n"]
+            assert err.to_cbor() == _era_local(r["err_cbor"]), r["n"]
+        seen[stage or "?"] = seen.get(stage or "?", 0) + 1
+    assert seen == {"applyTx": 218 + 265, "txMeasurePhase1": 10}, seen

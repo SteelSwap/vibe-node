@@ -63,9 +63,11 @@ Held off (owners also in tests/conformance/differential/tx/corpus/README.md)
     * the :data:`PHASE2_KINDS` (Plutus script collection and evaluation): m7.4.9b
       (LTX-12), strict xfails per version and kind in
       tests/conformance/divergences/ledger-tx.toml.
-    * the mempool's own steps (``txMeasurePhase1``/``txMeasurePhase2``,
-      120 cases per PV) and the N2C sink: M7.8.9 / M7.8.10 (VNODE-573);
-      :class:`CorpusLibrarySink` skips them.
+    * the N2C sink over the corpus: M7.8.10 (VNODE-573). The mempool's own steps
+      (``txMeasurePhase1``/``txMeasurePhase2``, 120 cases per PV), which
+      :class:`CorpusLibrarySink` skips, are judged since m7.8.9b through the consensus
+      instance: :mod:`vibe.tools.conformance.tx_corpus_consensus` and
+      test_tx_corpus_consensus.py.
     * a PV 11 state captured from a devnet that enacted ``HardForkInitiation``
       (this one is the PV 10 state edited as ``HARDFORK`` edits it): an
       m7.4.21 follow-up on the devnet lane.
