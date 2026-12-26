@@ -122,8 +122,14 @@ declares one and otherwise ports the Haskell instance (the wire-type encoders, a
 the `KeyHash`/`SafeHash`/`GovActionId`/`Vote`/`Anchor`/`Constitution`/`DRep`
 decoders). Every leaf now decodes for real: credentials (m7.1.4), the procedure wire
 types (m7.1.9) and `DRepState` (through vstate's port, M7.4.23a), so a real snapshot's
-gov state round-trips fully typed; the golden tests still read the pparams and
-proposal-procedure leaves through stand-ins of their own (`test_gov_state_goldens.py`).
+gov state round-trips fully typed. **Verified (wave V):** `test_gov_state_goldens.py::test_golden_roundtrip`
+decodes the five cardano-ledger-api query goldens (`queryProposals`, `queryGovState`,
+`queryRatifyState`, `queryConstitution`, `queryConstitutionHash`) and the consensus
+`LedgerState_Conway` disk golden fully typed with vibe's own decoders and re-encodes
+them to Haskell's bytes; the stand-in structure round trip is kept as a second level.
+Haskell's Proposals and GovActionReorderSpec properties are ported in `test_proposals.py`.
+The store-held typed view (a store-loaded `StoredPulserGovState` given to the pulser,
+NEWEPOCH and the queries) is a held row in the milestones, not a card item.
 
 ## Protocol parameters (Conway)
 
