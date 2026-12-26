@@ -11,6 +11,10 @@ Haskell (ouroboros-consensus-cardano 11.2.4; paths relative to
   ``encodeShelleyLedgerState``/``decodeShelleyLedgerState`` (:773-868:
   ``serialisationFormatVersion2``, ``encodeShelleyTip``,
   ``encodeShelleyTransition``), ``getPParams`` (:758-759);
+  the ``IsLedger`` instance's ``applyChainTickLedgerResult`` (:538-577), the
+  ``ApplyBlock`` instance (:586-616), ``GetBlockKeySets`` (:618-627),
+  ``ShelleyReapplyException`` (:629-637) and ``applyHelper`` (:639-721): the
+  era ledger :class:`ShelleyEraLedger` (plan module 4.25);
 * ``Ledger/Inspect.hs`` (``LI``): ``pparamsUpdate`` (:51-60);
 * ``ShelleyHFC.hs`` (``HFC``): ``shelleyTransition`` (:193-228) and the
   ``SingleEraBlock`` instance's ``singleEraTransition`` (:230-251);
@@ -25,7 +29,14 @@ lives in a :class:`~vibe.cardano.consensus.ledger.tables.UTxOTables` handle,
 ``eraProtVerLow``; this module only adds the consensus envelope around it.
 
 Created by plan module 3.12 (m7.3.12-hfc-telescope). Plan module 4.19 adds the
-``NewEpochState`` decode hook here, 4.25 owns the module afterwards.
+``NewEpochState`` decode hook here, 4.25 owns the module afterwards and adds the
+era ledger: tick (TICK, m7.4.24), apply and reapply (BBODY, m7.4.22, over the
+Conway LEDGERS of m7.4.21), the tip and the voting-deadline count, and the
+restricted-UTxO contract (the LedgerDB hands the block's keys' values in the
+ticked state's tables, the ledger runs on them stowed into the ``NewEpochState``,
+and the values after the block come back as the new state's tables; the
+LedgerDB takes the difference, ``storage.ledger_db.ext_ledger``). Only Conway's
+rules exist (:data:`CONWAY_LEDGER`); the pre-Conway eras are DEFER-LOW.
 """
 
 from __future__ import annotations
@@ -66,12 +77,15 @@ if TYPE_CHECKING:
     from vibe.cardano.ledger.eras.shelley.ledger_state import NewEpochState
 
 __all__ = [
+    "CONWAY_LEDGER",
     "DIJKSTRA_PERAS_ROUND_LENGTH",
     "GovStateNotDecoded",
     "SERIALISATION_FORMAT_VERSION2",
     "ShelleyLedgerConfig",
     "ShelleyLedgerState",
+    "ShelleyEraLedger",
     "ShelleyPartialLedgerConfig",
+    "ShelleyReapplyException",
     "ShelleyTip",
     "ShelleyTransitionInfo",
     "TickedShelleyLedgerState",
@@ -81,6 +95,7 @@ __all__ = [
     "encode_shelley_ledger_state",
     "encode_shelley_ledger_state_into",
     "era_codec",
+    "era_shelley_block",
     "get_pparams",
     "mk_shelley_ledger_config",
     "pparams_update",
@@ -508,3 +523,236 @@ class ShelleyPartialLedgerConfig:
             # NotDuringThisExecution anyway (partialLedgerConfigForLastKnownEra).
             return shelley_transition(self, trigger.major, era_of_index(self.era), st)
         raise TypeError(f"not a TriggerHardFork: {trigger!r}")
+
+
+# ---------------------------------------------------------------------------
+# The era ledger: IsLedger / ApplyBlock / GetBlockKeySets of ShelleyBlock
+# ---------------------------------------------------------------------------
+
+_WORD64_MAX = (1 << 64) - 1
+
+
+class ShelleyReapplyException(Exception):
+    """A block that was valid failed on reapplication: a bug, never a verdict.
+
+    Haskell: ``data ShelleyReapplyException = ShelleyReapplyException
+    (SL.BlockTransitionError era)`` with ``show`` = ``"(ShelleyReapplyException " <>
+    show err <> ")"`` (LL:629-637), thrown by ``reapplyBlockLedgerResult`` (LL:615-616).
+    """
+
+    def __init__(self, error: object) -> None:
+        super().__init__(f"(ShelleyReapplyException {error!r})")
+        self.error = error
+
+
+def era_shelley_block(era: CardanoEra, blk: Any) -> Any:
+    """The era's ``ShelleyBlock`` of ``blk``: ``blk`` itself, the ``.block`` of a
+    ``HardForkBlock``, or a raw :class:`~vibe.cardano.serialization.cardano_block.CardanoBlock`
+    decoded at the era's ``eraProtVerLow`` (``decodeShelleyBlock``, then
+    ``mkShelleyBlock``; ouroboros-consensus-cardano Shelley/Ledger/Block.hs:172-180,
+    :320-327).
+
+    Raises ``TypeError`` for anything else (a header-only test block has no body).
+    """
+    from vibe.cardano.consensus.shelley.block import ShelleyBlock, mk_shelley_block
+    from vibe.cardano.serialization.cardano_block import CardanoBlock
+
+    if isinstance(blk, ShelleyBlock):
+        return blk
+    inner = getattr(blk, "block", None)
+    if isinstance(inner, ShelleyBlock):
+        return inner
+    if isinstance(blk, CardanoBlock):
+        from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW
+        from vibe.cardano.ledger.eras.block import decode_block
+
+        name = era.name.title()
+        raw = decode_full(
+            ERA_PROT_VER_LOW[name], "Block", lambda d: decode_block(d, name), blk.raw
+        )
+        return mk_shelley_block(raw)
+    raise TypeError(f"not a {era.name} block with a body: {type(blk).__name__}")
+
+
+def _typed_nes(era: CardanoEra, nes: NewEpochState) -> NewEpochState:
+    """``nes`` with its ``GovState`` typed (the snapshot loader leaves it undecoded;
+    TICK and LEDGER read the typed ``ConwayGovState`` Haskell always has).
+    """
+    from vibe.cardano.consensus.shelley.snapshot_codec import with_typed_gov_state_nes
+
+    return with_typed_gov_state_nes(era, nes)
+
+
+@dataclass(frozen=True, slots=True)
+class ShelleyEraLedger:
+    """``IsLedger``, ``ApplyBlock`` and ``GetBlockKeySets`` of ``ShelleyBlock proto era``:
+    the era ledger the hard fork combinator dispatches to (``EraLedger``).
+
+    ``cfg`` is the era's complete :class:`ShelleyLedgerConfig` (its ``Globals``
+    carry the HFC's ``EpochInfo``). ``Except`` is a return value, as in the HFC's
+    contract: :meth:`apply_block_ledger_result_with_validation` returns a
+    ``LedgerResult`` or the era's ``LedgerErr``, ``SL.BlockTransitionError``
+    (LL:539).
+
+    Events: always ``()``. Haskell computes the TICK and BBODY events under
+    ``ComputeLedgerEvents`` (``applyTick EPReturn``, ``applyBlockEither EPReturn``);
+    no vibe consumer reads ledger events yet, so both steps run the no-events
+    path (gap entry LTX-1 in docs/specs/gaps/ledger.md). Under ``OmitLedgerEvents``
+    the two agree exactly.
+
+    Only Conway has rules (:data:`CONWAY_LEDGER`); the gov state is typed on entry.
+    """
+
+    era: CardanoEra
+
+    def apply_chain_tick_ledger_result(
+        self, evs: Any, cfg: ShelleyLedgerConfig, slot: int, st: ShelleyLedgerState
+    ) -> Any:
+        """``applyChainTickLedgerResult`` (LL:541-577): TICK, the tip kept, the transition
+        reset on a new epoch, no tables.
+
+        ``SL.applyTickNoEvents globals nes slot`` (cardano-ledger
+        eras/shelley/impl/src/Cardano/Ledger/Shelley/API/Validation.hs:186-193, the
+        TICK of m7.4.24); ``shelleyAfterVoting`` becomes 0 when ``slot`` is in a later
+        epoch than the tip (``isNewEpoch`` of the ``Origin``-or-tip slot); the ticked
+        tables are ``emptyLedgerTables`` (``None``): the UTxO only changes by block
+        application and era translation. The state's own tables are not read (the
+        caller ticks the state with its tables forgotten, Ledger/Abstract.hs:209).
+        """
+        from vibe.cardano.consensus.ledger.extended import LedgerResult
+        from vibe.cardano.consensus.protocol.praos import is_new_epoch
+        from vibe.cardano.ledger.eras.shelley.api.validation import apply_tick_no_events
+        from vibe.cardano.network.block import ORIGIN
+
+        globals_ = cfg.shelley_ledger_globals
+        nes = apply_tick_no_events(globals_, _typed_nes(self.era, st.shelley_ledger_state), slot)
+        tip = st.shelley_ledger_tip
+        reference = ORIGIN if tip is None else tip.shelley_tip_slot_no
+        transition = (
+            ShelleyTransitionInfo(0)
+            if is_new_epoch(globals_.epoch_info, reference, slot)  # type: ignore[arg-type]
+            else st.shelley_ledger_transition
+        )
+        return LedgerResult(
+            (),
+            TickedShelleyLedgerState(
+                unticked_shelley_ledger_tip=tip,
+                ticked_shelley_ledger_transition=transition,
+                ticked_shelley_ledger_state=nes,
+                ticked_shelley_ledger_tables=None,
+            ),
+        )
+
+    def apply_block_ledger_result_with_validation(
+        self,
+        policy: Any,
+        evs: Any,
+        cfg: ShelleyLedgerConfig,
+        blk: Any,
+        st: TickedShelleyLedgerState,
+    ) -> Any:
+        """``applyBlockLedgerResultWithValidation doValidate`` (LL:600-611): ``applyHelper``
+        over ``SL.applyBlockEitherNoEvents doValidate``.
+
+        Returns the new :class:`ShelleyLedgerState` in a ``LedgerResult``, or the
+        ``BlockTransitionError`` BBODY gave (the ``Left``).
+        """
+        from vibe.cardano.ledger.eras.shelley.api.validation import apply_block_either_no_events
+
+        def f(globals_: Any, nes: Any, raw: Any) -> Any:
+            return apply_block_either_no_events(policy, globals_, nes, raw)
+
+        return self._apply_helper(f, cfg, blk, st)
+
+    def apply_block_ledger_result(
+        self, evs: Any, cfg: ShelleyLedgerConfig, blk: Any, st: TickedShelleyLedgerState
+    ) -> Any:
+        """``applyBlockLedgerResult = defaultApplyBlockLedgerResult``: ``ValidateAll``
+        (LL:613; Ledger/Abstract.hs:151-159).
+        """
+        from vibe.cardano.ledger.small_steps import VALIDATE_ALL
+
+        return self.apply_block_ledger_result_with_validation(VALIDATE_ALL, evs, cfg, blk, st)
+
+    def reapply_block_ledger_result(
+        self, evs: Any, cfg: ShelleyLedgerConfig, blk: Any, st: TickedShelleyLedgerState
+    ) -> Any:
+        """``reapplyBlockLedgerResult``: ``ValidateNone``, a ``Left`` thrown as
+        :class:`ShelleyReapplyException` (LL:615-616; ``defaultReapplyBlockLedgerResult``,
+        Ledger/Abstract.hs:161-171).
+
+        No predicate runs (``ValidateNone``), so the ``Left`` cannot happen for a
+        block applied before to the same state. The HFC's reapply does not come
+        here: it calls :meth:`apply_block_ledger_result_with_validation` with
+        ``ValidateNone`` and raises its own ``error`` (HardFork/Combinator/Ledger.hs:278-284).
+        """
+        from vibe.cardano.consensus.ledger.extended import LedgerResult
+        from vibe.cardano.ledger.small_steps import ValidateNone
+
+        res = self.apply_block_ledger_result_with_validation(ValidateNone(), evs, cfg, blk, st)
+        if not isinstance(res, LedgerResult):
+            raise ShelleyReapplyException(res)
+        return res
+
+    def get_block_key_sets(self, blk: Any) -> frozenset[Any]:
+        """``getBlockKeySets = neededTxInsForBlock . shelleyBlockRaw`` (LL:618-627)."""
+        from vibe.cardano.ledger.eras.block import needed_tx_ins_for_block
+
+        sb = era_shelley_block(self.era, blk)
+        return needed_tx_ins_for_block(sb.shelley_block_raw, self.era.name.title())
+
+    def _apply_helper(
+        self, f: Any, cfg: ShelleyLedgerConfig, blk: Any, st: TickedShelleyLedgerState
+    ) -> Any:
+        """``applyHelper`` (LL:639-721).
+
+        1. ``stowLedgerTables``: the ticked state's values (the block's keys, as the
+           LedgerDB read them) become the ``NewEpochState``'s UTxO; ``None`` (no
+           tables) leaves the state's own UTxO, which is empty for a table-backed
+           state;
+        2. ``f globals nes (shelleyBlockRaw blk)``: BBODY under the policy; a
+           ``BlockTransitionError`` is returned as is;
+        3. ``unstowLedgerTables``: the UTxO after the block is the new state's
+           tables (``ValuesMK``; Haskell's ``trackingToDiffs . calculateDifference
+           stBefore`` is the LedgerDB's here, ``ExtLedgerApplyBlock``);
+        4. the tip is the block's slot, number and hash; ``shelleyAfterVoting`` is
+           incremented when the block's slot is at or after the voting deadline
+           ``subSlots (2 * stabilityWindow) startOfNextEpoch`` (a ``Word64``
+           subtraction, its ``assert`` off in release builds, so it wraps,
+           HardFork/History/Util.hs:25-26).
+        """
+        from vibe.cardano.consensus.ledger.extended import LedgerResult
+        from vibe.cardano.consensus.ledger.tables import stow_ledger_tables, unstow_ledger_tables
+        from vibe.cardano.consensus.shelley.block import get_header
+        from vibe.cardano.ledger.eras.shelley.api.validation import BlockTransitionError
+
+        sb = era_shelley_block(self.era, blk)
+        globals_ = cfg.shelley_ledger_globals
+        nes = _typed_nes(self.era, st.ticked_shelley_ledger_state)
+        tables = st.ticked_shelley_ledger_tables
+        if tables is not None:
+            nes = stow_ledger_tables(nes, tables)
+        res = f(globals_, nes, sb.shelley_block_raw)
+        if isinstance(res, BlockTransitionError):
+            return res
+        new_nes, new_tables = unstow_ledger_tables(res)
+        fields = get_header(sb).get_header_fields()
+        ei = globals_.epoch_info
+        start_of_next_epoch = ei.epoch_info_first(ei.epoch_info_epoch(fields.slot) + 1)  # type: ignore[attr-defined]
+        voting_deadline = (start_of_next_epoch - 2 * globals_.stability_window) & _WORD64_MAX
+        after = st.ticked_shelley_ledger_transition.shelley_after_voting
+        if fields.slot >= voting_deadline:
+            after += 1
+        return LedgerResult(
+            (),
+            ShelleyLedgerState(
+                shelley_ledger_tip=ShelleyTip(fields.slot, fields.block_no, bytes(fields.hash)),
+                shelley_ledger_state=new_nes,
+                shelley_ledger_transition=ShelleyTransitionInfo(after),
+                shelley_ledger_tables=new_tables,
+            ),
+        )
+
+
+CONWAY_LEDGER = ShelleyEraLedger(CardanoEra.CONWAY)
+"""Conway's era ledger, registered in the HFC's ``_REAL_ERA_LEDGERS``."""

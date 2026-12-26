@@ -18,10 +18,11 @@ Evidence, all written by Haskell:
 * The order of a block's checks is Haskell's ``applyHelper`` (Extended.hs:288-333):
   the ledger first, then ``validateHeader``.
 
-The era ledger is the reapply-only placeholder, installed per test with
+The preview blocks are headers only, so the era ledger is the envelope-only
+fake (:mod:`vibe.cardano.testing.fakes.era_ledger`), installed per test with
 ``with_era_ledgers``; its ``NewEpochState`` never changes, and the header
 path reads only the ``PraosState``, so the comparisons above do not depend on
-it.
+it. Conway's real era ledger (m7.4.25) is tested in test_shelley_ledger_glue.py.
 """
 
 from __future__ import annotations
@@ -51,7 +52,6 @@ from vibe.cardano.consensus.hardfork.combinator import ledger as hfl
 from vibe.cardano.consensus.hardfork.combinator import protocol as hfp
 from vibe.cardano.consensus.hardfork.combinator import serialise_disk as sd
 from vibe.cardano.consensus.hardfork.combinator.block import HardForkHeader, OneEraTipInfo
-from vibe.cardano.consensus.hardfork.combinator.reapply_only import ReapplyOnlyEraLedger
 from vibe.cardano.consensus.hardfork.combinator.state import (
     Current,
     HardForkState,
@@ -97,6 +97,7 @@ from vibe.cardano.ledger.core.base_types import (
 from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.protocol.praos.header import decode_header
+from vibe.cardano.testing.fakes.era_ledger import EnvelopeOnlyEraLedger
 
 pytestmark = pytest.mark.golden
 
@@ -358,7 +359,7 @@ def test_tick_then_reapply_replays_preview_to_the_haskell_praos_state(
     ]
     assert blocks
     st = _ext_state(era, _praos_state(start), blocks[0], lo)
-    with hfl.with_era_ledgers({era: ReapplyOnlyEraLedger(era.name)}):
+    with hfl.with_era_ledgers({era: EnvelopeOnlyEraLedger(era.name)}):
         for blk in blocks:
             st = tick_then_reapply(EVS, cfg, blk, st)
     last = blocks[-1].get_header().get_header_fields()
@@ -380,7 +381,7 @@ def test_apply_chain_tick_derives_the_view_from_the_ticked_ledger() -> None:
     blk = _blocks(era, "headers_89765263_89771093.cbor")[-1]
     st = _ext_state(era, _praos_state("praos_state_89766608.cbor"), blk, 89766608)
     slot = blk.get_header().get_header_fields().slot
-    with hfl.with_era_ledgers({era: ReapplyOnlyEraLedger(era.name)}):
+    with hfl.with_era_ledgers({era: EnvelopeOnlyEraLedger(era.name)}):
         ticked = apply_chain_tick(EVS, _preview_cfg(), slot, st).lr_result
     view = ticked.ledger_view
     assert view.transition == TransitionUnknown(89766608)
@@ -415,7 +416,7 @@ def test_header_state_tick_rotates_the_nonces_exactly_at_the_epoch_boundary(
     era = CardanoEra.CONWAY
     blk = _blocks(era, "headers_89765263_89771093.cbor")[-1]
     st = _ext_state(era, _praos_state("praos_state_89766608.cbor"), blk, 89766608)
-    with hfl.with_era_ledgers({era: ReapplyOnlyEraLedger(era.name)}):
+    with hfl.with_era_ledgers({era: EnvelopeOnlyEraLedger(era.name)}):
         ticked = apply_chain_tick(EVS, _preview_cfg(), slot, st).lr_result
     before = st.header_state.header_state_chain_dep.current.current_state
     after = ticked.ticked_header_state.ticked_header_state_chain_dep.per_era.current.current_state
@@ -439,7 +440,7 @@ def test_hfc_tick_aligns_the_protocol_telescope_before_ticking() -> None:
     st = _ext_state(era, _praos_state("praos_state_89766608.cbor"), blk, 89766608)
     slot = blk.get_header().get_header_fields().slot
     cfg = _preview_cfg()
-    with hfl.with_era_ledgers({era: ReapplyOnlyEraLedger(era.name)}):
+    with hfl.with_era_ledgers({era: EnvelopeOnlyEraLedger(era.name)}):
         ticked = apply_chain_tick(EVS, cfg, slot, st).lr_result
     view = ticked.ledger_view
     past = view.per_era.past
@@ -464,7 +465,7 @@ def test_the_peras_state_is_carried_through_the_tick_and_the_block() -> None:
     peras = replace(DEFAULT_PERAS_STATE, latest_peras_cert_on_chain_round=7)
     st = replace(st, peras_state=peras)
     cfg = _preview_cfg()
-    with hfl.with_era_ledgers({era: ReapplyOnlyEraLedger(era.name)}):
+    with hfl.with_era_ledgers({era: EnvelopeOnlyEraLedger(era.name)}):
         slot = blk.get_header().get_header_fields().slot
         assert apply_chain_tick(EVS, cfg, slot, st).lr_result.ticked_peras_state == peras
         assert tick_then_reapply(EVS, cfg, blk, st).peras_state == peras
@@ -480,7 +481,7 @@ class _RejectingLedger:
         self.blocks = 0
 
     def apply_chain_tick_ledger_result(self, evs: Any, cfg: Any, slot: int, st: Any) -> Any:
-        return ReapplyOnlyEraLedger("Conway").apply_chain_tick_ledger_result(evs, cfg, slot, st)
+        return EnvelopeOnlyEraLedger("Conway").apply_chain_tick_ledger_result(evs, cfg, slot, st)
 
     def apply_block_ledger_result_with_validation(self, *_a: Any) -> Any:
         self.blocks += 1
@@ -516,7 +517,7 @@ def test_ledger_error_is_reported_before_a_header_error() -> None:
 def test_header_is_validated_once_the_ledger_accepts() -> None:
     blk, st = _first_conway_block_and_state(bad_block_no=True)
     fields = blk.get_header().get_header_fields()
-    with hfl.with_era_ledgers({CardanoEra.CONWAY: ReapplyOnlyEraLedger("Conway")}):
+    with hfl.with_era_ledgers({CardanoEra.CONWAY: EnvelopeOnlyEraLedger("Conway")}):
         with pytest.raises(ExtValidationErrorHeader) as ei:
             tick_then_apply(EVS, _preview_cfg(), blk, st)
     err = ei.value.error
@@ -527,7 +528,7 @@ def test_header_is_validated_once_the_ledger_accepts() -> None:
 def test_wrong_era_block_is_a_ledger_error() -> None:
     blk, st = _first_conway_block_and_state(bad_block_no=False)
     babbage = _Block(CardanoEra.BABBAGE, blk.get_header().header)
-    with hfl.with_era_ledgers({CardanoEra.CONWAY: ReapplyOnlyEraLedger("Conway")}):
+    with hfl.with_era_ledgers({CardanoEra.CONWAY: EnvelopeOnlyEraLedger("Conway")}):
         with pytest.raises(ExtValidationErrorLedger) as ei:
             tick_then_apply(EVS, _preview_cfg(), babbage, st)
     assert isinstance(ei.value.error, hfl.HardForkLedgerErrorWrongEra)
@@ -540,16 +541,14 @@ def test_events_are_tagged_with_the_era_tick_first() -> None:
     (Ledger/Abstract.hs:223-242), each wrapped by ``injectLedgerEvent``.
     """
     blk, st = _first_conway_block_and_state(bad_block_no=False)
-    placeholder = ReapplyOnlyEraLedger("Conway")
+    fake = EnvelopeOnlyEraLedger("Conway")
 
     class _Evented:
         def apply_chain_tick_ledger_result(self, *a: Any) -> Any:
-            return LedgerResult(
-                ("tick",), placeholder.apply_chain_tick_ledger_result(*a).lr_result
-            )
+            return LedgerResult(("tick",), fake.apply_chain_tick_ledger_result(*a).lr_result)
 
         def apply_block_ledger_result_with_validation(self, *a: Any) -> Any:
-            r = placeholder.apply_block_ledger_result_with_validation(*a)
+            r = fake.apply_block_ledger_result_with_validation(*a)
             return LedgerResult(("bbody",), r.lr_result)
 
     with hfl.with_era_ledgers({CardanoEra.CONWAY: _Evented()}):
@@ -562,39 +561,64 @@ def test_events_are_tagged_with_the_era_tick_first() -> None:
     )
 
 
-def test_era_dispatch_defaults_name_their_owners() -> None:
-    with pytest.raises(NotImplementedError, match="m7.4.25"):
-        hfl.era_ledger(CardanoEra.CONWAY)
-    with hfl.with_era_ledgers({CardanoEra.CONWAY: ReapplyOnlyEraLedger("Conway")}):
-        assert isinstance(hfl.era_ledger(CardanoEra.CONWAY), ReapplyOnlyEraLedger)
-    with pytest.raises(NotImplementedError, match="m7.4.25"):
-        hfl.era_ledger(CardanoEra.CONWAY)
+def test_era_dispatch_is_the_real_conway_ledger_unless_a_test_installs_one() -> None:
+    """Conway dispatches to its ``ShelleyBlock`` instance (m7.4.25); the pre-Conway eras
+    have no ported rules (DEFER-LOW) and Byron is ``ByronBlockNotSupported``; a fake
+    installed with ``with_era_ledgers`` holds only inside its ``with`` block.
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import ByronBlockNotSupported
+    from vibe.cardano.consensus.shelley.ledger import CONWAY_LEDGER
+
+    assert hfl.era_ledger(CardanoEra.CONWAY) is CONWAY_LEDGER
+    with hfl.with_era_ledgers({CardanoEra.CONWAY: EnvelopeOnlyEraLedger("Conway")}):
+        assert isinstance(hfl.era_ledger(CardanoEra.CONWAY), EnvelopeOnlyEraLedger)
+    assert hfl.era_ledger(CardanoEra.CONWAY) is CONWAY_LEDGER
+    for era in (CardanoEra.SHELLEY, CardanoEra.ALONZO, CardanoEra.BABBAGE):
+        with pytest.raises(NotImplementedError, match="DEFER-LOW"):
+            hfl.era_ledger(era)
+    with pytest.raises(ByronBlockNotSupported):
+        hfl.era_ledger(CardanoEra.BYRON)
 
 
-def test_reapply_only_placeholder_is_never_reached_from_src() -> None:
-    """Plan §2.4: no module under ``src`` installs or imports the placeholder."""
-    own = {"reapply_only.py", "ledger.py"}
+def test_the_era_ledger_fake_is_never_reached_from_src() -> None:
+    """Plan §2.4: no module under ``src`` outside ``vibe.cardano.testing`` imports the
+    envelope-only fake, and none but the HFC's own dispatch names ``with_era_ledgers``.
+    The old ``reapply_only`` placeholder module is gone.
+    """
+    assert not (SRC / "vibe/cardano/consensus/hardfork/combinator/reapply_only.py").exists()
     hits = []
     for path in SRC.rglob("*.py"):
-        if path.name in own and path.parent.name == "combinator":
+        rel = path.relative_to(SRC).as_posix()
+        if rel.startswith("vibe/cardano/testing/"):
+            continue
+        if rel == "vibe/cardano/consensus/hardfork/combinator/ledger.py":
             continue
         text = path.read_text()
-        if "reapply_only" in text or "ReapplyOnlyEraLedger" in text or "with_era_ledgers" in text:
-            tree = ast.parse(text)
-            for node in ast.walk(tree):
-                if (
-                    isinstance(node, ast.ImportFrom)
-                    and node.module
-                    and "reapply_only" in node.module
-                ):
-                    hits.append(str(path))
-                if isinstance(node, ast.Attribute) and node.attr == "with_era_ledgers":
-                    hits.append(str(path))
-                if isinstance(node, ast.Name) and node.id in {
-                    "ReapplyOnlyEraLedger",
-                    "with_era_ledgers",
-                }:
-                    hits.append(str(path))
+        if not any(
+            w in text
+            for w in (
+                "era_ledger import",
+                "EnvelopeOnlyEraLedger",
+                "with_era_ledgers",
+                "reapply_only",
+            )
+        ):
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if (
+                isinstance(node, ast.ImportFrom)
+                and node.module
+                and (node.module.endswith("fakes.era_ledger") or "reapply_only" in node.module)
+            ):
+                hits.append(rel)
+            if isinstance(node, ast.Attribute) and node.attr == "with_era_ledgers":
+                hits.append(rel)
+            if isinstance(node, ast.Name) and node.id in {
+                "EnvelopeOnlyEraLedger",
+                "ReapplyOnlyEraLedger",
+                "with_era_ledgers",
+            }:
+                hits.append(rel)
     assert hits == []
 
 

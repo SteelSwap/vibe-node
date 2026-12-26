@@ -51,9 +51,19 @@ the block path goes live only through plan module 6.9 at checkpoint C2 (§2.4,
 view, then the header state), then the **ledger rules**, then
 ``validateHeader`` (envelope, then the protocol's ``updateChainDepState``),
 then the Peras step (a no-op in 11.2.4). A block both the ledger and the
-header reject is :class:`ExtValidationErrorLedger`. A ``getHeader`` of a raw
-:class:`CardanoBlock` is plan module 3.8c's; the functions take any block
-object with ``era_index`` and ``get_header()``.
+header reject is :class:`ExtValidationErrorLedger`. The functions take any block
+object with ``era_index`` and ``get_header()`` (a raw :class:`CardanoBlock` has
+no header object; ChainSel's ``HardForkDbBlock`` does, plan module 6.9).
+
+**Tables** (m7.4.25). ``tick_then_apply``/``tick_then_reapply`` follow
+``tickThenApplyLedgerResult`` (Ledger/Abstract.hs:202-242): the tick runs on the
+state with its tables forgotten, and the era state's tables (``ValuesMK``) with
+the tick's diffs applied for the block's keys are the ticked state's tables
+when the block is applied. Here they are the whole table the state carries, as
+in Haskell's ``applyDiffForKeys``, so the result carries the whole table after
+the block (``ValuesMK`` where Haskell returns ``DiffMK``; the LedgerDB's
+``ExtLedgerApplyBlock`` hands in only the block's keys and takes the diff).
+A state without tables runs the block against the ``NewEpochState``'s own UTxO.
 """
 
 from __future__ import annotations
@@ -382,13 +392,16 @@ class ExtValidationErrorPerasCertInBlock(ExtValidationError):
 def _get_header(blk: Any) -> Any:
     """``getHeader blk``: the block's ``HardForkHeader``.
 
-    A block object provides ``get_header()``. ``getHeader`` of a raw
-    :class:`CardanoBlock` needs the era block decoders of plan module 3.8c
-    (``mkShelleyBlock``, ``getHeader``), so it raises naming that module.
+    A block object provides ``get_header()``. A raw :class:`CardanoBlock` has no
+    header object: its consumers wrap it (ChainSel's ``HardForkDbBlock``, plan
+    module 6.9), so it raises ``NotImplementedError`` naming that wrapper.
     """
     get = getattr(blk, "get_header", None)
     if get is None:
-        raise NotImplementedError("getHeader of a CardanoBlock lands in m7.3.8c-block-integrity")
+        raise NotImplementedError(
+            "getHeader of a raw CardanoBlock: wrap it in a block with get_header() "
+            "(HardForkDbBlock, m7.6.9)"
+        )
     return get()
 
 
@@ -525,30 +538,102 @@ def _block_slot(blk: CardanoBlock) -> int:
     return _get_header(blk).get_header_fields().slot  # type: ignore[no-any-return]
 
 
+_TABLES = "shelley_ledger_tables"
+_TICKED_TABLES = "ticked_shelley_ledger_tables"
+
+
+def _forget_ledger_tables(st: ExtLedgerState[Any]) -> ExtLedgerState[Any]:
+    """``forgetLedgerTables``: the state with its era state's tables dropped (``EmptyMK``)."""
+    from dataclasses import replace
+
+    hfs = st.ledger_state
+    cur = hfs.current  # type: ignore[attr-defined]
+    era_st = cur.current_state
+    if getattr(era_st, _TABLES, None) is None:
+        return st
+    era_st = replace(era_st, **{_TABLES: None})
+    return replace(st, ledger_state=replace(hfs, current=replace(cur, current_state=era_st)))
+
+
+def _with_block_values(
+    ticked: TickedExtLedgerState[Any], st: ExtLedgerState[Any], blk: Any
+) -> TickedExtLedgerState[Any]:
+    """``applyDiffForKeys l (getBlockKeySets blk) (lrResult lrTick)`` as the ticked tables.
+
+    ``l``'s values are the era state's tables (``None``: none); the tick's diffs
+    are the ticked era state's tables. Without tick diffs and without an era
+    change the values are handed on as they are (``applyDiffForKeys vals keys
+    mempty = vals``); otherwise the diffs are applied for the values' and the
+    block's keys and the values upgraded to the ticked era
+    (``CanUpgradeLedgerTables``), as ``ExtLedgerApplyBlock`` does.
+
+    Haskell: Ledger/Abstract.hs:209-214; ``applyDiffForKeys`` (Ledger/Tables/Utils.hs:181-199).
+    """
+    from dataclasses import replace
+
+    from vibe.cardano.consensus.ledger.tables import InMemoryUTxOTables
+    from vibe.cardano.storage.ledger_db import ext_ledger as xl
+    from vibe.cardano.storage.ledger_db.diff import apply_diff_for_keys
+
+    per_era = ticked.ticked_ledger_state.per_era  # type: ignore[attr-defined]
+    era_st = per_era.current.current_state
+    if not hasattr(era_st, _TICKED_TABLES):
+        return ticked  # Byron: no tables
+    tick_diffs = getattr(era_st, _TICKED_TABLES) or {}
+    tables = getattr(st.ledger_state.current.current_state, _TABLES, None)  # type: ignore[attr-defined]
+    up = xl.upgrade_tables(st, ticked.ticked_ledger_state)
+    vals: Any = tables
+    if tick_diffs or up is not None:
+        base = dict(xl.iter_values(tables))
+        keys = frozenset(xl.get_block_key_sets(blk)) if tick_diffs else frozenset()
+        out = apply_diff_for_keys(base, keys, tick_diffs)
+        if up is not None:
+            out = {k: up(v) for k, v in out.items()}
+        vals = InMemoryUTxOTables(out)
+    era_st = replace(era_st, **{_TICKED_TABLES: vals})
+    cur = replace(per_era.current, current_state=era_st)
+    return replace(
+        ticked,
+        ticked_ledger_state=replace(
+            ticked.ticked_ledger_state, per_era=replace(per_era, current=cur)
+        ),
+    )
+
+
+def _tick_then(
+    f: Callable[..., LedgerResult[ExtLedgerState[Any]]],
+    evs: ComputeLedgerEvents,
+    cfg: ExtLedgerCfg,
+    blk: Any,
+    st: ExtLedgerState[Any],
+) -> LedgerResult[ExtLedgerState[Any]]:
+    lr_tick = apply_chain_tick(evs, cfg, _block_slot(blk), _forget_ledger_tables(st))
+    lr_block = f(evs, cfg, blk, _with_block_values(lr_tick.lr_result, st, blk))
+    return LedgerResult((*lr_tick.lr_events, *lr_block.lr_events), lr_block.lr_result)
+
+
 def tick_then_apply_ledger_result[L](
     evs: ComputeLedgerEvents, cfg: ExtLedgerCfg, blk: CardanoBlock, st: ExtLedgerState[L]
 ) -> LedgerResult[ExtLedgerState[L]]:
-    """``tickThenApplyLedgerResult``: tick to ``blockSlot blk``, apply; the tick's events first.
+    """``tickThenApplyLedgerResult``: tick the state without its tables to ``blockSlot
+    blk``, hand the block its values, apply; the tick's events first.
 
     Raises :class:`ExtValidationError`.
 
     Haskell: ``tickThenApplyLedgerResult`` (Ledger/Abstract.hs:202-221).
     """
-    lr_tick = apply_chain_tick(evs, cfg, _block_slot(blk), st)
-    lr_block = apply_block(evs, cfg, blk, lr_tick.lr_result)
-    return LedgerResult((*lr_tick.lr_events, *lr_block.lr_events), lr_block.lr_result)
+    return _tick_then(apply_block, evs, cfg, blk, st)
 
 
 def tick_then_reapply_ledger_result[L](
     evs: ComputeLedgerEvents, cfg: ExtLedgerCfg, blk: CardanoBlock, st: ExtLedgerState[L]
 ) -> LedgerResult[ExtLedgerState[L]]:
-    """``tickThenReapplyLedgerResult``: tick to ``blockSlot blk``, reapply; the tick's events first.
+    """``tickThenReapplyLedgerResult``: as :func:`tick_then_apply_ledger_result` with
+    :func:`reapply_block`.
 
     Haskell: ``tickThenReapplyLedgerResult`` (Ledger/Abstract.hs:223-242).
     """
-    lr_tick = apply_chain_tick(evs, cfg, _block_slot(blk), st)
-    lr_block = reapply_block(evs, cfg, blk, lr_tick.lr_result)
-    return LedgerResult((*lr_tick.lr_events, *lr_block.lr_events), lr_block.lr_result)
+    return _tick_then(reapply_block, evs, cfg, blk, st)
 
 
 def tick_then_apply[L](
@@ -556,8 +641,9 @@ def tick_then_apply[L](
 ) -> ExtLedgerState[L]:
     """``tickThenApply``: tick to the block's slot, then :func:`apply_block`.
 
-    Raises :class:`ExtValidationError`. Ledger-table diffs are the LedgerDB's
-    concern (plan module 6.3); this returns the new state.
+    Raises :class:`ExtValidationError`. Returns the new state with the whole
+    table after the block (module docstring, "Tables"); the LedgerDB's diffs
+    are ``ExtLedgerApplyBlock``'s (plan module 6.3b).
 
     Haskell: ``tickThenApply`` (Ledger/Abstract.hs:244-252).
     """

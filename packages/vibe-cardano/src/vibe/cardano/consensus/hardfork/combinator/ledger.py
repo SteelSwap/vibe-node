@@ -26,13 +26,17 @@ the Shelley ``envelopeChecks``) is plan module 3.8b.
 
 **Per-era dispatch.** Haskell picks each era's ``IsLedger``/``ApplyBlock``
 instance by type. Here :func:`era_ledger` returns the :class:`EraLedger` of an
-era: the era's real ledger, registered by its owner (plan module 4.25 for the
-Shelley-based eras; none is registered yet, so the default raises
-``NotImplementedError`` naming 4.25; Byron is DEFER-LOW). Tests may install
-other era ledgers for the duration of a ``with`` block
-(:func:`with_era_ledgers`); the reapply-only placeholder
-(:class:`~vibe.cardano.consensus.hardfork.combinator.reapply_only.ReapplyOnlyEraLedger`)
-is reached only that way and never on a live path on ``main`` (plan §2.4).
+era: the era's real ledger from ``_REAL_ERA_LEDGERS``. Plan module 4.25
+registers Conway's ``ShelleyBlock`` instance there
+(:data:`vibe.cardano.consensus.shelley.ledger.CONWAY_LEDGER`, the real TICK,
+BBODY and LEDGERS rules), on first use so that this contract imports no
+implementation; Shelley to Babbage raise ``NotImplementedError`` (their rules
+are DEFER-LOW, rework plan "Pre-Conway full STS sets"), Byron
+``ByronBlockNotSupported`` (DEFER-LOW). Tests may install other era ledgers for
+the duration of a ``with`` block (:func:`with_era_ledgers`), such as the
+envelope-only fake of :mod:`vibe.cardano.testing.fakes.era_ledger`; no module
+under ``src`` outside ``vibe.cardano.testing`` does. Nothing on the live path
+calls this dispatch before checkpoint C2 (wiring is M7.6.9 / M7.7.12).
 The ledger view of the Praos eras is :func:`vibe.cardano.consensus.forecast.protocol_ledger_view`
 (plan module 3.11a); the TPraos eras' is plan module 3.18 (DEFER-LOW).
 """
@@ -218,7 +222,8 @@ class EraLedger(Protocol):
     Haskell: ``applyChainTickLedgerResult`` (Ledger/Basics.hs ``IsLedger``) and
     ``applyBlockLedgerResultWithValidation`` (Ledger/Abstract.hs ``ApplyBlock``);
     the Shelley-based instances are ouroboros-consensus-cardano
-    Shelley/Ledger/Ledger.hs:538-628 (plan module 4.25).
+    Shelley/Ledger/Ledger.hs:538-627, ported as
+    :class:`vibe.cardano.consensus.shelley.ledger.ShelleyEraLedger` (plan module 4.25).
     """
 
     def apply_chain_tick_ledger_result(
@@ -241,17 +246,28 @@ _ERA_LEDGER_OVERRIDES: ContextVar[Mapping[CardanoEra, EraLedger]] = ContextVar(
 """Era ledgers installed by :func:`with_era_ledgers` (tests only), per context."""
 
 _REAL_ERA_LEDGERS: dict[CardanoEra, EraLedger] = {}
-"""The era ledgers of ``main``. Empty until plan module 4.25 registers the
-Shelley-based eras' ``ShelleyBlock`` instances (Conway first)."""
+"""The era ledgers of ``main``: Conway's ``ShelleyBlock`` instance (plan module 4.25),
+filled on first use by :func:`_register_real_era_ledgers`."""
+
+_PRE_CONWAY_OWNER = "pre-Conway ledger rules, DEFER-LOW (rework plan: Pre-Conway full STS sets)"
+
+
+def _register_real_era_ledgers() -> None:
+    """Register the era ledgers whose rules exist: Conway's (m7.4.25)."""
+    if _REAL_ERA_LEDGERS:
+        return
+    from vibe.cardano.consensus.shelley.ledger import CONWAY_LEDGER
+
+    _REAL_ERA_LEDGERS[CardanoEra.CONWAY] = CONWAY_LEDGER
 
 
 @contextmanager
 def with_era_ledgers(ledgers: Mapping[CardanoEra, EraLedger]) -> Iterator[None]:
     """Use ``ledgers`` for their eras inside the ``with`` block (this context only).
 
-    For tests: the reapply-only placeholder reaches the HFC only through
-    here, never through a live path (plan §2.4). A ``ContextVar``, so a
-    concurrent task or thread keeps its own dispatch.
+    For tests: a fake era ledger reaches the HFC only through here, never
+    through a live path (plan §2.4). A ``ContextVar``, so a concurrent task or
+    thread keeps its own dispatch.
     """
     token = _ERA_LEDGER_OVERRIDES.set({**_ERA_LEDGER_OVERRIDES.get(), **ledgers})
     try:
@@ -263,18 +279,21 @@ def with_era_ledgers(ledgers: Mapping[CardanoEra, EraLedger]) -> Iterator[None]:
 def era_ledger(era: CardanoEra) -> EraLedger:
     """The :class:`EraLedger` of ``era``: an installed one, else the real one.
 
-    Byron's ledger is DEFER-LOW (``ByronBlockNotSupported``); a Shelley-based
-    era without registered rules raises ``NotImplementedError`` naming plan
-    module 4.25, the owner of the ``ShelleyBlock`` ledger glue.
+    Conway: :data:`vibe.cardano.consensus.shelley.ledger.CONWAY_LEDGER`. Byron's
+    ledger is DEFER-LOW (``ByronBlockNotSupported``); Shelley to Babbage have no
+    ported rules and raise ``NotImplementedError`` naming that (DEFER-LOW).
     """
-    found = _ERA_LEDGER_OVERRIDES.get().get(era) or _REAL_ERA_LEDGERS.get(era)
+    found = _ERA_LEDGER_OVERRIDES.get().get(era)
+    if found is not None:
+        return found
+    _register_real_era_ledgers()
+    found = _REAL_ERA_LEDGERS.get(era)
     if found is not None:
         return found
     if era == CardanoEra.BYRON:
         raise ByronBlockNotSupported("ledger (Byron applyChainTick/applyBlockLedgerResult)")
     raise NotImplementedError(
-        f"the {era.name} ledger (IsLedger/ApplyBlock of ShelleyBlock) lands in "
-        "m7.4.25-shelley-ledger-glue"
+        f"the {era.name} ledger (IsLedger/ApplyBlock of ShelleyBlock): {_PRE_CONWAY_OWNER}"
     )
 
 
@@ -396,7 +415,7 @@ def _era_apply_block_ledger_result_with_validation(
     ledger's ``apply_block_either``: a :class:`LedgerResult` is the ``Right``
     (the era's new ledger state, its events tagged with the era), anything
     else is the era's ``LedgerErr``. The era's instance is :func:`era_ledger`'s
-    (Shelley-based eras: plan module 4.25; Byron: DEFER-LOW).
+    (Conway: plan module 4.25; Shelley to Babbage and Byron: DEFER-LOW).
 
     Haskell: ``apply`` (Ledger.hs:298-314).
     """

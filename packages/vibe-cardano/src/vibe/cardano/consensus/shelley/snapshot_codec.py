@@ -132,6 +132,7 @@ __all__ = [
     "encode_snapshot_tables",
     "snapshot_encoding_version",
     "with_typed_gov_state",
+    "with_typed_gov_state_nes",
     "with_undecoded_gov_state",
 ]
 
@@ -216,18 +217,26 @@ def with_typed_gov_state(era: CardanoEra, st: ShelleyLedgerState) -> ShelleyLedg
     failure's offset is within the ``GovState`` term, not the file (the term's
     position is not kept; docs/specs/gaps/storage.md).
     """
+    nes = st.shelley_ledger_state
+    typed = with_typed_gov_state_nes(era, nes)
+    return st if typed is nes else replace(st, shelley_ledger_state=typed)
+
+
+def with_typed_gov_state_nes(era: CardanoEra, nes: NewEpochState) -> NewEpochState:
+    """:func:`with_typed_gov_state` on a bare ``NewEpochState`` (``nes`` itself when its
+    ``GovState`` is not an undecoded term).
+    """
     if era != CardanoEra.CONWAY:
         raise GovStateNotDecoded(era)
     from vibe.cardano.ledger.eras.conway.governance.state import decode_conway_gov_state
 
-    nes = st.shelley_ledger_state
     gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
     if not isinstance(gov, UndecodedTerm):
-        return st
+        return nes
     typed = decode_full(
         Version(era_codec(era).version), "ConwayGovState", decode_conway_gov_state, gov.raw
     )
-    return replace(st, shelley_ledger_state=_with_gov(nes, typed))
+    return _with_gov(nes, typed)
 
 
 def with_undecoded_gov_state(st: ShelleyLedgerState) -> ShelleyLedgerState:

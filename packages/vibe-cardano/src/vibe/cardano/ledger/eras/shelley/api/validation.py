@@ -6,8 +6,9 @@ Contract module (M7 rework plan §2.2, S4a row). The ledger side of
 ``apply_block_no_validation`` (BBODY under ``ValidateNone``, for reapplication;
 Haskell's ``applyBlockNoValidaton``) and ``chain_checks`` (the CHAIN size and
 protocol-version checks consensus runs on headers).
-Consumers: the Shelley ledger glue (m7.4.25), LedgerDB/ChainSel (m7.6), the
-HFC (m7.3.13).
+Consumer: the Shelley ledger glue (``vibe.cardano.consensus.shelley.ledger``'s
+``ShelleyEraLedger``, m7.4.25), which the HFC (m7.3.13) dispatches to and through it
+LedgerDB/ChainSel (m7.6).
 
 Haskell: ``Cardano.Ledger.Shelley.API.Validation``
 (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/API/Validation.hs,
@@ -20,9 +21,8 @@ vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway.hs:59-62:
 ``vibe.cardano.ledger.eras.shelley.ledger_state``); the block is the ledger
 ``Block`` of a Conway block (``vibe.cardano.ledger.eras.block``, a Praos header and
 an ``AlonzoBlockBody``). BBODY is m7.4.22's
-(``vibe.cardano.ledger.eras.conway.rules.bbody``); its default LEDGERS sub-rule is a
-seam until m7.4.25 injects M7.4.21's ``conway_ledgers()`` (a block with transactions
-raises ``NotImplementedError``). TICK is m7.4.24's (``apply_tick``, ``apply_tick_no_events``:
+(``vibe.cardano.ledger.eras.conway.rules.bbody``) over M7.4.21's Conway LEDGERS
+(``conway_ledgers()``, its default since m7.4.25). TICK is m7.4.24's (``apply_tick``, ``apply_tick_no_events``:
 TICK under the caller's event policy, Validation.hs:55-86 and :186-193).
 
 ``BlockTransitionError`` has no CBOR codec in 11.2.4 (``ShelleyLedgerError`` is
@@ -248,8 +248,9 @@ def apply_block(
     returned even when there are failures (callers must check them).
 
     ``bbody`` is the era's BBODY rule (default: Conway's,
-    :class:`vibe.cardano.ledger.eras.conway.rules.bbody.BBODY`); tests and m7.4.25
-    pass one built with ``make_conway_bbody(conway_ledgers())``.
+    :class:`vibe.cardano.ledger.eras.conway.rules.bbody.BBODY`, over
+    ``conway_ledgers()``); tests pass one built with ``make_conway_bbody`` to stub
+    LEDGERS. LEDGER needs the typed ``ConwayGovState`` in ``nes`` (the glue decodes it).
     """
     from vibe.cardano.ledger.eras.block import PraosBbodySignal
     from vibe.cardano.ledger.eras.shelley.rules.bbody import BbodyState

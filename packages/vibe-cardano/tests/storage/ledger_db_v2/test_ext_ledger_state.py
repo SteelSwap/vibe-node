@@ -25,8 +25,9 @@ Evidence, all written by Haskell:
   (V2.hs:286-308) and the HFC ``CanUpgradeLedgerTables`` (HardFork/Combinator/
   Ledger.hs:1254-1265).
 
-The era ledger is the test-only reapply-only placeholder (until M7.4.25), so
-only the header state and the tip follow the chain; the ``NewEpochState`` and
+The blocks are headers only, so the era ledger is the envelope-only fake
+(:mod:`vibe.cardano.testing.fakes.era_ledger`; Conway's real ledger, M7.4.25,
+needs block bodies), and only the header state and the tip follow the chain; the ``NewEpochState`` and
 the tables stay as they were. The ledger view therefore comes from the golden
 ``LedgerState_Conway`` (its pool distribution and parameters are not
 preview's): the preview blocks are reapplied as Haskell does a block it
@@ -59,7 +60,6 @@ from vibe.cardano.consensus.hardfork.combinator import ledger as hfl
 from vibe.cardano.consensus.hardfork.combinator import protocol as hfp
 from vibe.cardano.consensus.hardfork.combinator import serialise_disk as sd
 from vibe.cardano.consensus.hardfork.combinator.block import HardForkHeader, OneEraTipInfo
-from vibe.cardano.consensus.hardfork.combinator.reapply_only import ReapplyOnlyEraLedger
 from vibe.cardano.consensus.hardfork.combinator.state import (
     Current,
     HardForkState,
@@ -110,6 +110,7 @@ from vibe.cardano.storage.ledger_db.api import (
     open_read_only_forker,
 )
 from vibe.cardano.storage.ledger_db.v2.in_memory import InMemoryArgs
+from vibe.cardano.testing.fakes.era_ledger import EnvelopeOnlyEraLedger
 from vibe.cardano.testing.ledger_db_v2 import OpenedLedgerDB, open_ledger_db
 
 pytestmark = pytest.mark.golden
@@ -291,7 +292,7 @@ def epoch_boundary() -> dict[str, Any]:
     blocks = [b for b in _blocks("headers_89765263_89771093.cbor") if 89765262 < _slot(b)]
     cut = next(i for i, b in enumerate(blocks) if _slot(b) == 89766608) + 1
     genesis = _ext_state(_praos_bytes("praos_state_89765262.cbor"), blocks[0], 89765262)
-    with hfl.with_era_ledgers({CONWAY: ReapplyOnlyEraLedger("Conway")}):
+    with hfl.with_era_ledgers({CONWAY: EnvelopeOnlyEraLedger("Conway")}):
         db = _open(100, genesis, blocks[:cut])
         after_replay = db.ldb.get_volatile_tip()
         immutable_after_replay = db.ldb.get_immutable_tip()
@@ -348,7 +349,7 @@ def test_epoch_1038_replay_through_validate_fork_at_preview_k() -> None:
         b for b in _blocks("headers_89735035_89743744.cbor") if 89735034 < _slot(b) <= 89743744
     ]
     genesis = _ext_state(_read(PREVIEW / "praos_state_89735034.cbor"), blocks[0], 89735034)
-    with hfl.with_era_ledgers({CONWAY: ReapplyOnlyEraLedger("Conway")}):
+    with hfl.with_era_ledgers({CONWAY: EnvelopeOnlyEraLedger("Conway")}):
         db = _open(PREVIEW_K, genesis, [])
         _seed_prev_applied(db, blocks)
         _validate(db, 0, blocks, chunk=100)
@@ -442,7 +443,7 @@ def test_a_rollback_of_k_reapplies_to_the_same_state() -> None:
     blocks = [b for b in _blocks("headers_89765263_89771093.cbor") if 89765262 < _slot(b)]
     genesis = _ext_state(_praos_bytes("praos_state_89765262.cbor"), blocks[0], 89765262)
     k = 20
-    with hfl.with_era_ledgers({CONWAY: ReapplyOnlyEraLedger("Conway")}):
+    with hfl.with_era_ledgers({CONWAY: EnvelopeOnlyEraLedger("Conway")}):
         db = _open(k, genesis, blocks[:-k])
         _seed_prev_applied(db, blocks[-k:])
         _validate(db, 0, blocks[-k:])
@@ -466,7 +467,7 @@ def test_a_block_applied_for_the_first_time_is_fully_validated() -> None:
     """
     blocks = [b for b in _blocks("headers_89765263_89771093.cbor") if 89765262 < _slot(b)]
     genesis = _ext_state(_praos_bytes("praos_state_89765262.cbor"), blocks[0], 89765262)
-    with hfl.with_era_ledgers({CONWAY: ReapplyOnlyEraLedger("Conway")}):
+    with hfl.with_era_ledgers({CONWAY: EnvelopeOnlyEraLedger("Conway")}):
         db = _open(100, genesis, blocks[:5])
         res = db.validate(0, blocks[5:7])
     assert isinstance(res, ValidateLedgerError), res
@@ -520,7 +521,7 @@ def _tx_out(coin: int) -> CompactTxOut:
 
 
 class _TableLedger:
-    """An era ledger around the reapply-only placeholder whose tick carries ``tick``
+    """An era ledger around the envelope-only fake whose tick carries ``tick``
     as ticking diffs and whose block spends ``spend`` and adds ``add``.
 
     Shelley's ``applyHelper`` reads the ticked state's values and returns the new
@@ -528,7 +529,7 @@ class _TableLedger:
     """
 
     def __init__(self, tick: dict[Any, Any], spend: set[Any], add: dict[Any, Any]) -> None:
-        self.inner = ReapplyOnlyEraLedger("Conway")
+        self.inner = EnvelopeOnlyEraLedger("Conway")
         self.tick, self.spend, self.add = tick, spend, add
         self.seen: list[dict[Any, Any]] = []
 
@@ -610,10 +611,12 @@ def test_the_dictionary_is_haskells_apply_block_for_ext_ledger_state() -> None:
     assert ops.get_block_key_sets(byron) == frozenset()
     keys = frozenset({_tx_in(1)})
     assert ops.get_block_key_sets(_SpendingBlock(blk, keys)) == keys
-    from vibe.cardano.serialization.cardano_block import CardanoBlock
+    # A raw Conway block: the era's getBlockKeySets over the decoded body (m7.4.25).
+    from vibe.cardano.consensus.shelley.ledger import CONWAY_LEDGER
+    from vibe.cardano.serialization.cardano_block import decode_disk_block_bytes
 
-    with pytest.raises(NotImplementedError, match="M7.4.25"):
-        ops.get_block_key_sets(CardanoBlock(int(CONWAY), b"\x80"))
+    raw = decode_disk_block_bytes(_read(DISK / "Block_Conway"))
+    assert ops.get_block_key_sets(raw) == CONWAY_LEDGER.get_block_key_sets(raw) != frozenset()
 
 
 def test_ext_get_tip_of_a_state_at_origin() -> None:

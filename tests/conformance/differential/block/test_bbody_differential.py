@@ -12,9 +12,10 @@ Where BBODY alone decides a case, vibe's Conway BBODY
   ``WrongBlockBodySizeBBODY``; compared as Haskell's ``Show`` text.
 * ``foreign_body`` (12 cases): another chain's body (real transactions). Haskell: the
   LEDGERS failures, then BBODY's hash and size failures. BBODY's own two are compared
-  as text with LEDGERS stubbed out; the default LEDGERS seam raises
-  ``NotImplementedError("m7.4.25 …")`` once BBODY's prelude has run (Conway's LEDGER is
-  M7.4.21's ``conway_ledgers()``; m7.4.25 injects it).
+  as text with LEDGERS stubbed out; with the default LEDGERS (M7.4.21's
+  ``conway_ledgers()``, the default since m7.4.25) the failure list has Haskell's
+  length and BBODY's two close it. The LEDGERS failures' text is compared through the
+  ``ExtLedgerState`` sink (test_block_differential.py).
 * the ``valid`` cases (and the chain's own blocks): BBODY accepts, and the
   ``BlocksMade`` it accumulates over an epoch equals the ``nesBprev`` Haskell stored
   in the next ledger snapshot (``incrBlocks`` of every block, keyed by the issuer's
@@ -43,7 +44,9 @@ import pytest
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.binary.decoding import Version
 from vibe.cardano.consensus.blockchain_time import SlotLength
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.consensus.hardfork.history.epoch_info import FixedEpochInfo
+from vibe.cardano.consensus.shelley.snapshot_codec import with_typed_gov_state_nes
 from vibe.cardano.ledger.eras.block import Block, decode_block
 from vibe.cardano.ledger.eras.conway.rules import bbody as conway
 from vibe.cardano.ledger.eras.shelley.api import validation as v
@@ -64,6 +67,7 @@ ROOT = Path(__file__).resolve().parents[4]
 VECTORS = ROOT / "tests/conformance/vectors/block"
 CHAIN = VECTORS / "devnet-conway-chain"
 EPOCH = 500  # shelley-genesis.json epochLength
+CONWAY = CardanoEra.CONWAY
 _DISCARD = EventPolicy.EVENT_POLICY_DISCARD
 
 
@@ -251,8 +255,12 @@ def test_foreign_body_bbody_failures_match_haskell(
         assert "LedgersFailure" in head and "BBODY" not in head.replace("LedgersFailure", ""), (
             c.case_id
         )
-        with pytest.raises(NotImplementedError, match=r"^m7\.4\.25"):
-            v.apply_block_either(_DISCARD, VALIDATE_ALL, globals_, nes, blk)
+        full = v.apply_block_either(
+            _DISCARD, VALIDATE_ALL, globals_, with_typed_gov_state_nes(CONWAY, nes), blk
+        )
+        assert isinstance(full, v.BlockTransitionError), c.case_id
+        assert full.failures[-len(got.failures) :] == got.failures, c.case_id
+        assert len(full.failures) == text.count("LedgersFailure") + len(got.failures), c.case_id
         n += 1
     assert n == 12
 
