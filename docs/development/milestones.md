@@ -727,6 +727,14 @@ Wave K, M7.5.10 ledger-evaluate (VNODE-571, branch `m7.5.10-ledger-evaluate`, cl
 | Wiring `ConwayPlutusEvaluator` into UTXOS in place of 4.9a's pending seam, bridging 4.9a's `ConwayTx` and in-state `UTxO` (`CompactTxOut`) to the facade `Tx` and `TxOut` the translation reads; 4.9a's `conway/utxo.py` scripts-needed helpers and 5.10's private ones must become one | M7.4.9b (S4a) | M7.4.9b card | `collect.py` module docstring; `subsystems/plutus.md` "Held for later (S5)" | 4.9a merges and 4.9b swaps the seam |
 | The skipped `test_context_error_live` of 5.9a/5.9b can now reach Haskell's `ContextError` through `applyTx` on a derived snapshot (`tests/plutus/ledger/phase2_fixture.py`), as 5.10's `BadTranslation` cases do (the V1 inline-datum one and, since the wave K review, the PV 11 reference-input overlap), without the `plutus.tx_info` op | M7.5.9a/M7.5.9b (S5) | VNODE-555, VNODE-564 | `test_txinfo_v1v2.py`, `test_txinfo_v3.py` skip reasons | Elder picks the route (fixture or op) |
 
+Wave K, M7.5.6 part 5.6 (VNODE-479, branch `m7.5.6b-cek-differential`; closes the verification of PLU-13 and PLU-14): the random-term differential in the uplc fork (theeldermillenial/uplc#20, refreshed onto fork master by merge). Every one of its 2702 terms agrees with the plutus 1.71.0.0 `uplc`; these items stay held.
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| The timing gate on the devnet host (the benchmark is uplc#20's `benchmarks/cek_max_budget.py`; M7.5.12 starts only if it fails) | devnet lane (M7.0.6) with M7.5.6 (S5) | VNODE-479; M7.5.12 is VNODE-578 | `docs/status/m7.5.6.toml` summary; `subsystems/plutus.md` "Timing feasibility" and "Held for later (S5)" | a devnet run under the devnet-run lock |
+| Repin `vendor/uplc` onto the uplc#20 merge, so vibe's pin carries the max-budget and random-term goldens | Elder (merges uplc#20), then the next S5 uplc repin | VNODE-479 | `docs/status/m7.5.6.toml` (evidence at the fork commit) | Elder merges uplc#20 |
+| Text only: the fork prints the BLS12-381 builtin names with the enum's capitals (`bls12_381_G1_Add`, `bls12_381_finalVerify` as `bls12_381_FinalVerify`); Haskell prints `bls12_381_G1_add`, `bls12_381_millerLoop` and so on. The parser reads both, flat is unaffected and no verdict changes; it shows only in printed terms (an evaluation error's cause, `uplc` output) | uplc fork lane, M7.5.1 core-ast-flat (S5) | VNODE-443 (comment) | this row; `tests/test_random_term_differential.py` `_same_result` folds builtin names | the fork prints Haskell's builtin names (`uplc.ast._dumps_term`) |
+
 ---
 
 ## Acceptance Criteria
