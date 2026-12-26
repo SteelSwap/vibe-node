@@ -121,6 +121,42 @@ def get_network(addr: Addr) -> Network:
     return Network.MAINNET if 2 not in (wire.byron_attributes or {}) else Network.TESTNET
 
 
+def bootstrap_key_hash(addr: BootstrapAddress) -> bytes:
+    """The key hash a Byron address commits to: its 28-byte ``addrRoot``.
+
+    Haskell: ``bootstrapKeyHash (BootstrapAddress byronAddress) = KeyHash (addrRoot
+    byronAddress)`` (A:400-409). The witness that spends the output must hash to it
+    (``bootstrapWitKeyHash``, :func:`vibe.cardano.ledger.core.keys.bootstrap_wit_key_hash`).
+    The address bytes are Byron's ``DecCBOR Address`` (the CRC-protected triple,
+    :func:`vibe.cardano.ledger.eras.byron.chain.common.decode_address`).
+    """
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.ledger.eras.byron.binary import BYRON_PROT_VER
+    from vibe.cardano.ledger.eras.byron.chain.common import decode_address
+
+    return decode_full(BYRON_PROT_VER, "Address", decode_address, addr.raw).root
+
+
+def is_bootstrap_addr_bytes(raw: bytes) -> bool:
+    """Whether address bytes are a Byron address (header nibble 8, ``AddrBootstrap``, A:589-594)."""
+    return raw[0] >> 4 == 8
+
+
+def payment_credential_of_bytes(raw: bytes) -> Credential | None:
+    """The payment credential of a Shelley address's bytes; ``None`` for a Byron address.
+
+    The header's bit 4 marks a script (``ScriptHashObj``) and the 28 bytes after the
+    header are the hash (``Addr _ pay _``, ``putAddr``, A:278-299). The UTxO's addresses
+    were accepted when they were created, so this reads the header and nothing else:
+    ``addrTxOutL`` of a ``CompactAddr`` is ``decompactAddr`` (A:431-440), which does not
+    re-judge them.
+    """
+    if is_bootstrap_addr_bytes(raw):
+        return None
+    h = raw[1:29]
+    return script_hash_obj(h) if raw[0] & 0x10 else key_hash_obj(h)
+
+
 def _put_word7s(n: int) -> bytes:
     """``putVariableLengthWord64`` (A:372-373): 7-bit groups, high group first."""
     groups = [n & 0x7F]

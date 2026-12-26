@@ -3662,9 +3662,10 @@ oracle op evaluates a timelock or computes scripts needed; a transaction-level c
 goes through `apply_tx` (`ScriptWitnessNotValidatingUTXOW`,
 `MissingScriptWitnessesUTXOW`).
 
-The spending, withdrawing, minting and voting parts of `getConwayScriptsNeeded` wait on
-the credential and address types of #265 (their indices follow the `Ord` of `TxIn`,
-`AccountAddress` and `Voter`) and on `MultiAsset` (m7.1.8).
+m7.4.8 adds the spending, withdrawing, minting and voting parts of
+`getConwayScriptsNeeded` (Conway/UTxO.hs:62-105, Alonzo/UTxO.hs:364-411) over the wave I
+types: each index follows the `Ord` of `TxIn`, `AccountAddress`, policy id and `Voter`
+over the whole set, so a key-locked input still takes its index.
 
 ### Conway UTXO (m7.4.6, partial)
 
@@ -3702,6 +3703,60 @@ m7.4.11's deposits and refunds); output minimums, sizes and boot-address attribu
 address and withdrawal networks (m7.1.8, #265); `OutsideForecast` (the epoch info,
 m7.3.0b); the script and multi-asset parts of `validateTotalCollateral` (#265, m7.1.8);
 the rule itself, `conwayUtxoTransition` with UTXOS (m7.1.11 for `StAnnTx`, m7.4.9a).
+
+### Conway UTXOW (m7.4.8)
+
+`vibe.cardano.ledger.eras.conway.rules.utxow` is the UTXOW rule: `class UTXOW(STS)`,
+whose one transition is `babbageUtxowTransition`
+(vendor/cardano-ledger/eras/babbage/impl/src/Cardano/Ledger/Babbage/Rules/Utxow.hs:343-406),
+and `ConwayUtxowPredFailure` (Conway/Rules/Utxow.hs:63-117): 19 classes in constructor
+order, each with its CBOR tag (`TAG`, 0-18) and Haskell's `EncCBOR` (Utxow.hs:230-256).
+The checks it composes live in the era that defines them, as in Haskell:
+
+| Module | Haskell | What |
+|---|---|---|
+| `eras.shelley.rules.utxow` | Shelley/Rules/Utxow.hs:377-454 | failed native scripts, missing scripts, `validateVerifiedWits` (vkey and bootstrap signatures), `validateNeededWitnesses`, `validateMetadata` |
+| `eras.alonzo.rules.utxow` | Alonzo/Rules/Utxow.hs:222-298 | `missingRequiredDatums`, `hasExactSetOfRedeemers`, `checkScriptIntegrityHash` |
+| `eras.babbage.rules.utxow` | Babbage/Rules/Utxow.hs:208-406 | `babbageMissingScripts`, `validateFailedBabbageScripts`, well-formed scripts, the transition |
+| `eras.alonzo.tx_wits` | WitVKey.hs:71-80, Bootstrap.hs:115-116 | the witness set's fields with Haskell's `Set` order |
+| `eras.alonzo.tx_aux_data` | Alonzo/TxAuxData.hs:362-515 | `validateAlonzoTxAuxData` |
+| `eras.babbage.utxo` | Babbage/UTxO.hs:74-166 | scripts provided (reference scripts first), supplemental datums |
+| `eras.conway.utxo` | Conway/UTxO.hs:62-194 | scripts needed, witnesses needed (inputs, collateral, certificates, pool owners, withdrawals, required signers, voters) |
+| `core.rules.validation_mode` | ValidationMode.hs:71-104 | `runTest`, `runTestOnSignal` under the `static` label |
+
+```mermaid
+flowchart TB
+    A[failed native scripts] --> B["missing / extraneous scripts<br/>(reference scripts count)"] --> C[required datums]
+    C --> D[exact set of redeemers] --> E["vkey and bootstrap signatures<br/>(static)"]
+    E --> F[needed witnesses] --> G["metadata<br/>(static)"] --> H["well-formed scripts<br/>(static)"]
+    H --> I["script integrity hash<br/>(PV 11 informative)"] --> J["UTXO sub-rule<br/>(m7.4.9a)"]
+```
+
+Every check runs and its failures accumulate (`validateTrans`); the three marked static
+run under `lblStatic`, so a validation policy that skips static checks (the mempool's
+re-application) skips them. Each failure is lifted with `shelleyTo`/`alonzoTo`/
+`babbageToConwayUtxowPredFailure` (Utxow.hs:289-327); the MIR failure has no Conway
+constructor and raises, as Haskell's `error "Impossible"` does. The UTXO sub-rule is
+found when called: m7.4.9a builds it, so on this branch the rule raises
+`NotImplementedError` unless a test supplies one (`UTXOW.sub_rule`). Nothing on the live
+path calls the rule yet; the live mempool still fails closed until M7.8.9.
+
+Evidence (`packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxow.py`): every
+transaction of the frozen apply_tx corpus that the 11.2.4 ledger judged (413 of 500,
+the UTxO threaded from the mempool start through the accepted ones) yields exactly the
+frozen `ConwayUtxowFailure` items, other than the UTXO sub-rule's, in order and byte for
+byte: the 70 rejections of `bad_signature`, `missing_witness` and `wrong_signer`, and
+none for the rest. The frozen mutation corpus agrees the same way for every mutant the
+ledger judged (`InvalidWitnessesUTXOW` of an altered body, `MissingVKeyWitnessesUTXOW`
+of an added pool registration, `MissingTxBodyMetadataHash`, `PPViewHashesDontMatch`,
+`ExtraRedeemers` of an out-of-range redeemer). The other constructors are checked
+against hand-built encodings, and the helpers against the cases of the Shelley, Alonzo,
+Babbage and Conway Imp `UtxowSpec`s.
+
+Held off, with owners: the CBOR of `MissingRedeemers` for a certifying purpose (the
+`ConwayTxCert` encoder, m7.1.9); the UTXO rule and the `UtxoEnv`/`AlonzoStAnnTx` types
+(m7.4.9a; UTXOW reads their fields by Haskell's names); the Plutus scripts with context
+for phase 2 (m7.4.9b); a ledger-level differential sink (m7.4.21).
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

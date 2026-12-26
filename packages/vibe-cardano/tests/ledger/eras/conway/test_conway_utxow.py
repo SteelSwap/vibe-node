@@ -1,0 +1,834 @@
+"""M7.4.8: Conway's UTXOW rule decides the witness checks as Haskell does, and encodes them alike.
+
+Evidence:
+
+* the frozen apply_tx corpus (500 devnet transactions judged by cardano-node 11.2.4,
+  ``tests/conformance/vectors/ledger/apply_tx.jsonl``): each transaction the ledger judged
+  (``applyTx``) is run through :class:`UTXOW` against the UTxO the mempool held before it
+  (the start snapshot, then every accepted transaction's inputs removed and outputs
+  added). The UTXOW failures vibe returns, other than the UTXO sub-rule's, are the
+  ``ConwayUtxowFailure`` items of the frozen ``err_cbor`` in order and byte for byte
+  (``bad_signature``, ``missing_witness``, ``wrong_signer``), and none for the others;
+* the frozen mutation corpus (``tests/conformance/differential/tx/vectors/
+  mutations.jsonl.gz``, judged by the 11.2.4 ledger oracle): the same comparison for every
+  mutant the ledger judged, against the state before its base transaction
+  (``InvalidWitnessesUTXOW`` of a changed body, ``MissingVKeyWitnessesUTXOW`` of an added
+  pool registration, ``MissingTxBodyMetadataHash``, ``PPViewHashesDontMatch`` and
+  ``ExtraRedeemers`` of an out-of-range redeemer);
+* hand-checked encodings of every constructor from the ``Sum``/``ToGroup``/``To`` coders
+  (cardano-ledger 8af7a3a9 Conway/Rules/Utxow.hs:230-256), and the helpers' rules
+  transcribed from the Imp ``UtxowSpec`` of the Shelley, Alonzo, Babbage and Conway
+  testlibs.
+
+The UTXO sub-rule (m7.4.9a) is not on this branch: a stub that returns the state stands
+in for it, so the comparison leaves out the frozen ``UtxoFailure`` items.
+"""
+
+from __future__ import annotations
+
+import ast
+import dataclasses
+import gzip
+import hashlib
+import json
+import zlib
+from collections.abc import Iterator
+from functools import cache
+from typing import Any
+
+import pytest
+from nacl.signing import SigningKey
+
+from vibe.cardano.binary.decoding import Decoder, Version, decode_full_decoder
+from vibe.cardano.binary.encoder import Encoder, serialize
+from vibe.cardano.core_types import BootstrapWitness, TxId, TxIn, WitVKey
+from vibe.cardano.ledger.core.address import (
+    AccountAddress,
+    AccountId,
+    BootstrapAddress,
+    bootstrap_key_hash,
+)
+from vibe.cardano.ledger.core.base_types import Mismatch, Network, ProtVer
+from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
+from vibe.cardano.ledger.core.keys import bootstrap_wit_key_hash, hash_key
+from vibe.cardano.ledger.core.plutus.language import Language, Plutus, PlutusBinary
+from vibe.cardano.ledger.core.rules.validation_mode import LBL_STATIC
+from vibe.cardano.ledger.core.state.utxo import UTxO
+from vibe.cardano.ledger.core.tx_out import DatumHash, InlineDatum, mk_tx_out, tx_out_from_wire
+from vibe.cardano.ledger.eras.allegra.scripts import (
+    ValidityInterval,
+    mk_require_signature,
+    mk_time_start,
+)
+from vibe.cardano.ledger.eras.alonzo.rules import utxow as A
+from vibe.cardano.ledger.eras.alonzo.script_integrity import mk_script_integrity
+from vibe.cardano.ledger.eras.alonzo.scripts import (
+    PlutusScript,
+    TimelockScript,
+    hash_script,
+    mk_plutus_script,
+)
+from vibe.cardano.ledger.eras.alonzo.tx_aux_data import (
+    alonzo_tx_aux_data_plutus_scripts,
+    validate_alonzo_tx_aux_data,
+)
+from vibe.cardano.ledger.eras.alonzo.tx_wits import alonzo_tx_wits_fields
+from vibe.cardano.ledger.eras.babbage.rules import utxow as B
+from vibe.cardano.ledger.eras.babbage.utxo import (
+    get_babbage_scripts_provided,
+    get_babbage_supplemental_data_hashes,
+)
+from vibe.cardano.ledger.eras.conway.governance.procedures import (
+    DRepVoter,
+    StakePoolVoter,
+    VotingProcedures,
+)
+from vibe.cardano.ledger.eras.conway.rules import utxo as U
+from vibe.cardano.ledger.eras.conway.rules import utxow as W
+from vibe.cardano.ledger.eras.conway.scripts import (
+    AsIxItem,
+    ConwayPurposeAsIxItem,
+    ConwayPurposeTag,
+)
+from vibe.cardano.ledger.eras.conway.tx import decode_conway_tx
+from vibe.cardano.ledger.eras.conway.tx_body import ConwayTxBodyRaw
+from vibe.cardano.ledger.eras.conway.tx_cert import (
+    ConwayRegCert,
+    ConwayUnRegCert,
+    RegPool,
+    RetirePool,
+)
+from vibe.cardano.ledger.eras.conway.utxo import (
+    get_conway_wits_vkey_needed,
+    spending_scripts_needed,
+    withdrawing_scripts_needed,
+)
+from vibe.cardano.ledger.eras.shelley.ledger_state import decode_new_epoch_state
+from vibe.cardano.ledger.eras.shelley.rules import utxow as S
+from vibe.cardano.ledger.small_steps import (
+    GLOBAL_ASSERTION_POLICY,
+    STS,
+    TRC,
+    VALIDATE_ALL,
+    ApplySTSOpts,
+    EventPolicy,
+    ValidateSuchThat,
+    apply_sts_opts,
+)
+
+from ._apply_tx_rows import (
+    CONWAY,
+    META,
+    REPO,
+    ROWS,
+    decode,
+    ledger_failures,
+    raw,
+    snapshot_pparams,
+)
+
+PP = snapshot_pparams()
+SLOT = META["mempool_start"]["slot"]
+MUTATIONS = (
+    REPO / "tests" / "conformance" / "differential" / "tx" / "vectors" / "mutations.jsonl.gz"
+)
+OPTS = ApplySTSOpts(GLOBAL_ASSERTION_POLICY, VALIDATE_ALL, EventPolicy.EVENT_POLICY_DISCARD)
+#: ``CONWAY_MEMPOOL_FAILURE``: ``ConwayMempoolFailure``'s tag in ``ConwayLedgerPredFailure``;
+#: the MEMPOOL rule refused the transaction before LEDGER ran UTXOW.
+_MEMPOOL_FAILURE = 7
+
+
+@dataclasses.dataclass(frozen=True)
+class Env:
+    """``Shelley.UtxoEnv``'s fields as UTXOW reads them (m7.4.9a owns the class)."""
+
+    ue_slot: int
+    ue_pparams: Any
+    ue_cert_state: Any
+
+
+@dataclasses.dataclass(frozen=True)
+class StAnnTx:
+    """The ``AlonzoStAnnTx`` fields UTXOW reads (m7.4.9a owns the class)."""
+
+    tx: Any
+    scripts_needed: Any
+    scripts_provided: Any
+    plutus_languages_used: Any
+    plutus_runnable_cache: Any = None
+
+
+class StubUTXO(STS):
+    """Stands in for ``EraRule "UTXO"`` (m7.4.9a): the state, no failures."""
+
+    name = "UTXO"
+
+    @classmethod
+    def transition_rules(cls) -> Any:
+        return (lambda r: r.judgment_context().state,)
+
+
+@pytest.fixture(autouse=True)
+def _stub_utxo(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setattr(W.UTXOW, "sub_rule", StubUTXO)
+    yield
+
+
+@cache
+def _start() -> tuple[Any, Any]:
+    nes = decode_new_epoch_state(bytes.fromhex(META["mempool_start"]["nes_cbor"]))
+    ls = nes.nes_es.es_l_state
+    return ls.ls_utxo_state, ls.ls_cert_state
+
+
+def _decode_tx(cbor: bytes) -> Any:
+    return decode_full_decoder(CONWAY, "Tx", decode_conway_tx, cbor)
+
+
+def _run_utxow(
+    utxo: dict[TxIn, Any], cbor: bytes, opts: ApplySTSOpts = OPTS
+) -> tuple[Any, list[Any]]:
+    """UTXOW on ``cbor`` against ``utxo``: the decoded transaction and the failures."""
+    us, cert_state = _start()
+    tx = _decode_tx(cbor)
+    u = UTxO(utxo)
+    needed, provided, langs = W.st_ann_tx_fields(u, tx)
+    ctx = TRC(
+        Env(SLOT, PP, cert_state),
+        dataclasses.replace(us, utxos_utxo=u),
+        StAnnTx(tx, needed, provided, langs),
+    )
+    _, failures = apply_sts_opts(W.UTXOW, opts, ctx)
+    return tx, failures
+
+
+def _utxow_items(err_cbor_hex: str) -> tuple[list[bytes], set[int]]:
+    """The frozen ``ConwayUtxowFailure`` items that are not ``UtxoFailure``, and the tags of
+    the other ``ConwayLedgerPredFailure`` items.
+    """
+    items: list[bytes] = []
+    other: set[int] = set()
+    for item in ledger_failures(err_cbor_hex):
+
+        def peel(d: Decoder) -> tuple[int, bytes | None]:
+            d.decode_list_len_of(2)
+            tag = d.decode_word()
+            if tag != 1:
+                d.skip_term()  # type: ignore[attr-defined]
+                return tag, None
+            return tag, raw(d)
+
+        tag, utxow = decode(item, peel)
+        if utxow is None:
+            other.add(tag)
+        elif utxow[1] != 0:  # [0, utxo]: the UTXO sub-rule's (m7.4.9a)
+            items.append(utxow)
+    return items, other
+
+
+def _encoded(failures: list[Any]) -> list[bytes]:
+    return [serialize(CONWAY, f) for f in failures if not isinstance(f, W.UtxoFailure)]
+
+
+@cache
+def _corpus() -> tuple[
+    dict[int, dict[TxIn, Any]], list[tuple[str, int, list[bytes], list[bytes]]]
+]:
+    """Thread the corpus: the UTxO before each row, and ``(kind, n, vibe, haskell)`` per judged row."""
+    us, _ = _start()
+    utxo = dict(us.utxos_utxo.un_utxo)
+    pre: dict[int, dict[TxIn, Any]] = {}
+    judged = []
+    for r in ROWS:
+        n = int(r["n"])
+        pre[n] = dict(utxo)
+        if not r["accepted"] and r["stage"] != "applyTx":
+            continue  # refused by the decoder or by txMeasure: UTXOW never ran
+        tx, failures = _run_utxow(utxo, bytes.fromhex(r["cbor"]))
+        if r["accepted"]:
+            expected: list[bytes] = []
+        else:
+            expected, other = _utxow_items(r["err_cbor"])
+            if _MEMPOOL_FAILURE in other:
+                continue
+        judged.append((r["kind"], n, _encoded(failures), expected))
+        if r["accepted"]:
+            body = tx.body.raw
+            for txin in body.spend_inputs:
+                utxo.pop(txin, None)
+            tid = bytes(tx.tx_id())
+            for ix, out in enumerate(body.outputs):
+                utxo[TxIn(TxId(tid), ix)] = tx_out_from_wire(out.value)  # type: ignore[arg-type]
+    return pre, judged
+
+
+def _haskell(r: dict[str, Any]) -> dict[str, Any]:
+    h = r["haskell"]
+    return h if isinstance(h, dict) else ast.literal_eval(h)
+
+
+@cache
+def _mutations() -> list[dict[str, Any]]:
+    with gzip.open(MUTATIONS, "rt") as f:
+        return [json.loads(x) for x in f if x.strip()]
+
+
+def _corpus_kinds() -> list[str]:
+    return sorted({r["kind"] for r in ROWS if r["accepted"] or r["stage"] == "applyTx"})
+
+
+def _mutation_kinds() -> list[str]:
+    return sorted({r["kind"] for r in _mutations() if _haskell(r)["stage"] != "undecodable"})
+
+
+# ---------------------------------------------------------------------------
+# The frozen corpora
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", _corpus_kinds())
+def test_corpus_utxow_failures_equal_haskell(kind: str) -> None:
+    _, judged = _corpus()
+    rows = [j for j in judged if j[0] == kind]
+    for _, n, got, want in rows:
+        assert [g.hex() for g in got] == [w.hex() for w in want], n
+    if kind in ("bad_signature", "missing_witness", "wrong_signer"):
+        assert rows and all(want for *_, want in rows)
+
+
+def test_corpus_counts() -> None:
+    _, judged = _corpus()
+    assert len(judged) == 413
+    assert sum(1 for *_, want in judged if want) == 70
+
+
+@pytest.mark.parametrize("kind", _mutation_kinds())
+def test_mutation_utxow_failures_equal_haskell(kind: str) -> None:
+    pre, _ = _corpus()
+    compared = 0
+    for r in _mutations():
+        h = _haskell(r)
+        if r["kind"] != kind or h["mempool_stage"] not in (None, "applyTx"):
+            continue  # txMeasurePhase1 (oversize_over_limit) refuses before the ledger
+        want: list[bytes] = []
+        if h["err_cbor"]:
+            want, other = _utxow_items(h["err_cbor"])
+            if _MEMPOOL_FAILURE in other:
+                continue
+        _, failures = _run_utxow(pre[int(r["base_n"])], bytes.fromhex(r["cbor"]))
+        assert [g.hex() for g in _encoded(failures)] == [w.hex() for w in want], r["n"]
+        compared += 1
+    if kind not in ("missing_input", "oversize_over_limit"):
+        assert compared == 12
+
+
+def test_static_checks_are_skipped_when_static_labels_are() -> None:
+    """``runTestOnSignal``: ``ValidateSuchThat (notElem lblStatic)`` skips the signature check."""
+    pre, _ = _corpus()
+    row = next(r for r in ROWS if r["kind"] == "bad_signature")
+    opts = ApplySTSOpts(
+        GLOBAL_ASSERTION_POLICY,
+        ValidateSuchThat(lambda labels: LBL_STATIC not in labels),
+        EventPolicy.EVENT_POLICY_DISCARD,
+    )
+    _, all_checks = _run_utxow(pre[int(row["n"])], bytes.fromhex(row["cbor"]))
+    _, no_static = _run_utxow(pre[int(row["n"])], bytes.fromhex(row["cbor"]), opts)
+    assert [type(f) for f in all_checks] == [W.InvalidWitnessesUTXOW]
+    assert list(no_static) == []
+
+
+# ---------------------------------------------------------------------------
+# CBOR (Utxow.hs:230-256)
+# ---------------------------------------------------------------------------
+
+H28 = b"\x1c" * 28
+H32 = b"\x20" * 32
+SET1_28 = "d9010281581c" + H28.hex()
+SET1_32 = "d90102815820" + H32.hex()
+TXIN = TxIn(TxId(b"\xaa" * 32), 1)  # type: ignore[arg-type]
+TXIN_HEX = "825820" + "aa" * 32 + "01"
+NO = Mismatch(H32, b"\x21" * 32)
+
+
+@pytest.mark.parametrize(
+    ("failure", "hex_"),
+    [
+        (W.UtxoFailure(U.BadInputsUTxO(frozenset({TXIN}))), "82008201d9010281" + TXIN_HEX),
+        (W.InvalidWitnessesUTXOW((b"\x01" * 32,)), "820181" + "5820" + "01" * 32),
+        (W.MissingVKeyWitnessesUTXOW(frozenset({H28})), "8202" + SET1_28),
+        (W.MissingScriptWitnessesUTXOW(frozenset({H28})), "8203" + SET1_28),
+        (W.ScriptWitnessNotValidatingUTXOW(frozenset({H28})), "8204" + SET1_28),
+        (W.MissingTxBodyMetadataHash(H32), "82055820" + H32.hex()),
+        (W.MissingTxMetadata(H32), "82065820" + H32.hex()),
+        (W.ConflictingMetadataHash(NO), "8307" + "5820" + H32.hex() + "5820" + "21" * 32),
+        (W.InvalidMetadata(), "8108"),
+        (W.ExtraneousScriptWitnessesUTXOW(frozenset({H28})), "8209" + SET1_28),
+        (
+            W.MissingRedeemers((((0, TXIN), H28),)),
+            "820a81" + "82" + "8200" + TXIN_HEX + "581c" + H28.hex(),
+        ),
+        (
+            W.MissingRedeemers((((1, H28), H28),)),
+            "820a81" + "82" + "8201581c" + H28.hex() + "581c" + H28.hex(),
+        ),
+        (W.MissingRequiredDatums(frozenset({H32}), frozenset()), "830b" + SET1_32 + "d9010280"),
+        (
+            W.NotAllowedSupplementalDatums(frozenset({H32}), frozenset()),
+            "830c" + SET1_32 + "d9010280",
+        ),
+        (W.PPViewHashesDontMatch(Mismatch(None, H32)), "830d80815820" + H32.hex()),
+        (W.PPViewHashesDontMatch(Mismatch(H32, None)), "830d81582020" + "20" * 31 + "80"),
+        (W.UnspendableUTxONoDatumHash(frozenset({TXIN})), "820ed9010281" + TXIN_HEX),
+        (W.ExtraRedeemers(((0, 5), (2, 300))), "820f82820005820219012c"),
+        (W.MalformedScriptWitnesses(frozenset({H28})), "8210" + SET1_28),
+        (W.MalformedReferenceScripts(frozenset({H28})), "8211" + SET1_28),
+        (
+            W.ScriptIntegrityHashMismatch(Mismatch(H32, None), b"\xab"),
+            "8312" + "82" + "815820" + H32.hex() + "80" + "8141ab",
+        ),
+    ],
+)
+def test_encoding(failure: Any, hex_: str) -> None:
+    assert serialize(CONWAY, failure).hex() == hex_
+
+
+def test_constructor_tags_are_in_haskell_order() -> None:
+    assert [c.TAG for c in W._CONWAY_FAILURES] == list(range(19))
+
+
+def test_missing_redeemers_of_a_certificate_is_held_off() -> None:
+    with pytest.raises(NotImplementedError, match=r"m7\.1\.9"):
+        serialize(CONWAY, W.MissingRedeemers((((2, object()), H28),)))
+
+
+def test_injections() -> None:
+    """``shelleyTo``/``alonzoTo``/``babbageToConwayUtxowPredFailure`` keep the fields."""
+    assert W.inject_failure(S.InvalidMetadata()) == W.InvalidMetadata()
+    assert W.inject_failure(S.MissingTxMetadata(H32)) == W.MissingTxMetadata(H32)
+    assert W.inject_failure(A.ExtraRedeemers(((0, 1),))) == W.ExtraRedeemers(((0, 1),))
+    wrapped = A.ShelleyInAlonzoUtxowPredFailure(S.InvalidMetadata())
+    assert W.inject_failure(B.AlonzoInBabbageUtxowPredFailure(wrapped)) == W.InvalidMetadata()
+    assert W.inject_failure(
+        B.MalformedScriptWitnesses(frozenset({H28}))
+    ) == W.MalformedScriptWitnesses(frozenset({H28}))
+    with pytest.raises(AssertionError, match="MIR has been removed"):
+        W.inject_failure(S.MIRInsufficientGenesisSigsUTXOW(frozenset()))
+
+
+def test_utxo_sub_rule_is_m7_4_9a(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(W.UTXOW, "sub_rule", None)
+    if getattr(U, "UTXO", None) is None:
+        with pytest.raises(NotImplementedError, match=r"m7\.4\.9a"):
+            W.utxo_rule()
+
+
+# ---------------------------------------------------------------------------
+# Witnesses: Set semantics, signatures, bootstrap (Shelley UtxowSpec)
+# ---------------------------------------------------------------------------
+
+SK1 = SigningKey(b"\x01" * 32)
+SK2 = SigningKey(b"\x02" * 32)
+BODY_HASH = hashlib.blake2b(b"body", digest_size=32).digest()
+
+
+def _vkw(sk: SigningKey, msg: bytes = BODY_HASH) -> WitVKey:
+    return WitVKey.from_primitive([bytes(sk.verify_key), sk.sign(msg).signature])
+
+
+def _boot(sk: SigningKey, msg: bytes = BODY_HASH, attrs: bytes = b"\xa0") -> BootstrapWitness:
+    sig = sk.sign(msg).signature
+    return BootstrapWitness.from_primitive([bytes(sk.verify_key), sig, b"\x33" * 32, attrs])
+
+
+def _wits_bytes(vkeys: list[WitVKey] = (), boots: list[BootstrapWitness] = ()) -> bytes:  # type: ignore[assignment]
+    e = Encoder(CONWAY)
+    e.encode_map_len(int(bool(vkeys)) + int(bool(boots)))
+    if vkeys:
+        e.encode_word(0)
+        e.encode_list_len(len(vkeys))
+        for w in vkeys:
+            e.encode_list_len(2)
+            e.encode_bytes(w.vkey.payload)
+            e.encode_bytes(w.signature)
+    if boots:
+        e.encode_word(2)
+        e.encode_list_len(len(boots))
+        for b in boots:
+            e.encode_list_len(4)
+            e.encode_bytes(b.vkey.payload)
+            e.encode_bytes(b.signature)
+            e.encode_bytes(b.chain_code)
+            e.encode_bytes(b.attributes)
+    return e.result()
+
+
+def test_vkey_witnesses_are_a_set_ordered_by_key_hash_then_signature_hash() -> None:
+    """``Ord (WitVKey kr)``: key hash, then ``hashTxBodySignature`` (WitVKey.hs:71-80);
+    ``Set.fromList`` collapses an exact repeat.
+    """
+    a, b = _vkw(SK1), _vkw(SK1, b"other")
+    c = _vkw(SK2)
+    f = alonzo_tx_wits_fields(_wits_bytes([c, a, b, a]), CONWAY)
+    sig_hash = lambda w: hashlib.blake2b(w.signature, digest_size=32).digest()  # noqa: E731
+    want = sorted([a, b, c], key=lambda w: (hash_key(w.vkey.payload), sig_hash(w)))
+    assert [(w.vkey.payload, w.signature) for w in f.addr_tx_wits] == [
+        (w.vkey.payload, w.signature) for w in want
+    ]
+
+
+def test_bootstrap_witnesses_keep_one_per_byron_root() -> None:
+    """``Ord BootstrapWitness`` compares the key hash only (Bootstrap.hs:115-116): the last stays."""
+    good, bad = _boot(SK1), _boot(SK1, b"other")
+    f = alonzo_tx_wits_fields(_wits_bytes(boots=[good, bad]), CONWAY)
+    assert [b.signature for b in f.boot_addr_tx_wits] == [bad.signature]
+    assert S.validate_verified_wits(BODY_HASH, f) == [
+        S.InvalidWitnessesUTXOW((bytes(SK1.verify_key),))
+    ]
+
+
+def test_invalid_witnesses_lists_vkeys_then_bootstrap_keys() -> None:
+    """``validateVerifiedWits`` (Shelley/Rules/Utxow.hs:402-418); the Shelley Imp spec's
+    bootstrap ``InvalidWitnessesUTXOW`` (a witness over another body hash).
+    """
+    f = alonzo_tx_wits_fields(
+        _wits_bytes([_vkw(SK2, b"x"), _vkw(SK1)], [_boot(SK1, b"y")]), CONWAY
+    )
+    assert S.validate_verified_wits(BODY_HASH, f) == [
+        S.InvalidWitnessesUTXOW((bytes(SK2.verify_key), bytes(SK1.verify_key)))
+    ]
+    ok = alonzo_tx_wits_fields(_wits_bytes([_vkw(SK1)], [_boot(SK2)]), CONWAY)
+    assert S.validate_verified_wits(BODY_HASH, ok) == []
+
+
+def _byron_address(root: bytes) -> bytes:
+    """A Byron address ``[#6.24(bytes [root, {}, 0]), crc32]`` (Byron Common/Address.hs)."""
+    payload = bytes([0x83, 0x58, 0x1C]) + root + bytes([0xA0, 0x00])
+    e = Encoder(Version(1))
+    e.encode_list_len(2)
+    e.encode_tag(24)
+    e.encode_bytes(payload)
+    e.encode_word32(zlib.crc32(payload))
+    return e.result()
+
+
+def _body(**kw: Any) -> ConwayTxBodyRaw:
+    fields = {
+        "spend_inputs": frozenset(),
+        "collateral_inputs": frozenset(),
+        "reference_inputs": frozenset(),
+        "outputs": (),
+        "collateral_return": None,
+        "total_collateral": None,
+        "certs": (),
+        "withdrawals": {},
+        "fee": 0,
+        "invalid_before": None,
+        "invalid_hereafter": None,
+        "req_signer_hashes": frozenset(),
+        "mint": {},
+        "script_integrity_hash": None,
+        "aux_data_hash": None,
+        "network_id": None,
+        "voting_procedures": VotingProcedures({}),
+        "proposal_procedures": (),
+        "current_treasury_value": None,
+        "treasury_donation": 0,
+    }
+    fields.update(kw)
+    return ConwayTxBodyRaw(**fields)
+
+
+def _enterprise(cred_hash: bytes, script: bool = False) -> bytes:
+    return bytes([0x70 if script else 0x60]) + cred_hash
+
+
+def test_bootstrap_input_needs_its_byron_root_witness() -> None:
+    """``inputAuthors``: ``AddrBootstrap`` → ``bootstrapKeyHash`` (Shelley/UTxO.hs:217-226,
+    CRYPTO-8); the Shelley Imp spec's valid bootstrap witness satisfies it.
+    """
+    w = _boot(SK1)
+    root = bytes(bootstrap_wit_key_hash(w))
+    addr = _byron_address(root)
+    assert bootstrap_key_hash(BootstrapAddress(addr)) == root
+    utxo = UTxO({TXIN: mk_tx_out(addr, 2_000_000)})
+    needed = get_conway_wits_vkey_needed(utxo, _body(spend_inputs=frozenset({TXIN})))
+    assert needed == frozenset({root})
+    f = alonzo_tx_wits_fields(_wits_bytes(boots=[w]), CONWAY)
+    assert S.validate_needed_witnesses(W.key_hash_witnesses_tx_wits(f), needed) == []
+    assert S.validate_needed_witnesses(frozenset(), needed) == [
+        S.MissingVKeyWitnessesUTXOW(frozenset({root}))
+    ]
+
+
+def test_needed_witnesses_cover_certificates_owners_withdrawals_and_voters() -> None:
+    """``getConwayWitsVKeyNeeded`` (Conway/UTxO.hs:172-194, CRYPTO-M3), and the Conway Imp
+    spec's "SPO vote but no witness" (``MissingVKeyWitnessesUTXOW {spoKh}``).
+    """
+    pay, coll, stake, owner, op, drep, spo, req = (bytes([i]) * 28 for i in range(1, 9))
+    txin_c = TxIn(TxId(b"\xcc" * 32), 0)  # type: ignore[arg-type]
+    utxo = UTxO(
+        {
+            TXIN: mk_tx_out(_enterprise(pay), 2_000_000),
+            txin_c: mk_tx_out(_enterprise(coll), 2_000_000),
+        }
+    )
+    spp = dataclasses.make_dataclass("P", ["spp_id", "spp_owners"])(op, frozenset({owner}))
+    body = _body(
+        spend_inputs=frozenset({TXIN}),
+        collateral_inputs=frozenset({txin_c}),
+        certs=(
+            ConwayRegCert(key_hash_obj(b"\x77" * 28), None),  # no deposit: no witness
+            ConwayUnRegCert(key_hash_obj(stake), None),
+            RegPool(spp),  # type: ignore[arg-type]
+        ),
+        withdrawals={AccountAddress(Network.TESTNET, AccountId(key_hash_obj(stake))): 0},
+        req_signer_hashes=frozenset({req}),
+        voting_procedures=VotingProcedures(
+            {DRepVoter(key_hash_obj(drep)): {}, StakePoolVoter(spo): {}}  # type: ignore[arg-type]
+        ),
+    )
+    assert get_conway_wits_vkey_needed(utxo, body) == frozenset(
+        {pay, coll, stake, owner, op, drep, spo, req}
+    )
+    spo_only = _body(voting_procedures=VotingProcedures({StakePoolVoter(spo): {}}))  # type: ignore[arg-type]
+    assert S.validate_needed_witnesses(
+        frozenset(), get_conway_wits_vkey_needed(utxo, spo_only)
+    ) == [S.MissingVKeyWitnessesUTXOW(frozenset({spo}))]
+    retire = _body(certs=(RetirePool(op, 3),))
+    assert get_conway_wits_vkey_needed(utxo, retire) == frozenset({op})
+
+
+# ---------------------------------------------------------------------------
+# Metadata (Shelley UtxowSpec) and auxiliary-data scripts
+# ---------------------------------------------------------------------------
+
+
+def test_validate_metadata() -> None:
+    """The four cases of ``validateMetadata`` (Shelley/Rules/Utxow.hs:438-454)."""
+    h1, h2 = b"\x01" * 32, b"\x02" * 32
+    assert S.validate_metadata(None, None, True) == []
+    assert S.validate_metadata(None, h1, True) == [S.MissingTxBodyMetadataHash(h1)]
+    assert S.validate_metadata(h1, None, True) == [S.MissingTxMetadata(h1)]
+    assert S.validate_metadata(h1, h1, True) == []
+    assert S.validate_metadata(h2, h1, False) == [
+        S.ConflictingMetadataHash(Mismatch(h2, h1)),
+        S.InvalidMetadata(),
+    ]
+
+
+def test_aux_data_plutus_scripts_must_deserialise() -> None:
+    """``validateAlonzoTxAuxData``: a native script is always valid, a Plutus one must decode."""
+    shelley = bytes.fromhex("a10101")  # {1: 1}: metadata only
+    assert alonzo_tx_aux_data_plutus_scripts(shelley, CONWAY) == []
+    assert validate_alonzo_tx_aux_data({}, 10, shelley, CONWAY)
+    alonzo = bytes.fromhex("d90103a1038141ff")  # 259 {3: [h'ff']}: a malformed PlutusV2 script
+    scripts = alonzo_tx_aux_data_plutus_scripts(alonzo, CONWAY)
+    assert [(s.language, s.binary.original_bytes) for s in scripts] == [
+        (Language.PlutusV2, b"\xff")
+    ]
+    assert not validate_alonzo_tx_aux_data({}, 10, alonzo, CONWAY)
+
+
+# ---------------------------------------------------------------------------
+# Scripts and datums (Alonzo and Babbage UtxowSpec)
+# ---------------------------------------------------------------------------
+
+V2 = mk_plutus_script("Conway", Plutus(Language.PlutusV2, PlutusBinary(b"\x01\x02\x03")))
+V3 = mk_plutus_script("Conway", Plutus(Language.PlutusV3, PlutusBinary(b"\x01\x02\x04")))
+SH2, SH3 = bytes(hash_script(V2)), bytes(hash_script(V3))
+DATUM_HASH = b"\xdd" * 32
+
+
+def _spend(txin: TxIn, sh: bytes) -> tuple[ConwayPurposeAsIxItem, bytes]:
+    return ConwayPurposeAsIxItem(ConwayPurposeTag.SPENDING, AsIxItem(0, txin)), sh
+
+
+def test_redeemers_must_be_exact() -> None:
+    """``hasExactSetOfRedeemers`` (Alonzo/Rules/Utxow.hs:251-274): the Alonzo Imp spec's
+    ``MissingRedeemers`` and "Extra Redeemer"; a native script needs none.
+    """
+    needed = [_spend(TXIN, SH2)]
+    provided = {SH2: V2}
+    assert A.has_exact_set_of_redeemers([(0, 0)], provided, needed) == []
+    assert A.has_exact_set_of_redeemers([], provided, needed) == [
+        A.MissingRedeemers((((0, TXIN), SH2),))
+    ]
+    assert A.has_exact_set_of_redeemers([(0, 0), (1, 0)], provided, needed) == [
+        A.ExtraRedeemers(((1, 0),))
+    ]
+    native = TimelockScript(mk_require_signature(CONWAY, b"\x01" * 28))  # type: ignore[arg-type]
+    nh = bytes(hash_script(native))
+    assert A.has_exact_set_of_redeemers([], {nh: native}, [_spend(TXIN, nh)]) == []
+
+
+def test_required_datums() -> None:
+    """``missingRequiredDatums`` (Alonzo/Rules/Utxow.hs:222-246): the Alonzo Imp spec's
+    ``UnspendableUTxONoDatumHash``, ``MissingRequiredDatums`` and
+    ``NotAllowedSupplementalDatums``; CIP-0069 (no datum needed from PlutusV3); the
+    Babbage Imp spec's "Inline datum with redundant datum witness".
+    """
+    t1, t2, t3, t4 = (TxIn(TxId(bytes([i]) * 32), 0) for i in range(1, 5))  # type: ignore[arg-type]
+    utxo = UTxO(
+        {
+            t1: mk_tx_out(_enterprise(SH2, script=True), 2_000_000),  # V2, no datum
+            t2: mk_tx_out(_enterprise(SH3, script=True), 2_000_000),  # V3, no datum: fine
+            t3: mk_tx_out(_enterprise(SH2, script=True), 2_000_000, datum=DatumHash(DATUM_HASH)),
+            t4: mk_tx_out(_enterprise(SH2, script=True), 2_000_000, datum=InlineDatum(b"\x01")),
+        }
+    )
+    provided = {SH2: V2, SH3: V3}
+    extra = b"\xee" * 32
+    assert A.missing_required_datums(
+        provided, utxo, {t1, t2, t3, t4}, frozenset({extra}), frozenset()
+    ) == [
+        A.UnspendableUTxONoDatumHash(frozenset({t1})),
+        A.MissingRequiredDatums(frozenset({DATUM_HASH}), frozenset({extra})),
+        A.NotAllowedSupplementalDatums(frozenset({extra}), frozenset()),
+    ]
+    assert (
+        A.missing_required_datums(
+            provided, utxo, {t3}, frozenset({DATUM_HASH, extra}), frozenset({extra})
+        )
+        == []
+    )
+    assert A.missing_required_datums(provided, utxo, {t4}, frozenset({extra}), frozenset()) == [
+        A.NotAllowedSupplementalDatums(frozenset({extra}), frozenset())
+    ]
+
+
+def test_supplemental_datums_are_output_and_reference_datum_hashes() -> None:
+    """``getBabbageSupplementalDataHashes``: the Babbage Imp spec's "Reference input with data
+    hash"; an inline datum is no datum hash ("No such thing as a reference datum").
+    """
+    t1, t2 = (TxIn(TxId(bytes([i]) * 32), 0) for i in range(5, 7))  # type: ignore[arg-type]
+    base = bytes([0x00]) + b"\x0a" * 28 + b"\x0b" * 28  # a base address: the DataHash32 layout
+    utxo = UTxO(
+        {
+            t1: mk_tx_out(base, 2_000_000, datum=DatumHash(DATUM_HASH)),
+            t2: mk_tx_out(_enterprise(b"\x0a" * 28), 2_000_000, datum=InlineDatum(b"\x01")),
+        }
+    )
+    assert utxo.un_utxo[t1].tag == 3
+    assert get_babbage_supplemental_data_hashes(utxo, [], {t1, t2}) == frozenset({DATUM_HASH})
+
+
+def test_reference_scripts_are_provided_and_need_no_witness() -> None:
+    """``babbageMissingScripts`` (Babbage/Rules/Utxow.hs:208-223) and
+    ``getBabbageScriptsProvided``: the Babbage Imp spec's "Native reference scripts must not
+    be witnessed" and "Inline datum and ref script and redundant script witness".
+    """
+    from vibe.cardano.ledger.core.tx_out import PlutusScript as CompactPlutus
+
+    t1 = TxIn(TxId(b"\x07" * 32), 0)  # type: ignore[arg-type]
+    utxo = UTxO(
+        {
+            t1: mk_tx_out(
+                _enterprise(b"\x0a" * 28), 2_000_000, script=CompactPlutus(1, b"\x01\x02\x03")
+            )
+        }
+    )
+    provided = get_babbage_scripts_provided(utxo, frozenset(), frozenset({t1}), {})
+    assert set(provided) == {SH2}
+    refs = frozenset(provided)
+    assert B.babbage_missing_scripts(frozenset({SH2}), refs, frozenset()) == []
+    assert B.babbage_missing_scripts(frozenset({SH2}), refs, frozenset({SH2})) == [
+        S.ExtraneousScriptWitnessesUTXOW(frozenset({SH2}))
+    ]
+    assert B.babbage_missing_scripts(frozenset({SH3}), frozenset(), frozenset({SH2})) == [
+        S.ExtraneousScriptWitnessesUTXOW(frozenset({SH2})),
+        S.MissingScriptWitnessesUTXOW(frozenset({SH3})),
+    ]
+
+
+def test_failed_native_scripts_count_only_when_needed() -> None:
+    """``validateFailedBabbageScripts`` (Babbage/Rules/Utxow.hs:226-244), the Alonzo Imp spec's
+    "Phase 1 script failure": a needed native script that does not validate; an unneeded
+    one is not judged.
+    """
+    late = TimelockScript(mk_time_start(CONWAY, 100))  # type: ignore[arg-type]
+    lh = bytes(hash_script(late))
+    vi = ValidityInterval(None, None)
+    assert B.validate_failed_babbage_scripts({lh: late}, frozenset({lh}), [], vi) == [
+        S.ScriptWitnessNotValidatingUTXOW(frozenset({lh}))
+    ]
+    assert B.validate_failed_babbage_scripts({lh: late}, frozenset(), [], vi) == []
+    assert (
+        B.validate_failed_babbage_scripts(
+            {lh: late}, frozenset({lh}), [], ValidityInterval(100, None)
+        )
+        == []
+    )
+
+
+def test_malformed_scripts() -> None:
+    """``validateScriptsWellFormedTxOuts`` (Babbage/Rules/Utxow.hs:269-291): a witness script
+    that does not deserialise is ``MalformedScriptWitnesses``.
+    """
+    bad = mk_plutus_script("Conway", Plutus(Language.PlutusV2, PlutusBinary(b"\xff")))
+    bh = bytes(hash_script(bad))
+    assert B.validate_scripts_well_formed_tx_outs({}, 10, {bh: bad}, []) == [
+        B.MalformedScriptWitnesses(frozenset({bh}))
+    ]
+    native = TimelockScript(mk_require_signature(CONWAY, b"\x01" * 28))  # type: ignore[arg-type]
+    assert (
+        B.validate_scripts_well_formed_tx_outs({}, 10, {bytes(hash_script(native)): native}, [])
+        == []
+    )
+
+
+def test_scripts_needed_spending_and_withdrawing_indices() -> None:
+    """``getSpendingScriptsNeeded`` and ``getWithdrawingScriptsNeeded`` (Alonzo/UTxO.hs:370-394):
+    the index counts every input in ``Set`` order, a key-locked one too.
+    """
+    lo, hi = TxIn(TxId(b"\x01" * 32), 0), TxIn(TxId(b"\x02" * 32), 0)  # type: ignore[arg-type]
+    utxo = UTxO(
+        {
+            lo: mk_tx_out(_enterprise(b"\x0a" * 28), 1),
+            hi: mk_tx_out(_enterprise(SH2, script=True), 1),
+        }
+    )
+    needed = spending_scripts_needed(utxo, {hi, lo})
+    assert [(p.as_ix(), h) for p, h in needed] == [((0, 1), SH2)]
+    acct = AccountAddress(Network.TESTNET, AccountId(script_hash_obj(SH3)))
+    assert [(p.as_ix(), h) for p, h in withdrawing_scripts_needed({acct: 0})] == [((3, 0), SH3)]
+
+
+# ---------------------------------------------------------------------------
+# Script integrity (Conway and Alonzo UtxowSpec "PPViewHashesDontMatch")
+# ---------------------------------------------------------------------------
+
+#: ``{[0, 0]: [0, [0, 0]]}``: one spending redeemer, the map form.
+REDEEMERS = bytes.fromhex("a182000082008200 00".replace(" ", ""))
+
+
+def test_script_integrity_mismatch_before_and_from_pv11() -> None:
+    """``checkScriptIntegrityHash`` (Alonzo/Rules/Utxow.hs:278-298): the Conway Imp spec's
+    "Fails with PPViewHashesDontMatch before PV 11" and "...Informative after PV 11", and
+    the Alonzo spec's "Missing" (no hash in the body).
+    """
+    si = mk_script_integrity(
+        10, PP.cpp_cost_models, [Language.PlutusV2], REDEEMERS, None, era_version=CONWAY
+    )
+    assert si is not None
+    computed = hashlib.blake2b(si.original_bytes, digest_size=32).digest()
+    bad = b"\x99" * 32
+    assert A.check_script_integrity_hash(computed, si, 10) == []
+    assert A.check_script_integrity_hash(bad, si, 10) == [
+        A.PPViewHashesDontMatch(Mismatch(bad, computed))
+    ]
+    assert A.check_script_integrity_hash(None, si, 10) == [
+        A.PPViewHashesDontMatch(Mismatch(None, computed))
+    ]
+    assert A.check_script_integrity_hash(bad, si, 11) == [
+        A.ScriptIntegrityHashMismatch(Mismatch(bad, computed), si.original_bytes)
+    ]
+    assert A.check_script_integrity_hash(bad, None, 10) == [
+        A.PPViewHashesDontMatch(Mismatch(bad, None))
+    ]
+    assert ProtVer(10, 0) == PP.cpp_protocol_version
+
+
+def test_plutus_languages_used_are_the_needed_provided_plutus_scripts() -> None:
+    needed = [_spend(TXIN, SH2), _spend(TXIN, b"\x00" * 28)]
+    assert W.plutus_languages_used(needed, {SH2: V2, SH3: V3}) == frozenset({Language.PlutusV2})
+    assert isinstance(V2, PlutusScript)

@@ -1979,6 +1979,24 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Discovered during:** M7.4.6 Conway UTXO (VNODE-463)
 
+## 110. Conway UTXOW — bootstrap witnesses and metadata well-formedness
+
+**Spec reference:** formal-ledger-specs, `Ledger.Conway.Specification.Transaction` (src/Ledger/Conway/Specification/Transaction.lagda.md:220-225, `TxWitnesses` with `vkSigs`, `scripts`, `txdats`, `txrdmrs`) and `Ledger.Conway.Specification.Utxow` (src/Ledger/Conway/Specification/Utxow.lagda.md:229-275, `UTXOW-inductive`)
+
+**Era:** Conway (the checks are Shelley's, composed by Babbage's UTXOW)
+
+**Spec says:** the witnesses are verification-key signatures only: every `(vk, σ)` of `vkSigs` must sign the transaction id, and the needed key hashes must be a subset of the hashes of `dom vkSigs`. For auxiliary data, the only premise is `txADhash ≡ map hash txAD`.
+
+**Haskell does:** `validateVerifiedWits` (Shelley/Rules/Utxow.hs:402-418, cardano-ledger 8af7a3a9) also checks every bootstrap witness's signature, and `keyHashWitnessesTxWits` (cardano-ledger-core Core.hs:548-555) counts each bootstrap witness's `bootstrapWitKeyHash` (the Byron address root) as a witness, so an input at a Byron address is authorised by a bootstrap witness (`bootstrapKeyHash`, Shelley/UTxO.hs:217-226). The Shelley Imp `UtxowSpec` runs its two "Bootstrap Witness" cases with `disableInConformanceIt`, citing formal-ledger-specs issue 1280. `validateMetadata` (Shelley/Rules/Utxow.hs:438-454) distinguishes `MissingTxBodyMetadataHash`, `MissingTxMetadata` and `ConflictingMetadataHash`, and also fails with `InvalidMetadata` when the auxiliary data is not well formed (`validateTxAuxData`: metadatum sizes, and from Alonzo, Plutus scripts in the auxiliary data that do not deserialise, Alonzo/TxAuxData.hs:362-373).
+
+**Delta:** the spec has no bootstrap witnesses, so a Byron-address input cannot be authorised and a bad bootstrap signature is not judged; Haskell does both. The spec does not check auxiliary-data well-formedness.
+
+**Implications:** we follow Haskell: `validate_verified_wits` and `validate_metadata` in `vibe.cardano.ledger.eras.shelley.rules.utxow`, and `bootstrap_key_hash` in `vibe.cardano.ledger.core.address`. Tests: `test_bootstrap_input_needs_its_byron_root_witness`, `test_invalid_witnesses_lists_vkeys_then_bootstrap_keys` and `test_validate_metadata` in `packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxow.py`.
+
+**Our status:** matches Haskell in the library (M7.4.8); not on the live path.
+
+**Discovered during:** M7.4.8 Conway UTXOW
+
 ---
 
 ## Deliberate deviations (vibe-node vs Haskell)
