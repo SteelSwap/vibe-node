@@ -113,14 +113,22 @@ TEXT_ONLY = {
     "proposal parameter change protocol version key": "PParamsUpdate text",
 }
 
+#: Refused fork rows (pycardano PR #19's stage 7, M7.1.4d) whose verdict is Haskell's but
+#: whose offset is not: a bignum where a tag-30 rational is due. ``assertTag 30``
+#: (cardano-ledger-binary Plain.hs:180-189) peeks the token (``decodeTagMaybe``), which
+#: for a bignum is an integer, not a tag, and fails at its start ("Expected tag");
+#: m7.4.1's ``BoundedRatio.decode`` reads the tag and fails after it ("Expected tag 30").
+#: Text and offset only: held off in docs/development/milestones.md (wave O), not built.
+OFFSET_ONLY = {"s7 rational bignum as pool margin": "assertTag offset and text"}
+
 #: What the corpora hold (and the walk reached): transactions the fork decodes as
 #: Conway, and the certificates, voters, votes and proposals in them.
-FORK_COUNTS = {"txs": 400, "certs": 107, "voters": 18, "votes": 18, "proposals": 62}
+FORK_COUNTS = {"txs": 427, "certs": 111, "voters": 18, "votes": 18, "proposals": 70}
 APPLY_TX_COUNTS = {"txs": 493, "certs": 0, "voters": 0, "votes": 0, "proposals": 0}
 CHUNK_COUNTS = {"txs": 418, "certs": 0, "voters": 0, "votes": 0, "proposals": 0}
 GOLDEN_TX_COUNTS = {"txs": 1, "certs": 19, "voters": 3, "votes": 3, "proposals": 7}
 #: Refused fork rows whose Haskell failure lies inside field 4, 19 or 20.
-REFUSED_IN_FIELDS = 291
+REFUSED_IN_FIELDS = 452
 
 
 # --- Haskell's error texts, from vibe's typed errors --------------------------------
@@ -453,8 +461,9 @@ def _require(path: Path) -> Path:
 def _fork_rows() -> list[dict]:
     """The fork's rows decoded as Conway (protocol version 9 or more).
 
-    The rows at version 7 are Babbage transactions, whose certificates are the
-    Shelley ``TxCert`` in a plain list (pre-Conway certificates: M7.1.15, VNODE-687).
+    The rows below version 9 are Shelley to Babbage transactions, whose certificates
+    are the Shelley ``TxCert`` in a plain list: the fork's (pycardano PR #18, M7.1.4e),
+    run through M7.1.15's era decoders in ``test_pre_conway_tx.py``.
     """
     rows = json.loads(_require(FORK_VECTORS).read_text())["vectors"]
     return [v for v in rows if v.get("protocol_version", 10) >= 9]
@@ -574,7 +583,7 @@ def test_the_fork_vector_refusals_inside_these_fields_fail_where_haskell_fails()
             if s <= offset - 1 <= ends[f]:
                 ok, got = vibe_answer(body, s, f, version)
                 assert not ok, (v["name"], got)
-                assert got[0] == offset - 1, (v["name"], got, err)
+                assert (got[0] == offset - 1) != (v["name"] in OFFSET_ONLY), (v["name"], got, err)
                 checked += 1
     assert checked == REFUSED_IN_FIELDS, checked
 

@@ -1,0 +1,23 @@
+{
+  "oracle": {
+    "image": "vibe-node/ledger-oracle:11.2.4-e4",
+    "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+    "target": "cardano-node 11.2.4"
+  },
+  "per_era": {
+    "alonzo": {
+      "accepted": 4,
+      "gentx_accepted": 4,
+      "rows": 4
+    },
+    "babbage": {
+      "accepted": 5832,
+      "gentx_accepted": 5832,
+      "rows": 5832
+    }
+  },
+  "regenerate": "python -m vibe.tools.oracle.pre_conway_tx_vectors --group preview-history --immutable DIR",
+  "row": "tx_len and tx_blake2b of [body, wits, flag, aux / null]; haskell = op decode kind tx at eraProtVerLow and kind gentx, as the preview group",
+  "rows": 5836,
+  "source": "the Alonzo and Babbage rows of preview-history/oracle_sample.jsonl, rebuilt from the preview ImmutableDB the summary was taken from"
+}
