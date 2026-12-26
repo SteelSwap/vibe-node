@@ -4720,6 +4720,67 @@ Evidence:
 - `tests/conformance/differential/block/test_era_ledger_matches_haskell.py`: part B's
   per-block replay in both modes, the epoch-boundary blocks by name and db-analyser's
   stored snapshots.
+- `tests/conformance/differential/block/test_preview_replay.py` (acceptance (1) and (2)):
+  a snapshot-to-slot replay, frozen on the Haskell side by
+  `python -m vibe.tools.oracle.replay_vectors` with the pinned e5 oracle (per block: slot,
+  hash, block number, transaction count and, on the digested blocks, the `ExtLedgerState`
+  and UTxO digests; the meta holds the SHA-256 of every input file and the control, the
+  oracle's end state against db-analyser's own `--store-ledger` snapshot). vibe loads
+  snapshot A (it re-encodes to A's files), runs every block through
+  `ExtLedgerApplyBlock` in `tick_then_apply` and, separately from A, in
+  `tick_then_reapply`, compares each block's tip and digests with Haskell's, and at the end
+  compares its encoded `state` and `tables` files with db-analyser's snapshot B byte for
+  byte. Two instances:
+  - **devnet** (always on): the frozen m7.0.11a chain from its slot-0 snapshot to
+    db-analyser's 1812 snapshot, 108 blocks over epochs 0 to 3, the `ExtLedgerState`, UTxO
+    and whole `NewEpochState` digests after every block (`vectors/block/devnet-replay`).
+    Both modes agree on every block and at B. A test checks that this freeze and the
+    m7.0.11a one are the same Haskell states.
+  - **preview** (gated on `VIBE_PREVIEW_DB`, `VIBE_PREVIEW_SNAPSHOT_A`,
+    `VIBE_PREVIEW_SNAPSHOT_B`): db-analyser 11.2.4 `--in-mem` snapshots A = 89735034
+    (replayed from genesis) and B = 89771093 (`--analyse-from A --store-ledger B`, which
+    is `tickThenReapply`: `LedgerReapply` unless `--full-ledger-validation`,
+    app/DBAnalyser/Parsers.hs:193-200), 1,211 Conway blocks across the epoch 1038 to 1039
+    boundary at slot 89,769,600, 908 transactions in 621 blocks, 543 blocks with Plutus
+    scripts (`vectors/block/preview-replay`, digests only: the blocks' slots, hashes and
+    transaction counts, and the SHA-256 of every input file). That freeze is
+    `--inputs-only`, without the oracle: e5's `digests` op encodes the whole
+    2.8-million-entry UTxO, measured at about 20 s and 6 GB a call (2.8 GB resident after
+    `load_snapshot`), so it needs `--rts "-c -M5g"` and about 6 GB of container memory to
+    itself; on a shared Docker VM the kernel killed the oracle mid-replay. The
+    per-block Haskell digests and the Haskell control (the oracle's `tickThenApply` from A
+    against db-analyser's B) are therefore a held-off step; the end state is still
+    Haskell's, db-analyser's own snapshot B.
+
+Preview replay (acceptance (1) and (2)). From A, all 1,211 blocks are accepted in both
+`tick_then_apply` and `tick_then_reapply`, every block's tip is the ImmutableDB's, and at
+the end vibe's `state` and `tables` files are db-analyser's B files byte for byte
+(14,415,469 and 524,980,625 bytes) in both modes. So 1,211 blocks of `tick_then_reapply`
+(more than the card's 1,000) end in exactly the state `db-analyser --store-ledger` wrote,
+and `tick_then_apply`, which runs every Plutus script, ends there too. A scratch run that
+digested vibe's state after every block found the two modes equal at every block.
+
+The replay found one verdict-changing bug, fixed here: the first Plutus transaction with a
+validity interval crashed vibe (`AttributeError` in `slotToPOSIXTime`), because the
+ledger's `Globals.system_start` is the bare UTC `datetime` (Haskell's `systemStart ::
+SystemStart` unwrapped) and `system_start_posix_seconds` took only a `SystemStart`. LEDGERS
+and the mempool both pass the `Globals` value, so the mempool path would have crashed the same way.
+`system_start_posix_seconds` now takes either (ledger/core/plutus/tx_info.py, with a test in
+`test_tx_info_helpers.py`).
+
+Cost, measured on the devnet and on preview (one process, pure Python):
+
+| | devnet (108 blocks, 9 UTxO entries) | preview (1,211 blocks, 2.8 M UTxO entries) |
+|---|---|---|
+| load A (`state` + `tables`) | 0.2 s | 18 s, 2.9 GB |
+| apply a block (`ExtLedgerApplyBlock`, incl. the table diff) | 1.7 ms validate, 0.6 ms reapply | 86 ms mean (p99 0.25 s, max 0.64 s) in either mode |
+| `ExtLedgerState` digest | under 1 ms | 0.43 s |
+| UTxO digest (incremental `UtxoDigest`) | under 1 ms | 20 s to build, 0.51 s per digest |
+| whole replay with a digest after every block | 1.4 s, 125 MB peak | 21 min validate, 25 min reapply; 5.3 GB peak |
+
+The gated test digests only the blocks Haskell digested (none in an inputs-only freeze), so
+a preview run is mostly the load and the block applications: 178 s in `tick_then_apply`,
+132 s in `tick_then_reapply`, 4.3 GB peak.
 
 The glue is checked against Haskell's own ledger states, not against our expectations.
 The m7.0.11a block differential replays a real 11.2.4 devnet chain, forged by
@@ -4734,15 +4795,20 @@ snapshots, vibe's state and tables files equal Haskell's byte for byte. Every re
 matches down to the era error: a flipped KES signature, a duplicate, an orphan, an
 indefinite-length body, and a swapped body with real preview Plutus transactions. For the
 last two, Haskell's full list of failures matches in Haskell's order (for the swapped
-body, the eight LEDGERS failures followed by BBODY's hash and size checks). Not yet covered: blocks whose
-transactions change the UTxO, a hard-fork boundary, and a real preview replay, which
-waits for Plutus phase 2 (m7.4.9b) and for 11.2.4 preview snapshots.
+body, the eight LEDGERS failures followed by BBODY's hash and size checks). The preview
+replay above adds blocks whose transactions change the UTxO, Plutus scripts included, and
+an epoch boundary on a real network. Not yet covered: a hard-fork boundary.
 
-Held off: the preview Mithril A-to-B replay and the 1,000-block `tick_then_reapply`
-against `db-analyser --store-ledger` (no 11.2.4 preview ledger snapshot on this machine;
-preview Plutus blocks stop at m7.4.9b); the devnet run fed by the oracle block stream (a
-coordinator step on the devnet host); ledger events. Nothing on the live path calls the
-glue before checkpoint C2: wiring it into ChainSel and the LedgerDB is M7.6.9d / M7.7.12c.
+Held off: the preview e5 freeze (per-block Haskell digests and the Haskell control; it
+needs about 6 GB of container memory to itself, see above); Haskell digests after *every* preview block
+(the e5 `digests` op encodes the whole UTxO; an op that hashes only the `ExtLedgerState`
+would be a new op); a preview
+`NewEpochState` digest (the oracle client reads answers byte by byte, and a preview
+`nes_cbor` is over a gigabyte of hex); a mempool vector with a Plutus transaction that has
+a validity interval (the path the system-start fix also repairs); the devnet run fed by
+the oracle block stream (acceptance (3), a coordinator step on the devnet host); ledger
+events. Nothing on the live path calls the glue before checkpoint C2: wiring it into
+ChainSel and the LedgerDB is M7.6.9d / M7.7.12c.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

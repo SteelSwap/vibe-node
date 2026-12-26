@@ -83,7 +83,9 @@ __all__ = [
     "VibeLedgerSink",
     "VibeVerdict",
     "body_indefinite",
+    "UtxoDigest",
     "chain_scenario",
+    "chunks_between",
     "compare_digests",
     "compare_verdicts",
     "decode_hard_fork_block",
@@ -95,6 +97,7 @@ __all__ = [
     "ledger_digests",
     "load_cases",
     "read_immutable",
+    "tx_count",
     "vibe_err_path",
     "vibe_failure_spines",
 ]
@@ -136,7 +139,7 @@ class ChainBlock:
         return self.raw[self.header_offset + self.header_size :]
 
 
-def read_immutable(directory: Path) -> list[ChainBlock]:
+def read_immutable(directory: Path, chunks: Sequence[str] | None = None) -> list[ChainBlock]:
     """Every block of the ImmutableDB in ``directory``, in chain order.
 
     Each block's bytes run from its entry's ``blockOffset`` to the next
@@ -144,9 +147,18 @@ def read_immutable(directory: Path) -> list[ChainBlock]:
     Index/Secondary.hs:196-230). Raises ``ValueError`` if a block's CRC32 or
     header hash (Blake2b-256 of the header bytes) is not the one the index
     records, or an entry is an EBB (no era after Byron has one).
+
+    ``chunks`` names the chunks to read (their file stems, e.g. ``"20772"``,
+    see :func:`chunks_between`); every chunk when omitted. ``index`` counts
+    the blocks read, from 0.
     """
     blocks: list[ChainBlock] = []
-    for sec in sorted(directory.glob("*.secondary")):
+    secondaries = (
+        sorted(directory.glob("*.secondary"))
+        if chunks is None
+        else [directory / f"{c}.secondary" for c in sorted(chunks, key=int)]
+    )
+    for sec in secondaries:
         chunk_no = int(sec.stem)
         index = sec.read_bytes()
         chunk = (directory / f"{sec.stem}.chunk").read_bytes()
@@ -166,6 +178,56 @@ def read_immutable(directory: Path) -> list[ChainBlock]:
                 raise ValueError(f"{sec.stem}.chunk entry {j}: header hash mismatch")
             blocks.append(ChainBlock(len(blocks), chunk_no, slot, h_hash, h_off, h_size, raw))
     return blocks
+
+
+def chunks_between(directory: Path, after_slot: int, end_slot: int) -> list[str]:
+    """The chunks holding the blocks after ``after_slot`` up to the first at or after ``end_slot``.
+
+    Those are the blocks ``db-analyser --analyse-from after_slot --store-ledger
+    end_slot`` applies (``storeLedgerStateAt`` stops after the first block whose
+    slot is at least the target, Cardano/Tools/DBAnalyser/Analysis.hs:449-479).
+    Only each chunk's secondary index is read: its first and last entries'
+    slots (``blockOrEBB``, the entry's last field); empty chunks are skipped.
+    """
+    size = SECONDARY_ENTRY.size
+    out: list[str] = []
+    for sec in sorted(directory.glob("*.secondary"), key=lambda p: int(p.stem)):
+        n = sec.stat().st_size
+        if n < size:
+            continue
+        with sec.open("rb") as f:
+            f.seek(n - n % size - size)
+            last = SECONDARY_ENTRY.unpack(f.read(size))[5]
+        if last <= after_slot:
+            continue
+        out.append(sec.stem)
+        if last >= end_slot:
+            break
+    return out
+
+
+def tx_count(b: ChainBlock) -> int:
+    """The number of transactions in ``b``: the length of its body's first field.
+
+    A Shelley-based block is ``[header, tx_bodies, witnesses, auxiliary data,
+    invalid txs]`` (Shelley/BlockChain.hs, Alonzo/BlockBody); the body fields
+    follow the header in :attr:`ChainBlock.raw`.
+    """
+    body = b.body
+    head = body[0]
+    if head >> 5 != 4:
+        raise ValueError(f"block {b.index}: the transaction bodies are not an array")
+    info = head & 0x1F
+    if info < 24:
+        return info
+    if info in (24, 25, 26, 27):
+        width = 1 << (info - 24)
+        return int.from_bytes(body[1 : 1 + width], "big")
+    import io
+
+    import cbor2
+
+    return len(cbor2.CBORDecoder(io.BytesIO(body)).decode())
 
 
 # ---------------------------------------------------------------------------
@@ -331,7 +393,8 @@ class VibeVerdict:
     ``err_path`` is the error's constructor path in Haskell's names
     (:func:`vibe_err_path`); ``failures`` the constructor spine of every
     predicate failure of a ``BlockTransitionError``, in order
-    (:func:`vibe_failure_spines`); ``state`` the new state of an accepted block.
+    (:func:`vibe_failure_spines`); ``state`` the new state of an accepted block
+    and ``diff`` the UTxO table diff the block wrote (``LedgerSinkState`` sinks).
     """
 
     accepted: bool
@@ -339,6 +402,7 @@ class VibeVerdict:
     err_text: str | None = None
     state: Any = None
     failures: tuple[tuple[str, ...], ...] = ()
+    diff: Any = None
 
 
 _VIBE_NAMES: Mapping[str, str] = {
@@ -833,6 +897,80 @@ def _enc_utxo(entries: Sequence[tuple[Any, Any]], version: int) -> bytes:
     return e.result()
 
 
+class UtxoDigest:
+    """:func:`_enc_utxo`'s SHA-256 of a UTxO table, kept up to date block by block.
+
+    Encoding a whole preview-sized table after every block is too slow, so each
+    entry's encoding (``[txid, ix]`` then the ``TxOut``) is kept with its key in
+    ``TxIn`` order, and a block's diff (``Insert``/``Delete``, the
+    ``ExtLedgerApplyBlock`` diff) re-encodes only the entries it touches. The
+    digest hashes the map header, the entries in order and, above 23 entries,
+    the break: the bytes :func:`_enc_utxo` writes (CBOR concatenates).
+    """
+
+    def __init__(self, utxo: Mapping[Any, Any], version: int) -> None:
+        self._version = version
+        self._enc: dict[tuple[bytes, int], bytes] = {}
+        for k, v in utxo.items():
+            self._enc[self._key(k)] = self._entry(k, v)
+        self._order = sorted(self._enc)
+
+    @staticmethod
+    def _key(k: Any) -> tuple[bytes, int]:
+        from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
+
+        return (tx_in_id_bytes(k), int(k.index))
+
+    def _entry(self, k: Any, v: Any) -> bytes:
+        from vibe.cardano.binary.decoding import Version
+        from vibe.cardano.binary.encoder import Encoder
+        from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
+        from vibe.cardano.ledger.core.tx_out import enc_babbage_tx_out
+
+        e = Encoder(Version(self._version))
+        e.encode_list_len(2)
+        e.encode_bytes(tx_in_id_bytes(k))
+        e.encode_word16(k.index)
+        enc_babbage_tx_out(e, v)
+        return e.result()
+
+    def apply(self, diff: Mapping[Any, Any]) -> None:
+        """Apply a table diff: ``Insert`` sets the entry, ``Delete`` removes it if present."""
+        import bisect
+
+        from vibe.cardano.storage.ledger_db.diff import Insert
+
+        for k, delta in diff.items():
+            key = self._key(k)
+            if isinstance(delta, Insert):
+                if key not in self._enc:
+                    bisect.insort(self._order, key)
+                self._enc[key] = self._entry(k, delta.value)
+            elif self._enc.pop(key, None) is not None:
+                del self._order[bisect.bisect_left(self._order, key)]
+
+    def __len__(self) -> int:
+        return len(self._order)
+
+    def hexdigest(self) -> str:
+        """SHA-256 of ``_enc_utxo`` of the table, hex."""
+        from vibe.cardano.binary.decoding import Version
+        from vibe.cardano.binary.encoder import Encoder
+
+        n = len(self._order)
+        e = Encoder(Version(self._version))
+        if n <= 23:
+            e.encode_map_len(n)
+        else:
+            e.encode_map_len_indef()
+        h = hashlib.sha256(e.result())
+        enc = self._enc
+        h.update(b"".join([enc[k] for k in self._order]))
+        if n > 23:
+            h.update(b"\xff")
+        return h.hexdigest()
+
+
 def _sha(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
@@ -987,4 +1125,4 @@ class LibraryExtLedgerSink:
             new, d = f(ComputeLedgerEvents.OmitLedgerEvents, blk, state.ext, values)
         except ExtValidationError as e:
             return VibeVerdict(False, vibe_err_path(e), str(e), failures=vibe_failure_spines(e))
-        return VibeVerdict(True, state=LedgerSinkState(new, apply_diff(state.utxo, d)))
+        return VibeVerdict(True, state=LedgerSinkState(new, apply_diff(state.utxo, d)), diff=d)

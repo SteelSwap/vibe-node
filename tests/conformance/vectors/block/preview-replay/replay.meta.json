@@ -1,0 +1,48 @@
+{
+  "blocks": 1211,
+  "blocks_with_txs": 621,
+  "control": null,
+  "digested": 0,
+  "end_slot": 89771093,
+  "end_snapshot": "89771093_db-analyser",
+  "files": {
+    "chunks": {
+      "20772.chunk": "50709e3c32845a803d72a1b06433eebf8bdfc88b91b179cc840803fe9d4b56e4",
+      "20772.secondary": "9319eb89e159420f07cf696bf13afcdaee7baac4c3b11ef68e3f3646f4225ea0",
+      "20773.chunk": "a0969ad2cfce8c3bc02176f09d080ed2c2afe9d745602d7d3ef2931fae76a813",
+      "20773.secondary": "d5cdfecd96ff6e2afc1b6aae0f274fa763a2514cac15b77803b709a2cb90751b",
+      "20774.chunk": "04c071093f6e98d7e07633f23504532adc694636e9c3d2a2abf9e060f32841ce",
+      "20774.secondary": "54edc6672766b747a9efed8278ebf0c917d533f82c3ecd24f0d9ce7932715aa5",
+      "20775.chunk": "2720b6adb24fcca6ca33bfe1f04d743b1dfd864eb7ce7acf5852c448f84c0bf6",
+      "20775.secondary": "901d4c14acfe6abcdea1dca243a501a401110bbb04d21740b61dea0889f7a478",
+      "20776.chunk": "030016102087f21b721b64d44a0e6b14d3f23f79a6f53fbe92d42d91d20cb2f8",
+      "20776.secondary": "e1825e816e07aef3a6e08d0b2c3063c8edeb8dffac5a0c43b621a01c20272c4e",
+      "20777.chunk": "bb9913b8638ac53cbecf61fe9a616a5429032ad1d188e8c79663c88da448bec0",
+      "20777.secondary": "9454fcdd6e888ae260eb8857a2ec367bd8b30ab4399059a8a35516d0f98634d4",
+      "20778.chunk": "d5faf60bcf6934c2fa3bbaf9cf0d1db33ec9b2a9a730f7c151d81f53cf42ac3d",
+      "20778.secondary": "d81029d0d343a0bd9effee8b1493a795f6fe26e612d582374b65c6bf1d150b35",
+      "20779.chunk": "8fb35037cb985662c8abddc78de91fb8c6c2cdce0cec5d1da7547386ea11ccc0",
+      "20779.secondary": "722ccaf449a74fe9cb855d93bceaaf57ab56befb9ea6cf1c9eab99b25334f876",
+      "20780.chunk": "9a87a078ce9c2c0b14520989b1e9e2eb28921c54f7ed27434ca3d1ba8f7833f9",
+      "20780.secondary": "5622b7d108a20f193e881cb08a21d9bb420c997b9838a9a37112dc78ccde4c27"
+    },
+    "config": {
+      "infra/preview-deploy/haskell-preview/config/config.json": "95514d85262accc2b7fe5cc93b1f08877e163bc86fd390be7e5a8bc162ac239b"
+    },
+    "end_snapshot": {
+      "meta": "b8caa980299dd87843fadafd7c0b71a8083034b86adfd17314e7f9d5389a35d5",
+      "state": "da9580ad2996d476e00f85d957b68ec4ff96f53650b7f5f3334cf0abaf1db8ef",
+      "tables": "7fbf4c0b8ee09cf442beb635811a2121b6771699f84cd15f25d51386fdcebeb9"
+    },
+    "start_snapshot": {
+      "meta": "cc9d04471329f078b8a7893b0e0fd51f132dc5a54a318a8f31120b46fb0fbbc2",
+      "state": "bda1338487a7aeca99b6e1e7c1c6112ad6c3924095fe27548b9a7c38a944e796",
+      "tables": "b718136a1a6ddc89669fe8a9cd63e9008d3ea77698f495da1b421f33cf42a56e"
+    }
+  },
+  "oracle": null,
+  "rows_sha256": "ce1074cdf6b4b31eb801010557e59e2bcad5b021b60bd30cafd716bf44c7f7db",
+  "start_slot": 89735034,
+  "start_snapshot": "89735034_db-analyser",
+  "txs": 908
+}
