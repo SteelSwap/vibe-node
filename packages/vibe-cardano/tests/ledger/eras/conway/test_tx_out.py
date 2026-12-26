@@ -286,22 +286,20 @@ def _check_tx(raw: bytes, version: int) -> int:
     return len(outputs)
 
 
-# Babbage genesis delegation and MIR certificates: M7.1.4e (VNODE-687), as in
-# ledger/core/test_core_types_swap.py.
-PRE_CONWAY_CERT_ROWS = ("s6 genesis delegation at babbage", "s6 mir to ")
-
-
 def test_fork_vector_outputs_decode() -> None:
-    """Every output of every transaction Haskell accepts in the fork's 1500 frozen verdicts."""
+    """Every output of every transaction Haskell accepts in the fork's 2778 frozen verdicts
+    (1500 to the fork's PR #16, 1278 added by PRs #18 and #19; the genesis delegation
+    and MIR rows decode since the repin onto fork main, M7.1.4e).
+    """
     vectors = json.loads(_require(FORK_VECTORS).read_text())["vectors"]
-    assert len(vectors) == 1500
+    assert len(vectors) == 2778
     txs = outs = 0
     for v in vectors:
-        if v["haskell_ok"] not in (True, "True") or v["name"].startswith(PRE_CONWAY_CERT_ROWS):
+        if v["haskell_ok"] not in (True, "True"):
             continue
         outs += _check_tx(bytes.fromhex(v["cbor"]), v.get("protocol_version", 10))
         txs += 1
-    assert (txs, outs) == (466, 471), (txs, outs)
+    assert (txs, outs) == (963, 1006), (txs, outs)
 
 
 def test_apply_tx_vector_outputs_decode() -> None:

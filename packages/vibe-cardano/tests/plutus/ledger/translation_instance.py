@@ -83,9 +83,8 @@ class Instance:
         purpose: ``tiPlutusPurpose`` (``AsIx``).
         version: ``"PV1"`` .. ``"PV4"``: the ``VersionedTxInfo`` constructor.
         result: the ``tiResult`` bytes (Generic ``Serialise``).
-        tx_error: why ``tx`` is ``None``: a Babbage transaction with a genesis
-            delegation or MIR certificate, which the pycardano fork does not decode
-            (held off: M7.1.15).
+        tx_error: why ``tx`` is ``None``. No golden instance has one since the
+            M7.1.4e repin (the fork decodes genesis delegation and MIR certificates).
         spans: the offsets in the golden of the instance's start, of ``tiResult``
             and of its end.
     """
@@ -153,8 +152,9 @@ def read_instances(raw: bytes, era: str) -> list[Instance]:
             tx: Tx | None = Tx.from_cbor(tx_bytes, protocol_version=int(version))
             tx_error = None
         except Exception as e:  # the fork's DeserializeException / ValueError
-            # The fork has no pre-Conway genesis-delegation or MIR certificate
-            # (held off: M7.1.15); Babbage instances carrying one are skipped.
+            # Before the M7.1.4e repin the fork refused the 90 Babbage instances with
+            # a genesis-delegation or MIR certificate; an instance the facade cannot
+            # decode is still kept, untranslated.
             tx, tx_error = None, str(e)[:200]
         d.decode_list_len_of(2)
         purpose = PlutusPurpose(PurposeTag(d.decode_word()), d.decode_word32())

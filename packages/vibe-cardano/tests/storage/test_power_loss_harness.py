@@ -22,8 +22,9 @@ runs without a devnet is checked:
   chaos override and the per-class LazyFS fault, without calling docker;
   only the keyless relays may be cut, and only with KILL;
 * the compose override keeps both relays keyless, their volume at /data and
-  their database on the LazyFS mount, with /dev/fuse, CAP_SYS_ADMIN and an
-  unconfined AppArmor profile; ``docker compose config`` accepts it;
+  their database on the LazyFS mount, with /dev/fuse, CAP_SYS_ADMIN and the
+  narrow vibe-devnet-lazyfs AppArmor profile (never unconfined);
+  ``docker compose config`` accepts it;
 * the harness's ``LastShutdownUnclean`` matches Haskell's trace and vibe's.
 """
 
@@ -471,7 +472,7 @@ def test_override_keeps_both_relays_keyless_on_lazyfs() -> None:
             "/env/node-data/node3/topology.json"
         )
         assert s["devices"] == ["/dev/fuse:/dev/fuse"] and s["cap_add"] == ["SYS_ADMIN"]
-        assert s["security_opt"] == ["apparmor=unconfined"]
+        assert s["security_opt"] == ["apparmor=vibe-devnet-lazyfs"]
         assert "privileged" not in s
         assert s["environment"]["LAZYFS_ROOT"] == "/data"
         assert s["environment"]["LAZYFS_MOUNT"] == "/lazy"
@@ -543,8 +544,8 @@ def test_last_shutdown_unclean_is_traced_by_both_nodes() -> None:
 
 
 def test_the_apparmor_profile_allows_only_the_lazyfs_mount() -> None:
-    """The narrow profile that replaces ``apparmor=unconfined`` (Elder,
-    2026-12-25) is docker-default minus its blanket ``deny mount``: every mount
+    """The narrow profile the chaos relays run under (Elder, 2026-12-25;
+    installed 2026-12-26) is docker-default minus its blanket ``deny mount``: every mount
     rule it has is a FUSE mount on the compose file's ``LAZYFS_MOUNT``.
     """
     text = (CHAOS / "apparmor" / "vibe-devnet-lazyfs").read_text()
@@ -567,3 +568,19 @@ def test_the_apparmor_profile_allows_only_the_lazyfs_mount() -> None:
     # docker-default's /proc and /sys write denials are all still there.
     assert sum(r.startswith("deny @{PROC}") for r in rules) == 6
     assert sum(r.startswith("deny /sys/") for r in rules) == 8
+
+
+def test_no_devnet_compose_file_runs_unconfined() -> None:
+    """There is no unconfined fallback (Elder, 2026-12-26): the chaos relays run
+    under the installed vibe-devnet-lazyfs profile, and no compose file in the
+    devnet tree names ``apparmor=unconfined`` or ``privileged``.
+    """
+    files = sorted((REPO / "infra/devnet").rglob("docker-compose*.yml"))
+    assert CHAOS / "docker-compose.chaos.yml" in files
+    for f in files:
+        doc = yaml.safe_load(f.read_text()) or {}
+        blocks = [doc.get("x-lazyfs") or {}, *(doc.get("services") or {}).values()]
+        for svc in blocks:
+            opts = [str(o).replace(" ", "") for o in svc.get("security_opt") or []]
+            assert not any(o in ("apparmor=unconfined", "apparmor:unconfined") for o in opts), f
+            assert not svc.get("privileged"), f

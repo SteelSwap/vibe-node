@@ -18,10 +18,9 @@ decoders (``ledger/eras/<era>/tx.py``, each at its ``eraProtVerLow``) and
 ``ShelleyTx.to_cbor`` / ``AlonzoTx.to_cbor``; Dijkstra (7) here too, from m7.1.13b's
 decode-only ``decode_dijkstra_tx`` and ``DijkstraTx.to_cbor`` (Dijkstra's envelope and
 refusals over Conway's decoder: a transaction of Dijkstra-only content is a decode
-failure, where Haskell decodes it and its Conway mempool answers ``WrongEra``). A
-pre-Conway transaction the pinned pycardano fork cannot judge (a genesis delegation or
-MIR certificate, a protocol-parameter update: VNODE-687) raises ``NotImplementedError``
-naming the owner: that is no verdict. Byron (index 0) is a different codec (a
+failure, where Haskell decodes it and its Conway mempool answers ``WrongEra``). Pre-Conway
+genesis delegation and MIR certificates and protocol-parameter updates are the pycardano
+fork's decoders (M7.1.4e). Byron (index 0) is a different codec (a
 ``MempoolPayload`` list, not tag 24) and raises ``ByronBlockNotSupported``
 after its one structural check (M7.4.27 / M7.2.13).
 
@@ -392,13 +391,18 @@ def rematch_gentx(tx: GenTx, target_era_index: int) -> GenTx | None:
     Another era: ``de`` of ``matchTx``: ``deserialiseFromBytes fromCBOR ser``
     with ``ser`` = :func:`encode_gentx_payload` of ``tx`` and ``fromCBOR`` the
     target era's (:func:`decode_gentx_in_era`); ``None`` if it fails or leaves
-    bytes. ``NotImplementedError`` (an unregistered era, Byron) is no verdict
-    and propagates.
+    bytes. ``NotImplementedError`` (an unregistered Shelley-based era) is no
+    verdict and propagates.
 
-    A Byron ``ser`` is ``[tag, payload]``, which every Shelley-based
-    ``fromCBOR`` refuses at its first token (``decodeTag``); a Shelley-based
-    ``ser`` is tag 24, which Byron's refuses (``enforceSize``). So Byron and
-    the Shelley-based eras never match each other.
+    When exactly one of the two eras is Byron the answer is ``None`` without
+    re-serialising: a Byron ``ser`` is ``[tag, payload]``
+    (``encodeByronGenTx``, not tag 24), which every Shelley-based ``fromCBOR``
+    refuses at its first token (``decodeTag``); a Shelley-based ``ser`` is
+    tag 24, which Byron's refuses at its first token (``enforceSize
+    "MempoolPayload" 2``). So Byron and the Shelley-based eras never match
+    each other, whatever the Byron payload holds, and a Byron ``GenTx``
+    vibe cannot re-encode yet (M7.4.27) does not raise
+    ``ByronBlockNotSupported`` here.
 
     Haskell: ``matchTx`` (IT:216-246); callers ``HardFork/Combinator/Mempool.hs``
     :361, :401, :496 (M7.8.9).
@@ -407,6 +411,8 @@ def rematch_gentx(tx: GenTx, target_era_index: int) -> GenTx | None:
         raise ValueError(f"no era at index {target_era_index}")
     if tx.era_index == target_era_index:
         return tx
+    if (tx.era_index == CardanoEra.BYRON) != (target_era_index == CardanoEra.BYRON):
+        return None  # ``de`` fails at the first token (IT:243-247), see above
     from vibe.cardano.binary.decoder import decode_full
 
     ser = encode_gentx_payload(tx)

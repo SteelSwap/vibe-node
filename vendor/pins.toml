@@ -100,8 +100,8 @@ reason = "IOG libsodium fork used to build the VRF extension."
 [[unpinned]]
 path = "vendor/uplc"
 repo = "https://github.com/theeldermillenial/uplc.git"
-commit = "d92c2846a9fb716dbac6c8841bdd0581ac57eb2b"
-reason = "Elder's uplc fork, the Python Plutus evaluator (an editable path dependency in pyproject.toml; vibe reaches it only through vibe.cardano.core_types). Not a Haskell source, so it has no .cabal check. The commit is the head of the fork PR theeldermillenial/uplc#22 (branch m7.5.9b-txinfo-v3, module 5.9b: the plutus-ledger-api 1.71.0.0 V3 script-context types with ToData/FromData and their 11.2.4 oracle golden), on top of the fork's master at the uplc#19 merge (module 5.9a, V1/V2), which holds uplc#21 (VNODE-621 hygiene) and the uplc#18 merge (module 5.7b, PR #256; uplc#14 to #17). It moves to the #22 merge commit once Elder merges #22 (held in docs/development/milestones.md, wave K, M7.5.9b). Tracks the fork's master. The fork stays (decision B5); m7.5.10 no longer removes it."
+commit = "c425ecff879fcb6a50b2fe9fdde618fa4b046370"
+reason = "Elder's uplc fork, the Python Plutus evaluator (an editable path dependency in pyproject.toml; vibe reaches it only through vibe.cardano.core_types). Not a Haskell source, so it has no .cabal check. The commit is the fork's master at the theeldermillenial/uplc#22 merge (module 5.9b: the plutus-ledger-api 1.71.0.0 V3 script-context types with ToData/FromData and their 11.2.4 oracle golden), which follows the uplc#20 merge (module 5.6: the random-term differential and whole-transaction-budget goldens from the plutus 1.71.0.0 uplc, and the CEK benchmark), the uplc#19 merge (module 5.9a, V1/V2), uplc#21 (VNODE-621 hygiene) and the uplc#18 merge (module 5.7b, PR #256; uplc#14 to #17). Tracks the fork's master. The fork stays (decision B5); m7.5.10 no longer removes it."
 
 [[unpinned]]
 path = "vendor/pycardano"

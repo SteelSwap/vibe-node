@@ -747,7 +747,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** results and budgets must be identical, checked against the plutus-conformance corpus. Speed is a validity question because the 11.2.4 mempool has wall-clock timeouts (see [mempool](mempool.md#mempool-python-validation-speed-under-haskells-wall-clock-mempool-timeouts)): the worst measured script took 2.6 to 3.4 times the 250 ms timing gate.
 
-**Status:** kept by decision (B5); native CEK in the Backlog (B6). Provenance (review finding PLU-15, closed by M7.5.10 under B5): the fork is Elder Millenial's, MIT-licensed (`vendor/uplc/LICENSE.txt`), its copied plutus sources listed in `vendor/uplc/NOTICE.md`; uplc#17 removed its legacy text dialect, and at the pin (d92c2846) no file of the fork cites another implementation. Its known differences from plutus 1.71, each with whether the ledger path reaches it, are in `vendor/uplc/docs/divergences.md`.
+**Status:** kept by decision (B5); native CEK in the Backlog (B6). Provenance (review finding PLU-15, closed by M7.5.10 under B5): the fork is Elder Millenial's, MIT-licensed (`vendor/uplc/LICENSE.txt`), its copied plutus sources listed in `vendor/uplc/NOTICE.md`; uplc#17 removed its legacy text dialect, and at the pin (c425ecff, the uplc#22 merge) no file of the fork cites another implementation. Its known differences from plutus 1.71, each with whether the ledger path reaches it, are in `vendor/uplc/docs/divergences.md`.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
@@ -1219,9 +1219,9 @@ entry, set order, past-horizon injection) are pinned by unit tests.
 
 ---
 
-## Plutus — Babbage transactions with genesis-delegation or MIR certificates cannot be translated yet
+## Plutus — Babbage transactions with genesis-delegation or MIR certificates could not be translated (fixed)
 
-**Spec reference:** Shelley CDDL `genesis_key_delegation`, `move_instantaneous_rewards_cert`; Haskell: `transTxCert` (Alonzo/Plutus/TxInfo.hs:408-417): `DCertGenesis`, `DCertMir`.
+**Spec reference:** Shelley CDDL `genesis_key_delegation`, `move_instantaneous_rewards_cert`; Haskell: `transTxCert` (Alonzo/Plutus/TxInfo.hs:429-438): `DCertGenesis`, `DCertMir`.
 
 **Era:** Alonzo, Babbage
 
@@ -1229,13 +1229,13 @@ entry, set order, past-horizon injection) are pinned by unit tests.
 
 **Haskell does:** `transTxCert` translates them to `DCertGenesis` and `DCertMir`.
 
-**Delta:** neither the pycardano fork nor vibe's certificate decoder (M7.1.9's `decode_conway_tx_cert`, Conway's shapes) decodes them; vibe's translation raises `NotImplementedError` naming M7.1.15. 90 of the Babbage golden's 100 V1/V2 instances carry one, so only 10 are compared byte for byte (the restriction checks run on all 100 with the certificates removed: they come before the certificates).
+**Delta:** none since the M7.1.4e repin onto the pycardano fork's main (PR #18 decodes both certificates). `certs_tx_body` keeps a tag 5 or 6 before version 9 as `GenesisDelegTxCert` / `MirTxCert` over its original bytes, and `trans_tx_cert` maps them to `DCertGenesis` / `DCertMir`, as `transTxCert` does without reading their fields. Before the repin the fork refused these transactions and vibe's translation raised `NotImplementedError` naming M7.1.15, so only 10 of the Babbage golden's 100 V1/V2 instances were compared byte for byte.
 
 **Node-path reachability:** genesis sync of the Alonzo and Babbage eras only (the Babbage `EraPlutusContext` instance is M7.5.11's). No Conway transaction carries them.
 
-**Implications:** none at tip; a Babbage-era Plutus transaction with such a certificate cannot be re-validated until M7.1.15 and M7.5.11.
+**Implications:** none at tip. All 100 Babbage V1/V2 instances (47 V1, 53 V2) now give Haskell's `TxInfo` bytes, and their 990 more `ScriptContext` `fromData` cases have Haskell's verdict (frozen from the e4 oracle; the 924 earlier answers are unchanged). Re-validating a Babbage-era Plutus transaction still needs the Babbage `EraPlutusContext` instance (M7.5.11).
 
-**Status:** held off (M7.1.15, M7.5.11).
+**Status:** fixed (M7.1.4e repin, 2026-12-26; folded in because the repin made the 90 instances decodable). The Babbage era context stays with M7.5.11.
 
 **Discovered during:** M7.5.9a
 
@@ -1270,7 +1270,7 @@ half of `Cardano.Ledger.Conway.TxInfo` at the 11.2.4 pin (cardano-ledger
 8af7a3a9) as `vibe.cardano.ledger.eras.conway.tx_info_v3`, behind the contract
 `vibe.cardano.ledger.eras.conway.tx_info`. The values are plutus-ledger-api
 1.71.0.0's `PlutusLedgerApi.V3` types from the uplc fork (uplc#22, `vendor/uplc`
-at the PR head d92c2846), reached through the facade as `ledger_api_v3`. With
+at the #22 merge c425ecff), reached through the facade as `ledger_api_v3`. With
 5.9a's V1/V2 half it closes PLU-11 (the `TxInfo`/`ScriptContext` `Data` shapes)
 and PLU-12 (the translation and its `ContextError` layer).
 

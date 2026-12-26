@@ -19,10 +19,11 @@ Evidence:
 * the preview fixture's Alonzo blocks through the strict block codec.
 
 An accepted row must give Haskell's TxId, its re-encoding and ``sizeTxF``. A refused row
-must be refused; the offset and text are the fork's (held off, text only). Rows the
-pinned fork cannot judge (genesis delegation and MIR certificates, protocol-parameter
-updates: ``NotImplementedError`` naming VNODE-687) and the rows it gets wrong
-(VNODE-686) are strict xfails in ``tests/conformance/divergences/serialization.toml``.
+must be refused; the offset and text are the fork's (held off, text only). Genesis
+delegation and MIR certificates and protocol-parameter updates are the fork's decoders
+since the repin onto its main (pycardano PR #18, M7.1.4e). The rows the pinned fork
+still gets wrong (VNODE-686) are strict xfails in
+``tests/conformance/divergences/serialization.toml``.
 """
 
 from __future__ import annotations
@@ -279,7 +280,13 @@ def test_the_mutation_corpus_has_both_verdicts() -> None:
 
 
 def test_the_fork_verdicts_agree() -> None:
-    """The pycardano fork's frozen 11.2.4 pre-Conway verdicts (the 177 rows M7.1.11 left)."""
+    """The pycardano fork's frozen 11.2.4 pre-Conway verdicts: all 1207 agree.
+
+    177 rows to the fork's PR #16 (8 of them, genesis delegation and MIR certificates
+    at Babbage, had no verdict before the repin); PRs #18 and #19 (M7.1.4e, M7.1.4d)
+    added 1030, the pre-Conway certificates and update proposals at every era's
+    version among them.
+    """
     rows = json.loads(conway_vectors.FORK_VECTORS.read_text())["vectors"]
     by_version = {
         2: "shelley",
@@ -290,7 +297,7 @@ def test_the_fork_verdicts_agree() -> None:
         7: "babbage",
         8: "babbage",
     }
-    seen = {"agree": 0, "unjudged": 0}
+    seen = {"accepted": 0, "refused": 0}
     for v in rows:
         pv = v.get("protocol_version", 10)
         if pv >= 9:
@@ -301,14 +308,65 @@ def test_the_fork_verdicts_agree() -> None:
             ok = True
         except DecoderError:
             ok = False
-        except NotImplementedError:
-            seen["unjudged"] += 1
-            continue
         assert ok == (v["haskell_ok"] in (True, "True")), v["name"]
         if ok:
             assert t.tx_id().hex() == v["haskell_txid"], v["name"]
-        seen["agree"] += 1
-    assert seen == {"agree": 169, "unjudged": 8}, seen
+        seen["accepted" if ok else "refused"] += 1
+    assert seen == {"accepted": 536, "refused": 671}, seen
+
+
+#: The fork's pre-Conway rows by what they carry (their names, M7.1.4e's stages).
+_FORK_KINDS: dict[str, Callable[[str], bool]] = {
+    "update": lambda n: "update" in n or "pparam" in n,
+    "mir": lambda n: "mir" in n,
+    "genesis": lambda n: "genesis" in n,
+}
+_FORK_ERAS = {
+    2: "shelley",
+    3: "allegra",
+    4: "mary",
+    5: "alonzo",
+    6: "alonzo",
+    7: "babbage",
+    8: "babbage",
+}
+
+
+@pytest.mark.parametrize(
+    ("kind", "version", "wrong"),
+    [
+        ("update", 2, 4),  # Shelley's proposals at Mary's version (decodeProtVer's bound)
+        ("update", 4, 5),  # Mary's at Alonzo's (Alonzo's eraPParams)
+        ("update", 6, 7),  # Alonzo's at Babbage's (Babbage's eraPParams)
+        ("update", 7, 5),  # Babbage's at Alonzo's
+        ("update", 8, 9),  # Conway: key 6 is an unknown body key
+        ("mir", 2, 9),  # Conway: tags 5 and 6 are refused
+        ("genesis", 7, 9),
+    ],
+)
+def test_the_era_version_gates_its_update_and_certificates(
+    kind: str, version: int, wrong: int
+) -> None:
+    """Mutation check of M7.1.4e's decoders through the era decoders: each ``PParamsUpdate``
+    is the era's own ``eraPParams`` table (``Shelley/PParams.hs``, ``Alonzo/PParams.hs``,
+    ``Babbage/PParams.hs``) and Conway refuses key 6 and tags 5 and 6, all chosen by the
+    decoding version. Decoding the fork's frozen rows at another era's version gets
+    some of Haskell's verdicts wrong (at their own version all agree, above).
+    """
+    rules = dataclasses.replace(RULES[_FORK_ERAS[version]], version=Version(wrong))
+    rows = json.loads(conway_vectors.FORK_VECTORS.read_text())["vectors"]
+    rows = [
+        v
+        for v in rows
+        if v.get("protocol_version", 10) == version and _FORK_KINDS[kind](v["name"].lower())
+    ]
+    assert rows
+    wrong_verdicts = sum(
+        _verdict(_FORK_ERAS[version], bytes.fromhex(v["cbor"]), rules)[0]
+        != (v["haskell_ok"] in (True, "True"))
+        for v in rows
+    )
+    assert wrong_verdicts > 0, (kind, version, wrong)
 
 
 # --- 2. each era rule is load-bearing --------------------------------------------------
@@ -321,10 +379,7 @@ def _probe_rows(era: str) -> list[dict]:
 def _disagreements(era: str, rules: EraTxRules) -> int:
     n = 0
     for r in _probe_rows(era):
-        try:
-            ok, _ = _verdict(era, bytes.fromhex(r["cbor"]), rules)
-        except NotImplementedError:
-            continue
+        ok, _ = _verdict(era, bytes.fromhex(r["cbor"]), rules)
         n += ok != r["haskell"]["tx"]["ok"]
     return n
 

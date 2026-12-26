@@ -116,14 +116,29 @@ def _skip_list(d: Any) -> None:
             "8-byte tag head skipped",
             "babbage:script ref out of range, tag 24 with an 8-byte head, output",
         ),
-        (
-            "indefinite script bytes taken",
-            "babbage:script ref signature, tag 24 around indefinite-length bytes, output",
-        ),
     ],
 )
 def test_mutant_is_caught(mutant: str, caught: str, monkeypatch: pytest.MonkeyPatch) -> None:
     assert not _disagreements()
+    _mutate(mutant, monkeypatch)
+    assert caught in _disagreements()
+
+
+def test_the_fork_now_refuses_indefinite_script_bytes_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With vibe's definite-bytes read of a reference script off, the repinned fork
+    (main, pycardano PR #19: ``decodeBytes`` is definite below version 12) still refuses
+    the row as Haskell does; the check is a second layer now (milestones.md S1/S3/S5,
+    the VNODE-686 cleanup row).
+    """
+    row = "babbage:script ref signature, tag 24 around indefinite-length bytes, output"
+    assert row in {f"{r['era']}:{r['name']}" for r in ROWS}
+    _mutate("indefinite script bytes taken", monkeypatch)
+    assert row not in _disagreements()
+
+
+def _mutate(mutant: str, monkeypatch: pytest.MonkeyPatch) -> None:
     if mutant == "native scripts skipped":
         monkeypatch.setattr(shelley_tx, "_native_scripts", _skip_list)
     elif mutant == "reference scripts skipped":
@@ -141,7 +156,6 @@ def test_mutant_is_caught(mutant: str, caught: str, monkeypatch: pytest.MonkeyPa
             "_decode_ref_script_bytes",
             lambda d: cbor2.loads(d.with_slice(lambda d: d.skip_well_formed())[1]),
         )
-    assert caught in _disagreements()
 
 
 @pytest.mark.oracle

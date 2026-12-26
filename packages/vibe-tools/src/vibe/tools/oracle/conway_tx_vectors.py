@@ -424,6 +424,10 @@ def _chunk_txs() -> Iterator[bytes]:
                 )
 
 
+#: How many of the pycardano fork's accepted Conway vectors start mutations.
+FORK_MUTATION_BASES = 20
+
+
 def mutation_bases() -> list[tuple[str, bytes]]:
     """The Haskell-written transactions the mutations start from (fixed choice)."""
     bases = [("conway tx.cbor golden", CONWAY_TX_GOLDEN.read_bytes())]
@@ -436,7 +440,12 @@ def mutation_bases() -> list[tuple[str, bytes]]:
     fork = [
         v for v in fork if v["haskell_ok"] in (True, "True") and v.get("protocol_version", 10) >= 9
     ]
-    bases += [(f"fork {v['name']}", bytes.fromhex(v["cbor"])) for v in fork[::20]]
+    # Every 20th, and only the first 20 of those: the fork appends its later vectors
+    # (pycardano PRs #18 and #19 added 11,609 lines), which must not reshuffle a frozen
+    # corpus. These 20 are the ones chosen at the freeze (``META["mutation_bases"]``).
+    bases += [
+        (f"fork {v['name']}", bytes.fromhex(v["cbor"])) for v in fork[::20][:FORK_MUTATION_BASES]
+    ]
     return bases
 
 

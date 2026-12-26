@@ -10,18 +10,17 @@ Three acceptance checks, all against Haskell:
    ``plutus.tx_info_to_data``. The frozen answers are the uplc fork's
    ``tests/golden/ledger_api_v1v2_1.71.0.0.golden.json`` (pinned image id; each
    answer's ``request_sha256`` is checked against the instance's ``tiResult``), and
-   the live oracle re-answers when the image is present. The Babbage golden's
-   instances the facade can decode (10 of 100: the others carry genesis-delegation
-   or MIR certificates, M7.1.15) are checked the same way with Babbage's
-   translation (Babbage/TxInfo.hs:353-427).
+   the live oracle re-answers when the image is present. The Babbage golden's 100
+   instances (47 V1, 53 V2) are checked the same way with Babbage's translation
+   (Babbage/TxInfo.hs:353-427); 90 of them carry genesis-delegation or MIR
+   certificates, which the facade decodes since the M7.1.4e repin onto the pycardano
+   fork's main (``transTxCert``: ``DCertGenesis``, ``DCertMir``).
 2. **The V1 restrictions give Haskell's ``ContextError``.** Babbage's V1 refuses
    reference inputs, reference scripts, inline datums and Byron addresses, in that
    order (Babbage/TxInfo.hs:112-128, 353-384); Conway's V1 refuses inline datums and
    Byron addresses but not reference scripts, translates (and so checks) the
    reference inputs, and first refuses Conway's own fields
-   (Conway/TxInfo.hs:326-454). The Babbage instances (with their certificates
-   dropped where the facade cannot decode them: the checks run before the
-   certificates) and the Conway V2 instances are translated as V1, and the error
+   (Conway/TxInfo.hs:326-454). The Babbage instances and the Conway V2 instances are translated as V1, and the error
    must be the one the Haskell source gives for that transaction.
 3. **plutus-ledger-api parses what vibe builds.** Every ``ScriptContext`` vibe builds
    from the goldens, and mutations of it, get Haskell's ``fromBuiltinData`` verdict
@@ -132,7 +131,7 @@ def test_golden_counts_and_pins() -> None:
         ("conway", "PV3"): 26,
     }
     decodable = Counter(i.version for i in _v1v2("babbage") if i.tx is not None)
-    assert decodable == {"PV1": 6, "PV2": 4}
+    assert decodable == {"PV1": 47, "PV2": 53}
     assert all(i.tx is not None for i in _golden("conway"))
     assert is_pinned(FORK_GOLDEN["oracle_image"]), FORK_GOLDEN["oracle_image"]
     assert is_pinned(CONTEXT_GOLDEN["oracle"]["image_id"]), CONTEXT_GOLDEN["oracle"]
@@ -157,13 +156,17 @@ def test_tx_info_bytes_match_haskell(inst: Instance) -> None:
 
 
 def test_tx_info_byte_identity_counts() -> None:
-    """74 Conway and 10 Babbage instances are compared byte for byte (acceptance 1)."""
+    """74 Conway and 100 Babbage instances are compared byte for byte (acceptance 1).
+
+    10 Babbage ones before the M7.1.4e repin: the other 90 carry genesis-delegation or
+    MIR certificates, which the pinned fork could not decode.
+    """
     c = Counter((i.era, i.version) for i in _translatable())
     assert c == {
         ("conway", "PV1"): 40,
         ("conway", "PV2"): 34,
-        ("babbage", "PV1"): 6,
-        ("babbage", "PV2"): 4,
+        ("babbage", "PV1"): 47,
+        ("babbage", "PV2"): 53,
     }
 
 
@@ -182,21 +185,21 @@ def oracle() -> Iterator[SubprocessLedgerOracle]:
 
 @pytest.mark.oracle
 def test_tx_info_bytes_match_live_oracle(oracle: SubprocessLedgerOracle) -> None:
-    """The live 11.2.4 oracle gives the frozen bytes, and vibe's, for all 84 instances."""
+    """The live 11.2.4 oracle gives the frozen bytes, and vibe's, for all 174 instances."""
     n = 0
     for inst in _translatable():
         live = {k: v for k, v in oracle.plutus_tx_info_to_data(inst.result).items() if k != "id"}
         assert live == FORK_GOLDEN["tx_info"][inst.key]["answer"], inst.key
         assert encode_data(_translate(inst).to_data()).hex() == live["data"], inst.key
         n += 1
-    assert n == 84
+    assert n == 174
 
 
 # --- acceptance 2: the V1 restrictions --------------------------------------------------
 
 
 def _tx(inst: Instance, drop: set[int] = frozenset(), add: dict | None = None) -> Tx:
-    """The instance's transaction, rewritten; certificates dropped when the facade cannot decode them."""
+    """The instance's transaction, rewritten; certificates dropped if the facade cannot decode it."""
     if inst.tx is None:
         drop = set(drop) | {4}
     if not drop and not add:
@@ -572,11 +575,16 @@ def _verdict(parsed: object | None) -> dict[str, object]:
 
 
 def test_script_context_cases_are_current() -> None:
-    """The frozen ``fromData`` cases are the ones vibe builds now (84 contexts, 11 cases each)."""
+    """The frozen ``fromData`` cases are the ones vibe builds now (174 contexts, 11 cases each).
+
+    84 contexts at the e3 freeze; the 90 Babbage contexts with genesis-delegation or MIR
+    certificates were added from the e4 image after the M7.1.4e repin (the 924 earlier
+    answers are unchanged).
+    """
     cases = _context_cases()
     recorded = CONTEXT_GOLDEN["cases"]
     assert set(cases) == set(recorded)
-    assert len(cases) == 84 * 11
+    assert len(cases) == 174 * 11
     for name, case in cases.items():
         assert recorded[name]["request_sha256"] == scv.request_sha256(case), name
 
@@ -590,8 +598,8 @@ def test_script_context_from_data_matches_haskell() -> None:
         assert got == want, name
         verdicts[(name.rsplit("/", 1)[1], want["parsed"])] += 1
     # vibe's own contexts parse, as their own type only.
-    assert verdicts[("ctx", True)] == 84 and verdicts[("ctx-as-other", False)] == 84
-    assert verdicts[("info", True)] == 84 and verdicts[("info-as-other", False)] == 84
+    assert verdicts[("ctx", True)] == 174 and verdicts[("ctx-as-other", False)] == 174
+    assert verdicts[("info", True)] == 174 and verdicts[("info-as-other", False)] == 174
 
 
 def test_script_context_round_trips() -> None:
