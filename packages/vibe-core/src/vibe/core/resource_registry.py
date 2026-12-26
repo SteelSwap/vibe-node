@@ -145,10 +145,15 @@ stray ``except BaseException`` cannot keep a node with a dead thread alive
 
 **asyncio.** Haskell has only threads. vibe also runs asyncio event loops, so
 :meth:`ResourceRegistry.fork_linked_task` links asyncio tasks with the same
-semantics. It is the only member without a Haskell counterpart; the
+semantics. It is the only registry member without a Haskell counterpart; the
 deviation is recorded in ``docs/specs/gaps/block_production.md`` and was
 approved on 2026-12-21. The bounded cancel and the re-raise above are
-recorded there too.
+recorded there too. asyncio is not safe against an exception raised at an
+arbitrary bytecode: a cancel landing inside it can leave a task that is never
+woken, and ``asyncio.run``'s shut-down then waits for it forever. A thread
+whose body runs an event loop therefore runs it with :func:`asyncio_run`
+(vibe-only): masked, with the loop as the interruptible wait, so that a
+throw cancels the loop's main task and is raised once the loop has shut down.
 
 **STM readers.** A :class:`Watcher`'s ``w_reader`` is an STM action; in vibe
 it is a function of a ``vibe.core.stm.Transaction`` (typed ``Any``: a
@@ -189,6 +194,7 @@ __all__ = [
     "ResourceRegistryUsedFromUntrackedThread",
     "Thread",
     "Watcher",
+    "asyncio_run",
     "fork_linked_watcher",
     "fork_linked_watcher_allocate",
     "fork_linked_watcher_finalize",
@@ -376,6 +382,9 @@ _deferred: dict[int, BaseException] = {}
 _mask_depth: dict[int, int] = {}
 # target thread -> the threads now inside ``_throw_to`` towards it.
 _throwing: dict[int, set[int]] = {}
+# Per-thread wake-up for a deferred throw, set while the thread runs an event
+# loop under :func:`asyncio_run`: the loop is its interruptible wait.
+_interrupters: dict[int, Callable[[], None]] = {}
 
 _ACQUIRE_POLL_S = 0.05
 """How often a masked :class:`MaskedLock` acquire that has to wait checks for a deferred exception.
@@ -603,8 +612,9 @@ def _throw_to(ident: int, exc: BaseException, *, again: bool = False) -> None:
     """``throwTo``: raise ``exc`` in thread ``ident`` (at once if it is this thread).
 
     Throwing to a thread that has ended does nothing, as in Haskell. A thread
-    that is masked gets the exception when it unmasks, or when a masked
-    :class:`MaskedLock` acquire of it has to wait (GHC base ``throwTo`` and
+    that is masked gets the exception when it unmasks, when a masked
+    :class:`MaskedLock` acquire of it has to wait, or, running an
+    :func:`asyncio_run` loop, from that loop (GHC base ``throwTo`` and
     ``mask``: the exception is delivered when the target is unmasked or in an
     interruptible operation). The thrower runs masked itself, so that an
     exception thrown to it cannot cut a throw in half. As before, a second
@@ -652,6 +662,8 @@ def _throw_to(ident: int, exc: BaseException, *, again: bool = False) -> None:
         main = threading.main_thread().ident
         if not deferred and ident == main and _wake_installed and _WAKE_SIGNAL is not None:
             signal.pthread_kill(main, _WAKE_SIGNAL)
+        if deferred and (interrupt := _interrupters.get(ident)) is not None:
+            interrupt()  # a masked target in an asyncio_run loop (interruptible there)
         # Also for a deferred throw: a masked target blocked in STM ``retry``
         # is in an interruptible wait and raises it there (m7.8.7c).
         from vibe.core.stm import wake_retrying
@@ -1685,6 +1697,63 @@ def with_async[A, B](action: Callable[[], A], inner: Callable[[Thread[A]], B]) -
     Haskell: ``Control.Monad.Class.MonadAsync.withAsync`` (MA:227-230).
     """
     return _with_async("withAsync", action, inner)
+
+
+def asyncio_run[A](main: Coroutine[Any, Any, A]) -> A:
+    """``asyncio.run(main)`` for a thread a registry may cancel (vibe-only).
+
+    asyncio is not safe against an exception raised at an arbitrary bytecode.
+    A cancel that landed in ``call_soon`` while a future scheduled the wake-up
+    of the task waiting on it left the future done and the task never woken;
+    ``asyncio.run``'s clean-up then waited for that task forever, in a
+    ``select`` without a timeout, so the thread outlived its registry.
+
+    So the loop runs masked: a ``throwTo`` to this thread is deferred, and
+    the loop is the interruptible wait, as a blocking operation is under
+    GHC's ``mask``. The deferred throw cancels ``main``'s task (through
+    ``call_soon_threadsafe``, which wakes the loop), the loop shuts down as
+    for any cancelled ``asyncio.run``, and the throw is then raised as the mask
+    ends, in place of the ``CancelledError``. A throw that arrives before the
+    loop runs ``main`` stops it from starting. A throw that arrives while
+    ``asyncio.run`` cleans up, or one that ``main`` swallows, is raised as the
+    mask ends too. A blocking :class:`MaskedLock` acquire or STM ``retry``
+    inside the loop is interruptible as in any masked section.
+
+    No Haskell counterpart: Haskell has no event loops. A thread forked with
+    ``fork_linked_thread`` whose body runs an event loop uses this in place of
+    ``asyncio.run``, so that the registry's cancel ends it, as
+    ``cancelThread`` (``uninterruptibleCancel``, RR:1278-1279) ends a thread.
+    """
+    me = threading.get_ident()
+
+    async def interruptible() -> A:
+        loop = asyncio.get_running_loop()
+        task = asyncio.current_task()
+        assert task is not None
+
+        def interrupt() -> None:  # on the loop, between two callbacks
+            if me in _deferred:
+                task.cancel()
+
+        def wake() -> None:  # in the thrower, after it deferred its throw
+            try:
+                loop.call_soon_threadsafe(interrupt)
+            except RuntimeError:  # the loop has closed: the mask's end raises it
+                pass
+
+        # Registered before the check below; _throw_to stores the throw before
+        # it looks for the wake-up, so one of the two sees the other.
+        _interrupters[me] = wake
+        try:
+            if me in _deferred:
+                main.close()
+                raise asyncio.CancelledError
+            return await main
+        finally:
+            del _interrupters[me]
+
+    with _MASK:
+        return asyncio.run(interruptible())
 
 
 # ---------------------------------------------------------------------------

@@ -23,6 +23,7 @@ with status 0 (TopLevel.hs:158-160).
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import random
 import subprocess
@@ -1032,3 +1033,147 @@ def test_the_hook_passes_on_what_is_not_its_own() -> None:
     assert passed == [elsewhere, unmarked, None]
     assert threading.get_ident() not in rr._swallowed
     assert threading.get_ident() not in rr._rethrow_pending
+
+
+# ---------------------------------------------------------------------------
+# asyncio_run: an event loop in a thread a registry cancels
+# ---------------------------------------------------------------------------
+
+_CANCEL_IN_CALL_SOON_PROGRAM = """
+    import asyncio, sys, threading, time
+    from vibe.core import resource_registry as rr
+    from vibe.core.resource_registry import AsyncCancelled, with_registry
+
+    RUN = {run}
+    CALL_SOON = asyncio.BaseEventLoop.call_soon.__code__
+    arrived = threading.Event()
+    cleaned = []
+
+    def tracer(frame, event, arg):
+        # The sleep timer's future scheduling its task's wake-up: hold the loop
+        # at the start of that call_soon until the cancel has been thrown.
+        if (
+            event == "call"
+            and frame.f_code is CALL_SOON
+            and frame.f_back.f_code.co_name == "_set_result_unless_cancelled"
+            and not arrived.is_set()
+        ):
+            me = threading.get_ident()
+            arrived.set()
+            end = time.monotonic() + 5
+            while me not in rr._in_flight and me not in rr._deferred and time.monotonic() < end:
+                time.sleep(0.001)
+        return None
+
+    async def serve():
+        try:
+            while True:
+                await asyncio.sleep(0.01)
+        finally:
+            cleaned.append(True)
+
+    with with_registry() as registry:
+        threading.settrace(tracer)
+        th = registry.fork_thread("loop", lambda: RUN(serve()))
+        threading.settrace(None)
+        if not arrived.wait(5):
+            print("NO-TRIGGER", flush=True)
+            sys.exit(0)
+    end = time.monotonic() + 3
+    while th._thread.is_alive() and time.monotonic() < end:
+        time.sleep(0.01)
+    if th._thread.is_alive():
+        print("WEDGED", flush=True)
+    else:
+        try:
+            th.wait_thread()
+            print("RETURNED", flush=True)
+        except AsyncCancelled:
+            print("CANCELLED", cleaned, flush=True)
+"""
+
+
+def test_asyncio_run_ends_when_the_cancel_arrives_inside_asyncio() -> None:
+    """``cancelThread`` ends a thread whatever it runs (RR:1278-1279); ``asyncio.run`` could wedge.
+
+    The cancel is thrown while the loop is at the start of the ``call_soon``
+    by which the sleep timer's future schedules its task's wake-up. Raised
+    there (plain ``asyncio.run``), it leaves the future done and the task
+    never woken, and ``asyncio.run``'s clean-up waits for that task forever
+    (``WEDGED``). Under :func:`asyncio_run` the throw is deferred, cancels the
+    task from the loop, and the thread ends with ``AsyncCancelled`` after the
+    coroutine's ``finally``.
+    """
+    result = _run(_CANCEL_IN_CALL_SOON_PROGRAM.format(run="rr.asyncio_run"))
+    assert result.stdout.strip() == "CANCELLED [True]", (result.stdout, result.stderr)
+
+
+def test_asyncio_run_returns_mains_result_and_unregisters() -> None:
+    from vibe.core import resource_registry as rr
+
+    async def main() -> int:
+        await asyncio.sleep(0)
+        return 7
+
+    assert rr.asyncio_run(main()) == 7
+    assert threading.get_ident() not in rr._interrupters
+    assert threading.get_ident() not in rr._mask_depth
+
+
+def test_asyncio_run_delivers_the_throw_not_cancelled_error() -> None:
+    """A throw to the loop's thread ends ``main`` from the loop and is raised as the mask ends.
+
+    ``main``'s ``finally`` runs (asyncio shuts down as for any cancel), and
+    the thread ends with the thrown exception, not ``CancelledError``.
+    """
+    from vibe.core import resource_registry as rr
+
+    started = threading.Event()
+    steps: list[str] = []
+    outcome: list[BaseException] = []
+
+    async def main() -> None:
+        started.set()
+        try:
+            await asyncio.get_running_loop().create_future()
+        finally:
+            await asyncio.sleep(0)  # the loop still runs the clean-up
+            steps.append("finally")
+
+    def body() -> None:
+        try:
+            rr.asyncio_run(main())
+        except BaseException as exc:  # noqa: BLE001 - recorded for the assertion
+            outcome.append(exc)
+
+    worker = threading.Thread(target=body, daemon=True)
+    worker.start()
+    assert started.wait(5)
+    failure = ExceptionInLinkedThread("crasher", ZeroDivisionError("boom"))
+    rr._throw_to(worker.ident, failure)
+    worker.join(5)
+    assert not worker.is_alive()
+    assert outcome == [failure] and steps == ["finally"]
+
+
+def test_asyncio_run_thrown_to_before_the_loop_runs_main_never_starts() -> None:
+    """A throw deferred before the loop runs ``main``: ``main`` is never started."""
+    from vibe.core import resource_registry as rr
+
+    ran: list[bool] = []
+
+    async def main() -> None:
+        ran.append(True)
+
+    coro = main()
+    failure = ExceptionInLinkedThread("crasher", ZeroDivisionError("boom"))
+    me = threading.get_ident()
+    with pytest.raises(ExceptionInLinkedThread) as info:
+        with rr.masked():
+            thrower = threading.Thread(target=rr._throw_to, args=(me, failure))
+            thrower.start()
+            thrower.join()
+            assert me in _deferred
+            rr.asyncio_run(coro)
+    assert info.value is failure and ran == []
+    assert coro.cr_frame is None  # closed, not left un-awaited
