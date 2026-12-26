@@ -15,9 +15,8 @@ order, and for an accepted transaction the same ``Proposals`` bytes.
 The transactions are balanced and signed, so every rejection is GOV failures plus, before
 PV 11, MEMPOOL's own unelected-committee check (Conway Rules/Mempool.hs:126-140): the
 comparison covers the whole ``ApplyTxError``. The procedures vibe judges are built from
-each case's spec, not decoded from the transaction (the decoders are M7.1.9's, still
-stubs); the test checks that the spec rebuilds the frozen transaction byte for byte, and
-a strict xfail owned by M7.1.9 decodes them from the transaction instead.
+each case's spec; the test checks that the spec rebuilds the frozen transaction byte for
+byte, and a second test decodes them from the transaction with M7.1.9's decoders.
 """
 
 from __future__ import annotations
@@ -86,21 +85,6 @@ def _rows(pv: int) -> list[dict[str, Any]]:
 
 CASES = [(pv, r["name"]) for pv in META.get("pvs", []) for r in _rows(pv)]
 
-#: Haskell rejects these while decoding the transaction: ``decodeProtVer`` bounds a
-#: ``HardForkInitiation``'s major version by ``succVersion (ProtVerHigh era)``, 12 in
-#: Conway (BaseTypes.hs:254-264). vibe's decoders are M7.1.9's stubs.
-_DECODE_XFAIL = pytest.mark.xfail(
-    raises=NotImplementedError,
-    strict=True,
-    reason="m7.1.9: decode_proposal_procedure (decodeProtVer's bound) is a stub",
-)
-PARAMS = [
-    pytest.param(pv, name, marks=_DECODE_XFAIL)
-    if next(r for r in _rows(pv) if r["name"] == name)["stage"] == "decode"
-    else pytest.param(pv, name)
-    for pv, name in CASES
-]
-
 
 def _row(pv: int, name: str) -> dict[str, Any]:
     return next(r for r in _rows(pv) if r["name"] == name)
@@ -154,7 +138,7 @@ def _env(pv: int, row: dict[str, Any]) -> GovEnv:
     )
 
 
-@pytest.mark.parametrize(("pv", "name"), PARAMS)
+@pytest.mark.parametrize(("pv", "name"), CASES)
 def test_gov_equals_the_ledger(pv: int, name: str) -> None:
     # The account-address bytes are M7.1.4b's; until it lands the vectors module lends
     # them (Address.hs:306-316) for the encoders that need them.
@@ -202,15 +186,16 @@ def _tx_body_field(tx: bytes, key: int) -> bytes | None:
     return None
 
 
-@pytest.mark.xfail(
-    raises=NotImplementedError,
-    strict=True,
-    reason="m7.1.9: the ProposalProcedure and VotingProcedures decoders are stubs",
-)
 @pytest.mark.parametrize("pv", [9, 10, 11])
 def test_gov_procedures_decode_from_the_transaction(pv: int) -> None:
-    """The decoders give back the typed procedures of every frozen transaction."""
+    """The decoders give back the typed procedures of every frozen transaction.
+
+    A transaction Haskell refuses while decoding (``stage`` ``decode``) is left to
+    :func:`test_gov_equals_the_ledger`, which checks that vibe refuses it too.
+    """
     for row in _rows(pv):
+        if row["stage"] == "decode":
+            continue
         props, votes = vectors.signal(row["case"], pv)
         raw_votes = _tx_body_field(bytes.fromhex(row["tx"]), 19)
         if raw_votes is not None:

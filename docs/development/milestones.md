@@ -458,8 +458,6 @@ doc line that records it, and what it waits for. Each lane keeps its own subsect
 | vibe's nonce digest after recovery against Haskell's `query protocol-state` | S0b / S6 | VNODE-482 (comment) | this table | vibe can be queried for it |
 | Nightly 50-cycle runs, an on-demand 1,000-cycle run, and a `tests/integration/devnet/test_power_loss.py` wrapper | M7.0.14, S0b | VNODE-482 | this table | A scheduler exists |
 | `host-run.sh` does not tag or count the chaos images | S0 devnet-run | none | this table | Low priority |
-| The `ProposalProcedure`/`VotingProcedures` decoders (strict xfail `test_gov_procedures_decode_from_the_transaction`) | M7.1.9, S1 | M7.1.9's card | `test_gov_matches_haskell.py`; `gov_vectors` docstring | The decoders land |
-| `decodeProtVer`'s bound (major above 12 in Conway) at decode (strict xfail on `11-a20-hf-after-g6-two-majors`) | M7.1.9, S1 | M7.1.9's card | [ledger gaps](../specs/gaps/ledger.md), "a hard-fork proposal two majors ahead"; `_DECODE_XFAIL` | The decoder raises `DecoderError` |
 | MEMPOOL's pre-PV 11 unelected-committee `ConwayMempoolFailure` (mempool only; block validation must not run it) | M7.4.21, S4a (live mempool M7.8.9) | M7.4.21's card | ledger gaps, "before PV 11, votes by unelected committee members"; `gov_standin` | The real MEMPOOL ports Mempool.hs:115-143 |
 | GovSpec's EPOCH/RATIFY/ENACT parts, not transcribed | M7.4.17, S4b | M7.4.17's card | `test_gov_spec_imp` docstring | RATIFY/ENACT are ported |
 | `gov_vectors.account_address_codec()` lends account-address bytes (a scoped patch of the `serialise_account_address` stub) | M7.1.4b, S1 (#265) | none | `gov_vectors` docstring | #265 merges; the patch then does nothing |
