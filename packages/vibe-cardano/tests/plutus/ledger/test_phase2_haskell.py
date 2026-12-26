@@ -293,7 +293,7 @@ class Vibe:
 def _vibe(snap: F.Snapshot, tx: bytes) -> Vibe:
     is_valid = cbor2.loads(tx)[2]
     collected = collect_plutus_scripts_with_context(
-        C.epoch_info(), SYSTEM_START, snap.pparams, F.facade_tx(tx), snap.utxo
+        C.epoch_info(), SYSTEM_START, snap.pparams, F.conway_tx(tx), snap.state_utxo
     )
     if isinstance(collected, CollectErrors):
         return Vibe(False, collected, None)

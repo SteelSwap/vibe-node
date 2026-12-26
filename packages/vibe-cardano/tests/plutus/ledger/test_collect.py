@@ -4,7 +4,9 @@ Haskell, at the 11.2.4 pin 8af7a3a9:
 
 * ``getConwayScriptsNeeded`` (Conway/UTxO.hs:62-105): spending, withdrawing,
   certifying (``getScriptWitnessConwayTxCert``, Conway/TxCert.hs:808-830), minting,
-  voting, proposing; each item indexed by its position in its whole collection;
+  voting, proposing; each item indexed by its position in its whole collection (the
+  one copy is UTXOW's ``conway/utxo.py``, read through ``collect.get_scripts_needed``
+  since M7.4.9b, over the ledger's ``ConwayTx`` and in-state UTxO);
 * ``scriptsWithContextFromLedgerTxInfoWithResult`` and its ``merge``
   (Alonzo/Plutus/Evaluate.hs:142-184): results come back reversed, every
   ``NoRedeemer`` is collected, and after the first failure no ``NoCostModel`` or
@@ -56,13 +58,13 @@ def _collect(
 ) -> tuple[PlutusWithContext, ...] | CollectErrors:
     tx = P.tx(snap, uses, **kw)
     return C.collect_plutus_scripts_with_context(
-        P.epoch_info(), P.SYSTEM_START, snap.pparams, F.facade_tx(tx), snap.utxo
+        P.epoch_info(), P.SYSTEM_START, snap.pparams, F.conway_tx(tx), snap.state_utxo
     )
 
 
 def _needed(snap: F.Snapshot, uses: list[Use], **kw) -> list:
     tx = P.tx(snap, uses, **kw)
-    return C.get_conway_scripts_needed(snap.utxo, F.facade_tx(tx))
+    return C.get_scripts_needed(snap.state_utxo, F.conway_tx(tx))
 
 
 def test_contexts_come_back_in_reverse_order_of_the_needed_scripts() -> None:
@@ -168,9 +170,9 @@ def test_evaluator_class_is_the_protocol() -> None:
 
     ev: PlutusEvaluator = C.ConwayPlutusEvaluator()
     snap = _snap()
-    tx = F.facade_tx(P.tx(snap, [Use(MINT_ALWAYS[V3])]))
+    tx = F.conway_tx(P.tx(snap, [Use(MINT_ALWAYS[V3])]))
     pwcs = ev.collect_plutus_scripts_with_context(
-        P.epoch_info(), P.SYSTEM_START, snap.pparams, tx, snap.utxo
+        P.epoch_info(), P.SYSTEM_START, snap.pparams, tx, snap.state_utxo
     )
     assert isinstance(pwcs, tuple)
     assert type(ev.eval_plutus_scripts(pwcs)).__name__ == "Passes"
@@ -236,6 +238,8 @@ def test_scripts_needed_order_and_indices_over_all_purposes() -> None:
 def test_reg_cert_needs_a_witness_only_with_a_deposit(deposit) -> None:  # noqa: ANN001
     from vibe.cardano.ledger.core.credential import script_hash_obj
     from vibe.cardano.ledger.eras.conway.tx_cert import ConwayRegCert
+    from vibe.cardano.ledger.eras.conway.utxo import get_script_witness_conway_tx_cert
 
     cert = ConwayRegCert(script_hash_obj(_h(1)), deposit)
-    assert C.get_script_witness_conway_tx_cert(cert) == (None if deposit is None else _h(1))
+    got = get_script_witness_conway_tx_cert(cert)
+    assert (None if got is None else bytes(got)) == (None if deposit is None else _h(1))

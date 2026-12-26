@@ -12,8 +12,10 @@ Three kinds of Haskell evidence:
   ``IsValid True`` cases cover the deposits and refunds (key, pool, DRep, proposal;
   stored and same-transaction), and the donation; ``IsValid False`` cases cover the
   collateral path (return output at ``TxIn txId (length outputs)``, fees, nothing
-  else touched). Their failing Plutus script runs behind the phase-2 seam through
-  ``FakePlutusEvaluator``: the script verdict is recorded, not evaluated (module 4.9b's).
+  else touched). Their failing Plutus V3 script runs through Conway's real phase 2
+  (M7.4.9b: ``collectPlutusScriptsWithContext`` over the in-state UTxO, then module
+  M7.5.10's evaluator), and the one rejected case's ``FailedUnexpectedly`` must be
+  Haskell's bytes, the base64 ``PlutusWithContext`` reconstruction included.
 * the 12 ``is_valid_false`` mutations of tests/conformance/differential/tx/: Haskell's
   ``ValidationTagMismatch Phase2Invalid PassedUnexpectedly`` bytes, from vibe's UTXOS.
 * tests/conformance/vectors/ledger/utxos-stake/ (``--run --set stake``, added by the
@@ -41,9 +43,6 @@ import pytest
 from vibe.cardano.binary.decoder import VersionedDecoder
 from vibe.cardano.binary.decoding import Version, decode_full_decoder
 from vibe.cardano.binary.encoder import Encoder
-from vibe.cardano.ledger.core.plutus.ex_units import ExUnits
-from vibe.cardano.ledger.core.plutus.language import Language
-from vibe.cardano.ledger.eras.alonzo.plutus import evaluate as seam
 from vibe.cardano.ledger.eras.alonzo.rules import utxos as alonzo_utxos
 from vibe.cardano.ledger.eras.alonzo.tx import mk_alonzo_st_ann_tx
 from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
@@ -58,11 +57,6 @@ from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
 from vibe.cardano.ledger.eras.shelley.rules.utxo import UtxoEnv
 from vibe.cardano.ledger.small_steps import TRC, STSFailures, apply_sts, reapply_sts
-from vibe.cardano.testing.fakes.plutus import (
-    FakePlutusEvaluator,
-    GoldenScriptVerdict,
-    GoldenTxVerdict,
-)
 from vibe.tools.oracle import utxos_vectors as vectors
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
@@ -110,21 +104,6 @@ def _pre() -> Any:
     return nes_codec.decode_new_epoch_state(_file("pre.nes.cbor"), nes_codec.CONWAY)
 
 
-def _failing_script_evaluator(tx: ConwayTx, message: str) -> FakePlutusEvaluator:
-    """The recorded verdict: the case's one Plutus V3 minting script fails with ``message``."""
-    verdict = GoldenScriptVerdict(
-        vectors.script_hash(vectors.FAILING_V3),
-        Language.PlutusV3,
-        ExUnits(*vectors.SCRIPT_EX_UNITS),
-        passes=False,
-        failure_message=message,
-    )
-    return FakePlutusEvaluator(
-        {bytes(tx.tx_id()): GoldenTxVerdict(scripts=(verdict,))},
-        tx_id=lambda t: bytes(t.tx_id()),  # type: ignore[attr-defined]
-    )
-
-
 def _run(nes: Any, tx: ConwayTx) -> Any:
     ls = nes.nes_es.es_l_state
     pp = cur_pparams_epoch_state(nes.nes_es)
@@ -160,15 +139,11 @@ def test_the_frozen_transaction_is_the_case(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", [r["name"] for r in ROWS if r["accepted"]])
-def test_utxo_state_after_the_transaction_is_haskells(
-    name: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_utxo_state_after_the_transaction_is_haskells(name: str) -> None:
     row = _row(name)
     nes = _pre()
     tx = _decode_tx(bytes.fromhex(row["tx"]))
     assert tx.is_valid == row["case"].get("is_valid", True)
-    if row["case"].get("script"):
-        monkeypatch.setattr(seam, "PHASE2", _failing_script_evaluator(tx, "recorded"))
     got = _run(nes, tx)
     assert not isinstance(got, STSFailures), got
     want = [bytes.fromhex(x) for x in row["post_utxo_state"]]
@@ -237,7 +212,7 @@ def test_the_stake_vectors_move_what_the_first_set_leaves_still() -> None:
 
 
 @pytest.mark.parametrize("name", [n for n, _ in vectors.STAKE_CASES])
-def test_the_stake_set_utxo_state_is_haskells(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_stake_set_utxo_state_is_haskells(name: str) -> None:
     row = next(r for r in STAKE_ROWS if r["name"] == name)
     pre_cbor = _stake_file("pre.nes.cbor")
     nes = nes_codec.decode_new_epoch_state(pre_cbor, nes_codec.CONWAY)
@@ -245,8 +220,6 @@ def test_the_stake_set_utxo_state_is_haskells(name: str, monkeypatch: pytest.Mon
     built = vectors.build_tx(row["case"], nes.nes_es.es_l_state.ls_cert_state, pp)
     assert built.hex() == row["tx"]
     tx = _decode_tx(built)
-    if row["case"].get("script"):
-        monkeypatch.setattr(seam, "PHASE2", _failing_script_evaluator(tx, "recorded"))
     got = _run(nes, tx)
     assert not isinstance(got, STSFailures), got
     want = [bytes.fromhex(x) for x in row["post_utxo_state"]]
@@ -280,51 +253,99 @@ def _haskell_failed_unexpectedly(err_cbor: bytes) -> tuple[str, bytes]:
     return d.decode_string(), d.decode_bytes()
 
 
-def test_failed_unexpectedly_is_haskells_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``IsValid True`` with a failing script: vibe's UTXOS builds Haskell's failure.
-
-    The script verdict and its message are Haskell's (recorded), and
-    ``encode_plutus_with_context`` (module 5.10's, a stub) is replaced by the decoding of
-    Haskell's base64 reconstruction: what is checked is UTXOS's structure, the
-    ``scriptFailureToFailureDescription`` base64 step and every constructor's CBOR.
-    """
-    import vibe.cardano.ledger.core.plutus.evaluate as contract
-
+def _r01() -> tuple[bytes, str, bytes, Any]:
     row = _row("r01-failing-script-flagged-valid")
     err = bytes.fromhex(row["err_cbor"])
     message, reconstruction = _haskell_failed_unexpectedly(err)
-    pwc_cbor = base64.b64decode(reconstruction, validate=True)
-    tx = _decode_tx(bytes.fromhex(row["tx"]))
-    monkeypatch.setattr(seam, "PHASE2", _failing_script_evaluator(tx, message))
-    monkeypatch.setattr(contract, "encode_plutus_with_context", lambda _pwc: pwc_cbor)
-    got = _run(_pre(), tx)
+    got = _run(_pre(), _decode_tx(bytes.fromhex(row["tx"])))
+    return err, message, reconstruction, got
+
+
+def test_failed_unexpectedly_is_haskells_failure() -> None:
+    """``IsValid True`` with a failing script: vibe's UTXOS builds Haskell's failure, all real.
+
+    ``collectPlutusScriptsWithContext`` over the in-state UTxO, the V3 evaluation and the
+    base64 of ``serialize' pwc`` (module M7.5.10's ``encode_plutus_with_context``) are
+    Haskell's bytes: the reconstruction equals Haskell's, so the whole ``ScriptContext``
+    the script saw is Haskell's. The message's header lines are Haskell's; the rest of
+    the text (``pretty pwcArgs``) is M7.8.10's, see the next test.
+    """
+    from vibe.cardano.ledger.core.plutus.evaluate import script_failure_header_lines
+
+    _err, message, reconstruction, got = _r01()
     assert isinstance(got, STSFailures)
     assert len(got.failures) == 1
     (f,) = got.failures
     assert isinstance(f, UtxosFailure)
-    assert f.failure == conway_utxos.ValidationTagMismatch(
-        True,
-        alonzo_utxos.FailedUnexpectedly((alonzo_utxos.PlutusFailure(message, reconstruction),)),
-    )
-    assert _envelope_bytes(f.failure) == err
+    vtm = f.failure
+    assert isinstance(vtm, conway_utxos.ValidationTagMismatch) and vtm.is_valid is True
+    assert isinstance(vtm.description, alonzo_utxos.FailedUnexpectedly)
+    (pf,) = vtm.description.failures
+    assert pf.reconstruction == reconstruction
+    assert len(base64.b64decode(reconstruction, validate=True)) > 1000  # the real context
+    from vibe.cardano.ledger.eras.alonzo.plutus.evaluate import eval_plutus_scripts
+
+    result = eval_plutus_scripts((vibe_pwc_of_r01(),))
+    (failure,) = result.failures  # type: ignore[union-attr]
+    header = "\n".join(script_failure_header_lines(failure)) + "\n"
+    assert message.startswith(header), (message[: len(header) + 200], header)
 
 
-def test_failed_unexpectedly_needs_module_5_10_until_it_lands(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Without the substitution the reconstruction blob is ``encode_plutus_with_context``'s."""
+def vibe_pwc_of_r01() -> Any:
+    """Vibe's one ``PlutusWithContext`` of r01, from the transaction's annotation."""
     row = _row("r01-failing-script-flagged-valid")
+    nes = _pre()
+    ls = nes.nes_es.es_l_state
+    pp = cur_pparams_epoch_state(nes.nes_es)
     tx = _decode_tx(bytes.fromhex(row["tx"]))
-    monkeypatch.setattr(seam, "PHASE2", _failing_script_evaluator(tx, "recorded"))
-    with pytest.raises(NotImplementedError, match="m7.5.10"):
-        _run(_pre(), tx)
+    (pwc,) = mk_alonzo_st_ann_tx(
+        None, None, pp, ls.ls_utxo_state.utxos_utxo, {}, tx
+    ).plutus_scripts_with_context
+    return pwc
 
 
-def test_a_plutus_transaction_reaches_the_seam() -> None:
-    """Until module 4.9b, building the annotation of a script transaction raises."""
-    tx = _decode_tx(bytes.fromhex(_row("i01-collateral-return")["tx"]))
-    with pytest.raises(NotImplementedError, match="m7.4.9b"):
-        _run(_pre(), tx)
+def test_failed_unexpectedly_is_haskells_bytes() -> None:
+    """The ``ApplyTxErr`` bytes: the text needs ``show (pretty pwcArgs)`` (M7.8.10)."""
+    err, _message, _reconstruction, got = _r01()
+    assert isinstance(got, STSFailures)
+    assert _envelope_bytes(got.failures[0].failure) == err
+
+
+@pytest.mark.parametrize(
+    "name", [r["name"] for r in ROWS if r["case"].get("script") and r["accepted"]]
+)
+def test_the_failing_script_really_fails_on_the_invalid_branch(name: str) -> None:
+    """``IsValid False``: the real evaluator fails the script, so UTXOS emits
+    ``FailedPlutusScriptsEvent`` (Babbage/Rules/Utxos.hs:216-221) and no failure.
+    """
+    from vibe.cardano.ledger.eras.alonzo.rules.utxo import UtxosEvent
+    from vibe.cardano.ledger.small_steps import (
+        GLOBAL_ASSERTION_POLICY,
+        ApplySTSOpts,
+        EventPolicy,
+        ValidateAll,
+        apply_sts_opts_either,
+    )
+
+    row = _row(name)
+    nes = _pre()
+    tx = _decode_tx(bytes.fromhex(row["tx"]))
+    assert tx.is_valid is False
+    ls = nes.nes_es.es_l_state
+    pp = cur_pparams_epoch_state(nes.nes_es)
+    sat = mk_alonzo_st_ann_tx(None, None, pp, ls.ls_utxo_state.utxos_utxo, {}, tx)
+    opts = ApplySTSOpts(GLOBAL_ASSERTION_POLICY, ValidateAll(), EventPolicy.EVENT_POLICY_RETURN)
+    env = UtxoEnv(SLOT, pp, ls.ls_cert_state)
+    got = apply_sts_opts_either(UtxoAfterValidation, opts, TRC(env, ls.ls_utxo_state, sat))
+    assert not isinstance(got, STSFailures), got
+    _state, events = got
+    failed = [
+        e.event
+        for e in events
+        if isinstance(e, UtxosEvent) and isinstance(e.event, conway_utxos.FailedPlutusScriptsEvent)
+    ]
+    assert len(failed) == 1 and len(failed[0].pwcs) == 1
+    assert bytes(failed[0].pwcs[0].script_hash) == bytes(vectors.script_hash(vectors.FAILING_V3))
 
 
 # -- the is_valid_false mutations ---------------------------------------------------------

@@ -10,14 +10,19 @@ phase-2 validation, instantiated for Conway (Alonzo and Babbage are module 5.11)
 | :func:`mk_plutus_with_context` | ``mkPlutusWithContext`` (Alonzo/Plutus/TxInfo.hs:104-136) |
 | :class:`TxInfoResult` | ``ConwayTxInfoResult`` with ``mkTxInfoResult`` / ``lookupTxInfoResult`` (Conway/TxInfo.hs:160-186): one lazily built ``TxInfo`` per language |
 | :func:`eval_plutus_scripts` | ``evalPlutusScripts`` / ``evalPlutusScriptsWithLogs`` (Evaluate.hs:187-206) |
-| :func:`get_conway_scripts_needed` | ``getConwayScriptsNeeded`` (Conway/UTxO.hs:62-105) with ``getSpendingScriptsNeeded``, ``getWithdrawingScriptsNeeded``, ``getMintingScriptsNeeded`` (Alonzo/UTxO.hs:364-411) and ``getScriptWitnessConwayTxCert`` (Conway/TxCert.hs:808-830) |
-| :func:`get_babbage_scripts_provided` | ``getBabbageScriptsProvided`` / ``getReferenceScripts`` (Babbage/UTxO.hs:136-166) |
+| :func:`get_scripts_needed` | ``getScriptsNeeded`` = ``getConwayScriptsNeeded`` (Conway/UTxO.hs:62-105), over :func:`vibe.cardano.ledger.eras.conway.utxo.get_conway_scripts_needed` |
+| :func:`get_scripts_provided` | ``getScriptsProvided`` = ``getBabbageScriptsProvided`` (Babbage/UTxO.hs:136-148), over :func:`vibe.cardano.ledger.eras.babbage.utxo.get_babbage_scripts_provided` |
 | :func:`resolve_needed_plutus_scripts_with_purpose` | ``resolveNeededPlutusScriptsWithPurpose`` (Alonzo/UTxO.hs:431-465) |
 | :class:`ConwayPlutusEvaluator` | the two functions above behind the :class:`~vibe.cardano.ledger.core.plutus.evaluate.PlutusEvaluator` Protocol |
 
-The inputs are those the translation (modules 5.9a/5.9b) reads: the facade's ``Tx`` and
-a mapping from the facade's ``TxIn`` to ``TxOut``, ``pparams`` a
-:class:`~vibe.cardano.ledger.eras.conway.pparams.ConwayPParams`.
+The inputs are the ledger's own, as UTXOS holds them (M7.4.9b): the
+:class:`~vibe.cardano.ledger.eras.conway.tx.ConwayTx` and the restricted in-state
+:class:`~vibe.cardano.ledger.core.state.utxo.UTxO` (compact outputs), ``pparams`` a
+:class:`~vibe.cardano.ledger.eras.conway.pparams.ConwayPParams`. The scripts needed and
+provided have one copy, the UTXOW one (``conway/utxo.py``, ``babbage/utxo.py``). The
+translation (modules 5.9a/5.9b) reads the facade's types, so ``LedgerTxInfo`` holds the
+transaction's facade ``Tx`` (``ConwayTx.tx``) and a :class:`FacadeUTxO`, which writes each
+compact output with Haskell's ``EncCBOR (BabbageTxOut era)`` and decodes it on first use.
 
 Order matters for the ``ApplyTxErr`` bytes, never for the verdict: the needed scripts
 are spending, withdrawing, certifying, minting, voting, proposing, each in its
@@ -29,17 +34,14 @@ every script (``!res``) and concatenates the results.
 Not ported: the ``StAnnTx`` cache of decoded scripts across the transactions of a block
 (``asatPlutusRunnableCache``). It only spares a re-decode: the cache must be built at the
 same protocol version and keeps the provided script's hash, so the result is the same.
-This module is not wired into any live path; module M7.4.9b (UTXOS phase 2) does that.
-M7.4.9a (S4a, not merged yet) ports the certifying and proposing scripts-needed helpers
-over its own ``ConwayTx`` in ``ledger/eras/conway/utxo.py``; 4.9b keeps one copy and
-bridges 4.9a's transaction and in-state UTxO to the facade types read here
-(docs/development/milestones.md, wave K, M7.5.10).
+Nothing on the live path calls this module before checkpoint C2.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from vibe.cardano.core_types import PlutusData, TxIn, TxOut
 from vibe.cardano.ledger.core.plutus.cost_models import (
@@ -60,22 +62,24 @@ from vibe.cardano.ledger.core.plutus.evaluate import (
 from vibe.cardano.ledger.core.plutus.ex_units import ExUnits
 from vibe.cardano.ledger.core.plutus.language import (
     Language,
-    Plutus,
-    PlutusBinary,
     PlutusRunnable,
     decode_plutus_runnable,
-    hash_plutus_script,
 )
 from vibe.cardano.ledger.eras.alonzo.plutus.context import PlutusPurpose, PurposeTag
+
+if TYPE_CHECKING:
+    from vibe.cardano.ledger.core.state.utxo import UTxO
+    from vibe.cardano.ledger.eras.conway.scripts import ConwayPurposeAsIxItem
+    from vibe.cardano.ledger.eras.conway.tx import ConwayTx
 
 __all__ = [
     "ConwayPlutusEvaluator",
     "TxInfoResult",
     "collect_plutus_scripts_with_context",
+    "FacadeUTxO",
     "eval_plutus_scripts",
-    "get_babbage_scripts_provided",
-    "get_conway_scripts_needed",
-    "get_script_witness_conway_tx_cert",
+    "get_scripts_needed",
+    "get_scripts_provided",
     "mk_plutus_with_context",
     "resolve_needed_plutus_scripts_with_purpose",
     "scripts_with_context_from_ledger_tx_info",
@@ -92,201 +96,107 @@ def _era():  # noqa: ANN202
     return CONWAY_ERA
 
 
-# --- getConwayScriptsNeeded (Conway/UTxO.hs:62-105) ---------------------------------
+# --- the bridge: the ledger's own types to the translation's ------------------------
 
 
-def _cred_script_hash(cred: object) -> bytes | None:
-    """``credScriptHash``: the hash of a ``ScriptHashObj``, ``None`` for a key hash."""
-    from vibe.cardano.ledger.core.credential import cred_script_hash
+class FacadeUTxO(Mapping[TxIn, TxOut]):
+    """The restricted UTxO as the translation reads it: each in-state output as a decoded ``TxOut``.
 
-    h = cred_script_hash(cred)  # type: ignore[arg-type]
-    return None if h is None else bytes(h)
-
-
-def get_script_witness_conway_tx_cert(cert: object) -> bytes | None:
-    """``getScriptWitnessConwayTxCert`` (Conway/TxCert.hs:808-830).
-
-    A registration without a deposit needs no witness; pool certificates never have a
-    script; the other delegation and governance certificates need their (cold)
-    credential's script.
+    Haskell's ``ltiUTxO`` is the ledger's ``UTxO era`` itself, whose outputs are the
+    compact ``BabbageTxOut`` constructors; the translation views them through the
+    ``TxOut`` lenses (``viewCompactTxOut``, ``fromCompact``). The translation here reads
+    the facade's ``TxOut`` (the pycardano fork's), so each compact output is written as
+    Haskell writes it (:func:`~vibe.cardano.ledger.core.tx_out.enc_compact_tx_out`,
+    ``EncCBOR (BabbageTxOut era)``) and decoded at Conway's ``eraProtVerLow``, when the
+    translation first asks for it. Every field the translation reads (address, value,
+    datum, reference script) survives the trip unchanged; nothing hashes the output's
+    bytes.
     """
-    from vibe.cardano.ledger.eras.conway import tx_cert as tc
 
-    if isinstance(cert, tc.ConwayRegCert):
-        return None if cert.deposit is None else _cred_script_hash(cert.credential)
-    if isinstance(cert, (tc.ConwayUnRegCert, tc.ConwayDelegCert, tc.ConwayRegDelegCert)):
-        return _cred_script_hash(cert.credential)
-    if isinstance(cert, (tc.RegPool, tc.RetirePool)):
-        return None
-    if isinstance(cert, (tc.ConwayAuthCommitteeHotKey, tc.ConwayResignCommitteeColdKey)):
-        return _cred_script_hash(cert.cold_credential)
-    if isinstance(cert, (tc.ConwayRegDRep, tc.ConwayUnRegDRep, tc.ConwayUpdateDRep)):
-        return _cred_script_hash(cert.credential)
-    raise TypeError(f"not a Conway certificate: {type(cert).__name__}")
+    __slots__ = ("_memo", "_outs")
+
+    def __init__(self, utxo: UTxO) -> None:
+        self._outs = utxo.un_utxo
+        self._memo: dict[TxIn, TxOut] = {}
+
+    def __getitem__(self, txin: TxIn) -> TxOut:
+        out = self._memo.get(txin)
+        if out is None:
+            from vibe.cardano.ledger.core.tx_out import enc_compact_tx_out
+            from vibe.cardano.ledger.eras.conway.tx_out import decode_tx_out_bytes
+
+            out = decode_tx_out_bytes(enc_compact_tx_out(self._outs[txin]), 9)
+            self._memo[txin] = out
+        return out
+
+    def __iter__(self) -> Iterator[TxIn]:
+        return iter(self._outs)
+
+    def __len__(self) -> int:
+        return len(self._outs)
 
 
-def _voter_script_hash(voter: object) -> bytes | None:
-    """``getVoterScriptHash`` (Conway/UTxO.hs:89-92)."""
-    from vibe.cardano.ledger.eras.conway.governance.procedures import (
-        CommitteeVoter,
-        DRepVoter,
+def _plutus_purpose(purpose: ConwayPurposeAsIxItem) -> PlutusPurpose:
+    """``ConwayPlutusPurpose AsIxItem`` as the translation's :class:`PlutusPurpose` (same tags)."""
+    return PlutusPurpose(
+        PurposeTag(int(purpose.tag)), purpose.as_ix_item.as_index, purpose.as_ix_item.as_item
     )
 
-    if isinstance(voter, (CommitteeVoter, DRepVoter)):
-        return _cred_script_hash(voter.credential)
-    return None
 
+def get_scripts_needed(utxo: UTxO, tx: ConwayTx) -> list[tuple[PlutusPurpose, bytes]]:
+    """``getScriptsNeeded utxo (tx ^. bodyTxL)``: Conway's ``getConwayScriptsNeeded`` (Conway/UTxO.hs:62-105).
 
-def _proposal_script_hash(proposal: object) -> bytes | None:
-    """``getProposalScriptHash`` (Conway/UTxO.hs:101-105): the guardrails script, if any."""
-    from vibe.cardano.ledger.eras.conway.governance.procedures import (
-        ParameterChange,
-        TreasuryWithdrawals,
-    )
-
-    ga = proposal.gov_action  # type: ignore[attr-defined]
-    if isinstance(ga, (ParameterChange, TreasuryWithdrawals)):
-        h = ga.guardrails_script_hash
-        return None if h is None else bytes(h)
-    return None
-
-
-def _addr_script_hash(out: TxOut) -> bytes | None:
-    """``getScriptHash (out ^. addrTxOutL)``: a Shelley address's payment script."""
-    from vibe.cardano.ledger.core.address import ShelleyAddr
-    from vibe.cardano.ledger.eras.alonzo.plutus.tx_info import addr_tx_out
-
-    addr = addr_tx_out(out, _era())
-    if isinstance(addr, ShelleyAddr):
-        return _cred_script_hash(addr.payment)
-    return None
-
-
-def get_conway_scripts_needed(
-    utxo: Mapping[TxIn, TxOut], tx: object
-) -> list[tuple[PlutusPurpose, bytes]]:
-    """``getConwayScriptsNeeded utxo txBody``: ``(PlutusPurpose AsIxItem, ScriptHash)`` pairs.
-
-    Spending (ascending inputs whose output is at a script address), withdrawing
-    (ascending account addresses with a script credential), certifying (the
-    certificates in order), minting (ascending policy ids), voting (ascending voters
-    with a script credential) and proposing (proposals with a guardrails script), in
-    that order. The index is the item's position in its whole collection
-    (``zipAsIxItem``), so it is the redeemer index.
+    The one copy is :func:`vibe.cardano.ledger.eras.conway.utxo.get_conway_scripts_needed`
+    (M7.4.7/M7.4.8, over the body and the in-state UTxO): spending, withdrawing,
+    certifying, minting, voting, then proposing, each item indexed by its position in
+    its whole collection (``zipAsIxItem``). Here its purposes are relabelled for the
+    translation.
     """
-    from vibe.cardano.ledger.eras.alonzo.plutus import tx_info as alonzo
-    from vibe.cardano.ledger.eras.conway.governance.procedures import voter_ord
+    from vibe.cardano.ledger.eras.conway.utxo import get_conway_scripts_needed
 
-    era = _era()
-    body = tx.transaction_body  # type: ignore[attr-defined]
-    out: list[tuple[PlutusPurpose, bytes]] = []
-
-    def add(tag: PurposeTag, items: Sequence[object], f: Callable[[object], bytes | None]) -> None:
-        for ix, item in enumerate(items):
-            h = f(item)
-            if h is not None:
-                out.append((PlutusPurpose(tag, ix, item), h))
-
-    def spending(txin: object) -> bytes | None:
-        o = utxo.get(txin)  # type: ignore[call-overload]
-        return None if o is None else _addr_script_hash(o)
-
-    add(PurposeTag.SPENDING, alonzo.inputs_tx_body(body), spending)
-    add(
-        PurposeTag.REWARDING,
-        [a for a, _ in alonzo.withdrawals_tx_body(body)],
-        lambda a: _cred_script_hash(a.account_id.credential),  # type: ignore[attr-defined]
-    )
-    add(PurposeTag.CERTIFYING, alonzo.certs_tx_body(body, era), get_script_witness_conway_tx_cert)
-    add(PurposeTag.MINTING, [pid for pid, _ in alonzo.mint_tx_body(body)], bytes)
-    vp = alonzo.voting_procedures_tx_body(body, era)
-    voters = sorted(vp.procedures, key=voter_ord) if vp is not None else []  # type: ignore[attr-defined]
-    add(PurposeTag.VOTING, voters, _voter_script_hash)
-    add(PurposeTag.PROPOSING, alonzo.proposal_procedures_tx_body(body, era), _proposal_script_hash)
-    return out
+    return [
+        (_plutus_purpose(p), bytes(h)) for p, h in get_conway_scripts_needed(utxo, tx.body.raw)
+    ]
 
 
-# --- getBabbageScriptsProvided (Babbage/UTxO.hs:136-166) ----------------------------
+def get_scripts_provided(utxo: UTxO, tx: ConwayTx) -> dict[bytes, object]:
+    """``getScriptsProvided utxo tx``: ``getBabbageScriptsProvided`` (Babbage/UTxO.hs:136-148).
 
-
-def _wits_plutus_scripts(tx: object) -> dict[bytes, Plutus]:
-    """The Plutus scripts of ``tx ^. witsTxL . scriptTxWitsL``, keyed by their hash."""
-    from vibe.cardano.ledger.eras.alonzo.plutus import tx_info as alonzo
-
-    era = _era()
-    raw, spans = alonzo._wits_spans(tx, era)
-    out: dict[bytes, Plutus] = {}
-    for key, lang in _WITS_PLUTUS_KEYS.items():
-        off = spans.get(key)
-        if off is None:
-            continue
-        for binary in alonzo._seq_at(raw, off, alonzo._version(era), lambda d: d.decode_bytes()):
-            p = Plutus(lang, PlutusBinary(bytes(binary)))
-            out[hash_plutus_script(p)] = p
-    return out
-
-
-def _reference_plutus_script(out: TxOut) -> Plutus | None:
-    """``txOut ^. referenceScriptTxOutL`` when it is a Plutus script (``toPlutusScript``)."""
-    if out.script is None:
-        return None
-    from vibe.cardano.binary.decoder import VersionedDecoder
-    from vibe.cardano.ledger.core.tx_out import tx_out_field_spans
-    from vibe.cardano.ledger.eras.alonzo.plutus import tx_info as alonzo
-    from vibe.cardano.ledger.eras.alonzo.scripts import PlutusScript, dec_alonzo_script
-
-    era = _era()
-    raw = alonzo._raw(out)
-    version = alonzo._version(era)
-    d = VersionedDecoder(raw, version, offset=tx_out_field_spans(raw)[3][0])
-    d.decode_tag()
-    script = dec_alonzo_script(VersionedDecoder(d.decode_bytes(), version), era.name)
-    return script.plutus if isinstance(script, PlutusScript) else None
-
-
-def get_babbage_scripts_provided(utxo: Mapping[TxIn, TxOut], tx: object) -> dict[bytes, Plutus]:
-    """The Plutus scripts of ``getBabbageScriptsProvided utxo tx``, keyed by hash.
-
-    ``getReferenceScripts utxo (referenceInputs ∪ inputs) `Map.union` scriptTxWits``:
-    the reference scripts of the outputs the spending and reference inputs point at,
-    and the witness scripts. Native scripts are left out: ``resolveNeeded...`` keeps
-    only Plutus ones (``toPlutusScript``). A script hash fixes the language and the
-    bytes, so the union's bias does not matter.
+    The one copy is :func:`vibe.cardano.ledger.eras.babbage.utxo.get_babbage_scripts_provided`
+    (M7.4.8): the reference scripts of the spending and reference inputs' outputs, then the
+    witness scripts, keyed by hash.
     """
-    from vibe.cardano.ledger.eras.alonzo.plutus import tx_info as alonzo
+    from vibe.cardano.ledger.eras.babbage.utxo import get_babbage_scripts_provided
+    from vibe.cardano.ledger.eras.conway.rules.utxow import tx_wits_fields
 
-    body = tx.transaction_body  # type: ignore[attr-defined]
-    ins = set(alonzo.reference_inputs_tx_body(body)) | set(alonzo.inputs_tx_body(body))
-    out: dict[bytes, Plutus] = {}
-    for txin in ins:
-        o = utxo.get(txin)
-        if o is None:
-            continue
-        p = _reference_plutus_script(o)
-        if p is not None:
-            out[hash_plutus_script(p)] = p
-    for h, p in _wits_plutus_scripts(tx).items():
-        out.setdefault(h, p)
-    return out
+    body = tx.body.raw
+    provided = get_babbage_scripts_provided(
+        utxo, body.spend_inputs, body.reference_inputs, tx_wits_fields(tx).script_tx_wits
+    )
+    return {bytes(h): s for h, s in provided.items()}
 
 
 def resolve_needed_plutus_scripts_with_purpose(
     pv_major: int,
-    provided: Mapping[bytes, Plutus],
+    provided: Mapping[bytes, object],
     needed: Sequence[tuple[PlutusPurpose, bytes]],
 ) -> list[tuple[PlutusPurpose, PlutusRunnable]]:
     """``resolveNeededPlutusScriptsWithPurpose`` (Alonzo/UTxO.hs:431-465), without the cache.
 
-    Each needed script that is provided as a Plutus script, in order, decoded at the
-    protocol version (``mkSupportedPlutusRunnable``, Conway/TxInfo.hs:172-175: V1-V3;
-    the decode never raises, a bad script keeps its ``ScriptDecodeError``). A needed
-    hash that is not provided, or is a native script, is skipped (UTXOW reports it).
+    Each needed script that is provided as a Plutus script (``toPlutusScript``), in
+    order, decoded at the protocol version (``mkSupportedPlutusRunnable``,
+    Conway/TxInfo.hs:172-175: V1-V3; the decode never raises, a bad script keeps its
+    ``ScriptDecodeError``). A needed hash that is not provided, or is a native script,
+    is skipped (UTXOW reports it). ``provided`` maps a hash to the era's
+    :data:`~vibe.cardano.ledger.eras.alonzo.scripts.AlonzoScript`.
     """
+    from vibe.cardano.ledger.eras.alonzo.scripts import PlutusScript
+
     out: list[tuple[PlutusPurpose, PlutusRunnable]] = []
     for purpose, h in needed:
-        p = provided.get(h)
-        if p is not None:
-            out.append((purpose, decode_plutus_runnable(pv_major, p)))
+        script = provided.get(h)
+        if isinstance(script, PlutusScript):
+            out.append((purpose, decode_plutus_runnable(pv_major, script.plutus)))
     return out
 
 
@@ -424,30 +334,34 @@ def collect_plutus_scripts_with_context(
     epoch_info: object,
     system_start: object,
     pparams: object,
-    tx: object,
-    utxo: Mapping[TxIn, TxOut],
+    tx: ConwayTx,
+    utxo: UTxO,
 ) -> tuple[PlutusWithContext, ...] | CollectErrors:
     """``collectPlutusScriptsWithContext epochInfo systemStart pp tx utxo`` for Conway.
 
     Haskell: Alonzo/Plutus/Evaluate.hs:83-119. ``ltiScriptsUsed`` is
     ``resolveNeededPlutusScriptsWithPurpose protVer (getScriptsProvided utxo tx)
     (getScriptsNeeded utxo txBody)``; the cost models and the protocol version are the
-    pparams' (``ppCostModelsL``, ``ppProtocolVersionL``).
+    pparams' (``ppCostModelsL``, ``ppProtocolVersionL``). ``tx`` is the ledger's
+    :class:`~vibe.cardano.ledger.eras.conway.tx.ConwayTx` and ``utxo`` the restricted
+    in-state :class:`~vibe.cardano.ledger.core.state.utxo.UTxO`, as UTXOS has them;
+    ``LedgerTxInfo`` holds the facade's views of both (``tx.tx`` and a
+    :class:`FacadeUTxO`).
     """
     from vibe.cardano.ledger.eras.conway.tx_info import LedgerTxInfo
 
     prot_ver = pparams.cpp_protocol_version  # type: ignore[attr-defined]
     used = resolve_needed_plutus_scripts_with_purpose(
         int(prot_ver.major),
-        get_babbage_scripts_provided(utxo, tx),
-        get_conway_scripts_needed(utxo, tx),
+        get_scripts_provided(utxo, tx),
+        get_scripts_needed(utxo, tx),
     )
     lti = LedgerTxInfo(
         prot_ver=prot_ver,
         epoch_info=epoch_info,
         system_start=system_start,
-        utxo=utxo,
-        tx=tx,
+        utxo=FacadeUTxO(utxo),
+        tx=tx.tx,
         scripts_used=tuple(used),
     )
     return scripts_with_context_from_ledger_tx_info(lti, pparams.cpp_cost_models)  # type: ignore[attr-defined]
@@ -465,7 +379,9 @@ def eval_plutus_scripts(pwcs: Sequence[PlutusWithContext]) -> ScriptResult:
 class ConwayPlutusEvaluator:
     """The real :class:`~vibe.cardano.ledger.core.plutus.evaluate.PlutusEvaluator` for Conway.
 
-    Module M7.4.9b installs it in the UTXOS seam; nothing here wires it.
+    The UTXOS seam's :data:`~vibe.cardano.ledger.eras.alonzo.plutus.evaluate.PHASE2`
+    (M7.4.9b). Its ``tx`` is a :class:`~vibe.cardano.ledger.eras.conway.tx.ConwayTx` and
+    its ``utxo`` the in-state :class:`~vibe.cardano.ledger.core.state.utxo.UTxO`.
     """
 
     def collect_plutus_scripts_with_context(
@@ -481,7 +397,7 @@ class ConwayPlutusEvaluator:
             epoch_info,
             system_start,
             pparams,
-            tx,
+            tx,  # type: ignore[arg-type]
             utxo,  # type: ignore[arg-type]
         )
 

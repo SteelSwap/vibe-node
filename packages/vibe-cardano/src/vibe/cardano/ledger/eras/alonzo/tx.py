@@ -36,7 +36,7 @@ fee of the total execution units. Conway's ``sizeTxF`` is the same function
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -297,12 +297,8 @@ class AlonzoStAnnTx:
             integrity check; ``None`` until ``resolveNeededPlutusScriptsWithPurpose`` lands
             (4.7/4.8).
         plutus_runnable_cache: ``asatPlutusRunnableCache`` (``StAnnTxCache``), passed on.
-        plutus_scripts_with_context: ``asatPlutusScriptsWithContext``: the
-            ``Either (NonEmpty CollectError) [PlutusWithContext]`` of
-            ``scriptsWithContextFromLedgerTxInfo``: a
-            :class:`~vibe.cardano.ledger.core.plutus.evaluate.CollectErrors` (``Left``) or a
-            tuple of ``PlutusWithContext`` (``Right``). UTXOS reads it
-            (``plutusScriptsWithContextStAnnTx``, Alonzo/UTxO.hs:206-214).
+        plutus_scripts_with_context_thunk: computes ``asatPlutusScriptsWithContext``
+            (see :attr:`plutus_scripts_with_context`) the first time it is read.
     """
 
     tx: Any
@@ -310,7 +306,27 @@ class AlonzoStAnnTx:
     scripts_provided: Any
     plutus_languages_used: Any
     plutus_runnable_cache: Mapping[Any, Any] = field(default_factory=dict)
-    plutus_scripts_with_context: Any = ()
+    plutus_scripts_with_context_thunk: Callable[[], Any] = field(
+        default=tuple, compare=False, repr=False
+    )
+    _memo: list[Any] = field(default_factory=list, init=False, compare=False, repr=False)
+
+    @property
+    def plutus_scripts_with_context(self) -> Any:
+        """``asatPlutusScriptsWithContext``: the ``Either (NonEmpty CollectError)
+        [PlutusWithContext]`` of ``scriptsWithContextFromLedgerTxInfo``: a
+        :class:`~vibe.cardano.ledger.core.plutus.evaluate.CollectErrors` (``Left``) or a
+        tuple of ``PlutusWithContext`` (``Right``). UTXOS reads it
+        (``plutusScriptsWithContextStAnnTx``, Alonzo/UTxO.hs:206-214).
+
+        The Haskell field is lazy (Tx.hs:607-617, no bang): nothing builds a ``TxInfo``
+        until a rule forces it, and a rule run with ``ValidateNone`` (reapplication)
+        never does (``?!:`` is a ``Predicate`` clause, skipped unforced, small-steps
+        Extended.hs:715-717). It is computed once, on first read.
+        """
+        if not self._memo:
+            self._memo.append(self.plutus_scripts_with_context_thunk())
+        return self._memo[0]
 
 
 def mk_alonzo_st_ann_tx(
@@ -329,9 +345,10 @@ def mk_alonzo_st_ann_tx(
 
     ``asatPlutusScriptsWithContext`` comes from the phase-2 seam,
     :func:`vibe.cardano.ledger.eras.alonzo.plutus.evaluate.collect_plutus_scripts_with_context`
-    (module 4.9a; module 4.9b fills it with module 5.10's evaluator). Haskell builds it
-    lazily from the same inputs (``scriptsWithContextFromLedgerTxInfo``); the seam raises
-    ``NotImplementedError("m7.4.9b")`` for a transaction that provides a Plutus script.
+    (Conway's ``collectPlutusScriptsWithContext``, M7.4.9b), lazily, as Haskell's
+    ``scriptsWithContextFromLedgerTxInfo`` binding: it runs when UTXOS first reads it.
+    ``utxo`` is the restricted in-state UTxO; ``ei`` and ``sysStart`` are only read by the
+    translation of a validity interval (``transVITime``).
 
     ``scripts_needed``, ``scripts_provided`` and ``plutus_languages_used`` are the caller's
     until modules 4.7 and 4.8 compute them here; UTXOS does not read them. The cache is
@@ -348,7 +365,7 @@ def mk_alonzo_st_ann_tx(
         scripts_provided=scripts_provided,
         plutus_languages_used=plutus_languages_used,
         plutus_runnable_cache=cache,
-        plutus_scripts_with_context=collect_plutus_scripts_with_context(
+        plutus_scripts_with_context_thunk=lambda: collect_plutus_scripts_with_context(
             epoch_info, system_start, pp, tx, utxo
         ),
     )
