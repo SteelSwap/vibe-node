@@ -687,7 +687,17 @@ every consensus and ledger golden, its GenTxId hashes equal the goldens, its
 `--version` matches the 11.2.4 release notes, and its verdicts on 17
 short-signature-class and 1,000 seeded byte mutations of the Conway golden transaction
 equal `cardano-cli 11.2.4`) is
-`tests/conformance/test_ledger_oracle_decode.py`. Since m7.0.10 the oracle
+`tests/conformance/test_ledger_oracle_decode.py`. Its run on the pinned `e7`
+image and the pinned toolbox is frozen (module m7.0.8, table below), so every
+one of those claims is also checked offline. The decode questions cover every
+golden of the decode kinds: the `Block`, `Header` and `GenTx` goldens, the
+node-to-client `GenTx` and `ApplyTxErr` goldens, and each era's `tx.cbor`.
+The `SerialisedBlock_*` and `SerialisedHeader_*` goldens wrap placeholder
+strings (`Serialised "<CARDANO_BLOCK>"`, `"<HEADER>"`;
+`Test/Consensus/Cardano/Examples.hs:190`, `Test/Consensus/Shelley/Examples.hs:124,282`),
+not blocks. The disk-state goldens (`AnnTip`, `ChainDepState`,
+`ExtLedgerState`, `LedgerState`) are ledger state, not decode kinds; state
+belongs to `load_snapshot` (m7.0.10). Since m7.0.10 the oracle
 also loads real ledger snapshots and applies transactions on the mempool's
 path (`load_snapshot`, `tick`, `apply_tx`, `digests`) and runs single
 cardano-ledger-binary decoders (`decode_primitive`). Since m7.0.10b it also
@@ -708,6 +718,7 @@ repository as `golden` vectors, each with the command that regenerates it:
 | Vectors | Produced by | Checked offline by | Regenerate |
 |---|---|---|---|
 | `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl`: the oracle's `decodeFullDecoder` verdict on all 769 (case, version) rows of the m7.1.1 primitive corpus | `decode_primitive` | `packages/vibe-cardano/tests/binary/test_decoder_oracle.py`: the corpus's own expectations and vibe's decoder both equal it | `python -m vibe.tools.oracle.primitive_table` (`--check` to compare) |
+| `tests/conformance/vectors/oracle-decode/` (`goldens.jsonl`, `cli_mutations.jsonl.gz`, `meta.json`): the oracle's own acceptance run (m7.0.8). Its answer to each of the 82 decode questions of `test_ledger_oracle_decode.py` (every consensus golden of the decode kinds, each era's `tx.cbor`, the Conway header list-length variants at decoder versions 9 to 12), and, on the Conway golden tx, its 17 short-signature-class and 1,000 seeded byte mutations, the oracle's `tx` decode next to `cardano-cli 11.7.0.0 conway transaction txid` (the CLI of the 11.2.4 release), equal on all 1,018. Each input has its SHA-256 | the pinned oracle image `11.2.4-e7` (`sha256:47a3d1a8…`) and the pinned toolbox (`sha256:66690566…`); nothing is frozen unless oracle and cardano-cli agree on every case | `tests/conformance/test_ledger_oracle_decode_vectors.py` (pins, the questions and their SHA-256s against `vendor/`, the mutation corpus from its seed, and every acceptance claim on the frozen answers; the era indices are vibe's `ERA_NAMES`) | `python -m vibe.tools.oracle.decode_vectors` (`--check` re-runs and compares) |
 | `tests/conformance/vectors/ledger/apply_tx.jsonl` + `apply_tx.meta.json` + `devnet-conway/`: 500 devnet transactions, each accepted (with its TxId) or rejected (with the `ApplyTxErr` text and N2C CBOR, or the decoder failure), from a real 11.2.4 ledger snapshot ticked to `S + 1` | `load_snapshot`, `tick`, `apply_tx` in order, and a live cardano-node 11.2.4 answering `cardano-cli transaction submit` at the same tip; nothing is frozen unless the two agree on every transaction | `tests/conformance/test_ledger_apply_tx_vectors.py` | `infra/ledger-oracle/README.md`, "Ledger-rule vectors" |
 | `tests/conformance/vectors/ledger/n2c_submit.jsonl` + `n2c_submit.meta.json` + `devnet-conway-n2c/`: the short-signature case over raw N2C. The seven 63-byte-signature corpus transactions and five controls, sent as `MsgSubmitTx` to a live 11.2.4 node: its answer (connection closed by a codec failure, `MsgAcceptTx`, or `MsgRejectTx` with reason bytes), trace lines, mempool and tip | a live cardano-node 11.2.4 (`infra/ledger-oracle/scripts/n2c_submit.py`) and the oracle's `n2c-gentx`, `apply_tx` and `n2c-apply-tx-err`; frozen only because they agree on all 12 steps | `tests/conformance/test_ledger_n2c_submit_vectors.py` (vibe's N2C codec: strict xfail, N2C-SUBMIT-CODEC, m7.8.10) | `infra/ledger-oracle/README.md`, "Raw N2C submission" |
 | `tests/conformance/differential/tx/vectors/mutations.jsonl.gz` + `mutations.meta.json`: the tx differential's mutation corpus, 444 seeded edits (37 kinds, 12 each) of the transactions Haskell accepted in the m7.0.10 corpus, each with Haskell's verdict (accepted with its TxId, rejected with the `ApplyTxErr` CBOR and constructor classes, or undecodable) and the N2C GenTx codec's answer | the pinned oracle image `11.2.4-e3` (`sha256:04ad95cf…`): `load_snapshot`, `tick`, the corpus threaded, then `apply_tx` of each mutation against the state before its base, `decode` (`tx`, `n2c-gentx`) | `tests/conformance/differential/tx/test_tx_differential.py` (pin, counts, seed reproducibility, the short-signature class; vibe's four sinks are strict xfails) | `python -m vibe.tools.conformance.txdiff --freeze` (`--check` replays and compares) |
