@@ -1177,3 +1177,80 @@ def test_asyncio_run_thrown_to_before_the_loop_runs_main_never_starts() -> None:
             rr.asyncio_run(coro)
     assert info.value is failure and ran == []
     assert coro.cr_frame is None  # closed, not left un-awaited
+
+
+# ---------------------------------------------------------------------------
+# closeRegistry is masked, cancelThread uninterruptible
+# ---------------------------------------------------------------------------
+
+_THROW_DURING_CLOSE_PROGRAM = """
+    import threading, time
+    from vibe.core import resource_registry as rr
+    from vibe.core.resource_registry import ExceptionInLinkedThread, with_registry
+
+    me = threading.get_ident()
+    elsewhere = ExceptionInLinkedThread("elsewhere", ZeroDivisionError("boom"))
+    original_remove = rr._Registry._remove
+    fired = []
+
+    def remove(self, rid):
+        resource = original_remove(self, rid)
+        if self._closing and threading.get_ident() == me and not fired:
+            # Another thread's throw to the owner arrives just as the close
+            # has taken the worker out of the registry, before cancelling it.
+            fired.append(rid)
+            thrower = threading.Thread(target=rr._throw_to, args=(me, elsewhere))
+            thrower.start()
+            thrower.join()
+            {after_throw}
+        return resource
+
+    rr._Registry._remove = remove
+    held = threading.Event()
+
+    def hold(lock):
+        with lock.masked():
+            held.set()
+            time.sleep(0.2)
+
+    def worker():
+        while True:
+            time.sleep(0.01)
+
+    try:
+        with with_registry() as registry:
+            th = registry.fork_thread("worker", worker)
+            time.sleep(0.05)
+    except ExceptionInLinkedThread as exc:
+        print("RAISED", exc.label, flush=True)
+    end = time.monotonic() + 2
+    while th._thread.is_alive() and time.monotonic() < end:
+        time.sleep(0.01)
+    print("ALIVE" if th._thread.is_alive() else "CANCELLED", flush=True)
+"""
+
+
+@pytest.mark.parametrize(
+    "after_throw",
+    [
+        "pass",
+        # The thread's own lock is held for a moment: cancel_thread's masked
+        # acquire has to wait, a wait the deferred throw interrupts.
+        "threading.Thread(target=hold, args=(th._lock,)).start(); held.wait()",
+    ],
+    ids=["after-remove", "cancel-acquire-waits"],
+)
+def test_a_throw_to_the_owner_during_close_still_cancels_every_thread(after_throw: str) -> None:
+    """``closeRegistry = mask_ $ ...`` and ``cancelThread = uninterruptibleCancel`` (RR).
+
+    A throw to the owner while it closes (a ``link`` delivery, another
+    registry's failure) waits until every thread is cancelled and waited for
+    and every resource freed, then is raised. Unmasked, it landed between
+    taking the thread out of the registry and cancelling it: that thread was
+    never cancelled and outlived its registry.
+    """
+    result = _run(_THROW_DURING_CLOSE_PROGRAM.format(after_throw=after_throw))
+    assert result.stdout.split() == ["RAISED", "elsewhere", "CANCELLED"], (
+        result.stdout,
+        result.stderr,
+    )

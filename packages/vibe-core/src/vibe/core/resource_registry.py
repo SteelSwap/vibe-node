@@ -103,12 +103,16 @@ so state left by an interrupted owner must not be persisted on the way out)
 and signal handlers (a handler that raises, such as SIGINT's default, can
 still land just after a lock's acquire). The bookkeeping takes no lock (a
 global one starves throwers under the GIL); it relies on the GIL making each
-dict and set step atomic, so it needs a GIL build of CPython. Closing still
-defers instead of masking: once its owner
-starts closing a registry, failures of its linked threads are recorded, not
-thrown, and :func:`with_registry` raises the first one after closing.
-Releasing goes on past an exception raised during a release, as
-``releaseResources`` does (RR:703-731).
+dict and set step atomic, so it needs a GIL build of CPython. Closing is
+masked, as ``closeRegistry`` and ``releaseAllHelper`` are (``mask_``): a
+throw to the owner while it closes is raised once every thread has been
+cancelled and waited for and every resource freed. A step that a waiting :class:`MaskedLock` acquire lets a throw
+interrupt is retried, so cancelling stays uninterruptible
+(``uninterruptibleCancel``) and the throw cannot skip a thread. Failures of
+the registry's own linked threads are not thrown at all once its owner starts
+closing it: they are recorded, and :func:`with_registry` raises the first one
+after closing. Releasing goes on past an exception raised during a release,
+as ``releaseResources`` does (RR:703-731).
 
 **A throw that lands in a callback is delivered again (vibe-only).** GHC
 never loses a ``throwTo``. CPython does not propagate an exception raised in
@@ -1344,6 +1348,25 @@ class _Resource:
     release: Callable[[], object]
 
 
+def _uninterruptibly[R](failures: list[BaseException], step: Callable[[], R]) -> R | None:
+    """Run ``step`` of a masked close until nothing interrupts it (``uninterruptibleCancel``).
+
+    Masked, ``step`` is interrupted only where a :class:`MaskedLock` acquire
+    has to wait (it raises the deferred throw there, and takes it) or by a
+    signal handler that raises. Each such exception is recorded in
+    ``failures`` and ``step`` runs again; each throw interrupts once. An
+    ordinary ``Exception`` from ``step`` itself is recorded and gives ``None``.
+    """
+    while True:
+        try:
+            return step()
+        except Exception as exc:  # rethrown by the close, as releaseResources does
+            failures.append(exc)
+            return None
+        except BaseException as exc:  # an interrupt: recorded, and the step retried
+            failures.append(exc)
+
+
 def _on_loop(loop: asyncio.AbstractEventLoop) -> bool:
     try:
         return asyncio.get_running_loop() is loop
@@ -1456,39 +1479,53 @@ class _Registry:
     # -- closing ------------------------------------------------------------
 
     def _release_all_by(self, close: bool) -> None:
-        """``releaseAllBy`` then ``unsafeReleaseAllBy`` (RR:657-701)."""
+        """``releaseAllBy`` then ``unsafeReleaseAllBy`` (RR:657-701), masked.
+
+        ``closeRegistry`` and ``releaseAllHelper`` run under ``mask_``, and
+        ``cancelThread`` is ``uninterruptibleCancel``: a throw to the owner
+        meanwhile is raised once every thread has been cancelled and waited
+        for and every resource freed. Here the masked registry and thread
+        locks are still interruptible while their acquire waits; a step a
+        throw interrupts that way is retried, so the throw cannot skip a
+        thread's cancel or a resource's release.
+        """
         context = _capture_context()
         if context.context_thread_id != self.owner:
             raise ResourceRegistryClosedFromWrongThread(self._context, context)
         failures: list[BaseException] = []
-        # The threads first, newest first, within one shared deadline.
-        deadline = time.monotonic() + THREAD_CANCEL_GRACE_S
-        with self._lock.masked():
-            threads = list(reversed(self._release_threads.items()))
-        for rid, thread in threads:
-            try:
-                self._remove(rid)
-                thread.cancel_thread(deadline)
-            except BaseException as exc:  # rethrown below, as releaseResources does
-                failures.append(exc)
-        with self._lock.masked():
-            already_closed = self._closed is not None
-            if not already_closed and close:
-                self._closed = context.context_call_stack
-            keys = [] if already_closed else list(reversed(self._resources))
-        for rid in keys:
-            try:
-                self.unsafe_release(ResourceKey(rid))
-            except BaseException as exc:  # rethrown below
-                failures.append(exc)
-        if failures:
-            # releaseResources prefers asynchronous exceptions (RR:719-731).
-            asynchronous = [e for e in failures if not isinstance(e, Exception)]
-            try:
-                raise (asynchronous or failures)[0]
-            finally:
-                # No frame cycle (see _take_deferred): the lists hold the exception.
-                failures = asynchronous = []
+
+        def threads_newest_first() -> list[tuple[int, _OSThread[Any]]]:
+            with self._lock.masked():
+                return list(reversed(self._release_threads.items()))
+
+        def close_and_list_resources() -> list[int]:
+            with self._lock.masked():
+                already_closed = self._closed is not None
+                if not already_closed and close:
+                    self._closed = context.context_call_stack
+                return [] if already_closed else list(reversed(self._resources))
+
+        with _MASK:
+            # The threads first, newest first, within one shared deadline.
+            deadline = time.monotonic() + THREAD_CANCEL_GRACE_S
+            for rid, thread in _uninterruptibly(failures, threads_newest_first) or ():
+                _uninterruptibly(failures, lambda rid=rid: self._remove(rid))
+                _uninterruptibly(failures, lambda thread=thread: thread.cancel_thread(deadline))
+            for rid in _uninterruptibly(failures, close_and_list_resources) or ():
+                resource = _uninterruptibly(failures, lambda rid=rid: self._remove(rid))
+                if resource is not None:
+                    try:
+                        resource.release()
+                    except BaseException as exc:  # rethrown below, as releaseResources does
+                        failures.append(exc)
+            if failures:
+                # releaseResources prefers asynchronous exceptions (RR:719-731).
+                asynchronous = [e for e in failures if not isinstance(e, Exception)]
+                try:
+                    raise (asynchronous or failures)[0]
+                finally:
+                    # No frame cycle (see _take_deferred): the lists hold the exception.
+                    failures = asynchronous = []
 
     def release_all(self) -> None:
         self._release_all_by(close=False)
