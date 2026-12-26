@@ -7,9 +7,9 @@ compared with the one Haskell wrote in a ``db-analyser --store-ledger``
 snapshot. Inputs are files a Haskell node or Haskell's tools wrote, so the
 same harness takes the Conway devnet chain ``db-synthesizer`` forges
 (tests/conformance/vectors/consensus/praos-header-replay/, frozen by
-:mod:`vibe.tools.oracle.praos_header_replay_vectors`) and, later, a preview or
-preprod ImmutableDB with db-analyser snapshots of its last epochs (held off
-until the ops data exists, VNODE-683).
+:mod:`vibe.tools.oracle.praos_header_replay_vectors`) and a preview ImmutableDB
+with db-analyser snapshots of its last epochs (below; preprod is held off until
+its ImmutableDB is available, VNODE-683).
 
 Per header (``validateHeader`` of the ChainDB, HeaderValidation.hs:514-542,
 without the envelope, which the harness only checks for linkage):
@@ -40,6 +40,38 @@ Cardano/Tools/DBAnalyser/Analysis.hs:431-500) writes the ``ExtLedgerState``
 after the first block at or after ``slot``; its ``HeaderState`` is
 ``[WithOrigin AnnTip, ChainDepState]`` (HeaderValidation.hs:728-750), read
 here as raw bytes and compared with vibe's encoding of the replayed state.
+
+Public chains (VNODE-683). The preview run replays the Conway tail of a preview
+ImmutableDB whose tip is slot 89,771,093 (epochs 1036-1038 whole and the head
+of 1039; not from ``Origin``: the earlier Babbage-era ledger view needs the
+pre-Conway governance-state decode and the Alonzo-era headers are TPraos,
+M7.3.18). Its replay directory is not in the repository; the evidence is
+(tests/conformance/vectors/consensus/praos-header-replay-preview/: summary.json,
+Haskell's ``HeaderState`` at each snapshot, the oracle's views). To regenerate:
+
+1. db-analyser 11.2.4 (``vibe-devnet-init:11.2.4``; ``docker run --rm
+   --network none``) over a copy of the ImmutableDB, once from genesis and then
+   chained, each run ``--analyse-from`` the previous run's snapshot (its own
+   ``ledger/`` holding only that snapshot)::
+
+       db-analyser --db DB --config config.json --in-mem [--analyse-from S] --store-ledger T
+
+   for T = 89510400, 89596800, 89683200 (the first block of epochs 1036-1038),
+   89735034, 89743744 (the slots of M7.3.3's preview ``PraosState`` fixtures),
+   89769600 (epoch 1039) and 89771093 (the tip). Each writes
+   ``ledger/<slot>_db-analyser`` at the first block at or after T.
+2. ``python -m vibe.tools.oracle.praos_header_replay_vectors --assemble OUT
+   --net preview --immutable DB/immutable --config-dir
+   infra/preview-deploy/haskell-preview/config --chunks 20720 20780 --start
+   <the 89510400 snapshot's name> SNAPSHOT...`` (chunks are 4,320 slots: the
+   ones from the start's chunk to the tip's).
+3. ``VIBE_LEDGER_ORACLE_IMAGE=<pinned image> python -m
+   vibe.tools.oracle.praos_header_replay_vectors --freeze-live OUT --net
+   preview``: replays, refuses to freeze unless every header validates and
+   every ``HeaderState`` is equal, asks the oracle for every header's view.
+4. ``VIBE_PREVIEW_HEADER_REPLAY=OUT pytest
+   tests/conformance/consensus/test_praos_header_replay.py`` re-runs the
+   replay against the frozen evidence.
 """
 
 from __future__ import annotations

@@ -339,7 +339,7 @@ Since 2026-12-24 a module may be split into parts (`a`, `b`, ...), each with its
 | VNODE-646 | M7.3.8c block-body integrity checks | S3a | In Progress (needs M7.1.12a) |
 | VNODE-747 | M7.3.8d Byron block integrity (`verifyBlockIntegrity`, `blockMatchesHeader`) as a library | S3a | In Progress |
 | VNODE-647 | M7.3.9a Praos header crypto checks | S3a | In Progress |
-| VNODE-683 | M7.3.9b real-chain and live-node evidence for the header checks | S3a | Backlog (local half built on `m7.3.9b-praos-header-evidence`; the preview/preprod run and the live-node mutations blocked on ops data) |
+| VNODE-683 | M7.3.9b real-chain and live-node evidence for the header checks | S3a | Backlog (local half built on `m7.3.9b-praos-header-evidence`; the preview run done in wave R; preprod, the PV 11 preview tail and the live-node mutations blocked on ops data) |
 | VNODE-648 | M7.3.11a protocol ledger view and forecast bounds | S3a | In Progress |
 | VNODE-649 | M7.3.13a HFC `WrongEra` handling and the `PerasState` codec | S3b | In Progress |
 | VNODE-680 | M7.3.13b `ExtLedgerState` tick-then-apply as a library | S3b | In Progress |
@@ -764,7 +764,7 @@ Wave K, M7.3.9b local half (VNODE-683, branch `m7.3.9b-praos-header-evidence`; a
 
 | Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
 |---|---|---|---|---|
-| The preview and preprod replay: every header of the last 3 or more epochs from a db-analyser snapshot, zero rejections, and the final `HeaderState` equal to `db-analyser --store-ledger` at the final slot. The harness takes the data unchanged (a replay directory with `start` naming the first snapshot); `test_live_chain_last_epochs_replay_equals_db_analyser` skips naming VNODE-683 | M7.3.9b (S3a) | VNODE-683 | `development/subsystems/consensus.md` S3a 3.9b row; `tests/conformance/consensus/test_praos_header_replay.py` | Elder provides a preview and a preprod ImmutableDB and runs db-analyser on the devnet host |
+| ~~The preview replay: every header of the last 3 or more epochs from a db-analyser snapshot, zero rejections, and the final `HeaderState` equal to `db-analyser --store-ledger` at the final slot~~ Done in wave R for preview (8,814 headers, epochs 1036-1039, 0 rejections, every `HeaderState` equal; see the wave R M7.3.9b table below). The preprod half moved to that table. The harness takes a replay directory unchanged (`start` naming the first snapshot); `test_live_chain_last_epochs_replay_equals_db_analyser` reads it from `VIBE_PREVIEW_HEADER_REPLAY` / `VIBE_PREPROD_HEADER_REPLAY` and skips naming VNODE-683 | M7.3.9b (S3a) | VNODE-683 | `development/subsystems/consensus.md` S3a 3.9b row; `tests/conformance/consensus/test_praos_header_replay.py` | preview done; preprod in the wave R table |
 | The crafted mutations of real headers (truncated KES signature, foreign VRF output, OCert counter +2 and −1, KES period past `maxKESEvo`, unregistered VRF key) sent to a live 11.2.4 node, with the same `PraosValidationErr` constructor from vibe and Haskell. vibe's own verdicts for the mutation kinds are pinned by the replay's mutation checks | devnet lane M7.0.6, with M7.3.9b | VNODE-683 | same subsystem row | a devnet run under the devnet lock |
 | `docs/status/m7.3.9.toml` (M7.3.9 is done only when 3.9a and 3.9b are) | M7.3.9b (S3a) | VNODE-576, VNODE-683 | same subsystem row | the two rows above |
 
@@ -818,6 +818,13 @@ Wave R, M7.1.15 part 1.15 full-history gate (VNODE-561, branch `m7.1.15-pre-conw
 | M7.1.15 full-history gate for Shelley, Allegra and Mary (no blocks on preview) and the preprod history, plus the PV 11 preview tail | M7.1.15 (S1) | VNODE-561 | `summary.json` provenance; `test_preview_pre_conway_history` skip | a preprod or post-May-2026 preview ImmutableDB is available (Elder decides) |
 | Haskell TxIds for every pre-Conway tx (the `block_txids` op specified for VNODE-534; the sample covers 5,836 of 4,820,148) | ledger-oracle lane (S0a) with M7.1.15 | VNODE-561 | `test_preview_pre_conway_every_txid_is_haskells` skip reason; the VNODE-534 op spec | a pinned oracle image with the op |
 | Tooling, no verdict: `pre_conway_tx_vectors --check` in a fresh worktree redraws a different Hypothesis mutation corpus (3,302 of 5,805 rows differ in name and patch; the apply rows are identical), so it reports DIFFERENT although the frozen rows' answers are e4's (`test_frozen_vectors_are_the_live_oracles` passes) | M7.1.15 (S1) | VNODE-561 | `subsystems/serialization.md` (1.15a evidence) | the row-747 re-freeze; make the draw independent of the loaded modules or compare answers only |
+
+Wave R, M7.3.9b part 3.9b, the preview replay (VNODE-683, branch `m7.3.9b-praos-header-evidence`; advances CPH-1, EPOCH-19, CRYPTO-2, CRYPTO-4 and CRYPTO-10, which close with the rows below and the two wave K rows still held). Every one of the 8,814 Conway headers of preview epochs 1036-1038 and the head of 1039 validates from a db-analyser 11.2.4 snapshot at the first block of epoch 1036, and the `HeaderState` at each of the six later snapshots, the final slot 89,771,093 included, equals db-analyser's byte for byte (`tests/conformance/vectors/consensus/praos-header-replay-preview/`). These items stay held.
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| M7.3.9b replay on preprod and on the PV 11 / van Rossem preview tail (post-May-2026 headers, minor version 11.7; the "Header minor protocol version 11.7" row) | M7.3.9b (S3a) | VNODE-683 | test skip; summary.json | a preprod or post-May-2026 preview ImmutableDB is available (Elder decides) |
+| The replay from `Origin` (the preview run starts at epoch 1036): the Alonzo-era TPraos headers and a Babbage-era ledger view (the pre-Conway governance-state decode) | M7.3.18 tpraos-validation (DEFER-LOW) and the ledger lane (pre-Conway `PParams`/governance state; the 3.13b "Babbage ledger view" row) | VNODE-585, VNODE-683 | `vibe.tools.oracle.praos_header_replay` docstring; `subsystems/consensus.md` 3.9b (a) on preview | M7.3.18 and the pre-Conway governance-state decode land |
 
 ---
 
