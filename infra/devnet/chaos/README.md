@@ -78,6 +78,7 @@ LazyFS, with an empty cache, over what the volume holds.
 | `lazyfs.toml` | the LazyFS configuration: no eviction, a 1 GB cache allocated as it is used, the log on stdout |
 | `lazyfs-run` | the entrypoint: mount LazyFS at `/lazy` over `/data`, start the writeback loop, exec the node (PID 1) |
 | `lazyfs-ctl` | one command to LazyFS's fault FIFO: `crash OP REGEX`, `clear-cache`, `checkpoint`, `report`, `usage` |
+| `apparmor/vibe-devnet-lazyfs` | the narrow AppArmor profile that replaces `apparmor=unconfined` once installed (see Privileges) |
 | `docker-compose.chaos.yml` | the override: `vibe-relay` on the chaos vibe image, and `haskell-relay` (profile `chaos`), the keyless Haskell control with the same flags and node3's topology |
 
 ## Privileges
@@ -85,8 +86,26 @@ LazyFS, with an empty cache, over what the volume holds.
 FUSE in a container needs `/dev/fuse`, `CAP_SYS_ADMIN` (for `mount(2)`), and,
 on a host with AppArmor, `apparmor=unconfined`, because the docker-default
 profile denies `mount`. The override sets all three on the two relays only.
-Nothing on the host changes: there is no sudo and no host mount. The LazyFS
-mount lives in the container's own mount namespace and goes away with it.
+Nothing else on the host changes: there is no host mount. The LazyFS mount
+lives in the container's own mount namespace and goes away with it.
+
+`apparmor=unconfined` is the interim (Elder, 2026-12-25), allowed for locked
+devnet runs only. The target is `apparmor/vibe-devnet-lazyfs`: Docker's own
+docker-default profile with its blanket `deny mount` replaced by one rule, a
+FUSE mount (`fuse.lazyfs` or `fuse`, `nosuid,nodev`) on `/lazy`. Every other
+mount and every `/proc` and `/sys` write docker-default denies stays denied.
+It is installed once, by hand, as root on the devnet host (the harness never
+uses sudo), from a checkout of this repository:
+
+```sh
+install -m 0644 infra/devnet/chaos/apparmor/vibe-devnet-lazyfs /etc/apparmor.d/vibe-devnet-lazyfs
+apparmor_parser -r -W /etc/apparmor.d/vibe-devnet-lazyfs
+aa-status | grep vibe-devnet-lazyfs
+```
+
+`apparmor_parser -r` loads it now and `/etc/apparmor.d/` loads it at boot.
+Once it is installed, the override names it (`apparmor=vibe-devnet-lazyfs`)
+instead of `unconfined`.
 
 ## Build by hand
 

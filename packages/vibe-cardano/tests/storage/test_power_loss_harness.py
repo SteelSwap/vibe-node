@@ -540,3 +540,30 @@ def test_last_shutdown_unclean_is_traced_by_both_nodes() -> None:
         assert '"kind" .= String "LastShutdownUnclean"' in hs.read_text()
     vibe = REPO / "packages/vibe-cardano/src/vibe/cardano/node/recovery.py"
     assert "TraceLastShutdownUnclean" in vibe.read_text()
+
+
+def test_the_apparmor_profile_allows_only_the_lazyfs_mount() -> None:
+    """The narrow profile that replaces ``apparmor=unconfined`` (Elder,
+    2026-12-25) is docker-default minus its blanket ``deny mount``: every mount
+    rule it has is a FUSE mount on the compose file's ``LAZYFS_MOUNT``.
+    """
+    text = (CHAOS / "apparmor" / "vibe-devnet-lazyfs").read_text()
+    rules = [
+        ln.strip() for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")
+    ]
+    assert "profile vibe-devnet-lazyfs flags=(attach_disconnected,mediate_deleted) {" in rules
+    over = yaml.safe_load((CHAOS / "docker-compose.chaos.yml").read_text())
+    target = over["x-lazyfs"]["environment"]["LAZYFS_MOUNT"].rstrip("/") + "/"
+    mounts = [r for r in rules if r.split()[0].rstrip(",") == "mount"]
+    assert len(mounts) == 2
+    for rule in mounts:
+        assert rule.startswith(("mount fstype=fuse.lazyfs ", "mount fstype=fuse ")), rule
+        assert "options in (rw, nosuid, nodev)" in rule, rule
+        assert rule.endswith(f"-> {target},"), rule
+    assert "deny mount," not in rules
+    assert not any(
+        r.split()[0].rstrip(",") in ("pivot_root", "remount", "change_profile") for r in rules
+    )
+    # docker-default's /proc and /sys write denials are all still there.
+    assert sum(r.startswith("deny @{PROC}") for r in rules) == 6
+    assert sum(r.startswith("deny /sys/") for r in rules) == 8
