@@ -220,6 +220,9 @@ class Case:
     #: extra DReps (credential -> expiry).
     dreps: dict[Any, int] = field(default_factory=dict)
     no_confidence_stake: int = 1_000 * ADA
+    #: more edits of the state's maps (``"accounts"``, ``"instant"``, ``"dreps"``,
+    #: ``"pools"``), after the shared world's (``drep_pulser_ratify_vectors``).
+    edit: Callable[[dict[str, Any]], None] | None = None
     #: ids the test expects RATIFY to enact, in order (a check on the case, not the oracle).
     expect_enacted: list[str] = field(default_factory=list)
     expect_expired: list[str] = field(default_factory=list)
@@ -256,6 +259,10 @@ class P:
     spo: str = "..."  # pools in ascending id order
     expires_after: int = 10
     extra_drep_votes: dict[Any, Any] = field(default_factory=dict)
+    #: the deposit and the credential of the account it returns to (default: an
+    #: unregistered one, ``_kc("return", 0)``).
+    deposit: int = DEPOSIT
+    return_to: Any = None
 
 
 def gov_action_state(p: P, dreps: list[Any], pools: list[Any]) -> Any:
@@ -275,8 +282,8 @@ def gov_action_state(p: P, dreps: list[Any], pools: list[Any]) -> Any:
         dv,
         votes(p.spo, pools),
         ProposalProcedure(
-            Coin(DEPOSIT),
-            AccountAddress(0, AccountId(_kc("return", 0))),
+            Coin(p.deposit),
+            AccountAddress(0, AccountId(_kc("return", 0) if p.return_to is None else p.return_to)),
             p.action,
             Anchor(f"https://vibe.example/{p.name}", h32("anchor", len(p.name))),
         ),
@@ -573,11 +580,13 @@ CASES: dict[str, Case] = {
 # ---------------------------------------------------------------------------
 
 
-def sorted_dreps(nes: Any) -> list[Any]:
-    """The devnet's three DReps (``D_A``, ``D_B``, ``D_C``), in ``Ord``."""
+def sorted_dreps(nes: Any, extra: Any = ()) -> list[Any]:
+    """The devnet's three DReps (``D_A``, ``D_B``, ``D_C``), in ``Ord``; ``extra`` are a
+    case's own DReps (``Case.dreps``).
+    """
     from vibe.cardano.ledger.core.state_codec import cred_ord
 
-    added = {D_EXPIRED, D_EDGE, *D_W64}
+    added = {D_EXPIRED, D_EDGE, *D_W64, *extra}
     dreps = nes.nes_es.es_l_state.ls_cert_state.vstate.vs_dreps
     out = sorted((c for c in dreps if c not in added), key=cred_ord)
     assert len(out) == 3
@@ -588,16 +597,20 @@ def sorted_pools(nes: Any) -> list[Any]:
     return sorted(nes.nes_es.es_l_state.ls_cert_state.pstate.ps_stake_pools)
 
 
-def proposals_of(name: str, nes: Any) -> list[Any]:
+def proposals_of(name: str, nes: Any, cases: dict[str, Case] | None = None) -> list[Any]:
     """The case's typed ``GovActionState``s, in submission order.
 
     ``nes`` is the source snapshot or the ticked state (same DReps and pools).
+    ``cases`` defaults to :data:`CASES`.
     """
-    case = CASES[name]
-    return [gov_action_state(p, sorted_dreps(nes), sorted_pools(nes)) for p in case.proposals]
+    case = (CASES if cases is None else cases)[name]
+    dreps = sorted_dreps(nes, case.dreps)
+    return [gov_action_state(p, dreps, sorted_pools(nes)) for p in case.proposals]
 
 
-def typed_proposals(name: str, nes: Any, roots: Any = None) -> Any:
+def typed_proposals(
+    name: str, nes: Any, roots: Any = None, cases: dict[str, Case] | None = None
+) -> Any:
     """The case's ``Proposals`` forest (``proposalsAddAction`` in order)."""
     from vibe.cardano.ledger.eras.conway.governance.proposals import (
         empty_proposals,
@@ -605,7 +618,7 @@ def typed_proposals(name: str, nes: Any, roots: Any = None) -> Any:
     )
 
     props = empty_proposals() if roots is None else roots
-    for gas in proposals_of(name, nes):
+    for gas in proposals_of(name, nes, cases):
         nxt = proposals_add_action(gas, props)
         assert nxt is not None, gas.gas_id
         props = nxt
@@ -619,7 +632,9 @@ def _enc_committee(c: Any) -> bytes:
     return _wire.enc_strict_maybe(c, encode_committee)
 
 
-def edit_gov_raw(gov_raw: bytes, name: str, nes: Any) -> bytes:
+def edit_gov_raw(
+    gov_raw: bytes, name: str, nes: Any, cases: dict[str, Case] | None = None
+) -> bytes:
     """The ``ConwayGovState`` with the case's proposals, committee and parameters.
 
     Decoded typed (``DecCBOR (ConwayGovState era)``, Governance.hs:341-356), edited, and
@@ -634,11 +649,11 @@ def edit_gov_raw(gov_raw: bytes, name: str, nes: Any) -> bytes:
         encode_conway_gov_state,
     )
 
-    case = CASES[name]
+    case = (CASES if cases is None else cases)[name]
     gov = decode_full(Version(9), "ConwayGovState", decode_conway_gov_state, gov_raw)
     assert encode_conway_gov_state(gov) == gov_raw
     assert not gov.cgs_proposals.p_props, "the source snapshot has no proposals"
-    props = typed_proposals(name, nes)
+    props = typed_proposals(name, nes, cases=cases)
     # every purpose's root is SNothing, as in the source
     assert to_prev_gov_action_ids(props.p_roots) == to_prev_gov_action_ids(
         gov.cgs_proposals.p_roots
@@ -661,7 +676,7 @@ def edit_gov_raw(gov_raw: bytes, name: str, nes: Any) -> bytes:
     return encode_conway_gov_state(gov2)
 
 
-def _edit(nes: Any, name: str) -> Any:
+def _edit(nes: Any, name: str, cases: dict[str, Case] | None = None) -> Any:
     """The shared world and the case's accounts, DReps, hot keys and treasury."""
     from vibe.cardano.ledger.core.coin import Coin, CompactCoin
     from vibe.cardano.ledger.core.credential import credential_hash, is_key_hash_obj
@@ -676,7 +691,7 @@ def _edit(nes: Any, name: str) -> Any:
         DRepScriptHash,
     )
 
-    case = CASES[name]
+    case = (CASES if cases is None else cases)[name]
     es = nes.nes_es
     ls = es.es_l_state
     cs = ls.ls_cert_state
@@ -709,6 +724,8 @@ def _edit(nes: Any, name: str) -> Any:
     pools = sorted(parts["pools"])
     for pool, drep in zip(pools[:2], (DRepAlwaysNoConfidence(), DRepAlwaysAbstain()), strict=True):
         add(parts["pools"][pool].sps_account_id.credential, 0, drep)
+    if case.edit is not None:
+        case.edit(parts)
 
     vs = dataclasses.replace(
         cs.vstate,
@@ -728,7 +745,7 @@ def _edit(nes: Any, name: str) -> Any:
         conway_cert_p_state=dataclasses.replace(cs.pstate, ps_stake_pools=parts["pools"]),
     )
     gov = dataclasses.replace(
-        us.utxos_gov_state, raw=edit_gov_raw(us.utxos_gov_state.raw, name, nes)
+        us.utxos_gov_state, raw=edit_gov_raw(us.utxos_gov_state.raw, name, nes, cases)
     )
     us2 = dataclasses.replace(
         us, utxos_gov_state=gov, utxos_instant_stake=ConwayInstantStake(parts["instant"])
@@ -745,7 +762,7 @@ def _edit(nes: Any, name: str) -> Any:
     )
 
 
-def case_snapshot(name: str, work: Path) -> Path:
+def case_snapshot(name: str, work: Path, cases: dict[str, Case] | None = None) -> Path:
     """The devnet snapshot with case ``name``'s state spliced into its ``state`` file."""
     from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 
@@ -753,7 +770,7 @@ def case_snapshot(name: str, work: Path) -> Path:
     data = (src / "state").read_bytes()
     s, e = nes_span(data)
     nes = nes_codec.decode_new_epoch_state(data[s:e], nes_codec.CONWAY)
-    new_nes = nes_codec.encode_new_epoch_state(_edit(nes, name), nes_codec.CONWAY)
+    new_nes = nes_codec.encode_new_epoch_state(_edit(nes, name, cases), nes_codec.CONWAY)
     data = data[:s] + new_nes + data[e:]
     tables = (src / "tables").read_bytes()
     d = work / name / src.name
@@ -766,13 +783,17 @@ def case_snapshot(name: str, work: Path) -> Path:
     return d
 
 
-def run(image: str = DEFAULT_IMAGE) -> tuple[list[dict[str, Any]], str]:
-    """Load, tick and read back every case; returns the rows and the image ID."""
+def run(
+    image: str = DEFAULT_IMAGE, cases: dict[str, Case] | None = None
+) -> tuple[list[dict[str, Any]], str]:
+    """Load, tick and read back every case (default: :data:`CASES`); returns the rows
+    and the image ID.
+    """
     rows: list[dict[str, Any]] = []
     config = DEVNET / "env/configuration.yaml"
     with tempfile.TemporaryDirectory(prefix="vibe-ratify-") as tmp:
         work = Path(tmp)
-        snaps = {name: case_snapshot(name, work) for name in CASES}
+        snaps = {name: case_snapshot(name, work, cases) for name in (cases or CASES)}
         with SubprocessLedgerOracle(image=image, mounts=[str(work), str(DEVNET)]) as o:
             iid = o.image_id
             for name, snap in snaps.items():

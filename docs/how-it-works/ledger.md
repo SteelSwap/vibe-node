@@ -467,12 +467,26 @@ into the ledger state after a tick, is reproduced byte for byte
 Haskell's ratification property specs (committee, DRep and pool ratios) and its RATIFY
 and ENACT scenario specs are transcribed too.
 
+**RATIFY inside the pulser (M7.4.16b).** Every DRep pulser carries vibe's RATIFY, so
+whenever the pulser finishes (after its last chunk, at the next boundary, or early for
+a query or a state snapshot) it ratifies over its own totals. A ledger state written
+while the pulser is still running is written in its finished form, as Haskell writes
+it. For every frozen Haskell state that holds a fresh pulser, sixteen earlier ones and
+three new ones, vibe pulses its own pulser one chunk at a time and, after every chunk,
+writes the ratification result, the governance state and the whole ledger state byte
+for byte as Haskell did, both in memory and with the accounts on disk. The three new
+states put each kind of stake exactly on a voting threshold: a delegator's UTxO stake,
+its reward balance and the deposits of proposals paid back to it count for its DRep
+and its pool, so a lovelace less fails and the exact amount passes, in Haskell and in
+vibe ([pulser RATIFY vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/drep-pulser-ratify)).
+Haskell's own scenario tests for this ("Active voting stake") are transcribed and run
+through vibe's epoch boundary.
+
 **What is not done yet.** TICK, TICKF, NEWEPOCH, EPOCH, HARDFORK, RATIFY, ENACT and the
 reward payout are a library (M7.4.23a, M7.4.23b, M7.4.24 and M7.4.17): nothing on the
 node's live accept/reject path calls them yet. Still to come are the pulsing reward
 update (M7.4.15b; inside the reward window TICK stops with an explicit "not
-implemented" error), RATIFY inside the DRep pulser's own completion for the state
-queries (M7.4.16b), and the forecast out of Byron and the TPraos eras (M7.3.18).
+implemented" error) and the forecast out of Byron and the TPraos eras (M7.3.18).
 
 ## Rules Belong to an Era
 

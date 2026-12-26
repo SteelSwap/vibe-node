@@ -13,10 +13,12 @@ Each test names its Imp case and lines. The stake is the case's (Imp's own genes
 pools and DReps are left out where the case's ratios do not depend on them).
 
 ``futurePParams`` (EnactSpec.hs:271-291) runs on the 11.2.4 ledger's ticked
-``hard_fork`` ratify vector, through vibe's TICK and HARDFORK. The cases that test GOV
-(proposal and vote recording, bootstrap-phase proposal failures), the pulser's stake
-distributions (``Active voting stake``) or the committee max-term-length cases are not
-here: held off, owner M7.4.17 (VNODE-549), recorded in docs/development/milestones.md.
+``hard_fork`` ratify vector, through vibe's TICK and HARDFORK. The ``Active voting
+stake`` cases (RatifySpec.hs:764-1283), which need the pulser's stake distributions, are
+in ``test_ratify_active_voting_stake.py`` (M7.4.16b, VNODE-662), run through EPOCH and the
+DRep pulser. The cases that test GOV (proposal and vote recording, bootstrap-phase
+proposal failures) or the committee max-term-length cases are not here: held off, owner
+M7.4.17 (VNODE-549), recorded in docs/development/milestones.md.
 """
 
 from __future__ import annotations

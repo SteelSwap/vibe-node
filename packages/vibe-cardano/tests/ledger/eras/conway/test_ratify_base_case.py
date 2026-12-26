@@ -17,8 +17,6 @@ import dataclasses
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 from vibe.cardano.core_types import TxId
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
@@ -30,7 +28,6 @@ from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
     OrderedAccounts,
     complete_drep_pulsing_state,
     finish_drep_pulser,
-    ratify_unavailable,
     run_conway_ratify,
 )
 from vibe.cardano.ledger.eras.conway.governance.enact import (
@@ -144,9 +141,17 @@ def test_a_pulser_without_proposals_completes_with_a_zero_treasury() -> None:
     assert isinstance(done, DRComplete) and done.ratify_state == rs
 
 
-def test_the_default_rule_still_raises() -> None:
-    """``ratify_unavailable`` stays the default; only callers that pass the base case get it."""
-    p = _pulser(ratify_unavailable)
-    assert DRepPulser.__dataclass_fields__["dp_ratify"].default is ratify_unavailable
-    with pytest.raises(NotImplementedError, match="m7.4.17"):
-        finish_drep_pulser(DRPulsing(p))
+def test_the_default_rule_is_ratify() -> None:
+    """Every pulser carries the RATIFY rule unless a test passes another (M7.4.16b):
+    ``RunConwayRatify ConwayEra`` is ``applySTS @(RATIFY ConwayEra)``
+    (Governance/DRepPulser.hs:365-386).
+    """
+    from vibe.cardano.ledger.eras.conway.governance import drep_pulser
+
+    assert DRepPulser.__dataclass_fields__["dp_ratify"].default is ratify_transition
+    assert not hasattr(drep_pulser, "ratify_unavailable")
+    for f in (drep_pulser.fresh_drep_pulser, drep_pulser.set_fresh_drep_pulsing_state):
+        assert f.__defaults__ == (ratify_transition,)
+    p = dataclasses.replace(_pulser(ratify_transition), dp_proposals=(gas(1),))
+    _, rs = finish_drep_pulser(DRPulsing(p))
+    assert rs.rs_expired == frozenset() and rs.rs_enacted == ()  # expires after 9, epoch 3

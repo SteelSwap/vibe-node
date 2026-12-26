@@ -86,8 +86,9 @@ cardano-ledger 1.24 does:
   `computeDRepDistr` (balance + instant stake + proposal deposits per account,
   registered DReps only, `Word64` sums; deposits also credited to the delegatee pool in
   `psPoolDistr`), the pulse size `floor (max 1 (accounts / 4k))`, `pulse`/`done`/
-  `complete`, `finishDRepPulser` (snapshot and RATIFY inputs; RATIFY itself is
-  M7.4.17's and is passed in) and `setFreshDRepPulsingState`'s inputs. Over the store,
+  `complete`, `finishDRepPulser` (the snapshot, then RATIFY over the finished
+  distributions: every pulser carries `rules.ratify.ratify_transition`, M7.4.16b) and
+  `setFreshDRepPulsingState`'s inputs. Over the store,
   the boundary accounts are frozen into the `drep_pulser` group and each pulse reads
   its chunk by key (`snapshots.drep_pulser_page`). `GetDRepStakeDistr`,
   `GetRegisteredDRepStakeDistr` and `GetSPOStakeDistr` read the finished snapshot
@@ -3367,7 +3368,7 @@ ring. Its own boundary processing is deleted, along with its tests.
 | PoolRank query-side ranking for `GetNonMyopicMemberRewards` | Rolled into M7.4.20 (VNODE-572). |
 | The three functions in `ledger/api/state_query.py` (`_OWNER = "m7.4.20-api-state-query"`) | Kept unchanged as M7.4.20's contract; M7.4.20 (VNODE-572) replaces or verifies them. |
 | `predictFuturePParams` (Conway `Governance.hs`), not ported in M7.4.16a | Moved to M7.4.23a (VNODE-688) with Elder's approval (2026-12-25), since NEWEPOCH calls it (NewEpoch.hs:166); first held for M7.4.24 (VNODE-581). *Done in M7.4.23a:* `predict_future_pparams`, lazy as in Haskell (`PotentialPParamsUpdate.lazy`), called by NEWEPOCH outside the boundary and by `set_fresh_drep_pulsing_state`. |
-| The M7.4.17 stubs `default_stake_pool_vote` and `get_ratify_state` | Kept in M7.4.16a; replaced by M7.4.16b (VNODE-662). |
+| The M7.4.17 stubs `default_stake_pool_vote` and `get_ratify_state` | Kept in M7.4.16a. *Done in M7.4.16b:* both were already the Haskell functions (Governance.hs:297-298, 564-581), checked again at the pins; the stub that was left, the pulser's default `dp_ratify = ratify_unavailable`, is gone (VNODE-662). |
 | M7.4.16's split | M7.4.16a here; M7.4.16b (RATIFY inside `finishDRepPulser`, the `RatifyState` half of `DRComplete`, needs M7.4.17) is its own part card, VNODE-662. |
 | Haskell's #5014 Imp specs (SPO voting stake lags DRep voting stake) | Added to M7.4.23's acceptance. *In part in M7.4.23a:* the reaped-pool case (`SnapSpec.hs:200-204`) is transcribed and passes; the cases built on an active, expired or enacted proposal (`:168-181`, `:188-198`, `:206-211`, `:213-220`) need RATIFY over proposals and wait on M7.4.17. |
 | A deposit pot above 2^64 | A one-line note in gap entry 106. |
@@ -3446,8 +3447,8 @@ walk-through, with the step diagram, is in
   `return_proposal_deposits`, `update_num_dormant_epochs`, `apply_enacted_withdrawals`,
   `update_committee_state` and the four events.
 * `eras.conway.rules.ratify.ratify_transition`: RATIFY's empty-signal base case only
-  (Ratify.hs:361). EPOCH hands it to the fresh DRep pulser; `ratify_unavailable` stays
-  the default elsewhere.
+  (Ratify.hs:361). EPOCH hands it to the fresh DRep pulser. (Since M7.4.17 it is the
+  whole rule, and since M7.4.16b every pulser's default.)
 * `eras.conway.governance.state`: `predict_future_pparams` (Governance.hs:300-327) and the
   `EraGov` properties of `ConwayGovState` (:409-424), so `next_epoch_pparams` and
   `total_obligation` take a typed Conway gov state.
@@ -3659,6 +3660,64 @@ HFC-completed ledger config in that test); the Byron to Shelley forecast and TPr
 TICKF (M7.3.18); the live block-then-tick and `// epoch_length` sites (M7.4.25, M7.6,
 M7.3.11b, M7.8).
 
+### RATIFY inside the DRep pulser (m7.4.16b)
+
+The second half of M7.4.16 (VNODE-662): the `RatifyState` half of `DRComplete`. Line
+numbers are at cardano-ledger 8af7a3a9,
+`eras/conway/impl/src/Cardano/Ledger/Conway/Governance/DRepPulser.hs` unless named.
+
+| Haskell | vibe | Note |
+|---|---|---|
+| `RunConwayRatify era` (:365-386), the `DRepPulser` constructor's dictionary (:250-284) | `DRepPulser.dp_ratify`, default `rules.ratify.ratify_transition`; `RatifyRule` | The only Conway instance is `applySTS @(RATIFY ConwayEra)`. The raising default `ratify_unavailable` is deleted; `fresh_drep_pulser` and `set_fresh_drep_pulsing_state` default to the rule too. A test may still pass another rule. |
+| `finishDRepPulser` (:388-430) | `finish_drep_pulser` | `RatifyEnv` from the final distributions, `RatifyState dpEnactState mempty mempty False`, signal `dpProposals` (reordered by `runConwayRatify`). Unchanged; now always runs the rule. |
+| `DRComplete`'s `RatifyState` (:436-440) and `EncCBOR (DRepPulsingState era)` (:468-472) | `complete_drep_pulsing_state`, `pulse_drep_pulsing_state`, `encode_drep_pulsing_state` | A running pulser is finished and written as `DRComplete`, as Haskell writes it in the ledger state. |
+| `getRatifyState` (Governance.hs:297-298), `defaultStakePoolVote` (Governance.hs:564-581) | `governance.state.get_ratify_state`, `default_stake_pool_vote` | Already the Haskell functions since M7.4.16a; re-checked. `default_stake_pool_vote` reads the pulser's `DRepPulserAccount` projection, in memory and over the store. |
+
+No live-path caller: the pulser is built only by EPOCH, which nothing on the live path
+runs before C2.
+
+**Checked against Haskell.** All on the pinned 11.2.4 ledger oracle
+(`vibe-node/ledger-oracle:11.2.4`, `sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85`).
+
+* `tests/conformance/test_ledger_drep_pulser_ratify.py`: every frozen state that holds a
+  fresh pulser, the 3 DRep pulser vectors, the 13 RATIFY vectors and 3 new ones. vibe
+  builds its own fresh pulser with its default rule and pulses it chunk by chunk. After
+  every pulse, and once it completes, three things must be Haskell's bytes: the
+  `RatifyState` of `finishDRepPulser`; the `ConwayGovState` holding the running pulser,
+  with the future parameters re-predicted from it (`predict_future_pparams`, lazy until
+  encoded); and the whole `NewEpochState`. This runs in memory and over the state store
+  (the pulser and RATIFY's `reAccounts` page the frozen `drep_pulser` group).
+* The 3 new vectors (`python -m vibe.tools.oracle.drep_pulser_ratify_vectors`, written to
+  `tests/conformance/vectors/ledger/drep-pulser-ratify`) put Imp's `Active voting stake`
+  claims exactly on a threshold:
+  * `drep_active_stake`: five treasury withdrawals, each voted yes by one DRep whose
+    delegator holds 51M ada as UTxO stake only, as balance only, as returned deposits
+    only, or a third of each. The fifth is one lovelace short. Haskell and vibe enact
+    the first four.
+  * `spo_active_stake` and `spo_active_stake_low`: a security-group parameter change
+    at exactly 51% of pool stake, built from UTxO stake, a balance and a returned
+    deposit (`addToPoolDistr`). It passes; one lovelace less of deposit fails.
+
+  Every new case has 40 more accounts, so the pulse size is 2 and the chunking runs.
+  `ratify_vectors` gained two optional fields (`Case.edit`, `P.deposit`/`P.return_to`)
+  and a `cases` argument. Its 13 frozen vectors still agree under `--check`.
+* Mutations, each killed by that test: dropping deposits from a DRep's stake (alone or
+  with UTxO stake), dropping balances, dropping deposits from a pool's individual or
+  total stake, RATIFY seeing the initial pool distribution or the partial DRep
+  distribution, `reAccounts` empty (default votes), and a prediction that never sees an
+  enacted parameter change.
+* `packages/vibe-cardano/tests/ledger/eras/conway/test_ratify_active_voting_stake.py`
+  transcribes the 10 `Active voting stake` Imp cases (RatifySpec.hs:764-1283; the
+  `Predefined DReps` cases are in `test_ratify_imp_specs.py`). They run through EPOCH
+  and the pulser: not enacted after two boundaries, then the extra UTxO stake, balance,
+  deposit or delegation switch, then enacted two boundaries later.
+
+**Not yet:** the RATIFY/ENACT Imp cases that test GOV and the committee max-term-length
+cases are still M7.4.17's (milestones row). A Haskell pulser that has pulsed part way
+is never observable: the encoder writes the finished form, and a loaded state holds
+`DRComplete`, which a pulse leaves alone. So the partial pulses are checked against the
+finished Haskell result, which is all Haskell itself exposes (`Eq`, `EncCBOR`, queries).
+
 ### Ledger state queries (m7.4.20)
 
 Local state query answers most ledger queries with a pure function over the
@@ -3764,7 +3823,7 @@ of exactly 0.5.
 | `GetNonMyopicMemberRewards` end to end over LSQ on the devnet. The function itself is checked against Haskell's (vectors above). | S8a (M7.8.12, M7.8.13) |
 | The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON` | S8a (Elder, 2026-12-25); the divergence register names `m7.8.13-lsq-shelley-results` |
 | Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`. | M7.4.20b (VNODE-695; Elder, 2026-12-25) |
-| `queryRatifyState`, and `queryCommitteeMembersState` whenever it needs the next committee, must finish a still-pulsing pulser, which runs RATIFY. RATIFY is ported (M7.4.17) and EPOCH's pulser carries it (`rules.ratify.ratify_transition`); a pulser built with the default `dp_ratify`, `ratify_unavailable`, still raises `NotImplementedError("m7.4.17-ratify-enact")`. The stake queries never force RATIFY. | M7.4.16b (VNODE-662) |
+| `queryRatifyState`, and `queryCommitteeMembersState` whenever it needs the next committee, must finish a still-pulsing pulser, which runs RATIFY. *Done in M7.4.16b:* every pulser carries `rules.ratify.ratify_transition`, so both finish it as Haskell does; the stake queries still never force RATIFY. | Done (M7.4.16b, VNODE-662) |
 
 ### Staking certificates: Conway DELEG and Shelley POOL (m7.4.10)
 
