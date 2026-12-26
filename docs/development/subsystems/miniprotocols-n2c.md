@@ -158,7 +158,7 @@ Verification:
   same proposal (`8200a119801782182af5`, the capture's `query` row), and `cardano-cli query tip` is accepted at
   `NodeToClientV_23` (`CardanoNodeToClientVersion19`).
 
-## Protocol types and codecs (m7.8.2a)
+## Protocol types and codecs (m7.8.2a, b)
 
 LocalTxSubmission, LocalTxMonitor and LocalStateQuery each have a `type` module (states, agency, messages) and a
 `codec` module, ported from `Ouroboros.Network.Protocol.<Name>.{Type,Codec}` at the 11.2.4 pins. As in Haskell the
@@ -198,8 +198,47 @@ accepted and indefinite lengths rejected exactly as cborg does. The LocalTxMonit
 N2C has no per-state byte or time limits in Haskell (the servers run under `runPeer`, not `runPeerWithLimits`), and
 the mux ingress limit is `0xffffffff` bytes per protocol; see the [N2C gap entries](../../specs/gaps/miniprotocols_n2c.md).
 
+### Prefix checks (m7.8.2b)
+
+Haskell's driver feeds every chunk to the codec's `cborg` decoder as it arrives (`runDecoderWithChannel`,
+`Driver/Simple.hs:322-336` and `Driver/Stateful.hs:166-180`), so a token that is wrong for the state fails the decoder
+at once, long before the item ends. N2C has no time limit, so a peer that waited for the item to end could wait
+forever. Each N2C codec therefore has a `prefix_check(token)`: `local_tx_submission_prefix_check`,
+`local_tx_monitor_prefix_check` and `local_state_query_prefix_check`, each a head-by-head transcription of the
+codec's `decode` `case` (`LocalTxSubmission/Codec.hs:150-169`, `LocalTxMonitor/Codec.hs:120-172`,
+`LocalStateQuery/Codec.hs:148-206`), written with the `cborg` primitives of `vibe.core.protocols.cbor_prefix` (this
+part adds `decode_word8`, `decode_map_len`, `decode_string` and `decode_integer`) and `decodePoint` from
+`network/block_prefix.py`. The LocalTxSubmission and LocalStateQuery server peers frame with
+`ChannelReader(channel, prefix_check=codec.prefix_check)`, and `ProtocolRunner` picks the method up as the N2N
+runners do. The check covers the key and length per state, points, `decodeFailure`, `decodeBool`, the
+`MsgReplyGetSizes` words and the measure map. What consensus decodes (the `GenTx`, `GenTxId`, `ApplyTxErr`, `SlotNo`,
+query and result) is passed over and checked by the full decode when the item ends. A top-level `[]` waits for the
+key that `decodeWord` reads past the array, then fails on it, as in Haskell. The LocalStateQuery peer now raises
+`DecoderFailure` for every decoder failure, a bad query payload included (`Stateful.hs:127-128`).
+
+A check may be weaker than the full decoder but never stricter: a stricter check would drop a `MsgSubmitTx` that
+Haskell accepts. Every Haskell-produced N2C byte string in the repo passes whole and stays open at every proper
+prefix: the frozen 11.2.4 sessions, the live `MsgSubmitTx` frames and answers, and every
+`CardanoNodeToClientVersion19` golden in its message
+(`packages/vibe-cardano/tests/network/node_to_client/test_n2c_codec_prefix.py`).
+
+```mermaid
+sequenceDiagram
+    participant C as N2C client
+    participant R as ChannelReader
+    participant P as prefix check (Codec.hs decode)
+    participant M as connection
+    C->>R: 82 05 (then silence)
+    R->>P: head: array, length 2
+    R->>P: head: uint 5
+    P-->>R: fail: unexpected key (5, 2)
+    R-->>M: DecoderFailure (state token)
+    M->>M: connection closed, no reply
+```
+
 The flat pre-M7 modules `network/local_txsubmission*.py`, `local_txmonitor*.py` and `local_statequery*.py` still back
-the running servers; the server modules m7.8.10-12 switch to the new codecs and delete them.
+the running servers; the server modules m7.8.10-12 switch to the new codecs and delete them. The live bad-prefix
+differential against cardano-node 11.2.4 over the Unix socket waits for that wiring and a devnet run.
 
 ## LocalTxSubmission server and the `ApplyTxErr` codec (m7.8.10a)
 
