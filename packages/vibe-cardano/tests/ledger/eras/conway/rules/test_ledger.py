@@ -9,6 +9,7 @@ vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Ledger.hs
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import cbor2
@@ -151,7 +152,7 @@ def test_withdraw_from_delegated_and_non_delegated_staking_key(pv: int) -> None:
 
 @pytest.mark.parametrize("pv", PVS)
 def test_withdraw_from_a_key_delegated_to_an_unregistered_drep(pv: int) -> None:
-    """LS:87-117: the withdrawing key is not delegated at all (``kh``), so the check fails
+    """LS:87-113: the withdrawing key is not delegated at all (``kh``), so the check fails
     outside the bootstrap phase.
     """
     imp = TxImp(pv)
@@ -178,7 +179,7 @@ def test_withdraw_from_a_key_delegated_to_an_unregistered_drep(pv: int) -> None:
 
 @pytest.mark.parametrize("pv", PVS)
 def test_withdraw_and_unregister_staking_credential_in_the_same_transaction(pv: int) -> None:
-    """LS:119-133 (``disableInConformanceIt``; Haskell runs it): the refund is the deposit
+    """LS:114-133 (``disableInConformanceIt``; Haskell runs it): the refund is the deposit
     paid, not the new ``keyDeposit``; the withdrawal is checked on the accounts before
     CERTS.
     """
@@ -217,7 +218,7 @@ def test_withdraw_from_a_key_delegated_to_an_expired_drep(pv: int) -> None:
 
 @pytest.mark.parametrize("pv", PVS)
 def test_withdraw_from_a_key_delegated_to_a_drep_that_expired_after_delegation(pv: int) -> None:
-    """LS:165-185 (``disableInConformanceIt``; Haskell runs it)."""
+    """LS:164-185 (``disableInConformanceIt``; Haskell runs it)."""
     imp = TxImp(pv)
     drep, k = setup_single_drep(imp)
     imp.set_balance(k.credential(), 5_000_000)
@@ -267,6 +268,87 @@ def test_treasury_value_mismatch() -> None:
     imp.submit(imp.tx(k21=actual))
 
 
+def _native_ref_output(imp: TxImp, size: int) -> Any:
+    """A planted output whose native reference script is exactly ``size`` bytes: a
+    ``script_any`` of ``script_pubkey`` clauses (32 bytes each) padded with
+    ``invalid_before`` clauses of 3, 4 or 5 bytes (``[4, 0]``, ``[4, 24]``, ``[4, 256]``).
+    """
+    n, r = divmod(size - 5, 32)  # [2, list] with a 3-byte list header (256+ clauses)
+    if r in (1, 2):
+        n, r = n - 1, r + 32
+    pads = []
+    while r:
+        w = 5 if r >= 8 or r == 5 else r if r in (3, 4) else 3
+        pads.append([4, {3: 0, 4: 24, 5: 256}[w]])
+        r -= w
+    script = cbor2.dumps([2, [[0, i.to_bytes(28, "big")] for i in range(1, n + 1)] + pads])
+    assert len(script) == size
+    return imp.add_output(
+        {0: imp.address, 1: 50_000_000, 3: cbor2.CBORTag(24, b"\x82\x00" + script)}
+    )
+
+
+def test_ref_script_size_boundary() -> None:
+    """``validateRefScriptSize`` (L:467-481) is ``total <= maxRefScriptSizePerTx``: exactly
+    204,800 bytes passes, 204,801 fails with ``Mismatch 204801 204800``.
+
+    In Haskell's mempool a transaction over the limit never reaches ``applyTx``:
+    consensus's ``txMeasure`` refuses it first (the gate corpus freezes ``ref_size_over_by_one``
+    at ``txMeasurePhase2``, which is M7.8.9's); LEDGER's own check is what refuses it
+    inside a block (LEDGERS under BBODY), so the boundary is pinned here.
+    """
+    imp = TxImp()
+    a = _native_ref_output(imp, 110_021)
+    at = _native_ref_output(imp, MAX_REF_SCRIPT_SIZE_PER_TX - 110_021)
+    over = _native_ref_output(imp, MAX_REF_SCRIPT_SIZE_PER_TX - 110_021 + 1)
+    imp.submit_failing(
+        imp.tx(k18=[a, over], fee=200_000_000),
+        [
+            ConwayTxRefScriptsSizeTooBig(
+                supplied=MAX_REF_SCRIPT_SIZE_PER_TX + 1, expected=MAX_REF_SCRIPT_SIZE_PER_TX
+            )
+        ],
+    )
+    imp.submit(imp.tx(k18=[a, at], fee=200_000_000))
+
+
+def test_ledger_checks_fail_in_haskell_order() -> None:
+    """L:379-398: ``validateTreasuryValue`` before ``validateRefScriptSize`` before
+    ``validateWithdrawalsDelegated`` before ``testIncompleteAndMissingWithdrawals``, all
+    ``runTest`` (every failure kept), then CERTS, GOV and UTXOW (whose failures follow).
+
+    The mempool cannot show the first two together (consensus's ``txMeasure`` refuses a
+    transaction over the reference-script limit before ``applyTx``); a block can.
+    """
+    from vibe.cardano.ledger.core.address import AccountAddress, AccountId
+    from vibe.cardano.ledger.core.base_types import Network
+
+    imp = TxImp()
+    actual = imp.env.ledger_account.cas_treasury.un_coin
+    a = _native_ref_output(imp, 110_021)
+    over = _native_ref_output(imp, MAX_REF_SCRIPT_SIZE_PER_TX - 110_021 + 1)
+    ghost = imp.fresh_key()
+    cbor = imp.tx(
+        k18=[a, over],
+        k21=actual + 1,
+        k5={ghost.reward_address(): 0},
+        signers=[ghost],
+        fee=200_000_000,
+    )
+    gacct = AccountAddress(Network.TESTNET, AccountId(ghost.credential()))
+    imp.submit_failing(
+        cbor,
+        [
+            ConwayTreasuryValueMismatch(supplied=Coin(actual + 1), expected=Coin(actual)),
+            ConwayTxRefScriptsSizeTooBig(
+                supplied=MAX_REF_SCRIPT_SIZE_PER_TX + 1, expected=MAX_REF_SCRIPT_SIZE_PER_TX
+            ),
+            ConwayWdrlNotDelegatedToDRep((KeyHash(ghost.key_hash),)),
+            ConwayWithdrawalsMissingAccounts({gacct: 0}),
+        ],
+    )
+
+
 def test_withdrawals_missing_and_incomplete() -> None:
     """``testIncompleteAndMissingWithdrawals`` (Shelley Rules/Ledger.hs:356-374): a missing
     account (tag 8) before an incomplete withdrawal (tag 9). A missing account has no DRep
@@ -295,3 +377,69 @@ def test_withdrawals_missing_and_incomplete() -> None:
             ConwayIncompleteWithdrawals({acct: Mismatch(Coin(4_000_000), Coin(5_000_000))}),
         ],
     )
+
+
+def test_drep_expiries_are_updated_before_certs() -> None:
+    """L:399-403: before CERTS, ``updateDormantDRepExpiries`` (a transaction with a
+    proposal: every DRep's expiry moves on by ``vsNumDormantEpochs``, which drops to 0)
+    then ``updateVotingDRepExpiries`` (each voting DRep's expiry becomes
+    ``computeDRepExpiry drepActivity curEpoch numDormantEpochs``), Conway
+    Rules/Certs.hs:236-271 and Rules/GovCert.hs:294-307.
+
+    The gate corpus freezes Haskell's post-``applyTx`` states, but its seeded DRep
+    already sits at ``computeDRepExpiry``; here the expiries are moved off it first.
+    """
+    from .test_mempool import _propose, _register_account
+
+    imp = TxImp()
+    drep, _ = setup_single_drep(imp)
+    gov_action_id = _propose(imp, [6], _register_account(imp))  # info_action = (6)
+    activity = imp.pparams.cpp_d_rep_activity.un_epoch_interval
+    vs = imp.cert_state.vstate
+    assert vs.vs_num_dormant_epochs == 0  # the proposal reset it
+
+    def set_dormant(n: int) -> None:
+        cs = imp.cert_state
+        v = dataclasses.replace(cs.vstate, vs_num_dormant_epochs=n)
+        imp.set_cert_state(dataclasses.replace(cs, conway_cert_v_state=v))
+
+    # A vote: the voter's expiry is recomputed with the dormant epochs subtracted.
+    imp.set_drep_expiry(drep.credential(), imp.epoch + 5)
+    set_dormant(3)
+    imp.submit(imp.tx(k19={(2, drep.key_hash): {tuple(gov_action_id): [1, None]}}, signers=[drep]))
+    assert (
+        imp.cert_state.vstate.vs_dreps[drep.credential()].drep_expiry == imp.epoch + activity - 3
+    )
+    assert imp.cert_state.vstate.vs_num_dormant_epochs == 3  # no proposal: unchanged
+
+    # A proposal: every unexpired DRep's expiry gains the dormant epochs, which reset.
+    imp.set_drep_expiry(drep.credential(), imp.epoch + 5)
+    _propose(imp, [6], _register_account(imp))
+    assert imp.cert_state.vstate.vs_dreps[drep.credential()].drep_expiry == imp.epoch + 5 + 3
+    assert imp.cert_state.vstate.vs_num_dormant_epochs == 0
+
+
+def test_withdrawal_failure_maps_are_in_haskell_order() -> None:
+    """The ``Map AccountAddress`` of ``ConwayWithdrawalsMissingAccounts`` (tag 8) is written in
+    Haskell's derived ``Ord AccountAddress``: ``Testnet`` before ``Mainnet``
+    (cardano-ledger-core Address.hs:183-191), then every ``ScriptHashObj`` before every
+    ``KeyHashObj`` (Credential.hs:98-101): not in the order of the serialised reward
+    accounts, where a key account (``0xe0``) sorts before a script account (``0xf0``).
+    """
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
+    from vibe.cardano.ledger.core.address import AccountAddress, AccountId
+    from vibe.cardano.ledger.core.base_types import Network
+    from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
+
+    key = AccountAddress(Network.TESTNET, AccountId(key_hash_obj(b"\x01" * 28)))
+    script = AccountAddress(Network.TESTNET, AccountId(script_hash_obj(b"\x02" * 28)))
+    main = AccountAddress(Network.MAINNET, AccountId(script_hash_obj(b"\x00" * 28)))
+    e = Encoder(Version(9))
+    ConwayWithdrawalsMissingAccounts({key: 1, main: 3, script: 2}).enc_cbor(e)
+    assert cbor2.loads(e.result()) == [
+        8,
+        {b"\xf0" + b"\x02" * 28: 2, b"\xe0" + b"\x01" * 28: 1, b"\xf1" + b"\x00" * 28: 3},
+    ]
+    assert e.result().index(b"\xf0" + b"\x02" * 28) < e.result().index(b"\xe0" + b"\x01" * 28)
+    assert e.result().index(b"\xe0" + b"\x01" * 28) < e.result().index(b"\xf1" + b"\x00" * 28)

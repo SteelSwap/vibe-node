@@ -95,6 +95,7 @@ def test_the_corpus_is_large_enough() -> None:
         "collateral",
         "metadata",
         "witnesses",
+        "ledger",
         SHORT,
     }
 
@@ -158,7 +159,10 @@ def test_pv10_and_pv11_differ_where_the_rules_say() -> None:
     * ``hardforkConwayDisallowUnelectedCommitteeFromVoting`` (Era.hs:259-262):
       MEMPOOL before PV 11 (Rules/Mempool.hs:126-140), GOV from it;
     * a pool reusing a registered VRF key from PV 11 (``oldPopulateVRFKeyHashes``
-      fills the map on entering it, Rules/HardFork.hs:104-115).
+      fills the map on entering it, Rules/HardFork.hs:104-115);
+    * a hot key authorized and voting in one transaction: MEMPOOL's check before PV 11
+      reads the state before the transaction (Rules/Mempool.hs:126-140), GOV's from it
+      the certificate state after CERTS (Rules/Ledger.hs:406-433).
     """
     v10, v11 = tx_corpus.load_verdicts(10), tx_corpus.load_verdicts(11)
 
@@ -185,6 +189,10 @@ def test_pv10_and_pv11_differ_where_the_rules_say() -> None:
         "pool_reg_dup_vrf": (
             lambda a: a["stage"] == "accepted",
             lambda b: "VRFKeyHashAlreadyRegistered" in classes(b),
+        ),
+        "cc_auth_and_vote": (
+            lambda a: "ConwayMempoolFailure" in classes(a),
+            lambda b: not classes(b) & {"ConwayMempoolFailure", "UnelectedCommitteeVoters"},
         ),
     }
     for kind, (at10, at11) in expect.items():
@@ -333,6 +341,46 @@ def test_vibe_reapply_matches_haskell(pv: int, shard: int) -> None:
         elif h["mempool_stage"] == "applyTx":
             assert isinstance(cross, mempool.ApplyTxError), r["n"]
             assert cross.to_cbor().hex() == h["err"], r["n"]
+
+
+@pytest.mark.parametrize("pv", PVS)
+def test_the_post_states_are_the_rule_s(pv: int) -> None:
+    """``post_nes_sha256`` is frozen exactly for :func:`~vibe.tools.conformance.tx_corpus.post_state_rows`.
+
+    Per kind the first three cases Haskell accepts, and the end of the threaded devnet
+    corpus: none is silently missing, and the state checks below cannot shrink.
+    """
+    vs = tx_corpus.load_verdicts(pv)
+    want = tx_corpus.post_state_rows(ROWS, lambda n: vs[n]["stage"] == "accepted")
+    assert [v["n"] for v in vs if v.get("post_nes_sha256")] == sorted(want)
+    assert len(want) >= 200, len(want)
+
+
+@pytest.mark.parametrize(
+    ("pv", "shard"),
+    [(pv, s) for pv in PVS for s in SHARDS],
+    ids=[f"pv{pv}-{s:02d}" for pv in PVS for s in SHARDS],
+)
+def test_vibe_post_state_matches_haskell(pv: int, shard: int) -> None:
+    """The ``LedgerState`` vibe's ``applyTx`` leaves is Haskell's, byte for byte.
+
+    For every frozen ``post_nes_sha256`` (outside :data:`PHASE2`) the ``NewEpochState``
+    with vibe's post-``applyTx`` mempool state (``mkMempoolState``'s ``esLState``) must
+    hash as Haskell's does: the UTxO, deposits, fees and donation, the certificate state
+    (accounts drained, DRep expiries updated, CERTS's changes) and the proposals GOV
+    added (Conway Rules/Ledger.hs:376-451).
+    """
+    sink = _prepared(pv)
+    vs = tx_corpus.load_verdicts(pv)
+    lo, hi = shard * tx_corpus.SHARD, (shard + 1) * tx_corpus.SHARD
+    bad = []
+    for r in ROWS[lo:hi]:
+        want = vs[r["n"]].get("post_nes_sha256")
+        if want is None or r["kind"] in PHASE2:
+            continue
+        if sink.post_state_sha256(r) != want:
+            bad.append((r["n"], r["kind"]))
+    assert not bad, bad[:10]
 
 
 def test_vibe_reapply_rethreads_the_devnet_corpus() -> None:

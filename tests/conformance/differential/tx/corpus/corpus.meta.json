@@ -4,16 +4,16 @@
     "by_family": {
       "corpus": 500,
       "corpus_mutation": 1110,
-      "generated": 9205
+      "generated": 9495
     },
-    "cases": 10815,
+    "cases": 11105,
     "pv10": {
       "apply_tx_error_constructors": {
         "ConwayCertsFailure.CertFailure.DelegFailure.DelegAccountAlreadyRegistered": 30,
         "ConwayCertsFailure.CertFailure.DelegFailure.DelegateeDRepNotRegisteredDELEG": 39,
         "ConwayCertsFailure.CertFailure.DelegFailure.DelegateeStakePoolNotRegisteredDELEG": 84,
         "ConwayCertsFailure.CertFailure.DelegFailure.IncorrectDepositDELEG": 116,
-        "ConwayCertsFailure.CertFailure.DelegFailure.StakeKeyNotRegisteredDELEG": 31,
+        "ConwayCertsFailure.CertFailure.DelegFailure.StakeKeyNotRegisteredDELEG": 87,
         "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayCommitteeHasPreviouslyResigned": 10,
         "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayCommitteeIsUnknown": 25,
         "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayDRepAlreadyRegistered": 20,
@@ -24,7 +24,7 @@
         "ConwayCertsFailure.CertFailure.PoolFailure.StakePoolNotRegisteredOnKeyPOOL": 20,
         "ConwayCertsFailure.CertFailure.PoolFailure.StakePoolRetirementWrongEpochPOOL": 30,
         "ConwayCertsFailure.CertFailure.PoolFailure.WrongNetworkPOOL": 30,
-        "ConwayGovFailure.DisallowedVoters": 24,
+        "ConwayGovFailure.DisallowedVoters": 35,
         "ConwayGovFailure.GovActionsDoNotExist": 30,
         "ConwayGovFailure.InvalidGuardrailsScriptHash": 7,
         "ConwayGovFailure.InvalidPrevGovActionId": 7,
@@ -32,13 +32,13 @@
         "ConwayGovFailure.ProposalCantFollow": 13,
         "ConwayGovFailure.ProposalDepositIncorrect": 30,
         "ConwayGovFailure.ProposalProcedureNetworkIdMismatch": 7,
-        "ConwayGovFailure.ProposalReturnAccountDoesNotExist": 23,
-        "ConwayGovFailure.VotersDoNotExist": 30,
+        "ConwayGovFailure.ProposalReturnAccountDoesNotExist": 43,
+        "ConwayGovFailure.VotersDoNotExist": 101,
         "ConwayGovFailure.VotingOnExpiredGovAction": 20,
-        "ConwayIncompleteWithdrawals": 80,
-        "ConwayMempoolFailure": 187,
-        "ConwayTreasuryValueMismatch": 76,
-        "ConwayTxRefScriptsSizeTooBig": 40,
+        "ConwayIncompleteWithdrawals": 128,
+        "ConwayMempoolFailure": 217,
+        "ConwayTreasuryValueMismatch": 132,
+        "ConwayTxRefScriptsSizeTooBig": 60,
         "ConwayUtxowFailure.ConflictingMetadataHash": 40,
         "ConwayUtxowFailure.ExtraRedeemers": 110,
         "ConwayUtxowFailure.ExtraneousScriptWitnessesUTXOW": 33,
@@ -56,7 +56,7 @@
         "ConwayUtxowFailure.UtxoFailure.BadInputsUTxO": 180,
         "ConwayUtxowFailure.UtxoFailure.CollateralContainsNonADA": 30,
         "ConwayUtxowFailure.UtxoFailure.ExUnitsTooBigUTxO": 20,
-        "ConwayUtxowFailure.UtxoFailure.FeeTooSmallUTxO": 175,
+        "ConwayUtxowFailure.UtxoFailure.FeeTooSmallUTxO": 246,
         "ConwayUtxowFailure.UtxoFailure.IncorrectTotalCollateralField": 30,
         "ConwayUtxowFailure.UtxoFailure.InsufficientCollateral": 170,
         "ConwayUtxowFailure.UtxoFailure.MaxTxSizeUTxO": 40,
@@ -66,13 +66,13 @@
         "ConwayUtxowFailure.UtxoFailure.ScriptsNotPaidUTxO": 20,
         "ConwayUtxowFailure.UtxoFailure.TooManyCollateralInputs": 20,
         "ConwayUtxowFailure.UtxoFailure.UtxosFailure.CollectErrors": 40,
-        "ConwayUtxowFailure.UtxoFailure.UtxosFailure.ValidationTagMismatch": 60,
-        "ConwayUtxowFailure.UtxoFailure.ValueNotConservedUTxO": 245,
+        "ConwayUtxowFailure.UtxoFailure.UtxosFailure.ValidationTagMismatch": 71,
+        "ConwayUtxowFailure.UtxoFailure.ValueNotConservedUTxO": 313,
         "ConwayUtxowFailure.UtxoFailure.WrongNetwork": 85,
         "ConwayUtxowFailure.UtxoFailure.WrongNetworkInTxBody": 30,
         "ConwayUtxowFailure.UtxoFailure.WrongNetworkWithdrawal": 30,
-        "ConwayWdrlNotDelegatedToDRep": 200,
-        "ConwayWithdrawalsMissingAccounts": 60
+        "ConwayWdrlNotDelegatedToDRep": 263,
+        "ConwayWithdrawalsMissingAccounts": 111
       },
       "by_class": {
         "certificates": {
@@ -104,14 +104,17 @@
           "undecodable": 40
         },
         "governance": {
-          "accepted": 369,
-          "ledger_reject": 229,
+          "accepted": 433,
+          "ledger_reject": 305,
           "undecodable": 42
         },
         "inputs": {
           "accepted": 731,
           "ledger_reject": 349,
           "undecodable": 60
+        },
+        "ledger": {
+          "ledger_reject": 80
         },
         "metadata": {
           "accepted": 220,
@@ -124,8 +127,8 @@
           "undecodable": 160
         },
         "ref_inputs": {
-          "accepted": 220,
-          "ledger_reject": 190,
+          "accepted": 240,
+          "ledger_reject": 210,
           "undecodable": 40
         },
         "short_signature": {
@@ -140,7 +143,7 @@
         },
         "validity": {
           "accepted": 160,
-          "ledger_reject": 150,
+          "ledger_reject": 180,
           "undecodable": 20
         },
         "withdrawals": {
@@ -189,6 +192,9 @@
           "accepted": 30
         },
         "burn_too_much": {
+          "ledger_reject": 30
+        },
+        "cc_auth_and_vote": {
           "ledger_reject": 30
         },
         "cc_auth_ok": {
@@ -322,11 +328,17 @@
         "drep_reg_already": {
           "ledger_reject": 20
         },
+        "drep_reg_and_vote": {
+          "accepted": 30
+        },
         "drep_reg_ok": {
           "accepted": 40
         },
         "drep_reg_wrong_deposit": {
           "ledger_reject": 30
+        },
+        "drep_unreg_and_vote": {
+          "ledger_reject": 20
         },
         "drep_unreg_ok": {
           "accepted": 30
@@ -413,6 +425,12 @@
         },
         "interval_ok": {
           "accepted": 40
+        },
+        "invalid_flag_no_scripts": {
+          "ledger_reject": 30
+        },
+        "ledger_failures_together": {
+          "ledger_reject": 80
         },
         "md_allegra_form": {
           "accepted": 30
@@ -650,6 +668,10 @@
         },
         "pool_metadata_hash_33": {
           "ledger_reject": 20
+        },
+        "pool_reg_and_vote": {
+          "accepted": 14,
+          "ledger_reject": 6
         },
         "pool_reg_dup_vrf": {
           "accepted": 40
@@ -735,6 +757,12 @@
         "ref_scripts_under_limit": {
           "accepted": 60
         },
+        "ref_size_at_limit": {
+          "accepted": 20
+        },
+        "ref_size_over_by_one": {
+          "ledger_reject": 20
+        },
         "ref_spend_scripted": {
           "accepted": 27,
           "ledger_reject": 3
@@ -744,6 +772,9 @@
         },
         "reg_already": {
           "ledger_reject": 30
+        },
+        "reg_and_propose": {
+          "accepted": 20
         },
         "reg_deposit_ok": {
           "accepted": 40
@@ -851,6 +882,9 @@
         },
         "txid_33": {
           "undecodable": 40
+        },
+        "unreg_and_propose": {
+          "ledger_reject": 20
         },
         "unreg_legacy": {
           "accepted": 30
@@ -1004,15 +1038,15 @@
         }
       },
       "by_mempool_stage": {
-        "None": 4146,
-        "applyTx": 3810,
+        "None": 4230,
+        "applyTx": 3996,
         "decode": 2759,
         "txMeasurePhase1": 60,
-        "txMeasurePhase2": 40
+        "txMeasurePhase2": 60
       },
       "by_stage": {
-        "accepted": 4146,
-        "ledger_reject": 3910,
+        "accepted": 4230,
+        "ledger_reject": 4116,
         "undecodable": 2759
       },
       "decoder_errors": {
@@ -1022,6 +1056,7 @@
     },
     "pv10_vs_pv11_differ": {
       "by_kind": {
+        "cc_auth_and_vote": 30,
         "certs_many": 36,
         "mut_redeemer_index_oob_list": 30,
         "mut_redeemer_index_oob_map": 30,
@@ -1039,7 +1074,7 @@
         "wit_integrity_without_scripts": 30,
         "wit_redeemer_no_script": 13
       },
-      "count": 456
+      "count": 486
     },
     "pv11": {
       "apply_tx_error_constructors": {
@@ -1048,7 +1083,7 @@
         "ConwayCertsFailure.CertFailure.DelegFailure.DelegateeStakePoolNotRegisteredDELEG": 84,
         "ConwayCertsFailure.CertFailure.DelegFailure.DepositIncorrectDELEG": 76,
         "ConwayCertsFailure.CertFailure.DelegFailure.RefundIncorrectDELEG": 40,
-        "ConwayCertsFailure.CertFailure.DelegFailure.StakeKeyNotRegisteredDELEG": 31,
+        "ConwayCertsFailure.CertFailure.DelegFailure.StakeKeyNotRegisteredDELEG": 87,
         "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayCommitteeHasPreviouslyResigned": 10,
         "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayCommitteeIsUnknown": 25,
         "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayDRepAlreadyRegistered": 20,
@@ -1060,7 +1095,7 @@
         "ConwayCertsFailure.CertFailure.PoolFailure.StakePoolRetirementWrongEpochPOOL": 30,
         "ConwayCertsFailure.CertFailure.PoolFailure.VRFKeyHashAlreadyRegistered": 40,
         "ConwayCertsFailure.CertFailure.PoolFailure.WrongNetworkPOOL": 30,
-        "ConwayGovFailure.DisallowedVoters": 24,
+        "ConwayGovFailure.DisallowedVoters": 35,
         "ConwayGovFailure.GovActionsDoNotExist": 30,
         "ConwayGovFailure.InvalidGuardrailsScriptHash": 7,
         "ConwayGovFailure.InvalidPrevGovActionId": 7,
@@ -1068,14 +1103,14 @@
         "ConwayGovFailure.ProposalCantFollow": 24,
         "ConwayGovFailure.ProposalDepositIncorrect": 30,
         "ConwayGovFailure.ProposalProcedureNetworkIdMismatch": 7,
-        "ConwayGovFailure.ProposalReturnAccountDoesNotExist": 23,
+        "ConwayGovFailure.ProposalReturnAccountDoesNotExist": 43,
         "ConwayGovFailure.UnelectedCommitteeVoters": 47,
-        "ConwayGovFailure.VotersDoNotExist": 30,
+        "ConwayGovFailure.VotersDoNotExist": 101,
         "ConwayGovFailure.VotingOnExpiredGovAction": 20,
-        "ConwayIncompleteWithdrawals": 80,
+        "ConwayIncompleteWithdrawals": 128,
         "ConwayMempoolFailure": 140,
-        "ConwayTreasuryValueMismatch": 76,
-        "ConwayTxRefScriptsSizeTooBig": 40,
+        "ConwayTreasuryValueMismatch": 132,
+        "ConwayTxRefScriptsSizeTooBig": 60,
         "ConwayUtxowFailure.ConflictingMetadataHash": 40,
         "ConwayUtxowFailure.ExtraRedeemers": 110,
         "ConwayUtxowFailure.ExtraneousScriptWitnessesUTXOW": 33,
@@ -1092,7 +1127,7 @@
         "ConwayUtxowFailure.UtxoFailure.BadInputsUTxO": 180,
         "ConwayUtxowFailure.UtxoFailure.CollateralContainsNonADA": 30,
         "ConwayUtxowFailure.UtxoFailure.ExUnitsTooBigUTxO": 20,
-        "ConwayUtxowFailure.UtxoFailure.FeeTooSmallUTxO": 175,
+        "ConwayUtxowFailure.UtxoFailure.FeeTooSmallUTxO": 246,
         "ConwayUtxowFailure.UtxoFailure.IncorrectTotalCollateralField": 30,
         "ConwayUtxowFailure.UtxoFailure.InsufficientCollateral": 170,
         "ConwayUtxowFailure.UtxoFailure.MaxTxSizeUTxO": 40,
@@ -1102,13 +1137,13 @@
         "ConwayUtxowFailure.UtxoFailure.ScriptsNotPaidUTxO": 20,
         "ConwayUtxowFailure.UtxoFailure.TooManyCollateralInputs": 20,
         "ConwayUtxowFailure.UtxoFailure.UtxosFailure.CollectErrors": 40,
-        "ConwayUtxowFailure.UtxoFailure.UtxosFailure.ValidationTagMismatch": 60,
-        "ConwayUtxowFailure.UtxoFailure.ValueNotConservedUTxO": 245,
+        "ConwayUtxowFailure.UtxoFailure.UtxosFailure.ValidationTagMismatch": 71,
+        "ConwayUtxowFailure.UtxoFailure.ValueNotConservedUTxO": 313,
         "ConwayUtxowFailure.UtxoFailure.WrongNetwork": 85,
         "ConwayUtxowFailure.UtxoFailure.WrongNetworkInTxBody": 30,
         "ConwayUtxowFailure.UtxoFailure.WrongNetworkWithdrawal": 30,
-        "ConwayWdrlNotDelegatedToDRep": 200,
-        "ConwayWithdrawalsMissingAccounts": 60
+        "ConwayWdrlNotDelegatedToDRep": 263,
+        "ConwayWithdrawalsMissingAccounts": 111
       },
       "by_class": {
         "certificates": {
@@ -1140,14 +1175,17 @@
           "undecodable": 40
         },
         "governance": {
-          "accepted": 358,
-          "ledger_reject": 240,
+          "accepted": 447,
+          "ledger_reject": 291,
           "undecodable": 42
         },
         "inputs": {
           "accepted": 731,
           "ledger_reject": 349,
           "undecodable": 60
+        },
+        "ledger": {
+          "ledger_reject": 80
         },
         "metadata": {
           "accepted": 220,
@@ -1160,8 +1198,8 @@
           "undecodable": 160
         },
         "ref_inputs": {
-          "accepted": 290,
-          "ledger_reject": 120,
+          "accepted": 310,
+          "ledger_reject": 140,
           "undecodable": 40
         },
         "short_signature": {
@@ -1176,7 +1214,7 @@
         },
         "validity": {
           "accepted": 160,
-          "ledger_reject": 150,
+          "ledger_reject": 180,
           "undecodable": 20
         },
         "withdrawals": {
@@ -1226,6 +1264,10 @@
         },
         "burn_too_much": {
           "ledger_reject": 30
+        },
+        "cc_auth_and_vote": {
+          "accepted": 25,
+          "ledger_reject": 5
         },
         "cc_auth_ok": {
           "accepted": 30
@@ -1358,11 +1400,17 @@
         "drep_reg_already": {
           "ledger_reject": 20
         },
+        "drep_reg_and_vote": {
+          "accepted": 30
+        },
         "drep_reg_ok": {
           "accepted": 40
         },
         "drep_reg_wrong_deposit": {
           "ledger_reject": 30
+        },
+        "drep_unreg_and_vote": {
+          "ledger_reject": 20
         },
         "drep_unreg_ok": {
           "accepted": 30
@@ -1449,6 +1497,12 @@
         },
         "interval_ok": {
           "accepted": 40
+        },
+        "invalid_flag_no_scripts": {
+          "ledger_reject": 30
+        },
+        "ledger_failures_together": {
+          "ledger_reject": 80
         },
         "md_allegra_form": {
           "accepted": 30
@@ -1687,6 +1741,10 @@
         "pool_metadata_hash_33": {
           "ledger_reject": 20
         },
+        "pool_reg_and_vote": {
+          "accepted": 14,
+          "ledger_reject": 6
+        },
         "pool_reg_dup_vrf": {
           "ledger_reject": 40
         },
@@ -1770,6 +1828,12 @@
         "ref_scripts_under_limit": {
           "accepted": 60
         },
+        "ref_size_at_limit": {
+          "accepted": 20
+        },
+        "ref_size_over_by_one": {
+          "ledger_reject": 20
+        },
         "ref_spend_scripted": {
           "accepted": 30
         },
@@ -1778,6 +1842,9 @@
         },
         "reg_already": {
           "ledger_reject": 30
+        },
+        "reg_and_propose": {
+          "accepted": 20
         },
         "reg_deposit_ok": {
           "accepted": 40
@@ -1885,6 +1952,9 @@
         },
         "txid_33": {
           "undecodable": 40
+        },
+        "unreg_and_propose": {
+          "ledger_reject": 20
         },
         "unreg_legacy": {
           "accepted": 30
@@ -2038,15 +2108,15 @@
         }
       },
       "by_mempool_stage": {
-        "None": 4165,
-        "applyTx": 3791,
+        "None": 4274,
+        "applyTx": 3952,
         "decode": 2759,
         "txMeasurePhase1": 60,
-        "txMeasurePhase2": 40
+        "txMeasurePhase2": 60
       },
       "by_stage": {
-        "accepted": 4165,
-        "ledger_reject": 3891,
+        "accepted": 4274,
+        "ledger_reject": 4072,
         "undecodable": 2759
       },
       "decoder_errors": {
@@ -2057,24 +2127,24 @@
   },
   "files": {
     "cases.jsonl.gz": {
-      "bytes": 2576189,
-      "sha256": "9d3464253c2e8cb08f900f04a7242bf915f1242c92f8a5093f67c116708f3c0f"
+      "bytes": 2708698,
+      "sha256": "ddbbfe37a6e98437fd959a0ca5e29bd745ae63d4878a2e330663d007e3eb6105"
     },
     "pv10/pre.nes.cbor.gz": {
-      "bytes": 8664,
-      "sha256": "ccb87440266fc2abdf46d9444569e317dd933b2d41e16e6df28df88f4d911de0"
+      "bytes": 9417,
+      "sha256": "c73d68d450708e5f5f3b2caa5cede2103de71aa171365b1b4b2d42fca5ced17c"
     },
     "pv10/verdicts.jsonl.gz": {
-      "bytes": 476812,
-      "sha256": "8a7e3f69a6d23ec746a3b1d98770c3e23b325380fdc4c7f8a66cd3eda04feee5"
+      "bytes": 519606,
+      "sha256": "bbf1e118dce58226dedeb7f7bbb0505385add870c6fa89e530f6f42b4ab45ab1"
     },
     "pv11/pre.nes.cbor.gz": {
-      "bytes": 8685,
-      "sha256": "cd2101e8ce27f61aa985e7fc4ed8e7fa35968b27ab2400c4f5dfc56ad1a144cb"
+      "bytes": 9437,
+      "sha256": "77b505f59b5bad3d8178bd400be968b4f71b771766ae8414e9ca3e6d1ffb247e"
     },
     "pv11/verdicts.jsonl.gz": {
-      "bytes": 483058,
-      "sha256": "de3dfa51fa15799f1e233471d7f4a23d640fc9ecd6e815e86e4031f1da76149f"
+      "bytes": 523252,
+      "sha256": "192d84be6236156f9c2c72f8d1c3f2c637bca5c7fdbfbeb409eac15896517b28"
     }
   },
   "generator": {
@@ -2125,6 +2195,10 @@
       },
       "burn_too_much": {
         "cls": "outputs",
+        "count": 30
+      },
+      "cc_auth_and_vote": {
+        "cls": "governance",
         "count": 30
       },
       "cc_auth_ok": {
@@ -2231,6 +2305,10 @@
         "cls": "certificates",
         "count": 20
       },
+      "drep_reg_and_vote": {
+        "cls": "governance",
+        "count": 30
+      },
       "drep_reg_ok": {
         "cls": "certificates",
         "count": 40
@@ -2238,6 +2316,10 @@
       "drep_reg_wrong_deposit": {
         "cls": "certificates",
         "count": 30
+      },
+      "drep_unreg_and_vote": {
+        "cls": "governance",
+        "count": 20
       },
       "drep_unreg_ok": {
         "cls": "certificates",
@@ -2350,6 +2432,14 @@
       "interval_ok": {
         "cls": "validity",
         "count": 40
+      },
+      "invalid_flag_no_scripts": {
+        "cls": "validity",
+        "count": 30
+      },
+      "ledger_failures_together": {
+        "cls": "ledger",
+        "count": 80
       },
       "md_allegra_form": {
         "cls": "metadata",
@@ -2519,6 +2609,10 @@
         "cls": "short_signature",
         "count": 20
       },
+      "pool_reg_and_vote": {
+        "cls": "governance",
+        "count": 20
+      },
       "pool_reg_dup_vrf": {
         "cls": "certificates",
         "count": 40
@@ -2623,6 +2717,14 @@
         "cls": "ref_inputs",
         "count": 60
       },
+      "ref_size_at_limit": {
+        "cls": "ref_inputs",
+        "count": 20
+      },
+      "ref_size_over_by_one": {
+        "cls": "ref_inputs",
+        "count": 20
+      },
       "ref_spend_scripted": {
         "cls": "ref_inputs",
         "count": 30
@@ -2634,6 +2736,10 @@
       "reg_already": {
         "cls": "certificates",
         "count": 30
+      },
+      "reg_and_propose": {
+        "cls": "governance",
+        "count": 20
       },
       "reg_deposit_ok": {
         "cls": "certificates",
@@ -2774,6 +2880,10 @@
       "txid_33": {
         "cls": "short_signature",
         "count": 40
+      },
+      "unreg_and_propose": {
+        "cls": "governance",
+        "count": 20
       },
       "unreg_legacy": {
         "cls": "certificates",
@@ -2977,12 +3087,12 @@
     "seed": 421,
     "sources_sha256": {
       "packages/vibe-tools/src/vibe/tools/conformance/mutations.py": "c8ea8be0f029861f29199885afc5e76acd483c2976fd6b0fb23826ba3fedeac4",
-      "packages/vibe-tools/src/vibe/tools/conformance/tx_corpus.py": "0854a808bf537d6ee4a13e6d8f47068c64605d15da1e8ae7eadb4b54ad200f03",
-      "packages/vibe-tools/src/vibe/tools/conformance/tx_corpus_gen.py": "d94bad6242005d43127926ccb1e9e1020958573491697fcc1fbb611e0b2b013f",
-      "packages/vibe-tools/src/vibe/tools/conformance/txdiff.py": "d4fbfe282a1aad64e3c2b80432345be098223e46c3a887edf3a89a19f1dc2074",
+      "packages/vibe-tools/src/vibe/tools/conformance/tx_corpus.py": "5dc5b411fdda462500f10858f147917034fe589ab46f71b52b0374417c81a99d",
+      "packages/vibe-tools/src/vibe/tools/conformance/tx_corpus_gen.py": "752ba05fa391822f64ef28ac664170cda0823a06437e80ea486b0f6d9f4e4bba",
+      "packages/vibe-tools/src/vibe/tools/conformance/txdiff.py": "a0856ad5e4b038da17dc68afda3e97b1a424449208d20a3f00621d3fdd2fe990",
       "packages/vibe-tools/src/vibe/tools/oracle/gov_vectors.py": "5553bbeb95de40e57bb736f8afdccf98f07fb9cd95027588bab2aeb369e85788"
     },
-    "version": 1
+    "version": 2
   },
   "module": "m7.4.21",
   "oracle": {
@@ -2993,21 +3103,21 @@
   "states": {
     "pv10": {
       "mempool_slot": 1350,
-      "pre_nes_sha256": "814d4f702bf5b0febc4045c3faa364dff8fe01f7fb0ce4bb8ec9775980724b46",
+      "pre_nes_sha256": "4f833809a74a7486e04dd09ce1e00c217930181b13bda0b0f40d0bf2da9444b4",
       "protocol_version": [
         10,
         0
       ],
-      "snapshot": "tests/conformance/vectors/ledger/devnet-conway/snapshot/1349_db-analyser + gov_vectors.setup_nes(pv=10) + 94 planted outputs"
+      "snapshot": "tests/conformance/vectors/ledger/devnet-conway/snapshot/1349_db-analyser + gov_vectors.setup_nes(pv=10) + 96 planted outputs"
     },
     "pv11": {
       "mempool_slot": 1350,
-      "pre_nes_sha256": "3113aab48294ac1b173a29e6529dcc82bb5c26e2e54ba788e49debbe3dae26f3",
+      "pre_nes_sha256": "334415a564e3c6f8733d1bc5dacfeaa21e9f4d59f85f2d588acb99e859550a6a",
       "protocol_version": [
         11,
         0
       ],
-      "snapshot": "tests/conformance/vectors/ledger/devnet-conway/snapshot/1349_db-analyser + gov_vectors.setup_nes(pv=11) + 94 planted outputs"
+      "snapshot": "tests/conformance/vectors/ledger/devnet-conway/snapshot/1349_db-analyser + gov_vectors.setup_nes(pv=11) + 96 planted outputs"
     }
   }
 }

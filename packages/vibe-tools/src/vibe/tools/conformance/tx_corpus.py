@@ -45,14 +45,17 @@ What is frozen (tests/conformance/differential/tx/corpus/)
     era-local ``ApplyTxError`` CBOR, i.e. the N2C ``ApplyTxErr`` at
     ``NodeToClientV_23`` without its ``[[6, ...]]`` hard-fork wrapping, the
     constructor classes and Haskell's ``show`` text), ``pv<N>/pre.nes.cbor.gz``
-    (the ticked ``NewEpochState`` vibe starts from) and ``corpus.meta.json``
+    (the ticked ``NewEpochState`` vibe starts from), per verdict
+    ``post_nes_sha256`` (for the cases of :func:`post_state_rows`: the hash of
+    Haskell's ``NewEpochState`` after ``applyTx``, else null) and ``corpus.meta.json``
     (provenance: image ID, states, seed, generator version and source hashes,
     counts). Gzip is reproducible (level 9, mtime 0).
 
 vibe's side (m7.4.21's differential closer)
     test_tx_corpus.py runs vibe's ``MEMPOOL`` (:class:`CorpusLibrarySink`) over every
     case that reaches Haskell's ``applyTx`` at both versions and requires Haskell's
-    stage, TxId and error bytes; ``reapplyValidatedTx`` and ``reapplyTx`` are checked
+    stage, TxId and error bytes, and Haskell's post-``applyTx`` state where it is frozen
+    (``post_nes_sha256``); ``reapplyValidatedTx`` and ``reapplyTx`` are checked
     against the same verdicts (same major version: the ``applyTx`` state again; another
     major version: full validation, so the other version's frozen verdict).
 
@@ -61,7 +64,7 @@ Held off (owners also in tests/conformance/differential/tx/corpus/README.md)
       (LTX-12), strict xfails per version and kind in
       tests/conformance/divergences/ledger-tx.toml.
     * the mempool's own steps (``txMeasurePhase1``/``txMeasurePhase2``,
-      100 cases per PV) and the N2C sink: M7.8.9 / M7.8.10 (VNODE-573);
+      120 cases per PV) and the N2C sink: M7.8.9 / M7.8.10 (VNODE-573);
       :class:`CorpusLibrarySink` skips them.
     * a PV 11 state captured from a devnet that enacted ``HardForkInitiation``
       (this one is the PV 10 state edited as ``HARDFORK`` edits it): an
@@ -88,7 +91,7 @@ import sys
 import tempfile
 import zlib
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from functools import cache
 from pathlib import Path
@@ -101,6 +104,7 @@ __all__ = [
     "MUTATION_PER_KIND",
     "OUT",
     "PHASE2_KINDS",
+    "POST_PER_KIND",
     "PVS",
     "SHARD",
     "CorpusLibrarySink",
@@ -111,6 +115,8 @@ __all__ = [
     "load_pre",
     "load_verdicts",
     "main",
+    "post_state_digests",
+    "post_state_rows",
     "shards",
 ]
 
@@ -124,6 +130,9 @@ PVS = (10, 11)
 SHARD = 250
 #: Bases per m7.0.9 mutation kind.
 MUTATION_PER_KIND = 30
+#: Accepted cases per kind whose post-``applyTx`` ``NewEpochState`` hash is frozen
+#: (:func:`post_state_digests`; each costs the oracle a whole-state encoding).
+POST_PER_KIND = 3
 #: The mempool's slot: the tip (1349) plus one, ``tick``'s default.
 MEMPOOL_SLOT = 1350
 #: The generated kinds whose transactions provide a Plutus script (a PlutusV3 witness or
@@ -504,6 +513,7 @@ def judge(
     )
     for r, a in zip(rest, got, strict=True):
         answers[r["n"]] = _apply_answer(a)
+    post = post_state_digests(oracle, rows, answers)
     drop = [a.state_id for a in answers.values() if a.accepted and a.state_id not in threaded]
     drop += threaded + [s0]
     oracle.request_many([{"op": "drop_state", "state": int(sid)} for sid in drop])
@@ -512,8 +522,53 @@ def judge(
         v = _verdict(answers[r["n"]])
         if v["stage"] == "ledger_reject":
             v["txid"] = decoded[r["n"]]
+        v["post_nes_sha256"] = post.get(r["n"])
         out.append({"n": r["n"], **v})
     return out, pre
+
+
+def post_state_rows(
+    rows: Sequence[Mapping[str, Any]], accepted: Callable[[int], bool]
+) -> list[int]:
+    """The cases whose post-``applyTx`` state is frozen: per kind outside the ``corpus``
+    family the first :data:`POST_PER_KIND` cases Haskell accepts, and the last accepted
+    ``corpus`` case (its state is the end of the threaded devnet corpus).
+    """
+    seen: Counter[str] = Counter()
+    out: list[int] = []
+    last_corpus = None
+    for r in rows:
+        if not accepted(r["n"]):
+            continue
+        if r["family"] == "corpus":
+            last_corpus = r["n"]
+        elif seen[r["kind"]] < POST_PER_KIND:
+            seen[r["kind"]] += 1
+            out.append(r["n"])
+    return out + ([last_corpus] if last_corpus is not None else [])
+
+
+def post_state_digests(
+    oracle: Any, rows: Sequence[Mapping[str, Any]], answers: Mapping[int, Any]
+) -> dict[int, str]:
+    """SHA-256 of Haskell's ``NewEpochState`` after each :func:`post_state_rows` case.
+
+    The ``digests`` op's ``nes_cbor`` of the state ``applyTx`` returned: the ticked
+    ``NewEpochState`` with the mempool's UTxO stowed back in, in the ledger's own
+    encoding at ``eraProtVerLow`` (infra/ledger-oracle ``digestNes``). Only the
+    ``LedgerState`` (``esLState``) differs from ``pre.nes.cbor.gz``: the UTxO, the
+    deposits and fees, the certificate state and the proposals the transaction left.
+    """
+    picked = post_state_rows(rows, lambda n: bool(answers[n].accepted))
+    got = oracle.request_many(
+        [{"op": "digests", "state": int(answers[n].state_id), "nes": True} for n in picked]
+    )
+    out: dict[int, str] = {}
+    for n, d in zip(picked, got, strict=True):
+        if "nes_cbor" not in d:
+            raise ValueError(f"case {n}: digests answered {d.get('error_text')!r}")
+        out[n] = hashlib.sha256(bytes.fromhex(str(d["nes_cbor"]))).hexdigest()
+    return out
 
 
 def decodes(
@@ -749,6 +804,7 @@ class CorpusLibrarySink:
         self.env: Any = None
         self.start: Any = None
         self.before: dict[int, Any] = {}
+        self.nes: Any = None
 
     def applies(self, haskell: txdiff.Verdict) -> bool:
         """Cases that reach Haskell's ``applyTx`` (txdiff's rule): decodable, past ``txMeasure``."""
@@ -761,6 +817,7 @@ class CorpusLibrarySink:
         from vibe.cardano.ledger.eras.shelley.ledger_state import decode_new_epoch_state
 
         nes = decode_new_epoch_state(load_pre(self.pv))
+        self.nes = nes
         self.env = mempool.mk_mempool_env(nes, MEMPOOL_SLOT)
         self.start = mempool.mk_mempool_state(nes)
         self.globals = txdiff.devnet_globals()
@@ -781,6 +838,23 @@ class CorpusLibrarySink:
                         f"pv{self.pv} corpus case {r['n']}: vibe rejects what Haskell accepted"
                     )
                 state = got[0]
+
+    def post_state_sha256(self, row: Mapping[str, Any]) -> str | None:
+        """SHA-256 of the ``NewEpochState`` after vibe's ``applyTx`` of ``row`` (``None``
+        when vibe rejects it): ``pre.nes.cbor.gz`` with its ``esLState`` replaced by the
+        mempool state, encoded as Haskell's ``digestNes`` encodes it (``EncCBOR
+        NewEpochState`` at ``eraProtVerLow``, the UTxO stowed in).
+        """
+        from vibe.cardano.ledger.api import mempool
+        from vibe.cardano.ledger.eras.shelley.ledger_state import encode_new_epoch_state
+
+        state = self.before[row["base_n"]] if row["base_n"] is not None else self.start
+        tx = txdiff._decode_conway_tx(bytes.fromhex(row["cbor"]))
+        got = mempool.apply_tx_with_full_validation(self.globals, self.env, state, tx)
+        if isinstance(got, mempool.ApplyTxError):
+            return None
+        es = dc.replace(self.nes.nes_es, es_l_state=got[0])
+        return hashlib.sha256(encode_new_epoch_state(dc.replace(self.nes, nes_es=es))).hexdigest()
 
     def judge(self, row: Mapping[str, Any]) -> txdiff.Verdict:
         from vibe.cardano.binary.decoding import DecoderError

@@ -4038,23 +4038,39 @@ decoder first; no disagreement (`tests/conformance/test_ledger_apply_tx_vectors.
 `ApplyTxErr_Conway` is reproduced inside its era envelope. `tests/ledger/test_pv_gates.py`
 audits every protocol-version gate of the rules against the Haskell sources.
 
-The gate corpus (`tests/conformance/differential/tx/corpus/`, 10,815 transactions judged by
+The gate corpus (`tests/conformance/differential/tx/corpus/`, 11,105 transactions judged by
 11.2.4's `applyTx` with oracle image `sha256:f75505101b61…` at a PV 10 and a PV 11 state)
 runs through the same entry point in `test_tx_corpus.py`:
 
 | | PV 10 | PV 11 |
 |---|---|---|
-| reach `applyTx`, judged by vibe | 7,526 (4,016 accepted, 3,510 rejected) | 7,526 (4,035 accepted, 3,491 rejected) |
+| reach `applyTx`, judged by vibe | 7,796 (4,100 accepted, 3,696 rejected) | 7,796 (4,144 accepted, 3,652 rejected) |
 | disagreements (stage, TxId or `ApplyTxError` bytes) | 0 | 0 |
+| post-`applyTx` `NewEpochState` frozen and equal, byte for byte | 253 | 256 |
 | undecodable (the decoder agrees on all) | 2,759 | 2,759 |
-| refused by `txMeasure` (the node mempool's, M7.8.9) | 100 | 100 |
+| refused by `txMeasure` (the node mempool's, M7.8.9) | 120 | 120 |
 | PlutusV3 spends, strict xfail on m7.4.9b (LTX-12) | 430 | 430 |
+
+The adversarial review of m7.4.21 mutated the rules (25 mutants: the sub-rule order, the
+environments of GOV and UTXOW, MEMPOOL's `whenFailureFree`, each LEDGER check and its
+boundary, the failure tags and their order, the PV gates, the DRep-expiry updates, the
+reapply version test) and added what it took for a test to fail on each: generator version 2
+of the corpus (the reference-script limit to the byte, a DRep, a pool and a hot key that
+register and vote in one transaction, an account registered or unregistered next to a
+proposal returning to it, several LEDGER failures at once, `is_valid` false without a
+script), Haskell's post-`applyTx` state for three accepted cases of every kind, and unit
+tests for what the mempool cannot show. Consensus's `txMeasure` refuses a transaction over
+the 200 KiB reference-script limit before `applyTx`, so LEDGER's own `<=` and its check
+order (treasury before reference scripts) are pinned in
+`packages/vibe-cardano/tests/ledger/eras/conway/rules/test_ledger.py`; the corpus's seeded
+DRep already sits at `computeDRepExpiry`, so the voting-expiry update is pinned there too.
 
 Every class of the corpus agrees, the 37 m7.0.9 mutation kinds and the short-signature
 class among them. `reapplyValidatedTx` is checked against the same verdicts: at the same
 version it gives `applyTx`'s state; a `ValidatedTx` made at one version and reapplied at the
 other is validated in full and gets Haskell's verdict and error bytes at that version.
-Measured locally (one process, the corpus mix of the 7,526 judged transactions), one
+Measured locally (one process, the corpus mix of the 7,526 transactions judged before the
+review added 270), one
 `apply_tx_with_full_validation` takes 1.8 ms on average, 11.8 ms at p99 and 55 ms at worst
 (a transaction with 110 KB of native reference scripts, decoded from the UTxO by `getReferenceScripts` in both the scripts-provided annotation and UTXOW, as in Haskell).
 
