@@ -27,18 +27,16 @@ The arithmetic is only half of the lottery. The other half is `σ`, and Haskell 
 - the ledger state it holds (from a Mithril snapshot, or the genesis state on an empty database). That covers the epoch of that state and the next one, and it is exactly Haskell's;
 - for later epochs, an older "legacy" stake copy that the node updates from block bodies. That copy does not count rewards.
 
-A wrong σ cannot make vibe-node accept a bad block, because block validation does not read it. It can make vibe-node *forge* a bad block: if its σ is a little higher than Haskell's, it can win a slot Haskell says it lost, and the Haskell nodes reject that block (`VRFLeaderValueTooBig`). So vibe-node **fails closed** on purpose: it forges only when the σ it would use is provably Haskell's (Elder Millenial's decision, 2026-12-26). In every other slot it acts as if it lost the lottery and logs one `forge.FailClosed` warning per epoch with the reason.
+A wrong σ cannot make vibe-node accept a bad block, because block validation does not read it. It can make vibe-node *forge* a bad block: if its σ is a little higher than Haskell's, it can win a slot Haskell says it lost, and the Haskell nodes reject that block (`VRFLeaderValueTooBig`). So vibe-node **fails closed** on purpose: it forges only when the σ it would use comes straight from the ledger state it holds (Elder Millenial's decision, 2026-12-26). In every other slot it acts as if it lost the lottery and logs one `forge.FailClosed` warning per epoch with the reason.
 
 ```mermaid
 flowchart TD
     S["slot in epoch e"] --> H{"e is the held state's epoch<br/>or the next one?"}
     H -- yes --> L["lead as Haskell would<br/>(σ from the held ledger state)"]
-    H -- no --> G{"legacy copy seeded from the genesis<br/>state on this run, and e < genesis + 3?"}
-    G -- yes --> L
-    G -- no --> N["not our slot<br/>(forge.FailClosed, once per epoch)"]
+    H -- no --> N["not our slot: σ would come from the legacy copy<br/>(forge.FailClosed, once per epoch)"]
 ```
 
-Why epoch 3 of a genesis start? Haskell's `nesPd` for epoch e is the stake snapshot taken at the start of epoch e − 1. The first rewards anyone can receive are for blocks made in epoch 0, and the ledger pays them at the start of epoch 2, before that boundary's snapshot. So the first `nesPd` that can contain a reward is epoch 3's. Epoch 2's snapshot, taken at the start of epoch 1, has nothing paid into it: the genesis state has no previous epoch's blocks, so the first reward calculation pays no pool. (In the Babbage era a MIR transfer could land one epoch earlier, so there the copy is trusted for no epoch at all.) After a Mithril start, a replay, or a restart on an existing database, the copy did not start from genesis on this run, so only the held state's two epochs can lead.
+Why not trust the copy, even right after genesis? The copy misses rewards, which reach Haskell's σ from epoch 3 of a genesis start. But it is wrong earlier too, as soon as anyone sends a transaction: on an empty database the node's UTxO table does not hold the genesis outputs, so spending one never takes its value out of the copy, and the copy takes its epoch snapshot after the new epoch's first block, where Haskell takes it before. Either one can move epoch 2's σ well away from Haskell's (a review test shows 1/2 where Haskell has 1/3). So from epoch 2 of a genesis start, and from the second epoch after a Mithril start, a replay, or a restart on an existing database, vibe-node does not lead.
 
 This costs liveness, never safety: vibe-node forges in fewer slots than Haskell would, and never forges a block Haskell rejects for its leader value. It goes away at C2, when the ledger's own epoch boundary runs on applied blocks: the check and the genesis seed are deleted together, and M7.8.18 deletes the legacy copy. The gap entry has the Haskell references: [the forge fails closed when its leader-check stake is not the ledger's](../specs/gaps/consensus.md#consensus-the-forge-fails-closed-when-its-leader-check-stake-is-not-the-ledgers).
 

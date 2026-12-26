@@ -428,26 +428,23 @@ def test_the_kernels_gate_never_raises() -> None:
     assert unproven is not None and "boom" in unproven.reason
 
 
-def test_the_kernels_gate_on_a_held_state(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Held epoch 1: epochs 1 and 2 come from the held state and lead with or without
-    a genesis seed; epoch 3 comes from the copy and leads only under a genesis-seed
-    record whose boundary is past it. Conway's boundary is the genesis epoch + 3,
-    Babbage's + 2 (Shelley's NEWEPOCH runs MIR before SNAP); an era with no
-    derivation proves nothing.
+def test_the_kernels_gate_on_a_held_state() -> None:
+    """Held epoch 1: epochs 1 and 2 come from the held state and lead; epoch 3 would
+    come from the legacy copy and never leads, whatever the copy holds (the copy is
+    never provably ``nesPd``, M7.3.16c review). A non-Praos held state leads nowhere.
+
+    Mutation checks: ``epoch <= held.epoch + 1`` loosened to ``+ 2`` leads in epoch 3;
+    tightened to ``held.epoch`` refuses epoch 2; the era check dropped leads on Alonzo.
     """
     kernel = NodeKernel(chain_db=None)
     kernel.set_ext_ledger_state(*_fake_ext(CardanoEra.CONWAY, 150, 1))
     for slot in (150, 199, 200, 299):
         assert kernel.leader_stake_unproven(slot) is None
-    unproven = kernel.leader_stake_unproven(300)
-    assert unproven is not None and unproven.epoch == 3
-    kernel.record_genesis_stake_copy(1, CardanoEra.CONWAY)
-    assert kernel._stake_copy_exact_before == 4
-    assert kernel.leader_stake_unproven(399) is None
-    unproven = kernel.leader_stake_unproven(400)
-    assert unproven is not None and unproven.epoch == 4 and "from epoch 4" in unproven.reason
-    kernel.record_genesis_stake_copy(1, CardanoEra.BABBAGE)
-    assert kernel._stake_copy_exact_before == 3
-    assert kernel.leader_stake_unproven(300) is not None
-    kernel.record_genesis_stake_copy(1, CardanoEra.ALONZO)
-    assert kernel._stake_copy_exact_before is None
+    kernel._pool_distrs[3] = _pd({b"\x0a" * 28: Fraction(1)})  # what the boundary hook writes
+    for slot in (300, 399, 400, 10_000):
+        unproven = kernel.leader_stake_unproven(slot)
+        assert unproven is not None and unproven.epoch == slot // 100
+        assert "legacy stake copy" in unproven.reason
+    kernel.set_ext_ledger_state(*_fake_ext(CardanoEra.ALONZO, 150, 1))
+    unproven = kernel.leader_stake_unproven(150)
+    assert unproven is not None and "ALONZO" in unproven.reason

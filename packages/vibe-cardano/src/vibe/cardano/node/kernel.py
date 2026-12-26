@@ -111,38 +111,6 @@ class UnprovenLeaderStake:
     reason: str
 
 
-#: The first epoch, counted from the genesis epoch, whose ``nesPd`` can hold an
-#: amount NEWEPOCH credits to an account (M7.3.16c). ``nesPd`` of epoch e is the
-#: mark SNAP took at the boundary into e - 1 (NEWEPOCH installs
-#: ``ssStakeMarkPoolDistr`` of the state before the boundary). At the first
-#: boundary after genesis the reward update is built from ``nesBprev``, empty in
-#: the genesis state, so no pool made a block, ``mkPoolRewardInfo`` gives every
-#: pool ``Left`` and ``applyRUpd`` credits nothing before SNAP; Conway's EPOCH
-#: credits pool refunds, proposal deposits and treasury withdrawals only after
-#: its SNAP. So epoch g + 2's mark has no credited amount, and epoch g + 3's (the
-#: mark of the boundary into g + 2, after the rewards for epoch g's blocks) is the
-#: first that can. In Babbage, Shelley's NEWEPOCH runs MIR before EPOCH, so MIR
-#: transfers can reach epoch g + 2's mark already.
-#:
-#: Haskell (cardano-ledger 8af7a3a9): Conway ``newEpochTransition``
-#: (eras/conway/impl/src/Cardano/Ledger/Conway/Rules/NewEpoch.hs:168-187:
-#: ``updateRewards`` of ``nesRu``, then EPOCH, ``nesPd = ssStakeMarkPoolDistr
-#: (esSnapshots es0)``, ``nesBprev = bcur``); Conway ``epochTransition`` (SNAP at
-#: Rules/Epoch.hs:289, then POOLREAP :292, ``applyEnactedWithdrawals`` :304,
-#: ``returnProposalDeposits`` :333); the RUPD environment ``RupdEnv bprev es``
-#: (eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Tick.hs:260-275, Rupd.hs:
-#: 109-143); ``startStep`` (Shelley/LedgerState/PulsingReward.hs:99-160) and
-#: ``mkPoolRewardInfo`` (Shelley/Rewards.hs:331-356, a pool with no block is
-#: ``Left``); the genesis ``nesBprev = BlocksMade mempty``, ``nesRu = SNothing``
-#: (Shelley/Transition.hs:429-449); Shelley ``newEpochTransition`` with MIR before
-#: EPOCH (Shelley/Rules/NewEpoch.hs:158-169), Babbage's NEWEPOCH and MIR
-#: (eras/babbage/impl/src/Cardano/Ledger/Babbage/Era.hs:96-98).
-_FIRST_CREDITED_EPOCH_AFTER_GENESIS: dict[CardanoEra, int] = {
-    CardanoEra.CONWAY: 3,
-    CardanoEra.BABBAGE: 2,
-}
-
-
 @dataclass(frozen=True, slots=True)
 class _HeldLedgerState:
     """The ledger state the kernel answers :meth:`NodeKernel.ledger_view` from.
@@ -214,13 +182,6 @@ class NodeKernel:
         self._held: _HeldLedgerState | None = None
         self._pool_distrs: dict[int, PoolDistr] = {}
         """Epoch -> ``PoolDistr`` for the epochs after the held ``NewEpochState``."""
-        self._stake_copy_exact_before: int | None = None
-        """The first epoch whose legacy-copy ``PoolDistr`` is not provably Haskell's.
-
-        ``None`` (every legacy-copy epoch unproven) unless this run seeded the copy
-        from a genesis ledger state (:meth:`record_genesis_stake_copy`). Read by
-        :meth:`leader_stake_unproven`, the forge's fail-closed gate (M7.3.16c).
-        """
 
         # Delegation state tracking
         self._delegation_state: DelegationState = DelegationState()
@@ -459,44 +420,34 @@ class NodeKernel:
             raise NoHeldLedgerView(slot, f"no pool distribution is known for epoch {epoch}")
         return dataclasses.replace(view, plv_pool_distr=pool_distr)
 
-    def record_genesis_stake_copy(self, genesis_epoch: int, era: CardanoEra) -> None:
-        """Record that this run seeded the legacy stake copy from a genesis ledger state.
-
-        Called by ``node/run.py``'s ``seed_legacy_stake_copy_from_genesis`` (interim,
-        M7.3.16b) when the state it seeded from is a genesis state (no block applied,
-        ``nesBprev`` empty) in ``era`` at ``genesis_epoch``. From then on the copy's
-        ``PoolDistr`` is provably Haskell's for the epochs before
-        ``genesis_epoch + _FIRST_CREDITED_EPOCH_AFTER_GENESIS[era]`` (no reward or
-        other NEWEPOCH credit has reached their mark); an era not listed proves none.
-        Deleted with the seed at C2 (M7.3.16c).
-        """
-        first = _FIRST_CREDITED_EPOCH_AFTER_GENESIS.get(era)
-        with self._journal_lock:
-            self._stake_copy_exact_before = None if first is None else genesis_epoch + first
-
     def leader_stake_unproven(self, slot: int) -> UnprovenLeaderStake | None:
         """The forge's fail-closed gate: ``None`` when the slot's leader-check stake is Haskell's.
 
-        DELIBERATE DIVERGENCE (M7.3.16c, Elder's decision of 2026-12-26; liveness
-        only, deleted at C2 with the genesis seed, M7.8.18 deleting the legacy
-        copy). Haskell's forge reads ``plvPoolDistr`` of the ledger view forecast
-        from the ledger state at ``bcPrevPoint`` (``getLedgerView``,
+        DELIBERATE DIVERGENCE (M7.3.16c, Elder's decision of 2026-12-26: skip a slot
+        whenever its stake cannot come straight from the ledger state the node holds;
+        liveness only, deleted at C2 with the genesis seed, M7.8.18 deleting the
+        legacy copy). Haskell's forge reads ``plvPoolDistr`` of the ledger view
+        forecast from the ledger state at ``bcPrevPoint`` (``getLedgerView``,
         NodeKernel/Forge.hs:325-352; ``checkIsLeader``, Protocol/Praos.hs:408-430,
         541-561), which is always the ledger's ``nesPd``. vibe-node's
         :meth:`ledger_view` reads it from the held ``ExtLedgerState`` for the held
-        epoch and the next one (exact), and from the epoch-boundary hook's pool
-        distribution, built from the legacy stake copy, after that. The copy has no
-        reward accounting, so this gate refuses that source unless it is provably
-        Haskell's:
+        epoch and the next one, and from the epoch-boundary hook's pool distribution,
+        built from the legacy stake copy, after that. So the gate passes exactly:
 
-        * an epoch at most one after the held state's: from the held state, exact;
-        * a later epoch, the copy seeded from a genesis state on this run
-          (:meth:`record_genesis_stake_copy`) and the epoch before the first one
-          whose mark can hold a NEWEPOCH credit (``_FIRST_CREDITED_EPOCH_AFTER_GENESIS``):
-          exact;
-        * any other case (the copy written by a Mithril bootstrap or a replay, a
-          restart with an existing tip, a failed seed, the epoch at or past the
-          boundary): unproven.
+        * a slot of a Praos era whose epoch is at most one after the held state's:
+          the held state's ``nesPd``, or its ``ssStakeMarkPoolDistr``, which NEWEPOCH
+          installs as the next ``nesPd`` (Conway Rules/NewEpoch.hs:178) and which no
+          block of the held epoch can change;
+
+        and refuses every other slot (no held state, a non-Praos held state, any
+        epoch whose distribution would come from the legacy copy). The copy is never
+        provably Haskell's, not even epoch 2 of a genesis start: it has no reward
+        accounting (rewards reach the mark from epoch 3 of a genesis start), the
+        Arrow LedgerDB of an empty start holds no genesis UTxO so a spent genesis
+        output is never debited from it, and the boundary hook rotates after the
+        new epoch's first block is applied where Haskell's SNAP runs in TICK before
+        it (``docs/specs/gaps/consensus.md``, "the forge fails closed when its
+        leader-check stake is not the ledger's").
 
         Never raises: an error while deciding is itself unproven. Read by the forge
         loop only; chain-sync and validation do not read the ledger view.
@@ -504,28 +455,18 @@ class NodeKernel:
         try:
             with self._journal_lock:
                 held = self._held
-                exact_before = self._stake_copy_exact_before
             if held is None:
                 return UnprovenLeaderStake(slot, -1, "no ledger state is held")
             epoch = held.epoch_of(slot)
             if held.era in _PRAOS_ERAS and epoch <= held.epoch + 1:
                 return None
-            if exact_before is None:
-                return UnprovenLeaderStake(
-                    slot,
-                    epoch,
-                    "the leader-check stake of this epoch comes from the legacy stake copy, "
-                    "which this run did not seed from a genesis ledger state (Mithril "
-                    "bootstrap, replay or restart)",
-                )
-            if epoch >= exact_before:
-                return UnprovenLeaderStake(
-                    slot,
-                    epoch,
-                    f"from epoch {exact_before} the legacy stake copy lacks the amounts "
-                    "NEWEPOCH credits to accounts before SNAP (no reward accounting)",
-                )
-            return None
+            return UnprovenLeaderStake(
+                slot,
+                epoch,
+                f"the leader-check stake of epoch {epoch} would come from the legacy stake "
+                "copy, not from the held ledger state (held epoch "
+                f"{held.epoch if held.era in _PRAOS_ERAS else '-'}, era {held.era.name})",
+            )
         except Exception as exc:  # never raise: an undecidable slot is not ours
             return UnprovenLeaderStake(slot, -1, f"the gate could not decide: {exc!r}")
 

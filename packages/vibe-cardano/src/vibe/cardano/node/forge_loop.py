@@ -291,8 +291,8 @@ def forge_loop(
     The ledger view is ``NodeKernel.ledger_view(slot)``, forecast from the one
     ``ExtLedgerState`` the kernel holds (M7.3.11b); the leader check reads its
     pool's sigma from that view's ``plvPoolDistr`` and from nothing else. When that
-    pool distribution is not provably the ledger's ``nesPd``
-    (``NodeKernel.leader_stake_unproven``, M7.3.16c) the slot is not ours: a
+    pool distribution is not the held state's (``NodeKernel.leader_stake_unproven``,
+    M7.3.16c: the legacy copy is never provably ``nesPd``) the slot is not ours: a
     deliberate, liveness-only divergence until C2.
 
     Interim until the full port (M7.8.15, VNODE-579): no forker at
@@ -577,8 +577,8 @@ def forge_loop(
             # NOT in Haskell (M7.3.16c, deliberate, Elder's decision of 2026-12-26):
             # the forge fails closed. Haskell's checkIsLeader reads nesPd from the
             # ledger state at bcPrevPoint; vibe's view comes from the legacy stake
-            # copy from the second epoch after the held state, and when that is not
-            # provably nesPd the slot is treated as not ours: checkShouldForge runs
+            # copy from the second epoch after the held state, which is never
+            # provably nesPd, so such a slot is treated as not ours: checkShouldForge runs
             # with a checkIsLeader that says Nothing (updateForgeState still evolves
             # the KES key; the slot traces TraceNodeNotLeader). So vibe never forges
             # a block Haskell rejects for VRFLeaderValueTooBig; it only forges in
