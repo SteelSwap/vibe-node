@@ -1,0 +1,29 @@
+{
+  "accepted": 1588,
+  "apply_tx": {
+    "chain": {
+      "chain_slots": 1500,
+      "snapshot": "1349_db-analyser",
+      "tip_hash": "a83a2c99ace75ea35c3954abd08e6b87ba50b040e1241bd379dc654d072391d1",
+      "tip_slot": 1349
+    },
+    "final_digests_equal": true,
+    "final_utxo_sha256": "c16f8bc7402529d997c7e7ae172627ff074b502a0d62c85a027a7dfa70f0b92e",
+    "oracle": {
+      "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+      "target": "cardano-node 11.2.4"
+    },
+    "rows": 600
+  },
+  "groups": {
+    "corpus": 1906,
+    "mutation": 480,
+    "probe": 139
+  },
+  "oracle": {
+    "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+    "target": "cardano-node 11.2.4"
+  },
+  "regenerate": "python -m vibe.tools.oracle.dijkstra_gentx_vectors",
+  "rows": 2525
+}

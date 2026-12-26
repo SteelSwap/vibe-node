@@ -209,6 +209,10 @@ behaviours are not visible in the consensus source and were found this way:
 
 #### Storage — LedgerDB snapshot container checks the container, not the ledger codecs
 
+**Status:** closed for the node path by M7.6.4c: `cardano_snapshot_codec` checks the
+ledger codecs through the container. The opaque codec stays for the container's own
+tests.
+
 **Spec reference:** none (the consensus report's "On-disk" section describes the
 V1 format); Haskell: Snapshots.hs, V2/InMemory.hs:154-275 at 88ae3dbc.
 **Era:** all (snapshot format of cardano-node 11.2.4).
@@ -272,3 +276,55 @@ violation" text.
   reopens with nothing to replay).
 - After a power cut that left a snapshot without `meta`, Haskell skips it and keeps it,
   and does not write that slot again (the name is listed): the same holds here.
+
+## vibe-node: the Cardano snapshot codec and opening a Haskell database in place (M7.6.4c)
+
+`consensus/ledger/snapshot.py` `cardano_snapshot_codec()` is the `SnapshotCodec` of
+`CodecConfig (CardanoBlock c)`, the codecs Haskell's `loadSnapshot` and `implTakeSnapshot`
+take (V2/InMemory.hs:189-275 at 88ae3dbc):
+
+| Field | Haskell | vibe |
+|---|---|---|
+| `state` item | `decodeDiskExtLedgerState` / `encodeDiskExtLedgerState` (Extended.hs:440-453, 507-520) | `read_disk_ext_ledger_state` / `encode_disk_ext_ledger_state` (M7.3.14a) |
+| old-format tip hash | `decode @(HeaderHash (CardanoBlock c))`, `OneEraHash` (AcrossEras.hs:436-437) | `decode_bytes` |
+| tip | `pointToWithOriginRealPoint . castPoint . getTip` | `cardano_snapshot_get_tip` (`ext_get_tip`, `Origin` as `None`) |
+| `tables` | `SerializeTablesWithHint LedgerState (HardForkBlock (CardanoEras c))` (Cardano/Ledger.hs:187-255) | `consensus/shelley/snapshot_codec.py` `read_tables_with_hint` / `encode_tables_with_hint` |
+
+The table hint functions are the map only; the `valuesMK*` 1-list around it is the
+LedgerDB's (Tables.hs:276-292). The tables value is the plain `dict[TxIn, CompactTxOut]`
+the decoder builds, which the in-memory handle takes as its table. The whole-file
+`decode_snapshot_tables` / `encode_snapshot_tables` stay as thin wrappers for the oracle
+vector tools. Haskell has an eighth (Dijkstra) arm; vibe's telescope decoder already raises
+`UnsupportedEra` for a Dijkstra state, and no 11.2.4 network reaches it.
+
+```mermaid
+flowchart LR
+    db["Haskell db/<br/>immutable/ + ledger/&lt;slot&gt;[_suffix]/"] --> open["open_db<br/>(LedgerDB.hs:50-108)"]
+    imm["ImmutableDB streamAPI<br/>replay goal = tipToPoint tip"] --> open
+    open --> init["initialize<br/>(API.hs:532-662)<br/>newest first, too recent?"]
+    init --> load["loadSnapshot<br/>(V2/InMemory.hs:227-275)<br/>cardano_snapshot_codec"]
+    load -- "ReadSnapshotFailed:<br/>delete if temporary, then trace" --> init
+    load -- ok --> replay["replayStartingWith<br/>(API.hs:664-707)<br/>reapply each block"]
+    replay --> ldb["LedgerDB at the<br/>ImmutableDB tip"]
+```
+
+### What was measured against Haskell
+
+| Evidence | Haskell side | Test |
+|---|---|---|
+| The ten db-analyser 11.2.4 snapshots in the repo (devnet-conway 1349, devnet-conway-n2c 1358, epoch-boundary 873/1348/1898, devnet-conway-chain 0/671/1293/1812) load; the tip is `chain.json`'s or the state's `AnnTip`; `take_snapshot` writes `state`, `tables` and `meta` back byte for byte, the `meta` checksum included | `takeSnapshotNOW … (Just "db-analyser")` (Analysis.hs:496) wrote them | `packages/vibe-cardano/tests/storage/ledger_db_snapshots/test_cardano_codec.py` |
+| The 72 container cases with the Cardano codec, as well as with the opaque one | the pinned ledger oracle's `loadSnapshot` | `tests/conformance/storage/test_ledger_snapshot_container.py` (oracle) |
+| Ledger-level damage L1-L10 with recomputed checksums (`testing/ledger_snapshot_cases.py`): a 33-byte key, an unknown `TxOut` tag, a repeated key, a short `PraosState`, a short `AnnTip`, a 3-field `PerasState`, a 4-field `ExtLedgerState` and a 6-field `NewEpochState` are `ReadSnapshotFailed (ReadFailed _)`; an indefinite map and keys out of order load | the pinned ledger oracle, every case (the expectations were transcribed from the Haskell decoders first and the oracle agreed with all ten) | both files above |
+| L11, a CBOR `TxOut` in the tables, loads in Haskell and in vibe (since M7.1.8) | the oracle | both files above |
+| The db-synthesizer devnet database opened in place: `InitFromSnapshot 1812` with nothing replayed and no file changed; with newer snapshots removed, the replay from 1293, 671 or 0 crosses the epoch boundaries at 500, 1000 and 1500 and ends in the header state and ledger tip of Haskell's `1812_db-analyser/state`, with Haskell's 1812 table; a permanent snapshot beyond a truncated ImmutableDB is kept, a temporary one is deleted before its trace; a damaged temporary `1812` is deleted and `1293_db-analyser` used; `takeSnapshotNOW` after the open writes `1812_db-analyser`'s three files | the db-synthesizer chain and db-analyser's snapshots | `packages/vibe-cardano/tests/storage/ledger_db_v2/test_open_in_place.py` |
+
+With the opaque codec, L1, L2, L4, L5, L6 and L8 load: a node restoring such a snapshot
+instead of replaying would validate every later block against a ledger state Haskell
+refuses to read. The replay runs the test-only reapply-only era ledger (until M7.4.25), so
+the `NewEpochState` after a replay is not compared; the header state (nonces, OCert
+counters, last slot) and the tip are.
+
+Not yet measured, on the devnet after 6.9: the `db/` of a stopped 11.2.4 node opened in
+place (its temporary snapshots), and a Haskell node restarted on a `ledger/` vibe wrote. A
+fresh preview Mithril snapshot through `open_db` is an opt-in local run. The snapshot
+policy and request queue are M7.6.4d; the sqlite store restore is M7.6.4e.

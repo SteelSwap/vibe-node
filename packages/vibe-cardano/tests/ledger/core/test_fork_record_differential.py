@@ -21,10 +21,9 @@ The paths vibe uses:
 * the CIP-19 address test vectors through ``decode_addr`` and ``serialise_addr``.
 
 The facade's ``Tx`` itself runs every row in ``test_core_types_swap.py``. The six
-genesis-delegation and MIR rows at Babbage are the only verdicts that differ: Haskell
-accepts them and the fork does not implement those certificates yet (M7.1.4e,
-VNODE-687). ``test_pre_conway_certificate_rows_are_still_refused`` fails as soon as
-they are fixed, so they are taken off the list then.
+genesis-delegation and MIR rows at Babbage, which the fork refused before the repin
+onto its main (pycardano PR #18, M7.1.4e), now decode with Haskell's TxId
+(``test_pre_conway_certificate_rows_decode_as_haskell``).
 """
 
 from __future__ import annotations
@@ -77,7 +76,7 @@ pytestmark = pytest.mark.unit
 REPO = Path(__file__).resolve().parents[5]
 FORK_VECTORS = REPO / "vendor/pycardano/test/resources/haskell/ledger_oracle/conway_tx_decode.json"
 
-#: Genesis delegation and MIR certificates at Babbage (M7.1.4e, VNODE-687).
+#: Genesis delegation and MIR certificates at Babbage (M7.1.4e).
 PRE_CONWAY_CERT_ROWS = ("s6 genesis delegation at babbage", "s6 mir to ")
 
 
@@ -192,16 +191,18 @@ def test_fixture_covers_the_vibe_paths() -> None:
     assert len(pending) == 6 and all(_ok(v) for v in pending)
 
 
-def test_pre_conway_certificate_rows_are_still_refused() -> None:
-    """Strict: Haskell accepts these six, the fork refuses them (M7.1.4e, VNODE-687).
-
-    When the fork decodes genesis delegation and MIR certificates this fails; then
-    drop ``PRE_CONWAY_CERT_ROWS`` here and in ``test_core_types_swap.py``.
+def test_pre_conway_certificate_rows_decode_as_haskell() -> None:
+    """Haskell accepts these six (``DecCBOR (ShelleyTxCert era)`` tags 5 and 6,
+    cardano-ledger eras/shelley/impl/src/Cardano/Ledger/Shelley/TxCert.hs:524-535);
+    the repinned fork decodes them (pycardano PR #18, M7.1.4e) with Haskell's TxId.
     """
+    seen = 0
     for v in VECTORS:
         if v["name"].startswith(PRE_CONWAY_CERT_ROWS):
-            with pytest.raises(Exception, match="not a valid key"):
-                Tx.from_cbor(bytes.fromhex(v["cbor"]), protocol_version=_version(v))
+            tx = Tx.from_cbor(bytes.fromhex(v["cbor"]), protocol_version=_version(v))
+            assert str(tx.id) == v["haskell_txid"], v["name"]
+            seen += 1
+    assert seen == 6
 
 
 # --- mempool admission (the N2C local tx-submission path) ------------------------------

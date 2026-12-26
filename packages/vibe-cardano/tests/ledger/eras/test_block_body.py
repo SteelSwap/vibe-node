@@ -339,12 +339,15 @@ def registry(monkeypatch: pytest.MonkeyPatch) -> None:
     lb.register_block_decoders()  # idempotent
 
 
+#: Eras whose owner has not landed its tx part decoders (Conway's landed in m7.1.12b).
+UNLANDED_ERAS = tuple(e for e in lb.SHELLEY_BASED_ERAS if e not in lb._TX_PARTS_MODULE)
+
+
 @needs_goldens
-@pytest.mark.parametrize("era", lb.SHELLEY_BASED_ERAS)
+@pytest.mark.parametrize("era", UNLANDED_ERAS)
 def test_strict_codec_names_the_tx_decoder_owner(era: str, registry: None) -> None:
     """The registered decoder reaches the first transaction part, then names its owner."""
-    owner = "m7.1.12b" if era == "Conway" else "m7.1.15"
-    with pytest.raises(NotImplementedError, match=owner):
+    with pytest.raises(NotImplementedError, match="m7.1.15"):
         decode_full(
             Version(0),
             "CardanoBlock",
@@ -381,8 +384,11 @@ def test_strict_codec_decodes_an_empty_body_in_place(era: str, registry: None) -
 
 @needs_goldens
 @pytest.mark.parametrize("era", lb.SHELLEY_BASED_ERAS)
-def test_strict_codec_runs_registered_tx_parts(era: str, registry: None) -> None:
+def test_strict_codec_runs_registered_tx_parts(
+    era: str, registry: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Once the owner registers part decoders, the golden decodes with them, at eraProtVerLow."""
+    monkeypatch.setattr(lb, "_TX_PARTS", dict(lb._DEFAULT_TX_PARTS))  # undo the landed eras'
     seen: list[int] = []
 
     def part(d):  # type: ignore[no-untyped-def]

@@ -284,9 +284,11 @@ def test_failed_unexpectedly_is_haskells_bytes(monkeypatch: pytest.MonkeyPatch) 
     """``IsValid True`` with a failing script: vibe's UTXOS builds Haskell's failure.
 
     The script verdict and its message are Haskell's (recorded), and
-    ``encode_plutus_with_context`` (module 5.10's, a stub) is replaced by the decoding of
-    Haskell's base64 reconstruction: what is checked is UTXOS's structure, the
-    ``scriptFailureToFailureDescription`` base64 step and every constructor's CBOR.
+    ``encode_plutus_with_context`` (module 5.10's) is replaced by the decoding of
+    Haskell's base64 reconstruction, because the evaluator here is the fake one, whose
+    ``PlutusWithContext`` has placeholder script arguments: what is checked is UTXOS's
+    structure, the ``scriptFailureToFailureDescription`` base64 step and every
+    constructor's CBOR.
     """
     import vibe.cardano.ledger.core.plutus.evaluate as contract
 
@@ -309,15 +311,44 @@ def test_failed_unexpectedly_is_haskells_bytes(monkeypatch: pytest.MonkeyPatch) 
     assert _envelope_bytes(f.failure) == err
 
 
-def test_failed_unexpectedly_needs_module_5_10_until_it_lands(
+def _failed_unexpectedly_unsubstituted(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, bytes, str]:
+    row = _row("r01-failing-script-flagged-valid")
+    err = bytes.fromhex(row["err_cbor"])
+    message, _reconstruction = _haskell_failed_unexpectedly(err)
+    tx = _decode_tx(bytes.fromhex(row["tx"]))
+    monkeypatch.setattr(seam, "PHASE2", _failing_script_evaluator(tx, message))
+    got = _run(_pre(), tx)
+    assert isinstance(got, STSFailures)
+    (f,) = got.failures
+    assert isinstance(f, UtxosFailure)
+    return f.failure, err, message
+
+
+def test_failed_unexpectedly_unsubstituted_gives_haskells_verdict(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Without the substitution the reconstruction blob is ``encode_plutus_with_context``'s."""
-    row = _row("r01-failing-script-flagged-valid")
-    tx = _decode_tx(bytes.fromhex(row["tx"]))
-    monkeypatch.setattr(seam, "PHASE2", _failing_script_evaluator(tx, "recorded"))
-    with pytest.raises(NotImplementedError, match="m7.5.10"):
-        _run(_pre(), tx)
+    """Without the substitution, ``encode_plutus_with_context`` (module 5.10) encodes the
+    evaluator's ``PlutusWithContext``, and the failure is Haskell's constructor and message.
+    """
+    failure, _err, message = _failed_unexpectedly_unsubstituted(monkeypatch)
+    assert isinstance(failure, conway_utxos.ValidationTagMismatch)
+    assert failure.is_valid is True
+    assert isinstance(failure.description, alonzo_utxos.FailedUnexpectedly)
+    (pf,) = failure.description.failures
+    assert pf.message == message
+
+
+def test_failed_unexpectedly_unsubstituted_is_haskells_bytes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The whole envelope, the reconstruction blob included, equals Haskell's bytes.
+
+    A registered divergence until module 4.9b: the fake evaluator's ``PlutusWithContext``
+    carries placeholder script arguments, where Haskell's carries the transaction's
+    ``ScriptContext``; only the base64 reconstruction inside the failure text differs.
+    """
+    failure, err, _message = _failed_unexpectedly_unsubstituted(monkeypatch)
+    assert _envelope_bytes(failure) == err
 
 
 def test_a_plutus_transaction_reaches_the_seam() -> None:

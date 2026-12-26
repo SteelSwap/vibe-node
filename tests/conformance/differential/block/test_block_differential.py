@@ -19,6 +19,13 @@ tests run offline:
 * vibe's chain sink (today's ChainDB) agrees on the tip after every block of
   the valid chain and of the chain with duplicates; adopting the flipped-KES
   blocks is a registered divergence (EVID-MISS-1, m7.6.9);
+* the ported ChainSel's chain sink (m7.6.9b: ChainSel, the V2 LedgerDB on
+  ``ExtLedgerState``, the VolatileDB with the ``HardForkBlock`` codec, from
+  db-analyser's slot-0 snapshot) agrees on the tip after every block of the
+  valid chain, the chain with duplicates and the chain with flipped-KES
+  headers; rejects each of the 108 flips with Haskell's full constructor path
+  and the ``BlockItself`` punishment; and its LedgerDB's ``HeaderState`` is
+  db-analyser's, byte for byte, at slots 671, 1293 and 1812;
 * vibe's ledger sink (the extended-ledger library) is compared case by case;
   every kind is a registered divergence until m7.3.8c, m7.3.13, m7.4.21 and m7.4.25
   land (tests/conformance/divergences/conformance.toml). BBODY on its own (m7.4.22)
@@ -35,13 +42,26 @@ from pathlib import Path
 
 import pytest
 
+from vibe.cardano.consensus.block.real_point import RealPoint
+from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state, encode_header_state
+from vibe.cardano.storage.chain_db.api import Invalidity
+from vibe.cardano.storage.chain_db.chain_sel_types import (
+    AddBlockValidation,
+    AddedToCurrentChain,
+    IgnoreBlockAlreadyInVolatileDB,
+    IgnoreBlockOlderThanImmTip,
+    IgnoreInvalidBlock,
+    InvalidBlock,
+)
 from vibe.tools.conformance.blockdiff import (
     BlockCase,
     ChainBlock,
+    ChainSelSink,
     HaskellVerdict,
     LegacyChainDBSink,
     LibraryExtLedgerSink,
     VibeVerdict,
+    _devnet_top_level_config,
     chain_scenario,
     compare_verdicts,
     load_cases,
@@ -226,7 +246,7 @@ def legacy_sink() -> Iterator[LegacyChainDBSink]:
         sink.close()
 
 
-def _run_chain(sink: LegacyChainDBSink, steps) -> None:  # noqa: ANN001
+def _run_chain(sink: LegacyChainDBSink | ChainSelSink, steps) -> None:  # noqa: ANN001
     for step in steps:
         sink.add_block(step.raw)
         tip = sink.tip()
@@ -258,6 +278,234 @@ def test_chain_sink_rejects_kes_flips(
     m7.6.9 cuts over to ChainSel with ``validateCandidate``).
     """
     _run_chain(legacy_sink, chain_scenario(chain, cases, kinds=("kes_flip",)))
+
+
+# ---------------------------------------------------------------------------
+# vibe: the chain sink over the ported ChainSel (m7.6.9b, the cutover's sink)
+# ---------------------------------------------------------------------------
+
+CONTROL_BLOCKS = (51, 84, 108)
+"""The chain blocks of the db-analyser control snapshots (slots 671, 1293, 1812)."""
+
+
+@pytest.fixture
+def chain_sel_sink() -> Iterator[ChainSelSink]:
+    sink = ChainSelSink(CHAIN)
+    try:
+        yield sink
+    finally:
+        sink.close()
+
+
+def _of(sink: ChainSelSink, *types: type) -> list:
+    return [e for e in sink.events() if isinstance(e, types)]
+
+
+def _invalid_blocks(sink: ChainSelSink) -> list[InvalidBlock]:
+    return [
+        e.event
+        for e in sink.events()
+        if isinstance(e, AddBlockValidation) and isinstance(e.event, InvalidBlock)
+    ]
+
+
+def test_ledger_placeholder_premise_holds(chain: list[ChainBlock], meta: dict) -> None:
+    """The sink's era ledger is the reapply-only placeholder: the ``NewEpochState``
+    (UTxO, protocol parameters, pool distribution) stays the slot-0 one. That gives
+    Haskell's verdicts on this chain only if what the header checks read from it
+    does not change a verdict, which is asserted here from Haskell's own data so a
+    regenerated chain that breaks the premise fails loudly:
+
+    * every block is empty (``getBlockKeySets`` reads nothing), and the UTxO and
+      protocol-parameter digests are the same at the three control snapshots;
+    * the pool distribution is the same in epochs 0 to 2 and differs in epoch 3
+      (rewards moved stake), so for every epoch-3 block the VRF leader check
+      (``doValidateVRFSignature``, Praos.hs:576-606) passes on Haskell's epoch-3
+      distribution and nonce (db-analyser's slot-1812 snapshot) as well as on the
+      slot-0 distribution the placeholder keeps.
+    """
+    from vibe.cardano.consensus.protocol import praos as P
+    from vibe.cardano.consensus.shelley.block import get_header, validate_view
+    from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
+
+    ctl = meta["control"]
+    assert [c["block"] for c in ctl] == list(CONTROL_BLOCKS)
+    assert len({c["digests"]["pparams"] for c in ctl}) == 1
+    assert len({c["digests"]["utxo"] for c in ctl}) == 1
+    assert [c["digests"]["pool_distr"] for c in ctl][:2] == [ctl[0]["digests"]["pool_distr"]] * 2
+
+    def snapshot(name: str):  # noqa: ANN202
+        return decode_ext_ledger_state((CHAIN / "snapshot" / name / "state").read_bytes())
+
+    genesis, epoch3 = snapshot("0_db-analyser"), snapshot("1812_db-analyser")
+    pd0 = genesis.ledger_state.current.current_state.shelley_ledger_state.nes_pd
+    pd3 = epoch3.ledger_state.current.current_state.shelley_ledger_state.nes_pd
+    assert pd0 != pd3
+    nonce3 = epoch3.header_state.header_state_chain_dep.current.current_state
+    codec = HardForkVolatileCodec()
+    genesis_file = json.loads((CHAIN / "env/shelley-genesis.json").read_text())
+    epoch_length = genesis_file["epochLength"]
+    f = _devnet_top_level_config(CHAIN / "env/configuration.yaml").protocol.per_era[6]
+    f = f.praos_leader_f
+    epoch3_blocks = [b for b in chain if b.slot // epoch_length == 3]
+    assert epoch3_blocks and epoch3_blocks[-1].index == 108
+    for b in chain:
+        assert len(codec.decode_disk(b.raw).block.shelley_block_raw.block_body.abb_tx_bodies) == 0
+    for b in epoch3_blocks:
+        view = validate_view(get_header(codec.decode_disk(b.raw).block))
+        for pd in (pd0, pd3):
+            P.do_validate_vrf_signature(nonce3.praos_state_epoch_nonce, pd.un_pool_distr, f, view)
+
+
+def test_chain_sel_sink_valid_chain(
+    chain_sel_sink: ChainSelSink, chain: list[ChainBlock], cases: list[BlockCase], meta: dict
+) -> None:
+    """Block 0 is the ImmutableDB tip (ignored, CS:433-434); each later block becomes the tip.
+
+    Haskell: the 108 ``valid`` verdicts accept every block on its parent's state
+    (``verdicts.meta.json`` counts), so ``chainSelectionForBlock`` adopts each.
+    """
+    assert meta["counts"]["valid"] == {"accepted": 108, "rejected": 0}
+    _run_chain(chain_sel_sink, chain_scenario(chain, cases, kinds=()))
+    assert [e.point.hash for e in _of(chain_sel_sink, IgnoreBlockOlderThanImmTip)] == [
+        chain[0].hash
+    ]
+    added = _of(chain_sel_sink, AddedToCurrentChain)
+    assert [e.info.new_tip_point.hash for e in added] == [b.hash for b in chain[1:]]
+    assert not _invalid_blocks(chain_sel_sink)
+    assert not chain_sel_sink.punishments
+    with pytest.raises(NotImplementedError, match="M7.4.25"):
+        chain_sel_sink.digests()
+
+
+def test_chain_sel_sink_duplicates(
+    chain_sel_sink: ChainSelSink, chain: list[ChainBlock], cases: list[BlockCase]
+) -> None:
+    """A duplicate never moves the tip. The duplicate of block 0 is older than the
+    immutable tip; every other one is already in the VolatileDB (CS:433-437; the
+    immutable block number is the anchor of the newest-``k`` fragment, CS:428).
+    """
+    _run_chain(chain_sel_sink, chain_scenario(chain, cases, kinds=("duplicate",)))
+    ignored = [
+        (type(e).__name__, e.point.hash)
+        for e in _of(chain_sel_sink, IgnoreBlockOlderThanImmTip, IgnoreBlockAlreadyInVolatileDB)
+    ]
+    want = [("IgnoreBlockOlderThanImmTip", chain[0].hash)] * 2 + [
+        ("IgnoreBlockAlreadyInVolatileDB", b.hash) for b in chain[1:-1]
+    ]
+    assert ignored == want
+    # Past k blocks the immutable block number is the anchor of the newest k, not the
+    # ImmutableDB's tip (block 0): block 103 (tip 108, k 5) is older, block 104 is a member.
+    k = chain_sel_sink.top_level_config.protocol.k
+    anchor, member = chain[-1 - k], chain[-k]
+    n = len(chain_sel_sink.events())
+    chain_sel_sink.add_block(anchor.raw)
+    chain_sel_sink.add_block(member.raw)
+    again = chain_sel_sink.events()[n:]
+    assert [
+        (type(e).__name__, e.point.hash)
+        for e in again
+        if isinstance(e, (IgnoreBlockOlderThanImmTip, IgnoreBlockAlreadyInVolatileDB))
+    ] == [
+        ("IgnoreBlockOlderThanImmTip", anchor.hash),
+        ("IgnoreBlockAlreadyInVolatileDB", member.hash),
+    ]
+    assert chain_sel_sink.tip().point.hash == chain[-1].hash
+    assert not _invalid_blocks(chain_sel_sink)
+    assert not chain_sel_sink.punishments
+
+
+def test_chain_sel_sink_rejects_kes_flips(
+    chain_sel_sink: ChainSelSink, chain: list[ChainBlock], cases: list[BlockCase]
+) -> None:
+    """Every flipped-KES header extending the tip is rejected with Haskell's constructor path.
+
+    ``validateCandidate`` (CS:1292-1345) runs the forker's ``tickThenApply``, whose
+    ``validateHeader`` fails ``validateKESSignature`` (Praos.hs:608-646): the
+    trace has ``InvalidBlock e pt`` at the flipped block (CS:1320) with ``e`` the
+    frozen Haskell ``err_path`` in full, and the punishment is ``BlockItself``
+    (CS:1331-1340). The legacy sink's counterpart is the EVID-MISS-1 divergence.
+    """
+    flips = [c for c in cases if c.kind == "kes_flip"]
+    assert len(flips) == 108
+    _run_chain(chain_sel_sink, chain_scenario(chain, cases, kinds=("kes_flip",)))
+    invalid = _invalid_blocks(chain_sel_sink)
+    assert len(invalid) == len(flips)
+    for c, ev in zip(flips, invalid, strict=True):
+        raw = c.block_bytes(chain)
+        b = chain[c.block]
+        assert (ev.point.slot, ev.point.hash) == (b.slot, _header_hash(raw, b)), c.case_id
+        assert vibe_err_path(ev.error) == c.haskell.err_path, c.case_id
+        assert c.haskell.err_path[: len(EXPECTED_PATHS["kes_flip"])] == EXPECTED_PATHS["kes_flip"]
+    assert chain_sel_sink.punishments == [
+        (ev.point.hash, Invalidity.BlockItself) for ev in invalid
+    ]
+
+
+def test_chain_sel_sink_readd_of_an_invalid_block(
+    chain_sel_sink: ChainSelSink, chain: list[ChainBlock], cases: list[BlockCase]
+) -> None:
+    """A rejected block given again is already in the VolatileDB (it was stored before it
+    was validated, and ``isMember`` is checked before ``cdbInvalid``, CS:435-447): the
+    second add is ``IgnoreBlockAlreadyInVolatileDB``, not ``IgnoreInvalidBlock``, and
+    there is no second punishment.
+    """
+    flip = next(c for c in cases if c.kind == "kes_flip" and c.block == 1)
+    raw = flip.block_bytes(chain)
+    h = _header_hash(raw, chain[1])
+    chain_sel_sink.add_block(chain[0].raw)
+    chain_sel_sink.add_block(raw)
+    assert chain_sel_sink.punishments == [(h, Invalidity.BlockItself)]
+    assert [e.point.hash for e in _invalid_blocks(chain_sel_sink)] == [h]
+    n = len(chain_sel_sink.events())
+    chain_sel_sink.add_block(raw)
+    again = chain_sel_sink.events()[n:]
+    ignored = [
+        e for e in again if isinstance(e, (IgnoreBlockAlreadyInVolatileDB, IgnoreInvalidBlock))
+    ]
+    assert ignored == [IgnoreBlockAlreadyInVolatileDB(RealPoint(chain[1].slot, h))]
+    assert chain_sel_sink.punishments == [(h, Invalidity.BlockItself)]
+    assert len(_invalid_blocks(chain_sel_sink)) == 1
+    tip = chain_sel_sink.tip()
+    assert (tip.point.hash, tip.block_number) == (chain[0].hash, 0)
+
+
+def test_chain_sel_sink_header_state_matches_db_analyser(
+    chain_sel_sink: ChainSelSink, chain: list[ChainBlock], cases: list[BlockCase], meta: dict
+) -> None:
+    """The LedgerDB's ``HeaderState`` (tip and ``PraosState``) is db-analyser's, byte for byte.
+
+    At the control snapshots (blocks 51, 84, 108; slots 671, 1293, 1812) the
+    current ``ExtLedgerState``'s ``encodeHeaderState`` (HeaderValidation.hs:728-739)
+    equals the one db-analyser wrote: the epoch, evolving, candidate, lab and
+    previous-epoch nonces and the opcert counters, across the epoch 0/1, 1/2 and
+    2/3 boundaries of the 500-slot epochs. No nonce cache is involved: the
+    ``ChainDepState`` is the LedgerDB's own.
+    """
+    ctl = {c["block"]: c["snapshot"] for c in meta["control"]}
+    seen = []
+    for step in chain_scenario(chain, cases, kinds=()):
+        chain_sel_sink.add_block(step.raw)
+        if step.tip_block_no in ctl:
+            snap = CHAIN / "snapshot" / ctl[step.tip_block_no] / "state"
+            theirs = decode_ext_ledger_state(snap.read_bytes()).header_state
+            mine = chain_sel_sink.current_ledger().header_state
+            assert encode_header_state(mine) == encode_header_state(theirs), step.label
+            seen.append(step.tip_block_no)
+    assert seen == list(CONTROL_BLOCKS)
+
+
+def test_legacy_sink_holds_no_ext_ledger_state(legacy_sink: LegacyChainDBSink) -> None:
+    """Negative control for the header-state test: the legacy ChainDB has no ``ExtLedgerState``."""
+    with pytest.raises(NotImplementedError):
+        legacy_sink.digests()
+
+
+def _header_hash(raw: bytes, b: ChainBlock) -> bytes:
+    """Blake2b-256 of the (mutated) header bytes, which sit where the original header did."""
+    return hashlib.blake2b(
+        raw[b.header_offset : b.header_offset + b.header_size], digest_size=32
+    ).digest()
 
 
 # ---------------------------------------------------------------------------

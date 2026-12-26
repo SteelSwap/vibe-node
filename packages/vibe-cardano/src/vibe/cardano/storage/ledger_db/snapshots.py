@@ -12,9 +12,10 @@ What a ledger state *is* comes from a :class:`SnapshotCodec`, the Python
 stand-in for the ``CodecConfig blk`` codecs Haskell passes in
 (``decodeDiskExtLedgerState``, ``encodeDiskExtLedgerState``, the header-hash
 ``decode``, ``getTip``, ``decode/encodeTablesWithHint``). :func:`opaque_codec`
-keeps the ``ExtLedgerState`` items and the table entries as their exact bytes;
-the typed codec (``consensus.shelley.snapshot_codec``, then 3.14's
-``ExtLedgerState``) plugs into the same seam. Part b (m7.6.4b) adds the
+keeps the ``ExtLedgerState`` items and the table entries as their exact bytes,
+for the container's own tests; the node's typed codec is
+:func:`vibe.cardano.consensus.ledger.snapshot.cardano_snapshot_codec` (part c,
+m7.6.4c), which plugs into the same seam. Part b (m7.6.4b) adds the
 ``SnapshotManager`` record, ``snapshotsMapM_``, ``destroySnapshots`` and the
 ``InvalidSnapshot`` trace; the ``StateRef`` operations live with the in-memory
 backend (:mod:`vibe.cardano.storage.ledger_db.v2.in_memory`) and

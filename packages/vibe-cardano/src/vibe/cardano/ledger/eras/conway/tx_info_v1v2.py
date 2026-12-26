@@ -4,7 +4,8 @@ Ports cardano-ledger-conway at the cardano-node 11.2.4 pins (cardano-ledger 8af7
 ``vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/TxInfo.hs``
 (``TxInfo.hs`` below). The contract module
 :mod:`vibe.cardano.ledger.eras.conway.tx_info` holds the ``ConwayContextError``
-values and delegates its V1/V2 entry points here; the V3 half is module 5.9b's.
+values and delegates its V1/V2 entry points here; the V3 half (module 5.9b) is
+:mod:`vibe.cardano.ledger.eras.conway.tx_info_v3`.
 
 | Python | Haskell (TxInfo.hs) |
 |---|---|
