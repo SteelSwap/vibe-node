@@ -17,7 +17,7 @@ Part of ouroboros-consensus (5.5.0.0 for cardano-node 11.2.4), under `Ouroboros/
 | `Ledger.SupportsMempool` | `LedgerSupportsMempool`, `TxLimits`, `TxMeasure`, `ByteSize32` | `vibe.cardano.consensus.ledger.supports_mempool` (contract) | 8.0b |
 | `Mempool.TxSeq`, `Mempool.Capacity` | ticketed tx sequence; capacity from the ticked ledger | `vibe.cardano.mempool.{txseq,capacity}` | 8.3 |
 | `Mempool.Impl.Common`, `Update`, `Init`, `Query` | `InternalState`, `addTx` with two FIFOs, ledger sync watcher, `getSnapshotFor` | `vibe.cardano.mempool.{internal_state,update,query,init}` | 8.7a (library), 8.7c (node wiring) |
-| `Shelley.Ledger.Mempool`, `HardFork.Combinator.Mempool`, `HardFork.Combinator.InjectTxs` | the Cardano/Conway `LedgerSupportsMempool` instance and HFC dispatch | `vibe.cardano.mempool.node_ledger` (`txId`, `txWireSize`; fails closed until 8.9); HFC `apply_tx`, `tx_measure_phase1`/`tx_measure_phase2` in `vibe.cardano.consensus.hardfork.combinator.mempool`, `matchTx` and the `GenTx` codec registry in `...combinator.inject_txs`, the Cardano measure injections in `...hardfork.cardano.can_hard_fork` (library, 8.9a) | 8.7c, 8.9 |
+| `Shelley.Ledger.Mempool`, `HardFork.Combinator.Mempool`, `HardFork.Combinator.InjectTxs` | the Cardano/Conway `LedgerSupportsMempool` instance and HFC dispatch | `vibe.cardano.mempool.node_ledger` (`txId`, `txWireSize`; fails closed until 8.9); the HFC `LedgerSupportsMempool`, `TxLimits` and `HasTxId` in `vibe.cardano.consensus.hardfork.combinator.mempool` (8.9a measures, 8.9c the rest), `matchTx` and `rematchValidatedTxs` over the real `GenTx` codecs in `...combinator.inject_txs` (8.9c), the Cardano measure injections in `...hardfork.cardano.can_hard_fork` (library; [hard fork instance](#the-hard-fork-instance-m789a-m789c)) | 8.7c, 8.9 |
 | `NodeKernel.getMempoolReader` / `getMempoolWriter` | the mempool as seen by N2N TxSubmission | `vibe.cardano.node.kernel_api` (contract), `vibe.cardano.mempool.tx_submission` | 8.0b → 8.7b, wired 8.7c |
 
 ## Contract (M7.8.0b)
@@ -224,6 +224,41 @@ flowchart LR
 The masked locks: `packages/vibe-core/tests/test_masked_sections.py` (`mask_`, interruptible masked `retry`, `generalBracket`'s exit cases and masking states) and `packages/vibe-cardano/tests/mempool/test_mempool_masked_locks.py` throw `AsyncCancelled` at every bytecode of `with_tmvar_and`, `with_mvar` and a whole remote and local `addTx`, and require the state `TMVar` full and both FIFOs free after every run. Deviations: [fails closed](../../specs/gaps/mempool.md#mempool-the-m7-mempool-fails-closed-in-the-node-until-the-cardano-instance-lands), [does not follow the LedgerDB tip yet](../../specs/gaps/mempool.md#mempool-the-nodes-mempool-does-not-follow-the-ledgerdb-tip-yet), [masked brackets survive one throw](../../specs/gaps/mempool.md#mempool-the-state-and-fifo-locks-are-masked-brackets-that-survive-one-throw-not-two).
 
 **Pending (devnet):** with two Haskell 11.2.4 nodes on the `conway` profile, vibe pulls their transactions over N2N and rejects them with no disconnect and no mux error; `cardano-cli conway transaction submit` to vibe is rejected; keep-alive and chain-sync of the other peers do not stall. `MsgAcquired`'s slot will be 0, not the tip slot + 1, until M7.8.9.
+
+## The hard fork instance (M7.8.9a, M7.8.9c)
+
+`vibe.cardano.consensus.hardfork.combinator.mempool` is the `LedgerSupportsMempool`, `TxLimits` and `HasTxId` instance of the hard fork block (`HardFork/Combinator/Mempool.hs:120-575` at ouroboros-consensus 88ae3dbc), as module functions and as one object, `HardForkLedgerSupportsMempool`. It is a library: the node's mempool still runs `node_ledger.FailClosedCardanoMempool` until the cutover (8.9d).
+
+| Haskell (`Mempool.hs`) | vibe | Notes |
+|---|---|---|
+| `applyTx = applyHelper` (:127, :477-557) | `apply_tx` | `matchTx` first; `WrongEra` before any era code; the era's error `HardForkApplyTxErrFromEra`, its validated tx `HardForkValidatedGenTx` |
+| `reapplyTxs` (:132-222) | `reapply_txs` | `rematchValidatedTxs`; untranslatable txs first as `WrongEra`; `ReapplyTxs`: the era's `reapplyTxs` at `Discard`, diffs and extra passed through; `ApplyTxs`: `foldApplyTxs` (`applyTx DoNotIntervene`, `applyDiffs`, `forgetLedgerTables`) |
+| `txForgetValidated`, `getTransactionKeySets` (:224-240) | `tx_forget_validated`, `get_transaction_key_sets` | dispatched to the tx's own era; table injection is the identity (vibe's table values carry no era) |
+| `prependMempoolDiffs`, `applyMempoolDiffs` (:249-294) | `prepend_mempool_diffs`, `apply_mempool_diffs` | the current era's; two states of different eras are Haskell's `error` |
+| `mkMempoolApplyTxError` (:296-305) | `mk_mempool_apply_tx_error` | the current era's, injected |
+| `txWireSize` (:314-326) | `tx_wire_size` | the era's `wrapCBORinCBOROverhead (wireSizeTxF)` plus 2: the length of the `GenTx` golden of every era |
+| `blockCapacityTxMeasure`, `txMeasurePhase1/2` (:328-435) | `block_capacity_tx_measure`, `tx_measure_phase1/2` | the era's measure through `hardForkInjTxMeasurePhase1/2` |
+| `HasTxId` (:567-573) | `tx_id` | `gentx_id`: the `GenTxId` golden of every era |
+| `InjectTxs.matchTx` (:215-247), `rematchValidatedTxs` (:75-213) | `inject_txs.match_tx`, `inject_txs.rematch_validated_txs` | `serialization.gentx.rematch_gentx`: `ser` in the tx's era, `de` in the ledger's |
+
+**Era instances.** Haskell picks each era's instance by type; vibe looks it up by `CardanoEras` index in a table (`era_ledger_supports_mempool`), in the style of the HFC ledger's `era_ledger`. Conway's instance and the fail-closed ones of Shelley to Babbage are 8.9b's; until they are registered, a Shelley-based era raises `NotImplementedError` naming m7.8.9b. Byron is DEFER-LOW and Dijkstra the upgrade track. Tests install fakes with `with_era_ledger_supports_mempool`, which no `src` module calls (a test checks it).
+
+```mermaid
+flowchart TD
+  TX["GenTx of era i"] --> M{"matchTx: i = ledger era?"}
+  M -- yes --> A["era applyTx"]
+  M -- no --> R["ser: toCBOR in era i<br/>de: fromCBOR in the ledger era"]
+  R -- "decodes, no bytes left" --> A
+  R -- "DecoderError or leftover" --> W["HardForkApplyTxErrWrongEra"]
+  A -- "ApplyTxErr" --> F["HardForkApplyTxErrFromEra"]
+  A -- ok --> V["HardForkValidatedGenTx"]
+  VT["validated txs (reapplyTxs, forge)"] --> RM{"rematchValidatedTxs"}
+  RM -- "ledger era: kept" --> RA["ReapplyTxs: era reapplyTxs"]
+  RM -- "other era, decodes" --> AP["ApplyTxs: era applyTx in full<br/>(the forge: error, no block)"]
+  RM -- "other era, does not decode" --> RJ["WrongEra (the forge: error, no block)"]
+```
+
+**Verified against Haskell.** `matchTx` at a Conway ledger on the vendored `GenTx` goldens of all seven Shelley-based eras (each re-decodes) and on four one-field mutants Conway's body decoder refuses (empty withdrawals, mint or required signers; each `WrongEra`), and at a Babbage ledger on three cases (the Conway golden's tag-258 inputs are refused below version 9): 14 verdicts, each the e4 ledger oracle's `decode` (`tests/consensus/test_hfc_match_tx.py`). `txWireSize` and `txId` equal the `GenTx`/`GenTxId` goldens of all seven eras. The HFC `reapplyTxs` gives the injected verdicts of a stand-in Conway `reapplyTxs` on all 3,732 (PV 10) and 3,776 (PV 11) accepted M7.4.21 corpus cases, at the same state and across the protocol-version change, where the 57 and 101 rejections carry Haskell's error bytes (`tests/conformance/differential/tx/test_hfc_reapply_corpus.py`); the real run with 8.9b's instance is 8.9d's. The ApplyTxErr_WrongEra goldens still come out byte for byte.
 
 ## Test Strategy
 The contract is checked field by field against the vendored Haskell records. 8.3 is checked against a live 11.2.4 node's `capacityInBytes` and the ported Haskell properties (section above). The generic mempool (8.7a) is replayed against Haskell's own mempool over the mock ledger and checked against ports of Haskell's mempool tests (section above); TxSubmission's reader and writer (8.7b) are checked over the same Haskell scripts, and the node wiring (8.7c) against the consensus goldens and the m7.0.10b devnet run (sections above). The Cardano instance (8.9) is to be verified against the 11.2.4 oracle (identical verdicts and `ApplyTxErr` bytes) by the tx differential (m7.0.9): its `mempool` sink runs `MempoolImpl` over the fail-closed ledger on every decodable mutation and corpus kind, each pair a strict xfail owned by M7.8.9 in `tests/conformance/divergences/mempool-forge.toml` (see the [Testing Guide](../../reference/testing.md#tx-differential-m709)). `FakeMempool` (allow-list) in `vibe.cardano.testing.fakes.mempool` is for consumer unit tests only and never counts as Haskell verification.

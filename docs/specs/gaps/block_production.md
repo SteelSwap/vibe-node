@@ -716,6 +716,24 @@ Since M7.8.15a the live forge loop holds its KES key only in this `HotKey` (`ins
 
 **Discovered during:** M7.8.8a (Praos block forging, 2026-12-25)
 
+## Forging — the forge's validated transactions: `rematchValidatedTxs` is ported, the typed `ShelleyValidatedTx` is not yet
+
+**Spec reference:** none (node behaviour). Haskell: `hardForkForgeBlock`'s `injectValidatedTxs` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Forging.hs:341-366`), `rematchValidatedTxs` (`HardFork/Combinator/InjectTxs.hs:75-213`), `extractTx (ShelleyValidatedTx _txid vtx) = SL.extractValidatedTx vtx` (ouroboros-consensus-cardano `Shelley/Ledger/Forge.hs:78-79`).
+
+**Era:** all (Shelley-based forging; Byron as the other side)
+
+**Spec says:** nothing.
+
+**Haskell does:** re-matches the forge's validated transactions to the ticked ledger's era. They come from a mempool snapshot revalidated against that very state, so anything but "all already in the era" is a bug: an untranslatable transaction is `error "Impossible! some transactions were rejected as untranslatable ..."`, a batch that decodes again in the ledger's era (`ApplyTxs`) is `error "Impossible! we have translated the txs to the current era ..."`, and a batch mixing both kinds is `rematchValidatedTxs`'s own `error`. No block is forged in any of these cases. A transaction of another era is not re-wrapped as validated: it is serialised after `txForgetValidated` and decoded as a plain `GenTx`.
+
+**Delta:** M7.8.9c ports this exactly (`consensus.hardfork.combinator.forging._inject_validated_txs` over `inject_txs.rematch_validated_txs`, each `error` a `RuntimeError` with Haskell's text): another Shelley-based era is forgotten by its era instance and re-decoded with the real `GenTx` codecs, and across the Byron boundary nothing is decoded or forgotten. Until m7.8.9b the validated transaction the forge gets is not the typed `ShelleyValidatedTx`: `forge.block._extract_tx` takes an `AlonzoSegWitTx` or a transaction's original bytes, and an era with no registered instance raises `NotImplementedError` naming m7.8.9b when a transaction of it must be forgotten (still no block, as in Haskell).
+
+**Implications:** none on verdicts: Haskell forges nothing in every cross-era case, and neither does vibe. The forge golden tests (`packages/vibe-cardano/tests/forge/test_forge_shelley_block_golden.py`) are unchanged.
+
+**Status:** the `rematchValidatedTxs` half resolved (M7.8.9c, VNODE-573); the typed `ShelleyValidatedTx` half is m7.8.9b's; the milestones row closes in m7.8.9d.
+
+**Discovered during:** M7.8.8a (Praos block forging); updated in M7.8.9c.
+
 ## Forging — the interim forge adapter takes the era from the tip and a ticked state holding only the tip
 
 **Spec reference:** none (node behaviour). Haskell: `forge` (ouroboros-consensus-diffusion `NodeKernel/Forge.hs:91-127`) ticks the ledger state at `bcPrevPoint` to the current slot and calls `forgeBlock` of the hard fork record; `hardForkForgeBlock` (ouroboros-consensus `HardFork/Combinator/Forging.hs:302-431`) picks the era of that ticked ledger state.
