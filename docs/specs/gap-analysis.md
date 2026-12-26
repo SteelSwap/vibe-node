@@ -313,8 +313,9 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Era:** Alonzo
 **Spec says:** the minimum fee is linear in the transaction size plus the script fee for its execution units.
 **Haskell does:** cardano-ledger `eras/alonzo/test-suite/test/Test/Cardano/Ledger/Alonzo/Golden.hs:230-268` (`goldenMinFee`): decodes the hex block with `decodeFullAnnotator` at `eraProtVerHigh @AlonzoEra` (:249), takes its first transaction (:252-255), sets `txFeePerByte` 44, `txFeeFixed` 155381 and prices 0.0577 / 0.0000721 (:259-266), and asserts `` Coin 1006053 `shouldBe` alonzoMinFeeTx pp firstTx `` (:268). The comment at :237-242 says nodes with the bug computed 1001829.
-**Delta:** vibe's case (`alonzo-suite/hex-block-node-issue-4228.cbor`, check mode `decode`) passes on a successful decode, and never computes the fee. The fee check, the reason the golden exists, is missing.
-**Implications:** none today: the case is a strict xfail (`MissingCodecError`, owner `m7.1.15-pre-conway-tx-decoders`, DEFER-LOW). Deepen later: once the pre-Conway decoder lands, compute the Alonzo minimum fee of the first transaction with those parameters (the fee half is m7.4.5's) and assert 1006053.
+**Delta:** none since M7.4.5. vibe's adapter (`tests/conformance/golden/golden_adapters/serialization.py`, `_min_fee_block`) decodes the block at `eraProtVerHigh` (6), takes its first transaction, and asserts that `alonzo_min_fee_tx` of its `sizeTxF` (5238 bytes) and `getTotalExUnits` (7,000,000 memory, 3,000,000,000 steps) with Haskell's parameters is 1006053. Before M7.4.5 the case (check mode `decode`) passed on a successful decode alone.
+**Implications:** none: the case passes, and a size counted with the is-valid flag, a re-encoded part or a script fee rounded down fails it.
+**Status:** closed (M7.4.5); kept as the record of the deepened check.
 **Discovered during:** M7.0.4b (golden follow-up), the review of the decode-only goldens.
 
 ### Conformance — the Shelley genesis golden is decoded but not compared with exampleShelleyGenesis

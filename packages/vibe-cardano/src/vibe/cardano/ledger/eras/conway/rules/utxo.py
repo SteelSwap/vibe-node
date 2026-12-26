@@ -850,25 +850,17 @@ def validate_total_collateral(
     ]
 
 
-def fees_ok(
-    pp: ConwayPParams, tx: Any, utxo: Any, has_redeemers: bool, total_ex_units: ExUnits
-) -> Test:
+def fees_ok(pp: ConwayPParams, tx: Any, utxo: Any, has_redeemers: bool) -> Test:
     """``feesOK pp tx utxo`` (Babbage/Rules/Utxo.hs:183-212): the minimum fee, then (with
     redeemers) ``validateTotalCollateral``; ``sequenceA_`` keeps both parts' failures.
+
+    The minimum fee is ``getMinFeeTxUtxo pp tx utxo``
+    (:func:`vibe.cardano.ledger.eras.conway.utxo.get_conway_min_fee_tx_utxo`, M7.4.5).
     """
-    from vibe.cardano.ledger.eras.conway.rules.bbody import ref_script_original_size
     from vibe.cardano.ledger.eras.conway.utxo import get_conway_min_fee_tx_utxo
 
     raw = tx.body.raw
-    min_fee = get_conway_min_fee_tx_utxo(
-        pp,
-        tx.size(),
-        total_ex_units,
-        utxo,
-        raw.spend_inputs,
-        raw.reference_inputs,
-        ref_script_original_size,
-    )
+    min_fee = get_conway_min_fee_tx_utxo(pp, tx, utxo)
     out = validate_fee_too_small_utxo(min_fee, Coin(raw.fee))
     if has_redeemers:
         u = utxo.un_utxo
@@ -1069,7 +1061,7 @@ def babbage_utxo_validation(r: Any) -> None:
     ei = r.lift_sts(lambda g: g.epoch_info)
     run_test(r, ident, validate_outside_forecast(ei, slot, vi, redeemers))
     run_test_on_signal(r, ident, lambda: validate_input_set_empty_utxo(raw.spend_inputs))
-    r.validate(fees_ok(pp, tx, utxo, redeemers, total_ex_units))
+    r.validate(fees_ok(pp, tx, utxo, redeemers))
     all_inputs = (*raw.spend_inputs, *raw.collateral_inputs, *raw.reference_inputs)
     run_test(r, ident, validate_bad_inputs_utxo(utxo.un_utxo, all_inputs))
     run_test(r, ident, validate_value_not_conserved_utxo(pp, utxo, cert_state, body))

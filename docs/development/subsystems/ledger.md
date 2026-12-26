@@ -4113,17 +4113,21 @@ function is a port of one Haskell function at the 11.2.4 pins:
 
 | vibe | Haskell |
 |---|---|
-| `eras.alonzo.tx.size_alonzo_tx(body, wits, aux)` | `sizeAlonzoTxF` / `toCBORForSizeComputation` (Alonzo/Tx.hs:377-385, 485-496) |
+| `eras.alonzo.tx.size_alonzo_tx(body, wits, aux)`; `ConwayTx.size()`, `AlonzoTx.size()` | `sizeAlonzoTxF` / `toCBORForSizeComputation` (Alonzo/Tx.hs:377-385, 485-496); Conway `sizeTxF` (Conway/Tx.hs:88) |
+| `eras.alonzo.tx.get_total_ex_units(wits)` | `getTotalExUnits` (Alonzo/Tx.hs:330-331) |
 | `eras.alonzo.tx.alonzo_min_fee_tx(pp, size, ex_units)` | `alonzoMinFeeTx` (Alonzo/Tx.hs:498-508) |
-| `eras.conway.tx_fee.tier_ref_script_fee` | `tierRefScriptFee` (Conway/Tx.hs:126-145) |
-| `eras.conway.tx_fee.get_conway_min_fee_tx` | `getConwayMinFeeTx` (Conway/Tx.hs:105-122) |
+| `eras.conway.tx.tier_ref_script_fee` | `tierRefScriptFee` (Conway/Tx.hs:126-145) |
+| `eras.conway.tx.get_conway_min_fee_tx(pp, tx, ref_scripts_size)` | `getConwayMinFeeTx` (Conway/Tx.hs:105-122), Conway's `getMinFeeTx` (:94) |
+| `eras.conway.tx.min_fee_of_size(pp, size, ex_units, ref_scripts_size)` | the same, for a caller with the numbers and no decoded transaction |
 | `eras.conway.utxo.tx_non_distinct_ref_scripts_size` | `txNonDistinctRefScriptsSize` (Conway/UTxO.hs:160-170) |
-| `eras.conway.utxo.get_conway_min_fee_tx_utxo` | `getConwayMinFeeTxUtxo` (Conway/UTxO.hs:149-158) |
+| `eras.conway.utxo.get_conway_min_fee_tx_utxo(pp, tx, utxo)` | `getConwayMinFeeTxUtxo` (Conway/UTxO.hs:149-158) |
 | `eras.babbage.tx_out.babbage_min_utxo_value(pp, size)` | `babbageMinUTxOValue` = `getMinCoinSizedTxOut` (Babbage/TxOut.hs:231, 678-701) |
+| `eras.babbage.tx_out.get_min_coin_tx_out(pp, out)` | `getMinCoinTxOut` (cardano-ledger-core Core.hs:405-408): the above over `mkSized` at the parameters' major version |
 
 ```mermaid
 flowchart LR
     S["original bytes:<br/>0x83 + body + wits + aux/null"] --> A["alonzoMinFeeTx:<br/>size x a + b + script fee (ceil)"]
+    X["redeemers' budgets<br/>(getTotalExUnits)"] --> A
     R["reference inputs ∪ inputs:<br/>original script sizes"] --> T["tierRefScriptFee:<br/>x1.2 every 25,600 bytes,<br/>floor once"]
     A --> F["getConwayMinFeeTx"]
     T --> F
@@ -4131,20 +4135,57 @@ flowchart LR
 
 The size is always taken from the parts' original bytes, with the is-valid flag left
 out; nothing is re-encoded. The reference-script fee keeps exact rationals across the
-tiers and floors once. Until the typed transaction (m7.1.11) and the redeemers decoder
-(m7.1.10) land, the functions take the size and the total execution units, and the
-reference-script size of an output comes through a caller's accessor (the in-state
-`CompactTxOut` does not expose its script yet).
+tiers and floors once. `getConwayMinFeeTxUtxo` reads the typed transaction's spending
+and reference inputs and the in-state outputs' reference scripts
+(`CompactTxOut.reference_script`, `originalBytesSize`). M7.4.5's second branch folded
+the former `eras/conway/tx_fee.py` into `eras/conway/tx.py`, so `ConwayTx.size()` is
+`size_alonzo_tx` and the UTXO rule's `fees_ok` passes the transaction itself.
 
-Evidence: the Haskell test table and linearity property of `tierRefScriptFee`
-(Conway impl/test/Main.hs:57-63), the Conway Imp `Reference scripts` cases
-(Imp/UtxoSpec.hs:143-185), and the values in the 500 frozen apply_tx vectors: every
-`MaxTxSizeUTxO` size (10), every `FeeTooSmallUTxO` expected fee (25), every
-`BabbageOutputTooSmallUTxO` minimum coin (20 transactions), and the fee and outputs of
-every accepted transaction (218) clear vibe's minimums
-(`packages/vibe-cardano/tests/ledger/eras/conway/test_fees.py`). The corpus has no
-redeemers, reference inputs, multi-asset or inline-datum outputs; those need new oracle
-cases.
+There are two minimum-coin functions, and they differ only for an output whose wire
+bytes are not Haskell's encoding: the UTXO rule's `getMinCoinSizedTxOut` sizes the
+bytes the output arrived in, `getMinCoinTxOut` re-serialises it first (so an ada-only
+output sent in the map form, or with an over-long integer head or indefinite-length
+maps, gets a smaller `getMinCoinTxOut`).
+
+**Evidence** (all Haskell, 11.2.4 pins; the oracle numbers come from `applyTx`'s
+failures, since the 11.2.4 oracle has no minimum-fee op: `FeeTooSmallUTxO` carries
+`getMinFeeTxUtxo`, `BabbageOutputTooSmallUTxO` each output as Haskell re-encodes it with
+its minimum coin):
+
+* `tests/conformance/test_min_fee_matches_haskell.py` over
+  `tests/conformance/vectors/ledger/min-fee/` (frozen with the e5 image by
+  `python -m vibe.tools.oracle.min_fee_vectors --run`; `--check` recomputes): 34
+  transactions on the devnet state with outputs added to its table. Reference scripts of
+  0 to 204,800 bytes, on both sides of every 25,600-byte tier and at the 200 KiB limit
+  itself, native and PlutusV3; an input spent and referenced (counted once); two inputs
+  holding the same script (counted twice); redeemers; cardano-ledger's Conway golden
+  `tx.cbor` (8,845 lovelace, and with a 30,000-byte script at its input 25,600 × 15 +
+  4,400 × 18 more); and multi-asset, inline-datum, datum-hash and reference-script
+  outputs in both wire forms and non-canonical ones. vibe's minimum fee, its minimum coin
+  of each output and its re-encoding of each output are Haskell's.
+* the same test over `tests/conformance/vectors/ledger/min-fee-preview/`: all 908
+  transactions of the 1,211 preview blocks between the two db-analyser snapshots (A at
+  slot 89,735,034, B at 89,771,093; 651 with reference inputs, 10 of them above one
+  tier), each with its fee rewritten to 65,536 in the same 4-byte head, applied with A's
+  protocol parameters and the inputs vibe decodes from A's table and the earlier blocks.
+  vibe's minimum fee equals Haskell's for every one. The freeze holds Haskell's answers
+  and the inputs' SHA-256 only; the comparison runs where `VIBE_PREVIEW_DB` points at
+  the same files.
+* the Haskell test suites: `tierRefScriptFee`'s table and linearity property (Conway
+  impl/test/Main.hs:57-63), the Conway Imp `Reference scripts` cases (Imp/UtxoSpec.hs:
+  143-185), and the Alonzo `goldenMinFee` block of node issue 4228 (Alonzo/Golden.hs:
+  230-268: `alonzoMinFeeTx` of its first transaction is 1006053, checked by the golden
+  adapter);
+* the 500 frozen apply_tx vectors: every `MaxTxSizeUTxO` size (10), every
+  `FeeTooSmallUTxO` expected fee (25, through the typed transaction too), every
+  `BabbageOutputTooSmallUTxO` minimum coin and re-encoded output (20 transactions), and
+  the fee and outputs of every accepted transaction (218) clear vibe's minimums
+  (`packages/vibe-cardano/tests/ledger/eras/conway/test_fees.py`).
+
+The legacy flat-file fee and minimum-UTxO helpers (`shelley_min_fee`,
+`mary_min_utxo_value`, `calculate_script_fee`, `alonzo_min_utxo_value`,
+`babbage_min_utxo`, `estimate_output_size`) and their tests went with the legacy ledger
+files in M7.4.21.
 
 ### Native scripts and scripts needed (m7.4.7)
 
