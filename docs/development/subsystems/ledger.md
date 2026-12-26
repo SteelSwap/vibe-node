@@ -4719,7 +4719,50 @@ Evidence:
   across three epoch boundaries, and all 659 verdicts agree.
 - `tests/conformance/differential/block/test_era_ledger_matches_haskell.py`: part B's
   per-block replay in both modes, the epoch-boundary blocks by name and db-analyser's
-  stored snapshots.
+  stored snapshots, over both frozen chains (below).
+- Acceptance (3), a devnet chain whose blocks carry transactions
+  (`tests/conformance/vectors/block/devnet-conway-tx-chain/`, 504 KB, with
+  `tx-chain-verdicts.jsonl`, 379 cases, 300 KB). `infra/devnet/scripts/tx_block_chain.py`
+  runs, inside the pinned `vibe-devnet-init:11.2.4` image with no network, a peerless
+  cardano-node 11.2.4 that forges with all three pools' credentials
+  (`--bulk-credentials-file`) and sends it 16 transactions over node-to-client
+  LocalTxSubmission, built with `cardano-cli conway transaction build-raw` and judged by
+  the node's own mempool. Blocks 1 to 5 of its 63 carry them: two genesis payments, a
+  payment and a mint spending outputs of the same block's first transaction, a
+  native-script multi-asset mint and a later burn, a native-script spend, PlutusV1
+  (datum hash), V2 and V3 (inline datum, validity intervals) spends with collateral, a V3
+  spend through a reference script, two `IsValid = False` transactions whose collateral
+  is taken (one with a collateral return and total collateral), stake and DRep
+  registration, a stake-and-vote delegation, a zero withdrawal and metadata. The chain
+  crosses two epoch boundaries (epochs 0 to 2); db-analyser stored the ledger after the
+  first block, after the last transaction block (slot 171) and at slots 746, 1214 and
+  1462. Frozen with e5 by `python -m vibe.tools.oracle.block_vectors --run <out> --chain
+  devnet-conway-tx-chain` (the Haskell control: `apply_block` reaches all four later
+  snapshots' tips and digests); `--check` recomputes it byte for byte. Through
+  `ExtLedgerApplyBlock` every one of the 379 cases agrees with Haskell
+  (`test_ledger_sink_verdicts[*-devnet-conway-tx-chain]`), all 63 blocks reach Haskell's
+  six digests in `tick_then_apply` and `tick_then_reapply`, and vibe's `state` and
+  `tables` files equal db-analyser's at all four slots in both modes. The tests also
+  check that the chain is what it claims: the transactions are in the blocks' bodies, the
+  Plutus witnesses, reference inputs and `IsValid = False` flags are there, every
+  transaction block has a non-empty key set and UTxO diff (the empty ones have neither),
+  block 1's key set leaves out the outputs of its own first transaction, and each
+  `IsValid = False` transaction removes only its collateral and creates its collateral
+  return at `TxIn txId 1`. The rejected duplicates and orphans of transaction blocks fail
+  in LEDGERS first, as Haskell's `applyHelper` runs the ledger before the header envelope
+  (Ledger/Extended.hs:288-301): `BadInputsUTxO`, `ValueNotConservedUTxO`,
+  `ExtraneousScriptWitnessesUTXOW`, `DelegateeDRepNotRegisteredDELEG`,
+  `ConwayWdrlNotDelegatedToDRep`, each failure list in Haskell's order.
+- One disagreement surfaced and is fixed: vibe raised `AttributeError` on the first
+  Plutus transaction with a validity interval. LEDGERS reads `systemStart` from `Globals`
+  (Shelley/Rules/Ledgers.hs:211), a `SystemStart` newtype over `UTCTime` in Haskell
+  (BaseTypes.hs:793, cardano-slotting Time.hs:61), but vibe's `Globals.system_start` is
+  the bare `datetime` and the TxInfo's slot-to-POSIX translation expected a
+  `SystemStart`. M7.4.9b's evaluator seam
+  (`ledger.eras.alonzo.plutus.collect.ConwayPlutusEvaluator`) now wraps it; the m7.4.9b
+  vectors had no validity interval, so nothing reached the translation before. The same
+  path serves the mempool. Regression test:
+  `packages/vibe-cardano/tests/plutus/ledger/test_collect.py::test_evaluator_takes_the_globals_system_start`.
 
 The glue is checked against Haskell's own ledger states, not against our expectations.
 The m7.0.11a block differential replays a real 11.2.4 devnet chain, forged by
@@ -4734,15 +4777,18 @@ snapshots, vibe's state and tables files equal Haskell's byte for byte. Every re
 matches down to the era error: a flipped KES signature, a duplicate, an orphan, an
 indefinite-length body, and a swapped body with real preview Plutus transactions. For the
 last two, Haskell's full list of failures matches in Haskell's order (for the swapped
-body, the eight LEDGERS failures followed by BBODY's hash and size checks). Not yet covered: blocks whose
-transactions change the UTxO, a hard-fork boundary, and a real preview replay, which
-waits for Plutus phase 2 (m7.4.9b) and for 11.2.4 preview snapshots.
+body, the eight LEDGERS failures followed by BBODY's hash and size checks). The second
+frozen chain, `devnet-conway-tx-chain`, covers blocks whose transactions change the UTxO
+(above). Not yet covered: a hard-fork boundary, and a real preview replay, which waits
+for 11.2.4 preview snapshots.
 
 Held off: the preview Mithril A-to-B replay and the 1,000-block `tick_then_reapply`
-against `db-analyser --store-ledger` (no 11.2.4 preview ledger snapshot on this machine;
-preview Plutus blocks stop at m7.4.9b); the devnet run fed by the oracle block stream (a
-coordinator step on the devnet host); ledger events. Nothing on the live path calls the
-glue before checkpoint C2: wiring it into ChainSel and the LedgerDB is M7.6.9d / M7.7.12c.
+against `db-analyser --store-ledger` (no 11.2.4 preview ledger snapshot on this machine);
+ledger events; a hard-fork boundary block (both frozen chains are Conway from their
+first block); the transaction chain's per-block NES is compared as Haskell's
+`ext_ledger_state` and `utxo` digests (together the whole state) rather than as a
+separate `digests nes:true` hash per block. Nothing on the live path calls the glue
+before checkpoint C2: wiring it into ChainSel and the LedgerDB is M7.6.9d / M7.7.12c.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

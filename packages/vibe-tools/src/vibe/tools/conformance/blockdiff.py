@@ -965,6 +965,11 @@ class LibraryExtLedgerSink:
 
         return encode_snapshot_tables(st.ext.ledger_state, InMemoryUTxOTables(dict(st.utxo)))
 
+    def block_key_sets(self, block: bytes) -> frozenset[Any]:
+        """``getBlockKeySets`` of the block's disk bytes: the UTxO keys :meth:`apply` reads."""
+        self._ext_cfg()
+        return frozenset(self._applier.get_block_key_sets(decode_hard_fork_block(block)))
+
     def apply(self, state: LedgerSinkState, block: bytes, mode: Mode) -> VibeVerdict:
         """``tickThenApply`` (validate) or ``tickThenReapply`` (reapply), restricted tables.
 

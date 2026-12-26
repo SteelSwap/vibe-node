@@ -1,0 +1,474 @@
+{
+  "script": "infra/devnet/scripts/tx_block_chain.py",
+  "devnet_init_image_id": "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1",
+  "cardano_node_version": "cardano-node 11.2.4 - ghc-9.6 git rev 206291115de9cc2c6661827e60748468062f421b",
+  "end_slot": 1600,
+  "blocks": [
+    {
+      "slot": 95,
+      "block_no": 0
+    },
+    {
+      "slot": 119,
+      "block_no": 1,
+      "txs": [
+        "fund",
+        "chained",
+        "mint",
+        "genesis2"
+      ]
+    },
+    {
+      "slot": 122,
+      "block_no": 2,
+      "txs": [
+        "native_spend",
+        "plutus_v1",
+        "plutus_v2",
+        "plutus_v3",
+        "plutus_v3_ref",
+        "invalid_v3",
+        "invalid_v2"
+      ]
+    },
+    {
+      "slot": 142,
+      "block_no": 3,
+      "txs": [
+        "certs",
+        "burn"
+      ]
+    },
+    {
+      "slot": 143,
+      "block_no": 4,
+      "txs": [
+        "delegation"
+      ]
+    },
+    {
+      "slot": 171,
+      "block_no": 5,
+      "txs": [
+        "withdrawal",
+        "metadata"
+      ]
+    },
+    {
+      "slot": 175,
+      "block_no": 6
+    },
+    {
+      "slot": 214,
+      "block_no": 7
+    },
+    {
+      "slot": 215,
+      "block_no": 8
+    },
+    {
+      "slot": 223,
+      "block_no": 9
+    },
+    {
+      "slot": 248,
+      "block_no": 10
+    },
+    {
+      "slot": 254,
+      "block_no": 11
+    },
+    {
+      "slot": 262,
+      "block_no": 12
+    },
+    {
+      "slot": 316,
+      "block_no": 13
+    },
+    {
+      "slot": 324,
+      "block_no": 14
+    },
+    {
+      "slot": 356,
+      "block_no": 15
+    },
+    {
+      "slot": 417,
+      "block_no": 16
+    },
+    {
+      "slot": 428,
+      "block_no": 17
+    },
+    {
+      "slot": 455,
+      "block_no": 18
+    },
+    {
+      "slot": 468,
+      "block_no": 19
+    },
+    {
+      "slot": 472,
+      "block_no": 20
+    },
+    {
+      "slot": 473,
+      "block_no": 21
+    },
+    {
+      "slot": 494,
+      "block_no": 22
+    },
+    {
+      "slot": 507,
+      "block_no": 23
+    },
+    {
+      "slot": 513,
+      "block_no": 24
+    },
+    {
+      "slot": 533,
+      "block_no": 25
+    },
+    {
+      "slot": 540,
+      "block_no": 26
+    },
+    {
+      "slot": 661,
+      "block_no": 27
+    },
+    {
+      "slot": 704,
+      "block_no": 28
+    },
+    {
+      "slot": 709,
+      "block_no": 29
+    },
+    {
+      "slot": 746,
+      "block_no": 30
+    },
+    {
+      "slot": 760,
+      "block_no": 31
+    },
+    {
+      "slot": 767,
+      "block_no": 32
+    },
+    {
+      "slot": 795,
+      "block_no": 33
+    },
+    {
+      "slot": 808,
+      "block_no": 34
+    },
+    {
+      "slot": 833,
+      "block_no": 35
+    },
+    {
+      "slot": 868,
+      "block_no": 36
+    },
+    {
+      "slot": 888,
+      "block_no": 37
+    },
+    {
+      "slot": 906,
+      "block_no": 38
+    },
+    {
+      "slot": 910,
+      "block_no": 39
+    },
+    {
+      "slot": 927,
+      "block_no": 40
+    },
+    {
+      "slot": 1004,
+      "block_no": 41
+    },
+    {
+      "slot": 1031,
+      "block_no": 42
+    },
+    {
+      "slot": 1032,
+      "block_no": 43
+    },
+    {
+      "slot": 1064,
+      "block_no": 44
+    },
+    {
+      "slot": 1069,
+      "block_no": 45
+    },
+    {
+      "slot": 1081,
+      "block_no": 46
+    },
+    {
+      "slot": 1093,
+      "block_no": 47
+    },
+    {
+      "slot": 1094,
+      "block_no": 48
+    },
+    {
+      "slot": 1122,
+      "block_no": 49
+    },
+    {
+      "slot": 1133,
+      "block_no": 50
+    },
+    {
+      "slot": 1147,
+      "block_no": 51
+    },
+    {
+      "slot": 1183,
+      "block_no": 52
+    },
+    {
+      "slot": 1213,
+      "block_no": 53
+    },
+    {
+      "slot": 1214,
+      "block_no": 54
+    },
+    {
+      "slot": 1303,
+      "block_no": 55
+    },
+    {
+      "slot": 1366,
+      "block_no": 56
+    },
+    {
+      "slot": 1390,
+      "block_no": 57
+    },
+    {
+      "slot": 1409,
+      "block_no": 58
+    },
+    {
+      "slot": 1416,
+      "block_no": 59
+    },
+    {
+      "slot": 1425,
+      "block_no": 60
+    },
+    {
+      "slot": 1435,
+      "block_no": 61
+    },
+    {
+      "slot": 1437,
+      "block_no": 62
+    },
+    {
+      "slot": 1462,
+      "block_no": 63
+    }
+  ],
+  "transactions": [
+    {
+      "name": "fund",
+      "kind": "payment",
+      "txid": "38595c9e8499f7165e8cccef34f18ca784f9bb0fdcd681e0bdd93f05b90b2074",
+      "wave": 1,
+      "slot": 119,
+      "block_no": 1,
+      "index": 0,
+      "is_valid": true
+    },
+    {
+      "name": "chained",
+      "kind": "payment_same_block_chained",
+      "txid": "d8a6b05583e0225f65b9404ca514d254afc823d91941f656d84b11b20f4c1be4",
+      "wave": 1,
+      "slot": 119,
+      "block_no": 1,
+      "index": 1,
+      "is_valid": true
+    },
+    {
+      "name": "mint",
+      "kind": "multi_asset_mint",
+      "txid": "ea38121ce3c6a6f763fad100fb9c7aa35f54ff66c4419704b3cbcc8cb9a1803d",
+      "wave": 1,
+      "slot": 119,
+      "block_no": 1,
+      "index": 2,
+      "is_valid": true
+    },
+    {
+      "name": "genesis2",
+      "kind": "payment",
+      "txid": "bd75c8d3b33ad5232c540f975b69099b60abec596032975027d70339ba7f7625",
+      "wave": 1,
+      "slot": 119,
+      "block_no": 1,
+      "index": 3,
+      "is_valid": true
+    },
+    {
+      "name": "native_spend",
+      "kind": "native_script_spend",
+      "txid": "b56c3b8634c57ccd9d3d7681081350ce36e68185a44f4dd1a6e1df306a111661",
+      "wave": 2,
+      "slot": 122,
+      "block_no": 2,
+      "index": 0,
+      "is_valid": true
+    },
+    {
+      "name": "plutus_v1",
+      "kind": "plutus_v1_spend",
+      "txid": "71564f804c7320efdf0599ebc1020991dd20f18e31d2a5cc453dde9ea89f897c",
+      "wave": 2,
+      "slot": 122,
+      "block_no": 2,
+      "index": 1,
+      "is_valid": true
+    },
+    {
+      "name": "plutus_v2",
+      "kind": "plutus_v2_spend",
+      "txid": "36b09b3f9155ab7e5bb752e842f81cac9146a75cc0276903b9e2b35c6bc6bd1e",
+      "wave": 2,
+      "slot": 122,
+      "block_no": 2,
+      "index": 2,
+      "is_valid": true
+    },
+    {
+      "name": "plutus_v3",
+      "kind": "plutus_v3_spend",
+      "txid": "6e402dc5a24b76071ce33c068ddbc281faf8077fbabf4a7b1569475ae7b16d50",
+      "wave": 2,
+      "slot": 122,
+      "block_no": 2,
+      "index": 3,
+      "is_valid": true
+    },
+    {
+      "name": "plutus_v3_ref",
+      "kind": "plutus_v3_reference_script_spend",
+      "txid": "b6170e65eab8c10a11dc5ef6fa4cfe913b60eea03803248e22da05d4132a81de",
+      "wave": 2,
+      "slot": 122,
+      "block_no": 2,
+      "index": 4,
+      "is_valid": true
+    },
+    {
+      "name": "invalid_v3",
+      "kind": "plutus_is_valid_false_collateral_return",
+      "txid": "35754fcae7ed7d50e4a8f198ed5370eeaf34bcd03f362047e6de6bcce337df4e",
+      "wave": 2,
+      "slot": 122,
+      "block_no": 2,
+      "index": 5,
+      "is_valid": false
+    },
+    {
+      "name": "invalid_v2",
+      "kind": "plutus_is_valid_false",
+      "txid": "4eadf331cbc5637b855f78b94f70e814ccb04ba2b1a1fc0ff80110fe77211aef",
+      "wave": 2,
+      "slot": 122,
+      "block_no": 2,
+      "index": 6,
+      "is_valid": false
+    },
+    {
+      "name": "certs",
+      "kind": "stake_and_drep_registration",
+      "txid": "85d61a22c04ce3e704ea5ec8ab4953045828f7fda8ec15ca1ead79cc5c73e382",
+      "wave": 3,
+      "slot": 142,
+      "block_no": 3,
+      "index": 0,
+      "is_valid": true
+    },
+    {
+      "name": "burn",
+      "kind": "multi_asset_burn_and_transfer",
+      "txid": "ef6b4cd1303832480a56fbb3b9c505e60e7b288e3fb2f56c4d4a8a179952a6f5",
+      "wave": 3,
+      "slot": 142,
+      "block_no": 3,
+      "index": 1,
+      "is_valid": true
+    },
+    {
+      "name": "delegation",
+      "kind": "stake_and_vote_delegation",
+      "txid": "55bfcd611a8e655b4c22b300ee2bc7919f2b5161884224d606ca41d78c20f099",
+      "wave": 4,
+      "slot": 143,
+      "block_no": 4,
+      "index": 0,
+      "is_valid": true
+    },
+    {
+      "name": "withdrawal",
+      "kind": "zero_withdrawal",
+      "txid": "b54ad1f75753c64f1a99f814550af5bab9b76856cb15f7e8a0646fa170a9c90a",
+      "wave": 5,
+      "slot": 171,
+      "block_no": 5,
+      "index": 0,
+      "is_valid": true
+    },
+    {
+      "name": "metadata",
+      "kind": "payment_with_metadata",
+      "txid": "a55badc52e39abf1f7ec002004a25dca206808bb9e4a6354642bbeeef6481048",
+      "wave": 5,
+      "slot": 171,
+      "block_no": 5,
+      "index": 1,
+      "is_valid": true
+    }
+  ],
+  "snapshots": [
+    {
+      "slot": 95,
+      "snapshot": "95_db-analyser"
+    },
+    {
+      "slot": 171,
+      "snapshot": "171_db-analyser"
+    },
+    {
+      "slot": 746,
+      "snapshot": "746_db-analyser"
+    },
+    {
+      "slot": 1214,
+      "snapshot": "1214_db-analyser"
+    },
+    {
+      "slot": 1462,
+      "snapshot": "1462_db-analyser"
+    }
+  ]
+}
