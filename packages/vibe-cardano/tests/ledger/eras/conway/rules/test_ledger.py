@@ -104,18 +104,15 @@ PVS = (9, 10, 11)
 
 
 @pytest.mark.parametrize("pv", PVS)
-def test_tx_ref_scripts_size_too_big(pv: int, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_tx_ref_scripts_size_too_big(pv: int) -> None:
     """LS:36-57: reference inputs whose scripts sum past ``maxRefScriptSizePerTx`` fail
     with ``ConwayTxRefScriptsSizeTooBig (Mismatch (size * n) maxRefScriptSizePerTx)``.
 
     Imp's script is a Plutus V3 one; vibe evaluates no Plutus here (m7.4.9b), and the
-    check reads only the scripts' original sizes, so a large native script is used. The
-    phase-2 seam (m7.4.9a) stops at any reference script, so it is told that these
-    native ones provide no Plutus script, which is true.
+    check reads only the scripts' original sizes, so a large native script is used. A
+    native reference script provides no Plutus script, so the phase-2 seam (m7.4.9a)
+    resolves none and the transaction goes through UTXOS without evaluation.
     """
-    from vibe.cardano.ledger.eras.alonzo.plutus import evaluate
-
-    monkeypatch.setattr(evaluate, "provides_plutus_scripts", lambda tx, utxo: False)
     imp = TxImp(pv)
     # ``script_all`` of 2000 ``script_pubkey``s (conway.cddl ``native_script``)
     script = cbor2.dumps([1, [[0, i.to_bytes(28, "big")] for i in range(1, 2001)]])

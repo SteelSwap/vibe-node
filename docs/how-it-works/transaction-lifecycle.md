@@ -61,7 +61,11 @@ flowchart TD
 - A transaction marked phase-2 invalid (`is_valid = false`) skips CERTS and GOV and only loses its collateral.
 - Failures accumulate. The error your wallet gets is the list of every failure, each wrapped in the rule it came from. The node-to-client protocol wraps that list in the era tag of its hard-fork envelope.
 
-The rules are in `vibe.cardano.ledger.eras.conway.rules` (`mempool.py`, `ledger.py`, `certs.py`, `gov.py`, `utxow.py`, `utxo.py`, `utxos.py`). The ledger API (`apply_tx`, `reapply_tx`) is in `vibe.cardano.ledger.api.mempool`. Against the 500 transactions the Haskell 11.2.4 node judged on our devnet, vibe gives the same verdict for all 493 transactions that decode, and the same rejection bytes for all 275 rejections. The node's live mempool switches to these rules at checkpoint C2.
+The rules are in `vibe.cardano.ledger.eras.conway.rules` (`mempool.py`, `ledger.py`, `certs.py`, `gov.py`, `utxow.py`, `utxo.py`, `utxos.py`). The ledger API (`apply_tx`, `reapply_tx`) is in `vibe.cardano.ledger.api.mempool`. Against the 500 transactions the Haskell 11.2.4 node judged on our devnet, vibe gives the same verdict for all 493 transactions that decode, and the same rejection bytes for all 275 rejections.
+
+A larger corpus of 10,815 transactions tries every field of a transaction: inputs, outputs, fees, validity intervals, certificates, withdrawals, votes and proposals, the treasury, reference inputs, collateral, metadata, witnesses, and signatures and hashes of the wrong length. Haskell 11.2.4 judged each one at protocol version 10 and at version 11. vibe reaches the same verdict, with the same error bytes, on all 7,526 transactions per version that reach the ledger. The 2,759 that Haskell cannot decode, vibe cannot decode either. The 430 transactions that spend a Plutus script wait for the Plutus evaluator (module m7.4.9b).
+
+The node's live mempool switches to these rules at checkpoint C2.
 
 ### 4. Enter the Mempool
 

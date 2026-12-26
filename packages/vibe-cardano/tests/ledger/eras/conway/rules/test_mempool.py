@@ -233,6 +233,14 @@ def test_apply_tx_err_conway_golden() -> None:
     is Conway Examples.hs:104-113: ``ConwayCertsFailure (CertFailure (DelegFailure
     (DelegateeStakePoolNotRegisteredDELEG (mkKeyHash 1))))``; ``mkKeyHash 1`` is the
     blake2b-224 of the byte 1 (Test/Cardano/Ledger/Core/KeyPair.hs, ``mkKeyHash``).
+
+    Held off: ``shelley/QueryVersion3/ShelleyNodeToClientVersion15/ApplyTxErr`` and
+    ``ApplyTxErr_Shelley`` are ``ShelleyApplyTxError [DelegsFailure (DelplFailure
+    (DelegFailure (DelegateeNotRegisteredDELEG (mkKeyHash 1))))]`` (Shelley
+    Examples.hs:136-141), the Shelley era's LEDGER/DELEGS/DELPL/DELEG failures, which no
+    module ports (pre-Conway eras, DEFER-LOW; the golden's N2C entries are
+    m7.8.10's in tests/conformance/divergences/n2c.toml). Unblocks when a pre-Conway
+    LEDGER is ported.
     """
     import hashlib
 

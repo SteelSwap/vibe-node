@@ -281,6 +281,28 @@ def test_a_reference_script_input_counts_as_providing_a_script() -> None:
             ev.collect_plutus_scripts_with_context(None, None, None, tx, utxo)
 
 
+def test_a_native_reference_script_provides_no_plutus_script() -> None:
+    """A ``TimelockScript`` reference never enters ``plutusScriptsProvided``.
+
+    ``resolveNeededPlutusScriptsWithPurpose`` keeps only the provided scripts that are
+    Plutus (Alonzo/UTxO.hs:431-460), so a transaction whose only reference scripts are
+    native resolves none: ``Right []``, not the m7.4.9b stop. Regression for the m7.4.21
+    corpus kinds ``ref_script_small``, ``ref_scripts_under_limit``, ``ref_fee_exact`` and
+    ``ref_fee_minus_one``, which raised before the seam read the script's language.
+    """
+    from vibe.cardano.ledger.core.tx_out import NativeScript
+
+    native = bytes.fromhex("8200581c") + b"\x11" * 28  # [0, keyhash] (script_pubkey)
+    out = mk_tx_out(ADDR, 5_000_000, script=NativeScript(native))
+    assert out.tag == 5
+    assert out.reference_script() == NativeScript(native)
+    utxo = UTxO({IN0: mk_tx_out(ADDR, 5_000_000), IN1: out})
+    ev = seam.PendingPlutusEvaluator()
+    for tx in (_tx(spend=[IN1]), _tx(spend=[IN0], ref=[IN1])):
+        assert not seam.provides_plutus_scripts(tx, utxo)
+        assert ev.collect_plutus_scripts_with_context(None, None, None, tx, utxo) == ()
+
+
 # -- collateral --------------------------------------------------------------------------
 
 

@@ -60,3 +60,250 @@ note = "aesonGoldenSpec of four ValidityInterval values (ToJSON == golden, FromJ
 # m7.0.9 tx differential, library sink (VNODE-552): the ledger's MEMPOOL entry
 # point against Haskell's applyTx verdict and ApplyTxErr bytes, for the kinds
 # Haskell decodes and measures (tests/conformance/differential/tx/).
+
+# m7.4.21 gate corpus (tests/conformance/differential/tx/corpus/): the generated
+# kinds whose transactions provide a PlutusV3 script (tx_corpus.PHASE2_KINDS).
+# Haskell's UTXOS collects their scripts with context even after an earlier
+# failure (CollectErrors, Babbage/Rules/Utxos.hs:139-155) and evaluates them when
+# none came before; both wait on m7.4.9b's evaluator. Every other case of the
+# corpus agrees (test_vibe_matches_haskell).
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_insufficient]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_missing]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_non_ada]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_return]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_script_address]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_too_many]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_total_wrong]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_unknown]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_bad_integrity]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_extra_redeemer]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_is_valid_false]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_no_integrity]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_no_redeemer]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_ref_spend]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_spend]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_insufficient]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_missing]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_non_ada]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_return]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_script_address]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_too_many]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_total_wrong]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_unknown]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_bad_integrity]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_extra_redeemer]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_is_valid_false]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_no_integrity]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_no_redeemer]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_ref_spend]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_spend]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["NotImplementedError"]
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"

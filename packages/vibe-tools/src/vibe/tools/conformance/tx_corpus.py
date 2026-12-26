@@ -49,10 +49,17 @@ What is frozen (tests/conformance/differential/tx/corpus/)
     (provenance: image ID, states, seed, generator version and source hashes,
     counts). Gzip is reproducible (level 9, mtime 0).
 
+vibe's side (m7.4.21's differential closer)
+    test_tx_corpus.py runs vibe's ``MEMPOOL`` (:class:`CorpusLibrarySink`) over every
+    case that reaches Haskell's ``applyTx`` at both versions and requires Haskell's
+    stage, TxId and error bytes; ``reapplyValidatedTx`` and ``reapplyTx`` are checked
+    against the same verdicts (same major version: the ``applyTx`` state again; another
+    major version: full validation, so the other version's frozen verdict).
+
 Held off (owners also in tests/conformance/differential/tx/corpus/README.md)
-    * vibe's verdicts over the corpus: the m7.4.21 differential closer, when
-      the ``MEMPOOL`` stubs in ``vibe.cardano.ledger.api.mempool`` stop
-      raising (the strict xfail in test_tx_corpus.py).
+    * the :data:`PHASE2_KINDS` (Plutus script collection and evaluation): m7.4.9b
+      (LTX-12), strict xfails per version and kind in
+      tests/conformance/divergences/ledger-tx.toml.
     * the mempool's own steps (``txMeasurePhase1``/``txMeasurePhase2``,
       100 cases per PV) and the N2C sink: M7.8.9 / M7.8.10 (VNODE-573);
       :class:`CorpusLibrarySink` skips them.
@@ -93,6 +100,7 @@ from vibe.tools.conformance.tx_corpus_gen import PLANT_TXID, PLANTED, SEED, Ctx
 __all__ = [
     "MUTATION_PER_KIND",
     "OUT",
+    "PHASE2_KINDS",
     "PVS",
     "SHARD",
     "CorpusLibrarySink",
@@ -118,6 +126,33 @@ SHARD = 250
 MUTATION_PER_KIND = 30
 #: The mempool's slot: the tip (1349) plus one, ``tick``'s default.
 MEMPOOL_SLOT = 1350
+#: The generated kinds whose transactions provide a Plutus script (a PlutusV3 witness or
+#: reference script). Haskell's UTXOS collects their scripts with context
+#: (``collectPlutusScriptsWithContext``, Alonzo/Plutus/Evaluate.hs:83-119; a
+#: ``CollectErrors`` failure even when UTXOW already failed, Babbage/Rules/Utxos.hs:139-155)
+#: and evaluates them when nothing failed before; both are m7.4.9b's (LTX-12). vibe's
+#: phase-2 seam stops at them with ``NotImplementedError("m7.4.9b")``, so the gate judges
+#: them apart (test_tx_corpus.py ``test_phase2_kinds_wait_on_m7_4_9b``, strict xfails in
+#: tests/conformance/divergences/ledger-tx.toml) until m7.4.9b fills the seam.
+PHASE2_KINDS = frozenset(
+    {
+        "coll_insufficient",
+        "coll_missing",
+        "coll_non_ada",
+        "coll_return",
+        "coll_script_address",
+        "coll_too_many",
+        "coll_total_wrong",
+        "coll_unknown",
+        "plutus_bad_integrity",
+        "plutus_extra_redeemer",
+        "plutus_is_valid_false",
+        "plutus_no_integrity",
+        "plutus_no_redeemer",
+        "plutus_ref_spend",
+        "plutus_spend",
+    }
+)
 #: The image the corpus is frozen with by default: e5, the newest pin on this base.
 IMAGE = "vibe-node/ledger-oracle:11.2.4-e5"
 #: The N2C ``ApplyTxErr`` wrapping of a Conway error (txdiff.apply_tx_err).
@@ -764,12 +799,23 @@ class CorpusLibrarySink:
         return txdiff.Verdict(txdiff.Stage.ACCEPTED, txid=txid)
 
 
-def run_shard(sink: Any, pv: int, shard: int) -> txdiff.DiffReport:
-    """Judge one shard of the corpus with ``sink`` and compare with Haskell's frozen verdicts."""
+def run_shard(
+    sink: Any,
+    pv: int,
+    shard: int | None,
+    *,
+    kinds: frozenset[str] | None = None,
+    exclude: frozenset[str] = frozenset(),
+) -> txdiff.DiffReport:
+    """Judge one shard of the corpus (``None``: every case) with ``sink`` and compare with
+    Haskell's frozen verdicts; ``kinds`` keeps only those kinds, ``exclude`` drops some.
+    """
     rows, verdicts = load_cases(), load_verdicts(pv)
     report = txdiff.DiffReport(sink.name)
-    lo, hi = shard * SHARD, min((shard + 1) * SHARD, len(rows))
+    lo, hi = (0, len(rows)) if shard is None else (shard * SHARD, (shard + 1) * SHARD)
     for r, v in zip(rows[lo:hi], verdicts[lo:hi], strict=True):
+        if r["kind"] in exclude or (kinds is not None and r["kind"] not in kinds):
+            continue
         h = frozen_verdict(v)
         if not sink.applies(h):
             continue
