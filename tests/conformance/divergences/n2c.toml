@@ -274,20 +274,6 @@ raises = ["AssertionError"]
 note = "cardano-cli ping --mode query (text output): the same version-query close as ping-query; vibe's listener holds the connection 20 s after MsgQueryReply, the 11.2.4 node closes it at once"
 
 [[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[query-utxo-address/1]"
-finding = "N2C-16"
-owner_branch = "m7.1.4b-core-types-swap"
-raises = ["NotImplementedError"]
-note = "query-utxo-address/1: the GetUTxOByAddress (2, 6) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[query-utxo-txin/1]"
-finding = "N2C-16"
-owner_branch = "m7.1.4b-core-types-swap"
-raises = ["NotImplementedError"]
-note = "query-utxo-txin/1: the GetUTxOByTxIn (2, 15) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub"
-
-[[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[submit-valid/0]"
 finding = "N2C-16"
 owner_branch = "m7.1.13-gentx-codecs"
