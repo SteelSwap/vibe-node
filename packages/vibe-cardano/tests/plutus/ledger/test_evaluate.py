@@ -243,7 +243,7 @@ def test_a_python_exception_propagates(monkeypatch) -> None:
 def test_ed25519_length_checks_hold_under_python_O() -> None:
     """CRYPTO-17: a 31-byte Ed25519 key fails the script even with assertions off.
 
-    The pinned fork (d92c2846) checks the lengths with explicit
+    The pinned fork (c425ecff) checks the lengths with explicit
     ``BuiltinEvaluationFailure`` raises (uplc#12 removed the ``assert`` statements,
     uplc#16 typed the failure), as ``verifyEd25519Signature`` does
     (PlutusCore/Crypto/Ed25519.hs:23-45).
