@@ -1,0 +1,24 @@
+{
+  "what": "Output of the oracle toolbox's cardano-node 11.2.4 release binaries (cardano-node, cardano-cli, db-analyser, snapshot-converter, ping), recorded for the Docker-free parser tests in test_toolbox.py",
+  "producer": "vibe-node/haskell-oracle:11.2.4 (infra/haskell-oracle/README.md): the official 11.2.4 release tarball, run on a cardano-testnet create-env devnet",
+  "recorded_by": "M7.0.2: commits 3638cedc and 7d7f0aad",
+  "node_version": "cardano-node 11.2.4 - linux-aarch64 - ghc-9.6\ngit rev 206291115de9cc2c6661827e60748468062f421b",
+  "note": "node_version is cardano-node--version.txt as recorded (test_evidence_gate.py checks they are equal)",
+  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)",
+  "covers": [
+    "cardano-cli--version.txt",
+    "cardano-node--version.txt",
+    "conway-txid.json",
+    "db-analyser-store-ledger-502.stderr.txt",
+    "db-analyser-store-ledger-502.stdout.txt",
+    "ping-tip-genesis.json",
+    "ping-tip.json",
+    "query-tip-genesis.json",
+    "query-tip.json",
+    "snapshot-converter--version.txt",
+    "submit-era-mismatch-client.stderr.txt",
+    "submit-handshake-refused.stderr.txt",
+    "submit-ledger-rejection.stderr.txt",
+    "submit-no-socket.stderr.txt"
+  ]
+}

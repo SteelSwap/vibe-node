@@ -1,0 +1,11 @@
+{
+  "what": "A recorded relay-isolate scenario run (seed 7, the Haskell subject) that `vibe.tools.oracle.scenarios judge` re-judges offline (commit 9cfaa044)",
+  "producer": "the m7.0.12 devnet scenario harness with cardano-node 11.2.4 nodes",
+  "unpinned": "the run's report names no image ID and no cardano-node --version: registered as EVID-4 (tests/conformance/divergences/conformance.toml); a re-run records them",
+  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)",
+  "covers": [
+    "relay-isolate-7-haskell/report.json",
+    "relay-isolate-7-haskell/samples.jsonl",
+    "relay-isolate-7-haskell/shelley-genesis.json"
+  ]
+}

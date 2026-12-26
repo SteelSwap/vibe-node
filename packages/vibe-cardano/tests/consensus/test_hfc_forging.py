@@ -84,10 +84,7 @@ CONFIG = (
 )
 PV = ProtVer(11, 6)
 
-pytestmark = pytest.mark.skipif(
-    not (CONFIG / "bulk-creds-k2.json").is_file(),
-    reason="vendor/ouroboros-consensus is not checked out (git submodule update)",
-)
+pytestmark = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
 ERA_NAMES = ("Shelley", "Allegra", "Mary", "Alonzo", "Babbage", "Conway")
 

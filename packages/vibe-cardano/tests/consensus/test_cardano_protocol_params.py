@@ -36,8 +36,6 @@ DEVNET = ROOT / "tests/conformance/vectors/ledger/devnet-conway/env/configuratio
 
 
 def _npc(path: Path):
-    if not path.exists():
-        pytest.skip(f"{path.name} not present")
     return build_node_configuration(["run", "--config", str(path)]).protocol_config
 
 

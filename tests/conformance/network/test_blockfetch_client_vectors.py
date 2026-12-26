@@ -35,8 +35,8 @@ the run ends normally; ``ClientTerminating`` must close a normal run.
 
 Byron pairs: Haskell answers; vibe raises ``ByronBlockNotSupported`` (no
 Byron consensus blocks yet; gaps/networking.md, "Byron and Dijkstra pairs
-fail closed"). It skips when the
-vectors are absent.
+fail closed"). The vectors are committed, so a missing file fails (the
+m7.0.15b audit removed the skip).
 """
 
 from __future__ import annotations
@@ -95,11 +95,6 @@ from vibe.tools.oracle import blockfetch_client_traces as bct
 REPO = Path(__file__).resolve().parents[3]
 VECTORS = REPO / "tests/conformance/vectors/network/blockfetch-client"
 META = VECTORS / "blockfetch-client.meta.json"
-
-pytestmark = pytest.mark.skipif(
-    not META.exists(),
-    reason="blockfetch-client vectors absent (python -m vibe.tools.oracle.blockfetch_client_traces)",
-)
 
 
 def _load(name: str) -> list[dict[str, Any]]:

@@ -63,8 +63,6 @@ def topology(tmp_path: Path) -> str:
 def test_devnet_relay_starts(
     started: list[NodeConfig], tmp_path: Path, topology: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if not (DEVNET_ENV / "configuration.yaml").exists():
-        pytest.skip("devnet vectors not present")
     # The peers come from --topology only; the old VIBE_PEERS variable is ignored.
     monkeypatch.setenv("VIBE_PEERS", "elsewhere.example.org:1")
     status = entry.main(
@@ -106,8 +104,6 @@ def test_devnet_relay_starts(
 
 
 def test_genesis_mode_exits_1(started: list[NodeConfig], capsys: pytest.CaptureFixture) -> None:
-    if not MAINNET.exists():
-        pytest.skip("vendor/cardano-node submodule not checked out")
     assert entry.main(["run", "--config", str(MAINNET)]) == 1
     assert "GenesisMode" in capsys.readouterr().err
     assert started == []
@@ -116,8 +112,6 @@ def test_genesis_mode_exits_1(started: list[NodeConfig], capsys: pytest.CaptureF
 def test_tampered_genesis_exits_1(
     started: list[NodeConfig], tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
-    if not (DEVNET_ENV / "configuration.yaml").exists():
-        pytest.skip("devnet vectors not present")
     for f in DEVNET_ENV.iterdir():
         shutil.copy(f, tmp_path / f.name)
     sg = tmp_path / "shelley-genesis.json"
@@ -143,8 +137,6 @@ def test_bad_command_lines(started: list[NodeConfig], capsys: pytest.CaptureFixt
 def test_partial_credentials_exit_1(
     started: list[NodeConfig], tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
-    if not (DEVNET_ENV / "configuration.yaml").exists():
-        pytest.skip("devnet vectors not present")
     vrf = tmp_path / "vrf.skey"
     vrf.write_text("{}")
     vrf.chmod(0o600)
@@ -189,8 +181,6 @@ def test_world_readable_vrf_key_exits_1_before_anything_is_read(
     """RunNode checks the VRF key right after resolving the configuration, before
     the genesis files and the other credentials (Run.hs:200-215).
     """
-    if not (DEVNET_ENV / "configuration.yaml").exists():
-        pytest.skip("devnet vectors not present")
     vrf = tmp_path / "vrf.skey"
     vrf.write_text("not even an envelope")
     vrf.chmod(0o644)
@@ -209,8 +199,6 @@ def test_network_magic_and_system_start_come_from_byron(
     """The HFC takes both from its first era (getSameConfigValue; the cross-era
     equality assertion is compiled out of release builds).
     """
-    if not (DEVNET_ENV / "configuration.yaml").exists():
-        pytest.skip("devnet vectors not present")
     for f in DEVNET_ENV.iterdir():
         shutil.copy(f, tmp_path / f.name)
     sg_path = tmp_path / "shelley-genesis.json"
@@ -247,8 +235,6 @@ def test_mempool_override_flag_warns(
     """cardano-node.hs:54 (warnIfSet) warns on stderr before runNode; the
     envelope resolution then refuses the node-only flag (Resolve.hs:333-346).
     """
-    if not (DEVNET_ENV / "configuration.yaml").exists():
-        pytest.skip("devnet vectors not present")
     argv = ["run", "--config", str(DEVNET_ENV / "configuration.yaml")]
     argv += ["--database-path", str(tmp_path / "db"), "--topology", topology]
     assert entry.main([*argv, "--no-mempool-capacity-override"]) == 1
@@ -282,8 +268,6 @@ def test_topology_is_read_after_the_genesis_files(
     (:366-370): with a tampered genesis and a missing topology the genesis
     error is the one printed.
     """
-    if not (DEVNET_ENV / "configuration.yaml").exists():
-        pytest.skip("devnet vectors not present")
     for f in DEVNET_ENV.iterdir():
         shutil.copy(f, tmp_path / f.name)
     sg = tmp_path / "shelley-genesis.json"
@@ -304,8 +288,6 @@ def test_missing_default_topology_exits_1(
     the working directory; when it is absent readTopologyFileOrError stops the
     node before the database is opened (Run.hs:370 comes before :496).
     """
-    if not (DEVNET_ENV / "configuration.yaml").exists():
-        pytest.skip("devnet vectors not present")
     monkeypatch.chdir(tmp_path)
     argv = ["run", "--config", str(DEVNET_ENV / "configuration.yaml")]
     assert entry.main([*argv, "--database-path", str(tmp_path / "db")]) == 1

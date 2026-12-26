@@ -8,31 +8,59 @@ to the code that wrote it, at the same commit); here the producer is an image
 or a release binary, so the tie is recorded next to the data and checked.
 
 Evidence
-    Every tracked file under a ``vectors/`` directory of ``tests/conformance/``
-    (``tests/conformance/vectors/``, ``differential/*/vectors/``,
-    ``network_oracle/vectors/``, ...), and every
-    ``*.oracle.*`` file under ``tests/`` or ``packages/*/tests/``, except the
+    Every tracked file under a ``vectors/`` or ``recorded/`` directory of
+    ``tests/conformance/`` (``tests/conformance/vectors/``,
+    ``differential/*/vectors/``, ``network_oracle/vectors/``, the tip
+    monitor's, memory sampler's, toolbox's, scenarios' and devnet lock's
+    ``recorded/``, ...), every ``*.oracle.*`` file under ``tests/`` or
+    ``packages/*/tests/``, and every file under the :data:`RECORDED_ROOTS`
+    (recorded Haskell output kept beside the tests that parse it), except the
     inputs in :data:`INPUTS` (upstream files the node reads, not Haskell
-    output).
+    output) and ``README.md`` files (they describe the data).
 
 Provenance record
     A ``*meta.json`` file, or the ``meta``/``oracle`` object (or top-level
-    ``image_id``) a JSON evidence file carries itself. A file is covered by its
-    own record, by ``<stem>.meta.json`` beside it, or by a record in its
-    directory or a parent directory below the evidence root.
+    ``image_id``) a JSON evidence file carries itself.
+
+Covered, per file (m7.0.15b)
+    A file is covered by its own record, by ``<stem>.meta.json`` beside it, or
+    by a ``*meta.json`` in its directory or a parent directory that **names**
+    it: some key or string value of the record is the file's path relative to
+    the record's directory (a ``covers`` list, a ``files`` table, a
+    ``fixture_sha256`` map...). A record does not cover a whole directory: a
+    file dropped next to it, or produced by another build, is uncovered until
+    a record names it.
 
 Tied to a pinned Haskell build
     Every image digest the record names (``image_id``, ``*_image_id``,
     ``manifest_digest``/``config_digest``, ``<arch>_manifest``/``<arch>_config``)
     is a pin, and it names at least one. A record that names no image must
-    carry the release binary's ``--version`` text with the pinned rev
-    (``git rev <vendor/cardano-node gitlink>``): a live cardano-node 11.2.4
-    answered. The pins are every ``PINNED_IMAGES`` tuple in
-    ``vibe.tools.oracle`` (read from the source, so a broken import cannot
-    hide one) and the image IDs the build recipes record in
-    ``infra/**/README.md``. A run's results README (``infra/**/results/``)
-    is not a build recipe and also records vibe-node's own images, and a
-    base image row (``| Base ...``) names no Haskell build: neither is a pin.
+    carry the release binary's version in a version field (``node_version``,
+    ``cardano_node`` or ``cardano_node_version``) in one of two exact
+    forms: ``cardano-node --version``'s own two lines (``cardano-node 11.2.4 -
+    <os-arch> - <ghc>`` and ``git rev <rev>``) or ``11.2.4 (git rev <rev>)``,
+    with the version and the full 40-hex rev equal to the pinned ones
+    (``vendor/cardano-node``'s cabal version and gitlink): a live cardano-node
+    11.2.4 answered. A ``git rev`` anywhere else (a note, a command line) does
+    not count.
+
+    The pins are every ``PINNED_IMAGES`` tuple in ``vibe.tools.oracle`` (read
+    from the source, so a broken import cannot hide one) and the README-only
+    pins in :data:`README_PINS` (images no Python client pins, such as the
+    devnet-init builds), each while its build recipe (``infra/**/README.md``)
+    still lists it. Every digest a build recipe lists must be one or the other
+    (:func:`unclaimed_readme_digests`): a pin dropped from ``PINNED_IMAGES``
+    stops being a pin although its README row is still there, and the gate
+    names the row. A run's results README (``infra/**/results/``) is not a
+    build recipe and also records vibe-node's own images, and a base image row
+    (``| Base ...``) names no Haskell build: neither gives a pin.
+
+Recorded from vibe-node's own tree (m7.0.15b)
+    A record with ``"producer": "vibe-node"`` vouches for copies of the
+    repository's own files (the devnet lock's recorded ``m7.0.6`` scripts),
+    not Haskell output. It names the commit they were recorded from (40 hex)
+    and a ``git_blobs`` map from each file (relative to the record) to its git
+    blob ID, which must equal the committed file's ``git hash-object``.
 """
 
 from __future__ import annotations
@@ -48,22 +76,44 @@ from pathlib import Path, PurePosixPath
 
 __all__ = [
     "INPUTS",
+    "README_PINS",
+    "RECORDED_ROOTS",
+    "Pins",
     "Record",
     "check_record",
+    "coverage_groups",
     "evidence_files",
     "image_digests",
+    "named_files",
     "pinned_image_ids",
     "pinned_node_rev",
+    "pinned_node_version",
+    "pins",
     "provenance_records",
+    "readme_digests",
+    "unclaimed_readme_digests",
     "uncovered",
+    "version_fields",
 ]
 
 ORACLE_PACKAGE = "packages/vibe-tools/src/vibe/tools/oracle"
-_VECTORS = re.compile(r"^tests/conformance/(.+/)?vectors/")
+NODE_CABAL = "cardano-node/cardano-node.cabal"
+"""The node's cabal file, inside ``vendor/cardano-node``."""
+_VECTORS = re.compile(r"^tests/conformance/(.+/)?(vectors|recorded)/")
 _ORACLE_FILE = re.compile(r"^(tests|packages/[^/]+/tests)/.*\.oracle\.")
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+_ANY_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _IMAGE_KEY = re.compile(r"(^|_)image_id$|^(manifest|config)_digest$|^[a-z0-9]+_(manifest|config)$")
+_VERSION_KEY = re.compile(r"^(node_version|cardano_node|cardano_node_version)$")
+_VERSION_FORMS = (
+    # cardano-node --version: "<name> <version> - <os>-<arch> - <compiler>-<ver>"
+    # then "git rev <gitRev>" (cardano-node/app/cardano-node.hs, runVersionCommand)
+    re.compile(r"cardano-node (\d+\.\d+\.\d+) - \S+ - \S+\ngit rev ([0-9a-f]{40})\n?"),
+    re.compile(r"(\d+\.\d+\.\d+) \(git rev ([0-9a-f]{40})\)"),
+)
 _RECORD_KEYS = ("meta", "oracle", "image_id")
+_VIBE = "vibe-node"
+_DOCS = "README.md"
 
 INPUTS: Mapping[str, str] = {
     "tests/conformance/vectors/node/configs/": (
@@ -73,6 +123,44 @@ INPUTS: Mapping[str, str] = {
 }
 """Path prefixes under the evidence roots that hold inputs, with the reason."""
 
+RECORDED_ROOTS: Mapping[str, str] = {
+    "tests/conformance/fixtures/ledger-oracle-plutus/": (
+        "the m7.5.7r ledger oracle's plutus.* answers (test_ledger_oracle_plutus_client.py)"
+    ),
+    "tests/conformance/consensus/fixtures/gen-header/": (
+        "gen-header's recorded output (test_genheader_client.py)"
+    ),
+    "packages/vibe-cardano/tests/fixtures/praos/": (
+        "Haskell-written PraosState values and preview headers (m7.3.3)"
+    ),
+    "packages/vibe-cardano/tests/crypto/fixtures/cardano-cli/": (
+        "key, opcert and verdict files cardano-cli wrote (m7.1.2)"
+    ),
+}
+"""Recorded Haskell output outside ``vectors/``/``recorded/`` (m7.0.15b), with what it is."""
+
+README_PINS: Mapping[str, str] = {
+    "sha256:5136ef347798bee256e8ceb0bf2893556b02abc9e1f4f9e70045d815523c2fd9": (
+        "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit 645cd23c)"
+    ),
+    "sha256:413cd90ec9a4846e0b331f2950fc1b2e017066522b5ef5f9d34b5a312f8b8f1a": (
+        "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit fbb0f581)"
+    ),
+    "sha256:3989755b0321da8c9115f2f9ec4d9fa3be1d61b1fe63786b504c568bf392a15a": (
+        "infra/ledger-oracle/README.md, Mempool traces: the ledger-oracle-deps:11.2.4-m7010 "
+        "stage the hotkey and mempool-trace builds used"
+    ),
+    "sha256:d0de8458c6aecf9ded99bf8ce63a03c44049ec5b3e6f5278cf6ecdba5a596b96": (
+        "infra/ledger-oracle/README.md, N2N server traces (arm64, containerd ID)"
+    ),
+    "sha256:9fa86d7ee2b76f6737ffda0845cf52c31d842f7572037b81639dc6ec1f29d786": (
+        "infra/ledger-oracle/README.md, N2N server traces (arm64, classic ID)"
+    ),
+}
+"""Image IDs only a build recipe README pins (no ``PINNED_IMAGES`` client), with where.
+
+Adding a README-only pin is a reviewed change here as well as in the README."""
+
 
 @dataclass(frozen=True, slots=True)
 class Record:
@@ -80,6 +168,15 @@ class Record:
 
     path: str
     data: Mapping[str, object]
+
+
+@dataclass(frozen=True, slots=True)
+class Pins:
+    """What a record may name: the pinned image IDs and the pinned release."""
+
+    images: frozenset[str]
+    node_rev: str
+    node_version: str
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -94,18 +191,19 @@ def tracked_files(repo: Path) -> tuple[str, ...]:
     return tuple(_git(repo, "ls-files", "-z", "tests", "packages").split("\0")[:-1])
 
 
+def _is_evidence(f: str) -> bool:
+    if PurePosixPath(f).name == _DOCS or f.startswith(tuple(INPUTS)):
+        return False
+    return bool(_VECTORS.match(f) or _ORACLE_FILE.match(f) or f.startswith(tuple(RECORDED_ROOTS)))
+
+
 def evidence_files(repo: Path) -> list[str]:
-    """Every tracked frozen-evidence file, inputs excluded."""
-    return [
-        f
-        for f in tracked_files(repo)
-        if (_VECTORS.match(f) or _ORACLE_FILE.match(f)) and not f.startswith(tuple(INPUTS))
-    ]
+    """Every tracked frozen-evidence file, inputs and READMEs excluded."""
+    return [f for f in tracked_files(repo) if _is_evidence(f)]
 
 
 @cache
-def pinned_image_ids(repo: Path) -> frozenset[str]:
-    """Every pinned image ID: ``PINNED_IMAGES`` in the oracle clients, digests in infra READMEs."""
+def _client_pins(repo: Path) -> frozenset[str]:
     pins: set[str] = set()
     for src in sorted((repo / ORACLE_PACKAGE).glob("*.py")):
         for node in ast.parse(src.read_text()).body:
@@ -121,13 +219,36 @@ def pinned_image_ids(repo: Path) -> frozenset[str]:
                 ):
                     if isinstance(call.value, ast.Constant) and isinstance(call.value.value, str):
                         pins.add(call.value.value)
-    for readme in sorted((repo / "infra").rglob("README.md")):
-        if "results" in readme.relative_to(repo).parts:
-            continue  # a run's results, not a build recipe (it lists vibe's images too)
-        for line in readme.read_text().splitlines():
-            if not line.lstrip().startswith("| Base"):  # a base image is no Haskell build
-                pins.update(re.findall(r"sha256:[0-9a-f]{64}", line))
     return frozenset(pins)
+
+
+@cache
+def readme_digests(repo: Path) -> dict[str, tuple[str, ...]]:
+    """Every image ID a build recipe README lists, with its ``path:line`` locations."""
+    out: dict[str, list[str]] = {}
+    for readme in sorted((repo / "infra").rglob("README.md")):
+        rel = readme.relative_to(repo)
+        if "results" in rel.parts:
+            continue  # a run's results, not a build recipe (it lists vibe's images too)
+        for n, line in enumerate(readme.read_text().splitlines(), 1):
+            if line.lstrip().startswith("| Base"):  # a base image is no Haskell build
+                continue
+            for digest in _ANY_DIGEST.findall(line):
+                out.setdefault(digest, []).append(f"{rel.as_posix()}:{n}")
+    return {d: tuple(v) for d, v in out.items()}
+
+
+@cache
+def pinned_image_ids(repo: Path) -> frozenset[str]:
+    """``PINNED_IMAGES`` in the oracle clients, and the README-only pins a README still lists."""
+    listed = readme_digests(repo)
+    return _client_pins(repo) | {d for d in README_PINS if d in listed}
+
+
+def unclaimed_readme_digests(repo: Path) -> dict[str, tuple[str, ...]]:
+    """README digests that neither a client nor :data:`README_PINS` pins (a dropped pin's row)."""
+    claimed = _client_pins(repo) | set(README_PINS)
+    return {d: where for d, where in readme_digests(repo).items() if d not in claimed}
 
 
 @cache
@@ -136,17 +257,69 @@ def pinned_node_rev(repo: Path) -> str:
     return _git(repo, "rev-parse", "HEAD:vendor/cardano-node").strip()
 
 
-def image_digests(data: object, path: str = "") -> Iterator[tuple[str, str]]:
-    """``(dotted key, digest)`` for every image digest a record names."""
+@cache
+def pinned_node_version(repo: Path) -> str:
+    """The pinned cardano-node's version: ``version:`` of its cabal file at the gitlink."""
+    rev = pinned_node_rev(repo)
+    text = _git(repo / "vendor/cardano-node", "show", f"{rev}:{NODE_CABAL}")
+    match = re.search(r"^version:\s*(\S+)\s*$", text, re.M)
+    if match is None:
+        raise ValueError(f"no version line in vendor/cardano-node/{NODE_CABAL}")
+    return match.group(1)
+
+
+def pins(repo: Path) -> Pins:
+    """The repository's :class:`Pins`."""
+    return Pins(pinned_image_ids(repo), pinned_node_rev(repo), pinned_node_version(repo))
+
+
+def _walk(data: object, path: str = "") -> Iterator[tuple[str, str, object]]:
+    """``(dotted path, last key, value)`` for every value in ``data``."""
     if isinstance(data, Mapping):
         for key, value in data.items():
             where = f"{path}.{key}" if path else str(key)
-            if isinstance(value, str) and _DIGEST.match(value) and _IMAGE_KEY.search(str(key)):
-                yield where, value
-            yield from image_digests(value, where)
+            yield where, str(key), value
+            yield from _walk(value, where)
     elif isinstance(data, list):
         for i, value in enumerate(data):
-            yield from image_digests(value, f"{path}[{i}]")
+            yield from _walk(value, f"{path}[{i}]")
+
+
+def image_digests(data: object) -> Iterator[tuple[str, str]]:
+    """``(dotted key, digest)`` for every image digest a record names."""
+    for where, key, value in _walk(data):
+        if isinstance(value, str) and _DIGEST.match(value) and _IMAGE_KEY.search(key):
+            yield where, value
+
+
+def version_fields(data: object) -> Iterator[tuple[str, str]]:
+    """``(dotted key, text)`` for every version field a record has."""
+    for where, key, value in _walk(data):
+        if isinstance(value, str) and _VERSION_KEY.match(key):
+            yield where, value
+
+
+def _strings(data: object) -> Iterator[str]:
+    if isinstance(data, Mapping):
+        for key, value in data.items():
+            yield str(key)
+            yield from _strings(value)
+    elif isinstance(data, list):
+        for value in data:
+            yield from _strings(value)
+    elif isinstance(data, str):
+        yield data
+
+
+def named_files(record: Record) -> set[str]:
+    """The repo paths a record names relative to its own directory."""
+    base = PurePosixPath(record.path).parent
+    out = set()
+    for s in _strings(record.data):
+        if s and "\n" not in s and not s.startswith(("/", "./")):
+            if ".." not in PurePosixPath(s).parts:
+                out.add(str(base / s))
+    return out
 
 
 def provenance_records(repo: Path) -> dict[str, Record]:
@@ -162,19 +335,59 @@ def provenance_records(repo: Path) -> dict[str, Record]:
     return records
 
 
-def check_record(record: Record, pins: frozenset[str], node_rev: str) -> list[str]:
-    """What keeps ``record`` from being tied to a pinned Haskell build (empty: tied)."""
+def _check_vibe_source(record: Record, repo: Path) -> list[str]:
+    commit = record.data.get("commit")
+    blobs = record.data.get("git_blobs")
+    problems = []
+    if not (isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit)):
+        problems.append("a vibe-node record names the 40-hex commit it was recorded from")
+    if not (isinstance(blobs, Mapping) and blobs):
+        return [*problems, "a vibe-node record lists git_blobs for every file it covers"]
+    base = PurePosixPath(record.path).parent
+    for name, blob in blobs.items():
+        path = str(base / str(name))
+        if not (repo / path).is_file():
+            problems.append(f"git_blobs names {path}, which is not committed")
+        elif _git(repo, "hash-object", "--no-filters", path).strip() != blob:
+            problems.append(f"{path} is not the recorded blob {blob}")
+    return problems
+
+
+def check_record(record: Record, pinned: Pins, repo: Path | None = None) -> list[str]:
+    """What keeps ``record`` from being tied to a pinned build (empty: tied).
+
+    ``repo`` is needed only for a ``"producer": "vibe-node"`` record (its blobs).
+    """
+    if record.data.get("producer") == _VIBE:
+        if repo is None:
+            return ["a vibe-node record is checked against the repository"]
+        return _check_vibe_source(record, repo)
     digests = list(image_digests(record.data))
-    if not digests:
-        if f"git rev {node_rev}" in json.dumps(record.data):
-            return []
+    if digests:
         return [
-            "names no image digest and no cardano-node --version with the pinned rev "
-            f"(git rev {node_rev})"
+            f"{key} = {digest} is not a pinned image"
+            for key, digest in digests
+            if digest not in pinned.images
         ]
-    return [
-        f"{key} = {digest} is not a pinned image" for key, digest in digests if digest not in pins
-    ]
+    versions = list(version_fields(record.data))
+    if not versions:
+        return [
+            "names no image digest and no version field with the pinned cardano-node "
+            f"{pinned.node_version} (git rev {pinned.node_rev})"
+        ]
+    problems = []
+    for key, text in versions:
+        match = next((m for form in _VERSION_FORMS if (m := form.fullmatch(text))), None)
+        if match is None:
+            problems.append(
+                f"{key} = {text!r} is neither cardano-node --version nor 'V (git rev R)'"
+            )
+        elif match.groups() != (pinned.node_version, pinned.node_rev):
+            problems.append(
+                f"{key} names cardano-node {match.group(1)} at {match.group(2)}, "
+                f"not the pinned {pinned.node_version} at {pinned.node_rev}"
+            )
+    return problems
 
 
 def _stem(name: str) -> str:
@@ -185,16 +398,39 @@ def _stem(name: str) -> str:
 
 
 def uncovered(repo: Path, records: Mapping[str, Record]) -> list[str]:
-    """Evidence files no provenance record covers."""
-    record_dirs = {str(PurePosixPath(p).parent) for p in records if p.endswith("meta.json")}
+    """Evidence files no provenance record covers (itself, its stem's meta, or by name)."""
+    named: set[str] = set()
+    for path, record in records.items():
+        if path.endswith("meta.json"):
+            named |= named_files(record)
     out = []
     for f in evidence_files(repo):
         path = PurePosixPath(f)
         if f in records or str(path.parent / f"{_stem(path.name)}.meta.json") in records:
             continue
-        parent = path.parent
-        while len(parent.parts) > 2 and str(parent) not in record_dirs:
-            parent = parent.parent
-        if str(parent) not in record_dirs:
+        if f not in named:
             out.append(f)
     return out
+
+
+def coverage_groups(repo: Path, records: Mapping[str, Record]) -> dict[str, list[str]]:
+    """Evidence files grouped for the gate's per-group test.
+
+    Below the nearest directory that holds a ``*meta.json``, a file directly in
+    it is its own group and a subdirectory is one group (one capture's
+    subtree); a file with no record directory above it is grouped with its
+    own directory.
+    """
+    record_dirs = {str(PurePosixPath(p).parent) for p in records if p.endswith("meta.json")}
+    groups: dict[str, list[str]] = {}
+    for f in evidence_files(repo):
+        path = PurePosixPath(f)
+        anchor = path.parent
+        while len(anchor.parts) > 2 and str(anchor) not in record_dirs:
+            anchor = anchor.parent
+        if str(anchor) not in record_dirs:
+            group = str(path.parent)
+        else:
+            group = str(anchor / path.relative_to(anchor).parts[0])
+        groups.setdefault(group, []).append(f)
+    return groups

@@ -9,9 +9,14 @@ only the registry may expect a failure, ``xfail_strict``). Three checks:
    are left out, and neither holds evidence.
 2. **Evidence names a pinned Haskell build** (:mod:`vibe.tools.conformance.provenance`).
    Every frozen record names a pinned image, or the release binary's
-   ``--version`` at the pinned rev; every frozen file is covered by a record.
+   ``--version`` at the pinned rev; every frozen file is named by a record
+   (m7.0.15b: per file, recorded data outside ``vectors/`` included); every
+   README pin is claimed.
 3. **The self-referential tests EVID-11 named stay gone** (review §3.14), each
    replaced by a check against Haskell's own output.
+4. **Nothing hides frozen data or a test lane** (m7.0.15b): no frozen-evidence
+   module skips at collection time, and the ``tcp`` lane script runs every
+   ``tcp``-marked test file.
 
 Haskell analogue: the Haskell repositories gate a PR on their golden, CDDL
 and property suites with known failures as tasty ``expectFailBecause``
@@ -21,12 +26,13 @@ the goldens sit at the commit that wrote them).
 
 from __future__ import annotations
 
+import ast
+import json
 import re
 import shlex
 import tomllib
-from collections import defaultdict
-from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from dataclasses import dataclass, replace
+from pathlib import Path
 
 import pytest
 
@@ -34,10 +40,10 @@ from vibe.tools.conformance import provenance as prov
 
 ROOT = Path(__file__).resolve().parents[2]
 RECORDS = prov.provenance_records(ROOT)
-EVIDENCE_DIRS: dict[str, list[str]] = defaultdict(list)
-for _f in prov.evidence_files(ROOT):
-    EVIDENCE_DIRS[str(PurePosixPath(_f).parent)].append(_f)
+PINS = prov.pins(ROOT)
+GROUPS = prov.coverage_groups(ROOT, RECORDS)
 UNCOVERED = set(prov.uncovered(ROOT, RECORDS))
+TCP_LANE = ROOT / "infra/devnet/scripts/run_tcp_tests.sh"
 
 
 # --- 1. CI runs all the evidence -------------------------------------------------------
@@ -97,11 +103,42 @@ def test_benchmarks_hold_no_evidence() -> None:
 
 def test_pins_are_read() -> None:
     """The pin set holds the clients' pins (e.g. the e5 ledger oracle) and the rev is a commit."""
-    pins = prov.pinned_image_ids(ROOT)
-    assert "sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060" in pins
-    assert "sha256:66690566d32fb64989f0a1747fa7db48222e9764daf6ff72b5bab7bd3a3c5496" in pins
-    assert re.fullmatch(r"[0-9a-f]{40}", prov.pinned_node_rev(ROOT))
+    assert "sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060" in PINS.images
+    assert "sha256:66690566d32fb64989f0a1747fa7db48222e9764daf6ff72b5bab7bd3a3c5496" in PINS.images
+    assert re.fullmatch(r"[0-9a-f]{40}", PINS.node_rev)
+    assert PINS.node_version == "11.2.4"
     assert len(RECORDS) > 50
+
+
+def test_every_readme_pin_is_claimed() -> None:
+    """A build recipe's image ID is a client's ``PINNED_IMAGES`` entry or a named README pin.
+
+    Without this a pin dropped from ``PINNED_IMAGES`` would still pass while
+    its README row stays (m7.0.15b).
+    """
+    unclaimed = prov.unclaimed_readme_digests(ROOT)
+    assert not unclaimed, f"README image IDs nobody pins (drop the row or pin it): {unclaimed}"
+    listed = prov.readme_digests(ROOT)
+    gone = sorted(d for d in prov.README_PINS if d not in listed)
+    assert not gone, f"README_PINS entries no build recipe lists any more: {gone}"
+
+
+def test_a_dropped_client_pin_is_no_pin(tmp_path: Path) -> None:
+    """A README row of an image no client and no README_PINS entry pins gives no pin."""
+    digest = "sha256:" + "ab" * 32
+    (tmp_path / "infra/x").mkdir(parents=True)
+    (tmp_path / "infra/x/README.md").write_text(f"| arm64 | `{digest}` |\n")
+    (tmp_path / prov.ORACLE_PACKAGE).mkdir(parents=True)
+    (tmp_path / prov.ORACLE_PACKAGE / "client.py").write_text("PINNED_IMAGES = ()\n")
+    assert digest not in prov.pinned_image_ids(tmp_path)
+    assert prov.unclaimed_readme_digests(tmp_path) == {digest: ("infra/x/README.md:1",)}
+    (tmp_path / prov.ORACLE_PACKAGE / "client.py").write_text(
+        f"PINNED_IMAGES = (Pin(manifest_digest={digest!r}),)\n"
+    )
+    prov.pinned_image_ids.cache_clear()
+    prov._client_pins.cache_clear()
+    assert digest in prov.pinned_image_ids(tmp_path)
+    assert prov.unclaimed_readme_digests(tmp_path) == {}
 
 
 def test_pins_name_only_haskell_builds() -> None:
@@ -120,28 +157,120 @@ def test_pins_name_only_haskell_builds() -> None:
     assert vibe_chaos not in pins
     assert debian_base not in pins
     record = prov.Record("x.meta.json", {"image_id": vibe_chaos})
-    assert prov.check_record(record, pins, prov.pinned_node_rev(ROOT))
+    assert prov.check_record(record, PINS)
 
 
-def test_input_exemptions_match_files() -> None:
-    """Every :data:`~vibe.tools.conformance.provenance.INPUTS` prefix still names files."""
+_REV = "206291115de9cc2c6661827e60748468062f421b"
+_LONG = f"cardano-node 11.2.4 - linux-x86_64 - ghc-9.6\ngit rev {_REV}"
+
+
+@pytest.mark.parametrize(
+    ("data", "tied"),
+    [
+        ({"node_version": _LONG}, True),
+        ({"node_version": _LONG + "\n"}, True),
+        ({"meta": {"cardano_node": f"11.2.4 (git rev {_REV})"}}, True),
+        ({"cardano_node_version": _LONG}, True),
+        # the rev only in a note, a command or a differently-named field: a substring is no tie
+        ({"note": f"re-run with git rev {_REV}"}, False),
+        ({"tool": f"cardano-cli 11.7.0.0 (cardano-node 11.2.4, git rev {_REV})"}, False),
+        ({"vibe_node_version": _LONG}, False),
+        # not exactly the pinned rev and version
+        ({"node_version": _LONG + "00"}, False),
+        ({"node_version": _LONG.replace(_REV, _REV[:-1] + "0")}, False),
+        ({"node_version": _LONG.replace("11.2.4", "11.2.3")}, False),
+        ({"node_version": f"x {_LONG}"}, False),
+        ({"node_version": "cardano-node 11.2.4 - linux-x86_64 - ghc-9.6"}, False),
+        # one bad version field spoils the record
+        ({"node_version": _LONG, "cardano_node": "10.1.4 (git rev " + "0" * 40 + ")"}, False),
+    ],
+)
+def test_the_version_tie_is_exact(data: dict[str, object], tied: bool) -> None:
+    """The ``--version`` tie is a whole version field, not a ``git rev`` substring (m7.0.15b)."""
+    pinned = replace(PINS, node_rev=_REV, node_version="11.2.4")
+    assert (prov.check_record(prov.Record("x.meta.json", data), pinned) == []) is tied
+
+
+def test_a_vibe_source_record_is_checked_blob_by_blob() -> None:
+    """The devnet lock's recorded scripts are vibe-node's own files, tied by git blob ID."""
+    path = "tests/conformance/devnet_lock/recorded/meta.json"
+    record = RECORDS[path]
+    assert record.data["producer"] == "vibe-node"
+    assert prov.check_record(record, PINS, ROOT) == []
+    assert prov.check_record(record, PINS) != []  # needs the repository
+    blobs = dict(record.data["git_blobs"])  # type: ignore[call-overload]
+    blobs["devnet-run.m7.0.6"] = "0" * 40
+    tampered = prov.Record(path, {**record.data, "git_blobs": blobs})
+    assert any("not the recorded blob" in p for p in prov.check_record(tampered, PINS, ROOT))
+    no_commit = prov.Record(path, {**record.data, "commit": "7ed5554b"})
+    assert any("40-hex commit" in p for p in prov.check_record(no_commit, PINS, ROOT))
+
+
+def test_transcribed_versions_quote_the_recorded_files() -> None:
+    """A record that copies a version out of the data must copy it exactly."""
+    toolbox = ROOT / "tests/conformance/toolbox/recorded"
+    meta = json.loads((toolbox / "meta.json").read_text())
+    assert meta["node_version"] + "\n" == (toolbox / "cardano-node--version.txt").read_text()
+    cli = ROOT / "packages/vibe-cardano/tests/crypto/fixtures/cardano-cli"
+    verdicts = json.loads((cli / "opcert-indefinite-bytes.verdicts.json").read_text())
+    side = json.loads((cli / "opcert-indefinite-bytes.verdicts.meta.json").read_text())
+    version, rev = re.fullmatch(r"(\S+) \(git rev (\S+)\)", side["cardano_node"]).groups()  # type: ignore[union-attr]
+    assert side["tool"] == verdicts["tool"]
+    assert f"cardano-node {version}, git rev {rev}" in verdicts["tool"]
+
+
+def test_input_exemptions_and_recorded_roots_match_files() -> None:
+    """Every ``INPUTS`` prefix and every ``RECORDED_ROOTS`` prefix still names files."""
     files = prov.tracked_files(ROOT)
-    for prefix in prov.INPUTS:
+    for prefix in (*prov.INPUTS, *prov.RECORDED_ROOTS):
         assert any(f.startswith(prefix) for f in files), prefix
+
+
+def test_recorded_data_outside_vectors_is_evidence() -> None:
+    """The recordings m7.0.15b brought under the gate are evidence, READMEs are not."""
+    evidence = set(prov.evidence_files(ROOT))
+    for f in (
+        "tests/conformance/tipmon/recorded/transcripts/haskell-node-1.jsonl",
+        "tests/conformance/memsampler/recorded/haskell-node-1.resources.log",
+        "tests/conformance/toolbox/recorded/cardano-node--version.txt",
+        "tests/conformance/devnet_lock/recorded/host-run.m7.0.6.sh",
+        "tests/conformance/fixtures/ledger-oracle-plutus/answers.jsonl",
+        "tests/conformance/consensus/fixtures/gen-header/generate.json",
+        "packages/vibe-cardano/tests/fixtures/praos/preview/praos_state_89735034.cbor",
+        "packages/vibe-cardano/tests/crypto/fixtures/cardano-cli/throwaway.opcert",
+    ):
+        assert f in evidence, f
+    assert "packages/vibe-cardano/tests/fixtures/praos/preview/README.md" not in evidence
+
+
+def test_a_record_covers_only_the_files_it_names() -> None:
+    """A meta beside a file no longer covers it unless it names it (m7.0.15b).
+
+    ``coders.oracle.meta.json`` sits beside ``primitive_decoders.oracle.jsonl``
+    but records another table's run; ``leader.oracle.meta.json`` names both of
+    its tables.
+    """
+    golden = "packages/vibe-cardano/tests/binary/golden/"
+    assert golden + "primitive_decoders.oracle.jsonl" in UNCOVERED
+    assert golden + "coders.oracle.jsonl" not in UNCOVERED
+    leader = "packages/vibe-cardano/tests/consensus/protocol/golden/"
+    assert leader + "check_is_leader.oracle.jsonl" not in UNCOVERED
+    record = prov.Record("a/b/meta.json", {"covers": ["x.cbor", "sub/y.cbor", "../z", "/abs"]})
+    assert prov.named_files(record) >= {"a/b/x.cbor", "a/b/sub/y.cbor"}
+    assert not prov.named_files(record) & {"a/z", "/abs", "a/b/../z"}
 
 
 @pytest.mark.parametrize("path", sorted(RECORDS))
 def test_record_is_tied_to_a_pinned_haskell_build(path: str) -> None:
-    problems = prov.check_record(
-        RECORDS[path], prov.pinned_image_ids(ROOT), prov.pinned_node_rev(ROOT)
-    )
+    problems = prov.check_record(RECORDS[path], PINS, ROOT)
     assert not problems, f"{path}: " + "; ".join(problems)
 
 
-@pytest.mark.parametrize("directory", sorted(EVIDENCE_DIRS))
-def test_evidence_has_a_provenance_record(directory: str) -> None:
-    missing = sorted(f for f in EVIDENCE_DIRS[directory] if f in UNCOVERED)
-    assert not missing, f"frozen evidence with no provenance record: {missing}"
+@pytest.mark.parametrize("group", sorted(GROUPS))
+def test_evidence_has_a_provenance_record(group: str) -> None:
+    """Every file is named by a record (``prov.coverage_groups`` gives the groups)."""
+    missing = sorted(f for f in GROUPS[group] if f in UNCOVERED)
+    assert not missing, f"frozen evidence no provenance record names: {missing}"
 
 
 # --- 3. EVID-11: the self-referential tests stay gone ----------------------------------
@@ -239,3 +368,72 @@ def test_retired_assertion_is_gone(item: Retired) -> None:
         if pattern.search(line)
     ]
     assert not hits, f"EVID-11 {item.part}: the non-Haskell check is back: {hits}"
+
+
+# --- 4. nothing hides frozen data or a test lane (m7.0.15b) ----------------------------
+
+
+def _test_modules() -> list[Path]:
+    trees = [ROOT / "tests", *sorted(ROOT.glob("packages/*/tests"))]
+    return [p for tree in trees for p in sorted(tree.rglob("test_*.py"))]
+
+
+def _module_level_skips(path: Path) -> list[int]:
+    """Lines of module-level ``pytest.skip(..., allow_module_level=True)``/``importorskip``."""
+    tree = ast.parse(path.read_text())
+    lines = []
+    for node in tree.body:
+        for sub in ast.walk(node):
+            if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                break
+            if not (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute)):
+                continue
+            if sub.func.attr == "importorskip" or (
+                sub.func.attr == "skip"
+                and any(k.arg == "allow_module_level" for k in sub.keywords)
+            ):
+                lines.append(sub.lineno)
+    return lines
+
+
+def test_no_frozen_evidence_module_skips_at_collection() -> None:
+    """A ``golden``/``conformance`` module never skips at import (the plugin fails it at
+    runtime too); its committed data is read directly, so a deletion fails.
+    """
+    from vibe.tools.conformance.divergences import FROZEN_MARKERS, LIVE_MARKERS, module_markers
+
+    offenders = []
+    for path in _test_modules():
+        text = path.read_text()
+        if "allow_module_level" not in text and "importorskip" not in text:
+            continue
+        marks = module_markers(path)
+        if FROZEN_MARKERS & marks and not LIVE_MARKERS & marks:
+            offenders += [f"{path.relative_to(ROOT)}:{n}" for n in _module_level_skips(path)]
+    assert not offenders, f"frozen-evidence modules that skip at collection: {offenders}"
+
+
+def _tcp_marked_files() -> set[str]:
+    out = set()
+    for path in _test_modules():
+        text = path.read_text()
+        if "tcp" not in text:
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if (
+                isinstance(node, ast.Attribute)
+                and node.attr == "tcp"
+                and isinstance(node.value, ast.Attribute)
+                and node.value.attr == "mark"
+            ):
+                out.add(str(path.relative_to(ROOT)))
+    return out
+
+
+def test_the_tcp_lane_runs_every_tcp_test() -> None:
+    """``addopts`` deselects ``tcp`` everywhere else, so the lane must list every such file."""
+    text = TCP_LANE.read_text()
+    listed = set(re.findall(r"^\s+(\S+/test_\w+\.py)\s*\\?$", text, re.M))
+    assert _tcp_marked_files() == listed
+    assert "-m tcp" in text
+    assert "--require-oracles" not in text  # tcp tests are not oracle tests

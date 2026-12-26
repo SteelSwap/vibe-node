@@ -54,12 +54,21 @@ Frozen evidence never skips (m7.0.15)
     ``--require-oracles`` fails it where the oracle should exist.
 
     The one other allowed skip is evidence not frozen yet:
-    :func:`require_frozen` (``path = require_frozen(path, reason)``) or the
+    :func:`require_frozen` (``require_frozen(path, reason)``) or the
     ``pending_evidence(path, reason)`` marker. Both skip only while ``path``
-    does not exist; once it is committed the test runs (the marker then fails
-    the test, so the mark is deleted). ``--require-oracles`` fails these skips
-    too. An oracle-marked test that also carries ``tcp`` is a collection
-    failure: ``addopts`` deselects ``tcp``, so CI would never run it.
+    does not exist; once it is committed both fail the test (m7.0.15b), so
+    the call or the mark is replaced by a direct read in the freezing PR and
+    a later deletion fails instead of skipping again. ``--require-oracles``
+    fails these skips too. An oracle-marked test that also carries ``tcp`` is
+    a collection failure: ``addopts`` deselects ``tcp``, so CI would never
+    run it.
+
+    A module skipped at collection time (``pytest.skip(...,
+    allow_module_level=True)``, a module-level ``importorskip``) has no items,
+    so the rules above cannot see it. Its markers are read from the source
+    instead (the module-level ``pytestmark``): a module marked ``golden`` or
+    ``conformance`` and neither ``oracle`` nor ``devnet`` that skips at
+    collection fails in every run (m7.0.15b), like its tests would.
 
 Only the registry may expect a failure (m7.0.15)
     A test with an oracle marker that reports XFAIL (an inline
@@ -81,6 +90,7 @@ Nothing to compare (m7.0.4b)
 
 from __future__ import annotations
 
+import ast
 import importlib
 import os
 import re
@@ -89,6 +99,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -160,19 +171,26 @@ class PendingEvidence(pytest.skip.Exception):
     """The skip of a test whose frozen Haskell evidence is not committed yet (m7.0.15)."""
 
 
-def require_frozen(path: Path, reason: str) -> Path:
-    """Return ``path``, or skip the test as pending evidence while it does not exist.
+def require_frozen(path: Path, reason: str) -> NoReturn:
+    """Skip the test as pending evidence while ``path`` does not exist; fail once it does.
 
-    The only skip a ``golden``/``conformance`` test may take for its own data:
-    it cannot fire once the file is committed, so frozen evidence never skips.
+    The only skip a ``golden``/``conformance`` test may take for its own data.
+    Once the file is committed the call is dormant: a later deletion of the
+    file would turn it back into a pending skip. So an existing ``path`` fails
+    the test (m7.0.15b), as the ``pending_evidence`` marker does: the PR that
+    freezes the file replaces the call with a direct read.
 
     Args:
         path: The frozen evidence file the test reads.
         reason: Why it is not frozen yet, with its card (e.g. ``VNODE-637: ...``).
     """
-    if not path.exists():
-        raise PendingEvidence(f"pending evidence, {path.name} not frozen yet: {reason}")
-    return path
+    if path.exists():
+        pytest.fail(
+            f"require_frozen: {path.name} is committed, so read it directly and delete the "
+            f"call (a later deletion must fail, not skip) ({reason})",
+            pytrace=False,
+        )
+    raise PendingEvidence(f"pending evidence, {path.name} not frozen yet: {reason}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -487,7 +505,7 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
                 f"{PENDING_MARKER}: {path} is committed, so this test must run; delete the mark",
                 pytrace=False,
             )
-        require_frozen(item.config.rootpath / path, reason)
+        raise PendingEvidence(f"pending evidence, {Path(path).name} not frozen yet: {reason}")
 
 
 def _skip_reason(longrepr: object) -> str:
@@ -552,12 +570,53 @@ def _unregistered_xfail(item: pytest.Item, report: pytest.TestReport, names: set
     )
 
 
+def module_markers(path: Path) -> frozenset[str]:
+    """The marker names a test module's module-level ``pytestmark`` names (from its source).
+
+    A module skipped at collection time never yields items, so this is the only
+    way to know what it holds. Every ``pytest.mark.<name>`` (called or not)
+    inside the ``pytestmark`` assignment's value counts.
+    """
+    try:
+        tree = ast.parse(path.read_text())
+    except OSError, SyntaxError, UnicodeDecodeError:
+        return frozenset()
+    names: set[str] = set()
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else []
+        if isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        if not any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in targets):
+            continue
+        for sub in ast.walk(node.value):  # type: ignore[union-attr]
+            if (
+                isinstance(sub, ast.Attribute)
+                and isinstance(sub.value, ast.Attribute)
+                and sub.value.attr == "mark"
+            ):
+                names.add(sub.attr)
+    return frozenset(names)
+
+
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
 def pytest_make_collect_report(collector: pytest.Collector):
-    """Under ``--require-oracles``, a module skipped at collection time fails."""
+    """Fail a frozen-evidence module skipped at collection time; under
+    ``--require-oracles``, fail any module skipped at collection time.
+    """
     outcome = yield
     report = outcome.get_result()
-    if report.skipped and collector.config.getoption("require_oracles"):
+    if not report.skipped:
+        return
+    marks = module_markers(collector.path) if isinstance(collector, pytest.Module) else frozenset()
+    frozen = sorted(FROZEN_MARKERS.intersection(marks))
+    if frozen and not LIVE_MARKERS.intersection(marks):
+        report.outcome = "failed"
+        report.longrepr = (
+            f"frozen evidence never skips: a {'/'.join(frozen)} module was skipped at "
+            "collection time, so none of its tests ran; read committed data directly, or "
+            f"skip one test with require_frozen ({_skip_reason(report.longrepr)})"
+        )
+    elif collector.config.getoption("require_oracles"):
         report.outcome = "failed"
         report.longrepr = (
             "--require-oracles: module skipped at collection time, so its oracle "
