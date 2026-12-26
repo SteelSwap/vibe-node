@@ -1,5 +1,5 @@
 {
-  "accepted": 1001,
+  "accepted": 1003,
   "mutation_bases": [
     [
       "conway tx.cbor golden",
@@ -214,8 +214,8 @@
   "preview": 418,
   "probes": 320,
   "regenerate": "python -m vibe.tools.oracle.conway_tx_vectors",
-  "rows": 1851,
-  "witness": 113,
+  "rows": 1857,
+  "witness": 119,
   "witness_oracle": {
     "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
     "target": "cardano-node 11.2.4"

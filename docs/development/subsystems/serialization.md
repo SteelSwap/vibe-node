@@ -336,17 +336,19 @@ regenerates identically):
 - **Mutations:** 1000 distinct mutations of 51 Haskell-written transactions, drawn by
   Hypothesis from a fixed seed. Byte edits, tx-level edits and body-key edits.
 - **Preview:** the 418 Conway transactions of the preview chunks 30380-30382.
-- **Witness** (M7.1.10b, checked by `test_tx_wits.py`): 113 rows asked of the e4 image
+- **Witness** (M7.1.10b, checked by `test_tx_wits.py`): 119 rows asked of the e4 image
   (the e3 image gives the same answers on the whole file): the `WitVKey` and
   `BootstrapWitness` field sizes, counts and byte-string forms, the non-empty and
   duplicate rules, the redeemer and datum forms, and 13 native scripts (the `RequireMOf`
   count at the `Int` bounds, slots at the `Word64` bounds and negative, 2000 and 15,000
   deep) in each of the five places a Conway transaction carries one: witness key 1,
   the Allegra and Alonzo auxiliary data, an output's and the collateral return's
-  reference script. `decode_conway_tx` decodes those keys a second time with vibe's
-  decoders over the original bytes, so 103 rows agree; the 10 deep-script rows are
-  strict xfails (the pinned fork refuses them first). Eight mutants, each removing one
-  of the vibe-side checks, are caught.
+  reference script, plus 6 rows (wave K review) of the heads around a reference script:
+  tag 24 at an 8-byte head and tag 24 around indefinite-length bytes.
+  `decode_conway_tx` decodes those keys a second time with vibe's decoders over the
+  original bytes, so 109 rows agree; the 10 deep-script rows are strict xfails (the
+  pinned fork refuses them first). Ten mutants, each removing one of the vibe-side
+  checks, are caught.
 
 Every accepted row has Haskell's TxId, re-encoding, `sizeTxF` and auxiliary-data hash,
 and every refused row is refused. At the fork pin 41 rows of `test_conway_tx.py` are strict xfails (53 before M7.1.10b), each one a

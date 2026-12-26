@@ -25,7 +25,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from vibe.cardano.binary.decoding import Decoder, DecoderErrorDeserialiseFailure, Version
+from vibe.cardano.binary.decoding import (
+    Decoder,
+    DecoderErrorDeserialiseFailure,
+    TokenType,
+    Version,
+)
 from vibe.cardano.core_types import TxOut
 
 __haskell_api__ = "Cardano.Ledger.Babbage.TxOut"
@@ -108,6 +113,8 @@ def decode_tx_out_bytes(raw: bytes, version: int, offset: int = 0) -> TxOut:
 _SCRIPT_REF_KEY = 3
 _ENCODED_CBOR_TAG = 24
 _NATIVE_SCRIPT = 0
+# cborg's ``decodeTag`` reads a tag at any head width; an 8-byte head is ``TypeTag64``.
+_REF_TAG_TOKENS = (TokenType.TAG, TokenType.TAG64)
 
 
 def check_native_script_ref(d: Decoder) -> None:
@@ -119,15 +126,20 @@ def check_native_script_ref(d: Decoder) -> None:
     summand 0 is ``NativeScript`` (``Summands "AlonzoScript" decodeScript``,
     eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Scripts.hs:728-744), the Allegra
     ``Timelock`` decoder (eras/allegra/impl/src/Cardano/Ledger/Allegra/Scripts.hs:246-287).
-    An array-form output has no reference script. Any other shape under key 3 (no tag
-    24, indefinite bytes) is the fork's verdict and is skipped here.
+    An array-form output has no reference script. The tag is cborg's ``decodeTag``, so
+    any head width of tag 24 is read (an 8-byte head is ``TypeTag64``); the bytes are
+    ``decodeNestedCborBytes`` = ``decodeNestedCborTag >> decodeBytes``
+    (libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding.hs:238-239), definite
+    only below version 12 (Decoding/Decoder.hs:358-363), so indefinite-length script bytes
+    are refused (``expected bytes``) where the pinned fork takes them. Any other tag under
+    key 3 is the fork's verdict and is skipped here.
 
     Raises:
         DecoderErrorDeserialiseFailure: the native script is one Haskell refuses
             (``expected int``, ``expected word``, ...), at the offset after the
             script's bytes, with the inner failure as ``Script: ...``.
     """
-    from vibe.cardano.binary.decoding import DecoderError, TokenType
+    from vibe.cardano.binary.decoding import DecoderError
 
     if d.peek_token_type() not in (
         TokenType.MAP_LEN,
@@ -140,11 +152,11 @@ def check_native_script_ref(d: Decoder) -> None:
     i = 0
     while (i < n) if n is not None else not d.decode_break_or():
         key = d.decode_word()
-        if key == _SCRIPT_REF_KEY and d.peek_token_type() is TokenType.TAG:
-            if d.decode_tag() != _ENCODED_CBOR_TAG or d.peek_token_type() is not TokenType.BYTES:
+        if key == _SCRIPT_REF_KEY and d.peek_token_type() in _REF_TAG_TOKENS:
+            if d.decode_tag64() != _ENCODED_CBOR_TAG:
                 d.skip_well_formed()  # type: ignore[attr-defined]
             else:
-                inner = d.decode_bytes()
+                inner = _decode_script_ref_bytes(d)
                 try:
                     _check_script_bytes(inner, d.version)
                 except DecoderError as e:
@@ -152,6 +164,11 @@ def check_native_script_ref(d: Decoder) -> None:
         else:
             d.skip_well_formed()  # type: ignore[attr-defined]
         i += 1
+
+
+def _decode_script_ref_bytes(d: Decoder) -> bytes:
+    """``decodeBytes`` after ``decodeNestedCborTag``: definite below version 12."""
+    return d.decode_bytes()
 
 
 def _check_script_bytes(inner: bytes, version: Version) -> None:

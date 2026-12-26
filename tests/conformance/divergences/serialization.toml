@@ -1021,14 +1021,6 @@ match = "vibe accepts, Haskell"
 note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
 
 [[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/conway/output/script_tag24_indef_bytes]"
-finding = "CDB-16"
-owner_branch = "m7.1.4d-refuse-like-haskell"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell"
-note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
-
-[[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/datum_null]"
 finding = "CDB-16"
 owner_branch = "m7.1.4d-refuse-like-haskell"
@@ -1053,14 +1045,6 @@ match = "vibe accepts, Haskell"
 note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
 
 [[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/script_tag24_indef_bytes]"
-finding = "CDB-16"
-owner_branch = "m7.1.4d-refuse-like-haskell"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell"
-note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
-
-[[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/datum_null]"
 finding = "CDB-16"
 owner_branch = "m7.1.4d-refuse-like-haskell"
@@ -1083,14 +1067,6 @@ owner_branch = "m7.1.4d-refuse-like-haskell"
 raises = ["AssertionError"]
 match = "vibe accepts, Haskell"
 note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/script_tag24_indef_bytes]"
-finding = "CDB-16"
-owner_branch = "m7.1.4d-refuse-like-haskell"
-raises = ["AssertionError"]
-match = "vibe accepts, Haskell"
-note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
 
 [[divergence]]
 test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/output/datum_null]"

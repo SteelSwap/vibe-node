@@ -12,10 +12,11 @@ and the ``WitVKey`` and ``BootstrapWitness`` records go through Haskell's record
 
 Evidence, every row decoded at Conway's ``eraProtVerLow`` (9):
 
-* the ``witness`` group of ``../../golden/conway_tx.oracle.jsonl`` (113 rows, the pinned
+* the ``witness`` group of ``../../golden/conway_tx.oracle.jsonl`` (119 rows, the pinned
   11.2.4 ledger oracle, op ``decode``, kind ``tx``; frozen with ``python -m
-  vibe.tools.oracle.conway_tx_vectors --group witness``): the witness-set differential
-  and 13 native scripts in each of the 5 places;
+  vibe.tools.oracle.conway_tx_vectors --group witness``): the witness-set differential,
+  13 native scripts in each of the 5 places, and the heads around a reference script
+  (tag 24 with an 8-byte head, indefinite-length script bytes; wave K review);
 * the M7.1.11 probes of the same file that already cover the witness set (63- and
   65-byte signatures, the 31-byte key, the empty and duplicate vkey sets);
 * M7.1.10a's 40 Conway rows (``script_integrity.oracle.jsonl``: empty, mixed, duplicate
@@ -110,7 +111,7 @@ def _check(raw: bytes, want: dict) -> None:
 def test_the_witness_rows_are_the_generators() -> None:
     cases = vectors.witness_group_cases()
     assert [(r["name"], r["cbor"]) for r in WITNESS] == [(n, raw.hex()) for n, raw in cases]
-    assert len({r["name"] for r in WITNESS}) == len(WITNESS) == 113
+    assert len({r["name"] for r in WITNESS}) == len(WITNESS) == 119
     assert len(vectors.NATIVE_SCRIPT_PLACES) * len(vectors.native_script_cases()) == 65
 
 
@@ -149,6 +150,14 @@ def test_the_witness_rows_cover_the_brief() -> None:
         "datums duplicate": True,
         "datums empty": False,
         "aux metadata map under tag 28": False,
+        # The heads around a reference script (wave K review): cborg's ``decodeTag``
+        # reads tag 24 at any width, ``decodeBytes`` is definite-only below 12.
+        "script ref tag 24 with an 8-byte head, script out of range, output ref": False,
+        "script ref tag 24 with an 8-byte head, output ref": True,
+        "script ref tag 24 around indefinite-length bytes, output ref": False,
+        "script ref tag 24 with an 8-byte head, script out of range, collateral ref": False,
+        "script ref tag 24 with an 8-byte head, collateral ref": True,
+        "script ref tag 24 around indefinite-length bytes, collateral ref": False,
     }.items():
         assert verdict[name] is ok, name
     for name, _, _ in vectors.native_script_cases():
@@ -199,6 +208,13 @@ def _skip_item(d: Any) -> None:
     d.skip_well_formed()
 
 
+def _bytes_any_form(d: Any) -> bytes:
+    """The mutant's ``decodeBytesDefOrIndef`` (the version-12 reading) at every version."""
+    import cbor2
+
+    return cbor2.loads(d.with_slice(lambda d: d.skip_well_formed())[1])
+
+
 def _disagreements() -> list[str]:
     return [
         r["name"]
@@ -236,6 +252,14 @@ def test_unmutated_agrees_on_every_shallow_row() -> None:
         ("aux tag not checked", "aux metadata map under tag 28"),
         ("reference scripts skipped", "native script expire negative, output ref"),
         ("collateral return skipped", "native script mof int min - 1, collateral ref"),
+        (
+            "8-byte tag head skipped",
+            "script ref tag 24 with an 8-byte head, script out of range, output ref",
+        ),
+        (
+            "indefinite script bytes taken",
+            "script ref tag 24 around indefinite-length bytes, output ref",
+        ),
     ],
 )
 def test_mutant_is_caught(mutant: str, caught: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -263,6 +287,12 @@ def test_mutant_is_caught(mutant: str, caught: str, monkeypatch: pytest.MonkeyPa
         monkeypatch.setattr(decoder, "assert_tag", lambda d, tag: d.decode_tag())
     elif mutant == "reference scripts skipped":
         monkeypatch.setattr(conway_tx_out, "_check_script_bytes", lambda inner, version: None)
+    elif mutant == "8-byte tag head skipped":
+        from vibe.cardano.binary.decoding import TokenType
+
+        monkeypatch.setattr(conway_tx_out, "_REF_TAG_TOKENS", (TokenType.TAG,))
+    elif mutant == "indefinite script bytes taken":
+        monkeypatch.setattr(conway_tx_out, "_decode_script_ref_bytes", _bytes_any_form)
     elif mutant == "collateral return skipped":
         monkeypatch.setattr(
             "vibe.cardano.ledger.eras.conway.tx_body._COLLATERAL_RETURN", -1, raising=True

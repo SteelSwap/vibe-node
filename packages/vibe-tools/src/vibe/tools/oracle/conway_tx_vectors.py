@@ -769,12 +769,49 @@ def witness_set_cases() -> list[tuple[str, bytes]]:
     ]
 
 
+def _script_ref_out_raw(key3: bytes) -> bytes:
+    """A map-form output whose key 3 is ``key3`` as given."""
+    return cmap((uint(0), bstr(ADDR)), (uint(1), uint(5_000_000)), (uint(3), key3))
+
+
+def _ref_tx(place: str, out: bytes) -> bytes:
+    if place == "output ref":
+        return tx(cmap((uint(0), set258(TXIN)), (uint(1), arr(out)), (uint(2), uint(1))))
+    return tx(body((uint(13), set258(TXIN)), (uint(16), out)))
+
+
+def script_ref_head_cases() -> list[tuple[str, bytes]]:
+    """The heads around a reference script (wave K review of M7.1.10b).
+
+    ``decodeCIC "Script"`` is ``decodeNestedCborBytes`` = ``decodeNestedCborTag >>
+    decodeBytes`` (libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding.hs:238-239):
+    cborg's ``decodeTag`` takes tag 24 at any head width (an 8-byte head included), and
+    ``decodeBytes`` is definite-only below version 12 (Decoding/Decoder.hs:358-363).
+    """
+    bad = arr(uint(3), uint(INT_MAX + 1), arr())  # ``RequireMOf`` count outside ``Int``
+    good = arr(uint(3), uint(1), arr(_require_sig()))
+    tag24_8 = b"\xdb" + (24).to_bytes(8, "big")
+    out = []
+    for place in ("output ref", "collateral ref"):
+        for name, key3 in (
+            ("tag 24 with an 8-byte head, script out of range", tag24_8 + bstr(arr(uint(0), bad))),
+            ("tag 24 with an 8-byte head", tag24_8 + bstr(arr(uint(0), good))),
+            (
+                "tag 24 around indefinite-length bytes",
+                tag(24, b"\x5f" + bstr(arr(uint(0), good)) + b"\xff"),
+            ),
+        ):
+            out.append((f"script ref {name}, {place}", _ref_tx(place, _script_ref_out_raw(key3))))
+    return out
+
+
 def witness_group_cases() -> list[tuple[str, bytes]]:
     """Every row of the ``witness`` group, in order."""
     out = list(witness_set_cases())
     for name, timelock, _ in native_script_cases():
         for place in NATIVE_SCRIPT_PLACES:
             out.append((f"native script {name}, {place}", native_script_tx(place, timelock)))
+    out.extend(script_ref_head_cases())
     return out
 
 

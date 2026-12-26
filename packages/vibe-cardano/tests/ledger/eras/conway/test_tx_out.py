@@ -108,7 +108,7 @@ def test_output_verdict_is_haskells(row: dict) -> None:
 
     Haskell's failure offset lies inside the output (so the verdict is the output's);
     vibe reports the output's own offset (the fork does not track offsets inside it,
-    held off for the pycardano fork lane).
+    held off for the pycardano fork lane), or Haskell's where vibe's own walker refuses.
     """
     (item,) = row["items"]
     raw = bytes.fromhex(item["cbor"])
@@ -119,7 +119,9 @@ def test_output_verdict_is_haskells(row: dict) -> None:
         assert not row["ok"], f"vibe rejects ({e}), Haskell accepts"
         hs = _haskell_offset(row) - item["offset"]
         assert 0 <= hs <= len(raw), row["error"]
-        assert e.offset == 0
+        # 0 for a fork refusal; Haskell's own offset for vibe's reference-script walker
+        # (``check_native_script_ref``, which reads the heads as Haskell does).
+        assert e.offset in (0, hs), (e.offset, hs)
         return
     assert row["ok"], f"vibe accepts, Haskell: {row['error']}"
     assert sized.size == len(raw)
