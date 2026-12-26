@@ -109,100 +109,86 @@ note = "cardano/n2c/Block shelley: the block body holds shelley txs, which need 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Allegra]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx allegra: GenTx of an empty allegra tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
+note = "cardano/n2c/GenTx allegra: the m7.1.13a GenTx registry has no allegra codec; m7.1.15a registers it (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Alonzo]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx alonzo: GenTx of an empty alonzo tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
+note = "cardano/n2c/GenTx alonzo: the m7.1.13a GenTx registry has no alonzo codec; m7.1.15a registers it (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Babbage]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx babbage: GenTx of an empty babbage tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Conway]"
-finding = "EVID-5"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx conway: decode_gentx/encode_gentx are stubs (Shelley/Ledger/Mempool.hs:280-290)"
+note = "cardano/n2c/GenTx babbage: the m7.1.13a GenTx registry has no babbage codec; m7.1.15a registers it (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Dijkstra]"
 finding = "BHFC-13"
-owner_branch = "upgrade-track (VNODE-598)"
+owner_branch = "m7.1.13b-dijkstra-gentx"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
+note = "cardano/n2c/GenTx Dijkstra: the m7.1.13a GenTx registry has no Dijkstra codec (era index 7, enabled by Haskell at both versions); m7.1.13b registers it"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Mary]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx mary: GenTx of an empty mary tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
+note = "cardano/n2c/GenTx mary: the m7.1.13a GenTx registry has no mary codec; m7.1.15a registers it (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTx_Shelley]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTx shelley: GenTx of an empty shelley tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
+note = "cardano/n2c/GenTx shelley: the m7.1.13a GenTx registry has no shelley codec; m7.1.15a registers it (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Allegra]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId allegra: the txId check decodes GenTx_Allegra, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
+note = "cardano/n2c/GenTxId allegra: decode_gentxid decodes (DecCBOR TxId is the same in every era); the txId check decodes GenTx_Allegra, which needs m7.1.15a's allegra codec (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Alonzo]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId alonzo: the txId check decodes GenTx_Alonzo, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
+note = "cardano/n2c/GenTxId alonzo: decode_gentxid decodes (DecCBOR TxId is the same in every era); the txId check decodes GenTx_Alonzo, which needs m7.1.15a's alonzo codec (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Babbage]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId babbage: the txId check decodes GenTx_Babbage, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Conway]"
-finding = "EVID-5"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId conway: decode_gentxid stub, and txId of GenTx_Conway from its original body bytes must equal it (m7.1.13)"
+note = "cardano/n2c/GenTxId babbage: decode_gentxid decodes (DecCBOR TxId is the same in every era); the txId check decodes GenTx_Babbage, which needs m7.1.15a's babbage codec (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Dijkstra]"
 finding = "BHFC-13"
-owner_branch = "upgrade-track (VNODE-598)"
+owner_branch = "m7.1.13b-dijkstra-gentx"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
+note = "cardano/n2c/GenTxId Dijkstra: decode_gentxid decodes (DecCBOR TxId at version 12); the txId check decodes GenTx_Dijkstra, which m7.1.13b registers"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Mary]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId mary: the txId check decodes GenTx_Mary, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
+note = "cardano/n2c/GenTxId mary: decode_gentxid decodes (DecCBOR TxId is the same in every era); the txId check decodes GenTx_Mary, which needs m7.1.15a's mary codec (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Shelley]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId shelley: the txId check decodes GenTx_Shelley, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
+note = "cardano/n2c/GenTxId shelley: decode_gentxid decodes (DecCBOR TxId is the same in every era); the txId check decodes GenTx_Shelley, which needs m7.1.15a's shelley codec (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Block_Allegra]"
@@ -249,100 +235,86 @@ note = "cardano/n2n/Block shelley: the block body holds shelley txs, which need 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Allegra]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx allegra: GenTx of an empty allegra tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
+note = "cardano/n2n/GenTx allegra: the m7.1.13a GenTx registry has no allegra codec; m7.1.15a registers it (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Alonzo]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx alonzo: GenTx of an empty alonzo tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
+note = "cardano/n2n/GenTx alonzo: the m7.1.13a GenTx registry has no alonzo codec; m7.1.15a registers it (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Babbage]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx babbage: GenTx of an empty babbage tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Conway]"
-finding = "EVID-5"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx conway: decode_gentx/encode_gentx are stubs (Shelley/Ledger/Mempool.hs:280-290)"
+note = "cardano/n2n/GenTx babbage: the m7.1.13a GenTx registry has no babbage codec; m7.1.15a registers it (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Dijkstra]"
 finding = "BHFC-13"
-owner_branch = "upgrade-track (VNODE-598)"
+owner_branch = "m7.1.13b-dijkstra-gentx"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
+note = "cardano/n2n/GenTx Dijkstra: the m7.1.13a GenTx registry has no Dijkstra codec (era index 7, enabled by Haskell at both versions); m7.1.13b registers it"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Mary]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx mary: GenTx of an empty mary tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
+note = "cardano/n2n/GenTx mary: the m7.1.13a GenTx registry has no mary codec; m7.1.15a registers it (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTx_Shelley]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTx shelley: GenTx of an empty shelley tx needs the pre-Conway tx decoders (DEFER-LOW); NS envelope decode_gentx stub (m7.1.13)"
+note = "cardano/n2n/GenTx shelley: the m7.1.13a GenTx registry has no shelley codec; m7.1.15a registers it (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Allegra]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId allegra: the txId check decodes GenTx_Allegra, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
+note = "cardano/n2n/GenTxId allegra: decode_gentxid decodes (DecCBOR TxId is the same in every era); the txId check decodes GenTx_Allegra, which needs m7.1.15a's allegra codec (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Alonzo]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId alonzo: the txId check decodes GenTx_Alonzo, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
+note = "cardano/n2n/GenTxId alonzo: decode_gentxid decodes (DecCBOR TxId is the same in every era); the txId check decodes GenTx_Alonzo, which needs m7.1.15a's alonzo codec (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Babbage]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId babbage: the txId check decodes GenTx_Babbage, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Conway]"
-finding = "EVID-5"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId conway: decode_gentxid stub, and txId of GenTx_Conway from its original body bytes must equal it (m7.1.13)"
+note = "cardano/n2n/GenTxId babbage: decode_gentxid decodes (DecCBOR TxId is the same in every era); the txId check decodes GenTx_Babbage, which needs m7.1.15a's babbage codec (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Dijkstra]"
 finding = "BHFC-13"
-owner_branch = "upgrade-track (VNODE-598)"
+owner_branch = "m7.1.13b-dijkstra-gentx"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId Dijkstra: Dijkstra is UnsupportedEra in vibe (era index 7); the era is NEW (plan §7.1)"
+note = "cardano/n2n/GenTxId Dijkstra: decode_gentxid decodes (DecCBOR TxId at version 12); the txId check decodes GenTx_Dijkstra, which m7.1.13b registers"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Mary]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId mary: the txId check decodes GenTx_Mary, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
+note = "cardano/n2n/GenTxId mary: decode_gentxid decodes (DecCBOR TxId is the same in every era); the txId check decodes GenTx_Mary, which needs m7.1.15a's mary codec (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Shelley]"
 finding = "EVID-5"
-owner_branch = "m7.1.15-pre-conway-tx-decoders"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId shelley: the txId check decodes GenTx_Shelley, which needs the pre-Conway tx decoders (DEFER-LOW); decode_gentxid stub (m7.1.13)"
+note = "cardano/n2n/GenTxId shelley: decode_gentxid decodes (DecCBOR TxId is the same in every era); the txId check decodes GenTx_Shelley, which needs m7.1.15a's shelley codec (DEFER-LOW)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/Header_Dijkstra]"
@@ -453,116 +425,60 @@ note = "shelley/n2n/GenTxId shelley: the txId check decodes GenTx_Shelley, which
 # infra/cddl sidecar (docs/reference/testing.md, "CDDL lane").
 
 [[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Allegra]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Alonzo]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Babbage]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
-
-[[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Byron]"
 finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
+owner_branch = "m7.4.27-byron-ledger-pbft"
 raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Conway]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Dijkstra]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Mary]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTxId_Shelley]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTxId codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy txId"
+note = "Byron's GenTxId codec (decodeByronGenTxId, Byron/Ledger/Mempool.hs) is DEFER-LOW: m7.1.13a's decoder raises ByronBlockNotSupported after enforceSize \"MempoolPayload\" 2"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Allegra]"
 finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
+note = "vibe's GenTx registry has no Allegra codec yet (m7.1.15a, DEFER-LOW); Haskell's bytes satisfy tx"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Alonzo]"
 finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
+note = "vibe's GenTx registry has no Alonzo codec yet (m7.1.15a, DEFER-LOW); Haskell's bytes satisfy tx"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Babbage]"
 finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
+note = "vibe's GenTx registry has no Babbage codec yet (m7.1.15a, DEFER-LOW); Haskell's bytes satisfy tx"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Byron]"
 finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
+owner_branch = "m7.4.27-byron-ledger-pbft"
 raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
-
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Conway]"
-finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
+note = "Byron's GenTx codec (decodeByronGenTx, Byron/Ledger/Mempool.hs) is DEFER-LOW: m7.1.13a's decoder raises ByronBlockNotSupported after enforceSize \"MempoolPayload\" 2"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Dijkstra]"
 finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
+owner_branch = "m7.1.13b-dijkstra-gentx"
 raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
+note = "vibe's GenTx registry has no Dijkstra codec yet (m7.1.13b); Haskell's bytes satisfy tx"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Mary]"
 finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
+note = "vibe's GenTx registry has no Mary codec yet (m7.1.15a, DEFER-LOW); Haskell's bytes satisfy tx"
 
 [[divergence]]
 test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_n2n_encoding_validates[CardanoNodeToNodeVersion2/GenTx_Shelley]"
 finding = "CDDL-3"
-owner_branch = "m7.1.13-gentx-codecs"
+owner_branch = "m7.1.15a-pre-conway-tx-decoders"
 raises = ["NotImplementedError"]
-note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
+note = "vibe's GenTx registry has no Shelley codec yet (m7.1.15a, DEFER-LOW); Haskell's bytes satisfy tx"
 
 # --- m7.0.4b golden corpus extra roots (VNODE-447): the Alonzo test-suite blocks (eras/alonzo/test-suite/golden).
 # Each entry is one vendored golden file (case id in brackets); see
