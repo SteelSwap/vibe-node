@@ -3870,10 +3870,12 @@ stable descending sort over ascending pool ids.
 **Evidence.** The cardano-ledger-api Conway goldens are `serialize 11 [examples]`
 (`QuerySpec.hs:92-151`). `tests/ledger/api/test_state_query.py` builds, for each
 example, a `NewEpochState` that holds the transcribed values where the Haskell query
-reads them, runs the query and encodes the answers. 22 of the 24 match byte for byte.
-`queryProposals` and `queryRatifyState` answer with the example values, but encoding a
-`GovActionState` needs M7.1.4's `serialise_account_address`, so they are strict xfails
-owned by M7.1.4. Two examples are values no state can produce through their query:
+reads them, runs the query and encodes the answers. All 24 match byte for byte (wave V
+re-check): `queryProposals` and `queryRatifyState`, once strict xfails, pass since
+M7.1.4's real `serialise_account_address` landed, and no divergence entry is left. A
+mutant that flips the account address's network bit fails eight of them; one that drops
+the script bit survives, because every example reward account is a key hash (the
+script bit is M7.1.4's address tests'). Two examples are values no state can produce through their query:
 
 - `queryDRepDelegations` maps `DRepAlwaysNoConfidence` to an empty set, which the
   account fold never yields.
@@ -3881,10 +3883,10 @@ owned by M7.1.4. Two examples are values no state can produce through their quer
   `sppId exampleStakePoolParams`.
 
 For these two, the golden is checked against the transcribed value and the query
-against the nearest reachable state. In the golden corpus (`ledger-api/cbor`), 21
-Conway cases now decode and re-encode. The rest wait for the M7.1.4 credential decoder
-(`queryGovState`, `queryRatifyState`) and the M7.1.9 procedure decoder
-(`queryProposals`). The Dijkstra cases stay with the upgrade track. The non-myopic
+against the nearest reachable state. Every one of the 24 also decodes and re-encodes
+(`test_query_result_decode_reencode`), `queryGovState`, `queryRatifyState` and
+`queryProposals` included now that the M7.1.4 credential and M7.1.9 procedure decoders
+have landed. The Dijkstra cases stay with the upgrade track. The non-myopic
 result codec matches consensus's `Result_Conway_NonMyopicMemberRewards` golden.
 
 **Haskell vectors (adversarial review).** The goldens fix one or two example states per
