@@ -165,7 +165,7 @@ def test_cannot_rollback(registry: Any) -> None:
 
 #: Test-scale ``shortWait`` for ``StNext StCanAwait``: the limit that fires is the peer
 #: simulator's ``canAwaitTimeout = shortWait`` (10 s, GenChains.hs:242), after the server's
-#: ``MsgAwaitReply`` (Handlers.hs:136-139).
+#: ``MsgAwaitReply`` (Handlers.hs:134-136).
 _SHORT = 0.5
 
 
@@ -428,7 +428,6 @@ def test_terminate_ends_the_apps_and_leaves_nothing_behind(
     tree = H.BlockTree(trunk)
     peer = node.connect(H.Peer(1, tree, H.banal(trunk[-2])))
     node.wait_tip(trunk[-2])
-    t0 = time.monotonic()
     peer.control.hot.write(ControlMessage.TERMINATE)
     peer.set_state(H.banal(trunk[-1]))  # chain-sync reads the control message on its next message
     H.wait_until(
@@ -436,7 +435,6 @@ def test_terminate_ends_the_apps_and_leaves_nothing_behind(
         5,
         "the hot apps end",
     )
-    assert time.monotonic() - t0 < 5
     outs = peer.outcomes
     assert isinstance(outs["ChainSyncClient"].result, AskedToTerminate), outs
     assert outs["BlockFetchClient"].error is None, outs

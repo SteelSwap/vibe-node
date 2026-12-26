@@ -43,6 +43,7 @@ raw slices (the body hash and size need nothing else).
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -257,17 +258,25 @@ def register_header_decoders() -> None:
     from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
     from vibe.cardano.serialization import cardano_block as cb
 
-    for era in SHELLEY_BASED_ERAS:
-        index = int(CardanoEra[era.upper()])
-        if getattr(cb._HEADER_DECODERS[index], "__vibe_ledger_header__", False):
-            continue
-        decode = _header_decoder(era)
+    # One lock over check-then-register: the initiator runner forks the
+    # chain-sync and block-fetch apps on their own threads and each builds its
+    # codecs, so two threads can reach here at once. Haskell's codecs are
+    # pure values with no registration, hence no race to mirror.
+    with _HEADER_REGISTRATION_LOCK:
+        for era in SHELLEY_BASED_ERAS:
+            index = int(CardanoEra[era.upper()])
+            if getattr(cb._HEADER_DECODERS[index], "__vibe_ledger_header__", False):
+                continue
+            decode = _header_decoder(era)
 
-        def dec(d: Decoder, _ctxt: object, _decode: Callable[[Decoder], Any] = decode) -> Any:
-            return _decode(d)
+            def dec(d: Decoder, _ctxt: object, _decode: Callable[[Decoder], Any] = decode) -> Any:
+                return _decode(d)
 
-        dec.__vibe_ledger_header__ = True  # type: ignore[attr-defined]
-        cb.register_header_decoder(index, dec)
+            dec.__vibe_ledger_header__ = True  # type: ignore[attr-defined]
+            cb.register_header_decoder(index, dec)
+
+
+_HEADER_REGISTRATION_LOCK = threading.Lock()
 
 
 def era_version(era: str) -> Version:

@@ -30,6 +30,7 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.binary.decoding import DecoderErrorDeserialiseFailure
 from vibe.cardano.network import control_message as cm
 from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, Anchor, AnchoredFragment
 from vibe.cardano.network.block import ORIGIN
@@ -331,6 +332,110 @@ def test_deactivate_timeout_ends_the_connection(running: Any) -> None:
     assert mux.closed.is_set()
 
 
+def test_a_finished_deactivation_drops_the_deactivate_timeout(running: Any) -> None:
+    """Once every hot app has ended the peer is ``PeerWarm`` (``AllSucceeded``, PSA:1006-1014):
+    ``spsDeactivateTimeout`` no longer applies and the warm connection stays up past it.
+    """
+    apps = FakeApps(
+        cs=lambda _c: "done",
+        bf=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+        ka=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+    )
+    mux = FakeMux()
+    conn = InitiatorConnection(apps, None, CONN, mux, deactivate_timeout=0.2)  # type: ignore[arg-type]
+    r = running(conn)
+    wait_until(lambda: "BlockFetchClient" in conn.results(), 5, "block fetch ends")
+    time.sleep(0.5)
+    assert not r.done.is_set() and not mux.closed.is_set()
+    assert conn._warm
+    conn.control.established.write(ControlMessage.TERMINATE)
+    assert r.done.wait(5)
+
+
+def test_a_warm_connection_is_reactivated(running: Any) -> None:
+    """``activatePeerConnection`` on a ``PeerWarm`` connection (PSA:952-979): ``Continue`` to the
+    hot variable and the hot protocols started again on the same mux; the monitor waits for
+    the new runs, and their return deactivates the connection again.
+    """
+    runs: list[int] = []
+
+    def cs(ctx: Any) -> str:
+        runs.append(1)
+        if len(runs) == 1:
+            return "rolled back"
+        _until(ctx, ControlMessage.TERMINATE)
+        return "terminated"
+
+    apps = FakeApps(
+        cs=cs,
+        bf=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+        ka=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+    )
+    mux = FakeMux()
+    conn = InitiatorConnection(apps, None, CONN, mux)  # type: ignore[arg-type]
+    r = running(conn)
+    wait_until(lambda: conn._warm, 5, "the deactivation completes")
+    conn.start_protocols(ProtocolTemperature.HOT)
+    wait_until(lambda: len(runs) == 2, 5, "chain-sync starts again")
+    assert conn.control.hot() is ControlMessage.CONTINUE
+    assert "ChainSyncClient" not in conn.results() and "BlockFetchClient" not in conn.results()
+    time.sleep(0.1)
+    assert not r.done.is_set() and not mux.closed.is_set()
+    conn.control.hot.write(ControlMessage.TERMINATE)
+    wait_until(lambda: conn._warm, 5, "the second deactivation completes")
+    assert conn.results()["ChainSyncClient"].result == "terminated"
+    assert not r.done.is_set()
+    conn.control.established.write(ControlMessage.TERMINATE)
+    assert r.done.wait(5)
+    assert mux.closed.is_set()
+
+
+def test_a_hot_request_on_a_hot_connection_starts_nothing(running: Any) -> None:
+    """Hot already: the request is ignored (Haskell's ``activatePeerConnection`` only promotes
+    ``PeerWarm``, PSA:963-975), so no second chain-sync runs beside the first.
+    """
+    runs: list[int] = []
+
+    def cs(ctx: Any) -> None:
+        runs.append(1)
+        _until(ctx, ControlMessage.TERMINATE)
+
+    apps = FakeApps(
+        cs=cs,
+        bf=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+        ka=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+    )
+    conn = InitiatorConnection(apps, None, CONN, FakeMux())  # type: ignore[arg-type]
+    r = running(conn)
+    wait_until(lambda: len(runs) == 1, 5, "chain-sync starts")
+    conn.start_protocols(ProtocolTemperature.HOT)
+    time.sleep(0.2)
+    assert len(runs) == 1
+    conn.control.terminate()
+    assert r.done.wait(5)
+
+
+def test_close_timeout_ends_the_connection(running: Any) -> None:
+    """An established return is ``closePeerConnection`` (PSA:1048-1110): an app that ignores its
+    ``Terminate`` past ``spsCloseConnectionTimeout`` is cancelled and the mux stopped.
+    """
+    apps = FakeApps(
+        cs=lambda _c: _forever(),
+        bf=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+        ka=lambda _c: "done",
+    )
+    mux = FakeMux()
+    conn = InitiatorConnection(apps, None, CONN, mux, close_timeout=0.2)  # type: ignore[arg-type]
+    t0 = time.monotonic()
+    r = running(conn)
+    assert r.done.wait(5)
+    assert time.monotonic() - t0 >= 0.2
+    assert r.result is not None
+    assert isinstance(r.result["ChainSyncClient"].error, AsyncCancelled)
+    assert r.result["BlockFetchClient"].error is None
+    assert mux.closed.is_set()
+
+
 def test_held_protocols_start_on_request_from_another_thread(running: Any) -> None:
     """``start_established=False`` holds keep-alive until ``startProtocols SingEstablished``."""
     ka_started = threading.Event()
@@ -426,13 +531,31 @@ def test_terminate_writes_the_bundle_in_one_transaction(monkeypatch: pytest.Monk
     )
 
 
-async def test_control_message_var_wakes_an_asyncio_waiter_from_another_thread() -> None:
-    """``wait_for`` returns when another thread writes the message, with no poll (row 515)."""
+async def test_control_message_var_wakes_an_asyncio_waiter_from_another_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``wait_for`` returns when another thread writes the message, with no poll (row 515):
+    it sleeps on nothing and wakes once per write (keep-alive's bridge and the block-fetch
+    wait both use it).
+    """
+    waits: list[int] = []
+    real_event = asyncio.Event
+
+    class CountingEvent(real_event):  # type: ignore[valid-type, misc]
+        async def wait(self) -> Any:
+            waits.append(1)
+            return await super().wait()
+
+    async def no_sleep(*_a: Any, **_k: Any) -> None:
+        raise AssertionError("wait_for polled")
+
+    monkeypatch.setattr(cm.asyncio, "Event", CountingEvent)
+    monkeypatch.setattr(cm.asyncio, "sleep", no_sleep)
     var = ControlMessageVar()
-    threading.Timer(0.05, lambda: var.write(ControlMessage.TERMINATE)).start()
-    t0 = time.monotonic()
+    threading.Timer(0.05, lambda: var.write(ControlMessage.QUIESCE)).start()
+    threading.Timer(0.15, lambda: var.write(ControlMessage.TERMINATE)).start()
     await asyncio.wait_for(var.wait_for(ControlMessage.TERMINATE), 5)
-    assert time.monotonic() - t0 < 2
+    assert waits == [1, 1]  # one wake-up per write, none on a timer
     assert var._watchers == []  # the watch ends with the wait
 
 
@@ -574,10 +697,76 @@ def test_registered_decoders_are_strict_and_idempotent(fresh_header_decoders: No
     assert before[0] is cb._DEFAULT_HEADER_DECODERS[0]  # Byron's is register_byron_codecs'
     golden = (N2N_GOLDEN / "Header_Conway").read_bytes()
     assert decode_full(0, "Header", cb.decode_n2n_header_strict, golden)[0].era_index == 6
-    with pytest.raises(Exception):  # noqa: B017 - a truncated header is a codec failure
-        decode_full(0, "Header", cb.decode_n2n_header_strict, golden[:-1])
-    with pytest.raises(Exception):  # noqa: B017 - and so are trailing bytes
-        decode_full(0, "Header", cb.decode_n2n_header_strict, golden + b"\x00")
+    # [6, 24(bytes .size 849)]: change the tag-24 payload, keeping the outer framing valid,
+    # so the failure is the registered inner decoder's (the defaults raise NotImplementedError)
+    head = bytes.fromhex("8206d81859")
+    assert golden[:5] == head and int.from_bytes(golden[5:7], "big") == len(golden) - 7 == 849
+    inner = golden[7:]
+    junk = head + (len(inner) + 1).to_bytes(2, "big") + inner + b"\x00"
+    with pytest.raises(DecoderErrorDeserialiseFailure, match="trailing bytes in CBOR-in-CBOR"):
+        decode_full(0, "Header", cb.decode_n2n_header_strict, junk)
+    short = head + (len(inner) - 1).to_bytes(2, "big") + inner[:-1]
+    with pytest.raises(DecoderErrorDeserialiseFailure):
+        decode_full(0, "Header", cb.decode_n2n_header_strict, short)
+
+
+def test_concurrent_codecs_register_once(fresh_header_decoders: None) -> None:
+    """The runner forks chain-sync and block fetch at once and each builds its codecs: the
+    check-then-register of ``register_header_decoders`` must not race (two registrations of
+    one era raise ``ValueError``). Haskell's codecs are pure values with nothing to race on.
+    """
+    import sys
+
+    from vibe.cardano.serialization import cardano_block as cb
+
+    errors: list[BaseException] = []
+    barrier = threading.Barrier(4)
+
+    def build() -> None:
+        barrier.wait()
+        try:
+            n2n_apps._cardano_codecs(None)
+        except BaseException as exc:  # noqa: BLE001 - every failure is the test's
+            errors.append(exc)
+
+    old = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        threads = [threading.Thread(target=build) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(10)
+    finally:
+        sys.setswitchinterval(old)
+    assert errors == []
+    assert all(cb._HEADER_DECODERS[i] is not cb._DEFAULT_HEADER_DECODERS[i] for i in range(1, 7))
+
+
+def test_start_block_fetch_logic_defaults_to_the_connection_id_hash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The kernel's decision loop hashes its peers with Haskell's ``Hashable (ConnectionId
+    SockAddr)`` by default (``comparePeerGSV``'s ``hashWithSalt salt peer``), not the ``Int``
+    instance, which cannot hash a ``ConnectionId`` (row 507).
+    """
+    from vibe.cardano.network.connection_id import peer_hash_with_salt
+    from vibe.cardano.node import kernel_fetch as kf
+
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(kf, "block_fetch_logic", lambda *_a, **k: seen.update(k))
+
+    class Reg:
+        def fork_linked_thread(self, _name: str, body: Any) -> None:
+            body()
+
+    kernel = SimpleNamespace(
+        block_fetch_interface=None, get_fetch_client_registry=None, get_keep_alive_registry=None
+    )
+    kf.start_block_fetch_logic(Reg(), kernel)  # type: ignore[arg-type]
+    assert seen["peer_hash"] is peer_hash_with_salt
+    other = ConnectionId(CONN.local_address, SockAddrInet(3002, bytes([192, 0, 2, 2])))
+    assert seen["peer_hash"](7, CONN) != seen["peer_hash"](7, other)
 
 
 # ---------------------------------------------------------------------------

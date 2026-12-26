@@ -34,6 +34,13 @@ mux do:
   to end); an established one that returns closes it
   (``closePeerConnection``, :1048-1110: ``Terminate`` to every variable,
   ``spsCloseConnectionTimeout``, 120 s, ``Diffusion/Policies.hs:41-42``).
+  Once every hot protocol has returned the connection is warm and stays up
+  (``AllSucceeded``: ``PeerWarm``, :1006-1014); a later
+  :meth:`InitiatorConnection.start_protocols` of the hot temperature is
+  ``activatePeerConnection`` (:952-979): ``Continue`` to the hot variable
+  and the hot protocols started again on the same mux. Who promotes a warm
+  connection (the governor; at the m7.7.12c cutover, ``peer_manager``) is
+  not this module's.
 
 Here each app's thread is a linked thread of a registry private to the
 connection, and reaches the mux loop through a
@@ -260,6 +267,10 @@ class InitiatorConnection:
         self._initial.append(ProtocolTemperature.HOT)
         self._started: set[ProtocolTemperature] = set()
         self._expected: set[str] = set()
+        #: Labels whose outcome the monitor has handled.
+        self._seen: set[str] = set()
+        #: ``PeerWarm``: the hot protocols ran and all returned (deactivated).
+        self._warm = False
         self.deactivate_timeout = deactivate_timeout
         self.close_timeout = close_timeout
 
@@ -316,13 +327,18 @@ class InitiatorConnection:
         Callable from any thread while :meth:`run` runs: the connection's
         thread forks them (PeerStateActions.hs:1149-1196, ``activatePeerConnection``
         starting the hot protocols on a running connection). A temperature
-        starts once.
+        starts once, except that the hot one starts again on a warm
+        connection (``activatePeerConnection``, PeerStateActions.hs:952-979);
+        a hot request on a hot or deactivating connection is ignored (Haskell
+        throws ``ColdActivationException`` there; the governor never asks).
         """
         atomically(lambda tx: tx.write(self._requests, (*tx.read(self._requests), temperature)))
 
     def _fork(self, registry: Any, temperature: ProtocolTemperature) -> None:
         if temperature in self._started:
-            return
+            if temperature is not ProtocolTemperature.HOT or not self._warm:
+                return
+            self._reactivate()
         self._started.add(temperature)
         ctx = mk_initiator_context(
             temperature,
@@ -342,6 +358,26 @@ class InitiatorConnection:
                 self._record(label, lambda fn=fn, channel=channel: fn(self.version, ctx, channel)),
             )
 
+    def _reactivate(self) -> None:
+        """``activatePeerConnection`` on a ``PeerWarm`` connection (PeerStateActions.hs:952-979).
+
+        ``Continue`` to the hot variable; the hot protocols' last outcomes
+        are dropped (``startProtocols`` replaces their ``NotRunning`` entries,
+        :1149-1196) so the monitor waits for the new runs. There are no warm
+        protocols, so the warm variable's ``Quiesce`` is not written.
+        """
+        labels = {label for label, _n, _a in INITIATOR_PROTOCOLS[ProtocolTemperature.HOT]}
+
+        def stm(tx: Transaction) -> None:
+            outs = tx.read(self.outcomes)
+            tx.write(self.outcomes, {k: v for k, v in outs.items() if k not in labels})
+
+        # no hot app runs while warm, so the two need not share a transaction
+        self.control.hot.write(ControlMessage.CONTINUE)
+        atomically(stm, max_retries=BLOCKING)
+        self._seen -= labels
+        self._warm = False
+
     def run(self) -> dict[str, MiniProtocolOutcome]:
         """Run the connection's initiator side until it ends; return every thread's outcome.
 
@@ -355,7 +391,9 @@ class InitiatorConnection:
           connection ends;
         * an established app's return: ``Terminate`` to every variable, and
           every app has ``close_timeout`` to end, else the connection ends;
-        * every started app returned: the connection ends.
+        * every started app returned: the connection ends;
+        * every hot app returned after a deactivation: the connection is
+          warm, and a hot start request re-activates it.
 
         The runner then closes the mux, and leaving the registry cancels the
         threads still running.
@@ -389,7 +427,7 @@ class InitiatorConnection:
         atomically(ended, max_retries=BLOCKING)
 
     def _monitor(self, reg: Any) -> None:
-        seen: set[str] = set()
+        seen = self._seen
         hot_timeout: TVar | None = None  # registerDelay spsDeactivateTimeout
         close_timeout: TVar | None = None  # registerDelay spsCloseConnectionTimeout
 
@@ -430,6 +468,7 @@ class InitiatorConnection:
                 return
             if hot_timeout is not None:
                 if not any(_TEMPERATURE_OF[lbl] is ProtocolTemperature.HOT for lbl in running):
-                    hot_timeout = None  # deactivated: back to established
+                    hot_timeout = None  # AllSucceeded: PeerWarm (PeerStateActions.hs:1006-1014)
+                    self._warm = True
                 elif hot_expired:
                     return  # deactivate timed out: Mux.stop (PeerStateActions.hs:1024-1033)
