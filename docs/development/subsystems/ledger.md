@@ -4224,8 +4224,10 @@ of a withdrawal or a voter is `credScriptHash` (Credential.hs:214-217), #265's
 `cred_script_hash`; scripts provided are `getBabbageScriptsProvided` (witness scripts
 and the reference scripts of `referenceInputs ∪ inputs`, Babbage/UTxO.hs:136-166).
 
-**Checked against Haskell (m7.4.7, second pass).** No 11.2.4 oracle op evaluates a
-timelock or returns `getScriptsNeeded`, so the evidence is Haskell's own verdicts:
+**Checked against Haskell (m7.4.7, second and third passes).** No 11.2.4 oracle op
+evaluates a timelock alone, so that evidence is Haskell's own verdicts; the scripts-needed
+list is also compared directly with Haskell's `getScriptsNeeded`, the pinned e7 image's
+`scripts_needed` op (third pass, wave T):
 
 ```mermaid
 flowchart LR
@@ -4233,6 +4235,9 @@ flowchart LR
     P["908 preview transactions<br/>(the M7.4.25 window)"] -->|"blocks Haskell validated"| A["accepted: UTXOW's<br/>babbageMissingScripts and<br/>hasExactSetOfRedeemers held"]
     H --> V["vibe: eval_timelock,<br/>get_conway_scripts_needed,<br/>MEMPOOL bytes"]
     A --> V
+    G -->|"scripts_needed, pinned e7"| S["Haskell's getScriptsNeeded:<br/>(tag, index, hash) in order,<br/>getScriptsHashesNeeded"]
+    P -->|"scripts_needed, pinned e7"| S
+    S --> V
 ```
 
 | Evidence | What it pins | Test |
@@ -4240,16 +4245,17 @@ flowchart LR
 | 840 transactions judged by the e5 oracle's `applyTx` on the M7.4.21 corpus's PV 10 state (`tests/conformance/vectors/ledger/scripts-needed`, `python -m vibe.tools.conformance.scripts_needed_cases --check`) | `evalTimelock`: the 48-row truth table of both time locks against every interval shape (a lock without its bound is false in Haskell), the empty `AllOf`/`AnyOf`, `MOf` with m = -1, 0, n, n + 1, and 480 seeded trees; vibe's `eval_timelock` agrees on every one of 1,098 scripts and vibe's `MEMPOOL` gives Haskell's bytes | `tests/conformance/differential/tx/test_scripts_needed_oracle.py` |
 | the same freeze's 240 `purposes` cases: key, native and PlutusV3 DReps and script stake credentials register and vote in one transaction, the redeemers at Haskell's indices or moved | the certifying and voting indices (`OSet` order; `Ord Voter`, script credentials before key ones, which the wire order is not) and hash sets: vibe's needed set passes `hasExactSetOfRedeemers` and `babbageMissingScripts` exactly when Haskell reports neither failure | `test_vibe_scripts_needed_matches_haskell` |
 | the 908 transactions of the M7.4.25 preview window (621 blocks; 659 with redeemers, 634 with reference scripts; spending, minting, withdrawing and proposing purposes), on vibe's decoding of snapshot A plus the window's outputs (gated on the preview inputs; `tests/conformance/vectors/ledger/scripts-needed-preview`) | `sNeeded \ sRefs == sReceived` and the Plutus purposes' `(tag, index)` equal to the redeemer keys, as Haskell's acceptance requires, on all 908 | `tests/conformance/differential/tx/test_scripts_needed_preview.py` |
+| Haskell's `getScriptsNeeded` itself, from the pinned e7 oracle's `scripts_needed` (image `sha256:47a3d1a8243b`), on both sets: the 908 preview transactions each over its restricted UTxO (the entries for its inputs, reference inputs and collateral) and the 840 cases over the corpus's PV 10 pre-state UTxO (`haskell.jsonl.gz` beside each set's vectors, `python -m vibe.tools.conformance.scripts_needed_haskell {cases,preview} --check`) | the whole list in Haskell's order, purpose tag, `AsIx` index and script hash (2,289 preview entries: 2,125 spending, 153 minting, 10 withdrawing, 1 proposing; 2,095 case entries: 1,098 minting, 637 certifying, 360 voting), with the needed native scripts a reference input provides and the native purposes' indices that no verdict reaches; and the `getScriptsHashesNeeded` set: equal to vibe's on all 1,748 | `tests/conformance/differential/tx/test_scripts_needed_haskell.py` (always on; the preview recompute gated on the preview inputs) |
+| the hand-built transaction of `test_e7_ops_oracle_live.py` (every purpose; four withdrawals, three of them script accounts written out of `Ord AccountAddress` order, one on mainnet) and the 16 tx-chain transactions | the withdrawing index over several script withdrawals (`Ord AccountAddress`, network then credential, `ScriptHashObj` first; Address.hs:183-191), and every other index rule | `tests/conformance/differential/block/test_e7_ops_oracle_live.py` (oracle) |
 
 Mutants of the spending order, the index counting only scripts, the voter order, the
 certificate order, the `ConwayRegCert` witness rule and each missing purpose are all
-caught. One is not: reversing the withdrawals' order survives, because no Haskell case
-has two withdrawals (the preview window's 12 withdrawing transactions have one each), so
-the withdrawing index's `Ord AccountAddress` is pinned only through `cred_ord`, which the
-voter cases check (held off, S0/S4 table, owner M7.4.7). Not compared: Haskell's
-`getScriptsNeeded` list itself (the needed native scripts
-a reference input provides, and the indices of native-script purposes, which reach no
-verdict); it waits on a `scripts_needed` oracle op (held off, S0/S4 table). The 48
+caught. Reversing the withdrawals' order survived the second pass, because no frozen
+Haskell case has two withdrawals (the preview window's 12 withdrawing transactions have
+one each); the e7 hand-built transaction now pins it: the reversed `Ord`, the wire order
+and the reversed wire order of `withdrawing_scripts_needed` each fail
+`test_scripts_needed_of_a_hand_built_transaction_is_haskells` (an oracle test, so not in
+CI). The 48
 `purposes` cases whose `CollectErrors` name a certificate or voter agree on the verdict
 and the `NoRedeemer` order; their bytes wait on M7.8.10's purpose encoders (PLU-1,
 strict xfail in `tests/conformance/divergences/ledger-tx.toml`).

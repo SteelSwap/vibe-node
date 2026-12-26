@@ -1077,6 +1077,16 @@ snapshot's table and the chain's own outputs). The vibe half runs before the
 oracle is asked. It runs against the ops from the e7 image (pinned; its 9
 tests pass) and skips, naming e7, on an image without them.
 
+`tests/conformance/differential/tx/test_scripts_needed_haskell.py` (marker
+`conformance`; M7.4.7) holds the same comparison without Docker: e7's
+`scripts_needed` answers for the 908 preview-window transactions (each over its
+restricted UTxO) and the 840 M7.4.7 cases (over the corpus PV 10 pre-state UTxO)
+are frozen as `haskell.jsonl.gz` beside each set's vectors by
+`python -m vibe.tools.conformance.scripts_needed_haskell {cases,preview} --freeze`
+(`--check` re-asks the oracle), and vibe's ordered list and hash set must equal
+them. The cases are recomputed on every run; the preview transactions through
+vibe's frozen rows, and directly when the preview inputs are set.
+
 ## Chain-selection differential (m7.0.11 part b)
 
 `tests/conformance/differential/chainsel/` asks vibe and Haskell the

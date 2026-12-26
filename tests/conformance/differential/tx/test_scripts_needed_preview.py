@@ -18,8 +18,8 @@ row from the preview inputs (``VIBE_PREVIEW_DB``, ``VIBE_PREVIEW_SNAPSHOT_A``,
 ``VIBE_PREVIEW_SNAPSHOT_B``; their SHA-256s are the replay's frozen ones; none is in the
 repository) and requires the frozen rows byte for byte.
 
-Haskell's ``getScriptsNeeded`` list itself is not compared: no pinned oracle image has a
-``scripts_needed`` op (held off in docs/development/milestones.md, S0/S4).
+Haskell's ``getScriptsNeeded`` list itself, from the pinned e7 image's ``scripts_needed``,
+is compared with these rows in ``test_scripts_needed_haskell.py``.
 """
 
 from __future__ import annotations

@@ -2,9 +2,10 @@
 
 VNODE-469's acceptance asks that vibe's scripts-needed sets equal Haskell's
 ``getScriptsNeeded`` for every transaction of a preview sample of at least 500.
-No pinned ledger-oracle image has a ``scripts_needed`` op (infra/ledger-oracle
-README, op table; the op is a held-off row of S0a), and none may be built this
-wave. What Haskell does give is its verdict: every transaction here is in a
+This module's rows are the evidence of Haskell's verdicts; the direct comparison
+with Haskell's own list, the pinned e7 image's ``scripts_needed`` asked over the
+UTxO :func:`iter_txs` gives, is :mod:`vibe.tools.conformance.scripts_needed_haskell`.
+Haskell's verdict: every transaction here is in a
 block that cardano-node 11.2.4 validated (db-analyser 11.2.4 replayed the
 window from snapshot A to snapshot B, and the pinned e5 oracle replayed it with
 ``tickThenApply`` to the same end state: tests/conformance/vectors/block/
@@ -32,7 +33,7 @@ provides and that no redeemer names (a native script behind a reference input),
 and not the indices of native-script purposes; neither reaches a Haskell
 verdict except through ``validateFailedBabbageScripts``, which runs only on the
 needed scripts that are provided. The direct comparison, Haskell's own
-``getScriptsNeeded`` list, waits on the oracle op.
+``getScriptsNeeded`` list, covers them (:mod:`vibe.tools.conformance.scripts_needed_haskell`).
 
 Frozen (tests/conformance/vectors/ledger/scripts-needed-preview/rows.jsonl.gz,
 ``python -m vibe.tools.conformance.scripts_needed_preview --freeze``): per
@@ -65,9 +66,11 @@ __all__ = [
     "REPLAY",
     "analyse",
     "inputs_from_env",
+    "iter_txs",
     "load_meta_file",
     "load_rows",
     "main",
+    "restricted_utxo_cbor",
     "rows",
 ]
 
@@ -127,9 +130,10 @@ def analyse(utxo: Any, tx: Any) -> dict[str, Any]:
     }
 
 
-def restricted_utxo_sha256(utxo: Any, tx: Any, version: int) -> str:
-    """SHA-256 of ``EncCBOR (UTxO era)`` of ``utxo`` restricted to the transaction's inputs,
-    reference inputs and collateral (what its verdict reads).
+def restricted_utxo_cbor(utxo: Any, tx: Any, version: int) -> bytes:
+    """``EncCBOR (UTxO era)`` of ``utxo`` restricted to the transaction's inputs, reference
+    inputs and collateral (what its verdict reads; the UTxO a ``scripts_needed`` question
+    carries).
     """
     from vibe.tools.conformance.blockdiff import _enc_utxo
 
@@ -140,12 +144,19 @@ def restricted_utxo_sha256(utxo: Any, tx: Any, version: int) -> str:
         ((k, outs[k]) for k in keys if k in outs),
         key=lambda kv: (bytes(kv[0].transaction_id), kv[0].index),
     )
-    return hashlib.sha256(_enc_utxo(entries, version)).hexdigest()
+    return _enc_utxo(entries, version)
 
 
-def rows(inputs: ReplayInputs) -> Iterator[dict[str, Any]]:
-    """Every transaction of the replay window, in chain order, analysed (raises unless every
-    input is the frozen one).
+def restricted_utxo_sha256(utxo: Any, tx: Any, version: int) -> str:
+    """SHA-256 of :func:`restricted_utxo_cbor`."""
+    return hashlib.sha256(restricted_utxo_cbor(utxo, tx, version)).hexdigest()
+
+
+def iter_txs(inputs: ReplayInputs) -> Iterator[tuple[Any, Any, Any]]:
+    """``(block, tx, utxo)`` for every transaction of the replay window, in chain order:
+    ``utxo`` is the UTxO the transaction was judged against (snapshot A's table plus the
+    window's earlier outputs), valid while the caller handles this transaction (raises
+    unless every input is the frozen one).
     """
     from vibe.cardano.core_types import TxIn
     from vibe.cardano.ledger.core.state.utxo import UTxO, txouts
@@ -160,30 +171,35 @@ def rows(inputs: ReplayInputs) -> Iterator[dict[str, Any]]:
     st = sink.load_state(inputs.snapshot)
     added: dict[Any, Any] = {}
     view = UTxO(ChainMap(added, st.utxo))  # type: ignore[arg-type]
-    n = 0
     for b, _ in iter_frozen(REPLAY, inputs):
         blk = decode_hard_fork_block(b.raw)
         body = blk.block.shelley_block_raw.block_body
         for tx in tx_seq_block_body(body) if body.abb_tx_bodies else ():
             raw = tx.body.raw
-            row = {
-                "n": n,
-                "slot": b.slot,
-                "block_hash": b.hash.hex(),
-                "txid": bytes(tx.body.tx_id()).hex(),
-                "is_valid": bool(tx.is_valid),
-                "tx_sha256": hashlib.sha256(tx.to_cbor()).hexdigest(),
-                "utxo_sha256": restricted_utxo_sha256(view, tx, 9),
-                "haskell": "accepted",
-                **analyse(view, tx),
-            }
-            yield row
-            n += 1
+            yield b, tx, view
             if tx.is_valid:
                 added.update(txouts(tx.body).un_utxo)
             elif raw.collateral_return is not None:
                 ix = TxIn(tx.body.tx_id(), len(raw.outputs))
                 added[ix] = tx_out_from_wire(raw.collateral_return.value)
+
+
+def rows(inputs: ReplayInputs) -> Iterator[dict[str, Any]]:
+    """Every transaction of the replay window, in chain order, analysed (raises unless every
+    input is the frozen one).
+    """
+    for n, (b, tx, view) in enumerate(iter_txs(inputs)):
+        yield {
+            "n": n,
+            "slot": b.slot,
+            "block_hash": b.hash.hex(),
+            "txid": bytes(tx.body.tx_id()).hex(),
+            "is_valid": bool(tx.is_valid),
+            "tx_sha256": hashlib.sha256(tx.to_cbor()).hexdigest(),
+            "utxo_sha256": restricted_utxo_sha256(view, tx, 9),
+            "haskell": "accepted",
+            **analyse(view, tx),
+        }
 
 
 def haskell_disagreements(row: Mapping[str, Any]) -> list[str]:
