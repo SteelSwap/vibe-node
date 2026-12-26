@@ -1229,11 +1229,11 @@ Each gap must be matched to Haskell behavior exactly.
 - `82 06 82 80 07` decodes to `Tip(ORIGIN, 7)`, not `TIP_GENESIS`;
 - `encode_intersect_not_found(Tip(ORIGIN, 7))` writes `82 06 82 80 07`; Haskell writes block number 0.
 
-`vibe.cardano.network.local_statequery` has its own `Point` and point helpers with the same leniency.
+`vibe.cardano.network.local_statequery` had its own `Point` and point helpers with the same leniency (deleted in m7.8.12c).
 
 **Implications:** a peer that sends malformed points or tips is accepted where a Haskell node disconnects it, and a genesis tip with a non-zero block number is not equal to `TIP_GENESIS`. Valid traffic is unaffected: every point and tip a Haskell node sends decodes the same.
 
-**Status:** chain-sync half repaired in M7.7.7b (VNODE-703); the live server still uses the old codec. `network/chainsync_codec.py` ports `codecChainSync` by state token: points and tips go through `encode_point`/`encode_tip` and `read_point`/`read_tip`, the header is spliced as stored, and every other `(key, len, state)` fails with Haskell's `fmterr` text. Haskell's own server (`immdb-server`, recorded in the `n2n-server-traces` image) disconnects on the 31-byte hash and the indefinite outer list, and vibe's new server does too, failing at the same byte offset with cborg's message (`tests/conformance/network/test_chainsync_server_vectors.py`). The m7.7.8 client codec subclasses it. The old `chainsync.py` codec still serves the live node until the C2 cutover (M7.6.9, M7.7.12) moves it to `run_chain_sync_headers_server`, and M7.7.12 deletes it. Block-fetch half repaired in M7.7.7c (VNODE-704); the live server still uses the old codec. `network/blockfetch/server_codec.py` ports `codecBlockFetch` by state, reading points with `read_point`; the old codec accepted a 31-byte hash and decoded `[2]` (`MsgStartBatch`) in `BFIdle`. Haskell's `immdb-server` disconnects on both, as vibe's new server does (`tests/conformance/network/test_blockfetch_server_vectors.py`). M7.7.12 retires the old `blockfetch/codec.py` with the legacy server. m7.8.14 (VNODE-562) deletes `local_chainsync`, and the N2C state-query modules replace the `local_statequery` copies.
+**Status:** chain-sync half repaired in M7.7.7b (VNODE-703); the live server still uses the old codec. `network/chainsync_codec.py` ports `codecChainSync` by state token: points and tips go through `encode_point`/`encode_tip` and `read_point`/`read_tip`, the header is spliced as stored, and every other `(key, len, state)` fails with Haskell's `fmterr` text. Haskell's own server (`immdb-server`, recorded in the `n2n-server-traces` image) disconnects on the 31-byte hash and the indefinite outer list, and vibe's new server does too, failing at the same byte offset with cborg's message (`tests/conformance/network/test_chainsync_server_vectors.py`). The m7.7.8 client codec subclasses it. The old `chainsync.py` codec still serves the live node until the C2 cutover (M7.6.9, M7.7.12) moves it to `run_chain_sync_headers_server`, and M7.7.12 deletes it. Block-fetch half repaired in M7.7.7c (VNODE-704); the live server still uses the old codec. `network/blockfetch/server_codec.py` ports `codecBlockFetch` by state, reading points with `read_point`; the old codec accepted a 31-byte hash and decoded `[2]` (`MsgStartBatch`) in `BFIdle`. Haskell's `immdb-server` disconnects on both, as vibe's new server does (`tests/conformance/network/test_blockfetch_server_vectors.py`). M7.7.12 retires the old `blockfetch/codec.py` with the legacy server. m7.8.14 (VNODE-562) deletes `local_chainsync` (m7.8.14c). The `local_statequery` copies are gone (m7.8.12c): the N2C listener's LocalStateQuery reads points with `read_point`.
 
 **Discovered during:** M7.7.1 network API types (VNODE-441), review of the codecs left in place.
 
@@ -1423,7 +1423,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** a Haskell node asking vibe-node for peers got wrong addresses, and the addresses vibe-node learned were wrong too. It does not change block or transaction validity.
 
-**Status:** repaired in M7.7.5a (VNODE-653); devnet verification pending. Both codecs are ported token by token onto `binary.Encoder`/`binary.CborReader`. vibe writes the little-endian word on every host. Haskell's own output depends on its host's byte order, so a Haskell node on a big-endian host would write network order; no supported platform is big-endian. The server leaves out entries that are not IP literals (Haskell's server can only hold `SockAddr`s). The 7 strict xfails in `tests/conformance/divergences/network.toml` pass against the sidecar's Haskell-encoded vectors and are deleted. The responder that shares only advertisable peers waits for M7.2.10.
+**Status:** repaired in M7.7.5a (VNODE-653); devnet verification pending. Both codecs are ported token by token onto `binary.Encoder`/`binary.CborReader`. vibe writes the little-endian word on every host. Haskell's own output depends on its host's byte order, so a Haskell node on a big-endian host would write network order; no supported platform is big-endian. The server leaves out entries that are not IP literals (Haskell's server can only hold `SockAddr`s). The 7 strict xfails in `tests/conformance/divergences/network.toml` pass against the sidecar's Haskell-encoded vectors and are deleted. The responder that shares only advertisable peers waits for M7.2.10. Since M7.7.5b both protocols run on the shared driver, which enforces `byteLimitsKeepAlive` and `byteLimitsPeerSharing` and fails a wrong token as soon as it arrives; devnet verification is still pending.
 
 **Discovered during:** fidelity review (NET-16), the preview deployment (LIVE-5), and the m7.0.5 CDDL lane.
 
@@ -1439,11 +1439,11 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Haskell does:** reads the fields the key calls for, whatever list length was declared. `81 00 05` (a one-element list, then the amount) decodes as `MsgShareRequest 5`. In `83 00 05 81 02`, `MsgShareRequest 5` is followed by `MsgDone`, because the declared third element is left for the next decode.
 
-**Delta:** `vibe.cardano.network.peersharing.decode_message` also ignores the declared lengths, so on a whole buffer `81 00 05` decodes as Haskell decodes it. But `ProtocolRunner` frames the stream by CBOR items, not by what the decoder consumed. It hands the codec `81 00` alone, which fails, and it treats `83 00 05 81 02` as one item, which `decode_message` rejects for its leftover bytes. Keep-alive is not affected: `codecKeepAlive_v2` checks the length (`Codec.hs:63-72`).
+**Delta:** `vibe.cardano.network.peersharing.decode_message` also ignored the declared lengths, so on a whole buffer `81 00 05` decoded as Haskell decodes it. But `ProtocolRunner` framed the stream by CBOR items, not by what the decoder consumed. It handed the codec `81 00` alone, which failed, and it treated `83 00 05 81 02` as one item, which `decode_message` rejected for its leftover bytes. `80 02` (`MsgDone`) failed too. Keep-alive is not affected: `codecKeepAlive_v2` checks the length (`Codec.hs:63-72`), so its decoder always ends where its item ends.
 
-**Implications:** only a peer that sends malformed peer-sharing messages sees a difference: vibe disconnects where Haskell would read on. Haskell nodes never send such bytes.
+**Implications:** only a peer that sends malformed peer-sharing messages saw a difference: vibe disconnected where Haskell reads on. Haskell nodes never send such bytes.
 
-**Status:** open. It needs the driver to frame by decoder consumption (m7.7.3, `vibe.core.protocols.runner`). Then the codec can return the bytes it consumed, as `mkCodecCborLazyBS` does.
+**Status:** repaired in M7.7.5b. The driver frames peer sharing by decoder: `PeerSharingCodec.frames_by_decoder` makes `ChannelReader` end each message with `CborHeadStream` (`vibe.core.protocols.cbor_framing`) at the last head of `peer_sharing_prefix_check`, the head-by-head port of `decodeMsg` and `decodeListWith decodeRemoteAddress`. The bytes after it stay buffered as the start of the next message, as `DecodeDone x trailing` leaves them (`ouroboros-network/framework/lib/Ouroboros/Network/Driver/Limits.hs:325-328`). Every other protocol keeps item framing. Residual: trailing bytes left when a run ends (`82 02 00`: `MsgDone`, then `00`) are dropped, where Haskell pushes them back to the mux ingress queue for the restarted responder; that is M7.7.4d. The live check, the `--raw-request-hex` rows of `infra/ledger-oracle/scripts/n2n_peer_sharing_capture.py`, waits for a devnet run.
 
 **Discovered during:** M7.7.5a (VNODE-653), porting `decodeMsg`.
 
@@ -1579,13 +1579,33 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Haskell does:** each `MsgRollForward` is checked against the invalid-block set and the clock, then validated against the forecast ledger view (`validateHeader`). A watcher thread also disconnects a peer whose candidate holds a block the ChainDB has since found invalid.
 
-**Delta:** the new client calls these checks through a `HeaderChecks` interface. Its stand-in (`UnvalidatedHeaderChecks`) rejects nothing. It appends each header's tip to the header-state history and carries the chain-dependent state forward unvalidated. The invalid-block watcher is not ported. Chain-sync jumping and the limit-on-patience bucket are present only as Haskell's disabled stubs (`noJumping`, `noLoPBucket`), as a Praos-mode Haskell node runs them. The node does not run this client yet. `node/peer_manager.py` still starts the legacy `chainsync_protocol.run_chain_sync`, with startup-time points (NET-14) and a fixed depth (NET-13). The strict Shelley-era header decoders the client's codec needs are registered only by the golden adapter so far.
+**Delta:** the new client calls these checks through a `HeaderChecks` interface. Its stand-in (`UnvalidatedHeaderChecks`) rejects nothing. It appends each header's tip to the header-state history and carries the chain-dependent state forward unvalidated. The invalid-block watcher is not ported. Chain-sync jumping and the limit-on-patience bucket are present only as Haskell's disabled stubs (`noJumping`, `noLoPBucket`), as a Praos-mode Haskell node runs them. The node does not run this client yet. `node/peer_manager.py` still starts the legacy `chainsync_protocol.run_chain_sync`, with startup-time points (NET-14) and a fixed depth (NET-13). The strict Shelley-era header decoders the client's codec needs are registered by the initiator codecs since m7.7.12d (`_cardano_codecs`, which the node runs from the cutover).
 
-**Implications:** nothing changes on a running node until m7.7.12 wires the client in. Before then, m7.7.13 must supply the real `HeaderChecks`, and the header decoders must be registered in production.
+**Implications:** nothing changes on a running node until m7.7.12 wires the client in. Before then, m7.7.13 must supply the real `HeaderChecks`; until it does, the cutover uses m7.7.12d's slot-time stand-in.
 
-**Status:** open, assigned: m7.7.12 (VNODE-567: wiring, retiring the legacy loop and the peer-manager callbacks, and registering the strict Shelley-era header decoders in production) and m7.7.13 (VNODE-574: header validation, the invalid-block checks).
+**Status:** open, assigned: m7.7.12 (VNODE-567: wiring, retiring the legacy loop and the peer-manager callbacks, and registering the strict Shelley-era header decoders in production) and m7.7.13 (VNODE-574: header validation, the invalid-block checks). m7.7.12b wires the client into the per-peer initiator app `aChainSyncClient` (`node/n2n_apps.py`), inside `bracketSyncWithFetchClient` and `bracketChainSyncClient` as Haskell runs it, tested end to end over the real ChainSel (`tests/node/test_n2n_apps.py`). That is a library: the node still runs the legacy client until the m7.7.12c cutover. The stand-in `UnvalidatedHeaderChecks` gives no slot time, and the block-fetch client needs one for every block (`headerForgeUTCTime`, CI:295-298), so the cutover needs m7.7.13's checks or a slot-time stand-in. m7.7.12d builds that stand-in (`network/chainsync_slot_time.py`, `SlotTimeHeaderChecks`): `mkHeaderWithTime` over the hard fork summary of the intersection's ledger (`getPastLedger`), checked against the 3.17a era-history vectors (`tests/conformance/consensus/test_chainsync_slot_time_vectors.py`), and the end-to-end tests now use it over the harness's real `getPastLedger`.
 
 **Discovered during:** m7.7.8 (VNODE-496)
+
+---
+
+## Networking — the chain-sync client's slot time does not wait past the horizon
+
+**Spec reference:** Haskell: `checkTime`'s `readLedgerState` (ouroboros-consensus 88ae3dbc, `MiniProtocol/ChainSync/Client.hs:1786-1830`), `judgeHeaderArrival` (`Client/InFutureCheck.hs:147-153`), `mkHeaderWithTime` (`HeaderValidation.hs:649-668`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the client reads the ledger state at the most recent intersection (`getPastLedger`), and judges the header's arrival against that state's hard fork summary. When the summary cannot place the header's slot (`PastHorizon`), it runs `checkPreferTheirsOverOurs` and `retry`s: it waits until the selection moves and the intersection's ledger can place the slot.
+
+**Delta:** m7.7.12d's `SlotTimeHeaderChecks` computes the same slot time (`slotToWallclock` over the same summary) but does not wait: `PastHorizonException` propagates and ends the peer's chain-sync client. There is also no in-future judgement and no ledger view (both m7.7.13's).
+
+**Implications:** a peer whose headers run more than the summary's safe zone past our selection is dropped and reconnected instead of waited for. During bulk sync from a peer far ahead, this costs reconnections. Our verdicts on blocks, transactions and the tip do not change, but sync can be slower than Haskell's.
+
+**Status:** open, assigned: m7.7.13 (VNODE-574, the real `checkTime`).
+
+**Discovered during:** m7.7.12d (VNODE-756)
 
 ---
 
@@ -1623,7 +1643,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** none until a Genesis-mode or Peras-enabled node is the target. Then the Genesis decision and the weighted comparisons must be ported. Until m7.7.12, the block-fetch gaps above (the range queues, the unbounded initiator budget) still apply.
 
-**Status:** open, assigned: the loop is ported in m7.7.12a (VNODE-567); the m7.7.12 cutover (VNODE-567) runs it in the node and replaces `_RangeTracker`. Genesis and Peras: not scheduled (not in 11.2.4). The Genesis variants of the `blockFetchExample` properties (`prop_blockFetchStatic*Genesis`, `prop_terminateGenesis`) are not transcribed for the same reason.
+**Status:** open, assigned: the loop is ported in m7.7.12a (VNODE-567). m7.7.12b builds the whole `mkBlockFetchConsensusInterface` (`consensus/miniprotocol/blockfetch/client_interface.py`) and the kernel's `NodeKernel.blockFetchLogic` thread (`node/kernel_fetch.py`), and runs the decision end to end over the real ChainSel with per-peer apps, as a library. The m7.7.12c cutover runs it in the node and replaces `_RangeTracker`. Genesis and Peras: not scheduled (not in 11.2.4). The Genesis variants of the `blockFetchExample` properties (`prop_blockFetchStatic*Genesis`, `prop_terminateGenesis`) are not transcribed for the same reason.
 
 **Discovered during:** m7.7.10 (VNODE-547)
 
@@ -1743,11 +1763,11 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** when two peers' G values are within 5%, `hashWithSalt salt peer` orders them. The node's peer type is its connection address, hashed by that type's `Hashable` instance, with a random salt per node.
 
-**Delta:** `FetchDecisionPolicy.peer_hash` supplies the hash. Its default, `hash_with_salt`, is hashable 1.5.1.0's `Int` instance, checked against Haskell's own `hashWithSalt` in the fetch-decision vectors. It rejects any other peer type. The node's peer type gets its own hash when m7.7.12 wires the decision in. That hash need not be bit-for-bit Haskell's address instance.
+**Delta:** `FetchDecisionPolicy.peer_hash` supplies the hash. The decision's own default, `hash_with_salt`, is hashable 1.5.1.0's `Int` instance, checked against Haskell's own `hashWithSalt` in the fetch-decision vectors. Since m7.7.12d the kernel passes `peer_hash_with_salt` (`network/connection_id.py`): Haskell's `Hashable (ConnectionId SockAddr)` (the generic instance: local address, then remote; `Hashable SockAddr`, `Socket.hs:219-222`) for a `ConnectionId`, and the `Int` instance for the test peers. Its hash and `Ord` (remote address first; network's derived `Ord SockAddr`) were checked against 420 cases exported from Haskell, 20 of them loopback IPv4 pairs that word order and octet order order oppositely (`vibe-node/peer-hash-traces:11.2.4-m77712d`, `tests/conformance/network/test_peer_hash_vectors.py`). The IPv4 host is network's `HostAddress`, `ntohl` of the octets read as a little-endian word, which holds on every host the node is built for; a big-endian host would hash IPv4 peers differently in Haskell too. The node's live peers are `ConnectionId`s from the m7.7.12c cutover.
 
 **Implications:** none that another node can see. Which of two tied peers is asked first depends on a salt that no other node knows, so no observer can tell one hash from another. The vectors pin the decision itself for every tie.
 
-**Status:** kept, documented here.
+**Status:** kept for the decision's `Int` default; the node's peer type hashes as Haskell's since m7.7.12d (live at m7.7.12c).
 
 **Discovered during:** m7.7.10 (VNODE-547)
 
@@ -1814,11 +1834,11 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** `senderIdle (Succ n)` is `Collect (Just (senderAwait …))`: the driver collects a reply when one has arrived, and otherwise blocks in one STM transaction on both the request variable and the control message. Which happens first is up to the scheduler. Under `connectPipelined []` (the exporter's runs) every reply is collected before the next request is taken.
 
-**Delta:** vibe's sender is an asyncio task that takes a request as soon as one is posted, while its reader task collects the replies. With nothing to take it waits on the request variable's notification and re-reads the control message every 50 ms (`CONTROL_MESSAGE_POLL`), since the control message is a plain callable, not a `TVar`. So a `Terminate` is seen up to 50 ms late, and the client may take a request, send its ranges and trace `AcknowledgedFetchRequest`, `SendFetchRequest` and `ClientTerminating` earlier than the exporter's runs do.
+**Delta:** vibe's sender is an asyncio task that takes a request as soon as one is posted, while its reader task collects the replies. With nothing to take it waits on the request variable's notification and, given a plain callable for the control message, re-reads it every 50 ms (`CONTROL_MESSAGE_POLL`). Given a `ControlMessageVar` (m7.7.12d; the initiator apps always pass one) it reads both variables in one transaction and either write wakes it, so there is no poll. With the callable a `Terminate` is seen up to 50 ms late, and the client may take a request, send its ranges and trace `AcknowledgedFetchRequest`, `SendFetchRequest` and `ClientTerminating` earlier than the exporter's runs do.
 
 **Implications:** the bytes on the wire are a valid interleaving of Haskell's own (more requests may be in flight sooner), and the receive side, the stored blocks, the in-flight state and the outcome are Haskell's: the vectors compare those exactly, and the sender's events as a prefix (equal on every normal run). No validity verdict depends on it.
 
-**Status:** kept. M7.7.12 may hand the client a `TVar` control message, which would remove the poll.
+**Status:** kept (the sender's eagerness). The poll is gone on the M7 path since m7.7.12d: the initiator apps hand the client a `ControlMessageVar`; only a plain callable (the legacy path, deleted at m7.7.12c) still polls.
 
 **Discovered during:** M7.7.9b (VNODE-705)
 
@@ -1838,7 +1858,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** the outcome of every step of `unit_bracketSyncWithFetchClient` is Haskell's (`test_blockfetch_client_registry.py`). A fetch client that blocks in C for longer than a timeout is stopped late, not never; the clients the cutover registers run on an asyncio loop whose waits are short. No verdict on blocks, transactions or the tip depends on it.
 
-**Status:** kept. The cutover (m7.7.12) must run each registered client so its waits return within a second.
+**Status:** kept. The cutover (m7.7.12) must run each registered client so its waits return within a second. m7.7.12b does that in library form: each initiator app runs in an OS thread of its own, its protocol on a private event loop under `resource_registry.asyncio_run`, which defers a `throwTo` while the loop runs and turns it into the cancellation of the loop's main task, so the loop shuts down cleanly and the exception is raised as the loop returns (`node/n2n_apps.py`; the punishment and keep-alive cases are `test_n2n_apps.py`'s tests 7 and 9). The node runs them from the m7.7.12c cutover.
 
 **Discovered during:** m7.7.12a (VNODE-567)
 
@@ -1858,8 +1878,28 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** a candidate or current chain that is not a `TVar` delays the next fetch decision by up to a second. That is a timing difference, not a different decision, but it slows sync and block propagation.
 
-**Status:** open, assigned: the m7.7.12 cutover (VNODE-567) binds the interface to `TVar`s (the ChainDB's current chain, the chain-sync candidates).
+**Status:** open, assigned: the m7.7.12 cutover (VNODE-567) binds the interface to `TVar`s (the ChainDB's current chain, the chain-sync candidates). In m7.7.12b the chain-sync candidates are `TVar`s (`bracketChainSyncClient`'s `cschState`), and `default_chain_db_view` (`client_interface.py`) reads the ChainDB's lock-guarded getters as they are. The ChainSel chain variable (`ChainVar`, `storage/chain_db/chain_sel_types.py`) and `ChainDbEnv.write_chain` are lock-based, so a new selection reaches the loop at the next commit or the one-second re-check. The end-to-end tests commit a `TVar` after each processed block. The cutover makes the ChainDB's chain write commit a `vibe.core.stm` wake-up (M7.6.9 owns the file).
 
 **Discovered during:** m7.7.12a (VNODE-567)
+
+---
+
+## Networking — each initiator mini-protocol runs on its own thread and event loop, reaching the connection's mux through a cross-loop channel
+
+**Spec reference:** Haskell: `mkApps`, `aChainSyncClient`, `aBlockFetchClient` and `aKeepAliveClient` (ouroboros-consensus 88ae3dbc, `ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Network/NodeToNode.hs:759-1112`); network-mux forks one thread per mini-protocol and hands it the mux's `Channel` (`network-mux/src/Network/Mux.hs`, `muxChannel`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** each mini-protocol of a connection runs in its own green thread, reading and writing the mux's `Channel` directly. The block-fetch registries block in STM, take `myThreadId` and are `throwTo` targets; `mkPunishThisThread` kills the fetch client's thread.
+
+**Delta:** vibe runs each initiator app in an OS thread with its own asyncio loop (`node/n2n_apps.py`), because the registries block the calling thread and `throwTo` targets a whole thread. The connection's `Multiplexer` stays on its own loop; the app reaches its channel through `LoopChannel` (`vibe-core: multiplexer/thread_channel.py`): each `send` and `recv` is scheduled on the mux loop with `asyncio.run_coroutine_threadsafe`, and a call cancelled on the app's side cancels its task on the mux loop. Measured with the end-to-end harness (`tests/node/test_n2n_apps.py`, the local machine): five threads per peer there, three of them the apps (the other two are the harness's connection thread and its per-peer supervisor, which the node's connection layer replaces), and about 290 KiB of peak RSS per added peer from 1 to 10 peers. A withholding first peer's competitor had its first block served 22-25 ms after it connected.
+
+**Implications:** one extra cross-thread hop per message and three OS threads per upstream peer. No verdict on blocks, transactions or the tip depends on it; the memory per peer is the cost to watch against the memory gate.
+
+**Status:** kept (library in m7.7.12b, VNODE-567); the thread per mini-protocol client was decided by Elder (2026-12-26), as built, over one shared receive loop with the punishment and the registries' `throwTo` retargeted to asyncio tasks. The node runs it from the m7.7.12c cutover, where the RSS per peer is measured against the Haskell node on the devnet.
+
+**Discovered during:** m7.7.12b (VNODE-567)
 
 ---

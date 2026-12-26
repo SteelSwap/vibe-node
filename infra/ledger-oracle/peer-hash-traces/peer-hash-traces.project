@@ -1,0 +1,11 @@
+-- Build plan of the peer-hash exporter (peer-hash-traces/, ../README.md
+-- "Peer-hash traces", m7.7.12d). Its Dockerfile copies this file next to the
+-- oracle's cabal.project and freeze file in /oracle, so the imports below
+-- resolve there: the exporter links the same hashable 1.5.1.0, network
+-- 3.2.9.0 and ouroboros-network 2.1.1.0 builds as ledger-oracle.
+--
+--   cabal build exe:peer-hash-traces --project-file=peer-hash-traces.project
+import: cabal.project
+import: cabal.project.freeze
+
+packages: peer-hash-traces

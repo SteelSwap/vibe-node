@@ -54,6 +54,7 @@ raw slices (the body hash and size need nothing else).
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -86,6 +87,7 @@ __all__ = [
     "hash_block_body",
     "prot_ver_block_header",
     "register_block_decoders",
+    "register_header_decoders",
     "register_tx_part_decoders",
     "slot_no_block_header",
 ]
@@ -337,6 +339,47 @@ def _register_landed_tx_parts() -> None:
     for era, module in _TX_PARTS_MODULE.items():
         if _TX_PARTS[era] is _DEFAULT_TX_PARTS[era]:
             register_tx_part_decoders(era, import_module(module).TX_PARTS)
+
+
+def register_header_decoders() -> None:
+    """Install the strict header decoder of every Shelley-based era (NS indices 1 to 6).
+
+    TPraos ``BHeader`` for Shelley to Alonzo, Praos ``Header`` for Babbage and
+    Conway (:func:`_header_decoder`), run by the HFC's N2N header codec at the
+    era's ``eraProtVerLow`` over the tag-24 contents. Idempotent: an era that
+    already has this module's decoder is left alone. Byron's is
+    ``consensus.byron.serialisation.register_byron_codecs`` (it needs the
+    node's epoch slots). Called by the N2N initiator codecs
+    (``node.n2n_apps``, m7.7.12d).
+
+    Haskell: the Shelley-based ``decodeNodeToNode`` of ``Header`` (``Header
+    (ShelleyBlock proto era)``: ``unwrapCBORinCBOR decodeShelleyHeader``,
+    ``decodeShelleyHeader = eraDecoder @era (... <$> decCBOR)``,
+    ouroboros-consensus-cardano ``Shelley/Ledger/Block.hs:347-357`` and
+    ``Shelley/Node/Serialisation.hs:206-212``).
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.serialization import cardano_block as cb
+
+    # One lock over check-then-register: the initiator runner forks the
+    # chain-sync and block-fetch apps on their own threads and each builds its
+    # codecs, so two threads can reach here at once. Haskell's codecs are
+    # pure values with no registration, hence no race to mirror.
+    with _HEADER_REGISTRATION_LOCK:
+        for era in SHELLEY_BASED_ERAS:
+            index = int(CardanoEra[era.upper()])
+            if getattr(cb._HEADER_DECODERS[index], "__vibe_ledger_header__", False):
+                continue
+            decode = _header_decoder(era)
+
+            def dec(d: Decoder, _ctxt: object, _decode: Callable[[Decoder], Any] = decode) -> Any:
+                return _decode(d)
+
+            dec.__vibe_ledger_header__ = True  # type: ignore[attr-defined]
+            cb.register_header_decoder(index, dec)
+
+
+_HEADER_REGISTRATION_LOCK = threading.Lock()
 
 
 def era_version(era: str) -> Version:

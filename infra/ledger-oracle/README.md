@@ -1650,6 +1650,71 @@ each batch with a `.meta.json` (image ID, linked package versions, source
 hashes, the generation rule, file hashes and the coverage of every decline
 and stage).
 
+## Peer-hash traces (m7.7.12d)
+
+The `peer-hash-traces` image writes **Haskell's hash and order of the
+node's N2N peer type**, `ConnectionId SockAddr`: hashable 1.5.1.0's
+`hashWithSalt` through ouroboros-network 2.1.1.0's generic
+`Hashable (ConnectionId a)` instance and its `Hashable SockAddr` instance
+(`framework/lib/Ouroboros/Network/Socket.hs:219-222`), the IPv4
+`HostAddress` that network 3.2.9.0's `tupleToHostAddress` builds, and
+`compare` of two addresses (the derived `Ord SockAddr`) and of two
+connection ids (`Ord (ConnectionId addr)`: the remote address first). The
+block-fetch decision's peer tiebreak hashes this type (`comparePeerGSV`)
+and lists peers in its order. It is the acceptance source for
+`network/connection_id.py`
+(`tests/conformance/network/test_peer_hash_vectors.py`).
+
+Design:
+
+- **Its own image**, built `FROM` the cached
+  `vibe-node/ledger-oracle-deps:11.2.4-m7010` image like the fetch-decision
+  exporter, so no other image changes. `peer-hash-traces.project` imports
+  `cabal.project` and `cabal.project.freeze`.
+- **Haskell's code, unchanged.** `app/Main.hs` only reads JSON and calls
+  `hashWithSalt` and `compare`. The build checks by SHA-256 the CHaP
+  tarball's `ConnectionId.hs` and `Socket.hs` (the same hashes as
+  `vendor/ouroboros-network`, checked again by the replay test) and
+  hashable's `Class.hs` and `Generic/Instances.hs` and network's
+  `Types.hsc`, fetched with `cabal get`
+  (`vibe.tools.oracle.peer_hash_traces.HASKELL_SOURCES`, `HACKAGE_SOURCES`).
+- **The host's byte order shows.** `HostAddress` is `ntohl` of the octets,
+  so on a little-endian host (arm64, as in the image IDs below, and x86-64) the first
+  octet is the low byte, and both the hash and the order of IPv4 peers
+  follow that word. The vectors record it (`host_address`).
+- **The inputs** are 400 seeded cases (`generate_case`): IPv4 addresses in
+  `192.0.2.0/24`, IPv6 in `2001:db8::/32`, Unix socket names, edge ports
+  and salts, and second connection ids that share the remote address, the
+  local one, everything or nothing. Then 20 loopback cases
+  (`loopback_cases`): IPv4 pairs in `127.0.0.0/8` that vary the second,
+  third and fourth octets, chosen so that the `HostAddress` word and the
+  octets order them oppositely. Only these tell Haskell's word order from
+  octet order, since in `192.0.2.0/24` only the last octet varies.
+
+```bash
+# from the repository root; reuses the cached deps image
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  -f infra/ledger-oracle/peer-hash-traces/Dockerfile \
+  --output type=image,name=vibe-node/peer-hash-traces:11.2.4-m77712d,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/peer-hash-traces:11.2.4-m77712d   # compare with the pin below
+python -m vibe.tools.oracle.peer_hash_traces            # write the vectors (pinned image only)
+python -m vibe.tools.oracle.peer_hash_traces --check    # regenerate and compare byte for byte
+```
+
+As above, the `rewrite-timestamp` / `unpack` error ends the build after the
+image is named; compare the image ID. A second build with the exporter's
+stages uncached (`--no-cache-filter ph-deps,ph-build`) gave the same IDs.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+| --- | --- | --- |
+| arm64 | `sha256:a01172258467912a6d1a6d064498bbded2f3e25595e243b8d5858040ce8d9639` | `sha256:caa0dd7145271975cbb48887017a1d30d42ee92723c55f69067447294f6369ff` |
+
+The same IDs are `vibe.tools.oracle.peer_hash_traces.PINNED_IMAGES`. The
+vectors are `tests/conformance/vectors/network/peer-hash/connection_id.jsonl`
+with its `.meta.json` (image ID, sources, generation rule, file hash and
+coverage).
+
 ## N2N server traces (m7.7.7b, m7.7.7c)
 
 The `n2n-server-traces` image runs **Haskell's own chain-sync and

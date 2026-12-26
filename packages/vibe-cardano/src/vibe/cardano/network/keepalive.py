@@ -30,6 +30,7 @@ in Haskell.
 from __future__ import annotations
 
 import enum
+from collections.abc import Generator
 from typing import Union
 
 from vibe.cardano.binary.decoding import DecoderError, Version
@@ -37,6 +38,8 @@ from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.binary.reader import CborReader
 from vibe.cardano.network.mux.api import LONG_WAIT, SMALL_BYTE_LIMIT
 from vibe.core.protocols.agency import Agency, Message, Protocol, ProtocolError
+from vibe.core.protocols.cbor_framing import CborHead
+from vibe.core.protocols.cbor_prefix import decode_list_len, decode_word, decode_word16, fail
 from vibe.core.protocols.codec import CodecError
 
 __all__ = [
@@ -67,6 +70,7 @@ __all__ = [
     "encode_keep_alive",
     "encode_keep_alive_response",
     "encode_message",
+    "keep_alive_prefix_check",
 ]
 
 KEEP_ALIVE_PROTOCOL_ID: int = 8
@@ -297,8 +301,9 @@ def decode_message(cbor_bytes: bytes, state: KeepAliveState | None = None) -> Ke
     ``state`` is the state the message is received in (Haskell's ``stok``);
     ``None`` reads it in the state of the agent that sends its key, so any
     message valid in some state decodes. The input must be exactly one
-    message: leftover bytes raise (in Haskell they would start the next
-    message; vibe's driver hands the codec one CBOR item at a time).
+    message: leftover bytes raise. The driver hands the codec one CBOR item
+    at a time, which for keep-alive is exactly what Haskell's decoder reads,
+    since it checks the declared length.
 
     Raises:
         ValueError: on every failure Haskell's decoder reports, and on leftover input.
@@ -323,13 +328,55 @@ def decode_client_message(cbor_bytes: bytes) -> ClientMessage:
     return decode_message(cbor_bytes, KeepAliveState.StClient)  # type: ignore[return-value]
 
 
+def _keep_alive_decode(state: KeepAliveState) -> Generator[None, CborHead]:
+    """``decodeMsg stok`` of ``codecKeepAlive_v2`` as a prefix check.
+
+    Haskell: ouroboros-network f4bf3dd0,
+    ``ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/KeepAlive/Codec.hs:58-77``:
+    ``len <- decodeListLen``, ``key <- decodeWord``, then ``case (stok, len,
+    key)``. ``(SingClient, 2, 0)`` and ``(SingServer, 2, 1)`` read the cookie
+    with ``decodeWord16``; ``(SingClient, 1, 2)`` is ``MsgDone``; every other
+    combination ``fail``s. Since the length is part of the match, the decoder
+    always ends where its item ends, so keep-alive is framed by item.
+    """
+    length = decode_list_len((yield))
+    key = decode_word((yield))
+    if (state, length, key) == (KeepAliveState.StClient, 2, _MSG_KEEP_ALIVE):
+        decode_word16((yield))
+        return
+    if (state, length, key) == (KeepAliveState.StServer, 2, _MSG_KEEP_ALIVE_RESPONSE):
+        decode_word16((yield))
+        return
+    if (state, length, key) == (KeepAliveState.StClient, 1, _MSG_DONE):
+        return
+    fail(f"codecKeepAlive ({state.name}) unexpected key ({key}, {length})")
+
+
+def keep_alive_prefix_check(token: object) -> Generator[None, CborHead] | None:
+    """The prefix check for a keep-alive message awaited in ``token`` (the state).
+
+    ``None`` for ``StDone``, which is never awaited (``notActiveState``,
+    Codec.hs:74), and for anything that is not a keep-alive state.
+    """
+    if not isinstance(token, KeepAliveState) or token is KeepAliveState.StDone:
+        return None
+    return _keep_alive_decode(token)
+
+
 class KeepAliveCodec:
     """``codecKeepAlive_v2`` for :class:`vibe.core.protocols.runner.ProtocolRunner`.
 
     The runner's ``decode`` is given no state, so this decodes in the
     sender's state and the runner checks the agency (``valid_messages``): a
     message in the wrong state fails either way, as in Haskell.
+    :meth:`prefix_check` is the state's ``decodeMsg`` head by head, so the
+    driver fails a wrong token as soon as it arrives.
     """
+
+    @staticmethod
+    def prefix_check(token: object) -> Generator[None, CborHead] | None:
+        """:func:`keep_alive_prefix_check`."""
+        return keep_alive_prefix_check(token)
 
     def encode(self, message: Message[KeepAliveState]) -> bytes:
         try:
@@ -358,8 +405,8 @@ def _require_active(state: KeepAliveState) -> None:
 class KeepAliveByteLimits:
     """``byteLimitsKeepAlive`` (Codec.hs:87-95): ``smallByteLimit`` in both active states.
 
-    Satisfies ``vibe.cardano.network.mux.api.ProtocolSizeLimits``; the driver
-    (m7.7.3) enforces it.
+    Satisfies ``vibe.cardano.network.mux.api.ProtocolSizeLimits``; the
+    runners pass it to the driver, which enforces it.
     """
 
     def size_limit_for_state(self, state: KeepAliveState) -> int:
