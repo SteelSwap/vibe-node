@@ -61,7 +61,9 @@ closed on the rest.
 Part a (VNODE-654) ports the N2C handshake as pure functions. Part b (VNODE-668) runs the node's N2C Unix-socket
 listener on it: the pre-M7 V16-V20 table, its encoders and the version fallback in
 `network/handshake_protocol.py` are deleted, and each connection is supervised so that one protocol error closes the
-socket. cardano-cli 11.2.4 now gets past the handshake (`NodeToClientV_23`).
+socket. cardano-cli 11.2.4 now gets past the handshake (`NodeToClientV_23`). Part c freezes that as evidence:
+the same cardano-cli commands, run against vibe's listener and against an 11.2.4 node, must print the same thing and
+put the same bytes on the wire (see [cardano-cli differential](#the-cardano-cli-differential-part-c)).
 
 ```mermaid
 flowchart LR
@@ -153,10 +155,62 @@ Verification:
   every message the running listener writes to the 38 proposals is a `handshakeMessage`; the encode and decode
   lanes (`test_encode_network.py`, `test_decode_network.py`) check the ported codec, so their seven N2C handshake
   divergences are closed;
-- by hand, against the local listener: `cardano-cli ping --mode query` (cardano-cli 11.7.0.0, the 11.2.4 release)
-  prints `NodeToClientV_23 NetworkMagic 42 False`, the same output as for the 11.2.4 node's recorded reply to the
-  same proposal (`8200a119801782182af5`, the capture's `query` row), and `cardano-cli query tip` is accepted at
-  `NodeToClientV_23` (`CardanoNodeToClientVersion19`).
+- `tests/conformance/test_n2c_cli_vectors.py` (part c): cardano-cli 11.2.4 itself against the running listener,
+  below.
+
+### The cardano-cli differential (part c)
+
+Every check above drives vibe with proposals written by us or recorded by our scripts. Part c runs **Haskell's own
+client**, cardano-cli 11.7.0.0 from the 11.2.4 release (the tool the evaluator uses), against vibe's real listener
+and, with the same commands and binary, against a live 11.2.4 node. The client side matters on its own: cardano-cli
+re-checks an accept (`Client.hs:144-170`: an unknown version is `NotRecognisedVersion`, data that do not decode
+`HandshakeDecodeError`, data its own `acceptableVersion` refuses `InvalidServerSelection`), and it adds the socket,
+SDU framing, the direction bit and close timing, which the pure-server comparison does not see.
+
+```mermaid
+sequenceDiagram
+  participant CV as cardano-cli (devnet-init image)
+  participant RV as relay /ipc/node.socket
+  participant P as recording relay (this side)
+  participant V as run_n2c_server (magic 42)
+  participant CH as cardano-cli (same image)
+  participant RH as recording relay /ipc/node.socket
+  participant N as cardano-node 11.2.4 (magic 42)
+  Note over CV,V: vibe half (docker lock): capture_n2c_cli.py
+  CV->>RV: AF_UNIX, so N2C (Ping.hs:1161)
+  RV->>P: TCP host.docker.internal
+  P->>V: AF_UNIX
+  Note over CH,N: Haskell half (devnet lock): n2c_cli_devnet.sh, one network-less container
+  CH->>RH: AF_UNIX
+  RH->>N: AF_UNIX (the node's socket)
+```
+
+Both halves use one relay (`tests/conformance/network_oracle/unix_tcp_relay.py`: standard library, byte-transparent,
+half-closes passed on) and one case list (`infra/ledger-oracle/scripts/n2c_cli_capture.py` `CASES`), and give
+cardano-cli the same socket path, so `WithHost`'s `show host` is the same text. The eight cases: `ping --mode query`
+in JSON and text, `ping --mode query` and `--mode ping` at a wrong magic, `ping --mode ping`, `query tip` at a wrong
+magic, `conway transaction submit` at a wrong magic, and `query tip` (handshake only: what follows is
+LocalStateQuery, m7.8.12/13, and the vibe half runs with no ledger).
+
+What the vibe half (`tests/conformance/vectors/network/n2c_cli_vibe.json`) already shows against Haskell bytes:
+
+- cardano-cli proposes `NodeToClientV_23` only (`8200a1198017` + `[magic, query]`), and these proposals equal
+  rows of the raw 11.2.4 capture (`query`, `v23`, `wrong-magic`, `wrong-magic-query`); vibe's wire replies to them
+  equal the node's bytes, as one responder-direction SDU on mini-protocol 0;
+- cardano-cli decodes vibe's `MsgQueryReply` (`NodeToClientV_23 NetworkMagic 42 False`), accepts vibe's
+  `MsgAcceptVersion` (`negotiated_versions: 23`, exit 0) and reads vibe's refusals as `HandshakeException`s;
+- `conway transaction submit` at magic 43 prints, byte for byte, the toolbox's recording of the same command
+  against an 11.2.4 node (`tests/conformance/toolbox/recorded/submit-handshake-refused.stderr.txt`), and the toolbox
+  does not take it for a ledger rejection; the refusal shows the node's data (`NetworkMagic 42`) before `/=`;
+- the pure server, fed each recorded proposal, writes the recorded reply; three mutants (the arguments of
+  `acceptable_version` swapped, a fictitious V22 written back, the reply on the initiator direction) each make a
+  comparison with the node's bytes fail.
+
+With the Haskell half (`n2c_cli_haskell.json`, from `infra/ledger-oracle/scripts/n2c_cli_devnet.sh` through
+`infra/devnet/devnet-run`) the tests also compare, case by case, exit code, stdout and stderr (scrubbing only RTT
+values and GHC unit-id hashes, on both halves), the proposal and reply SDUs, and who closed first where Haskell fixes
+the order (a version query is held 20 s by the server, an accepted ping leaves the server's mux running). Until it
+is captured those tests skip.
 
 ## Protocol types and codecs (m7.8.2a)
 
