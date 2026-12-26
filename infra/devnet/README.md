@@ -553,6 +553,17 @@ A `docker run`/`create` cannot claim another project: the wrapper's own
 `--label` comes last in docker's reading, after any `--label-file`, and a
 `--label` naming another project is refused.
 
+**Pinned `vibe-devnet-init` builds (frozen Haskell evidence).** A record frozen
+from a devnet-init container names that image's ID, and the evidence gate
+(m7.0.15, `tests/conformance/test_evidence_gate.py`) accepts it only when the
+ID is pinned here. The build must come from the pinned haskell-oracle base
+(`infra/haskell-oracle/README.md`); the capture scripts record both IDs and
+check that the base's layers are a prefix of the build's (`images.json`).
+
+| Arch | `vibe-devnet-init:11.2.4` image ID | haskell-oracle base | Built by | Records frozen from it |
+|---|---|---|---|---|
+| amd64 | `sha256:5136ef347798bee256e8ceb0bf2893556b02abc9e1f4f9e70045d815523c2fd9` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit 645cd23c | `tests/conformance/vectors/network/n2c_cli.jsonl`, `n2c_cli.meta.json`, `n2c_cli_haskell.json`, `n2c-cli/` (m7.8.1c, m7.8.17a) |
+
 **Image tags and `--require-image-commit`.** Three images are built from the
 repo's own tree: `vibe-devnet-vibe-node` and `vibe-devnet-tests` (the compose
 services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`,

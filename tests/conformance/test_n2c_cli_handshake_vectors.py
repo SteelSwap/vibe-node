@@ -32,8 +32,10 @@ Protocol/Handshake/Client.hs:144-170). The proposals equal rows of m7.8.1a's
 raw capture of a live 11.2.4 node (``vectors/network/n2c_handshake.jsonl``),
 so vibe's wire replies are checked against the node's bytes now, and
 ``submit-wrong-magic``'s stderr against the toolbox recording of the same
-command against an 11.2.4 node. The cross-half tests skip until the Haskell
-half is captured.
+command against an 11.2.4 node. The cross-half tests compare it with the
+Haskell half, ``n2c_cli_haskell.json``, which n2c_cli_capture_devnet.sh froze
+under the devnet lock from the pinned amd64 devnet-init build
+(infra/devnet/README.md).
 
 Paths are under vendor/ at the 11.2.4 pins (ouroboros-network f4bf3dd0):
 ``cardano-diffusion/ping/Cardano/Network/Ping.hs`` (``Ping.hs``),
@@ -73,7 +75,7 @@ def _load(name: str) -> dict:
 
 
 VIBE = _load("n2c_cli_vibe.json")
-HASKELL = _load("n2c_cli_haskell.json")
+HASKELL = _load("n2c_cli_haskell.json")  # frozen from the pinned amd64 devnet-init build
 VIBE_CASES = {c["label"]: c for c in VIBE.get("cases", [])}
 HASKELL_CASES = {c["label"]: c for c in HASKELL.get("cases", [])}
 RAW_ROWS = {
@@ -90,15 +92,6 @@ needs_vibe = pytest.mark.skipif(
     reason="no n2c_cli_vibe vectors: run tests/conformance/network_oracle/capture_n2c_cli.py "
     "under the docker lock",
 )
-# The Haskell half is a devnet capture not frozen yet: pending evidence (m7.0.15), so the
-# cross-half tests skip only while the file is absent and run once it is committed.
-needs_both = pytest.mark.pending_evidence(
-    path="tests/conformance/vectors/network/n2c_cli_haskell.json",
-    reason="VNODE-486 (M7.8.1c): run infra/ledger-oracle/scripts/n2c_cli_capture_devnet.sh "
-    "through infra/devnet/devnet-run and copy n2c_cli_haskell.json to "
-    "tests/conformance/vectors/network/",
-)
-
 LABELS = list(capture.CASES)
 #: The command whose LocalStateQuery part is not compared (m7.8.12/13): the
 #: vibe half runs with no ledger, so only the handshake of its first connection
@@ -392,11 +385,10 @@ def test_query_tip_handshake_is_accepted() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The two halves together (skipped until the Haskell half is captured)
+# The two halves together
 # ---------------------------------------------------------------------------
 
 
-@needs_both
 def test_haskell_capture_is_11_2_4() -> None:
     assert "11.2.4" in HASKELL["node_version"] and NODE_GIT_REV in HASKELL["node_version"]
     assert NODE_GIT_REV in HASKELL["cardano_cli_version"]
@@ -410,7 +402,6 @@ def test_haskell_capture_is_11_2_4() -> None:
         assert not case["timed_out"], case["label"]
 
 
-@needs_both
 @pytest.mark.parametrize("label", [x for x in LABELS if x not in HANDSHAKE_ONLY])
 def test_cli_sees_the_same_from_vibe_and_haskell(label: str) -> None:
     """Exit code, stdout and stderr equal after scrubbing only RTTs and unit ids."""
@@ -424,7 +415,6 @@ def test_cli_sees_the_same_from_vibe_and_haskell(label: str) -> None:
 CLOSE_ORDER = ("ping-query", "ping-query-text", "ping-handshake")
 
 
-@needs_both
 @pytest.mark.parametrize("label", CLOSE_ORDER)
 def test_cli_connection_ends_like_haskell(label: str) -> None:
     """Who ended the connection first, where Haskell fixes the order.
@@ -443,14 +433,12 @@ def test_cli_connection_ends_like_haskell(label: str) -> None:
     assert v["connections"][0]["closed_by"] == h["connections"][0]["closed_by"]
 
 
-@needs_both
 @pytest.mark.parametrize("label", LABELS)
 def test_cli_proposals_are_the_same(label: str) -> None:
     """Same binary, same arguments: a difference means the capture is wrong, not vibe."""
     assert _wire(VIBE_CASES[label])[0] == _wire(HASKELL_CASES[label])[0]
 
 
-@needs_both
 @pytest.mark.parametrize("label", LABELS)
 def test_replies_are_byte_identical(label: str) -> None:
     """The reply SDU: payload and direction bit."""
@@ -458,7 +446,6 @@ def test_replies_are_byte_identical(label: str) -> None:
     assert (vs["payload_hex"], vs["initiator_dir"]) == (hs["payload_hex"], hs["initiator_dir"])
 
 
-@needs_both
 def test_query_tip_haskell_half_has_no_handshake_error() -> None:
     case = HASKELL_CASES["query-tip"]
     assert case["exit_code"] == 0, case["stderr"]

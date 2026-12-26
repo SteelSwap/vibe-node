@@ -1,44 +1,44 @@
 { "bootStakeholders":
-    { "0175e5514f62e2e4e2d524afddcaae6db5c91c8114cda229e7daaf11": 1
-    , "2b8f702d9749ee21647cdbbdad3d4b0fabab10710264a6fc744653dd": 1
-    , "ee855e13582d7bf721fbafeff8911a5510353837326ec2342a7c1454": 1
+    { "0242673383fb8060b3a13508263c3f0a353600c5879427f3b7a61fee": 1
+    , "6c4e46a7b6782c0cacf0ffc273d49fdb21fec342b9ce1423ee1839c5": 1
+    , "aed1c063c13b7481a38631d4f109db546b6ea5be8db4f20a410e1a56": 1
     }
 , "heavyDelegation":
-    { "0175e5514f62e2e4e2d524afddcaae6db5c91c8114cda229e7daaf11":
+    { "0242673383fb8060b3a13508263c3f0a353600c5879427f3b7a61fee":
         { "omega": 0
         , "issuerPk":
-            "QRG7bG2wWZeC+5NH+eX9LKyDgHIao/42z1jnEDATNHxY/liOBc7S6CgCUTXSQAw5GJTaUvVLLwPq8zRDcOl2vg=="
+            "MaEJNW6+qSNwUKvb3U656S7TF0h9pTWS5/Ey2uXGlkXq3aJLhbfiOzrlPrP8jkLNLHWslJm16JCa3oMdZFoI4w=="
         , "delegatePk":
-            "o/NCBeMF1JYRRIDUvlOAjrff0qLerwRzSxAjKUDnsD9GogV2ctocX6uA1VaYjftwxVeXcYUgBtps5blVYXZTOw=="
+            "npvRketHmrdjhjwqXK3osxNUf20UQyIZaiyti+HcUA3PpFAnGLhvehARE0BIg6paF8O8WcxsXdVCNJmVSdzW2A=="
         , "cert":
-            "b141db5ddaa6b49c18cafd9f594e63eb810ad537de028bc2fd4e85ffd7261cbe9cfb3f40128c47cb3626116953d5ee7a3fd98b3a710597cf871c86f96f635e0e"
+            "f2e56fb7fe47f71243b8f8c256ad284518a02ddfbc14755ed7fd25e8374214aa8ee7b51d05ef62970b23f03b44ef8ed126813d10cd1a346e87ccaa4915e9490b"
         }
-    , "2b8f702d9749ee21647cdbbdad3d4b0fabab10710264a6fc744653dd":
+    , "6c4e46a7b6782c0cacf0ffc273d49fdb21fec342b9ce1423ee1839c5":
         { "omega": 0
         , "issuerPk":
-            "8IoXb1Hpy8woWuPKxx0mQtqrNiCkp+zLdrvLVAue6cwI1CCoLyAWj5jgGy4v7XtT6rsWTKbZE5ovNqOgkKsugg=="
+            "cjNYeCAjUV/D/SDd+Pco5XcpAl/9RKReG1zO73QstLzgPBMW9Gv1HPC/dnzW0Ppq+q2+XHhIShVW6daOjlhCJQ=="
         , "delegatePk":
-            "EkZ2ok/9/XdAaAHJ/7AozJIlC+tfgSAfIxvDBcli/K58qOKvUUT+/uQ3cM/WDiTxNi+sDCvBeJtAhDxTKNP9Kw=="
+            "uRYycC/x+Kt06rGjla+Chnv8kEimTZ8V2hJuqVOwCBIoMF/izhkkMZkWgNyTGFyXuu3clcWA6KmQJvi5U7MKuQ=="
         , "cert":
-            "da33b9fe5afddaedd43492620319c84b296c1992d710328a86b63ad2e549315599d8174697e7d0c680f6e9a3aca8731f0ce5e655794556fd9892f8bb7303e506"
+            "0675f1d3163adad501114fb28f495e419172ecb59f208cfb0dd8ffabd39d7799ef0d0865b4da11d31fcbac337a8c946f1e397780ad6fc878c03861eb3070970c"
         }
-    , "ee855e13582d7bf721fbafeff8911a5510353837326ec2342a7c1454":
+    , "aed1c063c13b7481a38631d4f109db546b6ea5be8db4f20a410e1a56":
         { "omega": 0
         , "issuerPk":
-            "RZru1Q0VSNQjPQ4+Nym0nK0vPGs0bi2lx/mxwSuQR2m5N839N5C1x6GLs5rB33BaIYFJjFfTgtEdF6FyLrHUug=="
+            "rq8Fm8G9vTAX8spaUGGValGgEVn2U17MoScQSKo3WkMUyQdgZikEOWujhGVjCsAx7+Q2I7BEyKyvFkK0ZqMtdA=="
         , "delegatePk":
-            "Uf7ZNL+nTOBTKaeCg+RAkIiK6p0TMeVICjNqGHMUMLg87Je266xW1utNVmQlgdhwIh4HOEPp2aU+h9FN+9EeXg=="
+            "aYYh4AQXyqOINlCf+vknOk4jHrbF8m0yeRkErV5cIwatLNN5TStFipN5zxQBf3XYacRyIFC2gFejh3yqFlBkPw=="
         , "cert":
-            "f26dc3e1be5b9404d3bc9a950b1d4601fb619580f2a2f73b50c33b8869e571acdace109cac2b52ce67a486cff50fb768a5f636a1f91ffb0f70bbf68a62a8cb0f"
+            "c742424e2ed855ed60dd25aa2164c3d2a99f5b979971b184f1d7f204842058b56cfb3d40d45e8a3e8fc1acd702c87a45d4665b324d2478a79bc91cf07742e506"
         }
     }
-, "startTime": 1798246770
+, "startTime": 1798274019
 , "nonAvvmBalances":
-    { "2657WMsDfac6eFjBcssyWrJxAiUGCq7utCsNtF5FPC6NnmhwxMPxTVrWTrY5nNf14":
+    { "2657WMsDfac5kvpaLS8G9dz4RQWoy1N7RLBAwT2GWLZuKXqeq4tZeY6Hg6pJN1iSd":
         "3000000000"
-    , "2657WMsDfac6ewe3ttu4Np2Fa38KfscbWBAqYNZrUTuL3wzusMYkDz9E5APW1nZFG":
+    , "2657WMsDfac6mhLHqQEpivrhfmcECoYfqvJuk35qYNn5wTaJNj4Knpf5UZY2QKkyX":
         "3000000000"
-    , "2657WMsDfac7kcwaoFpBL5FDWtoh13FjdqNunNNBmVFj17NSaxjDXFA7R8fkLpgQS":
+    , "2657WMsDfac7dAQ81jUohAodD6pbfbJDdNpWX4bBqwZ4C194zJ46W6iSoG3eb4Uhk":
         "3000000000"
     }
 , "blockVersionData":
