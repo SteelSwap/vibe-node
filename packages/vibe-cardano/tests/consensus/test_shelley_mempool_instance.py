@@ -298,6 +298,56 @@ def test_an_unported_rule_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
         encode_node_apply_tx_err(None)(ei.value.err)
 
 
+def test_reapply_txs_is_the_class_default_fold() -> None:
+    """The class default ``reapplyTxs`` (SupportsMempool.hs:184-201): a left fold of
+    ``reapplyTx`` from the input state; a failing tx leaves the state unchanged and is
+    consed onto the invalidated list (so newest first, never reversed), the valid ones
+    keep the input order (``reverse val``), and the result forgets its tables.
+    """
+    from vibe.cardano.consensus.shelley.ledger import (
+        ShelleyTransitionInfo,
+        TickedShelleyLedgerState,
+    )
+
+    bad = {b"\x02", b"\x04"}
+    seen: list[tuple[bytes, Any]] = []
+
+    class Inst(m.ConwayLedgerSupportsMempool):
+        def reapply_tx(self, cfg: Any, slot: int, vtx: Any, st: Any) -> Any:
+            seen.append((vtx.vtx, st.ticked_shelley_ledger_tables))
+            if vtx.vtx in bad:
+                raise ApplyTxErrException(ApplyTxError((ConwayMempoolFailure(vtx.vtx.hex()),)))
+            return replace(
+                st, ticked_shelley_ledger_tables={**st.ticked_shelley_ledger_tables, vtx.vtx: 1}
+            )
+
+        def tx_forget_validated(self, vtx: Any) -> Any:
+            return ("forgotten", vtx.vtx)
+
+    st0 = TickedShelleyLedgerState(None, ShelleyTransitionInfo(0), None, {b"\x00": 0})
+    items = [
+        (m.ShelleyValidatedTx(TxId(bytes([i]) * 32), bytes([i])), f"d{i}", f"e{i}")
+        for i in range(1, 6)
+    ]
+    r = Inst().reapply_txs(None, 7, items, st0)
+    assert [x.get_invalidated for x in r.invalidated_txs] == [
+        ("forgotten", b"\x04"),
+        ("forgotten", b"\x02"),
+    ]
+    assert [x.get_reason.failures[0].text for x in r.invalidated_txs] == ["04", "02"]
+    assert [v[0].vtx for v in r.validated_txs] == [b"\x01", b"\x03", b"\x05"]
+    assert [v[1:] for v in r.validated_txs] == [("d1", "e1"), ("d3", "e3"), ("d5", "e5")]
+    # each tx sees the state after the previous valid ones; a failure leaves it unchanged
+    assert [sorted(t) for _, t in seen] == [
+        [b"\x00"],
+        [b"\x00", b"\x01"],
+        [b"\x00", b"\x01"],
+        [b"\x00", b"\x01", b"\x03"],
+        [b"\x00", b"\x01", b"\x03"],
+    ]
+    assert r.resulting_state.ticked_shelley_ledger_tables is None
+
+
 @pytest.mark.parametrize(
     "era",
     [
