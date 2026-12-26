@@ -239,8 +239,8 @@ async def test_nonce_bootstrap_failure_keeps_the_ledger_snapshot_seeding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
 ) -> None:
     """A nonce bootstrap that aborts (a header that does not decode raises
-    ``RuntimeError``) is logged, and the stake and delegation seeding from
-    ``ledger/`` still runs: the two have separate handlers.
+    ``RuntimeError``) is logged, and the ``ExtLedgerState`` and delegation
+    seeding from ``ledger/`` still runs: the two have separate handlers.
     """
     db = mithril_like_db(tmp_path, (0, 1))
     from vibe.cardano.sync import mithril
@@ -251,21 +251,21 @@ async def test_nonce_bootstrap_failure_keeps_the_ledger_snapshot_seeding(
         calls.append("nonce")
         raise RuntimeError("Nonce bootstrap aborted: header decode failed")
 
-    def stake(**kw):
-        calls.append("stake")
-        return {}, 0
+    def ext_ledger_state(snapshot_dir):
+        calls.append("ext_ledger_state")
+        return None
 
     def delegations(**kw):
         calls.append("delegations")
         return None
 
     monkeypatch.setattr(mithril, "bootstrap_praos_nonce", failing_nonce)
-    monkeypatch.setattr(mithril, "bootstrap_stake_distribution", stake)
+    monkeypatch.setattr(mithril, "bootstrap_ext_ledger_state", ext_ledger_state)
     monkeypatch.setattr(mithril, "bootstrap_delegation_state", delegations)
     with caplog.at_level(logging.ERROR, logger="vibe.cardano.node.run"):
         comps = await _legacy_async_init(config_for(db))
     try:
-        assert calls == ["nonce", "stake", "delegations"]
+        assert calls == ["nonce", "ext_ledger_state", "delegations"]
         assert "Mithril nonce bootstrap failed" in caplog.text
     finally:
         comps["chain_db"].close()

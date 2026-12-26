@@ -13,9 +13,12 @@ at boot, each part owned by the system that deletes it:
 * :func:`bootstrap_praos_nonce`: the Praos nonce state, recomputed by
   streaming every header of the ImmutableDB. Deleted by M7.3.14 (Haskell
   restores the nonces with the ledger state, ``LedgerDB.openDB``).
-* :func:`bootstrap_protocol_params`, :func:`bootstrap_delegation_state`,
-  :func:`bootstrap_stake_distribution`: positional reads of the Haskell
-  ledger snapshot in ``ledger/<slot>/state``. Deleted by M7.4.26 / M7.6.4.
+* :func:`bootstrap_protocol_params`, :func:`bootstrap_delegation_state`:
+  positional reads of the Haskell ledger snapshot in ``ledger/<slot>/state``.
+  Deleted by M7.4.26 / M7.6.4.
+* :func:`bootstrap_ext_ledger_state`: the snapshot's typed ``ExtLedgerState``
+  (``readExtLedgerState``, 3.14a's decoder), the source of the ledger view
+  (M7.3.11b) until the LedgerDB restores it (M7.6.4).
 * :func:`ensure_mithril_anchor` and the ``mithril_anchor.json`` marker: the
   slot ``sync/replay.py`` starts its ``cred_stakes`` replay after.
   TODO(chaindb-ledgerdb: delete with replay.py).
