@@ -4363,10 +4363,21 @@ Evidence (Haskell 11.2.4 oracle, pinned image `sha256:0d75268a…`):
   runs unchanged through the in-state UTxO bridge.
 * The Imp transcriptions: `tests/plutus/ledger/test_conway_utxos_spec_imp.py` (Conway
   `UtxosSpec.hs`) and `tests/plutus/ledger/test_babbage_utxos_spec_imp.py` (Babbage's, in its
-  Conway instance). All 47 phase-2 cases pass. The 10 cases decided by another rule are
-  strict xfails in `divergences/ledger-tx.toml`: UTXO's `BabbageNonDisjointRefInputs` at
-  PV 10 and `IncorrectTotalCollateralField` (m7.4.6), and the governance-policy and
-  cost-model cases (m7.4.21).
+  Conway instance). All 47 phase-2 cases pass, and so do the 10 cases another rule decides.
+  UTXO's `BabbageNonDisjointRefInputs` at PV 10 (V1, V2, V3) and `IncorrectTotalCollateralField`
+  run balanced transactions through Conway's whole UTXO rule (`babbageUtxoValidation`, then
+  UTXOS) on the devnet mempool state, and each gives Haskell's one failure (typed and as
+  CBOR). The six governance-policy and cost-model cases submit whole transactions through the
+  Conway LEDGER rule by the mempool API: a native guardrail fails with
+  `ScriptWitnessNotValidatingUTXOW`, an always-succeeding V3 guardrail accepts both proposals,
+  an always-failing one is phase-2 invalid (`ValidationTagMismatch (IsValid True)
+  (FailedUnexpectedly [one PlutusFailure])`, compared by constructor because its text is
+  M7.8.10's, then accepted with `IsValid False`), and a missing V3 cost model gives
+  `CollectErrors [NoCostModel PlutusV3]`. What the Imp tests reach by passing epochs
+  (`enactConstitution`, `enactCostModels`) is written into the state: the constitution, the
+  cost models and the purpose root that ENACT leaves. The committee and DRep votes that lead
+  there, and `enactCostModels`'s final check of the enacted cost models, are RATIFY's and
+  ENACT's (M7.4.17), not run here.
 * `tests/ledger/core/test_compact_tx_out_cbor.py`: the 18 Haskell-written preview MemPack
   outputs and a property over every `mk_tx_out` constructor survive compact -> CBOR ->
   decode -> compact.
@@ -4563,7 +4574,7 @@ runs through the same entry point in `test_tx_corpus.py`:
 | post-`applyTx` `NewEpochState` frozen and equal, byte for byte | 253 | 256 |
 | undecodable (the decoder agrees on all) | 2,759 | 2,759 |
 | refused by `txMeasure` (the node mempool's, M7.8.9) | 120 | 120 |
-| PlutusV3 spends, strict xfail on m7.4.9b (LTX-12) | 430 | 430 |
+| PlutusV3 kinds, run with M7.4.9b's phase 2: agree, but `plutus_extra_redeemer`'s one `BadTranslation` payload encoder, a strict xfail on M7.8.10 (PLU-1, 20 cases) | 430 | 430 |
 
 The adversarial review of m7.4.21 mutated the rules (25 mutants: the sub-rule order, the
 environments of GOV and UTXOW, MEMPOOL's `whenFailureFree`, each LEDGER check and its
@@ -4591,9 +4602,8 @@ review added 270), one
 Removed with it: the flat legacy validators `ledger/{shelley,allegra_mary,alonzo,babbage,conway}.py`,
 their `*_types.py` and their tests (no live caller).
 
-Held off, with owners: `ApplyTxError.from_cbor` (m7.8.10, the only reader); Plutus
-transactions (`mkStAnnTx` stops at `NotImplementedError("m7.4.9b")`; the corpus's
-`tx_corpus.PHASE2_KINDS`); the `applyTx` timing on the devnet host (m7.4.21, lane S4a); the mempool state of
+Held off, with owners: `ApplyTxError.from_cbor` (m7.8.10, the only reader); the
+`applyTx` timing on the devnet host (m7.4.21, lane S4a); the mempool state of
 a node whose gov state is in the state store (m7.8.9); the Shelley-era
 `ApplyTxErr` golden (pre-Conway rules are not ported); LEDGERS/BBODY's default LEDGER
 seam (m7.4.22/m7.4.25). Nothing on the live path calls these rules before checkpoint C2

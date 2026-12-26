@@ -7,19 +7,22 @@ in Conway, so the PlutusV1 cases are the "succeeds" ones. The Babbage-era instan
 (protocol versions 7 and 8) needs a Babbage-era translation, which is not ported (a
 held-off row in docs/development/milestones.md).
 
-The set-up, the scripts and the runner are the Conway transcription's
+The set-up, the scripts and the runners are the Conway transcription's
 (``test_conway_utxos_spec_imp.py`` beside it): UTXOS with the real collect and
-evaluate, and a strict xfail, registered with its owner, for a verdict of another rule.
+evaluate for a phase-2 verdict, and Conway's whole UTXO rule for the collateral check.
 """
 
 from __future__ import annotations
 
+import cbor2
 import pytest
 
+from vibe.cardano.ledger.core.coin import Coin, DeltaCoin
 from vibe.cardano.ledger.core.plutus.language import Language
 from vibe.cardano.ledger.core.plutus.tx_info import TxOutFromOutput
 from vibe.cardano.ledger.eras.babbage import tx_info as babbage_ti
 from vibe.cardano.ledger.eras.conway import tx_info as conway_ti
+from vibe.cardano.ledger.eras.conway.rules import utxo as U
 
 from . import phase2_fixture as F
 from . import test_conway_utxos_spec_imp as C
@@ -68,9 +71,23 @@ def test_v2_succeeds_with_same_tx_in_in_regular_and_reference_inputs() -> None:
 
 
 def test_incorrect_collateral_total() -> None:
-    """``IncorrectTotalCollateralField`` (UtxosSpec.hs:154-178): UTXO's collateral check,
-    module 4.6's ``babbageUtxoValidation``.
-    """
-    from vibe.cardano.ledger.eras.conway.rules.utxo import babbage_utxo_validation
+    """``IncorrectTotalCollateralField (DeltaCoin 3_000_000) (Coin 1_000_000)``
+    (UtxosSpec.hs:152-178), through Conway's UTXO.
 
-    babbage_utxo_validation(None)
+    A V2 script output with an inline datum is spent with a 5-ada collateral input, a
+    2-ada collateral return and ``totalCollateral = 1`` ada: ``babbageUtxoValidation``'s
+    ``feesOK`` (``validateTotalCollateral``, Babbage/Rules/Utxo.hs:231-256) reports the
+    3-ada balance against the declared 1 ada, and nothing else fails. Haskell disables
+    it in conformance only (formal-ledger-specifications issue 724).
+    """
+    locked = C.INLINE_IN[V2]
+    tx = C.build(
+        C.SNAP,
+        [locked],
+        collateral=(C.COLL_5_IN,),
+        change=C.balancing_change(C.SNAP, [locked]),
+        extra_body={16: cbor2.loads(F.tx_out(F.KEY.address, 2 * F.ADA)), 17: 1 * F.ADA},
+    )
+    C.utxo_fails(
+        C.SNAP, tx, [U.IncorrectTotalCollateralField(DeltaCoin(3 * F.ADA), Coin(1 * F.ADA))]
+    )

@@ -166,9 +166,9 @@ accepted state and the rejection. In the other 8 a script fails although the tra
 said it would pass. There the verdict, the failing script and the full script context
 are Haskell's too; only the human-readable text of the error is still being ported. The
 Haskell ledger's own unit tests for this rule (its "Imp" `UtxosSpec` for Conway and
-Babbage) are transcribed as well. Every phase-2 case passes. The cases that depend on
-other rules (UTXO's collateral and overlap checks, the governance set-up) are tracked
-against the modules that port those rules.
+Babbage) are transcribed as well, and every case passes. The phase-2 cases run the
+script rule alone. The collateral and input-overlap cases run the whole UTXO rule. The
+guardrail-script cases run whole transactions through the ledger's transaction rule.
 
 ## The Ledger State
 
