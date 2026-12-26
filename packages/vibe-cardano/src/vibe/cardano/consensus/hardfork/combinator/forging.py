@@ -35,14 +35,15 @@ m7.8.8b, so the dispatch never answers ``CurrentEraLacksBlockForging`` where
 Haskell has a forging.
 
 **Transactions.** ``hardForkForgeBlock`` re-matches the validated transactions
-to the ledger's era (``rematchValidatedTxs``, HardFork/Combinator/InjectTxs.hs:75-195)
+to the ledger's era (``rematchValidatedTxs``, HardFork/Combinator/InjectTxs.hs:75-213)
 and calls ``error`` unless all of them are already in it. A transaction of
-another era is serialised in its own era and decoded again in the ledger's;
-across the Byron/Shelley boundary that decode always fails (untranslatable),
-between two Shelley-based eras it needs the per-era ``GenTx`` codecs of
-m7.1.13, so that case raises ``NotImplementedError`` (it is a Haskell
-``error`` either way: no block is forged). ``fbPerasCert`` is absent
-(``forge.api.ForgeBlockArgs``).
+another era is forgotten, serialised in its own era and decoded again in the
+ledger's with the real ``GenTx`` codecs; across the Byron/Shelley boundary
+that decode always fails (untranslatable). Either outcome is a Haskell
+``error``: no block is forged (:func:`_inject_validated_txs`).
+``HardForkValidatedGenTx`` is defined with the hard fork mempool
+(``combinator/mempool.py``, Mempool.hs:87-91) and re-exported here.
+``fbPerasCert`` is absent (``forge.api.ForgeBlockArgs``).
 """
 
 from __future__ import annotations
@@ -53,8 +54,10 @@ from typing import Any
 
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_name
 from vibe.cardano.consensus.hardfork.combinator.basics import distrib_top_level_config
+from vibe.cardano.consensus.hardfork.combinator.mempool import HardForkValidatedGenTx
 from vibe.cardano.consensus.hardfork.combinator.query_answer import MustMatchNSError
 from vibe.cardano.consensus.hardfork.combinator.state import (
+    HardForkState,
     epoch_info_precomputed_transition_info,
 )
 from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import HardForkBlock
@@ -101,8 +104,8 @@ APPLY_TXS_IMPOSSIBLE = (
 )
 """``hardForkForgeBlock``'s ``error`` for an upgraded transaction (F.hs:358-360).
 
-Reached only when a transaction of an earlier Shelley-based era decodes in
-the ledger's era, which needs m7.1.13's ``GenTx`` codecs (module docstring).
+Reached when every transaction is of another Shelley-based era and decodes
+again in the ledger's (``ApplyTxs``, InjectTxs.hs:163-181).
 """
 
 
@@ -187,19 +190,6 @@ class SomeErasCanBeLeader:
     per_era: tuple[Any, ...]
 
 
-@dataclass(frozen=True, slots=True)
-class HardForkValidatedGenTx:
-    """``Validated (GenTx (HardForkBlock xs)) = HardForkValidatedGenTx (OneEraValidatedGenTx xs)``.
-
-    ``validated`` is the era's validated transaction (for a Shelley-based era
-    what ``forgeShelleyBlock``'s ``extractTx`` takes). Haskell:
-    HardFork/Combinator/Mempool.hs (``HardForkValidatedGenTx``).
-    """
-
-    era_index: int
-    validated: Any
-
-
 # ---------------------------------------------------------------------------
 # The hard fork BlockForging record (F.hs:79-431)
 # ---------------------------------------------------------------------------
@@ -218,32 +208,46 @@ def _inject_update(era: int, update: ForgeStateUpdateInfo) -> ForgeStateUpdateIn
     return ForgeStateUpdateSuppressed()
 
 
-def _inject_validated_txs(ledger_era: int, txs: Sequence[HardForkValidatedGenTx]) -> list[Any]:
+def _inject_validated_txs(
+    per_era: HardForkState[Any], txs: Sequence[HardForkValidatedGenTx]
+) -> list[Any]:
     """``injectValidatedTxs``: every transaction must already be in the ledger's era (F.hs:341-366).
 
-    A transaction of the ledger's era is kept (``ReapplyTxs``). Any other is
-    serialised in its era and decoded again in the ledger's
-    (``rematchValidatedTxs``, InjectTxs.hs:75-195): across the Byron/Shelley
-    boundary the decode fails, so it is rejected and Haskell calls ``error``
-    (:data:`UNTRANSLATABLE_IMPOSSIBLE`); between two Shelley-based eras the
-    decode needs m7.1.13's ``GenTx`` codecs (``NotImplementedError``). The
-    rejections are found before anything else is looked at (the ``case`` on
-    the rejection list, F.hs:354-366).
+    ``rematchValidatedTxs getHardForkValidatedGenTx st`` over the forge's
+    transactions (:func:`~vibe.cardano.consensus.hardfork.combinator.inject_txs.rematch_validated_txs`):
+    the mempool snapshot was revalidated against this very ticked state, so
+    Haskell treats anything but "all kept, nothing rejected" as a bug and
+    calls ``error``, never forging:
+
+    * a rejected (untranslatable) transaction: :data:`UNTRANSLATABLE_IMPOSSIBLE`
+      (F.hs:364-366), checked first, before the batch is folded (the ``case``
+      on the rejection list, F.hs:354);
+    * a batch whose transactions all decode again in the ledger's era
+      (``ApplyTxs``): :data:`APPLY_TXS_IMPOSSIBLE` (F.hs:358-360);
+    * a batch mixing kept and upgraded transactions:
+      ``rematchValidatedTxs``'s own ``error``
+      (:data:`~vibe.cardano.consensus.hardfork.combinator.inject_txs.BATCH_SPANS_ERAS`,
+      InjectTxs.hs:192-193), forced by the ``case`` on the tip's constructor.
+
+    Each is a ``RuntimeError``. A transaction of another Shelley-based era is
+    forgotten by its era's ``txForgetValidated`` and re-encoded with the real
+    ``GenTx`` codecs; across the Byron boundary nothing is decoded.
+    Otherwise: the era's validated transactions, in order (``ReapplyTxs b``,
+    F.hs:361).
     """
-    rejected = False
-    for tx in txs:
-        if tx.era_index == ledger_era:
-            continue
-        if (tx.era_index == CardanoEra.BYRON) != (ledger_era == CardanoEra.BYRON):
-            rejected = True
-            continue
-        raise NotImplementedError(
-            f"rematchValidatedTxs: decoding a {era_name(tx.era_index)} transaction as a "
-            f"{era_name(ledger_era)} one needs the GenTx codecs of m7.1.13-gentx-codecs"
-        )
-    if rejected:
+    from vibe.cardano.consensus.hardfork.combinator.inject_txs import (
+        ApplyTxs,
+        rematch_validated_txs,
+    )
+    from vibe.cardano.consensus.hardfork.combinator.mempool import tx_forget_validated
+
+    rematched = rematch_validated_txs(per_era, [(tx, (), ()) for tx in txs], tx_forget_validated)
+    if rematched.rejected:
         raise RuntimeError(UNTRANSLATABLE_IMPOSSIBLE)
-    return [tx.validated for tx in txs]
+    to_apply = rematched.txs_to_apply()
+    if isinstance(to_apply, ApplyTxs):
+        raise RuntimeError(APPLY_TXS_IMPOSSIBLE)
+    return [tx.validated for tx, _, _ in to_apply.txs]
 
 
 @dataclass(frozen=True, slots=True)
@@ -357,8 +361,8 @@ class HardForkBlockForging:
             writes a Shelley-based block's ``encodeDiskHfcBlock``).
 
         Raises:
-            RuntimeError: an untranslatable transaction, or no record for the era.
-            NotImplementedError: a transaction of another Shelley-based era (m7.1.13).
+            RuntimeError: a transaction of another era (untranslatable or
+                upgraded, :func:`_inject_validated_txs`), or no record for the era.
             MustMatchNSError: ``"IsLeader from wrong era"``.
         """
         ticked = args.fb_current_ticked_ledger_state
@@ -368,7 +372,7 @@ class HardForkBlockForging:
             args.fb_config.ledger.shape, ticked.transition, st
         )
         cfgs = distrib_top_level_config(ei, args.fb_config)
-        txs = _inject_validated_txs(era, args.fb_txs)
+        txs = _inject_validated_txs(st, args.fb_txs)
         if args.fb_is_leader.era_index != era:
             raise MustMatchNSError("IsLeader")
         record = _era_record(self.block_forgings, era)

@@ -158,11 +158,16 @@ def test_apply_tx_wrong_era_gives_the_haskell_golden(
     assert left == _mismatch(tx_era, ERAS.index(ledger_era))
 
 
-def test_apply_tx_matched_era_runs_the_era_and_wraps_its_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+class _EraApply:
+    """A stand-in era ``applyTx`` (the era table's fake, ``with_era_ledger_supports_mempool``)."""
+
+    def __init__(self, apply_tx: Any) -> None:
+        self.apply_tx = apply_tx
+
+
+def test_apply_tx_matched_era_runs_the_era_and_wraps_its_error() -> None:
     st = _ticked_ledger("Conway")
-    with pytest.raises(NotImplementedError, match="m7.8.9"):
+    with pytest.raises(NotImplementedError, match="m7.8.9b"):
         hfm.apply_tx(_cfg(), None, 0, _tx(6), st)
     with pytest.raises(ByronBlockNotSupported):
         hfm.apply_tx(_cfg(), None, 0, _tx(0), _ticked_ledger("Byron"))
@@ -170,18 +175,18 @@ def test_apply_tx_matched_era_runs_the_era_and_wraps_its_error(
     def rejects(*_a: Any) -> Any:
         raise ApplyTxErrException("era error")
 
-    monkeypatch.setattr(hfm, "_era_apply_tx", rejects)
-    with pytest.raises(hfm.HardForkApplyTxErrFromEra) as ei:
-        hfm.apply_tx(_cfg(), None, 0, _tx(6), st)
+    with hfm.with_era_ledger_supports_mempool({6: _EraApply(rejects)}):  # type: ignore[dict-item]
+        with pytest.raises(hfm.HardForkApplyTxErrFromEra) as ei:
+            hfm.apply_tx(_cfg(), None, 0, _tx(6), st)
     assert (ei.value.era, ei.value.error) == (CardanoEra.CONWAY, "era error")
     assert hfm.hard_fork_apply_tx_err_to_either(ei.value) == (
         None,
         (CardanoEra.CONWAY, "era error"),
     )
 
-    monkeypatch.setattr(hfm, "_era_apply_tx", lambda *_a: ("st'", "vtx"))
-    new, vtx = hfm.apply_tx(_cfg(), None, 0, _tx(6), st)
-    assert vtx == "vtx"
+    with hfm.with_era_ledger_supports_mempool({6: _EraApply(lambda *_a: ("st'", "vtx"))}):  # type: ignore[dict-item]
+        new, vtx = hfm.apply_tx(_cfg(), None, 0, _tx(6), st)
+    assert vtx == hfm.HardForkValidatedGenTx(6, "vtx")
     assert new.transition == st.transition
     assert new.per_era.past == st.per_era.past
     assert new.per_era.current == Current(st.per_era.current.current_start, "st'")

@@ -1293,7 +1293,7 @@ Shelley to Babbage (m7.1.15a) do not depend on the fork here: their era rules re
 
 ## Serialization — matchTx decodes another era's GenTx again as a transaction of the ledger's era
 
-**Spec reference:** none. Haskell: `matchTx` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/InjectTxs.hs:216-246`), called from `HardFork/Combinator/Mempool.hs:361, 401, 496`.
+**Spec reference:** none. Haskell: `matchTx` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/InjectTxs.hs:216-246`), called from `HardFork/Combinator/Mempool.hs:361, 401, 496`; `rematchValidatedTxs` (`InjectTxs.hs:75-213`), called from `Mempool.hs:170` and `Forging.hs:354`.
 
 **Era:** every pair of eras
 
@@ -1301,11 +1301,11 @@ Shelley to Babbage (m7.1.15a) do not depend on the fork here: their era rules re
 
 **Haskell does:** a `GenTx` whose era is not the ledger's is re-serialised with its own era's `toCBOR` and decoded with the ledger era's `fromCBOR`, all bytes consumed. If that succeeds, the transaction is validated as the ledger era's; only if it fails is the answer `ApplyTxErrWrongEra` (`MismatchEraInfo`). A Byron `GenTx` is `[kind, payload]` (`vendor/cardano-ledger/eras/byron/ledger/impl/src/Cardano/Chain/MempoolPayload.hs:71-93`) and a Shelley-based one tag 24, so the two never decode each other. The oracle also shows that a Conway transaction sent under the Dijkstra index (7) decodes: the 4 such rows are accepted, while under the Shelley and Babbage indices they are refused.
 
-**Delta:** vibe has `decode_gentx_in_era`, `encode_gentx_payload` (`ser`) and `rematch_gentx` (`de`; the same era returns the transaction itself). The live `matchTx` (`consensus/hardfork/combinator/mempool.py` `_redecode_in_era`) still raises `NotImplementedError` between two Shelley-based eras; M7.8.9 switches it. Shelley to Babbage (M7.1.15a) have no registered codec, so a GenTx under their index raises `NotImplementedError` naming the owner, never a verdict. Dijkstra (7) is registered by M7.1.13b, decode-only ([next entry](#serialization-a-dijkstra-gentx-is-refused-where-conways-decoder-accepts-and-dijkstra-only-content-is-a-decode-failure)).
+**Delta:** vibe has `decode_gentx_in_era`, `encode_gentx_payload` (`ser`) and `rematch_gentx` (`de`; the same era returns the transaction itself; across the Byron boundary `crosses_byron_boundary` answers without a codec). The HFC's `matchTx` and `rematchValidatedTxs` (`consensus/hardfork/combinator/inject_txs.py`, M7.8.9c) decode through `rematch_gentx` for every pair of Shelley-based eras; the stub codec registry of M7.8.9a is gone. Shelley to Babbage are registered by M7.1.15a; a pre-Conway transaction the pinned fork cannot judge (VNODE-687) raises `NotImplementedError` naming the owner, never a verdict. Dijkstra (7) is registered by M7.1.13b, decode-only ([next entry](#serialization-a-dijkstra-gentx-is-refused-where-conways-decoder-accepts-and-dijkstra-only-content-is-a-decode-failure)).
 
-**Implications:** a verdict once wired: a transaction sent under another era's index is accepted by Haskell when its bytes decode in the ledger's era.
+**Implications:** a transaction sent under another era's index is taken by the HFC as the ledger era's when its bytes decode there, as in Haskell: the 14 `GenTx`-golden and mutant verdicts at a Conway and a Babbage ledger are the e4 oracle's (`packages/vibe-cardano/tests/consensus/test_hfc_match_tx.py`). The mempool reaches it through the HFC instance at the M7.8.9 cutover (8.9d).
 
-**Status:** API ported (m7.1.13a, VNODE-718); Dijkstra registered (m7.1.13b, VNODE-720); wiring held for M7.8.9, Shelley to Babbage for M7.1.15a (milestones, "Held off", Wave K).
+**Status:** API ported (m7.1.13a, VNODE-718); Dijkstra registered (m7.1.13b, VNODE-720); Shelley to Babbage registered (m7.1.15a); wired into the HFC `matchTx` and `rematchValidatedTxs` (m7.8.9c, BHFC-M2/LTX-2). Open only for the mempool cutover (m7.8.9d).
 
 **Discovered during:** M7.1.13a gentx-codecs
 
