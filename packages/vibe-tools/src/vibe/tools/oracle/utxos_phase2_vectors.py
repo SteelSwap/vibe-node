@@ -84,6 +84,7 @@ from typing import Any
 
 from vibe.tools.oracle import deleg_pool_vectors as dp
 from vibe.tools.oracle import utxos_vectors as uv
+from vibe.tools.oracle.deleg_pool_vectors import sign as dp_sign
 
 REPO = dp.REPO
 VECTORS = dp.LEDGER / "utxos-phase2"
@@ -271,7 +272,7 @@ def build_tx(case: dict[str, Any], pp: Any) -> bytes:
                     e.list_len(1),
                     e.list_len(2),
                     e.bytes_(dp.vkey("pay")),
-                    e.bytes_(dp.sign("pay", txid)),
+                    e.bytes_(dp_sign("pay", txid)),
                 ),
             )
         )

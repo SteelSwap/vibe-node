@@ -137,9 +137,9 @@ def vkey(name: str) -> bytes:
 def sign(name: str, msg: bytes) -> bytes:
     """``signedDSIGN`` of ``msg`` by ``name`` (deterministic Ed25519)."""
     if name in _GOV_NAMES:
-        from vibe.tools.oracle import gov_vectors
+        from vibe.tools.oracle.gov_vectors import sign as gov_sign
 
-        return gov_vectors.sign(name, msg)
+        return gov_sign(name, msg)
     from vibe.cardano.crypto.dsign import ed25519_sign
 
     return bytes(ed25519_sign(_sk(name), msg))
