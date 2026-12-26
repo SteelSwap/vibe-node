@@ -338,17 +338,18 @@ async def test_server_times_out_in_st_client() -> None:
 
 
 @pytest.mark.parametrize("earlier_runs", [0, 1])
-async def test_idle_server_runs_no_timer_before_the_first_ping(earlier_runs: int) -> None:
-    """No StClient timer before the first message of a run (StartOnDemand).
+async def test_server_limits_the_first_wait_of_a_run(earlier_runs: int) -> None:
+    """The StClient limit applies from the first wait of a run, before any ping.
 
-    The keep-alive responder is ``StartOnDemandAny``
-    (cardano-diffusion Cardano/Network/NodeToNode.hs:318-321; responders take
-    ``miniProtocolStart``, framework Ouroboros/Network/Mux.hs:314-317). The mux
-    forks its thread, and so starts ``runPeerWithLimits``'s timer, only once
-    ingress data arrives (network-mux Network/Mux.hs:592-605, 750-770). After
-    ``MsgDone`` the inbound governor restarts it on demand again
-    (InboundGovernor.hs:466, ``runResponder``; Network/Mux.hs:966-969), so a
-    restarted run is idle too.
+    ``aKeepAliveServer`` runs ``keepAliveServer`` under ``runPeerWithLimits
+    ... timeLimitsKeepAlive`` from the start of the responder thread
+    (ouroboros-consensus 88ae3dbc,
+    Ouroboros/Consensus/Network/NodeToNode.hs:1113-1127; StClient ``Just 97``,
+    KeepAlive/Codec.hs:108-116). The thread itself starts on demand
+    (``StartOnDemandAny``, cardano-diffusion Cardano/Network/NodeToNode.hs:318-321),
+    which is the mux's job (network-mux Network/Mux.hs:747-770) and is
+    tested in ``tests/node/test_responder_on_demand.py``. A run restarted
+    after ``MsgDone`` is a new ``runPeerWithLimits``, limited the same way.
     """
     client_end, server_end = _pair()
     limits = _Limits(0.05, 60.0)
@@ -361,14 +362,9 @@ async def test_idle_server_runs_no_timer_before_the_first_ping(earlier_runs: int
         await client_end.send(encode_done())
         await asyncio.wait_for(run, 1)
     server = asyncio.create_task(run_keep_alive_server(server_end, time_limits=limits))
-    await asyncio.sleep(0.2)  # four StClient limits with no ping
-    assert not server.done()
-    await client_end.send(encode_keep_alive(0xBEEF))
-    assert decode_message(await asyncio.wait_for(client_end.recv(), 1)) == MsgKeepAliveResponse(
-        0xBEEF
-    )
-    await client_end.send(encode_done())
-    await asyncio.wait_for(server, 1)
+    with pytest.raises(ExceededTimeLimit) as info:
+        await asyncio.wait_for(server, 1)
+    assert info.value.state is KeepAliveState.StClient
 
 
 async def test_server_echoes_until_done() -> None:
