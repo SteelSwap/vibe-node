@@ -210,6 +210,10 @@ infra/devnet/devnet-run --purpose "tip monitor" --duration 2h30m \
     -- sh -c 'TIPMON_SUFFIX=p PARTITION_SECONDS=25 infra/devnet/scripts/tipmon-check.sh partition; \
         infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze'
 
+# Devnet scenarios (m7.0.12): each scenario's Haskell control, then vibe, on fresh devnets
+infra/devnet/devnet-run --purpose "m7.0.12 scenarios" --duration 2h30m \
+    -- infra/devnet/scripts/scenario.sh --all --seed 7
+
 # Power loss (criterion 8): the Haskell control, then vibe, the same seed (LazyFS)
 infra/devnet/devnet-run --purpose "power loss control" --duration 3h \
     -- env MODE=power-loss SERVICE=haskell-relay SEED=1414 CYCLES=50 infra/devnet/scripts/killcycle.sh
@@ -247,6 +251,37 @@ patterns against both layouts, the census, LazyFS's log reader, the report
 rules, the dry run and the compose override, without docker. The details
 are in `infra/devnet/README.md` ("Power-loss cycles") and
 `infra/devnet/chaos/README.md` (what LazyFS keeps and drops).
+
+### Devnet scenarios (m7.0.12)
+
+`vibe.tools.oracle.scenarios` runs named, seeded, reproducible scenarios on
+the devnet, after ouroboros-consensus's ThreadNet plans (`NodeJoinPlan`,
+`NodeRestarts`, `Partition`) and its `prop_general` verdict. Each scenario
+runs first with a keyless Haskell 11.2.4 node in pool 3's place (the
+control), then with vibe-node's keyless relay, each on a fresh devnet. A vibe
+result counts only next to a control of the same seed that passed and whose
+disruptions had their effect.
+
+| Scenario | What happens to the node under test |
+|---|---|
+| `relay-steady` | relays for `--duration` s (300; the C1 battery's 6 h run is `--duration 21600`) |
+| `relay-late-join` | starts 60-180 s late |
+| `relay-restart` | three SIGTERM or SIGKILL restarts |
+| `relay-isolate` | both its links cut for 20-40 s |
+| `relay-bridge` | is the producers' only path for 120-180 s |
+| `producer-partition` | follows one side of a producer partition that ends once each side has forged a block |
+
+The verdict comes from judges that share no code with vibe: the tip
+monitor's window rule over the run minus the planned outages, a common head
+within 120 s of every disruption, one tip on all three nodes at the end (an
+independent N2N probe), the producers never apart for more than 30 s while
+the subject bridges them, and the Haskell nodes' own traces (no
+`ChainSync.Client.Exception`, no `AddBlockValidation.InvalidBlock`). Each
+run also records whether its disruption did anything (`effects`, for
+example a real fork in the partition). The details, the per-link networks
+and the commands are in `infra/devnet/README.md` ("Scenarios"); recorded
+reports are in `infra/devnet/results/m7.0.12/`. The Docker-free tests are
+`tests/conformance/scenarios/`.
 
 ### Tip monitor (criterion 7)
 
