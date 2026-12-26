@@ -21,10 +21,11 @@ AL3   Alonzo "Collateral input already spent" (:57-66)            :func:`test_al
 AL4   Alonzo "Too many execution units for tx", V1-V3 (:73-90)    :func:`test_alonzo_too_many_execution_units`
 AL5   Alonzo "Insufficient collateral", V1-V3 (:92-117)           :func:`test_alonzo_insufficient_collateral`
 B1    Babbage "Min-utxo value with output too large" (:41-53)     :func:`test_babbage_min_utxo_with_a_large_inline_datum`
-C1    Conway "Reg/UnReg collect and refund ..." (:46-112)         :func:`test_conway_reg_unreg_collect_and_refund` (in part)
+C1    Conway "Reg/UnReg collect and refund ..." (:46-112)         :func:`test_conway_reg_unreg_collect_and_refund`
 C2    Conway "DRepNotRegistered" (:113-142)                       :func:`test_conway_drep_not_registered`
 C3-5  Conway "Reference scripts" (:143-185)                       ``test_fees.py::test_imp_utxo_spec_reference_scripts``
-C6    Conway ``conwayOnlySpec`` "Reg/UnReg ..." (:193-261)         :func:`test_conway_reg_unreg_collect_and_refund` (in part)
+C6    Conway ``conwayOnlySpec`` "Reg/UnReg ..." (:195-261)         :func:`test_conway_reg_unreg_collect_and_refund`
+U1    Shelley UnitTests "does not consume input" (see below)      :func:`test_shelley_unit_test_empty_input_set`
 ====  ==========================================================  ===========================
 
 Every case submits through the Conway LEDGER rule alone, as Imp's ``trySubmitTx`` does
@@ -36,9 +37,17 @@ compared too. AL4 and AL5 spend Plutus scripts; they run Conway's whole UTXO rul
 the M7.4.9b phase-2 fixture's UTxO (the Plutus outputs are not in the mempool state),
 UTXOW's checks being out of their verdict.
 
-Not transcribed: C1 and C6's last step, ``passEpoch`` then ``getBalance cred0 ==
-poolDeposit`` (the pool deposit refunded by POOLREAP at the boundary: M7.4.13's rule,
-checked against Haskell by its NEWEPOCH vectors); the Imp ``fixupTx`` (vibe builds each
+C1 and C6 end with ``passEpoch`` then ``getBalance cred0 == poolDeposit``: the pool
+deposit POOLREAP refunds at the boundary. Here the boundary is Conway's EPOCH rule
+(``rules.epoch.EPOCH``, run as ``..shelley._boundary.boundary`` runs it) on the
+``NewEpochState`` the two transactions leave; ``passEpoch``'s reward update is not
+applied, and Haskell's equality shows it adds nothing to ``cred0`` (its pool was
+registered in this epoch, so it is in no stake snapshot a reward is computed from).
+U1 is Shelley's unit test "Invalid Ledger - Alice's transaction does not consume input"
+(eras/shelley/test-suite/test/Test/Cardano/Ledger/Shelley/UnitTests.hs:407-428, listed
+at :637), the only Haskell verdict on ``InputSetEmptyUTxO``: through ``applyTx`` Conway's
+MEMPOOL rejects an input-less transaction first ("All inputs are spent",
+Conway/Rules/Mempool.hs:117-123). Not transcribed: the Imp ``fixupTx`` (vibe builds each
 transaction balanced and signed by hand, as :mod:`._imp` does). C3-C5 are transcribed by
 M7.4.5 as a property of the minimum fee (``test_fees.py``). The scripts of AL4/AL5 are
 UPLC always-succeed scripts of the same language (``phase2_cases.ALWAYS``): Haskell's
@@ -535,10 +544,9 @@ def test_conway_reg_unreg_collect_and_refund(pv: int, legacy: bool) -> None:
     accounts and unregisters two of them; the UTxO pays the fee and the deposits of what
     is still registered. The deposit parameters then change; a second transaction
     retires the pool and unregisters the DRep and two accounts, refunded what was paid
-    (not the new parameters). The fee pot is the two fees.
-
-    In part: the ``passEpoch`` then ``getBalance cred0 == poolDeposit`` step (POOLREAP's
-    refund, M7.4.13) is not run here.
+    (not the new parameters). The fee pot is the two fees. ``passEpoch``: the pool is
+    reaped and its deposit (the one it paid, not the new ``ppPoolDeposit``) goes to
+    ``cred0``'s account, the pool's reward account.
     """
     imp = TxImp(pv)
     imp.set_pparams(cpp_pool_deposit=CompactCoin(POOL_DEPOSIT))
@@ -599,6 +607,34 @@ def test_conway_reg_unreg_collect_and_refund(pv: int, legacy: bool) -> None:
     assert imp.state.ls_utxo_state.utxos_fees.un_coin - fees0 == 2 * FEE
     # Only the pool's deposit and cred0's are still held.
     assert utxo_start + FUND - _utxo_sum(imp) == 2 * FEE + POOL_DEPOSIT + KEY_DEPOSIT
+    # passEpoch; getBalance cred0 `shouldReturn` stakePoolDeposit (:111-112, :260-261)
+    cred0 = creds[0].credential()
+    assert _accounts(imp.state)[cred0].balance.un_compact_coin == 0
+    nes = _pass_epoch(imp)
+    assert operator.key_hash not in nes.nes_es.es_l_state.ls_cert_state.pstate.ps_stake_pools
+    assert _accounts(nes.nes_es.es_l_state)[cred0].balance.un_compact_coin == POOL_DEPOSIT
+
+
+def _accounts(ls: Any) -> Any:
+    return ls.ls_cert_state.dstate.ds_accounts.accounts_map
+
+
+def _pass_epoch(imp: TxImp) -> Any:
+    """``passEpoch`` from the harness's ledger state: its ``NewEpochState`` (the devnet
+    mempool state's, ``esLState`` the harness's) through Conway's EPOCH into the next
+    epoch (``..shelley._boundary.boundary``: EPOCH and NEWEPOCH's ``nesPd``).
+    """
+    from vibe.cardano.ledger.eras.shelley.ledger_state import decode_new_epoch_state
+
+    from ...shelley._boundary import boundary
+    from .._apply_tx_rows import META
+
+    nes = decode_new_epoch_state(bytes.fromhex(META["mempool_start"]["nes_cbor"]))
+    assert nes.nes_el == imp.epoch
+    es = dataclasses.replace(nes.nes_es, es_l_state=imp.state)
+    out, _ = boundary(dataclasses.replace(nes, nes_es=es))
+    assert out.nes_el == imp.epoch + 1
+    return out
 
 
 def _utxo_sum(imp: TxImp) -> int:
@@ -672,3 +708,42 @@ def test_certs_spec_withdrawing_with_the_wrong_network(pv: int) -> None:
             ConwayWithdrawalsMissingAccounts({wrong: 0}),
         ],
     )
+
+
+# ---------------------------------------------------------------------------
+# Shelley UnitTests "does not consume input" (InputSetEmptyUTxO)
+# ---------------------------------------------------------------------------
+
+
+@pv_each
+def test_shelley_unit_test_empty_input_set(pv: int) -> None:
+    """U1, Shelley UnitTests.hs:407-428 (``testEmptyInputSet``): a transaction with no
+    inputs, one output to Alice, a withdrawal of Alice's whole reward balance and the
+    fee, witnessed by her stake key, balances, and LEDGER fails with ``[UtxowFailure
+    (UtxoFailure InputSetEmptyUTxO)]`` alone.
+
+    At Conway the amounts are lifted over the minimum UTxO and fee (the unit test's 1000
+    lovelace output and fee are Shelley's ``ppMinUTxOValue 100``), the TTL is left out
+    (Shelley's ``ttl >= slot`` at slot 0; Allegra's ``invalidHereafter`` is exclusive),
+    and the account is vote-delegated (from PV 10 a withdrawal needs it, Conway
+    Rules/Ledger.hs ``validateWithdrawalsDelegated``). Through ``applyTx`` the MEMPOOL
+    rule's "All inputs are spent" comes first (Conway/Rules/Mempool.hs:117-123).
+    """
+    from vibe.cardano.ledger.eras.conway.rules.ledger import ConwayMempoolFailure
+    from vibe.cardano.ledger.eras.conway.rules.mempool import ALL_INPUTS_SPENT
+
+    from .test_ledger import ALWAYS_ABSTAIN, delegate_to_drep, register_stake_credential
+
+    imp = TxImp(pv)
+    alice = imp.fresh_key()
+    register_stake_credential(imp, alice)
+    delegate_to_drep(imp, alice, ALWAYS_ABSTAIN)
+    reward = 5_000_000
+    imp.set_balance(alice.credential(), reward)
+    cbor = imp.tx(inputs=[], spent=0, k5={alice.reward_address(): reward}, signers=[alice])
+    body = cbor2.loads(cbor)[0]
+    assert not body[0] and body[1] == [[imp.address, reward - FEE]]
+    ledger_fails(imp, cbor, [utxo_failure(U.InputSetEmptyUTxO())])
+    out = imp.try_submit(cbor)
+    assert isinstance(out, mempool.ApplyTxError)
+    assert list(out.failures) == [ConwayMempoolFailure(ALL_INPUTS_SPENT)]

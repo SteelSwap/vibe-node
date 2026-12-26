@@ -4312,10 +4312,41 @@ Evidence, all against the Haskell node (cardano-node 11.2.4, cardano-ledger 8af7
   "Too many execution units" and "Insufficient collateral" per Plutus language (:73-117,
   through the whole UTXO rule on the phase-2 fixture's UTxO); Babbage's large inline
   datum (:41-53); Conway "DRepNotRegistered" (:113-142) and both "Reg/UnReg collect and
-  refund" cases (:46-112, :193-261) up to their `passEpoch` step (POOLREAP's refund is
-  M7.4.13's). Conway's "Reference scripts" cases (:143-185) are M7.4.5's
-  (`test_fees.py`). CertsSpec "Withdrawing with the wrong network" (CertsSpec.hs:91-105):
-  `[WrongNetworkWithdrawal, ConwayWithdrawalsMissingAccounts]`, UTXO's failure first.
+  refund" cases (:46-112, :193-261), their `passEpoch` step included: Conway's EPOCH
+  (M7.4.23a) reaps the pool and POOLREAP (M7.4.13) refunds the deposit it paid, not the
+  changed `ppPoolDeposit`, to `cred0`. Conway's "Reference scripts" cases (:143-185) are
+  M7.4.5's (`test_fees.py`). CertsSpec "Withdrawing with the wrong network"
+  (CertsSpec.hs:91-105): `[WrongNetworkWithdrawal, ConwayWithdrawalsMissingAccounts]`,
+  UTXO's failure first.
+- **`InputSetEmptyUTxO`**: Shelley's unit test "Alice's transaction does not consume
+  input" (eras/shelley/test-suite/test/Test/Cardano/Ledger/Shelley/UnitTests.hs:407-428,
+  `testLEDGER ... (Left [UtxowFailure (UtxoFailure InputSetEmptyUTxO)])`), transcribed at
+  Conway's LEDGER rule at PV 9, 10 and 11 (amounts lifted over Conway's minimums, no TTL,
+  the account vote-delegated); through `applyTx` vibe's MEMPOOL refuses it first with
+  "All inputs are spent", as Haskell's does (Conway/Rules/Mempool.hs:117-123).
+- **The orders and paths no gate case pins** (`tests/conformance/vectors/ledger/utxo-order/`,
+  23 signed transactions from `vibe.tools.conformance.utxo_order_cases` on the gate
+  corpus's two pre-states, judged by the pinned e7 image's `applyTx` at PV 10 and 11):
+  `feesOK` part 1 before part 2 (`FeeTooSmallUTxO` with `CollateralContainsNonADA`,
+  `IncorrectTotalCollateralField`, `ScriptsNotPaidUTxO`, or `InsufficientCollateral` and
+  `NoCollateralInputs`); `validateTotalCollateral` parts 3, 4, 5 and 6 in order; a
+  collateral return below its minimum (ada-only and with tokens), at it (accepted), and
+  after an output below its own (`allSizedOutputsTxBodyF`); two outputs over
+  `maxValSize` listed in reverse (the `foldl'`); `WrongNetwork`, `WrongNetworkWithdrawal`,
+  `WrongNetworkInTxBody` in order; Byron outputs with 64 bytes of attributes (accepted),
+  65 (`OutputBootAddrAttrsTooBig`, derivation path alone or with an unparsed attribute),
+  two too big, a mainnet Byron address (`WrongNetwork`), and the attribute check before
+  the network checks. vibe gives Haskell's stage, TxId and `ApplyTxErr` bytes on 22 of
+  the 23 at both versions; a mutant that reorders or drops each check fails them
+  (`test_conway_utxo_matches_haskell.py`, `test_order_cases_*`). The 23rd is a PlutusV3
+  spend whose upper bound is past the horizon: `validateOutsideForecast` passes
+  (`unsafeLinearExtendEpochInfo`), but the script context's time translation asks the
+  unextended epoch info, and Haskell rejects it with `CollectErrors [BadTranslation
+  (TimeTranslationPastHorizon _)]`. vibe gives that failure when it is given the epoch
+  info Haskell's ledger has (the devnet HFC `Summary`, horizon slot 2000); its bytes
+  carry Haskell's `show` of the exception and wait on M7.8.10. The gate sink's fixed
+  epoch info (`txdiff.devnet_globals`) has no horizon, so with it vibe would accept
+  this transaction: a harness gap, not a rule gap (held-off row, M7.4.21).
 - **`OutsideForecast`** on the epoch info of Haskell's own devnet HFC `Summary`
   (the hfc-summary vectors, horizon slot 2000). It cannot be reached through `applyTx`
   or `applyBlock`: `unsafeLinearExtendEpochInfo slot` (cardano-slotting
@@ -4326,11 +4357,12 @@ Evidence, all against the Haskell node (cardano-node 11.2.4, cardano-ledger 8af7
   `FailureDescription` and `TagMismatchDescription` (`ToJSON`), each `encodePretty`
   equal to the file.
 
-Not covered by a Haskell vector: `OutputBootAddrAttrsTooBig` (no corpus kind builds a
-Byron address with more than 64 bytes of attributes, and no Conway Imp test has one),
-`InputSetEmptyUTxO` (MEMPOOL's own `ConwayMempoolFailure` comes first through
-`applyTx`; a block case is held off) and `OutputTooSmallUTxO` (no Babbage or later rule
-raises it). No gate case pins a collateral return below its minimum, nor the order of failures that never meet in one Haskell rejection: `feesOK`'s minimum fee against its collateral parts, `ScriptsNotPaidUTxO` against `CollateralContainsNonADA`, two outputs over `maxValSize`, an address network against a withdrawal network (vibe follows the Haskell code; the oracle cases are in the VNODE-713 held-off row). The `OutsideForecast` rows' expected values are transcribed from `unsafeLinearExtendEpochInfo`, not oracle answers. Library only: the live node does not run this rule before checkpoint C2.
+Not covered by a Haskell vector: `OutputTooSmallUTxO` (no Babbage or later rule raises
+it). `InputSetEmptyUTxO`'s evidence is the Shelley unit-test transcription; a
+block-level oracle case (an input-less transaction through `applyBlock`) waits on the
+signing path (M7.0.11 part b, VNODE-712). The `OutsideForecast` rows' expected values are
+transcribed from `unsafeLinearExtendEpochInfo`, not oracle answers. Library only: the
+live node does not run this rule before checkpoint C2.
 
 ### Conway UTXOS and the UTxO state update (m7.4.9a)
 

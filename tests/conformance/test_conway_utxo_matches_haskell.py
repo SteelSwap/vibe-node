@@ -20,6 +20,12 @@ state, at protocol versions 10 and 11). This file reads its frozen verdicts and
 * checks that ``MaxTxSizeUTxO`` and ``ExUnitsTooBigUTxO``, which reach Haskell's verdicts
   only through the mempool's ``txMeasure``, are the bytes vibe's ``applyTx`` gives.
 
+The paths and orders no gate case pins (two failures whose order a reordering of
+vibe's checks would change, a collateral return below its minimum, Byron outputs, a
+Plutus bound past the horizon) are the ``utxo-order`` vectors: signed transactions of
+:mod:`vibe.tools.conformance.utxo_order_cases` on the gate corpus's pre-states, judged by
+the pinned e7 image (see :data:`ORDER_EXPECTED`).
+
 ``OutsideForecast`` cannot be produced through ``applyTx`` or ``applyBlock`` (see
 :func:`test_outside_forecast_on_haskells_devnet_summary`); its check is run against the
 epoch info of Haskell's own devnet ``Summary`` (the HFC summary vectors).
@@ -76,14 +82,15 @@ CONSTRUCTORS = (
 #: The constructors no Haskell rejection in the corpus carries, and why.
 NOT_IN_CORPUS = {
     # MEMPOOL's own check comes first: ``ConwayMempoolFailure`` (Conway Rules/Mempool.hs);
-    # through ``applyBlock`` it is Shelley UnitTests.hs:428's case. Held off (M7.4.6).
+    # Shelley UnitTests.hs:407-428's case is transcribed at LEDGER
+    # (rules/test_utxo_spec_imp.py); the applyBlock case is held (M7.0.11 part b).
     "InputSetEmptyUTxO": "unreachable through applyTx",
     # Kept for the Shelley-era decoder only: no Babbage or later rule raises it
     # (``babbageUtxoValidation`` raises ``BabbageOutputTooSmallUTxO``, Babbage Utxo.hs:415).
     "OutputTooSmallUTxO": "raised by no Conway rule",
     # A Byron address with over 64 bytes of attributes (``validateOutputBootAddrAttrsTooBig``,
-    # Shelley Rules/Utxo.hs:551-565; run by Babbage Rules/Utxo.hs:407): no
-    # generator kind builds one and no Conway Imp test has one. Held off (M7.4.6, VNODE-713).
+    # Shelley Rules/Utxo.hs:551-565; run by Babbage Rules/Utxo.hs:407): no gate kind
+    # builds one; the utxo-order vectors below do (Haskell's verdicts, e7).
     "OutputBootAddrAttrsTooBig": "no corpus kind",
     # ``unsafeLinearExtendEpochInfo slot`` never queries past the ticked slot, which is
     # inside the horizon (see the forecast test below).
@@ -302,3 +309,165 @@ def test_outside_forecast_cbor() -> None:
     e = Encoder(Version(9))
     U.enc_conway_utxo_pred_failure(e, U.OutsideForecast(2001))
     assert e.result().hex() == "8211" + "1907d1"
+
+
+# ---------------------------------------------------------------------------
+# The paths and orders no gate case pins (VNODE-713's M7.4.6 cases)
+# ---------------------------------------------------------------------------
+
+ORDER_VECTORS = Path(__file__).parent / "vectors" / "ledger" / "utxo-order"
+
+#: Haskell's failure classes of each case (the same at PV 10 and 11), the property the
+#: case pins: two or more failures in Haskell's order, a collateral return checked with
+#: the outputs, two outputs over ``maxValSize`` listed in reverse, the Byron attribute
+#: limit to the byte. The bytes are compared below; this names what they say.
+_U = "ConwayUtxowFailure.UtxoFailure."
+_W = ["ConwayWdrlNotDelegatedToDRep", "ConwayWithdrawalsMissingAccounts"]
+ORDER_EXPECTED: dict[str, list[str] | None] = {
+    "fee-low-and-collateral-non-ada": [_U + "FeeTooSmallUTxO", _U + "CollateralContainsNonADA"],
+    "fee-low-and-total-collateral-wrong": [
+        _U + "FeeTooSmallUTxO",
+        _U + "IncorrectTotalCollateralField",
+    ],
+    "fee-low-and-no-collateral": [
+        _U + "FeeTooSmallUTxO",
+        _U + "InsufficientCollateral",
+        _U + "NoCollateralInputs",
+    ],
+    "fee-low-and-collateral-script-address": [_U + "FeeTooSmallUTxO", _U + "ScriptsNotPaidUTxO"],
+    "collateral-script-and-tokens": [_U + "ScriptsNotPaidUTxO", _U + "CollateralContainsNonADA"],
+    "collateral-tokens-then-script": [_U + "ScriptsNotPaidUTxO", _U + "CollateralContainsNonADA"],
+    "collateral-parts-3-to-6": [
+        _U + "ScriptsNotPaidUTxO",
+        _U + "CollateralContainsNonADA",
+        _U + "InsufficientCollateral",
+        _U + "IncorrectTotalCollateralField",
+    ],
+    "collateral-insufficient-and-total-wrong": [
+        _U + "InsufficientCollateral",
+        _U + "IncorrectTotalCollateralField",
+    ],
+    "collateral-return-below-min": [_U + "BabbageOutputTooSmallUTxO"],
+    "collateral-return-tokens-below-min": [_U + "BabbageOutputTooSmallUTxO"],
+    "collateral-return-at-min": None,
+    "output-and-collateral-return-below-min": [_U + "BabbageOutputTooSmallUTxO"],
+    "two-outputs-over-max-val-size": [_U + "OutputTooBigUTxO"],
+    "wrong-network-output-and-withdrawal": [
+        *_W,
+        _U + "WrongNetwork",
+        _U + "WrongNetworkWithdrawal",
+    ],
+    "wrong-network-output-withdrawal-and-body": [
+        *_W,
+        _U + "WrongNetwork",
+        _U + "WrongNetworkWithdrawal",
+        _U + "WrongNetworkInTxBody",
+    ],
+    "byron-output-attrs-64": None,
+    "byron-output-attrs-65": [_U + "OutputBootAddrAttrsTooBig"],
+    "byron-output-unknown-attrs-65": [_U + "OutputBootAddrAttrsTooBig"],
+    "byron-output-unknown-attrs-64": None,
+    "byron-outputs-two-too-big": [_U + "OutputBootAddrAttrsTooBig"],
+    "byron-attrs-too-big-and-mainnet": [
+        *_W,
+        _U + "OutputBootAddrAttrsTooBig",
+        _U + "WrongNetwork",
+        _U + "WrongNetworkWithdrawal",
+    ],
+    "byron-output-mainnet": [_U + "WrongNetwork"],
+    "plutus-upper-bound-past-horizon": [_U + "UtxosFailure.CollectErrors"],
+}
+
+#: Rejected by Haskell with a ``CollectErrors`` whose ``TimeTranslationPastHorizon`` text
+#: is ``show`` of the ``PastHorizonException`` (call stack and summary): vibe gives the
+#: same failure (:func:`test_upper_bound_past_the_horizon_is_a_collect_error`); its
+#: bytes wait on ``encode_conway_context_error`` (M7.8.10, held row "S0/S4").
+ORDER_VERDICT_ONLY = frozenset({"plutus-upper-bound-past-horizon"})
+
+
+@functools.cache
+def _order_rows() -> tuple[dict[str, Any], ...]:
+    lines = (ORDER_VECTORS / "cases.jsonl").read_text().splitlines()
+    return tuple(json.loads(x) for x in lines if x)
+
+
+@functools.cache
+def _order_sink(pv: int) -> tx_corpus.CorpusLibrarySink:
+    """The vibe MEMPOOL on the gate corpus's pre-state, with the epoch info Haskell's ledger
+    has: the HFC ``Summary`` of the devnet state (horizon slot 2000), as the node's
+    ``completeLedgerConfig'`` gives it (ouroboros-consensus HardFork/Combinator/Basics.hs,
+    vibe ``complete_ledger_config``). The gate sink's fixed epoch info has no horizon.
+    """
+    import dataclasses
+
+    s = tx_corpus.CorpusLibrarySink(pv)
+    s.prepare((), ())
+    s.globals = dataclasses.replace(s.globals, epoch_info=_devnet_epoch_info())
+    return s
+
+
+def test_order_cases_are_the_frozen_bytes_on_the_corpus_state() -> None:
+    """The builders regenerate every frozen transaction, and Haskell judged them on the
+    gate corpus's pre-states (the ``pre_nes_sha256`` of each version).
+    """
+    from vibe.tools.conformance import utxo_order_cases
+
+    rows = _order_rows()
+    assert [r["name"] for r in rows] == utxo_order_cases.names() == list(ORDER_EXPECTED)
+    for r in rows:
+        assert utxo_order_cases.build(r["name"]).hex() == r["cbor"], r["name"]
+    meta = json.loads((ORDER_VECTORS / "meta.json").read_text())
+    corpus = json.loads(tx_corpus.META.read_text())["states"]
+    for pv in PVS:
+        assert meta["states"][f"pv{pv}"]["pre_nes_sha256"] == corpus[f"pv{pv}"]["pre_nes_sha256"]
+    assert meta["oracle"]["image_id"].startswith("sha256:47a3d1a8")  # e7
+
+
+@pytest.mark.parametrize("pv", PVS)
+def test_order_cases_haskell_classes(pv: int) -> None:
+    """Haskell's failure classes of every case are the ones it pins (accepted: none)."""
+    for r in _order_rows():
+        h = r[f"pv{pv}"]
+        assert h["classes"] == ORDER_EXPECTED[r["name"]], r["name"]
+        want = "accepted" if ORDER_EXPECTED[r["name"]] is None else "ledger_reject"
+        assert h["stage"] == want and h["mempool_stage"] in (None, "applyTx"), r["name"]
+
+
+@pytest.mark.parametrize("pv", PVS)
+@pytest.mark.parametrize("name", [n for n in ORDER_EXPECTED if n not in ORDER_VERDICT_ONLY])
+def test_order_cases_give_haskells_verdict_and_bytes(name: str, pv: int) -> None:
+    """The vibe ``applyTx`` gives Haskell's stage, TxId and ``ApplyTxError`` bytes."""
+    row = {r["name"]: r for r in _order_rows()}[name]
+    h = row[f"pv{pv}"]
+    got = _order_sink(pv).judge({"cbor": row["cbor"], "base_n": None})
+    assert got.stage.value == h["stage"]
+    assert got.txid is not None and got.txid.hex() == h["txid"]
+    assert (None if got.err_cbor is None else got.err_cbor.hex()) == h["err"]
+
+
+@pytest.mark.parametrize("pv", PVS)
+def test_upper_bound_past_the_horizon_is_a_collect_error(pv: int) -> None:
+    """A PlutusV3 spend whose upper bound (slot 10,000,000) is past the horizon (2000):
+    ``validateOutsideForecast`` passes (``unsafeLinearExtendEpochInfo``, Alonzo
+    Rules/Utxo.hs:379-398), but the script context's ``transValidityInterval`` asks the
+    unextended epoch info (``epochInfoSlotToUTCTime``, cardano-ledger-core
+    Plutus/TxInfo.hs:160-176), so UTXOS fails with ``CollectErrors [BadTranslation
+    (TimeTranslationPastHorizon _)]``: Haskell's verdict, and vibe's.
+    """
+    from vibe.cardano.ledger.api import mempool
+    from vibe.cardano.ledger.eras.conway.rules.utxo import UtxosFailure
+    from vibe.cardano.ledger.eras.conway.rules.utxow import UtxoFailure
+
+    row = {r["name"]: r for r in _order_rows()}["plutus-upper-bound-past-horizon"]
+    text = row[f"pv{pv}"]["text"]
+    for part in ("UtxosFailure (CollectErrors (BadTranslation", "TimeTranslationPastHorizon"):
+        assert part in text
+    s = _order_sink(pv)
+    tx = txdiff._decode_conway_tx(bytes.fromhex(row["cbor"]))
+    got = mempool.apply_tx_with_full_validation(s.globals, s.env, s.start, tx)
+    assert isinstance(got, mempool.ApplyTxError)
+    (f,) = got.failures  # ConwayUtxowFailure (UtxoFailure (UtxosFailure ...)) alone
+    assert isinstance(f.failure, UtxoFailure) and isinstance(f.failure.failure, UtxosFailure)
+    (err,) = f.failure.failure.failure.errors
+    assert type(err).__name__ == "BadTranslation"
+    assert "TimeTranslationPastHorizon" in repr(err)
