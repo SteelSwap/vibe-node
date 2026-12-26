@@ -249,6 +249,19 @@ unpacks and re-packs to the same bytes and is rebuilt byte for byte by `mk_tx_ou
 One vector per shape is frozen in `packages/vibe-cardano/tests/ledger/golden/tx_out_mempack_preview.json`.
 `test_instant_stake.py` transcribes Haskell's `InstantStakeIncludesRewards` property.
 
+Against the card (VNODE-501) this makes the module verified: the consensus and
+ledger-api goldens round-trip byte for byte, the MemPack bytes of the golden's output
+are Haskell's (and every output of a Haskell-written preview `tables` file is), and the
+memory benchmarks (our own measurement, at mainnet scale, above preprod's, with k = 2,160
+versions of diffs resident) are under "Where the state lives" and "The account-map
+store". The card leaves the RSS gate
+itself to the C2 soak. The in-state reference script, language included, is read by
+`CompactTxOut.reference_script` (MemPack tag 5, Alonzo/Scripts.hs:518-532), which
+`getBabbageScriptsProvided` and the block's reference-script size use; the Haskell-checked
+phase-2 cases that spend and mint through a reference script
+(`packages/vibe-cardano/tests/plutus/ledger/test_phase2_haskell.py -k reference`) fail
+when that accessor reports the wrong language.
+
 ### Ledger state encoding: the snapshot `state` and `tables` files (m7.4.19)
 
 A cardano-node 11.2.4 LedgerDB snapshot, the one a Mithril snapshot ships, holds two
