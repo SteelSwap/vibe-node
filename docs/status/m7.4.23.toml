@@ -1,0 +1,22 @@
+module = "m7.4.23"
+vnode = "VNODE-577"
+state = "merged"
+pr = [294]
+closes = ["EPOCH-01", "BHFC-8"]
+summary = "Conway NEWEPOCH, EPOCH and HARDFORK as library rules, in two parts. Part a (VNODE-688): NEWEPOCH and EPOCH (eras/conway/rules/new_epoch.py, epoch.py; Conway Rules/NewEpoch.hs, Rules/Epoch.hs at cardano-ledger 8af7a3a9) on the core_types facade; the gov-state DRepState leaf delegates to vstate's port. NEWEPOCH gives Haskell's whole post-boundary NewEpochState byte for byte on the 9 frozen epoch boundaries, and the DRepState leaf matches on 18 frozen gov states (5 codec mutations killed). Part b (VNODE-689): HARDFORK (eras/conway/rules/hard_fork.py; HardFork.hs:47-118) run by EPOCH at Haskell's place (Epoch.hs:371-375), with the HardForkSpec cases through POOL; the 4 version-changing boundaries give Haskell's whole NewEpochState byte for byte. EPOCH-01's RATIFY and ENACT half is M7.4.17's. Nothing on the live path calls these rules (C2)."
+
+[[evidence]]
+label = "NEWEPOCH against Haskell's whole state on 9 frozen epoch boundaries (test_new_epoch_rule.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_new_epoch_rule.py"
+
+[[evidence]]
+label = "HARDFORK on 4 version-changing boundaries and the HardForkSpec cases (test_hard_fork.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_hard_fork.py"
+
+[[evidence]]
+label = "Gov-state DRepState leaf on 18 frozen gov states (test_gov_state_drep_state_leaf.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/governance/test_gov_state_drep_state_leaf.py"
+
+[[evidence]]
+label = "Frozen hard-fork boundary vectors, oracle image sha256:04ad95cf (vectors/ledger/epoch-boundary-hardfork)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/epoch-boundary-hardfork"

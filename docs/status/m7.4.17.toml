@@ -1,0 +1,14 @@
+module = "m7.4.17"
+vnode = "VNODE-549"
+state = "merged"
+pr = [294]
+closes = []
+summary = "Conway RATIFY (eras/conway/rules/ratify.py; Ratify.hs:309-361) and ENACT (Enact.hs:83-116) at cardano-ledger 8af7a3a9, with Word64 vote sums (gap 113). The ticked gov state is decoded typed, and the RatifyState of Haskell's DRComplete is reproduced byte for byte on 13 edited devnet states. GOV's voting-allowed predicates come from governance/thresholds.py. The future parameters predicted by vibe's own pulser, RATIFY and prediction equal Haskell's. This is EPOCH-01's RATIFY and ENACT half (the finding is closed with M7.4.23). Held off: the RATIFY Imp cases not yet transcribed. Nothing on the live path calls it (C2)."
+
+[[evidence]]
+label = "RatifyState against Haskell's DRComplete on 13 oracle states (tests/conformance/test_ledger_ratify_vectors.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_ledger_ratify_vectors.py"
+
+[[evidence]]
+label = "Imp RatifySpec cases transcribed so far (test_ratify_imp_specs.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_ratify_imp_specs.py"

@@ -1,0 +1,26 @@
+module = "m7.4.16"
+vnode = "VNODE-544"
+pr = [255, 294]
+state = "merged"
+closes = []
+summary = "The Conway DRep pulser (governance/drep_pulser.py; Cardano.Ledger.Conway.Governance.DRepPulser at cardano-ledger 8af7a3a9), in two parts. Part a (VNODE-544): the DRepPulser record with Haskell's fields; computeDRepDistr (balance + instant stake + proposal deposits per account, registered DReps only, Word64 CompactCoin sums, deposits credited to the delegatee pool's voting stake; DRepPulser.hs:200-242); the pulse size floor (max 1 (accounts / 4k)) (Governance.hs:495); pulse/done/complete, pulseDRepPulsingState, extractDRepPulsingState and setFreshDRepPulsingState (Governance.hs:462-520). Over the state store the boundary accounts, instant stake and DReps are frozen into the drep_pulser group and each pulse reads its chunk by key (Q24); a running pulser's group stays a flush anchor. The DRep/SPO stake queries read the finished snapshot without running RATIFY. Part b (VNODE-662): every pulser carries the RATIFY rule as its RunConwayRatify dictionary (rules.ratify.ratify_transition; DRepPulser.hs:365-386), run on the signal sorted by actionPriority (reorderActions). The raising default ratify_unavailable is gone, and finishDRepPulser (:388-430) gives Haskell's RatifyState. A running pulser encodes as DRComplete exactly as Haskell writes it in the ledger state (:468-472). get_ratify_state and default_stake_pool_vote (Governance.hs:297-298, 564-581) were already Haskell's and were re-checked. Checked against the 11.2.4 ledger oracle on 21 ticked devnet states: 3 pulser, 13 RATIFY and 5 pulser-RATIFY states, 18 of them with proposals and votes. After every pulse, in memory and over the store, the distributions, the RatifyState, the ConwayGovState with its re-predicted future parameters and the whole NewEpochState are Haskell's bytes. Three of the new states put UTxO stake, balances and returned deposits exactly on a DRep or SPO threshold, so one lovelace less fails in Haskell and vibe. One checks that a non-voting pool's AlwaysAbstain default is read from the pulser's accounts, and one that proposals are ratified in priority order, not submission order. The 10 Imp Active voting stake cases (RatifySpec.hs:764-1283) are transcribed through EPOCH and the pulser. Twelve mutations are killed: of the fold, the RATIFY env, the prediction, the signal order and the default vote. Nothing is wired into the live path (C2)."
+
+[[evidence]]
+label = "Running pulser vs Haskell after every pulse: RatifyState, ConwayGovState and NewEpochState bytes on 21 oracle states, in memory and over the store; priority order and default abstain (tests/conformance/test_ledger_drep_pulser_ratify.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_ledger_drep_pulser_ratify.py"
+
+[[evidence]]
+label = "Pulser-RATIFY oracle vectors (5), generator with --check against vibe-node/ledger-oracle:11.2.4 sha256:04ad95cf (vibe.tools.oracle.drep_pulser_ratify_vectors)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-tools/src/vibe/tools/oracle/drep_pulser_ratify_vectors.py"
+
+[[evidence]]
+label = "Part a: pulser distributions vs Haskell's DRComplete at every pulse count (tests/conformance/test_ledger_drep_pulser_vectors.py, drep_pulser_vectors --check: 3)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_ledger_drep_pulser_vectors.py"
+
+[[evidence]]
+label = "Imp RatifySpec Active voting stake, 10 cases through EPOCH and the pulser (test_ratify_active_voting_stake.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_ratify_active_voting_stake.py"
+
+[[evidence]]
+label = "Mutations killed: deposits dropped (with or without UTxO stake), UTxO stake dropped, balances dropped, pool deposits dropped (individual and total), RATIFY env with the initial pool or partial DRep distribution, empty reAccounts, a prediction that never sees an enacted change, RATIFY without reorderActions, a pool's AlwaysAbstain default counted as no"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/docs/development/subsystems/ledger.md"

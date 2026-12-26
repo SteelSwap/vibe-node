@@ -795,6 +795,20 @@ so the `CompactCoin` sums wrap). The generator's docstring has the details.
 with vibe from the same states and requires vibe's `psDRepDistr`,
 `psPoolDistr`, `psDRepState` and `psProposals` to be Haskell's bytes.
 
+**The RATIFY half (m7.4.16b).** `python -m vibe.tools.oracle.drep_pulser_ratify_vectors`
+(`--check` compares) freezes five more states by the same route, built with the
+RATIFY vectors' world (`ratify_vectors`) into
+`tests/conformance/vectors/ledger/drep-pulser-ratify/`: `drep_active_stake`,
+`spo_active_stake` and `spo_active_stake_low` put UTxO stake, reward balances and
+returned proposal deposits exactly on a DRep or SPO threshold (the conway Imp
+`Active voting stake` claims). `spo_default_abstain` checks a pool's `AlwaysAbstain`
+default vote, and `ratify_priority_order` checks that `runConwayRatify` sorts the
+proposals by priority. Frozen with `vibe-node/ledger-oracle:11.2.4`
+(`sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85`).
+`tests/conformance/test_ledger_drep_pulser_ratify.py` pulses vibe's own pulser over
+these and every DRep pulser and RATIFY vector. After each pulse it requires the
+`RatifyState`, the `ConwayGovState` and the whole `NewEpochState` to be Haskell's bytes.
+
 ## Raw N2C submission: the short-signature case (m7.0.10b)
 
 `cardano-cli transaction submit` decodes the transaction file before it

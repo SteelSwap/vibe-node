@@ -1,0 +1,3123 @@
+{
+  "check": "python -m vibe.tools.conformance.tx_corpus --check",
+  "counts": {
+    "by_family": {
+      "corpus": 500,
+      "corpus_mutation": 1110,
+      "generated": 9495
+    },
+    "cases": 11105,
+    "pv10": {
+      "apply_tx_error_constructors": {
+        "ConwayCertsFailure.CertFailure.DelegFailure.DelegAccountAlreadyRegistered": 30,
+        "ConwayCertsFailure.CertFailure.DelegFailure.DelegateeDRepNotRegisteredDELEG": 39,
+        "ConwayCertsFailure.CertFailure.DelegFailure.DelegateeStakePoolNotRegisteredDELEG": 84,
+        "ConwayCertsFailure.CertFailure.DelegFailure.IncorrectDepositDELEG": 116,
+        "ConwayCertsFailure.CertFailure.DelegFailure.StakeKeyNotRegisteredDELEG": 87,
+        "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayCommitteeHasPreviouslyResigned": 10,
+        "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayCommitteeIsUnknown": 25,
+        "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayDRepAlreadyRegistered": 20,
+        "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayDRepIncorrectDeposit": 30,
+        "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayDRepIncorrectRefund": 20,
+        "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayDRepNotRegistered": 10,
+        "ConwayCertsFailure.CertFailure.PoolFailure.PoolMedataHashTooBig": 20,
+        "ConwayCertsFailure.CertFailure.PoolFailure.StakePoolNotRegisteredOnKeyPOOL": 20,
+        "ConwayCertsFailure.CertFailure.PoolFailure.StakePoolRetirementWrongEpochPOOL": 30,
+        "ConwayCertsFailure.CertFailure.PoolFailure.WrongNetworkPOOL": 30,
+        "ConwayGovFailure.DisallowedVoters": 35,
+        "ConwayGovFailure.GovActionsDoNotExist": 30,
+        "ConwayGovFailure.InvalidGuardrailsScriptHash": 7,
+        "ConwayGovFailure.InvalidPrevGovActionId": 7,
+        "ConwayGovFailure.MalformedProposal": 4,
+        "ConwayGovFailure.ProposalCantFollow": 13,
+        "ConwayGovFailure.ProposalDepositIncorrect": 30,
+        "ConwayGovFailure.ProposalProcedureNetworkIdMismatch": 7,
+        "ConwayGovFailure.ProposalReturnAccountDoesNotExist": 43,
+        "ConwayGovFailure.VotersDoNotExist": 101,
+        "ConwayGovFailure.VotingOnExpiredGovAction": 20,
+        "ConwayIncompleteWithdrawals": 128,
+        "ConwayMempoolFailure": 217,
+        "ConwayTreasuryValueMismatch": 132,
+        "ConwayTxRefScriptsSizeTooBig": 60,
+        "ConwayUtxowFailure.ConflictingMetadataHash": 40,
+        "ConwayUtxowFailure.ExtraRedeemers": 110,
+        "ConwayUtxowFailure.ExtraneousScriptWitnessesUTXOW": 33,
+        "ConwayUtxowFailure.InvalidWitnessesUTXOW": 630,
+        "ConwayUtxowFailure.MissingRedeemers": 20,
+        "ConwayUtxowFailure.MissingScriptWitnessesUTXOW": 83,
+        "ConwayUtxowFailure.MissingTxBodyMetadataHash": 70,
+        "ConwayUtxowFailure.MissingTxMetadata": 40,
+        "ConwayUtxowFailure.MissingVKeyWitnessesUTXOW": 313,
+        "ConwayUtxowFailure.NotAllowedSupplementalDatums": 30,
+        "ConwayUtxowFailure.PPViewHashesDontMatch": 153,
+        "ConwayUtxowFailure.ScriptWitnessNotValidatingUTXOW": 89,
+        "ConwayUtxowFailure.UtxoFailure.BabbageNonDisjointRefInputs": 70,
+        "ConwayUtxowFailure.UtxoFailure.BabbageOutputTooSmallUTxO": 110,
+        "ConwayUtxowFailure.UtxoFailure.BadInputsUTxO": 180,
+        "ConwayUtxowFailure.UtxoFailure.CollateralContainsNonADA": 30,
+        "ConwayUtxowFailure.UtxoFailure.ExUnitsTooBigUTxO": 20,
+        "ConwayUtxowFailure.UtxoFailure.FeeTooSmallUTxO": 246,
+        "ConwayUtxowFailure.UtxoFailure.IncorrectTotalCollateralField": 30,
+        "ConwayUtxowFailure.UtxoFailure.InsufficientCollateral": 170,
+        "ConwayUtxowFailure.UtxoFailure.MaxTxSizeUTxO": 40,
+        "ConwayUtxowFailure.UtxoFailure.NoCollateralInputs": 140,
+        "ConwayUtxowFailure.UtxoFailure.OutputTooBigUTxO": 15,
+        "ConwayUtxowFailure.UtxoFailure.OutsideValidityIntervalUTxO": 250,
+        "ConwayUtxowFailure.UtxoFailure.ScriptsNotPaidUTxO": 20,
+        "ConwayUtxowFailure.UtxoFailure.TooManyCollateralInputs": 20,
+        "ConwayUtxowFailure.UtxoFailure.UtxosFailure.CollectErrors": 40,
+        "ConwayUtxowFailure.UtxoFailure.UtxosFailure.ValidationTagMismatch": 71,
+        "ConwayUtxowFailure.UtxoFailure.ValueNotConservedUTxO": 313,
+        "ConwayUtxowFailure.UtxoFailure.WrongNetwork": 85,
+        "ConwayUtxowFailure.UtxoFailure.WrongNetworkInTxBody": 30,
+        "ConwayUtxowFailure.UtxoFailure.WrongNetworkWithdrawal": 30,
+        "ConwayWdrlNotDelegatedToDRep": 263,
+        "ConwayWithdrawalsMissingAccounts": 111
+      },
+      "by_class": {
+        "certificates": {
+          "accepted": 576,
+          "ledger_reject": 484,
+          "undecodable": 60
+        },
+        "collateral": {
+          "accepted": 160,
+          "ledger_reject": 320
+        },
+        "corpus": {
+          "accepted": 218,
+          "ledger_reject": 275,
+          "undecodable": 7
+        },
+        "corpus_ledger": {
+          "ledger_reject": 390,
+          "undecodable": 30
+        },
+        "corpus_structure": {
+          "accepted": 150,
+          "ledger_reject": 150,
+          "undecodable": 270
+        },
+        "fees": {
+          "accepted": 200,
+          "ledger_reject": 110,
+          "undecodable": 40
+        },
+        "governance": {
+          "accepted": 433,
+          "ledger_reject": 305,
+          "undecodable": 42
+        },
+        "inputs": {
+          "accepted": 731,
+          "ledger_reject": 349,
+          "undecodable": 60
+        },
+        "ledger": {
+          "ledger_reject": 80
+        },
+        "metadata": {
+          "accepted": 220,
+          "ledger_reject": 120,
+          "undecodable": 90
+        },
+        "outputs": {
+          "accepted": 720,
+          "ledger_reject": 275,
+          "undecodable": 160
+        },
+        "ref_inputs": {
+          "accepted": 240,
+          "ledger_reject": 210,
+          "undecodable": 40
+        },
+        "short_signature": {
+          "accepted": 20,
+          "ledger_reject": 70,
+          "undecodable": 1870
+        },
+        "treasury": {
+          "accepted": 144,
+          "ledger_reject": 116,
+          "undecodable": 30
+        },
+        "validity": {
+          "accepted": 160,
+          "ledger_reject": 180,
+          "undecodable": 20
+        },
+        "withdrawals": {
+          "accepted": 148,
+          "ledger_reject": 252,
+          "undecodable": 20
+        },
+        "witnesses": {
+          "accepted": 110,
+          "ledger_reject": 430,
+          "undecodable": 20
+        }
+      },
+      "by_kind": {
+        "addr_keyhash_27": {
+          "undecodable": 30
+        },
+        "addr_keyhash_29": {
+          "undecodable": 30
+        },
+        "anchor_hash_31": {
+          "undecodable": 20
+        },
+        "anchor_hash_33": {
+          "undecodable": 20
+        },
+        "asset_name_33": {
+          "undecodable": 30
+        },
+        "aux_data_hash_31": {
+          "undecodable": 30
+        },
+        "aux_data_hash_33": {
+          "undecodable": 30
+        },
+        "boot_chaincode_31": {
+          "ledger_reject": 20
+        },
+        "boot_sig_63": {
+          "undecodable": 20
+        },
+        "boot_vkey_31": {
+          "undecodable": 20
+        },
+        "burn_ok": {
+          "accepted": 30
+        },
+        "burn_too_much": {
+          "ledger_reject": 30
+        },
+        "cc_auth_and_vote": {
+          "ledger_reject": 30
+        },
+        "cc_auth_ok": {
+          "accepted": 30
+        },
+        "cc_auth_unknown": {
+          "ledger_reject": 20
+        },
+        "cc_resign": {
+          "accepted": 5,
+          "ledger_reject": 15
+        },
+        "cert_empty": {
+          "undecodable": 20
+        },
+        "cert_removed_tag": {
+          "undecodable": 20
+        },
+        "cert_unknown_tag": {
+          "undecodable": 20
+        },
+        "certs_many": {
+          "accepted": 54,
+          "ledger_reject": 66
+        },
+        "coll_insufficient": {
+          "ledger_reject": 30
+        },
+        "coll_missing": {
+          "ledger_reject": 30
+        },
+        "coll_no_scripts": {
+          "accepted": 30
+        },
+        "coll_non_ada": {
+          "ledger_reject": 30
+        },
+        "coll_return": {
+          "accepted": 30
+        },
+        "coll_script_address": {
+          "ledger_reject": 20
+        },
+        "coll_too_many": {
+          "ledger_reject": 20
+        },
+        "coll_total_wrong": {
+          "ledger_reject": 30
+        },
+        "coll_unknown": {
+          "ledger_reject": 20
+        },
+        "corpus_bad_signature": {
+          "ledger_reject": 30
+        },
+        "corpus_double_spend": {
+          "ledger_reject": 25
+        },
+        "corpus_expired": {
+          "ledger_reject": 20
+        },
+        "corpus_fanout": {
+          "accepted": 3
+        },
+        "corpus_fee_too_small": {
+          "ledger_reject": 25
+        },
+        "corpus_missing_witness": {
+          "ledger_reject": 25
+        },
+        "corpus_not_yet_valid": {
+          "ledger_reject": 20
+        },
+        "corpus_output_too_small": {
+          "ledger_reject": 20
+        },
+        "corpus_resubmit": {
+          "ledger_reject": 15
+        },
+        "corpus_short_signature": {
+          "undecodable": 7
+        },
+        "corpus_too_big": {
+          "ledger_reject": 10
+        },
+        "corpus_unknown_input": {
+          "ledger_reject": 30
+        },
+        "corpus_valid": {
+          "accepted": 175
+        },
+        "corpus_valid_chained": {
+          "accepted": 40
+        },
+        "corpus_value_not_conserved": {
+          "ledger_reject": 25
+        },
+        "corpus_wrong_network": {
+          "ledger_reject": 15
+        },
+        "corpus_wrong_signer": {
+          "ledger_reject": 15
+        },
+        "datum_hash_31": {
+          "undecodable": 20
+        },
+        "deleg_pool_ok": {
+          "accepted": 40
+        },
+        "deleg_pool_unknown": {
+          "ledger_reject": 30
+        },
+        "deleg_vote_ok": {
+          "accepted": 40
+        },
+        "deleg_vote_unknown": {
+          "ledger_reject": 30
+        },
+        "donation_ok": {
+          "accepted": 60
+        },
+        "donation_unbalanced": {
+          "ledger_reject": 40
+        },
+        "donation_zero": {
+          "undecodable": 30
+        },
+        "drep_credential_27": {
+          "undecodable": 30
+        },
+        "drep_reg_already": {
+          "ledger_reject": 20
+        },
+        "drep_reg_and_vote": {
+          "accepted": 30
+        },
+        "drep_reg_ok": {
+          "accepted": 40
+        },
+        "drep_reg_wrong_deposit": {
+          "ledger_reject": 30
+        },
+        "drep_unreg_and_vote": {
+          "ledger_reject": 20
+        },
+        "drep_unreg_ok": {
+          "accepted": 30
+        },
+        "drep_unreg_wrong": {
+          "ledger_reject": 20
+        },
+        "drep_update": {
+          "accepted": 10,
+          "ledger_reject": 10
+        },
+        "fee_exact": {
+          "accepted": 130
+        },
+        "fee_large": {
+          "accepted": 40
+        },
+        "fee_minus_one": {
+          "ledger_reject": 80
+        },
+        "fee_missing": {
+          "undecodable": 20
+        },
+        "fee_negative": {
+          "undecodable": 20
+        },
+        "fee_nonminimal": {
+          "accepted": 30
+        },
+        "fee_zero": {
+          "ledger_reject": 30
+        },
+        "gov_action_txid_31": {
+          "undecodable": 20
+        },
+        "in_datum_hash_key": {
+          "accepted": 30
+        },
+        "in_duplicate": {
+          "undecodable": 40
+        },
+        "in_empty": {
+          "ledger_reject": 40
+        },
+        "in_expiring": {
+          "accepted": 21,
+          "ledger_reject": 9
+        },
+        "in_ix_overflow": {
+          "undecodable": 20
+        },
+        "in_missing_witness": {
+          "ledger_reject": 60
+        },
+        "in_native_no_script": {
+          "ledger_reject": 40
+        },
+        "in_native_no_sig": {
+          "ledger_reject": 40
+        },
+        "in_native_ok": {
+          "accepted": 60
+        },
+        "in_timelock_early": {
+          "ledger_reject": 40
+        },
+        "in_timelock_ok": {
+          "accepted": 40
+        },
+        "in_unknown_ix": {
+          "ledger_reject": 40
+        },
+        "in_unknown_txid": {
+          "ledger_reject": 80
+        },
+        "in_unsorted": {
+          "accepted": 40
+        },
+        "in_untagged": {
+          "accepted": 40
+        },
+        "in_valid": {
+          "accepted": 500
+        },
+        "interval_ok": {
+          "accepted": 40
+        },
+        "invalid_flag_no_scripts": {
+          "ledger_reject": 30
+        },
+        "ledger_failures_together": {
+          "ledger_reject": 80
+        },
+        "md_allegra_form": {
+          "accepted": 30
+        },
+        "md_alonzo_form": {
+          "accepted": 40
+        },
+        "md_bytes_too_long": {
+          "undecodable": 30
+        },
+        "md_hash_missing": {
+          "ledger_reject": 40
+        },
+        "md_hash_wrong": {
+          "ledger_reject": 40
+        },
+        "md_negative_label": {
+          "undecodable": 20
+        },
+        "md_ok": {
+          "accepted": 150
+        },
+        "md_text_too_long": {
+          "undecodable": 40
+        },
+        "md_without_aux": {
+          "ledger_reject": 40
+        },
+        "mint_no_script": {
+          "ledger_reject": 40
+        },
+        "mint_ok": {
+          "accepted": 60
+        },
+        "mint_zero": {
+          "undecodable": 20
+        },
+        "mut_dup_input": {
+          "undecodable": 30
+        },
+        "mut_dup_key_body": {
+          "undecodable": 30
+        },
+        "mut_dup_key_wits": {
+          "undecodable": 30
+        },
+        "mut_empty_certs_tagged": {
+          "undecodable": 30
+        },
+        "mut_empty_certs_untagged": {
+          "undecodable": 30
+        },
+        "mut_empty_vkey_wits_tagged": {
+          "undecodable": 30
+        },
+        "mut_fee_negative": {
+          "undecodable": 30
+        },
+        "mut_indef_body": {
+          "ledger_reject": 30
+        },
+        "mut_indef_inputs": {
+          "ledger_reject": 30
+        },
+        "mut_indef_tx": {
+          "accepted": 30
+        },
+        "mut_indef_wits": {
+          "accepted": 30
+        },
+        "mut_is_valid_false": {
+          "ledger_reject": 30
+        },
+        "mut_is_valid_int": {
+          "undecodable": 30
+        },
+        "mut_missing_input": {
+          "ledger_reject": 30
+        },
+        "mut_network_id_wrong": {
+          "ledger_reject": 30
+        },
+        "mut_nonminimal_fee": {
+          "ledger_reject": 30
+        },
+        "mut_nonminimal_wits_key": {
+          "accepted": 30
+        },
+        "mut_nonminimal_wits_len": {
+          "accepted": 30
+        },
+        "mut_output_network_wrong": {
+          "ledger_reject": 30
+        },
+        "mut_oversize_at_limit": {
+          "ledger_reject": 30
+        },
+        "mut_oversize_over_limit": {
+          "ledger_reject": 30
+        },
+        "mut_pool_metadata_hash_31": {
+          "ledger_reject": 30
+        },
+        "mut_pool_metadata_hash_32": {
+          "ledger_reject": 30
+        },
+        "mut_redeemer_index_oob_list": {
+          "ledger_reject": 30
+        },
+        "mut_redeemer_index_oob_map": {
+          "ledger_reject": 30
+        },
+        "mut_sig_63": {
+          "undecodable": 30
+        },
+        "mut_sig_65": {
+          "undecodable": 30
+        },
+        "mut_start_after_slot": {
+          "ledger_reject": 30
+        },
+        "mut_start_at_slot": {
+          "ledger_reject": 30
+        },
+        "mut_trailing_byte": {
+          "undecodable": 30
+        },
+        "mut_ttl_after_slot": {
+          "ledger_reject": 30
+        },
+        "mut_ttl_at_slot": {
+          "ledger_reject": 30
+        },
+        "mut_tx_3_elements": {
+          "accepted": 30
+        },
+        "mut_tx_5_elements": {
+          "undecodable": 30
+        },
+        "mut_untagged_inputs": {
+          "ledger_reject": 30
+        },
+        "mut_vkey_31": {
+          "undecodable": 30
+        },
+        "mut_vkey_33": {
+          "undecodable": 30
+        },
+        "out_asset_zero": {
+          "undecodable": 30
+        },
+        "out_assets": {
+          "accepted": 150
+        },
+        "out_bad_datum_option": {
+          "undecodable": 20
+        },
+        "out_coin_overflow": {
+          "undecodable": 20
+        },
+        "out_datum_hash": {
+          "accepted": 40
+        },
+        "out_empty_policy": {
+          "undecodable": 20
+        },
+        "out_inline_datum": {
+          "accepted": 40
+        },
+        "out_malformed_address": {
+          "undecodable": 30
+        },
+        "out_min_exact": {
+          "accepted": 60
+        },
+        "out_min_minus_one": {
+          "ledger_reject": 60
+        },
+        "out_negative_coin": {
+          "undecodable": 20
+        },
+        "out_ref_script": {
+          "accepted": 40
+        },
+        "out_valid": {
+          "accepted": 300
+        },
+        "out_value_too_big": {
+          "ledger_reject": 15
+        },
+        "out_wrong_network": {
+          "ledger_reject": 40
+        },
+        "out_zero": {
+          "ledger_reject": 30
+        },
+        "plutus_bad_integrity": {
+          "ledger_reject": 30
+        },
+        "plutus_extra_redeemer": {
+          "ledger_reject": 20
+        },
+        "plutus_exunits_over": {
+          "ledger_reject": 20
+        },
+        "plutus_is_valid_false": {
+          "ledger_reject": 30
+        },
+        "plutus_no_integrity": {
+          "ledger_reject": 20
+        },
+        "plutus_no_redeemer": {
+          "ledger_reject": 20
+        },
+        "plutus_ref_spend": {
+          "accepted": 40
+        },
+        "plutus_spend": {
+          "accepted": 60
+        },
+        "policy_id_27": {
+          "undecodable": 30
+        },
+        "policy_id_29": {
+          "undecodable": 30
+        },
+        "pool_keyhash_27": {
+          "undecodable": 30
+        },
+        "pool_keyhash_29": {
+          "undecodable": 30
+        },
+        "pool_metadata_hash_31": {
+          "accepted": 20
+        },
+        "pool_metadata_hash_33": {
+          "ledger_reject": 20
+        },
+        "pool_reg_and_vote": {
+          "accepted": 14,
+          "ledger_reject": 6
+        },
+        "pool_reg_dup_vrf": {
+          "accepted": 40
+        },
+        "pool_reg_long_url": {
+          "accepted": 20
+        },
+        "pool_reg_new": {
+          "accepted": 40
+        },
+        "pool_reg_wrong_network": {
+          "ledger_reject": 30
+        },
+        "pool_retire_bad_epoch": {
+          "ledger_reject": 30
+        },
+        "pool_retire_ok": {
+          "accepted": 30
+        },
+        "pool_retire_unknown": {
+          "ledger_reject": 20
+        },
+        "prop_and_vote": {
+          "accepted": 20
+        },
+        "prop_bad_return": {
+          "ledger_reject": 30
+        },
+        "prop_constitution": {
+          "accepted": 20
+        },
+        "prop_deposit_wrong": {
+          "ledger_reject": 30
+        },
+        "prop_hard_fork": {
+          "accepted": 17,
+          "ledger_reject": 13
+        },
+        "prop_info": {
+          "accepted": 40
+        },
+        "prop_no_confidence": {
+          "accepted": 13,
+          "ledger_reject": 7
+        },
+        "prop_param_change": {
+          "accepted": 26,
+          "ledger_reject": 4
+        },
+        "prop_treasury_withdrawal": {
+          "accepted": 23,
+          "ledger_reject": 7
+        },
+        "prop_update_committee": {
+          "accepted": 18,
+          "undecodable": 2
+        },
+        "ref_duplicate": {
+          "undecodable": 20
+        },
+        "ref_empty": {
+          "undecodable": 20
+        },
+        "ref_fee_exact": {
+          "accepted": 40
+        },
+        "ref_fee_minus_one": {
+          "ledger_reject": 40
+        },
+        "ref_ok": {
+          "accepted": 53,
+          "ledger_reject": 7
+        },
+        "ref_overlap": {
+          "ledger_reject": 60
+        },
+        "ref_script_small": {
+          "accepted": 40
+        },
+        "ref_scripts_over_limit": {
+          "ledger_reject": 40
+        },
+        "ref_scripts_under_limit": {
+          "accepted": 60
+        },
+        "ref_size_at_limit": {
+          "accepted": 20
+        },
+        "ref_size_over_by_one": {
+          "ledger_reject": 20
+        },
+        "ref_spend_scripted": {
+          "accepted": 27,
+          "ledger_reject": 3
+        },
+        "ref_unknown": {
+          "ledger_reject": 40
+        },
+        "reg_already": {
+          "ledger_reject": 30
+        },
+        "reg_and_propose": {
+          "accepted": 20
+        },
+        "reg_deposit_ok": {
+          "accepted": 40
+        },
+        "reg_deposit_wrong": {
+          "ledger_reject": 40
+        },
+        "reg_legacy": {
+          "accepted": 40
+        },
+        "regdeleg_ok": {
+          "accepted": 40
+        },
+        "required_signer_27": {
+          "undecodable": 30
+        },
+        "required_signer_29": {
+          "undecodable": 30
+        },
+        "reward_account_27": {
+          "undecodable": 20
+        },
+        "script_data_hash_31": {
+          "undecodable": 30
+        },
+        "script_data_hash_33": {
+          "undecodable": 30
+        },
+        "sig_0": {
+          "undecodable": 30
+        },
+        "sig_1": {
+          "undecodable": 30
+        },
+        "sig_128": {
+          "undecodable": 30
+        },
+        "sig_32": {
+          "undecodable": 30
+        },
+        "sig_62": {
+          "undecodable": 30
+        },
+        "sig_63": {
+          "undecodable": 250
+        },
+        "sig_63_extra_witness": {
+          "undecodable": 40
+        },
+        "sig_64_wrong": {
+          "ledger_reject": 30
+        },
+        "sig_65": {
+          "undecodable": 150
+        },
+        "sig_and_vkey_short": {
+          "undecodable": 30
+        },
+        "stake_credential_27": {
+          "undecodable": 30
+        },
+        "stake_credential_29": {
+          "undecodable": 30
+        },
+        "stake_vote_deleg": {
+          "accepted": 7,
+          "ledger_reject": 23
+        },
+        "start_after_ttl": {
+          "ledger_reject": 30
+        },
+        "start_future": {
+          "ledger_reject": 40
+        },
+        "start_past": {
+          "accepted": 40
+        },
+        "ttl_at_slot": {
+          "ledger_reject": 40
+        },
+        "ttl_future": {
+          "accepted": 60
+        },
+        "ttl_max": {
+          "accepted": 20
+        },
+        "ttl_overflow": {
+          "undecodable": 20
+        },
+        "ttl_past": {
+          "ledger_reject": 40
+        },
+        "tv_and_donation": {
+          "accepted": 24,
+          "ledger_reject": 16
+        },
+        "tv_correct": {
+          "accepted": 60
+        },
+        "tv_wrong": {
+          "ledger_reject": 60
+        },
+        "txid_31": {
+          "undecodable": 40
+        },
+        "txid_33": {
+          "undecodable": 40
+        },
+        "unreg_and_propose": {
+          "ledger_reject": 20
+        },
+        "unreg_legacy": {
+          "accepted": 30
+        },
+        "unreg_ok": {
+          "accepted": 40
+        },
+        "unreg_unregistered": {
+          "ledger_reject": 30
+        },
+        "unreg_wrong_refund": {
+          "ledger_reject": 40
+        },
+        "value_not_conserved": {
+          "ledger_reject": 60
+        },
+        "vkey_0": {
+          "undecodable": 30
+        },
+        "vkey_16": {
+          "undecodable": 30
+        },
+        "vkey_31": {
+          "undecodable": 150
+        },
+        "vkey_33": {
+          "undecodable": 150
+        },
+        "vkey_64": {
+          "undecodable": 30
+        },
+        "vote_bad_value": {
+          "undecodable": 20
+        },
+        "vote_cc": {
+          "accepted": 44,
+          "ledger_reject": 6
+        },
+        "vote_cc_unelected": {
+          "ledger_reject": 40
+        },
+        "vote_drep": {
+          "accepted": 100
+        },
+        "vote_empty": {
+          "undecodable": 20
+        },
+        "vote_expired": {
+          "ledger_reject": 20
+        },
+        "vote_many": {
+          "accepted": 20
+        },
+        "vote_missing_action": {
+          "ledger_reject": 30
+        },
+        "vote_spo": {
+          "accepted": 28,
+          "ledger_reject": 12
+        },
+        "vote_unknown_voter": {
+          "ledger_reject": 30
+        },
+        "voter_keyhash_27": {
+          "undecodable": 20
+        },
+        "vrf_keyhash_31": {
+          "undecodable": 20
+        },
+        "wd_deleg_same_tx": {
+          "ledger_reject": 40
+        },
+        "wd_empty": {
+          "undecodable": 20
+        },
+        "wd_full": {
+          "accepted": 60
+        },
+        "wd_partial": {
+          "ledger_reject": 40
+        },
+        "wd_then_unreg": {
+          "accepted": 20
+        },
+        "wd_three": {
+          "accepted": 28,
+          "ledger_reject": 12
+        },
+        "wd_unregistered": {
+          "ledger_reject": 30
+        },
+        "wd_unsigned": {
+          "ledger_reject": 20
+        },
+        "wd_wrong_amount": {
+          "ledger_reject": 40
+        },
+        "wd_wrong_network": {
+          "ledger_reject": 30
+        },
+        "wd_zero": {
+          "ledger_reject": 40
+        },
+        "wd_zero_delegated": {
+          "accepted": 40
+        },
+        "wit_bad_signature": {
+          "ledger_reject": 100
+        },
+        "wit_bootstrap_garbage": {
+          "ledger_reject": 20
+        },
+        "wit_duplicate": {
+          "accepted": 30
+        },
+        "wit_empty": {
+          "ledger_reject": 20
+        },
+        "wit_empty_vkey_set": {
+          "undecodable": 20
+        },
+        "wit_extra": {
+          "accepted": 40
+        },
+        "wit_extra_datum": {
+          "ledger_reject": 30
+        },
+        "wit_extra_script": {
+          "ledger_reject": 30
+        },
+        "wit_integrity_without_scripts": {
+          "ledger_reject": 30
+        },
+        "wit_missing": {
+          "ledger_reject": 60
+        },
+        "wit_redeemer_no_script": {
+          "ledger_reject": 30
+        },
+        "wit_required_missing": {
+          "ledger_reject": 40
+        },
+        "wit_required_ok": {
+          "accepted": 40
+        },
+        "wit_stale": {
+          "ledger_reject": 40
+        },
+        "wit_wrong_signer": {
+          "ledger_reject": 30
+        }
+      },
+      "by_mempool_stage": {
+        "None": 4230,
+        "applyTx": 3996,
+        "decode": 2759,
+        "txMeasurePhase1": 60,
+        "txMeasurePhase2": 60
+      },
+      "by_stage": {
+        "accepted": 4230,
+        "ledger_reject": 4116,
+        "undecodable": 2759
+      },
+      "decoder_errors": {
+        "DecoderErrorDeserialiseFailure": 2729,
+        "DecoderErrorLeftover": 30
+      }
+    },
+    "pv10_vs_pv11_differ": {
+      "by_kind": {
+        "cc_auth_and_vote": 30,
+        "certs_many": 36,
+        "mut_redeemer_index_oob_list": 30,
+        "mut_redeemer_index_oob_map": 30,
+        "plutus_bad_integrity": 30,
+        "plutus_no_integrity": 20,
+        "pool_reg_dup_vrf": 40,
+        "prop_hard_fork": 30,
+        "ref_ok": 7,
+        "ref_overlap": 60,
+        "ref_spend_scripted": 3,
+        "reg_deposit_wrong": 40,
+        "unreg_wrong_refund": 40,
+        "vote_cc_unelected": 40,
+        "vote_unknown_voter": 7,
+        "wit_integrity_without_scripts": 30,
+        "wit_redeemer_no_script": 13
+      },
+      "count": 486
+    },
+    "pv11": {
+      "apply_tx_error_constructors": {
+        "ConwayCertsFailure.CertFailure.DelegFailure.DelegAccountAlreadyRegistered": 30,
+        "ConwayCertsFailure.CertFailure.DelegFailure.DelegateeDRepNotRegisteredDELEG": 39,
+        "ConwayCertsFailure.CertFailure.DelegFailure.DelegateeStakePoolNotRegisteredDELEG": 84,
+        "ConwayCertsFailure.CertFailure.DelegFailure.DepositIncorrectDELEG": 76,
+        "ConwayCertsFailure.CertFailure.DelegFailure.RefundIncorrectDELEG": 40,
+        "ConwayCertsFailure.CertFailure.DelegFailure.StakeKeyNotRegisteredDELEG": 87,
+        "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayCommitteeHasPreviouslyResigned": 10,
+        "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayCommitteeIsUnknown": 25,
+        "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayDRepAlreadyRegistered": 20,
+        "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayDRepIncorrectDeposit": 30,
+        "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayDRepIncorrectRefund": 20,
+        "ConwayCertsFailure.CertFailure.GovCertFailure.ConwayDRepNotRegistered": 10,
+        "ConwayCertsFailure.CertFailure.PoolFailure.PoolMedataHashTooBig": 20,
+        "ConwayCertsFailure.CertFailure.PoolFailure.StakePoolNotRegisteredOnKeyPOOL": 20,
+        "ConwayCertsFailure.CertFailure.PoolFailure.StakePoolRetirementWrongEpochPOOL": 30,
+        "ConwayCertsFailure.CertFailure.PoolFailure.VRFKeyHashAlreadyRegistered": 40,
+        "ConwayCertsFailure.CertFailure.PoolFailure.WrongNetworkPOOL": 30,
+        "ConwayGovFailure.DisallowedVoters": 35,
+        "ConwayGovFailure.GovActionsDoNotExist": 30,
+        "ConwayGovFailure.InvalidGuardrailsScriptHash": 7,
+        "ConwayGovFailure.InvalidPrevGovActionId": 7,
+        "ConwayGovFailure.MalformedProposal": 4,
+        "ConwayGovFailure.ProposalCantFollow": 24,
+        "ConwayGovFailure.ProposalDepositIncorrect": 30,
+        "ConwayGovFailure.ProposalProcedureNetworkIdMismatch": 7,
+        "ConwayGovFailure.ProposalReturnAccountDoesNotExist": 43,
+        "ConwayGovFailure.UnelectedCommitteeVoters": 47,
+        "ConwayGovFailure.VotersDoNotExist": 101,
+        "ConwayGovFailure.VotingOnExpiredGovAction": 20,
+        "ConwayIncompleteWithdrawals": 128,
+        "ConwayMempoolFailure": 140,
+        "ConwayTreasuryValueMismatch": 132,
+        "ConwayTxRefScriptsSizeTooBig": 60,
+        "ConwayUtxowFailure.ConflictingMetadataHash": 40,
+        "ConwayUtxowFailure.ExtraRedeemers": 110,
+        "ConwayUtxowFailure.ExtraneousScriptWitnessesUTXOW": 33,
+        "ConwayUtxowFailure.InvalidWitnessesUTXOW": 630,
+        "ConwayUtxowFailure.MissingRedeemers": 20,
+        "ConwayUtxowFailure.MissingScriptWitnessesUTXOW": 83,
+        "ConwayUtxowFailure.MissingTxBodyMetadataHash": 70,
+        "ConwayUtxowFailure.MissingTxMetadata": 40,
+        "ConwayUtxowFailure.MissingVKeyWitnessesUTXOW": 313,
+        "ConwayUtxowFailure.NotAllowedSupplementalDatums": 30,
+        "ConwayUtxowFailure.ScriptIntegrityHashMismatch": 153,
+        "ConwayUtxowFailure.ScriptWitnessNotValidatingUTXOW": 89,
+        "ConwayUtxowFailure.UtxoFailure.BabbageOutputTooSmallUTxO": 110,
+        "ConwayUtxowFailure.UtxoFailure.BadInputsUTxO": 180,
+        "ConwayUtxowFailure.UtxoFailure.CollateralContainsNonADA": 30,
+        "ConwayUtxowFailure.UtxoFailure.ExUnitsTooBigUTxO": 20,
+        "ConwayUtxowFailure.UtxoFailure.FeeTooSmallUTxO": 246,
+        "ConwayUtxowFailure.UtxoFailure.IncorrectTotalCollateralField": 30,
+        "ConwayUtxowFailure.UtxoFailure.InsufficientCollateral": 170,
+        "ConwayUtxowFailure.UtxoFailure.MaxTxSizeUTxO": 40,
+        "ConwayUtxowFailure.UtxoFailure.NoCollateralInputs": 140,
+        "ConwayUtxowFailure.UtxoFailure.OutputTooBigUTxO": 15,
+        "ConwayUtxowFailure.UtxoFailure.OutsideValidityIntervalUTxO": 250,
+        "ConwayUtxowFailure.UtxoFailure.ScriptsNotPaidUTxO": 20,
+        "ConwayUtxowFailure.UtxoFailure.TooManyCollateralInputs": 20,
+        "ConwayUtxowFailure.UtxoFailure.UtxosFailure.CollectErrors": 40,
+        "ConwayUtxowFailure.UtxoFailure.UtxosFailure.ValidationTagMismatch": 71,
+        "ConwayUtxowFailure.UtxoFailure.ValueNotConservedUTxO": 313,
+        "ConwayUtxowFailure.UtxoFailure.WrongNetwork": 85,
+        "ConwayUtxowFailure.UtxoFailure.WrongNetworkInTxBody": 30,
+        "ConwayUtxowFailure.UtxoFailure.WrongNetworkWithdrawal": 30,
+        "ConwayWdrlNotDelegatedToDRep": 263,
+        "ConwayWithdrawalsMissingAccounts": 111
+      },
+      "by_class": {
+        "certificates": {
+          "accepted": 536,
+          "ledger_reject": 524,
+          "undecodable": 60
+        },
+        "collateral": {
+          "accepted": 160,
+          "ledger_reject": 320
+        },
+        "corpus": {
+          "accepted": 218,
+          "ledger_reject": 275,
+          "undecodable": 7
+        },
+        "corpus_ledger": {
+          "ledger_reject": 390,
+          "undecodable": 30
+        },
+        "corpus_structure": {
+          "accepted": 150,
+          "ledger_reject": 150,
+          "undecodable": 270
+        },
+        "fees": {
+          "accepted": 200,
+          "ledger_reject": 110,
+          "undecodable": 40
+        },
+        "governance": {
+          "accepted": 447,
+          "ledger_reject": 291,
+          "undecodable": 42
+        },
+        "inputs": {
+          "accepted": 731,
+          "ledger_reject": 349,
+          "undecodable": 60
+        },
+        "ledger": {
+          "ledger_reject": 80
+        },
+        "metadata": {
+          "accepted": 220,
+          "ledger_reject": 120,
+          "undecodable": 90
+        },
+        "outputs": {
+          "accepted": 720,
+          "ledger_reject": 275,
+          "undecodable": 160
+        },
+        "ref_inputs": {
+          "accepted": 310,
+          "ledger_reject": 140,
+          "undecodable": 40
+        },
+        "short_signature": {
+          "accepted": 20,
+          "ledger_reject": 70,
+          "undecodable": 1870
+        },
+        "treasury": {
+          "accepted": 144,
+          "ledger_reject": 116,
+          "undecodable": 30
+        },
+        "validity": {
+          "accepted": 160,
+          "ledger_reject": 180,
+          "undecodable": 20
+        },
+        "withdrawals": {
+          "accepted": 148,
+          "ledger_reject": 252,
+          "undecodable": 20
+        },
+        "witnesses": {
+          "accepted": 110,
+          "ledger_reject": 430,
+          "undecodable": 20
+        }
+      },
+      "by_kind": {
+        "addr_keyhash_27": {
+          "undecodable": 30
+        },
+        "addr_keyhash_29": {
+          "undecodable": 30
+        },
+        "anchor_hash_31": {
+          "undecodable": 20
+        },
+        "anchor_hash_33": {
+          "undecodable": 20
+        },
+        "asset_name_33": {
+          "undecodable": 30
+        },
+        "aux_data_hash_31": {
+          "undecodable": 30
+        },
+        "aux_data_hash_33": {
+          "undecodable": 30
+        },
+        "boot_chaincode_31": {
+          "ledger_reject": 20
+        },
+        "boot_sig_63": {
+          "undecodable": 20
+        },
+        "boot_vkey_31": {
+          "undecodable": 20
+        },
+        "burn_ok": {
+          "accepted": 30
+        },
+        "burn_too_much": {
+          "ledger_reject": 30
+        },
+        "cc_auth_and_vote": {
+          "accepted": 25,
+          "ledger_reject": 5
+        },
+        "cc_auth_ok": {
+          "accepted": 30
+        },
+        "cc_auth_unknown": {
+          "ledger_reject": 20
+        },
+        "cc_resign": {
+          "accepted": 5,
+          "ledger_reject": 15
+        },
+        "cert_empty": {
+          "undecodable": 20
+        },
+        "cert_removed_tag": {
+          "undecodable": 20
+        },
+        "cert_unknown_tag": {
+          "undecodable": 20
+        },
+        "certs_many": {
+          "accepted": 54,
+          "ledger_reject": 66
+        },
+        "coll_insufficient": {
+          "ledger_reject": 30
+        },
+        "coll_missing": {
+          "ledger_reject": 30
+        },
+        "coll_no_scripts": {
+          "accepted": 30
+        },
+        "coll_non_ada": {
+          "ledger_reject": 30
+        },
+        "coll_return": {
+          "accepted": 30
+        },
+        "coll_script_address": {
+          "ledger_reject": 20
+        },
+        "coll_too_many": {
+          "ledger_reject": 20
+        },
+        "coll_total_wrong": {
+          "ledger_reject": 30
+        },
+        "coll_unknown": {
+          "ledger_reject": 20
+        },
+        "corpus_bad_signature": {
+          "ledger_reject": 30
+        },
+        "corpus_double_spend": {
+          "ledger_reject": 25
+        },
+        "corpus_expired": {
+          "ledger_reject": 20
+        },
+        "corpus_fanout": {
+          "accepted": 3
+        },
+        "corpus_fee_too_small": {
+          "ledger_reject": 25
+        },
+        "corpus_missing_witness": {
+          "ledger_reject": 25
+        },
+        "corpus_not_yet_valid": {
+          "ledger_reject": 20
+        },
+        "corpus_output_too_small": {
+          "ledger_reject": 20
+        },
+        "corpus_resubmit": {
+          "ledger_reject": 15
+        },
+        "corpus_short_signature": {
+          "undecodable": 7
+        },
+        "corpus_too_big": {
+          "ledger_reject": 10
+        },
+        "corpus_unknown_input": {
+          "ledger_reject": 30
+        },
+        "corpus_valid": {
+          "accepted": 175
+        },
+        "corpus_valid_chained": {
+          "accepted": 40
+        },
+        "corpus_value_not_conserved": {
+          "ledger_reject": 25
+        },
+        "corpus_wrong_network": {
+          "ledger_reject": 15
+        },
+        "corpus_wrong_signer": {
+          "ledger_reject": 15
+        },
+        "datum_hash_31": {
+          "undecodable": 20
+        },
+        "deleg_pool_ok": {
+          "accepted": 40
+        },
+        "deleg_pool_unknown": {
+          "ledger_reject": 30
+        },
+        "deleg_vote_ok": {
+          "accepted": 40
+        },
+        "deleg_vote_unknown": {
+          "ledger_reject": 30
+        },
+        "donation_ok": {
+          "accepted": 60
+        },
+        "donation_unbalanced": {
+          "ledger_reject": 40
+        },
+        "donation_zero": {
+          "undecodable": 30
+        },
+        "drep_credential_27": {
+          "undecodable": 30
+        },
+        "drep_reg_already": {
+          "ledger_reject": 20
+        },
+        "drep_reg_and_vote": {
+          "accepted": 30
+        },
+        "drep_reg_ok": {
+          "accepted": 40
+        },
+        "drep_reg_wrong_deposit": {
+          "ledger_reject": 30
+        },
+        "drep_unreg_and_vote": {
+          "ledger_reject": 20
+        },
+        "drep_unreg_ok": {
+          "accepted": 30
+        },
+        "drep_unreg_wrong": {
+          "ledger_reject": 20
+        },
+        "drep_update": {
+          "accepted": 10,
+          "ledger_reject": 10
+        },
+        "fee_exact": {
+          "accepted": 130
+        },
+        "fee_large": {
+          "accepted": 40
+        },
+        "fee_minus_one": {
+          "ledger_reject": 80
+        },
+        "fee_missing": {
+          "undecodable": 20
+        },
+        "fee_negative": {
+          "undecodable": 20
+        },
+        "fee_nonminimal": {
+          "accepted": 30
+        },
+        "fee_zero": {
+          "ledger_reject": 30
+        },
+        "gov_action_txid_31": {
+          "undecodable": 20
+        },
+        "in_datum_hash_key": {
+          "accepted": 30
+        },
+        "in_duplicate": {
+          "undecodable": 40
+        },
+        "in_empty": {
+          "ledger_reject": 40
+        },
+        "in_expiring": {
+          "accepted": 21,
+          "ledger_reject": 9
+        },
+        "in_ix_overflow": {
+          "undecodable": 20
+        },
+        "in_missing_witness": {
+          "ledger_reject": 60
+        },
+        "in_native_no_script": {
+          "ledger_reject": 40
+        },
+        "in_native_no_sig": {
+          "ledger_reject": 40
+        },
+        "in_native_ok": {
+          "accepted": 60
+        },
+        "in_timelock_early": {
+          "ledger_reject": 40
+        },
+        "in_timelock_ok": {
+          "accepted": 40
+        },
+        "in_unknown_ix": {
+          "ledger_reject": 40
+        },
+        "in_unknown_txid": {
+          "ledger_reject": 80
+        },
+        "in_unsorted": {
+          "accepted": 40
+        },
+        "in_untagged": {
+          "accepted": 40
+        },
+        "in_valid": {
+          "accepted": 500
+        },
+        "interval_ok": {
+          "accepted": 40
+        },
+        "invalid_flag_no_scripts": {
+          "ledger_reject": 30
+        },
+        "ledger_failures_together": {
+          "ledger_reject": 80
+        },
+        "md_allegra_form": {
+          "accepted": 30
+        },
+        "md_alonzo_form": {
+          "accepted": 40
+        },
+        "md_bytes_too_long": {
+          "undecodable": 30
+        },
+        "md_hash_missing": {
+          "ledger_reject": 40
+        },
+        "md_hash_wrong": {
+          "ledger_reject": 40
+        },
+        "md_negative_label": {
+          "undecodable": 20
+        },
+        "md_ok": {
+          "accepted": 150
+        },
+        "md_text_too_long": {
+          "undecodable": 40
+        },
+        "md_without_aux": {
+          "ledger_reject": 40
+        },
+        "mint_no_script": {
+          "ledger_reject": 40
+        },
+        "mint_ok": {
+          "accepted": 60
+        },
+        "mint_zero": {
+          "undecodable": 20
+        },
+        "mut_dup_input": {
+          "undecodable": 30
+        },
+        "mut_dup_key_body": {
+          "undecodable": 30
+        },
+        "mut_dup_key_wits": {
+          "undecodable": 30
+        },
+        "mut_empty_certs_tagged": {
+          "undecodable": 30
+        },
+        "mut_empty_certs_untagged": {
+          "undecodable": 30
+        },
+        "mut_empty_vkey_wits_tagged": {
+          "undecodable": 30
+        },
+        "mut_fee_negative": {
+          "undecodable": 30
+        },
+        "mut_indef_body": {
+          "ledger_reject": 30
+        },
+        "mut_indef_inputs": {
+          "ledger_reject": 30
+        },
+        "mut_indef_tx": {
+          "accepted": 30
+        },
+        "mut_indef_wits": {
+          "accepted": 30
+        },
+        "mut_is_valid_false": {
+          "ledger_reject": 30
+        },
+        "mut_is_valid_int": {
+          "undecodable": 30
+        },
+        "mut_missing_input": {
+          "ledger_reject": 30
+        },
+        "mut_network_id_wrong": {
+          "ledger_reject": 30
+        },
+        "mut_nonminimal_fee": {
+          "ledger_reject": 30
+        },
+        "mut_nonminimal_wits_key": {
+          "accepted": 30
+        },
+        "mut_nonminimal_wits_len": {
+          "accepted": 30
+        },
+        "mut_output_network_wrong": {
+          "ledger_reject": 30
+        },
+        "mut_oversize_at_limit": {
+          "ledger_reject": 30
+        },
+        "mut_oversize_over_limit": {
+          "ledger_reject": 30
+        },
+        "mut_pool_metadata_hash_31": {
+          "ledger_reject": 30
+        },
+        "mut_pool_metadata_hash_32": {
+          "ledger_reject": 30
+        },
+        "mut_redeemer_index_oob_list": {
+          "ledger_reject": 30
+        },
+        "mut_redeemer_index_oob_map": {
+          "ledger_reject": 30
+        },
+        "mut_sig_63": {
+          "undecodable": 30
+        },
+        "mut_sig_65": {
+          "undecodable": 30
+        },
+        "mut_start_after_slot": {
+          "ledger_reject": 30
+        },
+        "mut_start_at_slot": {
+          "ledger_reject": 30
+        },
+        "mut_trailing_byte": {
+          "undecodable": 30
+        },
+        "mut_ttl_after_slot": {
+          "ledger_reject": 30
+        },
+        "mut_ttl_at_slot": {
+          "ledger_reject": 30
+        },
+        "mut_tx_3_elements": {
+          "accepted": 30
+        },
+        "mut_tx_5_elements": {
+          "undecodable": 30
+        },
+        "mut_untagged_inputs": {
+          "ledger_reject": 30
+        },
+        "mut_vkey_31": {
+          "undecodable": 30
+        },
+        "mut_vkey_33": {
+          "undecodable": 30
+        },
+        "out_asset_zero": {
+          "undecodable": 30
+        },
+        "out_assets": {
+          "accepted": 150
+        },
+        "out_bad_datum_option": {
+          "undecodable": 20
+        },
+        "out_coin_overflow": {
+          "undecodable": 20
+        },
+        "out_datum_hash": {
+          "accepted": 40
+        },
+        "out_empty_policy": {
+          "undecodable": 20
+        },
+        "out_inline_datum": {
+          "accepted": 40
+        },
+        "out_malformed_address": {
+          "undecodable": 30
+        },
+        "out_min_exact": {
+          "accepted": 60
+        },
+        "out_min_minus_one": {
+          "ledger_reject": 60
+        },
+        "out_negative_coin": {
+          "undecodable": 20
+        },
+        "out_ref_script": {
+          "accepted": 40
+        },
+        "out_valid": {
+          "accepted": 300
+        },
+        "out_value_too_big": {
+          "ledger_reject": 15
+        },
+        "out_wrong_network": {
+          "ledger_reject": 40
+        },
+        "out_zero": {
+          "ledger_reject": 30
+        },
+        "plutus_bad_integrity": {
+          "ledger_reject": 30
+        },
+        "plutus_extra_redeemer": {
+          "ledger_reject": 20
+        },
+        "plutus_exunits_over": {
+          "ledger_reject": 20
+        },
+        "plutus_is_valid_false": {
+          "ledger_reject": 30
+        },
+        "plutus_no_integrity": {
+          "ledger_reject": 20
+        },
+        "plutus_no_redeemer": {
+          "ledger_reject": 20
+        },
+        "plutus_ref_spend": {
+          "accepted": 40
+        },
+        "plutus_spend": {
+          "accepted": 60
+        },
+        "policy_id_27": {
+          "undecodable": 30
+        },
+        "policy_id_29": {
+          "undecodable": 30
+        },
+        "pool_keyhash_27": {
+          "undecodable": 30
+        },
+        "pool_keyhash_29": {
+          "undecodable": 30
+        },
+        "pool_metadata_hash_31": {
+          "accepted": 20
+        },
+        "pool_metadata_hash_33": {
+          "ledger_reject": 20
+        },
+        "pool_reg_and_vote": {
+          "accepted": 14,
+          "ledger_reject": 6
+        },
+        "pool_reg_dup_vrf": {
+          "ledger_reject": 40
+        },
+        "pool_reg_long_url": {
+          "accepted": 20
+        },
+        "pool_reg_new": {
+          "accepted": 40
+        },
+        "pool_reg_wrong_network": {
+          "ledger_reject": 30
+        },
+        "pool_retire_bad_epoch": {
+          "ledger_reject": 30
+        },
+        "pool_retire_ok": {
+          "accepted": 30
+        },
+        "pool_retire_unknown": {
+          "ledger_reject": 20
+        },
+        "prop_and_vote": {
+          "accepted": 20
+        },
+        "prop_bad_return": {
+          "ledger_reject": 30
+        },
+        "prop_constitution": {
+          "accepted": 20
+        },
+        "prop_deposit_wrong": {
+          "ledger_reject": 30
+        },
+        "prop_hard_fork": {
+          "accepted": 6,
+          "ledger_reject": 24
+        },
+        "prop_info": {
+          "accepted": 40
+        },
+        "prop_no_confidence": {
+          "accepted": 13,
+          "ledger_reject": 7
+        },
+        "prop_param_change": {
+          "accepted": 26,
+          "ledger_reject": 4
+        },
+        "prop_treasury_withdrawal": {
+          "accepted": 23,
+          "ledger_reject": 7
+        },
+        "prop_update_committee": {
+          "accepted": 18,
+          "undecodable": 2
+        },
+        "ref_duplicate": {
+          "undecodable": 20
+        },
+        "ref_empty": {
+          "undecodable": 20
+        },
+        "ref_fee_exact": {
+          "accepted": 40
+        },
+        "ref_fee_minus_one": {
+          "ledger_reject": 40
+        },
+        "ref_ok": {
+          "accepted": 60
+        },
+        "ref_overlap": {
+          "accepted": 60
+        },
+        "ref_script_small": {
+          "accepted": 40
+        },
+        "ref_scripts_over_limit": {
+          "ledger_reject": 40
+        },
+        "ref_scripts_under_limit": {
+          "accepted": 60
+        },
+        "ref_size_at_limit": {
+          "accepted": 20
+        },
+        "ref_size_over_by_one": {
+          "ledger_reject": 20
+        },
+        "ref_spend_scripted": {
+          "accepted": 30
+        },
+        "ref_unknown": {
+          "ledger_reject": 40
+        },
+        "reg_already": {
+          "ledger_reject": 30
+        },
+        "reg_and_propose": {
+          "accepted": 20
+        },
+        "reg_deposit_ok": {
+          "accepted": 40
+        },
+        "reg_deposit_wrong": {
+          "ledger_reject": 40
+        },
+        "reg_legacy": {
+          "accepted": 40
+        },
+        "regdeleg_ok": {
+          "accepted": 40
+        },
+        "required_signer_27": {
+          "undecodable": 30
+        },
+        "required_signer_29": {
+          "undecodable": 30
+        },
+        "reward_account_27": {
+          "undecodable": 20
+        },
+        "script_data_hash_31": {
+          "undecodable": 30
+        },
+        "script_data_hash_33": {
+          "undecodable": 30
+        },
+        "sig_0": {
+          "undecodable": 30
+        },
+        "sig_1": {
+          "undecodable": 30
+        },
+        "sig_128": {
+          "undecodable": 30
+        },
+        "sig_32": {
+          "undecodable": 30
+        },
+        "sig_62": {
+          "undecodable": 30
+        },
+        "sig_63": {
+          "undecodable": 250
+        },
+        "sig_63_extra_witness": {
+          "undecodable": 40
+        },
+        "sig_64_wrong": {
+          "ledger_reject": 30
+        },
+        "sig_65": {
+          "undecodable": 150
+        },
+        "sig_and_vkey_short": {
+          "undecodable": 30
+        },
+        "stake_credential_27": {
+          "undecodable": 30
+        },
+        "stake_credential_29": {
+          "undecodable": 30
+        },
+        "stake_vote_deleg": {
+          "accepted": 7,
+          "ledger_reject": 23
+        },
+        "start_after_ttl": {
+          "ledger_reject": 30
+        },
+        "start_future": {
+          "ledger_reject": 40
+        },
+        "start_past": {
+          "accepted": 40
+        },
+        "ttl_at_slot": {
+          "ledger_reject": 40
+        },
+        "ttl_future": {
+          "accepted": 60
+        },
+        "ttl_max": {
+          "accepted": 20
+        },
+        "ttl_overflow": {
+          "undecodable": 20
+        },
+        "ttl_past": {
+          "ledger_reject": 40
+        },
+        "tv_and_donation": {
+          "accepted": 24,
+          "ledger_reject": 16
+        },
+        "tv_correct": {
+          "accepted": 60
+        },
+        "tv_wrong": {
+          "ledger_reject": 60
+        },
+        "txid_31": {
+          "undecodable": 40
+        },
+        "txid_33": {
+          "undecodable": 40
+        },
+        "unreg_and_propose": {
+          "ledger_reject": 20
+        },
+        "unreg_legacy": {
+          "accepted": 30
+        },
+        "unreg_ok": {
+          "accepted": 40
+        },
+        "unreg_unregistered": {
+          "ledger_reject": 30
+        },
+        "unreg_wrong_refund": {
+          "ledger_reject": 40
+        },
+        "value_not_conserved": {
+          "ledger_reject": 60
+        },
+        "vkey_0": {
+          "undecodable": 30
+        },
+        "vkey_16": {
+          "undecodable": 30
+        },
+        "vkey_31": {
+          "undecodable": 150
+        },
+        "vkey_33": {
+          "undecodable": 150
+        },
+        "vkey_64": {
+          "undecodable": 30
+        },
+        "vote_bad_value": {
+          "undecodable": 20
+        },
+        "vote_cc": {
+          "accepted": 44,
+          "ledger_reject": 6
+        },
+        "vote_cc_unelected": {
+          "ledger_reject": 40
+        },
+        "vote_drep": {
+          "accepted": 100
+        },
+        "vote_empty": {
+          "undecodable": 20
+        },
+        "vote_expired": {
+          "ledger_reject": 20
+        },
+        "vote_many": {
+          "accepted": 20
+        },
+        "vote_missing_action": {
+          "ledger_reject": 30
+        },
+        "vote_spo": {
+          "accepted": 28,
+          "ledger_reject": 12
+        },
+        "vote_unknown_voter": {
+          "ledger_reject": 30
+        },
+        "voter_keyhash_27": {
+          "undecodable": 20
+        },
+        "vrf_keyhash_31": {
+          "undecodable": 20
+        },
+        "wd_deleg_same_tx": {
+          "ledger_reject": 40
+        },
+        "wd_empty": {
+          "undecodable": 20
+        },
+        "wd_full": {
+          "accepted": 60
+        },
+        "wd_partial": {
+          "ledger_reject": 40
+        },
+        "wd_then_unreg": {
+          "accepted": 20
+        },
+        "wd_three": {
+          "accepted": 28,
+          "ledger_reject": 12
+        },
+        "wd_unregistered": {
+          "ledger_reject": 30
+        },
+        "wd_unsigned": {
+          "ledger_reject": 20
+        },
+        "wd_wrong_amount": {
+          "ledger_reject": 40
+        },
+        "wd_wrong_network": {
+          "ledger_reject": 30
+        },
+        "wd_zero": {
+          "ledger_reject": 40
+        },
+        "wd_zero_delegated": {
+          "accepted": 40
+        },
+        "wit_bad_signature": {
+          "ledger_reject": 100
+        },
+        "wit_bootstrap_garbage": {
+          "ledger_reject": 20
+        },
+        "wit_duplicate": {
+          "accepted": 30
+        },
+        "wit_empty": {
+          "ledger_reject": 20
+        },
+        "wit_empty_vkey_set": {
+          "undecodable": 20
+        },
+        "wit_extra": {
+          "accepted": 40
+        },
+        "wit_extra_datum": {
+          "ledger_reject": 30
+        },
+        "wit_extra_script": {
+          "ledger_reject": 30
+        },
+        "wit_integrity_without_scripts": {
+          "ledger_reject": 30
+        },
+        "wit_missing": {
+          "ledger_reject": 60
+        },
+        "wit_redeemer_no_script": {
+          "ledger_reject": 30
+        },
+        "wit_required_missing": {
+          "ledger_reject": 40
+        },
+        "wit_required_ok": {
+          "accepted": 40
+        },
+        "wit_stale": {
+          "ledger_reject": 40
+        },
+        "wit_wrong_signer": {
+          "ledger_reject": 30
+        }
+      },
+      "by_mempool_stage": {
+        "None": 4274,
+        "applyTx": 3952,
+        "decode": 2759,
+        "txMeasurePhase1": 60,
+        "txMeasurePhase2": 60
+      },
+      "by_stage": {
+        "accepted": 4274,
+        "ledger_reject": 4072,
+        "undecodable": 2759
+      },
+      "decoder_errors": {
+        "DecoderErrorDeserialiseFailure": 2729,
+        "DecoderErrorLeftover": 30
+      }
+    }
+  },
+  "files": {
+    "cases.jsonl.gz": {
+      "bytes": 2708698,
+      "sha256": "ddbbfe37a6e98437fd959a0ca5e29bd745ae63d4878a2e330663d007e3eb6105"
+    },
+    "pv10/pre.nes.cbor.gz": {
+      "bytes": 9417,
+      "sha256": "c73d68d450708e5f5f3b2caa5cede2103de71aa171365b1b4b2d42fca5ced17c"
+    },
+    "pv10/verdicts.jsonl.gz": {
+      "bytes": 519606,
+      "sha256": "bbf1e118dce58226dedeb7f7bbb0505385add870c6fa89e530f6f42b4ab45ab1"
+    },
+    "pv11/pre.nes.cbor.gz": {
+      "bytes": 9437,
+      "sha256": "77b505f59b5bad3d8178bd400be968b4f71b771766ae8414e9ca3e6d1ffb247e"
+    },
+    "pv11/verdicts.jsonl.gz": {
+      "bytes": 523252,
+      "sha256": "192d84be6236156f9c2c72f8d1c3f2c637bca5c7fdbfbeb409eac15896517b28"
+    }
+  },
+  "generator": {
+    "kinds": {
+      "addr_keyhash_27": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "addr_keyhash_29": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "anchor_hash_31": {
+        "cls": "short_signature",
+        "count": 20
+      },
+      "anchor_hash_33": {
+        "cls": "short_signature",
+        "count": 20
+      },
+      "asset_name_33": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "aux_data_hash_31": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "aux_data_hash_33": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "boot_chaincode_31": {
+        "cls": "short_signature",
+        "count": 20
+      },
+      "boot_sig_63": {
+        "cls": "short_signature",
+        "count": 20
+      },
+      "boot_vkey_31": {
+        "cls": "short_signature",
+        "count": 20
+      },
+      "burn_ok": {
+        "cls": "outputs",
+        "count": 30
+      },
+      "burn_too_much": {
+        "cls": "outputs",
+        "count": 30
+      },
+      "cc_auth_and_vote": {
+        "cls": "governance",
+        "count": 30
+      },
+      "cc_auth_ok": {
+        "cls": "certificates",
+        "count": 30
+      },
+      "cc_auth_unknown": {
+        "cls": "certificates",
+        "count": 20
+      },
+      "cc_resign": {
+        "cls": "certificates",
+        "count": 20
+      },
+      "cert_empty": {
+        "cls": "certificates",
+        "count": 20
+      },
+      "cert_removed_tag": {
+        "cls": "certificates",
+        "count": 20
+      },
+      "cert_unknown_tag": {
+        "cls": "certificates",
+        "count": 20
+      },
+      "certs_many": {
+        "cls": "certificates",
+        "count": 120
+      },
+      "coll_insufficient": {
+        "cls": "collateral",
+        "count": 30
+      },
+      "coll_missing": {
+        "cls": "collateral",
+        "count": 30
+      },
+      "coll_no_scripts": {
+        "cls": "collateral",
+        "count": 30
+      },
+      "coll_non_ada": {
+        "cls": "collateral",
+        "count": 30
+      },
+      "coll_return": {
+        "cls": "collateral",
+        "count": 30
+      },
+      "coll_script_address": {
+        "cls": "collateral",
+        "count": 20
+      },
+      "coll_too_many": {
+        "cls": "collateral",
+        "count": 20
+      },
+      "coll_total_wrong": {
+        "cls": "collateral",
+        "count": 30
+      },
+      "coll_unknown": {
+        "cls": "collateral",
+        "count": 20
+      },
+      "datum_hash_31": {
+        "cls": "short_signature",
+        "count": 20
+      },
+      "deleg_pool_ok": {
+        "cls": "certificates",
+        "count": 40
+      },
+      "deleg_pool_unknown": {
+        "cls": "certificates",
+        "count": 30
+      },
+      "deleg_vote_ok": {
+        "cls": "certificates",
+        "count": 40
+      },
+      "deleg_vote_unknown": {
+        "cls": "certificates",
+        "count": 30
+      },
+      "donation_ok": {
+        "cls": "treasury",
+        "count": 60
+      },
+      "donation_unbalanced": {
+        "cls": "treasury",
+        "count": 40
+      },
+      "donation_zero": {
+        "cls": "treasury",
+        "count": 30
+      },
+      "drep_credential_27": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "drep_reg_already": {
+        "cls": "certificates",
+        "count": 20
+      },
+      "drep_reg_and_vote": {
+        "cls": "governance",
+        "count": 30
+      },
+      "drep_reg_ok": {
+        "cls": "certificates",
+        "count": 40
+      },
+      "drep_reg_wrong_deposit": {
+        "cls": "certificates",
+        "count": 30
+      },
+      "drep_unreg_and_vote": {
+        "cls": "governance",
+        "count": 20
+      },
+      "drep_unreg_ok": {
+        "cls": "certificates",
+        "count": 30
+      },
+      "drep_unreg_wrong": {
+        "cls": "certificates",
+        "count": 20
+      },
+      "drep_update": {
+        "cls": "certificates",
+        "count": 20
+      },
+      "fee_exact": {
+        "cls": "fees",
+        "count": 130
+      },
+      "fee_large": {
+        "cls": "fees",
+        "count": 40
+      },
+      "fee_minus_one": {
+        "cls": "fees",
+        "count": 80
+      },
+      "fee_missing": {
+        "cls": "fees",
+        "count": 20
+      },
+      "fee_negative": {
+        "cls": "fees",
+        "count": 20
+      },
+      "fee_nonminimal": {
+        "cls": "fees",
+        "count": 30
+      },
+      "fee_zero": {
+        "cls": "fees",
+        "count": 30
+      },
+      "gov_action_txid_31": {
+        "cls": "short_signature",
+        "count": 20
+      },
+      "in_datum_hash_key": {
+        "cls": "inputs",
+        "count": 30
+      },
+      "in_duplicate": {
+        "cls": "inputs",
+        "count": 40
+      },
+      "in_empty": {
+        "cls": "inputs",
+        "count": 40
+      },
+      "in_expiring": {
+        "cls": "inputs",
+        "count": 30
+      },
+      "in_ix_overflow": {
+        "cls": "inputs",
+        "count": 20
+      },
+      "in_missing_witness": {
+        "cls": "inputs",
+        "count": 60
+      },
+      "in_native_no_script": {
+        "cls": "inputs",
+        "count": 40
+      },
+      "in_native_no_sig": {
+        "cls": "inputs",
+        "count": 40
+      },
+      "in_native_ok": {
+        "cls": "inputs",
+        "count": 60
+      },
+      "in_timelock_early": {
+        "cls": "inputs",
+        "count": 40
+      },
+      "in_timelock_ok": {
+        "cls": "inputs",
+        "count": 40
+      },
+      "in_unknown_ix": {
+        "cls": "inputs",
+        "count": 40
+      },
+      "in_unknown_txid": {
+        "cls": "inputs",
+        "count": 80
+      },
+      "in_unsorted": {
+        "cls": "inputs",
+        "count": 40
+      },
+      "in_untagged": {
+        "cls": "inputs",
+        "count": 40
+      },
+      "in_valid": {
+        "cls": "inputs",
+        "count": 500
+      },
+      "interval_ok": {
+        "cls": "validity",
+        "count": 40
+      },
+      "invalid_flag_no_scripts": {
+        "cls": "validity",
+        "count": 30
+      },
+      "ledger_failures_together": {
+        "cls": "ledger",
+        "count": 80
+      },
+      "md_allegra_form": {
+        "cls": "metadata",
+        "count": 30
+      },
+      "md_alonzo_form": {
+        "cls": "metadata",
+        "count": 40
+      },
+      "md_bytes_too_long": {
+        "cls": "metadata",
+        "count": 30
+      },
+      "md_hash_missing": {
+        "cls": "metadata",
+        "count": 40
+      },
+      "md_hash_wrong": {
+        "cls": "metadata",
+        "count": 40
+      },
+      "md_negative_label": {
+        "cls": "metadata",
+        "count": 20
+      },
+      "md_ok": {
+        "cls": "metadata",
+        "count": 150
+      },
+      "md_text_too_long": {
+        "cls": "metadata",
+        "count": 40
+      },
+      "md_without_aux": {
+        "cls": "metadata",
+        "count": 40
+      },
+      "mint_no_script": {
+        "cls": "outputs",
+        "count": 40
+      },
+      "mint_ok": {
+        "cls": "outputs",
+        "count": 60
+      },
+      "mint_zero": {
+        "cls": "outputs",
+        "count": 20
+      },
+      "out_asset_zero": {
+        "cls": "outputs",
+        "count": 30
+      },
+      "out_assets": {
+        "cls": "outputs",
+        "count": 150
+      },
+      "out_bad_datum_option": {
+        "cls": "outputs",
+        "count": 20
+      },
+      "out_coin_overflow": {
+        "cls": "outputs",
+        "count": 20
+      },
+      "out_datum_hash": {
+        "cls": "outputs",
+        "count": 40
+      },
+      "out_empty_policy": {
+        "cls": "outputs",
+        "count": 20
+      },
+      "out_inline_datum": {
+        "cls": "outputs",
+        "count": 40
+      },
+      "out_malformed_address": {
+        "cls": "outputs",
+        "count": 30
+      },
+      "out_min_exact": {
+        "cls": "outputs",
+        "count": 60
+      },
+      "out_min_minus_one": {
+        "cls": "outputs",
+        "count": 60
+      },
+      "out_negative_coin": {
+        "cls": "outputs",
+        "count": 20
+      },
+      "out_ref_script": {
+        "cls": "outputs",
+        "count": 40
+      },
+      "out_valid": {
+        "cls": "outputs",
+        "count": 300
+      },
+      "out_value_too_big": {
+        "cls": "outputs",
+        "count": 15
+      },
+      "out_wrong_network": {
+        "cls": "outputs",
+        "count": 40
+      },
+      "out_zero": {
+        "cls": "outputs",
+        "count": 30
+      },
+      "plutus_bad_integrity": {
+        "cls": "collateral",
+        "count": 30
+      },
+      "plutus_extra_redeemer": {
+        "cls": "collateral",
+        "count": 20
+      },
+      "plutus_exunits_over": {
+        "cls": "collateral",
+        "count": 20
+      },
+      "plutus_is_valid_false": {
+        "cls": "collateral",
+        "count": 30
+      },
+      "plutus_no_integrity": {
+        "cls": "collateral",
+        "count": 20
+      },
+      "plutus_no_redeemer": {
+        "cls": "collateral",
+        "count": 20
+      },
+      "plutus_ref_spend": {
+        "cls": "collateral",
+        "count": 40
+      },
+      "plutus_spend": {
+        "cls": "collateral",
+        "count": 60
+      },
+      "policy_id_27": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "policy_id_29": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "pool_keyhash_27": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "pool_keyhash_29": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "pool_metadata_hash_31": {
+        "cls": "short_signature",
+        "count": 20
+      },
+      "pool_metadata_hash_33": {
+        "cls": "short_signature",
+        "count": 20
+      },
+      "pool_reg_and_vote": {
+        "cls": "governance",
+        "count": 20
+      },
+      "pool_reg_dup_vrf": {
+        "cls": "certificates",
+        "count": 40
+      },
+      "pool_reg_long_url": {
+        "cls": "certificates",
+        "count": 20
+      },
+      "pool_reg_new": {
+        "cls": "certificates",
+        "count": 40
+      },
+      "pool_reg_wrong_network": {
+        "cls": "certificates",
+        "count": 30
+      },
+      "pool_retire_bad_epoch": {
+        "cls": "certificates",
+        "count": 30
+      },
+      "pool_retire_ok": {
+        "cls": "certificates",
+        "count": 30
+      },
+      "pool_retire_unknown": {
+        "cls": "certificates",
+        "count": 20
+      },
+      "prop_and_vote": {
+        "cls": "governance",
+        "count": 20
+      },
+      "prop_bad_return": {
+        "cls": "governance",
+        "count": 30
+      },
+      "prop_constitution": {
+        "cls": "governance",
+        "count": 20
+      },
+      "prop_deposit_wrong": {
+        "cls": "governance",
+        "count": 30
+      },
+      "prop_hard_fork": {
+        "cls": "governance",
+        "count": 30
+      },
+      "prop_info": {
+        "cls": "governance",
+        "count": 40
+      },
+      "prop_no_confidence": {
+        "cls": "governance",
+        "count": 20
+      },
+      "prop_param_change": {
+        "cls": "governance",
+        "count": 30
+      },
+      "prop_treasury_withdrawal": {
+        "cls": "governance",
+        "count": 30
+      },
+      "prop_update_committee": {
+        "cls": "governance",
+        "count": 20
+      },
+      "ref_duplicate": {
+        "cls": "ref_inputs",
+        "count": 20
+      },
+      "ref_empty": {
+        "cls": "ref_inputs",
+        "count": 20
+      },
+      "ref_fee_exact": {
+        "cls": "ref_inputs",
+        "count": 40
+      },
+      "ref_fee_minus_one": {
+        "cls": "ref_inputs",
+        "count": 40
+      },
+      "ref_ok": {
+        "cls": "ref_inputs",
+        "count": 60
+      },
+      "ref_overlap": {
+        "cls": "ref_inputs",
+        "count": 60
+      },
+      "ref_script_small": {
+        "cls": "ref_inputs",
+        "count": 40
+      },
+      "ref_scripts_over_limit": {
+        "cls": "ref_inputs",
+        "count": 40
+      },
+      "ref_scripts_under_limit": {
+        "cls": "ref_inputs",
+        "count": 60
+      },
+      "ref_size_at_limit": {
+        "cls": "ref_inputs",
+        "count": 20
+      },
+      "ref_size_over_by_one": {
+        "cls": "ref_inputs",
+        "count": 20
+      },
+      "ref_spend_scripted": {
+        "cls": "ref_inputs",
+        "count": 30
+      },
+      "ref_unknown": {
+        "cls": "ref_inputs",
+        "count": 40
+      },
+      "reg_already": {
+        "cls": "certificates",
+        "count": 30
+      },
+      "reg_and_propose": {
+        "cls": "governance",
+        "count": 20
+      },
+      "reg_deposit_ok": {
+        "cls": "certificates",
+        "count": 40
+      },
+      "reg_deposit_wrong": {
+        "cls": "certificates",
+        "count": 40
+      },
+      "reg_legacy": {
+        "cls": "certificates",
+        "count": 40
+      },
+      "regdeleg_ok": {
+        "cls": "certificates",
+        "count": 40
+      },
+      "required_signer_27": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "required_signer_29": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "reward_account_27": {
+        "cls": "short_signature",
+        "count": 20
+      },
+      "script_data_hash_31": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "script_data_hash_33": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "sig_0": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "sig_1": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "sig_128": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "sig_32": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "sig_62": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "sig_63": {
+        "cls": "short_signature",
+        "count": 250
+      },
+      "sig_63_extra_witness": {
+        "cls": "short_signature",
+        "count": 40
+      },
+      "sig_64_wrong": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "sig_65": {
+        "cls": "short_signature",
+        "count": 150
+      },
+      "sig_and_vkey_short": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "stake_credential_27": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "stake_credential_29": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "stake_vote_deleg": {
+        "cls": "certificates",
+        "count": 30
+      },
+      "start_after_ttl": {
+        "cls": "validity",
+        "count": 30
+      },
+      "start_future": {
+        "cls": "validity",
+        "count": 40
+      },
+      "start_past": {
+        "cls": "validity",
+        "count": 40
+      },
+      "ttl_at_slot": {
+        "cls": "validity",
+        "count": 40
+      },
+      "ttl_future": {
+        "cls": "validity",
+        "count": 60
+      },
+      "ttl_max": {
+        "cls": "validity",
+        "count": 20
+      },
+      "ttl_overflow": {
+        "cls": "validity",
+        "count": 20
+      },
+      "ttl_past": {
+        "cls": "validity",
+        "count": 40
+      },
+      "tv_and_donation": {
+        "cls": "treasury",
+        "count": 40
+      },
+      "tv_correct": {
+        "cls": "treasury",
+        "count": 60
+      },
+      "tv_wrong": {
+        "cls": "treasury",
+        "count": 60
+      },
+      "txid_31": {
+        "cls": "short_signature",
+        "count": 40
+      },
+      "txid_33": {
+        "cls": "short_signature",
+        "count": 40
+      },
+      "unreg_and_propose": {
+        "cls": "governance",
+        "count": 20
+      },
+      "unreg_legacy": {
+        "cls": "certificates",
+        "count": 30
+      },
+      "unreg_ok": {
+        "cls": "certificates",
+        "count": 40
+      },
+      "unreg_unregistered": {
+        "cls": "certificates",
+        "count": 30
+      },
+      "unreg_wrong_refund": {
+        "cls": "certificates",
+        "count": 40
+      },
+      "value_not_conserved": {
+        "cls": "outputs",
+        "count": 60
+      },
+      "vkey_0": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "vkey_16": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "vkey_31": {
+        "cls": "short_signature",
+        "count": 150
+      },
+      "vkey_33": {
+        "cls": "short_signature",
+        "count": 150
+      },
+      "vkey_64": {
+        "cls": "short_signature",
+        "count": 30
+      },
+      "vote_bad_value": {
+        "cls": "governance",
+        "count": 20
+      },
+      "vote_cc": {
+        "cls": "governance",
+        "count": 50
+      },
+      "vote_cc_unelected": {
+        "cls": "governance",
+        "count": 40
+      },
+      "vote_drep": {
+        "cls": "governance",
+        "count": 100
+      },
+      "vote_empty": {
+        "cls": "governance",
+        "count": 20
+      },
+      "vote_expired": {
+        "cls": "governance",
+        "count": 20
+      },
+      "vote_many": {
+        "cls": "governance",
+        "count": 20
+      },
+      "vote_missing_action": {
+        "cls": "governance",
+        "count": 30
+      },
+      "vote_spo": {
+        "cls": "governance",
+        "count": 40
+      },
+      "vote_unknown_voter": {
+        "cls": "governance",
+        "count": 30
+      },
+      "voter_keyhash_27": {
+        "cls": "short_signature",
+        "count": 20
+      },
+      "vrf_keyhash_31": {
+        "cls": "short_signature",
+        "count": 20
+      },
+      "wd_deleg_same_tx": {
+        "cls": "withdrawals",
+        "count": 40
+      },
+      "wd_empty": {
+        "cls": "withdrawals",
+        "count": 20
+      },
+      "wd_full": {
+        "cls": "withdrawals",
+        "count": 60
+      },
+      "wd_partial": {
+        "cls": "withdrawals",
+        "count": 40
+      },
+      "wd_then_unreg": {
+        "cls": "withdrawals",
+        "count": 20
+      },
+      "wd_three": {
+        "cls": "withdrawals",
+        "count": 40
+      },
+      "wd_unregistered": {
+        "cls": "withdrawals",
+        "count": 30
+      },
+      "wd_unsigned": {
+        "cls": "withdrawals",
+        "count": 20
+      },
+      "wd_wrong_amount": {
+        "cls": "withdrawals",
+        "count": 40
+      },
+      "wd_wrong_network": {
+        "cls": "withdrawals",
+        "count": 30
+      },
+      "wd_zero": {
+        "cls": "withdrawals",
+        "count": 40
+      },
+      "wd_zero_delegated": {
+        "cls": "withdrawals",
+        "count": 40
+      },
+      "wit_bad_signature": {
+        "cls": "witnesses",
+        "count": 100
+      },
+      "wit_bootstrap_garbage": {
+        "cls": "witnesses",
+        "count": 20
+      },
+      "wit_duplicate": {
+        "cls": "witnesses",
+        "count": 30
+      },
+      "wit_empty": {
+        "cls": "witnesses",
+        "count": 20
+      },
+      "wit_empty_vkey_set": {
+        "cls": "witnesses",
+        "count": 20
+      },
+      "wit_extra": {
+        "cls": "witnesses",
+        "count": 40
+      },
+      "wit_extra_datum": {
+        "cls": "witnesses",
+        "count": 30
+      },
+      "wit_extra_script": {
+        "cls": "witnesses",
+        "count": 30
+      },
+      "wit_integrity_without_scripts": {
+        "cls": "witnesses",
+        "count": 30
+      },
+      "wit_missing": {
+        "cls": "witnesses",
+        "count": 60
+      },
+      "wit_redeemer_no_script": {
+        "cls": "witnesses",
+        "count": 30
+      },
+      "wit_required_missing": {
+        "cls": "witnesses",
+        "count": 40
+      },
+      "wit_required_ok": {
+        "cls": "witnesses",
+        "count": 40
+      },
+      "wit_stale": {
+        "cls": "witnesses",
+        "count": 40
+      },
+      "wit_wrong_signer": {
+        "cls": "witnesses",
+        "count": 30
+      }
+    },
+    "module": "vibe.tools.conformance.tx_corpus_gen",
+    "mutation_per_kind": 30,
+    "seed": 421,
+    "sources_sha256": {
+      "packages/vibe-tools/src/vibe/tools/conformance/mutations.py": "c8ea8be0f029861f29199885afc5e76acd483c2976fd6b0fb23826ba3fedeac4",
+      "packages/vibe-tools/src/vibe/tools/conformance/tx_corpus.py": "5dc5b411fdda462500f10858f147917034fe589ab46f71b52b0374417c81a99d",
+      "packages/vibe-tools/src/vibe/tools/conformance/tx_corpus_gen.py": "752ba05fa391822f64ef28ac664170cda0823a06437e80ea486b0f6d9f4e4bba",
+      "packages/vibe-tools/src/vibe/tools/conformance/txdiff.py": "a0856ad5e4b038da17dc68afda3e97b1a424449208d20a3f00621d3fdd2fe990",
+      "packages/vibe-tools/src/vibe/tools/oracle/gov_vectors.py": "5553bbeb95de40e57bb736f8afdccf98f07fb9cd95027588bab2aeb369e85788"
+    },
+    "version": 2
+  },
+  "module": "m7.4.21",
+  "oracle": {
+    "image_id": "sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060",
+    "target": "cardano-node 11.2.4"
+  },
+  "shard": 250,
+  "states": {
+    "pv10": {
+      "mempool_slot": 1350,
+      "pre_nes_sha256": "4f833809a74a7486e04dd09ce1e00c217930181b13bda0b0f40d0bf2da9444b4",
+      "protocol_version": [
+        10,
+        0
+      ],
+      "snapshot": "tests/conformance/vectors/ledger/devnet-conway/snapshot/1349_db-analyser + gov_vectors.setup_nes(pv=10) + 96 planted outputs"
+    },
+    "pv11": {
+      "mempool_slot": 1350,
+      "pre_nes_sha256": "334415a564e3c6f8733d1bc5dacfeaa21e9f4d59f85f2d588acb99e859550a6a",
+      "protocol_version": [
+        11,
+        0
+      ],
+      "snapshot": "tests/conformance/vectors/ledger/devnet-conway/snapshot/1349_db-analyser + gov_vectors.setup_nes(pv=11) + 96 planted outputs"
+    }
+  }
+}

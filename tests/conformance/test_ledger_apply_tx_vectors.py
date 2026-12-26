@@ -167,11 +167,13 @@ def test_vibe_apply_tx_error_cbor_round_trips() -> None:
 def _devnet_globals() -> Globals:
     """``mkShelleyGlobals`` from the fixture's Shelley genesis.
 
-    Every era starts at epoch 0 on this devnet, so the HFC ``EpochInfo`` is
-    the Shelley one: fixed 500-slot epochs (Genesis.hs:768-791). vibe has no
-    ``EpochInfo`` type yet (``Globals.epoch_info`` is ``object`` until the
-    m7.3.0b history contract lands), so it is passed as its description.
+    Every era starts at epoch 0 on this devnet, so the HFC ``EpochInfo`` is the Shelley
+    one: fixed 500-slot epochs (``fixedEpochInfo``, cardano-slotting
+    EpochInfo/Impl.hs:21-31; Genesis.hs:768-791).
     """
+    from vibe.cardano.consensus.blockchain_time import SlotLength
+    from vibe.cardano.consensus.hardfork.history.epoch_info import fixed_epoch_info
+
     g = json.loads((VECTORS / "devnet-conway/env/shelley-genesis.json").read_text())
     asc = PositiveUnitInterval.bound_rational(Fraction(str(g["activeSlotsCoeff"])))
     assert asc is not None
@@ -185,9 +187,8 @@ def _devnet_globals() -> Globals:
         sg_network_id=Network.TESTNET if g["networkId"] == "Testnet" else Network.MAINNET,
         sg_system_start=datetime.fromisoformat(g["systemStart"]),
     )
-    return mk_shelley_globals(
-        source, epoch_info={"epoch_size": g["epochLength"], "slot_length": g["slotLength"]}
-    )  # type: ignore[arg-type]
+    ei = fixed_epoch_info(g["epochLength"], SlotLength(Fraction(str(g["slotLength"]))))
+    return mk_shelley_globals(source, epoch_info=ei)
 
 
 def test_vibe_mempool_gives_the_haskell_verdicts() -> None:

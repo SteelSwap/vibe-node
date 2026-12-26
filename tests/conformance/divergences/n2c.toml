@@ -38,28 +38,28 @@ test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/Q
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/ApplyTxErr allegra: the m7.8.10a HFC ApplyTxErr codec reads the [[2, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
+note = "cardano/n2c/ApplyTxErr allegra: the m7.8.10a HFC ApplyTxErr codec reads the [[2, payload]] envelope; the era payload is ApplyTxError.from_cbor (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401), held off to m7.8.10 by m7.4.21, which ships to_cbor (the Conway golden is reproduced by test_mempool.py::test_apply_tx_err_conway_golden)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Alonzo]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/ApplyTxErr alonzo: the m7.8.10a HFC ApplyTxErr codec reads the [[4, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
+note = "cardano/n2c/ApplyTxErr alonzo: the m7.8.10a HFC ApplyTxErr codec reads the [[4, payload]] envelope; the era payload is ApplyTxError.from_cbor (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401), held off to m7.8.10 by m7.4.21, which ships to_cbor (the Conway golden is reproduced by test_mempool.py::test_apply_tx_err_conway_golden)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Babbage]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/ApplyTxErr babbage: the m7.8.10a HFC ApplyTxErr codec reads the [[5, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
+note = "cardano/n2c/ApplyTxErr babbage: the m7.8.10a HFC ApplyTxErr codec reads the [[5, payload]] envelope; the era payload is ApplyTxError.from_cbor (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401), held off to m7.8.10 by m7.4.21, which ships to_cbor (the Conway golden is reproduced by test_mempool.py::test_apply_tx_err_conway_golden)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Conway]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/ApplyTxErr conway: the m7.8.10a HFC ApplyTxErr codec reads the [[6, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
+note = "cardano/n2c/ApplyTxErr conway: the m7.8.10a HFC ApplyTxErr codec reads the [[6, payload]] envelope; the era payload is ApplyTxError.from_cbor (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401), held off to m7.8.10 by m7.4.21, which ships to_cbor (the Conway golden is reproduced by test_mempool.py::test_apply_tx_err_conway_golden)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Dijkstra]"
@@ -73,14 +73,14 @@ test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/Q
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/ApplyTxErr mary: the m7.8.10a HFC ApplyTxErr codec reads the [[3, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
+note = "cardano/n2c/ApplyTxErr mary: the m7.8.10a HFC ApplyTxErr codec reads the [[3, payload]] envelope; the era payload is ApplyTxError.from_cbor (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401), held off to m7.8.10 by m7.4.21, which ships to_cbor (the Conway golden is reproduced by test_mempool.py::test_apply_tx_err_conway_golden)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Shelley]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
-note = "cardano/n2c/ApplyTxErr shelley: the m7.8.10a HFC ApplyTxErr codec reads the [[1, payload]] envelope; the era payload is ApplyTxError.from_cbor, a stub until m7.4.21 (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401)"
+note = "cardano/n2c/ApplyTxErr shelley: the m7.8.10a HFC ApplyTxErr codec reads the [[1, payload]] envelope; the era payload is ApplyTxError.from_cbor (fromEraCBOR, Shelley/Node/Serialisation.hs:398-401), held off to m7.8.10 by m7.4.21, which ships to_cbor (the Conway golden is reproduced by test_mempool.py::test_apply_tx_err_conway_golden)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/LedgerConfig]"
