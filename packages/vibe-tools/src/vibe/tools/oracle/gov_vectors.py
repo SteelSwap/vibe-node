@@ -207,6 +207,7 @@ def _policy(spec: str | None) -> Any:
 
 
 def _ppu(fields: dict[str, int]) -> Any:
+    from vibe.cardano.ledger.core.base_types import EpochInterval
     from vibe.cardano.ledger.core.coin import CoinPerByte, CompactCoin
     from vibe.cardano.ledger.eras.conway.pparams import PParamsUpdate
 
@@ -220,6 +221,16 @@ def _ppu(fields: dict[str, int]) -> Any:
         ),
         "n_opt": ("cpp_n_opt", int),
         "committee_min_size": ("cpp_committee_min_size", int),
+        # The rest of ppuWellFormed's fields (PParams.hs:935-963).
+        "max_b_b_size": ("cpp_max_b_b_size", int),
+        "max_b_h_size": ("cpp_max_b_h_size", int),
+        "max_val_size": ("cpp_max_val_size", int),
+        "collateral_percentage": ("cpp_collateral_percentage", int),
+        "committee_max_term_length": ("cpp_committee_max_term_length", EpochInterval),
+        "gov_action_lifetime": ("cpp_gov_action_lifetime", EpochInterval),
+        "pool_deposit": ("cpp_pool_deposit", CompactCoin),
+        "gov_action_deposit": ("cpp_gov_action_deposit", CompactCoin),
+        "d_rep_deposit": ("cpp_d_rep_deposit", CompactCoin),
     }
     return PParamsUpdate(**{conv[k][0]: conv[k][1](v) for k, v in fields.items()})
 
@@ -782,6 +793,55 @@ CASES: list[tuple[str, dict[str, Any]]] = [
     (
         "v19-unelected-and-unknown-cc",
         {"votes": [[["cc", "h3"], "G0", 1], [["cc", "h9"], "G6", 1], [["cc", "h1"], "G6", 1]]},
+    ),
+    # ppuWellFormed, one field at a time (PParams.hs:935-963; GOV's actionWellFormed,
+    # Gov.hs:393-399, run at :502): each field set to zero, then a control with
+    # every one of them non-zero.
+    ("w01-pc-max-b-b-size-zero", {"props": [_p(["pc", None, {"max_b_b_size": 0}, "guard"])]}),
+    ("w02-pc-max-b-h-size-zero", {"props": [_p(["pc", None, {"max_b_h_size": 0}, "guard"])]}),
+    ("w03-pc-max-val-size-zero", {"props": [_p(["pc", None, {"max_val_size": 0}, "guard"])]}),
+    (
+        "w04-pc-collateral-percentage-zero",
+        {"props": [_p(["pc", None, {"collateral_percentage": 0}, "guard"])]},
+    ),
+    (
+        "w05-pc-committee-max-term-length-zero",
+        {"props": [_p(["pc", None, {"committee_max_term_length": 0}, "guard"])]},
+    ),
+    (
+        "w06-pc-gov-action-lifetime-zero",
+        {"props": [_p(["pc", None, {"gov_action_lifetime": 0}, "guard"])]},
+    ),
+    ("w07-pc-pool-deposit-zero", {"props": [_p(["pc", None, {"pool_deposit": 0}, "guard"])]}),
+    (
+        "w08-pc-gov-action-deposit-zero",
+        {"props": [_p(["pc", None, {"gov_action_deposit": 0}, "guard"])]},
+    ),
+    ("w09-pc-d-rep-deposit-zero", {"props": [_p(["pc", None, {"d_rep_deposit": 0}, "guard"])]}),
+    (
+        "w10-pc-well-formed-fields",
+        {
+            "props": [
+                _p(
+                    [
+                        "pc",
+                        None,
+                        {
+                            "max_b_b_size": 90112,
+                            "max_b_h_size": 1100,
+                            "max_val_size": 5000,
+                            "collateral_percentage": 150,
+                            "committee_max_term_length": 146,
+                            "gov_action_lifetime": 6,
+                            "pool_deposit": 500000000,
+                            "gov_action_deposit": 100000000000,
+                            "d_rep_deposit": 500000000,
+                        },
+                        "guard",
+                    ]
+                )
+            ]
+        },
     ),
 ]
 
