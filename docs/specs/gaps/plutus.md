@@ -747,7 +747,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** results and budgets must be identical, checked against the plutus-conformance corpus. Speed is a validity question because the 11.2.4 mempool has wall-clock timeouts (see [mempool](mempool.md#mempool-python-validation-speed-under-haskells-wall-clock-mempool-timeouts)): the worst measured script took 2.6 to 3.4 times the 250 ms timing gate.
 
-**Status:** kept by decision (B5); native CEK in the Backlog (B6). Provenance (review finding PLU-15, closed by M7.5.10 under B5): the fork is Elder Millenial's, MIT-licensed (`vendor/uplc/LICENSE.txt`), its copied plutus sources listed in `vendor/uplc/NOTICE.md`; uplc#17 removed its legacy text dialect, and at the pin (d92c2846) no file of the fork cites another implementation. Its known differences from plutus 1.71, each with whether the ledger path reaches it, are in `vendor/uplc/docs/divergences.md`.
+**Status:** kept by decision (B5); native CEK in the Backlog (B6). Provenance (review finding PLU-15, closed by M7.5.10 under B5): the fork is Elder Millenial's, MIT-licensed (`vendor/uplc/LICENSE.txt`), its copied plutus sources listed in `vendor/uplc/NOTICE.md`; uplc#17 removed its legacy text dialect, and at the pin (c425ecff, the uplc#22 merge) no file of the fork cites another implementation. Its known differences from plutus 1.71, each with whether the ledger path reaches it, are in `vendor/uplc/docs/divergences.md`.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
@@ -1270,7 +1270,7 @@ half of `Cardano.Ledger.Conway.TxInfo` at the 11.2.4 pin (cardano-ledger
 8af7a3a9) as `vibe.cardano.ledger.eras.conway.tx_info_v3`, behind the contract
 `vibe.cardano.ledger.eras.conway.tx_info`. The values are plutus-ledger-api
 1.71.0.0's `PlutusLedgerApi.V3` types from the uplc fork (uplc#22, `vendor/uplc`
-at the PR head d92c2846), reached through the facade as `ledger_api_v3`. With
+at the #22 merge c425ecff), reached through the facade as `ledger_api_v3`. With
 5.9a's V1/V2 half it closes PLU-11 (the `TxInfo`/`ScriptContext` `Data` shapes)
 and PLU-12 (the translation and its `ContextError` layer).
 

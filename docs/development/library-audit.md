@@ -228,7 +228,7 @@ The evaluator is the uplc package as forked by Elder Millenial (`vendor/uplc`, `
 
 | Criterion | Score | Notes |
 |-----------|-------|-------|
-| Maintenance | 5 | maintained in step with vibe-node; pinned by commit (d92c2846 at M7.5.10) |
+| Maintenance | 5 | maintained in step with vibe-node; pinned by commit (c425ecff, fork master at the uplc#22 merge) |
 | License | 5 | MIT, compatible with AGPL-3.0; copied plutus sources listed in `NOTICE.md` (Apache-2.0) |
 | Python 3.14 | 5 | tested on 3.14 with vibe-node |
 | Performance | 3 | pure-Python iterative CEK; the Plutus share of the worst case fits the 250 ms gate on a workstation (devnet run pending); native CEK planned (B6) |
