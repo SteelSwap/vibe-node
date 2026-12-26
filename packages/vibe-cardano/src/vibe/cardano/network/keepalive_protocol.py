@@ -42,10 +42,12 @@ from vibe.cardano.network.keepalive import (
     KeepAliveProtocol,
     KeepAliveState,
 )
+from vibe.cardano.network.keepalive_registry import add_sample
 from vibe.cardano.network.mux.api import ExceededTimeLimit, ProtocolTimeLimits
-from vibe.cardano.network.peer_gsv import PeerGSVRegistry, monotonic_time
+from vibe.cardano.network.peer_gsv import monotonic_time
 from vibe.core.protocols.agency import Message, PeerRole, ProtocolError
 from vibe.core.protocols.runner import ProtocolRunner
+from vibe.core.stm import TVar, atomically
 
 __all__ = [
     "KaMsgDone",
@@ -135,7 +137,7 @@ async def run_keep_alive_client(
     timeout: float | None = KEEP_ALIVE_TIME_LIMITS.SERVER,
     stop_event: asyncio.Event | None = None,
     peer_info: str = "unknown",
-    gsv_registry: PeerGSVRegistry | None = None,
+    dq_registry: TVar | None = None,
     gsv_peer: Hashable | None = None,
 ) -> None:
     """``keepAliveClient`` (KeepAlive.hs:42-103) on a mux channel.
@@ -150,10 +152,12 @@ async def run_keep_alive_client(
         ``keepAliveInterval``, 10 s in the node (NodeToNode.hs:1107).
     timeout : float | None
         The ``StServer`` time limit, 60 s (``timeLimitsKeepAlive``).
-    gsv_registry, gsv_peer
-        When both are given, each round trip updates ``gsv_peer``'s entry
-        (KeepAlive.hs:79-91); the peer must be registered
-        (``bracketKeepAliveClient``). Not wired in the node yet.
+    dq_registry, gsv_peer
+        When both are given, each round trip updates ``gsv_peer``'s entry of
+        ``dq_registry`` (the ``dqCtx`` ``TVar`` that ``bracketKeepAliveClient``
+        hands the client) in one transaction (KeepAlive.hs:79-91,
+        :func:`~vibe.cardano.network.keepalive_registry.add_sample`); the peer
+        must be registered. Not wired in the node yet.
 
     Raises:
     ------
@@ -179,8 +183,9 @@ async def run_keep_alive_client(
         end = monotonic_time()
         rtt = (end - start) / 1e12
 
-        if gsv_registry is not None and gsv_peer is not None:
-            gsv = gsv_registry.add_sample(gsv_peer, start, end)
+        if dq_registry is not None and gsv_peer is not None:
+            registry, peer = dq_registry, gsv_peer
+            gsv = atomically(lambda tx: add_sample(tx, registry, peer, start, end))
             logger.debug("KeepAlive.Client.AddSample: peer=%s gsv=%s", peer_info, gsv)
         # Haskell's TraceKeepAliveClient AddSample, for log correlation.
         logger.info("KeepAlive.Client.AddSample: peer=%s rtt=%.6fs", peer_info, rtt)
@@ -205,21 +210,22 @@ async def run_keep_alive_server(
 ) -> None:
     """``keepAliveServer`` (KeepAlive.hs:106-116): echo each ping until ``MsgDone``.
 
-    The first wait of a run has no limit. Haskell starts the keep-alive
-    responder ``StartOnDemandAny`` (cardano-diffusion
-    Cardano/Network/NodeToNode.hs:318-321, framework
-    Ouroboros/Network/Mux.hs:314-317): the mux forks the protocol thread, and
-    with it ``runPeerWithLimits``'s timer, only when ingress data arrives
-    (network-mux Network/Mux.hs:592-605, 750-770), and the inbound governor
-    restarts it the same way after ``MsgDone`` (InboundGovernor.hs:466). So an
-    idle responder runs no timer. That first unlimited wait stands in for the
-    mux's on-demand start until the vibe mux has one (m7.7.2); it waits for
-    this protocol's own data, where ``StartOnDemandAny`` also starts on data
-    for any other on-demand responder.
+    Run as ``aKeepAliveServer`` runs it, under ``runPeerWithLimits ...
+    timeLimitsKeepAlive`` (ouroboros-consensus 88ae3dbc,
+    ``Ouroboros/Consensus/Network/NodeToNode.hs:1113-1127``): every wait in
+    ``StClient``, the first one included, is limited by ``time_limits``
+    (97 s in Haskell), and a silent client is ``ExceededTimeLimit``.
+    ``stop_event`` is checked before each wait.
 
-    Every later wait in ``StClient`` is limited by ``time_limits`` (97 s in
-    Haskell); a silent client is ``ExceededTimeLimit``. ``stop_event`` is
-    checked before each wait.
+    The run itself starts on demand: the keep-alive responder is
+    ``StartOnDemandAny`` (cardano-diffusion
+    ``Cardano/Network/NodeToNode.hs:318-321``), so the mux starts it, and
+    with it this timer, on its own first ping or when any ``StartOnDemand``
+    responder of the connection starts (network-mux
+    ``Network/Mux.hs:747-770``). That start is
+    :meth:`vibe.core.multiplexer.MiniProtocolChannel.start`, awaited by the
+    caller (:func:`vibe.cardano.node.miniprotocol_bundle.launch_responder_bundle`)
+    before this function runs.
     """
     runner = ProtocolRunner(
         role=PeerRole.Responder,
@@ -227,13 +233,10 @@ async def run_keep_alive_server(
         codec=KeepAliveCodec(),
         channel=channel,
     )
-    started = False
     while True:
         if stop_event is not None and stop_event.is_set():
             return
-        limit = time_limits.time_limit_for_state(runner.state) if started else None
-        msg = await _recv_within(runner, limit)
-        started = True
+        msg = await _recv_within(runner, time_limits.time_limit_for_state(runner.state))
         if isinstance(msg, KaMsgKeepAlive):
             await runner.send_message(KaMsgKeepAliveResponse(msg.cookie))
         elif isinstance(msg, KaMsgDone):

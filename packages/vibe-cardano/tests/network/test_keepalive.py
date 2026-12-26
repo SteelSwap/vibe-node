@@ -51,9 +51,14 @@ from vibe.cardano.network.keepalive_protocol import (
     run_keep_alive_client,
     run_keep_alive_server,
 )
+from vibe.cardano.network.keepalive_registry import (
+    bracket_keep_alive_client,
+    new_keep_alive_registry,
+)
 from vibe.cardano.network.mux.api import ExceededTimeLimit
-from vibe.cardano.network.peer_gsv import PICO, PeerGSVRegistry
+from vibe.cardano.network.peer_gsv import PICO
 from vibe.core.protocols import Agency, ProtocolError
+from vibe.core.stm import TVar, atomically
 
 # ---------------------------------------------------------------------------
 # Codec: encodeMsg (Codec.hs:43-56)
@@ -338,17 +343,18 @@ async def test_server_times_out_in_st_client() -> None:
 
 
 @pytest.mark.parametrize("earlier_runs", [0, 1])
-async def test_idle_server_runs_no_timer_before_the_first_ping(earlier_runs: int) -> None:
-    """No StClient timer before the first message of a run (StartOnDemand).
+async def test_server_limits_the_first_wait_of_a_run(earlier_runs: int) -> None:
+    """The StClient limit applies from the first wait of a run, before any ping.
 
-    The keep-alive responder is ``StartOnDemandAny``
-    (cardano-diffusion Cardano/Network/NodeToNode.hs:318-321; responders take
-    ``miniProtocolStart``, framework Ouroboros/Network/Mux.hs:314-317). The mux
-    forks its thread, and so starts ``runPeerWithLimits``'s timer, only once
-    ingress data arrives (network-mux Network/Mux.hs:592-605, 750-770). After
-    ``MsgDone`` the inbound governor restarts it on demand again
-    (InboundGovernor.hs:466, ``runResponder``; Network/Mux.hs:966-969), so a
-    restarted run is idle too.
+    ``aKeepAliveServer`` runs ``keepAliveServer`` under ``runPeerWithLimits
+    ... timeLimitsKeepAlive`` from the start of the responder thread
+    (ouroboros-consensus 88ae3dbc,
+    Ouroboros/Consensus/Network/NodeToNode.hs:1113-1127; StClient ``Just 97``,
+    KeepAlive/Codec.hs:108-116). The thread itself starts on demand
+    (``StartOnDemandAny``, cardano-diffusion Cardano/Network/NodeToNode.hs:318-321),
+    which is the mux's job (network-mux Network/Mux.hs:747-770) and is
+    tested in ``tests/node/test_responder_on_demand.py``. A run restarted
+    after ``MsgDone`` is a new ``runPeerWithLimits``, limited the same way.
     """
     client_end, server_end = _pair()
     limits = _Limits(0.05, 60.0)
@@ -361,14 +367,9 @@ async def test_idle_server_runs_no_timer_before_the_first_ping(earlier_runs: int
         await client_end.send(encode_done())
         await asyncio.wait_for(run, 1)
     server = asyncio.create_task(run_keep_alive_server(server_end, time_limits=limits))
-    await asyncio.sleep(0.2)  # four StClient limits with no ping
-    assert not server.done()
-    await client_end.send(encode_keep_alive(0xBEEF))
-    assert decode_message(await asyncio.wait_for(client_end.recv(), 1)) == MsgKeepAliveResponse(
-        0xBEEF
-    )
-    await client_end.send(encode_done())
-    await asyncio.wait_for(server, 1)
+    with pytest.raises(ExceededTimeLimit) as info:
+        await asyncio.wait_for(server, 1)
+    assert info.value.state is KeepAliveState.StClient
 
 
 async def test_server_echoes_until_done() -> None:
@@ -382,28 +383,35 @@ async def test_server_echoes_until_done() -> None:
     await asyncio.wait_for(server, 1)
 
 
-async def test_client_feeds_the_gsv_registry() -> None:
-    """KeepAlive.hs:79-92: each pong's sample updates the peer's PeerGSV."""
-    client_end, server_end = _pair()
-    registry = PeerGSVRegistry()
-    stop = asyncio.Event()
-    async with registry.bracket("peer"):
-        assert registry.read_peer_gsvs()["peer"].sample_time == 0
+def test_client_feeds_the_gsv_registry() -> None:
+    """KeepAlive.hs:79-92: each pong's sample updates the peer's PeerGSV in ``dqCtx``.
+
+    The client runs inside ``bracketKeepAliveClient`` (KeepAlive/Registry.hs:43-50),
+    which hands it ``dqRegistry``.
+    """
+
+    def read(dq: TVar) -> dict:
+        return atomically(lambda tx: tx.read(dq))
+
+    async def body(dq: TVar) -> None:
+        client_end, server_end = _pair()
+        stop = asyncio.Event()
+        assert read(dq)["peer"].sample_time == 0
         server = asyncio.create_task(run_keep_alive_server(server_end))
         client = asyncio.create_task(
             run_keep_alive_client(
                 client_end,
                 interval=3600,
                 stop_event=stop,
-                gsv_registry=registry,
+                dq_registry=dq,
                 gsv_peer="peer",
             )
         )
         for _ in range(100):
-            if registry.read_peer_gsvs()["peer"].sample_time != 0:
+            if read(dq)["peer"].sample_time != 0:
                 break
             await asyncio.sleep(0.01)
-        gsv = registry.read_peer_gsvs()["peer"]
+        gsv = read(dq)["peer"]
         # fromSample: G is half the round trip, S 2e-6 s per byte, V 0.
         assert gsv.sample_time > 0
         assert 0 <= gsv.outbound.g < PICO
@@ -412,6 +420,10 @@ async def test_client_feeds_the_gsv_registry() -> None:
         stop.set()
         await asyncio.wait_for(client, 1)
         await asyncio.wait_for(server, 1)
+
+    registry = new_keep_alive_registry()
+    bracket_keep_alive_client(registry, "peer", lambda dq: asyncio.run(body(dq)))
+    assert read(registry.dq_registry) == {}
 
 
 def test_protocol_module_reexports_the_type_names() -> None:

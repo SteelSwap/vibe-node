@@ -4,8 +4,13 @@ Extracts the common pattern of launching responder-side and initiator-side
 miniprotocol tasks into reusable functions.  Both inbound_server.py (Task 3)
 and peer_manager.py (Task 4) call these instead of duplicating the setup.
 
-Haskell reference:
-    Ouroboros.Network.NodeToNode -- miniprotocol bundle definition
+Haskell reference (ouroboros-network f4bf3dd0):
+    Ouroboros.Network.InboundGovernor -- the start and restart of a
+        connection's responders (``runResponder``, InboundGovernor.hs:338-370,
+        433-475, 793-827), on demand through the mux
+        (``runMiniProtocolSTM``, network-mux Network/Mux.hs:930-990)
+    Cardano.Network.NodeToNode -- the miniprotocol bundle
+        (``nodeToNodeProtocols``, NodeToNode.hs:250-335)
 """
 
 from __future__ import annotations
@@ -14,6 +19,8 @@ import asyncio
 import logging
 from typing import Any
 
+from vibe.cardano.network.chainsync_protocol import DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT
+from vibe.cardano.network.keepalive import KEEP_ALIVE_TIME_LIMITS
 from vibe.cardano.network.txsubmission.inbound_v1 import DEFAULT_TX_SUBMISSION_INIT_DELAY
 
 __all__ = [
@@ -92,21 +99,46 @@ async def launch_responder_bundle(
     peer_sharing: bool = False,
     failed: asyncio.Event | None = None,
     tx_submission_init_delay: float | None = DEFAULT_TX_SUBMISSION_INIT_DELAY,
+    chain_sync_idle_timeout: float | None = DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT,
+    keep_alive_time_limits: Any = KEEP_ALIVE_TIME_LIMITS,
 ) -> list[asyncio.Task[None]]:
-    """Start responder-side miniprotocol tasks for an N2N connection.
+    """Run the responders of an N2N connection, each started on demand.
 
-    Launches keep-alive server, chain-sync server, block-fetch server,
-    and tx-submission server on the appropriate channels, and the
-    peer-sharing server when the handshake agreed ``PeerSharingEnabled``.
-    Each is wrapped in :func:`run_miniprotocol`, so a responder that fails
-    (a limit, a decoder failure, a protocol error) sets ``failed`` and the
-    connection is torn down, as Haskell's mux does, and in ``_restarting()``:
-    a responder that ends
-    cleanly (the peer sent ``MsgDone``) is run again on the same channel,
-    as Haskell's inbound governor does on ``MiniProtocolTerminated`` with
-    ``Right ()`` (ouroboros-network f4bf3dd0,
-    ``framework/lib/Ouroboros/Network/InboundGovernor.hs:433-475``,
-    ``TrResponderRestarted``). An error or a closed channel ends it.
+    Haskell: the inbound governor's start of a connection's responders
+    (ouroboros-network f4bf3dd0,
+    ``framework/lib/Ouroboros/Network/InboundGovernor.hs:338-370``) and its
+    restart of one that returned (:433-475), both through ``runResponder``
+    (:793-827), which is ``runMiniProtocolSTM`` on the responder direction
+    (network-mux ``Network/Mux.hs:930-990``). Each responder starts by its
+    ``miniProtocolStart`` (framework ``Ouroboros/Network/Mux.hs:314-317``):
+    chain-sync, block-fetch, tx-submission and peer sharing
+    ``StartOnDemand``, keep-alive ``StartOnDemandAny`` (cardano-diffusion
+    ``Cardano/Network/NodeToNode.hs:262-330``). Here every responder task
+    loops over :meth:`~vibe.core.multiplexer.MiniProtocolChannel.start`, the
+    run, and ``mark_idle`` after a clean return:
+
+    * the run, and so its ``runPeerWithLimits`` time limits, begins only
+      once the peer's first SDU for that protocol is queued (the mux
+      monitor's ``EventStartOnDemand``, Mux.hs:747-765); keep-alive also
+      when any ``StartOnDemand`` responder of the connection starts
+      (:757-763, ``EventStartOnDemandAny`` :767-770). An idle responder runs
+      no timer: a duplex connection whose remote runs no chain-sync client
+      is not closed by chain-sync's 3373 s ``StIdle`` limit;
+    * chain-sync opens its follower inside the run, as ``aChainSyncServer``
+      does inside the responder thread (ouroboros-consensus 88ae3dbc,
+      ``Ouroboros/Consensus/Network/NodeToNode.hs:858-880``,
+      ``bracketWithPrivateRegistry``), so an idle connection holds none;
+    * a run that returns cleanly (the peer sent ``MsgDone``) is started on
+      demand again on the same channel (``Right ()``,
+      ``TrResponderRestarted``). An exception, a closed channel included,
+      propagates to :func:`run_miniprotocol`, which sets ``failed`` so the
+      connection is torn down, as Haskell's mux does on ``Left e``.
+
+    The channels must come from the connection's
+    :class:`~vibe.core.multiplexer.Multiplexer`
+    (:func:`~vibe.cardano.network.node_to_node.register_node_to_node_protocols`),
+    which gives them its shared on-demand state; a channel built on its own
+    starts only on its own data.
 
     Args:
         channels: ``dict[int, MiniProtocolChannel]`` mapping protocol_id to channel.
@@ -127,6 +159,11 @@ async def launch_responder_bundle(
             tx-submission server's wait after ``MsgInit``; ``None`` is
             ``NoTxSubmissionInitDelay``. The default is the node's
             (``defaultTxSubmissionInitDelay``, 60 s).
+        chain_sync_idle_timeout: ``ChainSyncIdleTimeout`` in seconds for the
+            chain-sync server's ``StIdle`` limit; ``None`` is none. The
+            default is the node's, 3373 s (``Diffusion/Configuration.hs:80-81``).
+        keep_alive_time_limits: the keep-alive server's
+            ``timeLimitsKeepAlive`` (StClient 97 s).
 
     Returns:
         List of created ``asyncio.Task`` objects.
@@ -150,19 +187,27 @@ async def launch_responder_bundle(
         """:func:`run_miniprotocol` for this connection's responders."""
         await run_miniprotocol(coro, name, peer_info, role="Responder", failed=failed)
 
-    async def _restarting(run_once: Any, name: str) -> None:
-        """Run ``run_once()`` again each time it returns cleanly.
+    async def _restarting(run_once: Any, name: str, num: int) -> None:
+        """``runResponder`` and the restart loop of the inbound governor.
 
-        An exception (a closed channel, a protocol error) propagates to
-        ``_safe``: Haskell's ``Left e`` case, where the mux stops, so
-        ``_safe`` fails the connection.
+        Each iteration waits for the mux's on-demand start of the channel of
+        mini-protocol ``num``
+        (``runMiniProtocolSTM``, Mux.hs:930-990), runs ``run_once()``, and
+        on a clean return marks the channel idle (Mux.hs:387) and starts it
+        again on demand (InboundGovernor.hs:466-470). An exception (a closed
+        channel, a protocol error) propagates to ``_safe``: Haskell's
+        ``Left e`` case, where the mux stops, so ``_safe`` fails the
+        connection.
         """
+        channel = channels[num]
         while not stop_event.is_set():
+            await channel.start()
             await run_once()
+            channel.mark_idle()
             if stop_event.is_set():
                 return
             logger.debug("Responder %s: %s terminated cleanly, restarting", peer_info, name)
-            # Every real run first waits on its channel; yield anyway so a
+            # A restart with leftover bytes starts at once; yield anyway so a
             # run that returns at once cannot starve the event loop.
             await asyncio.sleep(0)
 
@@ -176,8 +221,10 @@ async def launch_responder_bundle(
                     lambda: run_keep_alive_server(
                         channels[KEEP_ALIVE_PROTOCOL_ID],
                         stop_event=stop_event,
+                        time_limits=keep_alive_time_limits,
                     ),
                     "keep-alive",
+                    KEEP_ALIVE_PROTOCOL_ID,
                 ),
                 "keep-alive",
             ),
@@ -186,8 +233,9 @@ async def launch_responder_bundle(
     )
 
     # Chain-sync server (serve our headers to the peer).
-    # Each run gets its own follower (Haskell's chain-sync server opens a
-    # new follower per run), closed when the run ends, so followers don't
+    # Each run gets its own follower, opened once the run has started on
+    # demand (aChainSyncServer's bracketWithPrivateRegistry, inside the
+    # responder thread) and closed when the run ends, so followers don't
     # accumulate: each fork switch notifies ALL followers.
     if chain_db is not None:
 
@@ -198,6 +246,7 @@ async def launch_responder_bundle(
                     channels[CHAIN_SYNC_N2N_ID],
                     follower=follower,
                     stop_event=stop_event,
+                    idle_timeout=chain_sync_idle_timeout,
                 )
             finally:
                 chain_db.close_follower(follower.id)
@@ -205,7 +254,10 @@ async def launch_responder_bundle(
 
         tasks.append(
             asyncio.create_task(
-                _safe(_restarting(_chain_sync_with_cleanup, "chain-sync"), "chain-sync"),
+                _safe(
+                    _restarting(_chain_sync_with_cleanup, "chain-sync", CHAIN_SYNC_N2N_ID),
+                    "chain-sync",
+                ),
                 name=f"cs-server-{peer_info}",
             )
         )
@@ -222,6 +274,7 @@ async def launch_responder_bundle(
                             stop_event=stop_event,
                         ),
                         "block-fetch",
+                        BLOCK_FETCH_N2N_ID,
                     ),
                     "block-fetch",
                 ),
@@ -255,6 +308,7 @@ async def launch_responder_bundle(
                         init_delay=tx_submission_init_delay,
                     ),
                     "tx-submission",
+                    TX_SUBMISSION_N2N_ID,
                 )
 
         tasks.append(
@@ -286,6 +340,7 @@ async def launch_responder_bundle(
                             stop_event=stop_event,
                         ),
                         "peer-sharing",
+                        PEER_SHARING_PROTOCOL_ID,
                     ),
                     "peer-sharing",
                 ),

@@ -7,15 +7,15 @@ Verifies that:
    ImmutableDB bootstrap.
 2. The new v3 ``praos_state.cache.json`` format round-trips cleanly and
    carries the ``source: 'computed'`` metadata stamp.
-3. When a legacy ``praos_state.json`` is present at boot, the run.py-style
-   init path logs a loud WARNING and IGNORES the file (no crash, no
-   oracle restoration).
+3. Structural corruption inside the current version raises.
+
+The boot path reads no nonce oracle file (RUN-14, M7.8.18a); the guard for
+that lives in ``packages/vibe-cardano/tests/node/test_no_oracle_files.py``.
 """
 
 from __future__ import annotations
 
 import json
-import logging
 import tempfile
 from pathlib import Path
 
@@ -165,90 +165,7 @@ def test_new_format_round_trips():
 
 
 # ---------------------------------------------------------------------------
-# Test 3: legacy filename at boot logs a warning and is ignored
-# ---------------------------------------------------------------------------
-
-
-def test_legacy_filename_logs_warning(caplog: pytest.LogCaptureFixture):
-    """Boot-path simulation: legacy praos_state.json is detected and ignored.
-
-    Reproduces the run.py logic (without spinning up the full node) so that
-    we can assert the WARNING fires and the file is NOT used to seed the
-    nonce. Any future refactor of run.py that re-introduces an oracle-restore
-    branch will trip this test.
-    """
-    with tempfile.TemporaryDirectory() as tmp:
-        db_path = Path(tmp)
-
-        # Pre-populate the legacy oracle file (this is what the running
-        # preview container has at /data/praos_state.json today).
-        legacy_path = db_path / PraosState.LEGACY_FILENAME
-        legacy_data = {
-            "version": 2,
-            "epoch_nonce": "ab" * 32,  # distinctive, so we can detect if
-            # something accidentally seeds from it
-            "evolving_nonce": "cd" * 32,
-            "candidate_nonce": "ef" * 32,
-            "lab_nonce": "00" * 32,
-            "last_epoch_block_nonce": "00" * 32,
-            "current_epoch": 99,
-            "epoch_length": EPOCH_LENGTH,
-            "security_param": SECURITY_PARAM,
-            "active_slot_coeff": ACTIVE_SLOT_COEFF,
-            "randomness_stabilisation_window": None,
-        }
-        legacy_path.write_text(json.dumps(legacy_data))
-
-        # Mirror the run.py migration block. We deliberately import the
-        # canonical filenames from PraosState so a rename there forces this
-        # test to be updated in lockstep.
-        _legacy_used = False
-        with caplog.at_level(logging.WARNING):
-            _legacy_oracle_path = db_path / PraosState.LEGACY_FILENAME
-            if _legacy_oracle_path.exists():
-                logging.getLogger().warning(
-                    "Pre-Step-4 oracle file detected at %s — safe to delete; "
-                    "bootstrap is now self-sufficient. Ignoring.",
-                    _legacy_oracle_path,
-                )
-
-            # The deterministic cache file is the ONLY thing we consult now.
-            _cache_path = db_path / PraosState.PERSIST_FILENAME
-            if _cache_path.exists():
-                _cached = PraosState.load(_cache_path)
-                if _cached is not None:
-                    _legacy_used = True  # would skip bootstrap
-
-        # Assertions:
-        # 1. Loud WARNING fired and mentions the legacy path.
-        matching = [
-            r
-            for r in caplog.records
-            if r.levelno == logging.WARNING and "oracle file detected" in r.getMessage()
-        ]
-        assert matching, (
-            f"expected migration WARNING for legacy oracle file; got: "
-            f"{[r.getMessage() for r in caplog.records]}"
-        )
-        assert str(legacy_path) in matching[0].getMessage(), (
-            f"warning should mention legacy path {legacy_path!r}, got: "
-            f"{matching[0].getMessage()!r}"
-        )
-
-        # 2. Oracle was NOT consulted — _legacy_used remained False because
-        #    only praos_state.cache.json is read, and we never created one.
-        assert not _legacy_used, "boot path must not seed praos state from the legacy oracle"
-
-        # 3. The legacy file is still present on disk (we do NOT delete it
-        #    on the operator's behalf — only warn).
-        assert legacy_path.exists(), (
-            "legacy oracle file should be preserved (operator decides when "
-            "to delete); only a WARNING is emitted"
-        )
-
-
-# ---------------------------------------------------------------------------
-# Test 4: structural corruption still raises (defence in depth)
+# Test 3: structural corruption still raises (defence in depth)
 # ---------------------------------------------------------------------------
 
 

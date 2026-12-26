@@ -50,7 +50,7 @@ flowchart LR
 | `network/block.py` | `Ouroboros.Network.Block` | value types here; codecs m7.7.1 |
 | `network/anchored_fragment.py` | `Ouroboros.Network.AnchoredFragment` / `AnchoredSeq` | m7.7.1 |
 | `network/mux/api.py` | `Network.Mux.Types`, `Network.Mux`, `Protocol.Limits`, `Driver.Limits` | m7.7.2 (mux), m7.7.3 (driver) |
-| `network/blockfetch/consensus_interface.py` | `Ouroboros.Network.BlockFetch.ConsensusInterface` | consensus side, wired by m7.7.12 |
+| `network/blockfetch/consensus_interface.py` | `Ouroboros.Network.BlockFetch.ConsensusInterface` | consensus side; read by the fetch logic (m7.7.12a), wired by m7.7.12 |
 | `network/txsubmission/mempool.py` | `TxSubmission.Mempool.Reader`, `TxSubmissionMempoolWriter` | mempool (m7.8.7) |
 
 `Tip` keeps the wire layout of `encodeTip` (`[point, blockNo]`, with Haskell's
@@ -280,7 +280,60 @@ a keyless vibe-node dialled both Haskell nodes and was dialled by both, and both
 directions agreed V15 with no handshake error on either side over the hour.
 
 Not in this part, and still on VNODE-460: the port of `mkApps` (`n2n_apps.py`)
-and the per-connection `TaskGroup` runner, held off to 7.7.4c or M7.7.12.
+and the per-connection `TaskGroup` runner, held off to a later M7.7.4 part or M7.7.12.
+
+## Responders start on demand (M7.7.4c, VNODE-460)
+
+A Haskell node does not start a connection's responders when the connection
+comes up. The inbound governor puts each one in its on-demand state, and the
+mux's monitor forks the responder thread only when the peer's first SDU for
+that protocol is queued. Keep-alive, which is `StartOnDemandAny`, also starts
+when any `StartOnDemand` responder of the connection starts. The thread is what
+runs `runPeerWithLimits`, so an idle responder runs no time limit, and what
+opens the chain-sync follower, so an idle connection holds none.
+
+vibe used to start every responder at once. On the M7.7.4b devnet run each
+Haskell node kept its own connection to vibe for chain-sync and ran no
+chain-sync client on vibe's outbound connections, so after 3373 s vibe's
+chain-sync responder hit `ExceededTimeLimit (StIdle)`, closed the connection
+and redialled. Every responder now starts through the mux:
+
+| vibe | Haskell (ouroboros-network f4bf3dd0 unless noted) |
+|---|---|
+| `MiniProtocolChannel.start` (`vibe/core/multiplexer/mux.py`) | `runMiniProtocolSTM` (`network-mux/src/Network/Mux.hs:930-990`): `StatusIdle` required, else `ProtocolAlreadyRunning` |
+| its `StartOnDemand` wait, then `OnDemandStart.start_all` | the monitor's `checkNonEmptyQueue` wait and `EventStartOnDemand` (`Mux.hs:581-606, 747-765`) |
+| its `StartOnDemandAny` wait | `EventStartOnDemandAny` (`Mux.hs:767-770`) |
+| `OnDemandStart` | `MonitorCtx`'s `mcOnDemandAnyProtocols` (`Mux.hs:472-482`) |
+| `ProtocolAlreadyRunning` (`vibe/core/multiplexer/errors.py`) | `RuntimeError` `ProtocolAlreadyRunning` (`network-mux/src/Network/Mux/Types.hs:540-543`) |
+| `launch_responder_bundle`'s `_restarting` (`node/miniprotocol_bundle.py`) | the inbound governor's start and restart through `runResponder` (`framework/lib/Ouroboros/Network/InboundGovernor.hs:338-370, 433-475, 793-827`) |
+| the chain-sync follower opened inside the run | `aChainSyncServer`'s `bracketWithPrivateRegistry` (ouroboros-consensus 88ae3dbc, `Ouroboros/Consensus/Network/NodeToNode.hs:858-880`) |
+| `run_keep_alive_server`, StClient limited from the first wait | `aKeepAliveServer` under `runPeerWithLimits ... timeLimitsKeepAlive` (consensus `NodeToNode.hs:1113-1127`) |
+
+```mermaid
+stateDiagram-v2
+    [*] --> IDLE
+    IDLE --> START_ON_DEMAND: start(), StartOnDemand
+    IDLE --> START_ON_DEMAND_ANY: start(), StartOnDemandAny
+    START_ON_DEMAND --> RUNNING: own SDU queued (EventStartOnDemand)
+    START_ON_DEMAND_ANY --> RUNNING: own SDU queued (EventStartOnDemandAny)
+    START_ON_DEMAND_ANY --> RUNNING: a StartOnDemand responder starts
+    RUNNING --> IDLE: clean end (mark_idle), started on demand again
+    START_ON_DEMAND --> KILLED: connection closed (MuxClosedError)
+    START_ON_DEMAND_ANY --> KILLED: connection closed (MuxClosedError)
+    RUNNING --> KILLED: failure or close
+```
+
+SDUs a finished run did not read stay in the channel and start the next run at
+once, as Haskell's pushed-back bytes do. Tests:
+`packages/vibe-core/tests/multiplexer/test_on_demand_start.py`, including a
+port of `prop_mux_start` (`network-mux/test/Test/Mux.hs:1762-1810, 2040-2068`),
+and `packages/vibe-cardano/tests/node/test_responder_on_demand.py`. Still open:
+the initiators' `StartEagerly` (M7.7.3, VNODE-452), the mux-owned job pool, the
+end-of-run `UnexpectedIngress` check and push-back of the driver's trailing
+bytes; node-to-client responders still start at once (they run without time
+limits, so the start mode is not observable). Devnet verification is pending:
+a 70-minute `n2n_both_ways.sh` run with two Haskell 11.2.4 nodes, with no
+`ExceededTimeLimit` and no redial on vibe's outbound connections.
 
 ## Keep-alive and peer sharing (M7.7.5a, VNODE-653)
 
@@ -314,14 +367,16 @@ What the build changed:
   `mux.api` `ProtocolTimeLimits`/`ProtocolSizeLimits` protocols. The runners
   enforce the receive time limit themselves and raise `ExceededTimeLimit`;
   moving them onto the m7.7.3 driver, which also brings the byte limits, is
-  the rest of m7.7.5. The keep-alive server's first wait in each run has no limit: Haskell
+  the rest of m7.7.5. The keep-alive server's run starts on demand: Haskell
   starts the responder `StartOnDemandAny` (cardano-diffusion
   `NodeToNode.hs:318-321`), so its thread and `runPeerWithLimits` timer exist
-  only once ingress data arrives (network-mux `Mux.hs:592-605, 750-770`), and
-  the inbound governor restarts it the same way after `MsgDone`. An idle or
-  restarted responder therefore never times out. The unlimited first wait stands
-  in for the mux's on-demand start (m7.7.2); it waits for keep-alive's own data,
-  where Haskell also starts it on data for any other on-demand responder. A
+  only once ingress data arrives for it or for another on-demand responder
+  (network-mux `Mux.hs:592-605, 750-770`), and the inbound governor restarts it
+  the same way after `MsgDone`. Since M7.7.4c the mux does that start
+  (`MiniProtocolChannel.start`, see
+  [responders start on demand](#responders-start-on-demand-m774c-vnode-460)), and
+  StClient limits the server's first wait too; M7.7.5a's unlimited first wait,
+  which stood in for it, is gone. A
   timeout fails the whole connection, as any mini-protocol failure does
   (`run_miniprotocol`, m7.7.3; network-mux `Mux.hs:607-621`).
 - **Client.** The keep-alive interval defaults to Haskell's 10 s and the pong
@@ -329,16 +384,17 @@ What the build changed:
   set, as `keepAliveClient` opens with `SendMsgKeepAlive` and reads
   `Terminate` only after a pong (`KeepAlive.hs:55-59, 94-103`). A peer-sharing reply with more peers than requested is
   `PeerSharingProtocolViolation`, where it used to be truncated silently.
-- **PeerGSV.** Each keep-alive round trip can feed a `PeerGSVRegistry`
-  (`gsv_registry=`, `gsv_peer=`). The arithmetic is Haskell's `Pico` arithmetic
-  in whole picoseconds, with the 1000 s EWMA. Nothing in the node passes a
-  registry yet; the block-fetch decision logic is its consumer.
+- **PeerGSV.** Each keep-alive round trip can feed the `dqRegistry` of a
+  `KeepAliveRegistry` (`dq_registry=`, `gsv_peer=`; `keepalive_registry.add_sample`,
+  `KeepAlive.hs:111-133`). The arithmetic is Haskell's `Pico` arithmetic in
+  whole picoseconds, with the 1000 s EWMA. The registry and its bracket are
+  m7.7.12a (below); nothing in the node passes one yet.
 
 ```mermaid
 sequenceDiagram
     participant C as keep-alive client
     participant S as keep-alive server
-    participant R as PeerGSVRegistry
+    participant R as KeepAliveRegistry (dqRegistry)
     C->>S: MsgKeepAlive cookie (StClient to StServer)
     Note over C: waits at most 60 s (StServer)
     S->>C: MsgKeepAliveResponse cookie
@@ -373,7 +429,7 @@ connection to a Haskell peer (findings NET-3, TXSUB-ACK).
 | `network/txsubmission/cardano_codec.py` | the hard-fork `GenTxId`/`GenTx` `encodeNodeToNode`/`decodeNodeToNode` at `CardanoNodeToNodeVersion2` (interim, until m7.1.13) |
 | `network/txsubmission/inbound_v1.py` | `TxSubmission.Inbound.V1.txSubmissionInbound` under `txSubmissionServerPeerPipelined` |
 | `network/txsubmission/null_mempool.py` | an empty reader and a discarding writer, for tests of the inbound alone |
-| `network/txsubmission_protocol.py` | the client loop the peer manager runs (not yet `txSubmissionOutbound`) |
+| `network/txsubmission_protocol.py` | the stub loop the node still runs until M7.7.11b (announces no transactions) |
 
 What the build changed:
 
@@ -430,11 +486,105 @@ sequenceDiagram
 The tests are `packages/vibe-cardano/tests/network/test_txsubmission.py`
 (goldens, the decode table, `encodeTxSubmission2` bytes, the 44- and
 84-byte NET-18 shapes) and `test_txsubmission_inbound.py`. The second runs
-the inbound against a port of Haskell's `txSubmissionOutbound` and Haskell's
-`prop_txSubmission` (`AppV1.hs:146-205`), and walks the V1 scenarios above.
+the inbound against `network/txsubmission/outbound.py` (the next section)
+over a `Mempool.Simple` mempool and Haskell's `prop_txSubmission`
+(`AppV1.hs:146-205`), and walks the V1 scenarios above.
 The CDDL lanes validate the messages against `tx-submission2.cddl`. The
 gaps still open are in
 [the N2N mini-protocol gaps](../../specs/gaps/miniprotocols_n2n.md).
+
+## Tx-submission outbound (M7.7.11a)
+
+The outbound side is the one that offers our mempool's transactions to a
+peer. It only answers: the peer's inbound asks for txids, then for the
+transactions it wants. M7.7.11a ports Haskell's
+`TxSubmission.Outbound.txSubmissionOutbound` and its driver
+`TxSubmission2.Client.txSubmissionClientPeer` (ouroboros-network f4bf3dd0 =
+2.1.1.0) as a library. Nothing in the node calls it yet: the initiator
+bundle and the peer manager still run the stub loop of
+`network/txsubmission_protocol.py`, which announces nothing. M7.7.11b swaps
+it in, inside the C2 train after M7.8.9, so the node never relays a
+transaction it has not validated (finding NET-11).
+
+| vibe module | Haskell |
+|---|---|
+| `network/txsubmission/outbound.py` | `TxSubmission.Outbound.txSubmissionOutbound` (`Outbound.hs:85-255`), `TraceTxSubmissionOutbound`, `TxSubmissionProtocolError` with its `displayException` texts, and `TxSubmission2.Client.txSubmissionClientPeer` (`Client.hs:85-109`) |
+| `network/txsubmission/simple_mempool.py` | `TxSubmission.Mempool.Simple` (`MempoolSeq`, `new`, `empty`, `read`, `getReader`), for tests and the vector replay |
+| `network/txsubmission/mempool.py` `TxSubmissionMempoolReaderSTM` | vibe-only: `mempoolGetSnapshot` as an STM action inside the caller's transaction (the record keeps it as a coroutine) |
+
+Why it matters for the verdict: every request a Haskell inbound sends is
+checked by this code once vibe relays transactions. A request the Haskell
+outbound would reject must be rejected here with the same error, and a
+valid one must be answered with the same txids and transactions.
+
+- **The window.** The client keeps the unacknowledged `(txid, idx)`
+  entries (oldest first), the indices of those the peer already requested,
+  and `lastIdx`, the last mempool index it announced. A `MsgRequestTxIds
+  blocking ack req` must not acknowledge more than the window holds
+  (`ProtocolErrorAckedTooManyTxids`). It must not ask for more than
+  `maxUnacked - (window - ack)` (`ProtocolErrorRequestedTooManyTxids`). A
+  blocking request must ask for at least one txid
+  (`ProtocolErrorRequestedNothing`) and must leave the window empty
+  (`ProtocolErrorRequestBlocking`). A non-blocking one must acknowledge or
+  ask for something (`ProtocolErrorRequestedNothing`) and must leave an entry
+  (`ProtocolErrorRequestNonBlocking`). The checks run in that order, and the
+  state changes only after all of them pass.
+- **The requested-index rule (2.1.1.0).** A requested txid is served from
+  its oldest window entry that was not requested yet. A tx that left the
+  mempool and came back is announced again under a new index, so its txid
+  can be requested once per entry. A txid twice in one request, or a txid
+  all of whose entries were requested, is `ProtocolErrorDuplicateTxIds`. A
+  txid not in the window is `ProtocolErrorRequestedUnavailableTx`. An
+  acknowledgement frees the indices it drops.
+- **Right to left.** Haskell checks a `MsgRequestTxs` with a `foldr`, so
+  the last txid is looked at first and the first fault from the right is
+  the error. For a window `[x]` the request `[y, x, x]` is
+  `ProtocolErrorDuplicateTxIds x`, not `ProtocolErrorRequestedUnavailableTx`.
+  The reply keeps the request's order.
+- **Removed transactions.** A requested tx that has left the mempool is left
+  out of `MsgReplyTxs` (`mapMaybe mempoolLookupTx`), and its index still
+  counts as requested.
+- **The blocking wait.** A blocking request waits in one STM transaction,
+  as `timeoutWithControlMessage`: `Terminate` answers `MsgDone` and wins over
+  available transactions. `Continue` and `Quiesce` wait until the mempool
+  has a tx after `lastIdx`. vibe runs it with `atomically_off_loop`: one try
+  on the event loop, then a waiting `atomically` in a thread of the caller's
+  registry, which a cancel ends. vibe's control message is a callable, so a
+  `Terminate` set during the wait is seen at the transaction's next re-run
+  (the gap entry below).
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle: MsgInit, window empty, lastIdx = mempoolZeroIdx
+    Idle --> Idle: MsgRequestTxIds non-blocking ack req, drop ack entries, append new txids after lastIdx
+    Idle --> Waiting: MsgRequestTxIds blocking ack req, window empty after the ack
+    Waiting --> Idle: mempool has txs after lastIdx, append up to req
+    Waiting --> Done: control message is Terminate, MsgDone
+    Idle --> Idle: MsgRequestTxs txids, mark the served entries requested
+    Idle --> Error: a check fails, TxSubmissionProtocolError
+    Error --> [*]: the mux takes the connection down
+    Done --> [*]
+```
+
+The evidence:
+
+- `packages/vibe-cardano/tests/network/test_txsubmission_outbound.py`
+  transcribes Haskell's six outbound properties
+  (`Test/Ouroboros/Network/TxSubmission/Outbound.hs`), with Hypothesis and
+  fixed seeds. They are the window properties, the scripted-inbound
+  properties with `reAddAnnounced` over the real codec and runner, and
+  `prop_ackOlderEntry`. Unit cases cover every error with its
+  `displayException` text, the check order, the right-to-left lookup,
+  removed transactions, the wait (woken by a commit, ended by `Terminate`,
+  cancelled), the driver, and the node's own mempool reader.
+- `tests/conformance/network/test_txsubmission_outbound_vectors.py` replays
+  643 cases that Haskell's own `txSubmissionOutbound` answered over
+  `Mempool.Simple` in io-sim (`vibe-node/txsubmission-outbound-traces:11.2.4-m7711a`,
+  infra/ledger-oracle/README.md "Tx-submission outbound traces"). Every
+  answer matches, including the error, its `show` arguments, its text, and
+  whether a blocking request waited. A left-to-right lookup fails 2 of the
+  hand-written cases and dozens of the random ones.
+- `test_txsubmission_inbound.py` now runs the V1 inbound against this port.
 
 ## Chain-sync server (M7.7.7b, VNODE-703)
 
@@ -506,6 +656,23 @@ sequenceDiagram
   `chainsync_protocol.run_chain_sync_server` and its lenient codec. The C2
   cutover (M7.6.9, M7.7.12) moves the bundle to
   `run_chain_sync_headers_server`.
+
+  Until then the live server keeps Haskell's reply guarantees as an interim
+  repair (M7.7.7d, NET-M1; deleted at M7.7.12). Every `MsgRequestNext` gets
+  exactly one `MsgRollForward` or `MsgRollBackward`, at once or after exactly
+  one `MsgAwaitReply` (`Server.hs:126-155`). A roll-forward carries the
+  block's stored header; a fragment entry without one is read from the
+  VolatileDB, then the ImmutableDB (`ChainDB._stored_wrapped_header`,
+  `Query.hs:558-626`), and a block in neither raises `ChainDbMissingBlock`
+  before the follower moves. On a fork switch only followers on the orphaned
+  suffix go back to the intersection (`switchFork`, `Follower.hs:540-564`),
+  and the fragment write and the follower update happen under one lock
+  (`ChainDB._follower_view_lock`, standing in for `switchTo`'s transaction,
+  `ChainSel.hs:908-957`). Exceptions end the server and so the connection.
+  The legacy path still rolls a follower that fell out of the k-block
+  fragment back to its oldest block and sends no initial `MsgRollBackward`
+  ([networking gaps](../../specs/gaps/networking.md)). Devnet verification is
+  pending.
 
 Haskell's own bytes. `immdb-server` (ouroboros-consensus-cardano) runs
 `chainSyncServerForFollower` and `blockFetchServer'` with consensus's codecs
@@ -692,7 +859,7 @@ from ouroboros-consensus (pin 88ae3dbc):
 
 ```mermaid
 sequenceDiagram
-    participant D as fetch decision (m7.7.12)
+    participant D as fetch logic (m7.7.12a)
     participant V as FetchClientStateVars
     participant S as client sender
     participant R as client receiver
@@ -747,9 +914,10 @@ sequenceDiagram
 - **Not wired yet.** The node still fetches with
   `blockfetch_protocol.run_block_fetch_pipelined` from the peer manager.
   The fetch logic that registers a client per peer and posts the decision's
-  requests (`blockFetchLogic`, `FetchClientRegistry`), the binding of
-  `addFetchedBlock` to `ChainDB.addBlockAsync`, and the deletion of the
-  interim client are m7.7.12.
+  requests (`blockFetchLogic`, `FetchClientRegistry`) is the m7.7.12a
+  library below. Running it in the node, the binding of `addFetchedBlock` to
+  `ChainDB.addBlockAsync`, and the deletion of the interim client are the
+  m7.7.12 cutover.
 
 Tests: `packages/vibe-cardano/tests/network/test_blockfetch_client.py` (the
 codec bytes, every sender and receiver branch, the `FetchRequest`
@@ -775,8 +943,8 @@ until a run captures them.
 The decision of which blocks to request from which peer is a pure port of
 the Praos branch of ouroboros-network `Ouroboros.Network.BlockFetch.Decision`
 and `BlockFetch.DeltaQ` (pin f4bf3dd0, the 2.1.1.0 that cardano-node 11.2.4
-links). Nothing calls it yet. The loop that calls it every 10 ms
-(`fetchLogicIterations`) and the wiring into the node are m7.7.12.
+links). The loop that calls it every 10 ms (`fetchLogicIterations`) is
+m7.7.12a, below; the wiring into the node is the m7.7.12 cutover.
 
 | vibe module | Haskell |
 |---|---|
@@ -831,6 +999,101 @@ each stage, run by the `fetch-decision-traces` image
 (`infra/ledger-oracle/fetch-decision-traces/`). Every stage, every decline
 and every helper agree. The live check, the same decisions on a devnet with
 two Haskell nodes, comes with m7.7.12.
+
+## Block-fetch logic and the client registries (m7.7.12a, VNODE-567)
+
+The loop that runs the decision, and the registries that tie each peer's
+fetch client to its chain-sync client and keep-alive client, are ports of
+ouroboros-network (pin f4bf3dd0) `Ouroboros.Network.BlockFetch`,
+`BlockFetch.State`, `BlockFetch.ClientRegistry` and `KeepAlive.Registry`.
+They are a library: the node does not run them yet. The cutover (m7.7.12)
+starts them per connection and deletes the legacy range tracker. In library
+form this closes NET-7 (per-peer candidates feed the decision loop and the
+registries); the live closure is the cutover's.
+
+| vibe module | Haskell |
+|---|---|
+| `network/blockfetch_logic.py` | `BlockFetchConfiguration`, `GenesisBlockFetchConfiguration`, `blockFetchLogic` and its `fetchDecisionPolicy` projection (`BlockFetch.hs:136-252`); `defaultBlockFetchConfiguration` (cardano-diffusion `Configuration.hs:89-99`) |
+| `network/blockfetch_state.py` | `fetchLogicIterations`, `fetchLogicIteration`, `fetchDecisionsForStateSnapshot`, `fetchLogicIterationAct`, `readStateVariables`, `FetchStateFingerprint`, `FetchStateSnapshot`, `PeersOrder`, `TraceDecisionEvent` (`BlockFetch/State.hs`) |
+| `network/blockfetch_client_registry.py` | `FetchClientRegistry`, `bracketFetchClient`, `bracketSyncWithFetchClient`, `setFetchClientContext`, `readFetchClientsStatus`, `readFetchClientsStateVars` (`BlockFetch/ClientRegistry.hs`) |
+| `network/keepalive_registry.py` | `KeepAliveRegistry` (`dqRegistry`, `keepRegistry`, `dyingRegistry`), `bracketKeepAliveClient`, `readPeerGSVs` (`KeepAlive/Registry.hs`); the GSV update of `keepAliveClient` (`KeepAlive.hs:111-133`) |
+| `vibe-core: core/timer.py` | `registerDelay` and `timeout` (io-classes `MonadTimer.SI`) |
+
+```mermaid
+sequenceDiagram
+    participant L as fetchLogicIterations
+    participant T as trigger TVars
+    participant N as non-trigger TVars
+    participant D as fetchDecisions (m7.7.10)
+    participant V as per-peer FetchClientStateVars
+    loop every iteration
+        L->>L: registerDelay bulkSyncGracePeriod
+        L->>T: atomically: current head, candidate heads, peer statuses, comparison fingerprint
+        Note over L,T: check (fingerprint changed or grace expired), else retry until a trigger commits
+        L->>N: fetched blocks, state vars, GSVs, fetch mode, max slot, starvation
+        L->>D: peers in all three maps, in ascending peer order
+        D-->>L: one decision per peer
+        L->>V: addNewFetchRequest for each FetchRequest (declines are only traced)
+        L->>L: fold the posted statuses into the fingerprint
+        L->>L: sleep loopInterval - elapsed (10 ms Praos), never a negative amount
+    end
+```
+
+```mermaid
+sequenceDiagram
+    participant K as keep-alive client
+    participant S as chain-sync client
+    participant F as fetch client
+    participant R as FetchClientRegistry
+    participant Q as KeepAliveRegistry
+    K->>Q: bracketKeepAliveClient: wait until the old entry is gone, dq := defaultGSV
+    F->>R: bracketFetchClient: wait for the context, the sync side, and Q
+    F->>R: register state vars and status; put the start TMVar
+    S->>R: bracketSyncWithFetchClient: take the start TMVar
+    F->>F: run the block-fetch client
+    S->>R: on exit: Shutdown to the fetch client, wait at most 300 s (1 s on an exception)
+    F->>R: unregister (uninterruptible)
+    K->>Q: on exit with a fetch client: mark dying, throwTo it, wait, then drop dq
+```
+
+- **The STM is real.** The loop and the brackets run on `vibe.core.stm`
+  in OS threads, as Haskell's do in `IO`. `readStateVariables` retries
+  until a trigger variable's fingerprint changes or the grace period ends,
+  and reads the other variables after the `check`, so their writes do not
+  wake it.
+- **Peer order is `Map.toList`.** The snapshot hands the decision the peers
+  present in the candidate, state and GSV maps in ascending `Ord` order,
+  not insertion order. That order matters: `comparePeerGSV` is a stable sort
+  over ties.
+- **`uninterruptibleMask` waits.** The unregister waits (Haskell under
+  `uninterruptibleMask_`) hold off an asynchronous exception until the wait
+  ends and the cleanup has run, then raise it.
+- **`throwTo` lands at the next bytecode.** A thread blocked in a C call
+  sees the exception only when the call returns; the fetch and keep-alive
+  threads sleep and wait in short slices (see the gaps page).
+- **Genesis is not ported.** A Genesis fetch mode raises
+  `NotImplementedError`; 11.2.4's Praos run never reaches it.
+
+Tests: `packages/vibe-cardano/tests/network/test_blockfetch_logic.py`
+transcribes `blockFetchExample1` and `blockFetchExample0`
+(`tests/lib/Ouroboros/Network/BlockFetch/Examples.hs`): two real fetch
+clients against `mockBlockFetchServer1`, a keep-alive and a chain-sync
+stand-in per peer, and `blockFetchLogic` in its own thread, over Haskell's
+`TestChainFork` generator. It checks `prop_blockFetchStaticNoOverlap`,
+`prop_blockFetchStaticWithOverlap` (both Praos modes), the client-state and
+in-flight trace properties, and `prop_terminate`
+(`Test/Ouroboros/Network/BlockFetch.hs`). Because the threads are real,
+the events are put in commit order before the in-flight property is
+checked. `test_blockfetch_client_registry.py` transcribes
+`unit_bracketSyncWithFetchClient` (all eleven steps and both deadlocks).
+`test_blockfetch_state.py` covers each branch of `readStateVariables`,
+the snapshot, the act, the loop's sleep and the timer.
+`test_keepalive_registry.py` covers the keep-alive bracket and `readPeerGSVs`.
+On the local machine one decision over a 30-block fork costs about 0.13 ms
+for 2 peers and 0.8 ms for 10 (a measurement, not a gate). The live checks
+(one peer at a time, no duplicate requests, a `MsgNoBlocks` range refetched
+from the other peer, bytes in flight within the limits) need the cutover and
+a devnet with two Haskell nodes.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

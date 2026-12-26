@@ -69,8 +69,13 @@ def peer_sharing_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 async def _run_bundles(peer_sharing: bool) -> None:
     stop = asyncio.Event()
+    responders = _channels(False)
+    # Responders start on demand (StartOnDemand, Network/Mux.hs:581-606): the
+    # remote's request queued on the peer-sharing channel starts that run.
+    request = cbor2.dumps([0, 10])  # MsgShareRequest 10
+    responders[PEER_SHARING_PROTOCOL_ID].ingress.queue(request, 8 + len(request))
     tasks = await launch_responder_bundle(
-        _channels(False), None, None, stop, peer_info="t", peer_sharing=peer_sharing
+        responders, None, None, stop, peer_info="t", peer_sharing=peer_sharing
     )
     tasks += await launch_initiator_bundle(_channels(True), stop, peer_info="t")
     await asyncio.sleep(0.05)
