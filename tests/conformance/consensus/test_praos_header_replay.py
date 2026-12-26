@@ -26,20 +26,26 @@ by the 3.11b kernel from the decoded snapshot
   mutated input with its own ``PraosValidationErr`` constructor, so the clean
   result is not vacuous.
 
-The run on a preview and a preprod chain (the last 3 or more epochs against
-db-analyser at the final slot) and the crafted mutations against a live 11.2.4
-node are held off until that data exists (VNODE-683); the skipped tests at the
-end take that data unchanged.
+The preview run (the Conway tail: epochs 1036-1038 whole and the head of
+1039) is frozen as evidence in
+tests/conformance/vectors/consensus/praos-header-replay-preview/ and checked
+offline below; the full replay re-runs when ``VIBE_PREVIEW_HEADER_REPLAY``
+names its replay directory (the recipe is in the docstring of
+:mod:`vibe.tools.oracle.praos_header_replay`). Preprod
+(``VIBE_PREPROD_HEADER_REPLAY``) and the crafted mutations against a live
+11.2.4 node are held off (VNODE-683).
 """
 
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
+import os
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import cbor2
 import pytest
@@ -51,6 +57,7 @@ from vibe.cardano.consensus.hardfork.combinator.protocol import (
     HardForkValidationErrFromEra,
 )
 from vibe.cardano.consensus.hardfork.combinator.state import Current, HardForkState
+from vibe.cardano.consensus.ledger.snapshot import decode_header_state, encode_header_state
 from vibe.cardano.consensus.protocol import praos as P
 from vibe.cardano.ledger.core.base_types import compute_stability_window
 from vibe.cardano.ledger.core.keys import hash_key
@@ -62,16 +69,21 @@ pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 REPO = Path(__file__).resolve().parents[3]
 CHAIN = REPO / "tests/conformance/vectors/consensus/praos-header-replay"
-#: Where the VNODE-683 data goes when it exists: the same layout (chain.json with
-#: ``start`` naming the first snapshot, env/, immutable/*.chunk, snapshot/).
-LIVE_CHAINS = {
-    "preview": REPO / "tests/conformance/vectors/consensus/praos-header-replay-preview",
-    "preprod": REPO / "tests/conformance/vectors/consensus/praos-header-replay-preprod",
+#: The public-chain replay directories (the layout of ``ReplayInputs``, with
+#: ``start`` naming the first snapshot) are too large for the repository: an env
+#: var names each. Their frozen evidence is in the repository.
+LIVE_ENV = {"preview": "VIBE_PREVIEW_HEADER_REPLAY", "preprod": "VIBE_PREPROD_HEADER_REPLAY"}
+EVIDENCE = {
+    net: REPO / f"tests/conformance/vectors/consensus/praos-header-replay-{net}"
+    for net in LIVE_ENV
 }
 HELD = (
-    "VNODE-683: needs a {net} ImmutableDB covering the last 3 or more epochs and "
-    "db-analyser --store-ledger snapshots of it from the devnet host (ops data, held off)"
+    "VNODE-683: set {env} to a {net} replay directory (db-analyser snapshots of the "
+    "last 3 or more epochs and their ImmutableDB chunks; recipe in "
+    "vibe.tools.oracle.praos_header_replay)"
 )
+#: M7.3.3's preview ``PraosState`` fixtures, cut from db-analyser runs over the same DB.
+PRAOS_FIXTURES = REPO / "packages/vibe-cardano/tests/fixtures/praos/preview"
 
 
 @pytest.fixture(scope="module")
@@ -85,7 +97,7 @@ def replay(inputs: R.ReplayInputs) -> tuple[R.ReplayResult, R.EpochLedgerViews]:
 
 
 def _epoch(inputs: R.ReplayInputs, slot: int) -> int:
-    return slot // int(inputs.meta["epoch_length"])
+    return R.slot_epoch(inputs, slot)
 
 
 # ---------------------------------------------------------------------------
@@ -455,31 +467,260 @@ def test_mutation_babbage_window_changes_the_next_epoch_nonce(inputs: R.ReplayIn
 
 
 # ---------------------------------------------------------------------------
-# The real-chain runs (held off: VNODE-683)
+# The real-chain runs: preview frozen, the full replay env-gated (VNODE-683)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("net", sorted(LIVE_CHAINS))
+def _summary(net: str) -> dict[str, Any]:
+    return json.loads((EVIDENCE[net] / "summary.json").read_text())
+
+
+def _frozen_header_state(net: str, slot: int) -> bytes:
+    return (EVIDENCE[net] / f"header_state_{slot}.cbor").read_bytes()
+
+
+def _praos_state_bytes(header_state: bytes) -> bytes:
+    """The current era's ``PraosState`` of ``HeaderState`` bytes, by byte slicing only.
+
+    ``HeaderState`` = ``[WithOrigin AnnTip, chain-dep telescope]``; the
+    telescope's last element is ``[bound, WrapChainDepState]``
+    (HeaderValidation.hs:728-750; the same walk as
+    :func:`~vibe.tools.oracle.praos_preview_fixtures.praos_state_span`).
+    """
+    from vibe.cardano.binary.reader import CborReader
+
+    r = CborReader(header_state)
+    assert r.decode_list_len() == 2
+    r.skip_term()
+    eras = r.decode_list_len()
+    for _ in range(eras - 1):
+        r.skip_term()
+    assert r.decode_list_len() == 2
+    r.skip_term()
+    s0 = r.offset()
+    r.skip_term()
+    return header_state[s0 : r.offset()]
+
+
+def test_slot_epoch_is_the_eras_slot_to_epoch_not_slot_over_epoch_length() -> None:
+    """``slot_epoch`` counts from the current era's start ``Bound``: on a preprod-shaped
+    chain (four 21,600-slot Byron epochs, then 432,000-slot epochs from slot 86,400)
+    ``slot // epochLength`` would be one epoch off for most of every epoch, and the
+    live test's ">= 3 epochs" count with it.
+    """
+    from types import SimpleNamespace as NS
+
+    bound = NS(bound_slot=86_400, bound_epoch=4)
+    hfs = NS(era=CardanoEra.CONWAY, current=NS(current_start=bound))
+    shape = NS(eras={CardanoEra.CONWAY: NS(era_epoch_size=432_000)})
+    inputs = cast(Any, NS(final=NS(ext=NS(ledger_state=hfs)), cfg=NS(ledger=NS(shape=shape))))
+    assert R.slot_epoch(inputs, 86_400) == 4
+    assert R.slot_epoch(inputs, 86_400 + 432_000 - 1) == 4
+    assert R.slot_epoch(inputs, 86_400 + 432_000) == 5
+    assert R.slot_epoch(inputs, 86_400 + 2 * 432_000 + 5) == 6
+    assert (86_400 + 432_000 - 1) // 432_000 == 1  # the formula it replaces
+
+
+def test_preview_evidence_covers_three_epochs_with_zero_rejections() -> None:
+    """The frozen preview run: >= 3 whole epochs of Conway headers, every one validated."""
+    s = _summary("preview")
+    assert s["rejections"] == 0
+    assert s["validated"] == s["headers"] == 8_814
+    assert s["eras"] == [int(CardanoEra.CONWAY)]
+    epochs = s["epochs"]
+    assert epochs == list(range(epochs[0], epochs[-1] + 1)) and len(epochs) >= 4
+    assert s["first"]["slot"] // s["epoch_length"] == epochs[0]
+    assert s["last"]["slot"] == next(c for c in s["checkpoints"] if c["role"] == "final")["slot"]
+    assert s["last"]["block_no"] - s["first"]["block_no"] + 1 == s["headers"]
+    # A snapshot in each replayed epoch at or before its first header (EpochLedgerViews).
+    assert {c["epoch"] for c in s["checkpoints"]} == set(epochs)
+    assert s["chain_image"]["image_id"].startswith("sha256:")
+    assert s["oracle"]["image_id"].startswith("sha256:")
+    assert sum(s["views_per_snapshot"].values()) == s["headers"]
+
+
+def test_preview_haskell_header_states_decode_and_reencode() -> None:
+    """Each frozen Haskell ``HeaderState`` is 3.14a's decode re-encoded, byte for byte,
+    and its digest is the one the summary recorded for Haskell and for vibe's replay.
+    """
+    s = _summary("preview")
+    assert len(s["checkpoints"]) >= 5
+    for c in s["checkpoints"]:
+        raw = _frozen_header_state("preview", c["slot"])
+        assert len(raw) == c["bytes"]
+        assert hashlib.sha256(raw).hexdigest() == c["haskell_sha256"]
+        st = decode_header_state(raw)
+        assert encode_header_state(st) == raw, c["snapshot"]
+        assert int(st.header_state_tip.ann_tip_slot_no) == c["slot"]
+        # vibe's replayed HeaderState at this slot had exactly Haskell's bytes.
+        assert c["vibe_sha256"] == c["haskell_sha256"], c["snapshot"]
+        assert c["vibe_source"] == ("decode" if c["role"] == "start" else "replay")
+
+
+def test_preview_header_states_match_m733_praos_state_fixtures() -> None:
+    """Provenance: at the three slots M7.3.3's preview fixtures share with this run
+    (cut from db-analyser runs over the same DB), the frozen ``PraosState`` is the
+    fixture byte for byte, by slicing and through 3.14a's decode.
+    """
+    shared = 0
+    for c in _summary("preview")["checkpoints"]:
+        fixture = PRAOS_FIXTURES / f"praos_state_{c['slot']}.cbor"
+        if not fixture.exists():
+            continue
+        raw = _frozen_header_state("preview", c["slot"])
+        want = fixture.read_bytes()
+        assert _praos_state_bytes(raw) == want, c["slot"]
+        praos = decode_header_state(raw).header_state_chain_dep.current.current_state
+        assert P.encode_praos_state(praos) == want
+        shared += 1
+    assert shared == 3
+
+
+def test_preview_evidence_mutation_is_caught() -> None:
+    """The offline checks are not vacuous: one flipped byte of a frozen ``PraosState``
+    no longer equals the M7.3.3 fixture, and its digest no longer equals vibe's.
+    """
+    c = next(c for c in _summary("preview")["checkpoints"] if c["slot"] == 89735034)
+    raw = bytearray(_frozen_header_state("preview", c["slot"]))
+    praos = _praos_state_bytes(bytes(raw))
+    at = bytes(raw).index(praos) + len(praos) - 1
+    raw[at] ^= 0x01
+    assert (
+        _praos_state_bytes(bytes(raw))
+        != (PRAOS_FIXTURES / "praos_state_89735034.cbor").read_bytes()
+    )
+    assert hashlib.sha256(bytes(raw)).hexdigest() != c["vibe_sha256"]
+
+
+class _RecordingViews(R.EpochLedgerViews):
+    """The replay's views, recording each slot's Praos view in the comparable form."""
+
+    def __init__(self, ledger_cfg: Any, snapshots: Any) -> None:
+        super().__init__(ledger_cfg, snapshots)
+        self.seen: dict[int, tuple[str, Any]] = {}
+
+    def praos_view(self, slot: int) -> P.PraosLedgerView:
+        view = super().praos_view(slot)
+        snap, _kernel = self.snapshot_for(slot)
+        pv = view.plv_protocol_version
+        self.seen[slot] = (
+            snap.name,
+            (
+                _ours(view),
+                view.plv_max_header_size,
+                view.plv_max_body_size,
+                [int(pv.major), pv.minor],
+            ),
+        )
+        return view
+
+
+@pytest.mark.timeout(3600)
+@pytest.mark.parametrize("net", sorted(LIVE_ENV))
 def test_live_chain_last_epochs_replay_equals_db_analyser(net: str) -> None:
     """The same replay over the last 3 or more epochs of a public chain.
 
     The directory has the layout of :class:`~vibe.tools.oracle.praos_header_replay.ReplayInputs`,
     with ``start`` naming the snapshot the run starts from. Zero rejections, and
     every snapshot's ``HeaderState`` (the final one at the last block included)
-    equal byte for byte.
+    equal byte for byte. Where the run's evidence is frozen, the run is that
+    one: the same headers, the same digests, and every header's ledger view
+    equal to the oracle's frozen ``protocolLedgerView``.
     """
-    root = LIVE_CHAINS[net]
-    if not (root / "chain.json").exists():
-        pytest.skip(HELD.format(net=net))
-    inputs = R.load_replay_dir(root)
-    res, _views = R.run_replay(inputs)
+    env = LIVE_ENV[net]
+    root = os.environ.get(env)
+    if not root:
+        pytest.skip(HELD.format(env=env, net=net))
+    inputs = R.load_replay_dir(Path(root))
+    views = _RecordingViews(inputs.cfg.ledger, inputs.snapshots)
+    res = R.replay_headers(
+        inputs.cfg.protocol,
+        views,
+        inputs.start,
+        inputs.headers,
+        checkpoint_slots=[s.tip_slot for s in inputs.snapshots],
+    )
     assert res.rejected is None
     assert res.validated == len(inputs.headers) > 0
     epochs = {_epoch(inputs, h.slot) for h in inputs.headers}
     assert len(epochs) >= 3
+    checked = 0
     for snap in inputs.snapshots:
         if snap.tip_slot in res.checkpoints:
             got = R.encode_replayed_header_state(res.checkpoints[snap.tip_slot])
             assert got == R.header_state_bytes(snap.data), snap.name
+            checked += 1
+    assert checked == len(inputs.snapshots) - 1  # every one but the start
     assert res.state is not None
-    assert R.encode_replayed_header_state(res.state) == R.header_state_bytes(inputs.final.data)
+    final = R.encode_replayed_header_state(res.state)
+    assert final == R.header_state_bytes(inputs.final.data)
+    if not (EVIDENCE[net] / "summary.json").exists():
+        return
+    s = _summary(net)
+    assert s["headers"] == len(inputs.headers)
+    assert (s["first"]["hash"], s["last"]["hash"]) == (
+        inputs.headers[0].hash.hex(),
+        inputs.headers[-1].hash.hex(),
+    )
+    for c in s["checkpoints"]:
+        assert (
+            c["haskell_sha256"] == hashlib.sha256(_frozen_header_state(net, c["slot"])).hexdigest()
+        )
+    by_slot = {c["slot"]: c for c in s["checkpoints"]}
+    for slot, state in res.checkpoints.items():
+        want = by_slot[slot]["vibe_sha256"]
+        assert hashlib.sha256(R.encode_replayed_header_state(state)).hexdigest() == want
+    frozen = json.loads((EVIDENCE[net] / "views.oracle.json").read_text())
+    pools = [_haskell_pools(pd) for pd in frozen["pool_distrs"]]
+    slots = []
+    for row in frozen["views"]:
+        assert (row["era"], row["protocol"]) == ("conway", "praos")
+        want = (
+            pools[row["pool_distr"]],
+            row["max_header_size"],
+            row["max_body_size"],
+            row["protocol_version"],
+        )
+        for slot in row["slots"]:
+            assert views.seen[slot] == (row["snapshot"], want), slot
+        slots += row["slots"]
+    assert slots == [h.slot for h in inputs.headers]
+
+
+@pytest.mark.timeout(3600)
+def test_live_preview_mutations_are_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The preview replay is not vacuous: on real preview headers, a nonce that never
+    rotates fails the first header of the next epoch (``VRFKeyBadProof``,
+    Praos.hs:597-598), one flipped KES signature byte fails that header
+    (``InvalidKesSignatureOCERT``, Praos.hs:645-646) and a tiny stake fails the
+    first header (``VRFLeaderValueTooBig``, Praos.hs:599-600).
+    """
+    root = os.environ.get(LIVE_ENV["preview"])
+    if not root:
+        pytest.skip(HELD.format(env=LIVE_ENV["preview"], net="preview"))
+    inputs = R.load_replay_dir(Path(root))
+
+    target = inputs.headers[100]
+
+    def flipped(v: P.HeaderView) -> P.HeaderView:
+        sig = bytearray(v.hv_signature)
+        sig[0] ^= 0x01
+        return dataclasses.replace(v, hv_signature=bytes(sig))
+
+    h, err = _rejected(_replay(inputs, view_of=_mutate_header(target, flipped)))
+    assert h is target and isinstance(err, P.InvalidKesSignatureOCERT)
+
+    pool = _issuer(inputs.headers[0])
+    tiny = _EditedViews(
+        inputs,
+        lambda _s, v: _edit_pool(
+            v, pool, lambda e: dataclasses.replace(e, individual_pool_stake=Fraction(1, 10**12))
+        ),
+    )
+    h, err = _rejected(_replay(inputs, views=tiny))
+    assert h == inputs.headers[0] and isinstance(err, P.VRFLeaderValueTooBig)
+
+    monkeypatch.setattr(P, "is_new_epoch", lambda *_a: False)
+    h, err = _rejected(_replay(inputs))
+    assert h == _first_of_epoch(inputs, _epoch(inputs, inputs.headers[0].slot) + 1)
+    assert isinstance(err, P.VRFKeyBadProof)

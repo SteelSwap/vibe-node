@@ -97,7 +97,7 @@ flowchart TD
 | `ledger/eras/alonzo/script_integrity.py` | `Cardano.Ledger.Alonzo.Tx` (`ScriptIntegrity`, `hashScriptIntegrity`, `mkScriptIntegrity`) | 1.10a (done: the hash over the witness set's original redeemer and datum bytes, SER-11; [gap](../../specs/gaps/serialization.md#serialization-the-script-integrity-hash-is-over-the-witness-sets-original-redeemer-and-datum-bytes)) |
 | `ledger/eras/conway/{tx_body,tx}.py` | `Cardano.Ledger.Conway.TxBody`, `Cardano.Ledger.Alonzo.Tx` | 1.11 conway-tx |
 | `serialization/gentx.py` | `O.C.Shelley.Ledger.Mempool` (`GenTx`, `mkShelleyTx`), `O.C.HardFork.Combinator.InjectTxs` (`matchTx`), `O.N.Block` (`fromSerialised`) | 1.13a gentx-codecs (done: the registry, the Conway codec, the `matchTx` pieces; [gap](../../specs/gaps/serialization.md#serialization-a-gentx-decode-failure-has-haskells-verdict-and-offset-the-text-inside-tag-24-is-the-forks)); 1.15a Shelley to Babbage (done, below); 1.13b Dijkstra (done, decode-only: `ledger/eras/dijkstra/tx.py`, [gap](../../specs/gaps/serialization.md#serialization-a-dijkstra-gentx-is-refused-where-conways-decoder-accepts-and-dijkstra-only-content-is-a-decode-failure)) |
-| `ledger/eras/{shelley,allegra,mary,alonzo,babbage}/tx.py` | `Cardano.Ledger.{Shelley,Allegra,Mary,Alonzo,Babbage}.{TxBody,TxWits,TxAuxData,Tx}` | 1.15a pre-conway-tx-decoders (done: the `GenTx` and block tx parts, below); 1.15 the full-history gate |
+| `ledger/eras/{shelley,allegra,mary,alonzo,babbage}/tx.py` | `Cardano.Ledger.{Shelley,Allegra,Mary,Alonzo,Babbage}.{TxBody,TxWits,TxAuxData,Tx}` | 1.15a pre-conway-tx-decoders (done: the `GenTx` and block tx parts, below); 1.15 the full-history gate (preview done in wave R, below; preprod held) |
 
 **Wire types from the pycardano fork (m7.1.4).** The ledger's shared hash, credential,
 input and witness types are the pycardano fork's lean, immutable types, re-exported by
@@ -228,6 +228,28 @@ Module 1.12b measured the strict Conway block decode with typed transaction part
 | strict block, typed Conway parts (1.12b) | 95.2 ms | 14.9 | 6.5x |
 
 About 70% of the typed decode is the pycardano fork's `from_cbor` of the bodies and witness sets (cProfile). The typed decode is not yet within 1.14's 20% bound of the baseline; the full-history benchmark of the C2 gate is held with it (milestones, S1/S3/S5, wave K).
+
+#### The C2 gate over the full preview history (M7.1.12, wave R)
+
+Module 1.12's gate walks every block of a preview ImmutableDB that a 10.x Haskell node wrote (chunks 00000-20780, 3,558,963 blocks up to the immutable tip at slot 89,771,093) with vibe's strict codecs, and compares the result with db-analyser 11.2.4 over the same chunks (`python -m vibe.tools.oracle.preview_history`; frozen in `tests/conformance/vectors/serialization/preview-history/`). For each chunk the walker checks the primary index against the secondary entries. For each block it checks the CRC-32, the strict disk decode with every era's part decoders, the header slice, size and hash against the entry, the slot, the `hbPrev` link and block number, `verifyBlockIntegrity` (TPraos for Alonzo, Praos for Babbage and Conway) and the byte-identical re-encoding. For each transaction it checks the TxId over the body's slice, each typed part's original bytes, the `[body, wits, flag, aux]` re-encoding, `sizeTxF` and the output count. Preview hard-forks through Alonzo at epoch 0, so the chain has no Byron, Shelley, Allegra or Mary blocks. M7.1.15 adds a check on every pre-Conway output to the same walk (the 1.15 section below).
+
+| Era (disk tag) | Blocks | First and last slot | Transactions | Outputs | `sizeTxF` total (bytes) | Failures |
+|---|---|---|---|---|---|---|
+| Alonzo (5) | 13,012 | 0 to 259,180 | 4 | 7 | 4,420 | 0 |
+| Babbage (6) | 2,330,997 | 259,215 to 55,814,394 | 4,820,144 | 18,559,703 | 6,842,195,057 | 0 |
+| Conway (7) | 1,214,954 | 55,814,440 to 89,771,093 | 1,069,626 | 4,103,660 | 1,561,789,487 | 0 |
+
+Babbage starts in chunk 60 and Conway in chunk 12920. Every per-era counter, and the SHA-256 of the `(blockNo, slot, headerHash)` listing and of the `(blockNo, slot, txs, txBytes, outputs, headerSize, blockSize)` rows, equals db-analyser's (`--show-slot-block-no`, `--show-block-txs-size`, `--count-tx-outputs`, `--show-block-header-size`; Analysis.hs:321-407 at ouroboros-consensus 88ae3dbc). db-analyser prints no TxIds, so the pinned e4 ledger oracle (`decode` kind `tx`) answered a stratified sample of 7,434 transactions (every transaction of the first non-empty block of every 10th chunk, of the first era's chunks, so all four Alonzo transactions, and of the two era-change chunks). Every TxId and re-encoding is vibe's. A `block_txids` op would answer every transaction (held off; milestones, S1/S3/S5).
+
+Throughput of the walk, measured with 14 worker processes on one machine (per process; the speed bound is M7.1.14's, no verdict here):
+
+| Era | Bytes | Strict decode MB/s | Whole walk MB/s (decode and every check) |
+|---|---|---|---|
+| Alonzo | 13,100,621 | 20.1 | 1.4 |
+| Babbage | 8,849,274,845 | 6.0 | 2.8 |
+| Conway | 2,611,045,681 | 6.3 | 2.2 |
+
+The walk took 319 s of wall time. db-analyser's four streams took 830 to 1,163 s each, run in parallel. The header checks (KES and VRF crypto in `verifyBlockIntegrity`) are most of the walk's time on small blocks.
 
 ### MemoBytes, the encoder and the Coders
 
@@ -444,8 +466,11 @@ era's `PParamsUpdate`). The table walk reads both keys as raw items; before the 
 raised `NotImplementedError` (no verdict) for them.
 
 Checked by `packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py` against two
-files the pinned 11.2.4 oracle wrote (`python -m vibe.tools.oracle.pre_conway_tx_vectors`;
-`--check` regenerates both identically):
+files the pinned 11.2.4 oracle wrote (`python -m vibe.tools.oracle.pre_conway_tx_vectors`).
+The frozen rows' answers are the e4 oracle's (`test_frozen_vectors_are_the_live_oracles`).
+`--check` regenerates the apply rows identically, but in a fresh worktree (wave R) it
+drew a different Hypothesis mutation corpus (3,302 of 5,805 rows differ in name and
+patch), so it reports a difference with no verdict in it (held off, milestones S1/S3/S5):
 
 - **`pre_conway_tx.oracle.jsonl`, 5805 rows.** Each row is asked as `tx` at the era's
   `eraProtVerLow` and as `gentx` (the hard-fork envelope). Per era (1160 or 1161 rows):
@@ -493,6 +518,58 @@ files the pinned 11.2.4 oracle wrote (`python -m vibe.tools.oracle.pre_conway_tx
     lane;
   - the Alonzo node-issue-4228 block at `eraProtVerHigh`;
   - 19 mutants, one per era rule, each of which gets some frozen probe wrong.
+
+#### The full preview history (M7.1.15, wave R)
+
+Part 1.15 runs the M7.1.12 walker (`vibe.tools.oracle.preview_history`, the C2 gate
+above) over the pre-Conway blocks of the same preview ImmutableDB:
+`--pre-conway` walks the chunks up to the first one that starts in Conway (00000-12919)
+and checks only the blocks of disk tags 2 to 6. Preview hard-forks through Alonzo at
+epoch 0, so on this chain those are Alonzo (tag 5, decoded at version 5) and Babbage
+(tag 6, version 7); Shelley, Allegra and Mary have no blocks and stay with preprod.
+Each block gets the C2 checks with its era's registered part decoders. 1.15 adds a check
+on every output, because a TxOut decoder that loses bytes would still pass the TxId check:
+
+```mermaid
+flowchart LR
+    body["tx body slice<br/>(TxId = blake2b-256)"] --> k1["key 1 items"] & k16["key 16<br/>(collateral return)"]
+    k1 --> s["each output's slice"]
+    k16 --> s
+    s --> a["the decoded body's output:<br/>original bytes = slice"]
+    s --> b["decode_tx_out_bytes at eraProtVerLow:<br/>equal output, original bytes = slice"]
+    s --> c["datum hash, inline datum, reference script<br/>read from the bytes = the decoded output's"]
+```
+
+The Haskell counterparts are `DecCBOR (AlonzoTxOut era)` (eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxOut.hs)
+and `decodeBabbageTxOut` (Babbage/TxOut.hs:555-616, the `Datum` summands 0 and 1 and key 3's
+`decodeCIC "Script"`, :778-785). Each output keeps its bytes (`Sized`, `MemoBytes`), so an
+output is a slice of the body that Haskell hashed for the TxId.
+
+| Era (disk tag, version) | Blocks | Transactions | Outputs | Collateral returns | Array / map form | Datum hashes | Inline datums | Reference scripts | Output bytes | Failures |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Alonzo (5, 5) | 13,012 | 4 | 7 | 0 | 7 / 0 | 0 | 0 | 0 | 371 | 0 |
+| Babbage (6, 7) | 2,330,997 | 4,820,144 | 18,559,703 | 1,105,105 | 8,288,366 / 11,376,442 | 232,484 | 6,154,219 | 22,497 | 2,760,514,260 | 0 |
+
+Every per-era counter and digest equals db-analyser 11.2.4's: the block listing, and per
+block the tx count, the `sizeTxF` sum, the output count (`outputsTxBodyL`,
+Block/Shelley.hs:52-61), the header size and the block size. 19,664,815 output checks
+passed. The `txouts` row of each era in `summary.json` freezes these counts and the
+SHA-256 of every output's bytes in chain order (db-analyser prints no outputs, so that
+digest has no Haskell half). The walk took 291 s with 14 processes.
+
+TxIds: the pinned e4 oracle answered the 5,836 pre-Conway rows of the C2 gate's sample
+(all 4 Alonzo transactions and 5,832 Babbage ones). Each was asked as `tx` at
+`eraProtVerLow` and as `gentx`, the path a submitted transaction takes. These are the
+`preview-history` group of `pre_conway_tx_vectors`
+(`tests/conformance/vectors/serialization/preview-history/pre_conway_tx.oracle.jsonl`;
+each row keeps the transaction's length and Blake2b-256, not its bytes). Haskell accepts
+all 5,836 with the walk's TxId, the right era index and a re-encoding that is the bytes
+(27 s). With `VIBE_PREVIEW_IMMUTABLE` set, the tests rebuild each transaction from the
+chunks and require vibe's standalone era decoders to give Haskell's verdict, TxId,
+re-encoding and `sizeTxF`, and vibe's `GenTx` decoder Haskell's era index and TxId. They
+also walk the pre-Conway history again. There were no disagreements, so no decoder changed.
+Haskell's TxId for every one of the 4,820,148 transactions waits on the `block_txids`
+op (held, milestones S1/S3/S5).
 
 ### Dijkstra GenTx, decode-only (m7.1.13b)
 
@@ -571,7 +648,7 @@ Work in this lane that is known but held, as of 2026-12-24. Every row names the 
 | The oracle half of `test_term_ord.py` (`map_term`, `set_term`) | the oracle op is written but not in a pinned image | no card for the image rebuild (see the [milestones](../milestones.md#split-parts-and-held-work-2026-12-24)) | a rebuilt, pinned ledger-oracle image |
 | `legacy_cbor`'s 64 MiB thread stacks and 256 MiB retry | the `Indefinite*` encoder hooks still recurse on the C stack, and the live re-encodes of decoded peer and disk data (`_tx_hash`, the header re-encodes) reach `dumps` with no schema check, so depth is bounded only by size (1.14a corrected the stated reason: no live path re-encodes Plutus Data now) | VNODE-553 (M7.1.14), comment on the card | 1.14 removes `legacy_cbor` |
 | 1.10b (VNODE-715): the real-chain `script_data_hash` sweep over the 184 Plutus transactions of the preview chunks 30380-30382, and so `docs/status/m7.1.10.toml` (the native scripts nested 2000 and 15,000 deep are done: their 35 strict xfails XPASSed at the repin onto pycardano fork main 796d8a8, fork PR #22, and were deleted; [gap](../../specs/gaps/serialization.md#serialization-the-pycardano-forks-nativescript-takes-out-of-range-integers-and-stops-at-deep-nesting)) | the sweep needs preview's cost models at epoch 1519 and the spent reference scripts' languages | ledger-oracle snapshots (S0a) | a preview snapshot for the oracle |
-| 1.12b's C2 gate: the full-preview-history check (`test_full_preview_history`, skipped: 0 decode failures, every header hash equal to Haskell's ImmutableDB index hash, the previously failing 4,985-block set) and the full-history decode benchmark; then `docs/status/m7.1.12.toml`. The Conway tx decode inside block bodies, the TxId gate on the fixture chunks and the three `Block_Conway` golden xfails are done (M7.1.12b) | needs a preview ImmutableDB on the devnet host | VNODE-719 (M7.1.12b), on VNODE-534 | a preview ImmutableDB is on the devnet host (Elder decides) |
+| ~~1.12b's C2 gate: the full-preview-history check (`test_full_preview_history`, skipped: 0 decode failures, every header hash equal to Haskell's ImmutableDB index hash, the previously failing 4,985-block set) and the full-history decode benchmark; then `docs/status/m7.1.12.toml`~~ Done for preview in wave R (M7.1.12, branch `m7.1.12-block-body-integrity-forge`): 3,558,963 blocks, 0 failures, equal to db-analyser 11.2.4 per era (the C2 gate section above). Still held: the preprod sample and the PV 11 preview tail, and Haskell's TxId for every transaction (a `block_txids` oracle op; the sample covers 7,434). The speed bound stays with M7.1.14 | preprod or post-May-2026 preview ImmutableDB; the oracle op | VNODE-534 | milestones, S1/S3/S5 |
 | GenTx codecs, after m7.1.13a (VNODE-718: the registry, the Conway codec and the `matchTx` pieces, 1179 oracle rows), m7.1.15a (Shelley to Babbage, VNODE-721) and m7.1.13b (VNODE-720: Dijkstra, decode-only): a Dijkstra transaction of Dijkstra-only content is a decode failure where Haskell answers `WrongEra`, and the full Dijkstra decoder is the upgrade track's (VNODE-598); Byron is M7.4.27's; the live paths switch in M7.6, M7.8.7, M7.8.9 and M7.8.10 ([gap](../../specs/gaps/serialization.md#serialization-matchtx-decodes-another-eras-gentx-again-as-a-transaction-of-the-ledgers-era)) | the era codecs and the wiring are other modules' | VNODE-598 (upgrade track), the wiring modules' cards | each registers with `register_gentx_era` or switches to `decode_gentx` |
 | ~~1.11: tx verdicts the pinned fork gets wrong, 25 strict xfails in `serialization.toml` (39 before M7.1.10b's walkers refused 7 and the M7.1.4e repin onto fork main fixed 7: tag 55799 (2) and indefinite-length bytes (5)): Plutus data nested past 400 levels (21), tags 28 and 256 that cbor2 resolves itself (4) ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-refuses-deep-plutus-data-and-takes-tags-cbor2-resolves-itself))~~ Done: the 25 entries XPASSed at the repin onto pycardano fork main 796d8a8 (fork PR #21, 2026-12-26) and were deleted | the fixes are on fork branch `m7.1.11-data-nesting-depth` (3bc13de), PR not opened | VNODE-686 (M7.1.4d repin) | the fork PR merges and vibe repins; the entries then XPASS and are deleted |
 | 1.11: a Conway tx decode failure is reported at the tx's start with the fork's text ([gap](../../specs/gaps/serialization.md#serialization-conway-transaction-decode-failures-same-verdict-the-offset-and-text-are-the-forks)) | text only, the verdicts agree | pycardano fork lane (VNODE-686 comment) | the fork's decoders carry offsets |
@@ -580,7 +657,7 @@ Work in this lane that is known but held, as of 2026-12-24. Every row names the 
 | 1.8: failure offsets inside an output. vibe reports the output's start and the fork's text; Haskell reports the offset where cborg stopped ([gap](../../specs/gaps/serialization.md#serialization-a-txout-decode-failure-is-reported-at-the-outputs-start-not-where-haskell-stopped)) | text only, the verdicts agree; the fork tracks no offsets | pycardano fork lane (VNODE-686 comment) | the fork's decoders carry offsets |
 | 1.8: `TxOut.to_cbor()` of a decoded output whose inline datum is a CBOR list raises `TypeError` | encode only; vibe writes outputs from `original_cbor`, and no verdict re-encodes an output | pycardano fork lane | something re-encodes a decoded output |
 | 1.8: a CBOR `TxOut` in an Allegra, Mary or Alonzo `UTxOState` (`ShelleyTxOut` with a Mary value, `AlonzoTxOut`) raises `NotImplementedError` | pre-Babbage states only (DEFER-LOW) | VNODE-561 (M7.1.15) | M7.1.15 |
-| 1.15: the full-history gate, so that every pre-Conway tx of the preview and preprod histories decodes with Haskell's TxIds | needs a preview or preprod ImmutableDB on the devnet host; the fixture has 2 Alonzo txs | VNODE-561 (M7.1.15) | the ImmutableDB is on the devnet host |
+| 1.15: the full-history gate, so that every pre-Conway tx of the ~~preview and~~ preprod histories decodes with Haskell's TxIds. Done for preview in wave R (the M7.1.15 section above): every Alonzo and Babbage block, transaction and output, 0 failures, equal to db-analyser 11.2.4; 5,836 sampled TxIds equal to Haskell's. Still held: preprod (with Shelley, Allegra and Mary), the PV 11 preview tail, and every TxId (the `block_txids` op) | a preprod or post-May-2026 preview ImmutableDB; the oracle op | VNODE-561 (M7.1.15) | milestones, S1/S3/S5 (wave R, M7.1.15) |
 | 1.15a: `matchTx` rows for Shelley, Allegra, Mary and Alonzo `GenTx`s | the oracle's `apply_tx` takes Babbage, Conway and Dijkstra only | the oracle lane (VNODE-721) | the image has the op; then `run_apply` takes an era |
 | 1.15a: the 4228 block's minimum fee (1006053) | `alonzoMinFeeTx` is M7.4.5's, not on the base | VNODE-561 comment (M7.4.5 fees-minutxo) | M7.4.5 lands an Alonzo fee function |
 | Dijkstra goldens and the draft-13 batch VRF vectors (14 xfails) | not in cardano-node 11.2.4 | upgrade track, VNODE-598 | an 11.3.x becomes the stable release |
