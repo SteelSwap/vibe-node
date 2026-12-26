@@ -974,7 +974,7 @@ runs on the listener's event loop: the answers reachable now are O(1), but m7.8.
   11.7.0.0 LocalStateQuery connection into the server and then through `run_n2c_server` over its Unix socket, with
   the capture's `TopLevelConfig` and a ChainDB over the capture's snapshot. The four connections whose answers vibe
   has (`query-tip/1`, `query-era-history/1`, `query-protocol-parameters/1`, `query-slot-number/1`) get the 11.2.4
-  node's bytes on both paths, and the forkers balance. The other 27 stay strict xfails owned by m7.8.13 and m7.1.4b.
+  node's bytes on both paths, and the forkers balance. The other 27 stay strict xfails, all owned by m7.8.13.
   This replaces `test_running_listener_query_tip`: `query-tip/1` now passes through the listener, and `query-tip/0`
   (the era probe's `GetGenesisConfig`) is m7.8.13's.
 - `packages/vibe-cardano/tests/network/n2c/test_lsq_server.py::test_live_session_over_the_running_listener` sends
@@ -1064,30 +1064,30 @@ once. "pass" is green today; a module name is a strict xfail in `tests/conforman
 | Command | Connections (after the probe) | Exit | Codecs (tests 7-8) | LSQ server (test 9) |
 |---|---|---|---|---|
 | `ping-query` | handshake only | 0 | pass | — |
-| `query-tip` | the era probe itself, then LSQ | 0 | m7.8.13 (the probe); the LSQ connection passes | m7.8.13 (the probe); the LSQ connection passes |
+| `query-tip` | the era probe itself, then LSQ | 0 | pass | m7.8.13 (the probe); the LSQ connection passes |
 | `query-era-history` | LSQ | 0 | pass | pass |
-| `query-protocol-parameters` | LSQ, LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-protocol-parameters` | LSQ, LSQ | 0 | pass | m7.8.13 |
 | `query-utxo-whole` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-utxo-address` | LSQ | 0 | m7.1.4b | m7.1.4b, then m7.8.13 |
-| `query-utxo-txin` | LSQ | 0 | m7.1.4b | m7.1.4b, then m7.8.13 |
+| `query-utxo-address` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-utxo-txin` | LSQ | 0 | m7.8.13 | m7.8.13 |
 | `query-stake-pools` | LSQ | 0 | m7.8.13 | m7.8.13 |
 | `query-pool-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-stake-distribution` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-stake-distribution` | LSQ | 0 | pass | m7.8.13 |
 | `query-spo-stake-distribution-all` | LSQ ×3 | 0 | m7.8.13 | m7.8.13 |
-| `query-stake-address-info` | LSQ | 0 | m7.8.6c, m7.8.13 | m7.8.13 |
+| `query-stake-address-info` | LSQ | 0 | m7.8.13 | m7.8.13 |
 | `query-ledger-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
 | `query-protocol-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
 | `query-stake-snapshot-all` | LSQ | 0 | m7.8.13 | m7.8.13 |
 | `query-gov-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
 | `query-constitution` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-drep-state-all` | LSQ, LSQ | 0 | m7.8.6c | m7.8.6c |
-| `query-drep-stake-distribution-all` | LSQ (the same bytes as `drep-state-all`'s second) | 0 | m7.8.6c | m7.8.6c |
-| `query-committee-state` | LSQ | 0 | m7.8.6c | m7.8.6c |
+| `query-drep-state-all` | LSQ, LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-drep-stake-distribution-all` | LSQ (the same bytes as `drep-state-all`'s second) | 0 | m7.8.13 (as `drep-state-all`'s second) | m7.8.13 (as `drep-state-all`'s second) |
+| `query-committee-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
 | `query-treasury` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-proposals-all` | LSQ | 0 | m7.8.6c | m7.8.6c |
+| `query-proposals-all` | LSQ | 0 | m7.8.13 | m7.8.13 |
 | `query-ratify-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
 | `query-future-pparams` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-ledger-peer-snapshot` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-ledger-peer-snapshot` | LSQ | 0 | pass | m7.8.13 |
 | `query-slot-number` | LSQ | 0 | pass | pass |
 | `query-leadership-schedule-current` | LSQ | 0 | m7.8.13 | m7.8.13 |
 | `query-kes-period-info` | LSQ, chain-sync | 0 | m7.8.13 | m7.8.13 |
@@ -1097,14 +1097,17 @@ once. "pass" is green today; a module name is a strict xfail in `tests/conforman
 | `query-tx-mempool-info-one` | LTM | 0 | pass | — |
 | `query-tx-mempool-next-tx-one` | LTM | 0 | m7.1.13 | — |
 | `query-tx-mempool-tx-exists` | LSQ, LTM | 0 | m7.1.13 | pass |
-| `submit-double-spend` | LTS (no probe) | 1 | m7.1.13, m7.8.10 | — |
+| `submit-double-spend` | LTS (no probe) | 1 | m7.1.13, m7.4.21 | — |
 | `submit-short-signature` | none: refused by cardano-cli | 1 | — | — |
 
-Owners: m7.1.4b (the `TxIn` and `Addr` decoders), m7.1.13 (the `GenTx`/`GenTxId` payloads), m7.8.6c (the
-`GetDRepState`, `GetDRepStakeDistr`, `GetCommitteeMembersState` and `GetProposals` arguments, VNODE-675),
-m7.8.10 (the Conway `ApplyTxError` of `MsgRejectTx`, with m7.4.21), and m7.8.13 (the Conway era results). The
-probe's `GetGenesisConfig` result is m7.8.13's, so every query's first connection waits for it; `query tip`'s own
-connection (`GetChainPoint`, `GetChainBlockNo`, the HFC queries) already gets Haskell's bytes from the server.
+Owners: m7.1.13 (the `GenTx`/`GenTxId` payloads), m7.4.21 (the Conway `ApplyTxError` of `MsgRejectTx`), and
+m7.8.13 (the Conway era results and the server's answers to them). The argument decoders are merged: the `TxIn`
+and `Addr` elements of `GetUTxOByTxIn` and `GetUTxOByAddress` since m7.1.4b, and the `GetDRepState`,
+`GetDRepStakeDistr`, `GetCommitteeMembersState` and `GetProposals` arguments since m7.8.6c (VNODE-675); those
+queries now fail on m7.8.13's result codec (`NotImplementedError`) and the server's `UnsupportedQuery`. The
+probe's `GetGenesisConfig` answer is m7.8.13's, so the probe's server session (`query-tip/0`, test 9) waits for
+it; `query tip`'s own connection (`GetChainPoint`, `GetChainBlockNo`, the HFC queries) already gets Haskell's
+bytes from the server.
 
 Two more checks fail today on the running listener and are held off:
 
