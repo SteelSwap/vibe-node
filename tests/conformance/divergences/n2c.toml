@@ -28,17 +28,10 @@ owner_branch = "m7.8.10-local-txsubmission"
 raises = ["CodecError"]
 note = "vibe's MsgSubmitTx codec expects a flat [0, era, bytes] and rejects Haskell's [0, [era_index, #6.24(tx)]] (LocalTxSubmission/Codec.hs:112-115, AcrossEras.hs:128-138, Shelley/Ledger/Mempool.hs:280-290); once the frame decodes, a GenTx that does not decode (1.13 gentx-codecs) must still be a codec error, never MsgRejectTx"
 
-# --- m7.0.4 golden corpus (VNODE-447): LocalStateQuery results (m7.8.13), ApplyTxErr (m7.8.10), LedgerConfig (m7.8.12), SlotNo (m7.8.11) and their Dijkstra cases (upgrade track).
+# --- m7.0.4 golden corpus (VNODE-447): LocalStateQuery results (m7.8.13), ApplyTxErr (m7.8.10), LedgerConfig (m7.8.12) and their Dijkstra cases (upgrade track); the SlotNo entries were deleted by m7.8.11a.
 # Each entry is one vendored golden file (case id in brackets); see
 # docs/development/test-matrix.md for the per-kind table. The owner deletes the
 # entries its PR turns into XPASS.
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[byron/QueryVersion3/ByronNodeToClientVersion1/SlotNo]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/ApplyTxErr_Allegra]"
@@ -650,62 +643,6 @@ raises = ["NotImplementedError"]
 note = "cardano/n2c/Result shelley StakeDistribution2: the m7.8.12a encodeEitherMismatch envelope passes the [result] to the era result hook, which raises NotImplementedError until m7.8.13 ports encodeShelleyResult"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Allegra]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Alonzo]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Babbage]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Byron]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Conway]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Dijkstra]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Mary]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/SlotNo_Shelley]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/ApplyTxErr]"
 finding = "LTX-13"
 owner_branch = "m7.8.10-local-txsubmission"
@@ -788,13 +725,6 @@ finding = "N2C-06"
 owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
 note = "shelley/n2c/Result shelley StakeDistribution2: no vibe query-result codec (encodeEitherMismatch envelope and the Shelley results)"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/SlotNo]"
-finding = "N2C-11"
-owner_branch = "m7.8.11-local-txmonitor"
-raises = ["MissingCodecError"]
-note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
 
 # --- m7.8.6b (VNODE-669): the Shelley BlockQuery arguments whose element
 # decoders are m7.1.4's. decode_tx_in, from_cbor_both_addr and serialise_addr are

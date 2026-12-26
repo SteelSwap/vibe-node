@@ -50,6 +50,7 @@ from vibe.cardano.consensus.ledger.supports_mempool import (
     TrivialTxMeasurePhase2,
     TxMeasure,
 )
+from vibe.cardano.consensus.miniprotocol.local_tx_monitor import server as ltm_server
 from vibe.cardano.consensus.shelley import mempool as cm
 from vibe.cardano.consensus.shelley.mempool import (
     AlonzoMeasure,
@@ -418,40 +419,16 @@ LTM = ltm_codec.cardano_codec_local_tx_monitor(
 GET_SIZES = ltm.StBusy(ltm.StBusyKind.GetSizes)
 GET_MEASURES = ltm.StBusy(ltm.StBusyKind.GetMeasures)
 
-#: The ``MeasureName`` patterns of Server.hs:142-152.
+#: The ``MeasureName`` patterns of Server.hs:145-155, as the library names them (m7.8.11a).
 MEASURE_NAMES = {
-    "TransactionBytes": "transaction_bytes",
-    "ExUnitsSteps": "ex_units_steps",
-    "ExUnitsMemory": "ex_units_memory",
-    "ReferenceScriptsBytes": "reference_scripts_bytes",
+    "TransactionBytes": ltm_server.TRANSACTION_BYTES,
+    "ExUnitsSteps": ltm_server.EX_UNITS_STEPS,
+    "ExUnitsMemory": ltm_server.EX_UNITS_MEMORY,
+    "ReferenceScriptsBytes": ltm_server.REFERENCE_SCRIPTS_BYTES,
 }
 
-
-def _mk_measures_map(size: TxMeasure, capacity: TxMeasure) -> dict:  # type: ignore[type-arg]
-    """``mkMeasuresMap`` (Server.hs:105-140): each metric of the mempool's size and of its capacity.
-
-    The byte metrics are ``fromIntegral . unByteSize32``, the ExUnits ones
-    ``fromIntegral`` of the ``Natural``s (Server.hs:139-140).
-    """
-    sc = ltm.SizeAndCapacity
-    return {
-        MEASURE_NAMES["TransactionBytes"]: sc(
-            size.tx_measure_metric_tx_size_bytes().un_byte_size32,
-            capacity.tx_measure_metric_tx_size_bytes().un_byte_size32,
-        ),
-        MEASURE_NAMES["ExUnitsMemory"]: sc(
-            size.tx_measure_metric_ex_units_memory(),
-            capacity.tx_measure_metric_ex_units_memory(),
-        ),
-        MEASURE_NAMES["ExUnitsSteps"]: sc(
-            size.tx_measure_metric_ex_units_steps(),
-            capacity.tx_measure_metric_ex_units_steps(),
-        ),
-        MEASURE_NAMES["ReferenceScriptsBytes"]: sc(
-            size.tx_measure_metric_ref_scripts_size_bytes().un_byte_size32,
-            capacity.tx_measure_metric_ref_scripts_size_bytes().un_byte_size32,
-        ),
-    }
+#: ``mkMeasuresMap`` (Server.hs:108-143), the library's.
+_mk_measures_map = ltm_server.mk_measures_map
 
 
 def _expected_measures(capacity: TxMeasure) -> ltm.MsgReplyGetMeasures:  # type: ignore[type-arg]
