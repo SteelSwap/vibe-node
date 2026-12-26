@@ -30,9 +30,14 @@ block) where m7.8.7c can give them, and fail closed where it cannot:
 * **The ledger interface is interim.** Haskell's ``getCurrentLedgerState``
   reads the LedgerDB tip (``chainDBLedgerInterface``, Mempool/Impl/Common.hs:248-263,
   passed by ``initNodeKernel``, NodeKernel.hs:499-506) and the sync watcher follows its tip point
-  (Init.hs:64-84). The ChainDB's ledger interface is M7.8.9's too; the
-  node's LedgerDB is still the legacy one, whose tip is not the Haskell
-  LedgerDB tip. :class:`InterimNodeLedger` is a ``TVar`` that stays at
+  (Init.hs:64-84). That interface is
+  :func:`vibe.cardano.mempool.internal_state.chain_db_ledger_interface`
+  (m7.8.7e), over the M7 ChainDB; the node's ChainDB and LedgerDB are still
+  the legacy ones, whose tip is not the Haskell LedgerDB tip, so the node
+  switches to it at the C2 cutover (M7.6.9), with the Cardano instances of
+  M7.8.9 (8.9d) in place of the fail-closed ones; the cutover manifest
+  (``tests/storage/chain_db/c2_cutover_manifest.toml``) lists the interim
+  symbols here. :class:`InterimNodeLedger` is a ``TVar`` that stays at
   ``Origin`` in the node (nothing writes it), so the mempool's slot is
   ``minimumPossibleSlotNo`` (0), not the slot after the tip
   (``docs/specs/gaps/mempool.md``, "the node's mempool does not follow the
