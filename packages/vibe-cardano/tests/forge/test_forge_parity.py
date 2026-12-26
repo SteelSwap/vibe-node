@@ -30,15 +30,18 @@ Haskell references:
 from __future__ import annotations
 
 import hashlib
+from typing import Any
 
 import cbor2
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from vibe.cardano.consensus.protocol.hotkey import HotKey, mk_hot_key_at_evolution
 from vibe.cardano.consensus.protocol.praos import PraosIsLeader
 from vibe.cardano.crypto.kes import (
     kes_derive_vk,
     kes_keygen,
+    kes_update,
     kes_verify,
 )
 from vibe.cardano.crypto.vrf import VRF_OUTPUT_SIZE, VRF_PROOF_SIZE, CertifiedVRF
@@ -56,6 +59,18 @@ from vibe.cardano.protocol.praos.header import OCert
 # ---------------------------------------------------------------------------
 # Shared fixtures
 # ---------------------------------------------------------------------------
+
+
+def hot_key_at(ocert: OCert, kes_sk: Any, evolution: int) -> HotKey:
+    """A ``HotKey`` at ``evolution`` (``mkHotKeyAtEvolution``, ouroboros-consensus-protocol
+    Ouroboros/Consensus/Protocol/Ledger/HotKey.hs:229-243): the key is evolved with
+    ``updateKES`` first, as that function expects.
+    """
+    for t in range(evolution):
+        evolved = kes_update(kes_sk, t)
+        assert evolved is not None
+        kes_sk = evolved
+    return mk_hot_key_at_evolution(evolution, ocert, kes_sk, ocert.kes_period, 62)
 
 
 def _is_leader() -> PraosIsLeader:
@@ -101,9 +116,7 @@ def _forge_helper(
         is_leader=_is_leader(),
         block_context=block_context,
         mempool_txs=mempool_txs or [],
-        kes_sk=kes_sk,
-        kes_period=kes_period,
-        ocert=ocert,
+        hot_key=hot_key_at(ocert, kes_sk, kes_period),
         pool_vk=b"\xbb" * 32,
         vrf_vk=b"\xcc" * 32,
         kes_depth=kes_depth,
@@ -305,9 +318,7 @@ class TestKesIntegration:
             is_leader=_is_leader(),
             block_context=BlockContext(0, ORIGIN),
             mempool_txs=[],
-            kes_sk=kes_sk,
-            kes_period=0,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 0),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=depth,
@@ -334,9 +345,7 @@ class TestKesIntegration:
             is_leader=_is_leader(),
             block_context=BlockContext(0, ORIGIN),
             mempool_txs=[],
-            kes_sk=kes_sk,
-            kes_period=1,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 1),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=depth,
@@ -364,9 +373,7 @@ class TestKesIntegration:
             is_leader=_is_leader(),
             block_context=BlockContext(0, ORIGIN),
             mempool_txs=[],
-            kes_sk=kes_sk,
-            kes_period=last_period,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, last_period),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=depth,
@@ -603,9 +610,7 @@ class TestDeterminism:
             is_leader=_is_leader(),
             block_context=BlockContext(11, Point(0, prev_hash)),
             mempool_txs=txs,
-            kes_sk=kes_sk,
-            kes_period=0,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 0),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=depth,
@@ -615,9 +620,7 @@ class TestDeterminism:
             is_leader=_is_leader(),
             block_context=BlockContext(11, Point(0, prev_hash)),
             mempool_txs=txs,
-            kes_sk=kes_sk,
-            kes_period=0,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 0),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=depth,

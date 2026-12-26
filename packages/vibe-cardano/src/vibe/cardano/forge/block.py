@@ -34,12 +34,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, block_tag_of_era
+from vibe.cardano.consensus.protocol.hotkey import HotKey, get_ocert, sign
 from vibe.cardano.consensus.protocol.praos import PraosIsLeader
-from vibe.cardano.crypto.kes import (
-    CARDANO_KES_DEPTH,
-    KesSecretKey,
-    kes_sign,
-)
+from vibe.cardano.crypto.kes import CARDANO_KES_DEPTH
 from vibe.cardano.forge.api import BlockContext
 from vibe.cardano.network.block import Point
 from vibe.cardano.protocol.praos.header import OCert
@@ -264,9 +261,7 @@ def forge_block(
     is_leader: PraosIsLeader,
     block_context: BlockContext,
     mempool_txs: list[bytes],
-    kes_sk: KesSecretKey,
-    kes_period: int,
-    ocert: OCert,
+    hot_key: HotKey,
     pool_vk: bytes,
     vrf_vk: bytes,
     *,
@@ -310,9 +305,11 @@ def forge_block(
             ``mk_current_block_context``: the block's number, and the point of
             its predecessor (``ORIGIN`` for the first block of the chain).
         mempool_txs: List of CBOR-encoded transactions from the mempool.
-        kes_sk: KES secret key for signing.
-        kes_period: Current KES period (relative to OCert start).
-        ocert: Operational certificate (cold-to-hot key delegation).
+        hot_key: The KES ``HotKey``, already evolved to the slot's KES period by
+            ``updateForgeState``: the header's opcert is ``HotKey.getOCert`` and
+            its KES signature ``HotKey.sign`` of the header body, as in
+            ``forgePraosFields`` (ouroboros-consensus-protocol
+            Ouroboros/Consensus/Protocol/Praos.hs:172-205 at 88ae3dbc).
         pool_vk: Pool's cold verification key (32 bytes).
         vrf_vk: Pool's VRF verification key (32 bytes).
         max_body_size: Maximum block body size in bytes.
@@ -323,7 +320,9 @@ def forge_block(
         A ``ForgedBlock`` containing the complete CBOR-encoded block.
 
     Raises:
-        ValueError: If KES period is out of range.
+        RuntimeError: ``HotKey.getOCert`` or ``HotKey.sign`` on a poisoned key
+            (``"trying to read OpCert for poisoned key"``); the forge never
+            reaches here then, since ``updateForgeState`` failed first.
     """
     # fbCurrentBlockNo = bcBlockNo (Forge.hs:124): the context decides the
     # number, so a sibling of a tip in this slot gets the tip's own number.
@@ -334,6 +333,8 @@ def forge_block(
     # Block.hs:274-277).
     prev = block_context.bc_prev_point
     prev_header_hash = prev.hash if isinstance(prev, Point) else None
+    # forgePraosFields reads the opcert first (Praos.hs:182: ocert <- HotKey.getOCert hotKey).
+    ocert = get_ocert(hot_key)
 
     # Step 1: Build block body (4 separate CBOR-encoded parts)
     body_cbor, num_txs, bodies_bytes, wits_bytes, auxdata_bytes, isvalid_bytes = _build_block_body(
@@ -373,8 +374,10 @@ def forge_block(
     # Step 4: CBOR-encode the header body (this is the KES-signed message)
     header_body_cbor = legacy_cbor.dumps(header_body)
 
-    # Step 5: KES-sign the header body
-    kes_signature = kes_sign(kes_sk, kes_period, header_body_cbor)
+    # Step 5: KES-sign the header body through the HotKey, at its current
+    # evolution (forgePraosFields: signature <- HotKey.sign hotKey toSign,
+    # Praos.hs:190-205; HotKey.sign_ is signedKES () evolution, HotKey.hs:336-343).
+    kes_signature = sign(hot_key, header_body_cbor)
 
     # Step 6: Assemble header = [header_body, kes_signature]
     header_array = [header_body, kes_signature]

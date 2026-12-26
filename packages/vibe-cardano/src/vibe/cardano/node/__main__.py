@@ -413,6 +413,8 @@ def runtime_config(
     security_param = sg.sg_security_param
     active_slot_coeff = float(sg.sg_active_slots_coeff.unbound_rational())
     slots_per_kes_period = sg.sg_slots_per_kes_period
+    # praosMaxKESEvo = SL.sgMaxKESEvolutions genesisShelley (Cardano/Node.hs:633).
+    max_kes_evolutions = sg.sg_max_kes_evolutions
 
     pool_keys: PoolKeys | None = None
     credentials = files.shelley_leader_credentials
@@ -461,6 +463,7 @@ def runtime_config(
         shelley_genesis_hash=files.shelley_hash,
         protocol_params=files.shelley_json.get("protocolParams"),
         slots_per_kes_period=slots_per_kes_period,
+        max_kes_evolutions=max_kes_evolutions,
         initial_pool_stakes=initial_pool_stakes(files.shelley_json),
         cardano_protocol_params=params,
         mithril_snapshot_path=Path(mithril) if mithril else None,

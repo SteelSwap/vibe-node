@@ -22,6 +22,8 @@ import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+
 from vibe.cardano.consensus.slot_arithmetic import SlotConfig, wall_clock_to_slot
 from vibe.cardano.node.config import NodeConfig
 from vibe.cardano.node.forge_loop import forge_loop
@@ -138,9 +140,21 @@ def test_the_last_slot_inside_the_forecast_range_is_forged() -> None:
     assert _forged_with_lag(4)
 
 
-def test_a_slot_past_the_forecast_bound_is_not_forged() -> None:
-    """Tip 5 slots back: maxFor = slot, and ``for < maxFor`` fails (TraceNoLedgerView)."""
-    assert _forged_with_lag(5) == []
+def test_a_slot_past_the_forecast_bound_is_not_forged(caplog: pytest.LogCaptureFixture) -> None:
+    """Tip 5 slots back: maxFor = slot, and ``for < maxFor`` fails: ``TraceNoLedgerView``
+    at Error, ``Could not obtain ledger view for slot N`` (getLedgerView,
+    NodeKernel/Forge.hs:327-356; forHuman and severityFor, tracing/Ouroboros/
+    Consensus/Tracing/Consensus.hs:1594-1595, 1745).
+    """
+    with caplog.at_level("ERROR", logger="vibe.cardano.node.forge_loop"):
+        assert _forged_with_lag(5) == []
+    no_view = [r for r in caplog.records if getattr(r, "event", None) == "NoLedgerView"]
+    assert no_view
+    for r in no_view:
+        assert r.levelname == "ERROR"
+        assert r.getMessage() == (
+            f'With label "Cardano", Could not obtain ledger view for slot {r.slot}'  # type: ignore[attr-defined]
+        )
 
 
 # FORGE-6 gate 1 is kept for now (an interim deviation, see the gap entry):

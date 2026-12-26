@@ -128,6 +128,12 @@ class NodeConfig:
             (Run.hs:366-370), with the valencies, trustable flags, ledger-peer
             setting and snapshot path the peer-selection and diffusion
             modules read; ``None`` only in tests that build a config by hand.
+        slots_per_kes_period: the Shelley genesis ``slotsPerKESPeriod``
+            (``praosSlotsPerKESPeriod``).
+        max_kes_evolutions: the Shelley genesis ``maxKESEvolutions``
+            (``praosMaxKESEvo = SL.sgMaxKESEvolutions genesisShelley``,
+            ouroboros-consensus-cardano Cardano/Node.hs:633): the HotKey's
+            ``kesEndPeriod`` is the opcert's start period plus this.
         trace_config: the tracing settings the metrics use
             (:class:`vibe.cardano.node.trace_config.TraceConfig`); ``None``
             means none (no metrics endpoint).
@@ -148,6 +154,7 @@ class NodeConfig:
     shelley_genesis_hash: bytes = b""
     protocol_params: dict[str, Any] | None = None
     slots_per_kes_period: int = 129600
+    max_kes_evolutions: int = 62
     initial_pool_stakes: dict[bytes, int] = field(default_factory=dict)
     mithril_snapshot_path: Path | None = None
     cardano_protocol_params: Any = None

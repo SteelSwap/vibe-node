@@ -48,6 +48,7 @@ import pytest
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW
 from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
+from vibe.cardano.consensus.protocol.hotkey import HotKey, mk_hot_key_at_evolution
 from vibe.cardano.consensus.protocol.praos import PraosIsLeader
 from vibe.cardano.consensus.shelley.block import (
     header_block_no,
@@ -55,7 +56,7 @@ from vibe.cardano.consensus.shelley.block import (
     mk_shelley_header,
 )
 from vibe.cardano.consensus.slot_arithmetic import SlotConfig, wall_clock_to_slot
-from vibe.cardano.crypto.kes import CARDANO_KES_DEPTH, kes_derive_vk, kes_keygen
+from vibe.cardano.crypto.kes import CARDANO_KES_DEPTH, kes_derive_vk, kes_keygen, kes_update
 from vibe.cardano.crypto.vrf import VRF_OUTPUT_SIZE, VRF_PROOF_SIZE, CertifiedVRF
 from vibe.cardano.forge.api import BlockContext, TraceBlockFromFuture, TraceSlotIsImmutable
 from vibe.cardano.forge.block import forge_block
@@ -101,6 +102,18 @@ def _fixture_blocks() -> list[bytes]:
     return out
 
 
+def hot_key_at(ocert: OCert, kes_sk: Any, evolution: int) -> HotKey:
+    """A ``HotKey`` at ``evolution`` (``mkHotKeyAtEvolution``, ouroboros-consensus-protocol
+    Ouroboros/Consensus/Protocol/Ledger/HotKey.hs:229-243): the key is evolved with
+    ``updateKES`` first, as that function expects.
+    """
+    for t in range(evolution):
+        evolved = kes_update(kes_sk, t)
+        assert evolved is not None
+        kes_sk = evolved
+    return mk_hot_key_at_evolution(evolution, ocert, kes_sk, ocert.kes_period, 62)
+
+
 def _is_leader() -> PraosIsLeader:
     return PraosIsLeader(
         CertifiedVRF(output=b"\x22" * VRF_OUTPUT_SIZE, proof=b"\x11" * VRF_PROOF_SIZE)
@@ -114,9 +127,7 @@ def _forge(slot: int, ctx: BlockContext, kes_sk: Any) -> Any:
         is_leader=_is_leader(),
         block_context=ctx,
         mempool_txs=[],
-        kes_sk=kes_sk,
-        kes_period=0,
-        ocert=ocert,
+        hot_key=hot_key_at(ocert, kes_sk, 0),
         pool_vk=b"\xbb" * 32,
         vrf_vk=b"\xcc" * 32,
     )
@@ -404,7 +415,7 @@ def test_loop_sibling_forecasts_from_the_tips_parent(
     """
     with caplog.at_level("DEBUG", logger="vibe.cardano.node.forge_loop"):
         added = _run_loop(0, parent_gap=SWINDOW + 1)
-    contexts = [r for r in caplog.records if getattr(r, "event", None) == "forge.block_context"]
+    contexts = [r for r in caplog.records if getattr(r, "event", None) == "BlockContext"]
     assert contexts, "the loop never reached getBlockContext"
     assert added == []
 
@@ -576,22 +587,3 @@ def test_adapter_byron_tip_in_the_forge_slot_is_not_supported() -> None:
     with pytest.raises(ByronBlockNotSupported):
         get_block_context(db, 50)
     assert get_block_context(db, 51) == BlockContext(10, Point(50, H[1]))
-
-
-def test_exit_events_are_logged_with_haskells_text(caplog: pytest.LogCaptureFixture) -> None:
-    """``forHuman`` of the two exits, at ``Error`` (tracing/Ouroboros/Consensus/
-    Tracing/Consensus.hs:1562-1575, 1740-1741).
-    """
-    from vibe.cardano.node.forge_loop import _trace_no_block_context
-
-    with caplog.at_level("ERROR", logger="vibe.cardano.node.forge_loop"):
-        _trace_no_block_context(TraceSlotIsImmutable(50, Point(50, H[1]), 9))
-        _trace_no_block_context(TraceBlockFromFuture(49, 50))
-    msgs = [r.getMessage() for r in caplog.records]
-    assert msgs[0].startswith("Couldn't forge block because current slot is immutable: ")
-    assert msgs[0].endswith("immutable tip block no: 9, current slot: 50")
-    assert msgs[1] == (
-        "Couldn't forge block because current tip is in the future: "
-        "current tip slot: 50, current slot: 49"
-    )
-    assert all(r.levelname == "ERROR" for r in caplog.records)

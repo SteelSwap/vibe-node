@@ -310,15 +310,29 @@ def check_should_forge(
     cfg: Any,
     slot: int,
     ticked_chain_dep_state: Any,
+    *,
+    protocol: Any,
 ) -> ShouldForgeOutcome:
     """``checkShouldForge``: update the forge state, check leadership, check we can forge.
 
     The leadership check is the consensus protocol's ``checkIsLeader``
-    (m7.3.0a ``consensus.protocol``), never the ``BlockForging`` record's.
+    (m7.3.0a ``consensus.protocol``), never the ``BlockForging`` record's:
+    ``protocol`` is the ``ConsensusProtocol`` instance as an object, and
+    ``cfg.protocol`` is ``configConsensus cfg``.
 
-    Haskell: Forging.hs:163-209. Implemented by m7.8.15.
+    Haskell: Forging.hs:163-209. Implemented by m7.8.15a in
+    :mod:`vibe.cardano.forge.forging`, imported here lazily (contract-layering rule).
     """
-    raise NotImplementedError("check_should_forge lands in m7.8.15-forge")
+    from vibe.cardano.forge.forging import check_should_forge as impl
+
+    return impl(
+        block_forging,
+        forge_state_info_tracer,
+        cfg,
+        slot,
+        ticked_chain_dep_state,
+        protocol=protocol,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -347,8 +361,8 @@ class TraceSlotIsImmutable:
     """Leadership check failed: the ImmutableDB tip is at or after the current slot.
 
     Haskell: ``TraceForgeEvent`` constructor ``TraceSlotIsImmutable SlotNo (Point blk) BlockNo``
-    (Tracers.hs:296-313). The other ``TraceForgeEvent`` constructors are
-    m7.8.15's.
+    (Tracers.hs:296-313). The other ``TraceForgeEvent`` constructors, and the
+    texts of all of them, are in :mod:`vibe.cardano.forge.trace` (m7.8.15a).
     """
 
     current_slot: int

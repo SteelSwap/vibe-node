@@ -19,11 +19,13 @@ Spec references:
 from __future__ import annotations
 
 import hashlib
+from typing import Any
 
 import cbor2
 
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW
+from vibe.cardano.consensus.protocol.hotkey import HotKey, mk_hot_key_at_evolution
 from vibe.cardano.consensus.protocol.praos import PraosIsLeader
 from vibe.cardano.consensus.shelley.block import (
     ShelleyHeader,
@@ -34,6 +36,7 @@ from vibe.cardano.consensus.shelley.block import (
 from vibe.cardano.crypto.kes import (
     kes_derive_vk,
     kes_keygen,
+    kes_update,
     kes_verify,
 )
 from vibe.cardano.crypto.vrf import VRF_OUTPUT_SIZE, VRF_PROOF_SIZE, CertifiedVRF
@@ -67,6 +70,18 @@ def _ctx(block_no: int, prev_hash: bytes | None, prev_slot: int = 0) -> BlockCon
     """``BlockContext block_no prev``: ``GenesisPoint`` when ``prev_hash`` is ``None``."""
     prev = ORIGIN if prev_hash is None else Point(slot=prev_slot, hash=prev_hash)
     return BlockContext(bc_block_no=block_no, bc_prev_point=prev)
+
+
+def hot_key_at(ocert: OCert, kes_sk: Any, evolution: int) -> HotKey:
+    """A ``HotKey`` at ``evolution`` (``mkHotKeyAtEvolution``, ouroboros-consensus-protocol
+    Ouroboros/Consensus/Protocol/Ledger/HotKey.hs:229-243): the key is evolved with
+    ``updateKES`` first, as that function expects.
+    """
+    for t in range(evolution):
+        evolved = kes_update(kes_sk, t)
+        assert evolved is not None
+        kes_sk = evolved
+    return mk_hot_key_at_evolution(evolution, ocert, kes_sk, ocert.kes_period, 62)
 
 
 def _make_ocert() -> OCert:
@@ -274,9 +289,7 @@ class TestForgeBlock:
             is_leader=_is_leader(),
             block_context=_ctx(42, prev_hash),
             mempool_txs=[],
-            kes_sk=kes_sk,
-            kes_period=0,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 0),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=2,
@@ -306,9 +319,7 @@ class TestForgeBlock:
             is_leader=_is_leader(),
             block_context=_ctx(100, b"\x0a" * 32, prev_slot=90),
             mempool_txs=[],
-            kes_sk=kes_sk,
-            kes_period=0,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 0),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=2,
@@ -330,9 +341,7 @@ class TestForgeBlock:
             is_leader=_is_leader(),
             block_context=_ctx(0, None),
             mempool_txs=[],
-            kes_sk=kes_sk,
-            kes_period=0,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 0),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=2,
@@ -355,9 +364,7 @@ class TestForgeBlock:
             is_leader=_is_leader(),
             block_context=_ctx(11, b"\xdd" * 32),
             mempool_txs=[],
-            kes_sk=kes_sk,
-            kes_period=0,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 0),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=depth,
@@ -391,9 +398,7 @@ class TestForgeBlock:
             is_leader=_is_leader(),
             block_context=_ctx(11, b"\xdd" * 32),
             mempool_txs=[],
-            kes_sk=kes_sk,
-            kes_period=0,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 0),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=depth,
@@ -421,9 +426,7 @@ class TestForgeBlock:
             is_leader=_is_leader(),
             block_context=_ctx(0, None),
             mempool_txs=[],
-            kes_sk=kes_sk,
-            kes_period=0,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 0),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=2,
@@ -448,9 +451,7 @@ class TestForgeBlock:
             is_leader=_is_leader(),
             block_context=_ctx(6, b"\xee" * 32),
             mempool_txs=txs,
-            kes_sk=kes_sk,
-            kes_period=0,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 0),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=2,
@@ -485,9 +486,7 @@ class TestForgeBlock:
             is_leader=_is_leader(),
             block_context=_ctx(11, b"\xff" * 32),
             mempool_txs=txs,
-            kes_sk=kes_sk,
-            kes_period=0,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 0),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=2,
@@ -514,9 +513,7 @@ class TestForgeBlock:
             is_leader=_is_leader(),
             block_context=_ctx(0, None),
             mempool_txs=[_make_sample_tx(50)],
-            kes_sk=kes_sk,
-            kes_period=0,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 0),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=2,
@@ -550,9 +547,7 @@ class TestForgeBlock:
             is_leader=_is_leader(),
             block_context=_ctx(0, None),
             mempool_txs=[],
-            kes_sk=kes_sk,
-            kes_period=0,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 0),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=2,
@@ -578,9 +573,7 @@ class TestForgeBlock:
             is_leader=_is_leader(),
             block_context=_ctx(2, prev_hash),
             mempool_txs=[],
-            kes_sk=kes_sk,
-            kes_period=0,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 0),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=2,
@@ -661,9 +654,7 @@ def test_forged_header_carries_haskells_block_no_and_prev_hash(
             is_leader=_is_leader(),
             block_context=ctx,
             mempool_txs=[],
-            kes_sk=kes_sk,
-            kes_period=0,
-            ocert=ocert,
+            hot_key=hot_key_at(ocert, kes_sk, 0),
             pool_vk=b"\xbb" * 32,
             vrf_vk=b"\xcc" * 32,
             kes_depth=depth,
@@ -706,9 +697,7 @@ def test_forged_header_on_genesis_has_genesis_prev_hash() -> None:
         is_leader=_is_leader(),
         block_context=_ctx(0, None),
         mempool_txs=[],
-        kes_sk=kes_sk,
-        kes_period=0,
-        ocert=ocert,
+        hot_key=hot_key_at(ocert, kes_sk, 0),
         pool_vk=b"\xbb" * 32,
         vrf_vk=b"\xcc" * 32,
         kes_depth=depth,
