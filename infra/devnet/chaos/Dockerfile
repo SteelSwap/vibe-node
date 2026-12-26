@@ -30,8 +30,8 @@
 # Both add /usr/local/bin/lazyfs, libpcache, fuse3 and the two scripts
 # lazyfs-run (the entrypoint: mount, then exec the node) and lazyfs-ctl (a
 # command to LazyFS's fault FIFO). Running either needs /dev/fuse, CAP_SYS_ADMIN
-# and, on a host with AppArmor, an unconfined profile (docker-default denies
-# mount(2)); the compose override sets all three.
+# and the vibe-devnet-lazyfs AppArmor profile (docker-default denies mount(2));
+# the compose override sets all three.
 
 ARG BASE=debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 ARG HASKELL_IMAGE=vibe-node/haskell-oracle:11.2.4
