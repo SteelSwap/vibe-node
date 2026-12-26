@@ -1,0 +1,71 @@
+{
+  "coverage": {
+    "ProtocolErrorAckedTooManyTxids": 31,
+    "ProtocolErrorDuplicateTxIds": 120,
+    "ProtocolErrorRequestBlocking": 16,
+    "ProtocolErrorRequestNonBlocking": 19,
+    "ProtocolErrorRequestedNothing": 126,
+    "ProtocolErrorRequestedTooManyTxids": 33,
+    "ProtocolErrorRequestedUnavailableTx": 55,
+    "done": 23,
+    "done-waited": 18,
+    "ids": 1009,
+    "ids-empty": 222,
+    "ids-waited": 73,
+    "mutation": 586,
+    "txs": 794,
+    "txs-omitted-removed": 30
+  },
+  "exporter": {
+    "command": [
+      "outbound"
+    ],
+    "compiler": "ghc 9.6.7",
+    "dockerfile": "infra/ledger-oracle/txsubmission-outbound-traces/Dockerfile",
+    "freeze": "infra/ledger-oracle/cabal.project.freeze (cardano-node 11.2.4)",
+    "image": "vibe-node/txsubmission-outbound-traces:11.2.4-m7711a",
+    "image_id": "sha256:6bff9f64784df5a317b63585a76d0b213ab3873e2db9833e33cc8820458c676d",
+    "packages": {
+      "aeson": "2.2.5.1",
+      "base": "4.18.3.0",
+      "containers": "0.6.7",
+      "contra-tracer": "0.2.1.1",
+      "io-classes": "1.8.0.1",
+      "io-sim": "1.8.0.1",
+      "ouroboros-network": "2.1.1.0"
+    }
+  },
+  "files": {
+    "cases.jsonl": "4c9ecc9f01b27c7831ad66c92ea0fa2add44eadac8476ddc568c123d1ba6a7cf"
+  },
+  "generation": {
+    "hand_cases": 43,
+    "random_count": 600,
+    "random_seed0": 77110000,
+    "rule": "all_cases() of vibe.tools.oracle.txsubmission_outbound_traces: HAND_CASES, then generate_case(seed0 + i) for i in range(random_count)"
+  },
+  "haskell": {
+    "function": "txSubmissionOutbound (Outbound.hs:85-255) over Mempool.Simple.getReader fst snd (Simple.hs:89-125), control message readTVar, under runSim",
+    "ouroboros_network_commit": "f4bf3dd066553e48695800a4df0c5b0870060400",
+    "packages": [
+      "ouroboros-network-2.1.1.0"
+    ],
+    "sources": {
+      "ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/ControlMessage.hs": "6b54968d8f42ae9b7ba9e2a9789582d895a2947362b976f197288d05fdef46fe",
+      "ouroboros-network/ouroboros-network/lib/Ouroboros/Network/TxSubmission/Mempool/Reader.hs": "91827366784cecbdc97b78099f8fd092f7d626fa83dbdef9e78595dc90f6fa89",
+      "ouroboros-network/ouroboros-network/lib/Ouroboros/Network/TxSubmission/Mempool/Simple.hs": "1607a49c2c054bacafc64559a42cac443bbc4b00bca2ec96a13d173594478ea5",
+      "ouroboros-network/ouroboros-network/lib/Ouroboros/Network/TxSubmission/Outbound.hs": "ac5951b768a05f4bdb576cf1f93c08998c321b0d1317c44867f77244ad4d6890",
+      "ouroboros-network/ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/TxSubmission2/Client.hs": "62cde9e54785f901026587062b646303f1f95cdffdcc866beeaeadfc4b6c60ba",
+      "ouroboros-network/ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/TxSubmission2/Type.hs": "f64cf37640cef9f87dfe1ca1c21a6885366a3cfb3277cbab33b85e50453a17a1"
+    },
+    "target": "cardano-node 11.2.4"
+  },
+  "json_form": {
+    "case": "{\"id\", \"name\", \"max_unacked\", \"mempool\": [[txid, size]] (indices 0..n-1), \"steps\": [step]}",
+    "outputs": "one per step until the first error or done: {\"ids\": [[txid, size]], \"waited\"} | {\"done\": true, \"waited\"} | {\"txs\": [[txid, size]]} | {\"ok\": true} | {\"error\": constructor, \"show\", \"display\"}",
+    "steps": "{\"op\": \"ids\", \"blocking\", \"ack\", \"req\", \"then\"?: [mutation]} | {\"op\": \"txs\", \"txids\"} | mutation; mutation = {\"op\": \"add\", \"txs\": [[txid, size]]} | {\"op\": \"remove\", \"txids\"} | {\"op\": \"readd\", \"txids\"} | {\"op\": \"terminate\"}",
+    "then": "applied in one STM transaction by a thread forked before the request, after threadDelay 1 (simulated); the next step runs after it"
+  },
+  "regenerate": "python -m vibe.tools.oracle.txsubmission_outbound_traces",
+  "replay": "tests/conformance/network/test_txsubmission_outbound_vectors.py"
+}

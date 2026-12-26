@@ -11,7 +11,8 @@ Haskell ref (ouroboros-network f4bf3dd0, network-mux/src/Network/Mux/):
              Codec.hs (encodeSDU / decodeSDUHeader)
              Bearer.hs, Bearer/Socket.hs (makeSocketBearer, socketAsBearer)
              Egress.hs (muxer), Ingress.hs (demuxer), Trace.hs (Error)
-             ../Mux.hs (run, muxChannel)
+             ../Mux.hs (run, muxChannel, runMiniProtocolSTM and the
+             monitor's on-demand start)
 """
 
 from vibe.core.multiplexer.bearer import (
@@ -31,6 +32,7 @@ from vibe.core.multiplexer.errors import (
     InitiatorOnly,
     MuxClosedError,
     MuxError,
+    ProtocolAlreadyRunning,
     SDUDecodeError,
     UnexpectedIngress,
     UnknownMiniProtocol,
@@ -66,6 +68,7 @@ __all__ = [
     "MuxClosedError",
     "MuxError",
     "MuxSegment",
+    "ProtocolAlreadyRunning",
     "SDUDecodeError",
     "SDU_SIZE",
     "SEGMENT_HEADER_SIZE",
