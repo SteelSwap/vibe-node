@@ -37,7 +37,8 @@ its bytes). ``txWireSize`` is the length of that re-encoding plus the tag-24
 overhead (``M``:549), so no received bytes are kept: Haskell's ``GenTx`` holds
 none (``ShelleyTx !TxId !(Tx TopTx era)``).
 
-``matchTx`` support (for M7.8.9, ``InjectTxs.hs:216-246``): a transaction of
+``matchTx`` and ``rematchValidatedTxs`` support (``InjectTxs.hs:75-247``; the
+HFC's ``consensus/hardfork/combinator/inject_txs.py`` calls it): a transaction of
 another era than the ledger's is re-serialised with its own era's ``toCBOR``
 (:func:`encode_gentx_payload`) and decoded with the ledger era's ``fromCBOR``
 (:func:`decode_gentx_in_era`), all bytes consumed; failure is
@@ -93,6 +94,7 @@ __all__ = [
     "EraTx",
     "GenTx",
     "GenTxId",
+    "crosses_byron_boundary",
     "decode_gentx",
     "decode_gentx_in_era",
     "decode_gentxid",
@@ -496,6 +498,22 @@ def decode_gentxid(d: Decoder) -> GenTxId:
 # ---------------------------------------------------------------------------
 
 
+def crosses_byron_boundary(era_index: int, other_era_index: int) -> bool:
+    """Whether exactly one of the two eras is Byron: then ``de`` of ``matchTx`` always fails.
+
+    A Byron ``ser`` is ``[tag, payload]`` (``encodeByronGenTx``, not tag 24),
+    which every Shelley-based ``fromCBOR`` refuses at its first token
+    (``decodeTag``); a Shelley-based ``ser`` is tag 24, which Byron's refuses
+    at its first token (``enforceSize "MempoolPayload" 2``; Byron/Ledger/Mempool.hs:330-347,
+    BM:63-93, M:280-290). So Byron and the Shelley-based eras never match
+    each other, whatever the Byron payload holds, and no codec (nor Byron's
+    DEFER-LOW ``txForgetValidated``) needs to run to know it. The one copy of
+    this rule: :func:`rematch_gentx` and ``rematchValidatedTxs``
+    (``consensus/hardfork/combinator/inject_txs.py``) both use it.
+    """
+    return (era_index == CardanoEra.BYRON) != (other_era_index == CardanoEra.BYRON)
+
+
 def rematch_gentx(tx: GenTx, target_era_index: int) -> GenTx | None:
     """The transaction as a ``GenTx`` of the ledger's era, or ``None`` (``MismatchEraInfo``).
 
@@ -507,24 +525,21 @@ def rematch_gentx(tx: GenTx, target_era_index: int) -> GenTx | None:
     verdict and propagates.
 
     When exactly one of the two eras is Byron the answer is ``None`` without
-    re-serialising: a Byron ``ser`` is ``[tag, payload]``
-    (``encodeByronGenTx``, not tag 24), which every Shelley-based ``fromCBOR``
-    refuses at its first token (``decodeTag``); a Shelley-based ``ser`` is
-    tag 24, which Byron's refuses at its first token (``enforceSize
-    "MempoolPayload" 2``). So Byron and the Shelley-based eras never match
-    each other, whatever the Byron payload holds, and a Byron ``GenTx``
+    re-serialising (:func:`crosses_byron_boundary`), so a Byron ``GenTx``
     vibe cannot re-encode yet (M7.4.27) does not raise
     ``ByronBlockNotSupported`` here.
 
     Haskell: ``matchTx`` (IT:216-246); callers ``HardFork/Combinator/Mempool.hs``
-    :361, :401, :496 (M7.8.9).
+    :361, :401, :496, through ``matchTx``
+    (``consensus/hardfork/combinator/inject_txs.py``), and ``rematchValidatedTxs``
+    (IT:163-181) there too.
     """
     if not 0 <= target_era_index < NS_ERA_COUNT:
         raise ValueError(f"no era at index {target_era_index}")
     if tx.era_index == target_era_index:
         return tx
-    if (tx.era_index == CardanoEra.BYRON) != (target_era_index == CardanoEra.BYRON):
-        return None  # ``de`` fails at the first token (IT:243-247), see above
+    if crosses_byron_boundary(tx.era_index, target_era_index):
+        return None  # ``de`` fails at the first token (IT:243-247)
     from vibe.cardano.binary.decoder import decode_full
 
     ser = encode_gentx_payload(tx)

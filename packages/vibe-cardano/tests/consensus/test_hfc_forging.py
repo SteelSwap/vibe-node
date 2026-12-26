@@ -319,20 +319,61 @@ def test_is_leader_and_forge_state_info_must_match_the_era(
 
 
 def test_transactions_must_be_in_the_ledger_era(forging: hff.HardForkBlockForging) -> None:
-    """``injectValidatedTxs`` (F.hs:350-366): a Byron transaction on a Conway ledger
-    does not decode there (``rematchValidatedTxs``, InjectTxs.hs:160-170), so it is
-    rejected and Haskell calls ``error`` with the "untranslatable" text, before the
-    ``IsLeader`` match is looked at. A Babbage transaction is decoded again as a
-    Conway one, which needs m7.1.13's GenTx codecs.
+    """``injectValidatedTxs`` (F.hs:350-366) over ``rematchValidatedTxs`` (InjectTxs.hs:75-213),
+    checked before the ``IsLeader`` match: Haskell calls ``error`` and forges nothing for
+
+    * a Byron transaction on a Conway ledger: it never decodes there, so it is rejected
+      ("untranslatable", F.hs:364-366), with nothing forgotten;
+    * a Babbage transaction that Conway's body decoder refuses (an empty withdrawals map,
+      Conway/TxBody.hs:205-210): rejected, the same ``error``;
+    * a Babbage transaction that decodes again as a Conway one: upgraded, ``ApplyTxs``,
+      the "translated" ``error`` (F.hs:358-360);
+    * a batch mixing a Conway and an upgraded Babbage transaction:
+      ``rematchValidatedTxs``'s own ``error`` (InjectTxs.hs:192-193).
+
+    The Babbage era's ``txForgetValidated`` is a stand-in for m7.8.9b's
+    (``ShelleyTx txid (extractValidatedTx vtx)``); the decode is the real codecs'.
     """
+    from vibe.cardano.consensus.hardfork.combinator import inject_txs as itx
+    from vibe.cardano.consensus.hardfork.combinator import mempool as hfm
+
+    from .test_hfc_match_tx import FakeEra, case_gentx
+
     cfg = _cfg(_genesis())
     byron_tx = hff.HardForkValidatedGenTx(0, b"")
-    with pytest.raises(RuntimeError) as ei:
-        forging.forge_block(_args(cfg, 6, txs=(byron_tx,), leader_era=5))
+    with hfm.with_era_ledger_supports_mempool({0: FakeEra()}):
+        with pytest.raises(RuntimeError) as ei:
+            forging.forge_block(_args(cfg, 6, txs=(byron_tx,), leader_era=5))
     assert str(ei.value) == hff.UNTRANSLATABLE_IMPOSSIBLE
-    babbage_tx = hff.HardForkValidatedGenTx(5, b"")
-    with pytest.raises(NotImplementedError, match="m7.1.13"):
-        forging.forge_block(_args(cfg, 6, txs=(babbage_tx,)))
+
+    def validated(case: str) -> hff.HardForkValidatedGenTx:
+        return hff.HardForkValidatedGenTx(5, case_gentx(case))
+
+    babbage = {5: FakeEra(tx_forget_validated=lambda v: v)}
+    stub = _Stub()
+    rec = hff.HardForkBlockForging("x", (None,) * 6 + (stub,))
+    with hfm.with_era_ledger_supports_mempool(babbage):
+        with pytest.raises(RuntimeError) as ei:
+            rec.forge_block(_args(cfg, 6, txs=(validated("Babbage+05a0"),), leader_era=5))
+        assert str(ei.value) == hff.UNTRANSLATABLE_IMPOSSIBLE
+        with pytest.raises(RuntimeError) as ei:
+            rec.forge_block(_args(cfg, 6, txs=(validated("Babbage"),)))
+        assert str(ei.value) == hff.APPLY_TXS_IMPOSSIBLE
+        conway = hff.HardForkValidatedGenTx(6, "conway")
+        with pytest.raises(RuntimeError) as ei:
+            rec.forge_block(_args(cfg, 6, txs=(conway, validated("Babbage"))))
+        assert str(ei.value) == itx.BATCH_SPANS_ERAS
+        # A rejection wins over the mix (the ``case`` on the rejections comes first).
+        with pytest.raises(RuntimeError) as ei:
+            rec.forge_block(
+                _args(cfg, 6, txs=(conway, validated("Babbage"), validated("Babbage+05a0")))
+            )
+        assert str(ei.value) == hff.UNTRANSLATABLE_IMPOSSIBLE
+    assert stub.forged == []
+    # Without m7.8.9b's Babbage instance the forget step raises, still no block and no verdict.
+    with pytest.raises(NotImplementedError, match="m7.8.9b"):
+        rec.forge_block(_args(cfg, 6, txs=(validated("Babbage"),)))
+    assert stub.forged == []
 
 
 def test_conway_transactions_reach_the_conway_record() -> None:
