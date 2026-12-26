@@ -284,8 +284,8 @@ def test_failed_unexpectedly_is_haskells_bytes(monkeypatch: pytest.MonkeyPatch) 
     """``IsValid True`` with a failing script: vibe's UTXOS builds Haskell's failure.
 
     The script verdict and its message are Haskell's (recorded), and
-    ``encode_plutus_with_context`` (module 5.10's, a stub) is replaced by the decoding of
-    Haskell's base64 reconstruction: what is checked is UTXOS's structure, the
+    ``encode_plutus_with_context`` (module 5.10's) is fed the decoding of Haskell's base64
+    reconstruction in place of the seam's placeholder context: what is checked is UTXOS's structure, the
     ``scriptFailureToFailureDescription`` base64 step and every constructor's CBOR.
     """
     import vibe.cardano.ledger.core.plutus.evaluate as contract
@@ -309,15 +309,33 @@ def test_failed_unexpectedly_is_haskells_bytes(monkeypatch: pytest.MonkeyPatch) 
     assert _envelope_bytes(f.failure) == err
 
 
-def test_failed_unexpectedly_needs_module_5_10_until_it_lands(
+def test_failed_unexpectedly_without_the_substitution_encodes_the_seams_context(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Without the substitution the reconstruction blob is ``encode_plutus_with_context``'s."""
+    """Without the substitution the reconstruction blob is ``encode_plutus_with_context``'s.
+
+    Module 5.10 (``m7.5.10-ledger-evaluate``, wave K) made the encoder real, so this no
+    longer raises: the blob is ``B64.encode (serialize' pwc)`` of the context the seam
+    collected. Here that is ``FakePlutusEvaluator``'s placeholder (empty script bytes,
+    unit arguments), not Haskell's; the collected context is module 4.9b's, which
+    ``test_failed_unexpectedly_is_haskells_bytes`` stands in for with Haskell's blob.
+    """
+    import vibe.cardano.ledger.core.plutus.evaluate as contract
+
     row = _row("r01-failing-script-flagged-valid")
     tx = _decode_tx(bytes.fromhex(row["tx"]))
-    monkeypatch.setattr(seam, "PHASE2", _failing_script_evaluator(tx, "recorded"))
-    with pytest.raises(NotImplementedError, match="m7.5.10"):
-        _run(_pre(), tx)
+    evaluator = _failing_script_evaluator(tx, "recorded")
+    monkeypatch.setattr(seam, "PHASE2", evaluator)
+    got = _run(_pre(), tx)
+    assert isinstance(got, STSFailures)
+    (f,) = got.failures
+    assert isinstance(f, UtxosFailure)
+    (pwc,) = evaluator.collect_plutus_scripts_with_context(None, None, None, tx, None)
+    blob = base64.b64encode(contract.encode_plutus_with_context(pwc))
+    assert f.failure == conway_utxos.ValidationTagMismatch(
+        True,
+        alonzo_utxos.FailedUnexpectedly((alonzo_utxos.PlutusFailure("recorded", blob),)),
+    )
 
 
 def test_a_plutus_transaction_reaches_the_seam() -> None:
