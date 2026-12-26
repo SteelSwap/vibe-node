@@ -1,0 +1,22 @@
+module = "m7.4.6"
+vnode = "VNODE-463"
+pr = [273]
+state = "merged"
+closes = ["LTX-9"]
+summary = "Conway UTXO (eras/conway/rules/utxo.py; cardano-ledger 8af7a3a9 Conway/Rules/Utxo.hs:77-348, Babbage/Rules/Utxo.hs:340-427): every ConwayUtxoPredFailure with Haskell's CBOR, and babbageUtxoValidation's checks in Haskell's order, run by the whole UTXO rule (UTXOS and updateUTxOState after them). Against the 11.2.4 applyTx gate corpus at PV 10 and 11, 19 of the 23 constructors appear in Haskell's rejections and vibe gives Haskell's verdict and bytes on every case of every kind that holds one, the collateral exactly at collateralPercentage and the PV 10/11 reference-input overlap included; the Imp UtxoSpecs that run at Conway (Shelley, Allegra, Mary, Alonzo, Babbage, Conway) and CertsSpec 'wrong network' are transcribed with Haskell's failure order; OutsideForecast is checked on Haskell's devnet HFC Summary; the four Alonzo JSON goldens pass. Not verified: OutputBootAddrAttrsTooBig and InputSetEmptyUTxO have no Haskell verdict yet (held off), and the Reg/UnReg cases stop before their passEpoch step (M7.4.13). Library only: it goes live at the C2 cutover."
+
+[[evidence]]
+label = "Conway UTXO against the 11.2.4 applyTx gate corpus, per constructor, and OutsideForecast on Haskell's devnet Summary (tests/conformance/test_conway_utxo_matches_haskell.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_conway_utxo_matches_haskell.py"
+
+[[evidence]]
+label = "Imp UtxoSpec transcriptions at PV 9-11 and CertsSpec 'wrong network' (packages/vibe-cardano/tests/ledger/eras/conway/rules/test_utxo_spec_imp.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/rules/test_utxo_spec_imp.py"
+
+[[evidence]]
+label = "Gate corpus against 11.2.4 applyTx (tests/conformance/differential/tx/test_tx_corpus.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_tx_corpus.py"
+
+[[evidence]]
+label = "Alonzo JSON goldens (alonzo-suite/json, tests/conformance/golden/golden_adapters/ledger_tx.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/golden/golden_adapters/ledger_tx.py"

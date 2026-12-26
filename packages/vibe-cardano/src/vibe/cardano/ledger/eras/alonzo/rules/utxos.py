@@ -51,7 +51,9 @@ __all__ = [
     "UpdateFailure",
     "ValidationTagMismatch",
     "enc_collect_errors",
+    "failure_description_to_json",
     "script_failure_to_failure_description",
+    "tag_mismatch_description_to_json",
     "when_2phase",
 ]
 
@@ -192,6 +194,35 @@ class FailedUnexpectedly:
 
 TagMismatchDescription = PassedUnexpectedly | FailedUnexpectedly
 """``data TagMismatchDescription`` (Utxos.hs:292-308)."""
+
+
+def _kind_object_value(name: str, pairs: dict[str, Any]) -> dict[str, Any]:
+    """``kindObjectValue name obj``: ``"kind" .= name`` and the pairs, one object
+    (cardano-ledger-core BaseTypes.hs:1057-1062).
+    """
+    return {"kind": name, **pairs}
+
+
+def failure_description_to_json(f: PlutusFailure) -> dict[str, Any]:
+    """``ToJSON FailureDescription``: the message only; the reconstruction is left out
+    ("Plutus context can be pretty big", Utxos.hs:278-286).
+    """
+    return _kind_object_value(
+        "FailureDescription", {"error": "PlutusFailure", "description": f.message}
+    )
+
+
+def tag_mismatch_description_to_json(t: TagMismatchDescription) -> dict[str, Any]:
+    """``ToJSON TagMismatchDescription`` (Utxos.hs:310-321)."""
+    if isinstance(t, PassedUnexpectedly):
+        return _kind_object_value("TagMismatchDescription", {"error": "PassedUnexpectedly"})
+    return _kind_object_value(
+        "TagMismatchDescription",
+        {
+            "error": "FailedUnexpectedly",
+            "reconstruction": [failure_description_to_json(f) for f in t.failures],
+        },
+    )
 
 
 # ---------------------------------------------------------------------------

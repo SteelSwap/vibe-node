@@ -4177,45 +4177,77 @@ m7.4.8 adds the spending, withdrawing, minting and voting parts of
 types: each index follows the `Ord` of `TxIn`, `AccountAddress`, policy id and `Voter`
 over the whole set, so a key-locked input still takes its index.
 
-### Conway UTXO (m7.4.6, partial)
+### Conway UTXO (m7.4.6)
 
 `vibe.cardano.ledger.eras.conway.rules.utxo` holds `ConwayUtxoPredFailure`
 (Conway/Rules/Utxo.hs:77-140): one class per constructor, in constructor order, each
 with its CBOR tag (`TAG`, 0-22) and Haskell's `EncCBOR` (Utxo.hs:322-348). `Sum C tag`
 is `[tag, fields…]`; a `Mismatch` is two inline fields, written `expected` first for the
 four constructors Haskell swaps (`FeeTooSmallUTxO`, `ExUnitsTooBigUTxO`,
-`WrongNetworkInTxBody`, `TooManyCollateralInputs`).
+`WrongNetworkInTxBody`, `TooManyCollateralInputs`). A `TxIn` is written by the shared
+`core.tx_in.encode_tx_in` (`EncCBOR TxIn`, TxIn.hs:124-128), which UTXOW uses too.
+
+`babbage_utxo_validation` runs the checks of `babbageUtxoValidation`
+(Babbage/Rules/Utxo.hs:340-427) in Haskell's order, each one Haskell's `Test`
+(an empty list, or the failures in order); `UTXO` (`conwayUtxoTransition`) runs it, then
+UTXOS and `updateUTxOState` (next section).
 
 ```mermaid
 flowchart TB
-    A["disjointRefInputs<br/>(PV 9-10 only)"] --> B[validity interval] --> C["OutsideForecast<br/>(held off)"] --> D[inputs not empty]
-    D --> E["feesOK: min fee<br/>(+ total collateral)"] --> F[bad inputs] --> G["value conserved<br/>(held off)"]
-    G --> H["output minimums, sizes,<br/>networks (held off)"] --> I[body network id] --> J[max tx size] --> K[ex units] --> L[collateral count]
+    A["disjointRefInputs<br/>(PV 9-10 only)"] --> B[validity interval] --> C[OutsideForecast] --> D[inputs not empty]
+    D --> E["feesOK: min fee, then<br/>validateTotalCollateral"] --> F[bad inputs] --> G[value conserved]
+    G --> H[output minimums] --> H2[output value size] --> H3[boot-address attributes]
+    H3 --> I[address networks] --> I2[withdrawal networks] --> I3[body network id]
+    I3 --> J[max tx size] --> K[ex units] --> L[collateral count]
 ```
 
-Built, each returning Haskell's `Test` (an empty list, or the failures in order): the
-`babbageUtxoValidation` checks (Babbage/Rules/Utxo.hs:340-427) that need only the types
-on main: `disjointRefInputs` with its PV gate, the validity interval, the empty input
-set, part 1 of `feesOK`, bad inputs, maximum size, execution units, collateral count,
-the body's network id, and the collateral arithmetic over coins (`collAdaBalance`,
-insufficient collateral, the declared total, no collateral inputs).
+Evidence, all against the Haskell node (cardano-node 11.2.4, cardano-ledger 8af7a3a9):
 
-Evidence: for the 75 frozen apply_tx rejections whose failure is one of these
-(`OutsideValidityIntervalUTxO` 40, `MaxTxSizeUTxO` 10, `FeeTooSmallUTxO` 25) vibe's
-validator produces the failure from the transaction's own fields, and its CBOR inside
-the N2C `ApplyTxErr` envelope equals the frozen `err_cbor` byte for byte; the 218
-accepted transactions pass them all
-(`packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxo.py`).
+- **The gate corpus** (M7.4.21, `tests/conformance/differential/tx/`, `applyTx` on the
+  devnet state at PV 10 and PV 11), read per constructor by
+  `tests/conformance/test_conway_utxo_matches_haskell.py`. Haskell's rejections carry 19
+  of the 23 constructors (PV 10: `ValueNotConservedUTxO` 313, `OutsideValidityIntervalUTxO`
+  250, `FeeTooSmallUTxO` 246, `BadInputsUTxO` 180, `InsufficientCollateral` 170,
+  `NoCollateralInputs` 140, `UtxosFailure` 111, `BabbageOutputTooSmallUTxO` 110,
+  `WrongNetwork` 85, `BabbageNonDisjointRefInputs` 70, `MaxTxSizeUTxO` 40,
+  `CollateralContainsNonADA`, `IncorrectTotalCollateralField`, `WrongNetworkInTxBody` and
+  `WrongNetworkWithdrawal` 30 each, `ExUnitsTooBigUTxO`, `ScriptsNotPaidUTxO` and
+  `TooManyCollateralInputs` 20 each, `OutputTooBigUTxO` 15). vibe's `applyTx` gives
+  Haskell's verdict and `ApplyTxErr` bytes on every case of every kind that holds one
+  (1,740 cases in 50 kinds at PV 10, 1,590 in 47 at PV 11; not `plutus_extra_redeemer`,
+  whose `CollectErrors` bytes wait on M7.8.10), including the 11 `coll_return` cases with the
+  collateral exactly at `collateralPercentage` (accepted) and `ref_overlap` (rejected at
+  PV 10, accepted at PV 11). `MaxTxSizeUTxO` and `ExUnitsTooBigUTxO` reach Haskell's
+  verdicts only through the mempool's `txMeasure`; where nothing else fails, vibe's
+  `applyTx` gives those bytes.
+- **The Imp `UtxoSpec`s that run at Conway**, transcribed in
+  `packages/vibe-cardano/tests/ledger/eras/conway/rules/test_utxo_spec_imp.py` at PV 9,
+  10 and 11 through the LEDGER rule (Imp's `submitFailingTx`), failures in Haskell's
+  order with their CBOR: Shelley "ValueNotConservedUTxO" (Shelley Imp/UtxoSpec.hs:22-48);
+  Allegra's validity-interval cases (:52-59); Mary "Mint a Token" and the burn
+  (:26-77); Alonzo "Wrong network ID", the two collateral bad-input cases (:40-66), and
+  "Too many execution units" and "Insufficient collateral" per Plutus language (:73-117,
+  through the whole UTXO rule on the phase-2 fixture's UTxO); Babbage's large inline
+  datum (:41-53); Conway "DRepNotRegistered" (:113-142) and both "Reg/UnReg collect and
+  refund" cases (:46-112, :193-261) up to their `passEpoch` step (POOLREAP's refund is
+  M7.4.13's). Conway's "Reference scripts" cases (:143-185) are M7.4.5's
+  (`test_fees.py`). CertsSpec "Withdrawing with the wrong network" (CertsSpec.hs:91-105):
+  `[WrongNetworkWithdrawal, ConwayWithdrawalsMissingAccounts]`, UTXO's failure first.
+- **`OutsideForecast`** on the epoch info of Haskell's own devnet HFC `Summary`
+  (the hfc-summary vectors, horizon slot 2000). It cannot be reached through `applyTx`
+  or `applyBlock`: `unsafeLinearExtendEpochInfo slot` (cardano-slotting
+  EpochInfo/Extend.hs) asks only for `min slot ifj`, and the ticked state's summary
+  always covers the ticked slot.
+- **The Alonzo JSON goldens** (`alonzo-suite/json`, Alonzo/Golden.hs:190-220):
+  `ValidityInterval` and `IsPhase2Valid` (`ToJSON` and `FromJSON`),
+  `FailureDescription` and `TagMismatchDescription` (`ToJSON`), each `encodePretty`
+  equal to the file.
 
-M7.4.21 filled the rest: the CBOR of the nine constructors that carry a `TxOut`
-(`BabbageTxOut`'s `EncCBOR`, `core.tx_out.enc_babbage_tx_out`), a `Value`
-(`MaryValue`, `eras.mary.value`), an `Addr` set or an `AccountAddress` set (in
-Haskell's `Ord`, Byron addresses by Byron's derived `Ord`); value conservation
-(`getConsumedMaryValue`, `conwayProducedValue`); output minimums, sizes and
-boot-address attributes; the address and withdrawal networks; `OutsideForecast`
-(`unsafeLinearExtendEpochInfo`); `validateTotalCollateral`'s script and multi-asset
-parts; and `babbage_utxo_validation` as one rule step in Haskell's order.
-The rule around it, `conwayUtxoTransition`, is built (next section).
+Not covered by a Haskell vector: `OutputBootAddrAttrsTooBig` (no corpus kind builds a
+Byron address with more than 64 bytes of attributes, and no Conway Imp test has one),
+`InputSetEmptyUTxO` (MEMPOOL's own `ConwayMempoolFailure` comes first through
+`applyTx`; a block case is held off) and `OutputTooSmallUTxO` (no Babbage or later rule
+raises it). Library only: the live node does not run this rule before checkpoint C2.
 
 ### Conway UTXOS and the UTxO state update (m7.4.9a)
 

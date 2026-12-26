@@ -29,34 +29,6 @@ owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
 note = "ApplyTxError.to_cbor is m7.4.21's and gives every frozen rejection byte for byte (test_vibe_mempool_gives_the_haskell_verdicts); from_cbor (DecCBOR of the ~95 nested failure constructors) is the LocalTxSubmission client's, the only reader"
 
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/FailureDescription.json]"
-finding = "EVID-5"
-owner_branch = "m7.4.6-conway-utxo"
-raises = ["MissingCodecError"]
-note = "itGoldenToJSON of PlutusFailure (ToJSON == golden; Alonzo/Golden.hs:215-216): no FailureDescription JSON codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/IsValid.json]"
-finding = "EVID-5"
-owner_branch = "m7.4.6-conway-utxo"
-raises = ["MissingCodecError"]
-note = "aesonGoldenSpec of [Phase2Valid, Phase2Invalid] (Alonzo/Golden.hs:211-214): no IsValid JSON codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/TagMismatchDescription.json]"
-finding = "EVID-5"
-owner_branch = "m7.4.6-conway-utxo"
-raises = ["MissingCodecError"]
-note = "itGoldenToJSON of [PassedUnexpectedly, FailedUnexpectedly ..] (Alonzo/Golden.hs:217-220): no TagMismatchDescription JSON codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/ValidityInterval.json]"
-finding = "EVID-5"
-owner_branch = "m7.4.6-conway-utxo"
-raises = ["MissingCodecError"]
-note = "aesonGoldenSpec of four ValidityInterval values (ToJSON == golden, FromJSON round-trip; Alonzo/Golden.hs:193-210): no ValidityInterval JSON codec"
-
 # m7.0.9 tx differential, library sink (VNODE-552): the ledger's MEMPOOL entry
 # point against Haskell's applyTx verdict and ApplyTxErr bytes, for the kinds
 # Haskell decodes and measures (tests/conformance/differential/tx/).

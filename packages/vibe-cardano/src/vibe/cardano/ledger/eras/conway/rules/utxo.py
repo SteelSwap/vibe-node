@@ -44,6 +44,7 @@ from vibe.cardano.core_types import TxIn
 from vibe.cardano.ledger.core.base_types import Network
 from vibe.cardano.ledger.core.coin import Coin, DeltaCoin, rational_to_coin_via_ceiling
 from vibe.cardano.ledger.core.plutus.ex_units import ExUnits, OrdExUnits, point_wise_ex_units
+from vibe.cardano.ledger.core.tx_in import encode_tx_in
 from vibe.cardano.ledger.eras.allegra.scripts import (
     ValidityInterval,
     enc_validity_interval,
@@ -113,19 +114,6 @@ __all__ = [
     "validate_wrong_network_in_tx_body",
     "validate_wrong_network_withdrawal",
 ]
-
-
-def _enc_tx_in(e: Encoder, txin: TxIn) -> None:
-    """``encCBOR (TxIn txId index) = encodeListLen 2 <> encCBOR txId <> encCBOR index``
-    (cardano-ledger-core TxIn.hs:124-128): the 32 id bytes and the ``Word16`` index.
-
-    ``TxIn`` is the pycardano fork's (#265): the id is read as its exact bytes.
-    """
-    from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
-
-    e.encode_list_len(2)
-    e.encode_bytes(tx_in_id_bytes(txin))
-    e.encode_word16(txin.index)
 
 
 def enc_tx_out(e: Encoder, out: Any) -> None:
@@ -201,7 +189,7 @@ class BadInputsUTxO:
     def enc_cbor(self, e: Encoder) -> None:
         e.encode_list_len(2)
         e.encode_word(self.TAG)
-        encode_set(e, _enc_tx_in, self.ins)
+        encode_set(e, encode_tx_in, self.ins)
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,7 +377,7 @@ class ScriptsNotPaidUTxO:
         e.encode_list_len(2)
         e.encode_word(self.TAG)
         encode_map(
-            e, _enc_tx_in, enc_tx_out, self.utxo, key=lambda t: (tx_in_id_bytes(t), t.index)
+            e, encode_tx_in, enc_tx_out, self.utxo, key=lambda t: (tx_in_id_bytes(t), t.index)
         )
 
 
@@ -518,7 +506,7 @@ class BabbageNonDisjointRefInputs:
     def enc_cbor(self, e: Encoder) -> None:
         e.encode_list_len(2)
         e.encode_word(self.TAG)
-        encode_list(e, _enc_tx_in, self.ins)
+        encode_list(e, encode_tx_in, self.ins)
 
 
 ConwayUtxoPredFailure = (
