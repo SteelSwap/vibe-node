@@ -1273,7 +1273,7 @@ gates are untouched.
 | `node/n2n_connection.py` | `startProtocols` (`PeerSelection/PeerStateActions.hs:1149-1196`), `mkInitiatorContext` (:452-470), `peerMonitoringLoop` (:662-770), `deactivatePeerConnection` (:985-1033), `closePeerConnection` (:1048-1110); the `controlMessageBundle` (`ConnectionHandler.hs:364-368`); `runMiniProtocol` and the mux `monitor` (network-mux `Network/Mux.hs:600-660`, `:1003-1060`) |
 | `network/control_message.py` | `ControlMessage`, `ControlMessageSTM`, `timeoutWithControlMessage` (`ControlMessage.hs:10-55`) |
 | `network/connection_id.py` | `ConnectionId` and its `Ord` and `Hashable` (`ConnectionId.hs:22-46`); `Hashable SockAddr` (`Socket.hs:219-222`); hashable 1.5.1.0's `Word16`, `Word32`, tuple and generic-product instances; network 3.2.9.0's `HostAddress` and derived `Ord SockAddr` |
-| `network/chainsync_slot_time.py` | `checkTime`'s `readLedgerState` (`ChainSync/Client.hs:1786-1806`) and `mkHeaderWithTime` (`HeaderValidation.hs:649-668`) |
+| `network/chainsync_slot_time.py` | `checkTime`'s `readLedgerState` (`ChainSync/Client.hs:1786-1830`) and `mkHeaderWithTime` (`HeaderValidation.hs:649-668`) |
 | `ledger/eras/block.py` `register_header_decoders` | the Shelley-based `decodeNodeToNode` of `Header` (`Shelley/Ledger/Block.hs:347-357`, `Shelley/Node/Serialisation.hs:206-212`) |
 | `node/kernel_fetch.py` `max_candidate_head_block_no` | none (vibe-only, forge gate 1; see below) |
 
@@ -1282,7 +1282,9 @@ stateDiagram-v2
     [*] --> Established: startProtocols Established (keep-alive)
     Established --> Hot: startProtocols Hot (chain-sync, block-fetch)
     Hot --> Deactivating: a hot app returns / write Terminate to hot
-    Deactivating --> Established: every hot app returned
+    Deactivating --> Warm: every hot app returned (PeerWarm)
+    Warm --> Hot: start_protocols Hot (activatePeerConnection)
+    Warm --> Closing: an established app returns / Terminate to all
     Deactivating --> Closed: spsDeactivateTimeout (300 s)
     Hot --> Closing: an established app returns / Terminate to all
     Established --> Closing: an established app returns / Terminate to all
@@ -1302,8 +1304,13 @@ stateDiagram-v2
   `peerMonitoringLoop` and the mux's `monitor`: an exception or the mux's
   end tears the connection down; a hot app's return deactivates; an
   established app's return closes; once every started app has returned, the
-  connection ends. Peer selection's side (peer status, `PeerCooling`, the
-  connection manager) is m7.7.12c's. In the 7.7.12b harness this replaces
+  connection ends. A finished deactivation leaves the connection warm, with
+  no deactivate timeout left, and a later hot start request re-activates it
+  on the same mux (`activatePeerConnection`, `PeerStateActions.hs:952-979`:
+  `Continue` to the hot variable, the hot apps forked again). Who asks for
+  that (the governor; at the cutover, `peer_manager`) is m7.7.12c's, as is
+  the rest of peer selection's side (peer status, `PeerCooling`, the
+  connection manager). In the 7.7.12b harness this replaces
   the connection thread and the per-peer supervisor; the harness keeps only
   the peer's side (its mux and servers, on a loop of its own over an
   in-memory bearer that crosses the two loops).
@@ -1327,11 +1334,19 @@ stateDiagram-v2
   for. The hash and the order were checked against 400 cases exported from
   Haskell by a new image, `vibe-node/peer-hash-traces:11.2.4-m77712d`
   (`infra/ledger-oracle/peer-hash-traces/`; IPv4, IPv6, Unix, edge salts
-  and ports).
+  and ports). The IPv4 cases are all in `192.0.2.0/24`, so only the last
+  octet varies: the export pins the `HostAddress` word and the hash, but no
+  pair in it orders differently by that word than by the octets (a
+  held-off row).
 - **Slot times.** `SlotTimeHeaderChecks` keeps the stand-in's
   no-validation behaviour and gives each header its slot time: the
   intersection's ledger from `getPastLedger` (an error if the ChainDB has
   none, as in Haskell), then `mkHeaderWithTime` over its hard fork summary.
+  Haskell reads the intersection and the ledger in one STM transaction;
+  here they are two reads, so a missing ledger first re-runs the
+  intersection, and only an unchanged chain is the error (a selection
+  switch in between gives `NoLongerIntersects` or the new intersection's
+  ledger, what the single transaction would have seen).
   The fetch client reads it as `headerForgeUTCTime`, so it no longer gets
   `None`. The in-future judgement, the ledger view and its forecast wait,
   and the wait when the intersection's ledger cannot place the slot are
@@ -1339,7 +1354,9 @@ stateDiagram-v2
 - **Strict headers.** The initiator codecs (`_cardano_codecs`) register the
   strict Shelley-era header decoders (TPraos `BHeader` for Shelley to
   Alonzo, Praos `Header` for Babbage and Conway). Registering again is a
-  no-op. Byron's stays with `register_byron_codecs`. Block decoders are not
+  no-op, and one lock covers the check and the registration, since the
+  runner forks chain-sync and block fetch at once and each builds its codecs
+  (Haskell's codecs are pure values, with nothing to race). Byron's stays with `register_byron_codecs`. Block decoders are not
   registered in production yet (a held-off row for m7.7.12c).
 - **`chainSyncRng`.** `mk_initiator_apps` splits its generator once into a
   seed, and every peer's chain-sync client starts its time-limit draws from
@@ -1363,11 +1380,14 @@ Tests:
   alone. In both the block-fetch fallback poll is set to an hour.
 - `packages/vibe-cardano/tests/node/test_n2n_connection.py`: the runner's
   outcomes (contexts and channels, deactivate, close, an exception, the
-  mux's end, the deactivate timeout, a held temperature started from
-  another thread, a mux that runs elsewhere), `mkInitiatorContext`, the
-  one-transaction `terminate`, the control-message wake-ups with no poll,
-  the `chainSyncRng` split, the six Shelley-based
-  `CardanoNodeToNodeVersion2` header goldens through the initiator codecs,
+  mux's end, the deactivate timeout and its end once the hot apps are done,
+  the close timeout, re-activating a warm connection, a held temperature
+  started from another thread, a mux that runs elsewhere),
+  `mkInitiatorContext`, the one-transaction `terminate`, the control-message
+  wake-ups (one per write, no sleep), the `chainSyncRng` split, the six
+  Shelley-based `CardanoNodeToNodeVersion2` header goldens through the
+  initiator codecs, a header with junk inside its tag-24 payload, the
+  codecs built from four threads at once, the kernel's default peer hash,
   and the Q5 read.
 - `tests/conformance/network/test_peer_hash_vectors.py`: the ConnectionId
   hashes and order against the Haskell export, and the fetch decision's
@@ -1376,7 +1396,9 @@ Tests:
   slot time against the 3.17a era-history vectors: the 300 generator
   summaries (11,872 slots, `PastHorizonException` exactly where Haskell's
   query was past the horizon), and the six devnet ledger snapshots end to
-  end through `cardano_slot_time_header_checks`.
+  end through `cardano_slot_time_header_checks`; and the intersection
+  re-read when the ledger is missing (unchanged chain, no longer
+  intersecting, a moved intersection).
 
 Measurement (the local machine, the end-to-end harness, not a gate): six
 threads per connected peer in the harness: the three apps, the
@@ -1388,7 +1410,8 @@ today, and the mux thread is needed only when the runner owns the mux.
 What stays for m7.7.12c: `peer_manager` builds a `ConnectionId` from the
 socket and runs `InitiatorConnection` over the connection's mux. The node
 builds the kernel with `cardano_slot_time_header_checks`, registers the
-Shelley-era block decoders, and feeds gate 1 from `CandidatePeerTip`. Then
+Shelley-era block decoders, feeds gate 1 from `CandidatePeerTip`, and
+re-activates (or closes) a connection the runner has left warm. Then
 come the deletions listed in the 7.7.12b section and the live checks
 against two Haskell nodes.
 
