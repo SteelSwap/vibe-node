@@ -563,6 +563,7 @@ check that the base's layers are a prefix of the build's (`images.json`).
 | Arch | `vibe-devnet-init:11.2.4` image ID | haskell-oracle base | Built by | Records frozen from it |
 |---|---|---|---|---|
 | amd64 | `sha256:5136ef347798bee256e8ceb0bf2893556b02abc9e1f4f9e70045d815523c2fd9` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit 645cd23c | `tests/conformance/vectors/network/n2c_cli.jsonl`, `n2c_cli.meta.json`, `n2c_cli_haskell.json`, `n2c-cli/` (m7.8.1c, m7.8.17a) |
+| amd64 | `sha256:413cd90ec9a4846e0b331f2950fc1b2e017066522b5ef5f9d34b5a312f8b8f1a` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit fbb0f581 | `tests/conformance/vectors/network/n2c_ltm_mempool.jsonl`, `n2c_ltm_mempool.meta.json` (m7.8.11a) |
 
 **Image tags and `--require-image-commit`.** Three images are built from the
 repo's own tree: `vibe-devnet-vibe-node` and `vibe-devnet-tests` (the compose
