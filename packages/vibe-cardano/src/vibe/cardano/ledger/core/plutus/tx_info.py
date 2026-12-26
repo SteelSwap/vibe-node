@@ -206,17 +206,21 @@ def system_start_posix_seconds(system_start: object) -> Fraction:
     """The POSIX time of a ``SystemStart``, in exact seconds.
 
     ``system_start`` is a :class:`~vibe.cardano.consensus.blockchain_time.SystemStart`
-    (an aware UTC ``datetime``, microsecond resolution), or the POSIX seconds
-    themselves as an ``int`` or ``Fraction``: Haskell's ``UTCTime`` has no year
-    limit, Python's ``datetime`` stops at 9999, and the translation goldens use a
-    system start in the year 55348 (``posixSecondsToUTCTime 1684445839000``,
+    (an aware UTC ``datetime``, microsecond resolution), that aware ``datetime``
+    itself (the ledger's ``Globals.system_start``, which keeps Haskell's
+    ``systemStart :: SystemStart`` unwrapped: base_types.Globals, and so what
+    LEDGERS and the mempool hand ``mkStAnnTx``), or the POSIX seconds themselves
+    as an ``int`` or ``Fraction``: Haskell's ``UTCTime`` has no year limit,
+    Python's ``datetime`` stops at 9999, and the translation goldens use a system
+    start in the year 55348 (``posixSecondsToUTCTime 1684445839000``,
     TranslatableGen.hs). See ``docs/specs/gaps/plutus.md``.
     """
     if isinstance(system_start, (int, Fraction)):
         return Fraction(system_start)
     from datetime import UTC, datetime
 
-    delta = system_start.utc - datetime(1970, 1, 1, tzinfo=UTC)  # type: ignore[attr-defined]
+    utc = system_start if isinstance(system_start, datetime) else system_start.utc  # type: ignore[attr-defined]
+    delta = utc - datetime(1970, 1, 1, tzinfo=UTC)
     micros = (delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds
     return Fraction(micros, 1_000_000)
 

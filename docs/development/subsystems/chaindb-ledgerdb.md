@@ -237,11 +237,13 @@ The preview replays use the test fake `EnvelopeOnlyEraLedger`
 replays start from has no UTxO for real rules to run on) and reapply the blocks as ChainSel's previously-applied set makes Haskell
 do; a first application is rejected by the golden ledger state's protocol parameters
 (`maxBlockHeaderSize` 0), which is itself the Haskell order (ledger, then header). Still to
-do: the replay of UTxO-bearing preview blocks with the era ledgers (registered by M7.4.25;
-needs an 11.2.4 preview ledger snapshot and m7.4.9b for Plutus blocks), the
-k = 2160 RSS gate in the C2 soak, the live LocalStateQuery switch to read-only forkers
+do: the k = 2160 RSS gate in the C2 soak, the live LocalStateQuery switch to read-only forkers
 (M7.8.12b) and the ChainSel use of `ValidateExceededRollBack` on the live path (6.9, which
-deletes the legacy `chaindb.py` rollback path).
+deletes the legacy `chaindb.py` rollback path). The replay of UTxO-bearing preview blocks
+with the era ledgers is done by M7.4.25: from a db-analyser 11.2.4 preview snapshot, 1,211
+Conway blocks (543 with Plutus scripts) through `ExtLedgerApplyBlock` end in db-analyser's
+`state` and `tables` files byte for byte, in both modes
+(`tests/conformance/differential/block/test_preview_replay.py`, ledger record M7.4.25).
 
 Module 6.4 part a (VNODE-651) is implemented: `ledger_db/snapshots.py` reads and
 writes the `ledger/<slot>[_<suffix>]/` container exactly as 11.2.4 does (names and
