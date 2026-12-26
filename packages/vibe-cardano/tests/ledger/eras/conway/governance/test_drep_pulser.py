@@ -38,14 +38,13 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from vibe.cardano.core_types import Credential, KeyHash, ScriptHash, TxId
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+from vibe.cardano.ledger.core.credential import credential_hash, key_hash_obj, script_hash_obj
 from vibe.cardano.ledger.core.state_codec import cred_ord
-from vibe.cardano.ledger.core.tx_in import TxId
 from vibe.cardano.ledger.eras.conway.governance import _wire as w
 from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
     DRComplete,
@@ -109,12 +108,12 @@ def mk_hash(n: int) -> bytes:
     return hashlib.blake2b(bytes([n]), digest_size=28).digest()
 
 
-def key_cred(n: int) -> KeyHashObj:
-    return KeyHashObj(KeyHash(mk_hash(n)))
+def key_cred(n: int) -> Credential:
+    return key_hash_obj(KeyHash(mk_hash(n)))
 
 
-def script_cred(n: int) -> ScriptHashObj:
-    return ScriptHashObj(ScriptHash(mk_hash(n)))
+def script_cred(n: int) -> Credential:
+    return script_hash_obj(ScriptHash(mk_hash(n)))
 
 
 def acct(balance: int, pool: KeyHash | None = None, drep: Any = None) -> ConwayAccountState:
@@ -189,11 +188,11 @@ def test_compute_drep_distr_cases() -> None:
     d_reg, d_reg_script, d_unreg = key_cred(1), script_cred(2), key_cred(3)
     accounts = {
         # registered key-hash DRep: instant stake + deposit + balance
-        key_cred(10): acct(7, POOL_A, DRepKeyHash(d_reg.key_hash)),
+        key_cred(10): acct(7, POOL_A, DRepKeyHash(credential_hash(d_reg))),
         # registered script DRep with nothing: inserted with 0 (``insertWith``)
-        key_cred(11): acct(0, None, DRepScriptHash(d_reg_script.script_hash)),
+        key_cred(11): acct(0, None, DRepScriptHash(credential_hash(d_reg_script))),
         # unregistered DRep credential: skipped (the membership check, ledger #4772)
-        key_cred(12): acct(1_000, POOL_A, DRepKeyHash(d_unreg.key_hash)),
+        key_cred(12): acct(1_000, POOL_A, DRepKeyHash(credential_hash(d_unreg))),
         # predefined DReps need no registration
         key_cred(13): acct(50),
         key_cred(14): acct(40, POOL_UNREG, DRepAlwaysNoConfidence()),
@@ -212,8 +211,8 @@ def test_compute_drep_distr_cases() -> None:
         instant, reg, deposits, pools, {DRepAlwaysAbstain(): CompactCoin(1)}, ordered(accounts)
     )
     assert coins(drep) == {
-        DRepKeyHash(d_reg.key_hash): 100 + 1_000 + 7,
-        DRepScriptHash(d_reg_script.script_hash): 0,
+        DRepKeyHash(credential_hash(d_reg)): 100 + 1_000 + 7,
+        DRepScriptHash(credential_hash(d_reg_script)): 0,
         DRepAlwaysAbstain(): 1 + 50 + 3,
         DRepAlwaysNoConfidence(): 60 + 7 + 40,
     }
@@ -472,9 +471,9 @@ def _reference(world: dict[str, Any]) -> tuple[dict[Any, int], dict[Any, int], i
         eligible = d is not None and (
             isinstance(d, (DRepAlwaysAbstain, DRepAlwaysNoConfidence))
             or (
-                KeyHashObj(d.key_hash)
+                key_hash_obj(d.key_hash)
                 if isinstance(d, DRepKeyHash)
-                else ScriptHashObj(d.script_hash)
+                else script_hash_obj(d.script_hash)
             )
             in _REG
         )
@@ -575,8 +574,8 @@ def _example_world() -> tuple[DRepPulser, dict[Any, DRepState], dict[Any, int], 
     d1, d2 = key_cred(1), script_cred(2)
     a1, a2, a3, a4, a5 = key_cred(10), key_cred(11), key_cred(12), key_cred(13), key_cred(14)
     accounts = {
-        a1: acct(0, POOL_A, DRepKeyHash(d1.key_hash)),
-        a2: acct(0, None, DRepScriptHash(d2.script_hash)),
+        a1: acct(0, POOL_A, DRepKeyHash(credential_hash(d1))),
+        a2: acct(0, None, DRepScriptHash(credential_hash(d2))),
         a3: acct(20, None, DRepAlwaysAbstain()),
         a4: acct(40, POOL_B, DRepAlwaysNoConfidence()),
         a5: acct(77, None, DRepKeyHash(KeyHash(mk_hash(9)))),  # unregistered: no entry
@@ -643,7 +642,7 @@ def test_query_registered_drep_stake_distr_golden() -> None:
             _nes(None, dreps=dreps, instant=instant, proposals=proposals), frozenset()
         ),
     ]
-    got = _query_golden(rows, w.enc_credential, w.credential_key)
+    got = _query_golden(rows, w.enc_credential, cred_ord)
     assert got == (QUERIES / "queryRegisteredDRepStakeDistr.cbor").read_bytes()
     one = query_registered_drep_stake_distr(
         _nes(None, dreps=dreps, instant=instant, proposals=proposals),

@@ -24,13 +24,13 @@ from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_full, decode_list
+from vibe.cardano.core_types import Credential, KeyHash, ScriptHash, TxId, VRFVerKeyHash
 from vibe.cardano.crypto.dsign import ed25519_derive_vk, gen_key_dsign
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import DnsName, NonZero, Port, UnitInterval, Url
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash, VRFVerKeyHash
+from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
 from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake, PoolDistr
 from vibe.cardano.ledger.core.state.stake_pool import (
     MultiHostName,
@@ -39,7 +39,6 @@ from vibe.cardano.ledger.core.state.stake_pool import (
     SingleHostName,
     StakePoolParams,
 )
-from vibe.cardano.ledger.core.tx_in import TxId
 from vibe.cardano.ledger.eras.conway.governance.procedures import (
     Anchor,
     Constitution,
@@ -89,14 +88,14 @@ def mk_dummy_safe_hash(n: int) -> bytes:
     return mk_dummy_hash(n, 32)
 
 
-def key(n: int) -> KeyHashObj:
+def key(n: int) -> Credential:
     """``KeyHashObj (mkKeyHash n)``."""
-    return KeyHashObj(mk_key_hash(n))
+    return key_hash_obj(mk_key_hash(n))
 
 
-def script(n: int) -> ScriptHashObj:
+def script(n: int) -> Credential:
     """``ScriptHashObj (mkScriptHash n)``."""
-    return ScriptHashObj(mk_script_hash(n))
+    return script_hash_obj(mk_script_hash(n))
 
 
 def _dsign_key_hash(byte: int) -> KeyHash:
@@ -126,7 +125,7 @@ EXAMPLE_STAKE_KEY_HASH = _dsign_key_hash(1)
 
 #: ``exampleAccountAddress = AccountAddress Testnet (AccountId (keyToCredential exampleStakeKey))``
 #: (S:520-521).
-EXAMPLE_ACCOUNT_ADDRESS = AccountAddress(TESTNET, AccountId(KeyHashObj(EXAMPLE_STAKE_KEY_HASH)))
+EXAMPLE_ACCOUNT_ADDRESS = AccountAddress(TESTNET, AccountId(key_hash_obj(EXAMPLE_STAKE_KEY_HASH)))
 
 
 def _ipv6(groups: list[int]) -> IPv6Address:

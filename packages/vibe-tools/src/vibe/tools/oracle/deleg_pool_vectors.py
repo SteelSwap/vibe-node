@@ -82,13 +82,13 @@ def vkey(name: str) -> bytes:
 
 def kh(name: str) -> Any:
     """The key hash of ``name``'s verification key (``hashKey``, Blake2b-224)."""
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.core_types import KeyHash
 
     return KeyHash(hashlib.blake2b(vkey(name), digest_size=28).digest())
 
 
 def vrf(name: str) -> Any:
-    from vibe.cardano.ledger.core.keys import VRFVerKeyHash
+    from vibe.cardano.core_types import VRFVerKeyHash
 
     return VRFVerKeyHash(hashlib.blake2b(b"vrf/" + name.encode(), digest_size=32).digest())
 
@@ -100,16 +100,16 @@ def sign(name: str, msg: bytes) -> bytes:
 
 
 def cred(name: str) -> Any:
-    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.core.credential import key_hash_obj
 
-    return KeyHashObj(kh(name))
+    return key_hash_obj(kh(name))
 
 
 def script_cred(name: str) -> Any:
-    from vibe.cardano.ledger.core.credential import ScriptHashObj
-    from vibe.cardano.ledger.core.keys import ScriptHash
+    from vibe.cardano.core_types import ScriptHash
+    from vibe.cardano.ledger.core.credential import script_hash_obj
 
-    return ScriptHashObj(
+    return script_hash_obj(
         ScriptHash(hashlib.blake2b(b"script/" + name.encode(), digest_size=28).digest())
     )
 
@@ -126,6 +126,7 @@ def script_cred(name: str) -> Any:
 
 
 def _drep(spec: Sequence[Any]) -> Any:
+    from vibe.cardano.ledger.core.credential import credential_hash
     from vibe.cardano.ledger.eras.conway.tx_cert import (
         DRepAlwaysAbstain,
         DRepAlwaysNoConfidence,
@@ -137,7 +138,7 @@ def _drep(spec: Sequence[Any]) -> Any:
         case "key":
             return DRepKeyHash(kh(spec[1]))
         case "script":
-            return DRepScriptHash(script_cred(spec[1]).script_hash)
+            return DRepScriptHash(credential_hash(script_cred(spec[1])))
         case "abstain":
             return DRepAlwaysAbstain()
         case "noconf":
@@ -488,7 +489,7 @@ def write_setup_snapshot(src: Path, dst: Path, pv: int) -> Path:
         encode_snapshot_state,
         encode_snapshot_tables,
     )
-    from vibe.cardano.ledger.core.tx_in import TxId, TxIn
+    from vibe.cardano.core_types import TxId, TxIn
     from vibe.cardano.ledger.core.tx_out import mk_tx_out
 
     data = (src / "state").read_bytes()

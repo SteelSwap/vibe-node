@@ -10,9 +10,9 @@ import pytest
 
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.binary.decoding import DecoderError
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.core.rewards import (
     Reward,
     RewardType,

@@ -338,6 +338,9 @@ class Decoder(Protocol):
     def decode_byte_array(self) -> bytes:
         """A ``ShortByteString`` / ``ByteArray``: definite below version 12, either form from 12.
 
+        Fails with cborg's ``expected string`` where :meth:`decode_bytes` says
+        ``expected bytes``.
+
         Haskell: ``decodeByteArray`` (Decoder.hs:1379-1384).
         """
         ...

@@ -380,13 +380,6 @@ raises = ["NotImplementedError"]
 note = "babbage tx.cbor (cborAnnGoldenSpec at eraProtVerLow 7): no pre-Conway tx decoder (DEFER-LOW)"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/conway/impl/golden/tx.cbor]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "conway tx.cbor (cborAnnGoldenSpec at eraProtVerLow 9, Era.hs:163-168): decode_conway_tx is a stub and ConwayTx keeps no original bytes to re-encode"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[ledger/dijkstra/impl/golden/tx.cbor]"
 finding = "BHFC-13"
 owner_branch = "upgrade-track (VNODE-598)"
@@ -571,13 +564,6 @@ owner_branch = "m7.1.13-gentx-codecs"
 raises = ["NotImplementedError"]
 note = "vibe's GenTx codec is a contract stub (serialization/gentx.py); Haskell's bytes satisfy tx"
 
-[[divergence]]
-test_id = "tests/conformance/cddl/test_encode_ledger.py::test_vibe_conway_tx_validates"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "vibe has no Conway tx codec yet (decode_conway_tx is a stub; there is no encoder); conway.cddl transaction"
-
 # --- m7.0.4b golden corpus extra roots (VNODE-447): the Alonzo test-suite blocks (eras/alonzo/test-suite/golden).
 # Each entry is one vendored golden file (case id in brackets); see
 # docs/development/test-matrix.md for the per-kind table. The owner deletes the
@@ -597,389 +583,767 @@ owner_branch = "m7.1.15-pre-conway-tx-decoders"
 raises = ["MissingCodecError"]
 note = "decodeFullAnnotator of a mainnet Alonzo block at eraProtVerHigh 6, then alonzoMinFeeTx of its first tx = 1006053 (Alonzo/Golden.hs:229-262): no pre-Conway block/tx decoder (DEFER-LOW); the min-fee half is m7.4.5's"
 
-# m7.0.9 tx differential, decode sink (VNODE-552): vibe's Conway Tx decoder against
-# Haskell's verdict on every mutation and corpus kind
-# (tests/conformance/differential/tx/). The owner is the decoder module that
-# flips the entry; decode_conway_tx (m7.1.11) is the first stub on every path.
-# The entries another decoder module owns (m7.1.10, m7.1.9, m7.1.8) also list
-# AssertionError: once m7.1.11 lands decode_conway_tx, they fail on the
-# comparison rather than the stub, as the mempool-forge entries already allow,
-# so m7.1.11's PR does not have to edit entries other modules own.
+# --- m7.1.8 value-txout (VNODE-511): the 11.2.4 oracle's TxOut and mint verdicts
+# (packages/vibe-cardano/tests/ledger/golden/tx_out.oracle.jsonl) the pinned
+# pycardano fork still gets wrong. Each is a tx validity divergence fixed in the
+# fork; the repin (VNODE-686) deletes these entries. Held-off rows in
+# docs/development/milestones.md (S1/S3/S5, wave I).
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-sig_63]"
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/conway/output/ma_asset_name_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an asset name as indefinite-length bytes: Haskell's ShortByteString decoder refuses it (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/conway/output/ma_compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (44*assets + 28*policies > 65535, isMultiAssetSmallEnough, Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/ma_asset_name_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an asset name as indefinite-length bytes: Haskell's ShortByteString decoder refuses it (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/ma_compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (44*assets + 28*policies > 65535, isMultiAssetSmallEnough, Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/script_plutus_v3]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a PlutusV3 reference script in a Babbage output: Babbage's mkPlutusScript refuses it (\"PlutusV3 isn't supported in the Babbage era\", Babbage Scripts.hs:65-69); the fork's _Script accepts it. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/ma_asset_name_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an asset name as indefinite-length bytes: Haskell's ShortByteString decoder refuses it (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/ma_compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (44*assets + 28*policies > 65535, isMultiAssetSmallEnough, Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/output/ma_asset_name_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an asset name as indefinite-length bytes: Haskell's ShortByteString decoder refuses it (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/output/ma_compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (44*assets + 28*policies > 65535, isMultiAssetSmallEnough, Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/mint/compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a 1489-asset mint: decodeMultiAsset's isMultiAssetSmallEnough bound (Mary Value.hs:331-341, 743-745) applies to mint too; the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/output/ma_asset_name_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an asset name as indefinite-length bytes: Haskell's ShortByteString decoder refuses it (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/output/ma_compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (44*assets + 28*policies > 65535, isMultiAssetSmallEnough, Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/output/script_plutus_v3]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a PlutusV3 reference script in a Babbage output: Babbage's mkPlutusScript refuses it (\"PlutusV3 isn't supported in the Babbage era\", Babbage Scripts.hs:65-69); the fork's _Script accepts it. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/mint/compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a 1489-asset mint: decodeMultiAsset's isMultiAssetSmallEnough bound (Mary Value.hs:331-341, 743-745) applies to mint too; the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[tx/conway/output/ma_asset_name_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an asset name as indefinite-length bytes: Haskell's ShortByteString decoder refuses it (\"expected string\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[tx/conway/output/ma_compact_bound_1489]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "1489 assets under one policy: decodeMultiAsset refuses \"MultiAsset is too big to compact\" (44*assets + 28*policies > 65535, isMultiAssetSmallEnough, Mary Value.hs:331-341, 743-745); the fork has no bound. Fixed on fork branch m7.1.8-multiasset-compact-bound (fac103f, PR to open); then the VNODE-686 repin"
+
+# --- m7.1.11 conway-tx (VNODE-526): the 11.2.4 oracle's tx verdicts
+# (packages/vibe-cardano/tests/ledger/golden/conway_tx.oracle.jsonl, and m7.1.6's
+# rows wrapped in a transaction) the pinned pycardano fork still gets wrong. Every one
+# is a tx validity divergence. The fork fixes are on fork main (PR #19) or the fork
+# branch m7.1.11-data-nesting-depth (3bc13de); the timelock rows are the witness-set
+# decoder's (M7.1.10). Held-off rows in docs/development/milestones.md (S1/S3/S5,
+# wave I).
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[inline datum list nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[witness datum list nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer list list nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer map list nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[inline datum constr nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[witness datum constr nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer list constr nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer map constr nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[inline datum map nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[witness datum map nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer list map nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer map map nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[inline datum constr 102 indefinite nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[witness datum constr 102 indefinite nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer list constr 102 indefinite nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer map constr 102 indefinite nested 1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[inline datum list nested 15000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[witness datum list nested 15000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer list list nested 15000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[redeemer map list nested 15000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "Plutus data nested past 400 levels: decodeData and cborg have no nesting limit; the pinned fork stops at cbor2's max_depth of 400 (then recursion in check_plutus_data). Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/data/list_nested_1000]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a witness datum nested 1000 deep: the pinned fork stops at cbor2's max_depth of 400. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/plutus_v1/indef_bytes]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "indefinite-length bytes where Haskell's decodeBytes takes definite ones only: the pinned fork accepts them. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/plutus_v2/indef_bytes]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "indefinite-length bytes where Haskell's decodeBytes takes definite ones only: the pinned fork accepts them. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/plutus_v3/indef_bytes]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "indefinite-length bytes where Haskell's decodeBytes takes definite ones only: the pinned fork accepts them. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/sig_hash_indef_bytes]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "indefinite-length bytes where Haskell's decodeBytes takes definite ones only: the pinned fork accepts them. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[body/datum/inline_indef_outer_bytes]"
+finding = "PLU-M3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "indefinite-length bytes where Haskell's decodeBytes takes definite ones only: the pinned fork accepts them. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[body/conway/script_ref/v1_indef_bytes]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "indefinite-length bytes where Haskell's decodeBytes takes definite ones only: the pinned fork accepts them. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/mof_int_max_plus_1]"
 finding = "LTX-3"
 owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation sig_63: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a native script whose RequireMOf count is not an Int or whose slot is not a Word64: Haskell's Timelock decoder refuses (expected int / expected word); the fork's NativeScript accepts it, in a witness set, auxiliary data or a reference script. vibe's dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane fixes NativeScript"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-sig_65]"
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/mof_int_min_minus_1]"
 finding = "LTX-3"
 owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation sig_65: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a native script whose RequireMOf count is not an Int or whose slot is not a Word64: Haskell's Timelock decoder refuses (expected int / expected word); the fork's NativeScript accepts it, in a witness set, auxiliary data or a reference script. vibe's dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane fixes NativeScript"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-vkey_31]"
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/mof_bignum]"
 finding = "LTX-3"
 owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation vkey_31: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a native script whose RequireMOf count is not an Int or whose slot is not a Word64: Haskell's Timelock decoder refuses (expected int / expected word); the fork's NativeScript accepts it, in a witness set, auxiliary data or a reference script. vibe's dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane fixes NativeScript"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-vkey_33]"
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/start_word64_bignum]"
 finding = "LTX-3"
 owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation vkey_33: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a native script whose RequireMOf count is not an Int or whose slot is not a Word64: Haskell's Timelock decoder refuses (expected int / expected word); the fork's NativeScript accepts it, in a witness set, auxiliary data or a reference script. vibe's dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane fixes NativeScript"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-dup_key_body]"
-finding = "LTX-3"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation dup_key_body: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-dup_key_wits]"
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/start_negative]"
 finding = "LTX-3"
 owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation dup_key_wits: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a native script whose RequireMOf count is not an Int or whose slot is not a Word64: Haskell's Timelock decoder refuses (expected int / expected word); the fork's NativeScript accepts it, in a witness set, auxiliary data or a reference script. vibe's dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane fixes NativeScript"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-trailing_byte]"
-finding = "LTX-3"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation trailing_byte: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-empty_certs_tagged]"
-finding = "LTX-3"
-owner_branch = "m7.1.9-certs-governance"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation empty_certs_tagged: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-empty_certs_untagged]"
-finding = "LTX-3"
-owner_branch = "m7.1.9-certs-governance"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation empty_certs_untagged: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-empty_vkey_wits_tagged]"
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_m7_1_6_rows_inside_a_transaction[wits/timelock/nested_2000]"
 finding = "LTX-3"
 owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation empty_vkey_wits_tagged: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+raises = ["AssertionError"]
+match = "vibe refuses, Haskell accepts"
+note = "a native script nested 2000 deep: Haskell accepts; the fork's NativeScript.from_primitive recurses past Python's limit (cbor2's depth bound is lifted on fork branch m7.1.11-data-nesting-depth). vibe's iterative dec_timelock (m7.1.6) is right; the witness-set decoder (M7.1.10b) wires it, or the fork lane makes NativeScript iterative"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-untagged_inputs]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation untagged_inputs: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-indef_tx]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation indef_tx: Haskell 12 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-indef_body]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation indef_body: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-indef_inputs]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation indef_inputs: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-indef_wits]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation indef_wits: Haskell 12 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-nonminimal_fee]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation nonminimal_fee: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-nonminimal_wits_key]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation nonminimal_wits_key: Haskell 12 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-nonminimal_wits_len]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation nonminimal_wits_len: Haskell 12 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-is_valid_int]"
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 28 (shareable) around the inputs]"
 finding = "LTX-3"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation is_valid_int: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 28: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 28 (shared values) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-is_valid_false]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation is_valid_false: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-tx_3_elements]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation tx_3_elements: Haskell 12 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-tx_5_elements]"
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 28 (shareable) around the fee]"
 finding = "LTX-3"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation tx_5_elements: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 28: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 28 (shared values) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-pool_metadata_hash_31]"
-finding = "EVID-3"
-owner_branch = "m7.1.9-certs-governance"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation pool_metadata_hash_31: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-pool_metadata_hash_32]"
-finding = "EVID-3"
-owner_branch = "m7.1.9-certs-governance"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation pool_metadata_hash_32: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-fee_negative]"
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 28 (shareable) around the witnesses]"
 finding = "LTX-3"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation fee_negative: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 28: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 28 (shared values) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-network_id_wrong]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation network_id_wrong: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-output_network_wrong]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.8-value-txout"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation output_network_wrong: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-dup_input]"
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 28 (shareable) around the aux data]"
 finding = "LTX-3"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation dup_input: Haskell 12 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 28: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 28 (shared values) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-missing_input]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation missing_input: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-ttl_at_slot]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation ttl_at_slot: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-ttl_after_slot]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation ttl_after_slot: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-start_at_slot]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation start_at_slot: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-start_after_slot]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation start_after_slot: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-oversize_at_limit]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation oversize_at_limit: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-oversize_over_limit]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "mutation oversize_over_limit: Haskell 12 ledger_reject at txMeasurePhase1; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-redeemer_index_oob_map]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation redeemer_index_oob_map: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-redeemer_index_oob_list]"
-finding = "EVID-MISS-2"
-owner_branch = "m7.1.10-txwits-script-integrity"
-raises = ["NotImplementedError", "AssertionError"]
-note = "mutation redeemer_index_oob_list: Haskell 12 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_fanout]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus fanout transactions: Haskell 3 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_valid]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus valid transactions: Haskell 175 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_unknown_input]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus unknown_input transactions: Haskell 30 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_too_big]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus too_big transactions: Haskell 10 ledger_reject at txMeasurePhase1; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_output_too_small]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus output_too_small transactions: Haskell 20 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_wrong_network]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus wrong_network transactions: Haskell 15 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_missing_witness]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus missing_witness transactions: Haskell 25 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_valid_chained]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus valid_chained transactions: Haskell 40 accepted; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_bad_signature]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus bad_signature transactions: Haskell 30 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_double_spend]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus double_spend transactions: Haskell 25 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_fee_too_small]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus fee_too_small transactions: Haskell 25 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_expired]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus expired transactions: Haskell 20 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_not_yet_valid]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus not_yet_valid transactions: Haskell 20 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_short_signature]"
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 256 (stringref namespace) around the inputs]"
 finding = "LTX-3"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus short_signature transactions: Haskell 7 undecodable; vibe must refuse the bytes as Haskell's decoder does; decode_conway_tx is a stub"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 256: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 256 (string references) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_wrong_signer]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus wrong_signer transactions: Haskell 15 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 256 (stringref namespace) around the fee]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 256: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 256 (string references) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_value_not_conserved]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus value_not_conserved transactions: Haskell 25 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 256 (stringref namespace) around the witnesses]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 256: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 256 (string references) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[decode-corpus_resubmit]"
-finding = "SER-10"
-owner_branch = "m7.1.11-conway-tx"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus resubmit transactions: Haskell 15 ledger_reject; vibe must decode them and hash the body's original bytes (txIdTx, Core.hs:671-675); decode_conway_tx is a stub"
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 256 (stringref namespace) around the aux data]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 256: Haskell refuses it (cborg leaves the tag to the decoder); cbor2 resolves 256 (string references) and drops the tag, so the pinned fork takes the value. Fixed on fork branch m7.1.11-data-nesting-depth (3bc13de, PR to open); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 55799 (self-describe) around the inputs]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 55799: Haskell refuses it (no ledger decoder skips a tag); the pinned fork drops the tag. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 55799 (self-describe) around the fee]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 55799: Haskell refuses it (no ledger decoder skips a tag); the pinned fork drops the tag. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 55799 (self-describe) around the witnesses]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 55799: Haskell refuses it (no ledger decoder skips a tag); the pinned fork drops the tag. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[tag 55799 (self-describe) around the aux data]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "a ledger value under tag 55799: Haskell refuses it (no ledger decoder skips a tag); the pinned fork drops the tag. Fixed on fork main by pycardano PR #19 (merged); the vibe repin is VNODE-686's"
+
+# --- wave I review of m7.1.8: four more output verdicts the pinned fork gets wrong
+# (oracle rows added to tx_out.oracle.jsonl). The repin (VNODE-686) deletes them.
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/conway/output/datum_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 2 (datum) is null: Haskell's SparseKeyed TxOut runs the Datum decoder on it and refuses (\"expected list len or indef\"); the fork's MapCBORSerializable read the null as an absent datum. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/conway/output/datum_inline_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an inline datum whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/conway/output/script_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/conway/output/script_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/datum_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 2 (datum) is null: Haskell's SparseKeyed TxOut runs the Datum decoder on it and refuses (\"expected list len or indef\"); the fork's MapCBORSerializable read the null as an absent datum. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/datum_inline_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an inline datum whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/script_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[txbody/babbage/output/script_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/datum_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 2 (datum) is null: Haskell's SparseKeyed TxOut runs the Datum decoder on it and refuses (\"expected list len or indef\"); the fork's MapCBORSerializable read the null as an absent datum. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/datum_inline_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an inline datum whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/script_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_output_verdict_is_haskells[tx/conway/output/script_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/output/datum_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 2 (datum) is null: Haskell's SparseKeyed TxOut runs the Datum decoder on it and refuses (\"expected list len or indef\"); the fork's MapCBORSerializable read the null as an absent datum. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/output/datum_inline_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an inline datum whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/output/script_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/conway/output/script_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/output/datum_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 2 (datum) is null: Haskell's SparseKeyed TxOut runs the Datum decoder on it and refuses (\"expected list len or indef\"); the fork's MapCBORSerializable read the null as an absent datum. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/output/datum_inline_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an inline datum whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/output/script_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[txbody/babbage/output/script_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[tx/conway/output/datum_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 2 (datum) is null: Haskell's SparseKeyed TxOut runs the Datum decoder on it and refuses (\"expected list len or indef\"); the fork's MapCBORSerializable read the null as an absent datum. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[tx/conway/output/datum_inline_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "an inline datum whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[tx/conway/output/script_null]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "output key 3 (reference script) is null: Haskell runs decodeCIC \"Script\" on it and refuses (\"expected tag\"); the fork's MapCBORSerializable read the null as no script. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::test_container_verdict_is_haskells[tx/conway/output/script_tag24_indef_bytes]"
+finding = "CDB-16"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell"
+note = "a reference script whose tag 24 wraps indefinite-length bytes: decodeNestedCborBytes wants a definite byte string (\"expected bytes\"); the pinned fork accepts it. Fixed on fork main by pycardano PR #19 (merged); then the VNODE-686 repin"
+
+# --- wave I review of m7.1.11: a null under an optional map key (probes added to
+# conway_tx.oracle.jsonl). The pinned fork reads it as an absent field. Fixed on fork
+# branch m7.1.8-multiasset-compact-bound (c277475); the repin (VNODE-686) deletes them.
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[body key 7 null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "body key 7 (auxiliary data hash) is null: Haskell runs the field decoder on it (\"expected bytes\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[body key 11 null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "body key 11 (script data hash) is null: Haskell runs the field decoder on it (\"expected bytes\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[body key 15 null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "body key 15 (network id) is null: Haskell runs the field decoder on it (\"expected word8\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[body key 16 null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "body key 16 (collateral return) is null: Haskell runs the TxOut decoder on it (\"expected list len or indef\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[collateral return datum null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "the collateral return's key 2 (datum) is null: Haskell runs the Datum decoder on it (\"expected list len or indef\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[aux alonzo key 2 null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "Alonzo auxiliary data key 2 (PlutusV1 scripts) is null: Haskell refuses (\"expected list len or indef\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[aux alonzo key 3 null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "Alonzo auxiliary data key 3 (PlutusV2 scripts) is null: Haskell refuses (\"expected list len or indef\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py::test_probe_verdict_is_haskells[aux alonzo key 4 null]"
+finding = "LTX-3"
+owner_branch = "m7.1.4d-refuse-like-haskell"
+raises = ["AssertionError"]
+match = "vibe accepts, Haskell refuses"
+note = "Alonzo auxiliary data key 4 (PlutusV3 scripts) is null: Haskell refuses (\"expected list len or indef\"); the pinned fork's MapCBORSerializable read the null as an absent field. Fixed on fork branch m7.1.8-multiasset-compact-bound (c277475, wave I review); then the VNODE-686 repin"

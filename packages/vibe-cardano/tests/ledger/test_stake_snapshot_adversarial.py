@@ -30,6 +30,7 @@ from typing import Any
 import pytest
 
 from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.ledger.core.credential import credential_hash
 from vibe.cardano.ledger.core.state_codec import enc_snap_shot
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 from vibe.cardano.ledger.state_store import StateStore
@@ -454,8 +455,9 @@ def test_a_reader_across_a_bulk_build_does_not_leave_the_wal_at_the_builds_size(
     """
     from vibe.cardano.ledger.core.base_types import unsafe_non_zero
     from vibe.cardano.ledger.core.coin import CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.credential import (
+        key_hash_obj,
+    )
     from vibe.cardano.ledger.core.state.stake import StakeWithDelegation
     from vibe.cardano.ledger.state_store.snapshots import _materialize_snap_shot
 
@@ -465,8 +467,8 @@ def test_a_reader_across_a_bulk_build_does_not_leave_the_wal_at_the_builds_size(
 
     def active(n: int) -> dict[Any, StakeWithDelegation]:
         return {
-            KeyHashObj(KeyHash(rng.randbytes(28))): StakeWithDelegation(
-                unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), KeyHash(rng.randbytes(28))
+            key_hash_obj(rng.randbytes(28)): StakeWithDelegation(
+                unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), rng.randbytes(28)
             )
             for _ in range(n)
         }
@@ -509,8 +511,9 @@ def test_a_reader_across_the_release_neither_blocks_it_nor_keeps_its_pages(
 
     from vibe.cardano.ledger.core.base_types import unsafe_non_zero
     from vibe.cardano.ledger.core.coin import CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.credential import (
+        key_hash_obj,
+    )
     from vibe.cardano.ledger.core.state.stake import StakeWithDelegation
     from vibe.cardano.ledger.state_store.snapshots import _materialize_snap_shot
 
@@ -518,8 +521,8 @@ def test_a_reader_across_the_release_neither_blocks_it_nor_keeps_its_pages(
 
     def active(n: int) -> dict[Any, StakeWithDelegation]:
         return {
-            KeyHashObj(KeyHash(rng.randbytes(28))): StakeWithDelegation(
-                unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), KeyHash(rng.randbytes(28))
+            key_hash_obj(rng.randbytes(28)): StakeWithDelegation(
+                unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), rng.randbytes(28)
             )
             for _ in range(n)
         }
@@ -570,15 +573,16 @@ def test_the_bulk_page_drop_is_a_constructor_switch(
     """
     from vibe.cardano.ledger.core.base_types import unsafe_non_zero
     from vibe.cardano.ledger.core.coin import CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.credential import (
+        key_hash_obj,
+    )
     from vibe.cardano.ledger.core.state.stake import StakeWithDelegation
     from vibe.cardano.ledger.state_store.snapshots import _materialize_snap_shot
 
     rng = random.Random(9)
     active = {
-        KeyHashObj(KeyHash(rng.randbytes(28))): StakeWithDelegation(
-            unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), KeyHash(rng.randbytes(28))
+        key_hash_obj(rng.randbytes(28)): StakeWithDelegation(
+            unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), rng.randbytes(28)
         )
         for _ in range(5_000)
     }
@@ -605,14 +609,15 @@ def test_the_bulk_page_drop_is_a_constructor_switch(
 def _pooled_active(pools: list[bytes], n: int, seed: int) -> dict[Any, Any]:
     from vibe.cardano.ledger.core.base_types import unsafe_non_zero
     from vibe.cardano.ledger.core.coin import CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.credential import (
+        key_hash_obj,
+    )
     from vibe.cardano.ledger.core.state.stake import StakeWithDelegation
 
     rng = random.Random(seed)
     return {
-        KeyHashObj(KeyHash(rng.randbytes(28))): StakeWithDelegation(
-            unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), KeyHash(pools[i % len(pools)])
+        key_hash_obj(rng.randbytes(28)): StakeWithDelegation(
+            unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), pools[i % len(pools)]
         )
         for i in range(n)
     }
@@ -634,7 +639,7 @@ def test_a_stream_across_a_fresh_load_never_reads_its_pool_ids_in_the_new_file(
 
     a, b, c = b"\x0a" * 28, b"\x0b" * 28, b"\x0c" * 28
     active = _pooled_active([a, b, c], 300, 31)
-    want = {bytes(k.key_hash): bytes(v.swd_delegation) for k, v in active.items()}
+    want = {credential_hash(k): bytes(v.swd_delegation) for k, v in active.items()}
     with StateStore.open(tmp_path) as store:
         snap = _materialize_snap_shot(store, active, {})
         store.flush([], label=b"v0")
@@ -650,7 +655,7 @@ def test_a_stream_across_a_fresh_load_never_reads_its_pool_ids_in_the_new_file(
         except StaleVersionError:
             pass
         for k, v in got:
-            assert bytes(v.swd_delegation) == want[bytes(k.key_hash)]
+            assert bytes(v.swd_delegation) == want[credential_hash(k)]
 
 
 def test_a_rollback_never_empties_the_pool_names_a_reader_is_using(tmp_path: Path) -> None:

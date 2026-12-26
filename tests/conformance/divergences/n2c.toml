@@ -796,24 +796,6 @@ owner_branch = "m7.8.11-local-txmonitor"
 raises = ["MissingCodecError"]
 note = "N2C SlotNo (plain Word64, encodeNodeToClient; MsgAcquired of LocalTxMonitor) has no vibe codec"
 
-# --- m7.8.6b (VNODE-669): the Shelley BlockQuery arguments whose element
-# decoders are m7.1.4's. decode_tx_in, from_cbor_both_addr and serialise_addr are
-# still stubs on main; m7.1.4b-core-types-swap fills them and deletes these.
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/network/n2c/test_lsq_query_codec.py::test_utxo_by_tx_in_decodes"
-finding = "N2C-05"
-owner_branch = "m7.1.4b-core-types-swap"
-raises = ["NotImplementedError"]
-note = "GetUTxOByTxIn (2, 15) reads Set TxIn with LC.fromEraCBOR @era (Shelley/Ledger/Query.hs:852); the element decoder is m7.1.4's decode_tx_in (DecCBOR TxIn, TxIn.hs:130-136), still a stub"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/network/n2c/test_lsq_query_codec.py::test_utxo_by_address"
-finding = "N2C-05"
-owner_branch = "m7.1.4b-core-types-swap"
-raises = ["NotImplementedError"]
-note = "GetUTxOByAddress (2, 6) reads Set Addr with LC.fromEraCBOR @era (Shelley/Ledger/Query.hs:843); DecCBOR/EncCBOR Addr are m7.1.4's from_cbor_both_addr and serialise_addr (Address.hs:375-381), still stubs"
-
 # m7.0.9 tx differential, N2C sink (VNODE-552): vibe's LocalTxSubmission server
 # against a live 11.2.4 node's answers (accept, MsgRejectTx bytes, or a closed
 # connection for an undecodable GenTx) (tests/conformance/differential/tx/).

@@ -48,7 +48,7 @@ from vibe.cardano.binary.decoder import (
 from vibe.cardano.binary.decoding import Decoder, DecoderErrorCustom, Version
 from vibe.cardano.binary.encoder import Encoder, encode_maybe, encode_strict_seq
 from vibe.cardano.binary.memo_bytes import MemoBytes, SafeHash, mk_memoized
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.core_types import KeyHash
 
 __all__ = [
     "Timelock",
@@ -359,7 +359,7 @@ def _dec_timelock_raw(d: Decoder) -> TimelockRaw:
         tag = d.decode_word()
         value: TimelockRaw | None
         if tag == 0:
-            value = TimelockSignature(KeyHash(d.decode_fixed_sized(_HASH28)))
+            value = TimelockSignature(d.decode_fixed_sized(_HASH28))
         elif tag == 4:
             value = TimelockTimeStart(d.decode_word64())
         elif tag == 5:

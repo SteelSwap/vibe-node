@@ -211,7 +211,6 @@ from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import Any
 
-from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.state_store.changelog import DELETED, Lineage, Node, StaleVersionError
 from vibe.cardano.ledger.state_store.rows import MAP_TABLES, SET_TABLES, MapTable, SetTable
 from vibe.cardano.ledger.state_store.views import SqliteStateMap, SqliteStateSet
@@ -2113,7 +2112,7 @@ class StateStore:
         group's other reads do) instead of naming whatever pool the new file gave that id.
         """
         if not isinstance(v, int):
-            return KeyHash(v)
+            return v
         if gen is not None and gen != self._file_gen:
             raise StaleVersionError("frozen group: the store file was replaced (fresh load)")
         cached_gen, names = self._pool_names
@@ -2127,7 +2126,7 @@ class StateStore:
             cached_gen, old = self._pool_names
             if cached_gen != self._file_gen:
                 old = {}
-            names = {i: old.get(i) or KeyHash(p) for i, p in rows}
+            names = {i: old.get(i) or p for i, p in rows}
             self._pool_names = (self._file_gen, names)
         return names[v]
 

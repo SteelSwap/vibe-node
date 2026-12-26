@@ -24,11 +24,14 @@ import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder
 from vibe.cardano.binary.decoding import DecoderError
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj, Ptr
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.credential import (
+    Ptr,
+    key_hash_obj,
+)
 from vibe.cardano.ledger.core.state.stake import StakeWithDelegation
 from vibe.cardano.ledger.core.state_codec import (
     calculate_pool_distr,
@@ -64,7 +67,7 @@ _U64 = 1 << 64
 
 def _swd(rng: random.Random) -> StakeWithDelegation:
     return StakeWithDelegation(
-        unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), KeyHash(rng.randbytes(28))
+        unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), rng.randbytes(28)
     )
 
 
@@ -199,8 +202,7 @@ def _ref_resolve_shelley(ist: ShelleyInstantStake, acc: ShelleyAccounts) -> dict
         total = c.un_compact_coin if old is None else (old[0] + c.un_compact_coin) % _U64
         out[cred] = (total, a.stake_pool_delegation)
     return {
-        k: StakeWithDelegation(unsafe_non_zero(CompactCoin(s)), KeyHash(p))
-        for k, (s, p) in out.items()
+        k: StakeWithDelegation(unsafe_non_zero(CompactCoin(s)), p) for k, (s, p) in out.items()
     }
 
 
@@ -216,9 +218,9 @@ def test_pre_conway_snap_counts_the_pointer_stake(tmp_path: Path) -> None:
     rng = random.Random(4)
     ls = nes.nes_es.es_l_state
     pools = list(ls.ls_cert_state.pstate.ps_stake_pools)
-    pool = KeyHash(bytes(pools[0])) if pools else KeyHash(rng.randbytes(28))
-    gone = KeyHash(rng.randbytes(28))  # a pool that is not registered (retired)
-    creds = [KeyHashObj(KeyHash(rng.randbytes(28))) for _ in range(7)]
+    pool = bytes(pools[0]) if pools else rng.randbytes(28)
+    gone = rng.randbytes(28)  # a pool that is not registered (retired)
+    creds = [key_hash_obj(rng.randbytes(28)) for _ in range(7)]
     a, b, c, d_, e_, f, g = creds
     ptrs = [Ptr(10 + i, i, 0) for i in range(7)]
 

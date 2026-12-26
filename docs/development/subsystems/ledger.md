@@ -300,12 +300,13 @@ Five behaviours to know:
   `TxIn` may be MemPack bytes or CBOR `[txid, ix]`; in the `tables` file only MemPack
   is accepted (`decodeMemPack`). A Byron tip has an empty map.
 * **The governance state stays undecoded by default.** `typed_gov=True` decodes the
-  Conway `ConwayGovState` into m7.4.3's types and writes it back with its encoder. Three
-  leaves are still stubs (credentials m7.1.4, `DRepState` m7.1.0b, proposal procedures
-  m7.1.9), so on a real snapshot the typed decode is a strict xfail until they land.
-  The devnet tests use stand-ins for them. On preview, which has live proposals, that
-  does not work: `mkProposals` reads each proposal's purpose from its `GovAction`, so
-  the typed preview decode needs m7.1.9 itself.
+  Conway `ConwayGovState` into m7.4.3's types and writes it back with its encoder.
+  Credentials (m7.1.4) and proposal procedures (m7.1.9, `decode_proposal_procedure`
+  and `decode_gov_action`) decode; one leaf is still a stub (`DRepState`, m7.1.0b), so
+  on a real snapshot the typed decode is a strict xfail until it lands. The devnet
+  tests use a stand-in for it. `mkProposals` reads each proposal's purpose from its
+  `GovAction`, which m7.1.9 now decodes, so the `queryProposals` and `queryRatifyState`
+  goldens decode and re-encode byte for byte.
 
 Until module 3.14 replaces the `ExtLedgerState` strip, three positions accept any
 well-formed CBOR term where 11.2.4 checks the structure: the `WithOrigin AnnTip`, the
@@ -440,6 +441,26 @@ dropping `immutables` neither saves nor costs resident memory. The `StateMap`s
 (accounts, instant stake, DReps: about 490 MiB here) and the shared credential objects
 (about 145 MiB) are what the A3 store can take out of RAM. The pools' delegator sets
 (95 MiB) live inside the pool map; Elder's decision moved them into the store too.
+
+**Memory after the core-types swap (M7.1.4, VNODE-492).** The credentials, hashes and
+`TxIn`s in the state became the pycardano fork's lean types (`vibe.cardano.core_types`:
+a hash is a `bytes` subclass with no `__dict__`, a credential holds its tag and its exact
+hash bytes in two slots, a `TxIn` its exact tx-id bytes and index). Same harness, same
+mainnet-shaped synthetic set, two runs each (three for accounts); before = origin/main
+17f5a6b9 (vibe's own `KeyHashObj`/`ScriptHashObj`/`TxIn` dataclasses), after = this
+change. Measured with the RSS harness, mainnet-shaped synthetic set.
+
+| Component | Entries | Before | After |
+|---|---|---|---|
+| Credentials themselves (new row) | 1,300,000 | 151.1-151.3 MiB | 149.4-149.5 MiB |
+| `TxIn` keys alone (new row) | 2,000,000 | 262.3-262.5 MiB | 260.5 MiB |
+| Accounts (`ConwayAccounts`) | 1,300,000 | 257.2-258.9 MiB | 257.0-258.8 MiB |
+| Instant stake | 1,200,000 | 188.0-188.5 MiB | 188.0-188.6 MiB |
+| DReps with delegator sets | 1,000 (780 k delegators) | 43.5-45.6 MiB | 38.8-41.3 MiB |
+| Pool delegator sets | 3,000 (1.235 M delegators) | 96.6 MiB | 88.8-92.2 MiB |
+
+No component grew: the swap is at parity or slightly below on every row (decision E1,
+"L+F", chose the layout for exactly this).
 
 ### The account-map store (VNODE-18, m7.4.4b)
 
@@ -3266,10 +3287,12 @@ taken at a boundary still holds a pool that retires there, with its old paramete
 re-registered, and without the deposit refund. A reaped pool stays in `nesPd` for one
 more epoch, and in the go snapshot for two more. The Imp `SnapSpec` checks the same.
 
-**Not wired.** Nothing on the live path calls these yet. The kernel's snapshot ring
-(`node/kernel.py`, `consensus/snap.py`) still runs until M7.8.18. The consensus readers
-of `nesPd` come with M7.3.11b, forecasting with M7.4.24, and the whole NEWEPOCH with
-M7.4.23. The legacy `consensus/epoch_boundary.py` keeps only `StakeSnapshot` for that
+**Not wired.** The live path calls only `calculatePoolDistr` and `mkStakePoolSnapShot`
+yet. The kernel's snapshot ring (`node/kernel.py`, `consensus/snap.py`) still runs until
+M7.8.18; since M7.3.11b its boundary hook turns the ring's mark into an exact `PoolDistr`
+with them (`snap.mark_pool_distr`), and the forge loop's leader check reads `nesPd` of the
+held `ExtLedgerState` through `NodeKernel.ledger_view`. Forecasting comes with M7.4.24,
+and the whole NEWEPOCH with M7.4.23. The legacy `consensus/epoch_boundary.py` keeps only `StakeSnapshot` for that
 ring. Its own boundary processing is deleted, along with its tests.
 
 **Verification.**

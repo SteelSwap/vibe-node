@@ -3,10 +3,9 @@
 ``bootstrap_delegation_state`` must extract real ``PoolParams`` (with a
 populated ``vrf_keyhash``) from the Mithril ``NewEpochState``. The prior
 implementation discarded the ``pools_map`` values and ``run.py`` populated
-``DelegationState.pools[pid] = {}`` — ``build_pool_info_map`` then read
-``getattr(params, "vrf_keyhash", b"")`` and silently returned
-``PoolInfo.vrf_vk == b""`` for every Mithril-seeded pool, corrupting
-inbound header validation.
+``DelegationState.pools[pid] = {}``, so the float ``PoolInfo`` map of the time
+(removed by M7.3.11b; ``snap.mark_pool_distr`` now reads the same field) got an
+empty VRF key for every Mithril-seeded pool.
 """
 
 from __future__ import annotations
@@ -102,7 +101,7 @@ def test_returns_five_tuple_with_real_pool_params(synthetic_snapshot_dir):
 def test_undecodable_pool_is_skipped_not_seeded_empty(synthetic_snapshot_dir):
     """A pool whose PoolParams CBOR cannot be decoded must be SKIPPED
     (absent from both pool_ids and pool_params), not populated with an
-    empty dict. The latter would produce PoolInfo.vrf_vk == b"" silently.
+    empty dict. The latter would give an empty VRF key hash silently.
     """
     snapshot_dir, state_file = synthetic_snapshot_dir
     good_hash = b"\x01" * 28

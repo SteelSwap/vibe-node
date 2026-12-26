@@ -42,6 +42,7 @@ from vibe.cardano.consensus.protocol.praos import (
     TickedPraosState,
 )
 from vibe.cardano.consensus.protocol.praos_common import PraosCanBeLeader
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.crypto.vrf import (
     CertifiedVRF,
     vrf_leader_value,
@@ -50,7 +51,7 @@ from vibe.cardano.crypto.vrf import (
     vrf_prove,
 )
 from vibe.cardano.ledger.core.base_types import ActiveSlotCoeff, Nonce, PositiveUnitInterval
-from vibe.cardano.ledger.core.keys import KeyHash, hash_key
+from vibe.cardano.ledger.core.keys import hash_key
 
 __haskell_api__ = "Cardano.Protocol.TPraos.BlockHeader"
 
