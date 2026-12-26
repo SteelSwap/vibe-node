@@ -28,6 +28,12 @@ and a mini-protocol that throws fails the whole mux
 (``MiniProtocolException``, vendor/ouroboros-network/network-mux/src/Network/Mux.hs:614-621),
 which closes the socket.
 
+Local tx-submission (mini-protocol 6) is the M7 port (m7.8.10b): with the
+node's mempool the listener runs ``aTxSubmissionServer`` over it; a wrong head
+closes the connection at once, the pre-M7 flat frame is a codec failure, and
+none of the 12 frames a live 11.2.4 node received
+(``tests/conformance/vectors/ledger/n2c_submit.jsonl``) gets a reply.
+
 Local tx-monitor (mini-protocol 9) is the M7 port (m7.8.11a): with the node's
 mempool the listener answers the frozen live 11.2.4 LocalTxMonitor session
 (``tests/conformance/vectors/network/n2c_sessions.jsonl``, m7.8.2a) byte for
@@ -324,14 +330,17 @@ async def test_handshake_protocol_is_not_in_the_mux(n2c_socket: str) -> None:
         conn.close()
 
 
-async def test_decoder_failure_in_one_protocol_closes_the_connection(n2c_socket: str) -> None:
+async def test_decoder_failure_in_one_protocol_closes_the_connection(
+    n2c_socket_mempool: str,
+) -> None:
     """Bytes local tx-submission cannot decode fail its driver, so the whole mux.
 
-    ``DecoderFailure`` (Driver/Limits.hs:139-141) is a ``MiniProtocolException``
+    ``DecoderFailure`` (Driver/Simple.hs:158-170) is a ``MiniProtocolException``
     that sets the mux ``Failed`` and rethrows (network-mux Mux.hs:614-621);
-    the client sees EOF.
+    the client sees EOF. Local tx-submission runs over the node's mempool, so
+    the listener is started with one (m7.8.10b).
     """
-    conn = await _handshake_v23(n2c_socket)
+    conn = await _handshake_v23(n2c_socket_mempool)
     try:
         assert not await conn.closes_within(0.2)
         await conn.send(6, b"\xff\xff")
@@ -373,21 +382,122 @@ async def test_client_close_ends_the_connection_handler(n2c_socket: str) -> None
     conn2.close()
 
 
-async def test_responder_that_returns_is_restarted(n2c_socket: str) -> None:
+async def test_responder_that_returns_is_restarted(n2c_socket_mempool: str) -> None:
     """A clean exit keeps the connection, and the responder runs again.
 
-    ``MsgDone`` of local tx-submission (``[3]``, LocalTxSubmission/Codec.hs:150-175)
+    ``MsgDone`` of local tx-submission (``[3]``, LocalTxSubmission/Codec.hs:150-169)
     ends the run cleanly (``TraceCleanExit``, network-mux Mux.hs:607-612); the
     local inbound governor restarts the responder (InboundGovernor.hs:458-470,
     the local server's governor, Diffusion.hs:403-420). The restarted run reads
-    the next bytes, so undecodable ones then fail it and close the connection.
+    the next bytes: a second ``MsgDone`` ends it cleanly again, and
+    undecodable bytes then fail it and close the connection.
     """
-    conn = await _handshake_v23(n2c_socket)
+    conn = await _handshake_v23(n2c_socket_mempool)
     try:
+        await conn.send(6, b"\x81\x03")
+        assert not await conn.closes_within(0.3)
         await conn.send(6, b"\x81\x03")
         assert not await conn.closes_within(0.3)
         await conn.send(6, b"\xff\xff")
         assert await conn.closes_within(1.0)
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Local tx-submission (mini-protocol 6, m7.8.10b)
+# ---------------------------------------------------------------------------
+
+LOCAL_TX_SUBMISSION = 6
+_SUBMIT_ROWS = [
+    json.loads(x)
+    for x in (_ROOT / "tests/conformance/vectors/ledger/n2c_submit.jsonl").read_text().splitlines()
+    if x.strip()
+]
+
+
+@pytest.mark.parametrize(
+    "head",
+    [b"\x82\x05", b"\x83\x00", b"\x81\x00", b"\x82\x03"],
+    ids=["key-5", "submit-len-3", "submit-len-1", "done-len-2"],
+)
+async def test_local_tx_submission_wrong_head_closes_at_once(
+    n2c_socket_mempool: str, head: bytes
+) -> None:
+    """A head ``decodeLocalTxSubmission`` cannot match fails at once, with the rest still to come.
+
+    ``case (stok, len, key)`` in ``StIdle`` takes only ``(2, 0)`` and ``(1, 3)``
+    (LocalTxSubmission/Codec.hs:150-169); cborg's incremental decoder fails
+    on the first wrong token (``runDecoderWithChannel``, Driver/Simple.hs:322-336),
+    so the driver does not wait for the item to end: EOF, no reply.
+    """
+    conn = await _handshake_v23(n2c_socket_mempool)
+    try:
+        await conn.send(LOCAL_TX_SUBMISSION, head)
+        assert await conn.closes_within(1.0)
+    finally:
+        conn.close()
+
+
+async def test_local_tx_submission_flat_legacy_frame_is_a_codec_failure(
+    n2c_socket_mempool: str,
+) -> None:
+    """``[0, 6, h'tx']`` is not ``MsgSubmitTx``: the codec wants ``(2, 0)`` (Codec.hs:150-153); EOF, no reply.
+
+    The pre-M7 server read exactly this flat frame and answered it with a CBOR
+    text; Haskell's ``MsgSubmitTx`` carries the hard fork ``GenTx``
+    ``[0, [era, #6.24(tx)]]`` (Codec.hs:110-113, AcrossEras.hs:128-138).
+    """
+    tx = bytes.fromhex(_SUBMIT_ROWS[0]["cbor"])
+    assert len(tx) < 0x10000
+    flat = b"\x83\x00\x06\x59" + len(tx).to_bytes(2, "big") + tx
+    conn = await _handshake_v23(n2c_socket_mempool)
+    try:
+        await conn.send(LOCAL_TX_SUBMISSION, flat)
+        assert await conn.closes_within(1.0)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("label", [r["label"] for r in _SUBMIT_ROWS])
+async def test_local_tx_submission_frozen_frames_get_no_reply(
+    n2c_socket_mempool: str, label: str
+) -> None:
+    """Each of the 12 frames a live 11.2.4 node received, on a fresh connection: no reply, EOF, nothing admitted.
+
+    For the nine frames the node closed on (63-byte signatures), that is the
+    node's recorded answer: EOF, the mempool unchanged, the node still
+    serving. For the three it answered (``control_flip``, ``control_valid``,
+    ``control_valid_again``), it is the fail-closed answer until M7.8.9 (and
+    the m7.1.13 ``GenTx`` stub's on this base): never a ``MsgAcceptTx`` or a
+    vibe-only ``MsgRejectTx``. A new connection is served afterwards.
+    """
+    row = next(r for r in _SUBMIT_ROWS if r["label"] == label)
+    node = row["node"]
+    if node["outcome"] == "connection_closed":
+        assert node["closed_by"] == "EOF" and node["running_after"] is True
+        assert node["after"]["mempool_txs"] == node["before"]["mempool_txs"]
+    conn = await _handshake_v23(n2c_socket_mempool)
+    try:
+        await conn.send(LOCAL_TX_SUBMISSION, bytes.fromhex(row["sent_hex"]))
+        assert await conn.closes_within(2.0)
+    finally:
+        conn.close()
+    conn2 = await _handshake_v23(n2c_socket_mempool)
+    try:
+        assert not await conn2.closes_within(0.2)
+    finally:
+        conn2.close()
+
+
+async def test_local_tx_submission_is_skipped_without_a_mempool(n2c_socket: str) -> None:
+    """With no mempool the responder is not registered, as local tx-monitor's (the node always passes one)."""
+    conn = await _handshake_v23(n2c_socket)
+    try:
+        await conn.send(LOCAL_TX_SUBMISSION, b"\xff\xff")
+        # No responder reads them (a registered one would fail and close the
+        # connection); the mux keeps the bytes and the connection stays up.
+        assert not await conn.closes_within(0.3)
     finally:
         conn.close()
 

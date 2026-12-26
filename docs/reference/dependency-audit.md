@@ -236,7 +236,7 @@ and its encoders in its own module:
 | `network/blockfetch/codec.py`, `network/blockfetch_protocol.py` | m7.7.7, m7.7.9 blockfetch-client |
 | `network/local_chainsync.py` | m7.8.14 local-chainsync |
 | `network/local_statequery.py` | m7.8.6 lsq-query-codecs |
-| `network/local_txsubmission.py` | m7.8.10 local-txsubmission |
+| ~~`network/local_txsubmission.py`~~ | deleted by m7.8.10b local-txsubmission (the server reads through `vibe.cardano.binary` via the m7.8.2a codec) |
 | ~~`network/local_txmonitor.py`~~ | deleted by m7.8.11a local-txmonitor (the server reads through `vibe.cardano.binary` via the m7.8.2a codec) |
 | `packages/vibe-core/src/vibe/core/protocols/runner.py` (plain `cbor2`, framing only) | m7.7.3 driver-limits |
 | `serialization/block.py`, `serialization/transaction.py` | m7.1.14 legacy-serialization-removal |

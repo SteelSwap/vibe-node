@@ -30,7 +30,7 @@
 5. `keepalive_protocol.py:385` — keep-alive stop requested
 6. `keepalive_protocol.py:400` — keep-alive stop during wait
 7. `local_chainsync_protocol.py:660` — local chain-sync MsgDone
-8. `local_txsubmission_protocol.py:410` — local tx-submission MsgDone
+8. ~~`local_txsubmission_protocol.py:410` — local tx-submission MsgDone~~ (file deleted by m7.8.10b)
 9. `local_txmonitor_protocol.py:702` — local tx-monitor MsgDone
 10. `txsubmission_protocol.py:594` — tx-submission stop requested
 11. `txsubmission_protocol.py:610` — tx-submission MsgDone
