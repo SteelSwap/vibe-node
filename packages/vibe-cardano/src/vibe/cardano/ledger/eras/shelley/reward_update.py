@@ -5,9 +5,24 @@ calculation is spread over the epoch it is ``Pulsing`` (the epoch-state snapshot
 the calculation reads and the pulser with the work still to do); once done it is
 ``Complete`` with the ``RewardUpdate`` the epoch boundary applies.
 
-This module holds the data types and their ``EncCBOR``/``DecCBOR`` only. The
-pulsing itself (``startStep``, ``pulseStep``, ``completeStep``, ``RewardPulser``'s
-``Pulsable`` instance) is M7.4.15b.
+This module holds the data types and their ``EncCBOR``/``DecCBOR`` (M7.4.15a), and the
+pulser's own step (M7.4.15b): ``rewardStakePoolMember`` and ``RewardPulser``'s
+``Pulsable`` instance (``done``, ``current``, ``pulseM``, ``completeM``). The phases that
+drive it (``startStep``, ``pulseStep``, ``completeStep``, ``completeRupd``) are
+``ledger.eras.shelley.pulsing_reward``.
+
+**The pulser's balance streams.** ``startStep`` hands the pulser the go snapshot's
+``ActiveStake`` map itself (``unActiveStake activeStake``, no copy), and ``pulseM``
+takes ``VMap.splitAt n`` of it. A snapshot in the state store is a ``FrozenMap``
+(``state_store.snapshots``): its ``split_at`` reads the first ``n`` rows from SQLite and
+leaves a view of the same group after the last key taken, so the delegators are never
+all in memory. An in-memory map (tests, a decode without a store) is split in ``Ord``.
+
+**``accumRewardAns`` is persistent.** Haskell's ``Map.insert`` shares the old map; a
+LedgerDB version from before a pulse keeps its own answer. :class:`RewardAccum` is that
+map as a tuple of chunks, one per pulse: a pulse appends one chunk (the credentials of
+one ``splitAt``, all above the previous chunk's in ``Ord``), never copies the earlier
+ones, and iterates in ascending ``Ord``.
 
 **Versions.** Every codec runs at the version of the ``Enc``/decoder it is given,
 which for ``nesRu`` is the era's ``eraProtVerLow`` (``toEraCBOR``). The encodings
@@ -32,8 +47,9 @@ at cardano-ledger 8af7a3a9: ``RewardAns`` :89-102, ``RewardUpdate`` :111-142,
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from vibe.cardano.binary.coders import invalid_key
 from vibe.cardano.binary.decoder import (
@@ -53,6 +69,7 @@ from vibe.cardano.ledger.core.coin import Coin, DeltaCoin
 from vibe.cardano.ledger.core.rewards import (
     Reward,
     RewardSet,
+    RewardType,
     dec_reward,
     dec_reward_set,
     enc_reward,
@@ -82,6 +99,7 @@ from vibe.cardano.ledger.eras.shelley.rewards import (
     PoolRewardInfo,
     dec_pool_reward_info,
     enc_pool_reward_info,
+    reward_one_pool_member,
 )
 
 __all__ = [
@@ -90,6 +108,8 @@ __all__ = [
     "Pulser",
     "Pulsing",
     "PulsingRewUpdate",
+    "AscendingBalance",
+    "RewardAccum",
     "RewardAns",
     "RewardPulser",
     "RewardSnapShot",
@@ -106,6 +126,11 @@ __all__ = [
     "enc_reward_ans",
     "enc_reward_snap_shot",
     "enc_reward_update",
+    "pulser_complete_m",
+    "pulser_current",
+    "pulser_done",
+    "pulser_pulse_m",
+    "reward_stake_pool_member",
 ]
 
 D = VersionedDecoder
@@ -427,9 +452,250 @@ def dec_pulsing_rew_update(d: D, ix: Interns | None = None) -> PulsingRewUpdate:
     def body(d: D, tag: int) -> tuple[int, PulsingRewUpdate]:
         if tag == 0:
             snap = dec_reward_snap_shot(d, interns)
+            if interns.store is not None:
+                # a load into the state store: the pulser's balance and fvAddrsRew go to
+                # a ``rupd`` group (M7.4.15b), the bytes accepted are the same
+                from vibe.cardano.ledger.state_store.snapshots import dec_pulser_into_store
+
+                return 3, Pulsing(snap, dec_pulser_into_store(d, interns))
             return 3, Pulsing(snap, dec_pulser(d, interns))
         if tag == 1:
             return 2, Complete(dec_reward_update(d, interns))
         invalid_key(tag, "(Int,PulsingRewUpdate)")
 
     return decode_record_sum(d, "PulsingRewUpdate", body)
+
+
+# ---------------------------------------------------------------------------
+# The pulser's step (M7.4.15b): rewardStakePoolMember and the Pulsable instance
+# (RewardUpdate.hs:250-311)
+# ---------------------------------------------------------------------------
+
+
+class RewardAccum(Mapping[Credential, Reward]):
+    """``accumRewardAns :: Map (Credential Staking) Reward`` as a persistent map.
+
+    A tuple of chunks, each a ``dict`` in ascending ``Ord``, every key of a chunk above
+    every key of the chunks before it, so iteration is ascending and a lookup is the
+    one chunk holding the key. :meth:`inserted` is ``Map.insert`` of each entry of a
+    pulse: it appends one chunk and leaves this map (an older LedgerDB version's) as it
+    was. Keys that would break the order (only a hand-made answer has them) are merged
+    into one new chunk with ``Map.insert``'s replacement, the slow but exact path.
+
+    Held in RAM, as Haskell's ``Map`` is: by the end of the epoch it holds every
+    rewarded delegator (and a ``Complete`` update's ``rs`` the same again). Keeping it
+    in the store is a memory item, not a verdict: owner VNODE-699 (M7.4.23, S4b store
+    card), with the reward-balance apply that reads it.
+    """
+
+    __slots__ = ("_chunks", "_last", "_n")
+
+    def __init__(self, chunks: tuple[Mapping[Credential, Reward], ...] = ()) -> None:
+        self._chunks = tuple(c for c in chunks if c)
+        self._n = sum(len(c) for c in self._chunks)
+        self._last: Credential | None = (
+            max(self._chunks[-1], key=cred_ord) if self._chunks else None
+        )
+
+    @classmethod
+    def of(cls, m: Mapping[Credential, Reward]) -> RewardAccum:
+        """The answer ``m`` (a decoded ``Map``) as one chunk, in ascending ``Ord``."""
+        if isinstance(m, RewardAccum):
+            return m
+        return cls((dict(sorted(m.items(), key=lambda kv: cred_ord(kv[0]))),))
+
+    def inserted(self, new: Mapping[Credential, Reward]) -> RewardAccum:
+        """``foldl (\\m (k, v) -> Map.insert k v m) self new`` without touching ``self``."""
+        if not new:
+            return self
+        first = min(new, key=cred_ord)
+        if self._last is None or cred_ord(first) > cred_ord(self._last):
+            chunk = dict(sorted(new.items(), key=lambda kv: cred_ord(kv[0])))
+            out = RewardAccum.__new__(RewardAccum)
+            out._chunks = (*self._chunks, chunk)
+            out._n = self._n + len(chunk)
+            out._last = max(chunk, key=cred_ord)
+            return out
+        merged = dict(self.items())
+        merged.update(new)  # Map.insert replaces an existing key's value
+        return RewardAccum.of(merged)
+
+    def __getitem__(self, k: Credential) -> Reward:
+        for c in reversed(self._chunks):
+            if k in c:
+                return c[k]
+        raise KeyError(k)
+
+    def __contains__(self, k: object) -> bool:
+        return any(k in c for c in self._chunks)
+
+    def __iter__(self) -> Iterator[Credential]:
+        for c in self._chunks:
+            yield from c
+
+    def __len__(self) -> int:
+        return self._n
+
+    def __repr__(self) -> str:
+        return f"RewardAccum({len(self._chunks)} chunks, {self._n} rewards)"
+
+
+def reward_stake_pool_member(
+    free: FreeVars,
+    accum: dict[Credential, Reward],
+    recent: dict[Credential, RewardSet],
+    cred: Credential,
+    swd: StakeWithDelegation,
+) -> None:
+    """``rewardStakePoolMember`` (RewardUpdate.hs:250-275), into this pulse's new entries.
+
+    ``poolId = swdDelegation swd``; ``Nothing`` (no change) when the pool made no
+    blocks (not in ``fvPoolRewardInfo``) or ``rewardOnePoolMember`` gives ``Nothing``;
+    otherwise ``Map.insert cred (Reward MemberReward poolId r)`` into ``accum`` and the
+    singleton set into ``recent``. ``accum``/``recent`` are the pulse's own dicts (its
+    new chunk and its ``RewardEvent``); the caller adds the chunk to the answer.
+    """
+    pool_id = swd.swd_delegation
+    pool_ri = free.fv_pool_reward_info.get(pool_id)
+    if pool_ri is None:
+        return
+    r = reward_one_pool_member(
+        free.fv_prot_ver,
+        free.fv_total_stake,
+        free.fv_addrs_rew,
+        pool_ri,
+        cred,
+        Coin(swd.swd_stake.un_non_zero.un_compact_coin),
+    )
+    if r is None:
+        return
+    ans = Reward(RewardType.MEMBER_REWARD, pool_id, r)
+    accum[cred] = ans
+    recent[cred] = (ans,)  # Set.singleton: there is only ever one member reward
+
+
+def _is_empty(m: Mapping[Any, Any]) -> bool:
+    return len(m) == 0
+
+
+class AscendingBalance(Mapping[Credential, StakeWithDelegation]):
+    """An in-memory balance in ascending ``Ord``: a shared tuple of entries and a start.
+
+    ``VMap.splitAt`` on a ``VMap`` (a sorted array) shares the array; so does
+    :meth:`split_at` here (a new start index), so the pulses of an in-memory balance
+    cost what they read. A store-backed snapshot is a ``FrozenMap`` instead.
+    """
+
+    __slots__ = ("_index", "_items", "_start")
+
+    def __init__(
+        self, items: tuple[tuple[Credential, StakeWithDelegation], ...], start: int = 0
+    ) -> None:
+        self._items = items
+        self._start = start
+        self._index: dict[Credential, StakeWithDelegation] | None = None
+
+    @classmethod
+    def of(cls, m: Mapping[Credential, StakeWithDelegation]) -> AscendingBalance:
+        if isinstance(m, AscendingBalance):
+            return m
+        return cls(tuple(sorted(m.items(), key=lambda kv: cred_ord(kv[0]))))
+
+    @property
+    def key_order(self) -> Any:
+        return cred_ord
+
+    def ordered_items(self) -> Iterator[tuple[Credential, StakeWithDelegation]]:
+        return iter(self._items[self._start :])
+
+    def split_at(
+        self, n: int
+    ) -> tuple[list[tuple[Credential, StakeWithDelegation]], AscendingBalance]:
+        cut = min(self._start + max(n, 0), len(self._items))
+        return list(self._items[self._start : cut]), AscendingBalance(self._items, cut)
+
+    def __getitem__(self, k: Credential) -> StakeWithDelegation:
+        if self._index is None:
+            self._index = dict(self._items[self._start :])
+        return self._index[k]
+
+    def __iter__(self) -> Iterator[Credential]:
+        return (k for k, _v in self._items[self._start :])
+
+    def __len__(self) -> int:
+        return len(self._items) - self._start
+
+    def __repr__(self) -> str:
+        return f"AscendingBalance({len(self)} delegators)"
+
+
+def _split_at(
+    m: Mapping[Credential, StakeWithDelegation], n: int
+) -> tuple[list[tuple[Credential, StakeWithDelegation]], Mapping[Credential, StakeWithDelegation]]:
+    """``VMap.splitAt n``: the first ``n`` entries in ``Ord``, and the map of the rest.
+
+    A store-backed snapshot (``state_store.snapshots.FrozenMap``) reads the ``n`` rows
+    and returns a view after the last key; an in-memory map becomes an
+    :class:`AscendingBalance`, whose splits share its entries. ``n <= 0`` takes nothing
+    (``VMap.splitAt`` is ``Data.Vector``'s ``splitAt``, which clamps).
+    """
+    split_at = getattr(m, "split_at", None)
+    if split_at is None:
+        m = AscendingBalance.of(m)
+        split_at = m.split_at
+    head, rest = split_at(max(n, 0))
+    return head, rest
+
+
+def _ordered(
+    m: Mapping[Credential, StakeWithDelegation],
+) -> Iterator[tuple[Credential, StakeWithDelegation]]:
+    """``VMap.foldlWithKey``'s order: ascending ``Ord``, streamed for a stored map."""
+    ordered_items = getattr(m, "ordered_items", None)
+    if ordered_items is not None and getattr(m, "key_order", None) is cred_ord:
+        return iter(ordered_items())
+    return iter(sorted(m.items(), key=lambda kv: cred_ord(kv[0])))
+
+
+def pulser_done(p: RewardPulser) -> bool:
+    """``done (RSLP _n _free zs _ans) = VMap.null zs`` (RewardUpdate.hs:301)."""
+    return _is_empty(p.balance)
+
+
+def pulser_current(p: RewardPulser) -> RewardAns:
+    """``current (RSLP _ _ _ ans) = ans`` (RewardUpdate.hs:302)."""
+    return p.ans
+
+
+def pulser_pulse_m(p: RewardPulser) -> RewardPulser:
+    """``pulseM`` (RewardUpdate.hs:303-309): reward the next ``n`` delegators.
+
+    ``pulseM p@(RSLP n free balance (clearRecent -> ans))``: an empty balance returns
+    ``p`` itself (its ``recentRewardAns`` *not* cleared); otherwise ``(steps, balance')
+    = VMap.splitAt n balance`` and ``ans' = VMap.foldlWithKey (rewardStakePoolMember
+    free) ans steps`` with ``ans``'s recent rewards cleared first (``clearRecent``,
+    :297-298), so the new ``recentRewardAns`` holds exactly this pulse's rewards.
+    """
+    if _is_empty(p.balance):
+        return p
+    steps, balance2 = _split_at(p.balance, p.pulse_size)
+    accum: dict[Credential, Reward] = {}
+    recent: dict[Credential, RewardSet] = {}
+    for cred, swd in steps:
+        reward_stake_pool_member(p.free_vars, accum, recent, cred, swd)
+    ans2 = RewardAns(RewardAccum.of(p.ans.accum_reward_ans).inserted(accum), recent)
+    return RewardPulser(p.pulse_size, p.free_vars, balance2, ans2)
+
+
+def pulser_complete_m(p: RewardPulser) -> RewardAns:
+    """``completeM`` (RewardUpdate.hs:310-311): reward every delegator left.
+
+    ``completeM (RSLP _ free balance (clearRecent -> ans)) = pure $ VMap.foldlWithKey
+    (rewardStakePoolMember free) ans balance``: the recent rewards are cleared, then
+    the whole remaining balance is folded in ``Ord`` (streamed for a stored snapshot).
+    """
+    accum: dict[Credential, Reward] = {}
+    recent: dict[Credential, RewardSet] = {}
+    for cred, swd in _ordered(p.balance):
+        reward_stake_pool_member(p.free_vars, accum, recent, cred, swd)
+    return RewardAns(RewardAccum.of(p.ans.accum_reward_ans).inserted(accum), recent)

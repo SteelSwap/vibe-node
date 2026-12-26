@@ -277,8 +277,9 @@ def test_retired_modules_are_gone_and_not_imported() -> None:
 # Retired names: names whose module still exists but that no vibe-node file may import
 # or reach as a module attribute again. ``compute_script_integrity_hash`` re-encoded
 # the redeemers and datums; the script integrity hash is taken over their original
-# bytes by ``ledger/eras/alonzo/script_integrity.py`` (m7.1.10a, SER-11). Its
-# definition in ``ledger/alonzo_types.py`` is S4a's to delete. The ``crypto/ocert.py``
+# bytes by ``ledger/eras/alonzo/script_integrity.py`` (m7.1.10a, SER-11). Its module,
+# ``ledger/alonzo_types.py``, is gone (m7.4.21); the guard stays so it is not re-added.
+# The ``crypto/ocert.py``
 # names are the spec-shaped OCERT check that 3.9b deleted (m7.3.9b): a header's
 # OCERT checks are ``doValidateKESSignature``'s, in consensus/protocol/praos.py
 # (3.9a); ``slot_to_kes_period`` duplicated ``kesPeriod`` (protocol/praos/header.py).

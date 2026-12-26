@@ -12,6 +12,15 @@ without the flag (``toCBORForSizeComputation``, ``T``:485-496).
 The parts are decoded as in :mod:`vibe.cardano.ledger.eras.shelley.tx` (the era's key
 tables, then the pycardano fork's decoders at the era's ``eraProtVerLow``).
 
+The rules' side of ``Tx.hs`` (``Tx.hs`` = ``T``; size and minimum fee below):
+
+* :class:`AlonzoStAnnTx`: the statically annotated transaction (Tx.hs:607-617), the
+  signal of the Conway UTXOW, UTXO and UTXOS rules, and :func:`mk_alonzo_st_ann_tx`
+  (``mkAlonzoStAnnTx``, vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo.hs:127-170;
+  Conway's ``mkStAnnTx``, Conway.hs:53).
+* :func:`get_total_ex_units`: ``getTotalExUnits`` (Tx.hs:330-331), the sum of the
+  redeemers' budgets of a decoded transaction (the facade's witness set).
+
 Haskell counterpart (11.2.4 pins, ``T`` =
 vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Tx.hs; the Alonzo body
 vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxBody.hs:462-498, the
@@ -27,8 +36,9 @@ fee of the total execution units. Conway's ``sizeTxF`` is the same function
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.binary.decoding import Decoder, TokenType, Version
 from vibe.cardano.core_types import TxAuxData, TxAuxDataHash, TxId, TxWits, original_cbor
@@ -52,10 +62,13 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ALONZO",
+    "AlonzoStAnnTx",
     "AlonzoTx",
     "alonzo_min_fee_tx",
     "decode_alonzo_era_tx",
     "decode_alonzo_tx",
+    "get_total_ex_units",
+    "mk_alonzo_st_ann_tx",
     "size_alonzo_tx",
 ]
 
@@ -257,3 +270,118 @@ def alonzo_min_fee_tx(
         + fixed.un_compact_coin
         + txscriptfee(prices, total_ex_units).un_coin
     )
+
+
+# ---------------------------------------------------------------------------
+# AlonzoStAnnTx (Tx.hs:607-617) and mkAlonzoStAnnTx (Alonzo.hs:127-170)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class AlonzoStAnnTx:
+    """A transaction with what the rules derive from it and the ledger state once.
+
+    Haskell: ``data AlonzoStAnnTx l era = AlonzoStAnnTx {asatTx, asatScriptsNeeded,
+    asatScriptsProvided, asatPlutusLanguagesUsed, asatPlutusRunnableCache,
+    asatPlutusScriptsWithContext}`` (Tx.hs:607-617); ``type StAnnTx l ConwayEra``
+    is it (the ``mkStAnnTx`` of ``ApplyTx ConwayEra``, Conway.hs:53). The getters are
+    ``txStAnnTxG`` (Tx.hs:228) and the ``AlonzoEraUTxO`` ones (Alonzo/UTxO.hs:158-214).
+
+    Attributes:
+        tx: ``asatTx``, the transaction (a :class:`~vibe.cardano.ledger.eras.conway.tx.ConwayTx`).
+        scripts_needed: ``asatScriptsNeeded`` (``getScriptsNeeded utxo body``), read by UTXOW;
+            ``None`` until module 4.7's spending, minting, withdrawing and voting parts land.
+        scripts_provided: ``asatScriptsProvided`` (``getScriptsProvided utxo tx``), read by
+            UTXOW; ``None`` until module 4.7 lands it.
+        plutus_languages_used: ``asatPlutusLanguagesUsed``, read by UTXOW's script
+            integrity check; ``None`` until ``resolveNeededPlutusScriptsWithPurpose`` lands
+            (4.7/4.8).
+        plutus_runnable_cache: ``asatPlutusRunnableCache`` (``StAnnTxCache``), passed on.
+        plutus_scripts_with_context: ``asatPlutusScriptsWithContext``: the
+            ``Either (NonEmpty CollectError) [PlutusWithContext]`` of
+            ``scriptsWithContextFromLedgerTxInfo``: a
+            :class:`~vibe.cardano.ledger.core.plutus.evaluate.CollectErrors` (``Left``) or a
+            tuple of ``PlutusWithContext`` (``Right``). UTXOS reads it
+            (``plutusScriptsWithContextStAnnTx``, Alonzo/UTxO.hs:206-214).
+    """
+
+    tx: Any
+    scripts_needed: Any
+    scripts_provided: Any
+    plutus_languages_used: Any
+    plutus_runnable_cache: Mapping[Any, Any] = field(default_factory=dict)
+    plutus_scripts_with_context: Any = ()
+
+
+def mk_alonzo_st_ann_tx(
+    epoch_info: object,
+    system_start: object,
+    pp: object,
+    utxo: object,
+    cache: Mapping[Any, Any],
+    tx: Any,
+    *,
+    scripts_needed: Any = None,
+    scripts_provided: Any = None,
+    plutus_languages_used: Any = None,
+) -> AlonzoStAnnTx:
+    """``mkAlonzoStAnnTx ei sysStart pp utxo stAnnTxCache tx`` (Alonzo.hs:127-170).
+
+    ``asatPlutusScriptsWithContext`` comes from the phase-2 seam,
+    :func:`vibe.cardano.ledger.eras.alonzo.plutus.evaluate.collect_plutus_scripts_with_context`
+    (module 4.9a; module 4.9b fills it with module 5.10's evaluator). Haskell builds it
+    lazily from the same inputs (``scriptsWithContextFromLedgerTxInfo``); the seam raises
+    ``NotImplementedError("m7.4.9b")`` for a transaction that provides a Plutus script.
+
+    ``scripts_needed``, ``scripts_provided`` and ``plutus_languages_used`` are the caller's
+    until modules 4.7 and 4.8 compute them here; UTXOS does not read them. The cache is
+    passed on unchanged: a transaction without Plutus scripts resolves none
+    (``resolveNeededPlutusScriptsWithPurpose`` adds only what it resolves).
+    """
+    from vibe.cardano.ledger.eras.alonzo.plutus.evaluate import (
+        collect_plutus_scripts_with_context,
+    )
+
+    return AlonzoStAnnTx(
+        tx=tx,
+        scripts_needed=scripts_needed,
+        scripts_provided=scripts_provided,
+        plutus_languages_used=plutus_languages_used,
+        plutus_runnable_cache=cache,
+        plutus_scripts_with_context=collect_plutus_scripts_with_context(
+            epoch_info, system_start, pp, tx, utxo
+        ),
+    )
+
+
+def _tag(tag: object) -> int:
+    """The redeemer tag's wire number (the fork's ``RedeemerTag`` is a plain ``Enum``)."""
+    return int(getattr(tag, "value", tag))  # type: ignore[call-overload]
+
+
+def get_total_ex_units(wits: object) -> ExUnits:
+    """``getTotalExUnits tx = foldMap snd $ tx ^. witsTxL . rdmrsTxWitsL . unRedeemersL``.
+
+    ``wits`` is the decoded witness set (the facade's ``TxWits``, the pycardano fork's
+    ``TransactionWitnessSet``). The redeemers are a ``Map (PlutusPurpose AsIx era)
+    (Data era, ExUnits)``: both wire forms become the map with ``Map.fromList``, so a
+    purpose written twice counts once, with its last budget (``RedeemersRaw``'s
+    decoder, Alonzo/TxWits.hs:566-615). The sum is over ``Natural`` (no overflow).
+    No redeemers is ``mempty``, ``ExUnits 0 0``.
+
+    Haskell: ``getTotalExUnits`` (Tx.hs:330-331).
+    """
+    redeemers = getattr(wits, "redeemer", None)
+    if not redeemers:
+        return ExUnits(0, 0)
+    budgets: dict[tuple[int, int], object] = {}
+    if hasattr(redeemers, "items"):  # the map form (``RedeemerMap``)
+        for key, value in redeemers.items():
+            budgets[(_tag(key.tag), int(key.index))] = value.ex_units
+    else:  # the array form
+        for rdmr in redeemers:
+            budgets[(_tag(rdmr.tag), int(rdmr.index))] = rdmr.ex_units
+    total = ExUnits(0, 0)
+    for ex in budgets.values():
+        total = total + ExUnits(int(ex.mem), int(ex.steps))  # type: ignore[attr-defined]
+    return total

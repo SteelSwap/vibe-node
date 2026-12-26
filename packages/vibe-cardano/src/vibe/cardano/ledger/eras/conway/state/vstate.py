@@ -80,7 +80,7 @@ class VState:
 def dec_drep_state(
     d: VersionedDecoder, ix: Interns | None = None, owner: bytes | None = None
 ) -> DRepState:
-    """``DecShareCBOR DRepState``: ``RecD DRepState`` of 4 fields (DRep.hs:183-191),
+    """``DecShareCBOR DRepState``: ``RecD DRepState`` of 4 fields (DRep.hs:181-190),
     definite length only (``decode_rec_d``).
 
     With a store in ``ix`` and the DRep's key bytes (``owner``), the delegators stream
@@ -107,7 +107,7 @@ def dec_drep_state(
 
 
 def enc_drep_state(e: Enc, s: DRepState) -> None:
-    """``EncCBOR DRepState`` (DRep.hs:193-200)."""
+    """``EncCBOR DRepState`` (DRep.hs:192-199)."""
     e.list_len(4)
     e.word(s.drep_expiry)
     e.strict_maybe(s.drep_anchor, enc_anchor)

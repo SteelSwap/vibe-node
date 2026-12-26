@@ -36,7 +36,6 @@ from hypothesis import strategies as st
 
 from vibe.cardano.binary.decoder import VersionedDecoder
 from vibe.cardano.binary.decoding import (
-    Decoder,
     DecoderErrorDeserialiseFailure,
     DecoderErrorLeftover,
 )
@@ -50,7 +49,6 @@ from vibe.cardano.core_types import TxIn
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr
 from vibe.cardano.ledger.core.tx_out import CompactTxOut, TxOutEra
-from vibe.cardano.ledger.eras.conway.governance import _wire
 from vibe.cardano.ledger.eras.conway.governance.state import ConwayGovState
 from vibe.cardano.ledger.eras.shelley.ledger_state_codec import UndecodedGovState
 
@@ -76,39 +74,6 @@ if not all(p.is_dir() for p in SNAPSHOTS.values()):
 def _files(name: str) -> tuple[bytes, bytes]:
     d = SNAPSHOTS[name]
     return (d / "state").read_bytes(), (d / "tables").read_bytes()
-
-
-# ---------------------------------------------------------------------------
-# Leaf stand-ins for the typed governance state
-# ---------------------------------------------------------------------------
-
-
-class _Opaque:
-    """A foreign leaf kept as its exact bytes (its owner's codec has not landed)."""
-
-    __slots__ = ("raw",)
-
-    def __init__(self, raw: bytes) -> None:
-        self.raw = raw
-
-
-def _opaque(d: Decoder) -> _Opaque:
-    return _Opaque(bytes(d.with_slice(lambda d: d.skip_term())[1]))  # type: ignore[attr-defined]
-
-
-@pytest.fixture
-def gov_leaves(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The two ``_wire`` leaves that are still stubs, by stand-ins.
-
-    ``DRepState`` (m7.1.0b) and ``ProposalProcedure`` (m7.1.9): opaque byte slices
-    written back verbatim. Credentials decode for real (``decode_credential``, m7.1.4).
-
-    Everything m7.4.3 owns is decoded and re-encoded for real.
-    """
-    monkeypatch.setattr(_wire, "dec_drep_state", _opaque)
-    monkeypatch.setattr(_wire, "enc_drep_state", lambda s: s.raw)
-    monkeypatch.setattr(_wire, "dec_proposal_procedure", _opaque)
-    monkeypatch.setattr(_wire, "enc_proposal_procedure", lambda s: s.raw)
 
 
 # ---------------------------------------------------------------------------
@@ -235,7 +200,7 @@ def test_snapshot_equals_the_haskell_oracle_digests() -> None:
     assert hashlib.sha256(gov.raw).hexdigest() == want["gov_state_sha256"]
 
 
-def test_typed_gov_state_equals_the_haskell_oracle(gov_leaves: None) -> None:
+def test_typed_gov_state_equals_the_haskell_oracle() -> None:
     """The Conway ``GovState`` typed (m7.4.3): Haskell's gov-state hash and current pparams.
 
     Re-encoding the typed ``ConwayGovState`` gives the bytes the oracle hashed, its
@@ -256,17 +221,12 @@ def test_typed_gov_state_equals_the_haskell_oracle(gov_leaves: None) -> None:
 
 
 @pytest.mark.parametrize("name", list(SNAPSHOTS))
-def test_typed_gov_state_round_trips(name: str, gov_leaves: None) -> None:
-    state, _ = _files(name)
-    assert sc.encode_snapshot_state(sc.decode_snapshot_state(state, typed_gov=True)) == state
-
-
-@pytest.mark.parametrize("name", list(SNAPSHOTS))
 def test_typed_gov_state_without_stand_ins(name: str) -> None:
-    """The fully typed decode: strict-xfail until m7.1.4, m7.1.0b and m7.1.9 land.
+    """The fully typed decode, every leaf by its own codec, round-trips the state file.
 
-    Registered in tests/conformance/divergences/ledger-state.toml; the last of those
-    owners to land sees the XPASS and deletes the entry.
+    Credentials (m7.1.4), proposal procedures (m7.1.9) and ``DRepState`` (the pulser
+    snapshot's DRep-state map, DRep.hs:178-199, through the voting state's port since
+    m7.4.23a) all decode for real; no leaf is kept as opaque bytes.
     """
     state, _ = _files(name)
     ext = sc.decode_snapshot_state(state, typed_gov=True)

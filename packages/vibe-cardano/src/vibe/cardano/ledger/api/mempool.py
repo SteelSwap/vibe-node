@@ -15,9 +15,10 @@ cardano-ledger-api 1.x at the 11.2.4 pin has no ``Cardano.Ledger.Api.Mempool``
 module; the plan places this contract at ``ledger/api/mempool.py`` and it
 mirrors the Shelley API module the node actually uses.
 
-Only the Conway era is in scope (plan §2.4; earlier eras are DEFER-LOW).
-The rule behind it (MEMPOOL → LEDGER) is m7.4.21; here the entry points are
-stubs.
+Only the Conway era is in scope (earlier eras are DEFER-LOW). The rule behind it is
+Conway's MEMPOOL (:mod:`vibe.cardano.ledger.eras.conway.rules.mempool`) over LEDGER
+(:mod:`vibe.cardano.ledger.eras.conway.rules.ledger`), m7.4.21. Nothing on the live path
+calls this module before checkpoint C2 (M7.8.9 wires it into the mempool).
 """
 
 from __future__ import annotations
@@ -48,8 +49,6 @@ __all__ = [
     "reapply_tx",
     "reapply_validated_tx",
 ]
-
-_STUB = "lands in m7.4.21-conway-ledger-mempool"
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,14 +100,34 @@ class ApplyTxError:
     def __add__(self, other: ApplyTxError) -> ApplyTxError:
         return ApplyTxError(self.failures + other.failures)
 
-    def to_cbor(self) -> bytes:
-        """``encCBOR``: the ``NonEmpty ConwayLedgerPredFailure`` list."""
-        raise NotImplementedError(f"ApplyTxError.to_cbor {_STUB}")
+    def to_cbor(self, version: int = 9) -> bytes:
+        """``encCBOR``: the ``NonEmpty ConwayLedgerPredFailure`` as a list (``encodeList``,
+        cardano-ledger-binary EncCBOR.hs:302-310), at ``version`` (the era's, 9 for Conway
+        until protocol version 10's encoders differ; consensus serialises at the
+        negotiated node-to-client ledger version).
+        """
+        from vibe.cardano.binary.decoding import Version
+        from vibe.cardano.binary.encoder import Encoder, encode_list
+
+        e = Encoder(Version(version))
+        encode_list(e, lambda e, f: f.enc_cbor(e), self.failures)
+        return e.result()
 
     @classmethod
     def from_cbor(cls, data: bytes, version: int) -> Self:
-        """``decCBOR``."""
-        raise NotImplementedError(f"ApplyTxError.from_cbor {_STUB}")
+        """``decCBOR``: held off (see :data:`FROM_CBOR_OWNER`).
+
+        Raises:
+            NotImplementedError: always; the typed decoders of the ~95 nested failure
+                constructors are not ported.
+        """
+        raise NotImplementedError(f"ApplyTxError.from_cbor: {FROM_CBOR_OWNER}")
+
+
+FROM_CBOR_OWNER = "m7.8.10 (LocalTxSubmission client side, the only reader of the bytes)"
+"""Who ports ``DecCBOR (ApplyTxError ConwayEra)``: vibe only ever writes these bytes (the
+LocalTxSubmission server's reject); a reader is needed only by a client that decodes a
+reject, which is LocalTxSubmission's (M7.8.10)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,14 +153,87 @@ class Validated:
     tx: Any
 
 
+def _typed_gov_state(gov: Any) -> Any:
+    """The gov state as a ``ConwayGovState``: the ``NewEpochState`` codec keeps it as one
+    undecoded term (``UndecodedGovState``); LEDGER reads its proposals, committee and
+    constitution, so it is decoded here (``DecCBOR (ConwayGovState era)``).
+
+    Raises:
+        NotImplementedError: a gov state whose pulser is in the state store
+            (``StoredPulserGovState``): the mempool state of a node that stows it is
+            M7.8.9's to build.
+    """
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.ledger.eras.conway.governance.state import (
+        ConwayGovState,
+        decode_conway_gov_state,
+    )
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY, UndecodedGovState
+
+    if isinstance(gov, ConwayGovState):
+        return gov
+    if isinstance(gov, UndecodedGovState):
+        return decode_full(CONWAY.version, "ConwayGovState", decode_conway_gov_state, gov.raw)
+    raise NotImplementedError(
+        f"mk_mempool_state of a {type(gov).__name__} gov state: M7.8.9 (the live mempool)"
+    )
+
+
 def mk_mempool_env(nes: Any, slot: int) -> LedgerEnv:
-    """``mkMempoolEnv``: ``LedgerEnv slot Nothing minBound curPParams chainAccountState`` (Mempool.hs:363-376)."""
-    raise NotImplementedError(f"mk_mempool_env {_STUB}")
+    """``mkMempoolEnv``: ``LedgerEnv slot Nothing minBound curPParams chainAccountState``.
+
+    Haskell: Mempool.hs:363-376.
+    """
+    from vibe.cardano.ledger.core.base_types import TxIx
+    from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
+
+    es = nes.nes_es
+    return LedgerEnv(
+        ledger_slot_no=int(slot),
+        ledger_epoch_no=None,
+        ledger_ix=TxIx(0),
+        ledger_pp=cur_pparams_epoch_state(es),
+        ledger_account=es.es_chain_account_state,
+    )
 
 
 def mk_mempool_state(nes: Any) -> Any:
-    """``mkMempoolState``: ``esLState (nesEs nes)`` (Mempool.hs:384-385)."""
-    raise NotImplementedError(f"mk_mempool_state {_STUB}")
+    """``mkMempoolState``: ``esLState (nesEs nes)`` (Mempool.hs:384-385), with its gov
+    state typed (:func:`_typed_gov_state`): the same value, decoded.
+    """
+    import dataclasses
+
+    ls = nes.nes_es.es_l_state
+    us = ls.ls_utxo_state
+    gov = _typed_gov_state(us.utxos_gov_state)
+    if gov is us.utxos_gov_state:
+        return ls
+    return dataclasses.replace(ls, ls_utxo_state=dataclasses.replace(us, utxos_gov_state=gov))
+
+
+def _rule_apply_tx_validation(
+    policy: ValidationPolicy, globals_: Globals, env: LedgerEnv, state: Any, st_ann_tx: Any
+) -> tuple[Any, ValidatedTx] | ApplyTxError:
+    """``ruleApplyTxValidation @"MEMPOOL"`` (Mempool.hs:230-262): ``applySTSOptsEither``
+    with ``globalAssertionPolicy``, the policy and ``EPDiscard``; the failures wrapped in
+    ``ConwayApplyTxError``.
+    """
+    from vibe.cardano.ledger.eras.conway.rules.mempool import MEMPOOL
+    from vibe.cardano.ledger.small_steps import (
+        GLOBAL_ASSERTION_POLICY,
+        TRC,
+        ApplySTSOpts,
+        EventPolicy,
+        STSFailures,
+        apply_sts_opts_either,
+    )
+
+    opts = ApplySTSOpts(GLOBAL_ASSERTION_POLICY, policy, EventPolicy.EVENT_POLICY_DISCARD)
+    result = apply_sts_opts_either(MEMPOOL, opts, TRC(env, state, st_ann_tx), globals_)
+    if isinstance(result, STSFailures):
+        return ApplyTxError(tuple(result.failures))
+    vtx = ValidatedTx(st_ann_tx, env.ledger_pp.cpp_protocol_version, env.ledger_slot_no)
+    return result, vtx
 
 
 def internal_apply_tx_with_validation(
@@ -149,19 +241,47 @@ def internal_apply_tx_with_validation(
 ) -> tuple[Any, ValidatedTx] | ApplyTxError:
     """``internalApplyTxWithValidation`` for Conway: ``defaultApplyTxWithValidation @"MEMPOOL"``.
 
+    ``mkStAnnTx (epochInfo globals) (systemStart globals) pp (state ^. utxoG) mempty tx``,
+    then :func:`_rule_apply_tx_validation`.
+
     Haskell: Mempool.hs:267-293 (``defaultApplyTxWithValidation``), Conway.hs:55.
+
+    Raises:
+        NotImplementedError: the transaction provides a Plutus script (``m7.4.9b``).
     """
-    raise NotImplementedError(f"internal_apply_tx_with_validation {_STUB}")
+    from vibe.cardano.ledger.eras.conway.rules.ledger import conway_mk_st_ann_tx
+
+    st_ann_tx = conway_mk_st_ann_tx(
+        globals_.epoch_info,
+        globals_.system_start,
+        env.ledger_pp,
+        state.ls_utxo_state.utxos_utxo,
+        {},
+        tx,
+    )
+    return _rule_apply_tx_validation(policy, globals_, env, state, st_ann_tx)
+
+
+def _not_static(labels: Any) -> bool:
+    from vibe.cardano.ledger.core.rules.validation_mode import LBL_STATIC
+
+    return LBL_STATIC not in labels
 
 
 def internal_reapply_validated_tx(
     globals_: Globals, env: LedgerEnv, state: Any, vtx: ValidatedTx
 ) -> Any | ApplyTxError:
-    """``internalReapplyValidatedTx``: MEMPOOL under ``ValidateSuchThat (notElem lblStatic)``.
+    """``internalReapplyValidatedTx``: MEMPOOL under ``ValidateSuchThat (notElem lblStatic)``
+    on the ``StAnnTx`` kept in ``vtx``.
 
     Haskell: Mempool.hs:298-322 (``defaultReapplyValidatedTx``), Conway.hs:57.
     """
-    raise NotImplementedError(f"internal_reapply_validated_tx {_STUB}")
+    from vibe.cardano.ledger.small_steps import ValidateSuchThat
+
+    out = _rule_apply_tx_validation(
+        ValidateSuchThat(_not_static), globals_, env, state, vtx.st_ann_tx
+    )
+    return out if isinstance(out, ApplyTxError) else out[0]
 
 
 def apply_tx_with_full_validation(
@@ -171,25 +291,50 @@ def apply_tx_with_full_validation(
 
     This is the entry point consensus's ``applyShelleyBasedTx`` calls.
     """
-    raise NotImplementedError(f"apply_tx_with_full_validation {_STUB}")
+    from vibe.cardano.ledger.small_steps import VALIDATE_ALL
+
+    return internal_apply_tx_with_validation(VALIDATE_ALL, globals_, env, state, tx)
 
 
 def reapply_validated_tx(
     globals_: Globals, env: LedgerEnv, state: Any, vtx: ValidatedTx
 ) -> Any | ApplyTxError:
-    """``reapplyValidatedTx``: reapply, or fully re-validate if the major PV changed (Mempool.hs:420-439)."""
-    raise NotImplementedError(f"reapply_validated_tx {_STUB}")
+    """``reapplyValidatedTx`` (Mempool.hs:420-439): reapply when the major protocol version
+    in ``vtx`` is the state's (``lsUTxOStateL . utxosGovStateL . curPParamsGovStateL``),
+    otherwise validate fully again (a new ``StAnnTx``).
+    """
+    from vibe.cardano.ledger.small_steps import VALIDATE_ALL
+
+    current = state.ls_utxo_state.utxos_gov_state.cgs_cur_pparams.cpp_protocol_version
+    if vtx.protocol_version.major == current.major:
+        return internal_reapply_validated_tx(globals_, env, state, vtx)
+    out = internal_apply_tx_with_validation(VALIDATE_ALL, globals_, env, state, vtx.st_ann_tx.tx)
+    return out if isinstance(out, ApplyTxError) else out[0]
 
 
 def apply_tx(
     globals_: Globals, env: LedgerEnv, state: Any, tx: Any
 ) -> tuple[Any, Validated] | ApplyTxError:
-    """``applyTx`` (deprecated in Haskell; Mempool.hs:447-456)."""
-    raise NotImplementedError(f"apply_tx {_STUB}")
+    """``applyTx`` (deprecated in Haskell; Mempool.hs:447-457): full validation, the
+    transaction wrapped in ``Validated``.
+    """
+    out = apply_tx_with_full_validation(globals_, env, state, tx)
+    if isinstance(out, ApplyTxError):
+        return out
+    st, vtx = out
+    return st, Validated(vtx.st_ann_tx.tx)
 
 
 def reapply_tx(
     globals_: Globals, env: LedgerEnv, state: Any, vtx: Validated
 ) -> Any | ApplyTxError:
-    """``reapplyTx`` (deprecated in Haskell; Mempool.hs:465-474)."""
-    raise NotImplementedError(f"reapply_tx {_STUB}")
+    """``reapplyTx`` (deprecated in Haskell; Mempool.hs:465-474):
+    ``internalApplyTxWithValidation (ValidateSuchThat (notElem lblStatic))`` on the
+    transaction, a new ``StAnnTx``.
+    """
+    from vibe.cardano.ledger.small_steps import ValidateSuchThat
+
+    out = internal_apply_tx_with_validation(
+        ValidateSuchThat(_not_static), globals_, env, state, vtx.tx
+    )
+    return out if isinstance(out, ApplyTxError) else out[0]

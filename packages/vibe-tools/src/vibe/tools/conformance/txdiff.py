@@ -51,8 +51,8 @@ Comparison (:func:`compare`)
     The stage first. Then an accepted case's TxId, and a rejection's
     ``ApplyTxErr``: byte-equal when both sides have the N2C bytes, else the
     Haskell constructor class (:func:`failure_classes`, parsed from the
-    ``Show`` text; brittle on purpose to be short-lived, replaced by bytes
-    once M7.4.21's ``ApplyTxError.to_cbor`` lands). An undecodable case
+    ``Show`` text; brittle on purpose to be short-lived). The library sink has
+    the bytes since M7.4.21 (``ApplyTxError.to_cbor``). An undecodable case
     compares the stage only: nothing goes on the wire but the closed
     connection. A sink's ``scope`` narrows this: ``decode`` compares
     decodability and the TxId, ``n2c`` everything but the TxId (``MsgAcceptTx``
@@ -645,9 +645,14 @@ def devnet_globals() -> Any:
         sg_network_id=Network.TESTNET if g["networkId"] == "Testnet" else Network.MAINNET,
         sg_system_start=datetime.fromisoformat(g["systemStart"]),
     )
-    return mk_shelley_globals(
-        source, epoch_info={"epoch_size": g["epochLength"], "slot_length": g["slotLength"]}
-    )
+    # The devnet runs Conway from slot 0 with one epoch size and slot length, so the HFC
+    # epoch info consensus hands the ledger is a fixed one (fixedEpochInfo,
+    # cardano-slotting EpochInfo/Impl.hs:21-31).
+    from vibe.cardano.consensus.blockchain_time import SlotLength
+    from vibe.cardano.consensus.hardfork.history.epoch_info import fixed_epoch_info
+
+    ei = fixed_epoch_info(g["epochLength"], SlotLength(Fraction(str(g["slotLength"]))))
+    return mk_shelley_globals(source, epoch_info=ei)
 
 
 class LibraryMempoolSink:
@@ -655,7 +660,8 @@ class LibraryMempoolSink:
 
     Starting state: the ticked ``NewEpochState`` at ``S + 1``
     (``mkMempoolEnv``/``mkMempoolState``, Shelley/API/Mempool.hs:363-385);
-    each accepted base feeds the next (Update.hs:342-347). Owner: m7.4.21.
+    each accepted base feeds the next (Update.hs:342-347). The entry point is
+    M7.4.21's ``apply_tx_with_full_validation``.
     The consensus steps around ``applyTx`` (``txMeasurePhase1``'s size
     check) are not here; they are the mempool's (:class:`MempoolImplSink`).
     """
@@ -674,7 +680,7 @@ class LibraryMempoolSink:
         self.state: Any = None
 
     def prepare(self, rows: Sequence[Mapping[str, Any]]) -> None:
-        """Decode the starting state and thread the corpus (raises while the entry points are stubs)."""
+        """Decode the starting state and thread the corpus's accepted transactions."""
         from vibe.cardano.ledger.api import mempool
         from vibe.cardano.ledger.eras.shelley.ledger_state import decode_new_epoch_state
 

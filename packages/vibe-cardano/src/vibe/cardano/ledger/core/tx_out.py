@@ -53,7 +53,7 @@ from __future__ import annotations
 import enum
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
 from vibe.cardano.core_types import Credential, TxIn, TxOut
 from vibe.cardano.ledger.core.credential import (
@@ -68,6 +68,8 @@ __all__ = [
     "MemPackError",
     "TxOutEra",
     "compact_multi_asset_rep",
+    "compact_value_fields",
+    "enc_babbage_tx_out",
     "mk_tx_out",
     "pack_tx_in",
     "tx_out_field_spans",
@@ -374,6 +376,157 @@ class CompactTxOut:
         h = self.packed[lo + 1 + _HASH28 : hi]
         return script_hash_obj(h) if header & 0x20 else key_hash_obj(h)
 
+    def _after_value(self) -> Unpacker:
+        """An unpacker positioned after the address and value of tags 0, 1, 4 and 5."""
+        u = Unpacker(self.packed)
+        u.tag()
+        u.short_bytes()
+        _compact_value(u, Packer())
+        return u
+
+    def datum(self) -> _NoDatum | DatumHash | InlineDatum:
+        """The output's datum: ``datumTxOutF`` of the compact constructors.
+
+        Tags 0 and 2 have none, 1 and 3 a datum hash (3 as ``DataHash32``,
+        ``decodeDataHash32``), 4 an inline ``BinaryData``, 5 its ``Datum`` field
+        (``getDatumBabbageTxOut``, Babbage/TxOut.hs:756-765; ``decodeDataHash32``,
+        Alonzo/TxOut.hs:208-216).
+        """
+        tag = self.tag
+        if tag in (0, 2):
+            return NO_DATUM
+        if tag == 3:
+            u = Unpacker(self.packed)
+            u.tag()
+            u.tag()
+            u.raw(_HASH28 + 32)
+            u.tag()
+            u.var_len(_WORD64_BITS, "Word64")
+            return DatumHash(_decode_data_hash32(u.raw(32)))
+        u = self._after_value()
+        if tag == 1:
+            return DatumHash(u.raw(_HASH32))
+        if tag == 4:
+            return InlineDatum(u.short_bytes())
+        d = u.tag()  # tag 5: MemPack (Datum era)
+        if d == 0:
+            return NO_DATUM
+        if d == 1:
+            return DatumHash(u.raw(_HASH32))
+        return InlineDatum(u.short_bytes())
+
+    def data_hash(self) -> bytes | None:
+        """``dataHashTxOutL``: the datum hash, ``None`` for no datum or an inline one."""
+        d = self.datum()
+        return d.data_hash if isinstance(d, DatumHash) else None
+
+    def reference_script(self) -> NativeScript | PlutusScript | None:
+        """``referenceScriptTxOutL`` (``referenceScriptBabbageTxOutL``, Babbage/TxOut.hs:274-286): only tag 5 (``TxOutCompactRefScript``)
+        holds one.
+
+        The native script is its original CBOR bytes (``Timelock`` is ``MemoBytes``),
+        a Plutus script its language index and flat bytes (``MemPack (AlonzoScript
+        era)``, Alonzo/Scripts.hs:518-532).
+        """
+        if self.tag != 5:
+            return None
+        u = self._after_value()
+        d = u.tag()
+        if d == 1:
+            u.raw(_HASH32)
+        elif d == 2:
+            u.short_bytes()
+        if u.tag() == 0:
+            return NativeScript(u.short_bytes())
+        lang = u.tag()
+        return PlutusScript(lang, u.short_bytes())
+
+
+def compact_value_fields(out: CompactTxOut) -> tuple[int, int, bytes]:
+    """The output's ``CompactForm (Value era)``: ``(coin, number of assets, rep)``.
+
+    Tags 2 and 3 (the ``AddrHash28`` forms) are ada-only (``CompactValueAdaOnly``); the
+    others carry a ``MemPack CompactValue`` after the address (Mary/Value.hs:462-490):
+    tag 0 the coin alone, tag 1 the coin, the asset count and the flat representation
+    (``CompactValueMultiAsset``). ``n == 0`` means no multi-asset.
+    """
+    u = Unpacker(out.packed)
+    tag = u.tag()
+    if tag in (2, 3):
+        u.raw(1 + _HASH28 + 32)
+        u.tag()
+        return u.var_len(_WORD64_BITS, "Word64"), 0, b""
+    u.short_bytes()
+    vtag = u.tag()
+    coin = u.var_len(_WORD64_BITS, "Word64")
+    if vtag == 0:
+        return coin, 0, b""
+    n = u.var_len(_WORD32_BITS, "Word32")
+    return coin, n, u.short_bytes()
+
+
+def enc_babbage_tx_out(e: Any, out: CompactTxOut) -> None:
+    """``EncCBOR (BabbageTxOut era)`` (Babbage/TxOut.hs:514-519, ``encodeTxOut`` :594-609).
+
+    ``TxOutCompact`` (tags 0 and 2): ``[addr, value]``; ``TxOutCompactDH`` (1 and 3):
+    ``[addr, value, dataHash]``; ``TxOutCompactDatum`` (4) and ``TxOutCompactRefScript``
+    (5): the ``Keyed`` map ``{0: addr, 1: value, 2: datum (omitted when NoDatum), 3:
+    #6.24(script)}``. The address is the ``CompactAddr`` bytes, the value
+    ``EncCBOR MaryValue``, the datum ``[0, hash]`` or ``[1, #6.24(bytes)]``
+    (``EncCBOR (Datum era)``, Babbage/TxOut.hs; Alonzo/TxOut.hs), the script the nested
+    CBOR of ``EncCBOR (AlonzoScript era)``: ``[0, timelock]`` or ``[language + 1, bytes]``
+    (Alonzo/Scripts.hs). ``e`` is a :class:`vibe.cardano.binary.encoder.Encoder`.
+    """
+    from vibe.cardano.binary.encoder import Encoder
+    from vibe.cardano.ledger.eras.mary.value import value_of_compact_tx_out
+
+    tag = out.tag
+    addr = out.compact_addr()
+    value = value_of_compact_tx_out(out)
+    if tag in (0, 2):
+        e.encode_list_len(2)
+        e.encode_bytes(addr)
+        value.enc_cbor(e)
+        return
+    datum = out.datum()
+    if tag in (1, 3):
+        assert isinstance(datum, DatumHash)
+        e.encode_list_len(3)
+        e.encode_bytes(addr)
+        value.enc_cbor(e)
+        e.encode_bytes(datum.data_hash)
+        return
+    script = out.reference_script()
+    n = 2 + (0 if isinstance(datum, _NoDatum) else 1) + (0 if script is None else 1)
+    e.encode_map_len(n)
+    e.encode_word(0)
+    e.encode_bytes(addr)
+    e.encode_word(1)
+    value.enc_cbor(e)
+    if isinstance(datum, DatumHash):
+        e.encode_word(2)
+        e.encode_list_len(2)
+        e.encode_word(0)
+        e.encode_bytes(datum.data_hash)
+    elif isinstance(datum, InlineDatum):
+        e.encode_word(2)
+        e.encode_list_len(2)
+        e.encode_word(1)
+        e.encode_tag(24)
+        e.encode_bytes(datum.binary_data)
+    if script is not None:
+        inner = Encoder(e.version)
+        inner.encode_list_len(2)
+        if isinstance(script, NativeScript):
+            inner.encode_word(0)
+            inner.encode_pre_encoded(script.script_bytes)
+        else:
+            inner.encode_word(script.language + 1)
+            inner.encode_bytes(script.script_bytes)
+        e.encode_word(3)
+        e.encode_tag(24)
+        e.encode_bytes(inner.result())
+
 
 # ---------------------------------------------------------------------------
 # Address28 / DataHash32 (Alonzo/TxOut.hs)
@@ -409,6 +562,13 @@ def _encode_data_hash32(h: bytes) -> bytes:
     """``encodeDataHash32`` (Alonzo/TxOut.hs:287-293): big-endian words, packed native."""
     return b"".join(
         int.from_bytes(h[i : i + 8], "big").to_bytes(8, "little") for i in range(0, 32, 8)
+    )
+
+
+def _decode_data_hash32(raw: bytes) -> bytes:
+    """``decodeDataHash32`` (Alonzo/TxOut.hs:208-216): the inverse of ``_encode_data_hash32``."""
+    return b"".join(
+        int.from_bytes(raw[i : i + 8], "little").to_bytes(8, "big") for i in range(0, 32, 8)
     )
 
 
