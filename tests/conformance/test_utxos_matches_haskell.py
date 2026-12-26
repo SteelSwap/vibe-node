@@ -4,9 +4,9 @@ Three kinds of Haskell evidence:
 
 * tests/conformance/vectors/ledger/utxos/ (frozen by ``python -m
   vibe.tools.oracle.utxos_vectors --run``): ten transactions applied by the ledger
-  oracle to an edited devnet state at PV 10. vibe runs UTXOS and ``updateUTxOState``
-  (:class:`~vibe.cardano.ledger.eras.conway.rules.utxo.UTXO` after
-  ``babbageUtxoValidation``) on the same ticked state; for each accepted transaction
+  oracle to an edited devnet state at PV 10. vibe runs Conway's whole UTXO rule
+  (:class:`~vibe.cardano.ledger.eras.conway.rules.utxo.UTXO`: ``babbageUtxoValidation``,
+  UTXOS and ``updateUTxOState``) on the same ticked state; for each accepted transaction
   the resulting ``UTxOState`` must hold Haskell's bytes field by field: UTxO, deposit
   pot, fee pot, instant stake and donation (the governance state is GOV's, M7.4.12).
   ``IsValid True`` cases cover the deposits and refunds (key, pool, DRep, proposal;
@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import base64
 import dataclasses as dc
+import functools
 import gzip
 import hashlib
 import json
@@ -47,16 +48,13 @@ from vibe.cardano.ledger.eras.alonzo.rules import utxos as alonzo_utxos
 from vibe.cardano.ledger.eras.alonzo.tx import mk_alonzo_st_ann_tx
 from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
 from vibe.cardano.ledger.eras.conway.rules import utxos as conway_utxos
-from vibe.cardano.ledger.eras.conway.rules.utxo import (
-    UTXO,
-    UtxosFailure,
-    conway_utxo_transition_after_validation,
-)
+from vibe.cardano.ledger.eras.conway.rules.utxo import UTXO, UtxosFailure
 from vibe.cardano.ledger.eras.conway.tx import ConwayTx, decode_conway_tx
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
 from vibe.cardano.ledger.eras.shelley.rules.utxo import UtxoEnv
 from vibe.cardano.ledger.small_steps import TRC, STSFailures, apply_sts, reapply_sts
+from vibe.tools.conformance.txdiff import devnet_globals
 from vibe.tools.oracle import utxos_vectors as vectors
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
@@ -71,16 +69,11 @@ SLOT = 1350
 FIELDS = ("utxo", "deposited", "fees", "gov_state", "instant_stake", "donation")
 
 
-class UtxoAfterValidation(UTXO):
-    """Conway's UTXO without ``babbageUtxoValidation`` (module 4.6's, still held off).
-
-    Every transaction run through it passed that validation in Haskell: the accepted
-    ones passed every rule, and each mutation's only failure is UTXOS's.
-    """
-
-    @classmethod
-    def transition_rules(cls) -> Any:
-        return (conway_utxo_transition_after_validation,)
+#: ``mkShelleyGlobals`` of the devnet genesis: the network id and epoch info Conway's UTXO
+#: reads in ``babbageUtxoValidation`` (Babbage/Rules/Utxo.hs:340-427). UTXO here is the
+#: whole rule (M7.4.6): every frozen transaction passes that validation in Haskell too (the
+#: accepted ones pass every rule; each rejection's only failure is UTXOS's).
+GLOBALS = devnet_globals()
 
 
 def _file(rel: str) -> bytes:
@@ -107,9 +100,13 @@ def _pre() -> Any:
 def _run(nes: Any, tx: ConwayTx) -> Any:
     ls = nes.nes_es.es_l_state
     pp = cur_pparams_epoch_state(nes.nes_es)
-    st_ann_tx = mk_alonzo_st_ann_tx(None, None, pp, ls.ls_utxo_state.utxos_utxo, {}, tx)
+    st_ann_tx = _st_ann_tx(pp, ls.ls_utxo_state.utxos_utxo, tx)
     env = UtxoEnv(SLOT, pp, ls.ls_cert_state)
-    return apply_sts(UtxoAfterValidation, TRC(env, ls.ls_utxo_state, st_ann_tx))
+    return apply_sts(UTXO, TRC(env, ls.ls_utxo_state, st_ann_tx), GLOBALS)
+
+
+def _st_ann_tx(pp: Any, utxo: Any, tx: ConwayTx) -> Any:
+    return mk_alonzo_st_ann_tx(GLOBALS.epoch_info, GLOBALS.system_start, pp, utxo, {}, tx)
 
 
 def _fields(nes: Any, utxo_state: Any) -> list[bytes]:
@@ -333,10 +330,10 @@ def test_the_failing_script_really_fails_on_the_invalid_branch(name: str) -> Non
     assert tx.is_valid is False
     ls = nes.nes_es.es_l_state
     pp = cur_pparams_epoch_state(nes.nes_es)
-    sat = mk_alonzo_st_ann_tx(None, None, pp, ls.ls_utxo_state.utxos_utxo, {}, tx)
+    sat = _st_ann_tx(pp, ls.ls_utxo_state.utxos_utxo, tx)
     opts = ApplySTSOpts(GLOBAL_ASSERTION_POLICY, ValidateAll(), EventPolicy.EVENT_POLICY_RETURN)
     env = UtxoEnv(SLOT, pp, ls.ls_cert_state)
-    got = apply_sts_opts_either(UtxoAfterValidation, opts, TRC(env, ls.ls_utxo_state, sat))
+    got = apply_sts_opts_either(UTXO, opts, TRC(env, ls.ls_utxo_state, sat), GLOBALS)
     assert not isinstance(got, STSFailures), got
     _state, events = got
     failed = [
@@ -370,17 +367,44 @@ def test_there_are_is_valid_false_mutations() -> None:
     )
 
 
+@functools.cache
+def _mempool_states() -> dict[int, Any]:
+    """The mempool's ``NewEpochState`` before each apply_tx corpus row: the start state,
+    with every accepted row before it applied through UTXO (Mempool/Update.hs:342-347).
+    """
+    meta = json.loads((LEDGER / "apply_tx.meta.json").read_text())
+    rows = [json.loads(x) for x in (LEDGER / "apply_tx.jsonl").read_text().splitlines() if x]
+    nes = nes_codec.decode_new_epoch_state(
+        bytes.fromhex(meta["mempool_start"]["nes_cbor"]), nes_codec.CONWAY
+    )
+    ls = nes.nes_es.es_l_state
+    pp = cur_pparams_epoch_state(nes.nes_es)
+    us = ls.ls_utxo_state
+    out: dict[int, Any] = {}
+    for r in rows:
+        es = nes.nes_es
+        out[r["n"]] = dc.replace(
+            nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_utxo_state=us))
+        )
+        if r["accepted"]:
+            tx = _decode_tx(bytes.fromhex(r["cbor"]))
+            sat = _st_ann_tx(pp, us.utxos_utxo, tx)
+            us = apply_sts(UTXO, TRC(UtxoEnv(SLOT, pp, ls.ls_cert_state), us, sat), GLOBALS)
+            assert not isinstance(us, STSFailures), (r["n"], us)
+    return out
+
+
+def _mempool_state_before(base_n: int) -> Any:
+    return _mempool_states()[base_n]
+
+
 @pytest.mark.parametrize("n", [r["n"] for r in MUTATION_ROWS])
 def test_is_valid_false_without_scripts_is_haskells_failure(n: int) -> None:
     row = next(r for r in MUTATION_ROWS if r["n"] == n)
     tx = _decode_tx(bytes.fromhex(row["cbor"]))
     assert tx.is_valid is False
-    nes = nes_codec.decode_new_epoch_state(
-        bytes.fromhex(
-            json.loads((LEDGER / "apply_tx.meta.json").read_text())["mempool_start"]["nes_cbor"]
-        ),
-        nes_codec.CONWAY,
-    )
+    # Haskell judged the mutation on the mempool state threaded up to its base.
+    nes = _mempool_state_before(row["base_n"])
     got = _run(nes, tx)
     assert isinstance(got, STSFailures)
     assert got.failures == (
@@ -390,9 +414,9 @@ def test_is_valid_false_without_scripts_is_haskells_failure(n: int) -> None:
     # Reapplication (``ValidateNone``) skips the check and spends the (absent) collateral.
     ls = nes.nes_es.es_l_state
     pp = cur_pparams_epoch_state(nes.nes_es)
-    sat = mk_alonzo_st_ann_tx(None, None, pp, ls.ls_utxo_state.utxos_utxo, {}, tx)
+    sat = _st_ann_tx(pp, ls.ls_utxo_state.utxos_utxo, tx)
     st = reapply_sts(
-        UtxoAfterValidation, TRC(UtxoEnv(SLOT, pp, ls.ls_cert_state), ls.ls_utxo_state, sat)
+        UTXO, TRC(UtxoEnv(SLOT, pp, ls.ls_cert_state), ls.ls_utxo_state, sat), GLOBALS
     )
     assert (
         st.utxos_utxo == ls.ls_utxo_state.utxos_utxo
@@ -442,8 +466,8 @@ def test_the_accepted_apply_tx_transactions_give_haskells_mempool_utxo() -> None
     assert len(accepted) == meta["mempool_digests"]["txs_applied"] == 218
     for r in accepted:
         tx = _decode_tx(bytes.fromhex(r["cbor"]))
-        sat = mk_alonzo_st_ann_tx(None, None, pp, us.utxos_utxo, {}, tx)
-        us = apply_sts(UtxoAfterValidation, TRC(UtxoEnv(SLOT, pp, ls.ls_cert_state), us, sat))
+        sat = _st_ann_tx(pp, us.utxos_utxo, tx)
+        us = apply_sts(UTXO, TRC(UtxoEnv(SLOT, pp, ls.ls_cert_state), us, sat), GLOBALS)
         assert not isinstance(us, STSFailures), (r["n"], us)
     entries = sorted(
         us.utxos_utxo.un_utxo.items(), key=lambda kv: (bytes(kv[0].transaction_id), kv[0].index)

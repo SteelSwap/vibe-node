@@ -8,8 +8,8 @@ flags, with every collateral shape; and three reach ``CollectErrors``. The modul
 :mod:`vibe.tools.oracle.utxos_phase2_vectors` lists them.
 
 vibe runs its Conway UTXOW (Babbage's ``babbageUtxowTransition``, Babbage/Rules/
-Utxow.hs:343-406), then UTXO without ``babbageUtxoValidation`` (module 4.6's, held off;
-every transaction here passes it in Haskell: each rejection's failures are UTXOS's or
+Utxow.hs:343-406), then the whole UTXO rule (``babbageUtxoValidation``, M7.4.6: every
+transaction here passes it in Haskell, each rejection's failures being UTXOS's or
 UTXOW's), then UTXOS with the real phase-2 evaluator: no fake, the scripts are
 evaluated. For an accepted transaction the resulting ``UTxOState`` must hold Haskell's
 bytes field by field; for a rejected one the failures, wrapped as the ``ApplyTxErr``
@@ -43,15 +43,12 @@ from vibe.cardano.binary.decoding import Version, decode_full_decoder
 from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.ledger.eras.alonzo.tx import mk_alonzo_st_ann_tx
 from vibe.cardano.ledger.eras.conway.rules import utxow as W
-from vibe.cardano.ledger.eras.conway.rules.utxo import (
-    UTXO,
-    conway_utxo_transition_after_validation,
-)
 from vibe.cardano.ledger.eras.conway.tx import ConwayTx, decode_conway_tx
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
 from vibe.cardano.ledger.eras.shelley.rules.utxo import UtxoEnv
 from vibe.cardano.ledger.small_steps import TRC, STSFailures, apply_sts
+from vibe.tools.conformance.txdiff import devnet_globals
 from vibe.tools.oracle import utxos_phase2_vectors as vectors
 from vibe.tools.oracle import utxos_vectors as uv
 
@@ -119,21 +116,13 @@ def _decode_tx(cbor: bytes) -> ConwayTx:
     return decode_full_decoder(CONWAY, "Tx", decode_conway_tx, cbor)
 
 
-class UtxoAfterValidation(UTXO):
-    """Conway's UTXO without ``babbageUtxoValidation`` (module 4.6's, still held off)."""
-
-    @classmethod
-    def transition_rules(cls) -> Any:
-        return (conway_utxo_transition_after_validation,)
-
-
-def _run(nes: Any, tx: ConwayTx, monkeypatch: pytest.MonkeyPatch) -> Any:
-    """UTXOW, then UTXO (after validation), then UTXOS, on the ticked state.
+def _run(nes: Any, tx: ConwayTx) -> Any:
+    """UTXOW, then the whole UTXO, then UTXOS, on the ticked state.
 
     No validity interval in any case: the TxInfo's time range is ``always``, so the
-    epoch info and system start (``None``) are never read.
+    annotation's epoch info and system start (``None``) are never read. UTXO's own
+    ``babbageUtxoValidation`` reads the devnet ``Globals`` (network id, epoch info).
     """
-    monkeypatch.setattr(W.UTXOW, "sub_rule", UtxoAfterValidation)
     ls = nes.nes_es.es_l_state
     pp = cur_pparams_epoch_state(nes.nes_es)
     utxo = ls.ls_utxo_state.utxos_utxo
@@ -150,7 +139,7 @@ def _run(nes: Any, tx: ConwayTx, monkeypatch: pytest.MonkeyPatch) -> Any:
         plutus_languages_used=langs,
     )
     env = UtxoEnv(vectors.SLOT, pp, ls.ls_cert_state)
-    return apply_sts(W.UTXOW, TRC(env, ls.ls_utxo_state, st_ann_tx))
+    return apply_sts(W.UTXOW, TRC(env, ls.ls_utxo_state, st_ann_tx), devnet_globals())
 
 
 def _fields(nes: Any, utxo_state: Any) -> list[bytes]:
@@ -276,11 +265,11 @@ def test_haskells_utxo_diff_is_the_branch_of_update_utxo_state(rid: str) -> None
 
 
 @pytest.mark.parametrize("rid", ACCEPTED)
-def test_vibe_utxo_state_is_haskells(rid: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_vibe_utxo_state_is_haskells(rid: str) -> None:
     row = _row(rid)
     nes = _pre(row)
     tx = _decode_tx(bytes.fromhex(row["tx"]))
-    got = _run(nes, tx, monkeypatch)
+    got = _run(nes, tx)
     assert not isinstance(got, STSFailures), got
     want = [bytes.fromhex(x) for x in row["post_utxo_state"]]
     have = _fields(nes, got)
@@ -289,10 +278,10 @@ def test_vibe_utxo_state_is_haskells(rid: str, monkeypatch: pytest.MonkeyPatch) 
 
 
 @pytest.mark.parametrize("rid", REJECTED)
-def test_vibe_failures_are_haskells_bytes(rid: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_vibe_failures_are_haskells_bytes(rid: str) -> None:
     row = _row(rid)
     tx = _decode_tx(bytes.fromhex(row["tx"]))
-    got = _run(_pre(row), tx, monkeypatch)
+    got = _run(_pre(row), tx)
     assert isinstance(got, STSFailures), "vibe accepts what Haskell rejects"
     assert _apply_tx_err(got.failures).hex() == row["err_cbor"]
 
@@ -355,7 +344,7 @@ def test_vibe_failed_unexpectedly_is_haskells_but_the_text(
 
     monkeypatch.setattr(contract, "script_failure_message", haskells_message)
     tx = _decode_tx(bytes.fromhex(row["tx"]))
-    got = _run(_pre(row), tx, monkeypatch)
+    got = _run(_pre(row), tx)
     assert isinstance(got, STSFailures), "vibe accepts what Haskell rejects"
     assert _apply_tx_err(got.failures).hex() == row["err_cbor"]
     assert used == messages
@@ -418,11 +407,9 @@ def test_haskells_review_verdict_is_the_designed_one(rid: str) -> None:
 
 
 @pytest.mark.parametrize("rid", REVIEW_IDS)
-def test_vibe_review_failures_are_haskells_bytes(
-    rid: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_vibe_review_failures_are_haskells_bytes(rid: str) -> None:
     row = _row(rid)
     tx = _decode_tx(bytes.fromhex(row["tx"]))
-    got = _run(_pre(row), tx, monkeypatch)
+    got = _run(_pre(row), tx)
     assert isinstance(got, STSFailures), "vibe accepts what Haskell rejects"
     assert _apply_tx_err(got.failures).hex() == row["err_cbor"]
