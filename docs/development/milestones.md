@@ -415,7 +415,6 @@ doc line that records it, and what it waits for. Each lane keeps its own subsect
 | Gov-state queries on a snapshot-loaded state (`queryGovState`, `queryConstitution(Hash)`, the DRep, SPO and registered-DRep stake distributions, the committee query, `queryProposals`, `queryRatifyState`) raise `NotImplementedError` | M7.4.3, S4b (needs M7.1.4, S1) | VNODE-572 (comment) | ledger record (M7.4.20, Open) | The typed gov hook in the `NewEpochState` codec |
 | `queryRatifyState`, and the committee query when it needs the next committee, on a still-pulsing pulser (runs RATIFY) | M7.4.17, S4b | VNODE-662 | ledger record (M7.4.20, Open) | RATIFY is ported |
 | `GetNonMyopicMemberRewards` end to end over LSQ on the devnet (the function is checked against Haskell's) | M7.8.12, M7.8.13, S8a | VNODE-572 (comment) | [ledger gaps](../specs/gaps/ledger.md), `GetNonMyopicMemberRewards` | S8a's N2C codecs |
-| `updateDormantDRepExpiry` lives in the query module | M7.4.11, S4 | VNODE-572 (comment) | ledger gaps, `updateDormantDRepExpiry` | M7.4.11 exports it from CERTS |
 | The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) | M7.8.13, S8a (Elder, 2026-12-25) | VNODE-556; VNODE-572 (comment) | divergence register; ledger record (M7.4.20, Open) | S8a's LSQ result codecs |
 | `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools`, `GetRewardProvenance` (`Wallet.hs`, answered by consensus) | M7.4.20b, S4b | VNODE-695 | ledger record (M7.4.20, Open) | M7.4.20b |
 | The M7.4.17 stubs (`default_stake_pool_vote`, `get_ratify_state`) | M7.4.16b, S4b | VNODE-662 | ledger record, wave F decisions | M7.4.17 |
@@ -425,13 +424,11 @@ doc line that records it, and what it waits for. Each lane keeps its own subsect
 | M7.4.14's pledge-influence term (a0 > 0) | M7.4.15, S4b | VNODE-539 | ledger record, wave F decisions | M7.4.15's end-to-end reward balances |
 | A `Complete` reward update produced by Haskell's own pulser, and the memory of a decoded pulser balance | M7.4.15b, S4b | VNODE-692 | ledger record (M7.4.15a) | M7.4.15b |
 | Stale references to the deleted ppm-tolerance NES test; the "Forward references (not on main yet)" list in `ledger_state.py`'s docstring | done in this S4 wave (M7.4.20/M7.4.10 integration) | none, housekeeping by decision | ledger record, wave F decisions | Done |
-| CERTS/CERT dispatch and GOVCERT (DELEG and POOL run under a test-only stand-in) | M7.4.11, S4 | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.4.11 |
 | LEDGER/MEMPOOL failure nesting (DELEG/POOL's, and GOV's `ConwayGovFailure` wrap with `GovEnv` on the post-CERTS state, Ledger.hs:405-428); `ShelleyProtocolParams` and the legacy validators, with the flat-file fee, UTXO and timelock helpers and their tests (`shelley.py`, `allegra_mary.py`, `alonzo.py`, `babbage.py`), which M7.4.5, M7.4.6 and M7.4.7 replace | M7.4.21, S4 (Elder, 2026-12-25) | VNODE-513 (comment); M7.4.21's card | ledger record (M7.4.10, Deferred); `gov_standin` docstring | M7.4.21 |
 | The certificate decoder (the vectors hand-encode certificates), including the decode-stage rejection of two byte-identical certificates | M7.1.9, S1 | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.1.9 |
 | The live certificate path (`ledger/delegation.py`, lenient) and the rest of `shelley_delegation.py` | M7.4.26, S4 | VNODE-513 (comment) | ledger record (M7.4.10, "Not wired") | M7.4.26 |
 | Untranscribed Imp cases: Conway DelegSpec "unregistered and reregistered DRep" (M7.4.11, M7.4.17), "Delegate vote and unregister after hardfork" (M7.4.17, M7.4.23, M7.4.15), "Transition creates the delegations" (M7.4.18); Shelley PoolSpec "owner w/o a vkey witness" (M7.4.8); "Two Pools" and Babbage PoolSpec (M7.4.15) | as named, S4 | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | Each owner module |
 | Pre-Conway DELEGS/DELPL and Shelley DELEG | DEFER-LOW | VNODE-513 (comment) | [ledger gaps](../specs/gaps/ledger.md), entry 108 | Pre-Conway validation is scheduled |
-| EPOCH-M1's CERTS half (`Certs.hs:219-225`) | M7.4.11, S4 (split, Elder 2026-12-25) | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.4.11 |
 | EPOCH-M1's live verdict | M7.4.26, S4 (split, Elder 2026-12-25) | VNODE-513 (comment) | ledger record (M7.4.10, Deferred) | M7.4.26 |
 | Freezing the PV 9 (bootstrap) DELEG/POOL vectors | done in this S4 wave (Elder, 2026-12-25) | VNODE-513 (comment) | ledger record (M7.4.10, Verification) | Done |
 | Live-node verdicts for the tx differential (`cardano-cli` submit for decodable bytes, `n2c_submit.py` for the rest) and the node1 = node2 and oracle = node controls on 10k transactions | M7.0.9, S0a | VNODE-552 | this table; [testing](../reference/testing.md), "Tx differential (m7.0.9)" | A devnet-run slot and a scaled `apply_tx_corpus.py` |
@@ -490,7 +487,16 @@ doc line that records it, and what it waits for. Each lane keeps its own subsect
 | Output min, too-big and bootstrap-attribute checks; `WrongNetwork`, `WrongNetworkWithdrawal` | M7.4.6, S4a | VNODE-463 | ledger record, "Conway UTXO" | M7.1.8 and #265 merge |
 | `OutsideForecast` | M7.4.6, S4a | VNODE-463 | ledger record, "Conway UTXO" | M7.3.0b's `EpochInfo` |
 | `validateTotalCollateral` parts 3-4 (`ScriptsNotPaid`, `CollateralContainsNonADA`) and the `feesOK` composition | M7.4.6, S4a | VNODE-463 | ledger record, "Conway UTXO" | #265, M7.1.8 and M7.1.10 merge |
-| `conwayUtxoTransition` (UTXOS, `updateUTxOState`, treasury donation) | M7.4.6, S4a | VNODE-463 | ledger record, "Conway UTXO" | M7.1.11's `StAnnTx` and M7.4.9a (S5) |
+| `babbageUtxoValidation` composed as one UTXO step (`conwayUtxoTransition`'s UTXOS, `updateUTxOState` and the donation are done in M7.4.9a; the step still raises) | M7.4.6, S4a (composed on M7.4.21's branch) | VNODE-463 | `eras/conway/rules/utxo.py` docstring; ledger record, "Conway UTXO" | wave N's S4a integration merges |
+| UTXOW tests run UTXO through a stand-in (`StubUTXO` in `test_conway_utxow.py`); drop it once `babbageUtxoValidation` composes | M7.4.21, S4a | VNODE-515 | `test_conway_utxow.py` docstring | the row above closes |
+| `MissingRedeemers` CBOR for a certifying purpose raises (`eras/conway/rules/utxow.py`) | M7.1.9, S1 | VNODE-514 | `utxow.py` `_enc_purpose_item`; ledger record (M7.4.8) | a `ConwayTxCert` encoder lands |
+| Phase 2: `asatPlutusScriptsWithContext`, the real evaluator in PHASE2, `CollectError` and `PlutusWithContext` CBOR | M7.4.9b (S4a) on M7.5.10 (S5) | VNODE-497 | `eras/alonzo/plutus/evaluate.py`, `eras/alonzo/rules/utxos.py`; ledger record | 5.10's evaluator lands |
+| The language of an in-state reference script (the seam takes any tag-5 output as Plutus) | M7.4.4, S4b | none | `eras/alonzo/plutus/evaluate.py` docstring | a `CompactTxOut` reference-script accessor |
+| `inject_failure` has no `InjectRuleFailure "UTXOW"` instances for UTXO-family failures (`Conway/Rules/Utxow.hs:146-165`); no caller passes one yet | M7.4.21, S4a | VNODE-515 | `utxow.py` `inject_failure` | LEDGER wires UTXOW's UTXO failures |
+| `run_test` builds non-static UTXOW tests eagerly, so under `ValidateNone` the witness and integrity helpers still run (no verdict change) | M7.4.21, S4a | VNODE-515 | `utxow.py` | reapply is wired |
+| GovCertSpec "vote counted / discarded" at PV 10; "cannot vote until elected" (vote half); CertsSpec "wrong network" | M7.4.17 / M7.4.12 / M7.4.6, S4 | none | `test_govcert_spec_imp.py` docstring | RATIFY, and the GOV and UTXO Imp harnesses |
+| BBODY keeps local `_txouts`/`_coll_outs` (wire outputs) for the PV 11 reference-script fold; use `babbage/collateral.coll_outs` and `txouts` | M7.4.25, S4a | VNODE-529 | `eras/conway/rules/bbody.py` | the block's UTxO keys are restored before BBODY |
+| The block's UTxO keys (tables) restored before BBODY | M7.4.25, S4a | VNODE-529 | ledger record (M7.4.22) | 4.25's glue |
 
 #### S2/S6/S7/S8
 
