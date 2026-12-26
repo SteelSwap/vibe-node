@@ -3501,6 +3501,15 @@ the number of delegators.
   recent rewards, no leader rewards, `insertWith` without `Set.union`) each fail a test.
   Dropping the never-pulsed union of the event is an equivalent mutant: a pulser that
   never pulsed folds every delegator in `completeM`, so its `recent` already holds them.
+* Review additions (the adversarial review found these paths untested; the code was
+  right): a credential with both a member and a leader reward keeps both in `rs`, and
+  `deltaR2` counts only the least of them at protocol version 2 and both from 3
+  (`filterRewards`); pulses take the balance in Haskell's `Ord (Credential kr)` (script
+  hashes first), from memory and from the store; `reward_pparams_view` reads Alonzo's
+  `d` and Babbage's `minBound`; and `freeze_account_keys` on a flushed store with a
+  version diff that registers and deregisters accounts gives that version's keys, keeps
+  them as the accounts move on, and its group is the anchor's once the holding state is
+  flushed (`tests/ledger/test_stake_snapshot_tables.py`).
 
 **Not wired.** Nothing on the live path calls RUPD, NEWEPOCH or the pulser (the C2
 cutover). **Cleanup.** `apply_pending_rewards` (`ledger/shelley_delegation.py`) had no

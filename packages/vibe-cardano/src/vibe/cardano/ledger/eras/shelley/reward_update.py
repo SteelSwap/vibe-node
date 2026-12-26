@@ -674,7 +674,7 @@ def pulser_pulse_m(p: RewardPulser) -> RewardPulser:
     ``p`` itself (its ``recentRewardAns`` *not* cleared); otherwise ``(steps, balance')
     = VMap.splitAt n balance`` and ``ans' = VMap.foldlWithKey (rewardStakePoolMember
     free) ans steps`` with ``ans``'s recent rewards cleared first (``clearRecent``,
-    :296-297), so the new ``recentRewardAns`` holds exactly this pulse's rewards.
+    :297-298), so the new ``recentRewardAns`` holds exactly this pulse's rewards.
     """
     if _is_empty(p.balance):
         return p

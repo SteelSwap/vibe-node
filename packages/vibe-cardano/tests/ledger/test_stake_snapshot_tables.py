@@ -11,6 +11,8 @@
   groups, leaves the previous anchor with exactly its groups;
 * key order: a frozen table iterates in Haskell ``Ord``; ``split_at`` is ``VMap.splitAt``;
   the streaming ``decodeVMap`` keeps its verdicts.
+* the reward pulser's ``fvAddrsRew`` (M7.4.15b): a version's account keys over a flushed
+  anchor with a diff, kept while the accounts move on, and referenced by its holder.
 """
 
 from __future__ import annotations
@@ -994,3 +996,83 @@ def test_streamed_decode_vmap_keeps_the_verdicts(version: int, dup: bool, indef:
     got = streamed()
     assert list(got) == [cred_key(c) for c in want]
     assert list(got.values()) == list(want.values())
+
+
+# -- the reward pulser's fvAddrsRew (M7.4.15b) ----------------------------------------------
+
+_RUPD_VECTORS = Path(__file__).resolve().parents[4] / "tests/conformance/vectors/ledger/rupd"
+
+
+@_needs_devnet
+@pytest.mark.skipif(not _RUPD_VECTORS.is_dir(), reason="reward pulser vectors not recorded")
+def test_rupd_fv_addrs_rew_is_the_versions_account_keys_and_stays_referenced(
+    tmp_path: Path,
+) -> None:
+    """``fvAddrsRew = Map.keysSet (accounts ^. accountsMapL)`` (PulsingReward.hs:201) of
+    the version ``startStep`` reads: the flushed anchor's keys less the ones the version's
+    diff deregistered, plus the ones it registered (``freeze_account_keys``). The frozen
+    set keeps those keys while the live accounts move on, and a version whose ``nesRu``
+    holds it refers to its group (``ledger_state_groups``), so flushing that version
+    records the group as the anchor's and the state still encodes as the in-memory one.
+    """
+    from vibe.cardano.ledger.eras.shelley.reward_update import Pulsing, RewardPulser
+    from vibe.cardano.ledger.state_store.snapshots import FrozenSet, freeze_account_keys
+
+    rng = random.Random(21)
+    raw = _devnet_state()
+    store = StateStore.open(tmp_path)
+    w = _World(
+        store,
+        [nes_codec.decode_new_epoch_state(raw, CONWAY, store)],
+        [nes_codec.decode_new_epoch_state(raw, CONWAY)],
+    )
+    pool_ids = [rng.randbytes(28) for _ in range(10)] + [
+        bytes(p) for p in _parts(w.ref[0])[2].ps_stake_pools
+    ]
+
+    def run(n: int, tag: str) -> None:
+        for step in range(n):
+            _block(w, rng, pool_ids)
+            if len(w.sys) > K + 1:
+                j = len(w.sys) - 1 - K
+                flush_ledger_state(store, w.sys[j], f"{tag}{step}".encode())
+                del w.sys[:j], w.ref[:j]
+
+    try:
+        run(3 * K, "a")  # a flushed (not fresh) anchor with a diff on top
+        anchor = set(_parts(w.ref[0])[0].ca_states)
+        want = set(_parts(w.ref[-1])[0].ca_states)
+        assert anchor - want and want - anchor  # the diff deregisters and registers
+        frozen = freeze_account_keys(_parts(w.sys[-1])[0].ca_states)
+        assert isinstance(frozen, FrozenSet)
+        assert set(frozen) == want and len(frozen) == len(want)
+        assert list(frozen) == sorted(want, key=cred_ord)
+        assert freeze_account_keys(_parts(w.ref[-1])[0].ca_states) is None  # in memory
+        # a Pulsing nesRu (Haskell's, at 1417) whose fvAddrsRew is this version's
+        ru = nes_codec.decode_new_epoch_state(
+            (_RUPD_VECTORS / "block-1417.nes.cbor").read_bytes(), CONWAY
+        ).nes_ru
+        assert isinstance(ru, Pulsing)
+
+        def holding(nes: Any, addrs: Any) -> Any:
+            p = ru.pulser
+            free = dataclasses.replace(p.free_vars, fv_addrs_rew=addrs)
+            pulser = RewardPulser(p.pulse_size, free, p.balance, p.ans)
+            return dataclasses.replace(nes, nes_ru=Pulsing(ru.snapshot, pulser))
+
+        w.sys[-1] = holding(w.sys[-1], frozen)
+        w.ref[-1] = holding(w.ref[-1], frozenset(want))
+        assert frozen.group.gid in ledger_state_groups(w.sys[-1])
+        held, held_ref = w.sys[-1], w.ref[-1]
+        flush_ledger_state(store, held, b"held")
+        assert frozen.group.gid in store.anchor_groups()
+        assert nes_codec.encode_new_epoch_state(held, CONWAY) == nes_codec.encode_new_epoch_state(
+            held_ref, CONWAY
+        )
+        del w.sys[:-1], w.ref[:-1]
+        run(3 * K, "b")  # the accounts move on, the holder is flushed past
+        gc.collect()
+        assert set(frozen) == want
+        assert set(_parts(w.ref[-1])[0].ca_states) != want
+    finally:
+        store.close()

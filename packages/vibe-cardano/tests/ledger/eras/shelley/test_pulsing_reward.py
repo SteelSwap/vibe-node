@@ -418,3 +418,142 @@ def test_two_pools_with_one_reward_account_give_it_both_leader_rewards() -> None
     rewards = p.snapshot.rew_leaders[ALICE_CRED]
     assert [r.reward_pool for r in rewards] == sorted([ALICE_POOL, other])
     assert all(r.reward_type is RewardType.LEADER_REWARD for r in rewards)
+
+
+def test_pulses_take_the_balance_in_haskell_credential_ord(tmp_path: Any) -> None:
+    """``VMap.splitAt n balance`` (RewardUpdate.hs:303-309) takes the first ``n`` of the
+    balance in ``Ord (Credential kr)``: derived, so every ``ScriptHashObj`` before every
+    ``KeyHashObj``, then the hash (Credential.hs:98-101), not the raw hash bytes. The
+    same pulses, one delegator each, from an in-memory balance and from the go snapshot's
+    store table (``FrozenMap``).
+    """
+    from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
+    from vibe.cardano.ledger.state_store import StateStore
+    from vibe.cardano.ledger.state_store.rows import cred_key
+    from vibe.cardano.ledger.state_store.snapshots import ACTIVE, RUPD_DDL, FrozenMap
+
+    creds = [
+        key_hash_obj(KeyHash(b"\x00" * 28)),
+        script_hash_obj(b"\xff" * 28),
+        key_hash_obj(KeyHash(b"\x80" * 28)),
+        script_hash_obj(b"\x01" * 28),
+    ]
+    want = [creds[3], creds[1], creds[0], creds[2]]  # scripts first, then key hashes
+    base = _pulser(0)
+    swd = StakeWithDelegation(unsafe_non_zero(CompactCoin(10**12)), ALICE_POOL)
+    free = dataclasses.replace(base.pulser.free_vars, fv_addrs_rew=frozenset(creds))
+
+    def order(balance: Any) -> list[Any]:
+        p = RewardPulser(1, free, balance, RewardAns({}, {}))
+        seen = []
+        while len(p.balance):
+            p = pulser_pulse_m(p)
+            [c] = p.ans.recent_reward_ans
+            seen.append(c)
+        return seen
+
+    assert order({c: swd for c in creds}) == want
+    with StateStore.open(tmp_path) as store:
+
+        def fill(g: Any) -> Any:
+            store._db.executemany(
+                ACTIVE.insert_sql(g.tables["active"]),
+                [(cred_key(c), 10**12, bytes(ALICE_POOL)) for c in creds],
+            )
+            return FrozenMap(g, ACTIVE, len(creds))
+
+        stored = store.building("rupd", RUPD_DDL, fill)
+        assert order(stored) == want
+
+
+def test_reward_pparams_view_reads_each_eras_getters() -> None:
+    """``startStep``'s getters per era: ``ppDG`` is the record's ``d`` through Alonzo
+    (``hkdDL``, Shelley/PParams.hs:197, Alonzo/PParams.hs:337) and ``const minBound``
+    from Babbage (Babbage/PParams.hs:199, Conway/PParams.hs:857); ``ppRhoL``, ``ppTauL``,
+    ``ppProtocolVersionL``, ``ppA0L`` and ``ppNOptL`` are the record's.
+    """
+    from vibe.cardano.ledger.core.base_types import NonNegativeInterval, UnitInterval
+    from vibe.cardano.ledger.eras.alonzo.pparams import AlonzoPParams
+    from vibe.cardano.ledger.eras.babbage.pparams import BabbagePParams
+
+    d, rho, tau = _ui(Fraction(1, 2)), _ui(Fraction(3, 1000)), _ui(Fraction(1, 5))
+    a0 = NonNegativeInterval.bound_rational(Fraction(3, 10))
+    assert a0 is not None
+    pv = ProtVer(6, 0)
+    alonzo = dataclasses.replace(
+        AlonzoPParams.empty(),
+        app_d=d,
+        app_rho=rho,
+        app_tau=tau,
+        app_a0=a0,
+        app_n_opt=7,
+        app_protocol_version=pv,
+    )
+    v = P.reward_pparams_view(alonzo)
+    assert (v.rho, v.tau, v.d, v.protocol_version) == (rho, tau, d, pv)
+    assert (v.reward.pp_d, v.reward.pp_a0, v.reward.pp_n_opt) == (d, a0, 7)
+    assert v.reward.pp_max_pledge_leverage is None
+    babbage = dataclasses.replace(
+        BabbagePParams.empty(),
+        bpp_rho=rho,
+        bpp_tau=tau,
+        bpp_a0=a0,
+        bpp_n_opt=9,
+        bpp_protocol_version=ProtVer(8, 0),
+    )
+    b = P.reward_pparams_view(babbage)
+    assert (b.rho, b.tau, b.d, b.protocol_version) == (
+        rho,
+        tau,
+        UnitInterval.min_bound(),
+        ProtVer(8, 0),
+    )
+    assert (b.reward.pp_d, b.reward.pp_a0, b.reward.pp_n_opt) == (UnitInterval.min_bound(), a0, 9)
+    with pytest.raises(TypeError, match="not an era's PParams"):
+        P.reward_pparams_view(object())
+
+
+@pytest.mark.parametrize("major", [2, 3])
+def test_a_member_and_a_leader_reward_on_one_credential(major: int) -> None:
+    """``rs'' = Map.unionWith Set.union rs' lrewards`` (PulsingReward.hs:262): Bob, a
+    member of Alice's pool and the reward account of a second block-producing pool,
+    holds both rewards; ``deltaR2 = oldr <-> sumRewards protVer rs''`` (:265) counts only
+    the least of them (``Set.deleteFindMin``, the leader reward by ``Ord Reward``,
+    Rewards.hs:80-83) at protocol version 2 and both from 3
+    (``filterRewards``/``hardforkAllegraAggregatedRewards``, Shelley/Rewards.hs:176-181,
+    Shelley/Era.hs:231-232).
+    """
+    from vibe.cardano.ledger.core.address import AccountId
+
+    es = _ex7()
+    gov = es.es_l_state.ls_utxo_state.utxos_gov_state
+    pp = dataclasses.replace(_pp_ex(), spp_protocol_version=ProtVer(major, 0))
+    us = dataclasses.replace(
+        es.es_l_state.ls_utxo_state, utxos_gov_state=dataclasses.replace(gov, sgs_prev_pparams=pp)
+    )
+    es = dataclasses.replace(es, es_l_state=dataclasses.replace(es.es_l_state, ls_utxo_state=us))
+    go = es.es_snapshots.ss_stake_go.gs_snap_shot
+    other = kh(0x31)
+    bobs_pool = dataclasses.replace(
+        go.ss_stake_pools_snap_shot[ALICE_POOL], spss_account_id=AccountId(BOB_CRED)
+    )
+    pools = {**go.ss_stake_pools_snap_shot, other: bobs_pool}
+    snaps = dataclasses.replace(
+        es.es_snapshots, ss_stake_go=GoSnapShot(mk_snap_shot(go.ss_active_stake, pools))
+    )
+    es = dataclasses.replace(es, es_snapshots=snaps)
+    blocks = BlocksMade({ALICE_POOL: 1, other: 1})
+    p = P.start_step(EPOCH_SIZE, blocks, es, Coin(MAX_LL_SUPPLY), ASC, K)
+    ru = P.complete_rupd(p)[0]
+    bob = ru.rs[BOB_CRED]
+    assert [(r.reward_type, r.reward_pool) for r in bob] == [
+        (RewardType.LEADER_REWARD, other),
+        (RewardType.MEMBER_REWARD, ALICE_POOL),
+    ]
+    assert all(r.reward_amount.un_coin > 0 for r in bob)
+    [alice] = ru.rs[ALICE_CRED]
+    counted = alice.reward_amount.un_coin + (
+        bob[0].reward_amount.un_coin if major == 2 else sum(r.reward_amount.un_coin for r in bob)
+    )
+    snap = p.snapshot
+    assert ru.delta_r == DeltaCoin(-snap.rew_delta_r1.un_coin + snap.rew_r.un_coin - counted)

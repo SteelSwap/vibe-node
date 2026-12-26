@@ -110,7 +110,7 @@ __all__ = [
     "update_non_myopic",
 ]
 
-#: ``type RewardEvent = Map (Credential Staking) (Set Reward)`` (RewardUpdate.hs:107).
+#: ``type RewardEvent = Map (Credential Staking) (Set Reward)`` (RewardUpdate.hs:85).
 RewardEvent = Mapping[Credential, RewardSet]
 
 #: ``decayFactor :: Float; decayFactor = 0.9`` (PulsingReward.hs:308-309): the single
