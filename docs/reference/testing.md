@@ -1007,6 +1007,17 @@ flowchart LR
   db-analyser snapshots after the first block and near slots 700, 1300 and
   the tip. The ImmutableDB, the snapshots and the genesis files are kept;
   the keys are not.
+* **The transaction chain** (m7.4.25). `db-synthesizer` forges empty blocks
+  only, so `infra/devnet/scripts/tx_block_chain.py` makes a second chain,
+  `devnet-conway-tx-chain/`, with a live peerless 11.2.4 producer node
+  (`--bulk-credentials-file`, the three pools) fed 16 transactions over
+  node-to-client LocalTxSubmission: payments, a mint and a burn, native-script,
+  PlutusV1/V2/V3 and reference-script spends, two `IsValid = False`
+  transactions, certificates, a withdrawal and metadata, in blocks 1 to 5 of 64.
+  chain.json lists which block carries which transaction, the devnet-init image
+  ID and the node's version. `block_vectors --run <out> --chain
+  devnet-conway-tx-chain` freezes its cases into `tx-chain-verdicts.jsonl`;
+  the indefinite-length-body case is made only for blocks with no transactions.
 * **The cases** (`vibe.tools.conformance.blockdiff`), each applied to its
   parent's state: every block (validated, and reapplied with the same
   digests), the block with one KES-signature byte flipped, the body re-encoded
@@ -1028,9 +1039,9 @@ flowchart LR
   first two constructors of the error path (`compare_verdicts`).
 * **Today.** The legacy ChainDB agrees on the valid chain and on duplicates
   and adopts every flipped-KES block (EVID-MISS-1, owned by m7.6.9). The
-  ledger sink stops at `protocol_info_cardano` (m7.3.16), then needs the HFC
-  apply (m7.3.13) and the Shelley block body rules (m7.4.22, m7.4.25). Each is
-  a strict xfail in `tests/conformance/divergences/conformance.toml`.
+  ledger sink (`ExtLedgerApplyBlock` through the Shelley ledger glue, m7.4.25)
+  agrees on every case of both chains, 659 and 379, down to the era error and
+  each failure in Haskell's order, and on every accepted block's digests.
 
 `test_block_oracle_live.py` (marker `oracle`) recomputes every verdict and
 the control with the local image and skips without one that has

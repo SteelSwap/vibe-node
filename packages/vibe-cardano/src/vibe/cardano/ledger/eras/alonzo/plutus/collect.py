@@ -392,7 +392,25 @@ class ConwayPlutusEvaluator:
         tx: object,
         utxo: object,
     ) -> tuple[PlutusWithContext, ...] | CollectErrors:
-        """See :func:`collect_plutus_scripts_with_context`."""
+        """See :func:`collect_plutus_scripts_with_context`.
+
+        ``system_start`` is what LEDGERS (``sysStart <- liftSTS $ asks systemStart``,
+        Shelley/Rules/Ledgers.hs:211) and the mempool read from ``Globals``: a
+        ``SystemStart`` in Haskell (``systemStart :: !SystemStart``, BaseTypes.hs:793,
+        ``newtype SystemStart = SystemStart {getSystemStart :: UTCTime}``,
+        cardano-slotting Time.hs:61), the bare aware ``datetime`` in vibe's
+        :class:`~vibe.cardano.ledger.core.base_types.Globals`. It is wrapped here as
+        the TxInfo's slot-to-POSIX translation takes it
+        (:func:`~vibe.cardano.ledger.core.plutus.tx_info.system_start_posix_seconds`);
+        without it every Plutus transaction with a validity interval raised
+        ``AttributeError`` (found by the m7.4.25 transaction chain).
+        """
+        from datetime import datetime
+
+        from vibe.cardano.consensus.blockchain_time import SystemStart
+
+        if isinstance(system_start, datetime):
+            system_start = SystemStart(system_start)
         return collect_plutus_scripts_with_context(
             epoch_info,
             system_start,

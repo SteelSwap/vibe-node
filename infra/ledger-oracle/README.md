@@ -621,7 +621,9 @@ the ledger error. The source is `applyBlockOp` in
 
 `python -m vibe.tools.oracle.block_vectors` freezes the verdicts of a
 db-synthesizer chain and its mutations into `tests/conformance/vectors/block/`
-(`--check` compares and writes nothing); `tests/conformance/differential/block/`
+(`--check` compares and writes nothing; `--chain devnet-conway-tx-chain` does
+the same for m7.4.25's chain with transactions, from
+`infra/devnet/scripts/tx_block_chain.py`); `tests/conformance/differential/block/`
 compares vibe with them offline ("Block differential" in
 `docs/reference/testing.md`).
 
