@@ -65,7 +65,12 @@ from vibe.cardano.consensus.hardfork.combinator.serialise_node_to_client import 
 from vibe.cardano.consensus.ledger.supports_mempool import ByteSize32, TxMeasure
 from vibe.cardano.consensus.miniprotocol.local_tx_monitor import codec as consensus_codec
 from vibe.cardano.consensus.miniprotocol.local_tx_monitor import server as consensus_server
-from vibe.cardano.consensus.shelley.mempool import AlonzoMeasure, ExUnitsNatural, RefScriptSize
+from vibe.cardano.consensus.shelley.mempool import (
+    PER_TX_OVERHEAD,
+    AlonzoMeasure,
+    ExUnitsNatural,
+    RefScriptSize,
+)
 from vibe.cardano.mempool import node_ledger as nl
 from vibe.cardano.mempool.api import (
     MEMPOOL_TIMEOUT_DEFAULTS,
@@ -406,6 +411,73 @@ def test_live_sizes_and_measures_with_overrides(case: dict[str, Any] | None) -> 
         asyncio.run(main(reg))
 
 
+class _LiveConway(nl.FailClosedCardanoMempool):
+    """Test-only: a valid Conway tx without scripts, measured as Haskell's ``txMeasure`` does.
+
+    Conway's ``txMeasurePhase1`` is ``txMeasureAlonzo`` and its
+    ``txMeasurePhase2`` is ``txMeasureRefScripts`` (Shelley/Ledger/Mempool.hs:887-896);
+    ``txMeasureAlonzo`` is ``AlonzoMeasure <$> txInBlockSize st tx <*> exunits``
+    (:636-650), and
+    ``txInBlockSize`` is ``txsz + perTxOverhead`` with ``txsz = tx ^. sizeTxF``
+    and ``perTxOverhead = 4`` (:203-205, :426-439). ``sizeTxF`` is the size of
+    the transaction's own bytes, ``WireGenTx.tx_bytes``. No scripts: zero
+    ExUnits and zero reference-script bytes. ``msNumBytes`` sums these byte
+    measures (Mempool/Impl/Common.hs:201, :679), so ``MsgReplyGetSizes``
+    carries ``sizeTxF + 4`` per tx.
+    """
+
+    def apply_tx(self, cfg: Any, wti: Any, slot: int, tx: Any, st: Any) -> tuple[Any, Any]:
+        return st, tx
+
+    def tx_measure_phase1(self, cfg: Any, st: Any, tx: Any) -> Any:
+        return AlonzoMeasure(ByteSize32(len(tx.tx_bytes) + PER_TX_OVERHEAD), ExUnitsNatural(0, 0))
+
+    def tx_measure_phase2(self, cfg: Any, st: Any, tx: Any) -> Any:
+        return RefScriptSize.zero()
+
+    def reapply_txs(self, cfg: Any, slot: int, txs: Any, st: Any) -> Any:
+        from vibe.cardano.consensus.ledger.supports_mempool import ReapplyTxsResult
+
+        return ReapplyTxsResult((), tuple(txs), st)
+
+
+def test_live_conway_instance_counts_per_tx_overhead() -> None:
+    """The replay's test-only instance gives ``sizeInBytes = sizeTxF + perTxOverhead`` per tx.
+
+    Mempool.hs:203-205 (``perTxOverhead = 4``), :426-439 (``txInBlockSize``
+    adds it), Mempool/Impl/Common.hs:201, :679 (``msNumBytes`` sums the byte
+    measures), Server.hs:66-74 (``MsgReplyGetSizes`` reports it). Without the
+    overhead the replayed sizes would fall 4 bytes per tx short of the live
+    11.2.4 ``MsgReplyGetSizes``.
+    """
+    conway = _gentx("Conway")
+    babbage = _gentx("Babbage")
+
+    async def main(reg: ResourceRegistry) -> None:
+        ledger = nl.InterimNodeLedger(nl.NodeMempoolLedgerState(Point(1326, HASH)))
+        inst = _LiveConway()
+        mp = open_mempool(
+            inst,
+            reg,
+            ledger.interface,
+            nl.NodeMempoolConfig(UNIT),
+            NO,
+            MEMPOOL_TIMEOUT_DEFAULTS,
+            lambda _ev: None,
+        )
+        _add(mp, conway)
+        _add(mp, babbage)
+        sess = _Session(mp, reg, inst)
+        assert await sess.ask(ACQUIRE) == _acquired(1327)
+        sizes = _decode_reply(BUSY[ltm.StBusyKind.GetSizes], await sess.ask(GET_SIZES))
+        expected = len(conway.tx_bytes) + len(babbage.tx_bytes) + 2 * PER_TX_OVERHEAD
+        assert sizes.sizes.size_in_bytes == expected
+        assert sizes.sizes.number_of_txs == 2
+
+    with with_registry() as reg:
+        asyncio.run(main(reg))
+
+
 def test_ltm_mempool_live_session_replays() -> None:
     """The live session with transactions in the 11.2.4 mempool, offline (deferred devnet item 2).
 
@@ -414,10 +486,11 @@ def test_ltm_mempool_live_session_replays() -> None:
     GetMeasures (the cursor moved, Server.hs:75-84), NextTx (none), HasTx tx 1
     (true), HasTx absent (false), AwaitAcquire woken by submitting tx 2,
     NextTx twice, NextTx (none), Release, Done. vibe's mempool gets the same
-    transactions at the same points; the test-only instance measures a Conway
-    tx without scripts as Haskell's ``txMeasure`` does (``txInBlockSize``, no
-    ExUnits, no reference scripts), whose ``sizeInBytes`` the live
-    ``MsgReplyGetSizes`` confirms.
+    transactions at the same points; ``_LiveConway`` measures a Conway tx
+    without scripts as Haskell's ``txMeasure`` does (``txInBlockSize`` =
+    ``sizeTxF + perTxOverhead``, Mempool.hs:203-205, :426-439; no ExUnits, no
+    reference scripts), whose ``sizeInBytes`` the live ``MsgReplyGetSizes``
+    confirms.
     """
     if not LTM_MEMPOOL.is_file():
         pytest.skip(
@@ -433,24 +506,9 @@ def test_ltm_mempool_live_session_replays() -> None:
         for nl_gentx in (bytes.fromhex(t["gentx_hex"]) for t in meta["txs"])
     ]
 
-    class _Conway(nl.FailClosedCardanoMempool):
-        def apply_tx(self, cfg: Any, wti: Any, slot: int, tx: Any, st: Any) -> tuple[Any, Any]:
-            return st, tx
-
-        def tx_measure_phase1(self, cfg: Any, st: Any, tx: Any) -> Any:
-            return AlonzoMeasure(ByteSize32(len(tx.tx_bytes)), ExUnitsNatural(0, 0))
-
-        def tx_measure_phase2(self, cfg: Any, st: Any, tx: Any) -> Any:
-            return RefScriptSize.zero()
-
-        def reapply_txs(self, cfg: Any, slot: int, txs: Any, st: Any) -> Any:
-            from vibe.cardano.consensus.ledger.supports_mempool import ReapplyTxsResult
-
-            return ReapplyTxsResult((), tuple(txs), st)
-
     async def main(reg: ResourceRegistry) -> None:
         ledger = nl.InterimNodeLedger(nl.NodeMempoolLedgerState(Point(meta["tip"]["slot"], HASH)))
-        inst = _Conway()
+        inst = _LiveConway()
         mp = open_mempool(
             inst,
             reg,
