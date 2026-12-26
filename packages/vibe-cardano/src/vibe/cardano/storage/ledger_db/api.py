@@ -1379,7 +1379,7 @@ class StreamCorruptedError(Exception):
 
     Haskell calls ``error`` with this text (a programming error, never caught).
 
-    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.replayStartingWith`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:686-692).
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.replayStartingWith`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:678-692).
     """
 
 
