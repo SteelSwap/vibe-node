@@ -642,7 +642,7 @@ Wave I, M7.5.9b fork half (VNODE-564): the PlutusLedgerApi.V3 types in the uplc 
 | The live V3 reject battery and the debug-blob differential (`PlutusWithContext`) | M7.5.10 (S5) | the M7.5.10 card | VNODE-564 acceptance | M7.5.10's codec merges and the devnet is available |
 | Oracle op `plutus.ledger_api_from_data` at type `V3.TxInfo` (evidence only: V3 `TxInfo` FromData is checked today only inside a `ScriptContext`) | ledger-oracle lane | VNODE-564 | uplc fork divergence entry 7 | a new oracle image is pinned |
 
-Wave K, M7.5.6 part 5.6 (VNODE-479, branch `m7.5.6b-cek-differential`; closes the verification of PLU-13 and PLU-14): the random-term differential in the uplc fork (theeldermillenial/uplc#20, refreshed onto fork master by merge). Every one of its 2462 terms agrees with the plutus 1.71.0.0 `uplc`; these items stay held.
+Wave K, M7.5.6 part 5.6 (VNODE-479, branch `m7.5.6b-cek-differential`; closes the verification of PLU-13 and PLU-14): the random-term differential in the uplc fork (theeldermillenial/uplc#20, refreshed onto fork master by merge). Every one of its 2702 terms agrees with the plutus 1.71.0.0 `uplc`; these items stay held.
 
 | Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
 |---|---|---|---|---|
