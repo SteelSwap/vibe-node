@@ -112,9 +112,9 @@ and `MsgReplyTxs` with indefinite length, as Haskell's `encodeTxSubmission2` doe
 (`TxSubmission2/Codec.hs:329-356`). They used to write definite-length lists,
 which Haskell's `decodeListLenIndef` rejects.
 
-Keep-alive and peer sharing have their own tables (m7.7.5a, below) and still
-enforce their time limits in their runners, not through this driver; moving
-them onto it is the rest of m7.7.5. Node-to-client protocols
+Keep-alive and peer sharing have their own tables (m7.7.5a, below) and, since
+m7.7.5b, run on this driver too; peer sharing is framed by decoder (below).
+Node-to-client protocols
 run without limits, as Haskell runs them with `runPeer`
 (ouroboros-consensus `Network/NodeToClient.hs:448-487`).
 
@@ -335,7 +335,7 @@ limits, so the start mode is not observable). Devnet verification is pending:
 a 70-minute `n2n_both_ways.sh` run with two Haskell 11.2.4 nodes, with no
 `ExceededTimeLimit` and no redial on vibe's outbound connections.
 
-## Keep-alive and peer sharing (M7.7.5a, VNODE-653)
+## Keep-alive and peer sharing (M7.7.5a, VNODE-653; M7.7.5b)
 
 Each protocol is one type-and-codec module plus a runners module, so the
 import paths stay as they were:
@@ -364,10 +364,15 @@ What the build changed:
 - **Limits.** `KEEP_ALIVE_TIME_LIMITS` (StClient 97 s, StServer 60 s),
   `KEEP_ALIVE_BYTE_LIMITS` (65535), `PEER_SHARING_TIME_LIMITS` (StIdle
   forever, StBusy 60 s) and `PEER_SHARING_BYTE_LIMITS` (5752) satisfy the
-  `mux.api` `ProtocolTimeLimits`/`ProtocolSizeLimits` protocols. The runners
-  enforce the receive time limit themselves and raise `ExceededTimeLimit`;
-  moving them onto the m7.7.3 driver, which also brings the byte limits, is
-  the rest of m7.7.5. The keep-alive server's run starts on demand: Haskell
+  `mux.api` `ProtocolTimeLimits`/`ProtocolSizeLimits` protocols. Since
+  M7.7.5b the four runners pass them to the m7.7.3 driver, as
+  `aKeepAliveClient`, `aKeepAliveServer`, `aPeerSharingClient` and
+  `aPeerSharingServer` pass them to `runPeerWithLimits` (ouroboros-consensus
+  `Network/NodeToNode.hs:1086-1169`): a silent peer is `ExceededTimeLimit`, a
+  peer-sharing reply over 5752 bytes `ExceededSizeLimit`, and a wrong token a
+  `DecoderFailure` as soon as it arrives (`keep_alive_prefix_check`,
+  `peer_sharing_prefix_check`). The private receive-with-timeout helpers are
+  gone. The keep-alive server's run starts on demand: Haskell
   starts the responder `StartOnDemandAny` (cardano-diffusion
   `NodeToNode.hs:318-321`), so its thread and `runPeerWithLimits` timer exist
   only once ingress data arrives for it or for another on-demand responder
@@ -403,6 +408,39 @@ sequenceDiagram
     Note over S: no timer before the first ping (StartOnDemandAny), then at most 97 s for the next (StClient)
     C->>S: MsgDone on stop
 ```
+
+### Decoder framing for peer sharing (M7.7.5b)
+
+Haskell's driver ends a message where the codec's decoder returns, and keeps
+the bytes after it for the next message (`DecodeDone x trailing`,
+`Driver/Limits.hs:325-328`). For most codecs that is the end of a CBOR item,
+because their decoders check the declared array length. `codecPeerSharing`
+does not (`_ <- decodeListLen`, `PeerSharing/Codec.hs:62-63`), so `81 00 05` is
+`MsgShareRequest 5`, `80 02` is `MsgDone`, and in `83 00 05 81 02` the request
+ends after three bytes and `81 02` is the next message. `PeerSharingCodec`
+sets `frames_by_decoder`, and the driver then frames it with `CborHeadStream`:
+heads with no item structure, each sent once to the prefix check, the message
+ending at the check's last head. Keep-alive and every other protocol keep item
+framing, which is the same thing for a decoder that checks its lengths.
+
+```mermaid
+flowchart LR
+    A["chunk from the mux"] --> B["CborHeadStream:<br/>next head"]
+    B --> C{"prefix_check<br/>(decodeMsg head by head)"}
+    C -- "rejects" --> DF["DecoderFailure"]
+    C -- "wants more" --> B
+    C -- "returns" --> E["message ends past this head"]
+    E --> F["codec.decode(message bytes)"]
+    E --> G["trailing bytes stay buffered:<br/>start of the next message"]
+```
+
+Trailing bytes left when a run ends (`82 02 00`) are still dropped, where
+Haskell pushes them back to the mux ingress queue (`pushBackIngressQueue`,
+network-mux `Network/Mux.hs:392`); that is M7.7.4d. The live oracle for these
+inputs is the `--raw-request-hex` option of
+`infra/ledger-oracle/scripts/n2n_peer_sharing_capture.py`, checked by
+`tests/conformance/test_n2n_peer_sharing_devnet_vectors.py` once a devnet run
+captures it.
 
 The gap entries "peer-sharing IPv4 addresses were byte-reversed" and
 "peer-sharing decoders and leftover bytes" in
