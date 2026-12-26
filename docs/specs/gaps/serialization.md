@@ -1117,9 +1117,9 @@ Shelley to Babbage (m7.1.15a) do not depend on the fork here: their era rules re
 
 **Delta:** none in vibe. m7.1.9's `decode_gov_action` accepts the empty update, as Haskell does; the oracle rows `proposal parameter change empty update` (versions 9, 10 and 11, both the `txbody` and `tx` kinds) say so. The M7.1.9 brief had listed it as a decode refusal; the oracle says otherwise, so the decoder follows the oracle.
 
-**Implications:** a decoder that refused it would reject the transaction at decode time, where Haskell accepts the bytes and refuses the proposal in GOV with a predicate failure. Over N2C local tx-submission those two outcomes differ: a decode failure closes the connection (VNODE-545), while a GOV failure returns `MsgRejectTx`. The GOV rule owns `ppuWellFormed` (S4, the Conway GOV rule module).
+**Implications:** a decoder that refused it would reject the transaction at decode time, where Haskell accepts the bytes and refuses the proposal in GOV with a predicate failure. Over N2C local tx-submission those two outcomes differ: a decode failure closes the connection (VNODE-545), while a GOV failure returns `MsgRejectTx`. The ported GOV rule refuses the proposal as Haskell does: `rules/gov.py` `action_well_formed` calls `pp_u_well_formed` (M7.4.2) where `Gov.hs` runs `actionWellFormed`, and PR #281 adds the per-field vectors. Until C2 the live node validates with the legacy flat ledger (`ledger/{shelley,allegra_mary,alonzo,babbage,conway}.py`), which runs no GOV check (M7.4.12 removed its `validate_proposal` stand-in, which had no `ppuWellFormed` either), so a malformed `ParameterChange` is accepted live. By the live-path rule nothing is patched there; the ported rules go live at the cutover (M7.4.25 glue and M7.6.9 ChainSel; the tx path in M7.8.9), and the flat files are deleted at M7.4.21/M7.4.26.
 
-**Status:** matched; checked by `packages/vibe-cardano/tests/ledger/eras/conway/test_certs_governance.py`.
+**Status:** the decode is matched, checked by `packages/vibe-cardano/tests/ledger/eras/conway/test_certs_governance.py`; the GOV verdict is ported but not live until C2 (owner M7.6.9 with M7.4.25; held in `development/milestones.md` "Held off" > S1/S3/S5).
 
 **Discovered during:** M7.1.9 certs-governance (VNODE-514), the oracle differential
 
