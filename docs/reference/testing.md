@@ -1067,8 +1067,14 @@ are the generator's blake2b-256 of the blocks' body bytes, `txIdTx`'s
 definition, not a `cardano-cli` answer), and
 `digests_ext` and `apply_block`'s `ext_digest` against e5's per-block
 `ext_ledger_state_sha256` in `tx-chain-replay` and the db-analyser
-snapshots' `state` files. The e7 image is not built yet, so it skips, naming
-e7.
+snapshots' `state` files. It also compares vibe's `get_conway_scripts_needed`
+with Haskell's `getScriptsNeeded` (the e7 `scripts_needed` op, VNODE-713, for
+M7.4.7) on the same questions: a hand-built Conway transaction that reaches
+every purpose (withdrawals out of `Ord AccountAddress` order, every kind of
+voter, script and key certificates, two policies, guardrails proposals) and
+the tx chain's 16 transactions over the UTxO they spend (the slot-95
+snapshot's table and the chain's own outputs). The vibe half runs before the
+oracle is asked. The e7 image is not built yet, so it skips, naming e7.
 
 ## Chain-selection differential (m7.0.11 part b)
 

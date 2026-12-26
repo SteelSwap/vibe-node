@@ -15,8 +15,10 @@ ChainDB session ops ``chaindb_*`` (m7.0.11 part b: a real ChainDB's
 ``getIsInvalidBlock``), and the e7 source's ``block_txids`` (every
 transaction of a disk-encoded block: ``txIdTx``, ``sizeTxF``, the outputs and
 the phase-2 flag) and ``digests_ext`` (the ``ExtLedgerState`` file digest
-alone, without encoding the UTxO; also ``apply_block``'s ``ext_digest``).
-The e7 image is not built yet: those methods answer once it is pinned.
+alone, without encoding the UTxO; also ``apply_block``'s ``ext_digest``)
+and ``scripts_needed`` (``getScriptsNeeded`` of a Conway transaction body
+over a given UTxO). The e7 image is not built yet: those methods answer once
+it is pinned.
 
 The image is pinned by image ID, like the toolbox (:data:`PINNED_IMAGES`,
 ``infra/ledger-oracle/README.md`` "Pinned image"): the client refuses an image
@@ -88,6 +90,8 @@ __all__ = [
     "PrimitiveAnswer",
     "BlockTx",
     "BlockTxIds",
+    "ScriptNeeded",
+    "ScriptsNeededAnswer",
     "SubprocessLedgerOracle",
     "default_command",
     "image_available",
@@ -340,6 +344,63 @@ def _block_txids(answer: Mapping[str, object]) -> BlockTxIds:
             )
             for t in txs
         ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptNeeded:
+    """One entry of Haskell's ``AlonzoScriptsNeeded`` list (a ``scripts_needed`` answer).
+
+    ``purpose`` names the ``ConwayPlutusPurpose`` constructor (``spending``,
+    ``minting``, ``certifying``, ``withdrawing``, ``voting``, ``proposing``) and
+    ``tag`` is its redeemer tag, 0 to 5 in that order (Conway/Scripts.hs:202-209);
+    ``index`` is the ``AsIxItem`` index, ``item`` the item's ``EncCBOR`` at
+    Conway's ``eraProtVerLow`` (a ``TxIn``, ``PolicyID``, ``TxCert``,
+    ``AccountAddress``, ``Voter`` or ``ProposalProcedure``) and ``script_hash``
+    the needed script's hash.
+    """
+
+    purpose: str
+    tag: int
+    index: int
+    item: bytes
+    script_hash: bytes
+
+    def as_ix(self) -> tuple[int, int]:
+        """``(tag, index)``: the redeemer pointer this entry needs."""
+        return (self.tag, self.index)
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptsNeededAnswer:
+    """A ``scripts_needed`` answer: the list in Haskell's order, and its set of hashes.
+
+    ``needed`` is ``getScriptsNeeded`` = ``getConwayScriptsNeeded``
+    (cardano-ledger Conway/UTxO.hs:62-105): spending, withdrawing, certifying,
+    minting, voting, then proposing. ``script_hashes`` is
+    ``getScriptsHashesNeeded`` of it (Alonzo/UTxO.hs:241-242).
+    """
+
+    needed: tuple[ScriptNeeded, ...]
+    script_hashes: frozenset[bytes]
+
+
+def _scripts_needed(answer: Mapping[str, object]) -> ScriptsNeededAnswer:
+    rows = answer["scripts_needed"]
+    hashes = answer["script_hashes"]
+    assert isinstance(rows, list) and isinstance(hashes, list)
+    return ScriptsNeededAnswer(
+        needed=tuple(
+            ScriptNeeded(
+                purpose=str(r["purpose"]),
+                tag=int(r["tag"]),
+                index=int(r["index"]),
+                item=bytes.fromhex(str(r["item"])),
+                script_hash=bytes.fromhex(str(r["script_hash"])),
+            )
+            for r in rows
+        ),
+        script_hashes=frozenset(bytes.fromhex(str(h)) for h in hashes),
     )
 
 
@@ -960,6 +1021,31 @@ class SubprocessLedgerOracle:
     def block_txids(self, block_cbor: bytes) -> BlockTxIds:
         """Every transaction of a disk-encoded Shelley-based block, as Haskell holds it (e7)."""
         return _block_txids(self.block_txids_detailed(block_cbor))
+
+    def scripts_needed_detailed(self, tx_cbor: bytes, utxo_cbor: bytes) -> dict[str, object]:
+        """The raw ``scripts_needed`` answer for a Conway transaction and a UTxO (e7).
+
+        ``tx_cbor`` is a Conway ``Tx``, decoded as ``apply_tx`` decodes one
+        (``decodeFullAnnotator`` at Conway's ``eraProtVerLow``); ``utxo_cbor``
+        is ``serialize' eraProtVerLow`` of a ``UTxO ConwayEra``, a CBOR map of
+        ``TxIn`` to ``TxOut`` (cardano-ledger-core State/UTxO.hs:112-128), the
+        bytes ``vibe.tools.conformance.blockdiff._enc_utxo`` writes. Only the
+        spent inputs' entries matter. ``{era, scripts_needed: [{purpose, tag,
+        index, item, script_hash}], script_hashes}``. Bytes that do not decode
+        raise :class:`LedgerOracleError`. Needs the e7 image
+        (``scripts_needed`` in ``version()["ops"]``).
+
+        Haskell: ``getScriptsNeeded`` (State/UTxO.hs:275), Conway's
+        ``getConwayScriptsNeeded`` (Conway/UTxO.hs:62-105,128).
+        """
+        return self._checked(
+            {"op": "scripts_needed", "tx": tx_cbor.hex(), "utxo": utxo_cbor.hex()},
+            "scripts_needed",
+        )
+
+    def scripts_needed(self, tx_cbor: bytes, utxo_cbor: bytes) -> ScriptsNeededAnswer:
+        """Haskell's ``getScriptsNeeded`` of a Conway transaction's body over a UTxO (e7)."""
+        return _scripts_needed(self.scripts_needed_detailed(tx_cbor, utxo_cbor))
 
     def digests(self, state_id: str) -> LedgerDigests:
         """``LedgerOracle.digests`` of an unticked state (a loaded snapshot)."""

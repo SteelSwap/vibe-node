@@ -5,8 +5,8 @@ tests pin what the client sends and how it reads the answers, which the live
 tests cannot until then. They are not evidence about Haskell: the stand-in
 echoes each request and answers in the shape the e7 source writes
 (``LedgerOracle.BlockTxIds.blockTxIdsOp``, ``LedgerOracle.Ledger.digestsExtOp``
-and ``applyBlockOp``'s ``ext_digest``; error objects as
-``LedgerOracle.Rpc.errorObject``).
+and ``applyBlockOp``'s ``ext_digest``, ``LedgerOracle.ScriptsNeeded.scriptsNeededOp``;
+error objects as ``LedgerOracle.Rpc.errorObject``).
 """
 
 from __future__ import annotations
@@ -17,7 +17,11 @@ from pathlib import Path
 
 import pytest
 
-from vibe.tools.oracle.ledger import LedgerOracleError, SubprocessLedgerOracle
+from vibe.tools.oracle.ledger import (
+    LedgerOracleError,
+    ScriptNeeded,
+    SubprocessLedgerOracle,
+)
 
 FAKE = textwrap.dedent(
     """
@@ -38,6 +42,17 @@ FAKE = textwrap.dedent(
                         praos_state_cbor="80", tip_slot=95, tip_hash="ef" * 32)
         elif op == "apply_block":
             body.update(accepted=True, state=2)
+        elif op == "scripts_needed" and req["tx"] == "00":
+            body.update(ok=False, error_text="tx: DecoderErrorDeserialiseFailure")
+        elif op == "scripts_needed":
+            body.update(ok=True, era="conway",
+                        scripts_needed=[
+                            {"purpose": "spending", "tag": 0, "index": 2,
+                             "item": "82" + "5820" + "22" * 32 + "00", "script_hash": "41" * 28},
+                            {"purpose": "withdrawing", "tag": 3, "index": 0,
+                             "item": "581d" + "f0" + "51" * 28, "script_hash": "51" * 28},
+                        ],
+                        script_hashes=["41" * 28, "51" * 28])
         out.write(json.dumps(body).encode() + b"\\n")
         out.flush()
     """
@@ -92,3 +107,31 @@ def test_ext_digest_is_sent_only_when_set(oracle) -> None:
     assert {k: v for k, v in asked.items() if k not in ("id", "ext_digest")} == {
         k: v for k, v in plain.items() if k != "id"
     }
+
+
+def test_scripts_needed_sends_the_tx_and_the_utxo(oracle) -> None:
+    a = oracle.scripts_needed_detailed(b"\x84\xa0", b"\xa0")
+    assert {k: v for k, v in a["request"].items() if k != "id"} == {
+        "op": "scripts_needed",
+        "tx": "84a0",
+        "utxo": "a0",
+    }
+
+
+def test_scripts_needed_reads_the_list_in_order(oracle) -> None:
+    got = oracle.scripts_needed(b"\x84\xa0", b"\xa0")
+    assert got.needed == (
+        ScriptNeeded(
+            "spending", 0, 2, bytes.fromhex("825820" + "22" * 32 + "00"), bytes.fromhex("41" * 28)
+        ),
+        ScriptNeeded(
+            "withdrawing", 3, 0, bytes.fromhex("581df0" + "51" * 28), bytes.fromhex("51" * 28)
+        ),
+    )
+    assert [n.as_ix() for n in got.needed] == [(0, 2), (3, 0)]
+    assert got.script_hashes == {bytes.fromhex("41" * 28), bytes.fromhex("51" * 28)}
+
+
+def test_scripts_needed_error_object_raises(oracle) -> None:
+    with pytest.raises(LedgerOracleError, match="tx: "):
+        oracle.scripts_needed(b"\x00", b"\xa0")

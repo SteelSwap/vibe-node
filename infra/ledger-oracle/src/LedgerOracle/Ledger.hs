@@ -76,6 +76,7 @@ module LedgerOracle.Ledger (
   ledgerOp,
   ledgerOps,
   decodeDiskBlock,
+  decodeEraTx,
   extErrPath,
 ) where
 
@@ -515,16 +516,24 @@ applyTxOp env req =
 -- Outer 'Left': unsupported era; inner 'Left': Haskell rejects the bytes.
 decodeGenTx :: Text -> BS.ByteString -> Either Text (Either Text (CardanoGenTx StandardCrypto))
 decodeGenTx era bytes = case era of
-  "babbage" -> Right (GenTxBabbage . mkShelleyTx <$> dec @BabbageEra)
-  "conway" -> Right (GenTxConway . mkShelleyTx <$> dec @ConwayEra)
-  "dijkstra" -> Right (GenTxDijkstra . mkShelleyTx <$> dec @DijkstraEra)
+  "babbage" -> Right (GenTxBabbage . mkShelleyTx <$> decodeEraTx @BabbageEra bytes)
+  "conway" -> Right (GenTxConway . mkShelleyTx <$> decodeEraTx @ConwayEra bytes)
+  "dijkstra" -> Right (GenTxDijkstra . mkShelleyTx <$> decodeEraTx @DijkstraEra bytes)
   other -> Left ("apply_tx supports babbage, conway and dijkstra transactions, not " <> other)
- where
-  dec :: forall e. (ShelleyBasedEra e, DecCBOR (Annotator (Tx TopTx e))) => Either Text (Tx TopTx e)
-  dec =
-    case decodeFullAnnotator (eraProtVerLow @e) "Tx" decCBOR (BSL.fromStrict bytes) :: Either DecoderError (Tx TopTx e) of
-      Left err -> Left (T.pack (show err))
-      Right tx -> Right tx
+
+-- | One era's transaction, decoded as 'decodeGenTx' decodes it:
+-- 'decodeFullAnnotator' at the era's 'eraProtVerLow', all of the bytes. Also
+-- the decoder of the @scripts_needed@ op ("LedgerOracle.ScriptsNeeded").
+-- 'Left': Haskell's 'DecoderError', shown.
+decodeEraTx ::
+  forall e.
+  (ShelleyBasedEra e, DecCBOR (Annotator (Tx TopTx e))) =>
+  BS.ByteString ->
+  Either Text (Tx TopTx e)
+decodeEraTx bytes =
+  case decodeFullAnnotator (eraProtVerLow @e) "Tx" decCBOR (BSL.fromStrict bytes) :: Either DecoderError (Tx TopTx e) of
+    Left err -> Left (T.pack (show err))
+    Right tx -> Right tx
 
 eraErrText :: ApplyTxErr Blk -> Maybe String
 eraErrText = \case

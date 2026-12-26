@@ -4167,10 +4167,15 @@ the decoder, so a deeply nested script costs no Python recursion. Tests: truth t
 from the Haskell source, and a differential against a line-by-line recursive
 transcription of `go`/`isValidMOf` over every native script the frozen 11.2.4 oracle
 table accepted and 500 generated scripts
-(`packages/vibe-cardano/tests/ledger/eras/allegra/test_eval_timelock.py`). No 11.2.4
-oracle op evaluates a timelock or computes scripts needed; a transaction-level check
-goes through `apply_tx` (`ScriptWitnessNotValidatingUTXOW`,
-`MissingScriptWitnessesUTXOW`).
+(`packages/vibe-cardano/tests/ledger/eras/allegra/test_eval_timelock.py`). No pinned
+11.2.4 oracle image evaluates a timelock or computes scripts needed; a transaction-level
+check goes through `apply_tx` (`ScriptWitnessNotValidatingUTXOW`,
+`MissingScriptWitnessesUTXOW`). The e7 oracle source (m7.0.11c, VNODE-713; not built yet)
+adds `scripts_needed`, Haskell's `getScriptsNeeded` of a transaction over a given UTxO,
+and `tests/conformance/differential/block/test_e7_ops_oracle_live.py` compares
+`get_conway_scripts_needed` with it directly (a hand-built transaction that reaches every
+purpose and index rule, and the 16 transactions of the frozen tx chain); it skips until
+e7 is pinned.
 
 m7.4.8 adds the spending, withdrawing, minting and voting parts of
 `getConwayScriptsNeeded` (Conway/UTxO.hs:62-105, Alonzo/UTxO.hs:364-411) over the wave I

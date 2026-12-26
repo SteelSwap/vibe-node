@@ -276,11 +276,16 @@ blocks given) are frozen from it. All eleven stay pinned.
 transactions endpoint" below) in the new `LedgerOracle.BlockTxIds`, and
 `digests_ext` with `apply_block`'s `ext_digest` option in `LedgerOracle.Ledger`
 (the `ExtLedgerState` digest without the UTxO: "Ledger-state endpoints"
-below). `BlockIntegrity` now exports its `decodeBlock`, which `block_txids`
-reuses. Every other op answers as in e6 (the `version` op's `ops` list grows
-by the two names). No package is added: the new module's imports come from
-`cardano-ledger-core`, `cardano-ledger-alonzo`, `cardano-crypto-class`,
-`ouroboros-consensus:cardano` and `microlens`, all already in
+below), and `scripts_needed` (VNODE-713, for M7.4.7's direct comparison of
+vibe's `get_conway_scripts_needed`: "Scripts needed endpoint" below) in the
+new `LedgerOracle.ScriptsNeeded`. `BlockIntegrity` now exports its
+`decodeBlock`, which `block_txids` reuses, and `Ledger` its `decodeEraTx`
+(`apply_tx`'s transaction decoder, lifted out of `decodeGenTx` unchanged),
+which `scripts_needed` reuses. Every other op answers as in e6 (the `version`
+op's `ops` list grows by the three names). No package is added: the new
+modules' imports come from `cardano-ledger-core`, `cardano-ledger-alonzo`,
+`cardano-ledger-conway`, `cardano-ledger-binary`, `cardano-crypto-class`,
+`ouroboros-consensus:cardano`, `containers` and `microlens`, all already in
 `build-depends`, so the freeze file is unchanged (the `deps` stage re-runs on
 the changed cabal file and should build nothing new). The source was checked
 against the pinned `vendor/cardano-ledger` (8af7a3a9) and
@@ -297,7 +302,7 @@ docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 
   infra/ledger-oracle
 docker image inspect --format '{{.Id}}' vibe-node/ledger-oracle:11.2.4-e7 vibe-node/ledger-oracle:11.2.4-e7-c   # must be equal
 docker save vibe-node/ledger-oracle:11.2.4-e7 | tar -xO manifest.json   # the config digest
-docker run --rm vibe-node/ledger-oracle:11.2.4-e7 version --json   # ops must list block_txids and digests_ext
+docker run --rm vibe-node/ledger-oracle:11.2.4-e7 version --json   # ops must list block_txids, digests_ext and scripts_needed
 ```
 
 then add both IDs to the table above and to `PINNED_IMAGES`, and with
@@ -310,7 +315,9 @@ and `tx-chain-replay` (their commands are in
 (marker `oracle`): `block_txids` against the producer's transaction ids in
 `devnet-conway-tx-chain/chain.json`, `digests_ext` and `ext_digest` against
 e5's frozen per-block `ext_ledger_state_sha256` and the snapshots' `state`
-files. Until then those tests skip, naming e7.
+files, `scripts_needed` against vibe's `get_conway_scripts_needed` on a
+hand-built transaction and the tx chain's 16 transactions. Until then those
+tests skip, naming e7.
 
 The ghcup pin changes the toolchain stage's instructions, and every image
 here is built on that stage. The exporter images (storage-traces,
@@ -405,6 +412,7 @@ closed rather than counting it as a rejection.
 | `verify_header_integrity` | the Praos `verifyHeaderIntegrity` (the header's KES signature) of a header (below; m7.3.8b, from the e3 image) |
 | `block_integrity` | `blockMatchesHeader` and `verifyBlockIntegrity` of a disk-encoded Shelley-based block (below; m7.3.8c, from the e4 image) |
 | `block_txids` | every transaction of a disk-encoded Shelley-based block as the node holds it: `txIdTx`, `sizeTxF`, the output count, the phase-2 flag ("Block transactions endpoint" below; VNODE-534, e7, not built yet) |
+| `scripts_needed` | `getScriptsNeeded` of a Conway transaction's body over a given UTxO: every needed script's purpose, index, item and hash in Haskell's order, and `getScriptsHashesNeeded` ("Scripts needed endpoint" below; VNODE-713, e7, not built yet) |
 | `encode_real_point`, `decode_real_point` | the Cardano block's `RealPoint` codec, alone or in `WithOrigin` ("RealPoint endpoints" below; VNODE-637, from the e4 image) |
 | `decode_snapshot_envelope` | the LedgerDB snapshot `state` file's envelope up to the ledger state (below; VNODE-637, from the e4 image) |
 | `plutus.deserialise_script` | plutus-ledger-api 1.71.0.0 `deserialiseScript` of a script at a ledger language and protocol version (below) |
@@ -2194,7 +2202,8 @@ sample, checks its SHA-256, runs vibe's checks, and requires Haskell's
 `LedgerOracle.decode`, `load_snapshot`, `tick`, `apply_tx` and `digests` from
 the oracle contract (`vibe.tools.oracle.types`), plus `encode`,
 `encode_primitive` and `update_cost_models`, and for the e7 ops `block_txids`/`block_txids_detailed`,
-`digests_ext` and `apply_block_detailed(..., ext_digest=True)`. It refuses an image that is not pinned and runs the
+`digests_ext`, `apply_block_detailed(..., ext_digest=True)` and
+`scripts_needed`/`scripts_needed_detailed` (`ScriptsNeededAnswer`, `ScriptNeeded`). It refuses an image that is not pinned and runs the
 checked ID (above); its `image_id` is what the vector generators record. Override the image with
 `VIBE_LEDGER_ORACLE_IMAGE`.
 
@@ -2371,6 +2380,44 @@ A block that does not decode, bytes left after it, or a Byron block is an
 error object. One request per block, pipelined with the client's
 `request_many`, gives the TxIds of a whole ImmutableDB the way Haskell holds
 them, where the `decode` kind `tx` needs one request per transaction.
+
+## Scripts needed endpoint (VNODE-713)
+
+The source is `src/LedgerOracle/ScriptsNeeded.hs`, dispatched from `Rpc.hs`;
+e7, not built yet. It answers Haskell's `getScriptsNeeded` for M7.4.7's direct
+comparison: `test_e7_ops_oracle_live.py` (marker `oracle`) asks it and vibe's
+`get_conway_scripts_needed` the same questions and skips until a pinned image
+lists the op.
+
+```json
+{"op": "scripts_needed", "tx": "84a6…", "utxo": "a3…"}
+{"ok": true, "era": "conway", "scripts_needed": [{"purpose": "spending", "tag": 0, "index": 2, "item": "825820…00", "script_hash": "…"}, …], "script_hashes": ["…", …]}
+```
+
+* `tx` is a Conway transaction, decoded as `apply_tx` decodes one
+  (`decodeEraTx`: `decodeFullAnnotator` at Conway's `eraProtVerLow`, 9, all
+  of the bytes). Conway only: Dijkstra's rule is not Conway's.
+* `utxo` is the CBOR of a `UTxO ConwayEra`, decoded with its own `DecCBOR`
+  (cardano-ledger-core `State/UTxO.hs:114-128`: a map of `TxIn` to `TxOut`,
+  no duplicate keys from version 9). It is what `serialize' eraProtVerLow`
+  writes, and what `digests`' `utxo_sha256` hashes; the Python side writes it
+  with `vibe.tools.conformance.blockdiff._enc_utxo`. Only the entries of the
+  spent inputs matter (`getSpendingScriptsNeeded` looks nothing else up).
+* The answer is `getScriptsNeeded` (`EraUTxO`, `State/UTxO.hs:275`), Conway's
+  `getConwayScriptsNeeded` (`eras/conway/impl/src/Cardano/Ledger/Conway/UTxO.hs:62-105,128`):
+  spending, withdrawing, certifying, minting, voting, then proposing, each
+  indexed over its whole collection (`zipAsIxItem`,
+  `eras/alonzo/impl/src/Cardano/Ledger/Alonzo/UTxO.hs:364-411`). It needs no
+  ledger state. Each entry of `AlonzoScriptsNeeded` (`Alonzo/UTxO.hs:102-103`)
+  is a `ConwayPlutusPurpose AsIxItem` (`Conway/Scripts.hs:202-209`): `purpose`
+  names the constructor, `tag` is its redeemer tag (0 to 5 in constructor
+  order), `index` the `AsIxItem` index, `item` the item's `EncCBOR` at version
+  9 (a `TxIn`, `PolicyID`, `TxCert`, `AccountAddress`, `Voter` or
+  `ProposalProcedure`), `script_hash` the hash. `script_hashes` is
+  `getScriptsHashesNeeded` of the same list (`Alonzo/UTxO.hs:241-242`),
+  ascending.
+* A transaction or a UTxO that does not decode, or bytes left after either,
+  is an error object (`error_text` starts `tx: ` or `utxo: `).
 
 ## RealPoint endpoints (VNODE-637)
 
