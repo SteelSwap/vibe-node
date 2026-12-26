@@ -160,14 +160,55 @@ async def test_slot_time_from_devnet_ledger_state(row: dict[str, Any], tmp_path:
 
 
 async def test_no_ledger_at_the_intersection_is_an_error() -> None:
-    """``getPastLedger`` giving ``Nothing`` is Haskell's ``error`` (C:1797-1806), not a wait."""
+    """``getPastLedger`` giving ``Nothing`` on an unchanged chain is Haskell's ``error``
+    (C:1810-1819), not a wait: the re-check gives the same ``kis`` back.
+    """
+    calls: list[Any] = []
+
+    def unchanged(k: KnownIntersectionState) -> StillIntersects[Any]:
+        calls.append(k)
+        return StillIntersects(None, k)
+
     checks = SlotTimeHeaderChecks(lambda _p: None, lambda _e, _h: pytest.fail("not reached"))
     with pytest.raises(RuntimeError, match="intersection not within last k blocks"):
-        await checks.check_time(_kis(), _hdr(3), 3, _still)
+        await checks.check_time(_kis(), _hdr(3), 3, unchanged)
+    assert len(calls) == 2  # the intersection was re-read before the error
+
+
+async def test_a_switch_between_the_reads_no_longer_intersects() -> None:
+    """Our chain rolled back past the intersection between the two reads: the re-check
+    gives ``NoLongerIntersects``, what Haskell's single ``atomically`` (C:1800-1830)
+    would have seen, not the ``error``.
+    """
+    gone = NoLongerIntersects()
+    answers: list[Any] = [_still(_kis()), gone]
+    checks = SlotTimeHeaderChecks(lambda _p: None, lambda _e, _h: pytest.fail("not reached"))
+    assert await checks.check_time(_kis(), _hdr(3), 3, lambda _k: answers.pop(0)) is gone
+    assert answers == []
+
+
+async def test_a_switch_between_the_reads_reads_the_new_intersection() -> None:
+    """The re-check moved the intersection: its ledger is read and its slot time returned."""
+    moved = _kis(Point(slot=5, hash=b"\x05" * 32))
+    answers: list[Any] = [_still(_kis()), _still(moved)]
+    asked: list[Any] = []
+
+    def past_ledger(p: Any) -> Any:
+        asked.append(p)
+        return SimpleNamespace(ledger_state=None) if p == moved.most_recent_intersection else None
+
+    checks = SlotTimeHeaderChecks(
+        past_ledger, lambda _e, h: SimpleNamespace(hwt_slot_relative_time=h)
+    )
+    hdr = _hdr(11)
+    r = await checks.check_time(_kis(), hdr, 11, lambda _k: answers.pop(0))
+    assert isinstance(r, StillIntersects)
+    assert r.kis is moved and r.value == (None, hdr)
+    assert asked == [INTERSECTION, moved.most_recent_intersection]
 
 
 async def test_no_longer_intersecting_reads_no_ledger() -> None:
-    """``NoLongerIntersects`` is returned before any ledger is read (C:1786-1796)."""
+    """``NoLongerIntersects`` is returned before any ledger is read (C:1804-1805)."""
     checks = SlotTimeHeaderChecks(
         lambda _p: pytest.fail("no ledger read"), lambda _e, _h: pytest.fail("not reached")
     )

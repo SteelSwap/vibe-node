@@ -10,9 +10,12 @@ stand-in's no-validation behaviour and adds the slot time, computed as
 Haskell computes it:
 
 * ``checkTime``'s ``readLedgerState`` (ouroboros-consensus 88ae3dbc,
-  ``MiniProtocol/ChainSync/Client.hs:1786-1806``): ``intersectsWithCurrentChain``,
+  ``MiniProtocol/ChainSync/Client.hs:1786-1830``): ``intersectsWithCurrentChain``,
   then ``getPastLedger mostRecentIntersection``, an ``error`` ("intersection
-  not within last k blocks") when the ChainDB has no such ledger;
+  not within last k blocks") when the ChainDB has no such ledger. Haskell
+  does both in one STM transaction; here they are two reads, so a missing
+  ledger first re-runs the intersection (:meth:`SlotTimeHeaderChecks.check_time`)
+  and is the ``error`` only when our chain did not move in between;
 * the slot onset of that ledger state's ``hardForkSummary``:
   ``slotToWallclock (realPointSlot p)`` in ``realHeaderInFutureCheck``'s
   ``judgeHeaderArrival`` (``Client/InFutureCheck.hs:147-153``), which is what
@@ -63,7 +66,10 @@ class SlotTimeHeaderChecks(UnvalidatedHeaderChecks):
     ``(headerRealPoint hdr, now)``; only the point is read here).
     ``check_time`` returns ``StillIntersects((None, slot_time), kis)``: no
     ledger view (nothing validates headers before M7.7.13), and the slot
-    time of :meth:`slot_time`.
+    time of ``hdr`` at the ledger of the (updated) ``mostRecentIntersection``.
+    It raises ``RuntimeError`` when the ChainDB has no ledger there and our
+    chain did not move (Haskell's ``error``, C:1810-1819), and
+    ``PastHorizonException`` when that ledger cannot place the slot.
 
     Args:
         get_past_ledger: ``getPastLedger`` of the ChainDB: the extended
@@ -87,20 +93,6 @@ class SlotTimeHeaderChecks(UnvalidatedHeaderChecks):
     def record_header_arrival(self, hdr: Any) -> Any:  # type: ignore[override]
         return hdr
 
-    def slot_time(self, kis: KnownIntersectionState, hdr: Any) -> Any:
-        """The slot time of ``hdr`` at the ledger of ``kis``'s ``mostRecentIntersection``.
-
-        Raises:
-            RuntimeError: the ChainDB has no ledger at the intersection
-                (Haskell's ``error``, C:1797-1806).
-            PastHorizonException: that ledger cannot place the slot.
-        """
-        point = kis.most_recent_intersection
-        ext = self._get_past_ledger(point)
-        if ext is None:
-            raise RuntimeError(f"intersection not within last k blocks: {point}")
-        return self._mk_header_with_time(ext, hdr).hwt_slot_relative_time
-
     async def check_time(
         self,
         kis: KnownIntersectionState,
@@ -110,10 +102,29 @@ class SlotTimeHeaderChecks(UnvalidatedHeaderChecks):
             [KnownIntersectionState], NoLongerIntersects | StillIntersects[Any]
         ],
     ) -> NoLongerIntersects | StillIntersects[Any]:
+        # Haskell reads ``intersectsWithCurrentChain`` and ``getPastLedger`` in one
+        # ``atomically`` (``readLedgerStateHelper``, C:1800-1830), so the ledger at
+        # the intersection it just found is always there. Here the two are plain
+        # reads: a selection switch between them can roll the intersection back
+        # out of the LedgerDB. So a missing ledger re-runs the intersection: a
+        # changed chain gives what the single transaction would have seen
+        # (``NoLongerIntersects``, or the new intersection's ledger); only an
+        # unchanged chain (the same ``kis`` back) is Haskell's ``error``.
         r = intersects_with_current_chain(kis)
-        if isinstance(r, NoLongerIntersects):
-            return r
-        return StillIntersects((None, self.slot_time(r.kis, arrival)), r.kis)
+        while True:
+            if isinstance(r, NoLongerIntersects):
+                return r
+            point = r.kis.most_recent_intersection
+            ext = self._get_past_ledger(point)
+            if ext is not None:
+                return StillIntersects(
+                    (None, self._mk_header_with_time(ext, arrival).hwt_slot_relative_time),
+                    r.kis,
+                )
+            again = intersects_with_current_chain(r.kis)
+            if isinstance(again, StillIntersects) and again.kis is r.kis:
+                raise RuntimeError(f"intersection not within last k blocks: {point}")
+            r = again
 
 
 def cardano_slot_time_header_checks(
