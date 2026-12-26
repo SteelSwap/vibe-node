@@ -629,3 +629,225 @@ def test_body_ref_scripts_size_too_big(foreign_block: Block, nes0: Any, globals_
 def test_ledgers_env_type() -> None:
     env = ShelleyLedgersEnv(1, 0, None, None)
     assert env.ledgers_slot_no == 1 and env.ledgers_epoch_no == 0
+
+
+# ---------------------------------------------------------------------------
+# Review additions: boundaries and the order of accumulated failures
+# ---------------------------------------------------------------------------
+
+
+def test_header_prot_ver_too_high_at_the_version_bounds() -> None:
+    """``succVersion`` fails (``Nothing``) only at ``maxBound :: Version`` (13).
+
+    ``nextProtVerMajor <- succVersion curProtVerMajor; guard (bh > next)``
+    (Conway/Rules/Bbody.hs:315-324; Binary/Version.hs:63,153-156).
+    """
+    from vibe.cardano.ledger.core.base_types import MAX_VERSION
+
+    def check(cur: int, bh: int) -> Any:
+        pp = SimpleNamespace(cpp_protocol_version=ProtVer(cur, 0))
+        blk = SimpleNamespace(
+            block_header=SimpleNamespace(body=SimpleNamespace(prot_ver=ProtVer(bh, 0)))
+        )
+        return conway._header_prot_ver_too_high(pp, blk)
+
+    assert MAX_VERSION == 13
+    # A header's major is a ``Version`` (at most 13), so from 12 up no header is too high.
+    assert check(MAX_VERSION, MAX_VERSION) is None
+    assert check(MAX_VERSION - 1, MAX_VERSION) is None
+    assert check(MAX_VERSION - 2, MAX_VERSION) == Mismatch(MAX_VERSION, MAX_VERSION - 1)
+    assert check(10, 11) is None
+    assert check(10, 12) == Mismatch(12, 11)
+
+
+def test_too_many_ex_units_comes_before_the_ledgers_failures(
+    foreign_block: Block, nes0: Any, globals_: Any
+) -> None:
+    """``validateExUnits`` runs after ``trans @LEDGERS`` (Alonzo/Rules/Bbody.hs:199-215).
+
+    The interpreter prepends, so ``TooManyExUnits`` heads the list, ahead of the
+    LEDGERS failures it follows in the rule.
+    """
+    blk = _matching(foreign_block)
+    sts = _bbody_with(_stub_ledger({0}))
+    pp = dataclasses.replace(_pp(nes0), cpp_max_block_ex_units=OrdExUnits(ExUnits(0, 0)))
+    got = _apply_bbody(sts, pp, nes0, blk, globals_)
+    total = ExUnits(0, 0)
+    for tx in conway.tx_seq_block_body(blk.block_body):
+        total = total + get_total_ex_units(tx.wits)
+    assert got == (
+        conway.TooManyExUnits(Mismatch(OrdExUnits(total), OrdExUnits(ExUnits(0, 0)))),
+        conway.LedgersFailure(LedgerFailure(("bad", 0))),
+    )
+
+
+def test_ref_scripts_check_follows_the_header_prot_ver_check(
+    foreign_block: Block, nes0: Any, globals_: Any
+) -> None:
+    """Conway's prelude: ``HeaderProtVerTooHigh`` first, then ``BodyRefScriptsSizeTooBig``.
+
+    Conway/Rules/Bbody.hs:326-330; newest first in the list.
+    """
+    major = _pp(nes0).cpp_protocol_version.major
+    blk = _matching(foreign_block)
+    blk = _with_header(blk, prot_ver=ProtVer(major + 2, 0))
+    (tx,) = conway.tx_seq_block_body(blk.block_body)
+    keys = sorted(set(tx.body.raw.spend_inputs) | set(tx.body.raw.reference_inputs), key=repr)
+    sts = conway.make_conway_bbody(make_ledgers(_stub_ledger(set()), lambda *a: a[-1]), _size)
+    utxo = UTxO({k: _out((1 << 20) + 1 if n == 0 else 0) for n, k in enumerate(keys)})
+    ls = nes0.nes_es.es_l_state
+    ls = dataclasses.replace(
+        ls, ls_utxo_state=dataclasses.replace(ls.ls_utxo_state, utxos_utxo=utxo)
+    )
+    nes = dataclasses.replace(nes0, nes_es=dataclasses.replace(nes0.nes_es, es_l_state=ls))
+    mainnet = dataclasses.replace(globals_, network_id=Network.MAINNET)
+    got = _apply_bbody(sts, _pp(nes0), nes, blk, mainnet)
+    assert got == (
+        conway.BodyRefScriptsSizeTooBig(Mismatch((1 << 20) + 1, 1 << 20)),
+        conway.HeaderProtVerTooHigh(Mismatch(major + 2, major + 1)),
+    )
+
+
+def test_ledgers_annotates_each_tx_against_the_state_the_previous_left(
+    foreign_block: Block, nes0: Any, globals_: Any
+) -> None:
+    """``mkStAnnTx ei sysStart pp (curLedgerState ^. utxoL) mempty tx`` (Shelley/Rules/Ledgers.hs:212-219).
+
+    A LEDGER that replaces the UTxO with a marker per transaction: the next
+    transaction is annotated against that marker, not the block's initial UTxO.
+    """
+    from vibe.cardano.ledger.eras.alonzo.block_body import mk_alonzo_block_body
+
+    triple = mk_alonzo_block_body(list(foreign_block.block_body.txs()) * 3, Version(9))
+    blk = _matching(dataclasses.replace(foreign_block, block_body=triple))
+
+    class MarkLedger(STS):
+        name = "LEDGER"
+
+        @classmethod
+        def transition_rules(cls) -> tuple:
+            def rule(r: Rule) -> Any:
+                ctx = r.judgment_context()
+                st = ctx.state
+                marker = UTxO({_txin(200, ctx.env.ledger_ix.ix): _out(None)})
+                return dataclasses.replace(
+                    st, ls_utxo_state=dataclasses.replace(st.ls_utxo_state, utxos_utxo=marker)
+                )
+
+            return (rule,)
+
+    seen: list[Any] = []
+
+    def mk(ei: Any, ss: Any, pp: Any, utxo: Any, cache: Any, tx: Any) -> Any:
+        seen.append(utxo)
+        return tx
+
+    sts = conway.make_conway_bbody(make_ledgers(MarkLedger, mk))
+    assert _apply_bbody(sts, _pp(nes0), nes0, blk, globals_) == ()
+    init = nes0.nes_es.es_l_state.ls_utxo_state.utxos_utxo
+    assert seen == [init, UTxO({_txin(200, 0): _out(None)}), UTxO({_txin(200, 1): _out(None)})]
+
+
+def test_update_new_epoch_state_keeps_the_old_protocol_parameters(nes0: Any) -> None:
+    """``updateNES`` (Shelley/LedgerState/NewEpochState.hs:103-124): ``nesBcur``, the new
+    ``LedgerState``, but the epoch state's current and previous ``PParams`` are kept.
+    """
+    from vibe.cardano.ledger.core.base_types import BlocksMade
+    from vibe.cardano.ledger.eras.conway._transition import empty_conway_gov_state
+
+    pp = _pp(nes0)
+    pp2 = dataclasses.replace(pp, cpp_max_b_h_size=pp.cpp_max_b_h_size + 1)
+    old_gov = dataclasses.replace(
+        empty_conway_gov_state(), cgs_cur_pparams=pp, cgs_prev_pparams=pp
+    )
+    new_gov = dataclasses.replace(
+        old_gov, cgs_cur_pparams=pp2, cgs_prev_pparams=pp2, cgs_committee="c"
+    )
+    ls0 = nes0.nes_es.es_l_state
+
+    def with_gov(g: Any) -> Any:
+        return dataclasses.replace(
+            ls0, ls_utxo_state=dataclasses.replace(ls0.ls_utxo_state, utxos_gov_state=g)
+        )
+
+    nes = dataclasses.replace(
+        nes0, nes_es=dataclasses.replace(nes0.nes_es, es_l_state=with_gov(old_gov))
+    )
+    bcur = BlocksMade({b"\x01" * 28: 3})
+    out = v.update_new_epoch_state(nes, BbodyState(with_gov(new_gov), bcur))
+    got = out.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+    assert got.cgs_cur_pparams == pp and got.cgs_prev_pparams == pp
+    assert got.cgs_committee == "c"
+    assert out.nes_bcur == bcur
+    assert out.nes_es.es_chain_account_state == nes.nes_es.es_chain_account_state
+
+
+def test_get_total_ex_units_map_form_counts_each_purpose() -> None:
+    """The map form: one budget per ``PlutusPurpose AsIx`` (tag and index) (Alonzo/TxWits.hs:572-592)."""
+    from collections import namedtuple
+
+    key = namedtuple("key", "tag index")
+
+    def val(mem: int, steps: int) -> SimpleNamespace:
+        return SimpleNamespace(ex_units=SimpleNamespace(mem=mem, steps=steps))
+
+    wits = SimpleNamespace(
+        redeemer={key(0, 0): val(1, 2), key(1, 0): val(3, 4), key(0, 1): val(5, 6)}
+    )
+    assert get_total_ex_units(wits) == ExUnits(9, 12)
+
+
+def test_tx_seq_block_body_keeps_the_is_valid_flags_and_original_size(
+    foreign_block: Block,
+) -> None:
+    """The block's transactions keep their flags, original sizes and TxIds.
+
+    ``alignedValidFlags``: a transaction listed in the IsValid segment is
+    ``Phase2Invalid``. ``sizeAlonzoTxF`` is ``encodeListLen 3`` and the original
+    bytes of body, witnesses and auxiliary data (Alonzo/Tx.hs:377-385, 485-496; the
+    flag is not counted), and the TxId is Blake2b-256 of the body's original bytes.
+    """
+    import hashlib
+
+    from vibe.cardano.ledger.eras.alonzo.block_body import mk_alonzo_block_body
+
+    (part,) = foreign_block.block_body.txs()
+    parts = [part, dataclasses.replace(part, is_valid=False), part]
+    body = mk_alonzo_block_body(parts, Version(9))
+    txs = conway.tx_seq_block_body(body)
+    assert [tx.is_valid for tx in txs] == [part.is_valid, False, part.is_valid]
+    aux = 1 if part.aux_data is None else len(part.aux_data)
+    want = 1 + len(part.body) + len(part.wits) + aux
+    tx_id = hashlib.blake2b(part.body, digest_size=32).digest()
+    for tx in txs:
+        assert tx.size() == want
+        assert bytes(tx.tx_id()) == tx_id
+
+
+def test_no_validation_never_computes_the_predicates_inputs(
+    foreign_block: Block, nes0: Any, globals_: Any
+) -> None:
+    """``applyBlockNoValidaton`` is ``applyBlock EPDiscard ValidateNone`` (Validation.hs:169-183).
+
+    Under ``ValidateNone`` no ``?!`` runs, so Haskell never forces the lazy
+    ``totalRefScriptSizeInBlock`` or the ExUnits sum: a reference-script reader that
+    would fail is never called. ``ValidateAll`` calls it.
+    """
+
+    def boom(_out: Any) -> int | None:
+        raise RuntimeError("forced")
+
+    blk = _matching(foreign_block)
+    (tx,) = conway.tx_seq_block_body(blk.block_body)
+    keys = set(tx.body.raw.spend_inputs) | set(tx.body.raw.reference_inputs)
+    ls = nes0.nes_es.es_l_state
+    utxo = UTxO({k: _out(1) for k in keys})
+    ls = dataclasses.replace(
+        ls, ls_utxo_state=dataclasses.replace(ls.ls_utxo_state, utxos_utxo=utxo)
+    )
+    nes = dataclasses.replace(nes0, nes_es=dataclasses.replace(nes0.nes_es, es_l_state=ls))
+    sts = conway.make_conway_bbody(make_ledgers(_stub_ledger(set()), lambda *a: a[-1]), boom)
+    out = v.apply_block_no_validation(globals_, nes, blk, bbody=sts)
+    assert out.nes_bcur != nes.nes_bcur
+    with pytest.raises(RuntimeError, match="forced"):
+        v.apply_block(_DISCARD, VALIDATE_ALL, globals_, nes, blk, bbody=sts)
