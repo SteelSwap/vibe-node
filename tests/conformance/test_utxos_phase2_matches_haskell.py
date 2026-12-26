@@ -15,9 +15,18 @@ evaluated. For an accepted transaction the resulting ``UTxOState`` must hold Has
 bytes field by field; for a rejected one the failures, wrapped as the ``ApplyTxErr``
 (``[[6, [[1, utxow failure], ...]]]``), must be Haskell's bytes.
 
-The vibe tests are strict xfails registered in tests/conformance/divergences/ledger-tx.toml
-(owner ``m7.4.9b-utxos-phase2``) while the phase-2 seam still raises
-``NotImplementedError("m7.4.9b")``; they flip when the evaluator is wired.
+Since M7.4.9b wired the evaluator, every row agrees except the ``FailedUnexpectedly``
+rows' bytes: ``PlutusFailure``'s message ends with ``show (pretty pwcArgs)``, held for
+M7.8.10 (strict xfails in tests/conformance/divergences/ledger-tx.toml, finding PLU-1).
+For those rows :func:`test_vibe_failed_unexpectedly_is_haskells_but_the_text` checks
+every other byte: the tag, the number and order of the failures, each message's header
+lines and each base64 ``PlutusWithContext`` reconstruction.
+
+A second set, tests/conformance/vectors/ledger/utxos-phase2-review/ (``--set review``,
+added by the M7.4.9b review), holds what the first cannot see: two failing scripts (the
+order of ``FailedUnexpectedly``), an earlier UTXOW failure, under which UTXOS's collect
+check still reports but ``whenFailureFree`` skips the evaluation, and two
+``CollectErrors`` orders of ``merge``.
 """
 
 from __future__ import annotations
@@ -66,9 +75,34 @@ IDS = [f"pv{r['pv']}-{r['name']}" for r in ROWS]
 ACCEPTED = [i for i, r in zip(IDS, ROWS, strict=True) if r["accepted"]]
 REJECTED = [i for i, r in zip(IDS, ROWS, strict=True) if not r["accepted"]]
 
+REVIEW = HERE / "vectors/ledger/utxos-phase2-review"
+REVIEW_META = json.loads((REVIEW / "meta.json").read_text())
+
+
+def _review_file(rel: str) -> bytes:
+    data = (REVIEW / rel).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == REVIEW_META["sha256"][rel], rel
+    return data
+
+
+REVIEW_ROWS: list[dict[str, Any]] = [
+    json.loads(x) for x in _review_file("cases.jsonl").decode().splitlines()
+]
+REVIEW_IDS = [f"review-pv{r['pv']}-{r['name']}" for r in REVIEW_ROWS]
+
 
 def _row(rid: str) -> dict[str, Any]:
+    if rid.startswith("review-"):
+        return REVIEW_ROWS[REVIEW_IDS.index(rid)]
     return ROWS[IDS.index(rid)]
+
+
+#: Every row whose Haskell failure is ``FailedUnexpectedly``, in both sets.
+FAILED_UNEXPECTEDLY = [
+    i
+    for i, r in zip([*IDS, *REVIEW_IDS], [*ROWS, *REVIEW_ROWS], strict=True)
+    if not r["accepted"] and "FailedUnexpectedly" in r["era_err_text"]
+]
 
 
 _PRE: dict[str, Any] = {}
@@ -256,6 +290,137 @@ def test_vibe_utxo_state_is_haskells(rid: str, monkeypatch: pytest.MonkeyPatch) 
 
 @pytest.mark.parametrize("rid", REJECTED)
 def test_vibe_failures_are_haskells_bytes(rid: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    row = _row(rid)
+    tx = _decode_tx(bytes.fromhex(row["tx"]))
+    got = _run(_pre(row), tx, monkeypatch)
+    assert isinstance(got, STSFailures), "vibe accepts what Haskell rejects"
+    assert _apply_tx_err(got.failures).hex() == row["err_cbor"]
+
+
+def _haskell_plutus_failure_messages(err_cbor: bytes) -> list[str]:
+    """Every ``PlutusFailure`` message in Haskell's ``ApplyTxErr``, in order.
+
+    ``PlutusFailure`` is ``[1, text, bytes]`` (Sum tag 1, Alonzo/Rules/Utxos.hs:265-270);
+    the reconstruction is the base64 of ``serialize' pwc``, whose text starts ``2Q``/``hQ``
+    and is never a message, so the walk keys on the message's first line.
+    """
+    import cbor2
+
+    out: list[str] = []
+
+    def walk(x: Any) -> None:
+        if isinstance(x, list):
+            if (
+                len(x) == 3
+                and x[0] == 1
+                and isinstance(x[1], str)
+                and isinstance(x[2], bytes)
+                and x[1].startswith("\nThe PlutusV")
+            ):
+                out.append(x[1])
+                return
+            for y in x:
+                walk(y)
+
+    walk(cbor2.loads(err_cbor))
+    return out
+
+
+@pytest.mark.parametrize("rid", FAILED_UNEXPECTEDLY)
+def test_vibe_failed_unexpectedly_is_haskells_but_the_text(
+    rid: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every byte of the ``ApplyTxErr`` but ``show (pretty pwcArgs)`` (M7.8.10's) is Haskell's.
+
+    Each vibe script failure's message is replaced by the one Haskell message whose
+    header lines (``script_failure_header_lines``: the language, the script bytes and
+    hash, the evaluation error, the protocol version) vibe computes; then the whole
+    ``ApplyTxErr`` must be Haskell's bytes. So the ``ValidationTagMismatch`` tag, the
+    number and order of the failures and each base64 reconstruction (the whole
+    ``ScriptContext``) are checked against Haskell, not only the verdict.
+    """
+    from vibe.cardano.ledger.core.plutus import evaluate as contract
+
+    row = _row(rid)
+    err = bytes.fromhex(row["err_cbor"])
+    messages = _haskell_plutus_failure_messages(err)
+    assert len(messages) == row["era_err_text"].count("script failed:")
+    used: list[str] = []
+
+    def haskells_message(failure: Any) -> str:
+        header = "\n".join(contract.script_failure_header_lines(failure)) + "\n"
+        (m,) = [m for m in messages if m.startswith(header)]
+        used.append(m)
+        return m
+
+    monkeypatch.setattr(contract, "script_failure_message", haskells_message)
+    tx = _decode_tx(bytes.fromhex(row["tx"]))
+    got = _run(_pre(row), tx, monkeypatch)
+    assert isinstance(got, STSFailures), "vibe accepts what Haskell rejects"
+    assert _apply_tx_err(got.failures).hex() == row["err_cbor"]
+    assert used == messages
+
+
+# -- the review set (--set review) ------------------------------------------------------
+
+
+def test_the_review_vectors_share_the_first_sets_states() -> None:
+    from vibe.tools.oracle.ledger import is_pinned
+
+    assert REVIEW_META["oracle"]["target"] == "cardano-node 11.2.4"
+    assert is_pinned(REVIEW_META["oracle"]["image_id"])
+    assert REVIEW_META["cases"] == [n for n, _, _ in vectors.REVIEW_CASES]
+    assert REVIEW_META["setup_states"] == {
+        f: h for f, h in META["sha256"].items() if f.endswith(".nes.cbor")
+    }
+    assert [(r["pv"], r["name"]) for r in REVIEW_ROWS] == [
+        (pv, n)
+        for pv in vectors.PVS
+        for s in vectors.SETUPS
+        for n, cs, _ in vectors.REVIEW_CASES
+        if cs == s
+    ]
+
+
+@pytest.mark.parametrize("rid", REVIEW_IDS)
+def test_the_frozen_review_transaction_is_the_case(rid: str) -> None:
+    row = _row(rid)
+    pp = cur_pparams_epoch_state(_pre(row).nes_es)
+    assert vectors.build_tx(row["case"], pp).hex() == row["tx"]
+
+
+_MISSING_VKEY = "ConwayUtxowFailure (MissingVKeyWitnessesUTXOW"
+
+
+@pytest.mark.parametrize("rid", REVIEW_IDS)
+def test_haskells_review_verdict_is_the_designed_one(rid: str) -> None:
+    row = _row(rid)
+    text = row["era_err_text"]
+    assert not row["accepted"] and row["stage"] == "applyTx"
+    if row["name"] == "v13-two-fail-valid":  # both failures, V1's policy first
+        assert "ValidationTagMismatch Phase2Valid (FailedUnexpectedly" in text
+        assert text.count("script failed:") == 2
+        assert text.index("The PlutusV1 script failed") < text.index("The PlutusV3 script failed")
+    elif row["name"] == "c-no-redeemer-then-no-cost-model":  # nothing after the NoRedeemer
+        assert "(CollectErrors (NoRedeemer (ConwayMinting" in text
+        assert "NoCostModel" not in text and "MissingRedeemers" in text
+    elif row["name"] == "c-no-cost-model-then-no-redeemer":  # consed in front
+        assert "(CollectErrors (NoRedeemer (ConwayMinting" in text
+        assert ":| [NoCostModel PlutusV1])" in text and "MissingRedeemers" in text
+    elif row["name"] == "w-unsigned-no-cost-model":  # the collect check still runs
+        assert text.startswith(
+            "ConwayApplyTxError (ConwayUtxowFailure (UtxoFailure (UtxosFailure "
+            "(CollectErrors (NoCostModel PlutusV1 :| [])))) :| [" + _MISSING_VKEY
+        ), text
+    else:  # whenFailureFree: no evaluation, so no ValidationTagMismatch
+        assert text.startswith("ConwayApplyTxError (" + _MISSING_VKEY), text
+        assert text.endswith(" :| [])") and "ValidationTagMismatch" not in text
+
+
+@pytest.mark.parametrize("rid", REVIEW_IDS)
+def test_vibe_review_failures_are_haskells_bytes(
+    rid: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     row = _row(rid)
     tx = _decode_tx(bytes.fromhex(row["tx"]))
     got = _run(_pre(row), tx, monkeypatch)

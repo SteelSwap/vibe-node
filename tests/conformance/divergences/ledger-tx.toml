@@ -404,6 +404,22 @@ match = "pretty pwcArgs"
 note = "ValidationTagMismatch Phase2Valid (FailedUnexpectedly [PlutusFailure]): verdict, collect, evaluation and the base64 reconstruction run (M7.4.9b); the PlutusFailure text needs show (pretty pwcArgs), held for M7.8.10"
 
 [[divergence]]
+test_id = "tests/conformance/test_utxos_phase2_matches_haskell.py::test_vibe_review_failures_are_haskells_bytes[review-pv10-v13-two-fail-valid]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "pretty pwcArgs"
+note = "the review set's two failing scripts (FailedUnexpectedly with two PlutusFailures): every other byte is Haskell's (test_vibe_failed_unexpectedly_is_haskells_but_the_text); the text needs show (pretty pwcArgs), held for M7.8.10"
+
+[[divergence]]
+test_id = "tests/conformance/test_utxos_phase2_matches_haskell.py::test_vibe_review_failures_are_haskells_bytes[review-pv11-v13-two-fail-valid]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "pretty pwcArgs"
+note = "the review set's two failing scripts (FailedUnexpectedly with two PlutusFailures): every other byte is Haskell's (test_vibe_failed_unexpectedly_is_haskells_but_the_text); the text needs show (pretty pwcArgs), held for M7.8.10"
+
+[[divergence]]
 test_id = "tests/conformance/test_utxos_matches_haskell.py::test_failed_unexpectedly_is_haskells_bytes"
 finding = "PLU-1"
 owner_branch = "m7.8.10-local-txsubmission"

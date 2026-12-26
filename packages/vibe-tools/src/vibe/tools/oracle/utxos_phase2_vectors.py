@@ -56,6 +56,16 @@ Usage (needs the oracle image, see infra/ledger-oracle/README.md)::
 
     python -m vibe.tools.oracle.utxos_phase2_vectors --run     # compute and freeze
     python -m vibe.tools.oracle.utxos_phase2_vectors --check   # recompute, compare bytes
+    python -m vibe.tools.oracle.utxos_phase2_vectors --check --set review
+
+A second set, ``--set review`` (:data:`REVIEW_CASES`, added by the m7.4.9b review),
+frozen under tests/conformance/vectors/ledger/utxos-phase2-review/ over the same set-up
+states: two failing scripts under ``IsValid True`` (the order of ``FailedUnexpectedly``),
+and an earlier UTXOW failure (no vkey witness) with a failing script, a passing
+script under ``IsValid False`` and a missing cost model, where ``whenFailureFree``
+skips the evaluation and the collect check still reports; and two ``CollectErrors``
+orders (``merge`` computes nothing after the first failure, and conses every
+``NoRedeemer`` in front).
 """
 
 from __future__ import annotations
@@ -78,6 +88,7 @@ from vibe.tools.oracle import utxos_vectors as uv
 REPO = dp.REPO
 VECTORS = dp.LEDGER / "utxos-phase2"
 META = VECTORS / "meta.json"
+REVIEW_VECTORS = dp.LEDGER / "utxos-phase2-review"
 PVS = (10, 11)
 SETUPS = ("base", "no-v1-cost-model")
 SLOT = 1350
@@ -155,7 +166,8 @@ def build_tx(case: dict[str, Any], pp: Any) -> bytes:
     ``case`` keys: ``mints`` (script names, one token each), ``no_redeemer`` and
     ``unattached`` (script names among ``mints`` left without a redeemer, or without
     the script witness), ``collateral`` (indices of ``FUND_TXID`` outputs),
-    ``collateral_return`` and ``total_collateral`` (coins or absent), ``is_valid``.
+    ``collateral_return`` and ``total_collateral`` (coins or absent), ``is_valid``,
+    and ``unsigned`` (no ``pay`` vkey witness: UTXOW's ``MissingVKeyWitnessesUTXOW``).
     Fee, output coin and budgets are module m7.4.9a's
     (:data:`~vibe.tools.oracle.utxos_vectors.SCRIPT_FEE`, ``OUT_COIN``).
     """
@@ -249,19 +261,20 @@ def build_tx(case: dict[str, Any], pp: Any) -> bytes:
     t = Enc(11)
     t.list_len(4)
     t.raw(body)
-    wits: list[tuple[int, Any]] = [
-        (
-            0,
-            lambda e: (
-                e.tag(258),
-                e.list_len(1),
-                e.list_len(2),
-                e.bytes_(dp.vkey("pay")),
-                e.bytes_(dp.sign("pay", txid)),
-            ),
-        ),
-        (5, lambda e: e.raw(redeemers)),
-    ]
+    wits: list[tuple[int, Any]] = [(5, lambda e: e.raw(redeemers))]
+    if not case.get("unsigned"):
+        wits.append(
+            (
+                0,
+                lambda e: (
+                    e.tag(258),
+                    e.list_len(1),
+                    e.list_len(2),
+                    e.bytes_(dp.vkey("pay")),
+                    e.bytes_(dp.sign("pay", txid)),
+                ),
+            )
+        )
     for key, scripts in scripts_by_key.items():
         wits.append(
             (
@@ -347,6 +360,64 @@ CASES: list[tuple[str, str, dict[str, Any]]] = [
         "c-no-cost-model-invalid",
         "no-v1-cost-model",
         {"mints": ["v1-pass"], "is_valid": False, **_RET},
+    ),
+]
+
+
+#: The second set, ``--set review`` (:data:`REVIEW_VECTORS`), added by the m7.4.9b
+#: adversarial review: the cases whose difference the first set cannot see. Same set-up
+#: states (the first set's ``pre.*.nes.cbor``, checked equal on every run), so it holds
+#: only ``cases.jsonl`` and ``meta.json``.
+REVIEW_CASES: list[tuple[str, str, dict[str, Any]]] = [
+    # Two failing scripts: FailedUnexpectedly lists both,
+    # in collection order (the minting policies' map order).
+    (
+        "v13-two-fail-valid",
+        "base",
+        {"mints": ["v1-fail", "v3-fail"], "is_valid": True, **_RET},
+    ),
+    # An earlier (UTXOW) failure: UTXOS's collect check still runs (a Predicate), but
+    # the scripts are not evaluated (``when2Phase $ whenFailureFree``, Babbage/Rules/
+    # Utxos.hs:145-146 and 208-209; small-steps passes isAlreadyFailing down, Extended.hs
+    # runClause SubTrans), so no ValidationTagMismatch under either flag.
+    (
+        "w-unsigned-fail-valid",
+        "base",
+        {"mints": ["v3-fail"], "is_valid": True, "unsigned": True, **_RET},
+    ),
+    (
+        "w-unsigned-pass-invalid",
+        "base",
+        {"mints": ["v3-pass"], "is_valid": False, "unsigned": True, **_RET},
+    ),
+    (
+        "w-unsigned-no-cost-model",
+        "no-v1-cost-model",
+        {"mints": ["v1-pass"], "is_valid": True, "unsigned": True, **_RET},
+    ),
+    # ``merge`` (Alonzo/Plutus/Evaluate.hs:169-184) over two scripts. The needed order is
+    # the policies' (v3-pass, v1-pass, v3-pass-b by hash). After a NoRedeemer nothing is
+    # computed for a later script with a redeemer (no NoCostModel); a NoRedeemer after a
+    # NoCostModel is consed in front of it.
+    (
+        "c-no-redeemer-then-no-cost-model",
+        "no-v1-cost-model",
+        {
+            "mints": ["v3-pass", "v1-pass"],
+            "no_redeemer": ["v3-pass"],
+            "is_valid": True,
+            **_RET,
+        },
+    ),
+    (
+        "c-no-cost-model-then-no-redeemer",
+        "no-v1-cost-model",
+        {
+            "mints": ["v1-pass", "v3-pass-b"],
+            "no_redeemer": ["v3-pass-b"],
+            "is_valid": True,
+            **_RET,
+        },
     ),
 ]
 
@@ -471,8 +542,11 @@ def utxo_diff(pre_fields: Sequence[bytes], post_fields: Sequence[bytes]) -> dict
 
 def compute(
     image: str | None = None,
+    cases: list[tuple[str, str, dict[str, Any]]] | None = None,
 ) -> tuple[dict[str, bytes], list[dict[str, Any]], str, object]:
-    """``(pre states by file name, rows, image id, target)``."""
+    """``(pre states by file name, rows, image id, target)`` of ``cases`` (default :data:`CASES`)."""
+    if cases is None:
+        cases = CASES
     from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
     from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
     from vibe.tools.oracle.ledger import SubprocessLedgerOracle, require_freezable
@@ -499,7 +573,7 @@ def compute(
                     pp = cur_pparams_epoch_state(
                         nes_codec.decode_new_epoch_state(pre, nes_codec.CONWAY).nes_es
                     )
-                    for name, case_setup, case in CASES:
+                    for name, case_setup, case in cases:
                         if case_setup != setup:
                             continue
                         tx = build_tx(case, pp)
@@ -534,6 +608,13 @@ def compute(
     return pres, rows, require_freezable(iid), target
 
 
+#: ``--set``: the vector directory and its cases.
+SETS: dict[str, tuple[Path, list[tuple[str, str, dict[str, Any]]]]] = {
+    "base": (VECTORS, CASES),
+    "review": (REVIEW_VECTORS, REVIEW_CASES),
+}
+
+
 def _rows_bytes(rows: list[dict[str, Any]]) -> bytes:
     return "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows).encode()
 
@@ -544,23 +625,32 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--run", action="store_true", help="compute every case and freeze it")
     g.add_argument("--check", action="store_true", help="recompute and compare with the vectors")
     p.add_argument("--image", help="oracle image (default: VIBE_LEDGER_ORACLE_IMAGE or the pin)")
+    p.add_argument("--set", choices=sorted(SETS), default="base", help="the vector set")
     args = p.parse_args(argv)
-    pres, rows, iid, target = compute(args.image)
-    files = {**pres, "cases.jsonl": _rows_bytes(rows)}
+    vectors, cases = SETS[args.set]
+    pres, rows, iid, target = compute(args.image, cases)
+    if args.set == "base":
+        files = {**pres, "cases.jsonl": _rows_bytes(rows)}
+    else:  # the review set reuses the first set's set-up states
+        stale = [f for f, data in pres.items() if (VECTORS / f).read_bytes() != data]
+        if stale:
+            raise SystemExit(f"the set-up states differ from the first set's: {stale}")
+        files = {"cases.jsonl": _rows_bytes(rows)}
+    meta_path = vectors / "meta.json"
     if args.check:
-        bad = [f for f, data in files.items() if (VECTORS / f).read_bytes() != data]
-        meta = json.loads(META.read_text())
+        bad = [f for f, data in files.items() if (vectors / f).read_bytes() != data]
+        meta = json.loads(meta_path.read_text())
         print(f"{len(rows)} rows; image {iid} (frozen with {meta['oracle']['image_id']})")
         if bad:
             print("differ:", *bad, sep="\n  ")
             return 1
         print("every vector agrees")
         return 0
-    if VECTORS.exists():
-        raise SystemExit(f"{VECTORS.relative_to(REPO)} exists: frozen vectors are never rewritten")
-    VECTORS.mkdir(parents=True)
+    if vectors.exists():
+        raise SystemExit(f"{vectors.relative_to(REPO)} exists: frozen vectors are never rewritten")
+    vectors.mkdir(parents=True)
     for f, data in files.items():
-        (VECTORS / f).write_bytes(data)
+        (vectors / f).write_bytes(data)
     summary = {
         f"pv{pv}": {
             "accepted": sum(r["accepted"] for r in rows if r["pv"] == pv),
@@ -574,12 +664,16 @@ def main(argv: list[str] | None = None) -> int:
         "pvs": list(PVS),
         "setups": list(SETUPS),
         "slot": SLOT,
-        "cases": [name for name, _, _ in CASES],
+        "cases": [name for name, _, _ in cases],
         "summary": summary,
         "sha256": {f: hashlib.sha256(data).hexdigest() for f, data in files.items()},
     }
-    META.write_text(json.dumps(meta, indent=2) + "\n")
-    print(f"froze {len(rows)} rows into {VECTORS.relative_to(REPO)}: {summary}")
+    if args.set != "base":
+        meta["setup_states"] = {
+            f: hashlib.sha256(data).hexdigest() for f, data in sorted(pres.items())
+        }
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n")
+    print(f"froze {len(rows)} rows into {vectors.relative_to(REPO)}: {summary}")
     return 0
 
 

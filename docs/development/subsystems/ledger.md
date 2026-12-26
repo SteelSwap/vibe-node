@@ -3907,7 +3907,28 @@ Evidence (Haskell 11.2.4 oracle, pinned image `sha256:0d75268a…`):
   flags, every collateral shape, a mixed two-script case and three CollectErrors routes.
   vibe's UTXOW, UTXO and UTXOS give Haskell's bytes on 34 rows (every accepted
   `UTxOState` and every rejection whose text is not `PlutusFailure`). The 8
-  `FailedUnexpectedly` rows are strict xfails owned by M7.8.10 (text only).
+  `FailedUnexpectedly` rows are strict xfails owned by M7.8.10 (text only). For them,
+  `test_vibe_failed_unexpectedly_is_haskells_but_the_text` checks every other byte: it
+  swaps in Haskell's message where vibe's header lines match, then compares the whole
+  `ApplyTxErr`. That covers the tag, the number and order of the failures and each
+  base64 reconstruction.
+* `tests/conformance/vectors/ledger/utxos-phase2-review/` (`--set review`, added by the
+  adversarial review; 12 rows over the same set-up states). These are the cases the
+  first set could not tell apart:
+    * two failing scripts under `IsValid True`, where `FailedUnexpectedly` lists both in
+      collection order;
+    * a missing vkey witness (an earlier UTXOW failure) with a failing script under
+      `IsValid True` or a passing one under `IsValid False`. Haskell reports only
+      `MissingVKeyWitnessesUTXOW`, because `whenFailureFree` sees the parent's failures
+      and skips the evaluation;
+    * a missing vkey witness with a missing cost model. The collect check is a
+      predicate, so `CollectErrors` is still reported, in front of the UTXOW failure;
+    * two `merge` orders. After a `NoRedeemer`, nothing is computed for a later script,
+      so no `NoCostModel` appears. A `NoRedeemer` after a `NoCostModel` is consed in
+      front of it.
+
+  All 12 rows agree. The two-failure rows' bytes are M7.8.10 xfails (text only), and
+  their other bytes are checked as above.
 * `tests/conformance/vectors/ledger/utxos/` r01: the failure, its 1174-byte base64
   reconstruction and the message's header lines are Haskell's; the envelope bytes are
   M7.8.10's xfail.
@@ -3926,6 +3947,16 @@ Evidence (Haskell 11.2.4 oracle, pinned image `sha256:0d75268a…`):
   cover the `isValid` split, both tag mismatches, collateral removal, the collateral fee
   and the collateral return, the collect-error and context order, both collect checks,
   both laziness ports, and the datum hash of a compact output.
+* The review ran 16 further mutations, and each makes a test fail. Nine of them failed
+  only a unit test, or no test at all, before the review's tests. Each of the nine now
+  fails a Haskell vector:
+    * dropping `whenFailureFree` on either branch;
+    * reversing or duplicating `FailedUnexpectedly`'s failures;
+    * flipping its tag;
+    * dropping the base64 step;
+    * collecting after the first failure;
+    * reversing the `NoRedeemer` accumulation;
+    * stopping the evaluation at the first failure.
 
 Cleanup: `validate_alonzo_tx` and `AlonzoValidationError` (the flat `ledger/alonzo.py`
 validator's combined entry point) and their tests are deleted; no `src` module imported
