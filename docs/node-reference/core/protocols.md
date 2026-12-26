@@ -84,6 +84,17 @@ decoder stays `DecodePartial` until that token arrives. What the check does not
 cover is listed in the gap entry "what the head-by-head check leaves to the full
 decode" (`docs/specs/gaps/miniprotocols_n2n.md`).
 
+### Decoder framing
+
+Item framing assumes the decoder ends where its item ends, which holds for every
+codec whose decoder checks the declared lengths. Peer sharing's does not, so its
+codec sets `frames_by_decoder = True` and `ChannelReader(decoder_framing=True)`
+frames it with `CborHeadStream`: it sends each head to the prefix check and ends
+the message at the check's last head, keeping the rest as trailing input
+(`DecodeDone x trailing`, `Driver/Limits.hs:325-328`). The size accounting is the
+same as for items. Decoder framing needs a prefix check; without one the reader
+raises `TypeError`.
+
 ### A failure ends the connection
 
 `DecoderFailure`, `ExceededSizeLimit` and `ExceededTimeLimit` propagate out of the

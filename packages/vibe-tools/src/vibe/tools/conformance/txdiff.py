@@ -44,8 +44,8 @@ vibe's side (:class:`TxVerdictSink`, each also a
     :class:`DecodeOnlySink` (the Conway ``Tx`` decoder),
     :class:`LibraryMempoolSink` (the ledger's ``MEMPOOL`` entry point),
     :class:`MempoolImplSink` (the consensus mempool, failing closed as the
-    node's will until M7.8.9) and :class:`N2CSink` (LocalTxSubmission, a
-    skeleton until M7.8.10 gives vibe a server).
+    node's will until M7.8.9) and :class:`N2CSink` (the node's wired
+    LocalTxSubmission run, in process; m7.8.10b).
 
 Comparison (:func:`compare`)
     The stage first. Then an accepted case's TxId, and a rejection's
@@ -112,6 +112,7 @@ __all__ = [
     "decoder_error_class",
     "failure_classes",
     "gentx",
+    "in_process_n2c_transport",
     "main",
     "msg_submit_tx",
     "run",
@@ -841,15 +842,95 @@ class MempoolImplSink:
         return self.judge(TxCase(-1, "submit", 0, -1, tx_cbor)).result()
 
 
+def in_process_n2c_transport() -> Callable[[bytes], bytes | None]:
+    """A transport for :class:`N2CSink`: the node's wired LocalTxSubmission run, in this process.
+
+    Each frame gets a fresh connection, as the live 11.2.4 run used
+    (``n2c_submit.jsonl``): a fresh node mempool (``open_node_mempool``, fail
+    closed until M7.8.9) in a fresh registry, an in-memory channel pair, and
+    ``vibe.cardano.node.inbound_server.run_local_tx_submission_server``
+    (``aTxSubmissionServer``, ouroboros-consensus-diffusion
+    Ouroboros/Consensus/Network/NodeToClient.hs:455-465) on the server end.
+    The frame is sent, and the first of two things decides the answer:
+
+    * one reply message, framed in ``StBusy`` with the codec's prefix check:
+      its bytes are returned;
+    * the run ending first. A ``DecoderFailure`` returns ``None``: the mux
+      closes the connection (Driver/Simple.hs:158-170), Haskell's answer to an
+      undecodable ``GenTx``. **Any other exception is re-raised** (the m7.1.13
+      ``GenTx`` stub's ``NotImplementedError``, the fail-closed mempool's
+      ``MempoolFailClosedNoReply``, a bug), so a case cannot agree with
+      Haskell only because every connection closes.
+
+    The handshake is not run: the frames are mini-protocol 6 messages, and the
+    listener's handshake is checked against its own capture
+    (``tests/conformance/vectors/network/n2c_handshake.jsonl``).
+    """
+    import asyncio
+
+    async def one(frame: bytes) -> bytes | None:
+        from vibe.cardano.mempool import node_ledger
+        from vibe.cardano.network.node_to_client.local_tx_submission import type as lts
+        from vibe.cardano.network.node_to_client.local_tx_submission.codec import (
+            local_tx_submission_prefix_check,
+        )
+        from vibe.cardano.node import inbound_server
+        from vibe.core.protocols.limits import DecoderFailure
+        from vibe.core.protocols.runner import ChannelReader
+        from vibe.core.resource_registry import with_registry
+
+        class End:
+            """One end of an in-memory channel: ``send`` to ``out``, ``recv`` from ``inn``."""
+
+            def __init__(self, out: asyncio.Queue[bytes], inn: asyncio.Queue[bytes]) -> None:
+                self.out, self.inn = out, inn
+
+            async def send(self, data: bytes) -> None:
+                await self.out.put(data)
+
+            async def recv(self) -> bytes | None:
+                return await self.inn.get()
+
+        c2s: asyncio.Queue[bytes] = asyncio.Queue()
+        s2c: asyncio.Queue[bytes] = asyncio.Queue()
+        client, server = End(c2s, s2c), End(s2c, c2s)
+        with with_registry() as registry:
+            mempool, _ = node_ledger.open_node_mempool(registry)
+            run = asyncio.ensure_future(
+                inbound_server.run_local_tx_submission_server(server, mempool)
+            )
+            reader = ChannelReader(client, prefix_check=local_tx_submission_prefix_check)
+            reply = asyncio.ensure_future(reader.read(lts.StBusy))
+            try:
+                await client.send(frame)
+                await asyncio.wait({run, reply}, return_when=asyncio.FIRST_COMPLETED)
+                if reply.done():
+                    return reply.result()
+                try:
+                    run.result()
+                except DecoderFailure:
+                    return None
+                raise RuntimeError("the LocalTxSubmission run returned without a reply")
+            finally:
+                for task in (run, reply):
+                    task.cancel()
+                await asyncio.gather(run, reply, return_exceptions=True)
+
+    def transport(frame: bytes) -> bytes | None:
+        return asyncio.run(one(frame))
+
+    return transport
+
+
 class N2CSink:
-    """vibe's LocalTxSubmission server, one fresh connection per case (skeleton).
+    """vibe's LocalTxSubmission server, one fresh connection per case.
 
     ``transport(frame)`` sends one ``MsgSubmitTx`` (:func:`msg_submit_tx`)
-    after the ``NodeToClientV_23`` handshake and returns the reply message's
-    bytes, or ``None`` when the server closed the connection (Haskell's
-    answer to an undecodable GenTx). vibe has no N2C LocalTxSubmission
-    server yet (m7.8.10), so the default transport raises. ``MsgAcceptTx``
-    carries no TxId: the scope is ``n2c``.
+    and returns the reply message's bytes, or ``None`` when the server closed
+    the connection (Haskell's answer to an undecodable GenTx). The default is
+    :func:`in_process_n2c_transport`, the node's wired run (m7.8.10b); a live
+    transport would send it after the ``NodeToClientV_23`` handshake.
+    ``MsgAcceptTx`` carries no TxId: the scope is ``n2c``.
     """
 
     name = "n2c"
@@ -860,17 +941,13 @@ class N2CSink:
         return True
 
     def __init__(self, transport: Callable[[bytes], bytes | None] | None = None) -> None:
-        self.transport = transport
+        self.transport = in_process_n2c_transport() if transport is None else transport
 
     def prepare(self, rows: Sequence[Mapping[str, Any]]) -> None:
         """A live server would be brought to the base's state by submitting the corpus first."""
 
     def judge(self, case: TxCase) -> Verdict:
         """Send the frame; read ``[1]``, ``[2, err]`` or a closed connection."""
-        if self.transport is None:
-            raise NotImplementedError(
-                "m7.8.10 local-txsubmission: vibe has no N2C LocalTxSubmission server to submit to"
-            )
         reply = self.transport(msg_submit_tx(case.cbor))
         if reply is None:
             return Verdict(Stage.UNDECODABLE)

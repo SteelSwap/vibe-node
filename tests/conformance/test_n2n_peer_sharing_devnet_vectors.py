@@ -16,11 +16,19 @@ ouroboros-network/api/lib/Ouroboros/Network/PeerSelection/PeerSharing/Codec.hs:2
 * the echoed cookie is the one sent;
 * the shared peers are among the addresses the node was configured to share
   (``expected``), at most ``amount`` of them; this is what catches a
-  byte-reversed IPv4 address.
+  byte-reversed IPv4 address;
+* ``raw-request`` rows (``--raw-request-hex``): what the node did with
+  peer-sharing bytes that are not one well-shaped CBOR item. vibe's server,
+  framed by decoder, must do the same with the same SDUs: answer, close, or
+  wait. Capture with ``--raw-request-hex 81000a`` (``MsgShareRequest 10``
+  declared as a one-element list) and ``--raw-request-hex 8002,82000a``
+  (``MsgDone`` declared as an empty list, then a request in a second SDU, which
+  the restarted on-demand responder reads).
 """
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 from pathlib import Path
@@ -28,6 +36,10 @@ from pathlib import Path
 import pytest
 
 from vibe.cardano.network import keepalive, peersharing
+from vibe.cardano.network.peersharing_protocol import run_peer_sharing_server
+from vibe.core.protocols.agency import ProtocolError
+from vibe.core.protocols.codec import CodecError
+from vibe.core.protocols.limits import ProtocolLimitFailure
 
 pytestmark = [pytest.mark.conformance]
 
@@ -71,3 +83,52 @@ def test_share_peers_decode_and_reencode() -> None:
             allowed = {(ipaddress.ip_address(e["ip"]), e["port"]) for e in row["expected"]}
             shared = {(ipaddress.ip_address(p.ip), p.port) for p in msg.peers}
             assert shared <= allowed, f"shared {shared} not among the configured {allowed}"
+
+
+class _Drained(Exception):
+    """The test channel has no more SDUs: a live server would now wait."""
+
+
+class _Sdus:
+    def __init__(self, parts: list[bytes]) -> None:
+        self.parts = list(parts)
+        self.sent: list[bytes] = []
+
+    async def send(self, data: bytes) -> None:
+        self.sent.append(data)
+
+    async def recv(self) -> bytes:
+        if not self.parts:
+            raise _Drained
+        return self.parts.pop(0)
+
+
+async def _vibe_outcome(parts: list[bytes]) -> str:
+    """What vibe's peer-sharing server does with ``parts``, as the capture names it.
+
+    A run that ends on ``MsgDone`` while SDUs remain is restarted, as the mux
+    restarts the on-demand responder when new ingress arrives (M7.7.4c).
+    """
+    chan = _Sdus(parts)
+
+    async def provider(_amount: int) -> list[peersharing.PeerAddress]:
+        return []
+
+    try:
+        while True:
+            await run_peer_sharing_server(chan, peer_provider=provider)
+            if not chan.parts:
+                break
+    except _Drained:
+        pass
+    except CodecError, ProtocolLimitFailure, ProtocolError:
+        return "closed"
+    if not chan.sent:
+        return "silent"
+    return "share-peers" if chan.sent[0][:2] == b"\x82\x01" else "other"
+
+
+def test_raw_requests_match_vibe() -> None:
+    for row in _rows("raw-request"):
+        parts = [bytes.fromhex(x) for x in row["sent_hex"]]
+        assert asyncio.run(_vibe_outcome(parts)) == row["outcome"], row

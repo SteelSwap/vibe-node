@@ -31,7 +31,7 @@ The `_protocol.py` files import from and delegate to the corresponding `.py` fil
 |------|----------------|---------------------------|--------------|
 | **local_chainsync** | 242 lines | 701 lines | Reuses N2N chainsync types heavily; only N2C-specific MsgRollForward is new |
 | **local_statequery** | 596 lines | 831 lines | Protocol imports all messages + encode/decode from codec |
-| **local_txsubmission** | 325 lines | 428 lines | Protocol imports all messages + encode/decode from codec |
+| ~~**local_txsubmission**~~ | ~~325 lines~~ | ~~428 lines~~ | deleted by m7.8.10b (the M7 `network/node_to_client/local_tx_submission/` replaces both) |
 | **local_txmonitor** | 516 lines | 732 lines | Protocol imports all messages + encode/decode from codec |
 
 ### Pipelined Variants

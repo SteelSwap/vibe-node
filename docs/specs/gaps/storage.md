@@ -663,7 +663,7 @@ Each gap must be matched to Haskell behavior exactly.
 **Haskell does:** `myThreadId` when the punishment is made, `throwTo tid PeerSentAnInvalidBlockException` when it is enacted; every peer's block-fetch client is its own green thread.
 **Delta:** `mk_punish_this_thread` takes `threading.get_ident()` and enacts through the resource registry's `_throw_to` (m7.8.16), so masks and dead threads behave as in GHC. An asyncio task is not a thread: a punishment made on an event loop that runs several peers would hit all of them.
 **Implications:** the block-fetch client that adds blocks must run each peer in its own thread (as the m7.8 thread model does) or wrap the punishment; nothing calls it yet (6.7 and 6.9 wire it).
-**Status:** kept; revisit when the block-fetch client is wired (6.9).
+**Status:** kept; revisit when the block-fetch client is wired (6.9). m7.7.12b (VNODE-567) runs each peer's block-fetch client in an OS thread of its own (`node/n2n_apps.py`, `aBlockFetchClient`), with its loop under `resource_registry.asyncio_run`, so the punishment kills that peer's fetch client only: `tests/node/test_n2n_apps.py` (test 7) checks that an invalid block from one peer ends that peer's fetch client with `PeerSentAnInvalidBlockException` while the other peer's apps keep running. That is a library; the node runs it from the m7.7.12c cutover.
 **Discovered during:** M7.6.6a (VNODE-701), ChainSel core
 
 ## Deliberate deviations (vibe-node vs Haskell)

@@ -312,3 +312,12 @@ names = [
 haskell = "Node.runWith (ouroboros-consensus-diffusion Ouroboros/Consensus/Node.hs:467-540) -> openChainDB (Node.hs:850-883) -> ChainDB.openDB (Storage/ChainDB/Impl.hs:125-139); snapshots by ledgerDbTaskWatcher (Storage/ChainDB/Impl/Background.hs:325-341) and LedgerDB.tryTakeSnapshot (Storage/LedgerDB/API.hs:334)"
 replacement = "vibe.cardano.storage.chain_db.impl.open_db (6.7b) called from the node's openChainDB"
 findings = ["RUN-2", "RUN-M1", "LIVE-3", "LIVE-4", "EPOCH-17"]
+
+# m7.8.12c: the N2C listener's fail-closed LocalStateQuery shim, for a node
+# that cannot yet pass its TopLevelConfig and an M7 ChainDB.
+[[symbol]]
+module = "vibe.cardano.node.inbound_server"
+names = ["_local_state_query_unavailable", "LocalStateQueryUnavailable"]
+haskell = "none: aStateQueryServer always runs over getChainDB (ouroboros-consensus-diffusion Ouroboros/Consensus/Network/NodeToClient.hs:467-479); the node passes pInfoConfig and the ChainDB (Node.hs:713-717)"
+replacement = "run_n2c_server(top_level_config=..., chain_db=<M7 ChainDB>) from the node's run"
+findings = ["N2C-07"]

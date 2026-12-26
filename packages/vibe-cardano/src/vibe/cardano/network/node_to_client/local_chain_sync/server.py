@@ -9,8 +9,10 @@ ouroboros-network f4bf3dd0):
 * ``cChainSyncCodec`` of ``Ouroboros.Consensus.Network.NodeToClient.defaultCodecs``
   (ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Network/NodeToClient.hs:199-208):
   the six arguments ``codecChainSync`` is given, :data:`N2C_CHAIN_SYNC_CODEC_ARGS`.
+* ``chainSyncBlocksServer`` (Server.hs:77-89): :func:`chain_sync_blocks_server`.
 * ``aChainSyncServer`` of ``mkApps`` (NodeToClient.hs:438-453):
-  :func:`a_chain_sync_server`.
+  :func:`a_chain_sync_server` (the bracket) and
+  :func:`run_local_chain_sync_server` (all of it).
 
 What a client sees, all of it decided by the follower (Server.hs:99-166 maps
 each follower answer to one message):
@@ -30,13 +32,25 @@ each follower answer to one message):
   fork switch gives one ``MsgRollBackward`` to the intersection, then the new
   blocks.
 
-Not here yet (m7.7.7 owns them, and this module must not grow a second copy):
-``chainSyncServerForFollower`` and ``chainSyncServerPeer`` (the server state
-machine), the state-directed ``codecChainSync`` and therefore
-``chainSyncBlocksServer`` (Server.hs:81-89), which is
-``chainSyncServerForFollower tracer (getCurrentTip chainDB) flr``. m7.8.14b
-composes them with this module and puts the result in the N2C bundle in place
-of the pre-M7 ``network/local_chainsync_protocol.py``.
+Composed here from m7.7.7's pieces, with no second server loop, codec or
+message class (m7.8.14b):
+
+* ``chainSyncBlocksServer`` (Server.hs:77-89) is
+  :func:`chain_sync_blocks_server`: m7.7.7's
+  :func:`~vibe.cardano.network.chainsync_server.chain_sync_server_for_follower`
+  (``chainSyncServerForFollower`` under ``chainSyncServerPeer``) with
+  ``getCurrentTip chainDB``.
+* ``cChainSyncCodec`` is :func:`c_chain_sync_codec`: m7.7.7's state-directed
+  ``codecChainSync`` given :data:`N2C_CHAIN_SYNC_CODEC_ARGS`.
+* ``aChainSyncServer them channel`` is :func:`run_local_chain_sync_server`:
+  :func:`a_chain_sync_server` with ``runPeer`` filled in. ``runPeer``, not
+  ``runPeerWithLimits``: an N2C chain-sync connection has no byte limit and
+  no time limit (:func:`local_chain_sync_runner`), unlike the node-to-node
+  one (NodeToNode.hs:858-883).
+
+The live node still registers the pre-M7 ``network/local_chainsync_protocol.py``
+as mini-protocol 5 until m7.8.14c swaps in :func:`run_local_chain_sync_server`
+at the ChainDB cutover.
 """
 
 from __future__ import annotations
@@ -54,22 +68,46 @@ from vibe.cardano.network.block import (
     read_point,
     read_tip,
 )
+from vibe.cardano.network.chainsync_codec import ChainSyncCodec, codec_chain_sync
+from vibe.cardano.network.chainsync_protocol import ChainSyncProtocol, ChainSyncState
+from vibe.cardano.network.chainsync_server import (
+    TraceChainSyncServerUpdate,
+    chain_sync_server_for_follower,
+)
 from vibe.cardano.serialization.cardano_block import decode_serialised, encode_serialised
-from vibe.cardano.storage.chain_db.api import ChainDB, WithPoint, get_serialised_block_with_point
+from vibe.cardano.storage.chain_db.api import (
+    ChainDB,
+    WithPoint,
+    get_current_tip,
+    get_serialised_block_with_point,
+)
 from vibe.cardano.storage.chain_db.follower import ChainType, Follower
+from vibe.core.protocols.agency import PeerRole
+from vibe.core.protocols.runner import ProtocolRunner
 from vibe.core.resource_registry import ResourceRegistry, with_registry
 
 __all__ = [
+    "LOCAL_CHAIN_SYNC_ID",
     "N2C_CHAIN_SYNC_CODEC_ARGS",
+    "THREAD_LABEL",
     "ChainSyncCodecArgs",
     "a_chain_sync_server",
+    "c_chain_sync_codec",
     "chain_sync_block_server_follower",
+    "chain_sync_blocks_server",
     "decode_serialised_block",
     "encode_serialised_block",
+    "local_chain_sync_runner",
+    "run_local_chain_sync_server",
 ]
 
 #: ``labelThisThread "LocalChainSyncServer"`` (NodeToClient.hs:443).
 THREAD_LABEL = "LocalChainSyncServer"
+
+#: ``localChainSyncMiniProtocolNum = MiniProtocolNum 5``
+#: (ouroboros-network cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:123-124).
+#: Registering the server under it is m7.8.14c's.
+LOCAL_CHAIN_SYNC_ID = 5
 
 
 # ---------------------------------------------------------------------------
@@ -178,7 +216,7 @@ async def a_chain_sync_server[R](
 
     ``run_peer`` is the rest of ``aChainSyncServer``: ``runPeer tracer
     cChainSyncCodec channel . chainSyncServerPeer . hChainSyncServer``, the
-    server over the follower (m7.8.14b builds it from m7.7.7's server). The
+    server over the follower (:func:`run_local_chain_sync_server` passes it). The
     follower is opened in a private registry and ``follower_close`` runs when
     ``run_peer`` returns, raises or is cancelled, so a connection never
     leaves a follower registered in the ChainDB.
@@ -204,3 +242,95 @@ async def a_chain_sync_server[R](
             return await run_peer(flr)
         finally:
             await flr.follower_close()
+
+
+# ---------------------------------------------------------------------------
+# cChainSyncCodec, chainSyncBlocksServer and runPeer (m7.8.14b)
+# ---------------------------------------------------------------------------
+
+
+def c_chain_sync_codec(role: PeerRole) -> ChainSyncCodec:
+    """``cChainSyncCodec`` of ``defaultCodecs``: m7.7.7's ``codecChainSync`` with the N2C arguments.
+
+    ``role`` is the side using the codec (the node is the ``Responder``); it
+    picks the messages ``decode`` reads, as for every m7.7.7 codec.
+
+    Haskell: ``cChainSyncCodec = codecChainSync enc dec (encodePoint
+    (encodeRawHash p)) (decodePoint (decodeRawHash p)) (encodeTip
+    (encodeRawHash p)) (decodeTip (decodeRawHash p))`` (NodeToClient.hs:199-208)
+    over ``codecChainSync`` (ouroboros-network
+    protocols/lib/Ouroboros/Network/Protocol/ChainSync/Codec.hs:79-214).
+    """
+    return codec_chain_sync(*N2C_CHAIN_SYNC_CODEC_ARGS, role=role)
+
+
+def _no_trace(_ev: TraceChainSyncServerUpdate) -> None:
+    return None
+
+
+async def chain_sync_blocks_server(
+    runner: ProtocolRunner[ChainSyncState],
+    chain_db: ChainDB[Any, Any],
+    flr: Follower[WithPoint[bytes]],
+    tracer: Callable[[TraceChainSyncServerUpdate], None] = _no_trace,
+) -> None:
+    """Serve full blocks from ``flr`` on ``runner`` until ``MsgDone``.
+
+    The node-to-node headers server and this one are the same function over
+    different followers: the payload is the block's stored bytes, which the
+    codec writes under ``tag 24``. ``tracer`` is
+    ``chainSyncServerBlockTracer`` (``hChainSyncServer``,
+    NodeToClient.hs:134-136); the default traces nothing.
+
+    Haskell: ``chainSyncBlocksServer tracer chainDB flr =
+    chainSyncServerForFollower tracer (ChainDB.getCurrentTip chainDB) flr``
+    (Server.hs:77-89).
+    """
+    await chain_sync_server_for_follower(runner, lambda: get_current_tip(chain_db), flr, tracer)
+
+
+def local_chain_sync_runner(channel: object) -> ProtocolRunner[ChainSyncState]:
+    """The responder ``runPeer`` drives on ``channel``: ``cChainSyncCodec``, no size or time limit.
+
+    Haskell: ``runPeer tracer cChainSyncCodec channel`` (NodeToClient.hs:448-453),
+    ``Ouroboros.Network.Driver.Simple.runPeer`` over ``simpleDriver``
+    (ouroboros-network framework/lib/Ouroboros/Network/Driver/Simple.hs:209-228), which
+    has no limits; a message that does not decode is a ``DecoderFailure``.
+    """
+    return ProtocolRunner(
+        role=PeerRole.Responder,
+        protocol=ChainSyncProtocol(),
+        codec=c_chain_sync_codec(PeerRole.Responder),
+        channel=channel,
+        size_limits=None,
+        time_limits=None,
+    )
+
+
+async def run_local_chain_sync_server(
+    chain_db: ChainDB[Any, Any],
+    channel: object,
+    *,
+    tracer: Callable[[TraceChainSyncServerUpdate], None] = _no_trace,
+) -> None:
+    """One local chain-sync connection on ``channel``: the N2C mini-protocol 5 responder.
+
+    Names the task ``LocalChainSyncServer``, opens a ``SelectedChain``
+    follower of serialised blocks in a private registry, serves it with
+    :func:`chain_sync_blocks_server` under :func:`local_chain_sync_runner`,
+    and closes the follower however the connection ends (``MsgDone``, a
+    ``DecoderFailure``, the mux closing, or cancellation).
+
+    Haskell: ``aChainSyncServer them channel = do labelThisThread
+    "LocalChainSyncServer"; bracketWithPrivateRegistry
+    (chainSyncBlockServerFollower (getChainDB kernel)) ChainDB.followerClose
+    $ \\flr -> runPeer (contramap (TraceLabelPeer them) tChainSyncTracer)
+    cChainSyncCodec channel $ chainSyncServerPeer $ hChainSyncServer flr``
+    (NodeToClient.hs:438-453). The ``tChainSyncTracer`` of message events is
+    not ported (vibe's runner logs at debug level).
+    """
+
+    async def run_peer(flr: Follower[WithPoint[bytes]]) -> None:
+        await chain_sync_blocks_server(local_chain_sync_runner(channel), chain_db, flr, tracer)
+
+    await a_chain_sync_server(chain_db, run_peer)

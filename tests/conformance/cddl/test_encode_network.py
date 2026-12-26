@@ -738,6 +738,42 @@ def test_local_chain_sync_server_messages_validate(
     assert v.valid, f"{data.hex()} is not {rule}: {v.message[:1500]}"
 
 
+#: The chain-sync.cddl rule of each server message key (ChainSync/Codec.hs:106-139).
+_CS_SERVER_RULES = {
+    1: "msgAwaitReply",
+    2: "msgRollForward",
+    3: "msgRollBackward",
+    5: "msgIntersectFound",
+    6: "msgIntersectNotFound",
+}
+
+
+async def test_local_chain_sync_session_frames_validate(cddl: CddlOracle) -> None:
+    """The 17 frames vibe's whole local chain-sync server writes for the captured 11.2.4
+    ``local-chain-sync`` session (m7.8.14b; the differential that checks them against
+    Haskell's bytes is ``tests/conformance/network/test_local_chain_sync_session_differential.py``)
+    are each valid against their rule of chain-sync.cddl.
+    """
+    import importlib.util
+    import sys
+
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "network/test_local_chain_sync_session_differential.py"
+    )
+    spec = importlib.util.spec_from_file_location("lcs_session_differential", path)
+    assert spec is not None and spec.loader is not None
+    mod = sys.modules.setdefault(spec.name, importlib.util.module_from_spec(spec))
+    spec.loader.exec_module(mod)
+    frames = await mod.local_chain_sync_frames()
+    assert len(frames) == 17
+    overrides = cardano_overrides(cddl.spec_text(CS))
+    for data in frames:
+        rule = _CS_SERVER_RULES[cbor2.loads(data)[0]]
+        v = cddl.check(CS, data, rule, overrides)
+        assert v.valid, f"{data.hex()} is not {rule}: {v.message[:1500]}"
+
+
 # ---------------------------------------------------------------------------
 # m7.8.10a: the LocalTxSubmission server's own messages
 # ---------------------------------------------------------------------------
