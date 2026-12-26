@@ -103,10 +103,13 @@ so state left by an interrupted owner must not be persisted on the way out)
 and signal handlers (a handler that raises, such as SIGINT's default, can
 still land just after a lock's acquire). The bookkeeping takes no lock (a
 global one starves throwers under the GIL); it relies on the GIL making each
-dict and set step atomic, so it needs a GIL build of CPython. Closing is
-masked, as ``closeRegistry`` and ``releaseAllHelper`` are (``mask_``): a
-throw to the owner while it closes is raised once every thread has been
-cancelled and waited for and every resource freed. A step that a waiting :class:`MaskedLock` acquire lets a throw
+dict and set step atomic, so it needs a GIL build of CPython. The carrier
+CPython raises in the target takes its exception masked as well, so two
+throws racing to one thread bring one exception (the second), never a
+carrier with nothing in flight. Closing is masked, as ``closeRegistry`` and
+``releaseAllHelper`` are (``mask_``): a throw to the owner while it closes is
+raised once every thread has been cancelled and waited for and every resource
+freed. A step that a waiting :class:`MaskedLock` acquire lets a throw
 interrupt is retried, so cancelling stays uninterruptible
 (``uninterruptibleCancel``) and the throw cannot skip a thread. Failures of
 the registry's own linked threads are not thrown at all once its owner starts
@@ -400,20 +403,72 @@ them. The wait still ends as soon as the lock is free.
 """
 
 
+class _StrayAsyncException(SystemExit):
+    """What a carrier that finds nothing in flight raises: a bug in this module.
+
+    :func:`_throw_to` and its consumers keep a pending carrier and its
+    in-flight exception together, so this should never be raised. It is a
+    ``SystemExit``, as the module's asynchronous exceptions are, so that an
+    ``except Exception`` (``runInLoop``'s retry) cannot turn a lost throw into
+    an error it swallows and carries on from.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("stray asynchronous exception")
+
+
 class _AsyncExceptionCarrier(BaseException):
     """Raised by CPython in the target thread; turns into the in-flight exception.
 
     ``PyThreadState_SetAsyncExc`` takes an exception *class* and instantiates
     it in the target thread; ``__new__`` returns the instance that
     :func:`_throw_to` left for that thread.
+
+    A second throw can put its exception in flight before the first throw's
+    carrier lands, and call ``PyThreadState_SetAsyncExc`` after: that carrier
+    takes the second exception, and the second call leaves another carrier
+    with nothing in flight. So ``__new__`` takes its exception masked, as
+    :func:`_mask_push` takes one back: a throw that starts meanwhile defers,
+    throws under way finish first, and what they left pending is cleared. A
+    throw deferred meanwhile is raised in place of the in-flight one, as a
+    second throw replaces a first that has not arrived.
     """
 
     def __new__(cls, *args: object) -> BaseException:  # type: ignore[misc]
         me = threading.get_ident()
-        exc = _in_flight.pop(me, None)
-        if exc is not None and _swallowed.get(me) is exc:
-            del _swallowed[me]  # it arrives again; a callback that swallows it re-records it
-        return exc if exc is not None else RuntimeError("stray asynchronous exception")
+        depth = _mask_depth.get(me, 0)
+        _mask_depth[me] = depth + 1
+        exc: BaseException | None = None
+        try:
+            _await_throwers(me)
+            _set_async_exc(ctypes.c_ulong(me), None)
+            exc = _in_flight.pop(me, None)
+        finally:
+            _set_depth(me, depth)
+            late = _take_late_throw(me) if depth == 0 else None
+            if late is not None:
+                try:
+                    raise late
+                finally:
+                    late = exc = None  # no frame cycle: see _take_deferred
+        if exc is None:
+            return _StrayAsyncException()
+        _arrived(me, exc)
+        return exc
+
+
+def _arrived(me: int, exc: BaseException) -> None:
+    if _swallowed.get(me) is exc:
+        del _swallowed[me]  # it arrives again; a callback that swallows it re-records it
+
+
+def _take_late_throw(me: int) -> BaseException | None:
+    """After a thread lowered its mask depth to 0: take a throw it deferred meanwhile."""
+    _await_throwers(me)
+    late = _deferred.pop(me, None)
+    if late is not None:
+        _arrived(me, late)
+    return late
 
 
 _set_async_exc = ctypes.pythonapi.PyThreadState_SetAsyncExc
@@ -686,10 +741,19 @@ def _clear_async_exc(ident: int) -> None:
     # either finds it gone or is a thrower the wait below sees through.
     _rethrow_pending.pop(ident, None)
     _swallowed.pop(ident, None)
-    _await_throwers(ident)
-    _set_async_exc(ctypes.c_ulong(ident), None)
-    _in_flight.pop(ident, None)
-    _deferred.pop(ident, None)
+    # Masked meanwhile, as the carrier takes its exception: a throw starting
+    # now defers instead of leaving a carrier pending after the clear, with
+    # nothing in flight; it is dropped with the rest.
+    depth = _mask_depth.get(ident, 0)
+    _mask_depth[ident] = depth + 1
+    try:
+        _await_throwers(ident)
+        _set_async_exc(ctypes.c_ulong(ident), None)
+        _in_flight.pop(ident, None)
+    finally:
+        _set_depth(ident, depth)
+        _await_throwers(ident)
+        _deferred.pop(ident, None)
 
 
 def _acquire_interruptibly(lock: threading.Lock | threading.RLock) -> None:

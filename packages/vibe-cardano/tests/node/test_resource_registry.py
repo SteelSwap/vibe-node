@@ -1254,3 +1254,73 @@ def test_a_throw_to_the_owner_during_close_still_cancels_every_thread(after_thro
         result.stdout,
         result.stderr,
     )
+
+
+# ---------------------------------------------------------------------------
+# A throw's carrier always brings its exception, never a stray RuntimeError
+# ---------------------------------------------------------------------------
+
+_TWO_THROWS_PROGRAM = """
+    import threading, time
+    from vibe.core import resource_registry as rr
+    from vibe.core.resource_registry import ExceptionInLinkedThread
+
+    first = ExceptionInLinkedThread("first", ZeroDivisionError("1"))
+    second = ExceptionInLinkedThread("second", ZeroDivisionError("2"))
+    ready, caught = threading.Event(), threading.Event()
+    seen = []
+
+    def target():
+        try:
+            ready.set()
+            time.sleep(0.5)  # a C call: both throws are made before either lands
+            end = time.monotonic() + 1
+            while time.monotonic() < end:
+                pass
+            seen.append("nothing")
+        except BaseException as exc:
+            seen.append(getattr(exc, "label", type(exc).__name__))
+            caught.set()
+        try:
+            end = time.monotonic() + 2.5
+            while time.monotonic() < end:  # bytecodes: a stray would land here
+                pass
+            seen.append("clean")
+        except BaseException as exc:
+            seen.append("stray " + type(exc).__name__)
+
+    worker = threading.Thread(target=target)
+    worker.start()
+    ready.wait()
+    rr._throw_to(worker.ident, first)
+    real_set_async_exc = rr._set_async_exc
+
+    def set_async_exc(ident, exc):
+        # The second thrower has put its exception in flight; it calls
+        # PyThreadState_SetAsyncExc only once the target took that exception
+        # (or 1 s on).
+        if exc is not None and threading.current_thread().name == "second":
+            caught.wait(1.0)
+        return real_set_async_exc(ident, exc)
+
+    rr._set_async_exc = set_async_exc
+    threading.Thread(target=rr._throw_to, args=(worker.ident, second), name="second").start()
+    worker.join(10)
+    print(*seen, flush=True)
+"""
+
+
+def test_two_throws_racing_to_one_thread_bring_one_exception() -> None:
+    """GHC delivers each ``throwTo`` once; a second throw before the first lands replaces it.
+
+    The second throw puts its exception in flight while the first throw's
+    carrier is still pending; the carrier lands and takes the second
+    exception, then the second throw's own ``PyThreadState_SetAsyncExc``
+    left a carrier with nothing in flight. It became a ``RuntimeError``
+    ("stray asynchronous exception"), which ``except Exception`` swallows
+    (``runInLoop``'s retry would have). The carrier now waits for throws
+    under way and clears what they left pending, so the thread gets the
+    second exception once and nothing after it.
+    """
+    result = _run(_TWO_THROWS_PROGRAM)
+    assert result.stdout.split() == ["second", "clean"], (result.stdout, result.stderr)
