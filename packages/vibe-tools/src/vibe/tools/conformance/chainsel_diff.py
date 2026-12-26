@@ -3,9 +3,11 @@
 Block sequences with forks go to a real 11.2.4 ChainDB (the ledger oracle's
 ChainDB session ops) and to vibe's ChainDB, and the selected tip after every
 block is compared (:func:`run_vibe`). The set of blocks Haskell records as
-invalid, and its state after a restart, are frozen and checked on the Haskell
-side only: a vibe sink exposes no invalid set or restart yet. This module holds what both sides share; ``vibe.tools.oracle.chaindb_vectors``
-records the Haskell side with the pinned oracle image, and
+invalid is compared for the sink that has one (the library sink below);
+Haskell's state after a restart is frozen and checked on the Haskell side
+only: no vibe sink restarts yet. This module holds what both sides share;
+``vibe.tools.oracle.chaindb_vectors`` records the Haskell side with the
+pinned oracle image, and
 ``tests/conformance/differential/chainsel/`` compares vibe with it offline.
 
 * **The blocks.** Seven ChainDBs that ``db-synthesizer`` forged from one
@@ -34,9 +36,12 @@ records the Haskell side with the pinned oracle image, and
   block, the current chain fragment and every invalid block, and the same
   after a ``closeDB``/``openDB`` restart (``initialChainSelection``).
 * **vibe sinks.** Anything with ``add_block(bytes)`` and ``tip()`` (a
-  ``vibe.cardano.network.block.Tip``), such as
+  ``vibe.cardano.network.block.Tip``):
   :class:`vibe.tools.conformance.blockdiff.LegacyChainDBSink` over today's
-  ChainDB. Test adapters only, never on the live path.
+  ChainDB, and
+  :class:`vibe.tools.conformance.chainsel_library.ChainSelLibrarySink` over
+  module 6.6a's ChainSel library, which also gives its invalid set. Test
+  adapters only, never on the live path.
 
 Haskell: ``Ouroboros.Consensus.Storage.ChainDB.Impl.ChainSel`` of
 ouroboros-consensus 5.5.0.0 (``chainSelSync`` ChainSel.hs:419-485,
