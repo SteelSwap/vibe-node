@@ -1,170 +1,151 @@
-"""Regression tests for ``bootstrap_praos_nonce_from_immutabledb``.
+"""Regression tests for the era handling of ``bootstrap_praos_nonce``.
 
-Pins the era-aware bootstrap behaviour proven against the Koios oracle:
+Since M7.2.7 the bootstrap streams the Haskell-format ImmutableDB opened in
+place (``stream_all``, ImmutableDB/API.hs). These tests put synthetic
+blocks of every Shelley-based era into a real ImmutableDB in memory and pin
+the era-aware behaviour proven against the Koios oracle:
 
-1. **Era-aware Praos nonce hash.** The bootstrap walks Shelley..Conway
-   with a THREE-WAY branch on the era tag:
+1. **Era-aware Praos nonce hash**, a THREE-WAY branch on the era tag:
 
    * ``era_tag in [2, 3, 4, 5]`` (Shelley/Allegra/Mary/Alonzo, TPraos):
-     ``hashlib.blake2b(vrf_output, digest_size=32).digest()`` — the raw
+     ``hashlib.blake2b(vrf_output, digest_size=32).digest()``, the raw
      Blake2b digest of the VRF output. Source-of-record:
      ``vendor/cardano-ledger/libs/cardano-protocol-tpraos/`` (mkSeed).
    * ``era_tag == 6`` (Babbage, Praos): ``vrf_nonce_value(vrf_output)``.
      Source-of-record:
      ``vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes.hs:574-578``
      (``mkNonceFromOutputVRF``).
-   * ``era_tag >= 7`` (Conway, Praos): ``vrf_nonce_value(vrf_output)``,
-     same Praos rule as Babbage. Source-of-record: BaseTypes.hs:574-578.
+   * ``era_tag >= 7`` (Conway, Praos): ``vrf_nonce_value(vrf_output)``.
 
-   The earlier "collapse to uniform ``vrf_nonce_value``" patch produced
-   a wrong epoch 1254 nonce (``2f59829e...``); the era-aware branch
-   produces the Koios-matching ``25f66abf...``.
+   The earlier "collapse to uniform ``vrf_nonce_value``" patch produced a
+   wrong epoch 1254 nonce (``2f59829e...``); the era-aware branch produces
+   the Koios-matching ``25f66abf...`` (pinned against a real preview
+   database in ``tests/test_mithril_nonce.py``).
 
 2. **Stability window stays era-aware.** Conway (era_tag >= 7) uses
-   ceil(4k/f); every earlier Praos era uses ceil(3k/f). Asserted via
-   the ``randomness_stabilisation_window`` written into the final
-   ``PraosState``.
+   ceil(4k/f); every earlier era uses ceil(3k/f).
 
 3. **Cache freshness guard (PERSIST_VERSION bump).** ``PraosState.load``
-   must auto-discard v3 caches so operators don't silently re-anchor on
-   a stale nonce after upgrading.
-
-These tests are unit tests with a synthetic, in-memory
-``immutable_db`` stub. They do NOT touch the real ImmutableDB on disk.
-The optional final test (``test_koios_epoch_1254_oracle``) is gated on
-the real ImmutableDB existing at ``/data/immutable``.
+   must auto-discard v3 caches.
 """
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
-from dataclasses import dataclass
-from pathlib import Path
+import logging
+import math
 
 import pytest
 
-from vibe.cardano.consensus.hardfork.cardano.eras import (
-    CardanoEra,
-    block_tag_of_era,
-    era_of_block_tag,
-)
 from vibe.cardano.consensus.praos_state import (
-    NEUTRAL,
     PraosState,
     _combine,
     genesis_praos_state,
 )
 from vibe.cardano.crypto.vrf import vrf_nonce_value
-from vibe.cardano.sync import mithril as mithril_mod
-from vibe.cardano.sync.mithril import bootstrap_praos_nonce_from_immutabledb
-
-# ---------------------------------------------------------------------------
-# Test fixtures
-# ---------------------------------------------------------------------------
-
+from vibe.cardano.serialization import legacy_cbor
+from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
+from vibe.cardano.sync.mithril import bootstrap_praos_nonce
+from vibe.cardano.testing.chain_blocks import open_immutable_db
 
 GENESIS_HASH = b"\xab" * 32
 EPOCH_LENGTH = 432_000  # mainnet-style
 SECURITY_PARAM = 2_160
 ACTIVE_SLOT_COEFF = 0.05
+WINDOW_3KF = math.ceil(3 * SECURITY_PARAM / ACTIVE_SLOT_COEFF)
+WINDOW_4KF = math.ceil(4 * SECURITY_PARAM / ACTIVE_SLOT_COEFF)
 
 
-def _expected_seed_for_era(era_tag: int, vrf_output: bytes) -> bytes:
-    """Return the nonce-seed material the bootstrap must feed into ``_combine``.
+# ---------------------------------------------------------------------------
+# Synthetic per-era blocks
+# ---------------------------------------------------------------------------
 
-    Mirrors the era-aware branch in
-    ``mithril.bootstrap_praos_nonce_from_immutabledb``:
 
-      * TPraos (Shelley/Allegra/Mary/Alonzo) → raw ``blake2b(vrf_output, 32)``
-        (vendor/cardano-ledger/libs/cardano-protocol-tpraos/, mkSeed)
-      * Praos (Babbage/Conway) → ``vrf_nonce_value(vrf_output)``
-        (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/
-         BaseTypes.hs:574-578, mkNonceFromOutputVRF)
+def era_block(
+    era_tag: int, slot: int, block_no: int, prev_hash: bytes | None, vrf: bytes | None
+) -> bytes:
+    """A disk block ``[era_tag, block]`` of a Shelley-based era with the
+    nonce VRF output ``vrf``.
+
+    TPraos (tags 2-5): the 15-field header body with two VRF certificates
+    (``nonce_vrf`` at index 5, ``leader_vrf`` at 6). Praos (tags 6+): the
+    10-field header body with the single ``vrf_result`` at index 5
+    (shelley.cddl / babbage.cddl / conway.cddl ``header_body``). Alonzo and
+    later blocks carry the fifth ``invalid_transactions`` element.
     """
+    if era_tag <= 5:
+        body: list[object] = [
+            block_no,
+            slot,
+            prev_hash,
+            b"i" * 32,
+            b"v" * 32,
+            [vrf, b"p" * 80],
+            [b"l" * 64, b"q" * 80],
+            0,
+            b"b" * 32,
+            b"h" * 32,
+            0,
+            0,
+            b"s" * 64,
+            era_tag,
+            0,
+        ]
+    else:
+        body = [
+            block_no,
+            slot,
+            prev_hash,
+            b"i" * 32,
+            b"v" * 32,
+            [vrf, b"p" * 80],
+            0,
+            b"b" * 32,
+            [b"h" * 32, 0, 0, b"s" * 64],
+            [era_tag + 2, 0],
+        ]
+    parts: list[object] = [[body, b"k" * 448], [], [], {}]
+    if era_tag >= 5:
+        parts.append([])
+    return legacy_cbor.dumps([era_tag, parts])
+
+
+def db_with(blocks: list[tuple[int, int, bytes | None]]):
+    """An in-memory ImmutableDB holding one block per ``(era_tag, slot,
+    vrf)``, chained, numbered from 1.
+    """
+    db = open_immutable_db(chunk_size=1000)
+    prev: bytes | None = None
+    for i, (era_tag, slot, vrf) in enumerate(blocks):
+        blk = decode_cardano_disk_block(era_block(era_tag, slot, i + 1, prev, vrf))
+        db.append_block(blk)
+        prev = blk.header.hash
+    return db
+
+
+def bootstrap(db, **kw):
+    return bootstrap_praos_nonce(
+        immutable_db=db,
+        genesis_hash=GENESIS_HASH,
+        epoch_length=EPOCH_LENGTH,
+        security_param=SECURITY_PARAM,
+        active_slot_coeff=ACTIVE_SLOT_COEFF,
+        **kw,
+    )
+
+
+def expected_seed(era_tag: int, vrf_output: bytes) -> bytes:
+    """The nonce seed the bootstrap must feed into ``_combine``."""
     if era_tag <= 5:
         return hashlib.blake2b(vrf_output, digest_size=32).digest()
     return vrf_nonce_value(vrf_output)
 
 
-@dataclass(frozen=True, slots=True)
-class _FakeHdr:
-    """Minimal stand-in for ``serialization.block.BlockHeader``.
-
-    Only the attributes the bootstrap loop reads are populated:
-    ``slot``, ``prev_hash``, ``vrf_output``, ``era`` (a ``CardanoEra``, as
-    in ``BlockHeader``).
-    """
-
-    slot: int
-    prev_hash: bytes
-    vrf_output: bytes
-    era: CardanoEra
-
-    @property
-    def tag(self) -> int:
-        """The block's disk tag (``block_tag_of_era``)."""
-        return block_tag_of_era(self.era)
-
-
-class _FakeImmutableDB:
-    """In-memory stand-in for ``ImmutableDB.iter_from_blocking``.
-
-    Stores synthetic ``(key, cbor_bytes)`` pairs. The bootstrap loop only
-    consumes the iterator — it does not parse the bytes itself; decoding is
-    delegated to ``decode_block_header``, which the tests monkey-patch.
-    """
-
-    def __init__(self, items: list[tuple[bytes, bytes]], tip_slot: int) -> None:
-        self._items = items
-        self._tip_slot = tip_slot
-
-    def iter_from_blocking(self, _start_key: bytes) -> list[tuple[bytes, bytes]]:
-        return list(self._items)
-
-
-def _per_era_headers() -> list[_FakeHdr]:
-    """One synthetic Praos header per era (Shelley..Conway).
-
-    Slots are chosen near genesis so the entire batch lives in epoch 0;
-    this isolates the per-block nonce update from epoch-boundary ticks.
-    Each ``vrf_output`` is 64 bytes derived from the era tag so the
-    hash inputs are deterministic and distinct.
-    """
-    # Era tags per HFC wrapper: 2=Shelley, 3=Allegra, 4=Mary,
-    # 5=Alonzo, 6=Babbage, 7=Conway.
-    headers: list[_FakeHdr] = []
-    for idx, era_tag in enumerate((2, 3, 4, 5, 6, 7)):
-        vrf = bytes([era_tag]) * 64  # 64 bytes, fully deterministic
-        headers.append(
-            _FakeHdr(
-                slot=idx + 1,  # slots 1..6 — all in epoch 0
-                prev_hash=NEUTRAL,
-                vrf_output=vrf,
-                era=era_of_block_tag(era_tag)[0],
-            )
-        )
-    return headers
-
-
-def _expected_nonce_after_walk(headers: list[_FakeHdr]) -> bytes:
-    """Compute the expected ``evolving_nonce`` after walking all headers.
-
-    Uses the era-aware seed-extraction rule:
-      * TPraos (era<=5) → raw blake2b(vrf_output)
-      * Praos  (era>=6) → vrf_nonce_value(vrf_output)
-    """
-    state = genesis_praos_state(
-        GENESIS_HASH,
-        EPOCH_LENGTH,
-        SECURITY_PARAM,
-        ACTIVE_SLOT_COEFF,
-    )
-    evolving = state.evolving_nonce
-    for hdr in headers:
-        evolving = _combine(evolving, _expected_seed_for_era(hdr.tag, hdr.vrf_output))
-    return evolving
+def genesis_evolving() -> bytes:
+    return genesis_praos_state(
+        GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF
+    ).evolving_nonce
 
 
 # ---------------------------------------------------------------------------
@@ -173,80 +154,22 @@ def _expected_nonce_after_walk(headers: list[_FakeHdr]) -> bytes:
 
 
 @pytest.mark.parametrize("era_tag", [2, 3, 4, 5, 6, 7])
-def test_era_aware_hash_branching(monkeypatch: pytest.MonkeyPatch, era_tag: int) -> None:
-    """Each era must hash via the era-appropriate function.
-
-    TPraos eras (2..5) use raw ``blake2b(vrf_output, digest_size=32)``;
-    Praos eras (>=6) use ``vrf_nonce_value(vrf_output)``. Source-of-record:
-    vendor/cardano-ledger/libs/cardano-protocol-tpraos/ for TPraos, and
-    vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/
-    BaseTypes.hs:574-578 for Praos.
-
-    Asserts byte-for-byte parity between the bootstrap result and the
-    hand-computed ``_combine(evolving, era_aware_seed(vrf_output))``, AND
-    that the *other* branch's seed material does NOT match (so the
-    branching cannot silently collapse back to uniform).
+def test_era_aware_hash_branching(era_tag: int) -> None:
+    """Each era hashes via its own function, and the other branch's seed
+    does NOT give the observed nonce (no silent collapse to uniform).
     """
-    hdr = _FakeHdr(
-        slot=1,
-        prev_hash=NEUTRAL,
-        vrf_output=bytes([era_tag]) * 64,
-        era=era_of_block_tag(era_tag)[0],
-    )
-    fake_db = _FakeImmutableDB(
-        items=[(b"\x00" * 40, b"\x82" + bytes([era_tag]))],  # dummy bytes; decode is patched
-        tip_slot=hdr.slot,
-    )
+    vrf = bytes([era_tag]) * 64
+    db = db_with([(era_tag, 1, vrf)])
+    state = bootstrap(db)
+    db.close_db()
 
-    # Patch the in-function imports of decode_block_header — the bootstrap
-    # imports them lazily inside the function body, so we patch the source
-    # module.
-    monkeypatch.setattr(
-        "vibe.cardano.serialization.block.decode_block_header",
-        lambda _cbor: hdr,
-    )
-
-    state = asyncio.run(
-        bootstrap_praos_nonce_from_immutabledb(
-            immutable_db=fake_db,
-            genesis_hash=GENESIS_HASH,
-            epoch_length=EPOCH_LENGTH,
-            security_param=SECURITY_PARAM,
-            active_slot_coeff=ACTIVE_SLOT_COEFF,
-        )
-    )
-
-    expected = _expected_nonce_after_walk([hdr])
-    assert state.evolving_nonce == expected, (
-        f"era={era_tag}: evolving_nonce diverged from the era-aware seed "
-        f"({'raw blake2b' if era_tag <= 5 else 'vrf_nonce_value'})"
-    )
-
-    # Cross-branch guard: the OTHER seed function must NOT produce the
-    # observed nonce. This prevents a silent collapse back to uniform.
-    seed_genesis = genesis_praos_state(
-        GENESIS_HASH,
-        EPOCH_LENGTH,
-        SECURITY_PARAM,
-        ACTIVE_SLOT_COEFF,
-    ).evolving_nonce
+    seed0 = genesis_evolving()
+    assert state.evolving_nonce == _combine(seed0, expected_seed(era_tag, vrf))
     if era_tag <= 5:
-        # TPraos must NOT match the Praos formula.
-        wrong = _combine(seed_genesis, vrf_nonce_value(hdr.vrf_output))
-        assert state.evolving_nonce != wrong, (
-            f"era={era_tag}: TPraos era is using vrf_nonce_value — "
-            "the era-branch was collapsed and must be restored"
-        )
+        wrong = _combine(seed0, vrf_nonce_value(vrf))
     else:
-        # Praos must NOT match the TPraos formula.
-        wrong = _combine(
-            seed_genesis,
-            hashlib.blake2b(hdr.vrf_output, digest_size=32).digest(),
-        )
-        assert state.evolving_nonce != wrong, (
-            f"era={era_tag}: Praos era is using raw blake2b — "
-            "era branching is wired the wrong way around"
-        )
+        wrong = _combine(seed0, hashlib.blake2b(vrf, digest_size=32).digest())
+    assert state.evolving_nonce != wrong
 
 
 # ---------------------------------------------------------------------------
@@ -254,58 +177,14 @@ def test_era_aware_hash_branching(monkeypatch: pytest.MonkeyPatch, era_tag: int)
 # ---------------------------------------------------------------------------
 
 
-def test_window_is_era_aware(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Conway (era>=7) ⇒ ceil(4k/f); earlier Praos eras ⇒ ceil(3k/f).
-
-    The era branch in the bootstrap drives BOTH the per-block seed AND
-    the live randomness-stabilisation window. This test pins the
-    window-side contract while the hash-side contract is pinned by
-    ``test_era_aware_hash_branching`` above.
-    """
-    import math
-
-    window_3kf = math.ceil(3 * SECURITY_PARAM / ACTIVE_SLOT_COEFF)
-    window_4kf = math.ceil(4 * SECURITY_PARAM / ACTIVE_SLOT_COEFF)
-
-    # Babbage-terminal walk → 3k/f
-    babbage_hdr = _FakeHdr(
-        slot=1, prev_hash=NEUTRAL, vrf_output=b"\x06" * 64, era=CardanoEra.BABBAGE
-    )
-    monkeypatch.setattr(
-        "vibe.cardano.serialization.block.decode_block_header",
-        lambda _cbor: babbage_hdr,
-    )
-    fake_db = _FakeImmutableDB([(b"\x00" * 40, b"\x82\x06")], tip_slot=1)
-    state = asyncio.run(
-        bootstrap_praos_nonce_from_immutabledb(
-            immutable_db=fake_db,
-            genesis_hash=GENESIS_HASH,
-            epoch_length=EPOCH_LENGTH,
-            security_param=SECURITY_PARAM,
-            active_slot_coeff=ACTIVE_SLOT_COEFF,
-        )
-    )
-    assert state.randomness_stabilisation_window == window_3kf
-
-    # Conway-terminal walk → 4k/f
-    conway_hdr = _FakeHdr(
-        slot=2, prev_hash=NEUTRAL, vrf_output=b"\x07" * 64, era=CardanoEra.CONWAY
-    )
-    monkeypatch.setattr(
-        "vibe.cardano.serialization.block.decode_block_header",
-        lambda _cbor: conway_hdr,
-    )
-    fake_db = _FakeImmutableDB([(b"\x00" * 40, b"\x82\x07")], tip_slot=2)
-    state = asyncio.run(
-        bootstrap_praos_nonce_from_immutabledb(
-            immutable_db=fake_db,
-            genesis_hash=GENESIS_HASH,
-            epoch_length=EPOCH_LENGTH,
-            security_param=SECURITY_PARAM,
-            active_slot_coeff=ACTIVE_SLOT_COEFF,
-        )
-    )
-    assert state.randomness_stabilisation_window == window_4kf
+@pytest.mark.parametrize(
+    ("era_tag", "window"), [(5, WINDOW_3KF), (6, WINDOW_3KF), (7, WINDOW_4KF)]
+)
+def test_window_is_era_aware(era_tag: int, window: int) -> None:
+    """Conway (era>=7) gives ceil(4k/f); earlier eras ceil(3k/f)."""
+    db = db_with([(era_tag, 1, bytes([era_tag]) * 64)])
+    assert bootstrap(db).randomness_stabilisation_window == window
+    db.close_db()
 
 
 # ---------------------------------------------------------------------------
@@ -313,50 +192,65 @@ def test_window_is_era_aware(monkeypatch: pytest.MonkeyPatch) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_walk_all_eras_byte_for_byte(monkeypatch: pytest.MonkeyPatch) -> None:
-    """End-to-end: walk one block per Praos era and assert the final
-    ``evolving_nonce`` matches a hand-computed reference using the
-    era-aware seed-extraction rule (raw blake2b for era<=5,
-    vrf_nonce_value for era>=6).
+def test_walk_all_eras_byte_for_byte() -> None:
+    """One block per Shelley-based era, all in epoch 0: the final
+    ``evolving_nonce`` equals the hand-computed era-aware fold, the
+    ``lab_nonce`` is the tip's predecessor, and the window is Conway's.
     """
-    headers = _per_era_headers()
-    # The fake immutable_db serves items in order; the decoder returns
-    # whichever header corresponds to the current call. We use a closure
-    # counter rather than pattern-matching on cbor bytes (the bytes are
-    # opaque to the test).
-    iter_idx = {"i": 0}
+    blocks: list[tuple[int, int, bytes | None]] = [
+        (tag, idx + 1, bytes([tag]) * 64) for idx, tag in enumerate((2, 3, 4, 5, 6, 7))
+    ]
+    db = db_with(blocks)
+    state = bootstrap(db)
+    db.close_db()
 
-    def _fake_decode(_cbor: bytes) -> _FakeHdr:
-        i = iter_idx["i"]
-        iter_idx["i"] += 1
-        return headers[i]
+    evolving = genesis_evolving()
+    for tag, _slot, vrf in blocks:
+        assert vrf is not None
+        evolving = _combine(evolving, expected_seed(tag, vrf))
+    assert state.evolving_nonce == evolving
+    assert state.candidate_nonce == evolving
+    assert state.randomness_stabilisation_window == WINDOW_4KF
 
-    monkeypatch.setattr(
-        "vibe.cardano.serialization.block.decode_block_header",
-        _fake_decode,
+
+def test_epoch_ticks_and_stop_at_epoch() -> None:
+    """Blocks in epochs 0, 1 and 3: every intermediate epoch is ticked, and
+    ``stop_at_epoch`` returns the state as soon as that epoch is entered,
+    before the block that crossed into it.
+    """
+    blocks: list[tuple[int, int, bytes | None]] = [
+        (7, 10, b"\x01" * 64),
+        (7, EPOCH_LENGTH + 10, b"\x02" * 64),
+        (7, 3 * EPOCH_LENGTH + 10, b"\x03" * 64),
+    ]
+    db = db_with(blocks)
+    full = bootstrap(db)
+    stopped = bootstrap(db, stop_at_epoch=1)
+    db.close_db()
+    assert full.current_epoch == 3
+    assert stopped.current_epoch == 1
+    # Epoch 1 was entered with only the first block folded in.
+    assert stopped.evolving_nonce == _combine(genesis_evolving(), vrf_nonce_value(b"\x01" * 64))
+
+
+def test_byron_free_empty_db_is_genesis() -> None:
+    """An empty ImmutableDB gives the genesis state."""
+    db = open_immutable_db()
+    state = bootstrap(db)
+    db.close_db()
+    assert state == genesis_praos_state(
+        GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF
     )
 
-    items = [(h.slot.to_bytes(8, "big") + b"\x11" * 32, b"\x82" + bytes([h.tag])) for h in headers]
-    fake_db = _FakeImmutableDB(items, tip_slot=headers[-1].slot)
 
-    state = asyncio.run(
-        bootstrap_praos_nonce_from_immutabledb(
-            immutable_db=fake_db,
-            genesis_hash=GENESIS_HASH,
-            epoch_length=EPOCH_LENGTH,
-            security_param=SECURITY_PARAM,
-            active_slot_coeff=ACTIVE_SLOT_COEFF,
-        )
-    )
-
-    expected = _expected_nonce_after_walk(headers)
-    assert state.evolving_nonce == expected
-    # Final era was Conway → 4k/f window.
-    import math
-
-    assert state.randomness_stabilisation_window == math.ceil(
-        4 * SECURITY_PARAM / ACTIVE_SLOT_COEFF
-    )
+def test_header_without_vrf_output_aborts() -> None:
+    """A non-Byron header without a 64-byte VRF output stops the bootstrap
+    with ``RuntimeError`` instead of being skipped (VNODE-416 Step 3).
+    """
+    db = db_with([(7, 1, b"\x01" * 64), (7, 2, None)])
+    with pytest.raises(RuntimeError, match="header decode failed at slot=2"):
+        bootstrap(db)
+    db.close_db()
 
 
 # ---------------------------------------------------------------------------
@@ -365,19 +259,14 @@ def test_walk_all_eras_byte_for_byte(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_v3_cache_is_auto_discarded_after_version_bump(tmp_path) -> None:
-    """``PraosState.load`` must return ``None`` for any v3 cache so the
-    run.py boot path falls through to the ImmutableDB bootstrap.
-
-    Pre-existing v3 caches predate the era-aware contract pinned by the
-    tests above and must be invalidated on upgrade — operators must not
-    silently inherit those bytes.
+    """``PraosState.load`` returns ``None`` for any v3 cache so the boot
+    path falls through to the ImmutableDB bootstrap.
     """
     assert PraosState.PERSIST_VERSION >= 4, (
         "PERSIST_VERSION must be >= 4 to invalidate pre-fix v3 caches"
     )
 
     cache_path = tmp_path / PraosState.PERSIST_FILENAME
-    # Hand-craft a v3 cache file in the same on-disk format ``save()`` used.
     cache_path.write_text(
         json.dumps(
             {
@@ -396,23 +285,12 @@ def test_v3_cache_is_auto_discarded_after_version_bump(tmp_path) -> None:
             }
         )
     )
-
-    # The v3 file must be rejected (returns None), forcing re-bootstrap.
     assert PraosState.load(cache_path) is None
 
 
 def test_current_version_cache_round_trips(tmp_path) -> None:
-    """Sanity check: a cache written by the current ``save()`` must round-trip.
-
-    Belt-and-braces against accidentally bumping PERSIST_VERSION in
-    ``load()`` without updating ``save()``.
-    """
-    state = genesis_praos_state(
-        GENESIS_HASH,
-        EPOCH_LENGTH,
-        SECURITY_PARAM,
-        ACTIVE_SLOT_COEFF,
-    )
+    """A cache written by the current ``save()`` round-trips."""
+    state = genesis_praos_state(GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF)
     cache_path = tmp_path / PraosState.PERSIST_FILENAME
     state.save(cache_path)
 
@@ -424,100 +302,23 @@ def test_current_version_cache_round_trips(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Test 5 — completion log surfaces the immutable_db tip
+# Test 5 — completion log surfaces the ImmutableDB tip
 # ---------------------------------------------------------------------------
 
 
-def test_completion_log_includes_immutable_db_tip(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """The bootstrap-complete log line must include ``immutable_db tip=slot ...``.
-
-    This is the diagnostic signal operators use to detect a DB-short
-    condition (the bootstrap's walked epoch lags the live tip because the
-    Mithril snapshot's ImmutableDB doesn't have the post-snapshot slots
-    yet). The log shape is part of the public-ish operations contract.
+def test_completion_log_includes_immutable_db_tip(caplog: pytest.LogCaptureFixture) -> None:
+    """The completion log names the ImmutableDB tip and a zero skip count:
+    the signals operators use to see that the walked epoch lags the live
+    tip, and that no header was dropped.
     """
-    import logging
-
     caplog.set_level(logging.INFO, logger="vibe.cardano.sync.mithril")
+    db = db_with([(7, 1, b"\x07" * 64), (7, 99_999, b"\x08" * 64)])
+    bootstrap(db)
+    db.close_db()
 
-    hdr = _FakeHdr(slot=1, prev_hash=NEUTRAL, vrf_output=b"\x07" * 64, era=CardanoEra.CONWAY)
-    monkeypatch.setattr(
-        "vibe.cardano.serialization.block.decode_block_header",
-        lambda _cbor: hdr,
-    )
-    fake_db = _FakeImmutableDB([(b"\x00" * 40, b"\x82\x07")], tip_slot=99_999)
-
-    asyncio.run(
-        bootstrap_praos_nonce_from_immutabledb(
-            immutable_db=fake_db,
-            genesis_hash=GENESIS_HASH,
-            epoch_length=EPOCH_LENGTH,
-            security_param=SECURITY_PARAM,
-            active_slot_coeff=ACTIVE_SLOT_COEFF,
-        )
-    )
-
-    completion_lines = [
-        rec.getMessage()
-        for rec in caplog.records
-        if "Nonce bootstrap (ImmutableDB) complete" in rec.getMessage()
+    lines = [
+        r.getMessage() for r in caplog.records if "Nonce bootstrap complete" in r.getMessage()
     ]
-    assert completion_lines, "bootstrap completion log was not emitted"
-    assert any("immutable_db tip=slot 99999" in line for line in completion_lines), (
-        f"completion log missing immutable_db tip; got: {completion_lines!r}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Test 6 — Koios oracle pin for preview epoch 1254
-# ---------------------------------------------------------------------------
-
-
-KOIOS_EPOCH_1254_NONCE = "25f66abf1c1a8a137d399e0fe3d8a9a15c04aad21b568a8aeb60d9042714bc51"
-
-
-@pytest.mark.requires_immutabledb
-@pytest.mark.skipif(
-    not Path("/data/immutable").exists(),
-    reason="requires production ImmutableDB at /data/immutable",
-)
-def test_koios_epoch_1254_oracle() -> None:
-    """Pin the Koios oracle: epoch 1254 epoch_nonce must equal the published
-    value when bootstrapping against the production preview ImmutableDB.
-
-    Expected nonce:
-        25f66abf1c1a8a137d399e0fe3d8a9a15c04aad21b568a8aeb60d9042714bc51
-
-    This is the empirical proof that the era-aware branch is correct:
-    a uniform ``vrf_nonce_value`` collapse produced ``2f59829e...`` for
-    the same input data, which does NOT match Koios. Restoring the
-    TPraos raw-blake2b branch restores the Koios match.
-
-    The test is gated on the operator-facing ImmutableDB fixture; CI
-    machines without ``/data/immutable`` will skip rather than fail.
-    """
-    immutable_dir = Path("/data/immutable")
-    # Preview genesis hash / parameters are taken from the same source the
-    # production bootstrap uses; if those constants live in a config module,
-    # an importer can refactor this block to source them rather than hard-code.
-    # For the oracle pin, we keep this test self-contained.
-    state = mithril_mod.bootstrap_praos_nonce(
-        immutable_dir=immutable_dir,
-        genesis_hash=GENESIS_HASH,
-        epoch_length=EPOCH_LENGTH,
-        security_param=SECURITY_PARAM,
-        active_slot_coeff=ACTIVE_SLOT_COEFF,
-        stop_at_epoch=1254,
-    )
-
-    assert state.epoch_nonce.hex() == KOIOS_EPOCH_1254_NONCE, (
-        f"epoch 1254 epoch_nonce diverged from Koios oracle:\n"
-        f"  got      = {state.epoch_nonce.hex()}\n"
-        f"  expected = {KOIOS_EPOCH_1254_NONCE}\n"
-        f"This usually means the era-aware branch in mithril.py was "
-        f"collapsed to uniform vrf_nonce_value — restore the three-way "
-        f"branch (TPraos era<=5 → raw blake2b; Praos era>=6 → vrf_nonce_value)."
-    )
+    assert lines, "bootstrap completion log was not emitted"
+    assert any("ImmutableDB tip slot 99999" in line for line in lines), lines
+    assert all("skipped_decode=0" in line for line in lines), lines

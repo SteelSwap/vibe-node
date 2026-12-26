@@ -22,7 +22,6 @@ Haskell reference:
 from __future__ import annotations
 
 import asyncio
-import struct
 from dataclasses import dataclass, field
 
 import pytest
@@ -38,13 +37,21 @@ from vibe.cardano.network.block import GENESIS_HASH as GENESIS_POINT
 from vibe.cardano.network.block import BlockHash
 from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 from vibe.cardano.storage.chaindb import ChainDB
-from vibe.cardano.storage.immutable import (
-    ClosedDBError,
-    ImmutableDB,
+from vibe.cardano.storage.immutable_db.api import (
+    BlockComponent,
+    IteratorExhausted,
+    iterator_to_list,
+    stream_all,
 )
 from vibe.cardano.storage.ledger import LedgerDB
 from vibe.cardano.storage.volatile_db.api import VolatileDB
-from vibe.cardano.testing.chain_blocks import ZERO_HASH, SynthBlock, open_volatile_db, synth_block
+from vibe.cardano.testing.chain_blocks import (
+    ZERO_HASH,
+    SynthBlock,
+    open_immutable_db,
+    open_volatile_db,
+    synth_block,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -114,7 +121,7 @@ def _make_chain_db(tmp_path, k=3):
     One block per VolatileDB file, so garbage collection (whole files whose
     blocks all lie below the slot) acts per block.
     """
-    imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=1000)
+    imm = open_immutable_db(tmp_path / "immutable")
     vol = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
     led = LedgerDB(k=k, snapshot_dir=tmp_path / "ledger")
     return ChainDB(immutable_db=imm, volatile_db=vol, ledger_db=led, k=k)
@@ -144,260 +151,81 @@ def chain_db_k5(tmp_path):
 
 
 # ===========================================================================
-# 1. Iterator regression #773 — blocks GC'd while iterating
+# 1-3. ImmutableDB iterators under the ChainDB
+#
+# The ImmutableDB's own iterator cases (blocks removed or truncated while an
+# iterator is open, iterators at the tip, past the tip, from genesis) are
+# tested against the Haskell port in
+# packages/vibe-cardano/tests/storage/immutable_db/test_iterator.py and
+# test_stream_*.py. Here: the ChainDB fills the ImmutableDB, and its
+# iterators see exactly the blocks copied there, whatever the VolatileDB's
+# garbage collection does.
 #
 # Haskell reference:
-#     https://github.com/IntersectMBO/ouroboros-consensus/issues/773
-#     Iterator should handle blocks disappearing (GC) mid-iteration
-#     by returning empty bytes or skipping, not crashing.
-# ===========================================================================
-
-
-class TestIteratorRegressionGCDuringIteration:
-    """Blocks being GC'd while an ImmutableDBIterator is active should not
-    crash the iterator. The iterator pre-loads entry metadata at creation
-    time, so if the underlying chunk data disappears (e.g., truncation),
-    it should return empty bytes rather than raising an unhandled error.
-    """
-
-    @pytest.mark.asyncio
-    async def test_iterator_returns_empty_for_gc_deleted_chunk(self, tmp_path):
-        """After creating an iterator, delete the underlying chunk file.
-        The iterator should return empty bytes, not crash.
-
-        Regression test for #773: iterator should be resilient to
-        concurrent GC that removes data files.
-        """
-        db = ImmutableDB(str(tmp_path), epoch_size=1000)
-        for s in [1, 3, 5]:
-            await db.append_block(s, make_hash(s), f"block_{s}".encode())
-
-        it = db.stream(start_slot=0)
-        assert it.has_next()
-
-        # Read first block normally
-        key1, data1 = it.next()
-        assert data1 == b"block_1"
-
-        # Now delete the chunk file to simulate GC removing data
-        chunk_path = db._chunk_path(0)
-        chunk_path.unlink()
-
-        # Subsequent reads should return empty bytes (not crash)
-        assert it.has_next()
-        key2, data2 = it.next()
-        # _read_block returns None when file is gone, iterator converts to b""
-        assert data2 == b""
-
-    @pytest.mark.asyncio
-    async def test_iterator_survives_truncated_chunk(self, tmp_path):
-        """If the chunk file is truncated mid-iteration, the iterator
-        should return empty bytes for blocks whose data is gone.
-        """
-        db = ImmutableDB(str(tmp_path), epoch_size=1000)
-        await db.append_block(1, make_hash(1), b"A" * 100)
-        await db.append_block(2, make_hash(2), b"B" * 100)
-        await db.append_block(3, make_hash(3), b"C" * 100)
-
-        it = db.stream(start_slot=0)
-
-        # Read first block
-        _, data1 = it.next()
-        assert data1 == b"A" * 100
-
-        # Truncate chunk to only contain first block
-        chunk_path = db._chunk_path(0)
-        with open(chunk_path, "r+b") as f:
-            f.truncate(100)
-
-        # Second block: data at offset 100..200 is gone
-        _, data2 = it.next()
-        assert data2 == b""
-
-        # Third block: also gone
-        _, data3 = it.next()
-        assert data3 == b""
-
-
-# ===========================================================================
-# 2. Iterator regression #1435 — 6 edge cases
-#
-# Haskell reference:
+#     Ouroboros.Consensus.Storage.ImmutableDB.Impl.Iterator (streamImpl)
 #     Ouroboros.Consensus.Storage.ChainDB.Impl.Iterator
-#     Various boundary conditions for streaming iterators.
 # ===========================================================================
 
 
-class TestIteratorRegression1435:
-    """Edge cases for ImmutableDB iterators at various boundaries."""
+def _immutable_slots(chain_db: ChainDB) -> list[int]:
+    return iterator_to_list(stream_all(chain_db.immutable_db, BlockComponent.GET_SLOT))
+
+
+class TestImmutableIteratorsUnderChainDB:
+    """The ImmutableDB iterators over a ChainDB-filled ImmutableDB."""
 
     @pytest.mark.asyncio
-    async def test_1435a_iterator_at_immutable_tip(self, tmp_path):
-        """(a) Iterator starting at the immutable tip should yield that block."""
-        db = ImmutableDB(str(tmp_path), epoch_size=1000)
-        await db.append_block(5, make_hash(5), b"tip_block")
-
-        it = db.stream(start_slot=5)
-        assert it.has_next()
-        key, data = it.next()
-        assert data == b"tip_block"
-        assert not it.has_next()
-
-    @pytest.mark.asyncio
-    async def test_1435b_iterator_spanning_immutable_volatile_boundary(self, tmp_path):
-        """(b) Iterator that starts in immutable and would need to continue
-        into volatile. The ImmutableDB iterator only covers immutable blocks,
-        so it should exhaust at the immutable tip without crashing.
-
-        The ChainDB layer is responsible for chaining volatile iteration.
+    async def test_1435b_iterator_stops_at_immutable_tip(self, tmp_path):
+        """(b) An ImmutableDB iterator covers the immutable blocks only (1-4
+        of 7 with k=3) and is exhausted at the immutable tip; the ChainDB
+        layer chains the volatile ones.
         """
-        db_dir = tmp_path
-        chain_db = _make_chain_db(db_dir, k=3)
+        chain_db = _make_chain_db(tmp_path, k=3)
         chain_db.start_chain_sel_runner()
-
-        # Add 7 blocks: blocks 1-4 get promoted to immutable, 5-7 stay volatile
         add_chain(chain_db, start_slot=1, count=7)
         chain_db.stop_chain_sel_runner()
-
-        # Create an immutable iterator starting at slot 1
-        imm_it = chain_db.immutable_db.stream(start_slot=1)
-
-        # Should yield immutable blocks (slots 1-4)
-        collected_slots = []
-        while imm_it.has_next():
-            key, data = imm_it.next()
-            slot = struct.unpack(">Q", key[:8])[0]
-            collected_slots.append(slot)
-
-        # Should have exactly the immutable blocks
-        assert len(collected_slots) == 4
-        assert collected_slots == [1, 2, 3, 4]
-
-    @pytest.mark.asyncio
-    async def test_1435c_iterator_after_rollback(self, tmp_path):
-        """(c) Iterator created, then delete_after truncates the DB.
-        The iterator's pre-loaded entries reference blocks that no longer
-        exist on disk. Should return empty bytes, not crash.
-        """
-        db = ImmutableDB(str(tmp_path), epoch_size=1000)
-        for s in [1, 3, 5, 7]:
-            await db.append_block(s, make_hash(s), f"blk{s}".encode())
-
-        it = db.stream(start_slot=0)
-
-        # Read first two blocks normally
-        _, d1 = it.next()
-        assert d1 == b"blk1"
-        _, d2 = it.next()
-        assert d2 == b"blk3"
-
-        # Now "rollback" — truncate after slot 3
-        await db.delete_after(3)
-
-        # Iterator still has pre-loaded entries for slots 5 and 7
-        # but the chunk file has been truncated — data is gone
-        assert it.has_next()
-        _, d3 = it.next()
-        # After truncation, the data for slot 5 is no longer readable
-        assert d3 == b"" or d3 == b"blk5"  # depends on truncation timing
+        assert _immutable_slots(chain_db) == [1, 2, 3, 4]
 
     @pytest.mark.asyncio
     async def test_1435d_iterator_after_gc_volatile(self, tmp_path):
-        """(d) After GC removes volatile blocks, ChainDB.get_block returns
-        None for those blocks. Iterator over immutable is unaffected.
+        """(d) Garbage-collecting the VolatileDB leaves the ImmutableDB's
+        blocks streamable, with their bytes.
         """
         chain_db = _make_chain_db(tmp_path, k=3)
         chain_db.start_chain_sel_runner()
         blocks = add_chain(chain_db, start_slot=1, count=7)
         chain_db.stop_chain_sel_runner()
 
-        # Immutable has blocks 1-4, volatile has 4-7
         # GC volatile below slot 10 (removes every file but the current one)
         chain_db.volatile_db.garbage_collect(10)
 
-        # Immutable iterator should still work fine
-        it = chain_db.immutable_db.stream(start_slot=1)
-        count = 0
-        while it.has_next():
-            key, data = it.next()
-            assert len(data) > 0
-            count += 1
-        assert count == 4
-
-    @pytest.mark.asyncio
-    async def test_1435e_empty_iterator_range(self, tmp_path):
-        """(e) Iterator with start_slot beyond the tip yields nothing."""
-        db = ImmutableDB(str(tmp_path), epoch_size=1000)
-        await db.append_block(5, make_hash(5), b"only_block")
-
-        it = db.stream(start_slot=100)
-        assert not it.has_next()
-
-    @pytest.mark.asyncio
-    async def test_1435f_iterator_to_genesis(self, tmp_path):
-        """(f) Iterator starting at slot 0 (genesis) should yield all blocks."""
-        db = ImmutableDB(str(tmp_path), epoch_size=1000)
-        for s in [0, 1, 2, 3]:
-            await db.append_block(s, make_hash(s), f"genesis_{s}".encode())
-
-        it = db.stream(start_slot=0)
-        collected = []
-        while it.has_next():
-            key, data = it.next()
-            slot = struct.unpack(">Q", key[:8])[0]
-            collected.append(slot)
-
-        assert collected == [0, 1, 2, 3]
-
-
-# ===========================================================================
-# 3. Iterator close during concurrent GC
-# ===========================================================================
-
-
-class TestIteratorCloseDuringGC:
-    """Close an iterator while GC is running concurrently.
-
-    Haskell reference:
-        Ouroboros.Consensus.Storage.ChainDB.Impl.Iterator
-        Iterators hold a reference that prevents GC from removing
-        blocks they reference. In our simplified model, closing the
-        iterator releases the pre-loaded entry list.
-    """
+        raws = iterator_to_list(stream_all(chain_db.immutable_db, BlockComponent.GET_RAW_BLOCK))
+        assert raws == [cbor for _, _, _, _, cbor in blocks[:4]]
 
     @pytest.mark.asyncio
     async def test_close_iterator_during_concurrent_gc(self, tmp_path):
-        """Closing an iterator while a GC task is running should not crash."""
+        """Closing an iterator while a VolatileDB GC runs does not crash; a
+        closed iterator is exhausted (``iteratorClose``, Impl/Iterator.hs).
+        """
         chain_db = _make_chain_db(tmp_path, k=5)
         chain_db.start_chain_sel_runner()
         add_chain(chain_db, start_slot=1, count=10)
         chain_db.stop_chain_sel_runner()
 
-        # Create an immutable iterator
-        it = chain_db.immutable_db.stream(start_slot=1)
-
-        # Read one block
-        assert it.has_next()
-        it.next()
-
-        gc_done = asyncio.Event()
+        it = stream_all(chain_db.immutable_db, BlockComponent.GET_SLOT)
+        assert not isinstance(it.next(), IteratorExhausted)
 
         async def gc_task():
-            """Run GC to remove old volatile blocks."""
             chain_db.volatile_db.garbage_collect(5)
-            gc_done.set()
 
         async def close_task():
-            """Close iterator after a brief yield."""
             await asyncio.sleep(0)
             it.close()
 
-        # Run both concurrently — neither should crash
         await asyncio.gather(gc_task(), close_task())
 
-        assert not it.has_next()
-        with pytest.raises(ClosedDBError):
-            it.next()
+        assert it.has_next() is None
+        assert isinstance(it.next(), IteratorExhausted)
 
 
 # ===========================================================================
@@ -996,7 +824,9 @@ class TestModelCorrectness:
                 # Block lookup should agree
                 for j in range(1, i + 1):
                     jh = make_hash(j)
-                    real_block = await chain_db.get_block(jh)
+                    # By point (slot j), as Haskell's getBlockComponent: the
+                    # ImmutableDB has no hash index.
+                    real_block = await chain_db.get_block(jh, j)
                     model_block = model.get_block(jh)
                     # Model keeps all blocks; ChainDB may have GC'd old volatile
                     # blocks but promoted them to immutable. The block should

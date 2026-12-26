@@ -23,12 +23,12 @@ from vibe.cardano.storage.chaindb import (
     TracePoint,
     render_add_block_event,
 )
-from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import LedgerDB
 from vibe.cardano.testing.chain_blocks import (
     ZERO_HASH,
     SynthBlock,
     add_inline,
+    open_immutable_db,
     open_volatile_db,
     synth_block,
 )
@@ -41,7 +41,7 @@ LOW_VRF = b"\x00" * 64
 
 def _chain_db(tmp_path: Path, events: list, k: int = 10) -> ChainDB:
     return ChainDB(
-        ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=1000),
+        open_immutable_db(),
         open_volatile_db(),
         LedgerDB(k=k),
         k=k,
@@ -153,7 +153,7 @@ def test_no_tracer_and_failing_tracer_do_not_change_selection(tmp_path: Path) ->
     tips = []
     for tracer in (None, boom):
         db = ChainDB(
-            ImmutableDB(base_dir=tmp_path / f"imm-{tracer is None}", epoch_size=1000),
+            open_immutable_db(),
             open_volatile_db(),
             LedgerDB(k=10),
             k=10,

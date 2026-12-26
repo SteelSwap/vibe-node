@@ -13,9 +13,10 @@ rules of ``parseBlockFile``/``withStreamIncrementalOffsets``
   (ReadFailed _))``;
 * a byte that makes a block undecodable truncates at that block and drops
   everything after it;
-* a byte flipped inside a byte string still decodes: ``NoValidation`` keeps
-  the block (under its new hash), ``ValidateAll`` truncates at it with
-  ``BlockCorruptedErr``;
+* a byte flipped inside the KES signature still decodes: ``NoValidation``
+  keeps the block (under its new hash), ``ValidateAll`` with the Cardano
+  integrity check (:func:`~vibe.cardano.storage.volatile_db.cardano_codec.cardano_check_integrity`)
+  truncates at it with ``BlockCorruptedErr``;
 * a block already seen earlier truncates at the duplicate with
   ``DuplicatedBlock``, within one file or across files;
 * trailing bytes that do not decode as a block are truncated.
@@ -33,6 +34,7 @@ from pathlib import Path
 import pytest
 
 from vibe.cardano.storage.fs.api import mk_fs_path
+from vibe.cardano.storage.volatile_db.cardano_codec import cardano_check_integrity
 from vibe.cardano.storage.volatile_db.types import (
     BlockCorruptedErr,
     BlockReadErr,
@@ -53,6 +55,8 @@ EXPECTED, _ = independent_blocks(DATA)
 BOUNDARIES = [0] + [b.offset + b.size for b in EXPECTED]
 ORIGINAL_HASHES = frozenset(b.hash for b in EXPECTED)
 PATH = mk_fs_path([EXPECTED_NAME])
+PREVIEW_SLOTS_PER_KES_PERIOD = 129600
+"""Preview's ``slotsPerKESPeriod`` (shelley-genesis.json)."""
 
 SLICES = 8
 
@@ -182,13 +186,14 @@ def test_flipped_signature_byte(tmp_path: Path, i: int) -> None:
     assert _hashes(db) == (ORIGINAL_HASHES - {b.hash}) | {new_hash}
     db.close_db()
 
-    # ValidateAll: an integrity check that rejects the changed block stops
-    # the parse there (BlockCorruptedErr, Parser.hs:102-107).
+    # ValidateAll: the Cardano integrity check (verifyBlockIntegrity, whose
+    # KES signature check fails on the changed byte) stops the parse there
+    # (BlockCorruptedErr, Parser.hs:102-107).
     db, events, after = _open(
         tmp_path / "va",
         data,
         BlockValidationPolicy.VALIDATE_ALL,
-        check=lambda blk: blk.header.hash in ORIGINAL_HASHES,
+        check=cardano_check_integrity(PREVIEW_SLOTS_PER_KES_PERIOD),
     )
     assert events == [Truncate(BlockCorruptedErr(new_hash), PATH, b.offset)]
     assert after == DATA[: b.offset]

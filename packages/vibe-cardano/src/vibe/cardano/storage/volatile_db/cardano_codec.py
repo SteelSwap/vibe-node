@@ -36,30 +36,40 @@ __all__ = [
 
 
 def cardano_check_integrity(slots_per_kes_period: int) -> Callable[[CardanoDiskBlock], bool]:
-    """The Cardano ``volCheckIntegrity``: ``nodeCheckIntegrity``, which for a
-    Shelley-based block is ``verifyBlockIntegrity`` (the header's KES
-    signature and the body hash).
+    """The Cardano ``nodeCheckIntegrity``: the ``checkIntegrity`` predicate
+    both stores get, ``immCheckIntegrity`` and ``volCheckIntegrity``
+    (``completeChainDbArgs``,
+    vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Args.hs:201,211,219;
+    ``openChainDB`` passes ``nodeCheckIntegrity (configStorage cfg)``,
+    vendor/ouroboros-consensus/ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node.hs:869-879).
 
-    Fails closed until consensus M7.3.8 implements
-    :func:`vibe.cardano.consensus.shelley.integrity.verify_block_integrity`:
-    the predicate raises ``NotImplementedError`` instead of passing a block
-    it cannot check, so opening with ``ValidateAll`` or reading
-    ``GET_VERIFIED_BLOCK`` stops with that error.
-
-    Haskell: ``nodeCheckIntegrity`` of the HFC block, which dispatches to
-    the era
-    (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Node/InitStorage.hs:32-41);
-    for a Shelley-based era ``verifyBlockIntegrity
+    A thin wrapper over
+    :func:`vibe.cardano.consensus.hardfork.combinator.init_storage.node_check_integrity`,
+    the HFC instance that dispatches on the block's era
+    (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Node/InitStorage.hs:31-41);
+    for a Shelley-based era it is ``verifyBlockIntegrity
     (shelleyStorageConfigSlotsPerKESPeriod cfg)``
     (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Node/Common.hs:113-114,
-    .../Shelley/Ledger/Integrity.hs:14-22).
+    .../Shelley/Ledger/Integrity.hs:15-22), the header's KES signature and
+    the body hash. That function says where it raises (a Byron block, a
+    Dijkstra block, a body Haskell cannot build) and why a block the era
+    decoder rejects answers ``False``. ``parseBlockFile`` runs it on every
+    block under ``ValidateAll`` (Parser.hs:98-107), ``GET_VERIFIED_BLOCK`` on
+    the block it reads (Impl.hs:308-314), and the ImmutableDB's
+    ``checkEntries`` on a block without a matching CRC (Parser.hs:145-157).
+
+    Raises:
+        ZeroDivisionError: ``slots_per_kes_period`` is 0 (Haskell's ``div``).
     """
+    from vibe.cardano.consensus.hardfork.combinator.init_storage import (
+        CardanoStorageConfig,
+        node_check_integrity,
+    )
+
+    cfg = CardanoStorageConfig(slots_per_kes_period)
 
     def check(blk: CardanoDiskBlock) -> bool:
-        raise NotImplementedError(
-            "ValidateAll needs verify_block_integrity (consensus M7.3.8, "
-            f"slots_per_kes_period={slots_per_kes_period}) for block {blk.header.hash.hex()}"
-        )
+        return node_check_integrity(cfg, blk)
 
     return check
 

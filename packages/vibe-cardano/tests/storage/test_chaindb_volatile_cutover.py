@@ -36,13 +36,18 @@ from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.serialization.block import decode_block_header_from_array
 from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 from vibe.cardano.storage.chaindb import ChainDB, header_vrf_output
-from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.immutable_db.api import BlockComponent, tuple_component
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.testing.chain_blocks import ZERO_HASH, add, open_volatile_db, synth_block
+from vibe.cardano.testing.chain_blocks import (
+    ZERO_HASH,
+    add,
+    open_immutable_db,
+    open_volatile_db,
+    synth_block,
+)
 
 from .immutable_db.haskell_db import CHUNKS, entries_of, fixture_bytes
-from .test_chaindb_sigkill import EPOCH_LENGTH, fixture_chain, nonce_state
+from .test_chaindb_sigkill import fixture_chain, nonce_state
 from .volatile_db.fixture import fixture_bytes as volatile_fixture_bytes
 from .volatile_db.fixture import independent_blocks
 
@@ -78,7 +83,7 @@ def stored_vrf_output(raw: bytes) -> bytes:
 
 
 def _chain_db(vol, tmp_path: Path, k: int = 2160) -> ChainDB:
-    imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=432_000)
+    imm = open_immutable_db(tmp_path / "immutable")
     return ChainDB(imm, vol, LedgerDB(k=k), k=k)
 
 
@@ -243,10 +248,13 @@ class TestBootNonceCache:
         return decode_cardano_disk_block(raw).get_header()
 
     async def _open(self, base: Path, imm_blocks: list[bytes], vol_blocks: list[bytes]):
-        imm = ImmutableDB(base_dir=base / "immutable", epoch_size=EPOCH_LENGTH)
+        # Preview's chunk size (10k), starting at the first block's chunk.
+        first_slot = self._header(imm_blocks[0]).slot
+        imm = open_immutable_db(
+            base / "immutable", chunk_size=4320, first_chunk=first_slot // 4320
+        )
         for raw in imm_blocks:
-            hdr = self._header(raw)
-            await imm.append_block(hdr.slot, hdr.hash, raw)
+            imm.append_block(decode_cardano_disk_block(raw))
         vol = _open_volatile_db(base / "volatile", SLOTS_PER_KES_PERIOD)
         for raw in vol_blocks:
             vol.put_block(decode_cardano_disk_block(raw))
@@ -350,3 +358,57 @@ class TestBootNonceCache:
         assert cache.read_bytes() == before
         assert any(r.levelno == logging.ERROR for r in caplog.records)
         db.close()
+
+
+class TestCopyToImmutableFailure:
+    """An ``UnexpectedFailure`` from ``append_block`` closes the ImmutableDB
+    (``withOpenState``, ImmutableDB/Impl/State.hs:228-280), and
+    ``copyToImmutableDB`` (ChainDB/Impl/Background.hs:171-205) lets it end the
+    ChainDB: both copy paths re-raise it instead of logging and going on with
+    a closed ImmutableDB.
+    """
+
+    async def _db_with_failing_append(self, tmp_path: Path) -> tuple[ChainDB, list]:
+        from vibe.cardano.storage.immutable_db.api import FileSystemError
+        from vibe.cardano.testing.chain_blocks import synth_chain
+
+        db = _chain_db(open_volatile_db(), tmp_path, k=10)
+        blocks = synth_chain(4)
+        db.start_chain_sel_runner()
+        for b in blocks:
+            assert add(db, b).adopted is True
+
+        def failing_append(_blk):
+            raise FileSystemError(OSError("disk gone"))
+
+        db.immutable_db.append_block = failing_append
+        return db, blocks
+
+    async def test_advance_immutable_reraises(self, tmp_path: Path) -> None:
+        from vibe.cardano.storage.immutable_db.api import UnexpectedFailure
+
+        db, blocks = await self._db_with_failing_append(tmp_path)
+        try:
+            with pytest.raises(UnexpectedFailure):
+                await db.advance_immutable(blocks[1].slot)
+        finally:
+            db.stop_chain_sel_runner()
+
+    async def test_maybe_advance_immutable_reraises(self, tmp_path: Path) -> None:
+        from vibe.cardano.storage.immutable_db.api import UnexpectedFailure
+
+        db, _blocks = await self._db_with_failing_append(tmp_path)
+        try:
+            # The state of a k=1 ChainDB whose copy has not run yet: the
+            # fragment holds the newest k blocks (the fast path's trim in
+            # add_block), so the older ones are below it and due for the
+            # ImmutableDB. Lowering k alone leaves all 4 in the fragment and
+            # nothing to copy.
+            db._k = 1
+            db._chain_fragment = db._chain_fragment[-1:]
+            db._fragment_index = {e.block_hash: i for i, e in enumerate(db._chain_fragment)}
+            assert [b.block_no for b in db._selected_chain_below_fragment(0)] == [1, 2, 3]
+            with pytest.raises(UnexpectedFailure):
+                await db._maybe_advance_immutable()
+        finally:
+            db.stop_chain_sel_runner()

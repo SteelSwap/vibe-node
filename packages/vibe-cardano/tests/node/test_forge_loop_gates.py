@@ -29,6 +29,7 @@ import pytest
 
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import read_cardano_protocol_params
 from vibe.cardano.consensus.slot_arithmetic import SlotConfig, wall_clock_to_slot
+from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.config import NodeConfig
 from vibe.cardano.node.forge_loop import forge_loop
@@ -167,7 +168,7 @@ def _forged_with_lag(
     chain_db = SimpleNamespace(
         tip_tvar=_TrailingTip(sc, lag, now),
         fragment_tvar=_TrailingFragment(sc, lag, now),
-        immutable_db=SimpleNamespace(get_tip_hash=lambda: None, get_tip_slot=lambda: None),
+        immutable_db=SimpleNamespace(get_tip=lambda: ORIGIN),
         praos_nonce_tvar=SimpleNamespace(value=b"\x00" * 32),
         praos_state_tvar=None,
         _lock=_Lock(),

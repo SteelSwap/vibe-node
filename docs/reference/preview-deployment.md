@@ -22,9 +22,11 @@ flowchart LR
         end
         subgraph ps["compose project: preview-sync"]
             VN["vibe-node (sync-only)<br/>host :30010 → :3001"]
-            V1[("preview-sync_vibe-preview-data")]
-            V2[("preview-sync_mithril-snapshot")]
+            V1[("preview-sync_vibe-preview-db<br/>Haskell-layout database, read-write")]
             V3[("preview-sync_preview-genesis")]
+            V2[("preview-sync_mithril-snapshot")]
+            V4[("preview-sync_vibe-preview-data<br/>pre-M7.2.7, kept")]
+            MG["db-migrate (once)<br/>run.sh migrate-db"]
         end
     end
 
@@ -33,8 +35,10 @@ flowchart LR
     VN -->|"topology localRoot host.docker.internal:3002<br/>(only peer)"| HR
     HR -->|"localRoot host.docker.internal:30010<br/>(trustable)"| VN
     VN --- V1
-    VN --- V2
     VN --- V3
+    V2 -.->|"read-only: reflink or cp -a"| MG
+    V4 -.->|"read-only: CARRY files"| MG
+    MG -.->|writes once| V1
     MS["memsampler (host)<br/>run.sh memsample"] -.->|/proc, cgroup| VN
     MS -.->|/proc, cgroup| HR
 ```
@@ -44,14 +48,15 @@ vibe-node makes one outbound connection, to the relay, and the relay connects ba
 ## Ground rules
 
 - **No key material.** The override replaces the base `run` command with one that has no `--shelley-*` key flags and drops the `./keys` mount. Startup must log `producer=False`; `./run.sh forge-check` checks this.
-- **Never `down -v`.** The three `preview-sync_*` volumes (about 45 GB) are expensive to rebuild. `run.sh down` deliberately omits `-v`.
+- **Never `down -v`.** The `preview-sync_*` volumes (tens of GB) are expensive to rebuild. `run.sh down` deliberately omits `-v`. The pre-M7.2.7 `preview-sync_vibe-preview-data` volume is kept too: nothing deletes it.
 - **Preview only.** This deployment is for preview; there is no vibe-node mainnet deployment.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `infra/preview-deploy/run.sh` | `config\|build\|up\|logs\|ps\|down\|forge-check\|migrate-db-marker\|memsample` wrapper for the `preview-sync` project; `up` runs `migrate-db-marker` first (see below), `memsample` runs the memory sampler on the host (see below). `VIBE_REPO` selects the checkout providing `infra/preview-sync/`; it defaults to the checkout containing the script. |
+| `infra/preview-deploy/run.sh` | `config\|build\|migrate-db\|up\|logs\|ps\|down\|forge-check\|memsample` wrapper for the `preview-sync` project; `migrate-db` makes the database once (see [Database](#database)), `up` refuses to start without it, `memsample` runs the memory sampler on the host (see below). `VIBE_REPO` selects the checkout providing `infra/preview-sync/`; it defaults to the checkout containing the script. |
+| `infra/preview-sync/scripts/migrate-mithril-db.sh` | The one-time migration to the Haskell database layout (M7.2.7), run by `run.sh migrate-db` in the base file's `db-migrate` service (profile `migrate`). See [Database](#database). |
 | `infra/preview-deploy/docker-compose.sync-only.override.yml` | Sync-only override: drops the key flags from the `run` command, removes the key mount, replaces `--topology` with the `sync-only-topology` config it defines (one trustable local root, the local relay at `host.docker.internal:3002`, which vibe-node dials without aeson's trailing dot so the `extra_hosts` entry resolves it), adds `host.docker.internal`, sets `VIBE_STRICT_SYNC=false`, mounts the recursion-limit shim, sets the vibe-node memory cap (16g). |
 | `infra/preview-deploy/shim/sitecustomize.py` | **Workaround**, mounted at `/opt/vibe-shim` and put on `PYTHONPATH`: raises Python's recursion limit to 100,000 so deeply nested blocks decode (see Known issues). Logs `vibe deployment shim: recursion limit 100000` at startup. |
 | `infra/preview-deploy/haskell-preview/docker-compose.yml` | The Haskell relay (`preview-haskell` project, `mem_limit` 12g, `restart: unless-stopped`). The DB directory is `${PREVIEW_DATA_DIR:-$HOME/cardano-data/preview}/db`. |
@@ -67,24 +72,36 @@ cd infra/preview-deploy/haskell-preview
 ./mithril-bootstrap.sh
 docker compose -p preview-haskell up -d
 
-# 2. vibe-node data volumes: copy from an existing deployment (run on the source host)
-infra/preview-deploy/xfer.sh preview-sync_vibe-preview-data <ssh-host>
+# 2. vibe-node data volumes: copy from an existing deployment (run on the source host).
+#    vibe-preview-data is only needed for the oracle files migrate-db carries over.
 infra/preview-deploy/xfer.sh preview-sync_mithril-snapshot <ssh-host>
 infra/preview-deploy/xfer.sh preview-sync_preview-genesis <ssh-host>
+infra/preview-deploy/xfer.sh preview-sync_vibe-preview-data <ssh-host>
 
 # 3. vibe-node, sync-only
 infra/preview-deploy/run.sh build
-infra/preview-deploy/run.sh up            # writes /data/protocolMagicId first if it is missing
+infra/preview-deploy/run.sh migrate-db    # once: the Haskell-layout database (see Database)
+infra/preview-deploy/run.sh up            # refuses to start until migrate-db has run
 infra/preview-deploy/run.sh forge-check   # expect producer=False
 ```
 
-### VolatileDB layout
+### Database
 
-The node keeps its recent blocks in Haskell's layout, `/data/volatile/blocks-N.dat`. A volume from an older vibe-node also holds one `/data/volatile/<hash>.block` file per block (and maybe `/data/volatile.quarantine-*` directories from the old reload workaround). The node does not read the `.block` files: it logs `VolatileDB: ignoring N files without a file id`, starts at the ImmutableDB tip and fetches the newer blocks again. Before the first start on such a volume, delete `/data/praos_state.cache.json`: it holds the nonces at the old tip, and keeping it would evolve them a second time over the re-fetched blocks. The `.block` files and the quarantine directories can be deleted once the node has caught up. See [Storage](../how-it-works/storage.md#upgrading-a-database-from-an-older-vibe-node).
+Since M7.2.7 `--database-path /data` is the `vibe-preview-db` volume, a database in the Haskell node's layout (`immutable/`, `volatile/`, `ledger/`, `protocolMagicId`; see [Storage](../how-it-works/storage.md)), mounted read-write and opened in place. The node no longer copies the Mithril download into a store of its own, and `VIBE_MITHRIL_SNAPSHOT_PATH` is gone: a database whose `ledger/` directory holds a ledger snapshot (`ledger/<slot>`) is a Mithril-restored one, and the node seeds the nonce, stake and delegation from it at boot.
+
+`run.sh migrate-db` makes that database once, at the rebuild, with the node stopped. It runs `infra/preview-sync/scripts/migrate-mithril-db.sh` in the `db-migrate` service, which mounts the `mithril-snapshot` volume (the Mithril download, at `/mithril/db`) and the old `vibe-preview-data` volume read-only and the empty `vibe-preview-db` volume read-write. The service runs a plain Debian image (`VIBE_MIGRATE_IMAGE`, default `debian:trixie-slim`), not a second build of the node image: the script needs only `sh`, GNU coreutils and `awk`. The script:
+
+1. refuses a non-empty target, unless it already holds a database (`protocolMagicId` and `immutable/`: it then does nothing and exits 0) or the partial copy of an interrupted run (its `.migrating` sentinel: the copy is redone);
+2. checks the free space against the download's size (`SKIP_SPACE_CHECK=1` skips it on a copy-on-write file system);
+3. copies the download with `cp -a --reflink=auto`: a reflink clone where the file system supports it, a full copy otherwise; it never downloads anything;
+4. carries nothing from the old volume by default: the node reads no nonce or stake oracle file any more (RUN-14, M7.8.18a), and the old layout's block store, `praos_state*.json` files and Arrow ledger snapshots belong to the old chain position. `CARRY="<file> ..."` copies named files over, if present there and absent in the copy;
+5. writes `protocolMagicId` (`2`) if the download has none.
+
+It never deletes or changes the old volume. The node starts at the Mithril download's ImmutableDB tip and syncs the blocks after it again from the relay. To start from a newer database instead, set `SRC` to a stopped Haskell node's database directory mounted into the service.
 
 ### Database marker
 
-vibe-node checks its database directory as the Haskell node does: a directory without a `protocolMagicId` file must be empty, or the node stops with `Missing "/data/protocolMagicId" but the folder was not empty` (`NoDbMarkerAndNotEmpty`, see [the run shell](../node-reference/cardano/node/index.md#database-root-files)). With `restart: unless-stopped` that would be a restart loop. The `vibe-preview-data` volume was created before the check and holds a database without the file, so `run.sh up` first runs `run.sh migrate-db-marker`: a one-off container on the same volume writes `2`, the preview magic, to `/data/protocolMagicId` only if the file is absent. An existing marker is never changed, so a volume from another network is still refused.
+vibe-node checks its database directory as the Haskell node does: a directory without a `protocolMagicId` file must be empty, or the node stops with `Missing "/data/protocolMagicId" but the folder was not empty` (`NoDbMarkerAndNotEmpty`, see [the run shell](../node-reference/cardano/node/index.md#database-root-files)). `migrate-db` writes the marker; `run.sh up` refuses to start without it, so `restart: unless-stopped` cannot turn a missing migration into a restart loop.
 
 ## Watching it
 

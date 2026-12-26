@@ -387,21 +387,3 @@ def test_chain_sync_header_wrapper_uses_the_n2n_index(path: Path) -> None:
     n2n_index = _int(_items(_term((N2N / f"Header_{path.name.split('_', 1)[1]}").read_bytes()))[0])
     assert wrapped[0] == n2n_index
     _expect_era(wrapped[0], name)
-
-
-@pytest.mark.parametrize("name", ["Block_Byron_EBB", "Block_Byron_regular"])
-def test_mithril_tip_reader_tells_ebb_from_main_block(name: str) -> None:
-    """Tag 0 is an EBB (``[magic, prev, proof, [epoch, difficulty], extra]``), tag 1 a main block."""
-    from vibe.cardano.sync.mithril import _extract_slot_and_hash
-
-    path = DISK / name
-    if not path.is_file():
-        pytest.skip("goldens not checked out")
-    slot, block_hash = _extract_slot_and_hash(path.read_bytes())
-    assert len(block_hash) == 32
-    # Haskell forges the goldens' EBB with ``forgeEBB cfg (SlotNo 0)`` and the
-    # regular block at ``SlotNo 1`` (``exampleEBB``/``exampleBlock``,
-    # vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/unstable-byron-testlib/
-    # Test/Consensus/Byron/Examples.hs:132-150). An EBB has no slot of its own:
-    # its slot is the first slot of its epoch (``boundaryBlockSlot``), epoch 0 here.
-    assert slot == (0 if name.endswith("EBB") else 1)

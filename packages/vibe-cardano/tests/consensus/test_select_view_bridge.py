@@ -24,10 +24,9 @@ from vibe.cardano.consensus.shelley.select_view_bridge import (
 from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 from vibe.cardano.storage.chaindb import ChainDB, header_chain_order_view
-from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.immutable_db.api import BlockComponent, tuple_component
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.testing.chain_blocks import ZERO_HASH, open_volatile_db
+from vibe.cardano.testing.chain_blocks import ZERO_HASH, open_immutable_db, open_volatile_db
 
 H32 = b"\xab" * 32
 SIG = b"\xcd" * 64
@@ -130,7 +129,7 @@ def test_same_issuer_same_slot_higher_issue_no_wins_over_vrf() -> None:
 
 @pytest.fixture
 def chain_db(tmp_path):
-    db = ChainDB(ImmutableDB(base_dir=tmp_path / "imm"), open_volatile_db(), LedgerDB(k=10), k=10)
+    db = ChainDB(open_immutable_db(tmp_path / "imm"), open_volatile_db(), LedgerDB(k=10), k=10)
     db.start_chain_sel_runner()
     yield db
     db.stop_chain_sel_runner()

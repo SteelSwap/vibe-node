@@ -46,6 +46,7 @@ from vibe.cardano.consensus.slot_arithmetic import SlotConfig, wall_clock_to_slo
 from vibe.cardano.crypto.dsign import SignKeyDSIGN, ed25519_derive_vk, ed25519_sign, gen_key_dsign
 from vibe.cardano.crypto.kes import CARDANO_KES_DEPTH, kes_derive_vk, kes_keygen, kes_verify
 from vibe.cardano.forge import block as block_mod
+from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.config import NodeConfig, PoolKeys
 from vibe.cardano.node.forge_loop import forge_loop
@@ -225,7 +226,7 @@ def _run(
     class _ChainDB:
         praos_nonce_tvar = SimpleNamespace(value=b"\x00" * 32)
         praos_state_tvar = None if praos_state is None else SimpleNamespace(value=praos_state)
-        immutable_db = SimpleNamespace(get_tip_hash=lambda: None, get_tip_slot=lambda: None)
+        immutable_db = SimpleNamespace(get_tip=lambda: ORIGIN)
         ledger_db = None
         add_block_inline = staticmethod(_add_block_inline)
 

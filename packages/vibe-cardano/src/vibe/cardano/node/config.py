@@ -114,7 +114,9 @@ class NodeConfig:
         pool_keys: Pool operator keys. None means relay-only mode.
         peers: The outbound peers: the topology's local and public roots and
             bootstrap peers (``vibe.cardano.node.__main__.topology_peers``).
-        db_path: Path to the node's data directory (chaindb, ledger, etc.).
+        db_path: The database directory (``--database-path``), laid out as a
+            Haskell node's: ``immutable/``, ``volatile/``, ``ledger/``. A
+            ``mithril-client cardano-db download`` directory is used in place.
         shelley_genesis_hash: blake2b-256 of the Shelley genesis file bytes,
             checked against ``ShelleyGenesisHash``; the initial Praos nonce
             (``genesisHashToPraosNonce``, Protocol/Shelley.hs:99-100).
@@ -159,7 +161,6 @@ class NodeConfig:
     protocol_params: dict[str, Any] | None = None
     slots_per_kes_period: int = 129600
     max_kes_evolutions: int = 62
-    mithril_snapshot_path: Path | None = None
     cardano_protocol_params: Any = None
     protocol_info: Any = None
     peer_sharing: bool = True
