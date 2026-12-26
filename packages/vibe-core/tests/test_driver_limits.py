@@ -788,3 +788,178 @@ async def test_prop_channel_ping_pong_with_limits(delay: float, limit: float) ->
     finally:
         s_task.cancel()
         await cli.aclose()
+
+
+# ---------------------------------------------------------------------------
+# Decoder framing (m7.7.5b): the message ends where the decoder stops.
+#
+# ``runDecoderWithLimit`` (L:281-331) runs the codec's decoder; ``DecodeDone x
+# trailing`` hands the unread bytes on as the next message's start (L:325-328).
+# A codec whose decoder ignores declared lengths (peer sharing,
+# ouroboros-network protocols/lib/Ouroboros/Network/Protocol/PeerSharing/Codec.hs:62-70)
+# needs that framing; ``ChannelReader(decoder_framing=True)`` gives it. The
+# check below is that ``decodeMsg SingIdle`` in head-by-head form.
+# ---------------------------------------------------------------------------
+
+
+def _idle_decoder(_token: object):
+    from vibe.core.protocols.cbor_prefix import decode_list_len, decode_word, decode_word8, fail
+
+    def check():
+        decode_list_len((yield))
+        key = decode_word((yield))
+        if key == 0:
+            decode_word8((yield))
+        elif key != 2:
+            fail(f"unexpected key {key}")
+
+    return check()
+
+
+def _indef_words(_token: object):
+    from vibe.core.protocols.cbor_prefix import (
+        decode_list_len_indef,
+        decode_sequence_len_indef,
+        decode_word,
+    )
+
+    def word(head):
+        decode_word(head)
+        return
+        yield  # pragma: no cover
+
+    def check():
+        decode_list_len_indef((yield))
+        yield from decode_sequence_len_indef((yield), word)
+
+    return check()
+
+
+def _decoding_reader(feed: Feed, check=_idle_decoder, **kw):
+    from vibe.core.protocols.runner import ChannelReader
+
+    return ChannelReader(feed, prefix_check=check, decoder_framing=True, **kw)
+
+
+async def test_decoder_framing_ends_where_the_decoder_stops() -> None:
+    """``81 00 05`` is three tokens; ``83 00 05 81 02`` leaves ``81 02`` trailing."""
+    r = _decoding_reader(Feed(bytes.fromhex("810005"), bytes.fromhex("8300058102")))
+    assert await r.read(St.StIdle) == bytes.fromhex("810005")
+    assert await r.read(St.StIdle) == bytes.fromhex("830005")
+    assert r.trailing == bytes.fromhex("8102")
+    assert await r.read(St.StIdle) == bytes.fromhex("8102")
+
+
+async def test_decoder_framing_done_at_the_limit_with_trailing_passes() -> None:
+    """``DecodeDone``: ``sz - size trailing`` = 3 is not over a limit of 3 (L:325-328)."""
+    feed = Feed(bytes.fromhex("8100058102"))
+    r = _decoding_reader(feed, size_limits=size_limits(3))
+    assert await r.read(St.StIdle) == bytes.fromhex("810005")
+    assert r.trailing == bytes.fromhex("8102")
+
+
+async def test_decoder_framing_done_one_byte_over_fails() -> None:
+    feed = Feed(bytes.fromhex("8100058102"))
+    r = _decoding_reader(feed, size_limits=size_limits(2))
+    with pytest.raises(ExceededSizeLimit) as info:
+        await r.read(St.StIdle)
+    assert info.value.state is St.StIdle
+
+
+async def test_decoder_framing_partial_over_the_limit_fails_without_another_recv() -> None:
+    """``DecodePartial`` with ``sz > limit`` is ``Left Nothing`` (L:316-317)."""
+    feed = Feed(bytes.fromhex("9f") + bytes(10))  # 11 bytes, no break yet
+    r = _decoding_reader(feed, check=_indef_words, size_limits=size_limits(10))
+    with pytest.raises(ExceededSizeLimit):
+        await asyncio.wait_for(r.read(St.StBusy), 1)
+    assert feed.recvs == 1
+
+
+async def test_decoder_framing_partial_at_the_limit_reads_on() -> None:
+    """``sz > limit`` is strict (L:317): partial at exactly the limit reads on;
+    the finished message is then one byte over, which ``DecodeDone`` fails
+    (L:325-327). One byte shorter, the same split fits.
+    """
+    feed = Feed(bytes.fromhex("9f") + bytes(9), bytes.fromhex("ff"))
+    r = _decoding_reader(feed, check=_indef_words, size_limits=size_limits(10))
+    with pytest.raises(ExceededSizeLimit):
+        await r.read(St.StBusy)
+    assert feed.recvs == 2
+    feed = Feed(bytes.fromhex("9f") + bytes(8), bytes.fromhex("ff"))
+    r = _decoding_reader(feed, check=_indef_words, size_limits=size_limits(10))
+    assert await r.read(St.StBusy) == bytes.fromhex("9f") + bytes(8) + b"\xff"
+
+
+async def test_decoder_framing_rejected_head_beats_the_size_test() -> None:
+    """``DecodeFail`` is returned before ``go`` looks at ``sz`` again (L:330-331)."""
+    feed = Feed(bytes.fromhex("8204") + bytes(100))
+    r = _decoding_reader(feed, size_limits=size_limits(5))
+    with pytest.raises(DecoderFailure) as info:
+        await r.read(St.StIdle)
+    assert info.value.state is St.StIdle
+
+
+async def test_decoder_framing_end_of_input_mid_message_is_decoder_failure() -> None:
+    """``recv`` returning ``Nothing`` mid-message (L:319-321)."""
+    r = _decoding_reader(Feed(bytes.fromhex("8100"), None))
+    with pytest.raises(DecoderFailure):
+        await r.read(St.StIdle)
+
+
+async def test_decoder_framing_reserved_head_is_decoder_failure() -> None:
+    r = _decoding_reader(Feed(bytes.fromhex("1c")))
+    with pytest.raises(DecoderFailure):
+        await r.read(St.StIdle)
+
+
+def test_decoder_framing_needs_a_prefix_check() -> None:
+    from vibe.core.protocols.runner import ChannelReader
+
+    with pytest.raises(TypeError):
+        ChannelReader(Feed(), decoder_framing=True)
+
+
+class _DecoderFramedCodec(Codec):
+    """``Codec`` plus ``frames_by_decoder``: the runner frames it by decoder."""
+
+    frames_by_decoder = True
+
+    @staticmethod
+    def prefix_check(token: object):
+        def check():
+            from vibe.core.protocols.cbor_prefix import decode_list_len, decode_word, skip
+
+            decode_list_len((yield))
+            key = decode_word((yield))
+            if key in (0, 1):
+                yield from skip((yield))
+
+        return check()
+
+    def decode(self, data: bytes) -> Message:
+        # The decoder reads the key's fields whatever length was declared.
+        key, *rest = cbor2.loads(b"\x9f" + data[1:] + b"\xff")
+        return {0: MsgReq, 1: MsgResp}[key](*rest) if key in (0, 1) else MsgDone()
+
+
+async def test_runner_frames_by_decoder_when_the_codec_asks() -> None:
+    """``frames_by_decoder``: ``81 01 40`` is MsgResp b"" with a declared length of 1."""
+    feed = Feed(bytes.fromhex("810140") + bytes.fromhex("8203"))
+    r = ProtocolRunner(PeerRole.Initiator, ReqResp(), _DecoderFramedCodec(), feed)
+    await to_busy(r)
+    msg = await r.recv_message()
+    assert isinstance(msg, MsgResp) and msg.payload == b""
+    assert r._reader.trailing == bytes.fromhex("8203")
+
+
+def test_runner_without_frames_by_decoder_keeps_item_framing() -> None:
+    r = ProtocolRunner(PeerRole.Initiator, ReqResp(), CODEC, Feed())
+    assert r._reader._decoder_framing is False
+
+
+def test_runner_frames_by_decoder_needs_a_prefix_check() -> None:
+    class NoCheck(Codec):
+        frames_by_decoder = True
+
+    with pytest.raises(TypeError):
+        ProtocolRunner(PeerRole.Initiator, ReqResp(), NoCheck(), Feed())

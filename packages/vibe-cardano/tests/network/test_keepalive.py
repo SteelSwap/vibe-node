@@ -26,6 +26,8 @@ import inspect
 from dataclasses import dataclass, field
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as hst
 
 from vibe.cardano.network import keepalive_protocol
 from vibe.cardano.network.keepalive import (
@@ -58,6 +60,7 @@ from vibe.cardano.network.keepalive_registry import (
 from vibe.cardano.network.mux.api import ExceededTimeLimit
 from vibe.cardano.network.peer_gsv import PICO
 from vibe.core.protocols import Agency, ProtocolError
+from vibe.core.protocols.limits import DecoderFailure
 from vibe.core.stm import TVar, atomically
 
 # ---------------------------------------------------------------------------
@@ -424,6 +427,95 @@ def test_client_feeds_the_gsv_registry() -> None:
     registry = new_keep_alive_registry()
     bracket_keep_alive_client(registry, "peer", lambda dq: asyncio.run(body(dq)))
     assert read(registry.dq_registry) == {}
+
+
+# ---------------------------------------------------------------------------
+# On the driver (m7.7.5b): token-level failure and the byte limits.
+#
+# ``aKeepAliveClient``/``aKeepAliveServer`` run ``runPeerWithLimits
+# codecKeepAlive_v2 byteLimitsKeepAlive timeLimitsKeepAlive`` (ouroboros-consensus
+# 88ae3dbc, ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/
+# Ouroboros/Consensus/Network/NodeToNode.hs:1086-1127, ``blKeepAlive`` at :749).
+# ``decodeMsg`` (Codec.hs:62-77) reads ``decodeListLen``, ``decodeWord``, then
+# ``case (stok, len, key)``: the second token already decides, so a wrong key
+# fails as soon as it arrives, not at the 97 s StClient limit.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "hex_",
+    [
+        "8205",  # (SingClient, 2, 5): unexpected key; the item is incomplete
+        "8100",  # (SingClient, 1, 0)
+        "8300",  # (SingClient, 3, 0)
+        "8202",  # (SingClient, 2, 2)
+        "8201",  # MsgKeepAliveResponse in StClient
+        "820059ffff",  # a bytes head where decodeWord16 reads: fails before the payload
+        "82001a00010000",  # decodeWord16 of 65536
+        "9f",  # decodeListLen on an indefinite list
+        "a1",  # not a list
+        "8220",  # decodeWord on a negative integer
+    ],
+)
+async def test_server_fails_a_wrong_token_at_once(hex_: str) -> None:
+    """FAILS on the old runner for the incomplete items: it waited for the item end."""
+    client_end, server_end = _pair()
+    server = asyncio.create_task(
+        run_keep_alive_server(server_end, time_limits=_Limits(60.0, 60.0))
+    )
+    await client_end.send(bytes.fromhex(hex_))
+    with pytest.raises(DecoderFailure) as info:
+        await asyncio.wait_for(server, 1)
+    assert info.value.state is KeepAliveState.StClient
+    assert server_end.sent == []
+
+
+@pytest.mark.parametrize("hex_", ["8200", "8102", "820005"])
+async def test_client_fails_a_wrong_token_at_once(hex_: str) -> None:
+    """StServer accepts only (SingServer, 2, 1): ``82 00`` fails at its key."""
+    client_end, server_end = _pair()
+    client = asyncio.create_task(run_keep_alive_client(client_end, interval=3600))
+    await asyncio.wait_for(server_end.recv(), 1)
+    await server_end.send(bytes.fromhex(hex_))
+    with pytest.raises(DecoderFailure) as info:
+        await asyncio.wait_for(client, 1)
+    assert info.value.state is KeepAliveState.StServer
+
+
+async def test_server_reads_messages_split_and_joined() -> None:
+    """``prop_codec_v2_splits2``/``splits3`` (Test.hs:152-158) on the runner: a ping
+    split over three chunks, then a ping and MsgDone in one chunk.
+    """
+    client_end, server_end = _pair()
+    server = asyncio.create_task(run_keep_alive_server(server_end))
+    for piece in (b"\x82", b"\x00\x19", b"\x10\xe1"):
+        await client_end.send(piece)
+    assert decode_message(await asyncio.wait_for(client_end.recv(), 1)) == MsgKeepAliveResponse(
+        4321
+    )
+    await client_end.send(encode_keep_alive(9) + encode_done())
+    assert decode_message(await asyncio.wait_for(client_end.recv(), 1)) == MsgKeepAliveResponse(9)
+    await asyncio.wait_for(server, 1)
+
+
+def test_codec_checks_tokens_and_frames_by_item() -> None:
+    """``codecKeepAlive_v2`` checks the length, so it ends where its item ends."""
+    assert not getattr(KeepAliveCodec, "frames_by_decoder", False)
+    assert KeepAliveCodec.prefix_check(KeepAliveState.StDone) is None
+    assert KeepAliveCodec.prefix_check(KeepAliveState.StClient) is not None
+
+
+@settings(derandomize=True, max_examples=200, deadline=None)
+@given(hst.integers(0, 0xFFFF), hst.sampled_from(["ping", "pong", "done"]))
+def test_prop_byte_limits_any_cookie(cookie: int, kind: str) -> None:
+    """``prop_byteLimits`` (Test.hs:164-171) over every cookie: each message fits
+    ``smallByteLimit`` in the state it is sent in.
+    """
+    msg = {"ping": MsgKeepAlive, "pong": MsgKeepAliveResponse}.get(kind, lambda _c: MsgDone())(
+        cookie
+    )
+    size = KEEP_ALIVE_BYTE_LIMITS.data_size(encode_message(msg))
+    assert size <= KEEP_ALIVE_BYTE_LIMITS.size_limit_for_state(msg.from_state)
 
 
 def test_protocol_module_reexports_the_type_names() -> None:
