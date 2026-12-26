@@ -38,10 +38,10 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from vibe.cardano.binary.encoder import Encoder, enc_cbor, encode_list, encode_set
+from vibe.cardano.core_types import TxIn
 from vibe.cardano.ledger.core.base_types import Network
 from vibe.cardano.ledger.core.coin import Coin, DeltaCoin, rational_to_coin_via_ceiling
 from vibe.cardano.ledger.core.plutus.ex_units import ExUnits, OrdExUnits, point_wise_ex_units
-from vibe.cardano.ledger.core.tx_in import TxIn
 from vibe.cardano.ledger.eras.allegra.scripts import (
     ValidityInterval,
     enc_validity_interval,
@@ -96,10 +96,12 @@ def _enc_tx_in(e: Encoder, txin: TxIn) -> None:
     """``encCBOR (TxIn txId index) = encodeListLen 2 <> encCBOR txId <> encCBOR index``
     (cardano-ledger-core TxIn.hs:124-128): the 32 id bytes and the ``Word16`` index.
 
-    Written over main's ``TxIn``; #265 brings the core type and its encoder.
+    Over the lean core ``TxIn`` (M7.1.4b), as ``consensus/shelley/query.py`` writes it.
     """
+    from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
+
     e.encode_list_len(2)
-    e.encode_bytes(bytes(txin.tx_id))
+    e.encode_bytes(tx_in_id_bytes(txin))
     e.encode_word16(txin.index)
 
 

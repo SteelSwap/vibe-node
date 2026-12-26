@@ -37,7 +37,7 @@ from vibe.cardano.ledger.eras.shelley.tx import (
 )
 
 if TYPE_CHECKING:
-    from vibe.cardano.ledger.core.keys import WitVKey
+    from vibe.cardano.core_types import WitVKey
     from vibe.cardano.ledger.eras.allegra.scripts import Timelock, ValidityInterval
 
 # Haskell: Cardano.Ledger.Allegra.Tx

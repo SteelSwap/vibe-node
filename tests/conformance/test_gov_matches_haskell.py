@@ -86,20 +86,11 @@ def _rows(pv: int) -> list[dict[str, Any]]:
 
 CASES = [(pv, r["name"]) for pv in META.get("pvs", []) for r in _rows(pv)]
 
-#: Haskell rejects these while decoding the transaction: ``decodeProtVer`` bounds a
-#: ``HardForkInitiation``'s major version by ``succVersion (ProtVerHigh era)``, 12 in
-#: Conway (BaseTypes.hs:254-264). vibe's decoders are M7.1.9's stubs.
-_DECODE_XFAIL = pytest.mark.xfail(
-    raises=NotImplementedError,
-    strict=True,
-    reason="m7.1.9: decode_proposal_procedure (decodeProtVer's bound) is a stub",
-)
-PARAMS = [
-    pytest.param(pv, name, marks=_DECODE_XFAIL)
-    if next(r for r in _rows(pv) if r["name"] == name)["stage"] == "decode"
-    else pytest.param(pv, name)
-    for pv, name in CASES
-]
+#: Haskell rejects some cases while decoding the transaction (stage ``decode``):
+#: ``decodeProtVer`` bounds a ``HardForkInitiation``'s major version by
+#: ``succVersion (ProtVerHigh era)``, 12 in Conway (BaseTypes.hs:254-264). M7.1.9's
+#: decoders refuse them as Haskell does (the strict xfail went with the wave K merge).
+PARAMS = [pytest.param(pv, name) for pv, name in CASES]
 
 
 def _row(pv: int, name: str) -> dict[str, Any]:
@@ -202,15 +193,15 @@ def _tx_body_field(tx: bytes, key: int) -> bytes | None:
     return None
 
 
-@pytest.mark.xfail(
-    raises=NotImplementedError,
-    strict=True,
-    reason="m7.1.9: the ProposalProcedure and VotingProcedures decoders are stubs",
-)
 @pytest.mark.parametrize("pv", [9, 10, 11])
 def test_gov_procedures_decode_from_the_transaction(pv: int) -> None:
-    """The decoders give back the typed procedures of every frozen transaction."""
+    """The decoders give back the typed procedures of every frozen transaction (the
+    ``decode``-stage rows, which Haskell refuses while decoding, are
+    ``test_gov_equals_the_ledger``'s).
+    """
     for row in _rows(pv):
+        if row["stage"] == "decode":
+            continue
         props, votes = vectors.signal(row["case"], pv)
         raw_votes = _tx_body_field(bytes.fromhex(row["tx"]), 19)
         if raw_votes is not None:

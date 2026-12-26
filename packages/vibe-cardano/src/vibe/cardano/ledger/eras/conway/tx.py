@@ -387,9 +387,7 @@ def _check_version(version: int, what: str) -> None:
         )
 
 
-def _fork_part(
-    d: Decoder, label: str, decode: object, check: Callable[[Decoder], None]
-) -> object:
+def _fork_part(d: Decoder, label: str, decode: object, check: Callable[[Decoder], None]) -> object:
     """The next item, judged in full by the fork's ``from_cbor`` at ``d``'s version,
     then by vibe's ``check`` over the same bytes.
 

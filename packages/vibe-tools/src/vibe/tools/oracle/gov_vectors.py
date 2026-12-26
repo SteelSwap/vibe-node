@@ -102,25 +102,20 @@ def sign(name: str, msg: bytes) -> bytes:
 
 def kh(name: str) -> Any:
     """The key hash of ``name``'s verification key (``hashKey``, Blake2b-224)."""
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.core_types import KeyHash
 
     return KeyHash(hashlib.blake2b(vkey(name), digest_size=28).digest())
 
 
 def cred(name: str) -> Any:
-    try:  # the lean core types (M7.1.4b)
-        from vibe.cardano.ledger.core.credential import key_hash_obj  # type: ignore[attr-defined]
+    from vibe.cardano.ledger.core.credential import key_hash_obj
 
-        return key_hash_obj(bytes(kh(name)))
-    except ImportError:
-        from vibe.cardano.ledger.core.credential import KeyHashObj
-
-        return KeyHashObj(kh(name))
+    return key_hash_obj(bytes(kh(name)))
 
 
 def native_script_hash(script: bytes) -> Any:
     """``hashScript`` of a ``Timelock``: Blake2b-224 of the tag 0 then the script bytes."""
-    from vibe.cardano.ledger.core.keys import ScriptHash
+    from vibe.cardano.core_types import ScriptHash
 
     return ScriptHash(hashlib.blake2b(b"\x00" + script, digest_size=28).digest())
 
@@ -189,7 +184,7 @@ def gaid(spec: str) -> Any:
     """``"G3"`` is a seeded action; ``"G3:99"`` an id of the seeds' transaction that does
     not exist (``GovActionIx`` 99).
     """
-    from vibe.cardano.ledger.core.tx_in import TxId
+    from vibe.cardano.core_types import TxId
     from vibe.cardano.ledger.eras.conway.governance.procedures import GovActionId
 
     ix = int(spec.split(":")[1]) if ":" in spec else int(spec[1:])
@@ -270,12 +265,11 @@ def proposal(spec: dict[str, Any], pv: int) -> Any:
     """The typed ``ProposalProcedure`` of a proposal spec: ``{"a": action, "dep": deposit,
     "ret": [name, network]}`` (defaults: the parameter's deposit, ``s1`` on Testnet).
     """
-    from vibe.cardano.ledger.core.coin import Coin
     from vibe.cardano.ledger.eras.conway.governance.procedures import ProposalProcedure
 
     ret = spec.get("ret", ["s1", 0])
     return ProposalProcedure(
-        Coin(spec.get("dep", GOV_DEPOSIT)),
+        int(spec.get("dep", GOV_DEPOSIT)),  # ``deposit: int``, as the decoder gives it
         account(ret[0], ret[1]),
         gov_action(spec["a"], pv),
         anchor("proposal"),
@@ -432,10 +426,10 @@ def proposals_slice(nes_cbor: bytes) -> bytes:
 
 
 def _pool_params(name: str) -> Any:
+    from vibe.cardano.core_types import VRFVerKeyHash
     from vibe.cardano.ledger.core.address import AccountAddress, AccountId
     from vibe.cardano.ledger.core.base_types import Network, UnitInterval
     from vibe.cardano.ledger.core.coin import Coin
-    from vibe.cardano.ledger.core.keys import VRFVerKeyHash
     from vibe.cardano.ledger.core.state.stake_pool import StakePoolParams
 
     return StakePoolParams(
@@ -537,7 +531,7 @@ def write_setup_snapshot(src: Path, dst: Path, pv: int) -> Path:
         encode_snapshot_state,
         encode_snapshot_tables,
     )
-    from vibe.cardano.ledger.core.tx_in import TxId, TxIn
+    from vibe.cardano.core_types import TxId, TxIn
     from vibe.cardano.ledger.core.tx_out import mk_tx_out
 
     data = (src / "state").read_bytes()
@@ -649,7 +643,7 @@ def build_tx(case: dict[str, Any], pv: int) -> bytes:
 
 
 def tx_id(case: dict[str, Any], pv: int) -> Any:
-    from vibe.cardano.ledger.core.tx_in import TxId
+    from vibe.cardano.core_types import TxId
 
     return TxId(hashlib.blake2b(tx_body(case, pv), digest_size=32).digest())  # type: ignore[arg-type]
 

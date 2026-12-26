@@ -409,8 +409,6 @@ def test_byron_never_matches_a_shelley_based_era() -> None:
     assert g.rematch_gentx(conway, 0) is None
 
 
-
-
 class _Fake:
     def __init__(self, raw: bytes) -> None:
         self.raw = raw

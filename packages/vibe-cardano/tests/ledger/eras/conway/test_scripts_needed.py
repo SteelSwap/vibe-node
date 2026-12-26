@@ -14,9 +14,9 @@ from __future__ import annotations
 import pytest
 
 from vibe.cardano.binary.memo_bytes import SafeHash
+from vibe.cardano.core_types import KeyHash, ScriptHash
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
 from vibe.cardano.ledger.eras.conway.governance.procedures import (
     Anchor,
     InfoAction,
@@ -50,8 +50,8 @@ from vibe.cardano.ledger.eras.conway.utxo import (
 
 SH = ScriptHash(b"\x5c" * 28)
 KH = KeyHash(b"\x4b" * 28)
-SCRIPT = ScriptHashObj(SH)
-KEY = KeyHashObj(KH)
+SCRIPT = script_hash_obj(bytes(SH))
+KEY = key_hash_obj(bytes(KH))
 POOL = KeyHash(b"\x70" * 28)
 ANCHOR = Anchor("https://example.com", SafeHash(bytes(32)))
 
