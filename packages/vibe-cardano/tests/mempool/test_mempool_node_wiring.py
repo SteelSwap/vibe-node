@@ -1,20 +1,14 @@
-"""The node's mempool: Cardano ids and sizes, failing closed, and its wiring into N2N and N2C (m7.8.7c).
+"""The node's mempool: failing closed, and its wiring into N2N and N2C (m7.8.7c, m7.8.7d).
 
 Haskell expectations, with their sources (ouroboros-consensus 88ae3dbc under
 ``vendor/ouroboros-consensus/``; ``Update.hs``, ``Common.hs`` and ``Init.hs``
 are ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Mempool/``):
 
-* the ``GenTx``/``GenTxId`` goldens of ``CardanoNodeToNodeVersion2``
-  (``ouroboros-consensus-cardano/golden/cardano/CardanoNodeToNodeVersion2/``):
-  the node's ``txId`` of each Shelley-based ``GenTx_<era>`` is
-  ``GenTxId_<era>`` (the same example, ``Shelley/Examples.hs:105, :241``), and
-  the ``txWireSize`` of every era's
-  (``HardFork/Combinator/Mempool.hs:314-326`` over
-  ``Shelley/Ledger/Mempool.hs:531-549`` and ``Byron/Ledger/Mempool.hs:150-157``)
-  is the length of the golden;
-* the m7.0.10b devnet run (``tests/conformance/vectors/ledger/n2c_submit.jsonl``):
-  each sent ``MsgSubmitTx``'s ``GenTx``, its ``txid`` and, where the node
-  decoded it, the oracle's ``gentx_txid``;
+* the ``GenTx`` goldens of ``CardanoNodeToNodeVersion2``
+  (``ouroboros-consensus-cardano/golden/cardano/CardanoNodeToNodeVersion2/``)
+  and the m7.0.10b devnet submissions (``tests/conformance/vectors/ledger/
+  n2c_submit.jsonl``) as the node's ``gentx.GenTx`` (m7.8.7d); their ``txId``
+  and ``txWireSize`` against Haskell are ``test_mempool_gentx.py``'s;
 * the sync watcher (Init.hs:54-82): it syncs once at start and on every tip
   change; the slot is ``succ`` of the tip slot, ``minimumPossibleSlotNo`` at
   ``Origin`` (Common.hs:338-357); a sync is enclosed in
@@ -61,14 +55,12 @@ from vibe.cardano.network.node_to_client._cbor_codec import run_decoder
 from vibe.cardano.network.txsubmission import codec as ts
 from vibe.cardano.network.txsubmission import inbound_v1 as v1
 from vibe.cardano.network.txsubmission.cardano_codec import (
-    WireGenTx,
     cardano_codec_tx_submission2,
-    decode_wire_gentx,
-    decode_wire_gentxid,
-    encode_wire_gentxid,
+    decode_node_to_node_gentx,
 )
 from vibe.cardano.network.txsubmission.mempool import map_tx_submission_mempool_reader
 from vibe.cardano.node.kernel_api import get_mempool_reader, get_mempool_writer
+from vibe.cardano.serialization.gentx import GenTx, decode_gentxid, encode_gentx
 from vibe.core.protocols.agency import PeerRole
 from vibe.core.protocols.runner import ProtocolRunner
 from vibe.core.resource_registry import ExceptionInLinkedThread, ResourceRegistry, with_registry
@@ -86,9 +78,6 @@ _GOLDEN = (
 )
 _N2C_SUBMIT = _ROOT / "tests/conformance/vectors/ledger/n2c_submit.jsonl"
 ERAS = ["Byron", "Shelley", "Allegra", "Mary", "Alonzo", "Babbage", "Conway", "Dijkstra"]
-#: The eras whose ``GenTxId`` golden is ``txId`` of the ``GenTx`` golden
-#: (``exampleGenTxId = txId exampleGenTx``, Shelley/Examples.hs:105, :241).
-#: Byron's examples are independent values (Byron/Examples.hs).
 SHELLEY_BASED = ERAS[1:]
 
 
@@ -99,8 +88,8 @@ def _golden(name: str) -> bytes:
     return path.read_bytes()
 
 
-def _gentx(era: str) -> WireGenTx:
-    value, rest = run_decoder(decode_wire_gentx, _golden(f"GenTx_{era}"))
+def _gentx(era: str) -> GenTx:
+    value, rest = run_decoder(decode_node_to_node_gentx, _golden(f"GenTx_{era}"))
     assert rest == b""
     return value
 
@@ -127,62 +116,26 @@ def _wait(pred: Any, timeout: float = 10.0) -> None:
 
 
 # --------------------------------------------------------------------------
-# txId and txWireSize against the goldens and the devnet run
-# --------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("era", SHELLEY_BASED)
-def test_tx_id_of_each_golden_gentx_is_its_golden_gentxid(era: str) -> None:
-    """``txId`` (SupportsMempool.hs:278-293) of ``GenTx_<era>`` is ``GenTxId_<era>`` (Examples.hs:105, :241)."""
-    golden_id, rest = run_decoder(decode_wire_gentxid, _golden(f"GenTxId_{era}"))
-    assert rest == b""
-    tx_id = INST.tx_id(_gentx(era))
-    assert tx_id == golden_id
-    assert tx_id.raw_hash == golden_id.raw_hash
-    assert encode_wire_gentxid(tx_id) == _golden(f"GenTxId_{era}")
-
-
-@pytest.mark.parametrize("era", ERAS)
-def test_tx_wire_size_of_each_golden_is_its_length(era: str) -> None:
-    """``txWireSize`` is the wire size of the ``GenTx``: the HFC's two bytes, CBOR-in-CBOR or Byron's two."""
-    assert INST.tx_wire_size(_gentx(era)) == len(_golden(f"GenTx_{era}"))
-
-
-def test_wrap_cbor_in_cbor_overhead_matches_haskell_at_each_head_size() -> None:
-    """``wrapCBORinCBOROverhead`` (Shelley/Ledger/Mempool.hs:531-544): 2 + head + size."""
-    expected = {0: 3, 0x17: 26, 0x18: 28, 0xFF: 259, 0x100: 261, 0xFFFF: 65540, 0x10000: 65543}
-    for size, total in expected.items():
-        assert nl._wrap_cbor_in_cbor_overhead(size) == total  # noqa: SLF001
-
-
-def test_tx_id_of_the_devnet_submissions_is_the_node_s() -> None:
-    """Every sent ``GenTx``'s id is the body hash the run recorded; where 11.2.4 decoded it, its ``gentx_txid``."""
-    rows = _n2c_rows()
-    for row in rows:
-        frame = _sent_gentx_bytes(row)
-        gtx, rest = run_decoder(decode_wire_gentx, frame)
-        assert rest == b""
-        assert gtx.era_index == 6  # Conway
-        assert gtx.tx_bytes == bytes.fromhex(row["cbor"]), row["label"]
-        assert INST.tx_id(gtx).raw_hash.hex() == row["txid"], row["label"]
-        assert INST.tx_wire_size(gtx) == len(frame), row["label"]
-        if row["oracle"]["gentx_txid"] is not None:
-            assert INST.tx_id(gtx).raw_hash.hex() == row["oracle"]["gentx_txid"], row["label"]
-        same = nl.wire_gentx(6, bytes.fromhex(row["cbor"]))
-        assert same == gtx and same.tx_id == gtx.tx_id
-    assert sum(r["oracle"]["gentx_txid"] is not None for r in rows) == 3
-
-
-# --------------------------------------------------------------------------
 # Failing closed
 # --------------------------------------------------------------------------
 
 
-def _all_txs() -> list[WireGenTx]:
-    txs = [_gentx(era) for era in ERAS]
+def _shelley_based_txs() -> list[GenTx]:
+    """Every Shelley-based golden and every devnet submission 11.2.4 decoded (3 of 12).
+
+    The other nine carry a 63-byte signature: they are not a ``GenTx``, Haskell's
+    decoder and vibe's refuse them (``test_mempool_gentx.py``).
+    """
+    txs = [_gentx(era) for era in SHELLEY_BASED]
     for row in _n2c_rows():
-        txs.append(run_decoder(decode_wire_gentx, _sent_gentx_bytes(row))[0])
+        if row["oracle"]["gentx_decodes"]:
+            txs.append(run_decoder(decode_node_to_node_gentx, _sent_gentx_bytes(row))[0])
     return txs
+
+
+def _all_txs() -> list[GenTx]:
+    """:func:`_shelley_based_txs` and the Byron golden (node-to-node only: N2C's Byron is m7.8.10's)."""
+    return [_gentx("Byron"), *_shelley_based_txs()]
 
 
 def _snapshot(mp: MempoolImpl) -> Any:
@@ -213,7 +166,7 @@ def test_fail_closed_n2n_writer_rejects_and_the_inbound_keeps_going() -> None:
     """
     txs = _all_txs()
     by_id = {INST.tx_id(t): t for t in txs}
-    txs = list(by_id.values())  # the short-signature rows share one body, so one id
+    txs = list(by_id.values())  # the three devnet controls share one body, so one id
 
     async def outbound(channel: Any, codec: Any) -> None:
         runner: ProtocolRunner[Any] = ProtocolRunner(
@@ -287,29 +240,17 @@ def test_fail_closed_local_submission_sends_no_reply() -> None:
     but the node cannot state Haskell's ``ApplyTxErr`` for it, so
     ``run_local_tx_submission_server`` (``aTxSubmissionServer``,
     NodeToClient.hs:455-465) raises ``MempoolFailClosedNoReply`` and the mux
-    closes the connection (m7.8.10b; docs/specs/gaps/mempool.md). The
-    ``GenTx`` decoder of m7.1.13 is a stub, so the envelope decoder is injected.
+    closes the connection (m7.8.10b; docs/specs/gaps/mempool.md). The codec is
+    the node's (``node_codec_local_tx_submission``, the ``gentx`` decoder).
     """
-    from vibe.cardano.consensus.hardfork.cardano.node_to_client_versions import (
-        CARDANO_NODE_TO_CLIENT_VERSION_19 as V19,
-    )
-    from vibe.cardano.consensus.miniprotocol.local_tx_submission.codec import (
-        default_codec_local_tx_submission,
-    )
-    from vibe.cardano.network.txsubmission.cardano_codec import encode_wire_gentx
     from vibe.cardano.node.inbound_server import run_local_tx_submission_server
 
-    codec = default_codec_local_tx_submission(
-        V19,
-        decode_gentx=decode_wire_gentx,
-        encode_gentx=encode_wire_gentx,
-        encode_apply_tx_err=nl.encode_node_apply_tx_err(V19),
-    )
+    codec = nl.node_codec_local_tx_submission()
 
-    async def one(mp: MempoolImpl, tx: WireGenTx) -> tuple[BaseException | None, list[bytes]]:
+    async def one(mp: MempoolImpl, tx: GenTx) -> tuple[BaseException | None, list[bytes]]:
         c2s: asyncio.Queue[bytes | None] = asyncio.Queue()
         s2c: asyncio.Queue[bytes | None] = asyncio.Queue()
-        await c2s.put(b"\x82\x00" + encode_wire_gentx(tx))
+        await c2s.put(b"\x82\x00" + encode_gentx(tx))
         try:
             await asyncio.wait_for(
                 run_local_tx_submission_server(_End(s2c, c2s), mp, codec=codec), 10
@@ -324,13 +265,13 @@ def test_fail_closed_local_submission_sends_no_reply() -> None:
         return err, sent
 
     async def main(mp: MempoolImpl) -> list[tuple[BaseException | None, list[bytes]]]:
-        return [await one(mp, tx) for tx in _all_txs()]
+        return [await one(mp, tx) for tx in _shelley_based_txs()]
 
     with with_registry() as reg:
         mp, _ = nl.open_node_mempool(reg)
         results = asyncio.run(main(mp))
         assert _snapshot(mp).snapshot_txs == []
-    assert len(results) == len(_all_txs())
+    assert len(results) == len(_shelley_based_txs()) == 10
     for err, sent in results:
         assert isinstance(err, nl.MempoolFailClosedNoReply)
         assert sent == []
@@ -425,8 +366,8 @@ def test_a_golden_in_the_mempool_is_found_by_its_golden_id_everywhere() -> None:
     LocalTxMonitor answers go through the node's server
     (``vibe.cardano.consensus.miniprotocol.local_tx_monitor``, m7.8.11a).
     """
-    golden_id, _ = run_decoder(decode_wire_gentxid, _golden("GenTxId_Conway"))
-    other_id, _ = run_decoder(decode_wire_gentxid, _golden("GenTxId_Babbage"))
+    golden_id, _ = run_decoder(decode_gentxid, _golden("GenTxId_Conway"))
+    other_id, _ = run_decoder(decode_gentxid, _golden("GenTxId_Babbage"))
     conway = _gentx("Conway")
 
     async def main(reg: ResourceRegistry, mp: MempoolImpl) -> dict[str, Any]:

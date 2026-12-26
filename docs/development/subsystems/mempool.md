@@ -17,7 +17,7 @@ Part of ouroboros-consensus (5.5.0.0 for cardano-node 11.2.4), under `Ouroboros/
 | `Ledger.SupportsMempool` | `LedgerSupportsMempool`, `TxLimits`, `TxMeasure`, `ByteSize32` | `vibe.cardano.consensus.ledger.supports_mempool` (contract) | 8.0b |
 | `Mempool.TxSeq`, `Mempool.Capacity` | ticketed tx sequence; capacity from the ticked ledger | `vibe.cardano.mempool.{txseq,capacity}` | 8.3 |
 | `Mempool.Impl.Common`, `Update`, `Init`, `Query` | `InternalState`, `addTx` with two FIFOs, ledger sync watcher, `getSnapshotFor` | `vibe.cardano.mempool.{internal_state,update,query,init}` | 8.7a (library), 8.7c (node wiring) |
-| `Shelley.Ledger.Mempool`, `HardFork.Combinator.Mempool`, `HardFork.Combinator.InjectTxs` | the Cardano/Conway `LedgerSupportsMempool` instance and HFC dispatch | `vibe.cardano.mempool.node_ledger` (`txId`, `txWireSize`; fails closed until 8.9); HFC `apply_tx`, `tx_measure_phase1`/`tx_measure_phase2` in `vibe.cardano.consensus.hardfork.combinator.mempool`, `matchTx` and the `GenTx` codec registry in `...combinator.inject_txs`, the Cardano measure injections in `...hardfork.cardano.can_hard_fork` (library, 8.9a) | 8.7c, 8.9 |
+| `Shelley.Ledger.Mempool`, `HardFork.Combinator.Mempool`, `HardFork.Combinator.InjectTxs` | the Cardano/Conway `LedgerSupportsMempool` instance and HFC dispatch | `vibe.cardano.mempool.node_ledger` (`txId` = `gentx_id`, `txWireSize` over `gentx.GenTx` since 8.7d; fails closed until 8.9); HFC `apply_tx`, `tx_measure_phase1`/`tx_measure_phase2` in `vibe.cardano.consensus.hardfork.combinator.mempool`, `matchTx` and the `GenTx` codec registry in `...combinator.inject_txs`, the Cardano measure injections in `...hardfork.cardano.can_hard_fork` (library, 8.9a) | 8.7c, 8.7d, 8.9 |
 | `NodeKernel.getMempoolReader` / `getMempoolWriter` | the mempool as seen by N2N TxSubmission | `vibe.cardano.node.kernel_api` (contract), `vibe.cardano.mempool.tx_submission` | 8.0b → 8.7b, wired 8.7c |
 
 ## Contract (M7.8.0b)
@@ -185,7 +185,8 @@ sequenceDiagram
 
 | Haskell | vibe | Notes |
 |---|---|---|
-| the Cardano `HasTxId`, `txWireSize`, `txForgetValidated` | `node_ledger.CardanoTxSubmissionInstances` | the interim wire `GenTxId` (body hash); `txWireSize` = HFC 2 bytes + CBOR-in-CBOR (Byron: payload + 2) |
+| the Cardano `HasTxId` | `node_ledger.CardanoTxSubmissionInstances.tx_id` = `gentx.gentx_id` (since 8.7d; the interim wire `GenTxId` before) | `HardForkGenTxId` of the era's `ShelleyTxId` (HardFork/Combinator/Mempool.hs:567-573, Shelley/Ledger/Mempool.hs:255-256): the body hash; `Eq`/`Ord` on the hash only (AcrossEras.hs:449-463) |
+| the Cardano `txWireSize`, `txForgetValidated` | `node_ledger.tx_wire_size`, `CardanoTxSubmissionInstances` | HFC 2 bytes (Mempool.hs:314-326) + `wrapCBORinCBOROverhead (tx ^. wireSizeTxF)`, the length of Haskell's re-encoding since 8.7d (Shelley/Ledger/Mempool.hs:531-549; ledger Core.hs:677-690); Byron: payload + 2 (Byron/Ledger/Mempool.hs:150-157) |
 | the Cardano `LedgerSupportsMempool`, `TxLimits` | `node_ledger.FailClosedCardanoMempool` | `txMeasurePhase1` rejects every tx (`MempoolFailClosed`); no ledger tables |
 | `chainDBLedgerInterface` | `node_ledger.InterimNodeLedger` | a `TVar` at `Origin` that nothing writes: the slot stays 0 (MEMP-3, RUN-M2 open until 8.9) |
 | `NodeToNode.hs:364-374`: the V1 inbound's reader and writer | `node.miniprotocol_bundle` | `map_tx_submission_mempool_reader(txForgetValidated, get_mempool_reader(...))`, `get_mempool_writer(...)`, over a registry of the connection's own |
@@ -214,9 +215,8 @@ flowchart LR
 
 **Verified against Haskell.** `packages/vibe-cardano/tests/mempool/test_mempool_node_wiring.py`:
 
-* the node's `txId` of each Shelley-based `GenTx` golden of `CardanoNodeToNodeVersion2` is its `GenTxId` golden, and every era's `txWireSize` is the golden's length; `wrapCBORinCBOROverhead` at each CBOR head size;
-* the twelve m7.0.10b devnet submissions (`tests/conformance/vectors/ledger/n2c_submit.jsonl`): the node's id is the recorded body hash, and 11.2.4's `gentx_txid` where it decoded the tx;
-* failing closed: every golden and every devnet submission is rejected, remote and local, over N2N (a full V1 inbound session over the Cardano codec that ends at `MsgDone` with no error) and N2C, and the snapshot stays empty;
+* `txId` and `txWireSize` against the goldens and the devnet run: `test_mempool_gentx.py` (M7.8.7d, below);
+* failing closed: every golden and every devnet submission 11.2.4 decoded is rejected, remote and local, over N2N (a full V1 inbound session over the Cardano codec that ends at `MsgDone` with no error; the Byron golden too) and N2C (the Shelley-based ones), and the snapshot stays empty;
 * with a test-only instance that accepts every tx, `snapshotHasTx`, the reader's `mempoolHasTx` and LocalTxMonitor's `HasTx` (through the M7.8.11a server and codec) find the Conway golden by its golden id, `NextTx` and `GetSizes` report it, and the monitor answers from the acquired snapshot;
 * the watcher, over a test-driven ledger `TVar`: slot 0 at `Origin`, tip slot + 1 after a tip change, `TraceMempoolSynced` per sync and `TraceMempoolSyncNotNeeded` when nothing changed; its failure reaches the registry's owner;
 * the bundle hands the inbound the node's reader and writer over its own registry, closed when the server ends.
@@ -224,6 +224,42 @@ flowchart LR
 The masked locks: `packages/vibe-core/tests/test_masked_sections.py` (`mask_`, interruptible masked `retry`, `generalBracket`'s exit cases and masking states) and `packages/vibe-cardano/tests/mempool/test_mempool_masked_locks.py` throw `AsyncCancelled` at every bytecode of `with_tmvar_and`, `with_mvar` and a whole remote and local `addTx`, and require the state `TMVar` full and both FIFOs free after every run. Deviations: [fails closed](../../specs/gaps/mempool.md#mempool-the-m7-mempool-fails-closed-in-the-node-until-the-cardano-instance-lands), [does not follow the LedgerDB tip yet](../../specs/gaps/mempool.md#mempool-the-nodes-mempool-does-not-follow-the-ledgerdb-tip-yet), [masked brackets survive one throw](../../specs/gaps/mempool.md#mempool-the-state-and-fifo-locks-are-masked-brackets-that-survive-one-throw-not-two).
 
 **Pending (devnet):** with two Haskell 11.2.4 nodes on the `conway` profile, vibe pulls their transactions over N2N and rejects them with no disconnect and no mux error; `cardano-cli conway transaction submit` to vibe is rejected; keep-alive and chain-sync of the other peers do not stall. `MsgAcquired`'s slot will be 0, not the tip slot + 1, until M7.8.9.
+
+## The hard-fork GenTx in the mempool and N2N TxSubmission (M7.8.7d)
+Since 8.7d the node's mempool, N2N TxSubmission2 and LocalTxMonitor carry the production hard-fork `GenTx`/`GenTxId` of `vibe.cardano.serialization.gentx` (M7.1.13, M7.1.15a, M7.1.13b): the era's ledger transaction decoded in full, its id from the body's original bytes. The interim `WireGenTx`/`WireGenTxId` envelope codec, which read only the envelope and the body hash, is deleted; N2C LocalTxSubmission already decoded with `gentx` (8.10b), so one transaction type now reaches the mempool. Closes SER-13, MEMP-4, CRYPTO-M2 and LTX-MISS-3 (the mempool's `TxId` is the body hash of the production `GenTx`, as `ShelleyTxId` is) and LTX-MISS-2 (the N2N inbound hands the mempool decoded `GenTx`s of the mempool's own type, through 8.7b's reader and writer).
+
+| Haskell (ouroboros-consensus 88ae3dbc) | vibe | Notes |
+|---|---|---|
+| `TxId (GenTx (HardForkBlock xs))`, `Eq`/`Ord (OneEraGenTxId xs)` (HardFork/Combinator/Mempool.hs:559-575, AcrossEras.hs:449-463) | `gentx.GenTxId` | compared, ordered and hashed by the 32-byte hash, the era ignored (`compareCardanoGenTxId`); Byron ids keep their constructor tag (`byron_tag`) |
+| `encodeByronGenTxId`/`decodeByronGenTxId` (Byron/Ledger/Mempool.hs:365-386) | `gentx.encode_gentxid`/`decode_gentxid` | `[0, [tag, hash]]`; needs no Byron ledger codec, so it is ported (folded in) |
+| `txId` of the HFC `GenTx` (Mempool.hs:567-573) | `gentx.gentx_id` | Byron: the payload's constructor gives the id's |
+| `wireSizeTxF` (cardano-ledger 8af7a3a9 Core.hs:677-690) | `gentx.wire_size_tx` | the length of the era's `toCBOR` (`toCBORForMempoolSubmission` for Alonzo on): a three-item tx counts its is-valid flag |
+| `decodeNodeToNode` of `GenTx` (SerialiseNodeToNode.hs:153-158) | `cardano_codec.decode_node_to_node_gentx` | Shelley-based: `gentx.decode_gentx_in_era`; Byron: the `MempoolPayload` envelope, the payload as received and its id (`byronIdTx` etc., Byron/Ledger/Mempool.hs:272-282), held under M7.4.27 |
+| `cTxSubmission2Codec` (Network/NodeToNode.hs:488-493) | `cardano_codec_tx_submission2()` | same name and signature; `codec_tx_submission2(encode_gentxid, decode_gentxid, encode_gentx, decode_node_to_node_gentx)` |
+| `cTxMonitorCodec` (Network/NodeToClient.hs:224-233) | `default_codec_local_tx_monitor` | defaults `decode_gentx`/`decode_gentxid` and their encoders |
+
+```mermaid
+flowchart LR
+  P["N2N peer: MsgReplyTxs"] --> D{"decode_node_to_node_gentx<br/>(gentx, era's eraProtVerLow)"}
+  D -- "does not decode<br/>(63-byte signature, ...)" --> F["DecoderFailure:<br/>the connection closes"]
+  D -- "Shelley-based GenTx" --> W["writer: add_tx remote"]
+  D -- "Byron MempoolPayload<br/>(envelope only, M7.4.27)" --> W
+  W --> MP["MempoolImpl<br/>txId = gentx_id<br/>txWireSize = HFC + wireSizeTxF"]
+  MP -- "MempoolTxRejected<br/>(fail closed until 8.9)" --> T["traced; the session goes on"]
+```
+
+**Interface kept stable.** `vibe.cardano.mempool.tx_submission.MempoolReader` (`mempool_zero_idx`, `async mempool_get_snapshot`, `mempool_get_snapshot_stm`) and `MempoolReaderSnapshot` (`mempool_tx_ids_after(idx) -> [(txid, ticket, wire_size)]`, `mempool_lookup_tx`, `mempool_has_tx`), reached through `vibe.cardano.node.kernel_api.get_mempool_reader`/`get_mempool_writer` and `map_tx_submission_mempool_reader`, keep their method names and shapes. Only the element types change, from `WireGenTx`/`WireGenTxId` to `gentx.GenTx`/`GenTxId`, and `cardano_codec_tx_submission2` keeps its name and signature, so the outbound swap (7.7.11b) plugs in unchanged.
+
+**Malformed input over N2N.** A `GenTx` that does not decode (a 63-byte signature, a duplicate map key, trailing bytes in the CBOR-in-CBOR) is now a decoder failure of the TxSubmission2 message: the runner raises `DecoderFailure` and the connection closes, as `runPeerWithLimits` and the mux do in Haskell (Driver/Limits.hs:139-141, network-mux Mux.hs:607-621). Before 8.7d vibe decoded the envelope, and the mempool rejected the transaction with no disconnect.
+
+**Verified against Haskell.** `packages/vibe-cardano/tests/mempool/test_mempool_gentx.py`:
+
+* the 8 `GenTx_*`/`GenTxId_*` goldens of `CardanoNodeToNodeVersion2`: for the 7 Shelley-based eras `txId` of the decoded `GenTx` is the `GenTxId` golden, and for all 8 `txWireSize` is the golden's length and the re-encoding is the golden. Byron's `GenTxId` golden is not its `GenTx`'s `txId` in Haskell either (`exampleGenTx = ByronTx CC.exampleTxId ...`, Byron/Examples.hs:262-266): vibe's id is the 11.2.4 oracle's `gentx` answer, `376293e1...`;
+* `txWireSize` of a three-item Conway tx is one byte more than received (Haskell's four-item re-encoding);
+* the 12 m7.0.10b devnet submissions: the 3 that 11.2.4 decoded have its `gentx_txid`; the 9 short signatures do not decode;
+* 184 undecodable frames (the 9 short signatures, the 168 frozen differential mutations of 14 kinds and the 7 corpus short signatures Haskell's GenTx codec refused) end a full V1 inbound session over the node's codec, reader and writer in `DecoderFailure`, and through the responder bundle a short signature fails the connection while a decodable tx does not; the 3 decodable controls and the Byron golden are rejected by the fail-closed mempool and the session ends at `MsgDone`;
+* the live oracle's N2N `gentx` kind (`vibe-node/ledger-oracle:11.2.4-e4`) decodes exactly the 3 + 8 frames vibe decodes, with vibe's ids and eras, and refuses the other 184 (skips without the image);
+* the 8.7b reader/writer replay of the 60 Haskell scripts and `test_mempool_traces.py` still pass (the mock block keeps its own instances); the LocalTxMonitor codec round-trips the frozen m7.8.2a and m7.8.11a sessions.
 
 ## Test Strategy
 The contract is checked field by field against the vendored Haskell records. 8.3 is checked against a live 11.2.4 node's `capacityInBytes` and the ported Haskell properties (section above). The generic mempool (8.7a) is replayed against Haskell's own mempool over the mock ledger and checked against ports of Haskell's mempool tests (section above); TxSubmission's reader and writer (8.7b) are checked over the same Haskell scripts, and the node wiring (8.7c) against the consensus goldens and the m7.0.10b devnet run (sections above). The Cardano instance (8.9) is to be verified against the 11.2.4 oracle (identical verdicts and `ApplyTxErr` bytes) by the tx differential (m7.0.9): its `mempool` sink runs `MempoolImpl` over the fail-closed ledger on every decodable mutation and corpus kind, each pair a strict xfail owned by M7.8.9 in `tests/conformance/divergences/mempool-forge.toml` (see the [Testing Guide](../../reference/testing.md#tx-differential-m709)). `FakeMempool` (allow-list) in `vibe.cardano.testing.fakes.mempool` is for consumer unit tests only and never counts as Haskell verification.

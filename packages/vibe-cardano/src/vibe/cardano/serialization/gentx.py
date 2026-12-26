@@ -22,8 +22,11 @@ failure, where Haskell decodes it and its Conway mempool answers ``WrongEra``). 
 pre-Conway transaction the pinned pycardano fork cannot judge (a genesis delegation or
 MIR certificate, a protocol-parameter update: VNODE-687) raises ``NotImplementedError``
 naming the owner: that is no verdict. Byron (index 0) is a different codec (a
-``MempoolPayload`` list, not tag 24) and raises ``ByronBlockNotSupported``
-after its one structural check (M7.4.27 / M7.2.13).
+``MempoolPayload`` list, not tag 24): its ``GenTx`` raises ``ByronBlockNotSupported``
+after its one structural check (M7.4.27 / M7.2.13); node-to-node tx-submission
+builds its Byron ``GenTx`` itself (``vibe.cardano.network.txsubmission.cardano_codec``,
+m7.8.7d). Byron's ``GenTxId`` (``[tag, hash]``) needs no ledger codec and is
+decoded and encoded here (m7.8.7d).
 
 What Haskell *writes* is not what it read: ``toCBOR (ShelleyTx _ tx) =
 wrapCBORinCBOR toCBOR tx`` re-encodes the era transaction
@@ -40,8 +43,10 @@ another era than the ledger's is re-serialised with its own era's ``toCBOR``
 (:func:`decode_gentx_in_era`), all bytes consumed; failure is
 ``MismatchEraInfo`` (:func:`rematch_gentx` returns ``None``).
 
-Nothing here is wired into tx-submission, local tx-submission or the mempool:
-their owners switch (M7.6, M7.8.7, M7.8.9, M7.8.10).
+Wired (m7.8.7d): the node's mempool holds these ``GenTx`` values and keys them by
+:func:`gentx_id` (``vibe.cardano.mempool.node_ledger``), node-to-node TxSubmission2
+and LocalTxMonitor carry them, and N2C LocalTxSubmission decodes with
+:func:`decode_gentx` (m7.8.10b). ``rematch_gentx`` is M7.8.9's.
 
 Haskell counterparts (11.2.4 pins, ``M`` =
 vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Mempool.hs,
@@ -59,6 +64,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import total_ordering
 from typing import Any, Protocol
 
 from vibe.cardano.binary.decoding import (
@@ -66,7 +72,9 @@ from vibe.cardano.binary.decoding import (
     MIN_VERSION,
     Decoder,
     DecoderError,
+    DecoderErrorCustom,
     DecoderErrorLeftover,
+    DecoderErrorUnknownTag,
     Version,
 )
 from vibe.cardano.consensus.hardfork.cardano.eras import (
@@ -94,7 +102,11 @@ __all__ = [
     "gentx_id",
     "register_gentx_era",
     "rematch_gentx",
+    "wire_size_tx",
 ]
+
+_BYRON_MAX_TAG = 3  # the four ``MempoolPayload`` / Byron ``GenTxId`` constructors
+_HASH_SIZE = 32  # Blake2b-256, every era's TxId
 
 
 class EraTx(Protocol):
@@ -121,8 +133,9 @@ class GenTx:
             ``vibe.cardano.ledger.eras.conway.tx.ConwayTx``). For Byron, until
             its codecs land (M7.4.27), the Byron ``GenTx``'s own encoding as
             ``bytes`` (``encCBOR`` of ``AMempoolPayload ByteString``: ``[tag,
-            recoverBytes payload]``, BM:71-79); only :func:`encode_gentx_payload`
-            reads it.
+            recoverBytes payload]``, BM:71-79, the list head ``0x82`` and the
+            ``Word8`` tag first); :func:`encode_gentx_payload` writes it and
+            :func:`gentx_id` reads its tag.
     """
 
     era_index: int
@@ -134,18 +147,54 @@ class GenTx:
             raise ValueError(f"GenTx: no era at index {self.era_index}")
 
 
-@dataclass(frozen=True, slots=True)
+@total_ordering
+@dataclass(frozen=True, slots=True, eq=False)
 class GenTxId:
     """Haskell: ``newtype instance TxId (GenTx (ShelleyBlock proto era)) = ShelleyTxId
-    SL.TxId`` (M:241), wrapped in the hard-fork ``NS``.
+    SL.TxId`` (M:241), wrapped in the hard-fork ``NS`` (``HardForkGenTxId
+    (OneEraGenTxId xs)``, HardFork/Combinator/Mempool.hs:559-575).
+
+    Equality, ordering and hashing use the 32-byte hash only, ignoring the era
+    and Byron's constructor, as ``Eq``/``Ord (OneEraGenTxId xs)`` do
+    (``hardForkEqGenTxId``/``hardForkCompareGenTxId``, AcrossEras.hs:449-463);
+    for Cardano that is ``compareCardanoGenTxId``, the hash read as four
+    big-endian ``Word64``s, which is the byte order of the hash
+    (Cardano/CanHardFork/OptimizedTxIdComparison.hs:56-133). The mempool's
+    ``TxSeq`` lookups and tx-submission's maps of txids follow it.
+
+    Attributes:
+        era_index: The ``NS`` index (0 = Byron ... 7 = Dijkstra).
+        tx_id: The TxId hash (``toRawTxIdHash``).
+        byron_tag: Byron's ``TxId (GenTx ByronBlock)`` constructor (0
+            ``ByronTxId``, 1 ``ByronDlgId``, 2 ``ByronUpdateProposalId``, 3
+            ``ByronUpdateVoteId``; Byron/Ledger/Mempool.hs:365-386); ``None``
+            for a Shelley-based era.
     """
 
     era_index: int
     tx_id: TxId
+    byron_tag: int | None = None
 
     def __post_init__(self) -> None:
         if not 0 <= self.era_index < NS_ERA_COUNT:
             raise ValueError(f"GenTxId: no era at index {self.era_index}")
+        if (self.era_index == CardanoEra.BYRON) != (self.byron_tag is not None):
+            raise ValueError("GenTxId: a Byron id has a constructor tag, no other era's has")
+        if self.byron_tag is not None and not 0 <= self.byron_tag <= _BYRON_MAX_TAG:
+            raise ValueError(f"GenTxId: no Byron constructor {self.byron_tag}")
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, GenTxId):
+            return NotImplemented
+        return bytes(self.tx_id) == bytes(other.tx_id)
+
+    def __lt__(self, other: GenTxId) -> bool:
+        if not isinstance(other, GenTxId):
+            return NotImplemented
+        return bytes(self.tx_id) < bytes(other.tx_id)
+
+    def __hash__(self) -> int:
+        return hash(bytes(self.tx_id))
 
 
 # ---------------------------------------------------------------------------
@@ -310,8 +359,38 @@ def encode_gentx_payload(tx: GenTx) -> bytes:
 
 
 def gentx_id(tx: GenTx) -> GenTxId:
-    """Haskell: ``txId (ShelleyTx i _) = ShelleyTxId i`` (M:256)."""
+    """``txId`` of the hard-fork ``GenTx``: the era's ``txId`` in the same ``NS``.
+
+    Haskell: ``txId = HardForkGenTxId . OneEraGenTxId . hcmap proxySingle
+    (WrapGenTxId . txId) . getOneEraGenTx . getHardForkGenTx``
+    (HardFork/Combinator/Mempool.hs:567-573); per era ``txId (ShelleyTx i _) =
+    ShelleyTxId i`` (M:255-256). Byron's ``txId`` keeps the payload's
+    constructor (``ByronTx`` gives ``ByronTxId``, ``ByronDlg`` ``ByronDlgId``,
+    ...; Byron/Ledger/Mempool.hs:222-232): the tag of the stored ``[tag,
+    payload]`` encoding (:class:`GenTx`).
+    """
+    if tx.era_index == CardanoEra.BYRON:
+        if not isinstance(tx.tx, bytes | bytearray) or len(tx.tx) < 2 or tx.tx[0] != 0x82:
+            raise ByronBlockNotSupported("GenTxId")
+        return GenTxId(tx.era_index, tx.tx_id, tx.tx[1])
     return GenTxId(tx.era_index, tx.tx_id)
+
+
+def wire_size_tx(tx: GenTx) -> int:
+    """``wireSizeTxF`` of a Shelley-based era's transaction: the length of its re-encoding.
+
+    ``wireSizeTxF = to $ checkedFromIntegral . LBS.length . serialize
+    (eraProtVerLow @era) . encCBOR`` (cardano-ledger 8af7a3a9,
+    libs/cardano-ledger-core/src/Cardano/Ledger/Core.hs:677-690): the bytes
+    Haskell would write (the era's ``toCBOR``, for Alonzo onwards
+    ``toCBORForMempoolSubmission``, four items whatever was received), never
+    the received bytes. Byron is not a Shelley-based era (``ValueError``).
+    """
+    if tx.era_index == CardanoEra.BYRON:
+        raise ValueError(
+            "wireSizeTxF is a Shelley-based era's (Byron: Byron/Ledger/Mempool.hs:150-157)"
+        )
+    return len(_codec(tx.era_index).encode_tx(tx.tx))
 
 
 def encode_gentx(tx: GenTx) -> bytes:
@@ -344,20 +423,51 @@ def _encode_tx_id(tx_id: TxId) -> bytes:
 
 
 def encode_gentxid(txid: GenTxId) -> bytes:
-    """``[era_index, bytes(32)]``.
+    """``[era_index, bytes(32)]``; Byron ``[0, [tag, bytes(32)]]``.
 
     Haskell: ``encodeNodeToNode _ _ = toEraCBOR @era`` (S:229-233; N2C S:392-396);
-    ``EncCBOR TxId`` is the hash's bytes. Byron's ``GenTxId`` (``[tag, id]``,
-    ``encodeByronGenTxId``) waits on M7.4.27.
+    ``EncCBOR TxId`` is the hash's bytes. Byron: ``encodeByronGenTxId``
+    (Byron/Ledger/Mempool.hs:365-374; Byron/Node/Serialisation.hs:148-150, N2C
+    :181-183), ``encodeListLen 2``, the constructor's ``Word8`` and the
+    ``AbstractHash``'s bytes.
     """
     if txid.era_index == CardanoEra.BYRON:
-        raise ByronBlockNotSupported("GenTxId")
+        from vibe.cardano.binary.encoder import Encoder
+
+        e = Encoder(MIN_VERSION)
+        e.encode_list_len(2)
+        e.encode_word8(txid.byron_tag)  # type: ignore[arg-type]
+        e.encode_bytes(bytes(txid.tx_id))
+        return encode_ns(txid.era_index, e.result())
     return encode_ns(txid.era_index, _encode_tx_id(txid.tx_id))
+
+
+def _byron_gentxid(d: Decoder) -> GenTxId:
+    """``decodeByronGenTxId`` (Byron/Ledger/Mempool.hs:376-386): ``enforceSize "GenTxId
+    (ByronBlock cfg)" 2``, a ``Word8`` constructor tag (anything above 3 is
+    ``DecoderErrorUnknownTag``) and ``fromByronCBOR`` of the ``AbstractHash``:
+    cborg's ``decodeBytes`` (a definite string) and the 32-byte check
+    ``"Bytes not expected length"`` (cardano-ledger 8af7a3a9,
+    eras/byron/crypto/src/Cardano/Crypto/Hashing.hs:155-167). It needs none of
+    Byron's ledger codecs.
+    """
+    from vibe.cardano.binary.decoder import enforce_size
+    from vibe.cardano.binary.reader import CborReader
+
+    enforce_size(d, "GenTxId (ByronBlock cfg)", 2)
+    tag = d.decode_word8()
+    if tag > _BYRON_MAX_TAG:
+        raise DecoderErrorUnknownTag("GenTxId (ByronBlock cfg)", tag)
+    assert isinstance(d, CborReader)
+    raw = CborReader.decode_bytes(d)
+    if len(raw) != _HASH_SIZE:
+        raise DecoderErrorCustom("AbstractHash", "Bytes not expected length")
+    return GenTxId(CardanoEra.BYRON, TxId(raw), tag)
 
 
 def _decode_era_gentxid(era_index: int, d: Decoder) -> GenTxId:
     if era_index == CardanoEra.BYRON:
-        raise ByronBlockNotSupported("GenTxId")
+        return _byron_gentxid(d)
     from vibe.cardano.ledger.eras.conway.tx import decode_conway_gen_tx_id_payload
 
     enforce = getattr(d, "enforce_decoder_version", None)
@@ -372,9 +482,10 @@ def decode_gentxid(d: Decoder) -> GenTxId:
     """Decode ``NS`` of a 32-byte TxId, at the era's ``eraProtVerLow``.
 
     Every Shelley-based era (Dijkstra too) decodes its ``GenTxId`` with the
-    same ``DecCBOR TxId``; Byron raises ``ByronBlockNotSupported``.
+    same ``DecCBOR TxId``; Byron with ``decodeByronGenTxId`` (:func:`_byron_gentxid`).
 
-    Haskell: ``decodeNodeToNode _ _ = fromEraCBOR @era`` (S:229-233; N2C S:392-396).
+    Haskell: ``decodeNodeToNode _ _ = fromEraCBOR @era`` (S:229-233; N2C S:392-396);
+    Byron Byron/Node/Serialisation.hs:148-150 (N2C :181-183).
     """
     _, txid = decode_ns(d, _decode_era_gentxid)
     return txid
