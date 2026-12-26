@@ -138,11 +138,11 @@ class PraosState:
     # previously persisted state (e.g. era-aware stability window).
     #
     # Version history:
-    #   1 — legacy oracle format (Koios-anchored nonce snapshot)
-    #   2 — pre-B-2 era-aware format (still oracle-derived; saved as praos_state.json)
+    #   1 — retired oracle format (an externally anchored nonce snapshot)
+    #   2 — retired pre-B-2 era-aware format, also oracle-derived
     #   3 — B-2 Step 4: deterministic bootstrap-derived format, persisted as
-    #       praos_state.cache.json with ``source: 'computed'`` stamp. The legacy
-    #       praos_state.json oracle is no longer consulted at boot.
+    #       praos_state.cache.json with ``source: 'computed'`` stamp. No
+    #       nonce oracle file is read at boot (RUN-14, M7.8.18a).
     #   4 — Invalidates every v3 cache. v3 caches were produced by the
     #       2026-06-02 bootstrap, whose nonce history diverged from Haskell
     #       (VNODE-420: VRFKeyBadProof on 2026-06-03). The bootstrap is now
@@ -154,18 +154,17 @@ class PraosState:
     #       Koios' 25f66abf….) Any v3 cache must be discarded on first boot.
     PERSIST_VERSION = 4
 
-    # B-2 Step 4: persisted cache filename. The old ``praos_state.json``
-    # oracle is intentionally NOT re-used — when the run.py boot path sees
-    # one, it logs a loud warning and ignores it.
+    # B-2 Step 4: persisted cache filename. vibe computes this file itself;
+    # Haskell keeps the PraosState inside the LedgerDB's ExtLedgerState
+    # snapshots instead (M7.6.9 moves it there and deletes this file).
     PERSIST_FILENAME = "praos_state.cache.json"
-    LEGACY_FILENAME = "praos_state.json"
 
     def save(self, path: Path) -> None:
         """Persist praos state to a JSON cache file for restart recovery.
 
         Writes the v3 format with a ``source: 'computed'`` metadata stamp
         so future migrations can distinguish bootstrap-derived state from
-        any legacy oracle file.
+        the retired oracle-derived formats.
         """
         import json
         from pathlib import Path as _Path
@@ -232,65 +231,6 @@ class PraosState:
             active_slot_coeff=data["active_slot_coeff"],
             randomness_stabilisation_window=data.get("randomness_stabilisation_window"),
         )
-
-    @classmethod
-    def load_legacy_v2(cls, path: Path) -> PraosState:
-        """Restore praos state from a legacy v2 oracle file (LEGACY_FILENAME).
-
-        The v2 format predates the version-stamped v3 cache. It is the
-        Koios-anchored oracle snapshot we used pre-B-2. The file may or may
-        not have a ``version`` key (legacy hand-seeds often omit it). It
-        may also lack ``randomness_stabilisation_window`` — in that case we
-        synthesize one from ``(security_param, active_slot_coeff)`` via the
-        ``_stability_window`` helper (which falls back to ceil(3k/f), the
-        TPraos/Babbage formula). Callers that need the Conway window
-        (ceil(4k/f)) should write ``randomness_stabilisation_window``
-        explicitly into the v2 file.
-
-        This loader is intentionally separate from :meth:`load` so the
-        default bootstrap path cannot accidentally consume a stale
-        oracle. It is invoked only when
-        ``VIBE_USE_LEGACY_PRAOS_ORACLE=true`` is set at boot time.
-        """
-        import json
-        from pathlib import Path as _Path
-
-        data = json.loads(_Path(path).read_text())
-        # Length invariants — protect against silently corrupt persisted bytes.
-        for field_name in (
-            "epoch_nonce",
-            "evolving_nonce",
-            "candidate_nonce",
-            "lab_nonce",
-            "last_epoch_block_nonce",
-        ):
-            v = bytes.fromhex(data[field_name])
-            if len(v) != 32:
-                raise ValueError(
-                    f"{cls.LEGACY_FILENAME}: {field_name} must be 32 bytes, got {len(v)}"
-                )
-        security_param = data["security_param"]
-        active_slot_coeff = data["active_slot_coeff"]
-        explicit_window = data.get("randomness_stabilisation_window")
-        return cls(
-            epoch_nonce=bytes.fromhex(data["epoch_nonce"]),
-            evolving_nonce=bytes.fromhex(data["evolving_nonce"]),
-            candidate_nonce=bytes.fromhex(data["candidate_nonce"]),
-            lab_nonce=bytes.fromhex(data["lab_nonce"]),
-            last_epoch_block_nonce=bytes.fromhex(data["last_epoch_block_nonce"]),
-            current_epoch=data["current_epoch"],
-            epoch_length=data["epoch_length"],
-            security_param=security_param,
-            active_slot_coeff=active_slot_coeff,
-            randomness_stabilisation_window=_stability_window(
-                security_param, active_slot_coeff, explicit=explicit_window
-            ),
-        )
-
-
-# ---------------------------------------------------------------------------
-# Stability window
-# ---------------------------------------------------------------------------
 
 
 def _stability_window(

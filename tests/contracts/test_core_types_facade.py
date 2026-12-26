@@ -189,6 +189,18 @@ ALLOWED_DEFINITIONS: dict[tuple[str, str], str] = {
         "Tx",
     ): "the tx-submission test protocol's Tx txid (Test/Ouroboros/Network/TxSubmission/Types.hs:76-93)",
     (
+        "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/simple_mempool.py",
+        "TxId",
+    ): "the txid type variable of ouroboros-network's Mempool.Simple (Mempool m txid tx)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/simple_mempool.py",
+        "Tx",
+    ): "the tx type variable of ouroboros-network's Mempool.Simple (Mempool m txid tx)",
+    (
+        "packages/vibe-cardano/tests/network/test_txsubmission_outbound.py",
+        "Tx",
+    ): "the tx-submission test protocol's Tx txid (Test/Ouroboros/Network/TxSubmission/Types.hs:76-93)",
+    (
         "packages/vibe-cardano/src/vibe/cardano/testing/ledger_db_test_block.py",
         "Tx",
     ): _LEDGER_DB_TEST_TX,

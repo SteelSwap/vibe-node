@@ -478,9 +478,14 @@ def setup_nes(nes: Any, pv: int) -> Any:
     return dc.replace(nes, nes_es=dc.replace(es, es_l_state=ls2))
 
 
-def write_setup_snapshot(src: Path, dst: Path, pv: int) -> Path:
+def write_setup_snapshot(
+    src: Path, dst: Path, pv: int, extra_outputs: Sequence[tuple[bytes, int]] = ()
+) -> Path:
     """``src``'s snapshot with the set-up state and the funding output (cf.
     epoch_boundary_mutations.write_mutated_snapshot).
+
+    ``extra_outputs`` (module m7.4.9a's collateral outputs): ``(address, coin)`` pairs
+    added as ``FUND_TXID#1``, ``FUND_TXID#2``, … next to the funding output ``#0``.
     """
     from vibe.cardano.consensus.ledger.tables import InMemoryUTxOTables, iter_tables
     from vibe.cardano.consensus.shelley.snapshot_codec import (
@@ -507,6 +512,8 @@ def write_setup_snapshot(src: Path, dst: Path, pv: int) -> Path:
         raise ValueError(f"{src}: the tables file does not round-trip")
     entries = dict(iter_tables(tables))
     entries[TxIn(TxId(FUND_TXID), 0)] = mk_tx_out(pay_address(), FUNDS)
+    for ix, (addr, coin) in enumerate(extra_outputs, start=1):
+        entries[TxIn(TxId(FUND_TXID), ix)] = mk_tx_out(addr, coin)
     tnew = encode_snapshot_tables(ledger, InMemoryUTxOTables(entries))
     out = dst / src.name
     out.mkdir(parents=True)

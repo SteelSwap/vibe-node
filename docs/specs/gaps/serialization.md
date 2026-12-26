@@ -813,7 +813,7 @@ Held for later, each with its owner:
 
 **Implications:** wherever Haskell would force such a block (opening the ImmutableDB or VolatileDB with block validation, M7.2.2 and M7.2.7; applying it in BBODY, M7.4.22; the receive path, M7.7.9), vibe must reproduce what that exception does to the Haskell node at that point, not invent a validation failure. That is for those modules to measure against the oracle or the devnet.
 
-**Status:** kept (Haskell's behaviour), documented here; the downstream effect is owned by M7.2.2, M7.2.7, M7.4.22 and M7.7.9.
+**Status:** kept (Haskell's behaviour), documented here; the downstream effect is owned by M7.2.2, M7.2.7, M7.4.22 and M7.7.9. M7.4.22: BBODY builds the block's transactions (`tx_seq_block_body`) before its first check, so such a body raises `AlignedValidFlagsError` and BBODY reports no failure; by the strictness above a Haskell block value with that body never reaches BBODY.
 
 **Discovered during:** M7.1.12a (block-body-segments), the 11.2.4 ledger-oracle table
 
@@ -933,7 +933,7 @@ Held for later, each with its owner:
 
 **Implications:** none left on the measured rows. Before the repin this was a validity disagreement (vibe would accept a transaction, and a block that carries it, that the Haskell node refuses). After it, 28 strict xfails XPASSed and were deleted (indefinite-length asset names in outputs and the pre-Conway eras, tag 24 over indefinite bytes in inline datums and reference scripts, indefinite Plutus script and datum bytes, tag 55799 around the inputs and the fee), the fork's 1571 Conway and 1207 pre-Conway frozen verdicts all agree through vibe's decoders, and with vibe's own checks switched off the indefinite vkey, bootstrap chain code and reference-script bytes are still refused (`test_the_fork_now_refuses_indefinite_bytes_too`). vibe's own definite-bytes checks in those walkers are a second layer now (held cleanup row, milestones.md S1/S3/S5). Version 12 and later, where Haskell accepts either form, stay the upgrade track's.
 
-**Status:** fixed in vibe by the M7.1.4e repin onto fork main (pycardano PR #19, 2026-12-26). The rest of VNODE-686 (the cbor2 tag-30 fix, fork PRs #20 and #21) is open.
+**Status:** fixed in vibe by the M7.1.4e repin onto fork main (pycardano PR #19, 2026-12-26). Fork PRs #20 and #21 are in vibe too since the repin onto fork main 796d8a8 (2026-12-26); the rest of VNODE-686 (the cbor2 tag-30 fix and its release) is open.
 
 **Discovered during:** M7.1.4b review (pycardano fork PR #15), sweeping 7,186 crafted transactions through the 11.2.4 ledger oracle.
 
@@ -1034,12 +1034,12 @@ Held for later, each with its owner:
 
 **Delta:**
 
-- The pinned fork (fork main, 049db84) has no size bound. The 11.2.4 oracle accepts 1488 assets under one policy and refuses 1489, at versions 7 and 9, in an output and in the mint. The fork accepts both. A 1489-asset mint is about 6 KB, so it fits in a 16 KiB transaction.
-- The fork's `_Script` accepts `[3, bytes]` at version 7.
+- Fork main before PR #20 (049db84, pinned until 2026-12-26) had no size bound. The 11.2.4 oracle accepts 1488 assets under one policy and refuses 1489, at versions 7 and 9, in an output and in the mint. The fork accepts both. A 1489-asset mint is about 6 KB, so it fits in a 16 KiB transaction.
+- The fork's `_Script` accepted `[3, bytes]` at version 7.
 
 **Implications:** both are validity disagreements. vibe would accept a transaction that Haskell refuses at decode, and so would forge or accept a block that the Haskell node refuses. Fork branch `m7.1.8-multiasset-compact-bound` (fac103f) adds the bound and the version-7 refusal, with 11 fork tests, and the full fork suite passes. With that branch the 253-row differential agrees on every row. Until the repin, the 9 rows are strict xfails in `tests/conformance/divergences/serialization.toml`.
 
-**Status:** open. Fork branch pushed, PR not opened. The repin is owned by VNODE-686 (M7.1.4d).
+**Status:** fixed in vibe by the repin onto pycardano fork main 796d8a8 (fork PR #20, 2026-12-26). The strict xfails of `test_tx_out.py` and the pre-Conway probes XPASSed and were deleted.
 
 **Discovered during:** M7.1.8 (value-txout), the 11.2.4 oracle differential over outputs and mint maps.
 
@@ -1061,7 +1061,7 @@ Held for later, each with its owner:
 
 Shelley to Babbage (m7.1.15a) do not depend on the fork here: their era rules refuse a null under any body key (Allegra's `()` mint aside), witness key or tag-259 auxiliary-data key before the fork runs, and the 11.2.4 oracle agrees on all 95 "body key k null" and 45 "witness key k null" probe rows.
 
-**Status:** open until the VNODE-686 repin; the fork fix is pushed, PR not opened.
+**Status:** fixed in vibe by the repin onto pycardano fork main 796d8a8 (fork PR #20, 2026-12-26). The output, body and auxiliary-data rows XPASSed and were deleted.
 
 **Discovered during:** wave I adversarial review of M7.1.8 and M7.1.11 (oracle probes).
 
@@ -1162,12 +1162,12 @@ Shelley to Babbage (m7.1.15a) do not depend on the fork here: their era rules re
 
 **Delta:**
 
-- The pinned fork (fork main, 049db84) stops at cbor2's default `max_depth` of 400. Past that, `check_plutus_data` and `RawPlutusData.from_primitive` recurse past Python's limit.
+- Fork main before PR #21 (049db84, pinned until 2026-12-26) stopped at cbor2's default `max_depth` of 400. Past that, `check_plutus_data` and `RawPlutusData.from_primitive` recurse past Python's limit.
 - cbor2 resolves 28/29 (shared values) and 256/25 (string references) itself and hands back the value without its tag, so the fork takes `256(258([...]))` for a set. The fork dropped 55799 too until PR #19, which vibe runs since the M7.1.4e repin.
 
 **Implications:** both are validity disagreements. With the deep datum, vibe would refuse a transaction Haskell accepts, and so would refuse a block the Haskell node adopts. With the tags, vibe would accept a transaction Haskell refuses at decode. Fork branch `m7.1.11-data-nesting-depth` (3bc13de) bounds `max_depth` by the input length (every level takes a byte). It makes `check_plutus_data` and `_normalize` iterative: the verdicts, offsets and texts are unchanged on 14,591 generated items checked against the recursive version. It keeps the four reference tags as plain `CBORTag` values on both decode routes. With that branch all 1730 rows of `conway_tx.oracle.jsonl` agree. Until the repin, 32 rows of `test_conway_tx.py` are strict xfails in `tests/conformance/divergences/serialization.toml`. The branch fixes 25 of them: 21 deep-data rows and 4 reference-tag rows. The other 7 (2 tag-55799 rows and 5 indefinite-bytes rows) XPASSed with the M7.1.4e repin onto fork main (PR #19) and were deleted. Seven more (tags 28, 256 and 55799 around the witness set and the auxiliary data, and a native script's key hash in indefinite chunks) were deleted by M7.1.10b: vibe's witness and auxiliary-data walkers read those heads as Haskell does and refuse them. Re-encoding very deep data still recurses (cbor2's encoder). vibe never re-encodes: it hashes and sends the original bytes.
 
-**Status:** open. Fork branch pushed, PR not opened. The repin is owned by VNODE-686 (M7.1.4d).
+**Status:** fixed in vibe by the repin onto pycardano fork main 796d8a8 (fork PR #21, 2026-12-26). The deep-data and reference-tag strict xfails, and the 50 Dijkstra corpus rows that inherited them, now agree with Haskell; the entries were deleted.
 
 **Discovered during:** M7.1.11 conway-tx (VNODE-526), the PLU-M3 check of the fork's `check_plutus_data` against the 11.2.4 oracle, and its seeded mutation corpus.
 
@@ -1191,7 +1191,7 @@ The fix is on pycardano fork branch `m7.1.10b-native-script-depth` (commits fee5
 
 On the fork branch, the fork alone gives Haskell's verdict on all 119 rows of the `witness` group and on the 97 rows of `pre_conway_native_script.oracle.jsonl`, on both of its decode routes. The fork's `test_haskell_native_script.py` freezes 198 rows of the pinned image (`sha256:0d75268a...`): those 168 native-script rows and 30 new probes (the sub-script list as a map, under tag 258 or as bytes; a bool or a small bignum as a count; a bool slot; non-minimal integers; indefinite-length arrays). The fork at the branch base (cd57300) disagrees with Haskell on 126 of them, the branch on none. With vibe's `pycardano` pointed at the branch head in a throwaway environment (the committed lock unchanged), the 11 strict xfails XPASS and every verdict test of `test_tx_wits.py`, `test_conway_tx.py` and `test_pre_conway_native_scripts.py` still agrees. Over all of `packages/vibe-cardano/tests/ledger` and `tests/serialization` (18,313 tests), the run against the branch differs from the run against its base (cd57300) by exactly 26 tests, none of them a verdict test that agreed before: the 11 XPASSes; 12 mutant checks that no longer catch anything (dropping vibe's second decode of a native script changes no verdict once the fork refuses the same scripts); `test_a_standalone_output_checks_its_reference_script`, which now meets the fork's text first (text only); and in `test_conway_block.py` the floor of 75 refused witness rows (69 now: the 10 deep rows are accepted) and the mutant that drops vibe's checks from the block parts (nothing differs without them). M7.1.10c's block-level rows came after that measurement; the wave O review measured them the same way, with M7.1.4e's repin merged and vibe's `pycardano` at 9e38dc7: their 24 strict xfails XPASS, and its two block-level mutants (`test_part_checks_switched_off_are_caught`, `test_body_reference_script_check_switched_off_is_caught`) catch nothing more, since the fork refuses the out-of-range scripts itself. Those 17 tests go with the cleanup after the repin.
 
-**Status:** fixed vibe-side for the integer bounds (M7.1.10b, VNODE-715). Deep scripts: fixed on fork branch `m7.1.10b-native-script-depth` (fee502c, 9e38dc7); held off until the VNODE-686 repin, see the S1/S3/S5 held-off table.
+**Status:** fixed. The integer bounds vibe-side (M7.1.10b, VNODE-715) and in the fork; the deep scripts by the repin onto pycardano fork main 796d8a8 (fork PR #22, 2026-12-26). The 35 strict xfails (10 in `test_tx_wits.py`, 1 in `test_conway_tx.py`, 24 in `test_conway_block.py`) XPASSed and were deleted. The 17 tests named above were retargeted, none of them a verdict: the mutants that drop vibe's second decode now assert that the fork alone keeps Haskell's verdict (`test_the_fork_now_refuses_these_too`, `test_the_fork_now_refuses_native_scripts_too`, `test_part_checks_switched_off_change_no_verdict`, `test_body_reference_script_check_switched_off_changes_no_verdict`, `test_block_parts_without_vibes_checks_give_the_same_verdict`), the floor of refused witness rows is 65 (69 measured), and the standalone reference-script test matches the fork's `expected int` (Haskell's text adds the `Script: ` wrapper; text only). Dropping vibe's second decode is the held cleanup row (S1/S3/S5).
 
 **Discovered during:** M7.1.11 conway-tx (VNODE-526), m7.1.6's rows wrapped in a transaction; extended to all five places in M7.1.10b.
 
