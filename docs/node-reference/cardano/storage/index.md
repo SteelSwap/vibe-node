@@ -1133,7 +1133,8 @@ Two differences from Haskell remain, both recorded in the
 - The Byron integrity check is not ported (M7.3.8). Byron chunks are parsed under both
   policies since M7.2.13b (the M7.2.7 fallback to `VALIDATE_MOST_RECENT_CHUNK` is deleted at
   M7.2.7b), but a Byron block without a matching CRC stops the open before anything is
-  truncated, where Haskell would verify and keep it.
+  truncated, where Haskell would verify and keep it (the choice as built, pending Elder's
+  decision).
 - The ImmutableDB has no hash index, as in Haskell, but the legacy ChainDB API still looks blocks
   up by hash. `ChainDB.get_block` finds an ImmutableDB block when its slot is given or known
   (on the chain fragment, or the ImmutableDB tip); `get_blocks` passes the slots of its
