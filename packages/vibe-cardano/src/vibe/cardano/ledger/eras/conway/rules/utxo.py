@@ -95,13 +95,9 @@ __all__ = [
 def _enc_tx_in(e: Encoder, txin: TxIn) -> None:
     """``encCBOR (TxIn txId index) = encodeListLen 2 <> encCBOR txId <> encCBOR index``
     (cardano-ledger-core TxIn.hs:124-128): the 32 id bytes and the ``Word16`` index.
-
-    Over the lean core ``TxIn`` (M7.1.4b), as ``consensus/shelley/query.py`` writes it.
     """
-    from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
-
     e.encode_list_len(2)
-    e.encode_bytes(tx_in_id_bytes(txin))
+    e.encode_bytes(bytes(txin.transaction_id))
     e.encode_word16(txin.index)
 
 

@@ -108,9 +108,14 @@ def kh(name: str) -> Any:
 
 
 def cred(name: str) -> Any:
-    from vibe.cardano.ledger.core.credential import key_hash_obj
+    try:  # the lean core types (M7.1.4b)
+        from vibe.cardano.ledger.core.credential import key_hash_obj  # type: ignore[attr-defined]
 
-    return key_hash_obj(bytes(kh(name)))
+        return key_hash_obj(bytes(kh(name)))
+    except ImportError:
+        from vibe.cardano.ledger.core.credential import key_hash_obj
+
+        return key_hash_obj(kh(name))
 
 
 def native_script_hash(script: bytes) -> Any:

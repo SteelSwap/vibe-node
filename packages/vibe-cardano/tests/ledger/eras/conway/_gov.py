@@ -31,12 +31,6 @@ from vibe.cardano.ledger.core.base_types import (
     UnitInterval,
 )
 from vibe.cardano.ledger.core.coin import CompactCoin
-from vibe.cardano.ledger.core.credential import (
-    key_hash_obj as _key_cred,
-)
-from vibe.cardano.ledger.core.credential import (
-    script_hash_obj as _script_cred,
-)
 from vibe.cardano.ledger.core.state.cert_state import (
     CommitteeHotCredential,
     CommitteeMemberResigned,
@@ -76,6 +70,23 @@ from vibe.cardano.ledger.small_steps import (
     Rule,
     apply_sts_opts,
 )
+
+try:  # the lean core types (M7.1.4b) build credentials with functions
+    from vibe.cardano.ledger.core.credential import (  # type: ignore[attr-defined]
+        key_hash_obj as _key_cred,
+    )
+    from vibe.cardano.ledger.core.credential import (  # type: ignore[attr-defined]
+        script_hash_obj as _script_cred,
+    )
+except ImportError:  # the record types on main
+    from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
+
+    def _key_cred(h: bytes) -> Any:
+        return KeyHashObj(KeyHash(h))
+
+    def _script_cred(h: bytes) -> Any:
+        return ScriptHashObj(ScriptHash(h))
+
 
 DEPOSIT = 123
 LIFETIME = 30

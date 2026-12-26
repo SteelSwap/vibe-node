@@ -50,8 +50,8 @@ from vibe.cardano.ledger.eras.conway.utxo import (
 
 SH = ScriptHash(b"\x5c" * 28)
 KH = KeyHash(b"\x4b" * 28)
-SCRIPT = script_hash_obj(bytes(SH))
-KEY = key_hash_obj(bytes(KH))
+SCRIPT = script_hash_obj(SH)
+KEY = key_hash_obj(KH)
 POOL = KeyHash(b"\x70" * 28)
 ANCHOR = Anchor("https://example.com", SafeHash(bytes(32)))
 

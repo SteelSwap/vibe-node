@@ -757,58 +757,8 @@ def test_run_node_starts_the_tracer_and_the_endpoint_before_the_shell(
     assert b"cardano_node_metrics_Mem_resident_int 12288\n" in seen["raw"]
     deadline = time.monotonic() + 2.0
     while _labels() & {RESOURCE_TRACER_LABEL, PROMETHEUS_SIMPLE_LABEL}:
-        assert time.monotonic() < deadline, _outlived_report()
+        assert time.monotonic() < deadline, "the threads outlived the node"
         time.sleep(0.01)
-
-
-def _outlived_report() -> str:
-    """The surviving threads' stacks, and whether they end within 10 s more."""
-    import traceback
-
-    labels = {RESOURCE_TRACER_LABEL, PROMETHEUS_SIMPLE_LABEL}
-    frames = sys._current_frames()
-    stacks = [
-        f"{t.name}:\n" + "".join(traceback.format_stack(frames[t.ident]))
-        for t in threading.enumerate()
-        if t.name in labels and t.ident in frames
-    ]
-    import gc
-    import io
-
-    loops = []
-    for o in gc.get_objects():
-        try:
-            if isinstance(o, asyncio.AbstractEventLoop) and not o.is_closed():
-                loops.append(o)
-        except Exception:  # noqa: BLE001 - diagnostics only
-            pass
-    tasks = []
-    for lp in loops:
-        try:
-            for task in asyncio.all_tasks(lp):
-                buf = io.StringIO()
-                task.print_stack(file=buf)
-                tasks.append(f"task {task!r}:\n{buf.getvalue()}")
-        except Exception as exc:  # noqa: BLE001 - diagnostics only
-            tasks.append(f"loop {lp!r}: {exc!r}")
-    servers = []
-    for o in gc.get_objects():
-        try:
-            if isinstance(o, asyncio.base_events.Server):
-                servers.append(
-                    f"server clients={o._clients!r} waiters={o._waiters!r} "
-                    f"serving={o.is_serving()}"
-                )
-        except Exception:  # noqa: BLE001 - diagnostics only
-            pass
-    start = time.monotonic()
-    while _labels() & labels and time.monotonic() - start < 10.0:
-        time.sleep(0.01)
-    left = sorted(_labels() & labels)
-    return (
-        f"the threads outlived the node; after {time.monotonic() - start:.2f} s more: {left}\n"
-        + "\n".join(stacks + tasks + servers)
-    )
 
 
 def test_run_node_without_a_backend_starts_no_endpoint(
