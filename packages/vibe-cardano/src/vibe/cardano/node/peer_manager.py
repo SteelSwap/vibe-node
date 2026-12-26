@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
@@ -32,10 +33,19 @@ from vibe.core.multiplexer import (
 )
 
 from .config import NodeConfig, PeerAddress
+from .exit import is_storage_failure
 
 __all__ = ["PeerManager", "_RangeTracker"]
 
 logger = logging.getLogger(__name__)
+
+#: Forks a linked task on the receive thread's loop:
+#: ``NodeThreads.fork_linked_task`` bound to that loop (``forkLinkedThread``).
+ForkLinkedTask = Callable[[str, Coroutine[Any, Any, None]], "asyncio.Task[None]"]
+
+#: The label of Haskell's block-adding runner (Storage/ChainDB/Impl/
+#: Background.hs:108-110), which the block processors stand in for.
+ADD_BLOCK_RUNNER = "ChainDB.addBlockRunner"
 
 
 @dataclass
@@ -361,6 +371,7 @@ class PeerManager:
         "_peer_registry",
         "_inline_epoch_cursor",
         "_shared_epoch_cursor",
+        "_fork_linked_task",
     )
 
     def __init__(
@@ -369,8 +380,14 @@ class PeerManager:
         chain_db: Any = None,
         node_kernel: Any = None,
         block_received_event: Any = None,
+        fork_linked_task: ForkLinkedTask | None = None,
     ) -> None:
         self._config = config
+        # The node passes NodeThreads.fork_linked_task (bound to the receive
+        # loop), so a block processor that dies ends the node; without it
+        # (tools, unit tests) a processor is a plain task whose exception
+        # stays on the task.
+        self._fork_linked_task = fork_linked_task
         self._chain_db = chain_db
         self._node_kernel = node_kernel
         self._peers: dict[str, _PeerConnection] = {}
@@ -697,9 +714,9 @@ class PeerManager:
             """Run a task of this connection (:func:`run_miniprotocol`).
 
             A mini-protocol that fails fails the connection, as Haskell's mux
-            does. The node-side helpers (``miniprotocol=False``: the range
-            builder, the shared block processor) are not mini-protocols and
-            only log.
+            does. The range builder (``miniprotocol=False``) is not a
+            mini-protocol and only logs. The block processors do not run
+            here: they are linked tasks (:meth:`_fork_block_processor`).
             """
             await run_miniprotocol(
                 coro,
@@ -905,14 +922,7 @@ class PeerManager:
             # Producers use inline _on_block for synchronous nonce updates.
             is_producer = self._config.pool_keys is not None
             if self._processor_task is None and not is_producer:
-                self._processor_task = asyncio.create_task(
-                    _safe_run(
-                        self._shared_block_processor(stop_event),
-                        "block-processor",
-                        miniprotocol=False,
-                    ),
-                    name="shared-block-processor",
-                )
+                self._start_shared_block_processor(stop_event)
 
             # Nonce worker disabled -- on_block_adopted is called directly
             # in the shared block processor for immediate forge loop update.
@@ -977,16 +987,7 @@ class PeerManager:
             block_sink = _DecodingBlockSink(
                 lambda b: self._decode_fetched_block(b, decode_body=False), inline_queue
             )
-            peer.protocol_tasks.append(
-                asyncio.create_task(
-                    _safe_run(
-                        self._inline_block_processor(inline_queue, stop_event, chain_db),
-                        "block-processor-inline",
-                        miniprotocol=False,
-                    ),
-                    name=f"inline-block-processor-{peer.address}",
-                )
-            )
+            self._start_inline_block_processor(peer, inline_queue, stop_event, chain_db)
         else:
             # Non-producer: the shared processor stores blocks from all peers.
             block_sink = _DecodingBlockSink(
@@ -1139,6 +1140,44 @@ class PeerManager:
             raw_block=raw_wire, era=era, block_body=block_body, hdr=hdr, body=body
         )
 
+    def _fork_block_processor(
+        self, label: str, coro: Coroutine[Any, Any, None]
+    ) -> asyncio.Task[None]:
+        """Start a block processor as a linked task: its failure ends the node.
+
+        Haskell forks ``addBlockRunner`` with ``forkLinkedThread`` on the
+        ChainDB's registry (Storage/ChainDB/Impl/Background.hs:107-110,
+        ``launch`` :141-143), so an exception it lets out is re-raised in the
+        node's main thread. Without a registry (``fork_linked_task`` is
+        ``None``) it is a plain task, and its exception stays on the task.
+        """
+        if self._fork_linked_task is None:
+            return asyncio.create_task(coro, name=label)
+        return self._fork_linked_task(label, coro)
+
+    def _start_shared_block_processor(self, stop_event: asyncio.Event) -> asyncio.Task[None]:
+        """Fork the shared processor (non-producers), the node's ``addBlockRunner`` stand-in."""
+        task = self._fork_block_processor(
+            ADD_BLOCK_RUNNER, self._shared_block_processor(stop_event)
+        )
+        self._processor_task = task
+        return task
+
+    def _start_inline_block_processor(
+        self,
+        peer: _PeerConnection,
+        queue: asyncio.Queue[_FetchedBlock],
+        stop_event: asyncio.Event,
+        chain_db: Any,
+    ) -> asyncio.Task[None]:
+        """Fork a producer connection's inline processor; disconnecting cancels it."""
+        task = self._fork_block_processor(
+            f"{ADD_BLOCK_RUNNER}.inline-{peer.address}",
+            self._inline_block_processor(queue, stop_event, chain_db),
+        )
+        peer.protocol_tasks.append(task)
+        return task
+
     async def _inline_block_processor(
         self, queue: asyncio.Queue[_FetchedBlock], stop_event: asyncio.Event, chain_db: Any
     ) -> None:
@@ -1285,6 +1324,12 @@ class PeerManager:
                     slot,
                 )
         except Exception as exc:
+            # addBlockRunner catches nothing (Background.hs:684-719): a
+            # storage failure ends the node. Other errors are still dropped
+            # until M7.6.9 deletes this catch-all (gap entry "Storage — the
+            # legacy block processor catches every non-storage exception").
+            if is_storage_failure(exc):
+                raise
             logger.error("Block process error: %s", exc, exc_info=True)
 
     async def _shared_block_processor(self, stop_event: asyncio.Event) -> None:
@@ -1423,6 +1468,11 @@ class PeerManager:
                         },
                     )
             except Exception as exc:
+                # As in _process_block_inline: a storage failure ends the node
+                # (addBlockRunner, Background.hs:684-719); the rest is the
+                # legacy catch-all M7.6.9 deletes.
+                if is_storage_failure(exc):
+                    raise
                 logger.error(
                     "Block process error: %s",
                     exc,

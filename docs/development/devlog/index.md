@@ -11,6 +11,11 @@ Each entry is organized by phase, with specific module and work item details.
 - **[2026-12-25 — M7.8.15a: the forge's leadership step becomes Haskell's](2026-12-25-m7-8-15a-forge-leadership.md)**
     - `checkShouldForge`, the Praos `BlockForging` and the `HotKey` drive every slot; `TraceForgeEvent` texts at Haskell's severities
     - No forging before the opcert's start or past `maxKESEvolutions`; the thread survives an expired key; an absent pool has sigma 0 (EPOCH-M4)
+- **[2026-12-25 — A storage failure ends the node](2026-12-25-storage-failure-exit.md)** (M7.2.8b, VNODE-711)
+    - The block processors and the snapshot loop are linked tasks; storage failures in the legacy catch-alls are re-raised
+    - Answers M7.0.14 caveat 2: vibe-node ran on after an `FsError` where the Haskell control exited 1
+    - Haskell-derived subprocess tests: exit 1, no `clean` after a corruption, `ValidateAll` on restart; the devnet re-run is pending
+
 - **[2026-12-22 — M7 rework, day two](2026-12-22-m7-rework-day-two.md)**
     - 60 PRs merged from the kickoff to #219; 43 of 148 repair modules merged, 7 verified against Haskell
     - Storage wave (ImmutableDB, VolatileDB, sqlite StateMap), cbor2 fork 6.1.5.post5, PraosState, ChainDB Paths agrees with Haskell on 950 cases

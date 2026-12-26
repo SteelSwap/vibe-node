@@ -13,7 +13,11 @@ builds the same ``SelectView`` from the legacy decoder
 (:func:`vibe.cardano.serialization.block.decode_block_header_raw` on the raw
 header the VolatileDB returns), and ChainDB's tiebreaks
 (``storage/chaindb.py``) use the real chain order now. It is deleted when
-ChainSel moves to typed headers (M7.3.14 / M7.6.9).
+ChainSel moves to typed headers (M7.3.14 / M7.6.9). Its typed replacement is
+:mod:`vibe.cardano.consensus.hardfork.cardano.chain_sel` (plan module 6.6b):
+the hard fork chain order over ``HardForkHeader`` s, which the ported ChainSel
+uses through ``cardano_chain_sel_config``; the live node switches to it at
+the 6.9 cutover.
 
 The tiebreak VRF is the one ``pTieBreakVRFValue`` names: the leader VRF output
 (``bheaderL``) for TPraos headers, Shelley to Alonzo

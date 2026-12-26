@@ -28,6 +28,44 @@ each also fails with `vibe_observed: false`. None of these runs was a
 Haskell-only control. Their `control` class is the Haskell pair, and the
 `control` phase is normal running with vibe present.
 
+## The window and strict rules (m7.0.7b follow-up)
+
+The monitor's verdict is now decided by `--rule window` (criterion 7's own
+wording: both heads within 2160 slots of their common ancestor, each node
+judged from its first reachable round; the default, pending Elder's
+confirmation) or `--rule strict` (every judged round on one chain, start-up
+included; a diagnostic). Both are reported in `verdicts`
+(`infra/devnet/README.md`, "The tip monitor").
+
+Only the summaries of these runs are committed, not their `samples.jsonl`,
+so they cannot be re-judged whole. The excerpts that are committed, as test
+fixtures in `tests/conformance/tipmon/recorded/`, are sampled rounds
+(`cli`/`ping`, no `"format"`, no headers): the window judgement needs the
+followed chains' headers to find a common ancestor, so a sampled replay has
+only the strict judgement (`verdict_rule: strict`, `window: null`), and
+`tipmon replay --rule window` and `--rule strict` give the same summary:
+
+| Fixture | Rounds | Either rule |
+|---|---|---|
+| `samples.jsonl` (shakedown control) | 88 | control 88/88 agreed; vibe 0/88 (`parse`); `ok: false` |
+| `partition-samples.jsonl` (run B partition) | 49 | control 31/49 (`diverged` 18); vibe 0/49 (`parse`); `ok: false` |
+| `burst-samples.jsonl` (run B control, the false divergence) | 26 | control 25/26 (`diverged` 1); vibe 0/26 (`parse`); `ok: false` |
+
+What each run-B scenario gives under each rule, the window column read off
+the recorded facts rather than re-judged (it holds for a followed run with
+the same events):
+
+| Scenario | Strict (as recorded, sampled rule) | Window |
+|---|---|---|
+| `run-b-partition` | control 301/319; `ok: false` | the fork's two sides were at most 109 slots apart and healed within 27.5 s, far within 2160 slots of the fork point: the control would agree. vibe reported no tip in any round, so the run still fails (vibe never reachable, or `vibe_observed: false` if it is followed at genesis) |
+| `run-b-control` | control 7,058/7,059 (one sampled false divergence); `ok: false` | the burst is one chain, so the control would agree; vibe as above: fails |
+| `run-b-stop-vibe` | control 301/301; vibe 0/301; `ok: false` | control agrees; vibe as above, and after the stop every vibe round is a failure: fails |
+| `run-b-freeze` | every round a failure, two watchdog trips; `ok: false` | the paused nodes' failures come after their first reachable round, so they count; the watchdog trips: fails |
+
+No run here passes under either rule, because vibe never answered with a
+tip. The window rule's effect on a real run is measured by the m7.0.7b
+acceptance pass (VNODE-643), whose followed samples replay under both rules.
+
 ## Run B: the verification run
 
 One hold of the devnet lock, sampling with the monitor at commit `5dfe7f9f`:

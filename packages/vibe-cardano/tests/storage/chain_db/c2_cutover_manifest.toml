@@ -1,0 +1,308 @@
+# C2 cutover manifest (m7.6.9a, VNODE-566, VNODE-710).
+#
+# The ChainDB cutover (m7.6.9) deletes or retires everything listed here.
+# Until then test_c2_cutover_manifest.py freezes the set: a NEW use in product
+# code (packages/{vibe-cardano,vibe-core,vibe-tools}/src, infra/**/*.py) fails
+# CI; a use that has gone is only a warning. The cutover PR deletes the
+# modules, attributes, file names and boot symbols below, then this manifest
+# and the growth guard, and turns the six C2 entry gates on.
+#
+# Haskell citations are ouroboros-consensus 88ae3dbc, paths relative to
+# ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/ unless
+# another package is named.
+#
+# users: one line per product user, keyed by dotted module name (infra files
+# by repo-relative path), valued with the registry module that switches that
+# user. Every user is switched in the cutover PR itself unless named
+# otherwise: the legacy ChainDB, ledger and follower vanish there, so each
+# caller needs at least the minimal swap then (rework-plan.md: "6.9 owns the
+# minimal peer_manager.py swap so main stays importable after 6.9 alone").
+# Later modules (8.15 forge, 8.18 kernel record) delete what is left of
+# forge_loop.py and kernel.py; they do not keep these uses alive.
+#
+# allow: a non-legacy use of a listed name (a new module that legitimately
+# reuses the name), with a reason. Allowed uses never fail the guard or the
+# gates. Use one instead of weakening the scanner.
+
+# ---------------------------------------------------------------------------
+# Legacy modules (the 6.9 row of the rework-plan cleanup ledger)
+# ---------------------------------------------------------------------------
+
+[[module]]
+name = "vibe.cardano.storage.chaindb"
+haskell = "Storage.ChainDB.Impl.openDBInternal (Storage/ChainDB/Impl.hs:141-381): ImmutableDB + VolatileDB + LedgerDB, initialChainSelection, the CDB env and the API.ChainDB record (Storage/ChainDB/API.hs:179-260)"
+replacement = "vibe.cardano.storage.chain_db.impl.open_db (6.7b) over chain_db.{chain_sel,background,query,follower_impl,iterator_impl,types}"
+findings = ["CDB-03", "EVID-MISS-1", "RUN-2"]
+[module.users]
+"vibe.cardano.node.run" = "m7.6.9"
+"vibe.tools.devnet.killcheck" = "m7.6.9"
+
+[[module]]
+name = "vibe.cardano.storage.ledger_seq"
+haskell = "Storage.LedgerDB.V2.LedgerSeq: one AnchoredSeq of StateRef (ExtLedgerState, tables handle) (Storage/LedgerDB/V2/LedgerSeq.hs:161-186)"
+replacement = "vibe.cardano.storage.ledger_db.v2.ledger_seq (6.3a/b)"
+findings = ["CDB-03", "RUN-M1"]
+[module.users]
+"vibe.cardano.node.run" = "m7.6.9"
+
+[[module]]
+name = "vibe.cardano.storage.chain_follower"
+haskell = "Storage.ChainDB.Impl.Follower.newFollower / followerClose (Storage/ChainDB/Impl/Follower.hs:92-165)"
+replacement = "vibe.cardano.storage.chain_db.follower_impl (6.5) through ChainDB.new_follower"
+findings = ["CDB-03"]
+[module.users]
+
+[[module]]
+name = "vibe.cardano.storage.ledger"
+haskell = "the UTxO lives in the LedgerTables of the ExtLedgerState in the LedgerDB V2 (Storage/LedgerDB/V2/InMemory.hs:75-90, the tables handle of Storage/LedgerDB/V2/LedgerSeq.hs:161-164); snapshots via implTakeSnapshot (V2/InMemory.hs:190-227)"
+replacement = "vibe.cardano.storage.ledger_db.v2.{in_memory,sqlite_backend} under vibe.cardano.storage.ledger_db.v2.impl"
+findings = ["LIVE-2", "LIVE-3", "CDB-03"]
+[module.users]
+"vibe.cardano.node.run" = "m7.6.9"
+"vibe.cardano.sync.mithril" = "m7.2.7"
+"vibe.tools.devnet.killcheck" = "m7.6.9"
+
+[[module]]
+name = "vibe.cardano.node.ledger_updater"
+haskell = "none: ChainSel validates the candidate through LedgerDB.validateFork (Storage/ChainDB/Impl/ChainSel.hs:1305) and switchTo commits the forker (ChainSel.hs:884-903); the one ExtLedgerState is read with getCurrentLedger (Storage/ChainDB/API.hs:248)"
+replacement = "vibe.cardano.storage.chain_db.chain_sel (6.6a/b) with ledger_db.v2.forker; consumers read ChainDB.get_current_ledger"
+findings = ["CDB-03", "EPOCH-08", "EPOCH-09", "LIVE-2"]
+[module.users]
+"vibe.cardano.node.forge_loop" = "m7.6.9"
+"vibe.cardano.node.peer_manager" = "m7.6.9"
+
+[[module]]
+name = "vibe.cardano.sync.replay"
+haskell = "Storage.LedgerDB.API.initialize and replayStartingWith (Storage/LedgerDB/API.hs:532-658, 664-678): replay from the newest usable snapshot, no checkpoint file"
+replacement = "vibe.cardano.storage.ledger_db.api.initialize (6.4b/c)"
+findings = ["EPOCH-17", "EPOCH-06"]
+[module.users]
+"vibe.cardano.node.run" = "m7.6.9"
+
+[[module]]
+name = "vibe.core.storage.interfaces"
+haskell = "Storage.ChainDB.API: the ChainDB record (Storage/ChainDB/API.hs:179-260)"
+replacement = "vibe.cardano.storage.chain_db.api (6.1)"
+findings = ["RUN-2"]
+[module.users]
+"vibe.core.storage" = "m7.6.9"
+
+[[module]]
+name = "vibe.core.storage.memory"
+haskell = "none in the node: Haskell's in-memory ChainDB exists only as the q-s-m reference model of the storage tests"
+replacement = "vibe.cardano.testing.fakes.chain_db.FakeChainDB (6.1)"
+findings = ["RUN-2"]
+[module.users]
+"vibe.core.storage" = "m7.6.9"
+
+# ---------------------------------------------------------------------------
+# Legacy attributes (distinctive names only; ledger_db, immutable_db and the
+# like are deliberately not tracked)
+# ---------------------------------------------------------------------------
+
+[[attribute]]
+name = "_ledger_seq"
+haskell = "LedgerDB V2 keeps its LedgerSeq private in the LedgerDB env; nobody outside writes it (Storage/LedgerDB/V2/LedgerSeq.hs:183-185)"
+replacement = "vibe.cardano.storage.ledger_db.v2.impl (forkers only)"
+findings = ["RUN-M1", "VNODE-710"]
+[attribute.users]
+"vibe.cardano.node.run" = "m7.6.9"
+
+[[attribute]]
+name = "praos_nonce_tvar"
+haskell = "headerStateChainDep . headerState of ChainDB.getCurrentLedger (Storage/ChainDB/API.hs:248; HeaderValidation.hs:185-187)"
+replacement = "ChainDB.get_current_ledger().header_state.chain_dep (vibe.cardano.storage.chain_db.api)"
+findings = ["RUN-M1", "VNODE-710"]
+[attribute.users]
+"vibe.cardano.node.forge_loop" = "m7.6.9"
+"vibe.cardano.node.kernel" = "m7.6.9"
+"vibe.cardano.node.run" = "m7.6.9"
+
+[[attribute]]
+name = "praos_state_tvar"
+haskell = "headerStateChainDep of the ExtLedgerState (HeaderValidation.hs:185-187); the per-point history is getHeaderStateHistory (Storage/ChainDB/API.hs:258)"
+replacement = "ChainDB.get_current_ledger / get_header_state_history (vibe.cardano.storage.chain_db.api)"
+findings = ["RUN-M1", "VNODE-710"]
+[attribute.users]
+"vibe.cardano.node.forge_loop" = "m7.6.9"
+"vibe.cardano.node.kernel" = "m7.6.9"
+"vibe.cardano.node.run" = "m7.6.9"
+
+[[attribute]]
+name = "fragment_tvar"
+haskell = "cdbChain (Storage/ChainDB/Impl/Types.hs:300), read with getCurrentChain (Storage/ChainDB/API.hs:207)"
+replacement = "ChainDB.get_current_chain (vibe.cardano.storage.chain_db.query)"
+findings = ["CDB-03"]
+[attribute.users]
+"vibe.cardano.node.forge_loop" = "m7.6.9"
+"vibe.cardano.node.run" = "m7.6.9"
+
+[[attribute]]
+name = "tip_tvar"
+haskell = "getTipPoint (Storage/ChainDB/API.hs:299), derived from cdbChain"
+replacement = "ChainDB.get_tip_point (vibe.cardano.storage.chain_db.query)"
+findings = ["CDB-03"]
+[attribute.users]
+"vibe.cardano.node.forge_loop" = "m7.6.9"
+
+[[attribute]]
+name = "add_block_inline"
+haskell = "none: every block goes through addBlockAsync (Storage/ChainDB/Impl/ChainSel.hs:292-299) and addBlockRunner (Storage/ChainDB/Impl/Background.hs:670-682)"
+replacement = "ChainDB.add_block_async (vibe.cardano.storage.chain_db.api)"
+findings = ["EVID-MISS-1", "CDB-03"]
+[attribute.users]
+"vibe.cardano.node.forge_loop" = "m7.6.9"
+"vibe.cardano.testing.chain_blocks" = "m7.6.9"
+
+[[attribute]]
+name = "set_immutable_tip"
+haskell = "none: the chain is anchored at the ImmutableDB tip by openDBInternal / initialChainSelection (Storage/ChainDB/Impl/ChainSel.hs:115-180) and copyToImmutableDB (Background.hs:161-205)"
+replacement = "vibe.cardano.storage.chain_db.background.copy_to_immutable_db (6.7a) under open_db"
+findings = ["CDB-03", "RUN-2"]
+[attribute.users]
+"vibe.cardano.node.run" = "m7.6.9"
+
+[[attribute]]
+name = "init_praos_state"
+haskell = "none: the ChainDepState comes from the LedgerDB initialize (Storage/LedgerDB/API.hs:532-658), inside the ExtLedgerState"
+replacement = "vibe.cardano.storage.ledger_db.api.initialize (6.4b/c)"
+findings = ["RUN-M1", "VNODE-710"]
+[attribute.users]
+"vibe.cardano.node.run" = "m7.6.9"
+
+[[attribute]]
+name = "start_chain_sel_runner"
+haskell = "launchBgTasks forks addBlockRunner as a linked thread (Storage/ChainDB/Impl/Background.hs:96-143)"
+replacement = "vibe.cardano.storage.chain_db.impl.open_db launching the background tasks (6.7b)"
+findings = ["RUN-2"]
+[attribute.users]
+"vibe.cardano.node.run" = "m7.6.9"
+
+[[attribute]]
+name = "stop_chain_sel_runner"
+haskell = "closeDB (Storage/ChainDB/Impl.hs:430-437); the runner is a ResourceRegistry linked thread"
+replacement = "ChainDB.close_db (vibe.cardano.storage.chain_db.api)"
+findings = ["RUN-2"]
+[attribute.users]
+"vibe.cardano.node.run" = "m7.6.9"
+
+[[attribute]]
+name = "close_follower"
+haskell = "followerClose of the Follower record (Storage/ChainDB/API.hs:1018; Storage/ChainDB/Impl/Follower.hs:164-165)"
+replacement = "Follower.follower_close (vibe.cardano.storage.chain_db.follower_impl)"
+findings = ["CDB-03"]
+[attribute.users]
+"vibe.cardano.node.miniprotocol_bundle" = "m7.6.9"
+
+[[attribute]]
+name = "apply_adopted_block"
+haskell = "none: a block's ledger effects are applied once, in LedgerDB.validateFork from chainSelectionForBlock (Storage/ChainDB/Impl/ChainSel.hs:618-632, 1305)"
+replacement = "vibe.cardano.storage.chain_db.chain_sel (6.6a/b)"
+findings = ["CDB-03", "EPOCH-08", "EPOCH-09", "LIVE-2"]
+[attribute.users]
+"vibe.cardano.node.forge_loop" = "m7.6.9"
+"vibe.cardano.node.peer_manager" = "m7.6.9"
+
+[[attribute]]
+name = "replay_cred_stakes"
+haskell = "none: stake distributions are part of the ledger state replayed by LedgerDB initialize (Storage/LedgerDB/API.hs:532-658)"
+replacement = "vibe.cardano.storage.ledger_db.api.initialize (6.4b/c)"
+findings = ["EPOCH-17", "EPOCH-06"]
+[attribute.users]
+"vibe.cardano.node.run" = "m7.6.9"
+
+[[attribute]]
+name = "_cred_stakes"
+haskell = "none: the stake distribution is read from the ExtLedgerState of getCurrentLedger (Storage/ChainDB/API.hs:248; Ledger/Extended.hs:120-125)"
+replacement = "ChainDB.get_current_ledger (vibe.cardano.storage.chain_db.api)"
+findings = ["EPOCH-08", "EPOCH-09"]
+[attribute.users]
+"vibe.cardano.node.kernel" = "m7.6.9"
+"vibe.cardano.node.run" = "m7.6.9"
+
+[[attribute]]
+name = "PERSIST_FILENAME"
+haskell = "none: ChainDepState is serialised only inside the ledger snapshot (encodeExtLedgerState, Ledger/Extended.hs:411-433 -> encodeHeaderState, HeaderValidation.hs:728-739)"
+replacement = "the LedgerDB snapshot (vibe.cardano.storage.ledger_db.snapshots.take_snapshot)"
+findings = ["RUN-M1", "VNODE-710"]
+[attribute.users]
+"vibe.cardano.consensus.praos_state" = "m7.6.9"
+"vibe.cardano.node.run" = "m7.6.9"
+"vibe.tools.devnet.killcheck" = "m7.6.9"
+
+[[attribute]]
+name = "LEGACY_FILENAME"
+haskell = "none: there is no nonce oracle file (Ledger/Extended.hs:411-433)"
+replacement = "the LedgerDB snapshot (vibe.cardano.storage.ledger_db.snapshots)"
+findings = ["RUN-M1", "VNODE-710"]
+[attribute.users]
+"vibe.cardano.consensus.praos_state" = "m7.6.9"
+"vibe.cardano.node.run" = "m7.6.9"
+
+# ---------------------------------------------------------------------------
+# Legacy on-disk file names (any non-docstring string constant containing them)
+# ---------------------------------------------------------------------------
+
+[[file_name]]
+name = "praos_state.cache.json"
+haskell = "none: ChainDepState lives in the LedgerDB snapshot (Ledger/Extended.hs:411-433); the cache is renamed into place without an fsync, so a power cut can leave it empty (VNODE-710)"
+replacement = "the LedgerDB snapshot in ledger/ (vibe.cardano.storage.ledger_db.snapshots)"
+findings = ["RUN-M1", "VNODE-710"]
+[file_name.users]
+"vibe.cardano.consensus.praos_state" = "m7.6.9"
+"vibe.tools.devnet.killcheck" = "m7.6.9"
+"infra/preview-sync/diagnostics/diagnose_freeze.py" = "m7.3.14"
+"infra/preview-sync/diagnostics/diagnose_praos_divergence.py" = "m7.3.14"
+"infra/preview-sync/diagnostics/diagnose_inspect_tvar.py" = "m7.6.9"
+"infra/preview-sync/diagnostics/diagnose_live.py" = "m7.6.9"
+
+[[file_name]]
+name = "praos_state.json"
+haskell = "none: there is no nonce oracle file (Ledger/Extended.hs:411-433)"
+replacement = "the LedgerDB snapshot in ledger/"
+findings = ["RUN-M1", "VNODE-710"]
+[file_name.users]
+"vibe.cardano.consensus.praos_state" = "m7.6.9"
+
+[[file_name]]
+name = "replay.checkpoint.json"
+haskell = "none: a restart replays from the newest usable snapshot (Storage/LedgerDB/API.hs:532-658, tryNewestFirst 586-639)"
+replacement = "vibe.cardano.storage.ledger_db.api.initialize (6.4b/c)"
+findings = ["EPOCH-17"]
+[file_name.users]
+"vibe.cardano.node.run" = "m7.6.9"
+
+[[file_name]]
+name = "ledger-snapshots"
+haskell = "the LedgerDB lists only its ledger/ mount, newest number first (defaultListSnapshots, Storage/LedgerDB/Snapshots.hs:318-323); unknown names are ignored"
+replacement = "vibe.cardano.storage.ledger_db.snapshots.default_list_snapshots (6.4a)"
+findings = ["LIVE-3", "LIVE-4"]
+[file_name.users]
+"vibe.cardano.node.run" = "m7.6.9"
+
+[[file_name]]
+name = ".arrow"
+haskell = "snapshots are ledger/<slot>[_suffix] directories named by the state's tip slot (implTakeSnapshot, Storage/LedgerDB/V2/InMemory.hs:190-227)"
+replacement = "vibe.cardano.storage.ledger_db.snapshots.take_snapshot (6.4a)"
+findings = ["LIVE-3", "LIVE-4"]
+[file_name.users]
+"vibe.cardano.node.run" = "m7.6.9"
+
+# ---------------------------------------------------------------------------
+# Boot symbols that must be gone at C2 (checked by test_gate_boot_through_open_db)
+# ---------------------------------------------------------------------------
+
+[[symbol]]
+module = "vibe.cardano.node.run"
+names = [
+    "_legacy_open_chain_db_and_ledger",
+    "_legacy_async_init",
+    "_legacy_replay_cred_stakes",
+    "_reconcile_praos_cache",
+    "_restore_selected_chain",
+    "_snapshot_loop",
+    "STALE_PRAOS_CACHE_SUFFIX",
+]
+haskell = "Node.runWith (ouroboros-consensus-diffusion Ouroboros/Consensus/Node.hs:467-540) -> openChainDB (Node.hs:850-883) -> ChainDB.openDB (Storage/ChainDB/Impl.hs:125-139); snapshots by ledgerDbTaskWatcher (Storage/ChainDB/Impl/Background.hs:325-341) and LedgerDB.tryTakeSnapshot (Storage/LedgerDB/API.hs:334)"
+replacement = "vibe.cardano.storage.chain_db.impl.open_db (6.7b) called from the node's openChainDB"
+findings = ["RUN-2", "RUN-M1", "LIVE-3", "LIVE-4", "EPOCH-17"]

@@ -31,7 +31,9 @@ passed as the pair ``(state, diffs)``; ``LedgerTables blk KeysMK`` is an
 Contract module: imports only the standard library and other contract modules.
 Implementations: 6.3 (:mod:`vibe.cardano.storage.ledger_db.v2`: ``LedgerSeq``,
 forkers, the in-memory reference backend; :mod:`~vibe.cardano.storage.ledger_db.forker`:
-``validate``), 6.4 (snapshots, ``initialize``, replay).
+``validate``), 6.4 (:mod:`~vibe.cardano.storage.ledger_db.snapshots`; ``initialize``
+and ``replay_starting_with`` here, 6.4b; the opener in
+:mod:`~vibe.cardano.storage.ledger_db.open_db`).
 """
 
 from __future__ import annotations
@@ -43,8 +45,12 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol
 
-from vibe.cardano.consensus.block.real_point import RealPoint
-from vibe.cardano.network.block import PointOrOrigin
+from vibe.cardano.consensus.block.real_point import (
+    RealPoint,
+    block_real_point,
+    real_point_to_point,
+)
+from vibe.cardano.network.block import ORIGIN, PointOrOrigin
 
 __haskell_api__ = "Ouroboros.Consensus.Storage.LedgerDB.API"
 
@@ -106,15 +112,24 @@ __all__ = [
     "ReadSnapshotErr",
     "ReadSnapshotFailed",
     "ReadSnapshotIsLegacy",
+    "ReplayFromGenesis",
+    "ReplayFromSnapshot",
+    "ReplayGoal",
+    "ReplayStart",
+    "ReplayedBlock",
     "ResolveBlock",
     "SnapshotFailure",
     "SpecificPoint",
     "StartedPushingBlockToTheLedgerDb",
     "StateRef",
     "Statistics",
+    "StreamCorruptedError",
     "SuccessForkerAction",
     "Target",
     "TestInternals",
+    "TraceReplayEvent",
+    "TraceReplayProgressEvent",
+    "TraceReplayStartEvent",
     "TraceValidateEvent",
     "ValidateArgs",
     "ValidateExceededRollBack",
@@ -131,6 +146,7 @@ __all__ = [
     "ledger_state_read_only_forker",
     "open_read_only_forker",
     "read_only_forker",
+    "replay_starting_with",
     "validate",
     "with_tip_forker",
 ]
@@ -931,7 +947,7 @@ class LedgerDB[L, Blk, Hdr](Protocol):
     def snapshot_request_queue(self) -> Any:
         """The queue ``try_take_snapshot`` fills, served by a ChainDB background thread.
 
-        Its type is ``SnapshotRequestQueue``, defined with the snapshot code (6.4).
+        Its type is ``SnapshotRequestQueue``, defined with the snapshot policy (6.4c).
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.snapshotRequestQueue`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:343-346).
         """
@@ -1172,8 +1188,83 @@ class InitDB[DB, Blk](Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class ReplayStart:
+    """The point a replay started from.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.ReplayStart`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:735-736).
+    """
+
+    point: Point
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayGoal:
+    """The point a replay is expected to end at (the ImmutableDB tip).
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.ReplayGoal`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:738-739).
+    """
+
+    point: Point
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayFromGenesis:
+    """No usable snapshot: every ImmutableDB block is replayed on the genesis state.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.ReplayFromGenesis`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:745-756).
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayFromSnapshot:
+    """``snapshot`` loaded; the blocks after ``start`` are replayed on it.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.ReplayFromSnapshot`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:745-756).
+    """
+
+    snapshot: DiskSnapshot
+    start: ReplayStart
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayedBlock:
+    """One ImmutableDB block was reapplied during the replay.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.ReplayedBlock`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:762-773).
+    """
+
+    point: RealPoint
+    events: Sequence[Any]
+    start: ReplayStart
+    goal: ReplayGoal
+
+
+@dataclass(frozen=True, slots=True)
+class TraceReplayStartEvent:
+    """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.TraceReplayStartEvent`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:712-715), the constructor."""
+
+    event: ReplayFromGenesis | ReplayFromSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class TraceReplayProgressEvent:
+    """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.TraceReplayProgressEvent`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:712-715), the constructor."""
+
+    event: ReplayedBlock
+
+
+type TraceReplayEvent = TraceReplayStartEvent | TraceReplayProgressEvent
+"""Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.TraceReplayEvent`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:712-715)."""
+
+
+def _no_ledger_events(_old: Any, _new: Any) -> Sequence[Any]:
+    """``InspectLedger``'s default ``inspectLedger``: no events."""
+    return ()
+
+
 def initialize[DB, Blk](
-    replay_tracer: Callable[[Any], None],
+    replay_tracer: Callable[[TraceReplayEvent], None],
     snap_tracer: Callable[[Any], None],
     cfg: LedgerDbCfg,
     stream: Any,
@@ -1181,12 +1272,170 @@ def initialize[DB, Blk](
     replay_goal_is_ebb: bool,
     db_iface: InitDB[DB, Blk],
     snap_manager: Any,
+    *,
+    inspect_ledger: Callable[[Any, Any], Sequence[Any]] = _no_ledger_events,
 ) -> tuple[InitLog, DB]:
     """Open the newest usable snapshot (else genesis) and replay the ImmutableDB to its tip.
 
-    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.initialize`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:532-658).
+    ``snap_manager`` is a :class:`~vibe.cardano.storage.ledger_db.snapshots.SnapshotManager`,
+    ``stream`` an ImmutableDB ``StreamAPI``
+    (:class:`vibe.cardano.storage.immutable_db.stream.StreamAPI`),
+    ``replay_goal_is_ebb`` Haskell's ``IsEBB`` and ``inspect_ledger`` the
+    ``InspectLedger`` instance (``inspectLedger (configLedger cfg) old new``
+    on the two ``LedgerState`` s ``current_tip`` gives; the default reports
+    nothing). The snapshots are tried newest first (``tryNewestFirst``):
+
+    * ``snapshotTooRecent``: a goal at ``Origin`` makes every snapshot too
+      recent; otherwise one named after a slot above the goal's (or equal to
+      it when the goal is an EBB) is. It is deleted if temporary, then traced
+      ``InvalidSnapshot s (InitFailureTooRecent s goal)``.
+    * ``initFromSnapshot`` fails with a missing ``meta``, a ``meta`` of another
+      backend or a legacy (file) snapshot: traced and skipped, **not** deleted.
+    * Any other failure: deleted if temporary, *then* traced.
+    * It loads: ``ReplayFromSnapshot s (ReplayStart pt)``, replay from ``pt``.
+    * None left: ``ReplayFromGenesis``, ``initFromGenesis``, replay from Origin.
+
+    The ``InitLog`` nests outer-first, as Haskell's ``acc . InitFailure s e``
+    does. ``traceMarkerIO`` (GHC eventlog markers) has no counterpart.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.initialize`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:532-662).
     """
-    raise NotImplementedError("plan module 6.4 (m7.6.4-ledgerdb-snapshots-replay)")
+    # Snapshots.hs imports this module, so the trace type is imported here.
+    from vibe.cardano.storage.ledger_db.snapshots import InvalidSnapshot
+
+    def snapshot_too_recent(s: DiskSnapshot) -> bool:
+        """``snapshotTooRecent`` (API.hs:579-584)."""
+        slot = getattr(replay_goal, "slot", None)
+        if slot is None:  # pointSlot replayGoal == Origin
+            return True
+        return s.ds_number >= slot if replay_goal_is_ebb else s.ds_number > slot
+
+    def progress_tracer(start: Point) -> Callable[[RealPoint, Sequence[Any]], None]:
+        """``decorateReplayTracerWithStart start (decorateReplayTracerWithGoal goal …)`` (API.hs:718-733)."""
+
+        def trace(pt: RealPoint, events: Sequence[Any]) -> None:
+            replay_tracer(
+                TraceReplayProgressEvent(
+                    ReplayedBlock(pt, events, ReplayStart(start), ReplayGoal(replay_goal))
+                )
+            )
+
+        return trace
+
+    def replay(db: DB, start: Point) -> DB:
+        return replay_starting_with(
+            progress_tracer(start), cfg, stream, db, start, db_iface, inspect_ledger=inspect_ledger
+        )
+
+    failures: list[tuple[DiskSnapshot, SnapshotFailure]] = []
+
+    def logged(final: InitLog) -> InitLog:
+        # ``acc``: the earlier failures wrap the later ones (outer-first).
+        for s, e in reversed(failures):
+            final = InitFailure(s, e, final)
+        return final
+
+    for s in snap_manager.list_snapshots():
+        if snapshot_too_recent(s):
+            err: SnapshotFailure = InitFailureTooRecent(s, replay_goal)
+            snap_manager.delete_snapshot_if_temporary(s)
+            snap_tracer(InvalidSnapshot(s, err))
+            failures.append((s, err))
+            continue
+        res = db_iface.init_from_snapshot(s)
+        if isinstance(res, tuple):
+            db0, pt = res
+            start = real_point_to_point(pt)
+            replay_tracer(TraceReplayStartEvent(ReplayFromSnapshot(s, ReplayStart(start))))
+            return logged(InitFromSnapshot(s, pt)), replay(db0, start)
+        if _skipped_not_deleted(res):
+            # API.hs:609-623: a missing or foreign meta, or a legacy snapshot.
+            snap_tracer(InvalidSnapshot(s, res))
+        else:
+            # API.hs:626-630: delete (if temporary), then trace.
+            snap_manager.delete_snapshot_if_temporary(s)
+            snap_tracer(InvalidSnapshot(s, res))
+        failures.append((s, res))
+    # API.hs:590-606: out of snapshots, start at genesis.
+    replay_tracer(TraceReplayStartEvent(ReplayFromGenesis()))
+    db = db_iface.init_from_genesis()
+    return logged(InitFromGenesis()), replay(db, ORIGIN)
+
+
+def _skipped_not_deleted(err: SnapshotFailure) -> bool:
+    """The failures ``initialize`` traces and skips without deleting (API.hs:609-623)."""
+    if not isinstance(err, InitFailureRead):
+        return False
+    e = err.error
+    if isinstance(e, ReadSnapshotIsLegacy):
+        return True
+    return isinstance(e, ReadMetadataError) and isinstance(
+        e.error, (MetadataFileDoesNotExist, MetadataBackendMismatch)
+    )
+
+
+class StreamCorruptedError(Exception):
+    """The replay's start point is not in the ImmutableDB any more.
+
+    Haskell calls ``error`` with this text (a programming error, never caught).
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.replayStartingWith`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:678-692).
+    """
+
+
+def replay_starting_with[DB, Blk](
+    tracer: Callable[[RealPoint, Sequence[Any]], None],
+    cfg: LedgerDbCfg,
+    stream: Any,
+    init_db: DB,
+    from_point: Point,
+    db_iface: InitDB[DB, Blk],
+    *,
+    inspect_ledger: Callable[[Any, Any], Sequence[Any]] = _no_ledger_events,
+) -> DB:
+    """Reapply every ImmutableDB block after ``from_point`` on ``init_db``.
+
+    ``streamAll stream from id initDb push``: each block goes through
+    ``initReapplyBlock``, then ``inspectLedger`` of the tips before and after,
+    then the ``ReplayedBlock`` trace (``tracer(point, events)``, the start
+    and goal already applied by ``initialize``). A start point the stream does
+    not hold raises :class:`StreamCorruptedError` with Haskell's ``error`` text.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.replayStartingWith`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:664-707).
+    """
+    from vibe.cardano.storage.immutable_db.stream import stream_all
+
+    def push(blk: Blk, db: DB) -> DB:
+        db2 = db_iface.init_reapply_block(cfg, blk, db)
+        events = inspect_ledger(db_iface.current_tip(db), db_iface.current_tip(db2))
+        tracer(block_real_point(blk), events)
+        return db2
+
+    missing = object()
+    res = stream_all(stream, from_point, lambda _pt: missing, init_db, push)
+    if res is missing:
+        raise StreamCorruptedError(
+            "Critical invariant violation: block "
+            + _show_point(from_point)
+            + " that was in immutable db is gone before we could open ledgerdb"
+        )
+    return res  # type: ignore[return-value]
+
+
+def _show_point(p: Point) -> str:
+    """``show`` of a ``Point blk`` for the error text (ouroboros-network ``Show (Point blk)``).
+
+    ``Point Origin`` or ``Point (At (Block {blockPointSlot = SlotNo s,
+    blockPointHash = h}))``; the hash is shown as hex here (``Show
+    (HeaderHash blk)`` is the block type's).
+    """
+    slot = getattr(p, "slot", None)
+    if slot is None:
+        return "Point Origin"
+    return (
+        f"Point (At (Block {{blockPointSlot = SlotNo {slot}, "
+        f"blockPointHash = {p.hash.hex()}}}))"  # type: ignore[union-attr]
+    )
 
 
 # --- Pruning ---------------------------------------------------------------------------

@@ -3573,6 +3573,113 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 | EPOCH-M1's other half, split (Elder, 2026-12-25): its CERTS half (`Certs.hs:219-225`) | M7.4.11 |
 | EPOCH-M1's live verdict | M7.4.26 |
 
+### Fees and minimum UTxO (m7.4.5)
+
+Pure arithmetic that the UTXO rule (m7.4.6), the mempool and the forge call. Each
+function is a port of one Haskell function at the 11.2.4 pins:
+
+| vibe | Haskell |
+|---|---|
+| `eras.alonzo.tx.size_alonzo_tx(body, wits, aux)` | `sizeAlonzoTxF` / `toCBORForSizeComputation` (Alonzo/Tx.hs:377-385, 485-496) |
+| `eras.alonzo.tx.alonzo_min_fee_tx(pp, size, ex_units)` | `alonzoMinFeeTx` (Alonzo/Tx.hs:498-508) |
+| `eras.conway.tx_fee.tier_ref_script_fee` | `tierRefScriptFee` (Conway/Tx.hs:126-145) |
+| `eras.conway.tx_fee.get_conway_min_fee_tx` | `getConwayMinFeeTx` (Conway/Tx.hs:105-122) |
+| `eras.conway.utxo.tx_non_distinct_ref_scripts_size` | `txNonDistinctRefScriptsSize` (Conway/UTxO.hs:160-170) |
+| `eras.conway.utxo.get_conway_min_fee_tx_utxo` | `getConwayMinFeeTxUtxo` (Conway/UTxO.hs:149-158) |
+| `eras.babbage.tx_out.babbage_min_utxo_value(pp, size)` | `babbageMinUTxOValue` = `getMinCoinSizedTxOut` (Babbage/TxOut.hs:231, 678-701) |
+
+```mermaid
+flowchart LR
+    S["original bytes:<br/>0x83 + body + wits + aux/null"] --> A["alonzoMinFeeTx:<br/>size x a + b + script fee (ceil)"]
+    R["reference inputs ∪ inputs:<br/>original script sizes"] --> T["tierRefScriptFee:<br/>x1.2 every 25,600 bytes,<br/>floor once"]
+    A --> F["getConwayMinFeeTx"]
+    T --> F
+```
+
+The size is always taken from the parts' original bytes, with the is-valid flag left
+out; nothing is re-encoded. The reference-script fee keeps exact rationals across the
+tiers and floors once. Until the typed transaction (m7.1.11) and the redeemers decoder
+(m7.1.10) land, the functions take the size and the total execution units, and the
+reference-script size of an output comes through a caller's accessor (the in-state
+`CompactTxOut` does not expose its script yet).
+
+Evidence: the Haskell test table and linearity property of `tierRefScriptFee`
+(Conway impl/test/Main.hs:57-63), the Conway Imp `Reference scripts` cases
+(Imp/UtxoSpec.hs:143-185), and the values in the 500 frozen apply_tx vectors: every
+`MaxTxSizeUTxO` size (10), every `FeeTooSmallUTxO` expected fee (25), every
+`BabbageOutputTooSmallUTxO` minimum coin (20 transactions), and the fee and outputs of
+every accepted transaction (218) clear vibe's minimums
+(`packages/vibe-cardano/tests/ledger/eras/conway/test_fees.py`). The corpus has no
+redeemers, reference inputs, multi-asset or inline-datum outputs; those need new oracle
+cases.
+
+### Native scripts and scripts needed (m7.4.7)
+
+| vibe | Haskell |
+|---|---|
+| `eras.allegra.scripts.eval_timelock(vhks, vi, timelock)` | `evalTimelock` (Allegra/Scripts.hs:501-521) |
+| `eras.allegra.scripts.lte_neg_infty`, `lte_pos_infty` | `lteNegInfty`, `ltePosInfty` (Allegra/Scripts.hs:491-499) |
+| `eras.allegra.scripts.in_interval(slot, vi)` | `inInterval` (Allegra/Scripts.hs:528-533) |
+| `eras.allegra.tx.validate_timelock(addr_wits, vi, timelock)` | `validateTimelock` (Allegra/Tx.hs:108-114), Conway's `validateNativeScript` (Conway/Tx.hs:91) |
+| `eras.conway.scripts.ConwayPurposeAsIxItem`, `AsIxItem` | `ConwayPlutusPurpose AsIxItem` (Conway/Scripts.hs:202-209), `AsIxItem` (Alonzo/Scripts.hs:301-305) |
+| `eras.conway.utxo.get_script_witness_conway_tx_cert` | `getScriptWitnessConwayTxCert` (Conway/TxCert.hs:809-830) |
+| `eras.conway.utxo.certifying_scripts_needed`, `proposing_scripts_needed` | the certifying and proposing parts of `getConwayScriptsNeeded` (Conway/UTxO.hs:75-105) |
+
+`eval_timelock` judges the time locks against the transaction's validity interval only:
+`RequireTimeStart s` holds when `s <= invalidBefore`, `RequireTimeExpire s` when
+`invalidHereafter <= s`, and a missing bound fails the lock (finding LTX-11: the old
+evaluator compared them with the current slot). `RequireMOf` stops as soon as `m`
+scripts have held, and `m <= 0` holds at once. The walk uses an explicit stack, like
+the decoder, so a deeply nested script costs no Python recursion. Tests: truth tables
+from the Haskell source, and a differential against a line-by-line recursive
+transcription of `go`/`isValidMOf` over every native script the frozen 11.2.4 oracle
+table accepted and 500 generated scripts
+(`packages/vibe-cardano/tests/ledger/eras/allegra/test_eval_timelock.py`). No 11.2.4
+oracle op evaluates a timelock or computes scripts needed; a transaction-level check
+goes through `apply_tx` (`ScriptWitnessNotValidatingUTXOW`,
+`MissingScriptWitnessesUTXOW`).
+
+The spending, withdrawing, minting and voting parts of `getConwayScriptsNeeded` wait on
+the credential and address types of #265 (their indices follow the `Ord` of `TxIn`,
+`AccountAddress` and `Voter`) and on `MultiAsset` (m7.1.8).
+
+### Conway UTXO (m7.4.6, partial)
+
+`vibe.cardano.ledger.eras.conway.rules.utxo` holds `ConwayUtxoPredFailure`
+(Conway/Rules/Utxo.hs:77-140): one class per constructor, in constructor order, each
+with its CBOR tag (`TAG`, 0-22) and Haskell's `EncCBOR` (Utxo.hs:322-348). `Sum C tag`
+is `[tag, fields…]`; a `Mismatch` is two inline fields, written `expected` first for the
+four constructors Haskell swaps (`FeeTooSmallUTxO`, `ExUnitsTooBigUTxO`,
+`WrongNetworkInTxBody`, `TooManyCollateralInputs`).
+
+```mermaid
+flowchart TB
+    A["disjointRefInputs<br/>(PV 9-10 only)"] --> B[validity interval] --> C["OutsideForecast<br/>(held off)"] --> D[inputs not empty]
+    D --> E["feesOK: min fee<br/>(+ total collateral)"] --> F[bad inputs] --> G["value conserved<br/>(held off)"]
+    G --> H["output minimums, sizes,<br/>networks (held off)"] --> I[body network id] --> J[max tx size] --> K[ex units] --> L[collateral count]
+```
+
+Built, each returning Haskell's `Test` (an empty list, or the failures in order): the
+`babbageUtxoValidation` checks (Babbage/Rules/Utxo.hs:340-427) that need only the types
+on main: `disjointRefInputs` with its PV gate, the validity interval, the empty input
+set, part 1 of `feesOK`, bad inputs, maximum size, execution units, collateral count,
+the body's network id, and the collateral arithmetic over coins (`collAdaBalance`,
+insufficient collateral, the declared total, no collateral inputs).
+
+Evidence: for the 75 frozen apply_tx rejections whose failure is one of these
+(`OutsideValidityIntervalUTxO` 40, `MaxTxSizeUTxO` 10, `FeeTooSmallUTxO` 25) vibe's
+validator produces the failure from the transaction's own fields, and its CBOR inside
+the N2C `ApplyTxErr` envelope equals the frozen `err_cbor` byte for byte; the 218
+accepted transactions pass them all
+(`packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxo.py`).
+
+Held off, with owners: the CBOR of the nine constructors that carry a `TxOut`, a
+`Value`, an `Addr` or an `AccountAddress` (m7.1.8, #265); value conservation (m7.1.8,
+m7.4.11's deposits and refunds); output minimums, sizes and boot-address attributes,
+address and withdrawal networks (m7.1.8, #265); `OutsideForecast` (the epoch info,
+m7.3.0b); the script and multi-asset parts of `validateTotalCollateral` (#265, m7.1.8);
+the rule itself, `conwayUtxoTransition` with UTXOS (m7.1.11 for `StAnnTx`, m7.4.9a).
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

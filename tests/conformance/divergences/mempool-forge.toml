@@ -16,3 +16,282 @@
 # An optional `match` regex narrows `raises` to a message; it is required
 # with "Failed" (pytest.fail).
 # A test_id may appear in only one file. See docs/reference/testing.md.
+
+# m7.0.9 tx differential, mempool sink (VNODE-552): MempoolImpl over the
+# fail-closed ledger (Elder, 2026-12-25) against Haskell's mempool verdict, for
+# the kinds Haskell decodes (tests/conformance/differential/tx/). It fails with
+# NotImplementedError while vibe's GenTx decoder is a stub, then AssertionError
+# (the fail-closed rejections) until M7.8.9.
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-untagged_inputs]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation untagged_inputs: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-indef_tx]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation indef_tx: Haskell 12 accepted; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-indef_body]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation indef_body: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-indef_inputs]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation indef_inputs: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-indef_wits]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation indef_wits: Haskell 12 accepted; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-nonminimal_fee]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation nonminimal_fee: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-nonminimal_wits_key]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation nonminimal_wits_key: Haskell 12 accepted; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-nonminimal_wits_len]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation nonminimal_wits_len: Haskell 12 accepted; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-is_valid_false]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation is_valid_false: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-tx_3_elements]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation tx_3_elements: Haskell 12 accepted; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-pool_metadata_hash_31]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation pool_metadata_hash_31: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-pool_metadata_hash_32]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation pool_metadata_hash_32: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-network_id_wrong]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation network_id_wrong: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-output_network_wrong]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation output_network_wrong: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-missing_input]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation missing_input: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-ttl_at_slot]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation ttl_at_slot: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-ttl_after_slot]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation ttl_after_slot: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-start_at_slot]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation start_at_slot: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-start_after_slot]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation start_after_slot: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-oversize_at_limit]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation oversize_at_limit: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-oversize_over_limit]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation oversize_over_limit: Haskell 12 ledger_reject at txMeasurePhase1; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-redeemer_index_oob_map]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation redeemer_index_oob_map: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-redeemer_index_oob_list]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "mutation redeemer_index_oob_list: Haskell 12 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_fanout]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus fanout transactions: Haskell 3 accepted; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_valid]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus valid transactions: Haskell 175 accepted; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_unknown_input]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus unknown_input transactions: Haskell 30 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_too_big]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus too_big transactions: Haskell 10 ledger_reject at txMeasurePhase1; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_output_too_small]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus output_too_small transactions: Haskell 20 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_wrong_network]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus wrong_network transactions: Haskell 15 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_missing_witness]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus missing_witness transactions: Haskell 25 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_valid_chained]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus valid_chained transactions: Haskell 40 accepted; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_bad_signature]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus bad_signature transactions: Haskell 30 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_double_spend]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus double_spend transactions: Haskell 25 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_fee_too_small]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus fee_too_small transactions: Haskell 25 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_expired]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus expired transactions: Haskell 20 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_not_yet_valid]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus not_yet_valid transactions: Haskell 20 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_wrong_signer]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus wrong_signer transactions: Haskell 15 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_value_not_conserved]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus value_not_conserved transactions: Haskell 25 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[mempool-corpus_resubmit]"
+finding = "LTX-2"
+owner_branch = "m7.8.9-ledger-supports-mempool"
+raises = ["NotImplementedError", "AssertionError"]
+note = "the m7.0.10 corpus resubmit transactions: Haskell 15 ledger_reject; the vibe mempool fails closed until the Cardano LedgerSupportsMempool instance lands (and its GenTx decode is a stub)"

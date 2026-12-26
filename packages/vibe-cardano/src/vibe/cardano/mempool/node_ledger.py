@@ -90,8 +90,6 @@ __all__ = [
     "NodeMempoolLedgerState",
     "TickedNodeMempoolLedgerState",
     "LOCAL_SUBMIT_THREAD_LABEL",
-    "TX_MONITOR_THREAD_LABEL",
-    "TxMonitorSession",
     "interim_capacity_unit",
     "open_node_mempool",
     "submit_local_tx",
@@ -461,9 +459,6 @@ def open_node_mempool(
 #: The label of the thread a local submission runs its ``addTx`` in.
 LOCAL_SUBMIT_THREAD_LABEL = "LocalTxSubmission.addLocalTxs"
 
-#: The label of the thread a LocalTxMonitor acquire waits in, when it must.
-TX_MONITOR_THREAD_LABEL = "LocalTxMonitor.acquire"
-
 
 def _reject_reason(text: str) -> bytes:
     """The ``MsgRejectTx`` reason the pre-M7 LocalTxSubmission server sends: a CBOR text.
@@ -506,75 +501,3 @@ async def submit_local_tx(
         return None
     err = result.err
     return _reject_reason(err.reason if isinstance(err, MempoolFailClosed) else repr(err))
-
-
-class TxMonitorSession:
-    """One LocalTxMonitor connection's acquired snapshot: ``localTxMonitorServer`` (m7.8.7c).
-
-    Haskell: ``Ouroboros.Consensus.MiniProtocol.LocalTxMonitor.Server``
-    (``MiniProtocol/LocalTxMonitor/Server.hs:20-100``). :meth:`acquire` is
-    ``recvMsgAcquire``: capacity and snapshot read in one ``atomically``
-    (here :func:`vibe.cardano.mempool.tx_submission.atomically_off_loop`,
-    waiting in a thread of ``registry`` while a writer holds the state); the
-    slot sent is ``snapshotSlotNo``. :meth:`next_tx` walks the acquired
-    snapshot's ``snapshotTxs``; :meth:`has_tx` is ``snapshotHasTx`` of the
-    acquired snapshot; :meth:`sizes` is ``snapshotMempoolSize`` and the
-    capacity's byte size. The callbacks of the pre-M7 server
-    (``vibe.cardano.network.local_txmonitor_protocol``), whose codec and
-    state machine are the LocalTxMonitor port's (m7.8.11). With no mempool
-    (``None``: tests of the server alone) it is an empty mempool at slot 0.
-    """
-
-    __slots__ = ("_capacity", "_mempool", "_registry", "_snapshot", "_txs")
-
-    def __init__(self, mempool: Any, registry: ResourceRegistry) -> None:
-        self._mempool = mempool
-        self._registry = registry
-        self._capacity: Any = None
-        self._snapshot: Any = None
-        self._txs: list[Any] = []
-
-    async def acquire(self) -> int:
-        """``recvMsgAcquire``: ``atomically ((,) <$> getCapacity <*> getSnapshot)``; the slot is ``snapshotSlotNo``."""
-        from vibe.cardano.mempool.tx_submission import atomically_off_loop
-
-        mempool = self._mempool
-        if mempool is None:
-            return 0
-
-        def read(tx: Any) -> tuple[Any, Any]:
-            return mempool.get_capacity(tx), mempool.get_snapshot(tx)
-
-        self._capacity, self._snapshot = await atomically_off_loop(
-            self._registry, TX_MONITOR_THREAD_LABEL, read
-        )
-        self._txs = [vtx for vtx, _tno, _msr in self._snapshot.snapshot_txs]
-        return self._snapshot.snapshot_slot_no
-
-    async def next_tx(self) -> tuple[int, bytes] | None:
-        """``recvMsgNextTx``: the next tx of the acquired snapshot, as ``(era index, tx bytes)``."""
-        if not self._txs:
-            return None
-        tx = self._txs.pop(0)
-        return tx.era_index, tx.tx_bytes
-
-    async def has_tx(self, raw_tx_id: bytes) -> bool:
-        """``recvMsgHasTx``: ``snapshotHasTx`` of the acquired snapshot.
-
-        The pre-M7 codec hands over the txid hash only; a ``GenTxId``'s
-        equality ignores its era (``WireGenTxId``), so any era will do.
-        """
-        if self._snapshot is None:
-            return False
-        return self._snapshot.snapshot_has_tx(WireGenTxId(0, raw_tx_id))
-
-    async def sizes(self) -> tuple[int, int, int]:
-        """``recvMsgGetSizes``: ``(numberOfTxs, sizeInBytes, capacityInBytes)`` of the acquired snapshot."""
-        if self._snapshot is None:
-            return (0, 0, 0)
-        size = self._snapshot.snapshot_mempool_size
-        return (
-            size.ms_num_txs,
-            size.ms_num_bytes.un_byte_size32,
-            self._capacity.tx_measure_byte_size().un_byte_size32,
-        )

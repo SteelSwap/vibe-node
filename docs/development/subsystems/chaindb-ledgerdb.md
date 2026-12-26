@@ -119,15 +119,24 @@ range.
 |---|---|---|
 | 6.2 fragment diff and paths | `Fragment.Diff`, `ChainDB.Impl.Paths` | `chain_db/chain_diff.py`, `chain_db/paths.py` |
 | 6.3 LedgerDB V2 core | `LedgerDB.V2`, `.V2.{LedgerSeq,Forker,InMemory,Backend}`, `LedgerDB.Forker`, `LedgerDB.Args`, `Ledger.Tables.Diff` | `ledger_db/v2/`, `ledger_db/{forker,args,diff,ext_ledger}.py` (6.3a and 6.3b; not wired into the node until 6.9) |
-| 6.4 snapshots and replay | `LedgerDB.Snapshots`, `LedgerDB.API.initialize` | `ledger_db/snapshots.py` |
+| 6.4 snapshots and replay | `LedgerDB.Snapshots`, `LedgerDB.API.initialize`, `LedgerDB` (`openDB`), the snapshot parts of `V2`, `V2.InMemory`, `V2.Backend` | `ledger_db/snapshots.py` (6.4a), `ledger_db/api.py` `initialize`, `ledger_db/open_db.py`, `ledger_db/v2/{impl,in_memory,backend}.py` (6.4b) |
 | 6.5 follower and iterator | `ChainDB.Impl.{Follower,Iterator}` | `chain_db/follower.py`, `chain_db/follower_impl.py`, `chain_db/iterator.py`, `chain_db/iterator_impl.py` |
 | 6.6 ChainSel | `ChainDB.Impl.ChainSel`, its parts of `.Types`, `.BlockCache`, `Block.SupportsDiffusionPipelining` | `chain_db/chain_sel.py`, `chain_db/chain_sel_types.py`, `chain_db/block_cache.py`, `consensus/block/supports_diffusion_pipelining.py` (6.6a, generic; not wired into the node) |
 | 6.7 open, background, query | `ChainDB.Impl`, `.Impl.Types`, `.Background`, `.Query`, `.Args` | `chain_db/types.py`, `args.py`, `background.py`, `query.py` (6.7a); `chain_db/impl.py` (6.7b) |
-| 6.9 cutover | — | the running node uses the new ChainDB; legacy `storage/{chaindb,ledger,ledger_seq,chain_follower}.py` are deleted |
+| 6.9 cutover | `Node.openChainDB`, `ChainDB.Impl.openDB` | manifest and gates landed (6.9a, `chain_db/c2_cutover_manifest.toml`); cutover pending: the running node uses the new ChainDB and the legacy `storage/{chaindb,ledger,ledger_seq,chain_follower}.py` are deleted |
 
 Until 6.9 the running node still uses the legacy `vibe.cardano.storage.chaindb`
 and `vibe.cardano.storage.ledger`; the contracts and the V2 core change no
 runtime behaviour.
+
+The block differential (m7.0.11a, "Block differential" in
+[the testing guide](../../reference/testing.md#block-differential-m7011a))
+measures the legacy ChainDB against Haskell's verdicts on a db-synthesizer
+chain: it reaches Haskell's tip after every valid block and ignores a
+duplicate as Haskell does, but adopts each block whose KES signature Haskell
+rejects (`InvalidKesSignatureOCERT`), because it validates nothing
+(EVID-MISS-1). That test is a strict xfail owned by the 6.9 cutover; the
+same harness's chain sink is the acceptance check for 6.6 and 6.9.
 
 Module 6.2 is implemented: `chain_db/chain_diff.py` (all of `Fragment.Diff`) and
 `chain_db/paths.py` (all of `ChainDB.Impl.Paths`), on the network `AnchoredFragment`.
@@ -161,10 +170,11 @@ Haskell `TestBlock` ledger (`vibe.cardano.testing.ledger_db_test_block`):
 | `tests/storage/ledger_db_v2/test_chain_db_forker_registry.py` | `ChainDB.Impl.Query.getReadOnlyForkerAtPoint`'s registry use (key released on `PointNotOnChain` / `PointTooOld`) |
 | `tests/storage/ledger_db_v2/test_concurrency.py` | the STM and `RAWLock` guarantees (consistent views, held handles, lock order) |
 | `tests/storage/ledger_db_v2/test_memory.py` | criterion 6: one base plus one diff per state |
-| `tests/conformance/storage/test_ledger_db_v2_haskell_traces.py` | Haskell's own state-machine traces from plan 0.10b: 376 with valid blocks and 94 with invalid ones (`InvalidBlock` at Haskell's base point, chain unchanged); snapshot commands are not checked until 6.4, so a trace that has them passes as "agreed except snapshots" |
+| `tests/conformance/storage/test_ledger_db_v2_haskell_traces.py` | Haskell's own state-machine traces from plan 0.10b: 376 with valid blocks and 94 with invalid ones (`InvalidBlock` at Haskell's base point, chain unchanged). Every command is checked, the snapshot commands included (6.4b): after each line the two handle counts Haskell recorded, and after each command that touches the disk the file listing with every file's size (5,180 listings, 1,459 of them non-empty, with 2,126 `meta` files); `Init` and `DropAndRestore` open through `openDBInternal` |
+| `tests/storage/ledger_db_v2/test_initialize.py` | `initialize`'s snapshot decisions transcribed from `API.hs` (too recent, skip-not-delete, delete-then-trace, the `InitLog` nesting, the stream's critical error) and the V2 snapshot internals |
 
-The snapshot actions of the Haskell state machine, `try_take_snapshot` and
-`initialize`'s replay are module 6.4; `get_header_state_history` is 6.3b's
+`try_take_snapshot`, the snapshot policy and the request queue are module 6.4c;
+`get_header_state_history` is 6.3b's
 (next section). The sqlite UTxO backend of the single
 ledger store (`v2/sqlite_backend.py`) implements `v2/backend.py`'s seam on PR #200's
 `StateStore`: its UTxO rows are written by `StateStore.flush`'s `in_txn` callback, inside
@@ -240,7 +250,45 @@ Haskell's order), with the ledger codecs behind a `SnapshotCodec` seam. It is
 checked against the pinned ledger oracle's own `loadSnapshot` on 72 damaged
 snapshots (`tests/conformance/storage/test_ledger_snapshot_container.py`); see
 [Ledger Database](../../specs/storage/ledgerdb.md#vibe-node-the-snapshot-container-m764a).
-The `StateRef` operations, `initialize` and replay (part 2) wait for 6.3.
+
+Module 6.4 part b (m7.6.4b) ports the initialisation flow, generic over the ledger
+through the `SnapshotCodec`:
+
+* `ledger_db/api.py`: `initialize` (`tryNewestFirst`, `snapshotTooRecent`, the skip and
+  delete rules, the `InitLog` accumulator) and `replay_starting_with` (`streamAll` over the
+  ImmutableDB `StreamAPI`, `initReapplyBlock`, `inspectLedger`, the `ReplayedBlock` trace),
+  with the replay trace types;
+* `ledger_db/open_db.py`: `openDB`, `doOpenDB` and `openDBInternal` (`LedgerDB.hs`);
+* `ledger_db/snapshots.py`: the `SnapshotManager` record, `snapshotsMapM_`,
+  `destroySnapshots` and the `InvalidSnapshot` trace;
+* `ledger_db/v2/in_memory.py`: `takeHandleSnapshot`, `openStateRefFromSnapshot`
+  (`loadSnapshot` plus a fresh handle) and the backend's `snapshotManager`; the backend
+  seam (`v2/backend.py`) takes Haskell's arguments;
+* `ledger_db/v2/impl.py`: `mkInitDb`'s `initFromSnapshot`, `withStateRef` and the test
+  internals `takeSnapshotNOW`, `wipeLedgerDB` (temporary snapshots only) and
+  `truncateSnapshots` (the `state` file only).
+
+```mermaid
+flowchart TD
+    L[listSnapshots, newest first] --> N{snapshot left?}
+    N -- no --> G[trace ReplayFromGenesis<br/>initFromGenesis<br/>replay from Origin]
+    N -- yes --> R{too recent?<br/>goal Origin, or slot above the goal<br/>or equal to it at an EBB}
+    R -- yes --> D1[delete if temporary<br/>trace InvalidSnapshot TooRecent] --> N
+    R -- no --> I[initFromSnapshot]
+    I -- loads --> S[trace ReplayFromSnapshot<br/>replay from its tip]
+    I -- "no meta, foreign backend, legacy file" --> K[trace InvalidSnapshot<br/>keep the snapshot] --> N
+    I -- "any other failure" --> D2[delete if temporary<br/>then trace InvalidSnapshot] --> N
+```
+
+The checks are Haskell's own: the 470 state-machine traces now replay every
+`ForceTakeSnapshot`, `TruncateSnapshots`, `WipeLedgerDB` and `DropAndRestore` with
+Haskell's file listings and sizes, through a test-only `TestBlock` snapshot codec
+(`testing/ledger_db_test_block_codec.py`); see
+[Ledger Database](../../specs/storage/ledgerdb.md#vibe-node-initialize-and-replay-m764b).
+This closes CDB-07, RUN-10 and RUN-11 in library form; the node still runs the legacy
+snapshots until 6.9. Left for 6.4c: the Cardano `SnapshotCodec` through `initialize`, the
+Mithril snapshot opened in place, the sqlite (store) restore, the snapshot policy and
+the request queue (CDB-16, RUN-3, EVID-13).
 
 Module 6.5 is implemented in three parts. The iterator half is m7.6.5a (VNODE-652): `chain_db/iterator_impl.py` ports all of
 `ChainDB.Impl.Iterator` (`newIterator`, `implIteratorNext`, `implIteratorClose`,
@@ -309,8 +357,9 @@ stateDiagram-v2
 ### ChainSel (6.6a, VNODE-701)
 
 Module 6.6 is split in two. m7.6.6a (VNODE-701) is the generic chain selection below; 6.6b is
-the Cardano instances. `chain_db/chain_sel.py` ports `ChainDB.Impl.ChainSel` of
-ouroboros-consensus 5.5.0.0 without Cardano code: `addBlockAsync`, the `ChainSelAddBlock` arm of
+the Cardano instances (see
+[ChainSel's Cardano instances](#chainsels-cardano-instances-66b)). `chain_db/chain_sel.py`
+ports `ChainDB.Impl.ChainSel` of ouroboros-consensus 5.5.0.0 without Cardano code: `addBlockAsync`, the `ChainSelAddBlock` arm of
 `chainSelSync`, `chainSelectionForBlock`, `constructPreferableCandidates` (over the 6.2 paths),
 `chainSelection` and `validateCandidate` (over the V2 LedgerDB's `validate_fork`),
 `switchTo`, `initialChainSelection`, `getKnownHeaderThroughCache`, `mkChainSelEnv`,
@@ -389,11 +438,101 @@ The legacy `tests/unit/test_chaindb_out_of_order.py` and
 `packages/vibe-cardano/tests/storage/test_chaindb_gaps2.py` stay: they test the legacy
 `storage/chaindb.py`, which runs the node until 6.9.
 
+### ChainSel's Cardano instances (6.6b)
+
+m7.6.6b gives the generic ChainSel the Haskell node's Cardano chain order, select view and
+diffusion-pipelining criterion over typed `HardForkHeader`s. One factory,
+`cardano_chain_sel_config(top_level_config)` in `consensus/hardfork/cardano/chain_sel.py`,
+builds the `ChainSelConfig` that 6.7b's `openDBInternal` passes to the ChainDB; 7.7.12's
+`mkAddFetchedBlock` and `PraosChainComparison` take its select view and pipelining dictionary
+too. It is a library port: the node runs the legacy `storage/chaindb.py` (with the interim
+`select_view_bridge.py`) until the 6.9 cutover.
+
+| Haskell (ouroboros-consensus 5.5.0.0) | vibe |
+|---|---|
+| `HardFork.Combinator.Protocol.ChainSel`: `AcrossEraTiebreaker`, `AcrossEraMode`, `OneEraReasonForSwitch`, `acrossEras`, `acrossEraSelection` | `consensus/hardfork/combinator/protocol_chain_sel.py` |
+| `HardFork.Combinator.Protocol`: `HardForkTiebreakerView` with its `Ord` and `ChainOrder`, `tiebreakerView`, `projectChainOrderConfig` | `protocol_chain_sel.py` (placement gap entry in `docs/specs/gaps/storage.md`) |
+| `HardFork.Combinator.Node.DiffusionPipelining` | `consensus/hardfork/combinator/diffusion_pipelining.py` |
+| `Shelley.Node.DiffusionPipelining`: `HotIdentity`, `ShelleyTentativeHeaderState`, `ShelleyTentativeHeaderView` and the instance | `consensus/shelley/diffusion_pipelining.py` |
+| `Protocol.PBFT`: `PBftTiebreakerView`, `mkPBftTiebreakerView`, its `Ord`, `SimpleChainOrder` | `consensus/protocol/pbft.py` |
+| `Shelley.Protocol.TPraos`: `pHeaderIssuer`, `pHeaderIssueNo`, `pTieBreakVRFValue` (the leader VRF) | `consensus/shelley/block.py` (`tiebreaker_view`, `select_view` take both headers) |
+| `Cardano.CanHardFork`: `hardForkChainSel`; `HardFork.Combinator.Block`: `getHeader`, `headerIsEBB`; Byron's `SelectViewDiffusionPipelining` | `consensus/hardfork/cardano/chain_sel.py` |
+
+The across-era rule is the subtle part. Two equally long chains in different Shelley-based eras
+use the later era's chain-order config, and the reason is tagged with the later era. Byron and a
+Shelley-based era have no tiebreaker between them.
+
+```mermaid
+flowchart TD
+    S[preferCandidate on two HFC select views] --> L{block numbers differ?}
+    L -- yes --> LO[the longer wins: Longer]
+    L -- no --> E{same era?}
+    E -- yes --> EO[the era's own ChainOrder with its config<br/>reason tagged with that era]
+    E -- no --> B{one of them Byron?}
+    B -- yes --> BO[NoTiebreakerAcrossEras:<br/>EQ, ShouldNotSwitch EQ]
+    B -- no --> SO[SameTiebreakerAcrossEras:<br/>comparePraos with the LATER era's flavor<br/>on ours, cand; reason tagged with the later era]
+```
+
+The Shelley pipelining state keeps the block number of the last trap header and the hot
+identities (cold key hash and opcert issue number) that sent traps at it. The HFC wraps it per
+era and starts over from the era's initial state when the view's era is later; a view from an
+earlier era is never pipelined.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Origin: initialTentativeHeaderState (Origin, empty set)
+    Origin --> Trap: any header (GT): (bno, {id})
+    Trap --> Trap: same bno, new id (EQ): insert id
+    Trap --> Refused: same bno, known id (EQ) or lower bno (LT)
+    Trap --> Trap: higher bno (GT): reset to (bno', {id})
+    Refused --> Trap: state unchanged, the header is not pipelined
+```
+
+Verification:
+
+| Check | Evidence | Test |
+|---|---|---|
+| Same-era chain order: `preferCandidate` and `compare` on every exported case, each era with its Haskell flavor | Haskell-written vectors (pinned `consensus-traces:11.2.4`) | `tests/conformance/consensus/test_hfc_chain_order_vectors.py` |
+| Across eras: the later era's config and reason tag, both argument orders, all 15 Shelley-based pairs | the same vectors | same |
+| Byron against Shelley: `EQ` / `ShouldNotSwitch EQ`; Byron's `SimpleChainOrder` | ChainSel.hs:144-149, PBFT.hs:144-170 | same |
+| The Shelley criterion's five branches; `tentativeHeaderView` of a Conway and an Alonzo (TPraos) header; the TPraos tiebreak is the leader VRF | SDP:84-111, TPraos.hs:127-139, Haskell-written headers | `packages/vibe-cardano/tests/consensus/test_shelley_diffusion_pipelining.py` |
+| `prop_cardanoDiffusionPipeliningSubsequenceConsistency`, fixed seed | the Haskell generator, transcribed | same |
+| HFC pipelining: same era, later era from its initial state, earlier era refused | HDP:61-123 | `packages/vibe-cardano/tests/consensus/test_hfc_diffusion_pipelining.py` |
+| ChainSel adopts 148 preview blocks and ends in the `PraosState` an 11.2.4 node wrote at slot 89771093 | preview fixtures | `packages/vibe-cardano/tests/storage/chain_db/test_chain_sel_cardano.py` |
+| CDB-02: a header claiming `tip + 1000` is tried, pipelined, rejected with `UnexpectedBlockNo`, kept as a trap, punished `BlockItself`; the real next header is adopted and not pipelined | HeaderValidation.hs:368-397, CS:1216-1226, CS:1331-1340 | same |
+| CDB-M1 / STOR-IV-M1: a `HigherOCert` sibling, and a lower-VRF sibling 3 slots apart, are switched to and selected again after a restart | CS:115-266 | same |
+| CDB-11: a re-added block is `IgnoreBlockAlreadyInVolatileDB`, with no `validateFork` | CS:435-437 | same |
+
+Two Haskell behaviours the tests pin, both easy to get wrong. First, a block that turned out
+invalid is in the VolatileDB already (it is stored before it is validated), so adding it again is
+`IgnoreBlockAlreadyInVolatileDB`, not `IgnoreInvalidBlock`. That arm fires only once the
+VolatileDB no longer holds the block. Second, a restart can change the tip. Six slots apart,
+Conway's `RestrictedVRFTiebreaker 5` does not switch to a lower-VRF sibling, so the node stays on
+`A`. But `initialChainSelection` sorts its candidates by the total `Ord`, which is the
+unrestricted order, and takes the first valid one, so after a restart Haskell selects the
+lower-VRF `B`. vibe does the same.
+
+Each mutant was run once and was killed: an HFC that accepts an earlier-era view, a Shelley `EQ`
+branch that ignores the identity set, a `GT` branch that keeps the old identities, the earlier
+era's config across eras, the reason tagged with the earlier era, the across-era arguments
+flipped, a Byron/Shelley pair given the shared tiebreaker, the TPraos tiebreak on the nonce VRF,
+a select view without a tiebreaker, and a ChainSel that adopts without `validateCandidate`. The
+earlier-era and identity-set mutants are killed by the transcribed unit tests: the
+subsequence-consistency property cannot kill a more permissive criterion.
+
+Deferred to 6.9 (or 7.7.12): the 0.11 block differential (forks deeper than 1, duplicate and
+invalid blocks), the live CDB-M1 kill-cycle restart on a VRF-tie fork against the Haskell
+node's tip, `TentativeChain` followers pipelining to a Haskell peer, and the per-peer
+pipelining punishment in block fetch. Byron headers stay DEFER-LOW (gap entry in
+`docs/specs/gaps/consensus.md`). The Cardano `InspectLedger` (protocol-update and era
+warnings) is trace-only and keeps ChainSel's default of no events.
+
 ### ChainDB environment, copy, GC and queries (6.7a, VNODE-702)
 
 Module 6.7 is split in two. M7.6.7a is the half of the ChainDB that needs no chain
 selection; 6.7b (`openDBInternal`, the `ChainDB` record, the rest of `launchBgTasks`, the
-snapshot runner) waits for ChainSel (6.6) and the LedgerDB's `initialize` (6.4b/c).
+snapshot runner) waits for ChainSel (6.6) and the LedgerDB's Cardano snapshot codec and
+snapshot policy (6.4c; `initialize` and `openDBInternal` are 6.4b's).
 
 * `chain_db/types.py`: `ChainDbEnv` (`Impl.Types.ChainDbEnv`), `InternalChain` with
   `checkInternalChain`, `InvalidBlocks` / `InvalidBlockInfo`, and the
@@ -405,6 +544,11 @@ snapshot runner) waits for ChainSel (6.6) and the LedgerDB's `initialize` (6.4b/
   `scheduleGC`, `computeTimeForGC`, `roundUpToInterval`, `gcScheduleRunner`,
   `dumpGcSchedule`). The two runners start as ResourceRegistry linked threads under Haskell's
   labels (`launch_copy_and_gc_tasks`, the two lines of `launchBgTasks` they need).
+* The node does not run these yet. Its legacy stand-ins, the block processors and the
+  ledger snapshot loop, are linked tasks of the node's registry as of M7.2.8b (VNODE-711),
+  under the `ChainDB.addBlockRunner` and `ChainDB.snapshotRunner` labels, and a storage
+  failure in them, in the inline copy to the ImmutableDB or in the forge loop's store ends
+  the node with exit status 1 ([gap entry](../../specs/gaps/storage.md#storage-the-legacy-block-processor-catches-every-non-storage-exception)).
 * `chain_db/query.py`: `getCurrentChain(WithTime)`, `getTipBlock`, `getTipHeader`,
   `getTipPoint`, `getBlockComponent`, `getIsFetched`, `getIsInvalidBlock`, `getMaxSlotNo`, the
   LedgerDB queries and read-only forkers, `getStatistics`, `getAnyKnownBlock(Component)` and
@@ -447,3 +591,148 @@ Verification:
 
 The running node still copies blocks with the legacy `ChainDB._maybe_advance_immutable`;
 the cutover is 6.9.
+
+### ChainDB cutover (6.9): plan, manifest and gates (6.9a, VNODE-566, VNODE-710)
+
+The cutover (plan module 6.9, Plane VNODE-566) swaps the running node onto the ported
+ChainDB and deletes the pre-port storage stack. It cannot land yet: its open path needs
+pieces that are not merged. Part 6.9a lands what can land now, without touching a product
+file: the deletion list made executable, and the C2 entry gates the cutover PR turns on.
+
+**The Haskell open path, and where each step stands in vibe.** Citations are
+ouroboros-consensus `88ae3dbc` and cardano-node `20629111`.
+
+```mermaid
+flowchart TD
+    A["handleSimpleNode<br/>cardano-node Run.hs:302-496<br/><i>vibe: node/run.py run_node (live, legacy boot)</i>"]
+    B["Node.run / runWith<br/>Node.hs:405, 467-540<br/><i>vibe: run_shell (live)</i>"]
+    C["llrnWithCheckedDB, ensureValidateAll on an unclean shutdown<br/>Node.hs:482, 516-522<br/><i>vibe: std_with_checked_db (merged, M7.2.8)</i>"]
+    D["openChainDB<br/>Node.hs:850-883<br/><i>vibe: none yet (6.9)</i>"]
+    E["ChainDB.openDB -> openDBInternal<br/>ChainDB/Impl.hs:125-381<br/><i>vibe: chain_db/impl.py open_db (6.7b, held)</i>"]
+    F["ImmutableDB.openDB<br/>ChainDB/Impl.hs:167<br/><i>vibe: immutable_db/impl.py open_db (2.7 cutover pending)</i>"]
+    G["VolatileDB.openDB<br/>ChainDB/Impl.hs:177<br/><i>vibe: volatile_db/impl.py open_db (live since 2.6)</i>"]
+    H["LedgerDB.openDB -> initialize<br/>LedgerDB.hs:50-147, LedgerDB/API.hs:532-658<br/><i>vibe: ledger_db/api.py initialize (6.4b/c, not started)</i>"]
+    I["initialChainSelection<br/>ChainDB/Impl/ChainSel.hs:115-180<br/><i>vibe: chain_db/chain_sel.py initial_chain_selection (6.6a merged; Cardano instances 6.6b)</i>"]
+    J["launchBgTasks: addBlockRunner, copy, GC, ledgerDbTaskWatcher<br/>ChainDB/Impl/Background.hs:96-143<br/><i>vibe: copy and GC merged (6.7a); the rest 6.7b</i>"]
+    A --> B --> C --> D --> E
+    E --> F
+    E --> G
+    E --> H
+    E --> I
+    E --> J
+```
+
+**The manifest.** `packages/vibe-cardano/tests/storage/chain_db/c2_cutover_manifest.toml`
+lists every legacy module, attribute, on-disk file name and boot symbol the cutover deletes.
+For each one it names the Haskell structure that replaces it, the vibe replacement, and,
+for each product user, the module that switches that user. The manifest is the source of
+the table below; if they disagree, the manifest wins. Every user is switched in the cutover
+PR itself, except the Mithril import (2.7) and two praos diagnostics scripts (3.14): the
+legacy ChainDB, ledger and follower are deleted in that PR, so every caller needs at least a
+minimal swap there. 8.15 and 8.18 later delete what is left of `forge_loop.py` and
+`kernel.py`.
+
+| Legacy piece | Kind | Haskell structure | Vibe replacement | Users (module that switches each) |
+|---|---|---|---|---|
+| `vibe.cardano.storage.chaindb` | module | Storage.ChainDB.Impl.openDBInternal (Storage/ChainDB/Impl.hs:141-381): ImmutableDB + VolatileDB + LedgerDB, initialChainSelection, the CDB env and the API.ChainDB record (Storage/ChainDB/API.hs:179-260) | vibe.cardano.storage.chain_db.impl.open_db (6.7b) over chain_db.{chain_sel,background,query,follower_impl,iterator_impl,types} | `node.run` (m7.6.9); `devnet.killcheck` (m7.6.9) |
+| `vibe.cardano.storage.ledger_seq` | module | Storage.LedgerDB.V2.LedgerSeq: one AnchoredSeq of StateRef (ExtLedgerState, tables handle) (Storage/LedgerDB/V2/LedgerSeq.hs:161-186) | vibe.cardano.storage.ledger_db.v2.ledger_seq (6.3a/b) | `node.run` (m7.6.9) |
+| `vibe.cardano.storage.chain_follower` | module | Storage.ChainDB.Impl.Follower.newFollower / followerClose (Storage/ChainDB/Impl/Follower.hs:92-165) | vibe.cardano.storage.chain_db.follower_impl (6.5) through ChainDB.new_follower | none outside the legacy set |
+| `vibe.cardano.storage.ledger` | module | the UTxO lives in the LedgerTables of the ExtLedgerState in the LedgerDB V2 (Storage/LedgerDB/V2/InMemory.hs:75-90, the tables handle of Storage/LedgerDB/V2/LedgerSeq.hs:161-164); snapshots via implTakeSnapshot (V2/InMemory.hs:190-227) | vibe.cardano.storage.ledger_db.v2.{in_memory,sqlite_backend} under vibe.cardano.storage.ledger_db.v2.impl | `node.run` (m7.6.9); `sync.mithril` (m7.2.7); `devnet.killcheck` (m7.6.9) |
+| `vibe.cardano.node.ledger_updater` | module | none: ChainSel validates the candidate through LedgerDB.validateFork (Storage/ChainDB/Impl/ChainSel.hs:1305) and switchTo commits the forker (ChainSel.hs:884-903); the one ExtLedgerState is read with getCurrentLedger (Storage/ChainDB/API.hs:248) | vibe.cardano.storage.chain_db.chain_sel (6.6a/b) with ledger_db.v2.forker; consumers read ChainDB.get_current_ledger | `node.forge_loop` (m7.6.9); `node.peer_manager` (m7.6.9) |
+| `vibe.cardano.sync.replay` | module | Storage.LedgerDB.API.initialize and replayStartingWith (Storage/LedgerDB/API.hs:532-658, 664-678): replay from the newest usable snapshot, no checkpoint file | vibe.cardano.storage.ledger_db.api.initialize (6.4b/c) | `node.run` (m7.6.9) |
+| `vibe.core.storage.interfaces` | module | Storage.ChainDB.API: the ChainDB record (Storage/ChainDB/API.hs:179-260) | vibe.cardano.storage.chain_db.api (6.1) | `storage` (m7.6.9) |
+| `vibe.core.storage.memory` | module | none in the node: Haskell's in-memory ChainDB exists only as the q-s-m reference model of the storage tests | vibe.cardano.testing.fakes.chain_db.FakeChainDB (6.1) | `storage` (m7.6.9) |
+| `_ledger_seq` | attribute | LedgerDB V2 keeps its LedgerSeq private in the LedgerDB env; nobody outside writes it (Storage/LedgerDB/V2/LedgerSeq.hs:183-185) | vibe.cardano.storage.ledger_db.v2.impl (forkers only) | `node.run` (m7.6.9) |
+| `praos_nonce_tvar` | attribute | headerStateChainDep . headerState of ChainDB.getCurrentLedger (Storage/ChainDB/API.hs:248; HeaderValidation.hs:185-187) | ChainDB.get_current_ledger().header_state.chain_dep (vibe.cardano.storage.chain_db.api) | `node.forge_loop` (m7.6.9); `node.kernel` (m7.6.9); `node.run` (m7.6.9) |
+| `praos_state_tvar` | attribute | headerStateChainDep of the ExtLedgerState (HeaderValidation.hs:185-187); the per-point history is getHeaderStateHistory (Storage/ChainDB/API.hs:258) | ChainDB.get_current_ledger / get_header_state_history (vibe.cardano.storage.chain_db.api) | `node.forge_loop` (m7.6.9); `node.kernel` (m7.6.9); `node.run` (m7.6.9) |
+| `fragment_tvar` | attribute | cdbChain (Storage/ChainDB/Impl/Types.hs:300), read with getCurrentChain (Storage/ChainDB/API.hs:207) | ChainDB.get_current_chain (vibe.cardano.storage.chain_db.query) | `node.forge_loop` (m7.6.9); `node.run` (m7.6.9) |
+| `tip_tvar` | attribute | getTipPoint (Storage/ChainDB/API.hs:299), derived from cdbChain | ChainDB.get_tip_point (vibe.cardano.storage.chain_db.query) | `node.forge_loop` (m7.6.9) |
+| `add_block_inline` | attribute | none: every block goes through addBlockAsync (Storage/ChainDB/Impl/ChainSel.hs:292-299) and addBlockRunner (Storage/ChainDB/Impl/Background.hs:670-682) | ChainDB.add_block_async (vibe.cardano.storage.chain_db.api) | `node.forge_loop` (m7.6.9); `testing.chain_blocks` (m7.6.9) |
+| `set_immutable_tip` | attribute | none: the chain is anchored at the ImmutableDB tip by openDBInternal / initialChainSelection (Storage/ChainDB/Impl/ChainSel.hs:115-180) and copyToImmutableDB (Background.hs:161-205) | vibe.cardano.storage.chain_db.background.copy_to_immutable_db (6.7a) under open_db | `node.run` (m7.6.9) |
+| `init_praos_state` | attribute | none: the ChainDepState comes from the LedgerDB initialize (Storage/LedgerDB/API.hs:532-658), inside the ExtLedgerState | vibe.cardano.storage.ledger_db.api.initialize (6.4b/c) | `node.run` (m7.6.9) |
+| `start_chain_sel_runner` | attribute | launchBgTasks forks addBlockRunner as a linked thread (Storage/ChainDB/Impl/Background.hs:96-143) | vibe.cardano.storage.chain_db.impl.open_db launching the background tasks (6.7b) | `node.run` (m7.6.9) |
+| `stop_chain_sel_runner` | attribute | closeDB (Storage/ChainDB/Impl.hs:430-437); the runner is a ResourceRegistry linked thread | ChainDB.close_db (vibe.cardano.storage.chain_db.api) | `node.run` (m7.6.9) |
+| `close_follower` | attribute | followerClose of the Follower record (Storage/ChainDB/API.hs:1018; Storage/ChainDB/Impl/Follower.hs:164-165) | Follower.follower_close (vibe.cardano.storage.chain_db.follower_impl) | `node.miniprotocol_bundle` (m7.6.9) |
+| `apply_adopted_block` | attribute | none: a block's ledger effects are applied once, in LedgerDB.validateFork from chainSelectionForBlock (Storage/ChainDB/Impl/ChainSel.hs:618-632, 1305) | vibe.cardano.storage.chain_db.chain_sel (6.6a/b) | `node.forge_loop` (m7.6.9); `node.peer_manager` (m7.6.9) |
+| `replay_cred_stakes` | attribute | none: stake distributions are part of the ledger state replayed by LedgerDB initialize (Storage/LedgerDB/API.hs:532-658) | vibe.cardano.storage.ledger_db.api.initialize (6.4b/c) | `node.run` (m7.6.9) |
+| `_cred_stakes` | attribute | none: the stake distribution is read from the ExtLedgerState of getCurrentLedger (Storage/ChainDB/API.hs:248; Ledger/Extended.hs:120-125) | ChainDB.get_current_ledger (vibe.cardano.storage.chain_db.api) | `node.kernel` (m7.6.9); `node.run` (m7.6.9) |
+| `PERSIST_FILENAME` | attribute | none: ChainDepState is serialised only inside the ledger snapshot (encodeExtLedgerState, Ledger/Extended.hs:411-433 -> encodeHeaderState, HeaderValidation.hs:728-739) | the LedgerDB snapshot (vibe.cardano.storage.ledger_db.snapshots.take_snapshot) | `consensus.praos_state` (m7.6.9); `node.run` (m7.6.9); `devnet.killcheck` (m7.6.9) |
+| `LEGACY_FILENAME` | attribute | none: there is no nonce oracle file (Ledger/Extended.hs:411-433) | the LedgerDB snapshot (vibe.cardano.storage.ledger_db.snapshots) | `consensus.praos_state` (m7.6.9); `node.run` (m7.6.9) |
+| `praos_state.cache.json` | file name | none: ChainDepState lives in the LedgerDB snapshot (Ledger/Extended.hs:411-433); the cache is renamed into place without an fsync, so a power cut can leave it empty (VNODE-710) | the LedgerDB snapshot in ledger/ (vibe.cardano.storage.ledger_db.snapshots) | `consensus.praos_state` (m7.6.9); `devnet.killcheck` (m7.6.9); `diagnostics/diagnose_freeze.py` (m7.3.14); `diagnostics/diagnose_praos_divergence.py` (m7.3.14); `diagnostics/diagnose_inspect_tvar.py` (m7.6.9); `diagnostics/diagnose_live.py` (m7.6.9) |
+| `praos_state.json` | file name | none: there is no nonce oracle file (Ledger/Extended.hs:411-433) | the LedgerDB snapshot in ledger/ | `consensus.praos_state` (m7.6.9) |
+| `replay.checkpoint.json` | file name | none: a restart replays from the newest usable snapshot (Storage/LedgerDB/API.hs:532-658, tryNewestFirst 586-639) | vibe.cardano.storage.ledger_db.api.initialize (6.4b/c) | `node.run` (m7.6.9) |
+| `ledger-snapshots` | file name | the LedgerDB lists only its ledger/ mount, newest number first (defaultListSnapshots, Storage/LedgerDB/Snapshots.hs:318-323); unknown names are ignored | vibe.cardano.storage.ledger_db.snapshots.default_list_snapshots (6.4a) | `node.run` (m7.6.9) |
+| `.arrow` | file name | snapshots are ledger/<slot>[_suffix] directories named by the state's tip slot (implTakeSnapshot, Storage/LedgerDB/V2/InMemory.hs:190-227) | vibe.cardano.storage.ledger_db.snapshots.take_snapshot (6.4a) | `node.run` (m7.6.9) |
+| `run.py` boot symbols: `_legacy_open_chain_db_and_ledger`, `_legacy_async_init`, `_legacy_replay_cred_stakes`, `_reconcile_praos_cache`, `_restore_selected_chain`, `_snapshot_loop`, `STALE_PRAOS_CACHE_SUFFIX` | definition | Node.runWith (ouroboros-consensus-diffusion Ouroboros/Consensus/Node.hs:467-540) -> openChainDB (Node.hs:850-883) -> ChainDB.openDB (Storage/ChainDB/Impl.hs:125-139); snapshots by ledgerDbTaskWatcher (Storage/ChainDB/Impl/Background.hs:325-341) and LedgerDB.tryTakeSnapshot (Storage/LedgerDB/API.hs:334) | vibe.cardano.storage.chain_db.impl.open_db (6.7b) called from the node's openChainDB | defined in `node.run` (m7.6.9) |
+
+**The growth guard and the gates.**
+`packages/vibe-cardano/tests/storage/chain_db/test_c2_cutover_manifest.py` scans every
+`*.py` under `packages/{vibe-cardano,vibe-core,vibe-tools}/src` and `infra/` by AST. It walks
+every node, so the legacy boot's function-level imports count; it resolves relative imports;
+it reads `from P import N` as module `P.N` when that is a module; and it counts string
+constants (the `importlib.import_module` and `getattr` routes, and any file name outside a
+docstring). Uses inside another legacy module are not counted. A new use that is not in the
+manifest fails CI, and the message prints the Haskell replacement and the TOML line to add. A
+use that has disappeared only warns, so another lane that removes a use never breaks CI. A
+non-legacy reuse of a listed name goes in an `[[allow]]` entry with a reason.
+
+The six C2 entry gates are `xfail(strict=True, raises=AssertionError)`. Each asserts one
+structural fact of the Haskell node that is false on main today. If a gate passes early, the
+strict XPASS fails CI:
+
+| Gate | Findings | Haskell fact |
+|---|---|---|
+| `test_gate_one_ledger_state` | CDB-03, RUN-2, EPOCH-08, EPOCH-09, LIVE-2 | one `ExtLedgerState` LedgerSeq (`LedgerDB/V2/LedgerSeq.hs:161-186`; `Ledger/Extended.hs:120-125`), read with `getCurrentLedger` (`ChainDB/API.hs:248`) |
+| `test_gate_no_nonce_cache` | RUN-M1, VNODE-710 | `ChainDepState` is `headerStateChainDep` (`HeaderValidation.hs:185-187`), written only inside the ledger snapshot (`encodeExtLedgerState`, `Ledger/Extended.hs:411-433` -> `encodeHeaderState`, `HeaderValidation.hs:728-739`) |
+| `test_gate_snapshots_only_through_ledger_db` | LIVE-3, LIVE-4, EPOCH-17, EPOCH-06 | `defaultListSnapshots` sorts by `Down . dsNumber` (`LedgerDB/Snapshots.hs:318-323`); `implTakeSnapshot` names by the tip slot (`LedgerDB/V2/InMemory.hs:190-227`); replay from the newest snapshot in `initialize` (`LedgerDB/API.hs:532-658`) |
+| `test_gate_blocks_only_through_chain_sel` | EVID-MISS-1, CDB-03 | every block enters through `addBlockAsync` (`ChainSel.hs:292-299`), `addBlockRunner` (`Background.hs:670-682`) and `chainSelSync` (`ChainSel.hs:419-486`) |
+| `test_gate_boot_through_open_db` | RUN-2, RUN-M1 | `openChainDB` (`Node.hs:850-883`) -> `ChainDB.openDB` (`ChainDB/Impl.hs:125-139`); no legacy boot symbol in `node/run.py`, and `chain_db/impl.py` defines `open_db` |
+| `test_gate_forge_leads_from_the_ledger_db` | EPOCH-08, EPOCH-09 | `forge` reads the `ExtLedgerState` from a LedgerDB forker (`roforkerGetLedgerState`, `NodeKernel/Forge.hs:96`), forecasts the ledger view (`Forge.hs:100, 335-356`) and ticks its `headerStateChainDep` (`Forge.hs:102, 368-373`); no module in `vibe.cardano.node` or `vibe.cardano.forge` reads a kernel stake or nonce global or a ChainDB Praos TVar (the whole packages are scanned, so a leader check that moves file is still seen) |
+
+`test_gate_no_nonce_cache` is the VNODE-710 C2 entry gate: header validation does not go live
+while `praos_state.cache.json` is the nonce source. The cache is written to a temporary file
+and renamed in without an fsync, so in the M7.0.14 power-loss runs it was empty after 19 of
+20 cuts. The gates are a floor, not proof. Dynamically built names escape the scan, and short
+generic names (`ledger_db`, `immutable_db`) are not tracked. The cutover's behavioural tests
+remain the acceptance.
+
+`test_gate_forge_leads_from_the_ledger_db` holds a verdict condition for the window between 6.9 and the deletions in 8.15 and 8.18: once the swap stops updating the kernel and ChainDB copies, no forge decision may read them, or vibe would forge on stale stake and nonces. If the cutover keeps the copies and feeds them from the LedgerDB tip instead, it replaces this gate with a test of that feed.
+
+**Blockers.** The cutover needs, all unmerged on the 6.9a base: 6.4b/c (`initialize`), 6.6b
+(the Cardano ChainSel instances), 6.7b (`openDBInternal`, the `ChainDB` record,
+`addBlockRunner`, the snapshot runner, the LedgerDB task watcher; held on 6.4b/c and M7.3.17),
+2.7 (the ImmutableDB cutover and the Mithril import), 3.13 (HFC apply on `ExtLedgerState`),
+3.14 (the header state in the snapshot), 3.16 (the initial `ExtLedgerState` for an epoch-0
+devnet), and 3.17 (HFC time, `HeaderWithTime`). In the C2 train it goes first, followed by
+8.9, 7.12 and 7.11, merged back to back.
+
+**Runbook for the cutover PR.**
+
+1. Merge origin/main and run `test_c2_cutover_manifest.py -rxX`: the scan must still be a
+   subset of the manifest, and the manifest is the full list of callers to switch.
+2. Swap the boot seam: `node/run.py` opens the ChainDB through `openChainDB` ->
+   `chain_db.impl.open_db` inside `std_with_checked_db`, and the LedgerDB through
+   `initialize`. Delete every `[[symbol]]` name.
+3. Swap each consumer listed under `users`, the minimal swap only: `peer_manager.py`
+   (rework plan: 6.9 owns the minimal swap so main stays importable after 6.9 alone),
+   `forge_loop.py`, `kernel.py`, `miniprotocol_bundle.py`, `testing/chain_blocks.py`,
+   `vibe.core.storage`, `vibe.tools.devnet.killcheck`, the cache constants in
+   `consensus/praos_state.py`, and the two diagnostics scripts that name the cache.
+4. Delete the legacy modules, then the legacy tests that import them. On the 6.9a base,
+   `rg -l -t py 'storage\.(chaindb|ledger_seq|chain_follower|ledger)\b|ledger_updater|sync\.replay|vibe\.core\.storage\.(interfaces|memory)' tests packages/*/tests`
+   lists 37 files. `tests/contracts/test_api_layering.py` only names `storage.chaindb` in a
+   fixture string and stays. `serialization/test_legacy_cbor_set_tag.py` imports a
+   `sync.replay` helper and goes with it.
+5. Delete the xfail markers of the six gates, the manifest, and the growth-guard and
+   manifest tests. Keep the gates and the scanner self-tests.
+6. Run the deferred devnet checks (below) on `m7.int.c2`.
+
+**Deferred to the cutover and the `m7.int.c2` rehearsal (devnet):** 20 kill -9 and LazyFS
+power-loss runs with the nonce coming from the LedgerDB and no cache file, each followed by a
+fork switch after the restart that gives Haskell's nonce (VNODE-710, RUN-M1); a Haskell
+11.2.4 node block-fetching from vibe across the immutable boundary; the 0.11 block
+differential (forks deeper than 1, duplicates, invalid blocks) and the 5-day C2 soak; and the
+first cutover boot on the preview host's existing database. On that boot the legacy
+`ledger-snapshots/`, `praos_state.cache.json`, `replay.checkpoint.json` and pre-cutover
+`volatile/<hash>.block` files are ignored, as Haskell ignores unknown names: the LedgerDB
+lists only `ledger/` (`Snapshots.hs:318-323`).

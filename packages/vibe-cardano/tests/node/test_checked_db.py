@@ -357,6 +357,20 @@ def test_lock_excludes_a_haskell_node_both_ways(tmp_path: Path) -> None:
         (vol.ClosedDBError(None), ExitReason.OTHER),
         (ExceptionInLinkedThread("t", ChainDbFailure("x")), ExitReason.DATABASE_CORRUPTION),
         (ExceptionInLinkedThread("t", RuntimeError("x")), ExitReason.OTHER),
+        # VNODE-711: the M7.0.14 ENOTCONN write (FsInvalidArgument) and a full
+        # disk, raised in the block-adding runner's linked task.
+        (
+            ExceptionInLinkedThread(
+                "ChainDB.addBlockRunner", _fs_error(FsErrorType.FS_INVALID_ARGUMENT)
+            ),
+            ExitReason.DATABASE_CORRUPTION,
+        ),
+        (
+            ExceptionInLinkedThread(
+                "ChainDB.addBlockRunner", _fs_error(FsErrorType.FS_DEVICE_FULL)
+            ),
+            ExitReason.DISK_FULL,
+        ),
     ],
 )
 def test_to_exit_reason(error: BaseException, reason: ExitReason) -> None:
