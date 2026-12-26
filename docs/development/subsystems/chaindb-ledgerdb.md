@@ -667,7 +667,7 @@ manifest fails CI, and the message prints the Haskell replacement and the TOML l
 use that has disappeared only warns, so another lane that removes a use never breaks CI. A
 non-legacy reuse of a listed name goes in an `[[allow]]` entry with a reason.
 
-The five C2 entry gates are `xfail(strict=True, raises=AssertionError)`. Each asserts one
+The six C2 entry gates are `xfail(strict=True, raises=AssertionError)`. Each asserts one
 structural fact of the Haskell node that is false on main today. If a gate passes early, the
 strict XPASS fails CI:
 
@@ -678,6 +678,7 @@ strict XPASS fails CI:
 | `test_gate_snapshots_only_through_ledger_db` | LIVE-3, LIVE-4, EPOCH-17, EPOCH-06 | `defaultListSnapshots` sorts by `Down . dsNumber` (`LedgerDB/Snapshots.hs:318-323`); `implTakeSnapshot` names by the tip slot (`LedgerDB/V2/InMemory.hs:190-227`); replay from the newest snapshot in `initialize` (`LedgerDB/API.hs:532-658`) |
 | `test_gate_blocks_only_through_chain_sel` | EVID-MISS-1, CDB-03 | every block enters through `addBlockAsync` (`ChainSel.hs:292-299`), `addBlockRunner` (`Background.hs:670-682`) and `chainSelSync` (`ChainSel.hs:419-486`) |
 | `test_gate_boot_through_open_db` | RUN-2, RUN-M1 | `openChainDB` (`Node.hs:850-883`) -> `ChainDB.openDB` (`ChainDB/Impl.hs:125-139`); no legacy boot symbol in `node/run.py`, and `chain_db/impl.py` defines `open_db` |
+| `test_gate_forge_leads_from_the_ledger_db` | EPOCH-08, EPOCH-09 | `forge` reads the `ExtLedgerState` from a LedgerDB forker (`roforkerGetLedgerState`, `NodeKernel/Forge.hs:96`), forecasts the ledger view (`Forge.hs:100, 335-356`) and ticks its `headerStateChainDep` (`Forge.hs:102, 368-373`); the forge loop reads no kernel stake or nonce global and no ChainDB Praos TVar |
 
 `test_gate_no_nonce_cache` is the VNODE-710 C2 entry gate: header validation does not go live
 while `praos_state.cache.json` is the nonce source. The cache is written to a temporary file
@@ -685,6 +686,8 @@ and renamed in without an fsync, so in the M7.0.14 power-loss runs it was empty 
 20 cuts. The gates are a floor, not proof. Dynamically built names escape the scan, and short
 generic names (`ledger_db`, `immutable_db`) are not tracked. The cutover's behavioural tests
 remain the acceptance.
+
+`test_gate_forge_leads_from_the_ledger_db` holds a verdict condition for the window between 6.9 and the deletions in 8.15 and 8.18: once the swap stops updating the kernel and ChainDB copies, no forge decision may read them, or vibe would forge on stale stake and nonces. If the cutover keeps the copies and feeds them from the LedgerDB tip instead, it replaces this gate with a test of that feed.
 
 **Blockers.** The cutover needs, all unmerged on the 6.9a base: 6.4b/c (`initialize`), 6.6b
 (the Cardano ChainSel instances), 6.7b (`openDBInternal`, the `ChainDB` record,
@@ -711,7 +714,7 @@ devnet), and 3.17 (HFC time, `HeaderWithTime`). In the C2 train it goes first, f
    lists 37 files. `tests/contracts/test_api_layering.py` only names `storage.chaindb` in a
    fixture string and stays. `serialization/test_legacy_cbor_set_tag.py` imports a
    `sync.replay` helper and goes with it.
-5. Delete the xfail markers of the five gates, the manifest, and the growth-guard and
+5. Delete the xfail markers of the six gates, the manifest, and the growth-guard and
    manifest tests. Keep the gates and the scanner self-tests.
 6. Run the deferred devnet checks (below) on `m7.int.c2`.
 

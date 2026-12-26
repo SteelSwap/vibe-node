@@ -5,7 +5,7 @@
 # code (packages/{vibe-cardano,vibe-core,vibe-tools}/src, infra/**/*.py) fails
 # CI; a use that has gone is only a warning. The cutover PR deletes the
 # modules, attributes, file names and boot symbols below, then this manifest
-# and the growth guard, and turns the five C2 entry gates on.
+# and the growth guard, and turns the six C2 entry gates on.
 #
 # Haskell citations are ouroboros-consensus 88ae3dbc, paths relative to
 # ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/ unless

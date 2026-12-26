@@ -13,7 +13,7 @@ in product code, so the set can only shrink:
   legacy module, uses a legacy attribute or names a legacy on-disk file and
   that use is not in the manifest. A use that has disappeared is only a
   warning (``test_manifest_is_current``);
-* the five **C2 entry gates** (``test_gate_*``) each assert one structural
+* the six **C2 entry gates** (``test_gate_*``) each assert one structural
   fact of the Haskell node that is false on main today. They are
   ``xfail(strict=True)``: a gate that starts passing early is an XPASS and
   fails CI, so the manifest and the gates stay honest. The cutover PR deletes
@@ -633,4 +633,75 @@ def test_gate_boot_through_open_db() -> None:
         remaining.append("vibe.cardano.storage.chain_db.impl does not exist (6.7b)")
     elif "open_db" not in _defined_names(impl):
         remaining.append("vibe.cardano.storage.chain_db.impl defines no open_db")
+    assert not remaining, "\n".join(remaining)
+
+
+#: The forge loop's leader inputs taken from the legacy copies: the kernel's stake and
+#: nonce globals and the ChainDB's Praos-state TVars (read directly or through ``getattr``).
+FORGE_LEGACY_LEADER_INPUTS = frozenset(
+    {"stake_distribution", "stake_tvar", "epoch_nonce", "praos_nonce_tvar", "praos_state_tvar"}
+)
+#: The objects that hold them in the forge loop. A ticked ``ChainDepState`` from the
+#: LedgerDB may well have an ``epoch_nonce``; only these holders are legacy.
+FORGE_LEGACY_HOLDERS = frozenset({"node_kernel", "chain_db"})
+
+
+def _forge_legacy_reads(path: Path) -> list[str]:
+    """Reads of a legacy leader input in ``path``: attributes and ``getattr`` strings."""
+    tree = ast.parse(path.read_text(), filename=str(path))
+    out = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr in FORGE_LEGACY_LEADER_INPUTS
+            and isinstance(node.value, ast.Name)
+            and node.value.id in FORGE_LEGACY_HOLDERS
+        ):
+            out.append(f"{path.name}:{node.lineno}: {node.value.id}.{node.attr}")
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "getattr"
+            and len(node.args) >= 2
+            and isinstance(node.args[1], ast.Constant)
+            and node.args[1].value in FORGE_LEGACY_LEADER_INPUTS
+        ):
+            out.append(f"{path.name}:{node.lineno}: getattr {node.args[1].value!r}")
+    return sorted(out)
+
+
+def test_forge_scan_sees_attribute_and_getattr_reads(tmp_path: Path) -> None:
+    src = tmp_path / "forge_loop.py"
+    src.write_text(
+        "def f(node_kernel, chain_db, ticked):\n"
+        "    a = node_kernel.stake_distribution\n"
+        "    b = getattr(chain_db, 'praos_state_tvar', None)\n"
+        "    return ticked.epoch_nonce, node_kernel.ledger_view, a, b\n"
+    )
+    assert _forge_legacy_reads(src) == [
+        "forge_loop.py:2: node_kernel.stake_distribution",
+        "forge_loop.py:3: getattr 'praos_state_tvar'",
+    ]
+
+
+@pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="m7.6.9 cutover (C2): EPOCH-08, EPOCH-09"
+)
+def test_gate_forge_leads_from_the_ledger_db() -> None:
+    """The forge takes its ledger view and ``ChainDepState`` from the LedgerDB.
+
+    Haskell's ``forge`` reads the ``ExtLedgerState`` at the block's predecessor from a
+    LedgerDB forker (``roforkerGetLedgerState``, ``NodeKernel/Forge.hs:96``), forecasts
+    the ledger view from it (``getLedgerView`` -> ``ledgerViewForecastAt``,
+    ``Forge.hs:100, 335-356``) and ticks its ``headerStateChainDep``
+    (``getTickedChainDepState``, ``Forge.hs:102, 368-373``) before ``checkShouldForge``.
+    The legacy forge loop reads stake and nonces from the kernel's globals and the
+    ChainDB's Praos TVars, which the C2 swap stops updating. If they stay, vibe would
+    forge on stale stake and nonces and Haskell would reject the blocks. The kernel and
+    forge-loop copies themselves are deleted after C2 (m7.8.18, m7.8.15); this gate only
+    requires that no forge verdict reads them. If the cutover instead keeps the copies and
+    feeds them from the LedgerDB tip, it replaces this gate with a test of that feed.
+    """
+    path = _module_path("vibe.cardano.node.forge_loop")
+    remaining = _forge_legacy_reads(path) if path is not None else []
     assert not remaining, "\n".join(remaining)
