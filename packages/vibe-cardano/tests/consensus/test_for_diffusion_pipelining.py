@@ -1,7 +1,7 @@
 """``mkForDiffusionPipelining`` over the Cardano block's pipelining criterion (m7.6.9c).
 
 Haskell: ``mkForDiffusionPipelining``
-(ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:64-86)
+(ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:64-87)
 over ``BlockSupportsDiffusionPipelining (CardanoBlock c)``
 (HardFork/Combinator/Node/DiffusionPipelining.hs:61-123, m7.6.6b). The two
 branches: a header that satisfies the criterion from the shared state advances

@@ -1,7 +1,7 @@
 """``mkForDiffusionPipelining``: the stateful punishment of a peer that pipelined an invalid block.
 
 Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.Types.InvalidBlockPunishment.mkForDiffusionPipelining``
-(vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:64-86),
+(vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:64-87),
 ouroboros-consensus 5.5.0.0 (88ae3dbc). Plan module 6.9 (m7.6.9c).
 
 The rest of that Haskell module (``Invalidity``, ``InvalidBlockPunishment``,
@@ -14,15 +14,23 @@ instance. For the Cardano block that instance is
 (m7.6.6b).
 
 What it is for: block fetch's ``mkAddFetchedBlock``
-(MiniProtocol/BlockFetch/ClientInterface.hs:212-262) allocates one such
-function per node (``pipeliningPunishment <- atomically
-mkForDiffusionPipelining``) and wraps the sender's punishment with it when a
-block is added under ``DiffusionPipeliningOn``: a peer that sent a block whose
-header the node had already adopted as its tentative header (pipelined) and
-that turns out invalid is not disconnected as long as the headers it pipelined
-satisfy the pipelining criterion (one invalid tentative header per block
-number and hot key; ``updateTentativeHeaderState``). The criterion's state
-lives in one ``TVar`` shared by every peer.
+(MiniProtocol/BlockFetch/ClientInterface.hs:176-180) allocates one such
+function (``pipeliningPunishment <- mkForDiffusionPipelining``), and
+``mkAddFetchedBlock_`` (:184-229) gives ``addBlockAsync`` the punishment
+``branch`` over the ``Invalidity`` (:218-226):
+
+* ``BlockPrefix`` (the block's prefix is invalid): ``disconnect``, always;
+* ``BlockItself`` under ``DiffusionPipeliningOff``: ``disconnect``;
+* ``BlockItself`` under ``DiffusionPipeliningOn``:
+  ``pipeliningPunishment bcfg (getHeader blk) disconnect``, this module's
+  wrapping of ``disconnect`` only.
+
+So a peer whose invalid block satisfies the pipelining criterion (one invalid
+tentative header per block number and hot key;
+``updateTentativeHeaderState``) is not disconnected for it; a block on an
+invalid prefix always disconnects. Block fetch never passes
+``noPunishment`` there. The criterion's state lives in one ``TVar`` per
+allocation.
 
 Python shapes: the ``TVar`` is a :class:`vibe.core.stm.TVar`, read and written
 in one :func:`vibe.core.stm.atomically` block per enactment, as Haskell's
@@ -45,17 +53,21 @@ from vibe.cardano.consensus.block.supports_diffusion_pipelining import (
 from vibe.cardano.storage.chain_db.api import InvalidBlockPunishment, Invalidity
 from vibe.core import stm
 
-__all__ = ["ForDiffusionPipelining", "PipeliningPunishment", "mk_for_diffusion_pipelining"]
+__all__ = [
+    "ForDiffusionPipelining",
+    "ForDiffusionPipeliningPunishment",
+    "mk_for_diffusion_pipelining",
+]
 
 
-class PipeliningPunishment:
+class ForDiffusionPipeliningPunishment:
     """The ``InvalidBlockPunishment`` that ``mkForDiffusionPipelining``'s function returns.
 
     :meth:`enact` runs the criterion's transaction, then the wrapped
     punishment only if the header did not satisfy the criterion.
 
     Haskell: ``InvalidBlockPunishment $ \\invalidity -> join $ atomically $ ...``
-    (InvalidBlockPunishment.hs:77-85).
+    (InvalidBlockPunishment.hs:80-87).
     """
 
     __slots__ = ("_cfg", "_new", "_pipelining", "_punish", "_var")
@@ -79,7 +91,7 @@ class PipeliningPunishment:
 
         ``updateTentativeHeaderState cfg new <$> readTVar var``; ``Just st'``
         writes ``st'`` and punishes nobody, ``Nothing`` leaves the state and
-        returns the wrapped punishment (InvalidBlockPunishment.hs:78-85).
+        returns the wrapped punishment (InvalidBlockPunishment.hs:81-87).
         """
 
         def step(tx: stm.Transaction) -> InvalidBlockPunishment | None:
@@ -101,7 +113,13 @@ class PipeliningPunishment:
 
 
 ForDiffusionPipelining = Callable[[Any, Any, InvalidBlockPunishment], InvalidBlockPunishment]
-"""``BlockConfig blk -> Header blk -> InvalidBlockPunishment m -> InvalidBlockPunishment m``."""
+"""``BlockConfig blk -> Header blk -> InvalidBlockPunishment m -> InvalidBlockPunishment m``.
+
+Wave N-a's ``client_interface.PipeliningPunishment`` alias names this type;
+its ``mk_pipelining_punishment`` takes the decision loop's transaction, so it
+binds as ``lambda _tx: mk_for_diffusion_pipelining(CARDANO_DIFFUSION_PIPELINING)``
+(Haskell allocates in ``STM``; a ``vibe.core.stm`` ``TVar`` needs no transaction).
+"""
 
 
 def mk_for_diffusion_pipelining(
@@ -114,13 +132,13 @@ def mk_for_diffusion_pipelining(
     ``initialTentativeHeaderState`` and is shared by every punishment the
     returned function builds.
 
-    Haskell: ``mkForDiffusionPipelining`` (InvalidBlockPunishment.hs:64-86).
+    Haskell: ``mkForDiffusionPipelining`` (InvalidBlockPunishment.hs:64-87).
     """
     var = stm.TVar(pipelining.initial_tentative_header_state())
 
     def for_diffusion_pipelining(
         cfg: Any, new: Any, punish: InvalidBlockPunishment
     ) -> InvalidBlockPunishment:
-        return PipeliningPunishment(pipelining, var, cfg, new, punish)
+        return ForDiffusionPipeliningPunishment(pipelining, var, cfg, new, punish)
 
     return for_diffusion_pipelining

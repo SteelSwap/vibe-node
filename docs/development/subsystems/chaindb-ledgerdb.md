@@ -853,7 +853,7 @@ sequenceDiagram
     participant V as VolatileDB
     participant L as LedgerDB V2 forker
     T->>C: disk block bytes
-    C->>S: HardForkDbBlock -> addBlockAsync (CS:292-299)
+    C->>S: HardForkBlock -> addBlockAsync (CS:292-299)
     S->>S: chainSelSync: olderThanImmTip, isMember, cdbInvalid (CS:419-486)
     S->>V: putBlock (encodeDiskHfcBlock)
     S->>L: validateCandidate -> validateFork (CS:1292-1345)
@@ -924,8 +924,8 @@ CDB-03 forward in library form. They close live at the 6.9d cutover.
 | The ImmutableDB's view of the hard fork block's disk instances, and the followers' `unnest` | `Cardano/Node.hs:159-248`; `ImmutableDB/Impl.hs:196-202`; `Follower.hs:342-348` | `volatile_db/hard_fork_codec.py` `HardForkImmutableCodec`, `unnest_header` |
 | `getHeader` of the hard fork block; `headerIsEBB` of its header | `HardFork/Combinator/Block.hs:58-60, 73-77` | `HardForkBlock.get_header`, `HardForkHeader.header_is_ebb`; `HardForkDbBlock` is gone |
 | Forged blocks carry their envelope bytes | `encodeDiskHfcBlock`, `getHfcBinaryBlockInfo` (`Cardano/Node.hs:159-248`) of a forged `ShelleyBlock` | `hardForkForgeBlock` (`combinator/forging.py`) returns `HardForkBlock(era, blk, era_block_envelope(...))`; `forge_loop.py` untouched |
-| `cdbChain :: StrictTVar`, written in `switchTo`'s transaction and by `copyToImmutableDB` | `Impl/Types.hs:300`; `ChainSel.hs:884-903`; `Background.hs:200-212` | `ChainVar` holds a `vibe.core.stm.TVar`; each write is one commit. `getCurrentChain`, `getCurrentChainWithTime`, `getTipPoint` and `getMaxSlotNo` take an optional transaction. |
-| `mkForDiffusionPipelining` | `API/Types/InvalidBlockPunishment.hs:64-86` | `chain_db/invalid_block_punishment.py`, generic over a `BlockSupportsDiffusionPipelining` (6.6b's Cardano instance) |
+| `cdbChain :: StrictTVar`, written in `switchTo`'s transaction and by `copyToImmutableDB`; `getEnvSTM` reading the handle's `varState` in the caller's transaction | `Impl/Types.hs:300`, `:167-168`, `:224-233`; `ChainSel.hs:884-903`; `Background.hs:200-212` | `ChainVar` holds a `vibe.core.stm.TVar`; each write is one commit. `getCurrentChain`, `getCurrentChainWithTime`, `getTipPoint` and `getMaxSlotNo` take an optional transaction, on `ChainDbRecord` and in the `api.ChainDB` contract. The handle's state is a `TVar` too, so `closeDB` invalidates a reader's transaction and wakes one in `retry` with `ClosedDBError`. |
+| `mkForDiffusionPipelining` | `API/Types/InvalidBlockPunishment.hs:64-87` | `chain_db/invalid_block_punishment.py`, generic over a `BlockSupportsDiffusionPipelining` (6.6b's Cardano instance) |
 
 ```mermaid
 flowchart LR
@@ -951,19 +951,37 @@ answer. At shutdown the registry runs `close_db` (VNODE-711). It reads
 
 Then the block path swaps over:
 
-* `peer_manager.py` decodes with `HardForkVolatileCodec` and calls
-  `add_block_async(no_punishment, blk)`, or, under `DiffusionPipeliningOn`,
-  `mk_for_diffusion_pipelining`'s wrapping of the peer's punishment.
-* `forge_loop.py` hands its forged `HardForkBlock`, envelope included, to
-  `add_block_async`.
-* `default_chain_db_view` reads the chain inside the decision loop's transaction.
+* Fetched blocks go through block fetch's `mkAddFetchedBlock`, which M7.7.12c owns
+  (`client_interface.py`), not `peer_manager.py`. It allocates one
+  `mk_for_diffusion_pipelining(CARDANO_DIFFUSION_PIPELINING)` and hands
+  `add_block_async` Haskell's `branch` over the `Invalidity`
+  (`ClientInterface.hs:176-229`):
+  * `BlockPrefix` disconnects, always;
+  * `BlockItself` disconnects under `DiffusionPipeliningOff`;
+  * under `DiffusionPipeliningOn`, `BlockItself` gets
+    `for_diffusion_pipelining(bcfg, blk.get_header(), disconnect)`.
+
+  Block fetch never passes `no_punishment`. Blocks decode with `HardForkVolatileCodec`.
+* The live forge loop forges through `praos_block_forging`, which returns `forge/block.py`'s
+  `ForgedBlock(block, cbor, era, shelley_block)`, not a `HardForkBlock`. Only
+  `HardForkBlockForging.forge_block` (`combinator/forging.py`) builds the envelope. So 6.9d
+  does one of two things before `add_block_async(no_punishment, ...)`:
+  * wraps the forge's block as `HardForkBlock(int(forged.era), forged.shelley_block,
+    era_block_envelope(forged.era, forged.shelley_block))`;
+  * or waits for M7.8.15 (VNODE-579), which moves the forge onto `hard_fork_block_forging`.
+* `default_chain_db_view` reads the chain inside the decision loop's transaction:
+  `lambda tx: chain_db.get_current_chain(tx)`, and the same for
+  `get_current_chain_with_time` and `get_max_slot_no`. `get_is_fetched` and
+  `get_chain_sel_starvation` stay lock-guarded calls. The view lives on wave N-a's branch
+  (M7.7.12c), so whichever of N-a and 6.9c merges onto main second applies the change.
 
 **Runbook steps this shortens.**
 
 * Step 2 (swap the boot seam) is now one call to `open_chain_db` instead of building the
   arguments, codecs, chunk info and integrity check in `run.py`.
-* Step 3's `peer_manager.py` and `forge_loop.py` swaps no longer need a block type, a
-  codec or an envelope.
+* Step 3's block-fetch swap no longer needs a block type, a codec or the pipelining
+  punishment. The forge swap still needs the one-line `HardForkBlock` wrap above, until
+  M7.8.15.
 * The 0.11 block differential (step 6) already runs on the opened ChainDB.
 
 **Verification** (offline, on Haskell-written data):
@@ -972,12 +990,15 @@ Then the block path swaps over:
 |---|---|
 | `node/test_chain_db_open.py::test_open_in_place_replays_from_1293_to_haskells_1812_header_state` | The frozen 11.2.4 devnet database is opened in place through a read-only view, with `1812_db-analyser` hidden. `initialize` takes 1293 (`tryNewestFirst`, `LedgerDB/API.hs:586-639`) and replays one `ReplayedBlock` per block to `chain.json`'s tip. `encodeHeaderState` of the LedgerDB tip equals db-analyser's at slot 1812. The open traces come in Haskell's order, `cdbChain` is empty at the ImmutableDB tip, and the stores return `HardForkBlock`. |
 | `node/test_chain_db_open.py::test_open_in_place_at_the_newest_snapshot_replays_nothing` | With all four snapshots visible, 1812 loads and nothing is replayed. |
+| `node/test_chain_db_open.py::test_open_chain_db_launches_the_background_threads_and_closes` | `open_chain_db` (`openDBInternal args True`) starts `launchBgTasks`' four threads, returns what `customise` returned, and `close_db` stops them. |
 | `node/test_chain_db_open.py::test_maybe_validate_all_after_an_unclean_shutdown_validates_every_chunk` | After an unclean shutdown both stores validate everything and all 109 blocks stay. The only write is Haskell's own: `RewriteSecondaryIndex 0`, with the same bytes (`fixupEBB` reads chunk 0's first entry as `EBB 0`, `Validation.hs:450-455, 547-553`). The files come out byte for byte. |
 | `node/test_chain_db_open.py::test_the_read_only_view_refuses_the_validate_all_rewrite` | Negative control: in place, that rewrite is refused. |
 | `node/test_chain_db_open.py` (others) | The chunk info is 50 slots; `updateChainDbDefaults`, `stdMkChainDbHasFS` and the genesis table split work; `nodeCheckIntegrity` passes every Haskell block, fails a flipped KES byte and raises for Byron. |
 | `volatile_db/test_hard_fork_codec.py::test_the_immutable_codec_rewrites_haskells_chunks_byte_for_byte` | Appending the 109 decoded blocks writes db-synthesizer's 37 chunk, primary and secondary files byte for byte. A `ValidateAllChunks` reopen (integrity always `False`, so the CRCs alone decide) streams them back with their headers. |
+| `forge/test_forge_shelley_block_golden.py::test_hard_fork_forging_reforges_every_db_synthesizer_block` | Each of the 1,125 Haskell-forged db-synthesizer blocks, reforged through `HardForkBlockForging`, encodes through `HardForkVolatileCodec` to Haskell's disk bytes. `getHfcBinaryBlockInfo` equals the `headerOffset`/`headerSize` in Haskell's secondary index. |
+| `test_block_differential.py::test_chain_sel_sink_followers_serve_haskells_headers` | A follower of the opened ChainDB answers `GetRawHeader`, `GetNestedCtxt` and `GetHeaderSize` with Haskell's header slice and the Conway context. Block 0 comes from the ImmutableDB and blocks 1 to 8 from memory through `unnest_header`. |
 | `consensus/test_hfc_forging.py::test_a_forged_block_round_trips_through_the_chain_db_codec` | A forged Babbage and Conway block encodes to `disk_block_bytes`. `getHfcBinaryBlockInfo` is `(3, header size)` and slices the memoised header. The VolatileDB serves the raw block and the raw header. |
-| `storage/chain_db/test_chain_var_stm.py` | STM and committed reads agree. A switch invalidates a transaction that read `cdbChain` and steps the version once. A retrying reader wakes well inside the 1 s recheck (mutation: a write that bypasses the commit fails it). Both writers commit under the lock, after the LedgerDB commit. |
+| `storage/chain_db/test_chain_var_stm.py` | STM and committed reads agree. For each of the four `cdbChain` readers, a switch invalidates a transaction that read it and steps the version once, and a retrying reader wakes well inside the 1 s recheck. `close_db` invalidates a reader's transaction and wakes a retrying one with `ClosedDBError` (`getEnvSTM`). Both writers commit under the lock, after the LedgerDB commit. Mutations each fail a test: a write that bypasses the commit, each reader dropping `tx`, the handle state read outside the transaction, and a close that is not a commit. |
 | `tests/conformance/storage/test_chaindb_chainsel_traces.py` | The 882 Haskell q-s-m traces still replay, with 883 passed. |
 | `consensus/test_for_diffusion_pipelining.py` | A Haskell-written Conway header is forgiven once and punished on repeat, with the `Invalidity` given. Each allocation has its own state, and the transaction runs at `enact`. With the seeded `prop_cardanoDiffusionPipeliningSubsequenceConsistency` generator (300 examples), every sublist is forgiven and a repeat is punished. |
 | `test_block_differential.py` (the `chain_sel_sink` tests) | The sink is now opened by `open_chain_db_internal` over `protocol_info_cardano`. Valid chain, duplicates, 108 KES flips, re-add of an invalid block and db-analyser header states at blocks 51, 84 and 108 all pass unchanged. A new test checks the open traces and the slot-0 state. |
@@ -986,10 +1007,17 @@ Then the block path swaps over:
 
 * `protocol_info_cardano` leaves `configStorage` unset, so the storage config is an explicit
   argument.
-* The background threads' snapshot path still raises in V2 (6.7c), so the sink and the
-  in-place tests open without them.
-* `default_chain_db_view` lives on the unmerged wave N-a branch. When the two meet it reads
-  `chain_db.get_current_chain(tx)` and the other readers in the transaction.
+* The background threads' snapshot path still raises in V2 (6.7c): the LedgerDB task
+  watcher calls `try_take_snapshot` after the first copy to the ImmutableDB. So the sink
+  and the replay tests open without background threads. `open_chain_db` itself, with
+  them, is tested only on a database whose `cdbChain` stays empty
+  (`test_open_chain_db_launches_the_background_threads_and_closes`). 6.9d's boot needs
+  6.7c before the node copies its first block past `k`.
+* `default_chain_db_view` lives on the unmerged wave N-a branch (M7.7.12c). Whichever of
+  the two merges second makes it read `chain_db.get_current_chain(tx)`,
+  `get_current_chain_with_time(tx)` and `get_max_slot_no(tx)` in the transaction. It also
+  binds N-a's `mk_pipelining_punishment` as
+  `lambda _tx: mk_for_diffusion_pipelining(CARDANO_DIFFUSION_PIPELINING)`.
 * `HardForkImmutableCodec`, the integrity check and `unnest_header` refuse Byron (DEFER-LOW,
   M7.4.27). A database with Byron blocks therefore opens only if neither validation nor
   replay reaches them: most-recent-chunk validation and a Shelley-era snapshot.
