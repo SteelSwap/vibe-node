@@ -34,7 +34,7 @@ from vibe.cardano.consensus.shelley.snapshot_codec import (
     encode_tables_with_hint,
     read_tables_with_hint,
 )
-from vibe.cardano.ledger.core.tx_in import TxIn
+from vibe.cardano.core_types import TxIn
 from vibe.cardano.ledger.core.tx_out import CompactTxOut
 from vibe.cardano.storage.fs.api import MountPoint
 from vibe.cardano.storage.fs.io import io_has_fs

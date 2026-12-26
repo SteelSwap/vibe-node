@@ -101,7 +101,7 @@ from vibe.cardano.storage.ledger_db.snapshots import (
 )
 
 if TYPE_CHECKING:
-    from vibe.cardano.ledger.core.tx_in import TxIn
+    from vibe.cardano.core_types import TxIn
     from vibe.cardano.ledger.core.tx_out import CompactTxOut
 
 __all__ = [
