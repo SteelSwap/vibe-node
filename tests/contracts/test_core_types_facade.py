@@ -268,7 +268,7 @@ PYCARDANO_LEGACY: dict[str, str] = {
     # txout candidate still builds pycardano's TransactionOutput and Value until
     # value-txout puts them behind the facade.
 }
-PYCARDANO_LEGACY_CEILING = 38
+PYCARDANO_LEGACY_CEILING = 37
 
 
 def _facade_sources() -> dict[str, tuple[str, str]]:

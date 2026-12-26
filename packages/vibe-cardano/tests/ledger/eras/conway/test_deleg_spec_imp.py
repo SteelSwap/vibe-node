@@ -27,10 +27,10 @@ from __future__ import annotations
 
 import pytest
 
+from vibe.cardano.core_types import ScriptHash
 from vibe.cardano.ledger.core.base_types import Mismatch
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import ScriptHashObj
-from vibe.cardano.ledger.core.keys import ScriptHash
+from vibe.cardano.ledger.core.credential import credential_hash, script_hash_obj
 from vibe.cardano.ledger.eras.conway.rules.deleg import (
     DelegateeDRepNotRegisteredDELEG,
     DelegateeStakePoolNotRegisteredDELEG,
@@ -68,16 +68,16 @@ def _df(f: object) -> DelegFailure:
 
 def _drep(c: object) -> DRepKeyHash:
     """``DRepCredential (KeyHashObj kh)``."""
-    return DRepKeyHash(c.key_hash)  # type: ignore[attr-defined]
+    return DRepKeyHash(credential_hash(c))  # type: ignore[arg-type]
 
 
 def _expect_delegated_vote(imp: Imp, cred: object, drep: object) -> None:
     """``expectDelegatedVote`` (DelegSpec.hs:614-632)."""
     assert imp.delegated_vote(cred) == drep  # type: ignore[arg-type]
     if isinstance(drep, DRepKeyHash):
-        from vibe.cardano.ledger.core.credential import KeyHashObj
+        from vibe.cardano.ledger.core.credential import key_hash_obj
 
-        dc = KeyHashObj(drep.key_hash)
+        dc = key_hash_obj(drep.key_hash)
         delegs = imp.drep_delegs(dc)
         if delegs is None:
             assert imp.pv == 9, "Expected the DRep to be registered"
@@ -169,7 +169,7 @@ def test_register_with_incorrect_deposit(pv: int, n: int) -> None:
 def test_unregister_with_incorrect_refund(pv: int, n: int) -> None:
     """DelegSpec.hs:104-133 (a Plutus script credential; the script is irrelevant to DELEG)."""
     imp = Imp(pv)
-    cred = ScriptHashObj(ScriptHash(b"\x5c" * 28))
+    cred = script_hash_obj(ScriptHash(b"\x5c" * 28))
     imp.submit(ConwayRegCert(cred, KEY_DEPOSIT))
     wrong = Coin(KEY_DEPOSIT + n)
     expected = (

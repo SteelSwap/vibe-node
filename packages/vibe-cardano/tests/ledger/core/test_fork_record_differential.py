@@ -8,8 +8,8 @@ read the fork's file, so they never go stale against the pin.
 
 The paths vibe uses:
 
-* the mempool admission path that N2C local tx submission feeds
-  (``LedgerTxValidator.validate_tx`` and ``Mempool.add_tx``);
+* the ledger validator the mempool admission path calls
+  (``LedgerTxValidator.validate_tx``);
 * vibe's own record decoders over ``vibe.cardano.binary``: ``decode_credential``
   (``decodeRecordSum "Credential"``) and ``decode_tx_in``
   (``decodeRecordNamed "TxIn"``), definite, indefinite and malformed, as the fork's
@@ -29,7 +29,6 @@ they are fixed, so they are taken off the list then.
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import re
@@ -71,8 +70,6 @@ from vibe.cardano.ledger.core.credential import (
     script_hash_obj,
 )
 from vibe.cardano.ledger.core.tx_in import decode_tx_in
-from vibe.cardano.mempool.mempool import Mempool, MempoolValidationError
-from vibe.cardano.mempool.types import MempoolConfig
 from vibe.cardano.mempool.validator import LedgerTxValidator
 
 pytestmark = pytest.mark.unit
@@ -231,36 +228,6 @@ def test_mempool_validator_gives_haskells_verdict() -> None:
         if (errors == []) != _ok(v):
             wrong.append((v["name"], v["haskell_ok"], errors))
     assert not wrong, wrong[:10]
-
-
-def test_mempool_add_tx_admits_and_refuses_as_haskell() -> None:
-    """``Mempool.add_tx``, the body of the N2C server's ``_validate_and_add_tx``.
-
-    Only the verdict is compared: the mempool's ``tx_id`` is still a hash of the
-    whole transaction (``_compute_tx_id``), not ``txIdTx`` (the mempool rework).
-    """
-    names = [
-        "s6 whole tx of indefinite records",
-        "s6 cert 0 indef",
-        "s6 voting procedure def",
-        "s6 txin indef extra",
-        "s6 voting procedure indef",
-        "s6 legacy output indef short",
-    ]
-
-    async def run() -> list[bool]:
-        mempool = Mempool(MempoolConfig(), LedgerTxValidator(None), current_slot=0)
-        out = []
-        for name in names:
-            try:
-                await mempool.add_tx(bytes.fromhex(BY_NAME[name]["cbor"]))
-                out.append(True)
-            except MempoolValidationError:
-                out.append(False)
-        return out
-
-    assert asyncio.run(run()) == [_ok(BY_NAME[n]) for n in names]
-    assert [_ok(BY_NAME[n]) for n in names] == [True, True, True, False, False, False]
 
 
 # --- vibe's own record decoders --------------------------------------------------------

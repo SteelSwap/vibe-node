@@ -13,11 +13,11 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.core_types import KeyHash, ScriptHash, VRFVerKeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import Mismatch, Network, ProtVer
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash, VRFVerKeyHash
+from vibe.cardano.ledger.core.credential import credential_hash, key_hash_obj, script_hash_obj
 from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateSet
 from vibe.cardano.ledger.core.state_codec import cred_ord
 from vibe.cardano.ledger.eras.conway.era import restrict_pool_metadata_hash
@@ -82,12 +82,12 @@ _B28_22 = "581c" + "22" * 28
         # ``Sum ... !> To x`` (Deleg.hs:128-146): [tag, x]; ``Mismatch`` is [supplied, expected].
         (IncorrectDepositDELEG(Coin(5)), "820105"),
         (
-            DelegAccountAlreadyRegistered(AccountAlreadyRegistered(KeyHashObj(KH))),
+            DelegAccountAlreadyRegistered(AccountAlreadyRegistered(key_hash_obj(KH))),
             "8202" + "8200" + _B28_11,
         ),
-        (StakeKeyNotRegisteredDELEG(ScriptHashObj(SH)), "8203" + "8201" + _B28_22),
+        (StakeKeyNotRegisteredDELEG(script_hash_obj(SH)), "8203" + "8201" + _B28_22),
         (StakeKeyHasNonZeroAccountBalanceDELEG(Coin(1_000_000)), "82041a000f4240"),
-        (DelegateeDRepNotRegisteredDELEG(KeyHashObj(KH)), "8205" + "8200" + _B28_11),
+        (DelegateeDRepNotRegisteredDELEG(key_hash_obj(KH)), "8205" + "8200" + _B28_11),
         (DelegateeStakePoolNotRegisteredDELEG(KH), "8206" + _B28_11),
         (DepositIncorrectDELEG(Mismatch(Coin(3), Coin(2))), "8207" + "820302"),
         (RefundIncorrectDELEG(Mismatch(Coin(0), Coin(24))), "8208" + "82001818"),
@@ -206,7 +206,7 @@ def test_script_drep_delegation_is_checked_and_recorded() -> None:
     imp = Imp(10)
     cred = imp.fresh_cred()
     imp.submit(ConwayRegCert(cred, None))
-    drep = ScriptHashObj(ScriptHash(b"\x44" * 28))
+    drep = script_hash_obj(ScriptHash(b"\x44" * 28))
     cert = ConwayDelegCert(cred, DelegVote(DRepScriptHash(drep.script_hash)))
     imp.submit_failing([cert], [DelegFailure(DelegateeDRepNotRegisteredDELEG(drep))])
     imp.register_drep(drep)
@@ -341,7 +341,7 @@ def test_delegator_sets_take_point_updates(pv: int) -> None:
     set_log, drep_set_log, acct_log, _ = _recording(imp)
 
     cred = imp.fresh_cred()
-    imp.submit(ConwayRegDelegCert(cred, DelegStakeVote(p1, DRepKeyHash(d1.key_hash)), KEY_DEPOSIT))
+    imp.submit(ConwayRegDelegCert(cred, DelegStakeVote(p1, DRepKeyHash(credential_hash(d1))), KEY_DEPOSIT))
     assert set_log == [{cred: True}]
     assert drep_set_log == [{cred: True}]
     # ``registerConwayAccount`` (Map.insert), then ``adjustAccountState`` for the stake
@@ -350,7 +350,7 @@ def test_delegator_sets_take_point_updates(pv: int) -> None:
     assert acct_log[-1] == {cred: imp.accounts[cred]}
 
     set_log.clear(), drep_set_log.clear(), acct_log.clear()
-    imp.submit(ConwayDelegCert(cred, DelegStakeVote(p2, DRepKeyHash(d2.key_hash))))
+    imp.submit(ConwayDelegCert(cred, DelegStakeVote(p2, DRepKeyHash(credential_hash(d2)))))
     # One element per set: out of p1 and into p2, out of d1 (not in bootstrap) and into d2.
     assert sorted(map(list, set_log), key=repr) == sorted([[cred], [cred]], key=repr)
     assert {False, True} == {v for d in set_log for v in d.values()}

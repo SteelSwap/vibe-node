@@ -78,12 +78,12 @@ from vibe.cardano.consensus.protocol import praos as P
 from vibe.cardano.consensus.protocol.praos_common import MaxMajorProtVer
 from vibe.cardano.consensus.shelley.block import mk_shelley_header
 from vibe.cardano.consensus.shelley.ledger import ShelleyTip
+from vibe.cardano.core_types import TxId, TxIn
 from vibe.cardano.ledger.core.base_types import (
     NEUTRAL_NONCE,
     PositiveUnitInterval,
     mk_active_slot_coeff,
 )
-from vibe.cardano.ledger.core.tx_in import TxId, TxIn
 from vibe.cardano.ledger.core.tx_out import CompactTxOut
 from vibe.cardano.network.block import ORIGIN, Point
 from vibe.cardano.node.cardano_config import build_node_configuration
