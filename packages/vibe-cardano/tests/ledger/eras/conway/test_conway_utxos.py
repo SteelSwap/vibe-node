@@ -9,7 +9,8 @@ Haskell (cardano-ledger 8af7a3a9): Conway/Rules/Utxos.hs (``ConwayUtxosPredFailu
 The CBOR expectations are derived by hand from the ``Sum`` coders cited. The rule's
 script verdicts here come from a stub evaluator: these tests check the structure, never a
 script verdict (the Haskell evidence is tests/conformance/test_utxos_matches_haskell.py;
-the real seam, M7.4.9b, is test_conway_utxos_phase2.py and test_utxos_spec_imp.py).
+the real seam, M7.4.9b, is tests/plutus/ledger/test_conway_utxos_phase2.py and the Imp
+transcriptions beside it).
 """
 
 from __future__ import annotations
@@ -246,7 +247,7 @@ def test_treasury_donation_counts_only_for_a_valid_tx() -> None:
     assert update_treasury_donation(tx, utxos) is utxos
 
 
-# -- the seam: Conway's real phase 2 since M7.4.9b (test_conway_utxos_phase2.py) -----------
+# -- the seam: Conway's real phase 2 since M7.4.9b (plutus/ledger) ----------------------
 
 
 # -- collateral --------------------------------------------------------------------------
