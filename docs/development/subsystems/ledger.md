@@ -3577,8 +3577,12 @@ the updated HARDFORK tests in `conway/test_epoch_rule.py` (60 in all):
 EnactSpec's `futurePParams` (EnactSpec.hs:271-291) is transcribed in
 `test_ratify_imp_specs.py::test_enact_future_pparams`. It starts from the 11.2.4 ledger's
 `hard_fork` ratify vector (its pulser ratified a 10 to 11 hard fork, byte for byte with
-vibe's RATIFY); vibe's TICK then solidifies the prediction (version 11) and the tick into
-epoch 4 rotates it in and runs HARDFORK. That second tick has no Haskell twin: the
+vibe's RATIFY). The vector's `DRComplete` and its forced prediction are Haskell's, so the
+test replaces both with vibe's: a fresh `DRPulsing` over the same state with
+`ratify_transition`, and the lazy `predictFuturePParams` over it. vibe's TICK then
+solidifies that prediction, which must equal Haskell's (version 11), and the tick into
+epoch 4 rotates it in and runs HARDFORK (the VRF key hash counts grow by one per pool).
+A RATIFY that rejects the hard fork fails the test. That second tick has no Haskell twin: the
 oracle ticks only an unticked snapshot, and the snapshot's horizon ends at slot 2000.
 
 **Not yet.** A devnet PV 10 to 11 `HardForkInitiation` scenario through the Haskell
@@ -3760,7 +3764,7 @@ of exactly 0.5.
 | `GetNonMyopicMemberRewards` end to end over LSQ on the devnet. The function itself is checked against Haskell's (vectors above). | S8a (M7.8.12, M7.8.13) |
 | The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON` | S8a (Elder, 2026-12-25); the divergence register names `m7.8.13-lsq-shelley-results` |
 | Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`. | M7.4.20b (VNODE-695; Elder, 2026-12-25) |
-| `queryRatifyState`, and `queryCommitteeMembersState` whenever it needs the next committee, must finish a still-pulsing pulser, which runs RATIFY. Until RATIFY is ported, `dp_ratify` is `ratify_unavailable`, so these raise `NotImplementedError("m7.4.17-ratify-enact")` for most of each epoch. The stake queries never force RATIFY. | M7.4.17 |
+| `queryRatifyState`, and `queryCommitteeMembersState` whenever it needs the next committee, must finish a still-pulsing pulser, which runs RATIFY. RATIFY is ported (M7.4.17) and EPOCH's pulser carries it (`rules.ratify.ratify_transition`); a pulser built with the default `dp_ratify`, `ratify_unavailable`, still raises `NotImplementedError("m7.4.17-ratify-enact")`. The stake queries never force RATIFY. | M7.4.16b (VNODE-662) |
 
 ### Staking certificates: Conway DELEG and Shelley POOL (m7.4.10)
 

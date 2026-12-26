@@ -16,7 +16,7 @@ pools and DReps are left out where the case's ratios do not depend on them).
 ``hard_fork`` ratify vector, through vibe's TICK and HARDFORK. The cases that test GOV
 (proposal and vote recording, bootstrap-phase proposal failures), the pulser's stake
 distributions (``Active voting stake``) or the committee max-term-length cases are not
-here; the report of M7.4.17 lists them.
+here: held off, owner M7.4.17 (VNODE-549), recorded in docs/development/milestones.md.
 """
 
 from __future__ import annotations
@@ -439,8 +439,25 @@ def test_enact_future_pparams() -> None:
     before the epoch's first slot, so the next slot) the prediction is solid and holds
     version 11 (Tick.hs:148-155, ``solidifyNextEpochPParams``), and the tick into epoch 4
     rotates it in (Epoch.hs:327, ``nextEpochPParams``) and runs HARDFORK.
+
+    The vector's own pulser is Haskell's ``DRComplete`` and its future parameters are
+    Haskell's forced prediction (the encoder forces both, Governance.hs:150-155). So that
+    the hard fork comes from vibe's RATIFY, both are replaced first: the pulser by vibe's
+    fresh ``DRPulsing`` over the same state (``setFreshDRepPulsingState``,
+    Governance.hs:484-519, with ``rules.ratify.ratify_transition``) and the prediction by
+    vibe's lazy ``predictFuturePParams`` over it (Governance.hs:300-327). The prediction
+    the tick solidifies must equal Haskell's.
     """
-    from vibe.cardano.ledger.core.state.governance import DefinitePParamsUpdate
+    from vibe.cardano.ledger.core.state.governance import (
+        DefinitePParamsUpdate,
+        PotentialPParamsUpdate,
+    )
+    from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
+        DRComplete,
+        DRPulsing,
+        fresh_drep_pulser,
+    )
+    from vibe.cardano.ledger.eras.conway.governance.state import predict_future_pparams
     from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
     from vibe.cardano.ledger.eras.shelley.api.validation import apply_tick_no_events
 
@@ -459,16 +476,46 @@ def test_enact_future_pparams() -> None:
         return n.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
 
     assert gov(nes).cgs_cur_pparams.cpp_protocol_version == ProtVer(10, 0)
-    # advanceToPointOfNoReturn
+    haskell = gov(nes)
+    assert isinstance(haskell.cgs_drep_pulsing_state, DRComplete)
+    assert isinstance(haskell.cgs_future_pparams, PotentialPParamsUpdate)
+    haskell_future = haskell.cgs_future_pparams.pparams
+    assert haskell_future is not None
+    es, ls = nes.nes_es, nes.nes_es.es_l_state
+    pulser = fresh_drep_pulser(
+        nes.nes_el,
+        es.es_snapshots.ss_stake_mark_pool_distr,
+        es,
+        devnet_globals(1500),
+        ratify_transition,
+    )
+    mine = predict_future_pparams(
+        dataclasses.replace(
+            haskell,
+            cgs_drep_pulsing_state=DRPulsing(pulser),
+            cgs_future_pparams=PotentialPParamsUpdate(None),
+        )
+    )
+    us = dataclasses.replace(ls.ls_utxo_state, utxos_gov_state=mine)
+    es = dataclasses.replace(es, es_l_state=dataclasses.replace(ls, ls_utxo_state=us))
+    nes = dataclasses.replace(nes, nes_es=es)
+    vrf_before = dict(ls.ls_cert_state.pstate.ps_vrf_key_hashes)
+    # advanceToPointOfNoReturn: the solidified prediction is vibe's RATIFY's, and Haskell's
     solid = apply_tick_no_events(devnet_globals(1500), nes, 1501)
     future = gov(solid).cgs_future_pparams
     assert isinstance(future, DefinitePParamsUpdate)
+    assert future.pparams == haskell_future
     assert future.pparams.cpp_protocol_version == ProtVer(11, 0)
     assert gov(solid).cgs_cur_pparams.cpp_protocol_version == ProtVer(10, 0)
     # passEpoch; getProtVer `shouldReturn` nextProtVer
     nxt = apply_tick_no_events(devnet_globals(1999), solid, 2000)
     assert nxt.nes_el == 4
     assert gov(nxt).cgs_cur_pparams.cpp_protocol_version == ProtVer(11, 0)
+    # HARDFORK at major 11 ran (oldPopulateVRFKeyHashes, HardFork.hs:105-118)
+    ps = nxt.nes_es.es_l_state.ls_cert_state.pstate
+    added = len(ps.ps_stake_pools) + len(ps.ps_future_stake_pool_params)
+    count = lambda m: sum(n.un_non_zero for n in m.values())  # noqa: E731
+    assert added and count(ps.ps_vrf_key_hashes) == count(vrf_before) + added
 
 
 def test_enact_no_confidence() -> None:

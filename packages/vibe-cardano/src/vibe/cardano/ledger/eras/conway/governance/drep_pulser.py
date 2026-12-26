@@ -32,8 +32,9 @@ pulser takes a sorted copy of the accounts (``OrderedAccounts``), as Haskell's `
 is a sorted snapshot.
 
 **RATIFY is a parameter.** The ``DRepPulser`` GADT constructor carries a
-``RunConwayRatify era`` dictionary; ``dp_ratify`` holds it here (the RATIFY rule, m7.4.17;
-``ratify_unavailable`` until then). Haskell's ``finishDRepPulser`` result is a lazy pair:
+``RunConwayRatify era`` dictionary; ``dp_ratify`` holds it here. EPOCH passes the RATIFY
+rule (``rules.ratify.ratify_transition``, m7.4.17); the default stays
+``ratify_unavailable`` until M7.4.16b (VNODE-662) makes the rule the only one. Haskell's ``finishDRepPulser`` result is a lazy pair:
 the snapshot (``psDRepDistrG``, the queries) never forces RATIFY. ``finish_pulsing_snapshot``
 is that first component on its own, so the distributions work before m7.4.17 lands.
 
@@ -168,7 +169,9 @@ type RatifyRule = Callable[[Globals, RatifyEnv, RatifyState, RatifySignal], Rati
 def ratify_unavailable(
     _globals: Globals, _env: RatifyEnv, _state: RatifyState, _signal: RatifySignal
 ) -> RatifyState:
-    """Stands for the RATIFY rule until m7.4.17 ports it."""
+    """The default ``dp_ratify``: raises. RATIFY is ported (``rules.ratify.ratify_transition``,
+    m7.4.17) and EPOCH passes it; M7.4.16b (VNODE-662) removes this default.
+    """
     raise NotImplementedError("m7.4.17-ratify-enact")
 
 
