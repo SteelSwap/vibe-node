@@ -37,6 +37,15 @@ Groups, per era:
 * ``preview`` (Alonzo only): every Alonzo transaction of the preview chunks 00000-00001
   as it is, for the block-side check (the chunk's blocks decode with these TxIds).
 
+Third file, ``preview-history/pre_conway_tx.oracle.jsonl`` (``--group preview-history``,
+M7.1.15's full-history gate, VNODE-561): the ``preview`` group over the pre-Conway rows
+of the preview history's oracle sample (:mod:`vibe.tools.oracle.preview_history`, every
+Alonzo and Babbage row of ``oracle_sample.jsonl``), each transaction rebuilt from its
+block as ``alonzoSegwitTx`` does (Alonzo/BlockBody/Internal.hs:294-309) and asked as
+above (``tx`` at ``eraProtVerLow``, ``gentx``). The chunks are not in the repository, so
+a row keeps the transaction's sample ``id``, length and Blake2b-256 in place of its
+bytes; the bytes are rebuilt from a preview ImmutableDB (``--immutable``).
+
 Second file, ``pre_conway_apply_tx.oracle.jsonl``: ``matchTx`` end to end. Each
 accepted Conway ``apply_tx`` vector (``tests/conformance/vectors/ledger``) is turned
 into Babbage transactions (:func:`babbage_variants`) and applied with op ``apply_tx``
@@ -52,6 +61,7 @@ Usage (needs a pinned image)::
     python -m vibe.tools.oracle.pre_conway_tx_vectors          # write the vectors
     python -m vibe.tools.oracle.pre_conway_tx_vectors --check  # compare with the oracle
     python -m vibe.tools.oracle.pre_conway_tx_vectors --group native  # the native-script rows
+    python -m vibe.tools.oracle.pre_conway_tx_vectors --group preview-history --immutable DIR
 """
 
 from __future__ import annotations
@@ -877,6 +887,82 @@ def row_bytes(row: dict, bases: dict[str, list[tuple[str, bytes]]]) -> bytes:
     return apply_patch(bases[row["era"]][row["base"]][1], row["patch"])
 
 
+# --- the preview history's pre-Conway sample (M7.1.15, VNODE-561) ----------------------
+
+HISTORY_DIR = REPO / "tests/conformance/vectors/serialization/preview-history"
+HISTORY_OUT = HISTORY_DIR / "pre_conway_tx.oracle.jsonl"
+HISTORY_META = HISTORY_DIR / "pre_conway_tx.oracle.meta.json"
+
+
+def history_sample_rows() -> list[dict]:
+    """The Alonzo and Babbage rows of the history's oracle sample, in its order."""
+    from vibe.tools.oracle.preview_history import SAMPLE
+
+    rows = [json.loads(x) for x in SAMPLE.read_text().splitlines() if x]
+    return [r for r in rows if r["era"] in ("alonzo", "babbage")]
+
+
+def history_rows(oracle: SubprocessLedgerOracle, immutable: Path) -> list[dict]:
+    """Each pre-Conway sample transaction, rebuilt from ``immutable``, asked as :func:`ask`."""
+    from vibe.tools.oracle.preview_history import sample_bytes
+
+    out: list[dict] = []
+    for row, raw in sample_bytes(immutable, history_sample_rows()):
+        era = row["era"]
+        out.append(
+            {
+                "era": era,
+                "group": "preview-history",
+                "id": row["id"],
+                "version": ERAS[era][0],
+                "tx_len": len(raw),
+                "tx_blake2b": hashlib.blake2b(raw, digest_size=32).hexdigest(),
+                "haskell": ask(oracle, era, raw),
+            }
+        )
+    return out
+
+
+def _main_history(args: argparse.Namespace) -> int:
+    if args.immutable is None:
+        print("--group preview-history needs --immutable", file=sys.stderr)
+        return 2
+    with SubprocessLedgerOracle(image=args.image) as oracle:
+        iid = oracle.image_id
+        target = oracle.version().get("target")
+        rows = history_rows(oracle, args.immutable)
+    text = "".join(json.dumps(r, sort_keys=True, separators=(",", ":")) + "\n" for r in rows)
+    if args.check:
+        same = HISTORY_OUT.read_text() == text
+        print(f"{len(rows)} rows; " + ("identical" if same else "DIFFERENT"))
+        return 0 if same else 1
+    require_freezable(iid)
+    HISTORY_OUT.write_text(text)
+    meta = {
+        "oracle": {"image": args.image, "image_id": iid, "target": target},
+        "rows": len(rows),
+        "per_era": {
+            era: {
+                "rows": sum(r["era"] == era for r in rows),
+                "accepted": sum(r["era"] == era and bool(r["haskell"]["tx"]["ok"]) for r in rows),
+                "gentx_accepted": sum(
+                    r["era"] == era and bool(r["haskell"]["gentx"]["ok"]) for r in rows
+                ),
+            }
+            for era in ("alonzo", "babbage")
+        },
+        "source": "the Alonzo and Babbage rows of preview-history/oracle_sample.jsonl, "
+        "rebuilt from the preview ImmutableDB the summary was taken from",
+        "row": "tx_len and tx_blake2b of [body, wits, flag, aux / null]; haskell = "
+        "op decode kind tx at eraProtVerLow and kind gentx, as the preview group",
+        "regenerate": "python -m vibe.tools.oracle.pre_conway_tx_vectors --group "
+        "preview-history --immutable DIR",
+    }
+    HISTORY_META.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
+    print(f"{len(rows)} rows written to {HISTORY_OUT.relative_to(REPO)}")
+    return 0
+
+
 # --- matchTx end to end: Babbage GenTxs on the Conway devnet ledger ----------------
 
 APPLY_OUT = GOLDEN / "pre_conway_apply_tx.oracle.jsonl"
@@ -1079,10 +1165,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--image", default=DEFAULT_IMAGE)
     p.add_argument(
         "--group",
-        choices=("native",),
-        help="only the native-script rows (pre_conway_native_script.oracle.jsonl)",
+        choices=("native", "preview-history"),
+        help="only the native-script rows (pre_conway_native_script.oracle.jsonl), or the "
+        "preview history's pre-Conway sample (preview-history/pre_conway_tx.oracle.jsonl)",
+    )
+    p.add_argument(
+        "--immutable", type=Path, help="a preview ImmutableDB's immutable/ (preview-history)"
     )
     args = p.parse_args(argv)
+    if args.group == "preview-history":
+        return _main_history(args)
     if args.group == "native":
         with SubprocessLedgerOracle(image=args.image) as oracle:
             iid = oracle.image_id
