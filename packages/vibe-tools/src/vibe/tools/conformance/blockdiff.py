@@ -23,15 +23,24 @@ Haskell verdicts offline.
   ledger oracle's ``apply_block`` (``tickThenApply``/``tickThenReapply`` of
   the LedgerDB forker, ``Storage/LedgerDB/Forker.hs:424-457``).
 * **Verdicts.** ``ExtValidationError`` has ``Show`` but no CBOR codec in
-  11.2.4 (``Ledger/Extended.hs:94-115``), so a rejection is compared by its
-  constructor path (:attr:`HaskellVerdict.err_path`), not by bytes.
+  11.2.4 (``Ledger/Extended.hs:94-115``), and neither has the era's
+  ``BlockTransitionError`` (cardano-ledger Shelley/API/Validation.hs:231-245),
+  so a rejection is compared by its constructor path
+  (:attr:`HaskellVerdict.err_path`) down to the era error and, for a
+  ``BlockTransitionError``, by every failure's constructor spine in order
+  (:func:`haskell_failure_spines`, from the frozen ``Show`` text), not by
+  bytes. An accepted block is compared by its state digests
+  (:func:`ledger_digests`): the ``ExtLedgerState`` file encoding and the UTxO
+  table cover the whole state.
 * **vibe sinks.** :class:`vibe.tools.oracle.types.VibeChainSink` is vibe's
   block entry point (``ChainDB.addBlockAsync`` plus tip and digests);
   :class:`VibeLedgerSink` is the ledger-level one (``tickThenApply`` on an
   ``ExtLedgerState``). :class:`LegacyChainDBSink` adapts today's ChainDB
-  (``vibe.cardano.storage.chaindb``), :class:`LibraryExtLedgerSink` today's
-  extended ledger (``vibe.cardano.consensus.ledger.extended``). Neither may
-  be called from the live path; they are test adapters.
+  (``vibe.cardano.storage.chaindb``), :class:`LibraryExtLedgerSink` the
+  LedgerDB's ``ApplyBlock ExtLedgerState`` dictionary
+  (``vibe.cardano.storage.ledger_db.ext_ledger``) with the forker's
+  restricted-table contract. Neither may be called from the live path; they
+  are test adapters.
 
 Chain-level expectations (:func:`chain_scenario`) are derived from the
 ledger verdicts only where ChainDB's answer follows from them: a block that
@@ -47,6 +56,8 @@ ChainDB session ops of part b.
 
 from __future__ import annotations
 
+import dataclasses
+import functools
 import hashlib
 import json
 import struct
@@ -58,6 +69,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
 __all__ = [
+    "ERA_ERROR_DEPTH",
     "KES_SIGNATURE_SIZE",
     "MUTATIONS",
     "SECONDARY_ENTRY",
@@ -65,18 +77,26 @@ __all__ = [
     "ChainBlock",
     "ChainStep",
     "HaskellVerdict",
+    "LedgerSinkState",
     "LegacyChainDBSink",
     "LibraryExtLedgerSink",
     "VibeLedgerSink",
     "VibeVerdict",
     "body_indefinite",
     "chain_scenario",
+    "compare_digests",
     "compare_verdicts",
+    "decode_hard_fork_block",
     "foreign_body",
+    "haskell_failure_spines",
+    "haskell_failures",
+    "haskell_spine",
     "kes_flip",
+    "ledger_digests",
     "load_cases",
     "read_immutable",
     "vibe_err_path",
+    "vibe_failure_spines",
 ]
 
 SECONDARY_ENTRY = struct.Struct(">QHHI32sQ")
@@ -306,33 +326,19 @@ def load_cases(path: Path) -> list[BlockCase]:
 
 @dataclass(frozen=True, slots=True)
 class VibeVerdict:
-    """vibe's answer for one case: accepted or not, and the error's constructor path."""
+    """vibe's answer for one case.
+
+    ``err_path`` is the error's constructor path in Haskell's names
+    (:func:`vibe_err_path`); ``failures`` the constructor spine of every
+    predicate failure of a ``BlockTransitionError``, in order
+    (:func:`vibe_failure_spines`); ``state`` the new state of an accepted block.
+    """
 
     accepted: bool
     err_path: tuple[str, ...] = ()
     err_text: str | None = None
     state: Any = None
-
-
-def vibe_err_path(exc: BaseException) -> tuple[str, ...]:
-    """The constructor path of a vibe ``ExtValidationError`` in Haskell's names.
-
-    vibe's exception classes carry the Haskell constructor names
-    (``ExtValidationErrorLedger``, ``ExtValidationErrorHeader``, ...) and
-    hold the wrapped error in ``error`` (or ``args[0]``). The path is the
-    class names down that chain, which is what :func:`compare_verdicts`
-    compares with the oracle's path at the depth both share.
-    """
-    path: list[str] = []
-    cur: Any = exc
-    while isinstance(cur, BaseException) and len(path) < 8:
-        name = type(cur).__name__
-        path.append(_VIBE_NAMES.get(name, name))
-        inner = getattr(cur, "error", None)
-        if inner is None and cur.args:
-            inner = cur.args[0]
-        cur = inner
-    return tuple(path)
+    failures: tuple[tuple[str, ...], ...] = ()
 
 
 _VIBE_NAMES: Mapping[str, str] = {
@@ -340,23 +346,246 @@ _VIBE_NAMES: Mapping[str, str] = {
     # ``HeaderError`` (HeaderValidation.hs:452); its own ``HeaderEnvelopeError``
     # is the envelope error type.
     "HeaderEnvelopeFailure": "HeaderEnvelopeError",
+    # ``newtype BlockTransitionError era = BlockTransitionErrorInternal (NonEmpty ...)``
+    # (cardano-ledger Shelley/API/Validation.hs:231-245): the constructor's name.
+    "BlockTransitionError": "BlockTransitionErrorInternal",
 }
 
+_WRAPPER_FIELDS = ("failure", "error")
+"""The field a vibe wrapper constructor keeps its inner failure in
+(``LedgersFailure``, ``LedgerFailure``, ``ConwayUtxowFailure``, ``UtxoFailure``, ...)."""
 
-def compare_verdicts(h: HaskellVerdict, v: VibeVerdict, *, depth: int = 2) -> str | None:
+
+def _failure_spine(f: Any) -> tuple[str, ...]:
+    """The constructor names of a vibe predicate failure, down through its wrappers.
+
+    A wrapper constructor (one field, the inner failure, named ``failure`` or
+    ``error``) is followed into; the first constructor that is not a wrapper ends
+    the spine. Haskell's spine (:func:`haskell_spine`) goes on into the leaf's
+    first argument where ``Show`` parenthesises it, so vibe's spine is compared as
+    a prefix of Haskell's.
+    """
+    out: list[str] = []
+    cur = f
+    while cur is not None and len(out) < 16:
+        name = type(cur).__name__
+        out.append(_VIBE_NAMES.get(name, name))
+        inner = None
+        if dataclasses.is_dataclass(cur) and not isinstance(cur, type):
+            fs = dataclasses.fields(cur)
+            if len(fs) == 1 and fs[0].name in _WRAPPER_FIELDS:
+                inner = getattr(cur, fs[0].name)
+        cur = inner
+    return tuple(out)
+
+
+def _block_transition_error(exc: BaseException) -> Any:
+    """The ``BlockTransitionError`` inside an ``ExtValidationErrorLedger``, or ``None``."""
+    cur: Any = exc
+    for _ in range(4):
+        cur = getattr(cur, "error", None)
+        if cur is None:
+            return None
+        if type(cur).__name__ == "BlockTransitionError":
+            return cur
+    return None
+
+
+def vibe_err_path(exc: BaseException) -> tuple[str, ...]:
+    """The constructor path of a vibe ``ExtValidationError`` in Haskell's names.
+
+    vibe's exception classes carry the Haskell constructor names
+    (``ExtValidationErrorLedger``, ``ExtValidationErrorHeader``, ...) and hold
+    the wrapped error in ``error`` (or ``args[0]``). An HFC ``...FromEra``
+    error is followed by its era's name in lower case (the oracle writes the
+    ``NS`` index as the era's name), a ``BlockTransitionError`` by
+    ``BlockTransitionErrorInternal`` and the spine of its first failure
+    (:func:`_failure_spine`). :func:`compare_verdicts` compares it with the
+    oracle's path (infra/ledger-oracle ``showSpine``).
+    """
+    path: list[str] = []
+    cur: Any = exc
+    while isinstance(cur, BaseException) and len(path) < 8:
+        name = type(cur).__name__
+        path.append(_VIBE_NAMES.get(name, name))
+        era = getattr(cur, "era", None)
+        if era is not None and hasattr(era, "name"):
+            path.append(era.name.lower())
+        inner = getattr(cur, "error", None)
+        if inner is None and cur.args:
+            inner = cur.args[0]
+        cur = inner
+    if cur is not None and type(cur).__name__ == "BlockTransitionError":
+        path.append("BlockTransitionErrorInternal")
+        path.extend(_failure_spine(cur.failures[0]))
+    return tuple(path)
+
+
+def vibe_failure_spines(exc: BaseException) -> tuple[tuple[str, ...], ...]:
+    """The spine of every failure of the ``BlockTransitionError`` in ``exc``, in order; ``()`` if none."""
+    bte = _block_transition_error(exc)
+    if bte is None:
+        return ()
+    return tuple(_failure_spine(f) for f in bte.failures)
+
+
+def _is_ident(ch: str) -> bool:
+    return ch.isalnum() or ch in "_'."
+
+
+def haskell_spine(text: str, *, bare: bool = False) -> tuple[str, ...]:
+    """Port of the oracle's ``showSpine``: the constructor names down the first arguments.
+
+    A capitalised identifier is a constructor; its first argument is followed
+    into when it is parenthesised (``(``), a list (``[``) or a record (``{f =``).
+    With ``bare``, also when it is a bare constructor (``UtxoFailure
+    NoCollateralInputs``: ``Show`` writes a nullary argument unparenthesised),
+    which the oracle's ``err_path`` stops before.
+    Haskell: infra/ledger-oracle/src/LedgerOracle/Ledger.hs ``showSpine``.
+    """
+    out: list[str] = []
+    s = text.lstrip()
+    while True:
+        i = 0
+        while i < len(s) and _is_ident(s[i]):
+            i += 1
+        word = s[:i]
+        if not word or not word[0].isupper():
+            return tuple(out)
+        out.append(word)
+        rest = s[i:].lstrip()
+        if rest[:1] in ("(", "["):
+            s = rest[1:].lstrip()
+        elif rest[:1] == "{":
+            eq = rest.find("=")
+            s = rest[eq + 1 :].lstrip() if eq >= 0 else ""
+        elif bare and rest[:1].isupper():
+            s = rest
+        else:
+            return tuple(out)
+
+
+def _balanced(text: str, start: int) -> int:
+    """The index of the bracket closing the one opened just before ``start``; strings skipped."""
+    depth = 1
+    i = start
+    while i < len(text):
+        c = text[i]
+        if c == '"':
+            i += 1
+            while i < len(text) and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    raise ValueError("unbalanced Show text")
+
+
+def _split_top(text: str) -> list[str]:
+    """``text`` split at its top-level commas (outside brackets and strings)."""
+    parts: list[str] = []
+    depth = 0
+    last = 0
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == '"':
+            i += 1
+            while i < len(text) and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "," and depth == 0:
+            parts.append(text[last:i])
+            last = i + 1
+        i += 1
+    parts.append(text[last:])
+    return [p.strip() for p in parts if p.strip()]
+
+
+def haskell_failures(err_text: str) -> tuple[str, ...]:
+    """The ``Show`` text of each failure in ``BlockTransitionErrorInternal (x :| [y,...])``, in order.
+
+    ``()`` when the error is not a ``BlockTransitionError``.
+    """
+    key = "BlockTransitionErrorInternal ("
+    at = err_text.find(key)
+    if at < 0:
+        return ()
+    start = at + len(key)
+    inner = err_text[start : _balanced(err_text, start)]
+    depth = 0
+    i = 0
+    while i < len(inner):  # the top-level " :| "
+        c = inner[i]
+        if c == '"':
+            i += 1
+            while i < len(inner) and inner[i] != '"':
+                i += 2 if inner[i] == "\\" else 1
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif depth == 0 and inner.startswith(" :| [", i):
+            head = inner[:i]
+            rest = inner[i + len(" :| [") : _balanced(inner, i + len(" :| ["))]
+            return (head.strip(), *_split_top(rest))
+        i += 1
+    raise ValueError("no NonEmpty in BlockTransitionErrorInternal")
+
+
+def haskell_failure_spines(err_text: str) -> tuple[tuple[str, ...], ...]:
+    """:func:`haskell_spine` (``bare``) of every failure of :func:`haskell_failures`."""
+    return tuple(haskell_spine(f, bare=True) for f in haskell_failures(err_text))
+
+
+ERA_ERROR_DEPTH = 5
+"""How deep a rejection's path is compared at least: the ``ExtValidationError``
+constructor, its layer (``HardForkLedgerErrorFromEra``, ``HeaderProtocolError``),
+the HFC's ``FromEra``, the era, and the era error's first constructor; or the
+whole Haskell path when it is shorter (``HeaderEnvelopeError`` paths)."""
+
+
+def compare_verdicts(h: HaskellVerdict, v: VibeVerdict, *, depth: int | None = None) -> str | None:
     """``None`` when vibe agrees with Haskell, else what differs.
 
-    Agreement is the same verdict and, for a rejection, the same first
-    ``depth`` constructors of the error path (``2``: which of
-    ``ExtValidationErrorLedger``/``ExtValidationErrorHeader`` and the layer
-    below it, ``HardForkLedgerErrorFromEra``, ``HeaderProtocolError`` or
-    ``HeaderEnvelopeError``). The era-level names are compared once the
-    modules that port them deepen ``depth``.
+    Agreement is the same verdict and, for a rejection:
+
+    * the error path: with ``depth`` given, the first ``depth`` constructors are
+      equal; by default the two paths agree on as many constructors as both
+      have, and that is at least :data:`ERA_ERROR_DEPTH` (or Haskell's whole
+      path): down to the era error's constructors (the oracle's spine stops at
+      an unparenthesised argument, vibe's at a constructor that is not a
+      wrapper, so either may be the longer);
+    * by default also, for a ``BlockTransitionError``, the same failures in the
+      same order: as many as Haskell's, each vibe spine a prefix of Haskell's
+      (:func:`haskell_failure_spines`).
     """
     if h.accepted != v.accepted:
         return f"Haskell {'accepts' if h.accepted else 'rejects'}, vibe {'accepts' if v.accepted else 'rejects'}"
-    if not h.accepted and h.err_path[:depth] != v.err_path[:depth]:
-        return f"error class differs: Haskell {h.err_path[:depth]}, vibe {v.err_path[:depth]}"
+    if h.accepted:
+        return None
+    if depth is not None:
+        if h.err_path[:depth] != v.err_path[:depth]:
+            return f"error class differs: Haskell {h.err_path[:depth]}, vibe {v.err_path[:depth]}"
+        return None
+    need = min(len(h.err_path), ERA_ERROR_DEPTH)
+    n = min(len(h.err_path), len(v.err_path))
+    if n < need or h.err_path[:n] != v.err_path[:n]:
+        return f"error path differs: Haskell {h.err_path}, vibe {v.err_path}"
+    hs = haskell_failure_spines(h.err_text or "")
+    if hs or v.failures:
+        if len(hs) != len(v.failures):
+            return f"{len(hs)} failures in Haskell, {len(v.failures)} in vibe: {hs} / {v.failures}"
+        for i, (hf, vf) in enumerate(zip(hs, v.failures, strict=True)):
+            if not vf or hf[: len(vf)] != vf:
+                return f"failure {i} differs: Haskell {hf}, vibe {vf}"
     return None
 
 
@@ -427,7 +656,7 @@ class VibeLedgerSink(Protocol):
     """vibe's ledger-level block application: ``tickThenApply`` on an ``ExtLedgerState``."""
 
     def load(self, snapshot: Path) -> Any:
-        """Read a v1 ledger snapshot directory; returns vibe's state."""
+        """Read a V2 ledger snapshot directory; returns vibe's state (what ``apply`` takes)."""
         ...
 
     def apply(self, state: Any, block: bytes, mode: Mode) -> VibeVerdict:
@@ -505,26 +734,197 @@ class LegacyChainDBSink:
         self._tmp.cleanup()
 
 
+@dataclass(frozen=True, slots=True)
+class LedgerSinkState:
+    """What the LedgerDB holds for one point: the ``ExtLedgerState`` and its UTxO table.
+
+    ``ext`` has no tables (``EmptyMK``, what a snapshot's ``state`` file holds and
+    what :class:`~vibe.cardano.storage.ledger_db.ext_ledger.ExtLedgerApplyBlock`
+    returns); ``utxo`` is the whole ``ValuesMK`` table (the snapshot's ``tables``
+    file, then each block's diff applied). The forker reads the block's keys from
+    it and writes the block's diff back (Storage/LedgerDB/Forker.hs:424-457).
+    """
+
+    ext: Any
+    utxo: Mapping[Any, Any]
+
+    @property
+    def ledger_state(self) -> Any:
+        """``ledgerState`` of the ``ExtLedgerState`` (the hard fork ledger state, no tables)."""
+        return self.ext.ledger_state
+
+
+def decode_hard_fork_block(raw: bytes) -> Any:
+    """The disk bytes of one Shelley-based block as the HFC block the ledger and ``getHeader`` take.
+
+    ``decodeDiskHfcBlock``: ``[tag, block]`` (``enforceSize "CardanoBlock" 2``,
+    then the era block at its ``eraProtVerLow``; HardFork/Combinator/Serialisation/
+    SerialiseDisk.hs, ``decodeShelleyBlock``, Shelley/Ledger/Block.hs:320-327), then
+    ``mkShelleyBlock`` of it (``hard_fork_block``), with ``getHeader``: the hard fork
+    ``getHeader`` is ``HardForkHeader`` of the era block's header
+    (HardFork/Combinator/Block.hs:57-61).
+
+    The transactions are kept as their raw parts (``decode_block``'s default
+    ``RAW_TX_PARTS``): the strict Conway transaction decoders of the codec registry
+    are m7.1.12b's, and the ledger rules build each transaction from its parts
+    (``tx_seq_block_body``). Test-side until the HFC block type carries
+    ``get_header`` (M7.6.9b's ``HardForkDbBlock``).
+    """
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.consensus.hardfork.cardano.eras import era_of_index
+    from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import hard_fork_block
+    from vibe.cardano.ledger.eras.block import decode_block, era_version
+
+    def dec(d: Any) -> tuple[int, Any]:
+        d.decode_list_len_of(2)
+        era_index = d.decode_word() - 1
+        name = era_of_index(era_index).name.title()
+        return era_index, d.enforce_decoder_version(
+            era_version(name), lambda d: decode_block(d, name)
+        )
+
+    era_index, ledger_block = decode_full(era_version("Conway"), "CardanoBlock", dec, raw)
+    b = hard_fork_block(era_index, ledger_block)
+    return _headered_block_type()(b.era_index, b.block, b.envelope)
+
+
+@functools.cache
+def _headered_block_type() -> type:
+    """The block class, built on first use (vibe-cardano is imported lazily here)."""
+    from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import HardForkBlock
+
+    @dataclass(frozen=True, slots=True)
+    class HeaderedHardForkBlock(HardForkBlock):  # type: ignore[misc]
+        """``HardForkBlock`` with ``getHeader`` (HardFork/Combinator/Block.hs:57-61)."""
+
+        def get_header(self) -> Any:
+            from vibe.cardano.consensus.hardfork.combinator.block import HardForkHeader
+            from vibe.cardano.consensus.shelley.block import get_header
+
+            return HardForkHeader(self.era_index, get_header(self.block))
+
+    return HeaderedHardForkBlock
+
+
+def _enc_utxo(entries: Sequence[tuple[Any, Any]], version: int) -> bytes:
+    """``serialize' eraProtVerLow (UTxO m)``: ``encodeMap`` of ``EncCBOR TxIn`` to
+    ``EncCBOR TxOut``, in ``TxIn`` order.
+
+    ``encodeMap`` is ``variableMapLenEncoding`` from version 2 (definite up to 23
+    entries, indefinite above; cardano-ledger-binary Encoding/Encoder.hs:397-408,
+    :442-443); ``TxIn`` is ``[txid, ix]`` (TxIn.hs:124-128); a Babbage-family
+    ``TxOut`` is ``enc_babbage_tx_out`` (Babbage/TxOut.hs:514-519). This is the
+    oracle's ``utxo_sha256`` input (infra/ledger-oracle ``digestNes``,
+    ``enc (nes ^. utxoL)``; ``deriving newtype EncCBOR (UTxO era)``, UTxO.hs:112).
+    """
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
+    from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
+    from vibe.cardano.ledger.core.tx_out import enc_babbage_tx_out
+
+    e = Encoder(Version(version))
+    n = len(entries)
+    if n <= 23:
+        e.encode_map_len(n)
+    else:
+        e.encode_map_len_indef()
+    for k, v in sorted(entries, key=lambda kv: (tx_in_id_bytes(kv[0]), kv[0].index)):
+        e.encode_list_len(2)
+        e.encode_bytes(tx_in_id_bytes(k))
+        e.encode_word16(k.index)
+        enc_babbage_tx_out(e, v)
+    if n > 23:
+        e.encode_break()
+    return e.result()
+
+
+def _sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def ledger_digests(st: LedgerSinkState) -> dict[str, str]:
+    """The vibe side of the frozen ``digests``: SHA-256 of the same encodings Haskell hashes.
+
+    * ``ext_ledger_state``: the snapshot ``state`` file encoding of the
+      ``ExtLedgerState`` (``encodeL (encodeDiskExtLedgerState ...)``, tables out);
+    * ``utxo``: :func:`_enc_utxo` of the table;
+    * ``gov_state``, ``pparams`` (the current ones), ``pool_distr``: the current
+      era's ``NewEpochState`` fields at ``eraProtVerLow``;
+    * ``praos_state``: ``serialise`` of the current era's ``PraosState``;
+    * ``epoch``: ``nesEL``, as a decimal string.
+
+    The two hashes that cover the whole state are ``ext_ledger_state`` and
+    ``utxo``; the others locate a difference. Haskell: infra/ledger-oracle
+    ``digestsOp``/``digestNes``/``chainDepBytes``.
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.consensus.ledger.snapshot import encode_ext_ledger_state_file
+    from vibe.cardano.consensus.protocol.praos import encode_praos_state
+    from vibe.cardano.consensus.shelley.ledger import era_codec
+    from vibe.cardano.consensus.shelley.snapshot_codec import with_typed_gov_state
+    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.ledger.core.state_codec import enc_pool_distr
+    from vibe.cardano.ledger.eras.conway.governance._wire import enc_pparams
+    from vibe.cardano.ledger.eras.conway.governance.state import encode_conway_gov_state
+
+    hfs = st.ext.ledger_state
+    era = hfs.era
+    shelley = hfs.current.current_state
+    version = era_codec(era).version
+    out = {
+        "ext_ledger_state": _sha(encode_ext_ledger_state_file(st.ext)),
+        "utxo": _sha(_enc_utxo(list(st.utxo.items()), version)),
+    }
+    nes = shelley.shelley_ledger_state
+    if era == CardanoEra.CONWAY:
+        typed = with_typed_gov_state(era, shelley).shelley_ledger_state
+        gov = typed.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+        out["gov_state"] = _sha(encode_conway_gov_state(gov))
+        out["pparams"] = _sha(enc_pparams(gov.cgs_cur_pparams))
+    e = Enc(version)
+    enc_pool_distr(e, nes.nes_pd)
+    out["pool_distr"] = _sha(e.result())
+    out["praos_state"] = _sha(
+        encode_praos_state(st.ext.header_state.header_state_chain_dep.current.current_state)
+    )
+    out["epoch"] = str(nes.nes_el)
+    return out
+
+
+def compare_digests(h: HaskellVerdict, got: Mapping[str, str]) -> str | None:
+    """``None`` when every digest Haskell froze for an accepted case is vibe's, else which differ."""
+    bad = sorted(k for k, want in h.digests.items() if k in got and got[k] != want)
+    missing = sorted(k for k in h.digests if k not in got)
+    if not bad and not missing:
+        return None
+    return f"digests differ: {bad}" + (f", not computed: {missing}" if missing else "")
+
+
 class LibraryExtLedgerSink:
-    """:class:`VibeLedgerSink` over vibe's extended ledger library.
+    """:class:`VibeLedgerSink` over vibe's LedgerDB ``ApplyBlock`` dictionary.
 
     The configuration is ``protocol_info_cardano`` of the node configuration's
-    genesis files (``vibe.cardano.consensus.hardfork.cardano``), the state
-    ``decode_ext_ledger_state`` of the snapshot's ``state`` file, the block
-    ``decode_disk_block_bytes`` of its disk bytes, and the application
-    ``tick_then_apply``/``tick_then_reapply``
-    (``vibe.cardano.consensus.ledger.extended``). Until m7.3.16
-    (``protocol_info_cardano``), m7.3.13 (the HFC ``ExtLedgerState`` apply) and
-    m7.4.22/m7.4.25 (BBODY and LEDGERS behind it) land, ``load`` or ``apply``
-    raises ``NotImplementedError``; the tests register that as a strict xfail.
+    genesis files (``vibe.cardano.consensus.hardfork.cardano``); a snapshot is
+    ``decode_ext_ledger_state`` of its ``state`` file and
+    ``decode_snapshot_tables`` of its ``tables`` file; a block is
+    :func:`decode_hard_fork_block` of its disk bytes. The application is
+    :class:`~vibe.cardano.storage.ledger_db.ext_ledger.ExtLedgerApplyBlock`, the
+    entry point ChainSel's ``validateFork`` and the LedgerDB's replay call through
+    the forker: ``getBlockKeySets`` of the block, those keys' values read from the
+    table, ``tickThenApply``/``tickThenReapply`` (the HFC dispatching to the era
+    ledger, m7.4.25), and the returned diff written back to the table. Raises
+    ``NotImplementedError`` where an era ledger or ``getBlockKeySets`` is missing;
+    the tests register that as a strict xfail.
 
     Haskell: ``tickThenApply``/``tickThenReapply`` (Ledger/Abstract.hs:244-262)
-    as the LedgerDB forker runs them (Storage/LedgerDB/Forker.hs:424-457).
+    as the LedgerDB forker runs them (Storage/LedgerDB/Forker.hs:424-457), over
+    ``ApplyBlock ExtLedgerState`` (Ledger/Extended.hs:371-405).
     """
 
     def __init__(self, config: Path) -> None:
         self._config_path = config
         self._cfg: Any = None
+        self._applier: Any = None
 
     def _ext_cfg(self) -> Any:
         if self._cfg is None:
@@ -536,6 +936,7 @@ class LibraryExtLedgerSink:
             from vibe.cardano.node.cardano_config import build_node_configuration
             from vibe.cardano.storage.fs.api import MountPoint
             from vibe.cardano.storage.fs.io import io_has_fs
+            from vibe.cardano.storage.ledger_db.ext_ledger import ExtLedgerApplyBlock
 
             npc = build_node_configuration(["run", "--config", str(self._config_path)])
             params = read_cardano_protocol_params(npc.protocol_config)
@@ -543,30 +944,43 @@ class LibraryExtLedgerSink:
                 io_has_fs(MountPoint(str(self._config_path.parent))), params
             )
             self._cfg = ExtLedgerCfg(info.pinfo_config)
+            self._applier = ExtLedgerApplyBlock(self._cfg)
         return self._cfg
 
-    def load(self, snapshot: Path) -> Any:
-        """``decode_ext_ledger_state`` of ``snapshot/state`` (the tables are m7.6.3's)."""
+    def load(self, snapshot: Path) -> LedgerSinkState:
+        """The ``state`` and ``tables`` files of a V2 snapshot directory."""
         from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
+        from vibe.cardano.consensus.ledger.tables import iter_tables
+        from vibe.cardano.consensus.shelley.snapshot_codec import decode_snapshot_tables
 
         self._ext_cfg()
-        return decode_ext_ledger_state((snapshot / "state").read_bytes())
+        ext = decode_ext_ledger_state((snapshot / "state").read_bytes())
+        tables = decode_snapshot_tables(ext.ledger_state, (snapshot / "tables").read_bytes())
+        return LedgerSinkState(ext, dict(iter_tables(tables)))
 
-    def apply(self, state: Any, block: bytes, mode: Mode) -> VibeVerdict:
-        """``tick_then_apply`` (validate) or ``tick_then_reapply`` (reapply)."""
-        from vibe.cardano.consensus.ledger.extended import (
-            ComputeLedgerEvents,
-            ExtValidationError,
-            tick_then_apply,
-            tick_then_reapply,
-        )
-        from vibe.cardano.serialization.cardano_block import decode_disk_block_bytes
+    def encode_tables(self, st: LedgerSinkState) -> bytes:
+        """``valuesMKEncoder`` of the table: the bytes of a snapshot's ``tables`` file."""
+        from vibe.cardano.consensus.ledger.tables import InMemoryUTxOTables
+        from vibe.cardano.consensus.shelley.snapshot_codec import encode_snapshot_tables
 
-        cfg = self._ext_cfg()
-        blk = decode_disk_block_bytes(block)
-        f = tick_then_apply if mode == "validate" else tick_then_reapply
+        return encode_snapshot_tables(st.ext.ledger_state, InMemoryUTxOTables(dict(st.utxo)))
+
+    def apply(self, state: LedgerSinkState, block: bytes, mode: Mode) -> VibeVerdict:
+        """``tickThenApply`` (validate) or ``tickThenReapply`` (reapply), restricted tables.
+
+        The forker's contract: the block's keys read from the table, its diff written back.
+        """
+        from vibe.cardano.consensus.ledger.extended import ComputeLedgerEvents, ExtValidationError
+        from vibe.cardano.storage.ledger_db.diff import apply_diff
+
+        self._ext_cfg()
+        ab = self._applier
+        blk = decode_hard_fork_block(block)
+        keys = ab.get_block_key_sets(blk)
+        values = {k: state.utxo[k] for k in keys if k in state.utxo}
+        f = ab.tick_then_apply if mode == "validate" else ab.tick_then_reapply
         try:
-            new = f(ComputeLedgerEvents.OmitLedgerEvents, cfg, blk, state)
+            new, d = f(ComputeLedgerEvents.OmitLedgerEvents, blk, state.ext, values)
         except ExtValidationError as e:
-            return VibeVerdict(False, vibe_err_path(e), str(e))
-        return VibeVerdict(True, state=new)
+            return VibeVerdict(False, vibe_err_path(e), str(e), failures=vibe_failure_spines(e))
+        return VibeVerdict(True, state=LedgerSinkState(new, apply_diff(state.utxo, d)))

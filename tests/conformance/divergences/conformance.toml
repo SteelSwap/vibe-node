@@ -29,49 +29,104 @@ note = "the legacy ChainDB validates no header: it adopts a block whose KES sign
 
 [[divergence]]
 test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[valid]"
-finding = "CPH-4"
-owner_branch = "m7.3.13-hfc-apply-ext-ledger"
+finding = "LTX-1"
+owner_branch = "m7.4.25-shelley-ledger-glue"
 raises = ["NotImplementedError"]
-note = "no vibe ExtLedgerState apply over the HFC yet; today the sink stops at protocol_info_cardano (m7.3.16), then needs m7.3.13 and the Shelley ledger (m7.4.22, m7.4.25)"
+match = "M7\\.4\\.25|m7\\.4\\.25"
+note = "Haskell accepts every block, digests frozen; vibe's sink (ExtLedgerApplyBlock over the HFC, m7.3.13 and m7.6.3b, landed) stops at getBlockKeySets of the block and the Conway era ledger, both m7.4.25's"
 
 [[divergence]]
 test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[valid-reapply]"
-finding = "CPH-4"
-owner_branch = "m7.3.13-hfc-apply-ext-ledger"
+finding = "LTX-1"
+owner_branch = "m7.4.25-shelley-ledger-glue"
 raises = ["NotImplementedError"]
-note = "tick_then_reapply over the HFC; blocked as test_ledger_sink_verdicts[valid]"
+match = "M7\\.4\\.25|m7\\.4\\.25"
+note = "tickThenReapply of every valid block, digests frozen; blocked as test_ledger_sink_verdicts[valid]"
 
 [[divergence]]
 test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[kes_flip]"
-finding = "CPH-4"
-owner_branch = "m7.3.13-hfc-apply-ext-ledger"
+finding = "LTX-1"
+owner_branch = "m7.4.25-shelley-ledger-glue"
 raises = ["NotImplementedError"]
-note = "Haskell: ExtValidationErrorHeader (HeaderProtocolError ... InvalidKesSignatureOCERT) from validateHeader inside applyHelper; blocked as test_ledger_sink_verdicts[valid]"
+match = "M7\\.4\\.25|m7\\.4\\.25"
+note = "Haskell: ExtValidationErrorHeader (HeaderProtocolError ... InvalidKesSignatureOCERT) from validateHeader after the ledger accepts; blocked as test_ledger_sink_verdicts[valid]"
 
 [[divergence]]
 test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[duplicate]"
-finding = "CPH-4"
-owner_branch = "m7.3.13-hfc-apply-ext-ledger"
+finding = "LTX-1"
+owner_branch = "m7.4.25-shelley-ledger-glue"
 raises = ["NotImplementedError"]
+match = "M7\\.4\\.25|m7\\.4\\.25"
 note = "Haskell: ExtValidationErrorHeader (HeaderEnvelopeError (UnexpectedBlockNo ..)); blocked as test_ledger_sink_verdicts[valid]"
 
 [[divergence]]
 test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[orphan]"
-finding = "CPH-4"
-owner_branch = "m7.3.13-hfc-apply-ext-ledger"
+finding = "LTX-1"
+owner_branch = "m7.4.25-shelley-ledger-glue"
 raises = ["NotImplementedError"]
+match = "M7\\.4\\.25|m7\\.4\\.25"
 note = "Haskell: ExtValidationErrorHeader (HeaderEnvelopeError (UnexpectedBlockNo ..)); blocked as test_ledger_sink_verdicts[valid]"
 
 [[divergence]]
 test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[body_indefinite]"
-finding = "CPH-4"
-owner_branch = "m7.3.13-hfc-apply-ext-ledger"
+finding = "LTX-1"
+owner_branch = "m7.4.25-shelley-ledger-glue"
 raises = ["NotImplementedError"]
-note = "Haskell: BBODY InvalidBodyHashBBODY and WrongBlockBodySizeBBODY; vibe's BBODY (m7.4.22) gives the same failures, as text, on every case (test_bbody_differential.py); the sink is blocked as test_ledger_sink_verdicts[valid] (getHeader of a CardanoBlock, m7.3.8c, then the HFC apply)"
+match = "M7\\.4\\.25|m7\\.4\\.25"
+note = "Haskell: BBODY InvalidBodyHashBBODY then WrongBlockBodySizeBBODY (vibe's BBODY agrees on its own, test_bbody_differential.py); blocked as test_ledger_sink_verdicts[valid]"
 
 [[divergence]]
 test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[foreign_body]"
 finding = "LTX-1"
 owner_branch = "m7.4.25-shelley-ledger-glue"
 raises = ["NotImplementedError"]
-note = "Haskell: LEDGERS failures of the foreign transactions, then BBODY's hash and size; vibe's BBODY (m7.4.22) gives the hash and size failures (test_bbody_differential.py) but its LEDGER is m7.4.21's seam (NotImplementedError); the sink is blocked as test_ledger_sink_verdicts[valid]"
+match = "M7\\.4\\.25|m7\\.4\\.25"
+note = "Haskell: eight LEDGERS failures of the foreign transactions, then BBODY's hash and size, compared constructor by constructor in order; blocked as test_ledger_sink_verdicts[valid]"
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_era_ledger_matches_haskell.py::test_every_block_reaches_haskells_state[validate]"
+finding = "LTX-1"
+owner_branch = "m7.4.25-shelley-ledger-glue"
+raises = ["NotImplementedError"]
+match = "M7\\.4\\.25|m7\\.4\\.25"
+note = "tickThenApply (ValidateAll) of the 108 devnet blocks through ExtLedgerApplyBlock must reach Haskell's six digests after every block; needs the Conway era ledger and getBlockKeySets of the block (m7.4.25)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_era_ledger_matches_haskell.py::test_every_block_reaches_haskells_state[reapply]"
+finding = "LTX-1"
+owner_branch = "m7.4.25-shelley-ledger-glue"
+raises = ["NotImplementedError"]
+match = "M7\\.4\\.25|m7\\.4\\.25"
+note = "tickThenReapply of the 108 devnet blocks; blocked as [validate]"
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_era_ledger_matches_haskell.py::test_epoch_boundary_blocks[validate]"
+finding = "LTX-1"
+owner_branch = "m7.4.25-shelley-ledger-glue"
+raises = ["NotImplementedError"]
+match = "M7\\.4\\.25|m7\\.4\\.25"
+note = "the first blocks of epochs 1, 2 and 3 (NEWEPOCH in the tick); blocked as test_every_block_reaches_haskells_state[validate]"
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_era_ledger_matches_haskell.py::test_epoch_boundary_blocks[reapply]"
+finding = "LTX-1"
+owner_branch = "m7.4.25-shelley-ledger-glue"
+raises = ["NotImplementedError"]
+match = "M7\\.4\\.25|m7\\.4\\.25"
+note = "the epoch-boundary blocks with tickThenReapply; blocked as test_every_block_reaches_haskells_state[validate]"
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_era_ledger_matches_haskell.py::test_db_analyser_snapshots_byte_equal[validate]"
+finding = "LTX-1"
+owner_branch = "m7.4.25-shelley-ledger-glue"
+raises = ["NotImplementedError"]
+match = "M7\\.4\\.25|m7\\.4\\.25"
+note = "vibe's state and tables files at db-analyser's slots 671, 1293 and 1812 byte-equal to Haskell's; blocked as test_every_block_reaches_haskells_state[validate]"
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_era_ledger_matches_haskell.py::test_db_analyser_snapshots_byte_equal[reapply]"
+finding = "LTX-1"
+owner_branch = "m7.4.25-shelley-ledger-glue"
+raises = ["NotImplementedError"]
+match = "M7\\.4\\.25|m7\\.4\\.25"
+note = "the db-analyser snapshots with tickThenReapply; blocked as test_every_block_reaches_haskells_state[validate]"

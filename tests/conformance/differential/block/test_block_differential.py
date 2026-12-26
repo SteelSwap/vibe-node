@@ -19,10 +19,14 @@ tests run offline:
 * vibe's chain sink (today's ChainDB) agrees on the tip after every block of
   the valid chain and of the chain with duplicates; adopting the flipped-KES
   blocks is a registered divergence (EVID-MISS-1, m7.6.9);
-* vibe's ledger sink (the extended-ledger library) is compared case by case;
-  every kind is a registered divergence until m7.3.8c, m7.3.13, m7.4.21 and m7.4.25
-  land (tests/conformance/divergences/conformance.toml). BBODY on its own (m7.4.22)
-  is compared in test_bbody_differential.py.
+* vibe's ledger sink (the LedgerDB's ``ApplyBlock ExtLedgerState`` over the
+  HFC and the era ledgers) is compared case by case: the verdict, a rejection's
+  constructor path down to the era error and, for a ``BlockTransitionError``,
+  every failure's constructors in Haskell's order, and an accepted block's state
+  digests. Registered divergences until the Shelley ledger glue (m7.4.25) lands
+  (tests/conformance/divergences/conformance.toml). BBODY on its own (m7.4.22)
+  is compared in test_bbody_differential.py, the states along the chain and at
+  the db-analyser snapshots in test_era_ledger_matches_haskell.py.
 """
 
 from __future__ import annotations
@@ -43,10 +47,15 @@ from vibe.tools.conformance.blockdiff import (
     LibraryExtLedgerSink,
     VibeVerdict,
     chain_scenario,
+    compare_digests,
     compare_verdicts,
+    haskell_failure_spines,
+    haskell_spine,
+    ledger_digests,
     load_cases,
     read_immutable,
     vibe_err_path,
+    vibe_failure_spines,
 )
 from vibe.tools.oracle.block_vectors import render
 from vibe.tools.oracle.ledger import is_pinned
@@ -269,12 +278,17 @@ def test_chain_sink_rejects_kes_flips(
 def test_ledger_sink_verdicts(
     chain: list[ChainBlock], cases: list[BlockCase], foreign: bytes, kind: str
 ) -> None:
-    """The ledger sink's ``tick_then_apply`` gives Haskell's verdict for every case of ``kind``.
+    """The ledger sink gives Haskell's answer for every case of ``kind``.
 
     vibe replays the chain from the first snapshot with its own states and
-    applies each case to its own state after the case's parent. Registered
-    divergences until vibe's HFC ``ExtLedgerState`` apply (m7.3.8c, m7.3.13), LEDGER
-    (m7.4.21) and the Shelley ledger glue (m7.4.25) exist.
+    applies each case to its own state after the case's parent, with
+    ``tickThenApply`` or ``tickThenReapply`` as the case says: the same verdict,
+    a rejection's error path down to the era error with every
+    ``BlockTransitionError`` failure in Haskell's order
+    (:func:`~vibe.tools.conformance.blockdiff.compare_verdicts`), and an accepted
+    block's digests (``ext_ledger_state``, ``utxo``, ``gov_state``, ``pparams``,
+    ``pool_distr``, ``praos_state``, ``epoch``). Registered divergences until the
+    Shelley ledger glue (m7.4.25) exists.
     """
     listed = json.loads((CHAIN / "chain.json").read_text())
     sink = LibraryExtLedgerSink(CHAIN / "env/configuration.yaml")
@@ -288,6 +302,8 @@ def test_ledger_sink_verdicts(
         for c in mine.get(b.index - 1, ()):
             v = sink.apply(state, c.block_bytes(chain, foreign), c.mode)
             diff = compare_verdicts(c.haskell, v)
+            if diff is None and v.accepted:
+                diff = compare_digests(c.haskell, ledger_digests(v.state))
             if diff:
                 disagreements.append(f"{c.case_id}: {diff}")
         step = sink.apply(state, b.raw, "validate")
@@ -307,10 +323,56 @@ def test_compare_verdicts() -> None:
     assert compare_verdicts(h_ok, VibeVerdict(True)) is None
     assert compare_verdicts(h_kes, VibeVerdict(True)) == "Haskell rejects, vibe accepts"
     assert compare_verdicts(h_ok, VibeVerdict(False)) == "Haskell accepts, vibe rejects"
-    same = VibeVerdict(False, ("ExtValidationErrorHeader", "HeaderProtocolError", "X"))
+    same = VibeVerdict(False, EXPECTED_PATHS["kes_flip"])
     assert compare_verdicts(h_kes, same) is None
+    shallow = VibeVerdict(False, ("ExtValidationErrorHeader", "HeaderProtocolError", "X"))
+    assert compare_verdicts(h_kes, shallow, depth=2) is None
+    assert compare_verdicts(h_kes, shallow) is not None  # the era error differs
+    short = VibeVerdict(False, EXPECTED_PATHS["kes_flip"][:4])
+    assert "error path differs" in (compare_verdicts(h_kes, short) or "")
     other = VibeVerdict(False, ("ExtValidationErrorLedger", "HardForkLedgerErrorFromEra"))
     assert compare_verdicts(h_kes, other) is not None
+
+
+FOREIGN_BODY_FAILURES = (
+    "ExtraRedeemers",
+    "PPViewHashesDontMatch",
+    "ValueNotConservedUTxO",
+    "BadInputsUTxO",
+    "NoCollateralInputs",
+    "IncorrectTotalCollateralField",
+    "InsufficientCollateral",
+    "OutsideValidityIntervalUTxO",
+    "InvalidBodyHashBBODY",
+    "WrongBlockBodySizeBBODY",
+)
+"""Haskell's failures for a foreign body, in order: LEDGERS's, then BBODY's two."""
+
+
+def test_compare_verdicts_checks_every_failure_in_order(cases: list[BlockCase]) -> None:
+    """A ``BlockTransitionError`` agrees only with Haskell's failures, all of them, in order."""
+    c = next(c for c in cases if c.kind == "foreign_body")
+    spines = haskell_failure_spines(c.haskell.err_text or "")
+    assert [next(n for n in s if n in FOREIGN_BODY_FAILURES) for s in spines] == list(
+        FOREIGN_BODY_FAILURES
+    )
+    path = c.haskell.err_path
+    assert compare_verdicts(c.haskell, VibeVerdict(False, path, failures=spines)) is None
+    swapped = (spines[1], spines[0], *spines[2:])
+    assert "failure 0 differs" in (
+        compare_verdicts(c.haskell, VibeVerdict(False, path, failures=swapped)) or ""
+    )
+    assert "10 failures in Haskell, 9 in vibe" in (
+        compare_verdicts(c.haskell, VibeVerdict(False, path, failures=spines[:-1])) or ""
+    )
+
+
+def test_haskell_spine_is_the_oracles() -> None:
+    """``showSpine`` follows parenthesised, list and record arguments; ``bare`` also nullary ones."""
+    text = "UtxoFailure NoCollateralInputs"
+    assert haskell_spine(text) == ("UtxoFailure",)
+    assert haskell_spine(text, bare=True) == ("UtxoFailure", "NoCollateralInputs")
+    assert haskell_spine("A (B [C {f = D 1}])") == ("A", "B", "C", "D")
 
 
 def test_vibe_err_path_uses_haskell_names() -> None:
@@ -323,6 +385,39 @@ def test_vibe_err_path_uses_haskell_names() -> None:
         "ExtValidationErrorHeader",
         "HeaderEnvelopeError",
         "UnexpectedBlockNo",
+    )
+
+
+def test_vibe_err_path_descends_into_the_era_error() -> None:
+    """A ledger rejection's path names the era and every failure's wrappers, as the oracle's does."""
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.consensus.hardfork.combinator.ledger import HardForkLedgerErrorFromEra
+    from vibe.cardano.consensus.ledger.extended import ExtValidationErrorLedger
+    from vibe.cardano.ledger.core.base_types import Mismatch
+    from vibe.cardano.ledger.eras.conway.rules.bbody import LedgersFailure, WrongBlockBodySizeBBODY
+    from vibe.cardano.ledger.eras.conway.rules.ledger import ConwayUtxowFailure
+    from vibe.cardano.ledger.eras.conway.rules.utxo import NoCollateralInputs
+    from vibe.cardano.ledger.eras.conway.rules.utxow import UtxoFailure
+    from vibe.cardano.ledger.eras.shelley.api.validation import BlockTransitionError
+    from vibe.cardano.ledger.eras.shelley.rules.ledgers import LedgerFailure
+
+    ledgers = LedgersFailure(LedgerFailure(ConwayUtxowFailure(UtxoFailure(NoCollateralInputs()))))
+    size = WrongBlockBodySizeBBODY(Mismatch(5, 4))
+    exc = ExtValidationErrorLedger(
+        HardForkLedgerErrorFromEra(CardanoEra.CONWAY, BlockTransitionError((ledgers, size)))
+    )
+    spine = ("LedgersFailure", "LedgerFailure", "ConwayUtxowFailure", "UtxoFailure")
+    assert vibe_err_path(exc) == (
+        "ExtValidationErrorLedger",
+        "HardForkLedgerErrorFromEra",
+        "conway",
+        "BlockTransitionErrorInternal",
+        *spine,
+        "NoCollateralInputs",
+    )
+    assert vibe_failure_spines(exc) == (
+        (*spine, "NoCollateralInputs"),
+        ("WrongBlockBodySizeBBODY",),
     )
 
 
