@@ -1753,11 +1753,11 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** answers for every era. The `blockfetch-client-traces` exporter records `True` for the Byron regular and EBB goldens (`CardanoNodeToNodeVersion2`), `False` for a Byron header over a Shelley block and the other way round, and 869 and 94 bytes for the Byron goldens' `estimateBlockSize`.
 
-**Delta:** vibe has no Byron or Dijkstra consensus block. `hard_fork_block` (so `read_cardano_block`, the client's `MsgBlock` decoder), the combinator's `block_matches_header` for a Byron pair, and `estimate_block_size` of a Byron header raise `ByronBlockNotSupported`; Dijkstra raises `UnsupportedEra`. A cross-era pair still answers `False` first, as `matchNS` does.
+**Delta:** the combinator's `block_matches_header` answers for a Byron pair as Haskell does (Byron's `abobMatchesBody`, M7.3.8d: `True` for the Byron regular and EBB goldens, `False` across eras). The receive path does not: `hard_fork_block` (so `read_cardano_block`, the client's `MsgBlock` decoder) and `estimate_block_size` of a Byron header raise `ByronBlockNotSupported`; Dijkstra raises `UnsupportedEra`. A cross-era pair still answers `False` first, as `matchNS` does.
 
 **Implications:** a Byron block fetched over block-fetch fails the receive (a decoder failure, which ends the connection), where Haskell would store it. A node that has to fetch Byron blocks from its peers (a sync from genesis) cannot until M7.2.13. No verdict is given that Haskell might not give.
 
-**Status:** open until M7.2.13 (Byron) and the Dijkstra upgrade track; `tests/conformance/network/test_blockfetch_client_vectors.py` checks the fail-closed answers against Haskell's for every Byron pair.
+**Status:** open for the receive path and the size estimate until M7.7.9 builds a Byron `HardForkBlock` (milestones.md, S1/S3/S5 wave O held row) and the Dijkstra upgrade track; `blockMatchesHeader` for Byron is closed by M7.3.8d (VNODE-747). `tests/conformance/network/test_blockfetch_client_vectors.py` checks, for every Byron pair, Haskell's `blockMatchesHeader` verdict and block point on the decoded Byron block, and that `read_cardano_block` and `estimate_block_size` still fail closed.
 
 **Discovered during:** M7.7.9b (VNODE-705)
 

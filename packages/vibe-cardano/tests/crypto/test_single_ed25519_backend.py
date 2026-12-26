@@ -11,7 +11,11 @@ fixed-size decode. Now:
   libsodium; ``tests/crypto/test_ed25519_differential.py`` holds its verdicts to the
   pinned IOG libsodium build). This test scans every ``packages/*/src`` file: only
   ``crypto/dsign.py`` imports ``nacl``, nothing imports another Ed25519 library, and
-  nothing calls pycardano's signing keys or a ``.verify``/``.sign`` method;
+  nothing calls pycardano's signing keys or a ``.verify``/``.sign`` method. Byron's
+  ``verifySignatureRaw`` is cardano-crypto's ``CC.verify``, not libsodium, in Haskell
+  too: ``ledger/eras/byron/signing.py`` asks ``dsign.ed25519_verify`` first and
+  decides libsodium's rejections again with the rules measured on the 11.2.4 node
+  (m7.3.8d; ``docs/specs/gaps/consensus.md``, "Byron block integrity");
 * the fixed-size decode is the decoder's: ``WitVKey`` and ``BootstrapWitness`` refuse a
   key other than 32 bytes and a signature other than 64 (the fork's ``decodeFixedSized``
   and vibe's ``tx_wits.check_tx_wits``), shown by the oracle rows in
