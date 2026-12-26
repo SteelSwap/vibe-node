@@ -3816,8 +3816,16 @@ runs before C2.
   and the pulser: not enacted after two boundaries, then the extra UTxO stake, balance,
   deposit or delegation switch, then enacted two boundaries later.
 
-**Not yet:** the RATIFY/ENACT Imp cases that test GOV and the committee max-term-length
-cases are still M7.4.17's (milestones row). A Haskell pulser that has pulsed part way
+* The query side: the 24 cardano-ledger-api Conway query goldens
+  (`packages/vibe-cardano/tests/ledger/api/test_state_query.py`) include the pulser's
+  readers, `queryDRepStakeDistr`, `queryRegisteredDRepStakeDistr` (with proposal
+  deposits), `querySPOStakeDistr`, `queryRatifyState` and `queryStakePoolDefaultVote`,
+  all Haskell's bytes.
+
+**Verified (wave V):** both parts are checked against Haskell item by item (the 21
+frozen oracle states above, the query goldens, the Imp cases, twelve mutants), so the
+module's status is verified. The RATIFY/ENACT Imp cases that test GOV and the committee
+max-term-length cases are M7.4.17's (milestones row). A Haskell pulser that has pulsed part way
 is never observable: the encoder writes the finished form, and a loaded state holds
 `DRComplete`, which a pulse leaves alone. So the partial pulses are checked against the
 finished Haskell result, which is all Haskell itself exposes (`Eq`, `EncCBOR`, queries).
