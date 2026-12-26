@@ -3803,7 +3803,7 @@ flowchart TB
     V --> S["UTXOS: utxosTransition<br/>(conway/rules/utxos.py)"]
     S -->|IsValid True| E["expectScriptsToPass<br/>collect ?!: CollectErrors<br/>when2Phase: scripts must pass"]
     S -->|IsValid False| I["babbageEvalScriptsTxInvalid<br/>collect ?!: CollectErrors<br/>when2Phase: scripts must fail"]
-    E --> P{{"phase-2 seam<br/>alonzo/plutus/evaluate.py<br/>(m7.4.9b fills it)"}}
+    E --> P{{"phase-2 seam<br/>alonzo/plutus/evaluate.py<br/>(m7.4.9b: the real evaluator)"}}
     I --> P
     S --> T["updateTreasuryDonation"] --> W["Babbage.updateUTxOState<br/>(babbage/rules/utxo.py)"]
     W -->|IsValid True| X["Shelley: deposits - refunds,<br/>inputs out, outputs in, fee"]
@@ -3827,13 +3827,10 @@ Built, each traced to its Haskell function in its docstring:
 
 **The phase-2 seam.** `vibe.cardano.ledger.eras.alonzo.plutus.evaluate.PHASE2` is the one
 place the ledger reaches a Plutus evaluator (`collectPlutusScriptsWithContext`, which
-`mkAlonzoStAnnTx` stores in the annotation, and `evalPlutusScripts`). Until m7.4.9b
-installs the real evaluator it is `PendingPlutusEvaluator`: a transaction that provides no
-Plutus script resolves none, so the collect step is `Right []` and the evaluation
-`Passes []`, exactly as in Haskell; a transaction whose witnesses hold a Plutus script, or
-whose spending or reference inputs carry a reference script, raises
-`NotImplementedError("m7.4.9b")`. Tests substitute `FakePlutusEvaluator` there; a test that
-does so never verifies a script verdict.
+`mkAlonzoStAnnTx` stores in the annotation, and `evalPlutusScripts`). m7.4.9a left a
+pending stand-in there; m7.4.9b (next section) installs the real evaluator. Unit tests of
+the rule's branches still substitute a fixed-answer evaluator; those tests never verify a
+script verdict.
 
 Evidence (Haskell, 11.2.4):
 
@@ -3847,8 +3844,8 @@ Evidence (Haskell, 11.2.4):
   policy (collateral with and without a return, two collateral inputs, certificates
   and a donation left untouched). For the tenth, the same script under `IsValid True`,
   vibe's UTXOS builds Haskell's `ValidationTagMismatch Phase2Valid (FailedUnexpectedly
-  [PlutusFailure …])` byte for byte once given Haskell's message and reconstruction
-  blob (the blob is module 5.10's `encode_plutus_with_context`)
+  [PlutusFailure …])`; since m7.4.9b the script really runs and the reconstruction blob
+  is Haskell's byte for byte (only the message text is held, see m7.4.9b)
   (`tests/conformance/test_utxos_matches_haskell.py`; `--check` re-runs the oracle,
   `tests/conformance/test_utxos_oracle.py`). Every address in this set is enterprise, so
   its instant stake never moves.
@@ -3864,12 +3861,76 @@ Evidence (Haskell, 11.2.4):
 * The 218 accepted apply_tx transactions, applied in order from the mempool's start
   state: the resulting UTxO's SHA-256 and size equal Haskell's mempool digest.
 
-Held off: `babbageUtxoValidation` (m7.4.6); script evaluation and the `CollectError` and
-`PlutusWithContext` encodings (m7.4.9b, m7.5.10); the scripts-needed, scripts-provided and
+Held off: `babbageUtxoValidation` (m7.4.6); the scripts-needed, scripts-provided and
 languages fields of `AlonzoStAnnTx` (m7.4.7, m7.4.8: UTXOS does not read them); the
 reference-script language of an in-state output (m7.4.4); the size assertion
 `validSizeComputationCheck` (assertions are off in the node, and vibe's size is the
 bytes' length). Nothing on the live path calls these modules before checkpoint C2.
+
+### Conway UTXOS phase 2 (m7.4.9b)
+
+m7.4.9b replaces the m7.4.9a stand-in with the real evaluator: the UTXOS seam's `PHASE2`
+is `ConwayPlutusEvaluator`, the M7.5.10 evaluator over the M7.5.9 translation. A Plutus
+transaction is now collected, evaluated and judged as in Haskell, in the library only.
+No live call site is added before C2.
+
+```mermaid
+flowchart LR
+    A["mkAlonzoStAnnTx<br/>(alonzo/tx.py)"] -->|"lazy field<br/>asatPlutusScriptsWithContext"| C["collect_plutus_scripts_with_context<br/>(alonzo/plutus/collect.py)"]
+    C --> N["getConwayScriptsNeeded<br/>(conway/utxo.py)"]
+    C --> P["getBabbageScriptsProvided<br/>(babbage/utxo.py)"]
+    C --> U["FacadeUTxO: in-state CompactTxOut<br/>written as EncCBOR (BabbageTxOut)<br/>(core/tx_out.py)"]
+    U --> T["toPlutusTxInfo / toPlutusArgs<br/>(M7.5.9)"]
+    C --> T
+    S["UTXOS ?!: forces the field<br/>(babbage/rules/utxos.py)"] --> A
+    S --> E["eval_plutus_scripts<br/>(M7.5.10)"]
+```
+
+| vibe | Haskell (cardano-ledger 8af7a3a9) |
+|---|---|
+| `eras/alonzo/plutus/evaluate.py`: `PHASE2 = ConwayPlutusEvaluator()` and the two dispatch functions | Alonzo/Plutus/Evaluate.hs:83-119, 187-206 |
+| `eras/alonzo/plutus/collect.py`: `collect_plutus_scripts_with_context` over `ConwayTx` and the in-state `UTxO`; `get_scripts_needed`, `get_scripts_provided` (one copy, UTXOW's); `resolve_needed_plutus_scripts_with_purpose`; `FacadeUTxO` | Evaluate.hs:83-119; Conway/UTxO.hs `getConwayScriptsNeeded`; Babbage/UTxO.hs:136-166; Alonzo/UTxO.hs `resolveNeededPlutusScriptsWithPurpose` |
+| `core/tx_out.py`: `enc_compact_tx_out`, `CompactTxOut.value`, `from_compact_multi_asset` | Babbage/TxOut.hs:514-519, 594-609; Mary/Value.hs:354-362, 763-830; Plutus/Data.hs:297-301; Alonzo/Scripts.hs:723-726 |
+| `eras/alonzo/tx.py`: `AlonzoStAnnTx.plutus_scripts_with_context` is a memoised thunk | Alonzo/Tx.hs:607-617 (no bang on the field) |
+| `small_steps.py`: `check_either` takes a thunk | small-steps Extended.hs:715-717 (`?!:` is not forced under `ValidateNone`) |
+| `eras/alonzo/rules/utxos.py`: `PlutusFailure`'s text and reconstruction are lazy | Alonzo/Rules/Utxos.hs:259-261 (lazy fields) |
+
+The two laziness ports matter for the verdict. A `ValidateNone` re-application builds no
+TxInfo, as in Haskell. A failing script on an `IsValid True` transaction is rejected
+with `ValidationTagMismatch` even though the message text (`show (pretty pwcArgs)`, the
+arguments' printer) is still M7.8.10's. Only the `ApplyTxErr` encoder reads that text.
+
+Evidence (Haskell 11.2.4 oracle, pinned image `sha256:0d75268a…`):
+
+* `tests/conformance/vectors/ledger/utxos-phase2/`: 21 Plutus minting transactions at
+  PV 10 and PV 11 (42 rows), covering V1, V2 and V3, passing and failing under both
+  flags, every collateral shape, a mixed two-script case and three CollectErrors routes.
+  vibe's UTXOW, UTXO and UTXOS give Haskell's bytes on 34 rows (every accepted
+  `UTxOState` and every rejection whose text is not `PlutusFailure`). The 8
+  `FailedUnexpectedly` rows are strict xfails owned by M7.8.10 (text only).
+* `tests/conformance/vectors/ledger/utxos/` r01: the failure, its 1174-byte base64
+  reconstruction and the message's header lines are Haskell's; the envelope bytes are
+  M7.8.10's xfail.
+* The S5 phase-2 battery (`packages/vibe-cardano/tests/plutus/ledger/test_phase2_haskell.py`)
+  runs unchanged through the in-state UTxO bridge.
+* The Imp transcriptions: `tests/plutus/ledger/test_conway_utxos_spec_imp.py` (Conway
+  `UtxosSpec.hs`) and `tests/plutus/ledger/test_babbage_utxos_spec_imp.py` (Babbage's, in its
+  Conway instance). All 47 phase-2 cases pass. The 10 cases decided by another rule are
+  strict xfails in `divergences/ledger-tx.toml`: UTXO's `BabbageNonDisjointRefInputs` at
+  PV 10 and `IncorrectTotalCollateralField` (m7.4.6), and the governance-policy and
+  cost-model cases (m7.4.21).
+* `tests/ledger/core/test_compact_tx_out_cbor.py`: the 18 Haskell-written preview MemPack
+  outputs and a property over every `mk_tx_out` constructor survive compact -> CBOR ->
+  decode -> compact.
+* Mutation checks: each of 13 mutations of the core decisions makes a test fail. They
+  cover the `isValid` split, both tag mismatches, collateral removal, the collateral fee
+  and the collateral return, the collect-error and context order, both collect checks,
+  both laziness ports, and the datum hash of a compact output.
+
+Cleanup: `validate_alonzo_tx` and `AlonzoValidationError` (the flat `ledger/alonzo.py`
+validator's combined entry point) and their tests are deleted; no `src` module imported
+them. The live `if not tx.valid: continue` sites (`node/ledger_updater.py`,
+`sync/replay.py`) stay until the C2 cutover (M7.6.9).
 
 ### Conway UTXOW (m7.4.8)
 
