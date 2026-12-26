@@ -295,7 +295,9 @@ def test_ref_script_size_boundary() -> None:
     In Haskell's mempool a transaction over the limit never reaches ``applyTx``:
     consensus's ``txMeasure`` refuses it first (the gate corpus freezes ``ref_size_over_by_one``
     at ``txMeasurePhase2``, which is M7.8.9's); LEDGER's own check is what refuses it
-    inside a block (LEDGERS under BBODY), so the boundary is pinned here.
+    inside a block (LEDGERS under BBODY), so the boundary is pinned here. Held off: a
+    Haskell block vector over the limit (the ``apply_block`` oracle op), m7.4.25's, when
+    BBODY runs ``conway_ledgers()``.
     """
     imp = TxImp()
     a = _native_ref_output(imp, 110_021)
@@ -318,7 +320,9 @@ def test_ledger_checks_fail_in_haskell_order() -> None:
     ``runTest`` (every failure kept), then CERTS, GOV and UTXOW (whose failures follow).
 
     The mempool cannot show the first two together (consensus's ``txMeasure`` refuses a
-    transaction over the reference-script limit before ``applyTx``); a block can.
+    transaction over the reference-script limit before ``applyTx``); a block can. Held
+    off: that block as a Haskell ``apply_block`` vector, m7.4.25's (BBODY over
+    ``conway_ledgers()``).
     """
     from vibe.cardano.ledger.core.address import AccountAddress, AccountId
     from vibe.cardano.ledger.core.base_types import Network
