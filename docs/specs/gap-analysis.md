@@ -398,7 +398,7 @@ Status values:
 
 **Implications:** no rule changes. A CPU-heavy step on a shared loop stalls every peer on that loop, so keep-alive and chain-sync replies are late and time limits can fire. Cross-loop hand-offs have caused ordering races before (`UnexpectedBlockNo`).
 
-**Status:** kept by decision (approved threading design; C1 keeps the supervisor).
+**Status:** kept by decision (approved threading design; C1 keeps the supervisor). m7.7.12b (VNODE-567) adds, as a library, the thread model the block-fetch registries force: each outbound initiator app (chain-sync, block-fetch and keep-alive client) runs in an OS thread of its own with a private event loop (`node/n2n_apps.py`), while the connection's mux stays on the receive loop and the apps reach it through `vibe-core: multiplexer/thread_channel.py` (`LoopChannel`). The cost measured there is three app threads and about 290 KiB of peak RSS per peer; the node runs it from the m7.7.12c cutover ([networking gap](gaps/networking.md), "each initiator mini-protocol runs on its own thread and event loop").
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 

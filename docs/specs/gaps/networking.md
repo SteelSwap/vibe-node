@@ -1583,7 +1583,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** nothing changes on a running node until m7.7.12 wires the client in. Before then, m7.7.13 must supply the real `HeaderChecks`, and the header decoders must be registered in production.
 
-**Status:** open, assigned: m7.7.12 (VNODE-567: wiring, retiring the legacy loop and the peer-manager callbacks, and registering the strict Shelley-era header decoders in production) and m7.7.13 (VNODE-574: header validation, the invalid-block checks).
+**Status:** open, assigned: m7.7.12 (VNODE-567: wiring, retiring the legacy loop and the peer-manager callbacks, and registering the strict Shelley-era header decoders in production) and m7.7.13 (VNODE-574: header validation, the invalid-block checks). m7.7.12b wires the client into the per-peer initiator app `aChainSyncClient` (`node/n2n_apps.py`), inside `bracketSyncWithFetchClient` and `bracketChainSyncClient` as Haskell runs it, tested end to end over the real ChainSel (`tests/node/test_n2n_apps.py`). That is a library: the node still runs the legacy client until the m7.7.12c cutover. The stand-in `UnvalidatedHeaderChecks` gives no slot time, and the block-fetch client needs one for every block (`headerForgeUTCTime`, CI:295-298), so the cutover needs m7.7.13's checks or a slot-time stand-in; the tests use one.
 
 **Discovered during:** m7.7.8 (VNODE-496)
 
@@ -1623,7 +1623,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** none until a Genesis-mode or Peras-enabled node is the target. Then the Genesis decision and the weighted comparisons must be ported. Until m7.7.12, the block-fetch gaps above (the range queues, the unbounded initiator budget) still apply.
 
-**Status:** open, assigned: the loop is ported in m7.7.12a (VNODE-567); the m7.7.12 cutover (VNODE-567) runs it in the node and replaces `_RangeTracker`. Genesis and Peras: not scheduled (not in 11.2.4). The Genesis variants of the `blockFetchExample` properties (`prop_blockFetchStatic*Genesis`, `prop_terminateGenesis`) are not transcribed for the same reason.
+**Status:** open, assigned: the loop is ported in m7.7.12a (VNODE-567). m7.7.12b builds the whole `mkBlockFetchConsensusInterface` (`consensus/miniprotocol/blockfetch/client_interface.py`) and the kernel's `NodeKernel.blockFetchLogic` thread (`node/kernel_fetch.py`), and runs the decision end to end over the real ChainSel with per-peer apps, as a library. The m7.7.12c cutover runs it in the node and replaces `_RangeTracker`. Genesis and Peras: not scheduled (not in 11.2.4). The Genesis variants of the `blockFetchExample` properties (`prop_blockFetchStatic*Genesis`, `prop_terminateGenesis`) are not transcribed for the same reason.
 
 **Discovered during:** m7.7.10 (VNODE-547)
 
@@ -1838,7 +1838,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** the outcome of every step of `unit_bracketSyncWithFetchClient` is Haskell's (`test_blockfetch_client_registry.py`). A fetch client that blocks in C for longer than a timeout is stopped late, not never; the clients the cutover registers run on an asyncio loop whose waits are short. No verdict on blocks, transactions or the tip depends on it.
 
-**Status:** kept. The cutover (m7.7.12) must run each registered client so its waits return within a second.
+**Status:** kept. The cutover (m7.7.12) must run each registered client so its waits return within a second. m7.7.12b does that in library form: each initiator app runs in an OS thread of its own, its protocol on a private event loop under `resource_registry.asyncio_run`, which defers a `throwTo` while the loop runs and turns it into the cancellation of the loop's main task, so the loop shuts down cleanly and the exception is raised as the loop returns (`node/n2n_apps.py`; the punishment and keep-alive cases are `test_n2n_apps.py`'s tests 7 and 9). The node runs them from the m7.7.12c cutover.
 
 **Discovered during:** m7.7.12a (VNODE-567)
 
@@ -1858,8 +1858,28 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** a candidate or current chain that is not a `TVar` delays the next fetch decision by up to a second. That is a timing difference, not a different decision, but it slows sync and block propagation.
 
-**Status:** open, assigned: the m7.7.12 cutover (VNODE-567) binds the interface to `TVar`s (the ChainDB's current chain, the chain-sync candidates).
+**Status:** open, assigned: the m7.7.12 cutover (VNODE-567) binds the interface to `TVar`s (the ChainDB's current chain, the chain-sync candidates). In m7.7.12b the chain-sync candidates are `TVar`s (`bracketChainSyncClient`'s `cschState`), and `default_chain_db_view` (`client_interface.py`) reads the ChainDB's lock-guarded getters as they are. The ChainSel chain variable (`ChainVar`, `storage/chain_db/chain_sel_types.py`) and `ChainDbEnv.write_chain` are lock-based, so a new selection reaches the loop at the next commit or the one-second re-check. The end-to-end tests commit a `TVar` after each processed block. The cutover makes the ChainDB's chain write commit a `vibe.core.stm` wake-up (M7.6.9 owns the file).
 
 **Discovered during:** m7.7.12a (VNODE-567)
+
+---
+
+## Networking — each initiator mini-protocol runs on its own thread and event loop, reaching the connection's mux through a cross-loop channel
+
+**Spec reference:** Haskell: `mkApps`, `aChainSyncClient`, `aBlockFetchClient` and `aKeepAliveClient` (ouroboros-consensus 88ae3dbc, `ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Network/NodeToNode.hs:759-1112`); network-mux forks one thread per mini-protocol and hands it the mux's `Channel` (`network-mux/src/Network/Mux.hs`, `muxChannel`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** each mini-protocol of a connection runs in its own green thread, reading and writing the mux's `Channel` directly. The block-fetch registries block in STM, take `myThreadId` and are `throwTo` targets; `mkPunishThisThread` kills the fetch client's thread.
+
+**Delta:** vibe runs each initiator app in an OS thread with its own asyncio loop (`node/n2n_apps.py`), because the registries block the calling thread and `throwTo` targets a whole thread. The connection's `Multiplexer` stays on its own loop; the app reaches its channel through `LoopChannel` (`vibe-core: multiplexer/thread_channel.py`): each `send` and `recv` is scheduled on the mux loop with `asyncio.run_coroutine_threadsafe`, and a call cancelled on the app's side cancels its task on the mux loop. Measured with the end-to-end harness (`tests/node/test_n2n_apps.py`, the local machine): five threads per peer there, three of them the apps (the other two are the harness's connection thread and its per-peer supervisor, which the node's connection layer replaces), and about 290 KiB of peak RSS per added peer from 1 to 10 peers. A withholding first peer's competitor had its first block served 22-25 ms after it connected.
+
+**Implications:** one extra cross-thread hop per message and three OS threads per upstream peer. No verdict on blocks, transactions or the tip depends on it; the memory per peer is the cost to watch against the memory gate.
+
+**Status:** kept (library in m7.7.12b, VNODE-567). The node runs it from the m7.7.12c cutover, where the RSS per peer is measured against the Haskell node on the devnet.
+
+**Discovered during:** m7.7.12b (VNODE-567)
 
 ---

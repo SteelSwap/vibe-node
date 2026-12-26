@@ -1,0 +1,453 @@
+"""The N2N initiator apps end to end over the real ChainSel (m7.7.12b, CDB-12, NET-7).
+
+Each test is a peer-simulator scenario (ouroboros-consensus 88ae3dbc,
+``ouroboros-consensus-diffusion/test/consensus-test/Test/Consensus/PeerSimulator/``)
+run with real threads: the node's three apps per peer
+(:mod:`vibe.cardano.node.n2n_apps`), the block-fetch logic thread
+(:mod:`vibe.cardano.node.kernel_fetch`), the ChainSel add-block runner, and
+per peer a real mux pair whose other end serves a scheduled ``NodeState``
+(``tests/node/n2n_harness.py``). The expectations are the Haskell tests'
+(cited per test) or follow from the cited Haskell code. Abbreviations: C is
+``.../MiniProtocol/ChainSync/Client.hs`` and CI
+``.../MiniProtocol/BlockFetch/ClientInterface.hs`` (ouroboros-consensus); D is
+``ouroboros-network/lib/Ouroboros/Network/BlockFetch/Decision.hs`` and R
+``ouroboros-network/lib/Ouroboros/Network/KeepAlive/Registry.hs`` (ouroboros-network f4bf3dd0).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
+    DiffusionPipeliningSupport,
+)
+from vibe.cardano.network import chainsync_client as csc
+from vibe.cardano.network.block import block_point
+from vibe.cardano.network.blockfetch_client_registry import read_fetch_clients_status
+from vibe.cardano.network.blockfetch_client_state import AddedFetchRequest
+from vibe.cardano.network.blockfetch_decision import FetchDeclineChainNotPlausible
+from vibe.cardano.network.blockfetch_state import PeersFetch
+from vibe.cardano.network.chainsync_client import (
+    AskedToTerminate,
+    ControlMessage,
+    NoMoreIntersection,
+    RolledBackPastIntersection,
+)
+from vibe.cardano.network.chainsync_protocol import ChainSyncStateToken
+from vibe.cardano.network.keepalive_registry import read_peer_gsvs
+from vibe.cardano.network.peer_gsv import DEFAULT_GSV
+from vibe.cardano.storage.chain_db.api import PeerSentAnInvalidBlockException
+from vibe.core.protocols.limits import ExceededTimeLimit, ProtocolTimeLimitsWithRnd
+from vibe.core.resource_registry import AsyncCancelled, with_registry
+from vibe.core.stm import atomically
+
+
+def _load_harness() -> Any:
+    path = Path(__file__).with_name("n2n_harness.py")
+    spec = importlib.util.spec_from_file_location("vibe_tests_n2n_harness", path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+H = _load_harness()
+K = H.K
+
+pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def _number_commits(monkeypatch: pytest.MonkeyPatch) -> None:
+    H.number_commits(monkeypatch)
+
+
+@pytest.fixture
+def registry() -> Iterator[Any]:
+    """The node's registry; closing it must end every thread the node and its peers started
+    (``vibe-`` threads are vibe.core's process-wide helpers, started on first use).
+    """
+    before = set(threading.enumerate())
+
+    def left() -> list[str]:
+        return [
+            t.name for t in set(threading.enumerate()) - before if not t.name.startswith("vibe-")
+        ]
+
+    with with_registry() as reg:
+        yield reg
+    try:
+        H.wait_until(lambda: not left(), 5, "the node's threads end")
+    except AssertionError:
+        raise AssertionError(f"threads left: {left()}") from None
+
+
+def peer_threads(pid: int) -> list[str]:
+    return [t.name for t in threading.enumerate() if t.name.endswith(f" {pid}")]
+
+
+def on_trunk(tree: Any, trunk: list[Any], p: Any) -> bool:
+    """``hashOnTrunk`` (Rollback.hs:164-169): genesis, or a block whose path is a trunk prefix."""
+    if not hasattr(p, "hash"):
+        return True
+    path = tree.paths.get(p.hash)
+    return path is not None and list(path) == trunk[: len(path)]
+
+
+# ---------------------------------------------------------------------------
+# 1, 2. Rollback.hs:75-169
+# ---------------------------------------------------------------------------
+
+
+def _rollback_run(registry: Any, n: int) -> tuple[Any, Any, Any, list[Any]]:
+    """``rollbackSchedule n``: the banal points of the prefix, ``takeOldest n`` of the trunk
+    suffix, then the branch suffix (Rollback.hs:139-162). The node's tip is waited on after
+    each trunk block, the peer simulator's ticks (1/30 s) being long enough for that.
+    """
+    node = H.Node(registry)
+    prefix = H.chain(2)
+    trunk_suffix = H.chain(K + 1, after=prefix[-1])
+    branch_suffix = H.chain(K + 2, after=prefix[-1], fork_no=1)
+    trunk = prefix + trunk_suffix
+    tree = H.BlockTree(trunk, prefix + branch_suffix)
+    peer = node.connect(H.Peer(1, tree))
+    for b in prefix + trunk_suffix[:n]:
+        peer.set_state(H.banal(b))
+        node.wait_tip(b)
+    for b in branch_suffix:
+        peer.set_state(H.banal(b))
+    return node, peer, tree, trunk
+
+
+def test_can_rollback(registry: Any) -> None:
+    """``can rollback`` (Rollback.hs:75-106): with ``n = k`` the selection ends off the trunk."""
+    node, peer, tree, trunk = _rollback_run(registry, K)
+    branch_tip = max(tree.paths.values(), key=len)[-1]
+    node.wait_tip(branch_tip)
+    assert not on_trunk(tree, trunk, node.db.tip())
+    assert "ChainSyncClient" not in peer.outcomes
+
+
+def test_cannot_rollback(registry: Any) -> None:
+    """``cannot rollback`` (Rollback.hs:109-133): with ``n = k + 1`` the head stays on the trunk.
+
+    The branch forks ``k + 1`` blocks back, before the anchor of our current chain, so the
+    chain-sync client ends and the branch is never fetched. Which result it ends with depends
+    on when it last saw our chain move, in Haskell too: ``RolledBackPastIntersection`` when the
+    rollback point is before its candidate's anchor (``rollBackward``, C:1560-1582;
+    ``attemptRollback``, C:2067-2082), or
+    ``NoMoreIntersection`` when the rollback lands on that anchor and the next header's
+    ``intersectsWithCurrentChain`` (C:944-992) finds our newer chain no longer intersecting.
+    """
+    node, peer, tree, trunk = _rollback_run(registry, K + 1)
+    H.wait_until(lambda: "ChainSyncClient" in peer.outcomes, 10, "the chain-sync client ends")
+    result = peer.outcomes["ChainSyncClient"].result
+    assert isinstance(result, RolledBackPastIntersection | NoMoreIntersection), result
+    assert on_trunk(tree, trunk, node.db.tip())
+    assert node.db.tip() == block_point(trunk[-1])
+    served = {p for kind, p in peer.served_log if kind == "Block"}
+    assert served <= {block_point(b) for b in trunk}
+
+
+# ---------------------------------------------------------------------------
+# 3. LinkedThreads.hs:61-117
+# ---------------------------------------------------------------------------
+
+#: Test-scale ``shortWait`` for ``StNext StCanAwait`` (Haskell: 10 s, LinkedThreads.hs:101).
+_SHORT = 0.5
+
+
+def _scaled_limits(idle_timeout: float | None, peer_trustable: bool) -> Any:
+    real = _REAL_LIMITS(idle_timeout, peer_trustable)
+
+    def limit(token: object, rnd: Any) -> Any:
+        if token is ChainSyncStateToken.StNextCanAwait:
+            return _SHORT, rnd
+        return real.time_limit_for_state_with_rnd(token, rnd)
+
+    return ProtocolTimeLimitsWithRnd(time_limit_for_state_with_rnd=limit)
+
+
+_REAL_LIMITS = csc.time_limits_chain_sync
+
+
+def test_chain_sync_kills_block_fetch(registry: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``ChainSync kills BlockFetch`` (LinkedThreads.hs:61-117): the server sends one header (tip
+    at the second block, header point at the first), then nothing. The chain-sync client ends
+    with ``ExceededTimeLimit``, the fetch client with ``AsyncCancelled``, and the block is never
+    served; another peer's apps keep running.
+    """
+    monkeypatch.setattr(csc, "time_limits_chain_sync", _scaled_limits)
+    node = H.Node(registry)
+    dull = H.chain(5, fork_no=1)
+    peer = node.connect(H.Peer(1, H.BlockTree(dull), H.NodeState(tip=dull[1], header=dull[0])))
+    other = H.chain(3, fork_no=2)
+    honest = node.connect(H.Peer(2, H.BlockTree(other), H.banal(other[-1])))
+    assert peer.ended.wait(10)
+    node.wait_tip(other[-1])
+    cs, bf = peer.outcomes["ChainSyncClient"], peer.outcomes["BlockFetchClient"]
+    assert isinstance(cs.error, ExceededTimeLimit), cs
+    assert isinstance(bf.error, AsyncCancelled), bf
+    assert ("RollForward", block_point(dull[0])) in peer.served_log
+    assert not any(kind == "Block" for kind, _ in peer.served_log)
+    assert not node.db.in_volatile_db(dull[0])
+    assert node.db.tip() == block_point(other[-1])
+    assert honest.outcomes == {} and not honest.ended.is_set()
+    assert node.handles() == {2}
+
+
+# ---------------------------------------------------------------------------
+# 4, 5, 6. CDB-12: every peer's candidate is fetched from, one peer at a time
+# ---------------------------------------------------------------------------
+
+
+def _withholding(registry: Any) -> tuple[Any, dict[str, float]]:
+    """Peer A serves the trunk to ``h`` then only ``MsgAwaitReply``; B serves it to ``h + 5``."""
+    node = H.Node(registry)
+    h = 4
+    trunk = H.chain(h + 5)
+    tree = H.BlockTree(trunk)
+    node.connect(H.Peer(1, tree, H.banal(trunk[h - 1])))
+    node.wait_tip(trunk[h - 1])
+    t0 = time.monotonic()
+    b = node.connect(H.Peer(2, tree, H.banal(trunk[-1])))
+    H.wait_until(lambda: any(k == "Block" for k, _ in b.served_log), 10, "B serves a block")
+    t1 = time.monotonic()
+    node.wait_tip(trunk[-1])
+    t2 = time.monotonic()
+    return node, {"connect_to_first_block_s": t1 - t0, "connect_to_tip_s": t2 - t0}
+
+
+def test_withholding_first_peer(registry: Any) -> None:
+    """CDB-12: the selection reaches B's tip although A, connected first, withholds.
+
+    ``plausibleCandidateChain`` (CI:258-286) prefers B's longer candidate, and the decision
+    fetches it from B, the only peer that has it.
+    """
+    node, timing = _withholding(registry)
+    a, b = node.peers[1], node.peers[2]
+    assert a.outcomes == {} and b.outcomes == {}
+    assert node.handles() == {1, 2}
+    print(f"\nwithholding-peer timing: {timing}")
+
+
+def _adversarial(registry: Any) -> tuple[Any, list[Any], list[Any]]:
+    """A serves fork F_A (+3 from the anchor), B fork F_B (+5); A connects and is served first.
+
+    ``k`` is 4 so that F_A is still within the rollback window when B's candidate arrives.
+    """
+    node = H.Node(registry, k=4)
+    anchor = H.chain(2)
+    f_a = H.chain(3, after=anchor[-1], fork_no=1)
+    f_b = H.chain(5, after=anchor[-1], fork_no=2)
+    tree = H.BlockTree(anchor + f_a, anchor + f_b)
+    node.connect(H.Peer(1, tree, H.banal(f_a[-1])))
+    node.wait_tip(f_a[-1])
+    node.connect(H.Peer(2, tree, H.banal(f_b[-1])))
+    node.wait_tip(f_b[-1])
+    return node, f_a, f_b
+
+
+def test_adversarial_first_peer_on_shorter_fork(registry: Any) -> None:
+    """CDB-12: the head ends on F_B; F_A's blocks stay in the VolatileDB unpunished, and once B's
+    candidate is preferred A's is declined as ``FetchDeclineChainNotPlausible`` (D:148-153) and
+    no F_A block is requested again.
+    """
+    node, f_a, f_b = _adversarial(registry)
+    a, b = node.peers[1], node.peers[2]
+    assert all(node.db.in_volatile_db(x) for x in f_a)
+    assert a.outcomes == {} and b.outcomes == {}
+    events = node.trace.events()
+    f_a_points = {block_point(x) for x in f_a}
+    requests = [
+        (e.peer, [block_point(x) for f in e.event.request.fragments for x in f.to_oldest_first()])
+        for e in node.trace.client_events()
+        if isinstance(e.event, AddedFetchRequest)
+    ]
+    first_b = next(i for i, (p, _) in enumerate(requests) if p == 2)
+    assert not any(set(pts) & f_a_points for _p, pts in requests[first_b:])
+    requested_f_a = [x for _p, pts in requests for x in pts if x in f_a_points]
+    assert sorted(requested_f_a, key=lambda q: q.slot) == sorted(f_a_points, key=lambda q: q.slot)
+    declined_a = [
+        d.event
+        for e in events
+        if isinstance(e, PeersFetch)
+        for d in e.decisions
+        if d.peer == 1 and isinstance(d.event, FetchDeclineChainNotPlausible)
+    ]
+    assert declined_a
+
+
+@pytest.mark.parametrize("scenario", ["withholding", "adversarial"])
+def test_one_peer_at_a_time_no_duplicates(registry: Any, scenario: str) -> None:
+    """The m7.7.10 policy (``defaultBlockFetchConfiguration``, bulk sync with one peer): over the
+    runs of tests 4 and 5, no block is requested from two peers
+    (``tracePropertyNoDuplicateBlocksBetweenPeers``) and the in-flight accounting closes
+    (``tracePropertyInFlight``, ouroboros-network ``tests/lib/Test/Ouroboros/Network/BlockFetch.hs``).
+    """
+    node = _withholding(registry)[0] if scenario == "withholding" else _adversarial(registry)[0]
+    time.sleep(0.1)  # let the last batch's completion be traced
+    events = node.trace.client_events()
+    assert any(isinstance(e.event, AddedFetchRequest) for e in events)
+    H.check_no_duplicate_blocks_between_peers(events)
+    H.check_in_flight(events)
+
+
+# ---------------------------------------------------------------------------
+# 7. CI:194-230
+# ---------------------------------------------------------------------------
+
+
+def _invalid_run(registry: Any, pipelining: Any) -> tuple[Any, Any, Any, list[Any], Any]:
+    node = H.Node(registry, pipelining=pipelining)
+    trunk = H.chain(3)
+    bad = H.chain(1, after=trunk[-1], fork_no=1, invalid_at=0)[0]
+    tree = H.BlockTree(trunk + [bad])
+    a = node.connect(H.Peer(1, tree, H.banal(trunk[-1])))
+    node.wait_tip(trunk[-1])
+    b = node.connect(H.Peer(2, tree, H.banal(bad)))
+    H.wait_until(lambda: ("Block", block_point(bad)) in b.served_log, 10, "B serves the bad block")
+    return node, a, b, trunk, bad
+
+
+def test_invalid_block_punishes_the_fetching_thread_only(registry: Any) -> None:
+    """``BlockItself`` with pipelining off disconnects (CI:223-224): B's fetch-client thread gets
+    ``PeerSentAnInvalidBlockException`` and B's connection ends; A's apps keep running and A's
+    chain stays selected.
+    """
+    node, a, b, trunk, bad = _invalid_run(
+        registry, DiffusionPipeliningSupport.DIFFUSION_PIPELINING_OFF
+    )
+    assert b.ended.wait(10)
+    assert isinstance(b.outcomes["BlockFetchClient"].error, PeerSentAnInvalidBlockException)
+    assert a.outcomes == {} and not a.ended.is_set()
+    assert node.db.tip() == block_point(trunk[-1])
+    assert node.pipelining_stand_in.headers == []
+    H.wait_until(lambda: node.handles() == {1}, 5, "B's handle is gone")
+
+
+def test_invalid_block_with_pipelining_defers_to_the_pipelining_punishment(registry: Any) -> None:
+    """``BlockItself`` with pipelining on (CI:225-226): ``mkForDiffusionPipelining``'s punishment
+    is called once with the block's header; a first invalid block passes the criterion, so it
+    is forgiven and B keeps running.
+    """
+    node, a, b, trunk, bad = _invalid_run(
+        registry, DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON
+    )
+    stand_in = node.pipelining_stand_in
+    H.wait_until(lambda: stand_in.forgiven, 10, "the punishment is consulted")
+    assert stand_in.headers == [bad.header]
+    assert stand_in.forgiven == [bad.header]
+    time.sleep(0.2)
+    assert a.outcomes == {} and b.outcomes == {}
+    assert node.db.tip() == block_point(trunk[-1])
+
+
+# ---------------------------------------------------------------------------
+# 8. N BlockFetch/ClientRegistry.hs:95-127
+# ---------------------------------------------------------------------------
+
+
+def test_keep_alive_gates_the_fetch_client(registry: Any) -> None:
+    """``bracketFetchClient``'s register waits until the peer's keep-alive client is registered
+    (ClientRegistry.hs:104-108): without it the fetch client does not register and the chain-sync
+    client is never started; once it runs, both register and its pings update the peer's GSV.
+    """
+    node = H.Node(registry)
+    trunk = H.chain(3)
+    peer = node.connect(H.Peer(1, H.BlockTree(trunk), H.banal(trunk[-1]), with_keep_alive=False))
+    fcr, kar = node.kernel.get_fetch_client_registry, node.kernel.get_keep_alive_registry
+    time.sleep(0.3)
+    assert atomically(lambda tx: read_fetch_clients_status(tx, fcr)) == {}
+    assert atomically(lambda tx: read_peer_gsvs(tx, kar)) == {}
+    assert node.handles() == set()
+    assert node.db.tip() == H.pt(None)
+
+    peer.start_keep_alive()
+    H.wait_until(
+        lambda: 1 in atomically(lambda tx: read_fetch_clients_status(tx, fcr)), 5, "fetch client"
+    )
+    H.wait_until(
+        lambda: atomically(lambda tx: read_peer_gsvs(tx, kar)).get(1, DEFAULT_GSV) != DEFAULT_GSV,
+        5,
+        "a GSV sample",
+    )
+    node.wait_tip(trunk[-1])
+    assert node.handles() == {1}
+
+
+# ---------------------------------------------------------------------------
+# 9. Teardown on Terminate
+# ---------------------------------------------------------------------------
+
+
+def test_terminate_ends_the_apps_and_leaves_nothing_behind(registry: Any) -> None:
+    """``Terminate`` ends the three apps: chain-sync with ``AskedToTerminate`` at its next
+    message (``nextStep``, C:1258-1261), keep-alive with ``MsgDone`` after its pong, block fetch
+    with ``MsgClientDone``; each leaves its registry, and no thread or pending ``LoopChannel``
+    call is left.
+    """
+    node = H.Node(registry)
+    trunk = H.chain(4)
+    tree = H.BlockTree(trunk)
+    peer = node.connect(H.Peer(1, tree, H.banal(trunk[-2])))
+    node.wait_tip(trunk[-2])
+    atomically(lambda tx: tx.write(peer.control, ControlMessage.TERMINATE))
+    peer.set_state(
+        H.banal(trunk[-1])
+    )  # the chain-sync client reads the control message on its next message
+    assert peer.ended.wait(10)
+    outs = peer.outcomes
+    assert isinstance(outs["ChainSyncClient"].result, AskedToTerminate), outs
+    assert outs["KeepAliveClient"].error is None, outs
+    # The fetch client returns after MsgClientDone, unless the keep-alive client ended first:
+    # its unregister then throws AsyncCancelled to the peer's fetch client (R:43-96), in
+    # Haskell as here.
+    assert isinstance(outs["BlockFetchClient"].error, type(None) | AsyncCancelled), outs
+    fcr, kar = node.kernel.get_fetch_client_registry, node.kernel.get_keep_alive_registry
+    assert atomically(lambda tx: read_fetch_clients_status(tx, fcr)) == {}
+    assert atomically(lambda tx: read_peer_gsvs(tx, kar)) == {}
+    assert node.handles() == set()
+    try:
+        H.wait_until(lambda: peer_threads(1) == [], 5, "the peer's threads end")
+    except AssertionError:
+        raise AssertionError(f"threads left: {peer_threads(1)}") from None
+    assert peer.pending_on_mux_loop == 0
+
+
+# ---------------------------------------------------------------------------
+# Measurement (recorded in docs/development/subsystems/miniprotocols-n2n.md; not a gate)
+# ---------------------------------------------------------------------------
+
+
+def test_measure_threads_and_rss_per_peer(registry: Any) -> None:
+    """Threads and RSS of 1 and of 10 connected peers, each with its three app threads."""
+    node = H.Node(registry)
+    trunk = H.chain(3)
+    tree = H.BlockTree(trunk)
+    base_threads, base_rss = threading.active_count(), H.rss_bytes()
+    node.connect(H.Peer(1, tree, H.banal(trunk[-1])))
+    node.wait_tip(trunk[-1])
+    H.wait_until(lambda: node.handles() == {1}, 5, "peer 1 registered")
+    one_threads, one_rss = threading.active_count(), H.rss_bytes()
+    for pid in range(2, 11):
+        node.connect(H.Peer(pid, tree, H.banal(trunk[-1])))
+    H.wait_until(lambda: node.handles() == set(range(1, 11)), 10, "10 peers registered")
+    ten_threads, ten_rss = threading.active_count(), H.rss_bytes()
+    print(
+        "\nper-peer measurement:"
+        f" threads base={base_threads} one={one_threads} ten={ten_threads}"
+        f" ({(ten_threads - one_threads) / 9:.1f}/peer);"
+        f" rss base={base_rss} one={one_rss} ten={ten_rss}"
+        f" ({(ten_rss - one_rss) / 9 / 1024:.0f} KiB/peer)"
+    )
+    assert ten_threads - one_threads == 9 * (one_threads - base_threads)
