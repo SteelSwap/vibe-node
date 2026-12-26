@@ -756,8 +756,29 @@ def test_run_node_starts_the_tracer_and_the_endpoint_before_the_shell(
     assert b"cardano_node_metrics_Mem_resident_int 12288\n" in seen["raw"]
     deadline = time.monotonic() + 2.0
     while _labels() & {RESOURCE_TRACER_LABEL, PROMETHEUS_SIMPLE_LABEL}:
-        assert time.monotonic() < deadline, "the threads outlived the node"
+        assert time.monotonic() < deadline, _outlived_report()
         time.sleep(0.01)
+
+
+def _outlived_report() -> str:
+    """The surviving threads' stacks, and whether they end within 10 s more."""
+    import traceback
+
+    labels = {RESOURCE_TRACER_LABEL, PROMETHEUS_SIMPLE_LABEL}
+    frames = sys._current_frames()
+    stacks = [
+        f"{t.name}:\n" + "".join(traceback.format_stack(frames[t.ident]))
+        for t in threading.enumerate()
+        if t.name in labels and t.ident in frames
+    ]
+    start = time.monotonic()
+    while _labels() & labels and time.monotonic() - start < 10.0:
+        time.sleep(0.01)
+    left = sorted(_labels() & labels)
+    return (
+        f"the threads outlived the node; after {time.monotonic() - start:.2f} s more: {left}\n"
+        + "\n".join(stacks)
+    )
 
 
 def test_run_node_without_a_backend_starts_no_endpoint(
