@@ -301,8 +301,11 @@ class ChainFollower:
         iterator: _ImmutableIterator | None = None,
     ) -> None:
         """``updateState`` (Follower.hs:527-538): the new state, the old
-        iterator dropped (it holds no file handle here: its entries are read a
-        chunk at a time and the chunk files opened per block).
+        iterator dropped. The dropped ImmutableDB iterator can still hold its
+        open chunk file: it is released when the iterator reaches its end bound
+        or is collected (``weakref.finalize``), where Haskell's ``updateState``
+        closes it explicitly (and the follower closes it on exhaustion,
+        Follower.hs:372-375). Held off until M7.7.12c deletes this follower.
 
         M7.7.7e interim, deleted with the legacy server (M7.7.12).
         """
