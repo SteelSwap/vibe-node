@@ -42,22 +42,18 @@ from pycardano.witness import TransactionWitnessSet, VerificationKeyWitness
 from vibe.cardano.ledger.allegra_mary import (
     Timelock,
     TimelockType,
-    ValidityInterval,
     evaluate_timelock,
 )
 from vibe.cardano.ledger.alonzo import (
     _missing_required_datums,
     _validate_metadata_hash,
     alonzo_min_utxo_value,
-    constructed_script_integrity_hash,
-    validate_alonzo_tx,
     validate_alonzo_utxo,
     validate_alonzo_witnesses,
 )
 from vibe.cardano.ledger.alonzo_types import (
     AlonzoProtocolParams,
     ExUnits,
-    Language,
     Prices,
     Redeemer,
     RedeemerTag,
@@ -777,79 +773,6 @@ class TestMultipleScriptLanguages:
 
         # Invalid at slot 200
         assert evaluate_timelock(time_script, frozenset(), current_slot=200) is False
-
-    def test_combined_native_and_plutus_validation(self):
-        """Full tx validation should work with both native and Plutus scripts.
-
-        We construct a transaction with Plutus script features (redeemers,
-        script integrity hash) and verify that the Alonzo validation pipeline
-        handles it correctly, including checks that would also apply to
-        native scripts (validity interval, which is needed for timelocks).
-        """
-        utxo, txin, sk, vk = _make_simple_utxo(value=10_000_000)
-        addr = _make_address(vk)
-
-        # Create collateral
-        coll_txin = TransactionInput(_make_tx_id(100), 0)
-        utxo[coll_txin] = TransactionOutput(addr, 5_000_000)
-
-        # Redeemers for the Plutus script
-        redeemers = [
-            Redeemer(
-                tag=RedeemerTag.SPEND,
-                index=0,
-                data=cbor2.dumps(42),
-                ex_units=ExUnits(mem=100, steps=200),
-            )
-        ]
-        datums = [cbor2.dumps(99)]
-        datum_hash = hashlib.blake2b(datums[0], digest_size=32).digest()
-        cost_models: dict[Language, list[int]] = {Language.PlutusV1: [1]}
-        languages = {Language.PlutusV1}
-
-        # Compute correct script integrity hash
-        integrity_hash = constructed_script_integrity_hash(
-            redeemers, datums, cost_models, languages
-        )
-
-        tx_body = TransactionBody(
-            inputs=[txin],
-            outputs=[
-                TransactionOutput(
-                    addr,
-                    8_000_000,
-                    datum_hash=DatumHash(datum_hash),
-                )
-            ],
-            fee=2_000_000,
-            collateral=[coll_txin],
-            validity_start=10,
-            ttl=1000,
-            script_data_hash=integrity_hash,
-        )
-        wit = _sign_tx_body(tx_body, sk)
-        witness_set = TransactionWitnessSet(vkey_witnesses=[wit])
-
-        # Validity interval covers current slot
-        interval = ValidityInterval(invalid_before=10, invalid_hereafter=1000)
-
-        errors = validate_alonzo_tx(
-            tx_body=tx_body,
-            witness_set=witness_set,
-            utxo_set=utxo,
-            params=TEST_PARAMS,
-            current_slot=50,
-            tx_size=200,
-            redeemers=redeemers,
-            datums=datums,
-            validity_interval=interval,
-            collateral_inputs=[coll_txin],
-            script_integrity_hash=integrity_hash,
-            cost_models=cost_models,
-            languages_used=languages,
-            has_plutus_scripts=True,
-        )
-        assert errors == []
 
     def test_m_of_n_timelock_with_plutus_context(self):
         """A complex MOfN native script should evaluate correctly in a

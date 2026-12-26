@@ -7,7 +7,6 @@ Tests cover the Alonzo UTXO and UTXOW transition rules:
     - ExUnitsTooBigUTxO: total ExUnits within per-tx limit
     - ScriptIntegrityHashMismatch: hash verification
     - Inherited Shelley/Mary rules (fee, TTL, value preservation, etc.)
-    - Combined validation (validate_alonzo_tx)
     - Hypothesis property tests
 
 Spec references:
@@ -43,7 +42,6 @@ from pycardano.witness import TransactionWitnessSet, VerificationKeyWitness
 
 from vibe.cardano.ledger.allegra_mary import ValidityInterval
 from vibe.cardano.ledger.alonzo import (
-    AlonzoValidationError,
     _collateral_contains_non_ada,
     _ex_units_too_big,
     _insufficient_collateral,
@@ -51,7 +49,6 @@ from vibe.cardano.ledger.alonzo import (
     alonzo_min_utxo_value,
     calculate_script_fee,
     constructed_script_integrity_hash,
-    validate_alonzo_tx,
     validate_alonzo_utxo,
     validate_alonzo_witnesses,
 )
@@ -971,83 +968,6 @@ class TestAlonzoWitnessValidation:
         )
         # Should not have ScriptIntegrityHashMismatch
         assert not any("ScriptIntegrityHashMismatch" in e for e in errors)
-
-
-# ---------------------------------------------------------------------------
-# Combined validation tests
-# ---------------------------------------------------------------------------
-
-
-class TestAlonzoTxValidation:
-    """Tests for the combined validate_alonzo_tx function."""
-
-    def test_valid_simple_tx(self):
-        """Valid simple tx should pass all UTXO + UTXOW checks."""
-        utxo, txin, sk, vk = make_simple_utxo(value=10_000_000)
-        dest_addr = make_address(vk)
-
-        tx_body = TransactionBody(
-            inputs=[txin],
-            outputs=[TransactionOutput(dest_addr, 8_000_000)],
-            fee=2_000_000,
-        )
-        wit = sign_tx_body(tx_body, sk)
-        witness_set = TransactionWitnessSet(vkey_witnesses=[wit])
-
-        errors = validate_alonzo_tx(
-            tx_body=tx_body,
-            witness_set=witness_set,
-            utxo_set=utxo,
-            params=TEST_PARAMS,
-            current_slot=50,
-            tx_size=200,
-        )
-        assert errors == []
-
-    def test_multiple_errors_accumulated(self):
-        """Multiple validation failures should all be reported."""
-        utxo, txin, sk, vk = make_simple_utxo(value=10_000_000)
-        dest_addr = make_address(vk)
-        bad_txin = TransactionInput(make_tx_id(999), 0)
-
-        tx_body = TransactionBody(
-            inputs=[bad_txin],  # Missing input
-            outputs=[TransactionOutput(dest_addr, 8_000_000)],
-            fee=1,  # Too small fee
-        )
-        # Empty witnesses
-        witness_set = TransactionWitnessSet()
-
-        errors = validate_alonzo_tx(
-            tx_body=tx_body,
-            witness_set=witness_set,
-            utxo_set=utxo,
-            params=TEST_PARAMS,
-            current_slot=50,
-            tx_size=200,
-        )
-        # Should have at least: InputsNotInUTxO, FeeTooSmallUTxO
-        assert len(errors) >= 2
-
-
-# ---------------------------------------------------------------------------
-# AlonzoValidationError tests
-# ---------------------------------------------------------------------------
-
-
-class TestAlonzoValidationError:
-    """Tests for the AlonzoValidationError exception."""
-
-    def test_error_message(self):
-        """Error should format all errors into message."""
-        err = AlonzoValidationError(["error1", "error2"])
-        assert "error1" in str(err)
-        assert "error2" in str(err)
-
-    def test_errors_attribute(self):
-        """Errors list should be accessible."""
-        err = AlonzoValidationError(["a", "b"])
-        assert err.errors == ["a", "b"]
 
 
 # ---------------------------------------------------------------------------

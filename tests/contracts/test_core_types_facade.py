@@ -252,7 +252,6 @@ PYCARDANO_LEGACY: dict[str, str] = {
     "tests/unit/test_alonzo.py": "m7.4.21",
     "tests/unit/test_alonzo_audit.py": "m7.4.21",
     "tests/unit/test_alonzo_utxow_failures.py": "m7.4.21",
-    "tests/unit/test_alonzo_valid_bbody.py": "m7.4.21",
     "tests/unit/test_babbage.py": "m7.4.21",
     "tests/unit/test_babbage_audit.py": "m7.4.21",
     "tests/unit/test_byron_rules.py": "m7.4.27",
@@ -268,7 +267,7 @@ PYCARDANO_LEGACY: dict[str, str] = {
     # txout candidate still builds pycardano's TransactionOutput and Value until
     # value-txout puts them behind the facade.
 }
-PYCARDANO_LEGACY_CEILING = 37
+PYCARDANO_LEGACY_CEILING = 36
 
 
 def _facade_sources() -> dict[str, tuple[str, str]]:
