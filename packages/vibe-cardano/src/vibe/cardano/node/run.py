@@ -965,10 +965,19 @@ def seed_legacy_stake_copy_from_genesis(node_kernel: Any, ext: Any) -> bool:
     other writers do, and no pointer stake (``instantStakeCredentialsL`` only; the
     copy's live path counts none either, Conway's rule). The copy has no reward accounting, so from the third
     epoch after genesis its stake lacks the rewards the ledger credits at each
-    boundary (held off with the copy itself; ``docs/specs/gaps/consensus.md``).
+    boundary (held off with the copy itself; ``docs/specs/gaps/consensus.md``), and
+    the forge fails closed there (below).
 
     A no-op (``False``) when the copy is already seeded (a Mithril bootstrap or a
     replay wrote it) or the state is in Byron (no Shelley stake).
+
+    M7.3.16c (Elder's decision of 2026-12-26): a seed from a genesis state (the
+    ledger tip is ``Origin`` and ``nesBprev`` is empty, as ``pInfoInitLedger``'s)
+    is recorded with ``NodeKernel.record_genesis_stake_copy``, so the forge leads
+    on the copy's pool distribution only before the first epoch whose mark can
+    hold a NEWEPOCH credit (epoch 3 of a Conway genesis start) and fails closed
+    from there (``NodeKernel.leader_stake_unproven``). The gate and this seed are
+    deleted together at C2.
 
     Haskell: Cardano.Ledger.Shelley.Rules.Snap.snapTransition
     (vendor/cardano-ledger eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Snap.hs:77-102);
@@ -1038,6 +1047,13 @@ def seed_legacy_stake_copy_from_genesis(node_kernel: Any, ext: Any) -> bool:
     ds.future_pools.update(future_pools)
     ds.retiring.update(retiring)
     node_kernel._cred_stakes = cred_stakes
+    # M7.3.16c: the forge's fail-closed gate trusts the copy only when it starts
+    # from a genesis state (no block applied, nesBprev empty: no NEWEPOCH credit
+    # yet). A seed from any later state proves nothing and fails closed.
+    shelley_state = hfs.current.current_state
+    nes = shelley_state.shelley_ledger_state
+    if shelley_state.shelley_ledger_tip is None and not nes.nes_bprev.un_blocks_made:
+        node_kernel.record_genesis_stake_copy(nes.nes_el, hfs.era)
     logger.info(
         "Legacy stake copy seeded from the genesis ledger state (interim, M7.3.16b): "
         "%d cred_stakes, %d accounts, %d delegations, %d pools",

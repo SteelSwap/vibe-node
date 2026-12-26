@@ -529,7 +529,8 @@ def test_the_seed_counts_account_balances_as_snap_does() -> None:
     reason=(
         "held off (milestones S1/S3/S5, M7.3.16b row): the legacy stake copy has no reward "
         "accounting, so from epoch 3 of a genesis start its stake lacks the rewards NEWEPOCH "
-        "credits before SNAP; owners M7.4.23a, M7.4.15b, M7.4.25 / M7.6.9 (VNODE-566)"
+        "credits before SNAP; the forge fails closed there (M7.3.16c), the view is still "
+        "wrong; owners M7.6.9 / C2 with M7.4.23a, M7.4.15b (VNODE-566)"
     ),
 )
 def test_sigma_at_epochs_3_and_4_of_a_genesis_start_is_haskells(eb_pinfo: ProtocolInfo) -> None:
@@ -538,6 +539,135 @@ def test_sigma_at_epochs_3_and_4_of_a_genesis_start_is_haskells(eb_pinfo: Protoc
     for epoch in (3, 4):
         for pool, ips in hpds[epoch].un_pool_distr.items():
             assert leader_sigma(views[epoch], pool) == ips.individual_pool_stake
+
+
+# ---------------------------------------------------------------------------
+# (6) M7.3.16c: the forge fails closed where the copy cannot be Haskell's
+# ---------------------------------------------------------------------------
+#
+# Elder's decision of 2026-12-26: the forge leads only on a pool distribution that
+# is provably Haskell's ``nesPd`` (``NodeKernel.leader_stake_unproven``). The
+# epochs of the held state and the next come from the held ``ExtLedgerState``;
+# later epochs come from the legacy copy, provably Haskell's only when this run
+# seeded it from a genesis state and before epoch 3 of a Conway genesis start
+# (the first ``nesPd`` whose mark can hold a NEWEPOCH credit; derivation at
+# ``vibe.cardano.node.kernel._FIRST_CREDITED_EPOCH_AFTER_GENESIS``).
+
+
+def _first_slot(epoch: int) -> int:
+    return epoch * EPOCH_LENGTH
+
+
+def test_the_forge_leads_in_epochs_0_to_2_and_fails_closed_from_epoch_3(
+    eb_pinfo: ProtocolInfo,
+) -> None:
+    """On the genesis-started ``epoch-boundary/chain`` kernel the gate passes exactly
+    where the view is Haskell's (epochs 0, 1, 2: the vectors above) and refuses from
+    epoch 3, where it is not (the strict xfail above).
+
+    Mutation checks: the boundary at epoch 4 leads in epoch 3, whose sigma is not
+    Haskell's; at epoch 2 it refuses epoch 2, whose ``PoolDistr`` is Haskell's
+    exactly; the gate removed leads everywhere.
+    """
+    hpds = _eb_haskell_pool_distrs()
+    kernel = _genesis_started_kernel(eb_pinfo)
+    assert kernel._stake_copy_exact_before == 3
+    for slot in (0, 1, EPOCH_LENGTH - 1, _first_slot(1), _first_slot(2) - 1):
+        assert kernel.leader_stake_unproven(slot) is None
+    asyncio.run(kernel.rotate_snapshots(1))
+    for slot in (_first_slot(2), _first_slot(2) + 100, _first_slot(3) - 1):
+        assert kernel.leader_stake_unproven(slot) is None
+        assert kernel.ledger_view(slot).plv_pool_distr == hpds[2]  # what it leads on
+    asyncio.run(kernel.rotate_snapshots(2))
+    asyncio.run(kernel.rotate_snapshots(3))
+    for epoch in (3, 4):
+        for slot in (_first_slot(epoch), _first_slot(epoch) + 100, _first_slot(epoch + 1) - 1):
+            unproven = kernel.leader_stake_unproven(slot)
+            assert unproven is not None
+            assert (unproven.slot, unproven.epoch) == (slot, epoch)
+            assert "from epoch 3" in unproven.reason
+            # the view itself is unchanged: it still differs from Haskell's
+            assert kernel.ledger_view(slot).plv_pool_distr != hpds[epoch]
+
+
+def test_the_devnet_genesis_start_leads_with_haskells_sigma_until_epoch_3(
+    pinfo: ProtocolInfo, haskell: Any
+) -> None:
+    """The Conway devnet's genesis-started kernel: leading slots of epochs 0 to 2 keep
+    the leader decisions of the vectors above (sigma 1/3, Haskell's at slot 1349);
+    epoch 3 fails closed.
+    """
+    hpd = _current(haskell).shelley_ledger_state.nes_pd
+    kernel = _genesis_started_kernel(pinfo)
+    # The boundary hook runs at the start of each epoch, as apply_adopted_block runs it.
+    for epoch, slots in ((0, (1, EPOCH_LENGTH - 1)), (1, (EPOCH_LENGTH,)), (2, (1349, 1499))):
+        if epoch:
+            asyncio.run(kernel.rotate_snapshots(epoch))
+        for slot in slots:
+            assert kernel.leader_stake_unproven(slot) is None
+            view = kernel.ledger_view(slot)
+            for pool, ips in hpd.un_pool_distr.items():
+                assert leader_sigma(view, pool) == ips.individual_pool_stake == Fraction(1, 3)
+    assert kernel.leader_stake_unproven(_first_slot(3)) is not None
+
+
+def test_a_copy_not_seeded_from_genesis_on_this_run_fails_closed(pinfo: ProtocolInfo) -> None:
+    """A copy a Mithril bootstrap or a replay writes (here: the very copy the genesis
+    seed computes, written as those paths write it) is not trusted, even where its
+    ``PoolDistr`` happens to be Haskell's: epoch 2 fails closed, while epochs 0 and 1,
+    read from the held state, lead. The seed refuses an already written copy, so no
+    provenance is recorded. Mutation check: ignoring the provenance leads in epoch 2.
+    """
+    seeded = _genesis_started_kernel(pinfo)
+    kernel = NodeKernel(chain_db=None)
+    kernel.set_ext_ledger_state(pinfo.pinfo_config.ledger, pinfo.pinfo_init_ledger)
+    kernel._cred_stakes = dict(seeded._cred_stakes)
+    kernel._delegation_state = seeded._delegation_state
+    assert not seed_legacy_stake_copy_from_genesis(kernel, pinfo.pinfo_init_ledger)
+    assert kernel._stake_copy_exact_before is None
+    asyncio.run(kernel.rotate_snapshots(1))
+    assert kernel.leader_stake_unproven(1) is None
+    assert kernel.leader_stake_unproven(_first_slot(2) - 1) is None
+    unproven = kernel.leader_stake_unproven(_first_slot(2))
+    assert unproven is not None and unproven.epoch == 2
+    assert "did not seed from a genesis ledger state" in unproven.reason
+    assert kernel.leader_stake_unproven(1349) is not None
+
+
+def test_a_seed_from_a_later_state_records_no_provenance(eb_pinfo: ProtocolInfo) -> None:
+    """Seeding from Haskell's slot-1348 state (accounts already credited) proves nothing:
+    the held state's epochs 2 and 3 lead, epoch 4 (the copy's) fails closed.
+    """
+    ext = decode_ext_ledger_state((EB / "chain/snapshot/1348_db-analyser/state").read_bytes())
+    kernel = NodeKernel(chain_db=None)
+    kernel.set_ext_ledger_state(eb_pinfo.pinfo_config.ledger, ext)
+    assert seed_legacy_stake_copy_from_genesis(kernel, ext)
+    assert kernel._stake_copy_exact_before is None
+    asyncio.run(kernel.rotate_snapshots(3))
+    assert kernel.leader_stake_unproven(1348) is None
+    assert kernel.leader_stake_unproven(_first_slot(3) + 1) is None
+    assert kernel.leader_stake_unproven(_first_slot(4)) is not None
+
+
+def test_run_records_provenance_on_an_empty_database_only(
+    pinfo: ProtocolInfo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``run.py``'s boot: an empty database leads to epoch 3; a restart on an existing
+    tip holds nothing and fails closed in every slot ("no ledger state is held").
+    """
+    from vibe.cardano.storage.chaindb import ChainDB
+
+    kernel = _boot(pinfo, tmp_path / "empty")
+    assert kernel._stake_copy_exact_before == 3
+
+    async def a_tip(self: Any) -> tuple[int, bytes]:
+        return (1349, b"\x11" * 32)
+
+    monkeypatch.setattr(ChainDB, "get_tip", a_tip)
+    kernel = _boot(pinfo, tmp_path / "existing")
+    assert kernel._stake_copy_exact_before is None
+    unproven = kernel.leader_stake_unproven(1350)
+    assert unproven is not None and unproven.reason == "no ledger state is held"
 
 
 # ---------------------------------------------------------------------------

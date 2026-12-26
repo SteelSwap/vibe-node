@@ -517,6 +517,7 @@ def _run_forge_loop_until_store(error: BaseException) -> tuple[BaseException | N
     kernel = SimpleNamespace(
         epoch_nonce=SimpleNamespace(value=b"\x00" * 32),
         ledger_view=lambda _slot: view,
+        leader_stake_unproven=lambda _slot: None,
     )
     stores = [0]
 

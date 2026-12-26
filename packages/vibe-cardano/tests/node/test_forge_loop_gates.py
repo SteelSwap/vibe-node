@@ -157,6 +157,7 @@ def _forged_with_lag(
     kernel = SimpleNamespace(
         epoch_nonce=SimpleNamespace(value=b"\x00" * 32),
         ledger_view=lambda _slot: view,
+        leader_stake_unproven=lambda _slot: None,
     )
     forged: list[int] = []
 
