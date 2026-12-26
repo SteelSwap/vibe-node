@@ -27,7 +27,7 @@ from hypothesis import strategies as st
 
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW, DecoderErrorDeserialiseFailure, Version
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.eras.allegra.scripts import (
     Timelock,
     TimelockAllOf,
