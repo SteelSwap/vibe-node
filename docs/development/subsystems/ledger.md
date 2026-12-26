@@ -4008,7 +4008,7 @@ imported any of these, which grep confirmed before each deletion. Deleted:
   re-checked against the pinned image by `python -m vibe.tools.oracle.deleg_pool_vectors
   --check` (`tests/conformance/test_deleg_pool_oracle.py`, marked `oracle`).
 * Haskell's Imp specs, transcribed, each case citing its `DelegSpec.hs`/`PoolSpec.hs` line:
-  - Conway `DelegSpec`: 16 of 20 cases, 4 of them in part, each at PV 9, 10 and 11;
+  - Conway `DelegSpec`: 17 of 20 cases, 4 of them in part, each at PV 9, 10 and 11 (one, DelegSpec.hs:230-252, at PV 10 and 11 through GOV and EPOCH, wave V);
   - Shelley `DelegSpec`: 11 of 11, each at PV 9/10/11 with and without the deposit field;
   - Shelley `PoolSpec`: 23 of 25, plus its events test;
   - Babbage `PoolSpec`: 0 of 1.
@@ -4027,7 +4027,7 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 | The live certificate path and the rest of `shelley_delegation.py` | M7.4.26 |
 | `ShelleyProtocolParams` and the legacy validators | M7.4.21 |
 | Conway `DelegSpec` "Twice the same certificate" (`OSet` in the body). Through the oracle's `applyTx`, a body whose certificate set holds two byte-identical certificates fails at the decode stage at PV 9, 10 and 11; two different certificates with the same effect reach DELEG/POOL and agree with vibe. | M7.1.9 |
-| Conway `DelegSpec` "unregistered and reregistered DRep" (treasury withdrawals ratified; GOVCERT is M7.4.11's, done) | M7.4.17 |
+| *Done in wave V:* Conway `DelegSpec` "unregistered and reregistered DRep" (DelegSpec.hs:230-252, through GOV, GOVCERT and EPOCH at PV 10 and 11, `test_deleg_spec_imp.py`; a GOVCERT mutant that keeps the delegations fails it) | done |
 | Conway `DelegSpec` "Delegate vote and unregister after hardfork" | M7.4.17, M7.4.23, M7.4.15 |
 | Conway `DelegSpec` "Transition creates the delegations" | M7.4.18 |
 | Shelley `PoolSpec` "owner w/o a vkey witness" (UTXOW) | M7.4.8 |
@@ -4097,11 +4097,43 @@ certificate lists, with and without failures before CERTS, and runs 600 certific
   (`tests/conformance/test_govcert_oracle.py`, marked `oracle`). Removing any one of the
   dormant bump, the voting renewal, the drain, the delegation clean-up or the versioned
   expiry makes 8 to 17 cases fail.
-* Haskell's Imp specs, transcribed: Conway `GovCertSpec` (12 of 14 cases, 1 in part) and
-  `CertsSpec` (3 of 3, 1 in part), each at PV 9, 10 and 11
-  (`tests/ledger/eras/conway/test_govcert_spec_imp.py`). The Imp harness (`_certs.py`) now
-  registers and unregisters DReps with real certificates, and the DELEG and POOL
-  transcriptions run through the real CERTS and CERT.
+* Oracle, the registration orderings (wave V): nine more transactions at PV 9, 10 and
+  11, frozen with the same pinned e5 image as a separate set
+  (`tests/conformance/vectors/ledger/govcert-order`, `python -m
+  vibe.tools.oracle.govcert_vectors --set order --run`; frozen sets are never
+  rewritten). Each puts an account's `UnRegDepositTxCert` and `RegDepositTxCert` in one
+  transaction, in both orders: a registered account unregistered and registered again
+  (twice, one of them delegated to the expired DRep), then also delegated; a new account
+  registered and unregistered; an unregistered account unregistered first; a registered
+  one registered first; an account with a balance; a wrong deposit or refund after the
+  first certificate. Four are accepted and five rejected at each version, and all 27
+  agree with vibe on the verdict, the failure bytes and the post-state bytes
+  (`tests/conformance/test_govcert_order_matches_haskell.py`). Haskell's failed
+  unregistration of an account with a balance still removes it, so the registration
+  after it succeeds and only `StakeKeyHasNonZeroAccountBalanceDELEG` is reported; a
+  mutant that keeps the account fails 3 cases, and one whose unregistration leaves the
+  DRep's delegators fails 6. With the DRep orderings of the first set (`r14`, `r18`) this
+  is the card's `[UnReg, Reg]` and `[Reg, UnReg]` differential.
+* Preview: the 1,211 Conway blocks of the A to B window (epochs 1038 and 1039) hold 75
+  certificates of six tags (3 pool registration, 7 and 9 account registration and vote
+  delegation, 16 to 18 DRep registration, unregistration and update); M7.4.25's replay
+  through the ledger glue ends on db-analyser's snapshot B byte for byte, with the
+  `ExtLedgerState` digests every 25 blocks equal
+  (`tests/conformance/differential/block/test_preview_replay.py`, gated on the private
+  preview data). The other 13 tags are covered by the two oracle sets above and M7.4.10's
+  deleg-pool vectors.
+* Haskell's Imp specs, transcribed: Conway `GovCertSpec` (14 of 14) and `CertsSpec` (3 of
+  3, 1 in part), each at PV 9, 10 and 11 (`tests/ledger/eras/conway/test_govcert_spec_imp.py`).
+  The Imp harness (`_certs.py`) now registers and unregisters DReps with real
+  certificates, and the DELEG and POOL transcriptions run through the real CERTS and CERT.
+  The vote halves of "Potential future committee members" (GovCertSpec.hs:208-263) run
+  through GOV, GOVCERT and EPOCH (`test_govcert_spec_votes_imp.py`, harness
+  `_imp_epoch.py`, wave V): at PV 10 a proposed member's vote counts once the committee
+  update is enacted and the withdrawal is paid, and is never counted when the update is
+  rejected; at PV 11 it fails with `UnelectedCommitteeVoters`, and after one to five
+  boundaries also with `VotersDoNotExist`, because EPOCH's `updateCommitteeState` drops a
+  non-member's hot key. Mutants killed: EPOCH keeping non-members' hot keys (5 cases) and
+  GOV's PV 11 check run at PV 10 (2).
 * Unit: the CBOR of the six GOVCERT failures, of CERT and CERTS, the expiry arithmetic,
   the fold, the expiry updates, and the withdrawal functions
   (`tests/ledger/eras/conway/test_govcert_rules.py`).
@@ -4119,8 +4151,8 @@ records a resignation in the committee state and keeps the committee.
 | What | Owner |
 |---|---|
 | LEDGER itself: the withdrawal checks, the expiry updates, the drain, the `isValid` gate, the treasury and reference-script checks, CERTS then GOV then UTXOW (`Ledger.hs:365-451`; the stand-in has this composition) | M7.4.21 |
-| `GovCertSpec` "the vote is counted / discarded" at PV 10 (RATIFY and ENACT) | M7.4.17 |
-| `GovCertSpec` "cannot vote until elected" (the vote failures are GOV's) and `CertsSpec` "wrong network" (`WrongNetworkWithdrawal` is UTXO's) | M7.4.12, M7.4.6 |
+| *Done in wave V:* `GovCertSpec` "the vote is counted / discarded" at PV 10 and the vote half of "cannot vote until elected" (`test_govcert_spec_votes_imp.py`) | done |
+| *Done in M7.4.6:* `CertsSpec` "wrong network" (`WrongNetworkWithdrawal` is UTXO's) | done |
 | The live certificate path | M7.4.26 |
 
 ### Fees and minimum UTxO (m7.4.5)
