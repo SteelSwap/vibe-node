@@ -32,7 +32,7 @@ These are the capabilities the code has today. The [Haskell-fidelity review](doc
 - **Sync** from genesis or from a Mithril snapshot opened in place (`--database-path` is the Mithril download), following the chain tip via pipelined chain-sync + block-fetch
 - **Forge blocks** via VRF leader election with KES-signed headers and operational certificates
 - **Validate** all-era blocks (Byron through Conway) with full ledger rules, Plutus evaluation, and UTxO tracking
-- **Store** blocks in the Haskell node's on-disk format: the ImmutableDB (chunk, primary and secondary files) and VolatileDB (`blocks-N.dat`) are ports of Haskell's, so a Haskell or Mithril database opens in place, with Haskell's crash recovery (`clean` marker, `ValidateAllChunks` after an unclean stop). The LedgerDB is still the legacy Arrow+Dict store and the ChainDB the legacy coordinator.
+- **Store** blocks in the Haskell node's on-disk format: the ImmutableDB (chunk, primary and secondary files) and VolatileDB (`blocks-N.dat`) are ports of Haskell's, so a Haskell or Mithril database opens in place, with Haskell's crash recovery (`clean` marker; after an unclean stop `ValidateAllChunks` and `ValidateAll`, checking each block without a matching checksum with its KES signature and body hash; Byron blocks still lack that check). The LedgerDB is still the legacy Arrow+Dict store and the ChainDB the legacy coordinator.
 - **Communicate** via all N2N miniprotocols (handshake, chain-sync, block-fetch, tx-submission, keep-alive) — both client and server
 - **Serve** local clients via all N2C miniprotocols (local chain-sync, local tx-submission, local state-query, local tx-monitor)
 - **Manage** a mempool with transaction validation, capacity enforcement, and block selection

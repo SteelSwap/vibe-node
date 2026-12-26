@@ -65,9 +65,13 @@ from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 from vibe.cardano.storage.chain_db.api import ChainDbMissingBlock
 from vibe.cardano.storage.chain_follower import ChainFollower
 from vibe.cardano.storage.chaindb import ChainDB, FragmentEntry
-from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.testing.chain_blocks import SynthBlock, open_volatile_db, synth_block
+from vibe.cardano.testing.chain_blocks import (
+    SynthBlock,
+    open_immutable_db,
+    open_volatile_db,
+    synth_block,
+)
 from vibe.core.protocols.agency import PeerRole
 
 T = ChainSyncStateToken
@@ -82,7 +86,7 @@ CONWAY_INDEX = 6
 
 
 def _new_db(tmp: Path, *, k: int = 10) -> ChainDB:
-    db = ChainDB(ImmutableDB(base_dir=tmp / "imm"), open_volatile_db(), LedgerDB(), k=k)
+    db = ChainDB(open_immutable_db(tmp / "imm"), open_volatile_db(), LedgerDB(), k=k)
     db.start_chain_sel_runner()
     return db
 
@@ -715,7 +719,7 @@ def test_volatile_header_lookup_matches_the_n2n_golden(tmp_path: Path, path: Pat
     blk = decode_cardano_disk_block(path.read_bytes())
     vol = open_volatile_db()
     vol.put_block(blk)
-    db = ChainDB(ImmutableDB(base_dir=tmp_path / "imm"), vol, LedgerDB(), k=10)
+    db = ChainDB(open_immutable_db(tmp_path / "imm"), vol, LedgerDB(), k=10)
     wrapped = db._stored_wrapped_header(blk.header.hash, blk.header.slot)
     assert wrapped is not None
     assert legacy_cbor.dumps(wrapped) == _n2n_header(path)
@@ -728,10 +732,9 @@ async def test_immutable_header_lookup_matches_the_n2n_golden(tmp_path: Path, pa
     VolatileDB whose slot is at or below the ImmutableDB tip is read from the
     ImmutableDB, with the same bytes as the N2N header golden.
     """
-    raw = path.read_bytes()
-    blk = decode_cardano_disk_block(raw)
-    imm = ImmutableDB(base_dir=tmp_path / "imm")
-    await imm.append_block(blk.header.slot, blk.header.hash, raw)
+    blk = decode_cardano_disk_block(path.read_bytes())
+    imm = open_immutable_db(tmp_path / "imm", first_chunk=blk.header.slot // 100)
+    imm.append_block(blk)
     db = ChainDB(imm, open_volatile_db(), LedgerDB(), k=10)
     wrapped = db._stored_wrapped_header(blk.header.hash, blk.header.slot)
     assert wrapped is not None
@@ -744,12 +747,12 @@ async def test_header_lookup_misses(tmp_path: Path) -> None:
     at or below it but not there (``eitherToMaybe`` of the ImmutableDB's
     ``Left``).
     """
-    imm = ImmutableDB(base_dir=tmp_path / "imm")
+    imm = open_immutable_db(tmp_path / "imm")
     db = ChainDB(imm, open_volatile_db(), LedgerDB(), k=10)
     stored = synth_block(5, 1, None, salt="stored")
     other = synth_block(3, 1, None, salt="other")
     assert db._stored_wrapped_header(stored.hash, stored.slot) is None
-    await imm.append_block(stored.slot, stored.hash, stored.raw)
+    imm.append_block(decode_cardano_disk_block(stored.raw))
     assert db._stored_wrapped_header(stored.hash, stored.slot) == [
         CONWAY_INDEX,
         legacy_cbor.CBORTag(24, stored.raw_header),
@@ -769,19 +772,18 @@ async def test_immutable_byron_header_keeps_its_bytes(tmp_path: Path, name: str)
     the legacy server that the new server (``chainsync_server.py``) does not
     have.
     """
-    from vibe.cardano.sync.mithril import _extract_slot_and_hash
-
     path = DISK / name
     if not path.is_file():
         if os.environ.get("CI"):
             pytest.fail(f"missing Haskell golden {path}: check out submodules")
         pytest.skip("goldens not checked out")
-    raw = path.read_bytes()
-    slot, block_hash = _extract_slot_and_hash(raw)
-    imm = ImmutableDB(base_dir=tmp_path / "imm")
-    await imm.append_block(slot, block_hash, raw)
+    # The goldens are written with ``mkByronCodecConfig CC.dummyConfig``
+    # (Test/Consensus/Byron/Examples.hs:110-111): 100 slots per epoch.
+    blk = decode_cardano_disk_block(path.read_bytes(), byron_epoch_slots=100)
+    imm = open_immutable_db(tmp_path / "imm", first_chunk=blk.header.slot // 100)
+    imm.append_block(blk)
     db = ChainDB(imm, open_volatile_db(), LedgerDB(), k=10)
-    wrapped = db._stored_wrapped_header(block_hash, slot)
+    wrapped = db._stored_wrapped_header(blk.header.hash, blk.header.slot)
     assert wrapped is not None
     index, payload = legacy_cbor.loads((N2N / name.replace("Block", "Header")).read_bytes())
     assert wrapped[0] == index == 0

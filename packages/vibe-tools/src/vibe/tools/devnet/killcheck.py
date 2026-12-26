@@ -204,10 +204,16 @@ async def _check_copy(db: Path, params: StorageParams, events: list) -> tuple[Ad
 
     vol_events: list = []
     # Opened in place as the node's restart after a kill opens it: chunks of
-    # 10·k slots, the Cardano codec and params.imm_validation_policy
-    # (ValidateAllChunks unless a test says otherwise), on the writable copy.
+    # 10·k slots, the Cardano codec, nodeCheckIntegrity and
+    # params.imm_validation_policy (ValidateAllChunks unless a test says
+    # otherwise), on the writable copy.
+    from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info
+
     immutable_db = _open_immutable_db(
-        db / "immutable", params.security_param, params.imm_validation_policy
+        db / "immutable",
+        cardano_chunk_info(params.security_param),
+        params.imm_validation_policy,
+        params.slots_per_kes_period,
     )
     volatile_db = _open_volatile(db / "volatile", params.slots_per_kes_period, vol_events)
     chain_db = ChainDB(

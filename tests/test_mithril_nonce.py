@@ -46,11 +46,15 @@ pytestmark = pytest.mark.skipif(
 
 def _bootstrap(stop_at_epoch: int):
     from vibe.cardano.node.run import _open_immutable_db
+    from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info
     from vibe.cardano.storage.immutable_db.types import ValidationPolicy
     from vibe.cardano.sync.mithril import bootstrap_praos_nonce
 
     db = _open_immutable_db(
-        MITHRIL_DB / "immutable", SECURITY_PARAM, ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK
+        MITHRIL_DB / "immutable",
+        cardano_chunk_info(SECURITY_PARAM),
+        ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK,
+        129_600,  # preview slotsPerKESPeriod
     )
     try:
         return bootstrap_praos_nonce(

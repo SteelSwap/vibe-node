@@ -39,9 +39,11 @@ from unittest.mock import patch
 
 import pytest
 
+from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import read_cardano_protocol_params
 from vibe.cardano.consensus.slot_arithmetic import SlotConfig
+from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.node import exit as node_exit
 from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.config import NodeConfig, PeerAddress
@@ -55,11 +57,16 @@ from vibe.cardano.storage.chain_db.api import ChainDbFailure, LgrDbFailure
 from vibe.cardano.storage.chaindb import ChainDB
 from vibe.cardano.storage.fs.api import FsError, FsErrorPath, FsErrorType, MountPoint, mk_fs_path
 from vibe.cardano.storage.fs.io import IoHasFS
-from vibe.cardano.storage.immutable import AppendBlockNotNewerThanTipError, ImmutableDB
 from vibe.cardano.storage.immutable_db import api as imm
 from vibe.cardano.storage.ledger import LedgerDB
 from vibe.cardano.storage.volatile_db import api as vol
-from vibe.cardano.testing.chain_blocks import add, add_inline, open_volatile_db, synth_block
+from vibe.cardano.testing.chain_blocks import (
+    add,
+    add_inline,
+    open_immutable_db,
+    open_volatile_db,
+    synth_block,
+)
 from vibe.core.resource_registry import ExceptionInLinkedThread, with_registry
 
 from .test_forge_loop_gates import DEVNET, SLOT, _Lock, _TrailingFragment, _TrailingTip
@@ -140,8 +147,8 @@ def _fs_kind(kind: FsErrorType) -> FsError:
         (vol.FileSystemError(_enotconn()), True),
         (imm.FileSystemError(_enotconn()), True),
         (imm.InvalidFileError("00001.chunk", "crc"), True),
-        # The legacy ImmutableDB's raw I/O: in Haskell every IOException is an
-        # FsError by the time it gets here (ioHasFS), and fatal.
+        # The legacy ChainDB's and LedgerDB's raw I/O: in Haskell every
+        # IOException is an FsError by the time it gets here (ioHasFS), and fatal.
         (OSError(errno.EIO, "Input/output error"), True),
         (OSError(errno.ENOTCONN, "Transport endpoint is not connected"), True),
         (ValueError("bug"), False),
@@ -150,7 +157,11 @@ def _fs_kind(kind: FsErrorType) -> FsError:
         (vol.ClosedDBError(None), False),  # ApiMisuse: Other (Exit.hs:118-121)
         (KeyboardInterrupt(), False),  # Killed
         (NoDbMarkerAndNotEmpty("/db/protocolMagicId"), False),  # WrongDatabase
-        (AppendBlockNotNewerThanTipError(1, 2), False),
+        # ApiMisuse: Other (Exit.hs:127-129).
+        (
+            imm.AppendBlockNotNewerThanTipError(new_block=RealPoint(1, b"\x01" * 32), tip=ORIGIN),
+            False,
+        ),
     ],
 )
 def test_is_storage_failure_table(error: BaseException, expected: bool) -> None:
@@ -396,14 +407,16 @@ async def test_the_snapshot_loop_legacy_catch_all_still_logs_other_errors() -> N
 K = 2
 
 
-def _chain_db(tmp_path: Path) -> tuple[ChainDB, ImmutableDB]:
-    imm_db = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=432_000)
+def _chain_db(tmp_path: Path) -> tuple[ChainDB, Any]:
+    # The Haskell-format ImmutableDB the node runs (M7.2.7).
+    imm_db = open_immutable_db(tmp_path / "immutable", chunk_size=432_000)
     vol_db = open_volatile_db(tmp_path / "volatile")
     return ChainDB(imm_db, vol_db, LedgerDB(k=K), k=K), imm_db
 
 
 def _failing_append(error: BaseException) -> Any:
-    async def append_block(**_kw: Any) -> None:
+    # The ported appendBlock is synchronous (ImmutableDB/Impl.hs:498-623).
+    def append_block(_blk: Any) -> None:
         raise error
 
     return append_block
@@ -419,14 +432,30 @@ def _blocks(n: int) -> list[Any]:
 
 
 @pytest.mark.parametrize(
-    "error",
-    [_enotconn(), OSError(errno.EIO, "Input/output error")],
-    ids=["fs-error", "raw-os-error"],
+    ("error", "reason"),
+    [
+        # ENOTCONN is FsInvalidArgument, DatabaseCorruption (Exit.hs:140-144).
+        (imm.FileSystemError(fs_error=_enotconn()), ExitReason.DATABASE_CORRUPTION),
+        (
+            imm.FileSystemError(fs_error=_fs_error_from_os(errno.ENOSPC, "No space left")),
+            ExitReason.DISK_FULL,
+        ),
+    ],
+    ids=["fs-error", "fs-error-disk-full"],
 )
 def test_a_failed_chunk_append_fails_add_block_inline(
-    tmp_path: Path, error: BaseException
+    tmp_path: Path, error: BaseException, reason: ExitReason
 ) -> None:
-    """Background.hs:196-202: the appendBlock failure is not caught."""
+    """Background.hs:196-202: the ``appendBlock`` failure is not caught. The
+    ported ImmutableDB wraps its I/O errors in ``FileSystemError`` (API.hs:396),
+    a storage failure whose exit reason is the ``FsError``'s (``toExitReason``,
+    cardano-node Exit.hs:96-139): not ``Other``, so the node writes no
+    ``clean`` marker and validates everything at the next start.
+
+    A raw ``OSError`` can no longer reach this path: the port wraps every
+    file-system call (the old ``raw-os-error`` case, which the legacy store
+    could raise, is dropped).
+    """
     chain_db, imm_db = _chain_db(tmp_path)
     imm_db.append_block = _failing_append(error)  # type: ignore[method-assign]
     blocks = _blocks(K + 1)
@@ -436,6 +465,9 @@ def test_a_failed_chunk_append_fails_add_block_inline(
     with pytest.raises(type(error)) as ei:
         add_inline(chain_db, blocks[K])
     assert ei.value is error
+    assert is_storage_failure(error)
+    assert to_exit_reason(error) is reason
+    assert to_exit_reason(error) is not ExitReason.OTHER
     chain_db.close()
 
 
@@ -474,7 +506,7 @@ def test_the_copy_legacy_catch_all_still_skips_a_not_newer_append(tmp_path: Path
     """``AppendBlockNotNewerThanTipError`` keeps the debug skip (STOR-IV-1, M7.6.7)."""
     chain_db, imm_db = _chain_db(tmp_path)
     imm_db.append_block = _failing_append(  # type: ignore[method-assign]
-        AppendBlockNotNewerThanTipError(1, 1)
+        imm.AppendBlockNotNewerThanTipError(new_block=RealPoint(1, b"\x01" * 32), tip=ORIGIN)
     )
     for blk in _blocks(K + 3):
         assert add_inline(chain_db, blk).adopted
@@ -520,7 +552,7 @@ def _run_forge_loop_until_store(error: BaseException) -> tuple[BaseException | N
     chain_db = SimpleNamespace(
         tip_tvar=_TrailingTip(sc, 3),
         fragment_tvar=_TrailingFragment(sc, 3),
-        immutable_db=SimpleNamespace(get_tip_hash=lambda: None, get_tip_slot=lambda: None),
+        immutable_db=SimpleNamespace(get_tip=lambda: ORIGIN),
         praos_nonce_tvar=SimpleNamespace(value=b"\x00" * 32),
         praos_state_tvar=None,
         _lock=_Lock(),

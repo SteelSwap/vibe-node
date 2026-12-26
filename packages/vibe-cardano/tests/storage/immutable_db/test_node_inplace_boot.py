@@ -18,8 +18,9 @@ path (``run._legacy_async_init``) on it:
 * the nonce bootstrap over ``stream`` equals the removed chunk-walking and
   vibe-ImmutableDB variants on the same chunks (values recorded from the
   old code before it was deleted);
-* ``VALIDATE_ALL_CHUNKS`` (after an unclean stop) keeps every block, and a
-  Byron chunk falls back to the most recent chunk instead of failing.
+* ``VALIDATE_ALL_CHUNKS`` (after an unclean stop) keeps every block. Byron
+  chunks on the node path, and the integrity check for blocks without a
+  CRC, are in ``test_node_integrity.py``.
 """
 
 from __future__ import annotations
@@ -70,6 +71,9 @@ PREVIEW_GENESIS_HASH = bytes.fromhex(
 K = 432
 EPOCH_LENGTH = 86_400
 F = 0.05
+#: preview's ``slotsPerKESPeriod`` (shelley-genesis.json).
+SPKP = 129_600
+CHUNK_INFO = cardano_chunk_info(K)
 
 #: Per fixture run: the number of blocks, the last (slot, hash), and the
 #: Praos state the removed bootstraps computed (both agreed), recorded from
@@ -266,7 +270,9 @@ async def test_nonce_bootstrap_failure_keeps_the_ledger_snapshot_seeding(
 
 def test_nonce_bootstrap_over_stream_equals_the_old_bootstraps(tmp_path: Path, run) -> None:
     db = mithril_like_db(tmp_path, run)
-    imm = _open_immutable_db(db / "immutable", K, ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK)
+    imm = _open_immutable_db(
+        db / "immutable", CHUNK_INFO, ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK, SPKP
+    )
     try:
         # Chunks 30380-30382 hang off a chain the fixture does not hold; the
         # removed bootstraps read only these chunks from the genesis state,
@@ -291,7 +297,9 @@ def test_validate_all_chunks_keeps_every_block(tmp_path: Path) -> None:
     intact Mithril DB loses nothing.
     """
     db = mithril_like_db(tmp_path, (0, 1))
-    imm = _open_immutable_db(db / "immutable", K, ValidationPolicy.VALIDATE_ALL_CHUNKS)
+    imm = _open_immutable_db(
+        db / "immutable", CHUNK_INFO, ValidationPolicy.VALIDATE_ALL_CHUNKS, SPKP
+    )
     try:
         rows = iterator_to_list(stream_all(imm, BlockComponent.GET_SLOT))
     finally:
@@ -308,45 +316,6 @@ async def test_unclean_stop_boots_with_validate_all(tmp_path: Path, caplog) -> N
         assert getattr(comps["chain_db"].immutable_db.get_tip(), "slot_no", None) == 8620
     finally:
         comps["chain_db"].close()
-
-
-BYRON_CHUNK = b"\x82\x00\x83\x80\x80\x80" + b"\x82\x01\x83\x80\x80\x80"
-
-
-def test_byron_chunk_under_validate_all_falls_back(tmp_path: Path, caplog) -> None:
-    """Byron blocks cannot be decoded yet (M7.2.13). With
-    ``VALIDATE_ALL_CHUNKS`` the validation of a Byron chunk raises before it
-    truncates anything; the node logs an error and reopens validating only
-    the most recent chunk (Shelley-based on any live network), instead of
-    failing to start. The Byron chunk is left as it was.
-    """
-    # Conway chunks 30380-30382 with a Byron chunk file (no index files)
-    # at chunk 0, as at the start of a mainnet database.
-    db = mithril_like_db(tmp_path, (30380, 30381, 30382))
-    imm_dir = db / "immutable"
-    (imm_dir / "00000.chunk").write_bytes(BYRON_CHUNK)
-
-    with caplog.at_level(logging.ERROR, logger="vibe.cardano.node.run"):
-        imm = _open_immutable_db(imm_dir, K, ValidationPolicy.VALIDATE_ALL_CHUNKS)
-    try:
-        assert any("ValidateMostRecentChunk instead" in r.getMessage() for r in caplog.records)
-        assert (imm_dir / "00000.chunk").read_bytes() == BYRON_CHUNK
-        assert getattr(imm.get_tip(), "slot_no", None) == 131_254_555
-    finally:
-        imm.close_db()
-
-
-def test_byron_chunk_under_validate_most_recent_raises(tmp_path: Path) -> None:
-    """A Byron chunk as the most recent chunk cannot be validated: the open
-    raises ``NotImplementedError`` (M7.2.13 adds Byron decoding) and the
-    chunk is left as it was.
-    """
-    imm_dir = tmp_path / "immutable"
-    imm_dir.mkdir()
-    (imm_dir / "00000.chunk").write_bytes(BYRON_CHUNK)
-    with pytest.raises(NotImplementedError):
-        _open_immutable_db(imm_dir, K, ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK)
-    assert (imm_dir / "00000.chunk").read_bytes() == BYRON_CHUNK
 
 
 async def test_pre_cutover_vibe_layout_db_is_refused(tmp_path: Path) -> None:
@@ -413,7 +382,7 @@ async def test_empty_db_path_boots_from_origin(tmp_path: Path) -> None:
 
 AFTER_APPEND = FIXTURE_DIR.parent / "db-analyser" / "show-slot-block-no-after-append.txt"
 PREVIEW_CONFIG = (
-    Path(__file__).resolve().parents[4] / "infra/preview-deploy/haskell-preview/config/config.json"
+    Path(__file__).resolve().parents[5] / "infra/preview-deploy/haskell-preview/config/config.json"
 )
 
 
@@ -424,7 +393,9 @@ async def node_appends(base: Path) -> Path:
     the database directory.
     """
     db_dir = mithril_like_db(base, (0, 1))
-    imm = _open_immutable_db(db_dir / "immutable", K, ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK)
+    imm = _open_immutable_db(
+        db_dir / "immutable", CHUNK_INFO, ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK, SPKP
+    )
     chain_db = ChainDB(imm, open_volatile_db(db_dir / "volatile"), LedgerDB(k=3), k=3)
     await _restore_selected_chain(chain_db, imm)
     tip = imm.get_tip()

@@ -58,7 +58,6 @@ from typing import Any
 
 from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.consensus.hardfork.cardano.eras import (
-    ByronBlockNotSupported,
     CardanoEra,
     UnknownBlockTag,
     UnsupportedEra,
@@ -75,7 +74,14 @@ from vibe.cardano.node.exit import is_storage_failure as _is_storage_failure
 from vibe.cardano.serialization.block import decode_block_header_raw
 
 from .cardano_disk import CardanoNestedCtxt, decode_cardano_disk_block
-from .immutable_db.api import BlockComponent, ImmutableDB, tuple_component
+from .immutable_db.api import (
+    BlockComponent,
+    EmptySlot,
+    ImmutableDB,
+    NewerThanTip,
+    WrongHash,
+    tuple_component,
+)
 from .ledger import LedgerDB
 from .ledger_seq import LedgerSeq, compute_retention_window
 from .volatile_db.api import BlockInfo, VolatileDB
@@ -1788,8 +1794,9 @@ class ChainDB:
         Storage/ChainDB/Impl/Follower.hs:313-345), with the header read from
         disk as ``getAnyBlockComponent`` reads any component
         (Storage/ChainDB/Impl/Query.hs:576-626): the VolatileDB first; if it
-        does not have the block and ``slot`` is at or below the ImmutableDB's
-        tip slot, the ImmutableDB; otherwise nothing. The caller raises
+        does not have the block, the ImmutableDB by ``RealPoint`` (its
+        ``getBlockComponent``, ImmutableDB/Impl.hs:447-496, which answers a
+        slot past its tip with ``NewerThanTip``); otherwise nothing. The caller raises
         ``ChainDbMissingBlock`` for ``None`` (``getAnyKnownBlockComponent``,
         Query.hs:558-574). The disk tag becomes the N2N index as in
         ``serialisedHeaderFromPair`` (Storage/Serialisation.hs:245-250;
@@ -1810,21 +1817,16 @@ class ChainDB:
             ctxt, raw_header = got
             era_index, _is_ebb = era_index_of_block_tag(ctxt.disk_tag)
             return [era_index, legacy_cbor.CBORTag(24, bytes(raw_header))]
-        imm_tip_slot = self.immutable_db.get_tip_slot()
-        if imm_tip_slot is None or slot > imm_tip_slot:
+        # getBlockComponent by RealPoint (ImmutableDB/Impl.hs:447-496): the
+        # ImmutableDB answers a slot past its tip with NewerThanTip, an empty
+        # slot with EmptySlot and another block in it with WrongHash, all of
+        # them Nothing here (eitherToMaybe, Query.hs:597-620).
+        got = self.immutable_db.get_block_component(_GET_VRF_VIEW, RealPoint(slot, block_hash))
+        if isinstance(got, EmptySlot | WrongHash | NewerThanTip):
             return None
-        entry = self.immutable_db._hash_index.get(block_hash[:32].ljust(32, b"\x00"))
-        if entry is None:
-            return None
-        raw = self.immutable_db._read_block(entry.chunk_number, entry.offset, entry.size)
-        if raw is None:
-            return None
-        try:
-            blk = decode_cardano_disk_block(raw)
-        except ByronBlockNotSupported:
-            return self._extract_header_from_block(raw)
-        era_index, _is_ebb = era_index_of_block_tag(blk.header.disk_tag)
-        return [era_index, legacy_cbor.CBORTag(24, bytes(blk.header.raw))]
+        ctxt, raw_header = got
+        era_index, _is_ebb = era_index_of_block_tag(ctxt.disk_tag)
+        return [era_index, legacy_cbor.CBORTag(24, bytes(raw_header))]
 
     def _rebuild_fragment_from_tip(
         self,

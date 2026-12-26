@@ -181,14 +181,23 @@ def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbA
     return components
 
 
-def _open_volatile_db(volatile_dir: Path, slots_per_kes_period: int) -> Any:
-    """Open the VolatileDB in ``volatile_dir`` with Haskell's default arguments.
+def _open_volatile_db(
+    volatile_dir: Path,
+    slots_per_kes_period: int,
+    validation_policy: BlockValidationPolicy = BlockValidationPolicy.NO_VALIDATION,
+) -> Any:
+    """Open the VolatileDB in ``volatile_dir`` with Haskell's arguments.
 
-    1000 blocks per file and ``NoValidation`` (``defaultArgs``,
-    VolatileDB/Impl.hs:179-189). Names without a file id, such as the
-    pre-cutover ``<hash>.block`` files, are ignored and traced
-    (State.hs:303-343 ``mkOpenState``, ``InvalidFileNames``); a torn last
-    block is truncated (Parser.hs ``parseBlockFile``) and traced.
+    1000 blocks per file (``defaultArgs``, VolatileDB/Impl.hs:179-189),
+    ``nodeCheckIntegrity`` as ``volCheckIntegrity`` (ChainDB/Impl/Args.hs:
+    211,219) and ``validation_policy`` as the run shell chose it:
+    ``ValidateAll`` after an unclean stop (``ensureValidateAll``, Args.hs:
+    162-175), which checks every block with the integrity check and
+    truncates a file at the first block that fails it (Parser.hs
+    ``parseBlockFile``, ``BlockCorruptedErr``), else ``NoValidation``. Names
+    without a file id, such as the pre-cutover ``<hash>.block`` files, are
+    ignored and traced (State.hs:303-343 ``mkOpenState``,
+    ``InvalidFileNames``); a torn last block is truncated and traced.
 
     Haskell: ``VolatileDB.openDB`` (VolatileDB/Impl.hs:200-239) with the
     ``cdbVolDbArgs`` of ``openChainDB`` (Node.hs:850-894).
@@ -199,6 +208,7 @@ def _open_volatile_db(volatile_dir: Path, slots_per_kes_period: int) -> Any:
         cardano_check_integrity,
     )
     from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs, open_db
+    from vibe.cardano.storage.volatile_db.types import BlockValidationPolicy as VolValidationPolicy
     from vibe.cardano.storage.volatile_db.types import InvalidFileNames, Truncate
 
     def trace(ev: object) -> None:
@@ -223,46 +233,67 @@ def _open_volatile_db(volatile_dir: Path, slots_per_kes_period: int) -> Any:
             codec=CardanoVolatileCodec(),
             has_fs=io_has_fs(MountPoint(str(volatile_dir))),
             tracer=trace,
+            # The VolatileDB port's own enum, the same two constructors.
+            validation_policy=VolValidationPolicy(validation_policy.value),
         )
     )
 
 
+def node_immutable_db_chunk_info(config: NodeConfig) -> Any:
+    """The ImmutableDB's chunk info for ``config``: ``nodeImmutableDbChunkInfo``.
+
+    The hard-fork combinator takes the first era's
+    (HardFork/Combinator/Node/InitStorage.hs:21-28), Byron's
+    ``simpleChunkInfo . kEpochSlots . gdK`` (ouroboros-consensus-cardano
+    Byron/Node.hs:313-319): chunks of the Byron genesis's ``10 * k`` slots,
+    with room for an EBB. A config built without the genesis files (tests)
+    has no Byron genesis; it gets Shelley's ``simpleChunkInfo . EpochSize .
+    (* 10) . maxRollbacks`` (Shelley/Node/Common.hs:101-111), the same number
+    on every Cardano network.
+    """
+    from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info, simple_chunk_info
+
+    if config.cardano_protocol_params is not None:
+        genesis = config.cardano_protocol_params.byron_protocol_params.byron_genesis
+        return simple_chunk_info(genesis.epoch_slots)
+    return cardano_chunk_info(config.security_param)
+
+
 def _open_immutable_db(
-    immutable_dir: Path, security_param: int, validation_policy: ValidationPolicy
+    immutable_dir: Path,
+    chunk_info: Any,
+    validation_policy: ValidationPolicy,
+    slots_per_kes_period: int,
 ) -> Any:
     """Open the ImmutableDB **in place** in ``immutable_dir``, the
     ``immutable/`` directory of the database (for a Mithril-restored
     database, the chunk files exactly as ``mithril-client cardano-db
     download`` left them; nothing is copied or converted).
 
-    The arguments are Haskell's for a Cardano node: chunks of 10·k slots
-    (``nodeImmutableDbChunkInfo``, the Byron era's ``simpleChunkInfo .
-    kEpochSlots``), the Cardano disk codec, ``validation_policy`` as the run
-    shell chose it (``ValidateAllChunks`` after an unclean stop, else
-    ``ValidateMostRecentChunk``) and the default index cache. The integrity
-    check is the default fail-closed :func:`~vibe.cardano.storage.immutable_db.impl.integrity_unavailable`
-    until M7.3.8 provides ``verify_block_integrity``: validation keeps every
-    block whose CRC-32 matches its secondary entry, which every block of a
-    genuine Haskell-written chunk does, and truncates a chunk only at the
-    first block whose CRC does not match.
-
-    A database whose chunks hold Byron blocks (preprod, mainnet) opens with
-    ``ValidateMostRecentChunk``, which never reads them. Under
-    ``ValidateAllChunks`` the Byron chunks cannot be parsed until the Byron
-    disk codec lands (M7.2.13): the validation raises before it truncates or
-    rewrites anything in them, and the DB is then opened with
-    ``ValidateMostRecentChunk``, so only the most recent chunk, the one an
-    interrupted append can have damaged, is validated (recorded in
-    ``docs/specs/gaps/storage.md``).
+    The arguments are Haskell's for a Cardano node: ``chunk_info`` from
+    :func:`node_immutable_db_chunk_info`, the Cardano disk codec (Byron
+    blocks decode with the codec config ``run_node`` registers),
+    ``nodeCheckIntegrity`` as ``immCheckIntegrity``
+    (:func:`~vibe.cardano.storage.volatile_db.cardano_codec.cardano_check_integrity`,
+    the same predicate the VolatileDB gets), ``validation_policy`` as the
+    run shell chose it (``ValidateAllChunks`` after an unclean stop, else
+    ``ValidateMostRecentChunk``) and the default index cache. Validation
+    keeps a block whose CRC-32 matches its secondary entry without calling
+    the integrity check; a block with no entry or another CRC is kept when
+    the check passes and truncates the chunk when it fails
+    (``checkEntries``, ImmutableDB/Impl/Parser.hs:118-150). Any exception
+    from the open propagates, as ``openDB`` raises it; the Byron integrity
+    check is not ported, so a Byron block without its CRC raises before
+    anything is truncated (gap entry "the Byron integrity check fails
+    closed").
 
     Haskell: ``ImmutableDB.openDB`` (ImmutableDB/Impl.hs:239-251) with the
     ``cdbImmDbArgs`` of ``openChainDB`` (Node.hs:869-879:
     ``nodeImmutableDbChunkInfo``, ``nodeCheckIntegrity``) on the
-    ``immutable`` mount point (ChainDB/Impl/Args.hs:214).
+    ``immutable`` mount point (ChainDB/Impl/Args.hs:201,211,214).
     """
     from vibe.cardano.storage.fs.io import io_has_fs
     from vibe.cardano.storage.immutable_db.cardano_codec import CardanoImmutableCodec
-    from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info
     from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs, open_db
     from vibe.cardano.storage.immutable_db.types import (
         ChunkFileDoesntFit,
@@ -276,6 +307,7 @@ def _open_immutable_db(
         NoValidLastLocation,
         ValidatedLastLocation,
     )
+    from vibe.cardano.storage.volatile_db.cardano_codec import cardano_check_integrity
 
     if (immutable_dir / "chunks").is_dir():
         # A pre-M7.2.7 vibe-layout store (immutable/{chunks,primary,secondary}/).
@@ -314,29 +346,16 @@ def _open_immutable_db(
         ):
             logger.warning("ImmutableDB: %s", ev.event)
 
-    def open_with(policy: ValidationPolicy) -> Any:
-        return open_db(
-            ImmutableDbArgs(
-                has_fs=io_has_fs(MountPoint(str(immutable_dir))),
-                chunk_info=cardano_chunk_info(security_param),
-                codec_config=CardanoImmutableCodec(),
-                tracer=trace,
-                validation_policy=policy,
-            )
+    return open_db(
+        ImmutableDbArgs(
+            has_fs=io_has_fs(MountPoint(str(immutable_dir))),
+            chunk_info=chunk_info,
+            check_integrity=cardano_check_integrity(slots_per_kes_period),
+            codec_config=CardanoImmutableCodec(),
+            tracer=trace,
+            validation_policy=validation_policy,
         )
-
-    try:
-        return open_with(validation_policy)
-    except NotImplementedError as exc:
-        if validation_policy is not ValidationPolicy.VALIDATE_ALL_CHUNKS:
-            raise
-        logger.error(
-            "ImmutableDB: ValidateAllChunks cannot parse the Byron chunks of %s (%s); "
-            "nothing was truncated. Opening with ValidateMostRecentChunk instead",
-            immutable_dir,
-            exc,
-        )
-        return open_with(ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK)
+    )
 
 
 def _immutable_tip_header(immutable_db: Any) -> Any:
@@ -598,7 +617,10 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
     # The ImmutableDB, opened in place (M7.2.7): <db>/immutable is the
     # Haskell node's (or the Mithril download's) directory as it is.
     immutable_db = _open_immutable_db(
-        db_path / "immutable", config.security_param, chain_db_args.imm_validation_policy
+        db_path / "immutable",
+        node_immutable_db_chunk_info(config),
+        chain_db_args.imm_validation_policy,
+        config.slots_per_kes_period,
     )
     if mithril_db:
         # TODO(chaindb-ledgerdb: delete with replay.py): the replay anchor,
@@ -606,7 +628,9 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
         from vibe.cardano.sync.mithril import MITHRIL_ANCHOR_FILENAME, ensure_mithril_anchor
 
         ensure_mithril_anchor(db_path / MITHRIL_ANCHOR_FILENAME, immutable_db, config.epoch_length)
-    volatile_db = _open_volatile_db(db_path / "volatile", config.slots_per_kes_period)
+    volatile_db = _open_volatile_db(
+        db_path / "volatile", config.slots_per_kes_period, chain_db_args.vol_validation_policy
+    )
     ledger_db = LedgerDB(
         k=config.security_param,
         snapshot_dir=db_path / "ledger-snapshots",

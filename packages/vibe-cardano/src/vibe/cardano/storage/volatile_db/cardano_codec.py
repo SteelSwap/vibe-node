@@ -36,30 +36,75 @@ __all__ = [
 
 
 def cardano_check_integrity(slots_per_kes_period: int) -> Callable[[CardanoDiskBlock], bool]:
-    """The Cardano ``volCheckIntegrity``: ``nodeCheckIntegrity``, which for a
-    Shelley-based block is ``verifyBlockIntegrity`` (the header's KES
-    signature and the body hash).
+    """The Cardano ``nodeCheckIntegrity``: the ``checkIntegrity`` predicate
+    both stores get, ``immCheckIntegrity`` and ``volCheckIntegrity``
+    (``completeChainDbArgs``,
+    vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Args.hs:201,211,219;
+    ``openChainDB`` passes ``nodeCheckIntegrity (configStorage cfg)``,
+    vendor/ouroboros-consensus/ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node.hs:869-879).
 
-    Fails closed until consensus M7.3.8 implements
-    :func:`vibe.cardano.consensus.shelley.integrity.verify_block_integrity`:
-    the predicate raises ``NotImplementedError`` instead of passing a block
-    it cannot check, so opening with ``ValidateAll`` or reading
-    ``GET_VERIFIED_BLOCK`` stops with that error.
-
-    Haskell: ``nodeCheckIntegrity`` of the HFC block, which dispatches to
-    the era
-    (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Node/InitStorage.hs:32-41);
-    for a Shelley-based era ``verifyBlockIntegrity
+    The HFC instance dispatches on the block's era
+    (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Node/InitStorage.hs:31-41).
+    For a Shelley-based era it is ``verifyBlockIntegrity
     (shelleyStorageConfigSlotsPerKESPeriod cfg)``
-    (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Node/Common.hs:113-114,
-    .../Shelley/Ledger/Integrity.hs:14-22).
+    (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Node/Common.hs:113-114),
+    the header's KES signature and the body hash
+    (.../Shelley/Ledger/Integrity.hs:15-22;
+    :func:`vibe.cardano.consensus.shelley.integrity.verify_block_integrity`).
+    The era block is decoded as the block-integrity oracle test decodes it
+    (``cb.decode_disk_block``, then the era's ``Block`` decoder).
+
+    Byron (``verifyBlockIntegrity . getByronBlockConfig``,
+    .../Byron/Node.hs:333) is not ported (M7.3.8): a Byron block or EBB
+    raises :class:`~vibe.cardano.consensus.hardfork.cardano.eras.ByronBlockNotSupported`
+    (a ``NotImplementedError``) instead of passing or failing a block it
+    cannot check, so the open stops before it truncates anything (gap entry
+    "the Byron integrity check fails closed", docs/specs/gaps/storage.md). A
+    Dijkstra block raises ``UnsupportedEra``, as the decoders do.
+
+    A block that does not decode as its era is ``False``. On the node's path
+    this is unreachable in Haskell: ``decodeDisk`` already fails inside the
+    parser, which truncates at the same offset with ``BlockReadErr`` /
+    ``ChunkErrRead``; here the lenient disk adapter can pass a block the
+    strict era decoder refuses, and the open then truncates at that block
+    with ``BlockCorruptedErr`` / ``ChunkErrCorrupt``.
+
+    Raises:
+        ZeroDivisionError: ``slots_per_kes_period`` is 0 (Haskell's ``div``).
     """
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.consensus.hardfork.cardano.eras import (
+        DIJKSTRA_ERA_INDEX,
+        ERA_NAMES,
+        ByronBlockNotSupported,
+        UnsupportedEra,
+    )
+    from vibe.cardano.consensus.shelley.block import mk_shelley_block
+    from vibe.cardano.consensus.shelley.integrity import verify_block_integrity
+    from vibe.cardano.ledger.eras import block as lb
+    from vibe.cardano.serialization import cardano_block as cb
 
     def check(blk: CardanoDiskBlock) -> bool:
-        raise NotImplementedError(
-            "ValidateAll needs verify_block_integrity (consensus M7.3.8, "
-            f"slots_per_kes_period={slots_per_kes_period}) for block {blk.header.hash.hex()}"
-        )
+        disk = decode_full(Version(0), "CardanoBlock", cb.decode_disk_block, blk.raw)
+        if disk.era_index == 0:
+            raise ByronBlockNotSupported(
+                "nodeCheckIntegrity of a Byron block (Byron/Node.hs:333) is not "
+                f"ported (M7.3.8): block {blk.header.hash.hex()}"
+            )
+        if disk.era_index == DIJKSTRA_ERA_INDEX:
+            raise UnsupportedEra(f"nodeCheckIntegrity of a Dijkstra block {blk.header.hash.hex()}")
+        era = ERA_NAMES[disk.era_index]
+        try:
+            shelley_block = mk_shelley_block(
+                decode_full(
+                    lb.era_version(era), "Block", lambda d: lb.decode_block(d, era), disk.raw
+                )
+            )
+        except Exception:
+            # Not reachable on the node's path in Haskell (see above).
+            return False
+        return verify_block_integrity(slots_per_kes_period, shelley_block)
 
     return check
 

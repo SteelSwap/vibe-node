@@ -237,12 +237,14 @@ their slots (`reconstructPrimaryIndex`): finalised for a full chunk, not finalis
 recent one. So the last chunk's `.primary` loses its padding on every open, as in Haskell;
 the next append or `start_new_chunk` pads it again.
 
-The integrity check is the ledger's (`verifyBlockIntegrity`: body hash, KES signature) and
-belongs to M7.3.8. Until then the default, `integrity_unavailable`, rejects every block. Blocks
-written with their secondary entry pass on their CRC and are kept; a block whose entry is
-missing or wrong (a crash between the chunk write and the index writes) is dropped, where
-Haskell would check it and keep it (see the gap analysis), and `GET_VERIFIED_BLOCK` raises
-`CorruptBlockError`.
+The integrity check is the ledger's (`verifyBlockIntegrity`: body hash, KES signature, M7.3.8c).
+The node passes it since M7.2.7b (`volatile_db.cardano_codec.cardano_check_integrity`, the
+`nodeCheckIntegrity` both stores get): blocks written with their secondary entry pass on their
+CRC without calling it; a block whose entry is missing or wrong (a crash between the chunk
+write and the index writes) is kept when it verifies and ends the chunk when it does not, as in
+Haskell. A Byron block reaching the check stops the open (not ported, M7.3.8; see the gap
+analysis). The library default, `integrity_unavailable`, rejects every block; only library
+tests use it (Haskell has no default, `immCheckIntegrity = noDefault`).
 
 The chunk file is read through `mmap` on the real file system and the mapping is closed
 before the file is truncated. Each block is framed by its CBOR item (`disk_block_size`), then
@@ -1100,8 +1102,10 @@ for the operator steps.
 `protocolMagicId`, `lock`, `clean` (`ChainDB.Impl.Args`, Args.hs:214-244; opened by
 `openChainDB`, Node.hs:869-879). A Mithril download is one. `node/run.py`
 `_open_immutable_db` opens `<db>/immutable` where it is (`openDB`, ImmutableDB/Impl.hs:239-251):
-the real file system (`ioHasFS`), `cardano_chunk_info(k)` (10·k slots per chunk), the Cardano
-codec, the fail-closed `integrity_unavailable` check, and the policy `ChainDbArgs` gives. No
+the real file system (`ioHasFS`), `node_immutable_db_chunk_info(config)` (the Byron genesis's
+`kEpochSlots`, `nodeImmutableDbChunkInfo` of the first era; 10·k slots per chunk), the Cardano
+codec, `nodeCheckIntegrity` (`cardano_check_integrity`, since M7.2.7b), and the policy
+`ChainDbArgs` gives (`ValidateAllChunks` after an unclean stop). No
 block is copied or converted; validation unfinalises the most recent chunk's primary index, as
 Haskell's does. The old copy-and-convert import (`import_mithril_snapshot`, its chunk walker
 and index parsers, and `VIBE_MITHRIL_SNAPSHOT_PATH`) is deleted.
@@ -1124,10 +1128,10 @@ aside a nonce cache that does not match the restored chain. The replay anchor
 Two differences from Haskell remain, both recorded in the
 [storage gap analysis](../../../specs/gaps/storage.md):
 
-- Byron blocks cannot be decoded yet (M7.2.13). `VALIDATE_ALL_CHUNKS` on a database that starts
-  with Byron chunks raises `NotImplementedError` before it truncates anything; the node logs an
-  error and reopens with `VALIDATE_MOST_RECENT_CHUNK`. A Byron chunk as the most recent chunk
-  still stops the open.
+- The Byron integrity check is not ported (M7.3.8). Byron chunks are parsed under both
+  policies since M7.2.13b (the M7.2.7 fallback to `VALIDATE_MOST_RECENT_CHUNK` is deleted at
+  M7.2.7b), but a Byron block without a matching CRC stops the open before anything is
+  truncated, where Haskell would verify and keep it.
 - The ImmutableDB has no hash index, as in Haskell, but the legacy ChainDB API still looks blocks
   up by hash. `ChainDB.get_block` finds an ImmutableDB block when its slot is given or known
   (on the chain fragment, or the ImmutableDB tip); `get_blocks` passes the slots of its
