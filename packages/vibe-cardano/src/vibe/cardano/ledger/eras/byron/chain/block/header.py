@@ -19,7 +19,11 @@ Haskell (``H`` = vendor/cardano-ledger/eras/byron/ledger/impl/src/Cardano/Chain/
   consensus data, extra data]``; the previous hash is the genesis hash
   (``Left``) when the epoch is 0 or the extra data carries the genesis tag;
 * ``boundaryHeaderHashAnnotated``/``wrapBoundaryBytes`` (H:539-540, 633-634):
-  Blake2b-256 of ``0x82 0x00`` followed by the boundary header's bytes.
+  Blake2b-256 of ``0x82 0x00`` followed by the boundary header's bytes;
+* ``recoverSignedBytes`` (H:707-720): the bytes the block signature signs,
+  ``0x85`` (``encodeListLen 5``) and the annotations of the previous hash,
+  the proof, the slot, the difficulty and the extra data. The protocol
+  magic, the genesis key and the block signature are not among them.
 """
 
 from __future__ import annotations
@@ -68,6 +72,7 @@ __all__ = [
     "decode_block_signature",
     "decode_block_versions",
     "header_hash_annotated",
+    "recover_signed_bytes",
     "wrap_boundary_bytes",
     "wrap_header_bytes",
 ]
@@ -234,3 +239,24 @@ def header_hash_annotated(hdr: AHeader) -> bytes:
 def boundary_header_hash_annotated(hdr: ABoundaryHeader) -> bytes:
     """``boundaryHeaderHashAnnotated = coerce . hashDecoded . fmap wrapBoundaryBytes`` (H:539-540)."""
     return hashlib.blake2b(wrap_boundary_bytes(hdr.annotation), digest_size=32).digest()
+
+
+def recover_signed_bytes(hdr: AHeader) -> bytes:
+    """``annotation (recoverSignedBytes es hdr)`` (H:707-720): what the block signature signs.
+
+    ``"\\133"`` (``0x85``, the value of ``encodeListLen 5``, hard coded
+    because the signed bytes included it as an implementation artifact),
+    then ``aHeaderPrevHash``, ``aHeaderProof``, ``aHeaderSlot`` and
+    ``aHeaderDifficulty``'s annotations and ``headerExtraAnnotation``. The
+    epoch slots Haskell takes only build the unused ``ToSign`` value.
+    """
+    return b"".join(
+        (
+            b"\x85",
+            hdr.prev_hash_bytes,
+            hdr.proof_bytes,
+            hdr.slot_bytes,
+            hdr.difficulty_bytes,
+            hdr.extra_annotation,
+        )
+    )

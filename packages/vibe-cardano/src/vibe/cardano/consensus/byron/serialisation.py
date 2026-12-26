@@ -13,7 +13,9 @@ ByronBlock`` (:class:`ByronCodecConfig`). :func:`register_byron_codecs`
 installs the decoders for a config in the HFC's strict codecs
 (``vibe.cardano.serialization.cardano_block``), where ``CardanoCodecConfig``
 holds Haskell's Byron entry. Nothing checks a signature, a witness or the
-body against the header's proof: Haskell's decoders do not either.
+body against the header's proof: Haskell's decoders do not either
+(:func:`block_matches_header` does, and
+:mod:`vibe.cardano.consensus.byron.integrity` checks the signature).
 
 Haskell (``BB`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Ledger/Block.hs,
 ``BL`` = .../Byron/Ledger/Serialisation.hs, ``BC`` = .../Byron/Ledger/Config.hs,
@@ -29,7 +31,8 @@ vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros
   the size hint adds 7 + 2 bytes), ``headerIsEBB`` (BB:183-189),
   ``getHeaderFields`` (BB:232-238), ``headerPrevHash``/``fromByronPrevHash``
   (BB:240-246), ``mkUnsizedHeader``/``mkRegularUnsizedHeader``/
-  ``mkBoundaryUnsizedHeader`` (BB:284-318);
+  ``mkBoundaryUnsizedHeader`` (BB:284-318); ``blockMatchesHeader``
+  (BB:180-181, ``CC.abobMatchesBody``; m7.3.8d);
 * ``unnest``/``nest`` (BL:112-124); ``encodeByronBlock`` (BL:172-185),
   ``decodeByronBlock`` (BL:190-198), ``decodeByronRegularBlock``
   (BL:209-220), ``decodeByronBoundaryBlock`` (BL:231-242), the header
@@ -78,6 +81,7 @@ from vibe.cardano.ledger.eras.byron.chain.block.header import (
     decode_a_boundary_header,
     decode_a_header,
 )
+from vibe.cardano.ledger.eras.byron.chain.block.validation import abob_matches_body
 from vibe.cardano.network.block import GENESIS_HASH, BlockHash, ChainHash, HeaderFields
 
 __all__ = [
@@ -86,6 +90,7 @@ __all__ = [
     "ByronBlock",
     "ByronCodecConfig",
     "ByronHeader",
+    "block_matches_header",
     "byron_binary_block_info",
     "decode_byron_block",
     "decode_byron_boundary_block",
@@ -230,6 +235,15 @@ def get_header(blk: ByronBlock) -> ByronHeader:
         blk.hash,
         len(blk.raw.annotation) + BYRON_BLOCK_SIZE_HINT_OVERHEAD,
     )
+
+
+def block_matches_header(hdr: ByronHeader, blk: ByronBlock) -> bool:
+    """``blockMatchesHeader hdr blk = CC.abobMatchesBody (byronHeaderRaw hdr) (byronBlockRaw blk)``
+    (BB:180-181): the body against the main header's proof; an EBB header with
+    an EBB is ``True`` and a mixed pair ``False``
+    (:func:`~vibe.cardano.ledger.eras.byron.chain.block.validation.abob_matches_body`).
+    """
+    return abob_matches_body(hdr.raw, blk.raw)
 
 
 def _regular_header(hdr: AHeader, size: int) -> ByronHeader:
