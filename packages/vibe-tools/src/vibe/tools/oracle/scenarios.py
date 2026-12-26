@@ -1316,17 +1316,27 @@ def run_subject(
             if wait > 0 and not dry_run:
                 time.sleep(wait)
             early = None
+            polls = unreadable = 0
             if a.when is not None and a.earliest is not None and not dry_run:
                 time.sleep(max(0.0, t0 + a.earliest - _now()))
                 early = False
+                live = out_dir / "live-samples.jsonl"
                 while _now() < t0 + a.at:
-                    text = dn.sh(["docker", "exec", tm, "cat", "/out/samples.jsonl"], check=False)
+                    polls += 1
+                    # docker cp, as the snapshots: the short slot's docker allows it.
+                    dn.sh(["docker", "cp", f"{tm}:/out/samples.jsonl", str(live)], check=False)
                     try:
-                        if producers_forked(tipmon.read_rounds(text.splitlines())):
-                            early = True
-                            break
-                    except (ValueError, KeyError):
-                        pass
+                        lines = live.read_text().splitlines()
+                        # The monitor may be writing the last line.
+                        rounds_now = tipmon.read_rounds(lines[:-1] if lines else [])
+                    except (OSError, ValueError, KeyError):
+                        unreadable += 1
+                        rounds_now = []
+                    if not rounds_now:
+                        unreadable += 1
+                    elif producers_forked(rounds_now):
+                        early = True
+                        break
                     time.sleep(1.0)
             call = _now()
             if a.op in ("start", "restart"):
@@ -1344,7 +1354,7 @@ def run_subject(
                     dn.heal(link)
             events[a.label] = {"call": call, "done": _now()}
             if early is not None:
-                events[a.label]["early"] = float(early)
+                events[a.label].update(early=float(early), polls=polls, unreadable=unreadable)
             say(
                 f"  {a.label} ({a.op}{' ' + a.signal if a.signal else ''}{' ' + ','.join(a.links) if a.links else ''}) at +{call - t0:.1f} s"
             )
@@ -1386,7 +1396,15 @@ def run_subject(
         )
         result["events"] = {
             k: {"call": round(v["call"] - t0, 3), "done": round(v["done"] - t0, 3)}
-            | ({"early": bool(v["early"])} if "early" in v else {})
+            | (
+                {
+                    "early": bool(v["early"]),
+                    "polls": int(v["polls"]),
+                    "unreadable": int(v["unreadable"]),
+                }
+                if "early" in v
+                else {}
+            )
             for k, v in events.items()
         }
         result["started_utc"] = _utc(t0)
