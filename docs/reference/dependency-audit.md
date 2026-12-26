@@ -136,7 +136,12 @@ rework modules.
   now a decode error (`ValueError`); input that 5.8 read past a lone break code
   or a `0xf8` simple value before running out (`EOFError`) now fails at that
   byte (`ValueError`); a length beyond `sys.maxsize` is an `EOFError`, where
-  5.8 said `ValueError`.
+  5.8 said `ValueError`. Since cbor2 6.3.0.post1 (M7.1.4d) a malformed element
+  inside a tag-30 rational fails at that element ("error decoding rational:
+  expected integer", a `ValueError`), so 14 more mutated inputs that 5.8 read
+  past to the end (`EOFError`), and one with a length beyond `sys.maxsize`
+  behind such an element, are `ValueError`s; a rational cut short is still an
+  `EOFError`. The golden's tally in `test_legacy_cbor.py` counts them.
 - **Tag 35 holding bytes** (a regular expression, non-raw decoding only): 5.8
   wrote the pattern's `repr` back, cbor2 6 writes the bytes.
 
