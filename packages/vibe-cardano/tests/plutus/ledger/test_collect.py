@@ -243,3 +243,28 @@ def test_reg_cert_needs_a_witness_only_with_a_deposit(deposit) -> None:  # noqa:
     cert = ConwayRegCert(script_hash_obj(_h(1)), deposit)
     got = get_script_witness_conway_tx_cert(cert)
     assert (None if got is None else bytes(got)) == (None if deposit is None else _h(1))
+
+
+def test_evaluator_takes_the_globals_system_start() -> None:
+    """``Globals.systemStart`` (a ``SystemStart``; vibe's ``Globals`` holds the bare UTC
+    ``datetime``) reaches the TxInfo's slot-to-POSIX translation of a validity interval.
+
+    Regression (m7.4.25 transaction chain): LEDGERS passes ``globals.system_start``
+    through ``mkStAnnTx`` to the M7.4.9b evaluator, and a Plutus transaction with an
+    ``invalid_hereafter`` raised ``AttributeError`` there. The contexts equal those
+    built from the same instant as POSIX seconds.
+    """
+    from datetime import UTC, datetime
+
+    ev = C.ConwayPlutusEvaluator()
+    snap = _snap()
+    tx = F.conway_tx(P.tx(snap, [Use(MINT_ALWAYS[V3])], extra_body={3: 400}))
+    start = datetime.fromtimestamp(int(P.SYSTEM_START), tz=UTC)
+    got = ev.collect_plutus_scripts_with_context(
+        P.epoch_info(), start, snap.pparams, tx, snap.state_utxo
+    )
+    want = ev.collect_plutus_scripts_with_context(
+        P.epoch_info(), P.SYSTEM_START, snap.pparams, tx, snap.state_utxo
+    )
+    assert isinstance(got, tuple) and isinstance(want, tuple) and len(got) == 1
+    assert got[0].args == want[0].args  # the redeemer and the script context, with its range
