@@ -47,8 +47,8 @@ from Haskell are listed in the [uplc gap report](uplc-gap-report.md).
 
 | | Commit | Contents |
 |---|---|---|
-| vibe-node's pin (`vendor/uplc`) | `b683ab15` | fork `master`: the merge of uplc #18, so #11 to #18 (module 5.7b moved the pin from `f334fd9`, the #13 merge) |
-| Open | uplc #19 and #20 (drafts) | the V1/V2 script-context types (5.9a); the whole-transaction-budget CEK benchmark (5.6) |
+| vibe-node's pin (`vendor/uplc`) | `a87125d1` | fork `master`: the merge of uplc #23 (the cbor2 6.3.0.post1 index bump, M7.1.4d, no code change), so #11 to #23 (#19: the V1/V2 script-context types, 5.9a; #20: the CEK random-term differential, whole-transaction-budget goldens and benchmark, 5.6; #21: hygiene; #22: the V3 script-context types, 5.9b). Wave K moved the pin from `d92c2846`, the #22 head, which 5.9b had pinned before #22 merged, to the #22 merge `c425ecff`; wave S (M7.1.4d) moved it on to the #23 merge |
+| Open | none | |
 
 The next fork PR to merge on `master` reaches vibe-node with the next pin
 bump (step 3 of [Changing the fork](#changing-the-fork)).
@@ -69,7 +69,7 @@ generated from those files.
 | 5.5a builtin semantics variants | variants A-G, cost models A-E, `uplc.ledger_api.machine_parameters` | `BuiltinSemanticsVariant DefaultFun`, `toBuiltinMeaning`, the variant choice of `mkEvaluationContext` | #12 (through #13) | yes | verified |
 | 5.4 costing | `uplc.sat_int`, `uplc.cost_stream`, `uplc.ex_memory_usage`, the costing functions in `uplc.cost_model` | `Data.SatInt`, `PlutusCore.Evaluation.Machine.{CostStream,ExMemoryUsage}`, `CostingFun.Core`, `CostModelInterface.applyParams` | #15 | yes (since 5.7b) | merged |
 | 5.5b crypto builtins | `uplc.crypto_libs`: libsecp256k1 and pyblst load at import, or the import fails | the plutus-core `with-crypto` build that cardano-node uses | #14 | yes (since 5.7b) | merged |
-| 5.6 CEK machine | the iterative machine in `uplc.machine`, with typed evaluation errors | `UntypedPlutusCore.Evaluation.Machine.Cek.Internal` | #16, #20 (draft) | yes (#16, since 5.7b) | merged |
+| 5.6 CEK machine | the iterative machine in `uplc.machine`, with typed evaluation errors | `UntypedPlutusCore.Evaluation.Machine.Cek.Internal` | #16, #20 | yes (#16 since 5.7b, #20 since wave K) | merged |
 | 5.7 ledger-api evaluation | `uplc.ledger_api.{serialised_script,evaluation_context,eval}` | `PlutusLedgerApi.Common.{SerialisedScript,Eval}`, `V1..V4.EvaluationContext` | #18 | yes (since 5.7b) | verified |
 
 Fork PR #12 also ports builtin batches 6 and 7 and the `Value` and array

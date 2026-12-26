@@ -83,9 +83,10 @@ class Instance:
         purpose: ``tiPlutusPurpose`` (``AsIx``).
         version: ``"PV1"`` .. ``"PV4"``: the ``VersionedTxInfo`` constructor.
         result: the ``tiResult`` bytes (Generic ``Serialise``).
-        tx_error: why ``tx`` is ``None``: a Babbage transaction with a genesis
-            delegation or MIR certificate, which the pycardano fork does not decode
-            (held off: M7.1.15).
+        tx_error: why ``tx`` is ``None``. No golden instance has one since the
+            M7.1.4e repin (the fork decodes genesis delegation and MIR certificates).
+        spans: the offsets in the golden of the instance's start, of ``tiResult``
+            and of its end.
     """
 
     era: str
@@ -99,6 +100,7 @@ class Instance:
     version: str
     result: bytes
     tx_error: str | None = None
+    spans: tuple[int, int, int] = (0, 0, 0)
 
     @property
     def key(self) -> str:
@@ -121,11 +123,20 @@ def _loop(d: VersionedDecoder, n: int | None):
 
 def read_golden(era: str) -> list[Instance]:
     """Every ``TranslationInstance`` of ``era``'s golden, in order."""
-    raw = GOLDENS[era].read_bytes()
+    return read_instances(GOLDENS[era].read_bytes(), era)
+
+
+def read_instances(raw: bytes, era: str) -> list[Instance]:
+    """Every ``TranslationInstance`` of the golden bytes ``raw`` of ``era``, in order.
+
+    ``deserializeTranslationInstances`` (TranslationInstance.hs) at ``eraProtVerHigh``;
+    ``Instance.spans`` keeps each field's byte range for a re-encoding.
+    """
     version = Version(ERA_PROT_VER_HIGH[era])
     d = VersionedDecoder(raw, version)
     out: list[Instance] = []
     for i in _loop(d, d.decode_list_len_or_indef()):
+        inst_start = d.offset()
         if d.decode_list_len() != 6:
             raise ValueError(f"{era}/{i}: TranslationInstance is not a 6-element list")
         d.decode_list_len_of(2)
@@ -141,12 +152,15 @@ def read_golden(era: str) -> list[Instance]:
             tx: Tx | None = Tx.from_cbor(tx_bytes, protocol_version=int(version))
             tx_error = None
         except Exception as e:  # the fork's DeserializeException / ValueError
-            # The fork has no pre-Conway genesis-delegation or MIR certificate
-            # (held off: M7.1.15); Babbage instances carrying one are skipped.
+            # Before the M7.1.4e repin the fork refused the 90 Babbage instances with
+            # a genesis-delegation or MIR certificate; an instance the facade cannot
+            # decode is still kept, untranslated.
             tx, tx_error = None, str(e)[:200]
         d.decode_list_len_of(2)
         purpose = PlutusPurpose(PurposeTag(d.decode_word()), d.decode_word32())
+        result_start = d.offset()
         result = _item(d, raw)
+        spans = (inst_start, result_start, d.offset())
         rv = VersionedDecoder(result, version)
         rv.decode_list_len()
         out.append(
@@ -162,6 +176,7 @@ def read_golden(era: str) -> list[Instance]:
                 VERSIONS[rv.decode_word()],
                 result,
                 tx_error,
+                spans,
             )
         )
     if not d.at_end():
@@ -183,3 +198,45 @@ def ledger_tx_info(inst: Instance) -> object:
         tx=inst.tx,
         scripts_used={},
     )
+
+
+def _map_header(n: int) -> bytes:
+    return bytes([0xA0 + n]) if n < 24 else bytes([0xB8, n])
+
+
+def uint(n: int) -> bytes:
+    """The shortest CBOR head of the unsigned integer ``n`` (below 2^32)."""
+    if n < 24:
+        return bytes([n])
+    if n < 256:
+        return bytes([0x18, n])
+    if n < 65536:
+        return bytes([0x19]) + n.to_bytes(2, "big")
+    return bytes([0x1A]) + n.to_bytes(4, "big")
+
+
+def rewrite_tx(
+    raw: bytes, version: int, drop: set[int] = frozenset(), add: dict | None = None
+) -> bytes:
+    """The transaction ``raw`` with body keys ``drop`` removed and ``add`` (key -> CBOR bytes) set.
+
+    The body map is re-emitted in ascending key order; the witnesses and the rest are
+    the original bytes (so the body hash, ``txInfoId``, changes with the body).
+    """
+    v = Version(version)
+    d = VersionedDecoder(raw, v)
+    d.decode_list_len()
+    body_start = d.offset()
+    n = d.decode_map_len()
+    entries: dict[int, bytes] = {}
+    for _ in range(n):
+        key = d.decode_word()
+        s = d.offset()
+        d.skip_term()
+        entries[key] = raw[s : d.offset()]
+    body_end = d.offset()
+    for k in drop:
+        entries.pop(k, None)
+    entries.update(add or {})
+    body = _map_header(len(entries)) + b"".join(uint(k) + entries[k] for k in sorted(entries))
+    return raw[:body_start] + body + raw[body_end:]

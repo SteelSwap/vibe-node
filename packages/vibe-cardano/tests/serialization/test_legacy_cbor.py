@@ -13,7 +13,8 @@ recreate it. Rows, each input with ``raw_tags`` off and on:
   random structures): the decoded value (described by ``_describe``; ``IAK`` marks an
   indefinite array in an immutable position), the bytes ``dumps`` and
   ``dumps(canonical=True)`` gave (or the error), and the same through pycardano's
-  ``default_encoder``;
+  ``default_encoder``. The ``canonical`` fields are no longer checked: no src path
+  encoded canonically, so m7.1.14a deleted ``dumps(canonical=True)``;
 * ``path``: every vendored consensus golden and ledger ``.cbor`` file, as SHA-256
   digests of the same;
 * ``error_cbor``: 4,743 mutated and random inputs with the decode outcome (both
@@ -156,16 +157,15 @@ def test_small_inputs_match_main_runtime(row: dict) -> None:
         return
     value = legacy_cbor.loads(data, raw_tags=row["raw_tags"])
     assert _describe(value) == _immutable_as_tuple(row["value"])
-    for field, canonical in (("dumps", False), ("canonical", True)):
-        got = legacy_cbor.dumps(value, canonical=canonical).hex()
-        if _has_iak(row["value"]):
-            # main could not encode these at all; the key re-encodes definite here.
-            assert isinstance(row[field], dict)
-            assert _describe(legacy_cbor.loads(bytes.fromhex(got), raw_tags=row["raw_tags"])) == (
-                _describe(value)
-            )
-        else:
-            assert got == _expected_bytes(row, field)
+    got = legacy_cbor.dumps(value).hex()
+    if _has_iak(row["value"]):
+        # main could not encode these at all; the key re-encodes definite here.
+        assert isinstance(row["dumps"], dict)
+        assert _describe(legacy_cbor.loads(bytes.fromhex(got), raw_tags=row["raw_tags"])) == (
+            _describe(value)
+        )
+    else:
+        assert got == _expected_bytes(row, "dumps")
 
 
 def test_vendored_goldens_match_main_runtime() -> None:
@@ -174,12 +174,8 @@ def test_vendored_goldens_match_main_runtime() -> None:
     mismatches = []
     for row in REAL:
         value = legacy_cbor.loads((ROOT / row["path"]).read_bytes(), raw_tags=row["raw_tags"])
-        got = (
-            _sha_json(_describe(value)),
-            _sha(legacy_cbor.dumps(value)),
-            _sha(legacy_cbor.dumps(value, canonical=True)),
-        )
-        want = (row["value"], _expected_bytes(row, "dumps"), _expected_bytes(row, "canonical"))
+        got = (_sha_json(_describe(value)), _sha(legacy_cbor.dumps(value)))
+        want = (row["value"], _expected_bytes(row, "dumps"))
         if got != want:
             mismatches.append((row["path"], row["raw_tags"]))
     # The one vendored file with an indefinite array inside a map key (IAK): main
@@ -309,9 +305,10 @@ def test_text_chunk_splitting_a_character_fails() -> None:
         legacy_cbor.loads(bytes.fromhex("7f61c361a9ff"))
 
 
-def test_canonical_indefinite_map_sorts_keys_length_first() -> None:
-    m = IndefiniteMap({b"aa": 1, 24: 2, -1: 3, 1: 4})
-    assert legacy_cbor.dumps(m, canonical=True).hex() == "bf0104200318180242616101ff"
+def test_canonical_encoding_is_retired() -> None:
+    """``dumps(canonical=True)`` had no src caller and was deleted (m7.1.14a)."""
+    with pytest.raises(TypeError):
+        legacy_cbor.dumps(IndefiniteMap({1: 2}), canonical=True)  # type: ignore[call-arg]
 
 
 # --- tags --------------------------------------------------------------------------

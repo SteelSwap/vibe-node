@@ -37,6 +37,8 @@ from __future__ import annotations
 import ast
 import importlib.metadata
 import json
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -61,9 +63,12 @@ GUARDED = (
     "ledger/core/state_codec.py",  # m7.1.9: the certificate decoder's pool-params leaf
     "ledger/eras/allegra",
     "ledger/eras/alonzo",
+    "ledger/eras/babbage/tx.py",  # m7.1.15a
     "ledger/eras/block.py",
     "ledger/eras/conway",
+    "ledger/eras/mary/tx.py",  # m7.1.15a
     "ledger/eras/shelley/block_body.py",
+    "ledger/eras/shelley/tx.py",  # m7.1.15a
     "protocol",
     "serialization/ns.py",
     "serialization/cardano_block.py",
@@ -138,13 +143,16 @@ def test_allowed_exceptions_are_guarded_and_never_cryptography() -> None:
 FORBIDDEN_CBOR = ("cbor2pure", "cbor", "flynn")
 # Every vibe-node Python tree (vendor/ and virtualenvs are not ours).
 REPO_TREES = ("packages", "tests", "scripts", "benchmarks", "infra", "src", "docs")
-# The one file allowed to import cbor2pure: it records main's pre-1.1c behaviour
-# (cbor2pure patched by pycardano) for the legacy_cbor parity golden, and runs only
-# in main's old environment, never in this one.
+# The files allowed to import cbor2pure. The recorder records main's pre-1.1c
+# behaviour (cbor2pure patched by pycardano) for the legacy_cbor parity golden; the
+# m7.1.12b decode benchmark times ``cbor2pure.loads`` as the 1.14 speed gate's
+# baseline, behind its ``--cbor2pure`` flag only. Both run in an environment that has
+# cbor2pure 5.8.0, never in this one.
 BASELINE_RECORDERS = {
     "packages/vibe-cardano/tests/serialization/golden/record_legacy_cbor_baseline.py": {
         "cbor2pure"
     },
+    "benchmarks/block_decode/conway_block_decode.py": {"cbor2pure"},
 }
 CBOR2_FORK = "github.com/theeldermillenial/cbor2"
 CBOR2_FORK_VERSION = "6.3.0.post1"
@@ -266,12 +274,93 @@ def test_retired_modules_are_gone_and_not_imported() -> None:
     assert not violations, "\n".join(violations)
 
 
-# Retired names: duplicates whose module still exists (their owner deletes them) but
-# that no vibe-node file may import again. ``compute_script_integrity_hash`` re-encoded
+# Retired names: names whose module still exists but that no vibe-node file may import
+# or reach as a module attribute again. ``compute_script_integrity_hash`` re-encoded
 # the redeemers and datums; the script integrity hash is taken over their original
 # bytes by ``ledger/eras/alonzo/script_integrity.py`` (m7.1.10a, SER-11). Its
-# definition in ``ledger/alonzo_types.py`` is S4a's to delete.
-RETIRED_NAMES = ("vibe.cardano.ledger.alonzo_types.compute_script_integrity_hash",)
+# definition in ``ledger/alonzo_types.py`` is S4a's to delete. The ``crypto/ocert.py``
+# names are the spec-shaped OCERT check that 3.9b deleted (m7.3.9b): a header's
+# OCERT checks are ``doValidateKESSignature``'s, in consensus/protocol/praos.py
+# (3.9a); ``slot_to_kes_period`` duplicated ``kesPeriod`` (protocol/praos/header.py).
+#
+# ``LEGACY_SERIALIZATION_DELETED`` (m7.1.14a) are the parts of the legacy serialization
+# modules that no src path reached, deleted with their tests: the bytes-level
+# ``decode_block_body`` and ``decode_block_transactions`` (the live body decode is
+# ``decode_block_body_from_array``) and ``legacy_cbor``'s unused re-exports. They
+# must stay gone (``test_deleted_legacy_names_are_gone``). What replaces them is
+# Haskell's original-bytes discipline: ``Cardano.Ledger.Core.txIdTxBody``
+# (Core.hs:674-675) and ``Cardano.Protocol.Praos.BlockHeader.headerHash``
+# (BlockHeader.hs:169-172) hash through ``hashAnnotated``, over
+# ``MemoBytes.Internal.originalBytes`` (Internal.hs:200), never a re-encoding.
+LEGACY_SERIALIZATION_DELETED = (
+    "vibe.cardano.serialization.transaction.decode_block_body",
+    "vibe.cardano.serialization.transaction.decode_block_transactions",
+    "vibe.cardano.serialization.legacy_cbor.CBORDecodeError",
+    "vibe.cardano.serialization.legacy_cbor.CBOREncodeError",
+    "vibe.cardano.serialization.legacy_cbor.CBORPreEncoded",
+    "vibe.cardano.serialization.legacy_cbor.CBORSimpleValue",
+    "vibe.cardano.serialization.legacy_cbor.undefined",
+)
+RETIRED_NAMES = (
+    "vibe.cardano.ledger.alonzo_types.compute_script_integrity_hash",
+    "vibe.cardano.crypto.ocert.validate_ocert",
+    "vibe.cardano.crypto.ocert.OCertFailure",
+    "vibe.cardano.crypto.ocert.OCertError",
+    "vibe.cardano.crypto.ocert.slot_to_kes_period",
+    *LEGACY_SERIALIZATION_DELETED,
+)
+
+
+def _module_bindings(tree: ast.AST, package: str | None) -> dict[str, str]:
+    """Local names an import binds to a vibe module (``from P import m [as a]``, ``import m as a``)."""
+    bound: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.asname:
+                    bound[a.asname] = a.name
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                if package is None:
+                    continue
+                pkg = package.split(".")
+                pkg = pkg[: len(pkg) - (node.level - 1)]
+                base = ".".join([*pkg, base] if base else pkg)
+            for a in node.names:
+                bound[a.asname or a.name] = f"{base}.{a.name}"
+    return bound
+
+
+def _attribute_uses(tree: ast.AST, package: str | None) -> list[tuple[int, str]]:
+    """Every ``a.b.c`` attribute chain, its head resolved through the file's import bindings."""
+    bound = _module_bindings(tree, package)
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute):
+            continue
+        parts, cur = [node.attr], node.value
+        while isinstance(cur, ast.Attribute):
+            parts.append(cur.attr)
+            cur = cur.value
+        if isinstance(cur, ast.Name):
+            head = bound.get(cur.id, cur.id)
+            found.append((node.lineno, ".".join([head, *reversed(parts)])))
+    return found
+
+
+def _retired_name_violations(tree: ast.AST, package: str | None, rel: str) -> list[str]:
+    violations = [
+        f"{rel}:{line} imports {name}"
+        for line, name in _imported_modules(tree, package)
+        if name in RETIRED_NAMES
+    ]
+    violations += [
+        f"{rel}:{line} uses {name}"
+        for line, name in _attribute_uses(tree, package)
+        if name in RETIRED_NAMES
+    ]
+    return violations
 
 
 def test_retired_names_are_not_imported() -> None:
@@ -279,10 +368,48 @@ def test_retired_names_are_not_imported() -> None:
     for path in _repo_python_files():
         tree = ast.parse(path.read_text(), filename=str(path))
         rel = path.relative_to(ROOT).as_posix()
-        for line, name in _imported_modules(tree, _package_of(path)):
-            if name in RETIRED_NAMES:
-                violations.append(f"{rel}:{line} imports {name}")
+        violations += _retired_name_violations(tree, _package_of(path), rel)
     assert not violations, "\n".join(violations)
+
+
+def test_deleted_legacy_names_are_gone() -> None:
+    import importlib
+
+    for dotted in LEGACY_SERIALIZATION_DELETED:
+        mod, name = dotted.rsplit(".", 1)
+        assert not hasattr(importlib.import_module(mod), name), f"{dotted} is back"
+
+
+def test_retired_name_guard_catches_attribute_use() -> None:
+    lc = "vibe.cardano.serialization.legacy_cbor"
+    for package, src in (
+        (
+            "vibe.cardano.node",
+            "from vibe.cardano.serialization import legacy_cbor\nlegacy_cbor.undefined\n",
+        ),
+        (
+            "vibe.cardano.node",
+            "from vibe.cardano.serialization import legacy_cbor as lc\nlc.CBORSimpleValue\n",
+        ),
+        (
+            "vibe.cardano.node",
+            "import vibe.cardano.serialization.legacy_cbor\nvibe.cardano.serialization.legacy_cbor.CBORPreEncoded\n",
+        ),
+        ("vibe.cardano.serialization", "from . import legacy_cbor\nlegacy_cbor.CBORDecodeError\n"),
+        (
+            "vibe.cardano.serialization",
+            "def f():\n    from . import transaction\n    transaction.decode_block_body(b'')\n",
+        ),
+        (
+            "vibe.cardano.node",
+            "from vibe.cardano.serialization.transaction import decode_block_transactions\n",
+        ),
+    ):
+        assert _retired_name_violations(ast.parse(src), package, "x.py"), src
+    # A live name through the same spellings is not a violation.
+    ok = "from vibe.cardano.serialization import legacy_cbor\nlegacy_cbor.loads(b'')\n"
+    assert not _retired_name_violations(ast.parse(ok), "vibe.cardano.node", "x.py")
+    assert f"{lc}.undefined" in RETIRED_NAMES
 
 
 def test_retired_name_guard_resolves_relative_imports() -> None:
@@ -312,3 +439,312 @@ def test_guard_detects_lazy_imports() -> None:
     src = "def f():\n    import cbor2pure\n    from nacl.signing import VerifyKey\n"
     roots = {r for _, r in _imported_roots(ast.parse(src))}
     assert {"cbor2pure", "nacl"} <= roots
+
+
+# The legacy serialization (``serialization.block``, ``serialization.transaction``,
+# ``serialization.legacy_cbor``; M7.1.14 deletes them) may not be reached from the
+# rebuilt codecs listed here, neither by their own imports nor through what those
+# import (m7.1.13a: the GenTx codecs).
+LEGACY_SERIALIZATION_MODULES = tuple(
+    f"vibe.cardano.serialization.{m}" for m in ("block", "transaction", "legacy_cbor")
+)
+LEGACY_FREE = ("vibe.cardano.serialization.gentx",)
+
+
+def test_rebuilt_codecs_do_not_reach_the_legacy_serialization() -> None:
+    for mod in LEGACY_FREE:
+        path = VC / Path(*mod.split(".")[2:]).with_suffix(".py")
+        tree = ast.parse(path.read_text(), filename=str(path))
+        direct = [
+            (line, name)
+            for line, name in _imported_modules(tree, _package_of(path))
+            if any(name == m or name.startswith(m + ".") for m in LEGACY_SERIALIZATION_MODULES)
+        ]
+        assert not direct, f"{mod} imports {direct}"
+        code = (
+            f"import sys, {mod}\n"
+            f"print(sorted(m for m in sys.modules if m in {list(LEGACY_SERIALIZATION_MODULES)!r}))"
+        )
+        out = subprocess.run(
+            [sys.executable, "-W", "ignore", "-c", code],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert out.stdout.strip() == "[]", f"{mod} reaches {out.stdout.strip()}"
+
+
+def test_the_legacy_serialization_guard_sees_a_transitive_import() -> None:
+    code = (
+        "import sys, vibe.cardano.serialization.block\n"
+        f"print(sorted(m for m in sys.modules if m in {list(LEGACY_SERIALIZATION_MODULES)!r}))"
+    )
+    out = subprocess.run(
+        [sys.executable, "-W", "ignore", "-c", code], capture_output=True, text=True, check=True
+    )
+    assert "vibe.cardano.serialization.block" in out.stdout
+
+
+# The legacy serialization ratchet (m7.1.14a). ``serialization/block.py``,
+# ``serialization/transaction.py`` and ``serialization/legacy_cbor.py`` are the
+# pre-rework decoders and value codec; their live paths re-encode decoded values to
+# hash them, where Haskell hashes the original bytes (``MemoBytes`` ``originalBytes``
+# and ``getMemoSafeHash``, MemoBytes/Internal.hs:200, 308-309; ``decodeDiskHfcBlock``,
+# ouroboros-consensus-cardano Cardano/Node.hs:181). Each owner's cutover moves its
+# file off them (M7.7.12 and M7.7.8 peer_manager.py, M7.6.9 chaindb.py, replay.py and
+# mithril.py, M7.3.14b run.py, M7.4.27 ledger/byron.py, M7.4.26 the codec users), and
+# M7.1.14 then deletes the modules. Until then the set of files that reach them, by
+# import in any spelling or by a dotted-path string (``monkeypatch.setattr``), and
+# the modules each file reaches, may only shrink: a new importer fails
+# ``test_legacy_serialization_importers_only_shrink``, and a file that stopped
+# importing must leave this table (``..._table_has_no_stale_entries``), so the
+# allowance cannot grow back. Frozen on the wave I base (60 files, 78 file-module
+# pairs, this guard excluded), plus the files merges of origin/main brought in: one
+# in wave K, and three tests in wave O's catch-up (main's #277: M7.8.15a's
+# test_praos_block_forging.py and test_forge_loop_hotkey.py, M7.7.7d's
+# test_chain_follower_net_m1.py), less forge/block.py, which M7.8.8a moved off.
+LEGACY_SERIALIZATION = ("block", "transaction", "legacy_cbor")
+_LEGACY_PREFIX = "vibe.cardano.serialization."
+LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
+    "benchmarks/data_structures/bench_real_workload.py": frozenset({"legacy_cbor"}),
+    "benchmarks/data_structures/bench_serialization.py": frozenset({"legacy_cbor"}),
+    "benchmarks/value_types/component_baseline.py": frozenset({"legacy_cbor"}),
+    "benchmarks/value_types/disk_maps.py": frozenset({"legacy_cbor"}),
+    "benchmarks/value_types/hot_types.py": frozenset({"legacy_cbor"}),
+    "benchmarks/value_types/small_maps.py": frozenset({"legacy_cbor"}),
+    "benchmarks/value_types/value_types.py": frozenset({"legacy_cbor"}),
+    "infra/preview-sync/diagnostics/diagnose_praos_divergence.py": frozenset({"block"}),
+    "infra/preview-sync/diagnostics/simulate_praos.py": frozenset({"block"}),
+    "packages/vibe-cardano/src/vibe/cardano/consensus/shelley/select_view_bridge.py": frozenset(
+        {"block", "legacy_cbor"}
+    ),
+    "packages/vibe-cardano/src/vibe/cardano/ledger/alonzo.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/src/vibe/cardano/ledger/alonzo_types.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/src/vibe/cardano/ledger/byron.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/src/vibe/cardano/mempool/node_ledger.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/src/vibe/cardano/network/blockfetch/codec.py": frozenset(
+        {"legacy_cbor"}
+    ),
+    "packages/vibe-cardano/src/vibe/cardano/network/blockfetch_protocol.py": frozenset(
+        {"legacy_cbor"}
+    ),
+    "packages/vibe-cardano/src/vibe/cardano/network/chainsync.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/src/vibe/cardano/network/handshake/codec.py": frozenset(
+        {"legacy_cbor"}
+    ),
+    "packages/vibe-cardano/src/vibe/cardano/network/handshake_protocol.py": frozenset(
+        {"legacy_cbor"}
+    ),
+    "packages/vibe-cardano/src/vibe/cardano/network/local_chainsync.py": frozenset(
+        {"legacy_cbor"}
+    ),
+    "packages/vibe-cardano/src/vibe/cardano/network/local_statequery.py": frozenset(
+        {"legacy_cbor"}
+    ),
+    "packages/vibe-cardano/src/vibe/cardano/network/local_txsubmission.py": frozenset(
+        {"legacy_cbor"}
+    ),
+    "packages/vibe-cardano/src/vibe/cardano/node/forge_loop.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/src/vibe/cardano/node/inbound_server.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/src/vibe/cardano/node/peer_manager.py": frozenset(
+        {"block", "legacy_cbor", "transaction"}
+    ),
+    "packages/vibe-cardano/src/vibe/cardano/node/run.py": frozenset({"block", "legacy_cbor"}),
+    "packages/vibe-cardano/src/vibe/cardano/serialization/block.py": frozenset(
+        {"legacy_cbor", "transaction"}
+    ),
+    "packages/vibe-cardano/src/vibe/cardano/serialization/transaction.py": frozenset(
+        {"legacy_cbor"}
+    ),
+    "packages/vibe-cardano/src/vibe/cardano/storage/chaindb.py": frozenset(
+        {"block", "legacy_cbor"}
+    ),
+    "packages/vibe-cardano/src/vibe/cardano/sync/mithril.py": frozenset({"block", "legacy_cbor"}),
+    "packages/vibe-cardano/src/vibe/cardano/sync/replay.py": frozenset(
+        {"legacy_cbor", "transaction"}
+    ),
+    "packages/vibe-cardano/src/vibe/cardano/testing/chain_blocks.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/tests/consensus/test_cardano_era_index.py": frozenset({"block"}),
+    "packages/vibe-cardano/tests/consensus/test_praos_block_forging.py": frozenset(
+        {"legacy_cbor"}
+    ),
+    "packages/vibe-cardano/tests/consensus/test_select_view_bridge.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/tests/mempool/test_mempool_node_wiring.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/tests/network/test_network_parity.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/tests/node/test_chain_follower_net_m1.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/tests/node/test_forge_loop_block_context.py": frozenset(
+        {"block", "legacy_cbor"}
+    ),
+    "packages/vibe-cardano/tests/node/test_forge_loop_hotkey.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/tests/node/test_node.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/tests/serialization/test_conway_header_decode.py": frozenset({"block"}),
+    "packages/vibe-cardano/tests/serialization/test_legacy_cbor.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/tests/serialization/test_legacy_cbor_deep_encode.py": frozenset(
+        {"legacy_cbor"}
+    ),
+    "packages/vibe-cardano/tests/serialization/test_legacy_cbor_set_tag.py": frozenset(
+        {"legacy_cbor"}
+    ),
+    "packages/vibe-cardano/tests/storage/chaindb_sigkill_child.py": frozenset(
+        {"block", "legacy_cbor"}
+    ),
+    "packages/vibe-cardano/tests/storage/test_chaindb_sigkill.py": frozenset(
+        {"block", "legacy_cbor"}
+    ),
+    "packages/vibe-cardano/tests/storage/test_chaindb_volatile_cutover.py": frozenset(
+        {"block", "legacy_cbor"}
+    ),
+    "packages/vibe-cardano/tests/sync/test_bootstrap_era_handling.py": frozenset({"block"}),
+    "packages/vibe-cardano/tests/unit/test_serialization_parity.py": frozenset(
+        {"block", "legacy_cbor", "transaction"}
+    ),
+    # Entered with the wave K merge of origin/main (wave J's M7.0.11a block
+    # differential, built in parallel with the ratchet): its legacy-ChainDB adapter
+    # hands the header as ``legacy_cbor.CBORTag(24, ...)``. Leaves with M7.6.9.
+    "packages/vibe-tools/src/vibe/tools/conformance/blockdiff.py": frozenset({"legacy_cbor"}),
+    "tests/benchmark/conftest.py": frozenset({"legacy_cbor"}),
+    "tests/benchmark/test_bench_cbor.py": frozenset({"block", "legacy_cbor"}),
+    "tests/benchmark/test_bench_forge.py": frozenset({"legacy_cbor"}),
+    "tests/benchmark/test_bench_pipeline.py": frozenset({"block", "legacy_cbor", "transaction"}),
+    "tests/conformance/toolbox/test_toolbox.py": frozenset({"legacy_cbor"}),
+    "tests/integration/devnet/test_cbor_roundtrip.py": frozenset({"legacy_cbor"}),
+    "tests/property/test_block_header_props.py": frozenset({"block"}),
+    "tests/sync/test_cbor2pure_race.py": frozenset({"legacy_cbor"}),
+    "tests/unit/test_block_body.py": frozenset({"legacy_cbor", "transaction"}),
+    "tests/unit/test_block_header.py": frozenset({"block"}),
+    "tests/unit/test_blockfetch_pipelined.py": frozenset({"legacy_cbor"}),
+}
+
+
+def _legacy_modules_reached(tree: ast.AST, package: str | None) -> set[str]:
+    reached: set[str] = set()
+    names = [n for _, n in _imported_modules(tree, package)]
+    names += [n for _, n in _dynamic_imports(tree)]
+    names += [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    ]
+    for name in names:
+        for leaf in LEGACY_SERIALIZATION:
+            full = _LEGACY_PREFIX + leaf
+            if name == full or name.startswith(full + "."):
+                reached.add(leaf)
+    return reached
+
+
+def _dynamic_imports(tree: ast.AST) -> list[tuple[int, str]]:
+    """``importlib.import_module("m")`` and ``__import__("m")`` with a constant name."""
+    return [
+        (node.lineno, node.args[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "attr", getattr(node.func, "id", None))
+        in ("import_module", "__import__")
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    ]
+
+
+def _legacy_importers() -> dict[str, set[str]]:
+    this = Path(__file__).resolve()
+    found: dict[str, set[str]] = {}
+    for path in _repo_python_files():
+        if path.resolve() == this:
+            continue
+        tree = ast.parse(path.read_text(), filename=str(path))
+        reached = _legacy_modules_reached(tree, _package_of(path))
+        if reached:
+            found[path.relative_to(ROOT).as_posix()] = reached
+    return found
+
+
+def _ratchet_violations(
+    actual: dict[str, set[str]], allowed: dict[str, frozenset[str]]
+) -> tuple[list[str], list[str]]:
+    """(new importers or new modules per file, allowlist entries no longer used)."""
+    grown = [
+        f"{rel} reaches serialization.{leaf}"
+        for rel, leaves in sorted(actual.items())
+        for leaf in sorted(leaves - allowed.get(rel, frozenset()))
+    ]
+    stale = [
+        f"{rel}: serialization.{leaf} is allowed but no longer reached"
+        for rel, leaves in sorted(allowed.items())
+        for leaf in sorted(leaves - actual.get(rel, set()))
+    ]
+    return grown, stale
+
+
+def test_legacy_serialization_importers_only_shrink() -> None:
+    grown, _ = _ratchet_violations(_legacy_importers(), LEGACY_SERIALIZATION_IMPORTERS)
+    assert not grown, (
+        "new legacy serialization importers (decode through vibe.cardano.binary and "
+        "the era block decoders instead):\n" + "\n".join(grown)
+    )
+
+
+def test_legacy_serialization_table_has_no_stale_entries() -> None:
+    _, stale = _ratchet_violations(_legacy_importers(), LEGACY_SERIALIZATION_IMPORTERS)
+    assert not stale, "remove these from LEGACY_SERIALIZATION_IMPORTERS:\n" + "\n".join(stale)
+
+
+def test_legacy_ratchet_catches_every_spelling() -> None:
+    """Mutation check: each way a file can reach a legacy module is seen."""
+    cases = (
+        ("vibe.cardano.node", "import vibe.cardano.serialization.block\n", "block"),
+        (
+            "vibe.cardano.node",
+            "from vibe.cardano.serialization.block import BlockHeader\n",
+            "block",
+        ),
+        (
+            "vibe.cardano.node",
+            "from vibe.cardano.serialization import transaction\n",
+            "transaction",
+        ),
+        (
+            "vibe.cardano.node",
+            "def f():\n    from vibe.cardano.serialization import legacy_cbor\n",
+            "legacy_cbor",
+        ),
+        ("vibe.cardano.serialization", "from . import legacy_cbor\n", "legacy_cbor"),
+        ("vibe.cardano.serialization", "from .transaction import _tx_hash\n", "transaction"),
+        ("vibe.cardano.serialization.x", "from ..block import block_hash\n", "block"),
+        (
+            "vibe.cardano.node",
+            "importlib.import_module('vibe.cardano.serialization.block')\n",
+            "block",
+        ),
+        (
+            "vibe.cardano.node",
+            "mp.setattr('vibe.cardano.serialization.block.decode_block_header', f)\n",
+            "block",
+        ),
+    )
+    for package, src, leaf in cases:
+        assert _legacy_modules_reached(ast.parse(src), package) == {leaf}, src
+    # Look-alikes are not legacy: the rebuilt serialization modules and the prose.
+    for src in (
+        "from vibe.cardano.serialization import cardano_block, ns, gentx\n",
+        "import vibe.cardano.serialization.blocks\n",
+        "x = 'see vibe.cardano.serialization.block for the old decoder'\n",
+    ):
+        assert not _legacy_modules_reached(ast.parse(src), "vibe.cardano.node"), src
+
+
+def test_legacy_ratchet_refuses_growth_and_stale_entries() -> None:
+    """Mutation check on the comparison: a new file, a new module, a dropped importer."""
+    allowed = {"a.py": frozenset({"block"}), "b.py": frozenset({"legacy_cbor"})}
+    assert _ratchet_violations({"a.py": {"block"}, "b.py": {"legacy_cbor"}}, allowed) == ([], [])
+    grown, _ = _ratchet_violations(
+        {**{"a.py": {"block"}, "b.py": {"legacy_cbor"}}, "c.py": {"block"}}, allowed
+    )
+    assert grown == ["c.py reaches serialization.block"]
+    grown, _ = _ratchet_violations(
+        {"a.py": {"block", "transaction"}, "b.py": {"legacy_cbor"}}, allowed
+    )
+    assert grown == ["a.py reaches serialization.transaction"]
+    _, stale = _ratchet_violations({"a.py": {"block"}}, allowed)
+    assert stale == ["b.py: serialization.legacy_cbor is allowed but no longer reached"]
