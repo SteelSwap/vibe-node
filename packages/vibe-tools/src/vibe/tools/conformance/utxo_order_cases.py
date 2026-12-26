@@ -26,8 +26,11 @@ Haskell (cardano-ledger 8af7a3a9, paths under vendor/cardano-ledger/eras/):
   Ledger/Address.hs:334-340: the derivation path's payload plus the unknown attributes),
   then ``validateWrongNetwork``, ``validateWrongNetworkWithdrawal`` and
   ``validateWrongNetworkInTxBody`` (Babbage Rules/Utxo.hs:407-420);
-* a Plutus spend whose upper bound is far past the forecast horizon: accepted
-  (``unsafeLinearExtendEpochInfo``, Alonzo Rules/Utxo.hs:379-398).
+* a Plutus spend whose upper bound is far past the forecast horizon: UTXO's
+  ``validateOutsideForecast`` passes it (``unsafeLinearExtendEpochInfo``, Alonzo
+  Rules/Utxo.hs:375-398), and UTXOS rejects it when the script context is built:
+  ``CollectErrors [BadTranslation (TimeTranslationPastHorizon _)]`` (Alonzo
+  Plutus/TxInfo.hs:230, 273-274).
 
 The verdicts, not the case names, are the expected answers: each is Haskell's
 ``applyTx`` answer from the pinned image (its ID in ``meta.json``).

@@ -6,7 +6,7 @@
     "seed": 421,
     "sources_sha256": {
       "packages/vibe-tools/src/vibe/tools/conformance/tx_corpus_gen.py": "c617eacffbdfec505dcd49f9621f063315e7e9c9cb3969371ab4606235bff35d",
-      "packages/vibe-tools/src/vibe/tools/conformance/utxo_order_cases.py": "50104744508672c6b29fd2b4cce760a16486ad907e1fe0475edac5277723bcc8"
+      "packages/vibe-tools/src/vibe/tools/conformance/utxo_order_cases.py": "ee8ec8cb2045c16963361422217c7cd0b543ba1c37f8d29fff0e2862a4ff37e9"
     }
   },
   "module": "m7.4.6",
