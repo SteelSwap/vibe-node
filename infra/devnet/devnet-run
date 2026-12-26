@@ -169,6 +169,15 @@ ship() {
             || die "$sub is not checked out at $sha (git submodule update --init $sub)"
         git -C "$ROOT/$sub" archive --format=tar --prefix="$sub/" "$sha"
     done
+    # One file of vendor/cardano-ledger, not the whole submodule: the Conway
+    # golden transaction the N2C cli capture submits (n2c_cli_capture_devnet.sh,
+    # which refuses to run without it). Shipped when the submodule is checked out
+    # at the commit the tree records; otherwise left out.
+    if sha="$(git -C "$ROOT" rev-parse -q --verify "$commit:vendor/cardano-ledger" 2>/dev/null)" \
+        && git -C "$ROOT/vendor/cardano-ledger" cat-file -e "$sha^{commit}" 2>/dev/null; then
+        git -C "$ROOT/vendor/cardano-ledger" archive --format=tar --prefix=vendor/cardano-ledger/ \
+            "$sha" eras/conway/impl/golden/tx.cbor
+    fi
 }
 # LogLevel=ERROR on both: at INFO, ssh -tt ends with "Connection to <host>
 # closed." (OpenSSH clientloop), which names the host on every console. Real
