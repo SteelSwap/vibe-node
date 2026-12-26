@@ -20,8 +20,9 @@ tests run offline:
   the valid chain and of the chain with duplicates; adopting the flipped-KES
   blocks is a registered divergence (EVID-MISS-1, m7.6.9);
 * vibe's ledger sink (the extended-ledger library) is compared case by case;
-  every kind is a registered divergence until m7.3.16, m7.3.13 and
-  m7.4.22/m7.4.25 land (tests/conformance/divergences/conformance.toml).
+  every kind is a registered divergence until m7.3.8c, m7.3.13, m7.4.21 and m7.4.25
+  land (tests/conformance/divergences/conformance.toml). BBODY on its own (m7.4.22)
+  is compared in test_bbody_differential.py.
 """
 
 from __future__ import annotations
@@ -272,9 +273,8 @@ def test_ledger_sink_verdicts(
 
     vibe replays the chain from the first snapshot with its own states and
     applies each case to its own state after the case's parent. Registered
-    divergences until vibe's ``protocol_info_cardano`` (m7.3.16), HFC
-    ``ExtLedgerState`` apply (m7.3.13) and BBODY/LEDGERS (m7.4.22, m7.4.25)
-    exist.
+    divergences until vibe's HFC ``ExtLedgerState`` apply (m7.3.8c, m7.3.13), LEDGER
+    (m7.4.21) and the Shelley ledger glue (m7.4.25) exist.
     """
     listed = json.loads((CHAIN / "chain.json").read_text())
     sink = LibraryExtLedgerSink(CHAIN / "env/configuration.yaml")

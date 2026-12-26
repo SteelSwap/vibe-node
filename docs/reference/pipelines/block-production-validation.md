@@ -401,19 +401,40 @@ module 3.18.
 
 ### 5c. Block Body Validation (BBODY Rule)
 
-Full ledger validation of all transactions in the block:
+Conway's BBODY runs these checks, in this order, and keeps going after a failure
+(every failure is reported; the list is newest first):
 
-1. **Body hash** — CBOR hash of body matches header's `bhash`
-2. **Body size** — actual size matches header's `bsize`
-3. **Transaction validation** (per era):
-   - UTXO rules (value preservation, fee adequacy, TTL)
-   - UTXOW rules (witness verification)
-   - Script evaluation (Alonzo+ Plutus)
-   - Governance (Conway)
-4. **State transitions** — apply all valid transactions to produce new ledger state
+1. **Header protocol version** (`HeaderProtVerTooHigh`, Mainnet only): the header's
+   major version is at most one above the current one.
+2. **Reference scripts** (`BodyRefScriptsSizeTooBig`): the block's reference-script
+   bytes are at most 1 MiB. From protocol version 11 a transaction also pays for the
+   scripts of outputs that earlier transactions of the same block created.
+3. **Body size** (`WrongBlockBodySizeBBODY`): the body's actual size equals the
+   header's `hbBodySize`.
+4. **Body hash** (`InvalidBodyHashBBODY`): the hash of the body's four segments equals
+   the header's `hbBodyHash`.
+5. **LEDGERS**: LEDGER for every transaction in turn (UTXO, UTXOW, scripts,
+   certificates, governance), each against the state the previous one left, with its
+   index in the block.
+6. **Execution units** (`TooManyExUnits`): the sum of every transaction's redeemer
+   budgets is within `maxBlockExUnits`, memory and steps.
+7. **State**: LEDGERS' ledger state, and one more block for the issuer in
+   `nesBcur` (`incrBlocks`).
 
 **Haskell source:** `Cardano.Ledger.Shelley.API.Validation.applyBlockEither`
-(BBODY), called from ChainSel through `tickThenApply`.
+(BBODY), called from ChainSel through `tickThenApply`; the rule is
+`Cardano.Ledger.Conway.Rules.Bbody` (`bbodyTransition`, then
+`Cardano.Ledger.Alonzo.Rules.Bbody.bbodyTransition`, which calls Shelley's
+`validateBlockBodySize` and `validateBlockBodyHash`).
+
+vibe-node: `vibe.cardano.ledger.eras.conway.rules.bbody` and
+`vibe.cardano.ledger.eras.shelley.api.validation` (module 4.22), as a library. All
+seven steps are built; LEDGER itself is module 4.21, so a block with transactions
+raises `NotImplementedError` at step 5 until then. Checked against the frozen 11.2.4
+block verdicts: Haskell's exact failures on every indefinite-length and foreign body,
+and Haskell's `BlocksMade` over three epochs
+(`tests/conformance/differential/block/test_bbody_differential.py`). Details in
+[Ledger Rules](../../development/subsystems/ledger.md#block-bodies-bbody-the-ledgers-fold-and-applyblock-m7422).
 
 !!! warning "vibe-node today: no ledger validation runs"
     vibe-node does not apply BBODY or any other ledger rule to received blocks

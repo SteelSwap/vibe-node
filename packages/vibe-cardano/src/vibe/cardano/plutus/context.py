@@ -1,13 +1,13 @@
-"""ScriptContext construction for Plutus script evaluation.
+"""ScriptContext construction for PlutusV3 script evaluation (pending module 5.9b).
 
-Builds the ScriptContext (TxInfo + ScriptPurpose) that is passed to Plutus
-validators during script evaluation. The context construction differs per
-Plutus version:
+The PlutusV1/V2 contexts are built by the ledger translation, ported from
+cardano-ledger (module 5.9a): :mod:`vibe.cardano.ledger.eras.alonzo.plutus.tx_info`,
+:mod:`vibe.cardano.ledger.eras.babbage.tx_info` and
+:mod:`vibe.cardano.ledger.eras.conway.tx_info_v1v2`, over the facade's
+``ledger_api_v1``/``ledger_api_v2`` types. Their builders here (``build_v1``,
+``build_v2``, ``build_script_context_v1``/``_v2``) are deleted. What is left builds
+the V3 context and is replaced by m7.5.9b-txinfo-conway-v3:
 
-    - PlutusV1: Basic TxInfo with inputs, outputs, fee, minted, dcerts,
-      withdrawals, valid_range, signatories, data map.
-    - PlutusV2: Adds reference_inputs, outputs with inline datums,
-      and reference scripts.
     - PlutusV3: Adds voting_procedures, proposal_procedures,
       current_treasury_amount, treasury_donation. Redeemer is inlined
       in the ScriptContext rather than passed as a separate argument.
@@ -451,80 +451,6 @@ class TxInfoBuilder:
             entries[cs] = PlutusMap(token_map)
         self.minted = PlutusMap(entries)
 
-    def build_v1(self) -> PlutusConstr:
-        """Build PlutusV1 TxInfo.
-
-        TxInfo = Constr 0 [
-            inputs,         -- [TxInInfo]
-            outputs,        -- [TxOut]
-            fee,            -- Value
-            minted,         -- Value (forge in V1 spec)
-            dcerts,         -- [DCert]
-            withdrawals,    -- Map StakingCredential Integer
-            valid_range,    -- POSIXTimeRange
-            signatories,    -- [PubKeyHash]
-            data,           -- Map DatumHash Datum
-            id              -- TxId
-        ]
-
-        Haskell ref: ``TxInfo`` in ``PlutusLedgerApi.V1.Contexts``
-        """
-        tx_id_constr = PlutusConstr(0, [self.tx_id])
-        return PlutusConstr(
-            0,
-            [
-                PlutusList(self.inputs),
-                PlutusList(self.outputs),
-                self.fee,
-                self.minted,
-                PlutusList(self.dcerts),
-                self.withdrawals,
-                self.valid_range,
-                PlutusList(self.signatories),
-                self.data_map,
-                tx_id_constr,
-            ],
-        )
-
-    def build_v2(self) -> PlutusConstr:
-        """Build PlutusV2 TxInfo.
-
-        TxInfo = Constr 0 [
-            inputs,             -- [TxInInfo]
-            reference_inputs,   -- [TxInInfo]
-            outputs,            -- [TxOut]
-            fee,                -- Value
-            minted,             -- Value
-            dcerts,             -- [DCert]
-            withdrawals,        -- Map StakingCredential Integer
-            valid_range,        -- POSIXTimeRange
-            signatories,        -- [PubKeyHash]
-            redeemers,          -- Map ScriptPurpose Redeemer
-            data,               -- Map DatumHash Datum
-            id                  -- TxId
-        ]
-
-        Haskell ref: ``TxInfo`` in ``PlutusLedgerApi.V2.Contexts``
-        """
-        tx_id_constr = PlutusConstr(0, [self.tx_id])
-        return PlutusConstr(
-            0,
-            [
-                PlutusList(self.inputs),
-                PlutusList(self.reference_inputs),
-                PlutusList(self.outputs),
-                self.fee,
-                self.minted,
-                PlutusList(self.dcerts),
-                self.withdrawals,
-                self.valid_range,
-                PlutusList(self.signatories),
-                self.redeemers,
-                self.data_map,
-                tx_id_constr,
-            ],
-        )
-
     def build_v3(self) -> PlutusConstr:
         """Build PlutusV3 TxInfo.
 
@@ -589,32 +515,6 @@ class TxInfoBuilder:
 # ---------------------------------------------------------------------------
 # ScriptContext construction
 # ---------------------------------------------------------------------------
-
-
-def build_script_context_v1(
-    tx_info: PlutusConstr,
-    purpose: ScriptPurpose,
-) -> PlutusConstr:
-    """Build a PlutusV1 ScriptContext.
-
-    ScriptContext = Constr 0 [TxInfo, ScriptPurpose]
-
-    Haskell ref: ``ScriptContext`` in ``PlutusLedgerApi.V1.Contexts``
-    """
-    return PlutusConstr(0, [tx_info, purpose.to_plutus_data()])
-
-
-def build_script_context_v2(
-    tx_info: PlutusConstr,
-    purpose: ScriptPurpose,
-) -> PlutusConstr:
-    """Build a PlutusV2 ScriptContext.
-
-    ScriptContext = Constr 0 [TxInfo, ScriptPurpose]
-
-    Haskell ref: ``ScriptContext`` in ``PlutusLedgerApi.V2.Contexts``
-    """
-    return PlutusConstr(0, [tx_info, purpose.to_plutus_data()])
 
 
 def build_script_context_v3(

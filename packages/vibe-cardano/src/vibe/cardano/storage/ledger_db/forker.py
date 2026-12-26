@@ -28,6 +28,7 @@ from vibe.cardano.consensus.block.real_point import (
     block_real_point,
     header_real_point,
 )
+from vibe.cardano.core_types import TxIn
 from vibe.cardano.network.block import HasHeader, PointOrOrigin
 from vibe.cardano.storage.ledger_db.api import (
     AnnLedgerError,
@@ -39,7 +40,6 @@ from vibe.cardano.storage.ledger_db.api import (
     StartedPushingBlockToTheLedgerDb,
     SuccessForkerAction,
     TraceValidateEvent,
-    TxIn,
     ValidateArgs,
     ValidateExceededRollBack,
     ValidateLedgerError,

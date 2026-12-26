@@ -631,7 +631,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must ensure: (1) DELPL correctly dispatches pool certificates to the POOL sub-transition, (2) only (slot, pp) are passed as environment to POOL (not ptr or acnt), (3) dstate is preserved unchanged when a pool certificate is processed, (4) pool and delegation certificates are mutually exclusive in dispatch. The existing Haskell test golden vector (DelegateeNotRegisteredDELEG with mkKeyHash 1) should be replicated for the delegation failure path.
 
-**Our status:** superseded for Conway: Conway has no DELPL. CERT dispatches a pool certificate to POOL and a delegation certificate to DELEG (Conway Cert.hs). M7.4.10 ports DELEG and POOL; the test tooling runs them through a CERTS/CERT stand-in that copies the dispatch and the failure nesting (`vibe.tools.oracle.certs_standin`, checked against the 11.2.4 ledger oracle's `ApplyTxError` bytes). The real CERTS/CERT rules are M7.4.11's. See entry 108.
+**Our status:** superseded for Conway: Conway has no DELPL. CERT dispatches a pool certificate to POOL and a delegation certificate to DELEG (Conway Cert.hs). M7.4.10 ports DELEG and POOL, and M7.4.11 ports CERTS and CERT (`eras/conway/rules/certs.py`, `cert.py`), checked against the 11.2.4 ledger oracle's `ApplyTxError` bytes. See entries 108 and 110.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -721,7 +721,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must ensure all five preconditions are checked in order, that ExUnits uses component-wise comparison (both memory AND steps must be ≤ maxBlockExUnits), and that incrBlocks correctly tracks overlay slot membership for the block issuer.
 
-**Our status:** TODO
+**Our status:** matched for Conway (M7.4.22, `ledger/eras/alonzo/rules/bbody.py` run by `ledger/eras/conway/rules/bbody.py`). The Haskell code is Alonzo/Rules/Bbody.hs `bbodyTransition` (177-217): Shelley's size and hash checks, then LEDGERS, then `validateExUnits` (155-175), then `incrBlocks`; every check accumulates. `bBodySize` is the serialised size of the body's four segments (`blockBodySize`); the execution units are `foldMap getTotalExUnits txs` (each transaction's redeemer budgets, a repeated purpose counted once with its last budget) compared with `pointWiseExUnits (<=)`, so memory and steps must both be within the limit. From Babbage `ppDG` is `minBound`, so no slot is an overlay slot and every block counts for its issuer. Checked against the frozen 11.2.4 block verdicts (`tests/conformance/differential/block/test_bbody_differential.py`: the size and hash failures of 120 mutated bodies, and `BlocksMade` over three epochs) and by the Alonzo Imp `enforces ppMaxBlockExUnits` transcription. LEDGERS' LEDGER is M7.4.21's.
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -973,7 +973,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must implement all aspects of the BBODY rule from scratch based on the spec. Tests must cover both precondition checks (size and hash matching), predicate failure cases, the overlay slot logic in incrBlocks, and correct threading of ledger state through the LEDGERS sub-transition.
 
-**Our status:** TODO
+**Our status:** matched for Conway (M7.4.22, `ledger/eras/shelley/rules/bbody.py`). The Haskell code is Shelley/Rules/Bbody.hs `validateBlockBodySize` (250-272) and `validateBlockBodyHash` (274-295), which every later era's BBODY calls; the mismatches are `supplied` = the body's actual value, `expected` = the header's claim. Both failures are reported when both checks fail (Haskell's `InvalidBodyHashBBODY :| [WrongBlockBodySizeBBODY]`, newest first), as on all 108 indefinite-length bodies of the frozen 11.2.4 block verdicts (`tests/conformance/differential/block/test_bbody_differential.py`). The Shelley Imp `WrongBlockBodySizeBBODY`, `InvalidBodyHashBBODY` and `LedgersFailure` specs are transcribed (`packages/vibe-cardano/tests/ledger/eras/conway/test_bbody_rule.py`). The Shelley era's own TPraos BBODY STS is not ported (the node validates Conway blocks only).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1279,7 +1279,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** Python implementation must be tested purely against the spec. Special attention to: the predicate failure types (WrongBlockBodySize, InvalidBodyHash), the overlay-slot conditional in incrBlocks, and correct threading of ledger state through LEDGERS.
 
-**Our status:** TODO
+**Our status:** matched for Conway (M7.4.22); see entry 54 for the size and hash checks and entry 40 for LEDGERS and `incrBlocks`. LEDGERS is Shelley/Rules/Ledgers.hs `ledgersTransition` (203-232): LEDGER for each `(TxIx, tx)` of `zip [minBound ..] txs` with `LedgerEnv slot (Just epoch) ix pp account`, each against the state the previous transaction left (`ledger/eras/shelley/rules/ledgers.py`; LEDGER itself is M7.4.21's).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1955,7 +1955,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** We follow Haskell. `ledger/eras/conway/rules/deleg.py` and `ledger/eras/shelley/rules/pool.py` port the rules, their failure types in constructor order and their CBOR. Every delegator-set change is one `set_with_delta` element, matching Haskell's `Set.insert` at Deleg.hs:346, 368 and the removals through `unDelegReDelegStakePool`/`unDelegReDelegDRep` at Deleg.hs:280-281, 347, 373. The golden test fails if a store-backed state's delegator set stops being a store set, which would mean the set had been rewritten whole. A spec-only POOL would accept transactions the Haskell node rejects (low cost, wrong network, duplicate VRF, out-of-range retirement).
 
-**Our status:** matches Haskell (M7.4.10). 67 certificate transactions run through the 11.2.4 ledger oracle's `applyTx` at PV 9 (the Conway bootstrap phase), PV 10 and PV 11, 201 cases in all. Every verdict, every post-state `CertState` and every predicate-failure byte agree (tests/conformance/vectors/ledger/deleg-pool, `deleg_pool_vectors --check`), and the Haskell Imp `DelegSpec` (Conway, Shelley) and `PoolSpec` (Shelley) transcriptions pass. The rules are not on the live path yet. CERTS/CERT dispatch and GOVCERT are M7.4.11's, the LEDGER/MEMPOOL nesting M7.4.21's, the live certificate path (`ledger/delegation.py`) M7.4.26's, and the certificate decoder M7.1.9's.
+**Our status:** matches Haskell (M7.4.10). 67 certificate transactions run through the 11.2.4 ledger oracle's `applyTx` at PV 9 (the Conway bootstrap phase), PV 10 and PV 11, 201 cases in all. Every verdict, every post-state `CertState` and every predicate-failure byte agree (tests/conformance/vectors/ledger/deleg-pool, `deleg_pool_vectors --check`), and the Haskell Imp `DelegSpec` (Conway, Shelley) and `PoolSpec` (Shelley) transcriptions pass. The rules are not on the live path yet. CERTS/CERT dispatch and GOVCERT are ported (M7.4.11, entry 110); the LEDGER/MEMPOOL nesting is M7.4.21's and the live certificate path (`ledger/delegation.py`) M7.4.26's.
 
 **Discovered during:** M7.4.10 (VNODE-513)
 
@@ -1978,6 +1978,64 @@ Each gap must be matched to Haskell behavior exactly.
 **Our status:** matches Haskell in the library (M7.4.6, VNODE-463); not on the live path.
 
 **Discovered during:** M7.4.6 Conway UTXO (VNODE-463)
+
+## 110. Conway UTXOW — bootstrap witnesses and metadata well-formedness
+
+**Spec reference:** formal-ledger-specs, `Ledger.Conway.Specification.Transaction` (src/Ledger/Conway/Specification/Transaction.lagda.md:220-225, `TxWitnesses` with `vkSigs`, `scripts`, `txdats`, `txrdmrs`) and `Ledger.Conway.Specification.Utxow` (src/Ledger/Conway/Specification/Utxow.lagda.md:229-275, `UTXOW-inductive`)
+
+**Era:** Conway (the checks are Shelley's, composed by Babbage's UTXOW)
+
+**Spec says:** the witnesses are verification-key signatures only: every `(vk, σ)` of `vkSigs` must sign the transaction id, and the needed key hashes must be a subset of the hashes of `dom vkSigs`. For auxiliary data, the only premise is `txADhash ≡ map hash txAD`.
+
+**Haskell does:** `validateVerifiedWits` (Shelley/Rules/Utxow.hs:402-418, cardano-ledger 8af7a3a9) also checks every bootstrap witness's signature, and `keyHashWitnessesTxWits` (cardano-ledger-core Core.hs:548-555) counts each bootstrap witness's `bootstrapWitKeyHash` (the Byron address root) as a witness, so an input at a Byron address is authorised by a bootstrap witness (`bootstrapKeyHash`, Shelley/UTxO.hs:217-226). The Shelley Imp `UtxowSpec` runs its two "Bootstrap Witness" cases with `disableInConformanceIt`, citing formal-ledger-specs issue 1280. `validateMetadata` (Shelley/Rules/Utxow.hs:438-454) distinguishes `MissingTxBodyMetadataHash`, `MissingTxMetadata` and `ConflictingMetadataHash`, and also fails with `InvalidMetadata` when the auxiliary data is not well formed (`validateTxAuxData`, at Conway `validateAlonzoTxAuxData`, Alonzo/TxAuxData.hs:362-373: a Plutus script in the auxiliary data that does not deserialise; no era at this pin checks metadatum sizes there, Shelley/TxAuxData.hs:97, Allegra/TxAuxData.hs:104).
+
+**Delta:** the spec has no bootstrap witnesses, so a Byron-address input cannot be authorised and a bad bootstrap signature is not judged; Haskell does both. The spec does not check auxiliary-data well-formedness.
+
+**Implications:** we follow Haskell: `validate_verified_wits` and `validate_metadata` in `vibe.cardano.ledger.eras.shelley.rules.utxow`, and `bootstrap_key_hash` in `vibe.cardano.ledger.core.address`. Tests: `test_bootstrap_input_needs_its_byron_root_witness`, `test_invalid_witnesses_lists_vkeys_then_bootstrap_keys` and `test_validate_metadata` in `packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxow.py`.
+
+**Our status:** matches Haskell in the library (M7.4.8); not on the live path.
+
+**Discovered during:** M7.4.8 Conway UTXOW
+
+---
+
+## 110. Conway UTXOS — the state update lives in UTXO, and UTXOS can fail on collection
+
+**Spec reference:** formal-ledger-specs, `Ledger.Conway.Specification.Utxo` (src/Ledger/Conway/Specification/Utxo.lagda.md:507-541, the `Scripts-Yes` and `Scripts-No` rules of `_⊢_⇀⦇_,UTXOS⦈_`; :563-565, `UTXO-inductive`)
+
+**Era:** Conway
+
+**Spec says:** UTXOS takes the `UTxOState` and returns the new one: `Scripts-Yes` (scripts pass, `isValid ≡ true`) removes the inputs, adds the outputs, adds the fee, updates the deposits (with a `ValidCertDeposits` premise) and adds the donation; `Scripts-No` (scripts fail, `isValid ≡ false`) spends the collateral, adds the collateral return and adds `collateralFees`. Collecting the scripts with their contexts (`collectP2ScriptsWithContext`) cannot fail.
+
+**Haskell does:** at cardano-ledger 8af7a3a9 UTXOS has `State = ()` and only judges the scripts (`utxosTransition`, Conway/Rules/Utxos.hs:214-231): `expectScriptsToPass` or `babbageEvalScriptsTxInvalid` (Babbage/Rules/Utxos.hs:130-222). The collection is an `Either`: a `Left` is the failure `CollectErrors` (tag 1), checked outside the `2phase` label, so even revalidation reports it. The state update is UTXO's, after UTXOS: `Babbage.updateUTxOState pp certState tx (updateTreasuryDonation tx utxos)` (Conway/Rules/Utxo.hs:250-256; Babbage/Rules/Utxo.hs:464-500 over Shelley/Rules/Utxo.hs:591-656). The deposit arithmetic is `certsTotalDepositsTxBody <-> certsTotalRefundsTxBody`, with no separate deposit premise (deposit mismatches are DELEG's, GOVCERT's and GOV's failures).
+
+**Delta:** the same resulting `UTxOState` for a judged transaction, computed by different rules; Haskell has a failure (`CollectErrors`) the spec cannot produce, and emits its events (`TotalDeposits`, `TxUTxODiff`) from UTXO.
+
+**Implications:** we follow Haskell's split: `UTXOS` in `vibe.cardano.ledger.eras.conway.rules.utxos` is the pure judgment, and `UTXO` in `conway/rules/utxo.py` runs it and then `update_utxo_state` (`eras/babbage/rules/utxo.py`). Failures and events therefore nest as Haskell's do (`UtxosFailure` inside `UtxoFailure`), which is what the N2C `ApplyTxErr` bytes show.
+
+**Our status:** matches Haskell in the library (M7.4.9a, VNODE-487): the `UTxOState` bytes of twelve oracle-applied transactions (both branches; the five `IsValid False` ones with Haskell's recorded script verdict; three of them with staked addresses, so the instant stake moves), the 12 `is_valid_false` differential mutations and the 218-transaction apply_tx replay. Script evaluation is M7.4.9b's: until then a transaction that provides a Plutus script raises `NotImplementedError`. Not on the live path.
+
+**Discovered during:** M7.4.9a Conway UTXOS structure (VNODE-487)
+
+---
+
+## 110. Conway CERTS and GOVCERT: the formal spec's PRE-CERT against Haskell's LEDGER
+
+**Spec reference:** formal-ledger-specs 15b60af6, `Ledger.Conway.Specification.Certs` (src/Ledger/Conway/Specification/Certs.lagda.md: GOVCERT `GOVCERT-regdrep`, `GOVCERT-deregdrep`, `GOVCERT-ccreghot` :521-538; `PRE-CERT` and `CERTS` :568-612)
+
+**Era:** conway
+
+**Spec says:** CERTS is `RunTraceAfter PRE-CERT CERT`. PRE-CERT runs first and does three things. It requires every key-hash withdrawal credential to have a vote delegation and every withdrawal to equal its reward balance. It sets every voting DRep's expiry to `e + drepActivity`, with no dormant epochs. It sets the withdrawn rewards to zero. GOVCERT `regdrep` accepts `d ≡ drepDeposit` for a new DRep, or `d ≡ 0` for a registered one (a re-registration that renews the expiry to `e + drepActivity`). `deregdrep` needs only a registered DRep, and the refund field is not checked. `ccreghot` (hot-key authorization, and resignation as `nothing`) needs a credential in the environment's committee set that has not resigned. There are no failure types.
+
+**Haskell does:** cardano-ledger 8af7a3a9 does the withdrawals and the DRep-expiry updates in LEDGER, before CERTS (Conway Rules/Ledger.hs:388-403), and only for a phase-2-valid transaction. From PV 10, `validateWithdrawalsDelegated` reports the undelegated key hashes (`ConwayWdrlNotDelegatedToDRep`), on the accounts as they were before the certificates. `testIncompleteAndMissingWithdrawals` reports missing accounts (an unregistered credential or the wrong network) and incomplete withdrawals separately. `updateDormantDRepExpiries` adds the dormant epochs to every DRep's expiry and resets the counter, but only when the transaction has proposals. `updateVotingDRepExpiries` sets each voting DRep's expiry to `computeDRepExpiry`, which subtracts the dormant epochs. `drainAccounts` empties the withdrawn accounts. CERTS (Certs.hs:202-225) is a left fold. A re-registration of a DRep fails with `ConwayDRepAlreadyRegistered`; `ConwayUpdateDRep` is a separate certificate that renews the expiry and replaces the anchor. A registration's expiry counts the dormant epochs from PV 10 (`computeDRepExpiryVersioned`). An unregistration's refund must equal the paid deposit, and the DRep's delegators lose their delegations through `drepDelegs`. Committee certificates are accepted for a current member or a member of any pending `UpdateCommittee` proposal (`proposalsWithPurpose grCommitteeL`). Every check is non-fatal, and the failures are `ConwayGovCertPredFailure` (tags 0-5) inside `ConwayCertPredFailure` and `ConwayCertsPredFailure`.
+
+**Delta:** The spec places the withdrawal checks and expiry updates inside CERTS, with no PV gate, no dormant-epoch bookkeeping, no separate missing and incomplete failures, and a combined `ccreghot`. Haskell places them in LEDGER, before CERTS, with PV gates, dormant epochs and failure constructors, and has distinct update and resignation certificates. The spec's `regdrep` with `d ≡ 0` is Haskell's `ConwayUpdateDRep`. The spec keeps vote delegations in a forward map; Haskell also keeps each DRep's reverse `drepDelegs`.
+
+**Implications:** We follow Haskell. `eras/conway/rules/{certs,cert,govcert}.py` port the three rules, their failure types in constructor order and their CBOR. The withdrawal functions are in `core/state/account.py` and the expiry updates in `certs.py`, as in Haskell. The LEDGER composition is in the test-only stand-in (`vibe.tools.oracle.certs_standin`) until M7.4.21 ports LEDGER. A spec-only CERTS would accept a DRep re-registration with deposit 0 and a refund that does not match, and it would compute different expiries once there are dormant epochs. The Haskell node rejects the first two.
+
+**Our status:** matches Haskell (M7.4.11). 65 transactions run through the 11.2.4 ledger oracle's `applyTx` at PV 9, 10 and 11, 195 cases in all. Every verdict, every `ApplyTxError` byte and every post-state `CertState` and `Proposals` byte agree (tests/conformance/vectors/ledger/govcert, `govcert_vectors --check`). The Haskell Imp `GovCertSpec` and `CertsSpec` transcriptions pass. The rules are not on the live path yet; LEDGER is M7.4.21's and the live certificate path M7.4.26's.
+
+**Discovered during:** M7.4.11 (certs-govcert)
 
 ---
 
@@ -2194,9 +2252,9 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 
 ---
 
-## Ledger — `updateDormantDRepExpiry` is ported in the query module until CERTS owns it
+## Ledger — `updateDormantDRepExpiry` was ported in the query module until CERTS owned it
 
-**Spec reference:** Conway ledger spec, DRep activity (dormant epochs). Haskell (cardano-ledger 8af7a3a9): `eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Certs.hs:287-307`, called by `queryDRepState` (`libs/cardano-ledger-api/src/Cardano/Ledger/Api/State/Query.hs:191-205`).
+**Spec reference:** Conway ledger spec, DRep activity (dormant epochs). Haskell (cardano-ledger 8af7a3a9): `eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Certs.hs:286-307`, called by `queryDRepState` (`libs/cardano-ledger-api/src/Cardano/Ledger/Api/State/Query.hs:191-205`).
 
 **Era:** Conway
 
@@ -2204,11 +2262,11 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 
 **Haskell does:** `updateDormantDRepExpiry` is defined and exported by the CERTS rule module; `queryDRepState` applies it to the `VState` it reads. The addition is `Word64` (`binOpEpochNo (+)`), and an expiry is updated only if the sum is at least the current epoch.
 
-**Delta:** vibe's CERTS rule module does not export it yet. `ledger/api/state_query.py` holds a port (`update_dormant_drep_expiry`, including the `Word64` wrap), so the function lives in a different module from Haskell's.
+**Delta:** none now. Until M7.4.11, `ledger/api/state_query.py` held its own port.
 
-**Implications:** none for the answers. The function should move to the CERTS module when that module lands, so there is one copy.
+**Implications:** none for the answers.
 
-**Status:** structural; moves to the CERTS rule module, M7.4.11 (certs-govcert).
+**Status:** resolved (M7.4.11). The function lives in `eras/conway/rules/certs.py`, as in Haskell, and `query_drep_state` imports it, so there is one copy.
 
 **Discovered during:** M7.4.20 state queries (VNODE-572)
 
@@ -2247,6 +2305,6 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 **Spec says:** a `TriggerHardFork` proposal whose version cannot follow fails GOV's `validHFAction` premise, like any other.
 **Haskell does:** `HardForkInitiation`'s version is read with `decodeProtVer`, which fails when the major exceeds `succVersion (ProtVerHigh era)`, 12 for Conway (`ProtVerHigh ConwayEra = 11`, Internal/Definition/Era.hs:133; BaseTypes.hs:254-264). Such a transaction is not a Conway transaction at all: it is refused while decoding, before any rule runs. The 11.2.4 oracle refuses `HardForkInitiation (13, 0)` at PV 11 at the decode stage (case `a20` of `tests/conformance/vectors/ledger/gov/pv11/`); the same proposal shape at PV 9 and 10 (majors 11 and 12) decodes and fails GOV with `ProposalCantFollow`.
 **Delta:** the spec gives a GOV failure; Haskell gives a decoder failure, so the transaction's id and its failure bytes never exist.
-**Implications:** vibe's `ProposalProcedure` decoder must apply the bound (M7.1.9); the vector case is a strict xfail owned by M7.1.9 until then.
-**Status:** open, M7.1.9.
+**Implications:** vibe's `ProposalProcedure` decoder must apply the bound. M7.1.9's decoder does: `decode_gov_action` reads the version with `decodeProtVer @ConwayEra`, and the PV 11 vector case `a20-hf-after-g6-two-majors` checks that vibe refuses the transaction with a `DecoderError` (`tests/conformance/test_gov_matches_haskell.py`).
+**Status:** closed by M7.1.9 (wave I, #274).
 **Discovered during:** M7.4.12 GOV rule (VNODE-521)

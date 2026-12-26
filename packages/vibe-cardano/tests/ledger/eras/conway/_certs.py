@@ -1,20 +1,21 @@
-"""A small Imp-style harness for the DELEG and POOL transcriptions (M7.4.10).
+"""A small Imp-style harness for the certificate transcriptions (M7.4.10, M7.4.11).
 
 Haskell's Imp tests submit whole transactions and compare the ``ApplyTxError``'s
-failures; vibe's transaction rules above DELEG and POOL are other modules' (CERTS and
-CERT: M7.4.11; LEDGER and MEMPOOL: M7.4.21). ``Imp.submit`` runs the certificates through
-the test-only stand-ins of ``vibe.tools.oracle.certs_standin`` (MEMPOOL, LEDGER, CERTS,
-CERT around vibe's DELEG and POOL), so the failures come in Haskell's ``ApplyTxError``
-order; each is given as its ``DelegFailure`` / ``PoolFailure`` (the ``ConwayCertsFailure
-(CertFailure ...)`` around it is the same for all). A transaction with any failure leaves
-the state unchanged, as a rejected transaction does. DRep (de)registrations are GOVCERT's
-(M7.4.11): the tests write the state they would leave, as the SnapSpec transcription
-writes registrations. ``pass_epoch`` is SNAP and POOLREAP (``_boundary.boundary``); no
-reward update runs, so a balance a reward would pay is set directly.
+failures. CERTS, CERT, DELEG, POOL and GOVCERT are vibe's; LEDGER and MEMPOOL are
+M7.4.21's, so ``Imp.submit`` and ``Imp.submit_tx`` run the transaction through the
+test-only stand-ins of ``vibe.tools.oracle.certs_standin`` (MEMPOOL and LEDGER around
+vibe's CERTS and GOV) and the failures come in Haskell's ``ApplyTxError`` order. A
+certificate failure is given as its ``DelegFailure`` / ``PoolFailure`` /
+``GovCertFailure`` (the ``ConwayCertsFailure (CertFailure ...)`` around it is the same for
+all); a LEDGER failure (a withdrawal check, a GOV failure) as itself. A transaction with
+any failure leaves the state unchanged, as a rejected transaction does. ``pass_epoch`` is
+SNAP and POOLREAP (``_boundary.boundary``); no reward update runs, so a balance a reward
+would pay is set directly.
 
 The protocol parameters are the Imp test genesis's where these rules read them
 (eras/shelley/impl/testlib/Test/Cardano/Ledger/Shelley/ImpTest.hs:901-911: key deposit
-2 ADA, pool deposit 500 ADA, eMax 18, minPoolCost 340 ADA); the network is Testnet.
+2 ADA, pool deposit 500 ADA, eMax 18, minPoolCost 340 ADA; DRep deposit 1 ADA); the
+network is Testnet.
 """
 
 from __future__ import annotations
@@ -24,19 +25,26 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from vibe.cardano.core_types import Credential, KeyHash, VRFVerKeyHash
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import EpochInterval, ProtVer, UnitInterval
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, VRFVerKeyHash
+from vibe.cardano.ledger.core.credential import key_hash_obj
 from vibe.cardano.ledger.core.state.stake_pool import StakePoolParams
-from vibe.cardano.ledger.eras.conway.state.vstate import DRepState
 from vibe.cardano.ledger.eras.shelley.rules.pool_reap import with_cert_state
-from vibe.tools.oracle.certs_standin import DelegFailure, PoolFailure, apply_certs
+from vibe.tools.oracle.certs_standin import (
+    ConwayCertsFailure,
+    DelegFailure,
+    GovCertFailure,
+    LedgerSignal,
+    PoolFailure,
+    apply_certs,
+    apply_ledger,
+)
 
 from ..shelley._boundary import base_nes, boundary
 
-__all__ = ["DelegFailure", "Imp", "PoolFailure"]
+__all__ = ["DelegFailure", "GovCertFailure", "Imp", "PoolFailure"]
 
 KEY_DEPOSIT = 2_000_000
 POOL_DEPOSIT = 500_000_000
@@ -54,7 +62,7 @@ def vrf(n: int) -> VRFVerKeyHash:
 
 
 def cred(n: int) -> Credential:
-    return KeyHashObj(kh(n))
+    return key_hash_obj(kh(n))
 
 
 @dataclass
@@ -64,6 +72,8 @@ class Imp:
     pv: int
     nes: Any = None
     events: list[Any] = field(default_factory=list)
+    committee: Any = None
+    proposals: Any = None
     _fresh: int = 100
 
     def __post_init__(self) -> None:
@@ -127,14 +137,47 @@ class Imp:
         return VRFVerKeyHash(self._fresh.to_bytes(2, "big") * 16)
 
     def fresh_cred(self) -> Credential:
-        return KeyHashObj(self.fresh_key_hash())
+        return key_hash_obj(self.fresh_key_hash())
 
     # -- transactions ---------------------------------------------------------------
 
     def run(self, certs: Sequence[Any]) -> tuple[Any, tuple[Any, ...]]:
         """The certificate fold over the current state: ``(state, failures)``."""
-        cs, failures, self.events = apply_certs(self.pparams, self.epoch, self.cert_state, certs)
-        return cs, tuple(f.failure.failure for f in failures)
+        cs, failures, self.events = apply_certs(
+            self.pparams,
+            self.epoch,
+            self.cert_state,
+            certs,
+            committee=self.committee,
+            proposals=self.proposals,
+        )
+        return cs, tuple(_inner(f) for f in failures)
+
+    def run_tx(self, **body: Any) -> tuple[Any, Any, tuple[Any, ...]]:
+        """A whole transaction (``LedgerSignal`` fields) over the current state:
+        ``(cert state, proposals, failures)``.
+        """
+        cs, props, failures, self.events = apply_ledger(
+            self.pparams,
+            self.epoch,
+            self.cert_state,
+            LedgerSignal(**body),
+            committee=self.committee,
+            proposals=self.proposals,
+        )
+        return cs, props, tuple(_inner(f) for f in failures)
+
+    def submit_tx(self, **body: Any) -> None:
+        """``submitTx_`` of a whole transaction."""
+        cs, props, failures = self.run_tx(**body)
+        assert failures == (), failures
+        self.set_cert_state(cs)
+        self.proposals = props
+
+    def submit_failing_tx(self, expected: Sequence[Any], **body: Any) -> None:
+        """``submitFailingTx`` of a whole transaction: exactly these failures."""
+        _, _, failures = self.run_tx(**body)
+        assert list(failures) == list(expected), failures
 
     def submit(self, *certs: Any) -> None:
         """``submitTx_``: the certificates must all pass; the state moves on."""
@@ -210,43 +253,18 @@ class Imp:
         self.register_pool_params(self.pool_params(pool))
 
     def register_drep(self, c: Credential | None = None) -> Credential:
-        """The state ``RegDRepTxCert`` leaves (GOVCERT, M7.4.11): a ``DRepState`` with no delegators."""
+        """``registerDRep``: a ``RegDRepTxCert`` with the current DRep deposit (GOVCERT)."""
+        from vibe.cardano.ledger.eras.conway.tx_cert import ConwayRegDRep
+
         c = self.fresh_cred() if c is None else c
-        cs = self.cert_state
-        m = cs.vstate.vs_dreps.copy()
-        m.apply_delta(
-            {c: DRepState(self.epoch + 20, None, CompactCoin(DREP_DEPOSIT), frozenset())}
-        )
-        self.set_cert_state(
-            dataclasses.replace(cs, conway_cert_v_state=dataclasses.replace(cs.vstate, vs_dreps=m))
-        )
+        self.submit(ConwayRegDRep(c, self.pparams.cpp_d_rep_deposit.un_compact_coin, None))
         return c
 
     def unregister_drep(self, c: Credential) -> None:
-        """The state ``UnRegDRepTxCert`` leaves: ``Map.delete`` of the DRep, then every
-        account in its ``drepDelegs`` loses its DRep delegation (GovCert.hs:243-254).
-        """
-        cs = self.cert_state
-        st = cs.vstate.vs_dreps.get(c)
-        m = cs.vstate.vs_dreps.copy()
-        m.apply_delta({c: None})
-        cs = dataclasses.replace(
-            cs, conway_cert_v_state=dataclasses.replace(cs.vstate, vs_dreps=m)
-        )
-        if st is not None:
-            accounts = cs.dstate.ds_accounts
-            amap = accounts.accounts_map
-            delta = {
-                d: dataclasses.replace(amap[d], drep_delegation=None)
-                for d in st.drep_delegs
-                if d in amap
-            }
-            if delta:
-                cs = with_cert_state(
-                    cs,
-                    dstate=dataclasses.replace(cs.dstate, ds_accounts=accounts.with_delta(delta)),
-                )
-        self.set_cert_state(cs)
+        """``unRegisterDRep``: an ``UnRegDRepTxCert`` refunding the paid deposit (GOVCERT)."""
+        from vibe.cardano.ledger.eras.conway.tx_cert import ConwayUnRegDRep
+
+        self.submit(ConwayUnRegDRep(c, self.dreps[c].drep_deposit.un_compact_coin))
 
     def set_balance(self, c: Credential, balance: int) -> None:
         """The balance a reward update would have paid (no RUPD runs here)."""
@@ -283,3 +301,8 @@ class Imp:
         """``expectVRFs`` (PoolSpec.hs:586-588): checked from PV 11 only."""
         if self.pv >= 11:
             assert self.vrfs() == frozenset(vrfs)
+
+
+def _inner(f: Any) -> Any:
+    """A certificate failure without its ``ConwayCertsFailure (CertFailure ...)``."""
+    return f.failure.failure if isinstance(f, ConwayCertsFailure) else f

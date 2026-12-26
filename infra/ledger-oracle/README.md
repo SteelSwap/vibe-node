@@ -689,6 +689,16 @@ Each row keeps Haskell's translated state or its decode error.
 `tests/conformance/test_nes_ru_probe_vectors.py` checks that vibe gives the same state,
 or refuses at the same byte.
 
+`python -m vibe.tools.oracle.datum_memo_probe_vectors` (`--check` compares) writes
+`tests/conformance/vectors/consensus/era-translation/datum_memo_probes.json`: 18 probes,
+each the golden `LedgerState_Alonzo` or `LedgerState_Babbage` with its `utxosUtxo`
+replaced by MemPack outputs (datum hashes, inline datums with non-canonical CBOR, an
+inline datum that is not `Data`, native and Plutus reference scripts, and unknown or
+wrong-era tags), sent to `translate_era` at epoch 1. Each row keeps Haskell's translated
+state with its diff counts, or its decode error.
+`tests/conformance/test_datum_memo_probe_vectors.py` checks that vibe writes the same
+bytes (`upgradeTxOut` keeps the memoised datum and script bytes) or refuses at the same byte.
+
 Inputs that cannot be checked with these ops:
 
 - **A non-empty Byron UTxO.** The golden `LedgerState_Byron` has one. vibe

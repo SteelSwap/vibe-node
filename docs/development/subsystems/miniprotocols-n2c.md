@@ -582,10 +582,9 @@ Staking)` but accept different bytes. `GetCommitteeMembersState` (27, the only `
 message: its two credential sets must carry tag 258 and be strictly ascending, while its statuses set may be
 untagged, unordered or indefinite. The encoder therefore takes the era as well (`encode_shelley_query(e, query,
 era)`), as Haskell's `encodeShelleyQuery` does through its `era` type index. Credentials go through the ledger-state
-codec's interim `dec_credential`/`enc_credential` (`ledger/core/state_codec.py`) until m7.1.4's `decode_credential`
-lands. `TxIn` (15) and `Addr` (6) go through m7.1.4's `decode_tx_in`, `from_cbor_both_addr` and `serialise_addr`,
-which are still stubs on `main`: those two tags raise `NotImplementedError` as soon as an element is read (strict
-xfails owned by `m7.1.4b-core-types-swap`, VNODE-492). Encoding a `GetUTxOByAddress` set with two Byron addresses also raises,
+codec's `dec_credential`/`enc_credential` (`ledger/core/state_codec.py`), which call m7.1.4's `decode_credential`.
+`TxIn` (15) and `Addr` (6) go through m7.1.4's `decode_tx_in`, `from_cbor_both_addr` and `serialise_addr`; their
+argument tests pass since the M7.1.4b repin (wave G, PR #265; VNODE-492). Encoding a `GetUTxOByAddress` set with two Byron addresses also raises,
 because their order is `Ord Byron.Address` (Byron ledger, DEFER-LOW). `DRep` and `GovActionId` (26, 31, 39) go
 through the governance leaf codecs in `ledger/eras/conway/governance/_wire.py` (`dec_drep`, `enc_drep`,
 `drep_key`, `dec_gov_action_id`, `enc_gov_action_id`). The governance-state codecs use the same functions, so
@@ -616,8 +615,7 @@ well-formed argument, and the queries inside `QueryIfCurrent` era 6 and `GetCBOR
 sends for these queries are a devnet capture (M7.8.17): `test_cardano_cli_governance_queries_round_trip` decodes
 every captured Conway governance `MsgQuery` and re-encodes it byte for byte, and skips until the capture exists. The LSQ CDDL has
 `query = any`, so a CDDL round trip says nothing about the arguments and none is run. Still registered as strict
-xfails: the 9 Dijkstra goldens (`UnsupportedEra`, upgrade track), `Query_Byron` (DEFER-LOW) and the `TxIn` and
-`Addr` argument tests (m7.1.4b). No live-socket check is needed: the codec is pure, and the goldens are the
+xfails: the 9 Dijkstra goldens (`UnsupportedEra`, upgrade track) and `Query_Byron` (DEFER-LOW). No live-socket check is needed: the codec is pure, and the goldens are the
 Haskell encoder's own output.
 
 ## LocalStateQuery `Result` codecs (m7.8.12a)

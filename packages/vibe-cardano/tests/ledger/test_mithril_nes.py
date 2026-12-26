@@ -46,9 +46,9 @@ from vibe.cardano.consensus.ledger.tables import InMemoryUTxOTables, iter_tables
 from vibe.cardano.consensus.protocol.praos import encode_praos_state
 from vibe.cardano.consensus.shelley import snapshot_codec as sc
 from vibe.cardano.consensus.shelley.ledger import GovStateNotDecoded
+from vibe.cardano.core_types import TxIn
 from vibe.cardano.ledger.core._encoder import Enc
-from vibe.cardano.ledger.core.state_codec import dec_credential, enc_pool_distr
-from vibe.cardano.ledger.core.tx_in import TxId, TxIn
+from vibe.cardano.ledger.core.state_codec import enc_pool_distr
 from vibe.cardano.ledger.core.tx_out import CompactTxOut, TxOutEra
 from vibe.cardano.ledger.eras.conway.governance import _wire
 from vibe.cardano.ledger.eras.conway.governance.state import ConwayGovState
@@ -98,17 +98,13 @@ def _opaque(d: Decoder) -> _Opaque:
 
 @pytest.fixture
 def gov_leaves(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The three ``_wire`` leaves that are still stubs, by stand-ins.
+    """The two ``_wire`` leaves that are still stubs, by stand-ins.
 
-    * credentials (m7.1.4): m7.4.4's port of ``DecCBOR (Credential kr)``
-      (``state_codec.dec_credential``, Credential.hs:327-344), already checked
-      against every consensus and ledger-api golden; ``_wire.enc_credential`` is real;
-    * ``DRepState`` (m7.1.0b) and ``ProposalProcedure`` (m7.1.9): opaque byte
-      slices written back verbatim.
+    ``DRepState`` (m7.1.0b) and ``ProposalProcedure`` (m7.1.9): opaque byte slices
+    written back verbatim. Credentials decode for real (``decode_credential``, m7.1.4).
 
     Everything m7.4.3 owns is decoded and re-encoded for real.
     """
-    monkeypatch.setattr(_wire, "dec_credential", lambda d: dec_credential(d, None))
     monkeypatch.setattr(_wire, "dec_drep_state", _opaque)
     monkeypatch.setattr(_wire, "enc_drep_state", lambda s: s.raw)
     monkeypatch.setattr(_wire, "dec_proposal_procedure", _opaque)
@@ -546,7 +542,7 @@ def test_tables_key_index_is_big_endian() -> None:
         b"\x81\xa2" + _bstr(t + b"\x00\x01") + _bstr(one) + _bstr(t + b"\x01\x00") + _bstr(other)
     )
     utxo = sc.decode_snapshot_tables(ledger, data)  # type: ignore[arg-type]
-    got = [(bytes(k.tx_id), k.index, v.mempack()) for k, v in iter_tables(utxo)]
+    got = [(bytes(k.transaction_id), k.index, v.mempack()) for k, v in iter_tables(utxo)]
     assert got == [(t, 1, one), (t, 256, other)]
     assert sc.encode_snapshot_tables(ledger, utxo) == data  # type: ignore[arg-type]
 
@@ -600,7 +596,9 @@ def test_tables_byte_strings_are_definite_before_version_12() -> None:
     ``decodeByteArray`` takes an indefinite byte string from version 12 only
     (Decoder.hs:1379-1384); Conway's table is read at 9. ``DecShareCBOR TxOut``
     routes ``TypeBytesIndef`` to ``decodeMemPack`` too (Babbage/TxOut.hs:535-538),
-    so an indefinite value fails there, not in the CBOR ``TxOut`` decoder.
+    so an indefinite value fails there, not in the CBOR ``TxOut`` decoder, with cborg's
+    ``ConsumeByteArray`` text, ``expected string`` (the text ``decodeByteArray`` gives
+    the 11.2.4 ledger oracle for address bytes, which read with the same decoder).
     """
     ledger = _conway_ledger()
     out = _preview_tx_outs()[0]
@@ -611,7 +609,7 @@ def test_tables_byte_strings_are_definite_before_version_12() -> None:
         b"\x81\xa1" + indef_key + _bstr(out),
         b"\x81\xa1" + _bstr(key) + indef_out,
     ):
-        with pytest.raises(DecoderErrorDeserialiseFailure, match="expected bytes"):
+        with pytest.raises(DecoderErrorDeserialiseFailure, match="expected string"):
             sc.decode_snapshot_tables(ledger, data)  # type: ignore[arg-type]
 
 
@@ -663,7 +661,7 @@ def test_tables_round_trip_any_utxo(entries: dict[tuple[bytes, int], int]) -> No
     outs = _preview_tx_outs()
     ledger = _conway_ledger()
     utxo = {
-        TxIn(TxId(tx_id), ix): CompactTxOut.from_mempack(outs[i], TxOutEra.CONWAY)  # type: ignore[arg-type]
+        TxIn(tx_id, ix): CompactTxOut.from_mempack(outs[i], TxOutEra.CONWAY)  # type: ignore[arg-type]
         for (tx_id, ix), i in entries.items()
     }
     data = sc.encode_snapshot_tables(ledger, InMemoryUTxOTables(utxo))  # type: ignore[arg-type]
@@ -681,7 +679,7 @@ def test_tables_round_trip_any_utxo(entries: dict[tuple[bytes, int], int]) -> No
     for _ in range(n):
         written.append(d.decode_bytes())
         d.decode_bytes()
-    assert written == [bytes(k.tx_id) + k.index.to_bytes(2, "big") for k in sorted(utxo)]
+    assert written == [bytes(k.transaction_id) + k.index.to_bytes(2, "big") for k in sorted(utxo)]
     assert written == sorted(written)  # big-endian keys sort as Ord TxIn
     back = sc.decode_snapshot_tables(ledger, data)  # type: ignore[arg-type]
     assert back.read(utxo) == utxo and back.tables_size == n

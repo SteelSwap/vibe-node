@@ -22,14 +22,14 @@ from vibe.cardano.binary.decoder import (
     decode_set,
     decode_strict_maybe,
 )
+from vibe.cardano.core_types import Credential
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import CompactCoin
-from vibe.cardano.ledger.core.credential import Credential
+from vibe.cardano.ledger.core.credential import cred_ord
 from vibe.cardano.ledger.core.state.cert_state import CommitteeState
 from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap, as_state_map
 from vibe.cardano.ledger.core.state_codec import (
     Interns,
-    cred_ord,
     dec_anchor,
     dec_committee_state,
     dec_compact_coin,

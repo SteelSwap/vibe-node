@@ -50,6 +50,7 @@ from vibe.cardano.ledger.alonzo import (
     _too_many_collateral_inputs,
     alonzo_min_utxo_value,
     calculate_script_fee,
+    constructed_script_integrity_hash,
     validate_alonzo_tx,
     validate_alonzo_utxo,
     validate_alonzo_witnesses,
@@ -61,7 +62,6 @@ from vibe.cardano.ledger.alonzo_types import (
     Prices,
     Redeemer,
     RedeemerTag,
-    compute_script_integrity_hash,
 )
 from vibe.cardano.ledger.core.base_types import NonNegativeInterval
 from vibe.cardano.ledger.core.plutus.ex_units import point_wise_ex_units
@@ -914,7 +914,7 @@ class TestAlonzoWitnessValidation:
         languages = {Language.PlutusV1}
 
         # Correct hash
-        correct_hash = compute_script_integrity_hash(redeemers, datums, cost_models, languages, 5)
+        correct_hash = constructed_script_integrity_hash(redeemers, datums, cost_models, languages)
         # Wrong hash
         wrong_hash = b"\x00" * 32
 
@@ -956,7 +956,7 @@ class TestAlonzoWitnessValidation:
         cost_models: dict[Language, list[int]] = {Language.PlutusV1: [1]}
         languages = {Language.PlutusV1}
 
-        correct_hash = compute_script_integrity_hash(redeemers, datums, cost_models, languages, 5)
+        correct_hash = constructed_script_integrity_hash(redeemers, datums, cost_models, languages)
 
         errors = validate_alonzo_witnesses(
             tx_body=tx_body,

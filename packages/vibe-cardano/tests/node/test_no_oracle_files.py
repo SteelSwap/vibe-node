@@ -30,11 +30,17 @@ from __future__ import annotations
 
 import json
 import pathlib
+from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+from vibe.cardano.node.forge_loop import leader_sigma
 from vibe.cardano.node.kernel import NodeKernel
+
+from .test_kernel_ledger_view import _fake_ext
 
 # Repo root: tests/node -> tests -> vibe-cardano -> packages -> root.
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -53,14 +59,14 @@ _NEEDLES = (
 _POOL = bytes.fromhex("aa" * 28)
 
 
-def test_bootstrap_ignores_stake_oracle_file(monkeypatch) -> None:
-    """A stake file at the old oracle path does not change the seeded stake.
+def test_ledger_view_ignores_stake_oracle_file(monkeypatch) -> None:
+    """A stake file at the old oracle path does not change the leader-check stake.
 
     Haskell basis: ``meetsLeaderThreshold`` reads ``sigma`` from
     ``plvPoolDistr`` (Praos.hs:541-560), which is ``nesPd`` of the ledger
-    state (Ledger.hs:879); no file can supply it. So the stake the caller
-    hands in (the Mithril seed today, the LedgerDB after M7.6.9) must be the
-    stake the kernel publishes.
+    state (Ledger.hs:879); no file can supply it. So the sigma of the
+    kernel's ledger view must be the held ``ExtLedgerState``'s (M7.3.11b: the
+    Mithril snapshot's or the genesis state today, the LedgerDB after M7.6.9).
     """
     oracle_path = "/data/" + _STAKE_FILE
     body = json.dumps({"pool_stakes": {_POOL.hex(): 999}})
@@ -83,13 +89,30 @@ def test_bootstrap_ignores_stake_oracle_file(monkeypatch) -> None:
     monkeypatch.setattr(pathlib.Path, "exists", fake_exists)
     monkeypatch.setattr(pathlib.Path, "read_text", fake_read_text)
 
-    kernel = NodeKernel()
-    kernel.bootstrap_snapshots_from_mithril({_POOL: 7}, 100)
+    import vibe.cardano.node.kernel as k
+    from vibe.cardano.consensus.protocol.praos import PraosLedgerView
+    from vibe.cardano.ledger.core.base_types import ProtVer
 
-    assert kernel.stake_distribution == {_POOL: 7}
-    assert kernel.stake_tvar.value == {_POOL: 7}
-    assert kernel._snapshots.set.pool_stakes == {_POOL: 7}
-    assert kernel._snapshots.set.total_stake == 100
+    # Only the library forecast and protocolLedgerView are stubbed: the held
+    # state is test_kernel_ledger_view's minimal Conway ExtLedgerState.
+    monkeypatch.setattr(
+        k,
+        "ledger_view_forecast_at",
+        lambda _cfg, st: SimpleNamespace(forecast_at=st.ledger_tip_slot(), forecast_for=None),
+    )
+    monkeypatch.setattr(
+        k,
+        "protocol_ledger_view",
+        lambda _cfg, ticked: PraosLedgerView(
+            ticked.ticked_shelley_ledger_state.nes_pd, 1100, 65536, ProtVer(10, 0)
+        ),
+    )
+    kernel = NodeKernel()
+    kernel.set_ext_ledger_state(*_fake_ext(CardanoEra.CONWAY, 150, 1))
+    view = kernel.ledger_view(199)
+
+    assert leader_sigma(view, b"\x0a" * 28) == Fraction(1, 2)
+    assert leader_sigma(view, _POOL) == 0
     assert read_calls == [], f"kernel read the stake oracle file: {read_calls}"
 
 

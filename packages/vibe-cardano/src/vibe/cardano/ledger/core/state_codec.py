@@ -12,7 +12,7 @@ decoded ledger state small.
 
 Interim pieces, each marked where it is used and replaced when its owner lands:
 
-* ``dec_credential`` / ``dec_ptr``: m7.1.4 owns ``decode_credential`` (still a stub);
+* ``dec_ptr``: ``Ptr`` stays vibe's (``ledger.core.credential``) and has no owner codec;
 * hash fields are decoded with ``decode_fixed_sized`` (``decodeHash``'s length check).
 
 Haskell: vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/
@@ -44,8 +44,14 @@ from vibe.cardano.binary.decoder import (
     decode_vmap,
 )
 from vibe.cardano.binary.decoding import TokenType
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
-from vibe.cardano.ledger.core.address import AccountAddress, AccountId
+from vibe.cardano.ledger.core.address import (
+    AccountAddress,
+    AccountId,
+    from_cbor_account_address,
+    serialise_account_address,
+)
 from vibe.cardano.ledger.core.base_types import (
     BlocksMade,
     DnsName,
@@ -56,14 +62,16 @@ from vibe.cardano.ledger.core.base_types import (
     unsafe_non_zero,
 )
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin, DeltaCoin
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj, Ptr, ScriptHashObj
-from vibe.cardano.ledger.core.keys import (
-    GenDelegPair,
-    GenDelegs,
-    KeyHash,
-    ScriptHash,
-    VRFVerKeyHash,
+from vibe.cardano.ledger.core.credential import (
+    KEY_HASH_TAG,
+    SCRIPT_HASH_TAG,
+    Ptr,
+    cred_ord,
+    credential_hash,
+    decode_credential,
+    is_key_hash_obj,
 )
+from vibe.cardano.ledger.core.keys import GenDelegPair, GenDelegs
 from vibe.cardano.ledger.core.state.cert_state import (
     CommitteeHotCredential,
     CommitteeMemberResigned,
@@ -105,10 +113,7 @@ from vibe.cardano.ledger.eras.conway.tx_cert import (
     DRepScriptHash,
 )
 
-__all__ = [
-    "Interns",
-    "cred_ord",
-]
+__all__ = ["Interns"]
 
 A = TypeVar("A")
 D = VersionedDecoder
@@ -150,13 +155,6 @@ class Interns:
         return self._hashes.setdefault(h, h)
 
 
-def cred_ord(c: Credential) -> tuple[int, bytes]:
-    """Haskell ``Ord (Credential kr)``: ``ScriptHashObj`` before ``KeyHashObj`` (Credential.hs:79-86)."""
-    if isinstance(c, ScriptHashObj):
-        return (0, c.script_hash)
-    return (1, c.key_hash)
-
-
 # ---------------------------------------------------------------------------
 # Primitives
 # ---------------------------------------------------------------------------
@@ -168,8 +166,9 @@ def dec_hash(d: D, size: int) -> bytes:
 
 
 def dec_key_hash(d: D, ix: Interns | None = None) -> KeyHash:
+    """``decCBOR @(KeyHash r)``, held as exact ``bytes`` (the state form of a hash)."""
     h = d.decode_fixed_sized(_HASH28)
-    return KeyHash(ix.hash(h) if ix is not None else h)
+    return ix.hash(h) if ix is not None else h  # type: ignore[return-value]
 
 
 def enc_bytes(e: Enc, b: bytes) -> None:
@@ -219,7 +218,8 @@ def _slice(d: D) -> bytes:
 
 
 def dec_unit_interval(d: D) -> UnitInterval:
-    return UnitInterval.from_cbor(_slice(d), d.version)
+    """``decCBOR @UnitInterval`` on ``d`` itself, so a failure has the stream's offset."""
+    return UnitInterval.decode(d)
 
 
 def enc_unit_interval(e: Enc, u: UnitInterval) -> None:
@@ -227,7 +227,8 @@ def enc_unit_interval(e: Enc, u: UnitInterval) -> None:
 
 
 def dec_url(d: D) -> Url:
-    return Url.from_cbor(_slice(d), d.version)
+    """``decCBOR @Url`` (``textDecCBOR 128`` from v9) on ``d`` itself."""
+    return Url.decode(d)
 
 
 def enc_url(e: Enc, u: Url) -> None:
@@ -248,19 +249,8 @@ def enc_blocks_made(e: Enc, b: BlocksMade) -> None:
 
 
 def dec_credential(d: D, ix: Interns | None = None) -> Credential:
-    """``DecCBOR (Credential kr)``: ``[0, keyhash]`` / ``[1, scripthash]`` (Credential.hs:327-344).
-
-    Interim: m7.1.4 owns ``ledger.core.credential.decode_credential``.
-    """
-
-    def body(d: D, tag: int) -> tuple[int, Credential]:
-        if tag == 0:
-            return 2, KeyHashObj(KeyHash(d.decode_fixed_sized(_HASH28)))
-        if tag == 1:
-            return 2, ScriptHashObj(ScriptHash(d.decode_fixed_sized(_HASH28)))
-        d.fail(f"Unexpected tag {tag} for Credential")
-
-    c = decode_record_sum(d, "Credential", body)
+    """``DecCBOR (Credential kr)`` (Credential.hs:327-344), shared through ``Interns``."""
+    c = decode_credential(d)
     return ix.cred(c) if ix is not None else c
 
 
@@ -284,12 +274,8 @@ def dec_credential_key(d: D) -> bytes:
 def enc_credential(e: Enc, c: Credential) -> None:
     """``EncCBOR (Credential kr)`` (Credential.hs:322-325)."""
     e.list_len(2)
-    if isinstance(c, KeyHashObj):
-        e.word(0)
-        e.bytes_(c.key_hash)
-    else:
-        e.word(1)
-        e.bytes_(c.script_hash)
+    e.word(KEY_HASH_TAG if is_key_hash_obj(c) else SCRIPT_HASH_TAG)
+    e.bytes_(credential_hash(c))
 
 
 def dec_ptr(d: D) -> Ptr:
@@ -326,9 +312,9 @@ def dec_drep(d: D, ix: Interns | None = None) -> DRep:
 
     def body(d: D, tag: int) -> tuple[int, DRep]:
         if tag == 0:
-            return 2, DRepKeyHash(KeyHash(d.decode_fixed_sized(_HASH28)))
+            return 2, DRepKeyHash(d.decode_fixed_sized(_HASH28))
         if tag == 1:
-            return 2, DRepScriptHash(ScriptHash(d.decode_fixed_sized(_HASH28)))
+            return 2, DRepScriptHash(d.decode_fixed_sized(_HASH28))
         if tag == 2:
             return 1, DRepAlwaysAbstain()
         if tag == 3:
@@ -382,29 +368,17 @@ def enc_anchor(e: Enc, a: Anchor) -> None:
 
 
 def dec_account_address(d: D) -> AccountAddress:
-    """``fromCborAccountAddress``: header ``111x 000n`` then a 28-byte hash, nothing more."""
-    raw = d.decode_bytes()
-    if not raw:
-        d.fail("Not enough bytes for decoding Header")
-    header = raw[0]
-    if header & 0b11101110 != 0b11100000:
-        d.fail(f"Invalid header for the account address: {header}")
-    if len(raw) != 1 + _HASH28:
-        d.fail(f"AccountAddress: expected {1 + _HASH28} bytes, got {len(raw)}")
-    h = raw[1:]
-    cred: Credential = ScriptHashObj(ScriptHash(h)) if header & 0x10 else KeyHashObj(KeyHash(h))
-    return AccountAddress(header & 1, AccountId(cred))
+    """``DecCBOR AccountAddress`` = ``fromCborAccountAddress`` (Address.hs:387-389, 913-916).
+
+    The one port, ``ledger.core.address.from_cbor_account_address``: the bytes read as
+    a ``ShortByteString`` and ``decodeAccountAddress``'s checks and texts.
+    """
+    return from_cbor_account_address(d)
 
 
 def enc_account_address(e: Enc, a: AccountAddress) -> None:
-    cred = a.account_id.credential
-    header = 0xE0 | (a.network_id & 1)
-    if isinstance(cred, ScriptHashObj):
-        header |= 0x10
-        h = cred.script_hash
-    else:
-        h = cred.key_hash
-    e.bytes_(bytes([header]) + h)
+    """``EncCBOR AccountAddress`` = ``encCBOR . runPut . putAccountAddress`` (Address.hs:383-385)."""
+    e.bytes_(serialise_account_address(a))
 
 
 def dec_account_id(d: D, ix: Interns | None = None) -> AccountId:
@@ -523,7 +497,7 @@ def _dec_port(d: D) -> Port:
 
 
 def _dec_dns(d: D) -> DnsName:
-    return DnsName.from_cbor(_slice(d), d.version)
+    return DnsName.decode(d)
 
 
 def dec_relay(d: D) -> StakePoolRelay:
@@ -578,7 +552,7 @@ def dec_stake_pool_state(d: D, ix: Interns, pool_id: bytes | None = None) -> Sta
 
     def body(d: D) -> StakePoolState:
         return StakePoolState(
-            sps_vrf=VRFVerKeyHash(d.decode_fixed_sized(_HASH32)),
+            sps_vrf=d.decode_fixed_sized(_HASH32),
             sps_bls_key=decode_strict_maybe(d, dec_bls_key_state),
             sps_pledge=dec_coin(d),
             sps_cost=dec_coin(d),
@@ -623,37 +597,42 @@ def enc_stake_pool_state(e: Enc, s: StakePoolState) -> None:
 
 
 def dec_stake_pool_params(d: D) -> StakePoolParams:
-    """``DecCBOR StakePoolParams``: the flat record (StakePool.hs:727-760).
+    """``DecCBOR StakePoolParams``: the flat record (StakePool.hs:727-729).
 
     From v12 a BLS key (or ``null``) may follow the VRF hash, making it 10 fields.
     """
+    return decode_record_named(d, "StakePoolParams", lambda r: r[0], dec_stake_pool_params_flat)[1]
 
-    def body(d: D) -> tuple[int, StakePoolParams]:
-        pool_id = dec_key_hash(d)
-        vrf = VRFVerKeyHash(d.decode_fixed_sized(_HASH32))
-        extra, bls = 0, None
-        if d.version >= _V12:
-            t = d.peek_token_type()
-            if t in (TokenType.LIST_LEN, TokenType.LIST_LEN64, TokenType.LIST_LEN_INDEF):
-                extra, bls = 1, dec_bls_key(d)
-            elif t is TokenType.NULL:
-                d.decode_null()
-                extra = 1
-        params = StakePoolParams(
-            spp_id=pool_id,
-            spp_vrf=vrf,
-            spp_bls_key=bls,
-            spp_pledge=dec_coin(d),
-            spp_cost=dec_coin(d),
-            spp_margin=dec_unit_interval(d),
-            spp_account_address=dec_account_address(d),
-            spp_owners=decode_set(d, lambda d: dec_key_hash(d)),
-            spp_relays=tuple(decode_seq(d, dec_relay)),
-            spp_metadata=decode_null_strict_maybe(d, dec_pool_metadata),
-        )
-        return 9 + extra, params
 
-    return decode_record_named(d, "StakePoolParams", lambda r: r[0], body)[1]
+def dec_stake_pool_params_flat(d: D) -> tuple[int, StakePoolParams]:
+    """``decodeStakePoolParamsFlat``: the fields without the array, and how many they are.
+
+    The pool registration certificate puts them in its own array after the tag
+    (``poolTxCertDecoder``, Shelley/TxCert.hs:557-561). Haskell: StakePool.hs:731-760.
+    """
+    pool_id = dec_key_hash(d)
+    vrf = d.decode_fixed_sized(_HASH32)
+    extra, bls = 0, None
+    if d.version >= _V12:
+        t = d.peek_token_type()
+        if t in (TokenType.LIST_LEN, TokenType.LIST_LEN64, TokenType.LIST_LEN_INDEF):
+            extra, bls = 1, dec_bls_key(d)
+        elif t is TokenType.NULL:
+            d.decode_null()
+            extra = 1
+    params = StakePoolParams(
+        spp_id=pool_id,
+        spp_vrf=vrf,
+        spp_bls_key=bls,
+        spp_pledge=dec_coin(d),
+        spp_cost=dec_coin(d),
+        spp_margin=dec_unit_interval(d),
+        spp_account_address=dec_account_address(d),
+        spp_owners=decode_set(d, lambda d: dec_key_hash(d)),
+        spp_relays=tuple(decode_seq(d, dec_relay)),
+        spp_metadata=decode_null_strict_maybe(d, dec_pool_metadata),
+    )
+    return 9 + extra, params
 
 
 def enc_stake_pool_params(e: Enc, p: StakePoolParams) -> None:
@@ -683,7 +662,7 @@ def dec_individual_pool_stake(d: D) -> IndividualPoolStake:
     n = d.decode_list_len_or_indef()
     stake = decode_rational(d)
     coin = dec_compact_coin(d)
-    vrf = VRFVerKeyHash(d.decode_fixed_sized(_HASH32))
+    vrf = d.decode_fixed_sized(_HASH32)
     bls: BlsKey | None = None
     if n == 3:
         pass
@@ -752,7 +731,7 @@ def dec_stake_pool_snap_shot(d: D, ix: Interns) -> StakePoolSnapShot:
             spss_stake_ratio=decode_rational(d),
             spss_self_delegated_owners=decode_set(d, lambda d: dec_key_hash(d, ix)),
             spss_self_delegated_owners_stake=dec_coin(d),
-            spss_vrf=VRFVerKeyHash(d.decode_fixed_sized(_HASH32)),
+            spss_vrf=d.decode_fixed_sized(_HASH32),
             spss_bls_key=decode_strict_maybe(d, dec_bls_key_state),
             spss_pledge=dec_coin(d),
             spss_cost=dec_coin(d),
@@ -973,7 +952,7 @@ def _dec_gen_deleg_pair(d: D) -> GenDelegPair:
         d,
         "GenDelegPair",
         lambda _g: 2,
-        lambda d: GenDelegPair(dec_key_hash(d), VRFVerKeyHash(d.decode_fixed_sized(_HASH32))),
+        lambda d: GenDelegPair(dec_key_hash(d), d.decode_fixed_sized(_HASH32)),
     )
 
 
@@ -1043,7 +1022,7 @@ def dec_pstate(d: D, ix: Interns) -> PState:
     def body(d: D) -> PState:
         vrfs = decode_map(
             d,
-            lambda d: VRFVerKeyHash(d.decode_fixed_sized(_HASH32)),
+            lambda d: d.decode_fixed_sized(_HASH32),
             _dec_non_zero_word64,
         )
         pools = decode_map_by_key(

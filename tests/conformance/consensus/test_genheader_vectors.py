@@ -23,7 +23,7 @@ Haskell's bytes (infra/ledger-oracle/README.md, "Header generator
   verdict Haskell gave it, read through the product ``validate_view``
   (m7.3.5: ``validateView`` / ``protocolHeaderView``, Praos.hs:123-133).
 * Haskell's errors with their fields (``gen-header-crafted/``,
-  :mod:`vibe.tools.oracle.genheader_crafted`): 23,000 edits of the frozen
+  :mod:`vibe.tools.oracle.genheader_crafted`): 24,000 edits of the frozen
   samples, every one labelled ``NoMutation``, so Haskell's ``validate``
   printed ``show`` of each rejection. vibe raises the same error, field for
   field, on every one.
@@ -71,6 +71,7 @@ from vibe.cardano.consensus.protocol.praos import (
 )
 from vibe.cardano.consensus.protocol.praos_common import MaxMajorProtVer
 from vibe.cardano.consensus.shelley.block import mk_shelley_header, validate_view
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.crypto.dsign import SignKeyDSIGN, ed25519_derive_vk
 from vibe.cardano.crypto.vrf import hash_vrf_vkey, vrf_keypair_from_seed
 from vibe.cardano.ledger.core.base_types import (
@@ -82,7 +83,7 @@ from vibe.cardano.ledger.core.base_types import (
     mk_active_slot_coeff,
 )
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.keys import KeyHash, VKey, VRFVerKeyHash, hash_key
+from vibe.cardano.ledger.core.keys import VKey, hash_key
 from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake, PoolDistr
 from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.protocol.praos.header import (
@@ -282,11 +283,11 @@ def vibe_check(
         _cold_key_hash(ctx): IndividualPoolStake(
             individual_pool_stake=Fraction(1),
             individual_total_pool_stake=CompactCoin(1),
-            individual_pool_stake_vrf=VRFVerKeyHash(hash_vrf_vkey(_vrf_vkey(ctx))),
+            individual_pool_stake_vrf=hash_vrf_vkey(_vrf_vkey(ctx)),
             individual_pool_stake_bls=None,
         )
     }
-    counters = {KeyHash(k): v for k, v in ctx.ocert_counters}
+    counters = {k: v for k, v in ctx.ocert_counters}
     # decodeFullAnnotator testVersion "Header" decCBOR (Header.hs:303-307, testVersion :131-132).
     header = decode_full_decoder(MAX_VERSION, "Header", decode_header, sample.header)
     view = view_of(header)
@@ -531,7 +532,7 @@ def test_crafted_rows_are_the_edits_of_the_frozen_samples() -> None:
     Its SHA-256 is the JSON Haskell's ``validate`` read; the coverage is recomputed.
     """
     crafted = list(genheader_crafted.crafted_samples())
-    assert len(crafted) == len(CRAFTED_ROWS) == 6 * PER_MUTATION + 17 * PER_MUTATION
+    assert len(crafted) == len(CRAFTED_ROWS) == 6 * PER_MUTATION + 18 * PER_MUTATION
     for c, row in zip(crafted, CRAFTED_ROWS, strict=True):
         assert list(row) == list(genheader_crafted.FIELDS)
         assert (row["i"], row["edit"]) == (c.i, c.edit)
@@ -562,9 +563,9 @@ def test_praos_checks_give_haskells_errors_field_for_field(edit: str, source: st
     lookup (an issuer neither counted nor staked: ``NoCounterForKeyHashOCERT``;
     a pool in the distribution with no counter starts at 0), all four VRF
     errors, ``f = 1`` (always a leader), the ``Word`` wrap of ``c0 +
-    maxKESEvo``, a KES evolution far from 0, and the ``Word64`` wrap of
-    ``m + 1`` in the counter rule. The per-edit tally is the
-    meta's coverage.
+    maxKESEvo``, a KES evolution far from 0, the ``Word64`` wrap of
+    ``m + 1`` in the counter rule, and that rule's lower bound at ``m = n + 1``.
+    The per-edit tally is the meta's coverage.
     """
     by_i = dict(zip((r["i"] for r in ROWS), SAMPLES, strict=True))
     wrong = []
@@ -612,7 +613,7 @@ def _praos_setup(ctx: GeneratorContext) -> tuple[P.PraosConfig, P.TickedPraosSta
     pool = IndividualPoolStake(
         individual_pool_stake=Fraction(1),
         individual_total_pool_stake=CompactCoin(1),
-        individual_pool_stake_vrf=VRFVerKeyHash(hash_vrf_vkey(_vrf_vkey(ctx))),
+        individual_pool_stake_vrf=hash_vrf_vkey(_vrf_vkey(ctx)),
         individual_pool_stake_bls=None,
     )
     lv = P.PraosLedgerView(
@@ -624,9 +625,7 @@ def _praos_setup(ctx: GeneratorContext) -> tuple[P.PraosConfig, P.TickedPraosSta
     nonce = Nonce(ctx.nonce)
     state = P.PraosState(
         praos_state_last_slot=ORIGIN,
-        praos_state_ocert_counters=MappingProxyType(
-            {KeyHash(k): v for k, v in ctx.ocert_counters}
-        ),
+        praos_state_ocert_counters=MappingProxyType({k: v for k, v in ctx.ocert_counters}),
         praos_state_evolving_nonce=nonce,
         praos_state_candidate_nonce=nonce,
         praos_state_epoch_nonce=nonce,

@@ -24,50 +24,27 @@ Haskell ref:
 
 This module is **pure**: no I/O, no logger calls, no mutation of inputs.
 The NodeKernel orchestrator (``kernel.rotate_snapshots``) is what wires it
-into the live chain, takes the asyncio executor lock around the heavy
-``take_mark_snapshot`` call, and publishes the ``PoolInfo`` map via an
-``atomically()`` write to ``stake_tvar``.
+into the live chain and runs the heavy ``take_mark_snapshot`` and
+:func:`mark_pool_distr` calls in an executor. :func:`mark_pool_distr` is the
+exact ``PoolDistr`` the kernel's ledger view uses for the epochs after the held
+``NewEpochState`` (M7.3.11b); the float ``PoolInfo`` map it replaces is gone.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from fractions import Fraction
 from typing import NamedTuple
 
-from pycardano.certificate import PoolParams
-
 from vibe.cardano.consensus.epoch_boundary import StakeSnapshot
+from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
 from vibe.cardano.ledger.shelley_delegation import DelegationState
 
 __all__ = [
-    "PoolInfo",
     "SnapShots",
-    "build_pool_info_map",
+    "mark_pool_distr",
     "rotate_snapshots",
     "take_mark_snapshot",
 ]
-
-
-@dataclass(frozen=True, slots=True)
-class PoolInfo:
-    """Stake distribution entry for a single pool, as published to ``stake_tvar``.
-
-    Interim type: it lived in the old ``consensus/header_validation.py`` (now the
-    ``Ouroboros.Consensus.HeaderValidation`` contract) and is replaced by the
-    ledger's ``PoolDistr``/``IndividualPoolStake`` when plan module 3.8 wires
-    header validation (rework plan §3).
-
-    Attributes:
-        vrf_vk: 32-byte VRF verification key for this pool.
-        relative_stake: Pool's relative stake as a float in [0.0, 1.0].
-        cold_vk: 32-byte cold (pool operator) verification key.
-        ocert_issue_number: Current on-chain OCert issue number for this pool.
-    """
-
-    vrf_vk: bytes
-    relative_stake: float
-    cold_vk: bytes
-    ocert_issue_number: int
 
 
 class SnapShots(NamedTuple):
@@ -76,10 +53,9 @@ class SnapShots(NamedTuple):
     Attributes:
         mark: End-of-current-epoch in-progress snapshot. Built every
             epoch boundary from the freshly-promoted ``DelegationState``.
-        set: Snapshot frozen at end of epoch (e - 1). This is what
-            ``nesPd`` reads — the value consulted by inbound header
-            validation AND the value forge_loop uses to compute its own
-            relative-stake at the boundary.
+        set: Snapshot frozen at end of epoch (e - 1). Nothing reads its
+            stake any more: the leader check reads the exact ``PoolDistr``
+            of the kernel's ledger view (:func:`mark_pool_distr`, M7.3.11b).
         go: Snapshot frozen at end of epoch (e - 2). Reserved for the
             rewards calculation (RUPD/REWARD rules).
 
@@ -206,65 +182,86 @@ def rotate_snapshots(
     return SnapShots(mark=new_mark, set=prev.mark, go=prev.set)
 
 
-def build_pool_info_map(
-    snapshot: StakeSnapshot,
-    pool_params: dict[bytes, PoolParams],
-    opcert_counters: dict[bytes, int],
-) -> dict[bytes, PoolInfo]:
-    """Construct the ``dict[bytes, PoolInfo]`` published to ``stake_tvar``.
+def mark_pool_distr(
+    cred_stakes: dict[bytes, int],
+    delegation_state: DelegationState,
+) -> PoolDistr:
+    """The ``PoolDistr`` of the mark snapshot SNAP takes now, from the kernel's legacy stake copy.
 
-    The published map is read by:
+    ``calculatePoolDistr`` of a ledger ``SnapShot`` built as ``snapShotFromInstantStake``
+    builds it: the active stake is every registered credential (``cred in
+    delegation_state.rewards``) that delegates to a registered pool and has non-zero
+    stake; the total is ``sumAllActiveStake`` (1 when there is none); each registered
+    pool's entry has its stake, the exact ratio ``stake %. total`` (``mkStakePoolSnapShot``,
+    SnapShots.hs:217-258), its VRF key hash and its number of registered delegators;
+    ``calculatePoolDistr`` keeps the pools with at least one delegator
+    (SnapShots.hs:647-667). No float is involved.
 
-      * ``forge_loop`` -- to compute its own relative_stake AND read its
-        VRF VK / cold VK / opcert counter for forge eligibility
-      * ``node.run`` / ``node.kernel`` -- the leader-stake source
-        (snapshot-frozen, NOT live)
+    This is the interim source of the leader-check stake for the epochs after the held
+    ``NewEpochState`` (M7.3.11b, decision D-I2): the kernel's legacy copy of the stake
+    (``cred_stakes``, ``delegation_state``) is the epoch-boundary hook's input, and it is
+    not the ledger's (it keeps only 28-byte credential hashes, and the live path updates
+    it from block bodies outside the ledger rules). Exactness from the epoch after next
+    needs the ledger's own boundary (M7.4.23a, M7.4.15b) and per-block application
+    (M7.4.25, M7.6.9); M7.8.18 deletes this copy. The credential kind is not kept by
+    the legacy copy, so every active credential is held as a key-hash credential: it is
+    only summed, never compared with a ledger credential. The ``StakePoolSnapShot``
+    fields ``calculatePoolDistr`` does not read (owners, pledge, cost, margin, account)
+    are copied from the legacy pool parameters where they are present; the account id
+    is not kept by the legacy copy and is ``None``.
 
-    Both consumers therefore see the SAME 2-epoch-lagged view, which is
-    the whole point of the SnapShots ring (critique correctness #1).
-
-    Behaviour:
-
-      * A pool present in ``pool_params`` but absent from
-        ``snapshot.pool_stakes`` is emitted with ``relative_stake=0.0``.
-        This is needed so opcert validation works for newly-registered
-        pools that have zero stake in their first appearance.
-
-      * A pool present in ``snapshot.pool_stakes`` but absent from
-        ``pool_params`` is silently DROPPED. This should not happen in
-        practice -- ``take_mark_snapshot`` filters on the same ``pools``
-        map -- but the defensive drop avoids constructing a malformed
-        PoolInfo with empty vrf_vk.
-
-    Args:
-        snapshot: The ``set`` snapshot (the one being published).
-        pool_params: Map of pool key hash -> PoolParams from the
-            DelegationState that produced the snapshot (post-promotion).
-        opcert_counters: Map of pool key hash -> current on-chain opcert
-            issue number. Missing entries default to 0.
-
-    Returns:
-        Map of pool_id -> PoolInfo suitable for direct write to
-        ``stake_tvar``.
+    Haskell: Cardano.Ledger.State.SnapShots.snapShotFromInstantStake,
+    mkStakePoolSnapShot, calculatePoolDistr
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:217-258,
+    :589-596, :647-667); Cardano.Ledger.State.Stake.sumAllActiveStake (Stake.hs:157-160).
     """
-    total = snapshot.total_stake
-    pool_info_map: dict[bytes, PoolInfo] = {}
+    from vibe.cardano.ledger.core.base_types import UnitInterval, unsafe_non_zero
+    from vibe.cardano.ledger.core.coin import Coin, CompactCoin
+    from vibe.cardano.ledger.core.credential import key_hash_obj
+    from vibe.cardano.ledger.core.state.snapshots import (
+        StakePoolSnapShot,
+        calculate_pool_distr,
+        mk_snap_shot,
+    )
+    from vibe.cardano.ledger.core.state.stake import ActiveStake, StakeWithDelegation
+    from vibe.cardano.ledger.core.state_codec import sum_all_active_stake
 
-    # First pass: every registered pool gets an entry (default zero stake).
-    for pool_id, params in pool_params.items():
-        stake = snapshot.pool_stakes.get(pool_id, 0)
-        relative = (stake / total) if total > 0 else 0.0
-        vrf_vk = bytes(getattr(params, "vrf_keyhash", b"") or b"")
-        cold_vk = bytes(getattr(params, "operator", b"") or b"")
-        issue_no = int(opcert_counters.get(pool_id, 0))
-        pool_info_map[pool_id] = PoolInfo(
-            vrf_vk=vrf_vk,
-            relative_stake=relative,
-            cold_vk=cold_vk,
-            ocert_issue_number=issue_no,
+    registered = delegation_state.rewards
+    pools = delegation_state.pools
+    delegators: dict[bytes, list[bytes]] = {}
+    active: dict[object, StakeWithDelegation] = {}
+    for cred, pool in delegation_state.delegations.items():
+        if cred not in registered or pool not in pools:
+            continue
+        delegators.setdefault(pool, []).append(cred)
+        stake = cred_stakes.get(cred, 0)
+        if stake > 0:
+            active[key_hash_obj(cred)] = StakeWithDelegation(
+                unsafe_non_zero(CompactCoin(stake)), pool
+            )
+    active_stake = ActiveStake(active)
+    total = sum_all_active_stake(active_stake).un_non_zero.un_coin
+
+    stake_pools: dict[bytes, StakePoolSnapShot] = {}
+    for pool, params in pools.items():
+        creds = delegators.get(pool, [])
+        stake = sum(cred_stakes.get(c, 0) for c in creds if cred_stakes.get(c, 0) > 0)
+        cred_set = set(creds)
+        owners = frozenset(
+            bytes(o) for o in (getattr(params, "pool_owners", None) or ()) if bytes(o) in cred_set
         )
-
-    # Second pass is a no-op for now -- pools in snapshot but absent
-    # from pool_params are dropped (see docstring).
-
-    return pool_info_map
+        margin = UnitInterval.bound_rational(Fraction(getattr(params, "margin", 0) or 0))
+        stake_pools[pool] = StakePoolSnapShot(
+            spss_stake=CompactCoin(stake),
+            spss_stake_ratio=Fraction(stake, total),
+            spss_self_delegated_owners=owners,
+            spss_self_delegated_owners_stake=Coin(sum(cred_stakes.get(o, 0) for o in owners)),
+            spss_vrf=bytes(getattr(params, "vrf_keyhash", b"") or b""),
+            spss_bls_key=None,
+            spss_pledge=Coin(int(getattr(params, "pledge", 0) or 0)),
+            spss_cost=Coin(int(getattr(params, "cost", 0) or 0)),
+            spss_margin=margin if margin is not None else UnitInterval.bound_rational(0),
+            spss_num_delegators=len(creds),
+            spss_account_id=None,
+        )
+    return calculate_pool_distr(mk_snap_shot(active_stake, stake_pools))

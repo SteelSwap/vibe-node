@@ -114,7 +114,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from vibe.cardano.ledger.core.tx_in import TxId, TxIn
+from vibe.cardano.core_types import TxId, TxIn
 from vibe.cardano.ledger.state_store.rows import SetTable
 
 # StateStore internal: public seam in VNODE-597
@@ -266,7 +266,7 @@ def to_tx_in_bytes(txin: TxIn) -> bytes:
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LSM.toTxInBytes`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus-lsm/Ouroboros/Consensus/Storage/LedgerDB/V2/LSM.hs:170-173).
     """
-    return bytes(txin.tx_id) + txin.index.to_bytes(2, "big")
+    return bytes(txin.transaction_id) + txin.index.to_bytes(2, "big")
 
 
 class StoreMismatchError(RuntimeError):

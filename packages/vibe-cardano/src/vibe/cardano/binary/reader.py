@@ -466,6 +466,29 @@ class CborReader:
             self.fail("expected bytes")
         return self.read_token().value
 
+    def decode_byte_array(self) -> bytes:
+        """A definite-length byte string read as a ``ByteArray``: cborg ``decodeByteArray``.
+
+        The same bytes as :meth:`decode_bytes`, but cborg's ``ConsumeByteArray`` fails
+        with ``expected string``, not ``expected bytes``: on a token of another kind, on
+        an indefinite-length byte string, and on a length above ``maxBound :: Int``.
+        A payload cut short is still ``end of input``. ``decCBOR @ShortByteString``
+        reads with it (cardano-ledger-binary DecCBOR.hs:428-431), so every address,
+        account address and Plutus script read in CBOR fails this way; the 11.2.4
+        ledger oracle gives
+        ``expected string`` for a text, integer, null, array, map, tag 24 or
+        indefinite-length byte string where address bytes are due (the fork's frozen
+        ``conway_tx_decode.json``, rows ``s5 address item ...``).
+        """
+        if not 0x40 <= self._initial() <= 0x5B:
+            self.fail("expected string")
+        try:
+            return self.read_token().value
+        except DecoderErrorDeserialiseFailure as e:
+            if e.message == "expected bytes":  # a length above maxBound :: Int
+                raise DecoderErrorDeserialiseFailure("", e.offset, "expected string") from None
+            raise
+
     def decode_bytes_indef(self) -> None:
         """The start of an indefinite byte string (``0x5f``). Haskell: ``decodeBytesIndef`` (Decoder.hs:1395-1396)."""
         if self._initial() != 0x5F:
@@ -563,3 +586,25 @@ class CborReader:
         from vibe.cardano.binary.term import decode_term
 
         decode_term(self, build=False)
+
+    def skip_well_formed(self) -> None:
+        """Consume one well-formed data item (RFC 8949 section 3) without judging it.
+
+        For slicing out an item that another decoder then decodes in full (the
+        pycardano fork's transaction decoder, m7.1.11): unlike :meth:`skip_term` it
+        applies none of ``decodeTerm``'s rules, so it passes what the item's own
+        decoder may accept, such as plutus-core ``decodeData``'s bignum over
+        indefinite byte chunks. It is ``CBORTokenReader.skip_item``; its one stricter
+        point, ``0xf8 nn`` below 32, is refused by every ledger decoder that reads a
+        simple value (``decodeBool``, ``decodeNull``).
+
+        Raises:
+            DecoderErrorDeserialiseFailure: the item is not well-formed (at the
+                offending head) or the input ends inside it (``end of input``).
+        """
+        try:
+            self._tr.skip_item()
+        except CBORDecodeEOF:
+            self._eof()
+        except CBORDecodeError as e:
+            self._fail_at(getattr(e, "offset", self._tr.position), str(e))

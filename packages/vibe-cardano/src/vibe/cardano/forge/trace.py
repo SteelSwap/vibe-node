@@ -394,9 +394,10 @@ def trace_forge_event(logger: logging.Logger, label: str, ev: Any) -> None:
     level = _LEVELS[severity_for(ev)]
     if not logger.isEnabledFor(level):
         return
-    logger.log(
-        level,
-        "%s",
-        for_human_label_creds(label, ev),
-        extra={"event": namespace_for(ev)[0], "slot": _slot_of(ev), "creds": label},
-    )
+    extra: dict[str, Any] = {"event": namespace_for(ev)[0], "slot": _slot_of(ev), "creds": label}
+    if isinstance(ev, TraceNoLedgerView):
+        # Haskell's forMachine and forHuman both drop the reason (C:1454-1458,
+        # C:1594-1595); vibe keeps it in ``err`` because its interim
+        # NoHeldLedgerView reasons (decision D-I2) say why no view is held.
+        extra["err"] = ev.err
+    logger.log(level, "%s", for_human_label_creds(label, ev), extra=extra)

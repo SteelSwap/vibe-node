@@ -25,6 +25,7 @@ from vibe.cardano.ledger.api import state_query as sq
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import NonNegativeInterval, UnitInterval
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
+from vibe.cardano.ledger.core.credential import credential_hash
 from vibe.cardano.ledger.core.state.chain_account import ChainAccountState
 from vibe.cardano.ledger.core.state.stake_pool import mk_stake_pool_state
 from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
@@ -212,7 +213,7 @@ def _wallet_nes(pledge: int) -> tuple[object, object]:
     """One pool, owned and delegated to by ``key(1)`` with 1000 ADA of instant stake."""
     spp = dataclasses.replace(
         EXAMPLE_STAKE_POOL_PARAMS,
-        spp_owners=frozenset({key(1).key_hash}),
+        spp_owners=frozenset({credential_hash(key(1))}),
         spp_pledge=Coin(pledge),
         spp_cost=Coin(0),
     )

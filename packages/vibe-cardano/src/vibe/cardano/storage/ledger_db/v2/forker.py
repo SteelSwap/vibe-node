@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
+from vibe.cardano.core_types import TxIn
 from vibe.cardano.storage.ledger_db.api import (
     Diff,
     NoPreviousQuery,
@@ -26,7 +27,6 @@ from vibe.cardano.storage.ledger_db.api import (
     RangeQueryPrevious,
     StateRef,
     Statistics,
-    TxIn,
     TxOut,
 )
 from vibe.cardano.storage.ledger_db.forker import (

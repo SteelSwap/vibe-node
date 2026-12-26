@@ -54,6 +54,7 @@ from typing import Any
 
 from vibe.cardano.binary.decoding import Decoder, Version
 from vibe.cardano.binary.memo_bytes import MemoBytes, SafeHash
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.crypto.vrf import VRF_PK_SIZE, CertifiedVRF
 from vibe.cardano.ledger.core.base_types import (
     NEUTRAL_NONCE,
@@ -62,7 +63,7 @@ from vibe.cardano.ledger.core.base_types import (
     mk_nonce_from_number,
     mk_nonce_from_output_vrf,
 )
-from vibe.cardano.ledger.core.keys import KeyHash, VKey, hash_key
+from vibe.cardano.ledger.core.keys import VKey, hash_key
 from vibe.cardano.protocol.praos.header import HASH_SIZE, KES_SIG_SIZE, OCert
 
 __all__ = [
