@@ -119,7 +119,7 @@ range.
 |---|---|---|
 | 6.2 fragment diff and paths | `Fragment.Diff`, `ChainDB.Impl.Paths` | `chain_db/chain_diff.py`, `chain_db/paths.py` |
 | 6.3 LedgerDB V2 core | `LedgerDB.V2`, `.V2.{LedgerSeq,Forker,InMemory,Backend}`, `LedgerDB.Forker`, `LedgerDB.Args`, `Ledger.Tables.Diff` | `ledger_db/v2/`, `ledger_db/{forker,args,diff,ext_ledger}.py` (6.3a and 6.3b; not wired into the node until 6.9) |
-| 6.4 snapshots and replay | `LedgerDB.Snapshots`, `LedgerDB.API.initialize`, `LedgerDB` (`openDB`), the snapshot parts of `V2`, `V2.InMemory`, `V2.Backend` | `ledger_db/snapshots.py` (6.4a), `ledger_db/api.py` `initialize`, `ledger_db/open_db.py`, `ledger_db/v2/{impl,in_memory,backend}.py` (6.4b) |
+| 6.4 snapshots and replay | `LedgerDB.Snapshots`, `LedgerDB.API.initialize`, `LedgerDB` (`openDB`), the snapshot parts of `V2`, `V2.InMemory`, `V2.Backend` | `ledger_db/snapshots.py` (6.4a), `ledger_db/api.py` `initialize`, `ledger_db/open_db.py`, `ledger_db/v2/{impl,in_memory,backend}.py` (6.4b), `consensus/ledger/snapshot.py` `cardano_snapshot_codec` and `consensus/shelley/snapshot_codec.py` `read_tables_with_hint` / `encode_tables_with_hint` (6.4c) |
 | 6.5 follower and iterator | `ChainDB.Impl.{Follower,Iterator}` | `chain_db/follower.py`, `chain_db/follower_impl.py`, `chain_db/iterator.py`, `chain_db/iterator_impl.py` |
 | 6.6 ChainSel | `ChainDB.Impl.ChainSel`, its parts of `.Types`, `.BlockCache`, `Block.SupportsDiffusionPipelining` | `chain_db/chain_sel.py`, `chain_db/chain_sel_types.py`, `chain_db/block_cache.py`, `consensus/block/supports_diffusion_pipelining.py` (6.6a, generic; not wired into the node) |
 | 6.7 open, background, query | `ChainDB.Impl`, `.Impl.Types`, `.Background`, `.Query`, `.Args` | `chain_db/types.py`, `args.py`, `background.py`, `query.py` (6.7a); `chain_db/impl.py` (6.7b) |
@@ -172,8 +172,11 @@ Haskell `TestBlock` ledger (`vibe.cardano.testing.ledger_db_test_block`):
 | `tests/storage/ledger_db_v2/test_memory.py` | criterion 6: one base plus one diff per state |
 | `tests/conformance/storage/test_ledger_db_v2_haskell_traces.py` | Haskell's own state-machine traces from plan 0.10b: 376 with valid blocks and 94 with invalid ones (`InvalidBlock` at Haskell's base point, chain unchanged). Every command is checked, the snapshot commands included (6.4b): after each line the two handle counts Haskell recorded, and after each command that touches the disk the file listing with every file's size (5,180 listings, 1,459 of them non-empty, with 2,126 `meta` files); `Init` and `DropAndRestore` open through `openDBInternal` |
 | `tests/storage/ledger_db_v2/test_initialize.py` | `initialize`'s snapshot decisions transcribed from `API.hs` (too recent, skip-not-delete, delete-then-trace, the `InitLog` nesting, the stream's critical error) and the V2 snapshot internals |
+| `tests/storage/ledger_db_snapshots/test_cardano_codec.py` | the Cardano `SnapshotCodec` (6.4c): db-analyser 11.2.4's ten snapshots load and are rewritten byte for byte; ledger-level damage L1-L10 fails where `loadSnapshot` fails (confirmed by the ledger oracle) |
+| `tests/storage/ledger_db_v2/test_open_in_place.py` | `ChainDB.Impl.openDBInternal`'s `LedgerDB.openDB` call on the db-synthesizer 11.2.4 devnet database (6.4c): the snapshot Haskell would pick, the delete and keep rules on Cardano snapshots, and the replay to the header state Haskell wrote at the tip |
 
-`try_take_snapshot`, the snapshot policy and the request queue are module 6.4c;
+`try_take_snapshot`, the snapshot policy and the request queue are module 6.4d, the
+sqlite (store) restore 6.4e;
 `get_header_state_history` is 6.3b's
 (next section). The sqlite UTxO backend of the single
 ledger store (`v2/sqlite_backend.py`) implements `v2/backend.py`'s seam on PR #200's
@@ -286,9 +289,22 @@ Haskell's file listings and sizes, through a test-only `TestBlock` snapshot code
 (`testing/ledger_db_test_block_codec.py`); see
 [Ledger Database](../../specs/storage/ledgerdb.md#vibe-node-initialize-and-replay-m764b).
 This closes CDB-07, RUN-10 and RUN-11 in library form; the node still runs the legacy
-snapshots until 6.9. Left for 6.4c: the Cardano `SnapshotCodec` through `initialize`, the
-Mithril snapshot opened in place, the sqlite (store) restore, the snapshot policy and
-the request queue (CDB-16, RUN-3, EVID-13).
+snapshots until 6.9.
+
+Module 6.4 part c (m7.6.4c) adds the Cardano `SnapshotCodec`,
+`consensus/ledger/snapshot.py` `cardano_snapshot_codec()`: 3.14a's typed `ExtLedgerState`
+disk codec and the Cardano tables codec, split into the map-only `read_tables_with_hint` /
+`encode_tables_with_hint` that the LedgerDB's `valuesMK*` wraps
+(`consensus/shelley/snapshot_codec.py`). The ten db-analyser 11.2.4 snapshots in the repo
+load and are rewritten byte for byte; ledger-level damage fails where Haskell's
+`loadSnapshot` fails (the pinned ledger oracle agrees on all ten cases and on the 72
+container cases run with this codec); and the db-synthesizer devnet database opens in
+place through `open_db`, picks Haskell's snapshot and replays the ImmutableDB to the
+header state Haskell wrote at the tip; see
+[Ledger Database](../../specs/storage/ledgerdb.md#vibe-node-the-cardano-snapshot-codec-and-opening-a-haskell-database-in-place-m764c).
+This closes CDB-16 and RUN-3 in library form and EVID-13, and adds Cardano-block evidence
+to CDB-07, RUN-10 and RUN-11. Left: 6.4d (`tryTakeSnapshot`, the snapshot policy,
+`SnapshotRequestQueue`, `ConfiguredSnapshotPolicy`) and 6.4e (the sqlite store restore).
 
 Module 6.5 is implemented in three parts. The iterator half is m7.6.5a (VNODE-652): `chain_db/iterator_impl.py` ports all of
 `ChainDB.Impl.Iterator` (`newIterator`, `implIteratorNext`, `implIteratorClose`,
@@ -532,7 +548,8 @@ warnings) is trace-only and keeps ChainSel's default of no events.
 Module 6.7 is split in three. M7.6.7a is the half of the ChainDB that needs no chain
 selection; 6.7b (`openDBInternal`, the `ChainDB` and `Internal` records, `addBlockRunner` and
 the rest of `launchBgTasks`, below) followed ChainSel (6.6); 6.7c (the snapshot runner and
-`intTryTakeSnapshot`) waits for the LedgerDB's snapshot policy and `tryTakeSnapshot` (6.4c).
+`intTryTakeSnapshot`) waits for the LedgerDB's snapshot policy and `tryTakeSnapshot` (6.4d;
+`initialize` and `openDBInternal` are 6.4b's, the Cardano snapshot codec 6.4c's).
 
 * `chain_db/types.py`: `ChainDbEnv` (`Impl.Types.ChainDbEnv`) and the
   `TraceCopyToImmutableDBEvent` and `TraceGCEvent` constructors. The followers'
@@ -664,7 +681,7 @@ flowchart TD
     E["ChainDB.openDB -> openDBInternal<br/>ChainDB/Impl.hs:125-381<br/><i>vibe: chain_db/impl.py open_db (6.7b built; not called by the node until 6.9)</i>"]
     F["ImmutableDB.openDB<br/>ChainDB/Impl.hs:167<br/><i>vibe: immutable_db/impl.py open_db (2.7 cutover pending)</i>"]
     G["VolatileDB.openDB<br/>ChainDB/Impl.hs:177<br/><i>vibe: volatile_db/impl.py open_db (live since 2.6)</i>"]
-    H["LedgerDB.openDB -> initialize<br/>LedgerDB.hs:50-147, LedgerDB/API.hs:532-658<br/><i>vibe: ledger_db/api.py initialize (6.4b/c, not started)</i>"]
+    H["LedgerDB.openDB -> initialize<br/>LedgerDB.hs:50-147, LedgerDB/API.hs:532-658<br/><i>vibe: ledger_db/api.py initialize (6.4b), Cardano codec (6.4c)</i>"]
     I["initialChainSelection<br/>ChainDB/Impl/ChainSel.hs:115-180<br/><i>vibe: chain_db/chain_sel.py initial_chain_selection (6.6a merged; Cardano instances 6.6b)</i>"]
     J["launchBgTasks: addBlockRunner, copy, GC, ledgerDbTaskWatcher<br/>ChainDB/Impl/Background.hs:96-143<br/><i>vibe: background.py launch_bg_tasks (6.7a, 6.7b); snapshotRunner 6.7c</i>"]
     A --> B --> C --> D --> E
