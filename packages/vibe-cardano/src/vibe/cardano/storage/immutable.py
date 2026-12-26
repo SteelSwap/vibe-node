@@ -29,7 +29,7 @@ Implements :class:`~vibe.core.storage.AppendStore`.
 from __future__ import annotations
 
 import struct
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -580,6 +580,44 @@ class ImmutableDB:
     def get_tip_hash(self) -> bytes | None:
         """Return the hash of the most recently appended block, or None."""
         return self._tip_hash
+
+    def entries_between(self, lo_slot: int, hi_slot: int) -> Iterator[_SecondaryEntry]:
+        """The stored blocks' index entries with ``lo_slot <= slot <= hi_slot``,
+        in chain order, read one chunk's secondary index at a time.
+
+        Lazy, unlike :class:`ImmutableDBIterator`, which loads every entry up
+        to the tip when it is created. A torn last entry of a secondary index
+        being appended to is skipped (``_read_secondary_entries``).
+
+        Haskell: the iterator of ``ImmutableDB.stream`` between two slots
+        (ouroboros-consensus 88ae3dbc,
+        Storage/ImmutableDB/Impl/Iterator.hs:119-279 ``streamImpl``), which reads each
+        chunk's secondary index as it reaches it. The callers check the bounds'
+        hashes, as ``stream`` does.
+
+        M7.7.7e interim, deleted with the legacy server (M7.7.12).
+        """
+        if hi_slot < lo_slot:
+            return
+        for chunk_num in range(self._slot_to_chunk(lo_slot), self._slot_to_chunk(hi_slot) + 1):
+            for entry in self._read_secondary_entries(chunk_num):
+                if entry.slot > hi_slot:
+                    return
+                if entry.slot >= lo_slot:
+                    yield entry
+
+    def has_point(self, slot: int, block_hash: bytes) -> bool:
+        """Whether the block ``(slot, block_hash)`` is stored here.
+
+        Haskell: the hash check of ``streamAfterPoint``'s bound
+        (ouroboros-consensus 88ae3dbc, Storage/ImmutableDB/API.hs:542-576),
+        ``MissingBlock`` when a stored block at that slot has another hash or
+        none is stored.
+
+        M7.7.7e interim, deleted with the legacy server (M7.7.12).
+        """
+        entry = self._hash_index.get(block_hash[:32].ljust(32, b"\x00"))
+        return entry is not None and entry.slot == slot
 
     async def iter_from(self, start_key: bytes) -> AsyncIterator[tuple[bytes, bytes]]:
         """Iterate blocks from start_key (inclusive) forward.

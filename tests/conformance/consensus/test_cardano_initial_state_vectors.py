@@ -18,6 +18,11 @@ what epoch 2's ``nesPd`` is (the epoch 0 to 1 mark snapshot, installed at the
 epoch 1 to 2 boundary). Rewards reached the accounts at that boundary, so account
 balances are compared only through their delegations, not their balances.
 
+M7.3.16b (VNODE-746, interim): ``run.py`` seeds the kernel's legacy stake copy
+from ``pInfoInitLedger`` on an empty database, so the epoch-boundary hook's pool
+distribution of epoch 2 is Haskell's; section (5) compares epochs 2, 3 and 4 of a
+second genesis-started devnet chain with Haskell's states.
+
 The direct oracle check (an ``init_ext_ledger_state`` op that writes
 ``pInfoInitLedger`` as disk CBOR) needs an op the pinned image lacks: it is
 specified in the VNODE-540 oracle-op note and skipped here.
@@ -25,6 +30,8 @@ specified in the VNODE-540 oracle-op note and skipped here.
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 from fractions import Fraction
 from pathlib import Path
@@ -42,6 +49,7 @@ from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.forge_loop import leader_sigma
 from vibe.cardano.node.kernel import NodeKernel
 from vibe.cardano.node.protocol.cardano import read_genesis_files
+from vibe.cardano.node.run import seed_legacy_stake_copy_from_genesis
 from vibe.cardano.storage.fs.api import MountPoint
 from vibe.cardano.storage.fs.io import io_has_fs
 
@@ -54,8 +62,8 @@ FORECAST = REPO / "tests/conformance/vectors/consensus/ledger-view-forecast/fore
 EPOCH_LENGTH = 500
 
 
-def _protocol_info() -> ProtocolInfo:
-    config = DEVNET / "env/configuration.yaml"
+def _protocol_info(env: Path = DEVNET / "env") -> ProtocolInfo:
+    config = env / "configuration.yaml"
     nc = build_node_configuration(["run", "--config", str(config)])
     files = read_genesis_files(nc.protocol_config, nc.protocol_files)
     params = protocol_params_from_files(nc.protocol_config, files)
@@ -289,33 +297,247 @@ def test_forge_loop_sigma_is_the_snapshots(pinfo: ProtocolInfo, haskell: Any) ->
             assert sigma == hpd.un_pool_distr[pool].individual_pool_stake == Fraction(1, 3)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "held off (milestones S1/S3/S5, M7.3.16 table): from epoch 2 the epoch-boundary hook "
-        "reads the legacy stake copy, which an empty-DB start never seeds, so the PoolDistr is "
-        "empty; owners M7.4.23a, M7.4.15b, M7.4.25 / M7.6.9 (VNODE-566)"
-    ),
-)
+def _genesis_started_kernel(pinfo: ProtocolInfo, *, seed: bool = True) -> NodeKernel:
+    """A kernel fed as ``run.py`` feeds it on an empty database (M7.3.16, M7.3.16b)."""
+    kernel = NodeKernel(chain_db=None)
+    kernel.set_ext_ledger_state(pinfo.pinfo_config.ledger, pinfo.pinfo_init_ledger)
+    if seed:
+        assert seed_legacy_stake_copy_from_genesis(kernel, pinfo.pinfo_init_ledger)
+    return kernel
+
+
 def test_forge_sigma_from_epoch_2_of_a_genesis_start(pinfo: ProtocolInfo, haskell: Any) -> None:
     """At slot 1349 (epoch 2) a genesis-started kernel's sigma is Haskell's ``nesPd``: 1/3 each.
 
-    The kernel is fed ``pInfoInitLedger`` as ``run.py`` does on an empty database,
-    then the epoch-boundary hook runs at the starts of epochs 1 and 2 as
-    ``apply_adopted_block`` runs it, on the legacy stake copy the empty-DB path
-    leaves as it is. Nothing was spent before slot 1349 (the UTxO tables are equal),
-    so Haskell's epoch-2 ``nesPd`` is the genesis stake.
+    The kernel is fed ``pInfoInitLedger`` and its legacy stake copy seeded from it
+    as ``run.py`` does on an empty database (M7.3.16b), then the epoch-boundary hook
+    runs at the starts of epochs 1 and 2 as ``apply_adopted_block`` runs it.
+    Nothing was spent before slot 1349 (the UTxO tables are equal), so Haskell's
+    epoch-2 ``nesPd`` is the genesis stake. Until M7.3.16b this was a strict xfail
+    (sigma 0 from epoch 2); the unseeded run is the mutation check below.
     """
-    import asyncio
-
-    kernel = NodeKernel(chain_db=None)
-    kernel.set_ext_ledger_state(pinfo.pinfo_config.ledger, pinfo.pinfo_init_ledger)
+    kernel = _genesis_started_kernel(pinfo)
     asyncio.run(kernel.rotate_snapshots(1))
     asyncio.run(kernel.rotate_snapshots(2))
     hpd = _current(haskell).shelley_ledger_state.nes_pd
     view = kernel.ledger_view(1349)
+    assert view.plv_pool_distr == hpd
     for pool, ips in hpd.un_pool_distr.items():
         assert leader_sigma(view, pool) == ips.individual_pool_stake == Fraction(1, 3)
+
+
+def test_an_unseeded_genesis_start_has_sigma_0_from_epoch_2(pinfo: ProtocolInfo) -> None:
+    """Mutation check of M7.3.16b: without the seed every pool's sigma at slot 1349 is 0."""
+    kernel = _genesis_started_kernel(pinfo, seed=False)
+    asyncio.run(kernel.rotate_snapshots(1))
+    asyncio.run(kernel.rotate_snapshots(2))
+    view = kernel.ledger_view(1349)
+    assert view.plv_pool_distr.un_pool_distr == {}
+    assert view.plv_pool_distr.pd_total_active_stake.un_non_zero.un_coin == 1
+    for pool in _current(pinfo.pinfo_init_ledger).shelley_ledger_state.nes_pd.un_pool_distr:
+        assert leader_sigma(view, pool) == 0
+
+
+def test_the_seed_is_the_ledgers_genesis_mark(pinfo: ProtocolInfo) -> None:
+    """The seeded copy gives the ledger's own SNAP of the genesis state, exactly.
+
+    ``mark_pool_distr`` of the seed (the epoch-boundary hook's computation) equals
+    ``calculatePoolDistr (snapShotFromInstantStake instantStake dState pState)`` of
+    ``pInfoInitLedger``, which vibe's SNAP rule computes (``snapTransition``,
+    Shelley Rules/Snap.hs:77-102), and the genesis ``ssStakeMarkPoolDistr``.
+    """
+    from vibe.cardano.consensus.snap import mark_pool_distr
+    from vibe.cardano.ledger.eras.shelley.rules.snap import SNAP, SnapEnv
+    from vibe.cardano.ledger.small_steps import TRC, apply_sts
+
+    kernel = _genesis_started_kernel(pinfo)
+    seeded = mark_pool_distr(kernel._cred_stakes, kernel._delegation_state)
+    es = _current(pinfo.pinfo_init_ledger).shelley_ledger_state.nes_es
+    snap = apply_sts(SNAP, TRC(SnapEnv(es.es_l_state, None), es.es_snapshots, 0))
+    assert seeded == snap.ss_stake_mark_pool_distr == es.es_snapshots.ss_stake_mark_pool_distr
+
+
+def test_the_seed_is_a_no_op_on_a_seeded_copy(pinfo: ProtocolInfo) -> None:
+    """A copy a Mithril bootstrap or a replay already wrote is left as it is."""
+    kernel = NodeKernel(chain_db=None)
+    kernel._cred_stakes = {b"\x01" * 28: 7}
+    assert not seed_legacy_stake_copy_from_genesis(kernel, pinfo.pinfo_init_ledger)
+    assert kernel._cred_stakes == {b"\x01" * 28: 7}
+    assert kernel._delegation_state.pools == {}
+
+
+def _boot(pinfo: ProtocolInfo, db: Path) -> Any:
+    from vibe.cardano.node.config import NodeConfig
+    from vibe.cardano.node.run import _legacy_async_init
+
+    genesis = (DEVNET / "env/shelley-genesis.json").read_bytes()
+    config = NodeConfig(
+        network_magic=42,
+        epoch_length=EPOCH_LENGTH,
+        security_param=10,
+        db_path=db,
+        shelley_genesis_hash=hashlib.blake2b(genesis, digest_size=32).digest(),
+        protocol_info=pinfo,
+    )
+    components = asyncio.run(_legacy_async_init(config))
+    return components["node_kernel"]
+
+
+def test_run_seeds_an_empty_database_only(
+    pinfo: ProtocolInfo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``run.py``'s boot seeds the copy on an empty database and not otherwise.
+
+    With an existing chain (the ChainDB tip is not ``None``: a node restarted on
+    its database, or a Mithril import) the genesis branch is not taken: no
+    genesis state is held and the copy is not seeded from it.
+    """
+    from vibe.cardano.storage.chaindb import ChainDB
+
+    kernel = _boot(pinfo, tmp_path / "empty")
+    assert kernel.ext_ledger_state is pinfo.pinfo_init_ledger
+    assert len(kernel._cred_stakes) == 3 and len(kernel._delegation_state.pools) == 3
+
+    async def a_tip(self: Any) -> tuple[int, bytes]:
+        return (1349, b"\x11" * 32)
+
+    monkeypatch.setattr(ChainDB, "get_tip", a_tip)
+    kernel = _boot(pinfo, tmp_path / "existing")
+    assert kernel.ext_ledger_state is None
+    assert kernel._cred_stakes == {} and kernel._delegation_state.pools == {}
+
+
+# ---------------------------------------------------------------------------
+# (5) epochs 2, 3 and 4 of a genesis start: a second Haskell devnet chain
+# ---------------------------------------------------------------------------
+#
+# ``epoch-boundary/chain`` (m7.4.13's vectors) is another 11.2.4 Conway devnet
+# started from genesis, epoch length 500, with no transactions; db-analyser wrote
+# its ledger state at slots 873 (epoch 1), 1348 (epoch 2) and 1898 (epoch 3), and
+# the pinned oracle ticked the 1898 state to slot 2000 (``chain-e3``,
+# ``post.pd.cbor``: Haskell's ``nesPd`` of epoch 4). Haskell's NEWEPOCH credits the
+# epoch's rewards (``applyRUpd``) before SNAP takes the mark, so the mark of the
+# epoch 1 to 2 boundary (``nesPd`` of epoch 3) and of the epoch 2 to 3 boundary
+# (``nesPd`` of epoch 4) include the delegators' reward balances. The legacy copy
+# has no reward accounting: from epoch 3 its stake lacks exactly those balances.
+
+
+EB = REPO / "tests/conformance/vectors/ledger/epoch-boundary"
+
+
+@pytest.fixture(scope="module")
+def eb_pinfo() -> ProtocolInfo:
+    return _protocol_info(EB / "chain/env")
+
+
+def _eb_nes(slot: int) -> Any:
+    state = (EB / f"chain/snapshot/{slot}_db-analyser/state").read_bytes()
+    return _current(decode_ext_ledger_state(state)).shelley_ledger_state
+
+
+def _eb_haskell_pool_distrs() -> dict[int, Any]:
+    """Haskell's ``nesPd`` of epochs 2, 3 and 4 of the chain."""
+    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.ledger.core.state_codec import enc_pool_distr
+    from vibe.cardano.ledger.eras.conway.rules.new_epoch import new_epoch_pool_distr
+
+    e2, e3 = _eb_nes(1348), _eb_nes(1898)
+    assert (e2.nes_el, e3.nes_el) == (2, 3)
+    e4 = new_epoch_pool_distr(e3.nes_es)  # ssStakeMarkPoolDistr, NEWEPOCH's next nesPd
+    enc = Enc(10)
+    enc_pool_distr(enc, e4)
+    assert enc.result() == (EB / "chain-e3/post.pd.cbor").read_bytes()  # the oracle's
+    return {2: e2.nes_pd, 3: e3.nes_pd, 4: e4}
+
+
+def _eb_run(eb_pinfo: ProtocolInfo) -> dict[int, Any]:
+    """The genesis-started kernel's ledger views at a slot of epochs 2, 3 and 4."""
+    kernel = _genesis_started_kernel(eb_pinfo)
+    views = {}
+    for epoch in (1, 2, 3):
+        asyncio.run(kernel.rotate_snapshots(epoch))
+        views[epoch + 1] = kernel.ledger_view((epoch + 1) * EPOCH_LENGTH + 100)
+    return views
+
+
+def test_epoch_2_of_a_second_genesis_start_is_haskells_exactly(eb_pinfo: ProtocolInfo) -> None:
+    """Epoch 2's whole ``PoolDistr`` (ratios, stakes, VRF keys, total) equals Haskell's."""
+    hpd = _eb_haskell_pool_distrs()[2]
+    view = _eb_run(eb_pinfo)[2]
+    assert view.plv_pool_distr == hpd
+    for pool, ips in hpd.un_pool_distr.items():
+        assert leader_sigma(view, pool) == ips.individual_pool_stake == Fraction(1, 3)
+
+
+def test_epochs_3_and_4_lack_exactly_the_reward_balances(eb_pinfo: ProtocolInfo) -> None:
+    """From epoch 3 the seeded copy's stake is Haskell's minus the credited rewards.
+
+    For each pool, vibe's stake plus the reward balance of its delegator in
+    Haskell's state of the epoch before (the balance the boundary credited, the
+    chain has no withdrawals) is Haskell's stake; the VRF keys are equal. This
+    pins the residual to the copy's missing reward accounting (held off, owners
+    M7.4.23a / M7.4.15b / M7.4.25 / M7.6.9), not to the seed.
+    """
+    hpds = _eb_haskell_pool_distrs()
+    views = _eb_run(eb_pinfo)
+    for epoch, balances_at in ((3, 1348), (4, 1898)):
+        accounts = _eb_nes(balances_at).nes_es.es_l_state.ls_cert_state.dstate.ds_accounts
+        credited = {
+            bytes(a.stake_pool_delegation): a.balance.un_compact_coin
+            for a in accounts.accounts_map.values()
+        }
+        assert all(credited.values())
+        ours = views[epoch].plv_pool_distr.un_pool_distr
+        theirs = hpds[epoch].un_pool_distr
+        assert ours.keys() == theirs.keys()
+        for pool, ips in theirs.items():
+            mine = ours[pool]
+            assert mine.individual_pool_stake_vrf == ips.individual_pool_stake_vrf
+            assert (
+                mine.individual_total_pool_stake.un_compact_coin + credited[bytes(pool)]
+                == ips.individual_total_pool_stake.un_compact_coin
+            )
+            assert mine.individual_pool_stake == Fraction(1, 3) != ips.individual_pool_stake
+
+
+def test_the_seed_counts_account_balances_as_snap_does() -> None:
+    """On a state whose accounts hold rewards, the seed's mark is SNAP's of that state.
+
+    The genesis accounts hold no balance, so this seeds a kernel from Haskell's own
+    state at slot 1348 of ``epoch-boundary/chain`` (balances credited at the epoch
+    1 to 2 boundary) and compares ``mark_pool_distr`` of the seed with vibe's SNAP
+    of the same ledger state (``snapShotFromInstantStake``: UTxO stake plus each
+    delegating account's balance, ``resolveActiveInstantStakeCredentials``).
+    Mutation check: dropping the balances gives every pool exactly 1/3.
+    """
+    from vibe.cardano.consensus.snap import mark_pool_distr
+    from vibe.cardano.ledger.eras.shelley.rules.snap import SNAP, SnapEnv
+    from vibe.cardano.ledger.small_steps import TRC, apply_sts
+
+    ext = decode_ext_ledger_state((EB / "chain/snapshot/1348_db-analyser/state").read_bytes())
+    kernel = NodeKernel(chain_db=None)
+    assert seed_legacy_stake_copy_from_genesis(kernel, ext)
+    seeded = mark_pool_distr(kernel._cred_stakes, kernel._delegation_state)
+    es = _current(ext).shelley_ledger_state.nes_es
+    snap = apply_sts(SNAP, TRC(SnapEnv(es.es_l_state, None), es.es_snapshots, 3))
+    assert seeded == snap.ss_stake_mark_pool_distr
+    assert {ips.individual_pool_stake for ips in seeded.un_pool_distr.values()} != {Fraction(1, 3)}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "held off (milestones S1/S3/S5, M7.3.16b row): the legacy stake copy has no reward "
+        "accounting, so from epoch 3 of a genesis start its stake lacks the rewards NEWEPOCH "
+        "credits before SNAP; owners M7.4.23a, M7.4.15b, M7.4.25 / M7.6.9 (VNODE-566)"
+    ),
+)
+def test_sigma_at_epochs_3_and_4_of_a_genesis_start_is_haskells(eb_pinfo: ProtocolInfo) -> None:
+    hpds = _eb_haskell_pool_distrs()
+    views = _eb_run(eb_pinfo)
+    for epoch in (3, 4):
+        for pool, ips in hpds[epoch].un_pool_distr.items():
+            assert leader_sigma(views[epoch], pool) == ips.individual_pool_stake
 
 
 # ---------------------------------------------------------------------------
