@@ -68,6 +68,7 @@ __all__ = [
     "encode_block",
     "hash_block_body",
     "register_block_decoders",
+    "register_header_decoders",
     "register_tx_part_decoders",
 ]
 
@@ -234,6 +235,39 @@ def register_block_decoders() -> None:
         dec = _strict_block_decoder(era)
         dec.__vibe_ledger_block__ = True  # type: ignore[attr-defined]
         cb.register_block_decoder(tag, dec)
+
+
+def register_header_decoders() -> None:
+    """Install the strict header decoder of every Shelley-based era (NS indices 1 to 6).
+
+    TPraos ``BHeader`` for Shelley to Alonzo, Praos ``Header`` for Babbage and
+    Conway (:func:`_header_decoder`), run by the HFC's N2N header codec at the
+    era's ``eraProtVerLow`` over the tag-24 contents. Idempotent: an era that
+    already has this module's decoder is left alone. Byron's is
+    ``consensus.byron.serialisation.register_byron_codecs`` (it needs the
+    node's epoch slots). Called by the N2N initiator codecs
+    (``node.n2n_apps``, m7.7.12d).
+
+    Haskell: the Shelley-based ``decodeNodeToNode`` of ``Header`` (``Header
+    (ShelleyBlock proto era)``: ``unwrapCBORinCBOR decodeShelleyHeader``,
+    ``decodeShelleyHeader = eraDecoder @era (... <$> decCBOR)``,
+    ouroboros-consensus-cardano ``Shelley/Ledger/Block.hs:347-357`` and
+    ``Shelley/Node/Serialisation.hs:206-212``).
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.serialization import cardano_block as cb
+
+    for era in SHELLEY_BASED_ERAS:
+        index = int(CardanoEra[era.upper()])
+        if getattr(cb._HEADER_DECODERS[index], "__vibe_ledger_header__", False):
+            continue
+        decode = _header_decoder(era)
+
+        def dec(d: Decoder, _ctxt: object, _decode: Callable[[Decoder], Any] = decode) -> Any:
+            return _decode(d)
+
+        dec.__vibe_ledger_header__ = True  # type: ignore[attr-defined]
+        cb.register_header_decoder(index, dec)
 
 
 def era_version(era: str) -> Version:
