@@ -50,6 +50,7 @@ Usage (needs a pinned image)::
 
     python -m vibe.tools.oracle.pre_conway_tx_vectors          # write the vectors
     python -m vibe.tools.oracle.pre_conway_tx_vectors --check  # compare with the oracle
+    python -m vibe.tools.oracle.pre_conway_tx_vectors --group native  # the native-script rows
 """
 
 from __future__ import annotations
@@ -874,6 +875,8 @@ def row_bytes(row: dict, bases: dict[str, list[tuple[str, bytes]]]) -> bytes:
 # --- matchTx end to end: Babbage GenTxs on the Conway devnet ledger ----------------
 
 APPLY_OUT = GOLDEN / "pre_conway_apply_tx.oracle.jsonl"
+NATIVE_OUT = GOLDEN / "pre_conway_native_script.oracle.jsonl"
+NATIVE_META = GOLDEN / "pre_conway_native_script.oracle.meta.json"
 FIXTURE = REPO / "tests/conformance/vectors/ledger/devnet-conway"
 SET_TAG = b"\xd9\x01\x02"
 
@@ -968,11 +971,134 @@ def run_apply(oracle: SubprocessLedgerOracle) -> list[dict]:
     return out
 
 
+# --- native scripts and reference-script heads (wave K review) -------------------------
+
+_INT_MAX = 2**63 - 1
+_BIGNUM_2_64 = b"\xc2\x49\x01" + b"\x00" * 8
+_KEY_HASH = bstr(h(0xC0, 28))
+
+
+def native_script_bounds() -> list[tuple[str, bytes, bool]]:
+    """``(name, script, expected)``: the bounds of the native-script field decoders.
+
+    ``RequireMOf``'s count is an ``Int`` and a slot a ``Word64`` (Allegra Scripts.hs:246-287;
+    Shelley's ``MultiSig`` count is ``decCBOR`` of ``Int``, Shelley Scripts.hs:271-285).
+    ``expected`` is informational; the oracle's answer is what is frozen.
+    """
+    sig = arr(uint(0), _KEY_HASH)
+    return [
+        ("mof int max", arr(uint(3), uint(_INT_MAX), arr()), True),
+        ("mof int max + 1", arr(uint(3), uint(_INT_MAX + 1), arr()), False),
+        ("mof int min - 1", arr(uint(3), uint(-_INT_MAX - 2), arr()), False),
+        ("mof bignum", arr(uint(3), _BIGNUM_2_64, arr()), False),
+        ("start negative", arr(uint(4), uint(-1)), False),
+        ("start bignum", arr(uint(4), _BIGNUM_2_64), False),
+        ("expire negative", arr(uint(5), uint(-1)), False),
+        ("signature", sig, True),
+    ]
+
+
+def _ref_out(key3: bytes) -> bytes:
+    return cmap((uint(0), bstr(ADDR)), (uint(1), uint(5_000_000)), (uint(3), key3))
+
+
+def native_script_cases() -> list[tuple[str, str, bytes]]:
+    """``(era, name, tx)``: each bound in every place the era carries a native script.
+
+    Witness key 1 (every era; Shelley's ``MultiSig`` takes only tags 0-3, so only the
+    ``RequireMOf`` and signature rows there), the ``[metadata, scripts]`` auxiliary data
+    (Allegra onwards), the tag-259 auxiliary data's key 1 (Alonzo, Babbage), and in
+    Babbage an output's and the collateral return's reference script, with tag 24 at
+    the 1-byte and the 8-byte head (cborg's ``decodeTag`` takes either) and around
+    indefinite-length bytes (``decodeBytes``: definite below version 12).
+    """
+    out: list[tuple[str, str, bytes]] = []
+    for era in ERAS:
+        for name, script, _ in native_script_bounds():
+            if era == "shelley" and not name.startswith(("mof", "signature")):
+                continue
+            out.append((era, f"{name}, witness key 1", tx(era, wits=cmap((uint(1), arr(script))))))
+            if era != "shelley":
+                out.append((era, f"{name}, aux allegra", tx(era, aux=arr(cmap(), arr(script)))))
+            if era in _FLAGGED:
+                out.append(
+                    (
+                        era,
+                        f"{name}, aux alonzo",
+                        tx(era, aux=tag(259, cmap((uint(1), arr(script))))),
+                    )
+                )
+    tag24_8 = b"\xdb" + (24).to_bytes(8, "big")
+    for name, script in (
+        ("out of range", native_script_bounds()[1][1]),
+        ("signature", native_script_bounds()[-1][1]),
+    ):
+        inner = arr(uint(0), script)
+        for head_name, key3 in (
+            ("tag 24", tag(24, bstr(inner))),
+            ("tag 24 with an 8-byte head", tag24_8 + bstr(inner)),
+            ("tag 24 around indefinite-length bytes", tag(24, b"\x5f" + bstr(inner) + b"\xff")),
+        ):
+            ref = _ref_out(key3)
+            out.append(
+                (
+                    "babbage",
+                    f"script ref {name}, {head_name}, output",
+                    tx(
+                        "babbage",
+                        cmap((uint(0), arr(TXIN)), (uint(1), arr(ref)), (uint(2), uint(200_000))),
+                    ),
+                )
+            )
+            out.append(
+                (
+                    "babbage",
+                    f"script ref {name}, {head_name}, collateral return",
+                    tx("babbage", body("babbage", (uint(13), arr(TXIN)), (uint(16), ref))),
+                )
+            )
+    return out
+
+
+def native_script_rows(oracle: SubprocessLedgerOracle) -> list[dict]:
+    """The native-script rows: the encoding stored, Haskell's ``tx`` and ``gentx`` answers."""
+    return [
+        {"case": i, "era": era, "name": name, "cbor": raw.hex(), "haskell": ask(oracle, era, raw)}
+        for i, (era, name, raw) in enumerate(native_script_cases())
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--check", action="store_true", help="compare with the committed vectors")
     p.add_argument("--image", default=DEFAULT_IMAGE)
+    p.add_argument(
+        "--group",
+        choices=("native",),
+        help="only the native-script rows (pre_conway_native_script.oracle.jsonl)",
+    )
     args = p.parse_args(argv)
+    if args.group == "native":
+        with SubprocessLedgerOracle(image=args.image) as oracle:
+            iid = oracle.image_id
+            target = oracle.version().get("target")
+            rows = native_script_rows(oracle)
+        text = "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows)
+        if args.check:
+            same = NATIVE_OUT.read_text() == text
+            print(f"{len(rows)} rows; " + ("identical" if same else "DIFFERENT"))
+            return 0 if same else 1
+        require_freezable(iid)
+        NATIVE_OUT.write_text(text)
+        meta = {
+            "oracle": {"image_id": iid, "target": target},
+            "rows": len(rows),
+            "accepted": sum(bool(r["haskell"]["tx"]["ok"]) for r in rows),
+            "regenerate": "python -m vibe.tools.oracle.pre_conway_tx_vectors --group native",
+        }
+        NATIVE_META.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
+        print(f"{len(rows)} rows written to {NATIVE_OUT.relative_to(REPO)}")
+        return 0
     with SubprocessLedgerOracle(image=args.image, mounts=[str(FIXTURE.resolve())]) as oracle:
         rows = run(oracle)
         apply_rows = run_apply(oracle)

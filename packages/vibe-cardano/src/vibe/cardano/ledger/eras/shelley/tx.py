@@ -131,6 +131,7 @@ class EraTxRules:
         aux_forms: The token types the era's ``TxAuxData`` decoder dispatches on.
         aux_fail: Its failure text for any other token.
         flag: The transaction is ``AlonzoTx`` (an optional is-valid flag).
+        ref_scripts: Outputs (keys 1 and 16) may carry a reference script (Babbage).
         unsupported_plutus_wits: Witness keys whose Plutus language the era's
             ``mkPlutusScript`` refuses, with the language's name: each script of such a
             list fails (``"PlutusV2 isn't supported in the Alonzo era"``), an empty
@@ -150,6 +151,7 @@ class EraTxRules:
     aux_fail: str = "expected map len or indef"
     flag: bool = False
     unsupported_plutus_wits: tuple[tuple[int, str], ...] = ()
+    ref_scripts: bool = False
 
 
 #: ``guardPlutus`` of ``AlonzoTxAuxData`` (Alonzo TxAuxData.hs:261-300): the tag-259 map's
@@ -236,6 +238,64 @@ def _check_certs(d: Decoder) -> str | None:
             if tag in (5, 6):
                 return "a genesis delegation certificate" if tag == 5 else "a MIR certificate"
     return None
+
+
+def _native_scripts(d: Decoder) -> None:
+    """A list of native scripts through vibe's ``dec_timelock`` (M7.1.6).
+
+    The pinned fork's ``NativeScript`` takes a ``RequireMOf`` count outside ``Int`` and
+    a slot outside ``Word64``; Haskell's decoders refuse them (``expected int``,
+    ``expected word``): Allegra's ``Timelock`` (eras/allegra/impl/src/Cardano/Ledger/
+    Allegra/Scripts.hs:246-287) and Shelley's ``MultiSig``, whose tags 0-3 have the
+    same fields (``decodeRecordSum "MultiSig"``, eras/shelley/impl/src/Cardano/Ledger/
+    Shelley/Scripts.hs:271-285; ``m <- decCBOR`` is an ``Int``). The script tags each era
+    allows stay the fork's verdict. Found by the wave K review of M7.1.15a; M7.1.10b
+    does the same for Conway.
+    """
+    from vibe.cardano.binary.decoder import decode_list
+    from vibe.cardano.ledger.eras.allegra.scripts import dec_timelock
+
+    decode_list(d, dec_timelock)
+
+
+def _decode_ref_script_bytes(d: Decoder) -> bytes:
+    """``decodeBytes`` after ``decodeNestedCborTag``: definite below version 12."""
+    return d.decode_bytes()  # type: ignore[attr-defined]
+
+
+def _check_ref_script(d: Decoder) -> None:
+    """One Babbage output: its native reference script through ``dec_timelock``.
+
+    Key 3 of a map-form output is ``decodeCIC "Script"`` (eras/babbage/impl/src/Cardano/
+    Ledger/Babbage/TxOut.hs:778-785): ``decodeNestedCborBytes`` (cborg's ``decodeTag``,
+    any head width, then ``decodeBytes``, definite below version 12) and the whole
+    ``AlonzoScript``, whose summand 0 is the native script. Any other shape is the fork's.
+    """
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.ledger.eras.allegra.scripts import dec_timelock
+
+    if d.peek_token_type() not in _MAPS:
+        _skip(d)
+        return
+    n = d.decode_map_len_or_indef()  # type: ignore[attr-defined]
+    i = 0
+    while (i < n) if n is not None else not d.decode_break_or():  # type: ignore[attr-defined]
+        i += 1
+        k = d.decode_word()  # type: ignore[attr-defined]
+        if k != 3 or d.peek_token_type() not in _TAGS:
+            _skip(d)
+            continue
+        if d.decode_tag64() != 24:  # type: ignore[attr-defined]
+            _skip(d)
+            continue
+        inner = _decode_ref_script_bytes(d)
+        s = VersionedDecoder(inner, d.version)  # type: ignore[attr-defined]
+        try:
+            s.decode_list_len_or_indef()
+            if s.decode_word() == 0:
+                dec_timelock(s)
+        except DecoderError as e:
+            raise DecoderErrorDeserialiseFailure("TxOut", d.offset(), f"Script: {e}") from e
 
 
 #: cborg's failure on ``null`` where a body field's decoder reads its type.
@@ -335,6 +395,12 @@ def _body_shape(rules: EraTxRules, raw: bytes, version: Version) -> _BodyShape:
             shape.unit_mint_at = (key_start, d.offset())
         elif k == 1 and rules.coin_only:
             _check_coin_amounts(d)
+        elif k == 1 and rules.ref_scripts:
+            from vibe.cardano.binary.decoder import decode_list
+
+            decode_list(d, _check_ref_script)
+        elif k == 16 and rules.ref_scripts:
+            _check_ref_script(d)
         elif k == 4:
             shape.cert = shape.cert or _check_certs(d)
         else:
@@ -358,6 +424,9 @@ def _wits_shape(rules: EraTxRules, raw: bytes, version: Version) -> None:
             # No witness field is nullable; the fork takes ``null`` redeemers (key 5)
             # as absent.
             d.fail("expected list len or indef" if k != 5 else "expected list len or indef or map")
+        if k == 1:
+            _native_scripts(d)
+            return
         language = unsupported.get(k)
         if language is not None:
             for at, _item in _list_items(d):
@@ -379,6 +448,14 @@ def _aux_shape(rules: EraTxRules, raw: bytes, version: Version) -> None:
     token = d.peek_token_type()
     if token not in rules.aux_forms:
         d.fail(rules.aux_fail)
+    if token in _LISTS:
+        # ``[metadata, scripts]``: ``RecD`` of the metadata and ``decodeStrictSeq`` of
+        # the native scripts (Allegra TxAuxData.hs:186-212; Alonzo TxAuxData.hs
+        # ``decodeAllegra``); the record's shape is the fork's.
+        n = d.decode_list_len_or_indef()  # type: ignore[attr-defined]
+        if n is None or n >= 2:
+            _skip(d)
+            _native_scripts(d)
     if token in _TAGS:
         _aux_plutus_guards(d)
 
@@ -414,7 +491,13 @@ def _aux_plutus_guards(d: Decoder) -> None:
                     d.offset(),
                     "expected map len or indef" if k == 0 else "expected list len or indef",
                 )
-            _skip(d)
+            if k == 1:  # ``decodeStrictSeq`` of ``Timelock``
+                try:
+                    _native_scripts(d)
+                except DecoderError as e:
+                    raise DecoderErrorDeserialiseFailure("TxAuxData", d.offset(), str(e)) from e
+            else:
+                _skip(d)
     except DecoderErrorDeserialiseFailure as e:
         if e.label == "TxAuxData":
             raise

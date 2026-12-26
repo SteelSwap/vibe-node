@@ -390,6 +390,7 @@ flowchart LR
 | `wits_keys`, `unsupported_plutus_wits` | `ShelleyTxWitsRaw` keys 0-2; `AlonzoTxWits` keys 0-7, where `mkPlutusScript` refuses a PlutusV2 script in Alonzo and a PlutusV3 script in Babbage, per element (an empty list decodes) (`Alonzo/TxWits.hs:668-693, 748-781`) |
 | `aux_forms`, `AUX_PLUTUS_KEYS` | Shelley: a metadata map; Allegra and Mary: also `[metadata, scripts]`; Alonzo on: also tag 259, whose `guardPlutus` checks each language's version before its value (`Alonzo/TxAuxData.hs:261-300`) |
 | `PreConwayTxBody.tx_id` | `txIdTxBody`: Blake2b-256 of the body's original bytes |
+| `_native_scripts`, `_check_ref_script`, `BABBAGE.ref_scripts` (wave K review) | every native script through `dec_timelock`: Allegra's `Timelock` (`Allegra/Scripts.hs:246-287`) and Shelley's `MultiSig` (`Shelley/Scripts.hs:271-285`), whose `RequireMOf` count is an `Int` and slots `Word64`, at witness key 1, in `[metadata, scripts]` and in tag-259 key 1; Babbage's key-3 reference script as `decodeCIC` reads it (`Babbage/TxOut.hs:778-785`: `decodeNestedCborBytes`, any tag head, definite bytes). The pinned fork takes the out-of-range integers; checked by `test_pre_conway_native_scripts.py` (97 oracle rows) |
 
 What the pinned fork cannot judge raises `NotImplementedError` naming VNODE-687, after
 the whole body's table has been walked (so a refusal elsewhere still wins): a genesis

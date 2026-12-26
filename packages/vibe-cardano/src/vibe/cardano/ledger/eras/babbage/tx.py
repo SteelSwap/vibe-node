@@ -30,6 +30,7 @@ BABBAGE = EraTxRules(
     aux_fail=ALONZO.aux_fail,
     flag=True,
     unsupported_plutus_wits=((7, "PlutusV3"),),
+    ref_scripts=True,
 )
 
 
