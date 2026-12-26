@@ -1,0 +1,428 @@
+"""The M7.4.21 gate corpus: vibe's ``MEMPOOL`` against 11.2.4's ``applyTx`` at PV 10 and PV 11.
+
+The corpus (``corpus/``, frozen by :mod:`vibe.tools.conformance.tx_corpus`
+from a pinned ledger-oracle image) holds over 10,000 Conway transactions:
+the m7.0.10 devnet corpus and m7.0.9's mutations of it, and seeded
+generated transactions of every body and witness field class, the
+short-signature class among them. Each has Haskell's verdict and exact
+era-local ``ApplyTxError`` bytes at a protocol-version 10 and a
+protocol-version 11 state.
+
+The offline checks below always run: the files are what the meta says, the
+verdicts are well formed, the generated cases regenerate from the seed, and
+the facts the corpus records about 11.2.4 hold (the short-signature class is
+refused at decode, the PV 10 / PV 11 differences are where the rules put
+them).
+
+``test_vibe_matches_haskell[pv<N>-<shard>]`` is the gate itself: vibe's
+library ``MEMPOOL`` (:class:`~vibe.tools.conformance.tx_corpus.CorpusLibrarySink`,
+``applyTxWithFullValidation``, Shelley/API/Mempool.hs:406-413) over one shard of
+250 cases must give Haskell's stage, TxId and error bytes. The cases of
+:data:`~vibe.tools.conformance.tx_corpus.PHASE2_KINDS` provide a Plutus script;
+collecting and evaluating it is m7.4.9b's (LTX-12), so they are judged apart in
+``test_phase2_kinds_wait_on_m7_4_9b[pv<N>-<kind>]``, strict xfails in
+tests/conformance/divergences/ledger-tx.toml. ``test_vibe_reapply_matches_haskell``
+checks ``reapplyValidatedTx`` and ``reapplyTx`` (Mempool.hs:420-474) against the
+same frozen verdicts.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+from collections import Counter
+
+import pytest
+
+from vibe.tools.conformance import mutations, tx_corpus, tx_corpus_gen, txdiff
+from vibe.tools.oracle.ledger import is_pinned
+
+pytestmark = [pytest.mark.golden, pytest.mark.conformance]
+
+META = json.loads(tx_corpus.META.read_text())
+ROWS = tx_corpus.load_cases()
+SHARDS = tx_corpus.shards(len(ROWS))
+PVS = tx_corpus.PVS
+SHORT = "short_signature"
+
+PHASE2 = tx_corpus.PHASE2_KINDS
+
+
+def test_files_are_what_the_meta_says() -> None:
+    """Every frozen file's hash, the pinned image, the seed and the generator version."""
+    assert is_pinned(META["oracle"]["image_id"])
+    assert META["oracle"]["target"] == "cardano-node 11.2.4"
+    assert META["module"] == "m7.4.21"
+    gen = META["generator"]
+    assert gen["seed"] == tx_corpus_gen.SEED
+    assert gen["version"] == tx_corpus_gen.GENERATOR_VERSION
+    assert gen["mutation_per_kind"] == tx_corpus.MUTATION_PER_KIND
+    assert gen["kinds"] == {
+        k: {"cls": v.cls, "count": v.count} for k, v in tx_corpus_gen.KINDS.items()
+    }
+    assert META["shard"] == tx_corpus.SHARD
+    for f, want in META["files"].items():
+        raw = (tx_corpus.OUT / f).read_bytes()
+        assert {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)} == want, f
+        assert tx_corpus.gz(gzip.decompress(raw)) == raw, f  # reproducible gzip
+    for pv in PVS:
+        pre = tx_corpus.load_pre(pv)
+        assert hashlib.sha256(pre).hexdigest() == META["states"][f"pv{pv}"]["pre_nes_sha256"]
+    total = sum(r.stat().st_size for r in tx_corpus.OUT.rglob("*") if r.is_file())
+    assert total < 8 * 2**20, total  # compact: a few MB
+
+
+def test_the_corpus_is_large_enough() -> None:
+    """At least 10,000 transactions, each with a verdict at both protocol versions."""
+    assert len(ROWS) >= 10_000
+    assert [r["n"] for r in ROWS] == list(range(len(ROWS)))
+    assert META["counts"]["cases"] == len(ROWS)
+    for pv in PVS:
+        vs = tx_corpus.load_verdicts(pv)
+        assert [v["n"] for v in vs] == list(range(len(ROWS))), pv
+    classes = {r["cls"] for r in ROWS if r["family"] == "generated"}
+    assert classes >= {
+        "inputs",
+        "outputs",
+        "fees",
+        "validity",
+        "certificates",
+        "withdrawals",
+        "governance",
+        "treasury",
+        "ref_inputs",
+        "collateral",
+        "metadata",
+        "witnesses",
+        "ledger",
+        SHORT,
+    }
+
+
+@pytest.mark.parametrize("pv", PVS)
+def test_verdicts_are_well_formed(pv: int) -> None:
+    """Accepted: a TxId. Rejected: era-local error bytes that parse, classes from the text. Undecodable: none."""
+    counts = Counter()
+    for r, v in tx_corpus.iter_rows(pv):
+        counts[v["stage"]] += 1
+        # The N2C GenTx codec and the oracle's apply_tx decoder agree on every case.
+        assert v["gentx_decodes"] == (v["stage"] != "undecodable"), r["n"]
+        if v["stage"] == "accepted":
+            assert v["txid"] and v["err"] is None, r["n"]
+            body = mutations.body_bytes(bytes.fromhex(r["cbor"]))
+            assert hashlib.blake2b(body, digest_size=32).hexdigest() == v["txid"], r["n"]
+        elif v["stage"] == "ledger_reject":
+            assert v["err"] and v["txid"] and v["classes"], r["n"]
+            err = bytes.fromhex(v["err"])
+            assert mutations.encode(mutations.parse(err)) == err, r["n"]
+            assert tuple(v["classes"]) == txdiff.failure_classes(v["text"]), r["n"]
+            assert v["mempool_stage"] in {"txMeasurePhase1", "txMeasurePhase2", "applyTx"}
+        else:
+            assert v["stage"] == "undecodable" and v["mempool_stage"] == "decode", r["n"]
+            assert v["txid"] is None and v["err"] is None, r["n"]
+    assert dict(sorted(counts.items())) == META["counts"][f"pv{pv}"]["by_stage"]
+
+
+def test_the_short_signature_class_is_refused_at_decode() -> None:
+    """A vkey witness signature one byte short (the class that disqualified an entry), at both PVs.
+
+    ``WitVKey``'s ``decodeSignedDSIGN``/``decodeVerKeyDSIGN`` are fixed-size
+    reads (cardano-ledger-core Keys/WitVKey.hs:106-110): 11.2.4 never lets
+    such a transaction reach the ledger. ``sig_63`` and every other wrong
+    length of a signature or a vkey is ``undecodable`` at PV 10 and PV 11.
+    """
+    for pv in PVS:
+        seen = 0
+        for r, v in tx_corpus.iter_rows(pv):
+            if (
+                r["kind"].startswith(("sig_", "vkey_", "mut_sig_", "mut_vkey_"))
+                and r["kind"] != "sig_64_wrong"
+            ):
+                assert v["stage"] == "undecodable", (pv, r["kind"], r["n"])
+                assert "PinnedSizedBytes" in v["text"] or "Size mismatch" in v["text"], (
+                    pv,
+                    r["n"],
+                )
+                seen += 1
+        assert seen >= 1_000, (pv, seen)
+
+
+def test_pv10_and_pv11_differ_where_the_rules_say() -> None:
+    """The version gates 11.2.4 applies, seen in the frozen verdicts.
+
+    * ``disjointRefInputs`` only below PV 11 (Babbage Rules/Utxo.hs:214-227);
+    * ``PPViewHashesDontMatch`` below PV 11, ``ScriptIntegrityHashMismatch``
+      from it (Alonzo Rules/Utxow.hs:284-299);
+    * ``hardforkConwayDELEGIncorrectDepositsAndRefunds`` (Conway Era.hs:264-266,
+      Rules/Deleg.hs:206-260);
+    * ``hardforkConwayDisallowUnelectedCommitteeFromVoting`` (Era.hs:259-262):
+      MEMPOOL before PV 11 (Rules/Mempool.hs:126-140), GOV from it;
+    * a pool reusing a registered VRF key from PV 11 (``oldPopulateVRFKeyHashes``
+      fills the map on entering it, Rules/HardFork.hs:104-115);
+    * a hot key authorized and voting in one transaction: MEMPOOL's check before PV 11
+      reads the state before the transaction (Rules/Mempool.hs:126-140), GOV's from it
+      the certificate state after CERTS (Rules/Ledger.hs:406-433).
+    """
+    v10, v11 = tx_corpus.load_verdicts(10), tx_corpus.load_verdicts(11)
+
+    def classes(v: dict) -> set[str]:
+        return {c.split(".")[-1] for c in v["classes"] or []}
+
+    expect = {
+        "ref_overlap": (
+            lambda a: "BabbageNonDisjointRefInputs" in classes(a),
+            lambda b: b["stage"] == "accepted",
+        ),
+        "plutus_bad_integrity": (
+            lambda a: "PPViewHashesDontMatch" in classes(a),
+            lambda b: "ScriptIntegrityHashMismatch" in classes(b),
+        ),
+        "reg_deposit_wrong": (
+            lambda a: "IncorrectDepositDELEG" in classes(a),
+            lambda b: "DepositIncorrectDELEG" in classes(b),
+        ),
+        "vote_cc_unelected": (
+            lambda a: "ConwayMempoolFailure" in classes(a),
+            lambda b: "UnelectedCommitteeVoters" in classes(b),
+        ),
+        "pool_reg_dup_vrf": (
+            lambda a: a["stage"] == "accepted",
+            lambda b: "VRFKeyHashAlreadyRegistered" in classes(b),
+        ),
+        "cc_auth_and_vote": (
+            lambda a: "ConwayMempoolFailure" in classes(a),
+            lambda b: not classes(b) & {"ConwayMempoolFailure", "UnelectedCommitteeVoters"},
+        ),
+    }
+    for kind, (at10, at11) in expect.items():
+        idx = [r["n"] for r in ROWS if r["kind"] == kind]
+        assert idx, kind
+        assert all(at10(v10[n]) for n in idx), kind
+        assert all(at11(v11[n]) for n in idx), kind
+
+
+@pytest.mark.parametrize("shard", SHARDS[::8])
+def test_generated_cases_regenerate_from_the_seed(shard: int) -> None:
+    """Same seed, same bytes (Antithesis determinism): every eighth shard is rebuilt here."""
+    ctx = tx_corpus.context()
+    lo, hi = shard * tx_corpus.SHARD, (shard + 1) * tx_corpus.SHARD
+    for r in ROWS[lo:hi]:
+        if r["family"] == "generated":
+            assert tx_corpus_gen.build_case(r["kind"], r["index"], ctx).hex() == r["cbor"], r["n"]
+
+
+def test_mutation_cases_regenerate_from_the_seed() -> None:
+    """The m7.0.9 mutations of the devnet corpus, at this corpus's seed and size."""
+    fresh = txdiff.build_cases(
+        txdiff.corpus_rows(), seed=tx_corpus_gen.SEED, per_kind=tx_corpus.MUTATION_PER_KIND
+    )
+    frozen = [r for r in ROWS if r["family"] == "corpus_mutation"]
+    assert [(f"mut_{c.kind}", c.base_n, c.cbor.hex()) for c in fresh] == [
+        (r["kind"], r["base_n"], r["cbor"]) for r in frozen
+    ]
+
+
+def test_vibe_decoder_agrees_with_haskell() -> None:
+    """The vibe Conway ``Tx`` decoder (m7.1.11) on every case: decodable exactly when Haskell's is, same TxId.
+
+    ``decodeFullAnnotator`` at ``eraProtVerLow`` (cardano-ledger-binary
+    Decoding.hs:171-179; txdiff's :class:`~vibe.tools.conformance.txdiff.DecodeOnlySink`).
+    The decode verdict does not depend on the ledger's protocol version, so the
+    PV 10 rows serve for both.
+    """
+    sink = txdiff.DecodeOnlySink()
+    bad = []
+    for r, v in tx_corpus.iter_rows(10):
+        case = txdiff.TxCase(r["n"], r["kind"], 0, -1, bytes.fromhex(r["cbor"]))
+        bad += txdiff.compare(case, tx_corpus.frozen_verdict(v), sink.judge(case), sink.scope)
+    assert not bad, bad[:5]
+
+
+@pytest.mark.parametrize(
+    ("pv", "shard"),
+    [(pv, s) for pv in PVS for s in SHARDS],
+    ids=[f"pv{pv}-{s:02d}" for pv in PVS for s in SHARDS],
+)
+def test_vibe_matches_haskell(pv: int, shard: int) -> None:
+    """The vibe ``MEMPOOL`` gives Haskell's verdict and error bytes on every case of the shard.
+
+    Every case that reaches Haskell's ``applyTx`` but the :data:`PHASE2` kinds: an
+    accepted case must be accepted with the same TxId, a rejected one rejected with the
+    same era-local ``ApplyTxError`` bytes. A case outside :data:`PHASE2` that stops at
+    the phase-2 seam raises here and fails the test, so the partition cannot hide one.
+    """
+    sink = _prepared(pv)
+    report = tx_corpus.run_shard(sink, pv, shard, exclude=PHASE2)
+    lo, hi = shard * tx_corpus.SHARD, (shard + 1) * tx_corpus.SHARD
+    vs = tx_corpus.load_verdicts(pv)[lo:hi]
+    want = [
+        r["n"]
+        for r, v in zip(ROWS[lo:hi], vs, strict=True)
+        if r["kind"] not in PHASE2 and sink.applies(tx_corpus.frozen_verdict(v))
+    ]
+    assert [c.n for c, _, _ in report.rows] == want  # some shards hold only PHASE2 kinds
+    assert not report.disagreements, report.summary()
+
+
+@pytest.mark.parametrize(
+    ("pv", "kind"),
+    [(pv, k) for pv in PVS for k in sorted(PHASE2)],
+    ids=[f"pv{pv}-{k}" for pv in PVS for k in sorted(PHASE2)],
+)
+def test_phase2_kinds_wait_on_m7_4_9b(pv: int, kind: str) -> None:
+    """The Plutus kinds: Haskell's verdicts once m7.4.9b collects and evaluates scripts.
+
+    Every case of the kind is judged. A disagreement on a case that does not stop at the
+    seam is a plain failure; a case that stops there (``NotImplementedError("m7.4.9b")``)
+    makes the whole kind the registered strict xfail, and when none stops and all agree
+    the XPASS tells m7.4.9b to delete the entry.
+    """
+    sink = _prepared(pv)
+    stopped = 0
+    report = None
+    for shard in SHARDS:
+        try:
+            got = tx_corpus.run_shard(sink, pv, shard, kinds=frozenset({kind}))
+        except NotImplementedError as e:
+            if str(e) != "m7.4.9b":
+                raise
+            stopped += 1
+            continue
+        assert not got.disagreements, got.summary()
+        report = got if report is None else report
+    if stopped:
+        raise NotImplementedError(f"m7.4.9b: {kind} stops at the phase-2 seam in {stopped} shards")
+    assert report is not None
+
+
+@pytest.mark.parametrize(
+    ("pv", "shard"),
+    [(pv, s) for pv in PVS for s in SHARDS],
+    ids=[f"pv{pv}-{s:02d}" for pv in PVS for s in SHARDS],
+)
+def test_vibe_reapply_matches_haskell(pv: int, shard: int) -> None:
+    """``reapplyValidatedTx`` and ``reapplyTx`` against the frozen ``applyTx`` verdicts.
+
+    For each generated case Haskell accepts at ``pv`` (outside :data:`PHASE2`), the
+    ``ValidatedTx`` vibe returns is reapplied:
+
+    * at the same state (same major version): ``internalReapplyValidatedTx`` under
+      ``ValidateSuchThat (notElem lblStatic)`` (Mempool.hs:298-322, 420-427) must give
+      the state ``applyTx`` gave, and so must the deprecated ``reapplyTx``
+      (Mempool.hs:465-474);
+    * at the other version's state: the major version changed, so ``reapplyValidatedTx``
+      validates in full again with a fresh ``StAnnTx`` (Mempool.hs:428-436), and its
+      verdict must be Haskell's frozen ``applyTx`` verdict at that version, error bytes
+      included.
+    """
+    from vibe.cardano.ledger.api import mempool
+
+    here, there = _prepared(pv), _prepared(next(p for p in PVS if p != pv))
+    v_here, v_there = tx_corpus.load_verdicts(pv), tx_corpus.load_verdicts(there.pv)
+    lo, hi = shard * tx_corpus.SHARD, (shard + 1) * tx_corpus.SHARD
+    for r in ROWS[lo:hi]:
+        if r["family"] != "generated" or r["kind"] in PHASE2:
+            continue
+        if v_here[r["n"]]["stage"] != "accepted":
+            continue
+        tx = txdiff._decode_conway_tx(bytes.fromhex(r["cbor"]))
+        g, env, st = here.globals, here.env, here.start
+        applied = mempool.apply_tx_with_full_validation(g, env, st, tx)
+        assert not isinstance(applied, mempool.ApplyTxError), r["n"]
+        state, vtx = applied
+        assert vtx.protocol_version.major == pv, r["n"]
+        assert mempool.reapply_validated_tx(g, env, st, vtx) == state, r["n"]
+        assert mempool.reapply_tx(g, env, st, mempool.Validated(tx)) == state, r["n"]
+        cross = mempool.reapply_validated_tx(there.globals, there.env, there.start, vtx)
+        h = v_there[r["n"]]
+        if h["stage"] == "accepted":
+            assert not isinstance(cross, mempool.ApplyTxError), (r["n"], cross)
+        elif h["mempool_stage"] == "applyTx":
+            assert isinstance(cross, mempool.ApplyTxError), r["n"]
+            assert cross.to_cbor().hex() == h["err"], r["n"]
+
+
+@pytest.mark.parametrize("pv", PVS)
+def test_the_post_states_are_the_rule_s(pv: int) -> None:
+    """``post_nes_sha256`` is frozen exactly for :func:`~vibe.tools.conformance.tx_corpus.post_state_rows`.
+
+    Per kind the first three cases Haskell accepts, and the end of the threaded devnet
+    corpus: none is silently missing, and the state checks below cannot shrink.
+    """
+    vs = tx_corpus.load_verdicts(pv)
+    want = tx_corpus.post_state_rows(ROWS, lambda n: vs[n]["stage"] == "accepted")
+    assert [v["n"] for v in vs if v.get("post_nes_sha256")] == sorted(want)
+    assert len(want) >= 200, len(want)
+
+
+@pytest.mark.parametrize(
+    ("pv", "shard"),
+    [(pv, s) for pv in PVS for s in SHARDS],
+    ids=[f"pv{pv}-{s:02d}" for pv in PVS for s in SHARDS],
+)
+def test_vibe_post_state_matches_haskell(pv: int, shard: int) -> None:
+    """The ``LedgerState`` vibe's ``applyTx`` leaves is Haskell's, byte for byte.
+
+    For every frozen ``post_nes_sha256`` (outside :data:`PHASE2`) the ``NewEpochState``
+    with vibe's post-``applyTx`` mempool state (``mkMempoolState``'s ``esLState``) must
+    hash as Haskell's does: the UTxO, deposits, fees and donation, the certificate state
+    (accounts drained, DRep expiries updated, CERTS's changes) and the proposals GOV
+    added (Conway Rules/Ledger.hs:376-451).
+    """
+    sink = _prepared(pv)
+    vs = tx_corpus.load_verdicts(pv)
+    lo, hi = shard * tx_corpus.SHARD, (shard + 1) * tx_corpus.SHARD
+    bad = []
+    for r in ROWS[lo:hi]:
+        want = vs[r["n"]].get("post_nes_sha256")
+        if want is None or r["kind"] in PHASE2:
+            continue
+        if sink.post_state_sha256(r) != want:
+            bad.append((r["n"], r["kind"]))
+    assert not bad, bad[:10]
+
+
+def test_vibe_reapply_rethreads_the_devnet_corpus() -> None:
+    """The 500 devnet transactions threaded by ``applyTx``, then again by ``reapplyValidatedTx``.
+
+    The mempool revalidates its transactions after a new block (``revalidateTxsFor``,
+    ouroboros-consensus Mempool/Update.hs), reapplying each ``ValidatedTx`` on the new
+    state. Over the same start state, every transaction Haskell accepts reapplies and the
+    two threads end in the same state, at both versions.
+    """
+    from vibe.cardano.ledger.api import mempool
+
+    for pv in PVS:
+        sink = _prepared(pv)
+        vs = tx_corpus.load_verdicts(pv)
+        g, env = sink.globals, sink.env
+        applied = reapplied = sink.start
+        n = 0
+        for r in ROWS:
+            if r["family"] != "corpus" or vs[r["n"]]["stage"] != "accepted":
+                continue
+            tx = txdiff._decode_conway_tx(bytes.fromhex(r["cbor"]))
+            out = mempool.apply_tx_with_full_validation(g, env, applied, tx)
+            assert not isinstance(out, mempool.ApplyTxError), (pv, r["n"])
+            applied, vtx = out
+            again = mempool.reapply_validated_tx(g, env, reapplied, vtx)
+            assert not isinstance(again, mempool.ApplyTxError), (pv, r["n"])
+            reapplied = again
+            n += 1
+        assert n >= 200, (pv, n)
+        assert reapplied == applied, pv
+        # A second reapplication of the last one finds its inputs spent.
+        dup = mempool.reapply_validated_tx(g, env, reapplied, vtx)
+        assert isinstance(dup, mempool.ApplyTxError), pv
+
+
+_SINKS: dict[int, tx_corpus.CorpusLibrarySink] = {}
+
+
+def _prepared(pv: int) -> tx_corpus.CorpusLibrarySink:
+    if pv not in _SINKS:
+        s = tx_corpus.CorpusLibrarySink(pv)
+        s.prepare(ROWS, tx_corpus.load_verdicts(pv))
+        _SINKS[pv] = s
+    return _SINKS[pv]

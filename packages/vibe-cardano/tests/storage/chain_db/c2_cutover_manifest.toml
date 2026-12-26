@@ -312,3 +312,39 @@ names = [
 haskell = "Node.runWith (ouroboros-consensus-diffusion Ouroboros/Consensus/Node.hs:467-540) -> openChainDB (Node.hs:850-883) -> ChainDB.openDB (Storage/ChainDB/Impl.hs:125-139); snapshots by ledgerDbTaskWatcher (Storage/ChainDB/Impl/Background.hs:325-341) and LedgerDB.tryTakeSnapshot (Storage/LedgerDB/API.hs:334)"
 replacement = "vibe.cardano.storage.chain_db.impl.open_db (6.7b) called from the node's openChainDB"
 findings = ["RUN-2", "RUN-M1", "LIVE-3", "LIVE-4", "EPOCH-17"]
+
+# m7.8.12c: the N2C listener's fail-closed LocalStateQuery shim, for a node
+# that cannot yet pass its TopLevelConfig and an M7 ChainDB.
+[[symbol]]
+module = "vibe.cardano.node.inbound_server"
+names = ["_local_state_query_unavailable", "LocalStateQueryUnavailable"]
+haskell = "none: aStateQueryServer always runs over getChainDB (ouroboros-consensus-diffusion Ouroboros/Consensus/Network/NodeToClient.hs:467-479); the node passes pInfoConfig and the ChainDB (Node.hs:713-717)"
+replacement = "run_n2c_server(top_level_config=..., chain_db=<M7 ChainDB>) from the node's run"
+findings = ["N2C-07"]
+
+# m7.8.7e: the node mempool's interim ledger interface and fail-closed
+# instances (m7.8.7c), for a node that cannot yet pass an M7 ChainDB.
+# chain_db_ledger_interface (vibe.cardano.mempool.internal_state) is the
+# replacement library, and m7.8.9d's CardanoMempoolInstances the instances:
+# open_node_mempool already takes a LedgerInterface and the HFC LedgerConfig.
+# The cutover swaps the node's run to that arm and deletes these with the
+# interim arm of open_node_mempool. MempoolFailClosed and
+# MempoolFailClosedNoReply stay: since m7.8.9d they are the per-transaction
+# refusal of a tx the ledger cannot judge yet (Plutus, m7.4.9b; pre-Conway,
+# Byron, Dijkstra). Findings: MEMP-3, RUN-M2, LTX-14 (m7.8.7's, not m7.6.9's).
+[[symbol]]
+module = "vibe.cardano.mempool.node_ledger"
+names = [
+    "InterimNodeLedger",
+    "NodeMempoolLedgerState",
+    "TickedNodeMempoolLedgerState",
+    "NodeMempoolConfig",
+    "interim_capacity_unit",
+    "FailClosedCardanoMempool",
+    "FAIL_CLOSED",
+]
+haskell = "initNodeKernel opens the mempool with openMempool registry (chainDBLedgerInterface chainDB) (configLedger cfg) (ouroboros-consensus-diffusion Ouroboros/Consensus/NodeKernel.hs:499-506); chainDBLedgerInterface reads ChainDB.getCurrentLedger and opens a forker with openReadOnlyForkerAtPoint (Mempool/Impl/Common.hs:247-263)"
+replacement = "open_node_mempool(registry, chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, <M7 ChainDB>), <HFC LedgerConfig>) (CardanoMempoolInstances, m7.8.9d) from the node's run"
+findings = ["MEMP-3", "RUN-M2", "LTX-14"]
+[symbol.users]
+"vibe.cardano.node.run" = "m7.6.9"

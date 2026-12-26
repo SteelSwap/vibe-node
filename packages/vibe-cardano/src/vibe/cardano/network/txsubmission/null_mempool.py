@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from vibe.cardano.network.txsubmission.cardano_codec import WireGenTx, WireGenTxId
+from vibe.cardano.serialization.gentx import GenTx, GenTxId, gentx_id
 
 __all__ = ["DiscardingMempoolWriter", "EmptyMempoolReader", "EmptyMempoolSnapshot"]
 
@@ -26,15 +26,15 @@ __all__ = ["DiscardingMempoolWriter", "EmptyMempoolReader", "EmptyMempoolSnapsho
 class EmptyMempoolSnapshot:
     """A ``MempoolSnapshot`` with no transactions."""
 
-    def mempool_tx_ids_after(self, idx: int) -> list[tuple[WireGenTxId, int, int]]:
+    def mempool_tx_ids_after(self, idx: int) -> list[tuple[GenTxId, int, int]]:
         """No transactions after any index."""
         return []
 
-    def mempool_lookup_tx(self, idx: int) -> WireGenTx | None:
+    def mempool_lookup_tx(self, idx: int) -> GenTx | None:
         """No transaction at any index."""
         return None
 
-    def mempool_has_tx(self, tx_id: WireGenTxId) -> bool:
+    def mempool_has_tx(self, tx_id: GenTxId) -> bool:
         """No transaction is in the mempool."""
         return False
 
@@ -47,8 +47,13 @@ class EmptyMempoolReader:
         """The empty snapshot."""
         return EmptyMempoolSnapshot()
 
+    def mempool_get_snapshot_stm(self, tx: Any) -> EmptyMempoolSnapshot:
+        """The empty snapshot, inside ``tx`` (``TxSubmissionMempoolReaderSTM``)."""
+        return EmptyMempoolSnapshot()
+
+    @property
     def mempool_zero_idx(self) -> int:
-        """Index 0."""
+        """Index 0 (an attribute, as the record's ``mempoolZeroIdx :: idx`` field)."""
         return 0
 
 
@@ -56,12 +61,12 @@ class EmptyMempoolReader:
 class DiscardingMempoolWriter:
     """A ``TxSubmissionMempoolWriter`` that stores nothing."""
 
-    def tx_id(self, tx: WireGenTx) -> WireGenTxId:
-        """``txId``: the id decoded with the transaction."""
-        return tx.tx_id
+    def tx_id(self, tx: GenTx) -> GenTxId:
+        """``txId``: the hard-fork ``GenTxId`` (``gentx_id``, HardFork/Combinator/Mempool.hs:567-573)."""
+        return gentx_id(tx)
 
     async def mempool_add_txs(
-        self, txs: list[WireGenTx]
-    ) -> tuple[list[WireGenTxId], list[tuple[WireGenTxId, Any]]]:
+        self, txs: list[GenTx]
+    ) -> tuple[list[GenTxId], list[tuple[GenTxId, Any]]]:
         """Take none of ``txs``: nothing accepted, nothing rejected."""
         return [], []

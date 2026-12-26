@@ -15,6 +15,7 @@ an ``IntEnum``; ``vibe.cardano.ledger.core.base_types``).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from vibe.cardano.binary.decoding import Decoder, DecoderErrorCustom
 from vibe.cardano.core_types import Address, Credential, decode_context
@@ -119,6 +120,96 @@ def get_network(addr: Addr) -> Network:
     with decode_context(9):
         wire = Address.from_primitive(addr.bootstrap.raw)
     return Network.MAINNET if 2 not in (wire.byron_attributes or {}) else Network.TESTNET
+
+
+def bootstrap_key_hash(addr: BootstrapAddress) -> bytes:
+    """The key hash a Byron address commits to: its 28-byte ``addrRoot``.
+
+    Haskell: ``bootstrapKeyHash (BootstrapAddress byronAddress) = KeyHash (addrRoot
+    byronAddress)`` (A:400-409). The witness that spends the output must hash to it
+    (``bootstrapWitKeyHash``, :func:`vibe.cardano.ledger.core.keys.bootstrap_wit_key_hash`).
+    The address bytes are Byron's ``DecCBOR Address`` (the CRC-protected triple,
+    :func:`vibe.cardano.ledger.eras.byron.chain.common.decode_address`).
+    """
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.ledger.eras.byron.binary import BYRON_PROT_VER
+    from vibe.cardano.ledger.eras.byron.chain.common import decode_address
+
+    return decode_full(BYRON_PROT_VER, "Address", decode_address, addr.raw).root
+
+
+def bootstrap_address_attrs_size(addr: BootstrapAddress) -> int:
+    """The derivation path's payload length plus the unknown attributes' lengths.
+
+    ``maybe 0 payloadLen derivationPath + Byron.unknownAttributesLength attrs`` (A:334-340):
+    attribute 1's value is the CBOR of the ``HDAddressPayload`` bytes (``decodeFull``,
+    Byron AddrAttributes.hs:135-138), attribute 2 the network magic, and every other
+    key is an unparsed field counted by its value's byte length (Byron Attributes.hs:140-142).
+    """
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.decoding import Version
+
+    with decode_context(9):
+        wire = Address.from_primitive(addr.raw)
+    total = 0
+    for k, v in (wire.byron_attributes or {}).items():
+        if k == 1:
+            total += len(VersionedDecoder(bytes(v), Version(1)).decode_bytes())
+        elif k != 2:
+            total += len(bytes(v))
+    return total
+
+
+def bootstrap_address_ord(addr: BootstrapAddress) -> tuple[Any, ...]:
+    """Byron's derived ``Ord Address`` (``deriving newtype Ord``, A:391-395) as a sort key.
+
+    ``Address {addrRoot, addrAttributes, addrType}`` compares the root hash's bytes, then
+    ``Attributes {attrData = AddrAttributes {aaVKDerivationPath, aaNetworkMagic},
+    attrRemain}``: the derivation path (``Nothing`` first, then its payload bytes), the
+    network magic (``NetworkMainOrStage`` before ``NetworkTestnet magic``), the unparsed
+    fields as an ascending ``Map Word8 LByteString``; then the type (``ATVerKey`` before
+    ``ATRedeem``). Haskell (cardano-ledger 8af7a3a9): eras/byron/ledger/impl/src/Cardano/
+    Chain/Common/Address.hs (``Address``), AddrAttributes.hs (``AddrAttributes``,
+    ``NetworkMagic``), Attributes.hs (``Attributes``, ``UnparsedFields``).
+    """
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.decoding import Version
+
+    with decode_context(9):
+        wire = Address.from_primitive(addr.raw)
+    attrs = wire.byron_attributes or {}
+    path: tuple[Any, ...] = (0,)
+    magic: tuple[Any, ...] = (0,)
+    rest = []
+    for k in sorted(attrs):
+        v = bytes(attrs[k])
+        if k == 1:
+            path = (1, VersionedDecoder(v, Version(1)).decode_bytes())
+        elif k == 2:
+            magic = (1, VersionedDecoder(v, Version(1)).decode_word32())
+        else:
+            rest.append((k, v))
+    return (bytes(wire.payload_hash or b""), path, magic, rest, int(wire.byron_type or 0))
+
+
+def is_bootstrap_addr_bytes(raw: bytes) -> bool:
+    """Whether address bytes are a Byron address (header nibble 8, ``AddrBootstrap``, A:589-594)."""
+    return raw[0] >> 4 == 8
+
+
+def payment_credential_of_bytes(raw: bytes) -> Credential | None:
+    """The payment credential of a Shelley address's bytes; ``None`` for a Byron address.
+
+    The header's bit 4 marks a script (``ScriptHashObj``) and the 28 bytes after the
+    header are the hash (``Addr _ pay _``, ``putAddr``, A:278-299). The UTxO's addresses
+    were accepted when they were created, so this reads the header and nothing else:
+    ``addrTxOutL`` of a ``CompactAddr`` is ``decompactAddr`` (A:431-440), which does not
+    re-judge them.
+    """
+    if is_bootstrap_addr_bytes(raw):
+        return None
+    h = raw[1:29]
+    return script_hash_obj(h) if raw[0] & 0x10 else key_hash_obj(h)
 
 
 def _put_word7s(n: int) -> bytes:

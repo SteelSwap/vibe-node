@@ -10,9 +10,15 @@ Haskell counterparts (ouroboros-network at the pin, ``vendor/ouroboros-network``
   ``PeerSharingProtocolViolation`` (:94-100, :126-130).
 * ``peerSharingServer`` (PeerSharing.hs:135-145): answer each request with
   ``computePeerSharingPeers``.
-* the driver applies ``timeLimitsPeerSharing``: ``StBusy`` waits at most 60 s.
-  Until the shared driver takes limits (m7.7.3) the runners here apply the
-  receive time limit themselves; the byte limit waits for the driver.
+* ``aPeerSharingClient``/``aPeerSharingServer`` run them with ``runPeerWithLimits
+  codecPeerSharing byteLimitsPeerSharing timeLimitsPeerSharing``
+  (ouroboros-consensus 88ae3dbc, ouroboros-consensus-diffusion/src/
+  ouroboros-consensus-diffusion/Ouroboros/Consensus/Network/NodeToNode.hs:1146-1169,
+  ``blPeerSharing`` at :750). Both runners here receive through the shared
+  driver, :class:`~vibe.core.protocols.runner.ProtocolRunner`, with
+  ``PEER_SHARING_BYTE_LIMITS`` (5752 bytes) and the time limits (``StBusy``
+  waits at most 60 s). The codec frames by decoder, so a message ends where
+  ``decodeMsg`` stops and the bytes after it start the next message.
 
 vibe-node has no peer-selection governor, so nothing in the node starts the
 client (see the peer-sharing gap entries in docs/specs/gaps/networking.md); the
@@ -25,9 +31,10 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 
-from vibe.cardano.network.mux.api import ExceededTimeLimit, ProtocolTimeLimits
+from vibe.cardano.network.mux.api import ProtocolTimeLimits
 from vibe.cardano.network.peersharing import (
     AMOUNT_MAX,
+    PEER_SHARING_BYTE_LIMITS,
     PEER_SHARING_TIME_LIMITS,
     PeerAddress,
     PeerSharingCodec,
@@ -38,7 +45,7 @@ from vibe.cardano.network.peersharing import (
     PsMsgShareRequest,
     is_ip_literal,
 )
-from vibe.core.protocols.agency import Message, PeerRole, ProtocolError
+from vibe.core.protocols.agency import PeerRole, ProtocolError
 from vibe.core.protocols.runner import ProtocolRunner
 
 __all__ = [
@@ -68,21 +75,6 @@ class PeerSharingProtocolViolation(ProtocolError):
         self.received = received
 
 
-async def _recv_within(
-    runner: ProtocolRunner[PeerSharingState], limits: ProtocolTimeLimits[PeerSharingState]
-) -> Message[PeerSharingState]:
-    """Receive one message under the state's time limit (``ExceededTimeLimit`` past it)."""
-    state = runner.state
-    limit = limits.time_limit_for_state(state)
-    if limit is None:
-        return await runner.recv_message()
-    try:
-        async with asyncio.timeout(limit):
-            return await runner.recv_message()
-    except TimeoutError:
-        raise ExceededTimeLimit(state) from None
-
-
 async def run_peer_sharing_client(
     channel: object,
     *,
@@ -100,12 +92,16 @@ async def run_peer_sharing_client(
     Raises:
         PeerSharingProtocolViolation: the server sent more peers than requested.
         ExceededTimeLimit: no reply within the ``StBusy`` limit.
+        ExceededSizeLimit: a reply longer than 5752 bytes.
+        DecoderFailure: a reply that is not ``MsgSharePeers``, at its first wrong token.
     """
     runner = ProtocolRunner(
         role=PeerRole.Initiator,
         protocol=PeerSharingProtocol(),
         codec=PeerSharingCodec(),
         channel=channel,
+        size_limits=PEER_SHARING_BYTE_LIMITS,
+        time_limits=time_limits,
     )
     amount = min(max_peers_per_request, AMOUNT_MAX)
 
@@ -122,7 +118,7 @@ async def run_peer_sharing_client(
             await asyncio.sleep(request_interval)
 
         await runner.send_message(PsMsgShareRequest(amount))
-        response = await _recv_within(runner, time_limits)
+        response = await runner.recv_message()
         if not isinstance(response, PsMsgSharePeers):
             raise ProtocolError(f"Expected MsgSharePeers, got: {type(response).__name__}")
         if len(response.peers) > amount:
@@ -156,11 +152,13 @@ async def run_peer_sharing_server(
         protocol=PeerSharingProtocol(),
         codec=PeerSharingCodec(),
         channel=channel,
+        size_limits=PEER_SHARING_BYTE_LIMITS,
+        time_limits=time_limits,
     )
     while True:
         if stop_event is not None and stop_event.is_set():
             return
-        msg = await _recv_within(runner, time_limits)
+        msg = await runner.recv_message()
         if isinstance(msg, PsMsgShareRequest):
             peers = [p for p in await peer_provider(msg.amount) if is_ip_literal(p.ip)]
             await runner.send_message(PsMsgSharePeers(peers[: msg.amount]))

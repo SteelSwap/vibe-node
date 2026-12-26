@@ -135,13 +135,6 @@ raises = ["NotImplementedError"]
 note = "cardano/n2c/GenTx Byron: Byron ledger/PBFT codecs are DEFER-LOW"
 
 [[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Byron]"
-finding = "BHFC-2"
-owner_branch = "m7.4.27-byron-ledger-pbft"
-raises = ["NotImplementedError"]
-note = "cardano/n2c/GenTxId Byron: Byron ledger/PBFT codecs are DEFER-LOW"
-
-[[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Byron]"
 finding = "BHFC-2"
 owner_branch = "m7.4.27-byron-ledger-pbft"
@@ -161,13 +154,6 @@ finding = "BHFC-2"
 owner_branch = "m7.4.27-byron-ledger-pbft"
 raises = ["NotImplementedError"]
 note = "cardano/n2n/GenTx Byron: Byron ledger/PBFT codecs are DEFER-LOW"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/CardanoNodeToNodeVersion2/GenTxId_Byron]"
-finding = "BHFC-2"
-owner_branch = "m7.4.27-byron-ledger-pbft"
-raises = ["NotImplementedError"]
-note = "cardano/n2n/GenTxId Byron: Byron ledger/PBFT codecs are DEFER-LOW"
 
 # --- m7.0.4b golden corpus extra roots (VNODE-447): the Byron ledger and crypto goldens (cardano-ledger eras/byron/{ledger/impl,crypto}/golden).
 # Each entry is one vendored golden file (case id in brackets); see

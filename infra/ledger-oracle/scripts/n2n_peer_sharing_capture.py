@@ -17,6 +17,15 @@ client, so the node only answers, and records every message it sends back.
    node's ``MsgSharePeers``. ``--expect ip:port`` (repeatable) lists the
    addresses the node may share (its advertisable roots), for the test.
 4. ``MsgDone`` on both, then close.
+5. For each ``--raw-request-hex``, a fresh connection and handshake, then the
+   given bytes on mini-protocol 10 in place of ``[0, amount]``, recording
+   whether the node answers with ``MsgSharePeers``, closes the connection, or
+   stays silent (``kind = "raw-request"``). Commas separate SDUs:
+   ``--raw-request-hex 8002,82000a`` sends ``80 02`` and ``82 00 0a`` as two
+   SDUs. This is the live oracle for the driver's decoder framing:
+   ``codecPeerSharing.decodeMsg`` ignores declared lengths
+   (ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/PeerSharing/Codec.hs:62-70),
+   so ``81 00 0a`` should read as ``MsgShareRequest 10``.
 
 Output: JSON lines in ``--out``, one per message, read by
 tests/conformance/test_n2n_peer_sharing_devnet_vectors.py. Standard library
@@ -205,6 +214,32 @@ def capture(args: argparse.Namespace) -> list[dict]:
     return rows
 
 
+def raw_request(args: argparse.Namespace, spec: str) -> dict:
+    """Send ``spec`` (hex SDUs separated by commas) on peer sharing; record the outcome."""
+    parts = [bytes.fromhex(x) for x in spec.split(",")]
+    row: dict = {"kind": "raw-request", "sent_hex": [x.hex() for x in parts]}
+    b = Bearer(args.host, args.port)
+    try:
+        b.send(HANDSHAKE, msg_propose_versions(args.magic))
+        if not b.recv(HANDSHAKE).startswith(b"\x83\x01"):
+            row["outcome"] = "refused"
+            return row
+        for x in parts:
+            b.send(PEER_SHARING, x)
+        b.sock.settimeout(args.raw_timeout)
+        got = b.recv(PEER_SHARING)
+        row["outcome"] = "share-peers" if got[:2] == b"\x82\x01" else "other"
+        row["received_hex"] = got.hex()
+    except TimeoutError:
+        row["outcome"] = "silent"
+    except (Closed, ConnectionError) as exc:
+        row["outcome"] = "closed"
+        row["reason"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        b.close()
+    return row
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--host", required=True, help="the Haskell node's N2N address")
@@ -214,13 +249,24 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pings", type=int, default=3)
     ap.add_argument("--interval", type=float, default=1.0, help="seconds between pings")
     ap.add_argument("--expect", action="append", default=[], help="ip:port the node may share")
+    ap.add_argument(
+        "--raw-request-hex",
+        action="append",
+        default=[],
+        help="hex bytes to send on peer sharing instead of [0, amount]; commas separate SDUs",
+    )
+    ap.add_argument(
+        "--raw-timeout", type=float, default=10.0, help="seconds to wait for a raw-request reply"
+    )
     ap.add_argument("--out", required=True, help="JSON-lines output file")
     args = ap.parse_args(argv)
     rows = capture(args)
+    ok = bool(rows) and rows[-1]["kind"] != "closed"
+    rows += [raw_request(args, spec) for spec in args.raw_request_hex]
     with open(args.out, "w") as f:
         for r in rows:
             f.write(json.dumps(r, sort_keys=True) + "\n")
-    return 0 if rows and rows[-1]["kind"] != "closed" else 1
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

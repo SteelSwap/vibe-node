@@ -14,7 +14,8 @@ the in-state key and script hashes this module decodes stay exact ``bytes``
 The governance state records (``GovActionState``, ``Proposals``, ``EnactState``,
 ``RatifyState``, ``ConwayGovState``, ``PulsingSnapshot``) hold values whose types
 other lanes own: credentials and key hashes (m7.1.4, landed), the procedure wire types
-(m7.1.9), ``DRep``/``DRepState`` (m7.1.0b), protocol parameters (m7.4.2) and the
+(m7.1.9), ``DRep``/``DRepState`` (m7.1.0b; ``DRepState``'s codec delegates to the
+voting state's port in ``eras/conway/state/vstate.py`` until then), protocol parameters (m7.4.2) and the
 base types (m7.4.1). This module is the one place the governance codecs reach those
 leaves through, so a leaf codec can be swapped in one line when its owner lands it.
 
@@ -47,7 +48,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from vibe.cardano.binary.decoder import (
     decode_list_like,
@@ -64,6 +65,7 @@ from vibe.cardano.binary.encoder import (
     variable_map_len_encoding,
 )
 from vibe.cardano.core_types import Credential, KeyHash, ScriptHash
+from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import (
     KEY_HASH_TAG,
@@ -94,6 +96,9 @@ from vibe.cardano.ledger.eras.conway.tx_cert import (
     DRepKeyHash,
     DRepScriptHash,
 )
+
+if TYPE_CHECKING:
+    from vibe.cardano.ledger.eras.conway.state.vstate import DRepState
 
 T = TypeVar("T")
 K = TypeVar("K")
@@ -328,14 +333,32 @@ def dec_drep(d: Decoder) -> DRep:
     return decode_record_sum(d, "DRep", by_tag)
 
 
-def enc_drep_state(state: object) -> bytes:
-    """``EncCBOR DRepState`` (DRep.hs:192-200): the type is m7.1.0b's and not on main yet."""
-    raise NotImplementedError("DRepState lands in m7.1.0b-drep-hashes")
+def enc_drep_state(state: DRepState) -> bytes:
+    """``EncCBOR DRepState`` (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/
+    Ledger/DRep.hs:192-199): ``Rec DRepState`` of the expiry, the ``StrictMaybe`` anchor
+    (a list of 0 or 1), the compact deposit and the delegators' ``Set``.
+
+    The one port is the voting state's (``eras/conway/state/vstate.enc_drep_state``),
+    written here at the Conway encoder version; the type moves to ``ledger/core/drep.py``
+    with m7.1.0b without changing shape. Byte-exact on the 18 frozen epoch-boundary gov
+    states (``test_gov_state_drep_state_leaf.py``).
+    """
+    from vibe.cardano.ledger.eras.conway.state import vstate
+
+    e = Enc(int(_CONWAY_VERSION))
+    vstate.enc_drep_state(e, state)
+    return e.result()
 
 
-def dec_drep_state(d: Decoder) -> object:
-    """``DecCBOR DRepState`` (DRep.hs:178-190): the type is m7.1.0b's and not on main yet."""
-    raise NotImplementedError("DRepState lands in m7.1.0b-drep-hashes")
+def dec_drep_state(d: Decoder) -> DRepState:
+    """``DecCBOR DRepState = decNoShareCBOR`` (DRep.hs:178-190): ``RecD DRepState`` of 4
+    fields (the pulser snapshot's DRep-state map is decoded without interns).
+
+    Delegates to the voting state's port (``eras/conway/state/vstate.dec_drep_state``).
+    """
+    from vibe.cardano.ledger.eras.conway.state import vstate
+
+    return vstate.dec_drep_state(d)  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------

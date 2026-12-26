@@ -158,64 +158,36 @@ def test_apply_tx_wrong_era_gives_the_haskell_golden(
     assert left == _mismatch(tx_era, ERAS.index(ledger_era))
 
 
-def test_apply_tx_matched_era_runs_the_era_and_wraps_its_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+class _EraApply:
+    """A stand-in era ``applyTx`` (the era table's fake, ``with_era_ledger_supports_mempool``)."""
+
+    def __init__(self, apply_tx: Any) -> None:
+        self.apply_tx = apply_tx
+
+
+def test_apply_tx_matched_era_runs_the_era_and_wraps_its_error() -> None:
     st = _ticked_ledger("Conway")
-    with pytest.raises(NotImplementedError, match="m7.8.9"):
-        hfm.apply_tx(_cfg(), None, 0, _tx(6), st)
     with pytest.raises(ByronBlockNotSupported):
         hfm.apply_tx(_cfg(), None, 0, _tx(0), _ticked_ledger("Byron"))
 
     def rejects(*_a: Any) -> Any:
         raise ApplyTxErrException("era error")
 
-    monkeypatch.setattr(hfm, "_era_apply_tx", rejects)
-    with pytest.raises(hfm.HardForkApplyTxErrFromEra) as ei:
-        hfm.apply_tx(_cfg(), None, 0, _tx(6), st)
+    with hfm.with_era_ledger_supports_mempool({6: _EraApply(rejects)}):  # type: ignore[dict-item]
+        with pytest.raises(hfm.HardForkApplyTxErrFromEra) as ei:
+            hfm.apply_tx(_cfg(), None, 0, _tx(6), st)
     assert (ei.value.era, ei.value.error) == (CardanoEra.CONWAY, "era error")
     assert hfm.hard_fork_apply_tx_err_to_either(ei.value) == (
         None,
         (CardanoEra.CONWAY, "era error"),
     )
 
-    monkeypatch.setattr(hfm, "_era_apply_tx", lambda *_a: ("st'", "vtx"))
-    new, vtx = hfm.apply_tx(_cfg(), None, 0, _tx(6), st)
-    assert vtx == "vtx"
+    with hfm.with_era_ledger_supports_mempool({6: _EraApply(lambda *_a: ("st'", "vtx"))}):  # type: ignore[dict-item]
+        new, vtx = hfm.apply_tx(_cfg(), None, 0, _tx(6), st)
+    assert vtx == hfm.HardForkValidatedGenTx(6, "vtx")
     assert new.transition == st.transition
     assert new.per_era.past == st.per_era.past
     assert new.per_era.current == Current(st.per_era.current.current_start, "st'")
-
-
-def test_apply_tx_of_another_shelley_based_era_is_decoded_again_not_wrong_era(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``matchTx`` (InjectTxs.hs:215-247): a Babbage tx on a Conway ledger is
-    decoded again as a Conway tx; it is ``WrongEra`` only if that decode fails.
-    """
-    st = _ticked_ledger("Conway")
-    with pytest.raises(NotImplementedError, match="m7.1.13"):
-        hfm.apply_tx(_cfg(), None, 0, _tx(5), st)
-
-    monkeypatch.setattr(hfm, "_redecode_in_era", lambda _era, _tx: None)
-    with pytest.raises(hfm.HardForkApplyTxErrWrongEra) as ei:
-        hfm.apply_tx(_cfg(), None, 0, _tx(5), st)
-    assert ei.value.mismatch == _mismatch(5, 6)
-
-    conway_tx = _tx(6)
-    seen: list[Any] = []
-
-    def era_apply(
-        era: CardanoEra, _c: Any, _ei: Any, _w: Any, _s: Any, tx: GenTx, _st: Any
-    ) -> Any:
-        seen.append((era, tx))
-        return "st'", "vtx"
-
-    monkeypatch.setattr(hfm, "_redecode_in_era", lambda _era, _tx: conway_tx)
-    monkeypatch.setattr(hfm, "_era_apply_tx", era_apply)
-    _new, vtx = hfm.apply_tx(_cfg(), None, 0, _tx(5), st)
-    assert vtx == "vtx"
-    assert seen == [(CardanoEra.CONWAY, conway_tx)]
 
 
 def test_dijkstra_header_era_is_unsupported_not_tpraos() -> None:

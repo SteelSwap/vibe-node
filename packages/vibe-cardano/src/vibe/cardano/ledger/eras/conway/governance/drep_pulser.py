@@ -31,11 +31,16 @@ changes. ``dp_index`` is still kept (``done`` is ``dpIndex >= size``). An in-mem
 pulser takes a sorted copy of the accounts (``OrderedAccounts``), as Haskell's ``Map``
 is a sorted snapshot.
 
-**RATIFY is a parameter.** The ``DRepPulser`` GADT constructor carries a
-``RunConwayRatify era`` dictionary; ``dp_ratify`` holds it here (the RATIFY rule, m7.4.17;
-``ratify_unavailable`` until then). Haskell's ``finishDRepPulser`` result is a lazy pair:
-the snapshot (``psDRepDistrG``, the queries) never forces RATIFY. ``finish_pulsing_snapshot``
-is that first component on its own, so the distributions work before m7.4.17 lands.
+**RATIFY is the pulser's dictionary.** The ``DRepPulser`` GADT constructor carries a
+``RunConwayRatify era`` dictionary (DRepPulser.hs:250-284, the class :365-386); its only
+Conway instance is ``applySTS @(RATIFY ConwayEra)``. ``dp_ratify`` holds it here and is
+always ``rules.ratify.ratify_transition`` (M7.4.17), the full RATIFY rule (Ratify.hs:309-361),
+unless a test passes another; ``finishDRepPulser`` runs it over the finished
+distributions (M7.4.16b, VNODE-662), so the ``RatifyState`` half of ``DRComplete``, and
+the bytes the encoder writes for a running pulser, are Haskell's. Haskell's
+``finishDRepPulser`` result is a lazy pair: the snapshot (``psDRepDistrG``, the stake
+queries) never forces RATIFY. ``finish_pulsing_snapshot`` is that first component on its
+own; ``finish_drep_pulser`` gives both.
 
 Haskell: Cardano.Ledger.Conway.Governance.DRepPulser
 (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/DRepPulser.hs,
@@ -73,6 +78,7 @@ from vibe.cardano.ledger.eras.conway.governance.proposals import (
     decode_gov_action_state,
     encode_gov_action_state,
 )
+from vibe.cardano.ledger.eras.conway.rules.ratify import ratify_transition
 from vibe.cardano.ledger.eras.conway.tx_cert import (
     DRep,
     DRepAlwaysAbstain,
@@ -117,7 +123,6 @@ __all__ = [
     "ps_drep_distr_g",
     "pulse",
     "pulse_drep_pulsing_state",
-    "ratify_unavailable",
     "run_conway_ratify",
     "set_fresh_drep_pulsing_state",
 ]
@@ -162,14 +167,11 @@ class DRComplete:
 # ---------------------------------------------------------------------------
 
 type RatifyRule = Callable[[Globals, RatifyEnv, RatifyState, RatifySignal], RatifyState]
-"""``applySTS @(RATIFY era)`` run in ``Reader Globals``; its failure type is ``Void``."""
+"""``applySTS @(RATIFY era)`` run in ``Reader Globals``; its failure type is ``Void``.
 
-
-def ratify_unavailable(
-    _globals: Globals, _env: RatifyEnv, _state: RatifyState, _signal: RatifySignal
-) -> RatifyState:
-    """Stands for the RATIFY rule until m7.4.17 ports it."""
-    raise NotImplementedError("m7.4.17-ratify-enact")
+The ``RunConwayRatify ConwayEra`` instance is ``rules.ratify.ratify_transition``
+(DRepPulser.hs:365-386; Ratify.hs:309-361), every pulser's default.
+"""
 
 
 def run_conway_ratify(
@@ -240,7 +242,9 @@ class OrderedAccounts(Mapping[Credential, Any]):
 class DRepPulser:
     """A running DRep pulser; field names and order are Haskell's ``DRepPulser``.
 
-    ``dp_ratify`` is the ``RunConwayRatify era`` dictionary the constructor carries.
+    ``dp_ratify`` is the ``RunConwayRatify era`` dictionary the constructor carries:
+    ``rules.ratify.ratify_transition`` (the only Conway instance) unless a test passes
+    another.
     ``dp_cursor`` is not Haskell state: over a store group it is the key of the last
     account consumed (``None`` before the first), so the next chunk is read by key; it is
     always the ``dp_index``-th key in ``Ord``.
@@ -265,7 +269,7 @@ class DRepPulser:
     dp_proposal_deposits: Mapping[Credential, CompactCoin]
     dp_globals: Globals
     dp_stake_pools: Mapping[KeyHash, StakePoolState]
-    dp_ratify: RatifyRule = ratify_unavailable
+    dp_ratify: RatifyRule = ratify_transition
     dp_cursor: bytes | None = None
 
     def __eq__(self, other: object) -> bool:
@@ -586,7 +590,7 @@ def fresh_drep_pulser(
     stake_pool_distr: PoolDistr,
     epoch_state: EpochState,
     globals_: Globals,
-    ratify: RatifyRule = ratify_unavailable,
+    ratify: RatifyRule = ratify_transition,
 ) -> DRepPulser:
     """The ``DRepPulser`` ``setFreshDRepPulsingState`` builds (Governance.hs:484-519).
 
@@ -656,24 +660,29 @@ def set_fresh_drep_pulsing_state(
     stake_pool_distr: PoolDistr,
     epoch_state: EpochState,
     globals_: Globals,
-    ratify: RatifyRule = ratify_unavailable,
+    ratify: RatifyRule = ratify_transition,
 ) -> EpochState:
     """``setFreshDRepPulsingState``: the epoch state with a fresh pulser in its gov state.
 
-    Haskell then applies ``predictFuturePParams`` (Governance.hs:303-327), a thunk of the
-    pulser's ratify result that nothing forces before ``solidifyNextEpochPParams``. It is
-    not done here: M7.4.23a (VNODE-688) ports it with NEWEPOCH, which calls it
-    (NewEpoch.hs:166) and whose ``PotentialPParamsUpdate`` is encoded in the NES.
+    The new gov state is ``predictFuturePParams`` of the old one with the fresh pulser in
+    place (Governance.hs:496-497): a ``PotentialPParamsUpdate`` becomes a thunk over the
+    fresh pulser's ratify result (``eras.conway.governance.state.predict_future_pparams``),
+    which nothing forces before ``solidifyFuturePParams`` or the encoder; a ``No`` or
+    ``Definite`` update is kept.
 
     Haskell: Governance.hs:462-520; called last in EPOCH (Conway/Rules/Epoch.hs:376).
     """
+    from vibe.cardano.ledger.eras.conway.governance.state import predict_future_pparams
+
     ls = epoch_state.es_l_state
     us = ls.ls_utxo_state
-    gov = dataclasses.replace(
-        us.utxos_gov_state,
-        cgs_drep_pulsing_state=DRPulsing(
-            fresh_drep_pulser(epoch_no, stake_pool_distr, epoch_state, globals_, ratify)
-        ),
+    gov = predict_future_pparams(
+        dataclasses.replace(
+            us.utxos_gov_state,
+            cgs_drep_pulsing_state=DRPulsing(
+                fresh_drep_pulser(epoch_no, stake_pool_distr, epoch_state, globals_, ratify)
+            ),
+        )
     )
     return dataclasses.replace(
         epoch_state,

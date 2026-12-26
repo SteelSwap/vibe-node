@@ -186,7 +186,7 @@ read, each by the module that owns it, until that module replaces it:
 | Variable | Read by | Until |
 |----------|---------|-------|
 | `VIBE_MITHRIL_SNAPSHOT_PATH` | the entry point (Mithril bootstrap) | its owner's rework |
-| `VIBE_USE_LEGACY_PRAOS_ORACLE`, `VIBE_LEDGER_ORACLE_CONFIG`, `VIBE_STRICT_SYNC`, `VIBE_ERROR_LOG` | run loop and sync | their owners' rework |
+| `VIBE_LEDGER_ORACLE_CONFIG`, `VIBE_STRICT_SYNC`, `VIBE_ERROR_LOG` | run loop and sync | their owners' rework |
 | `VIBE_LOG_FORMAT` | logging | |
 | `VIBE_TRACE_ADD_BLOCK` | the ChainDB (`1`: log every change of the selected chain, Haskell's `TraceAddBlockEvent` `AddedToCurrentChain` / `SwitchedToAFork`; read by the devnet kill-cycle harness) | the tracing port reads `TraceOptions` |
 

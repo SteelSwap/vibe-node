@@ -43,16 +43,16 @@ vibe's side (:class:`TxVerdictSink`, each also a
 :class:`~vibe.tools.oracle.types.VibeTxSink`)
     :class:`DecodeOnlySink` (the Conway ``Tx`` decoder),
     :class:`LibraryMempoolSink` (the ledger's ``MEMPOOL`` entry point),
-    :class:`MempoolImplSink` (the consensus mempool, failing closed as the
-    node's will until M7.8.9) and :class:`N2CSink` (LocalTxSubmission, a
-    skeleton until M7.8.10 gives vibe a server).
+    :class:`MempoolImplSink` (the consensus mempool over the Cardano instances,
+    m7.8.9d) and :class:`N2CSink` (the node's wired LocalTxSubmission run, in
+    process; m7.8.10b, over the same mempool since m7.8.9d).
 
 Comparison (:func:`compare`)
     The stage first. Then an accepted case's TxId, and a rejection's
     ``ApplyTxErr``: byte-equal when both sides have the N2C bytes, else the
     Haskell constructor class (:func:`failure_classes`, parsed from the
-    ``Show`` text; brittle on purpose to be short-lived, replaced by bytes
-    once M7.4.21's ``ApplyTxError.to_cbor`` lands). An undecodable case
+    ``Show`` text; brittle on purpose to be short-lived). The library sink has
+    the bytes since M7.4.21 (``ApplyTxError.to_cbor``). An undecodable case
     compares the stage only: nothing goes on the wire but the closed
     connection. A sink's ``scope`` narrows this: ``decode`` compares
     decodability and the TxId, ``n2c`` everything but the TxId (``MsgAcceptTx``
@@ -112,6 +112,7 @@ __all__ = [
     "decoder_error_class",
     "failure_classes",
     "gentx",
+    "in_process_n2c_transport",
     "main",
     "msg_submit_tx",
     "run",
@@ -644,9 +645,14 @@ def devnet_globals() -> Any:
         sg_network_id=Network.TESTNET if g["networkId"] == "Testnet" else Network.MAINNET,
         sg_system_start=datetime.fromisoformat(g["systemStart"]),
     )
-    return mk_shelley_globals(
-        source, epoch_info={"epoch_size": g["epochLength"], "slot_length": g["slotLength"]}
-    )
+    # The devnet runs Conway from slot 0 with one epoch size and slot length, so the HFC
+    # epoch info consensus hands the ledger is a fixed one (fixedEpochInfo,
+    # cardano-slotting EpochInfo/Impl.hs:21-31).
+    from vibe.cardano.consensus.blockchain_time import SlotLength
+    from vibe.cardano.consensus.hardfork.history.epoch_info import fixed_epoch_info
+
+    ei = fixed_epoch_info(g["epochLength"], SlotLength(Fraction(str(g["slotLength"]))))
+    return mk_shelley_globals(source, epoch_info=ei)
 
 
 class LibraryMempoolSink:
@@ -654,7 +660,8 @@ class LibraryMempoolSink:
 
     Starting state: the ticked ``NewEpochState`` at ``S + 1``
     (``mkMempoolEnv``/``mkMempoolState``, Shelley/API/Mempool.hs:363-385);
-    each accepted base feeds the next (Update.hs:342-347). Owner: m7.4.21.
+    each accepted base feeds the next (Update.hs:342-347). The entry point is
+    M7.4.21's ``apply_tx_with_full_validation``.
     The consensus steps around ``applyTx`` (``txMeasurePhase1``'s size
     check) are not here; they are the mempool's (:class:`MempoolImplSink`).
     """
@@ -673,7 +680,7 @@ class LibraryMempoolSink:
         self.state: Any = None
 
     def prepare(self, rows: Sequence[Mapping[str, Any]]) -> None:
-        """Decode the starting state and thread the corpus (raises while the entry points are stubs)."""
+        """Decode the starting state and thread the corpus's accepted transactions."""
         from vibe.cardano.ledger.api import mempool
         from vibe.cardano.ledger.eras.shelley.ledger_state import decode_new_epoch_state
 
@@ -716,78 +723,21 @@ class LibraryMempoolSink:
         return self._apply(self.state, tx_cbor).result()
 
 
-@dataclass(frozen=True, slots=True)
-class FailClosed:
-    """The fail-closed mempool's error: every transaction is rejected until M7.8.9.
-
-    Elder's decision of 2026-12-25 (docs/specs/gaps/mempool.md): the M7
-    mempool, once opened in the node, rejects every transaction until the
-    Cardano ``LedgerSupportsMempool`` instance (M7.8.9, VNODE-573) lands.
-    Not a Haskell type: Haskell never fails closed, so every Haskell
-    acceptance is a divergence here, owned by M7.8.9.
-    """
-
-    reason: str = "the M7 mempool fails closed until M7.8.9 (VNODE-573)"
-
-
-@dataclass(frozen=True, slots=True)
-class _GenTx:
-    cbor: bytes
-    tx: Any
-
-
-def _fail_closed_instances() -> Any:
-    """The mempool's instances with an ``applyTx`` that rejects everything.
-
-    A stand-in for M7.8.7c's node adapter (not on main yet): the table
-    plumbing is the mock ledger's (``vibe.cardano.testing.mock_ledger``), the
-    transaction has no inputs to read, its measure is its byte size, the
-    block capacity is the devnet's ``maxBlockBodySize`` (the mempool holds
-    twice that, ``computeMempoolCapacity``, Mempool/Capacity.hs; with the
-    mock's 512 bytes a corpus fan-out transaction would wait for room
-    forever, as ``addTx`` does in Haskell), and ``applyTx`` raises
-    ``ApplyTxErrException(FailClosed())``. When M7.8.7c lands, the sink uses
-    its adapter instead.
-    """
-    from vibe.cardano.consensus.ledger.supports_mempool import (
-        ApplyTxErrException,
-        ByteSize32,
-        TrivialTxMeasurePhase2,
-        TxMeasure,
-    )
-    from vibe.cardano.testing import mock_ledger as m
-
-    g = json.loads((FIXTURE / "env/shelley-genesis.json").read_text())
-    block_capacity = g["protocolParams"]["maxBlockBodySize"]
-
-    class FailClosedInstances(m.SimpleBlockMempool):
-        def apply_tx(self, cfg: Any, wti: Any, slot: int, tx: Any, st: Any) -> Any:
-            raise ApplyTxErrException(FailClosed())
-
-        def get_transaction_key_sets(self, tx: Any) -> frozenset:
-            return frozenset()
-
-        def tx_measure_phase1(self, cfg: Any, st: Any, tx: Any) -> Any:
-            return ByteSize32(len(tx.cbor))
-
-        def tx_wire_size(self, tx: Any) -> int:
-            return len(tx.cbor)
-
-        def block_capacity_tx_measure(self, cfg: Any, st: Any) -> Any:
-            return TxMeasure(ByteSize32(block_capacity), TrivialTxMeasurePhase2())
-
-        def tx_id(self, tx: Any) -> bytes:
-            return bytes(tx.tx.tx_id())
-
-    return FailClosedInstances()
-
-
 class MempoolImplSink:
-    """The consensus mempool (``MempoolImpl``, m7.8.7a) with the fail-closed ledger.
+    """The node's consensus mempool: ``MempoolImpl`` over ``CardanoMempoolInstances`` (m7.8.9d).
 
-    ``addTx`` on behalf of a local client (``AddTxForLocalClient``,
-    Mempool/API.hs), after vibe's GenTx decode. Owner: m7.8.9. Never an
-    accept-all: the ledger is :func:`_fail_closed_instances`.
+    ``addTx`` on behalf of a local client (``AddTxForLocalClient``, Mempool/API.hs;
+    ``Intervene``) after the ``GenTx`` decode, through the whole add path: the FIFOs,
+    ``txMeasurePhase1``, the forker read of the transaction's keys,
+    ``applyMempoolDiffs``, ``txMeasurePhase2``, the capacity checks, ``applyTx`` and
+    the timeouts on a simulated clock (Mempool/Update.hs:60-454). The ledger is the
+    hard fork ``LedgerSupportsMempool`` (m7.8.9c) with the Conway era entry (m7.8.9b),
+    on the corpus's frozen ticked ``NewEpochState`` with in-memory tables
+    (:class:`vibe.tools.conformance.cardano_mempool.CardanoMempoolHarness`). Each
+    Haskell-accepted corpus transaction is added in order, and a case is judged
+    against the mempool's state before its base, as the Haskell source did. A
+    transaction the ledger cannot judge yet (a Plutus script, m7.4.9b) is refused with
+    ``MempoolFailClosed``, never a verdict.
     """
 
     name = "mempool"
@@ -797,59 +747,140 @@ class MempoolImplSink:
         """Cases that reach Haskell's mempool: the decodable ones."""
         return haskell.stage is not Stage.UNDECODABLE
 
-    def __init__(self, decode: Callable[[bytes], Any] = _decode_conway_tx) -> None:
-        self.decode = decode
-        self.mempool: Any = None
+    def __init__(self) -> None:
+        self.harness: Any = None
+        self.pre: dict[int, Any] = {}
+        self.end: Any = None
 
     def prepare(self, rows: Sequence[Mapping[str, Any]]) -> None:
-        """Open the mempool (no sync thread) over the mock LedgerDB with the fail-closed instances."""
-        from vibe.cardano.mempool.api import NoMempoolCapacityBytesOverride
-        from vibe.cardano.mempool.init import open_mempool_without_sync_thread
-        from vibe.cardano.mempool.internal_state import MempoolClock
-        from vibe.cardano.testing import mock_ledger as m
-        from vibe.core.stm import TVar
+        """Open the mempool on the frozen start state and thread the corpus's accepted transactions."""
+        from vibe.tools.conformance import cardano_mempool as cm
 
-        clock = m.SimClock()
-        self.mempool = open_mempool_without_sync_thread(
-            _fail_closed_instances(),
-            m.mock_ledger_interface(TVar(m.test_init_ledger())),
-            m.MockConfig(),
-            NoMempoolCapacityBytesOverride(),
-            None,
-            lambda _event: None,
-            MempoolClock(clock.get_monotonic_time, clock.thread_delay),
+        self.harness = cm.CardanoMempoolHarness(cm.mempool_start_nes())
+        self.pre = cm.thread(
+            self.harness, {r["n"]: (bytes.fromhex(r["cbor"]), r["accepted"]) for r in rows}
         )
+        self.end = self.harness.state()
 
-    def judge(self, case: TxCase) -> Verdict:
-        """Decode, then ``addTx``."""
+    def _add(self, state: Any, cbor: bytes) -> Verdict:
         from vibe.cardano.binary.decoding import DecoderError
-        from vibe.cardano.mempool.api import AddTxOnBehalfOf, MempoolTxRejected
+        from vibe.tools.conformance import cardano_mempool as cm
 
         try:
-            tx = self.decode(case.cbor)
+            gtx = cm.conway_gentx(cbor)
         except DecoderError as e:
             return _undecodable(e)
-        res = self.mempool.add_tx(AddTxOnBehalfOf.ADD_TX_FOR_LOCAL_CLIENT, _GenTx(case.cbor, tx))
-        txid = bytes(tx.tx_id())
-        if isinstance(res, MempoolTxRejected):
-            cls = (type(res.err).__name__,)
-            return Verdict(Stage.LEDGER_REJECT, txid=txid, err_class=cls, err_text=repr(res.err))
-        return Verdict(Stage.ACCEPTED, txid=txid)
+        self.harness.restore(state)
+        try:
+            return cm.mempool_verdict(self.harness.add(gtx), gtx)
+        finally:
+            self.harness.restore(state)
+
+    def judge(self, case: TxCase) -> Verdict:
+        """Decode, then ``addTx`` against the mempool state before the base."""
+        return self._add(self.pre[case.base_n], case.cbor)
 
     def submit(self, tx_cbor: bytes) -> ApplyTxResult:
-        """:class:`~vibe.tools.oracle.types.VibeTxSink`."""
-        return self.judge(TxCase(-1, "submit", 0, -1, tx_cbor)).result()
+        """:class:`~vibe.tools.oracle.types.VibeTxSink`: against the threaded mempool."""
+        return self._add(self.end, tx_cbor).result()
+
+
+def in_process_n2c_transport(
+    mempool: Callable[[], Any] | None = None,
+) -> Callable[[bytes], bytes | None]:
+    """A transport for :class:`N2CSink`: the node's wired LocalTxSubmission run, in this process.
+
+    Each frame gets a fresh connection, as the live 11.2.4 run used
+    (``n2c_submit.jsonl``), an in-memory channel pair, and
+    ``vibe.cardano.node.inbound_server.run_local_tx_submission_server``
+    (``aTxSubmissionServer``, ouroboros-consensus-diffusion
+    Ouroboros/Consensus/Network/NodeToClient.hs:455-465) on the server end, over
+    ``mempool()``: by default a fresh ``MempoolImpl`` over ``CardanoMempoolInstances``
+    on the corpus's frozen start state (m7.8.9d;
+    :class:`vibe.tools.conformance.cardano_mempool.CardanoMempoolHarness`). The frame
+    is sent, and the first of two things decides the answer:
+
+    * one reply message, framed in ``StBusy`` with the codec's prefix check:
+      its bytes are returned;
+    * the run ending first. A ``DecoderFailure`` returns ``None``: the mux
+      closes the connection (Driver/Simple.hs:158-170), Haskell's answer to an
+      undecodable ``GenTx``. **Any other exception is re-raised** (the
+      per-transaction ``MempoolFailClosedNoReply`` of a tx the ledger cannot judge
+      yet, a bug), so a case cannot agree with Haskell only because every
+      connection closes.
+
+    The handshake is not run: the frames are mini-protocol 6 messages, and the
+    listener's handshake is checked against its own capture
+    (``tests/conformance/vectors/network/n2c_handshake.jsonl``).
+    """
+    import asyncio
+
+    def fresh() -> Any:
+        from vibe.tools.conformance import cardano_mempool as cm
+
+        return cm.CardanoMempoolHarness(cm.mempool_start_nes()).mempool
+
+    get_mempool = fresh if mempool is None else mempool
+
+    async def one(frame: bytes) -> bytes | None:
+        from vibe.cardano.network.node_to_client.local_tx_submission import type as lts
+        from vibe.cardano.network.node_to_client.local_tx_submission.codec import (
+            local_tx_submission_prefix_check,
+        )
+        from vibe.cardano.node import inbound_server
+        from vibe.core.protocols.limits import DecoderFailure
+        from vibe.core.protocols.runner import ChannelReader
+
+        class End:
+            """One end of an in-memory channel: ``send`` to ``out``, ``recv`` from ``inn``."""
+
+            def __init__(self, out: asyncio.Queue[bytes], inn: asyncio.Queue[bytes]) -> None:
+                self.out, self.inn = out, inn
+
+            async def send(self, data: bytes) -> None:
+                await self.out.put(data)
+
+            async def recv(self) -> bytes | None:
+                return await self.inn.get()
+
+        c2s: asyncio.Queue[bytes] = asyncio.Queue()
+        s2c: asyncio.Queue[bytes] = asyncio.Queue()
+        client, server = End(c2s, s2c), End(s2c, c2s)
+        run = asyncio.ensure_future(
+            inbound_server.run_local_tx_submission_server(server, get_mempool())
+        )
+        reader = ChannelReader(client, prefix_check=local_tx_submission_prefix_check)
+        reply = asyncio.ensure_future(reader.read(lts.StBusy))
+        try:
+            await client.send(frame)
+            await asyncio.wait({run, reply}, return_when=asyncio.FIRST_COMPLETED)
+            if reply.done():
+                return reply.result()
+            try:
+                run.result()
+            except DecoderFailure:
+                return None
+            raise RuntimeError("the LocalTxSubmission run returned without a reply")
+        finally:
+            for task in (run, reply):
+                task.cancel()
+            await asyncio.gather(run, reply, return_exceptions=True)
+
+    def transport(frame: bytes) -> bytes | None:
+        return asyncio.run(one(frame))
+
+    return transport
 
 
 class N2CSink:
-    """vibe's LocalTxSubmission server, one fresh connection per case (skeleton).
+    """vibe's LocalTxSubmission server, one fresh connection per case.
 
     ``transport(frame)`` sends one ``MsgSubmitTx`` (:func:`msg_submit_tx`)
-    after the ``NodeToClientV_23`` handshake and returns the reply message's
-    bytes, or ``None`` when the server closed the connection (Haskell's
-    answer to an undecodable GenTx). vibe has no N2C LocalTxSubmission
-    server yet (m7.8.10), so the default transport raises. ``MsgAcceptTx``
-    carries no TxId: the scope is ``n2c``.
+    and returns the reply message's bytes, or ``None`` when the server closed
+    the connection (Haskell's answer to an undecodable GenTx). The default is
+    :func:`in_process_n2c_transport`, the node's wired run (m7.8.10b); a live
+    transport would send it after the ``NodeToClientV_23`` handshake.
+    ``MsgAcceptTx`` carries no TxId: the scope is ``n2c``.
     """
 
     name = "n2c"
@@ -860,17 +891,38 @@ class N2CSink:
         return True
 
     def __init__(self, transport: Callable[[bytes], bytes | None] | None = None) -> None:
-        self.transport = transport
+        self.harness: Any = None
+        self.pre: dict[int, Any] = {}
+        self.in_process = transport is None
+        self.transport = (
+            in_process_n2c_transport(self._mempool) if transport is None else transport
+        )
+
+    def _mempool(self) -> Any:
+        from vibe.tools.conformance import cardano_mempool as cm
+
+        if self.harness is None:
+            self.harness = cm.CardanoMempoolHarness(cm.mempool_start_nes())
+        return self.harness.mempool
 
     def prepare(self, rows: Sequence[Mapping[str, Any]]) -> None:
-        """A live server would be brought to the base's state by submitting the corpus first."""
+        """In process: thread the corpus's accepted transactions through the server's
+        mempool (m7.8.9d), keeping its state before each base. A live server would be
+        brought to the base's state by submitting the corpus first.
+        """
+        from vibe.tools.conformance import cardano_mempool as cm
+
+        if not self.in_process:
+            return
+        self._mempool()
+        self.pre = cm.thread(
+            self.harness, {r["n"]: (bytes.fromhex(r["cbor"]), r["accepted"]) for r in rows}
+        )
 
     def judge(self, case: TxCase) -> Verdict:
         """Send the frame; read ``[1]``, ``[2, err]`` or a closed connection."""
-        if self.transport is None:
-            raise NotImplementedError(
-                "m7.8.10 local-txsubmission: vibe has no N2C LocalTxSubmission server to submit to"
-            )
+        if self.in_process and case.base_n in self.pre:
+            self.harness.restore(self.pre[case.base_n])
         reply = self.transport(msg_submit_tx(case.cbor))
         if reply is None:
             return Verdict(Stage.UNDECODABLE)

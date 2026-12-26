@@ -67,6 +67,9 @@ __all__ = [
     "BODY_GUARDS",
     "ConwayTxBody",
     "ConwayTxBodyRaw",
+    "conway_proposals_deposits",
+    "conway_total_deposits_tx_body",
+    "conway_total_refunds_tx_body",
     "conway_tx_body_view",
     "decode_body_field",
     "decode_conway_tx_body",
@@ -185,6 +188,48 @@ class ConwayTxBody:
 
 
 # ---------------------------------------------------------------------------
+# Deposits and refunds of a body (B:355-393)
+# ---------------------------------------------------------------------------
+
+
+def conway_proposals_deposits(pp: Any, body: ConwayTxBody) -> Any:
+    """``numProposals <×> ppGovActionDeposit`` (``conwayProposalsDeposits``, B:381-389).
+
+    The deposit *parameter* per proposal, not the proposal's own deposit field (GOV
+    checks that the two agree).
+    """
+    from vibe.cardano.ledger.core.coin import Coin
+
+    n = len(body.raw.proposal_procedures)
+    return Coin(n * pp.cpp_gov_action_deposit.un_compact_coin)
+
+
+def conway_total_deposits_tx_body(
+    pp: Any, is_pool_registered: Callable[[KeyHash], bool], body: ConwayTxBody
+) -> Any:
+    """``getTotalDepositsTxBody`` of ``EraTxBody ConwayEra``: certificates and proposals.
+
+    Haskell: ``conwayTotalDepositsTxBody`` (B:372-379):
+    ``getTotalDepositsTxCerts pp isPoolRegisted (txBody ^. certsTxBodyL) <+>
+    conwayProposalsDeposits pp txBody``.
+    """
+    from vibe.cardano.ledger.eras.conway.tx_cert import conway_total_deposits_tx_certs
+
+    return conway_total_deposits_tx_certs(
+        pp, is_pool_registered, body.raw.certs
+    ) + conway_proposals_deposits(pp, body)
+
+
+def conway_total_refunds_tx_body(
+    pp: Any, lookup_staking_deposit: Callable[[Any], Any], body: ConwayTxBody
+) -> Any:
+    """``getTotalRefundsTxBody`` of ``EraTxBody ConwayEra`` (B:357-358): the certificates' refunds."""
+    from vibe.cardano.ledger.eras.conway.tx_cert import conway_total_refunds_tx_certs
+
+    return conway_total_refunds_tx_certs(pp, lookup_staking_deposit, body.raw.certs)
+
+
+# ---------------------------------------------------------------------------
 # Fields 4, 19 and 20: vibe's decoders under the body's guards
 # ---------------------------------------------------------------------------
 
@@ -251,15 +296,25 @@ def decode_body_field(d: Decoder, field: int) -> Any:
     raise ValueError(f"vibe decodes body fields 4, 19 and 20 itself, not {field}")
 
 
+_OUTPUTS = 1
+_COLLATERAL_RETURN = 16
+
+
 def _vibe_fields(data: bytes, start: int, version: Version) -> dict[int, Any]:
     """Run :func:`decode_body_field` on each field 4/19/20 of the body map at ``data[start:]``.
+
+    The outputs (key 1) and the collateral return (key 16) are the fork's, except for
+    their native reference scripts, which :func:`~vibe.cardano.ledger.eras.conway.tx_out.check_native_script_ref`
+    decodes with ``dec_timelock`` (M7.1.10b; the fork's ``NativeScript`` takes
+    out-of-range integers).
 
     Offsets in a failure are offsets into ``data``. A typed ``DecoderError`` of a
     leaf decoder becomes a ``DeserialiseFailure`` where the decoder stopped, as
     ``decode_full`` reports it.
     """
-    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.decoder import VersionedDecoder, decode_list
     from vibe.cardano.binary.decoding import DecoderError
+    from vibe.cardano.ledger.eras.conway.tx_out import check_native_script_ref
 
     d = VersionedDecoder(data, version, offset=start)
     out: dict[int, Any] = {}
@@ -270,6 +325,10 @@ def _vibe_fields(data: bytes, start: int, version: Version) -> dict[int, Any]:
             k = d.decode_word()
             if k in BODY_GUARDS:
                 out[k] = decode_body_field(d, k)
+            elif k == _OUTPUTS:
+                decode_list(d, check_native_script_ref)
+            elif k == _COLLATERAL_RETURN:
+                check_native_script_ref(d)
             else:
                 d.skip_well_formed()  # type: ignore[attr-defined]
             i += 1

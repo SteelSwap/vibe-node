@@ -34,6 +34,17 @@ method (see :mod:`vibe.core.protocols.cbor_prefix`) has each head of the item
 checked as it arrives, so a wrong token fails the receive at once, as the
 Haskell codec's incremental decoder does, not when the item ends.
 
+Haskell frames every protocol by its decoder: a message ends where the codec's
+decoder returns, and the bytes after it are the trailing input
+(``DecodeDone x trailing``, Limits.hs:325-328). Item framing plus a prefix
+check is the same thing for every codec whose decoder checks its declared
+lengths, since such a decoder ends exactly where its item ends. Peer sharing's
+decoder does not check them (``codecPeerSharing``, ouroboros-network
+``protocols/lib/Ouroboros/Network/Protocol/PeerSharing/Codec.hs:62-70``), so a
+codec that sets ``frames_by_decoder = True`` is framed by
+:class:`~vibe.core.protocols.cbor_framing.CborHeadStream` instead: the message
+ends at the prefix check's last head, whatever the item structure.
+
 Limits are optional: without them nothing is limited, as with
 ``Ouroboros.Network.Driver.Simple.runPeer``, which the Haskell node uses for
 the node-to-client protocols (ouroboros-consensus
@@ -62,7 +73,12 @@ from vibe.core.protocols.agency import (
     ProtocolError,
     St,
 )
-from vibe.core.protocols.cbor_framing import CborFramingError, CborItemScanner, PrefixCheck
+from vibe.core.protocols.cbor_framing import (
+    CborFramingError,
+    CborHeadStream,
+    CborItemScanner,
+    PrefixCheck,
+)
 from vibe.core.protocols.codec import Codec, CodecError
 from vibe.core.protocols.limits import (
     DecoderFailure,
@@ -102,6 +118,8 @@ class ProtocolRunner(Generic[St]):
 
     If ``codec`` has a ``prefix_check(token)`` method, received items are
     checked head by head with it (:class:`ChannelReader`'s ``prefix_check``).
+    If it also sets ``frames_by_decoder = True``, a message ends where that
+    check ends (:class:`ChannelReader`'s ``decoder_framing``).
 
     Haskell reference:
         ``driverWithLimits``/``driverWithLimitsRnd`` (Limits.hs:144-160,
@@ -150,6 +168,7 @@ class ProtocolRunner(Generic[St]):
             time_limits=time_limits,
             rnd=rnd,
             prefix_check=getattr(codec, "prefix_check", None),
+            decoder_framing=bool(getattr(codec, "frames_by_decoder", False)),
         )
         # Pipelining. ``_unread``: for each pipelined send whose reply the
         # background task has not finished reading, the [state, token] it is
@@ -552,6 +571,15 @@ class ChannelReader:
             (``DecodeFail``, Limits.hs:330-331), even while the item is
             incomplete. ``None`` checks only that the bytes are well-formed
             CBOR.
+        decoder_framing: End each message where ``prefix_check`` ends, with
+            :class:`~vibe.core.protocols.cbor_framing.CborHeadStream`, not
+            where the CBOR item ends. Haskell's driver always ends a message
+            where the decoder returns (``DecodeDone x trailing``,
+            Limits.hs:325-328); this matters for a decoder that ignores
+            declared lengths (peer sharing). Requires ``prefix_check``.
+
+    Raises:
+        TypeError: ``decoder_framing`` without a ``prefix_check``.
     """
 
     __slots__ = (
@@ -560,6 +588,7 @@ class ChannelReader:
         "_time_limits",
         "_rnd",
         "_prefix_check",
+        "_decoder_framing",
         "_buf",
         "_off",
     )
@@ -572,9 +601,13 @@ class ChannelReader:
         time_limits: ProtocolTimeLimits | ProtocolTimeLimitsWithRnd | None = None,
         rnd: random.Random | None = None,
         prefix_check: Callable[[object], PrefixCheck | None] | None = None,
+        decoder_framing: bool = False,
     ) -> None:
+        if decoder_framing and prefix_check is None:
+            raise TypeError("decoder framing needs a prefix_check: the decoder ends the message")
         self._channel = channel
         self._prefix_check = prefix_check
+        self._decoder_framing = decoder_framing
         self._size_limits = size_limits
         self._time_limits = time_limits
         self._rnd = rnd if rnd is not None else random.Random()
@@ -615,15 +648,68 @@ class ChannelReader:
         # ``timeoutFn (fromMaybe (-1) limit)`` (Limits.hs:130-131): a negative
         # limit never times out and zero times out at once
         # (System.Timeout.timeout; network-mux Network/Mux/Timeout.hs:230-231).
+        read = self._read_decoded if self._decoder_framing else self._read_item
         if time_limit is None or time_limit < 0:
-            return await self._read_item(token, size_limit, data_size)
+            return await read(token, size_limit, data_size)
         if time_limit == 0:
             raise ExceededTimeLimit(token)
         try:
             async with asyncio.timeout(time_limit):
-                return await self._read_item(token, size_limit, data_size)
+                return await read(token, size_limit, data_size)
         except TimeoutError:
             raise ExceededTimeLimit(token) from None
+
+    def _compact(self) -> int:
+        """Drop consumed bytes from the front of the buffer; return the start offset."""
+        buf = self._buf
+        if self._off and (self._off >= _COMPACT_AT or self._off == len(buf)):
+            del buf[: self._off]
+            self._off = 0
+        return self._off
+
+    async def _read_decoded(
+        self, token: object, size_limit: int | None, data_size: Callable[[bytes], int]
+    ) -> bytes:
+        """Frame one message where the decoder (the prefix check) stops.
+
+        Haskell: ``runDecoderWithLimit`` (Limits.hs:281-331) over a
+        ``mkCodecCborLazyBS`` decoder. The accounting is :meth:`_read_item`'s:
+        ``sz`` counts the input fed, trailing bytes first (Limits.hs:322-323);
+        while the decoder is partial, ``sz > limit`` fails (Limits.hs:316-317);
+        when it is done, ``sz`` less the bytes it left unread must fit
+        (Limits.hs:325-328), and those bytes stay buffered as the start of the
+        next message. A rejected head fails in the chunk it arrives in, before
+        the size test (Limits.hs:330-331). End of input mid-message is a
+        ``DecoderFailure`` (Limits.hs:319-321).
+        """
+        buf = self._buf
+        start = self._compact()
+        assert self._prefix_check is not None
+        check = self._prefix_check(token)
+        if check is None:
+            # ``notActiveState``: no decoder exists for a state nobody sends in.
+            raise DecoderFailure(token, "no decoder for this state")
+        stream = CborHeadStream(start, check)
+        sz = data_size(bytes(buf[start:])) if start < len(buf) else 0
+        while True:
+            try:
+                end = stream.scan(buf)
+            except CborFramingError as exc:
+                raise DecoderFailure(token, exc) from exc
+            if end is not None:
+                consumed = sz - (data_size(bytes(buf[end:])) if end < len(buf) else 0)
+                if size_limit is not None and consumed > size_limit:
+                    raise ExceededSizeLimit(token)
+                self._off = end
+                return bytes(buf[start:end])
+            if size_limit is not None and sz > size_limit:
+                raise ExceededSizeLimit(token)
+            chunk = await self._channel.recv()
+            if chunk is None:
+                raise DecoderFailure(token, "end of input")
+            if chunk:
+                buf += chunk
+                sz += data_size(chunk)
 
     async def _read_item(
         self, token: object, size_limit: int | None, data_size: Callable[[bytes], int]
@@ -641,10 +727,7 @@ class ChannelReader:
         looks at ``sz`` again (Limits.hs:330-331).
         """
         buf = self._buf
-        if self._off and (self._off >= _COMPACT_AT or self._off == len(buf)):
-            del buf[: self._off]
-            self._off = 0
-        start = self._off
+        start = self._compact()
         check = None if self._prefix_check is None else self._prefix_check(token)
         scanner = CborItemScanner(start, check)
         sz = data_size(bytes(buf[start:])) if start < len(buf) else 0
@@ -688,12 +771,15 @@ class ChannelReader:
 
         A ``cborg`` decoder does not stop at an array's declared end: after
         ``decodeListLen`` returns 0, ``decodeWord`` reads the next token,
-        whatever item it belongs to. No N2N message has length 0, so such a
-        decoder fails, but only once that token has arrived; until then it is
-        ``DecodePartial`` under the same size and time limits
-        (Limits.hs:314-321). A check that ends without failing would have
-        decoded a message that is not one CBOR item, which no Ouroboros codec
-        does; that is a ``DecoderFailure`` too.
+        whatever item it belongs to. For a codec that checks its declared
+        lengths no message has length 0, so such a decoder fails, but only once
+        that token has arrived; until then it is ``DecodePartial`` under the
+        same size and time limits (Limits.hs:314-321). Item framing assumes
+        that a check never ends past or before its item, which holds for every
+        codec that checks its lengths; a check that ends without failing here
+        is a ``DecoderFailure``. Peer sharing does not check them (``80 02`` is
+        its ``MsgDone``), which is why it is framed by decoder
+        (:meth:`_read_decoded`) and never reaches this method.
         """
         buf = self._buf
         scanner = CborItemScanner(pos, check, primed=True)

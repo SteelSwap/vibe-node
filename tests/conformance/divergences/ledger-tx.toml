@@ -25,21 +25,9 @@
 [[divergence]]
 test_id = "tests/conformance/test_ledger_apply_tx_vectors.py::test_vibe_apply_tx_error_cbor_round_trips"
 finding = "LTX-17"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
-note = "ApplyTxError.from_cbor/to_cbor are stubs; the vectors hold 11.2.4's ApplyTxErr CBOR for every ledger rejection"
-
-[[divergence]]
-test_id = "tests/conformance/test_ledger_apply_tx_vectors.py::test_vibe_mempool_gives_the_haskell_verdicts"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
-raises = ["NotImplementedError"]
-note = "the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation) are stubs, and so is decode_new_epoch_state (m7.4.19) for the starting state; 11.2.4 accepts 218 and rejects 282 of the vectors"
-
-# --- m7.0.4b golden corpus extra roots (VNODE-447): the Alonzo test-suite JSON goldens (eras/alonzo/test-suite/golden).
-# Each entry is one vendored golden file (case id in brackets); see
-# docs/development/test-matrix.md for the per-kind table. The owner deletes the
-# entries its PR turns into XPASS.
+note = "ApplyTxError.to_cbor is m7.4.21's and gives every frozen rejection byte for byte (test_vibe_mempool_gives_the_haskell_verdicts); from_cbor (DecCBOR of the ~95 nested failure constructors) is the LocalTxSubmission client's, the only reader"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/FailureDescription.json]"
@@ -73,261 +61,286 @@ note = "aesonGoldenSpec of four ValidityInterval values (ToJSON == golden, FromJ
 # point against Haskell's applyTx verdict and ApplyTxErr bytes, for the kinds
 # Haskell decodes and measures (tests/conformance/differential/tx/).
 
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-untagged_inputs]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
-raises = ["NotImplementedError"]
-note = "mutation untagged_inputs: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+# m7.4.21 gate corpus (tests/conformance/differential/tx/corpus/): the generated
+# kinds whose transactions provide a PlutusV3 script (tx_corpus.PHASE2_KINDS).
+# Haskell's UTXOS collects their scripts with context even after an earlier
+# failure (CollectErrors, Babbage/Rules/Utxos.hs:139-155) and evaluates them when
+# none came before; both wait on m7.4.9b's evaluator. Every other case of the
+# corpus agrees (test_vibe_matches_haskell).
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-indef_tx]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_insufficient]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation indef_tx: Haskell 12 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-indef_body]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_missing]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation indef_body: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-indef_inputs]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_non_ada]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation indef_inputs: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-indef_wits]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_return]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation indef_wits: Haskell 12 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-nonminimal_fee]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_script_address]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation nonminimal_fee: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-nonminimal_wits_key]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_too_many]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation nonminimal_wits_key: Haskell 12 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-nonminimal_wits_len]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_total_wrong]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation nonminimal_wits_len: Haskell 12 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-is_valid_false]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_unknown]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation is_valid_false: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-tx_3_elements]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_bad_integrity]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation tx_3_elements: Haskell 12 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-pool_metadata_hash_31]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_extra_redeemer]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation pool_metadata_hash_31: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-pool_metadata_hash_32]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_is_valid_false]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation pool_metadata_hash_32: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-network_id_wrong]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_no_integrity]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation network_id_wrong: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-output_network_wrong]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_no_redeemer]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation output_network_wrong: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-missing_input]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_ref_spend]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation missing_input: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-ttl_at_slot]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_spend]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation ttl_at_slot: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-ttl_after_slot]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_insufficient]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation ttl_after_slot: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-start_at_slot]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_missing]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation start_at_slot: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-start_after_slot]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_non_ada]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation start_after_slot: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-oversize_at_limit]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_return]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation oversize_at_limit: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-redeemer_index_oob_map]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_script_address]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation redeemer_index_oob_map: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-redeemer_index_oob_list]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_too_many]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "mutation redeemer_index_oob_list: Haskell 12 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_fanout]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_total_wrong]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus fanout transactions: Haskell 3 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_valid]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_unknown]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus valid transactions: Haskell 175 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_unknown_input]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_bad_integrity]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus unknown_input transactions: Haskell 30 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_output_too_small]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_extra_redeemer]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus output_too_small transactions: Haskell 20 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_wrong_network]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_is_valid_false]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus wrong_network transactions: Haskell 15 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_missing_witness]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_no_integrity]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus missing_witness transactions: Haskell 25 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_valid_chained]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_no_redeemer]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus valid_chained transactions: Haskell 40 accepted; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_bad_signature]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_ref_spend]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus bad_signature transactions: Haskell 30 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_double_spend]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_spend]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus double_spend transactions: Haskell 25 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+
+# m7.8.9b: the gate corpus through the consensus mempool instance
+# (ConwayLedgerSupportsMempool). The Plutus kinds fail closed (MempoolFailClosed)
+# until script evaluation lands; no wrong verdict is allowed meanwhile (the test
+# asserts that before it raises).
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_fee_too_small]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus_consensus.py::test_phase2_kinds_through_the_instance_wait_on_m7_4_9b[10]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus fee_too_small transactions: Haskell 25 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191): applyShelleyTx fails closed (MempoolFailClosed) on the 430 Plutus cases"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_expired]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus_consensus.py::test_phase2_kinds_through_the_instance_wait_on_m7_4_9b[11]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus expired transactions: Haskell 20 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191): applyShelleyTx fails closed (MempoolFailClosed) on the 430 Plutus cases"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_not_yet_valid]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus_consensus.py::test_do_not_intervene_plutus_waits_on_m7_4_9b[10]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus not_yet_valid transactions: Haskell 20 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "applyAlonzoBasedTx's DoNotIntervene flag flip (Shelley/Eras.hs:233-275) on plutus_is_valid_false needs the script run; the isIncorrectClaimedFlag reapply needs a failing script"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_wrong_signer]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
+test_id = "tests/conformance/differential/tx/test_tx_corpus_consensus.py::test_do_not_intervene_plutus_waits_on_m7_4_9b[11]"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
 raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus wrong_signer transactions: Haskell 15 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_value_not_conserved]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus value_not_conserved transactions: Haskell 25 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[library-corpus_resubmit]"
-finding = "LTX-8"
-owner_branch = "m7.4.21-conway-ledger-mempool"
-raises = ["NotImplementedError"]
-note = "the m7.0.10 corpus resubmit transactions: Haskell 15 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+match = "m7\\.4\\.9b"
+note = "applyAlonzoBasedTx's DoNotIntervene flag flip (Shelley/Eras.hs:233-275) on plutus_is_valid_false needs the script run; the isIncorrectClaimedFlag reapply needs a failing script"

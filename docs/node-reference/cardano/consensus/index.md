@@ -70,7 +70,8 @@ The hard fork combinator (HFC), the era index, the extended ledger state and the
 | `consensus/hardfork/combinator/state.py` | `HardFork.Combinator.State(.Types)` | `HardForkState` telescope (`Past` bounds + `Current` state; era = number of past eras), `TransitionInfo`, `HardForkLedgerConfig` | 3.12 (implemented, see below); era translations 3.15 |
 | `consensus/hardfork/combinator/ledger.py` | `HardFork.Combinator.Ledger` | `HardForkLedgerError` (`FromEra` / `WrongEra`), `HardForkEnvelopeErr`, `TickedHardForkLedgerState` | 3.13; `hard_fork_summary` 3.12 |
 | `consensus/hardfork/combinator/protocol.py` | `HardFork.Combinator.Protocol` | `HardForkValidationErr`, `HardForkLedgerView`, `HardForkConsensusConfig`, tick / update / reupdate | 3.13 |
-| `consensus/hardfork/combinator/mempool.py` | `HardFork.Combinator.Mempool` | `HardForkApplyTxErr` (`FromEra` / `WrongEra`) | 3.13 |
+| `consensus/hardfork/combinator/mempool.py` | `HardFork.Combinator.Mempool` | `HardForkApplyTxErr` (`FromEra` / `WrongEra`); the hard fork `LedgerSupportsMempool`, `TxLimits` and `HasTxId` (`HardForkLedgerSupportsMempool`, `HardForkValidatedGenTx`) over a per-era instance table (`era_ledger_supports_mempool`) | 3.13; 8.9a measures; 8.9c the rest |
+| `consensus/hardfork/combinator/inject_txs.py` | `HardFork.Combinator.InjectTxs` | `matchTx` (`match_tx`) and `rematchValidatedTxs` (`rematch_validated_txs`, `ReapplyTxs`/`ApplyTxs`), both decoding through the real `GenTx` codecs (`serialization.gentx.rematch_gentx`; an implementation module, not a contract) | 8.9a; codecs and `rematchValidatedTxs` 8.9c |
 | `consensus/ledger/extended.py` | `Ouroboros.Consensus.Ledger.Extended` | `ExtLedgerState` (ledger, header and Peras state), the four `ExtValidationError` constructors, `PerasState` placeholder, `TopLevelConfig`; codec encodes a list of 3 and decodes 2 or 3 | 3.13, 3.14 |
 | `consensus/hardfork/cardano/protocol_params.py` | `Cardano.Node` (`CardanoProtocolParams`), cardano-node `Protocol/Cardano.hs` | hard fork triggers, `cardanoProtocolVersion` 11.6 (12.0 with experimental hard forks) | 3.7 |
 | `consensus/hardfork/cardano/node.py` | `Node.ProtocolInfo`, `protocolInfoCardano` | `ProtocolInfo` (config + genesis `ExtLedgerState`) | 3.16; `cardano_ledger_config` 3.12 |
@@ -86,7 +87,9 @@ flowchart LR
     S --> P[combinator.protocol<br/>tick / update ChainDepState]
     L --> X[ledger.extended<br/>ExtLedgerState]
     P --> X
-    L --> M[combinator.mempool<br/>applyTx, WrongEra]
+    S --> I[combinator.inject_txs<br/>matchTx, rematchValidatedTxs]
+    I --> M[combinator.mempool<br/>applyTx, txMeasurePhase1/2, WrongEra]
+    L --> M
     PP[cardano.protocol_params] --> N[cardano.node<br/>ProtocolInfo]
     X --> N
     H --> F[in_future_check<br/>ClockSkew]

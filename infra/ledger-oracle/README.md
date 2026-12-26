@@ -787,6 +787,20 @@ so the `CompactCoin` sums wrap). The generator's docstring has the details.
 with vibe from the same states and requires vibe's `psDRepDistr`,
 `psPoolDistr`, `psDRepState` and `psProposals` to be Haskell's bytes.
 
+**The RATIFY half (m7.4.16b).** `python -m vibe.tools.oracle.drep_pulser_ratify_vectors`
+(`--check` compares) freezes five more states by the same route, built with the
+RATIFY vectors' world (`ratify_vectors`) into
+`tests/conformance/vectors/ledger/drep-pulser-ratify/`: `drep_active_stake`,
+`spo_active_stake` and `spo_active_stake_low` put UTxO stake, reward balances and
+returned proposal deposits exactly on a DRep or SPO threshold (the conway Imp
+`Active voting stake` claims). `spo_default_abstain` checks a pool's `AlwaysAbstain`
+default vote, and `ratify_priority_order` checks that `runConwayRatify` sorts the
+proposals by priority. Frozen with `vibe-node/ledger-oracle:11.2.4`
+(`sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85`).
+`tests/conformance/test_ledger_drep_pulser_ratify.py` pulses vibe's own pulser over
+these and every DRep pulser and RATIFY vector. After each pulse it requires the
+`RatifyState`, the `ConwayGovState` and the whole `NewEpochState` to be Haskell's bytes.
+
 ## Raw N2C submission: the short-signature case (m7.0.10b)
 
 `cardano-cli transaction submit` decodes the transaction file before it
@@ -1791,6 +1805,72 @@ with the next block, the next block's body, and IsValid lists made
 `[1, 0]` and `[0, 0]`; the bytes are kept by hash and rebuilt by
 `golden_cases()`), and `blockfetch-client.meta.json` (image ID, linked
 package versions, source hashes, file hashes and the coverage).
+
+## Tx-submission outbound traces (m7.7.11a)
+
+The `txsubmission-outbound-traces` image runs **Haskell's own
+tx-submission outbound side**: ouroboros-network 2.1.1.0's
+`txSubmissionOutbound` (`TxSubmission/Outbound.hs:85-255`) over
+`Mempool.Simple.getReader fst snd` (`TxSubmission/Mempool/Simple.hs:89-125`),
+with the control message in a `TVar` read as `ControlMessageSTM`, under
+io-sim's `runSim`. It reads scripted request sequences as JSON lines and
+writes every answer. It is the acceptance source for
+`network/txsubmission/outbound.py`
+(`tests/conformance/network/test_txsubmission_outbound_vectors.py`).
+
+Design:
+
+- **Its own image.** `txsubmission-outbound-traces/` has its own
+  Dockerfile, cabal file and project file and builds `FROM` the cached
+  `vibe-node/ledger-oracle-deps:11.2.4-m7010` image (ouroboros-network
+  2.1.1.0 and io-sim 1.8.0.1 are in its store). The project file imports
+  `cabal.project` and `cabal.project.freeze`. No other image changes.
+- **Haskell's code, unchanged.** The build checks by SHA-256 the CHaP
+  tarball's copies of `Outbound.hs`, `Mempool/Simple.hs`, `Mempool/Reader.hs`,
+  `ControlMessage.hs`, `TxSubmission2/Client.hs` and `TxSubmission2/Type.hs`
+  (the `Quiet` `show` of `NumTxIdsToReq`/`NumTxIdsToAck` in the error
+  text). The hashes are
+  `vibe.tools.oracle.txsubmission_outbound_traces.HASKELL_SOURCES`, checked
+  again against `vendor/` by the replay test. They equal the vendored pin
+  f4bf3dd0.
+- **What the exporter adds.** `app/Main.hs` drives the client through its
+  `ClientStIdle` record, as the library's own test `runRequests` does
+  (`Test/Ouroboros/Network/TxSubmission/Outbound.hs:136-170`). A tx is
+  `(Int, SizeInBytes)`. Mempool changes between requests (`add`, `remove`,
+  `readd` as the test's `reAddAnnounced`, `terminate`) are single
+  transactions on the mempool's or the control message's `TVar`. A blocking
+  request may carry `then` changes, which a thread forked before it applies
+  in one transaction after `threadDelay 1`. They wake a waiting request, and
+  the output records whether simulated time passed before the answer
+  (`waited`). An error is written with its constructor, `show` and
+  `displayException`, and ends the case.
+
+```bash
+# from the repository root; reuses the cached deps image
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  -f infra/ledger-oracle/txsubmission-outbound-traces/Dockerfile \
+  --output type=image,name=vibe-node/txsubmission-outbound-traces:11.2.4-m7711a,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/txsubmission-outbound-traces:11.2.4-m7711a   # compare with the pin below
+python -m vibe.tools.oracle.txsubmission_outbound_traces            # write the vectors (pinned image only)
+python -m vibe.tools.oracle.txsubmission_outbound_traces --check    # regenerate and compare byte for byte
+```
+
+As above, the `rewrite-timestamp` / `unpack` error ends the build after the
+image is named; compare the image ID. Two builds that each compiled the
+exporter from scratch gave the same IDs.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+| --- | --- | --- |
+| arm64 | `sha256:6bff9f64784df5a317b63585a76d0b213ab3873e2db9833e33cc8820458c676d` | `sha256:7a9565a93963423abf71e8cc5e1e5809731d12915c12c3375a110917f4c4202b` |
+
+The same IDs are `vibe.tools.oracle.txsubmission_outbound_traces.PINNED_IMAGES`.
+The vectors are `tests/conformance/vectors/network/txsubmission-outbound/`:
+`cases.jsonl` (643 cases: 43 hand-written, one for each check and branch of
+`recvMsgRequestTxIds` and `recvMsgRequestTxs`, then 600 seeded ones) and
+`meta.json` (image ID, linked package versions, source hashes, the
+generation rule, the file hash and the coverage of every error, `MsgDone`,
+woken waits and omitted removed transactions).
 
 ## Header generator (gen-header, m7.0.10c)
 

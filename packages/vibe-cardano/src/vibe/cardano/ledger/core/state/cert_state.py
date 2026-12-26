@@ -194,6 +194,31 @@ def authorized_hot_committee_credentials(committee_state: CommitteeState) -> Set
     )
 
 
+_WORD64_MAX = 2**64 - 1
+
+
+def add_vrf_key_hash_occurrence(
+    vrf_key_hash: VRFVerKeyHash, vrfs: dict[VRFVerKeyHash, NonZero[int]]
+) -> None:
+    """Record one more reference to a VRF key hash in ``psVRFKeyHashes``, in place.
+
+    ``Map.insertWith combine vrfKeyHash 1``: a new key starts at 1; an existing count
+    rises by one and saturates at ``maxBound :: Word64`` (``mapNonZero (+ 1)`` wraps
+    to 0, which is ``Nothing``, so ``fromMaybe oldVal`` keeps the old count). ``vrfs``
+    is updated in place, the shape of a ``Map.foldr'`` that threads one map.
+
+    Haskell: Cardano.Ledger.State.CertState.addVRFKeyHashOccurrence
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/CertState.hs:501-511).
+    """
+    from vibe.cardano.ledger.core.base_types import unsafe_non_zero
+
+    n = vrfs.get(vrf_key_hash)
+    if n is None:
+        vrfs[vrf_key_hash] = unsafe_non_zero(1)
+    elif n.un_non_zero < _WORD64_MAX:
+        vrfs[vrf_key_hash] = unsafe_non_zero(n.un_non_zero + 1)
+
+
 def remove_vrf_key_hash_occurrence(
     vrf_key_hash: VRFVerKeyHash, vrfs: Mapping[VRFVerKeyHash, NonZero[int]]
 ) -> dict[VRFVerKeyHash, NonZero[int]]:

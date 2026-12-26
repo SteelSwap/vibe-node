@@ -38,6 +38,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from vibe.cardano.core_types import TxId
 from vibe.cardano.network import blockfetch_protocol as bfp
 from vibe.cardano.network import chainsync_protocol as csp
 from vibe.cardano.network import txsubmission_protocol as tsp
@@ -65,15 +66,13 @@ from vibe.cardano.network.chainsync_protocol import (
 )
 from vibe.cardano.network.txsubmission import codec as tsc
 from vibe.cardano.network.txsubmission import inbound_v1
-from vibe.cardano.network.txsubmission.cardano_codec import (
-    WireGenTxId,
-    cardano_codec_tx_submission2,
-)
+from vibe.cardano.network.txsubmission.cardano_codec import cardano_codec_tx_submission2
 from vibe.cardano.network.txsubmission.codec import TxSubmissionStateToken
 from vibe.cardano.network.txsubmission.null_mempool import (
     DiscardingMempoolWriter,
     EmptyMempoolReader,
 )
+from vibe.cardano.serialization.gentx import GenTxId
 from vibe.core.protocols.limits import (
     LARGE_BYTE_LIMIT,
     LONG_WAIT,
@@ -406,7 +405,7 @@ def encode_init() -> bytes:
 
 def encode_reply_tx_ids(txids: list[tuple[bytes, int]]) -> bytes:
     """``MsgReplyTxIds`` of Conway ``GenTxId``s with these hashes."""
-    return TS_CODEC.encode(tsc.MsgReplyTxIds(tuple((WireGenTxId(6, h), n) for h, n in txids)))
+    return TS_CODEC.encode(tsc.MsgReplyTxIds(tuple((GenTxId(6, TxId(h)), n) for h, n in txids)))
 
 
 def _tx_inbound(feed: Feed):

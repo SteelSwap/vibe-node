@@ -1,10 +1,11 @@
 """The tx-submission Inbound V1 port, against Haskell's outbound side and V1.hs.
 
-The strongest evidence is a port of Haskell's ``txSubmissionOutbound``
-(ouroboros-network f4bf3dd0,
-``ouroboros-network/lib/Ouroboros/Network/TxSubmission/Outbound.hs:96-256``;
-``Outbound.hs`` below) run against the inbound side over the real codec and
-runner. That outbound throws ``ProtocolErrorAckedTooManyTxids``,
+The strongest evidence is vibe's port of Haskell's ``txSubmissionOutbound``
+(:mod:`vibe.cardano.network.txsubmission.outbound`, m7.7.11a; ouroboros-network
+f4bf3dd0, ``ouroboros-network/lib/Ouroboros/Network/TxSubmission/Outbound.hs:85-255``;
+``Outbound.hs`` below), checked on its own against Haskell's outbound
+properties and Haskell-computed vectors, run against the inbound side over
+the real codec and runner and a ``Mempool.Simple`` mempool. That outbound throws ``ProtocolErrorAckedTooManyTxids``,
 ``ProtocolErrorRequestedTooManyTxids``, ``ProtocolErrorRequestedNothing``,
 ``ProtocolErrorRequestBlocking``/``NonBlocking`` and
 ``ProtocolErrorRequestedUnavailableTx``/``DuplicateTxIds`` at an inbound that
@@ -33,18 +34,21 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from vibe.cardano.binary.decoding import Decoder
+from vibe.cardano.core_types import TxId
+from vibe.cardano.network.chainsync_client import ControlMessage
 from vibe.cardano.network.txsubmission import codec as ts
 from vibe.cardano.network.txsubmission import inbound_v1 as v1
-from vibe.cardano.network.txsubmission.cardano_codec import (
-    WireGenTxId,
-    cardano_codec_tx_submission2,
-)
+from vibe.cardano.network.txsubmission import outbound as ob
+from vibe.cardano.network.txsubmission import simple_mempool as sm
+from vibe.cardano.network.txsubmission.cardano_codec import cardano_codec_tx_submission2
 from vibe.cardano.network.txsubmission.null_mempool import (
     DiscardingMempoolWriter,
     EmptyMempoolReader,
 )
-from vibe.core.protocols.agency import PeerRole
+from vibe.cardano.serialization.gentx import GenTxId
+from vibe.core.protocols.agency import PeerRole, ProtocolError
 from vibe.core.protocols.runner import ProtocolRunner
+from vibe.core.resource_registry import ResourceRegistry, with_registry
 
 # ---------------------------------------------------------------------------
 # Harness: the test protocol's Tx (Types.hs:76-93), a channel pair, a mempool
@@ -164,88 +168,48 @@ class Mempool:
 
 
 # ---------------------------------------------------------------------------
-# A port of txSubmissionOutbound (Outbound.hs:96-256)
+# The outbound side: the txSubmissionOutbound port (m7.7.11a)
 # ---------------------------------------------------------------------------
 
 
-class OutboundProtocolError(Exception):
-    """``TxSubmissionProtocolError`` of the outbound side (Outbound.hs:46-57)."""
+def _tx_id(tx: Tx) -> int:
+    return tx.txid
+
+
+def _tx_size(tx: Tx) -> int:
+    return tx.size
 
 
 async def tx_submission_outbound(
-    channel: End, max_unacked: int, mempool: Mempool, *, done_when_drained: bool = True
+    channel: End, max_unacked: int, txs: list[Tx], registry: ResourceRegistry
 ) -> None:
-    """``txSubmissionClientPeer (txSubmissionOutbound ...)``.
+    """``txSubmissionClientPeer (txSubmissionOutbound ...)`` over ``Mempool.Simple``.
 
-    The blocking wait of Outbound.hs:162-168 ends with ``SendMsgDone`` when
-    the control message says ``Terminate``; here, when nothing is left to
-    announce (``done_when_drained``), which is when the Haskell test's
-    ``Terminate`` makes the difference.
+    The outbound is :mod:`vibe.cardano.network.txsubmission.outbound`, the
+    port of Outbound.hs, over the outbound txs in a simple mempool
+    (``Mempool/Simple.hs``). Its control message turns to ``Terminate`` once
+    every tx is announced (``last_idx`` is the mempool's last index), so the
+    next blocking request gets ``MsgDone``: what ``prop_txSubmission``'s
+    timed ``Terminate`` achieves (AppV1.hs:153-167).
     """
-    runner = ProtocolRunner(
-        role=PeerRole.Initiator,
-        protocol=ts.TxSubmissionProtocol(),
-        codec=CODEC,
-        channel=channel,
-        size_limits=ts.byte_limits_tx_submission2(),
-        time_limits=ts.time_limits_tx_submission2(),
+    mempool = sm.new(_tx_id, txs)
+    last = len(txs) - 1
+    client: ob.TxSubmissionOutbound | None = None
+
+    def control() -> ControlMessage:
+        if client is not None and client.last_idx == last:
+            return ControlMessage.TERMINATE
+        return ControlMessage.CONTINUE
+
+    client = ob.tx_submission_outbound(
+        lambda _ev: None,
+        max_unacked,
+        sm.get_reader(_tx_id, _tx_size, mempool),
+        (),
+        control,
+        registry=registry,
     )
-    requested: set[int] = set()
-    unacked: list[tuple[int, int]] = []
-    last_idx = mempool.mempool_zero_idx()
-    await runner.send_message(ts.MsgInit())
-    while True:
-        req = await runner.recv_message()
-        if isinstance(req, ts.MsgRequestTxIds):
-            ack, num = req.ack, req.req
-            if ack > len(unacked):  # Outbound.hs:113-114
-                raise OutboundProtocolError("ProtocolErrorAckedTooManyTxids")
-            if len(unacked) - ack + num > max_unacked:  # Outbound.hs:116-122
-                raise OutboundProtocolError(
-                    f"ProtocolErrorRequestedTooManyTxids {num} {len(unacked)} {max_unacked}"
-                )
-            dropped, unacked = unacked[:ack], unacked[ack:]
-            requested -= {i for _, i in dropped}
-            if req.blocking:
-                if num == 0:  # Outbound.hs:156-157
-                    raise OutboundProtocolError("ProtocolErrorRequestedNothing")
-                if unacked:  # Outbound.hs:158-159
-                    raise OutboundProtocolError("ProtocolErrorRequestBlocking")
-                new = (await mempool.mempool_get_snapshot()).mempool_tx_ids_after(last_idx)
-                if not new:
-                    assert done_when_drained
-                    await runner.send_message(ts.MsgDone())
-                    return
-            else:
-                if num == 0 and ack == 0:  # Outbound.hs:182-183
-                    raise OutboundProtocolError("ProtocolErrorRequestedNothing")
-                if not unacked:  # Outbound.hs:184-185
-                    raise OutboundProtocolError("ProtocolErrorRequestNonBlocking")
-                new = (await mempool.mempool_get_snapshot()).mempool_tx_ids_after(last_idx)
-            new = new[:num]
-            unacked += [(t, i) for t, i, _ in new]
-            if new:
-                last_idx = new[-1][1]
-            await runner.send_message(ts.MsgReplyTxIds(tuple((t, s) for t, _, s in new)))
-        else:
-            assert isinstance(req, ts.MsgRequestTxs)
-            idxs: list[int] = []
-            seen: set[int] = set()
-            for txid in req.txids:  # lookupTxIds, Outbound.hs:213-238
-                if txid in seen:
-                    raise OutboundProtocolError(f"ProtocolErrorDuplicateTxIds {txid}")
-                entry = next((i for t, i in unacked if t == txid and i not in requested), None)
-                if entry is not None:
-                    idxs.append(entry)
-                    seen.add(txid)
-                elif any(t == txid for t, _ in unacked):
-                    raise OutboundProtocolError(f"ProtocolErrorDuplicateTxIds {txid}")
-                else:
-                    raise OutboundProtocolError("ProtocolErrorRequestedUnavailableTx")
-            requested |= set(idxs)
-            snap = await mempool.mempool_get_snapshot()
-            txs = [tx for tx in (snap.mempool_lookup_tx(i) for i in idxs) if tx is not None]
-            await runner.send_message(ts.MsgReplyTxs(tuple(txs)))
+    await ob.run_tx_submission_outbound(channel, client, codec=CODEC)
 
 
 async def simulate(
@@ -257,8 +221,24 @@ async def simulate(
     out_end, in_end, _ = channel_pair()
     inbound_mempool = Mempool()
     traces: list[object] = []
+    with with_registry() as registry:
+        return await _simulate(
+            out_end, in_end, inbound_mempool, traces, outbound_txs, max_unacked, timeout, registry
+        )
+
+
+async def _simulate(
+    out_end: End,
+    in_end: End,
+    inbound_mempool: Mempool,
+    traces: list[object],
+    outbound_txs: list[Tx],
+    max_unacked: int,
+    timeout: float,
+    registry: ResourceRegistry,
+) -> tuple[list[Tx], list[object]]:
     outbound = asyncio.create_task(
-        tx_submission_outbound(out_end, max_unacked, Mempool.of(outbound_txs))
+        tx_submission_outbound(out_end, max_unacked, outbound_txs, registry)
     )
     inbound = asyncio.create_task(
         v1.run_tx_submission_inbound(
@@ -272,7 +252,13 @@ async def simulate(
         )
     )
     try:
-        await asyncio.wait_for(asyncio.gather(outbound, inbound), timeout)
+        try:
+            await asyncio.wait_for(asyncio.gather(outbound, inbound), timeout)
+        except ProtocolError as err:
+            # a protocol error of the outbound is one of Outbound.hs's own
+            assert outbound.done() and outbound.exception() is err, err
+            assert isinstance(err, ob.TxSubmissionProtocolError), err
+            raise
     finally:
         for t in (outbound, inbound):
             t.cancel()
@@ -468,9 +454,9 @@ def test_ack_window_walkthrough() -> None:
 #: as four big-endian ``Word64``s, the era ignored
 #: (``OptimizedTxIdComparison.hs:56-63``). ``_B`` and ``_A`` share their first
 #: word and differ in the second; ``_C`` is a Byron id with the largest hash.
-_A = WireGenTxId(6, bytes(7) + b"\x02" + b"\xff" * 24)  # Conway
-_B = WireGenTxId(5, bytes(7) + b"\x02" + bytes(23) + b"\x01")  # Babbage
-_C = WireGenTxId(0, b"\xff" * 32, byron_tag=0)  # Byron, ByronTxId
+_A = GenTxId(6, TxId(bytes(7) + b"\x02" + b"\xff" * 24))  # Conway
+_B = GenTxId(5, TxId(bytes(7) + b"\x02" + bytes(23) + b"\x01"))  # Babbage
+_C = GenTxId(0, TxId(b"\xff" * 32), byron_tag=0)  # Byron, ByronTxId
 
 
 def _wire_txid(era: int, raw_hash: bytes, byron_tag: int | None = None) -> bytes:
@@ -485,7 +471,7 @@ def _wire_txid(era: int, raw_hash: bytes, byron_tag: int | None = None) -> bytes
 
 @pytest.mark.parametrize("arrival", list(itertools.permutations((_A, _B, _C))))
 def test_txs_are_requested_in_gentxid_order_not_arrival_order(
-    arrival: tuple[WireGenTxId, ...],
+    arrival: tuple[GenTxId, ...],
 ) -> None:
     """``serverReqTxs``: ``Map.splitAt maxTxToRequest (availableTxids st)``
     (V1.hs:407-418), and the request carries ``Map.keys`` (TxSubmission2/
@@ -517,8 +503,8 @@ def test_txs_are_requested_in_gentxid_order_not_arrival_order(
         return sent
 
     sent = asyncio.run(run())
-    first = _wire_txid(5, _B.raw_hash) + _wire_txid(6, _A.raw_hash)
-    second = _wire_txid(0, _C.raw_hash, byron_tag=0)
+    first = _wire_txid(5, bytes(_B.tx_id)) + _wire_txid(6, bytes(_A.tx_id))
+    second = _wire_txid(0, bytes(_C.tx_id), byron_tag=0)
     assert sent[0] == b"\x82\x02\x9f" + first + b"\xff"
     assert sent[2] == b"\x82\x02\x9f" + second + b"\xff"
     # The pipelined txid requests in between and after (V1.hs:426-448).

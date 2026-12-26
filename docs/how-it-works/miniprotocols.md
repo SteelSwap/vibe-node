@@ -41,9 +41,28 @@ Blocks and headers from every era since Byron travel over the same protocols, so
 |---|---|---|
 | Chain-Sync (N2N) | a header | `[era index, tag 24(header)]`; a Byron header also carries `[EBB or main, block size]` |
 | Block-Fetch (N2N), Local Chain-Sync (N2C) | a whole block | `tag 24([block tag, block])`, the stored block wrapped in CBOR-in-CBOR |
-| Tx-Submission, Local Tx-Submission | a transaction | `[era index, tx]`, from Shelley on `[era index, tag 24(tx)]` (owned by the GenTx module, m7.1.13) |
+| Tx-Submission, Local Tx-Submission | a transaction (`GenTx`) and its id (`GenTxId`) | `[era index, tag 24(tx)]` from Shelley on, `[era index, txid]` for the id; Byron's is `[0, [kind, payload]]` |
 
 The tag-24 wrapper lets a node pass bytes on without decoding them. It also means the inner bytes must be exactly one CBOR item: the Haskell node rejects a block or header with trailing bytes inside the wrapper ("trailing bytes in CBOR-in-CBOR"), and vibe-node's strict codecs reject the same blocks and headers with the same error at the same byte offset, because they run the era's decoder inside the wrapper just as Haskell does. For headers the check therefore goes live as soon as the era header decoders are registered (m7.1.5, Byron m7.2.13). These envelopes are the same at every N2N and N2C version the Haskell node speaks today (N2N 14 to 16, N2C up to 23).
+
+Transactions get the same treatment ([m7.1.13a](../specs/gaps/serialization.md#serialization-a-gentx-decode-failure-has-haskells-verdict-and-offset-the-text-inside-tag-24-is-the-forks), `serialization/gentx.py`):
+
+- **The era index picks the decoder.** The bytes inside tag 24 are decoded as a transaction of the era the index names, at that era's lowest protocol version (Conway: 9), and must be used up exactly. A broken envelope or transaction (a 63-byte signature, a wrong tag, an index of 8 or more, trailing bytes) is a decode failure: on local tx-submission the Haskell node closes the connection and sends no `MsgRejectTx`, and on tx-submission it disconnects the peer. vibe-node fails the same bytes at the same offset (checked against the 11.2.4 node on 1179 envelopes and mutations).
+- **The id is computed, not sent.** A transaction's id is the hash of its body's original bytes. The `GenTxId` on the wire is just `[era index, 32 bytes]`.
+- **What goes out is re-encoded.** A node writes a transaction back as its era encodes it, not as it arrived. A Conway transaction always goes out as four items with the validity flag, so a three-item transaction comes back one byte longer. Its id is unchanged.
+- **A transaction from another era.** If the index names an era other than the ledger's, Haskell re-encodes the transaction in its own era and decodes those bytes as the ledger's era (`matchTx`). Only if that fails is it `WrongEra`. vibe-node's hard fork mempool instance does this with the real codecs (M7.8.9c); the node's mempool switches to it at the M7.8.9 cutover.
+
+```mermaid
+flowchart LR
+    W["[era, tag 24(bytes)]"] --> N{era index}
+    N -->|0| B["Byron: [kind, payload]<br/>(Byron codecs, M7.4.27)"]
+    N -->|1-7| D["decode bytes as that era's tx<br/>at its lowest version,<br/>all bytes used"]
+    N -->|8+| F["decode failure"]
+    D -->|fails| F
+    D --> T["GenTx = (era, txId of body bytes, tx)"]
+    T -->|other era than the ledger| M["matchTx: re-encode in its era,<br/>decode as the ledger's era"]
+    M -->|fails| WE["WrongEra"]
+```
 
 ## How It Connects
 

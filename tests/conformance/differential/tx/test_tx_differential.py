@@ -15,11 +15,15 @@ Two corpora, one harness (:mod:`vibe.tools.conformance.txdiff`):
   11.2.4 node and the oracle agreed on.
 
 ``test_vibe_matches_haskell[<sink>-<kind>]`` runs one vibe sink over one
-kind. Every pair fails today and is a strict-xfail entry in the owning
-system's divergence file, naming the module whose PR flips it (decode:
+kind. A pair that fails is a strict-xfail entry in the owning system's
+divergence file, naming the module whose PR flips it (decode:
 serialization.toml; library: ledger-tx.toml; mempool: mempool-forge.toml;
 n2c: n2c.toml). A rule or decoder module plugs in by deleting the entries
-its PR turns into XPASS; nothing here changes.
+its PR turns into XPASS; nothing here changes. Since m7.8.9d the mempool and
+N2C sinks run ``MempoolImpl`` over ``CardanoMempoolInstances`` and every one
+of their pairs passes; a transaction the ledger cannot judge yet (a Plutus
+script, m7.4.9b) fails its pair with ``NotImplementedError`` naming
+``MempoolFailClosed``, never a verdict.
 """
 
 from __future__ import annotations
@@ -198,37 +202,54 @@ def test_the_n2c_frame_is_haskells() -> None:
         assert txdiff.msg_submit_tx(bytes.fromhex(r["cbor"])).hex() == r["sent_hex"], r["label"]
 
 
-def test_the_mempool_sink_fails_closed() -> None:
-    """With a decoder supplied, ``MempoolImpl`` over the fail-closed ledger rejects every tx.
+def test_the_mempool_sink_threads_the_corpus_through_the_cardano_mempool() -> None:
+    """``MempoolImpl`` over ``CardanoMempoolInstances`` (m7.8.9d) on the frozen start state.
 
-    Never an accept-all: the M7 mempool rejects everything until M7.8.9
-    (Elder, 2026-12-25). The decoder here is a stand-in that only carries a
-    TxId, so the test needs no vibe Conway decoder.
+    Every Haskell-accepted corpus transaction is admitted in order (the sink's
+    ``prepare`` fails otherwise), the mempool then holds exactly those 218, and a
+    transaction already in it is refused when submitted again (its inputs are spent in
+    the mempool's ledger state: ``ConwayMempoolFailure "All inputs are spent."``).
     """
-
-    class Decoded:
-        def __init__(self, cbor: bytes) -> None:
-            self.cbor = cbor
-
-        def tx_id(self) -> bytes:
-            return mutations.body_bytes(self.cbor)[:32]
-
-    sink = txdiff.MempoolImplSink(decode=Decoded)
+    sink = txdiff.MempoolImplSink()
     sink.prepare(CORPUS_ROWS)
-    for c in CORPUS.cases[:20]:
-        v = sink.judge(c)
-        assert v.stage is txdiff.Stage.LEDGER_REJECT and v.err_class == ("FailClosed",)
-    assert not sink.submit(CORPUS.cases[0].cbor).accepted
+    accepted = [r for r in CORPUS_ROWS if r["accepted"]]
+    assert len(accepted) == 218
+    sink.harness.restore(sink.end)
+    size = sink.harness.snapshot().snapshot_mempool_size
+    assert size.ms_num_txs == len(accepted)
+    again = sink.submit(bytes.fromhex(accepted[0]["cbor"]))
+    assert not again.accepted
 
 
 def test_the_n2c_sink_reads_the_three_answers() -> None:
-    """``[1]`` accept, ``[2, err]`` reject, a closed connection: the skeleton's transport contract."""
+    """``[1]`` accept, ``[2, err]`` reject, a closed connection: the transport contract, with a fake transport."""
     case = CORPUS.cases[0]
     S = txdiff.Stage
     assert txdiff.N2CSink(lambda f: b"\x81\x01").judge(case).stage is S.ACCEPTED
     assert txdiff.N2CSink(lambda f: None).judge(case).stage is S.UNDECODABLE
     v = txdiff.N2CSink(lambda f: b"\x82\x02\x81\x82\x06\x80").judge(case)
     assert v.stage is S.LEDGER_REJECT and v.err_cbor == b"\x81\x82\x06\x80"
+
+
+def test_the_n2c_sink_runs_the_node_s_server_in_process() -> None:
+    """The default transport is vibe's wired LocalTxSubmission run; ``None`` means ``DecoderFailure`` only.
+
+    ``82 05 ff`` fails the codec's head check in ``StIdle`` (``(2, 5)`` is no
+    message, LocalTxSubmission/Codec.hs:150-169): the connection closes, the
+    sink reads Haskell's undecodable answer. Anything else that ends the run
+    without a reply (the m7.1.13 ``GenTx`` stub, the fail-closed mempool's
+    ``MempoolFailClosedNoReply``) is re-raised, so an ``n2c-*`` case cannot
+    pass because every connection closes.
+    """
+    sink = txdiff.N2CSink()
+    assert sink.transport is not None
+    assert sink.transport(b"\x82\x05\xff") is None
+    # The first corpus transaction Haskell accepted: MsgAcceptTx from the Cardano mempool.
+    first = next(r for r in CORPUS_ROWS if r["accepted"])
+    assert sink.transport(txdiff.msg_submit_tx(bytes.fromhex(first["cbor"]))) == b"\x81\x01"
+    # MsgDone [3] ends the run cleanly with no reply: not an answer to a submission.
+    with pytest.raises(RuntimeError, match="without a reply"):
+        sink.transport(b"\x81\x03")
 
 
 @cache
@@ -244,4 +265,11 @@ def test_vibe_matches_haskell(sink: str, kind: str) -> None:
     source, cases = GROUPS[kind]
     report = txdiff.run(cases, source, _prepared(sink))
     assert report.rows
+    # A transaction the ledger cannot judge yet (a Plutus script, m7.4.9b) is refused
+    # per transaction with ``MempoolFailClosed``: never a verdict, and its own failure.
+    closed = {case.n for case, _, v in report.rows if v.err_class == ("MempoolFailClosed",)}
+    wrong = [d for d in report.disagreements if d.n not in closed]
+    assert not wrong, report.summary()
+    if closed:
+        raise NotImplementedError(f"MempoolFailClosed: {len(closed)} {kind} cases (m7.4.9b)")
     assert not report.disagreements, report.summary()

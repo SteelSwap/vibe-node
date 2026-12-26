@@ -20,9 +20,17 @@ The mempool isn't just a passive queue — it actively maintains its state. When
 
 This "scrubbing" happens every time the chain tip changes, including when the node switches to a fork: every waiting transaction is re-validated against the new tip, and the ones that are no longer valid are dropped. The mempool does not pick up transactions from blocks on an abandoned branch; those have to be resubmitted or relayed again.
 
+## Which Transaction Is It?
+
+A transaction in the mempool is known by its **id**: the hash of the bytes of its body exactly as they were sent, not of the whole transaction and not of a re-encoding. Two copies of the same transaction with different signatures, or written with a different CBOR layout around the body, have the same id. This is the id that tx-submission peers announce, that `MsgHasTx` asks about and that a block's transactions are removed by.
+
+A transaction whose bytes do not decode never reaches the mempool at all. Decoding happens in the network codec, so a broken transaction (a signature a byte too short, a wrong tag, an unknown era) is a protocol failure that ends the connection; it is not a mempool rejection, and the wallet gets no `MsgRejectTx`. Only a transaction that decodes is checked against the ledger rules and, if it fails them, rejected with a reason. A transaction sent with another era's index than the ledger's is decoded again as a transaction of the ledger's era before it is checked; only if that fails is it rejected as from the wrong era. (vibe-node's codecs for this are in `serialization/gentx.py`, m7.1.13a. Since M7.8.7d the mempool, peer tx-submission and the wallet protocols all use them, so a transaction a peer sends with a signature a byte short now closes that peer's connection, as it does on the Haskell node. Byron transactions are the exception: vibe-node checks only their outer envelope until the Byron ledger is ported, M7.4.27.)
+
+The mempool also records each transaction's **wire size**, the number of bytes a peer is told to expect when it asks for the transaction. Like the Haskell node, vibe-node counts the bytes of the transaction as it would send it on, not as it arrived, so the two can differ by a byte when the sender left out an optional field.
+
 ## How It Connects
 
-- Transactions enter the mempool from [**miniprotocols**](miniprotocols.md) — tx-submission (from peers) and local tx-submission (from wallets). In vibe-node today, only local tx-submission feeds the mempool. Transactions from peers are pulled and acknowledged as the Haskell node does, but they are dropped until the validating mempool and its tx-submission writer land.
+- Transactions enter the mempool from [**miniprotocols**](miniprotocols.md) — tx-submission (from peers) and local tx-submission (from wallets). Both feed vibe-node's mempool today, but until the ledger rules are wired into it (M7.8.9) the mempool rejects every transaction: peers' transactions are pulled, acknowledged and rejected, and a wallet's submission gets no reply.
 - Each incoming transaction is validated by the [**ledger rules**](ledger.md) before being accepted.
 - [**Block production**](block-production.md) selects transactions from the mempool when forging a new block.
 - The mempool is synchronized with [**consensus**](consensus.md) — it knows which chain tip is current and scrubs accordingly.

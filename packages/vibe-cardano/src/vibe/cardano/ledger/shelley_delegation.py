@@ -1,7 +1,7 @@
 """The legacy delegation state the live node still reads (M7.4.26 deletes it).
 
 What is left of the flat Shelley delegation module: ``DelegationState``,
-``promote_future_pools``, ``apply_pending_rewards`` and the two hash helpers, used by
+``promote_future_pools`` and the two hash helpers, used by
 ``ledger/delegation.py``, ``consensus/snap.py`` and ``node/kernel.py``. The strict
 certificate path that was here (``DelegationError``, ``process_certificate(s)``,
 ``compute_certificate_deposits``) was deleted in M7.4.10: nothing on the live path
@@ -70,13 +70,13 @@ class DelegationState:
     """
 
     pending_rewards: dict[bytes, int] = field(default_factory=dict)
-    """stake_credential_hash -> queued reward delta (lovelace).
+    """stake_credential_hash -> queued deposit refund (lovelace); written, never read.
 
-    Reward refunds and grants observed mid-epoch accumulate here and are
-    applied to ``rewards`` at the next boundary via
-    :func:`apply_pending_rewards`. This matches the Haskell ``rewardUpdate``
-    pipeline which folds pending updates into the live reward map at
-    epoch boundaries (RUPD/REWARD rules).
+    The legacy certificate path (``ledger/delegation.py``, Conway ``UnregCert``) still
+    queues refunds here, so the field stays until M7.4.26 deletes this module with the
+    legacy kernel. Nothing reads it: its fold (``apply_pending_rewards``) had no caller
+    and was deleted in M7.4.15b. The ported reward update is
+    ``eras/shelley/pulsing_reward.py`` (RUPD) and NEWEPOCH's ``updateRewards``.
     """
 
 
@@ -105,49 +105,6 @@ def promote_future_pools(state: DelegationState) -> None:
     for pool_id, params in state.future_pools.items():
         state.pools[pool_id] = params
     state.future_pools.clear()
-
-
-def apply_pending_rewards(
-    state: DelegationState,
-    rewards: dict[bytes, int] | None = None,
-) -> None:
-    """Fold queued reward deltas into the live ``rewards`` map.
-
-    Mutates ``state`` in place. Called at epoch boundaries to apply
-    any rewards (grants from RUPD or refunds from deregistration) that
-    were observed mid-epoch and queued in ``pending_rewards``.
-
-    The optional ``rewards`` argument allows callers to inject additional
-    rewards (e.g. computed by the RUPD rule) on top of the queued ones.
-    Both maps are folded; existing entries in ``state.rewards`` receive
-    the signed delta. Credentials whose final balance drops to zero are
-    NOT removed (Haskell behaviour — the credential remains registered
-    with a zero balance).
-
-    Spec ref: Shelley spec Section 11 (REWARD/RUPD rules).
-    Haskell ref: ``Cardano.Ledger.Shelley.Rules.Rupd``,
-        ``Cardano.Ledger.Shelley.LedgerState.applyRUpd``.
-
-    Args:
-        state: ``DelegationState`` to mutate.
-        rewards: Optional additional ``cred -> signed delta`` to apply on
-            top of ``state.pending_rewards``. Defaults to ``None``
-            (only the queued deltas are folded).
-    """
-    for cred, delta in state.pending_rewards.items():
-        if cred in state.rewards:
-            state.rewards[cred] = state.rewards[cred] + int(delta)
-        else:
-            # Lenient: if the credential is no longer registered, drop
-            # the queued delta silently (Haskell folds at RUPD time, when
-            # the credential is guaranteed to be registered).
-            continue
-    state.pending_rewards.clear()
-
-    if rewards:
-        for cred, delta in rewards.items():
-            if cred in state.rewards:
-                state.rewards[cred] = state.rewards[cred] + int(delta)
 
 
 # ---------------------------------------------------------------------------

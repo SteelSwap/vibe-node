@@ -42,10 +42,12 @@ cbor2 = { index = "cbor2-fork" }
 # vendor/pycardano is the same commit. Only vibe.cardano.core_types may import it;
 # tests/contracts/test_core_types_facade.py lists the legacy importers.
 pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "91a27fcc37cf7bd9555f719237e46831ee417f56" }
-# uplc fork: the vendor/uplc submodule, pinned at the fork's master (the
-# theeldermillenial/uplc#19 merge, on top of #18 and #21: plutus 1.71 core,
-# PlutusCore.Data codec, costing, CEK machine, the plutus-ledger-api entry points
-# and its V1/V2 script-context types, all on cbor2 6).
+# uplc fork: the vendor/uplc submodule, pinned at the fork's master at the
+# theeldermillenial/uplc#22 merge (the PlutusLedgerApi.V3 types, module 5.9b), after
+# the #20 merge (the CEK random-term differential and max-budget goldens, module 5.6)
+# and the #19 merge (on top of #18 and #21: plutus 1.71 core, PlutusCore.Data codec,
+# costing, CEK machine, the plutus-ledger-api entry points and its V1/V2
+# script-context types, all on cbor2 6).
 # vibe reaches its types only through vibe.cardano.core_types.
 uplc = { path = "vendor/uplc", editable = true }
 
