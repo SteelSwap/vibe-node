@@ -290,22 +290,29 @@ and the combinator's `block_matches_header` for a Byron pair. Evidence
   regular, 1 EBB) pass under the preprod genesis (magic 1, 21,600 epoch
   slots), and the Byron consensus goldens (disk, N2N, N2C blocks and
   headers) pass under `CC.dummyConfig` (magic 55550001, 100 epoch slots);
-- 13 crafted delegate keys and signatures over preprod block 1, judged by
+- 19 crafted delegate keys and signatures over preprod block 1, judged by
   db-analyser 11.2.4's full ledger validation
   (`capture_byron_dsign_db_analyser.py`,
   `tests/fixtures/haskell-db/preprod/byron-dsign-db-analyser.json`): our
-  `header_signature` is Haskell's on all 13, including the four where
-  cardano-crypto's `CC.verify` accepts what libsodium rejects (gap entry
-  "Byron block integrity");
-- 35 mutated blocks with the verdict that follows from Haskell's code for
-  each of `matches_header`, `header_signature`, `header_integrity` and
-  `integrity`, the ledger's `block/Header` and `block/Body` goldens
-  (`mkProof`), the exhaustive one-byte `detectCorruption` port, and the
-  Byron pairs of the blockfetch-client vectors (Haskell's `blockMatchesHeader`
-  and block point); 8 planted mutants are each caught;
-- supporting: the live rows wait for the oracle's Byron `block_integrity`
-  branch (VNODE-747, oracle lane); until then the oracle test skips naming
-  the card.
+  `header_signature` is Haskell's on all 19, including the eleven where
+  cardano-crypto's `CC.verify` accepts what libsodium rejects (`S + L`,
+  keys of order 1, 2, 4 and 8, non-canonical and mixed-order keys; gap
+  entry "Byron block integrity");
+- 53 rows (Haskell-written blocks, their mutations, and blocks of 2 to 17
+  distinct transactions whose header proof carries our Merkle root, or a
+  root with the children swapped) with the verdict that follows from
+  Haskell's code for each of `matches_header`, `header_signature`,
+  `header_integrity` and `integrity`; every row's `matches_header` is
+  measured with ouroboros-consensus's own `blockMatchesHeader` (the pinned
+  `blockfetch-client-traces` image, `capture_byron_matches_header.py`,
+  `tests/fixtures/haskell-db/byron-matches-header-blockfetch.json`). Also
+  the ledger's `block/Header` and `block/Body` goldens (`mkProof`), the
+  exhaustive one-byte `detectCorruption` port, and the Byron pairs of the
+  blockfetch-client vectors (Haskell's `blockMatchesHeader` and block
+  point); 11 planted mutants are each caught;
+- supporting: the live rows of the other three outputs wait for the
+  oracle's Byron `block_integrity` branch (VNODE-747, oracle lane); until
+  then the oracle test skips naming the card.
 
 Byron's `TipInfoIsEBB` rules are DEFER-LOW (gap entry in
 `docs/specs/gaps/consensus.md`).

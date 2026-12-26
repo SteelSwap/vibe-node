@@ -20,9 +20,16 @@ Evidence, in order of strength:
   eras/byron/crypto/testlib/Test/Cardano/Crypto/Example.hs:79-83.)
 * Mutations of those blocks, each with the verdict Haskell's code gives
   (derived in :mod:`vibe.cardano.consensus.byron.integrity`'s docstring):
-  :data:`ROWS`. The live ``block_integrity`` op does not take Byron yet
+  :func:`rows`. The live ``block_integrity`` op does not take Byron yet
   (e4: "a Byron block has no Shelley body hash"), so the oracle test skips
   naming VNODE-747.
+* Haskell's own ``blockMatchesHeader`` (ouroboros-consensus 5.5.0.0, the
+  hard fork combinator's over Byron's ``abobMatchesBody``) on every row's
+  header and block, from the pinned ``blockfetch-client-traces`` image
+  (``tests/fixtures/haskell-db/byron-matches-header-blockfetch.json``,
+  capture_byron_matches_header.py): it agrees with each row's derived
+  ``matches_header`` and with ours, including Merkle roots of 2 to 17
+  distinct transactions and a root with the children swapped.
 * ``prop_detectCorruption_RegularBlock``
   (ouroboros-consensus-cardano/test/byron-test/Test/Consensus/Byron/Serialisation.hs:84-90;
   ``detectCorruption``/``applyCorruption``,
@@ -247,8 +254,9 @@ def _with_txs(raw: bytes, blk: bs.ByronBlock, k: int) -> bytes:
     """``exampleBlock`` with its one transaction repeated ``k`` times and the header's
     ``TxProof`` rewritten to our :func:`recover_tx_proof` of the new payload.
 
-    The signature no longer covers the proof: only the oracle's
-    ``matches_header`` is evidence for these rows (the multi-leaf Merkle root).
+    The signature no longer covers the proof, so the signature checks fail;
+    ``matches_header`` (the multi-leaf Merkle root) is Haskell's own
+    ``blockMatchesHeader`` verdict, measured (:data:`MATCHES_FIXTURE`).
     """
     assert isinstance(blk.raw, ABlock)
     lay = layout(raw, blk)
@@ -261,6 +269,46 @@ def _with_txs(raw: bytes, blk: bs.ByronBlock, k: int) -> bytes:
     assert k < 24 and old.number == 1
     old_enc = b"\x83\x01\x58\x20" + old.root + b"\x58\x20" + old.witnesses_hash
     new_enc = bytes([0x83, k]) + b"\x58\x20" + want.root + b"\x58\x20" + want.witnesses_hash
+    return _splice(out, lay.proof + 1, old_enc, new_enc)
+
+
+def _swapped_root(items: list[bytes]) -> bytes:
+    """A wrong Merkle root: :func:`merkle_root_decoded` with each branch's children swapped."""
+    if len(items) == 1:
+        return mk_leaf_decoded(items[0])
+    i = power_of_two(len(items))
+    return mk_root(_swapped_root(items[i:]), _swapped_root(items[:i]))
+
+
+def _distinct_txs(
+    raw: bytes, blk: bs.ByronBlock, k: int, root: Callable[[list[bytes]], bytes]
+) -> bytes:
+    """``exampleBlock`` with ``k`` distinct transactions and the header's ``TxProof``
+    set to ``[k, root of the k transactions, witnesses hash]``.
+
+    Copy ``j`` is the example transaction with byte 5 of its input's transaction
+    id plus ``j``, so every Merkle leaf differs and a wrong split or child
+    order changes the root. With ``root = merkle_root_decoded`` the body
+    matches the header in Haskell (:data:`MATCHES_FIXTURE`); with
+    :func:`_swapped_root` it does not.
+    """
+    assert isinstance(blk.raw, ABlock)
+    lay = layout(raw, blk)
+    aux = blk.raw.body.tx_payload[0]
+    a = aux.annotation
+    at = a.index(b"\x58\x20") + 2 + 5  # inside the input's tag-24 ``(TxId, Word16)``
+    copies = [a[:at] + bytes([(a[at] + j) % 256]) + a[at + 1 :] for j in range(k)]
+    out = _splice(
+        raw, lay.header_end + 1, b"\x9f" + a + b"\xff", b"\x9f" + b"".join(copies) + b"\xff"
+    )
+    auxes = _decode(out, EXAMPLE.epoch_slots).raw.body.tx_payload  # type: ignore[union-attr]
+    assert len({x.tx_bytes for x in auxes}) == k
+    want_root = root([x.tx_bytes for x in auxes])
+    wits = hashlib.blake2b(validation.recover_hashed_bytes(auxes), digest_size=32).digest()
+    old = blk.raw.header.proof.utxo
+    assert k < 24 and old.number == 1
+    old_enc = b"\x83\x01\x58\x20" + old.root + b"\x58\x20" + old.witnesses_hash
+    new_enc = bytes([0x83, k]) + b"\x58\x20" + want_root + b"\x58\x20" + wits
     return _splice(out, lay.proof + 1, old_enc, new_enc)
 
 
@@ -285,7 +333,7 @@ SSC_ONE_CERT = bytes.fromhex("8203d90102818441000041004100")
 @dataclass(frozen=True, slots=True)
 class Row:
     """One block for the check: the disk bytes, the config, and Haskell's verdict
-    (``None`` where only the oracle answers).
+    (``None`` where only the oracle would answer; no row is such now).
     """
 
     name: str
@@ -453,9 +501,32 @@ def rows() -> list[Row]:
             BAD_PROOF,
         ),
     ]
+    # Multi-leaf Merkle roots (the header's TxProof rewritten, so the
+    # signature fails): Haskell's blockMatchesHeader is True for our root
+    # and False for a root with the children swapped (MATCHES_FIXTURE).
     out += [
-        Row(f"golden/regular/txs-x{k}", _with_txs(regular, dr, k), em, ees, None)
+        Row(f"golden/regular/txs-x{k}", _with_txs(regular, dr, k), em, ees, BAD_SIGNATURE)
         for k in (2, 3, 5, 8, 9)
+    ]
+    out += [
+        Row(
+            f"golden/regular/distinct-txs-x{k}",
+            _distinct_txs(regular, dr, k, merkle_root_decoded),
+            em,
+            ees,
+            BAD_SIGNATURE,
+        )
+        for k in (2, 3, 4, 5, 6, 7, 8, 9, 13, 17)
+    ]
+    out += [
+        Row(
+            f"golden/regular/distinct-txs-x{k}/children-swapped",
+            _distinct_txs(regular, dr, k, _swapped_root),
+            em,
+            ees,
+            BAD_PROOF,
+        )
+        for k in (2, 3, 5)
     ]
     return out
 
@@ -572,7 +643,7 @@ def _disagreements(row_list: list[Row]) -> list[tuple[str, Verdict, Verdict | No
 @needs_goldens
 def test_mutations_give_haskells_verdict() -> None:
     row_list = rows()
-    assert len(row_list) == 40
+    assert len(row_list) == 53
     assert not _disagreements(row_list)
 
 
@@ -664,6 +735,51 @@ def test_merkle_splits() -> None:
 
 
 # ---------------------------------------------------------------------------
+# blockMatchesHeader of every row (measured with ouroboros-consensus's own)
+# ---------------------------------------------------------------------------
+
+#: Haskell's ``blockMatchesHeader`` of every row, from the pinned
+#: ``blockfetch-client-traces`` image's ``golden`` mode
+#: (capture_byron_matches_header.py).
+MATCHES_FIXTURE = PREPROD.parent.parent / "byron-matches-header-blockfetch.json"
+
+
+def _matches_disagreements() -> list[str]:
+    """The rows whose bytes or ``block_matches_header`` differ from what Haskell judged."""
+    cases = json.loads(MATCHES_FIXTURE.read_text())["cases"]
+    by_name = {r.name: r for r in rows()}
+    wrong = []
+    for c in cases:
+        r = by_name.get(c["case"])
+        if r is None or hashlib.sha256(r.raw).hexdigest() != c["block_sha256"]:
+            wrong.append(c["case"])
+            continue
+        blk = _decode(r.raw, r.epoch_slots)
+        if bs.block_matches_header(bs.get_header(blk), blk) is not c["haskell"]:
+            wrong.append(c["case"])
+    return wrong
+
+
+@needs_goldens
+def test_block_matches_header_of_every_row_is_haskells() -> None:
+    """Each row's ``block_matches_header`` is the one ouroboros-consensus 5.5.0.0 gives
+    (``blockMatchesHeader`` of the hard fork combinator, Byron's ``abobMatchesBody``),
+    and so is each row's derived ``matches_header``: the multi-leaf Merkle roots
+    (2 to 17 distinct transactions) included, and a root with the children
+    swapped rejected.
+    """
+    from vibe.tools.oracle.blockfetch_client_traces import is_pinned
+
+    meta = json.loads(MATCHES_FIXTURE.read_text())
+    assert is_pinned(meta["image_id"])
+    row_list = rows()
+    assert [c["case"] for c in meta["cases"]] == [r.name for r in row_list]
+    derived = {r.name: r.expected.matches_header for r in row_list if r.expected is not None}
+    assert {c["case"]: c["haskell"] for c in meta["cases"]} == derived
+    assert _matches_disagreements() == []
+
+
+# ---------------------------------------------------------------------------
 # CC.verify on Ed25519 edge cases (measured with the 11.2.4 db-analyser)
 # ---------------------------------------------------------------------------
 
@@ -701,13 +817,16 @@ def _dsign_disagreements() -> list[str]:
 def test_signature_edge_cases_match_db_analyser() -> None:
     """Each crafted delegate key and signature gets the 11.2.4 node's verdict.
 
-    The cases (capture_byron_dsign_db_analyser.py) cover ``S + L``, ``S + 2L``,
-    small-order and non-canonical keys, non-canonical ``R`` and a cofactored-only
-    solution; four of them are accepted by Haskell and rejected by libsodium.
+    The cases (capture_byron_dsign_db_analyser.py) cover ``S + L`` (also under a
+    key whose decoding takes the ``sqrt(-1)`` root), ``S + 2L``, keys of order
+    1, 2, 4 and 8 (the order-4 one also non-canonical, so the hash is over the
+    key bytes as given), a mixed-order key, non-canonical ``R`` and a
+    cofactored-only solution; eleven of them are accepted by Haskell and
+    rejected by libsodium.
     """
     meta = json.loads(DSIGN_FIXTURE.read_text())
     assert meta["image"] == "vibe-node/haskell-oracle:11.2.4"
-    assert len(meta["cases"]) == 13
+    assert len(meta["cases"]) == 19
     accepted = {c["case"] for c in meta["cases"] if c["haskell"] in SIGNATURE_ACCEPTED}
     assert accepted == {
         "honest",
@@ -717,6 +836,12 @@ def test_signature_edge_cases_match_db_analyser() -> None:
         "a-identity-noncanonical",
         "a-identity-negative-zero",
         "a-order8",
+        "s-plus-l-sqrt-m1-key",
+        "a-order2",
+        "a-order4",
+        "a-order4-noncanonical",
+        "a-mixed-order",
+        "a-mixed-order-s-plus-l",
     }
     assert _dsign_disagreements() == []
 
@@ -733,7 +858,7 @@ def _evidence_fails() -> bool:
         test_merkle_splits()
     except AssertionError:
         return True
-    return bool(_disagreements(rows()) or _dsign_disagreements())
+    return bool(_disagreements(rows()) or _dsign_disagreements() or _matches_disagreements())
 
 
 def _mutant_header_magic_tag(cfg: bi.ByronBlockConfig, h: AHeader) -> bool:
@@ -771,6 +896,30 @@ def _mutant_cofactored(pk: bytes, msg: bytes, sig: bytes) -> bool:
     return sg._encode(lhs) == sg._encode(rhs)
 
 
+def _mutant_one_root(enc: bytes) -> Any:
+    """Decoding without the second square root (``x * sqrt(-1)``)."""
+    n = int.from_bytes(enc, "little")
+    sign, y = n >> 255, (n & ((1 << 255) - 1)) % sg._P
+    x2 = (y * y - 1) * pow(sg._D * y * y + 1, sg._P - 2, sg._P) % sg._P
+    x = pow(x2, (sg._P + 3) // 8, sg._P)
+    if (x * x - x2) % sg._P:
+        return None
+    if (x & 1) != sign:
+        x = -x % sg._P
+    return (x, y, 1, x * y % sg._P)
+
+
+def _mutant_canonical_key_hash(pk: bytes, msg: bytes, sig: bytes) -> bool:
+    """The hash over the key re-encoded (Haskell hashes the bytes as given)."""
+    a = sg._decode_lenient(pk)
+    if a is None or sig[63] & 0xE0:
+        return False
+    h = int.from_bytes(hashlib.sha512(sig[:32] + sg._encode(a) + msg).digest(), "little") % sg._L
+    s = int.from_bytes(sig[32:], "little") % sg._L
+    x, y, z, t = sg._mul(h, a)
+    return sg._encode(sg._add(sg._mul(s, sg._BASE), (-x % sg._P, y, z, -t % sg._P))) == sig[:32]
+
+
 MUTANTS: dict[str, tuple[Any, str, Callable[..., Any]]] = {
     "no-magic-check": (bi, "verify_header_integrity", bi.verify_header_signature),
     "header-magic-in-tag": (bi, "_verify_regular_signature", _mutant_header_magic_tag),
@@ -782,7 +931,14 @@ MUTANTS: dict[str, tuple[Any, str, Callable[..., Any]]] = {
         lambda vk, data, sig: ed25519_verify(VerKeyDSIGN(vk[:32]), data, SigDSIGN(sig)),
     ),
     "s-not-range-checked": (sg, "_verify_lenient", _mutant_s_unchecked),
+    "one-square-root": (sg, "_decode_lenient", _mutant_one_root),
+    "canonical-key-hash": (sg, "_verify_lenient", _mutant_canonical_key_hash),
     "cofactored": (sg, "_verify_lenient", _mutant_cofactored),
+    "merkle-node-tag": (
+        merkle,
+        "mk_root",
+        lambda a, b: hashlib.blake2b(b"\x00" + a + b, digest_size=32).digest(),
+    ),
     "witness-hash-unwrapped": (
         validation,
         "recover_hashed_bytes",

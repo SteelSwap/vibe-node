@@ -76,6 +76,40 @@ def _neg(p: sg._Point) -> sg._Point:
     return (-x % sg._P, y, z, -t % sg._P)
 
 
+def _h(r: bytes, pk: bytes, msg: bytes) -> int:
+    return int.from_bytes(hashlib.sha512(r + pk + msg).digest(), "little") % sg._L
+
+
+def _needs_sqrt_m1(pk: bytes) -> bool:
+    """Does decoding ``pk`` take the second square root (``x * sqrt(-1)``)?"""
+    y = (int.from_bytes(pk, "little") & ((1 << 255) - 1)) % sg._P
+    x2 = (y * y - 1) * pow(sg._D * y * y + 1, sg._P - 2, sg._P) % sg._P
+    x = pow(x2, (sg._P + 3) // 8, sg._P)
+    return (x * x - x2) % sg._P != 0
+
+
+def _sign(
+    pk: bytes, a: int, t_a: sg._Point, group: list[sg._Point], msg: bytes, extra_l: int = 0
+) -> bytes:
+    """A cofactorless signature by the key ``pk`` (the point ``a*B + t_a``, as given).
+
+    ``R = r*B + T`` with ``T`` in ``group`` (the torsion points ``t_a``
+    generates) and ``S = r + h*a``: the equation holds when ``T + h*t_a`` is the
+    identity, so ``r`` counts up until a ``T`` cancels. ``extra_l`` adds that
+    many ``L`` to ``S``.
+    """
+    ident = sg._encode(sg._IDENTITY)
+    for r in range(1, 1000):
+        for t in group:
+            enc_r = sg._encode(sg._add(sg._mul(r, sg._BASE), t))
+            h = _h(enc_r, pk, msg)
+            if sg._encode(sg._add(t, sg._mul(h, t_a))) == ident:
+                sig = enc_r + _s((r + h * a) % sg._L + extra_l * sg._L)
+                assert sg._verify_lenient(pk, msg, sig)
+                return sig
+    raise RuntimeError("no R")
+
+
 def cases(msg: bytes, a0: bytes, sig0: bytes) -> dict[str, tuple[bytes, bytes]]:
     """``name -> (32-byte delegate key, signature)``."""
     ident = _y(1)
@@ -96,6 +130,26 @@ def cases(msg: bytes, a0: bytes, sig0: bytes) -> dict[str, tuple[bytes, bytes]]:
     y = 2
     while sg._decode_lenient(_y(y)) is not None:
         y += 1
+    # The key classes beyond the first 13: a prime-order key whose decoding
+    # takes the sqrt(-1) root, with S + L; keys of order 2 and 4 (the order-4
+    # one also as y = p, so the hash is over the non-canonical bytes); a
+    # mixed-order key A = a*B + T8, with S and with S + L.
+    t8 = torsion[1]
+    order4 = sg._mul(2, t8)
+    order2 = sg._mul(4, t8)
+    g4 = [sg._mul(k, order4) for k in range(4)]
+    a_sq = 2
+    while not _needs_sqrt_m1(sg._encode(sg._mul(a_sq, sg._BASE))):
+        a_sq += 1
+    pk_sq = sg._encode(sg._mul(a_sq, sg._BASE))
+    pk4 = sg._encode(order4)
+    pk4_nc = ((int.from_bytes(pk4, "little") & (1 << 255)) | sg._P).to_bytes(32, "little")
+    a_mix = 7
+    mixed = sg._add(sg._mul(a_mix, sg._BASE), t8)
+    pk_mix = sg._encode(mixed)
+    sig4_nc = _sign(pk4_nc, 0, order4, g4, msg)
+    # the hash is over the bytes as given: over the canonical bytes it fails
+    assert not sg._verify_lenient(pk4, msg, sig4_nc)
     return {
         "honest": (a0, sig0),
         "s-plus-l": (a0, r0 + _s(s0 + sg._L)),
@@ -110,6 +164,12 @@ def cases(msg: bytes, a0: bytes, sig0: bytes) -> dict[str, tuple[bytes, bytes]]:
         "a-order8": small(True),
         "a-order8-cofactored-only": small(False),
         "a-off-curve": (_y(y), ident + _s(0)),
+        "s-plus-l-sqrt-m1-key": (pk_sq, _sign(pk_sq, a_sq, sg._IDENTITY, [sg._IDENTITY], msg, 1)),
+        "a-order2": (sg._encode(order2), _sign(sg._encode(order2), 0, order2, g4[::2], msg)),
+        "a-order4": (pk4, _sign(pk4, 0, order4, g4, msg)),
+        "a-order4-noncanonical": (pk4_nc, sig4_nc),
+        "a-mixed-order": (pk_mix, _sign(pk_mix, a_mix, t8, torsion, msg)),
+        "a-mixed-order-s-plus-l": (pk_mix, _sign(pk_mix, a_mix, t8, torsion, msg, 1)),
     }
 
 

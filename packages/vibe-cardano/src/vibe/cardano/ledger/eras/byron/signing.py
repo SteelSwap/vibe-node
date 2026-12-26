@@ -24,8 +24,10 @@ rejects, and rejects what a cofactored or lenient check would accept
 * ``S`` is taken mod ``L`` when its top three bits are clear: ``S + L``
   verifies, ``S + 2L`` (bit 253 set) does not;
 * the public key may be any decodable encoding: a small-order point (the
-  identity, a point of order 8), a non-canonical ``y`` (``y + p``), a
-  "negative zero" sign bit; a ``y`` with no ``x`` fails;
+  identity, points of order 2, 4 and 8), a mixed-order point, a
+  non-canonical ``y`` (``y + p``), a "negative zero" sign bit; ``x`` is
+  either square root (``sqrt(-1)`` times the first when that fails); a ``y``
+  with no ``x`` fails;
 * the check is cofactorless, ``encode(S·B - h·A) == R`` byte for byte, with
   ``h = SHA-512(R || A || M) mod L`` over the key bytes as given: a
   non-canonical or sign-flipped ``R`` fails, and so does a small-order

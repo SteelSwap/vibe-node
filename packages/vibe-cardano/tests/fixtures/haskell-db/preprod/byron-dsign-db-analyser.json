@@ -80,6 +80,42 @@
    "delegate_vk_key": "0200000000000000000000000000000000000000000000000000000000000000",
    "signature": "01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
    "haskell": "PBftInvalidSignature"
+  },
+  {
+   "case": "s-plus-l-sqrt-m1-key",
+   "delegate_vk_key": "d4b4f5784868c3020403246717ec169ff79e26608ea126a1ab69ee77d1b16712",
+   "signature": "586666666666666666666666666666666666666666666666666666666666666697bb503f4174e4496d95abee0f843b90432d2b5cc4a82e1da23099e727f60e1b",
+   "haskell": "PBftNotGenesisDelegate"
+  },
+  {
+   "case": "a-order2",
+   "delegate_vk_key": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "signature": "95999999999999999999999999999999999999999999999999999999999999990100000000000000000000000000000000000000000000000000000000000000",
+   "haskell": "PBftNotGenesisDelegate"
+  },
+  {
+   "case": "a-order4",
+   "delegate_vk_key": "0000000000000000000000000000000000000000000000000000000000000000",
+   "signature": "5252cc0a7f208133b620acbd4537eba2a4123bf0a8c2e4f980c3b31bb69765ea0100000000000000000000000000000000000000000000000000000000000000",
+   "haskell": "PBftNotGenesisDelegate"
+  },
+  {
+   "case": "a-order4-noncanonical",
+   "delegate_vk_key": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+   "signature": "58666666666666666666666666666666666666666666666666666666666666660100000000000000000000000000000000000000000000000000000000000000",
+   "haskell": "PBftNotGenesisDelegate"
+  },
+  {
+   "case": "a-mixed-order",
+   "delegate_vk_key": "16b981d0b88cdf3ab9fa87190822fe4905b475efda3aec7c34abfa92c19320f4",
+   "signature": "0922dd887fef4d75ef2f2230ca285ebbde9d66341c945794ce6ad10f5d6be891076ef3024f882b13fb5cd32b6c9ce4875f8869b27403712aaa2ffe551e00500a",
+   "haskell": "PBftNotGenesisDelegate"
+  },
+  {
+   "case": "a-mixed-order-s-plus-l",
+   "delegate_vk_key": "16b981d0b88cdf3ab9fa87190822fe4905b475efda3aec7c34abfa92c19320f4",
+   "signature": "0922dd887fef4d75ef2f2230ca285ebbde9d66341c945794ce6ad10f5d6be891f441e95f69eb3d6bd1f9cace4a96c39c5f8869b27403712aaa2ffe551e00501a",
+   "haskell": "PBftNotGenesisDelegate"
   }
  ]
 }
