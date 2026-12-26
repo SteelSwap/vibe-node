@@ -11,7 +11,7 @@ import pytest
 pytest_plugins = ["pytester"]
 
 PLUGIN = "vibe.tools.conformance.divergences"
-INI = "[pytest]\nmarkers =\n    oracle\n    conformance\n    golden\n"
+INI = "[pytest]\nmarkers =\n    oracle\n    conformance\n    golden\n    devnet\n    tcp\n"
 
 SAMPLE = """
 import pytest
@@ -126,11 +126,168 @@ def test_require_oracles_fails_skipped_oracle_tests(pytester, registry) -> None:
     result = _run(pytester, "--require-oracles")
     result.assert_outcomes(passed=1, failed=4, errors=1, skipped=1)
     result.stdout.fnmatch_lines(["*oracle test was skipped, so its oracle is missing*no oracle*"])
-    result.stdout.fnmatch_lines(["*conformance test was skipped*oracle is missing*no node*"])
+    result.stdout.fnmatch_lines(["*frozen evidence never skips: a conformance test*no node*"])
 
 
 def test_without_flag_oracle_skips_stay_skipped(pytester, registry) -> None:
-    _run(pytester).assert_outcomes(passed=1, failed=3, skipped=3)
+    """Only a live-oracle skip survives; the conformance skipif is frozen evidence."""
+    _run(pytester).assert_outcomes(passed=1, failed=3, errors=1, skipped=2)
+
+
+# --- m7.0.15: frozen evidence never skips; only the registry expects failures ----
+
+FROZEN = """
+import pytest
+
+@pytest.mark.golden
+def test_golden_skip():
+    pytest.skip("vectors not frozen")
+
+@pytest.mark.conformance
+@pytest.mark.oracle
+def test_live_skip():
+    pytest.skip("VIBE_X_URL is not set")
+
+@pytest.mark.golden
+@pytest.mark.devnet
+def test_devnet_skip():
+    pytest.skip("no devnet")
+
+@pytest.mark.golden
+@pytest.mark.xfail(strict=True, reason="inline")
+def test_inline_xfail():
+    assert False
+
+@pytest.mark.oracle
+def test_imperative_xfail():
+    pytest.xfail("later")
+
+@pytest.mark.golden
+@pytest.mark.xfail(strict=False, reason="inline, not strict")
+def test_inline_xpass():
+    pass
+
+@pytest.mark.xfail(strict=True, reason="not an oracle test")
+def test_plain_xfail():
+    assert False
+"""
+
+
+def test_frozen_evidence_skip_fails_without_any_flag(pytester, registry) -> None:
+    pytester.makepyfile(test_frozen=FROZEN)
+    result = _run(pytester, "test_frozen.py::test_golden_skip")
+    result.assert_outcomes(failed=1)
+    result.stdout.fnmatch_lines(["*frozen evidence never skips: a golden test*"])
+    assert "vectors not frozen)" in result.stdout.str()
+
+
+def test_live_marked_skips_stay_skipped(pytester, registry) -> None:
+    pytester.makepyfile(test_frozen=FROZEN)
+    result = _run(pytester, "test_frozen.py::test_live_skip", "test_frozen.py::test_devnet_skip")
+    result.assert_outcomes(skipped=2)
+
+
+def test_unregistered_inline_xfail_on_oracle_test_fails(pytester, registry) -> None:
+    pytester.makepyfile(test_frozen=FROZEN)
+    result = _run(
+        pytester,
+        "test_frozen.py::test_inline_xfail",
+        "test_frozen.py::test_imperative_xfail",
+        "test_frozen.py::test_inline_xpass",
+        "test_frozen.py::test_plain_xfail",
+    )
+    result.assert_outcomes(failed=3, xfailed=1)
+    result.stdout.fnmatch_lines(["*unregistered xfail on an oracle test*(inline)*"])
+    result.stdout.fnmatch_lines(["*unregistered xfail on an oracle test*(later)*"])
+
+
+def test_registered_xfail_on_oracle_test_is_xfail(pytester, registry) -> None:
+    pytester.makepyfile(test_frozen=FROZEN)
+    registry(
+        "plutus", _entry("test_frozen.py::test_imperative_xfail", raises='["AssertionError"]')
+    )
+    _run(pytester, "test_frozen.py::test_imperative_xfail").assert_outcomes(xfailed=1)
+
+
+PENDING = """
+import pytest
+from pathlib import Path
+from vibe.tools.conformance.divergences import require_frozen
+
+@pytest.mark.golden
+def test_helper():
+    require_frozen(Path("vectors.jsonl"), "VNODE-1: not frozen")
+
+@pytest.mark.golden
+@pytest.mark.pending_evidence(path="vectors.jsonl", reason="VNODE-1: not frozen")
+def test_marked():
+    pass
+
+@pytest.mark.golden
+@pytest.mark.pending_evidence(path="vectors.jsonl")
+def test_marked_no_reason():
+    pass
+"""
+
+
+def test_pending_evidence_skips_while_missing(pytester, registry) -> None:
+    pytester.makepyfile(test_pending=PENDING)
+    result = _run(pytester, "test_pending.py::test_helper", "test_pending.py::test_marked")
+    result.assert_outcomes(skipped=2)
+    result.stdout.fnmatch_lines(["*pending evidence, vectors.jsonl not frozen yet: VNODE-1*"])
+
+
+def test_pending_evidence_fails_under_require_oracles(pytester, registry) -> None:
+    pytester.makepyfile(test_pending=PENDING)
+    result = _run(pytester, "--require-oracles", "test_pending.py::test_helper")
+    result.assert_outcomes(failed=1)
+
+
+def test_pending_evidence_runs_once_frozen(pytester, registry) -> None:
+    """The helper returns the path; the marker fails, so the stale mark is deleted."""
+    pytester.makepyfile(test_pending=PENDING)
+    pytester.path.joinpath("vectors.jsonl").write_text("{}\n")
+    result = _run(pytester, "test_pending.py::test_helper", "test_pending.py::test_marked")
+    result.assert_outcomes(passed=1, errors=1)
+    result.stdout.fnmatch_lines(["*vectors.jsonl is committed, so this test must run*"])
+
+
+def test_pending_evidence_marker_needs_a_reason(pytester, registry) -> None:
+    pytester.makepyfile(test_pending=PENDING)
+    result = _run(pytester, "test_pending.py::test_marked_no_reason")
+    result.assert_outcomes(errors=1)
+    result.stdout.fnmatch_lines(["*pending_evidence needs a path and a reason*"])
+
+
+def test_tcp_marked_oracle_test_fails_the_run(pytester, registry) -> None:
+    """``addopts = -m 'not tcp'`` would hide it from CI: the collection fails instead."""
+    pytester.makepyfile(
+        test_tcp="""
+        import pytest
+
+        @pytest.mark.golden
+        @pytest.mark.tcp
+        def test_hidden():
+            pass
+
+        @pytest.mark.tcp
+        def test_socket():
+            pass
+        """
+    )
+    result = _run(pytester, "-m", "not tcp", "test_tcp.py")
+    result.assert_outcomes(failed=1)
+    result.stdout.fnmatch_lines(["*1 oracle test(s) are marked tcp*", "*test_tcp.py::test_hidden"])
+
+
+def test_checked_in_ini_makes_xfails_strict() -> None:
+    """``xfail_strict = true``: a plain ``xfail`` mark that passes fails the run."""
+    import tomllib
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    ini = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["pytest"]["ini_options"]
+    assert ini["xfail_strict"] is True
 
 
 def test_require_oracles_keeps_registered_xfail(pytester, registry) -> None:

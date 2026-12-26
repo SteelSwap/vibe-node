@@ -274,6 +274,7 @@ def _live_evaluate(oracle: SubprocessLedgerOracle, req: dict) -> dict:
     )
 
 
+@pytest.mark.oracle
 def test_live_decode_plutus_runnable(oracle: SubprocessLedgerOracle) -> None:
     bad = []
     for name, entry in sorted(DESERIALISE.items()):
@@ -286,6 +287,7 @@ def test_live_decode_plutus_runnable(oracle: SubprocessLedgerOracle) -> None:
     assert not bad, bad
 
 
+@pytest.mark.oracle
 def test_live_cost_model_evaluation_context(oracle: SubprocessLedgerOracle) -> None:
     for name, entry in sorted(CONTEXTS.items()):
         req = entry["request"]
@@ -298,6 +300,7 @@ def test_live_cost_model_evaluation_context(oracle: SubprocessLedgerOracle) -> N
         assert answer["ok"], name
 
 
+@pytest.mark.oracle
 def test_live_evaluation(oracle: SubprocessLedgerOracle) -> None:
     bad = []
     for name, entry in sorted(EVALUATE.items()):
@@ -309,6 +312,7 @@ def test_live_evaluation(oracle: SubprocessLedgerOracle) -> None:
     assert not bad, bad
 
 
+@pytest.mark.oracle
 @pytest.mark.parametrize(
     "ll, pv, script, ok",
     [

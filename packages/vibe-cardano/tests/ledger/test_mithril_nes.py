@@ -693,6 +693,7 @@ def test_tables_round_trip_any_utxo(entries: dict[tuple[bytes, int], int]) -> No
 PREVIEW = os.environ.get("VIBE_PREVIEW_SNAPSHOT")
 
 
+@pytest.mark.oracle  # a preview snapshot outside the repository (m7.0.15)
 @pytest.mark.skipif(
     PREVIEW is None, reason="VIBE_PREVIEW_SNAPSHOT names no 11.2.4 preview snapshot"
 )

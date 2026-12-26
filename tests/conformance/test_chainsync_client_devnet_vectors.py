@@ -47,6 +47,7 @@ from vibe.cardano.network.pipeline_decision import (
     CHAIN_SYNC_PIPELINING_HIGH_MARK,
     CHAIN_SYNC_PIPELINING_LOW_MARK,
 )
+from vibe.tools.conformance.divergences import require_frozen
 
 pytestmark = [pytest.mark.conformance]
 
@@ -56,9 +57,8 @@ CLIENTS = ("haskell", "vibe")
 
 def _load(client: str) -> tuple[dict, list[dict]]:
     path = VECTORS / f"chainsync_client_{client}.jsonl"
-    if not path.exists():
-        pytest.skip(f"{path.name} not captured yet (devnet run, see the module docstring)")
-    rows = [json.loads(x) for x in path.read_text().splitlines() if x]
+    reason = "a devnet run captures it (the module docstring)"
+    rows = [json.loads(x) for x in require_frozen(path, reason).read_text().splitlines() if x]
     meta = rows[0]
     assert meta["kind"] == "meta" and meta["client"] == client
     msgs = [r for r in rows[1:] if r["kind"] == "chain-sync"]

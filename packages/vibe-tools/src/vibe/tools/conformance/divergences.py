@@ -43,6 +43,32 @@ No silent skips
     module skipped at collection time (its markers cannot be known, so it might
     be hiding oracle tests).
 
+Frozen evidence never skips (m7.0.15)
+    In every run, CI's included, a test marked ``golden`` or ``conformance``
+    and neither ``oracle`` nor ``devnet`` that is skipped is reported as a
+    failure. Such a test reads Haskell output frozen in the repository (a
+    vendored golden, a frozen oracle vector), so it can always run; a skip
+    would turn missing evidence into a green CI. A check that needs a live
+    oracle (an image, a sidecar, a devnet, a database outside the repository)
+    carries the ``oracle`` or ``devnet`` marker; that skip is allowed, and
+    ``--require-oracles`` fails it where the oracle should exist.
+
+    The one other allowed skip is evidence not frozen yet:
+    :func:`require_frozen` (``path = require_frozen(path, reason)``) or the
+    ``pending_evidence(path, reason)`` marker. Both skip only while ``path``
+    does not exist; once it is committed the test runs (the marker then fails
+    the test, so the mark is deleted). ``--require-oracles`` fails these skips
+    too. An oracle-marked test that also carries ``tcp`` is a collection
+    failure: ``addopts`` deselects ``tcp``, so CI would never run it.
+
+Only the registry may expect a failure (m7.0.15)
+    A test with an oracle marker that reports XFAIL (an inline
+    ``pytest.mark.xfail`` or ``pytest.xfail()``) without a registry entry is
+    reported as a failure: a known disagreement with the Haskell node needs a
+    finding ID and an owner, and it is listed on the docs page. Together with
+    ``xfail_strict = true`` (``pyproject.toml``) every disagreement CI tolerates
+    is a registered strict xfail.
+
 Nothing to compare (m7.0.4b)
     ``@pytest.mark.no_haskell_check(reason="...")`` marks a test that has no
     Haskell check to port, such as a vendored golden file no Haskell test
@@ -70,7 +96,13 @@ DEFAULT_REGISTRY = "tests/conformance/divergences"
 ENV_VAR = "VIBE_DIVERGENCE_REGISTRY"
 INI_NAME = "divergence_registry"
 ORACLE_MARKERS = frozenset({"conformance", "golden", "oracle", "devnet"})
+FROZEN_MARKERS = frozenset({"conformance", "golden"})
+"""Evidence frozen in the repository: never skipped (m7.0.15)."""
+LIVE_MARKERS = frozenset({"oracle", "devnet"})
+"""Checks that need a live oracle: may skip where it is absent (m7.0.15)."""
 NO_CHECK_MARKER = "no_haskell_check"
+PENDING_MARKER = "pending_evidence"
+"""Marks a test whose frozen evidence is not committed yet; skipped until it is (m7.0.15)."""
 """Marks a test with no Haskell check to port; skipped with its reason (m7.0.4b)."""
 
 _REQUIRED = ("test_id", "finding", "owner_branch", "note")
@@ -122,6 +154,25 @@ _NO_CHECK_ERROR = pytest.StashKey[str]()
 
 class RegistryError(ValueError):
     """A divergence registry file is malformed or conflicts with another."""
+
+
+class PendingEvidence(pytest.skip.Exception):
+    """The skip of a test whose frozen Haskell evidence is not committed yet (m7.0.15)."""
+
+
+def require_frozen(path: Path, reason: str) -> Path:
+    """Return ``path``, or skip the test as pending evidence while it does not exist.
+
+    The only skip a ``golden``/``conformance`` test may take for its own data:
+    it cannot fire once the file is committed, so frozen evidence never skips.
+
+    Args:
+        path: The frozen evidence file the test reads.
+        reason: Why it is not frozen yet, with its card (e.g. ``VNODE-637: ...``).
+    """
+    if not path.exists():
+        raise PendingEvidence(f"pending evidence, {path.name} not frozen yet: {reason}")
+    return path
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,6 +329,11 @@ def pytest_configure(config: pytest.Config) -> None:
         f"{NO_CHECK_MARKER}(reason): no Haskell check to port (e.g. a golden file no Haskell "
         "test reads); skipped with the reason, never a pass, never registrable",
     )
+    config.addinivalue_line(
+        "markers",
+        f"{PENDING_MARKER}(path, reason): frozen evidence at path (repo-relative) is not "
+        "committed yet; skipped while it is missing, a failure once it exists",
+    )
     path, explicit = registry_dir(config)
     if explicit and not path.is_dir():
         raise pytest.UsageError(f"divergence registry directory not found: {path}")
@@ -299,11 +355,17 @@ class UnknownRegistryIds(pytest.Item):
     """
 
     def __init__(
-        self, *, unknown: list[str], no_check: list[str] | None = None, **kwargs: object
+        self,
+        *,
+        unknown: list[str],
+        no_check: list[str] | None = None,
+        hidden: list[str] | None = None,
+        **kwargs: object,
     ) -> None:
         super().__init__(**kwargs)
         self.unknown = unknown
         self.no_check = no_check or []
+        self.hidden = hidden or []
 
     def runtest(self) -> None:
         """Fail, listing the unknown ids and the registered no-check tests."""
@@ -319,6 +381,12 @@ class UnknownRegistryIds(pytest.Item):
                 f"{len(self.no_check)} registered test id(s) are {NO_CHECK_MARKER} tests "
                 "(nothing to compare: skipped, never a pass or a divergence); delete them:\n  "
                 + "\n  ".join(self.no_check)
+            )
+        if self.hidden:
+            parts.append(
+                f"{len(self.hidden)} oracle test(s) are marked tcp, which addopts deselects, so "
+                "CI never runs them; drop the tcp mark or the oracle marker:\n  "
+                + "\n  ".join(self.hidden)
             )
         raise RegistryError("\n".join(parts))
 
@@ -355,6 +423,12 @@ def pytest_collection_modifyitems(
     registry = config.stash.get(_REGISTRY_KEY, {})
     unknown: list[str] = []
     no_check: list[str] = []
+    hidden = sorted(
+        item.nodeid
+        for item in items
+        if item.get_closest_marker("tcp") is not None
+        and ORACLE_MARKERS.intersection(m.name for m in item.iter_markers())
+    )
     for item in items:
         if (mark := item.get_closest_marker(NO_CHECK_MARKER)) is not None:
             reason = mark.kwargs.get("reason", mark.args[0] if mark.args else "")
@@ -386,19 +460,34 @@ def pytest_collection_modifyitems(
             and (config.rootpath / test_id.split("::", 1)[0]).resolve() in files
         )
     yield
-    if unknown or no_check:
+    if unknown or no_check or hidden:
         items.append(
             UnknownRegistryIds.from_parent(
-                session, name="divergence-registry", unknown=unknown, no_check=no_check
+                session,
+                name="divergence-registry",
+                unknown=unknown,
+                no_check=no_check,
+                hidden=hidden,
             )
         )
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> None:
-    """Fail a ``no_haskell_check`` test whose marker has no reason."""
+    """Fail a ``no_haskell_check`` test whose marker has no reason; apply ``pending_evidence``."""
     if (msg := item.stash.get(_NO_CHECK_ERROR, None)) is not None:
         pytest.fail(msg, pytrace=False)
+    if (mark := item.get_closest_marker(PENDING_MARKER)) is not None:
+        path = mark.kwargs.get("path", mark.args[0] if mark.args else None)
+        reason = mark.kwargs.get("reason", mark.args[1] if len(mark.args) > 1 else None)
+        if not (isinstance(path, str) and path and isinstance(reason, str) and reason.strip()):
+            pytest.fail(f"{PENDING_MARKER} needs a path and a reason", pytrace=False)
+        if (item.config.rootpath / path).exists():
+            pytest.fail(
+                f"{PENDING_MARKER}: {path} is committed, so this test must run; delete the mark",
+                pytrace=False,
+            )
+        require_frozen(item.config.rootpath / path, reason)
 
 
 def _skip_reason(longrepr: object) -> str:
@@ -410,27 +499,57 @@ def _skip_reason(longrepr: object) -> str:
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
 def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]):
-    """Under ``--require-oracles``, turn a skipped oracle test into a failure.
+    """Fail skipped frozen evidence, unregistered xfails and, under
+    ``--require-oracles``, skipped oracle tests.
 
     ``tryfirst`` makes this the outermost wrapper, so it sees the report after
     pytest's skipping plugin has applied ``skipif``/``xfail`` handling.
     """
     outcome = yield
     report = outcome.get_result()
-    if (
-        report.skipped
-        and report.when in ("setup", "call")
-        and not hasattr(report, "wasxfail")
-        and item.get_closest_marker(NO_CHECK_MARKER) is None
-        and item.config.getoption("require_oracles")
-    ):
-        markers = sorted(ORACLE_MARKERS.intersection(m.name for m in item.iter_markers()))
+    if report.when not in ("setup", "call"):
+        return
+    names = {m.name for m in item.iter_markers()}
+    if hasattr(report, "wasxfail"):
+        _unregistered_xfail(item, report, names)
+        return
+    if not report.skipped or NO_CHECK_MARKER in names:
+        return
+    pending = call.excinfo is not None and call.excinfo.errisinstance(PendingEvidence)
+    frozen = sorted(FROZEN_MARKERS.intersection(names))
+    if frozen and not pending and not LIVE_MARKERS.intersection(names):
+        report.outcome = "failed"
+        report.longrepr = (
+            f"frozen evidence never skips: a {'/'.join(frozen)} test reads Haskell output "
+            "frozen in the repository, so it runs everywhere, CI included. Mark a check that "
+            "needs a live oracle 'oracle' or 'devnet', skip evidence not frozen yet with "
+            "require_frozen or pending_evidence, register a known disagreement "
+            f"(docs/reference/testing.md) ({_skip_reason(report.longrepr)})"
+        )
+    elif item.config.getoption("require_oracles"):
+        markers = sorted(ORACLE_MARKERS.intersection(names))
         if markers:
             report.outcome = "failed"
             report.longrepr = (
                 f"--require-oracles: {'/'.join(markers)} test was skipped, so its "
                 f"oracle is missing ({_skip_reason(report.longrepr)})"
             )
+
+
+def _unregistered_xfail(item: pytest.Item, report: pytest.TestReport, names: set[str]) -> None:
+    """Fail an oracle test that expects a failure without a registry entry (m7.0.15)."""
+    if not ORACLE_MARKERS.intersection(names):
+        return
+    if item.nodeid in item.config.stash.get(_REGISTRY_KEY, {}):
+        return
+    reason = report.wasxfail
+    report.outcome = "failed"
+    del report.wasxfail
+    report.longrepr = (
+        f"unregistered xfail on an oracle test: a known disagreement with the Haskell node "
+        f"is an entry in {DEFAULT_REGISTRY}/<system>.toml (finding, owner_branch, raises), "
+        f"not an inline xfail ({reason})"
+    )
 
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
