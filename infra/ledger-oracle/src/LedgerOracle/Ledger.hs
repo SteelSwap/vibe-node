@@ -10,7 +10,8 @@
 
 -- | The ledger-state endpoints: @load_snapshot@, @tick@, @apply_tx@,
 -- @digests@ (module m7.0.10), @summary@ (module m7.3.12),
--- @ledger_view_forecast@ and @protocol_ledger_view@ (module m7.3.11a).
+-- @ledger_view_forecast@ and @protocol_ledger_view@ (module m7.3.11a), and
+-- @apply_block@ (module m7.0.11a).
 --
 -- The oracle keeps ledger states in memory under small integer ids. Each
 -- step reuses the 11.2.4 code path the node itself runs; nothing here
@@ -55,6 +56,16 @@
 -- * @protocol_ledger_view@: 'protocolLedgerView' of a ticked state (the
 --   @tick@ op's): @.../HardFork/Combinator/Ledger.hs:450-473@, per era
 --   @Shelley/Ledger/SupportsProtocol.hs:46-47,86-98@.
+-- * @apply_block@: the LedgerDB forker's 'applyBlock' for one block passed
+--   by value (@.../Storage/LedgerDB/Forker.hs:424-457@): the block's keys
+--   read from the state's tables ('getBlockKeySets',
+--   @Ledger/Abstract.hs:149@; the in-memory backend's read is
+--   'Map.restrictKeys'), then 'tickThenApply' ('ApplyVal', validate) or
+--   'tickThenReapply' ('ReapplyVal', reapply) of the 'ExtLedgerState'
+--   (@Ledger/Abstract.hs:202-262@; the extended ledger's 'applyHelper',
+--   @Ledger/Extended.hs:266-333@: the ledger rules first, then
+--   'validateHeader'). The tick's and the block's diffs are applied to the
+--   whole table, as the V2 LedgerDB does when it pushes the new state.
 module LedgerOracle.Ledger (
   LedgerEnv,
   newLedgerEnv,
@@ -90,6 +101,7 @@ import qualified Cardano.Protocol.TPraos.API as TP
 import Cardano.Slotting.Slot (EpochNo (..), WithOrigin (..), withOriginToMaybe)
 import qualified Cardano.Tools.DBAnalyser.Block.Cardano as DBA
 import Cardano.Tools.DBAnalyser.HasAnalysis (mkProtocolInfo)
+import qualified Codec.CBOR.Read as CBORR
 import qualified Codec.CBOR.Write as CBOR
 import Codec.Serialise (Serialise, serialise)
 import Control.Exception (SomeException, displayException, evaluate, try)
@@ -105,11 +117,14 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Base16 as B16
 import qualified Data.ByteString.Lazy as BSL
 import qualified Data.ByteString.Short as SBS
+import Data.Char (isAlphaNum, isSpace, isUpper)
 import Data.IORef
 import qualified Data.Map.Strict as Map
 import Data.Proxy (Proxy (..))
+import Data.SOP.BasicFunctors (K (..))
+import Data.SOP.Constraint (All, Compose)
 import Data.SOP.Functors (Flip (..))
-import Data.SOP.Strict (NS (..))
+import Data.SOP.Strict (NS (..), hcmap, hcollapse)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
@@ -118,9 +133,13 @@ import Data.Word (Word64)
 import Lens.Micro ((^.))
 import LedgerOracle.Decode (genTxIdRaw)
 import Ouroboros.Consensus.Block (
+  BlockNo (..),
   ChainHash (..),
   Point,
   SlotNo (..),
+  blockHash,
+  blockNo,
+  blockSlot,
   castPoint,
   pointHash,
   pointSlot,
@@ -140,7 +159,17 @@ import Ouroboros.Consensus.Cardano.Node (pattern CardanoNodeToClientVersion19)
 import Ouroboros.Consensus.Config (TopLevelConfig, configCodec, configLedger)
 import Ouroboros.Consensus.Forecast (Forecast (..), OutsideForecastRange (..))
 import Ouroboros.Consensus.HardFork.Abstract (hardForkSummary)
-import Ouroboros.Consensus.HardFork.Combinator (OneEraHash (..))
+import Ouroboros.Consensus.HardFork.Combinator (
+  HardForkEnvelopeErr (..),
+  HardForkLedgerError (..),
+  HardForkValidationErr (..),
+  OneEraHash (..),
+ )
+import Ouroboros.Consensus.HardFork.Combinator.AcrossEras (
+  OneEraEnvelopeErr (..),
+  OneEraLedgerError (..),
+  OneEraValidationErr (..),
+ )
 import qualified Ouroboros.Consensus.HardFork.History as History
 import Ouroboros.Consensus.HardFork.Combinator.Basics (LedgerState (HardForkLedgerState))
 import Ouroboros.Consensus.HardFork.Combinator.Ledger (
@@ -149,13 +178,25 @@ import Ouroboros.Consensus.HardFork.Combinator.Ledger (
  )
 import Ouroboros.Consensus.HardFork.Combinator.Protocol.LedgerView (HardForkLedgerView_ (..))
 import qualified Ouroboros.Consensus.HardFork.Combinator.State as State
-import Ouroboros.Consensus.HeaderValidation (HeaderState (..))
+import Ouroboros.Consensus.HeaderValidation (
+  HeaderEnvelopeError (..),
+  HeaderError (..),
+  HeaderState (..),
+ )
 import Ouroboros.Consensus.Ledger.Abstract (
   ComputeLedgerEvents (OmitLedgerEvents),
+  GetBlockKeySets (..),
   applyChainTick,
   getTip,
+  tickThenApply,
+  tickThenReapply,
  )
-import Ouroboros.Consensus.Ledger.Extended (ExtLedgerState (..), encodeDiskExtLedgerState)
+import Ouroboros.Consensus.Ledger.Extended (
+  ExtLedgerCfg (..),
+  ExtLedgerState (..),
+  ExtValidationError (..),
+  encodeDiskExtLedgerState,
+ )
 import Ouroboros.Consensus.Ledger.SupportsProtocol (LedgerSupportsProtocol (..))
 import Ouroboros.Consensus.Ledger.SupportsMempool (
   ApplyTxErr,
@@ -178,7 +219,7 @@ import Ouroboros.Consensus.Ledger.Tables (
   withLedgerTables,
  )
 import Ouroboros.Consensus.Ledger.Tables.Diff (Diff (..))
-import Ouroboros.Consensus.Ledger.Tables.Utils (forgetLedgerTables, ltprj, restrictValuesMK)
+import Ouroboros.Consensus.Ledger.Tables.Utils (applyDiffs', forgetLedgerTables, ltprj, restrictValuesMK)
 import Ouroboros.Consensus.Node.ProtocolInfo (ProtocolInfo (..))
 import Ouroboros.Consensus.Node.Serialisation (encodeNodeToClient)
 import Ouroboros.Consensus.Protocol.Abstract (ChainDepState)
@@ -193,9 +234,16 @@ import Ouroboros.Consensus.Shelley.Ledger (
 import Ouroboros.Consensus.Shelley.Eras (ShelleyBasedEra)
 import Ouroboros.Consensus.Storage.LedgerDB.Snapshots (encodeL, snapshotFromPath)
 import Ouroboros.Consensus.Storage.LedgerDB.V2.Backend (Backend (..))
+import Ouroboros.Consensus.Storage.Serialisation (decodeDisk)
 import qualified Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory as InMemory
 import qualified Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq as LS
-import Ouroboros.Consensus.TypeFamilyWrappers (WrapChainDepState (..), WrapLedgerView (..))
+import Ouroboros.Consensus.TypeFamilyWrappers (
+  WrapChainDepState (..),
+  WrapEnvelopeErr,
+  WrapLedgerErr,
+  WrapLedgerView (..),
+  WrapValidationErr,
+ )
 import System.FS.API (SomeHasFS (..))
 import System.FS.API.Types (MountPoint (..))
 import System.FS.IO (ioHasFS)
@@ -241,6 +289,7 @@ ledgerOps =
   , "summary"
   , "ledger_view_forecast"
   , "protocol_ledger_view"
+  , "apply_block"
   , "drop_state"
   ]
 
@@ -258,6 +307,7 @@ ledgerOp env op val = do
     "ledger_view_forecast" -> withParsed parseForecast (forecastOp env)
     "protocol_ledger_view" ->
       withParsed (A.withObject "protocol_ledger_view" (.: "state")) (protocolLedgerViewOp env)
+    "apply_block" -> withParsed parseApplyBlock (applyBlockOp env)
     "drop_state" -> withParsed (A.withObject "drop_state" (.: "state")) $ \sid -> do
       modifyIORef' (envStates env) (Map.delete sid)
       pure (Right (A.object ["ok" .= True]))
@@ -474,6 +524,186 @@ eraErrText = \case
   ApplyTxErrConway e -> Just (show e)
   ApplyTxErrDijkstra e -> Just (show e)
   _ -> Nothing
+
+{-------------------------------------------------------------------------------
+  apply_block
+-------------------------------------------------------------------------------}
+
+data BlockReq = BlockReq
+  { brState :: Int
+  , brBlock :: BSL.ByteString
+  , brMode :: Text
+  , brDigests :: Bool
+  }
+
+-- | @{"state": id, "block": hex (disk-encoded CardanoBlock), "mode":
+-- "validate" | "reapply" (default validate), "digests": bool?}@.
+parseApplyBlock :: A.Value -> A.Parser BlockReq
+parseApplyBlock = A.withObject "apply_block" $ \o -> do
+  sid <- o .: "state"
+  blockHex <- o .: "block"
+  raw <- either (fail . ("block is not hex: " <>)) pure (B16.decode (TE.encodeUtf8 (T.strip blockHex)))
+  mode <- fromMaybe "validate" <$> o .:? "mode"
+  dig <- fromMaybe False <$> o .:? "digests"
+  pure (BlockReq sid (BSL.fromStrict raw) mode dig)
+
+-- | Apply one block to an unticked state, as the LedgerDB forker does for a
+-- block passed by value (@Storage/LedgerDB/Forker.hs:424-457@ 'applyBlock'):
+--
+-- * the block's keys are read from the state's tables ('withValues',
+--   @Forker.hs:451-457@: 'forkerReadTables' of 'getBlockKeySets'; the
+--   in-memory backend's read is 'Map.restrictKeys', @V2/InMemory.hs:118-119@);
+-- * @validate@ is 'ApplyVal': 'tickThenApply' (@Ledger/Abstract.hs:244-252@,
+--   through 'tickThenApplyLedgerResult', @:202-221@), whose
+--   'ExtValidationError' is the verdict; @reapply@ is 'ReapplyVal':
+--   'tickThenReapply' (@:254-262@), defined only for a block that was
+--   applied to the very same state before (Haskell then runs no check, and
+--   an invalid block makes it throw, which this op reports as an error
+--   object, not a verdict);
+-- * the tick's and the block's diffs ('prependDiffs' in
+--   'tickThenApplyLedgerResult') are applied to the whole table
+--   ('applyDiffs''), the values the V2 LedgerDB's next state holds.
+--
+-- The new state is stored unticked, so @digests@, @summary@, @tick@ and the
+-- next @apply_block@ take it like a loaded snapshot. A block that does not
+-- decode ('decodeDisk' of the node's own 'configCodec', the ChainDB's
+-- decoder) is a verdict with @stage@ @decode@.
+applyBlockOp :: LedgerEnv -> BlockReq -> IO (Either Text A.Value)
+applyBlockOp env req =
+  lookupState env (brState req) >>= \case
+    Left e -> pure (Left e)
+    Right TickedSt{} -> pure (Left "apply_block needs an unticked state (load_snapshot or apply_block)")
+    Right (Unticked top ext values) -> case decodeDiskBlock top (brBlock req) of
+      Left err ->
+        pure . Right $
+          A.object ["ok" .= True, "accepted" .= False, "stage" .= ("decode" :: Text), "err_text" .= err]
+      Right blk -> do
+        let cfg = ExtLedgerCfg top
+            l = withLedgerTables ext (ltliftA2 restrictValuesMK values (getBlockKeySets blk))
+            blockFields =
+              [ "block_slot" .= unSlotNo (blockSlot blk)
+              , "block_no" .= unBlockNo (blockNo blk)
+              , "block_hash" .= case blockHash blk of OneEraHash h -> hex (SBS.fromShort h)
+              ]
+            accepted st' = do
+              let values' = applyDiffs' (withLedgerTables ext values) st'
+                  ext' = forgetLedgerTables st'
+              -- Force the new state here, inside the op's 'try': a reapply of
+              -- a block that is not valid on this state throws from a thunk.
+              _ <- evaluate values'
+              _ <- evaluate (BSL.length (CBOR.toLazyByteString (encodeL (encodeDiskExtLedgerState (configCodec top)) ext')))
+              sid' <- store env (Unticked top ext' values')
+              dig <-
+                if brDigests req
+                  then either (const A.Null) (dropNes False) <$> digestsOp env sid'
+                  else pure A.Null
+              pure . Right . A.object $
+                [ "ok" .= True
+                , "accepted" .= True
+                , "state" .= sid'
+                , "mode" .= brMode req
+                , "era" .= eraName (ledgerEraIndex (ledgerState ext'))
+                , "digests" .= dig
+                ]
+                  <> blockFields
+                  <> pointJson (castPoint (getTip ext'))
+        case brMode req of
+          "validate" -> case runExcept (tickThenApply OmitLedgerEvents cfg blk l) of
+            Left err -> do
+              let (path, eraText) = extErrPath err
+              pure . Right . A.object $
+                [ "ok" .= True
+                , "accepted" .= False
+                , "stage" .= ("tickThenApply" :: Text)
+                , "err_text" .= show err
+                , "err_path" .= path
+                , "era_err_text" .= eraText
+                ]
+                  <> blockFields
+            Right st' -> accepted st'
+          "reapply" -> accepted (tickThenReapply OmitLedgerEvents cfg blk l)
+          other -> pure (Left ("apply_block mode must be validate or reapply, not " <> other))
+
+-- | 'decodeDisk' of the node's codec config: the HFC disk encoding of a
+-- 'CardanoBlock' (@HardFork/Combinator/Serialisation/SerialiseDisk.hs:52-58@),
+-- the bytes an ImmutableDB chunk holds; trailing bytes are refused.
+decodeDiskBlock :: TopLevelConfig Blk -> BSL.ByteString -> Either Text Blk
+decodeDiskBlock top bytes = case CBORR.deserialiseFromBytes (decodeDisk (configCodec top)) bytes of
+  Left err -> Left ("block does not decode: " <> T.pack (show err))
+  Right (rest, f)
+    | not (BSL.null rest) -> Left ("leftover bytes after the block: " <> T.pack (show (BSL.length rest)))
+    | otherwise -> case f bytes :: Either DecoderError Blk of
+        Left err -> Left ("block does not decode: " <> T.pack (show err))
+        Right blk -> Right blk
+
+-- | The constructor path of an 'ExtValidationError' (@Ledger/Extended.hs:94-98@)
+-- and the 'Show' text of its era-level error. 'ExtValidationError' has
+-- 'Show' but no CBOR codec in 11.2.4, so the path is what a differential
+-- compares: the consensus layers by name ('HardForkLedgerError',
+-- @HardFork/Combinator/Ledger.hs:125-130@; 'HeaderError' and
+-- 'HeaderEnvelopeError', @HeaderValidation.hs:262-282,448-452@;
+-- 'HardForkValidationErr', @HardFork/Combinator/Protocol.hs:312-316@;
+-- 'HardForkEnvelopeErr', @HardFork/Combinator/Ledger.hs:385-389@), the era
+-- the error came from, then 'showSpine' of the era's error.
+extErrPath :: ExtValidationError Blk -> ([Text], Maybe String)
+extErrPath = \case
+  ExtValidationErrorLedger e -> prefix "ExtValidationErrorLedger" $ case e of
+    HardForkLedgerErrorFromEra (OneEraLedgerError ns) -> eraPath ["HardForkLedgerErrorFromEra"] (nsShow @WrapLedgerErr ns)
+    HardForkLedgerErrorWrongEra m -> (["HardForkLedgerErrorWrongEra"], Just (show m))
+  ExtValidationErrorHeader e -> prefix "ExtValidationErrorHeader" $ case e of
+    HeaderProtocolError (HardForkValidationErrFromEra (OneEraValidationErr ns)) ->
+      eraPath ["HeaderProtocolError", "HardForkValidationErrFromEra"] (nsShow @WrapValidationErr ns)
+    HeaderProtocolError (HardForkValidationErrWrongEra m) ->
+      (["HeaderProtocolError", "HardForkValidationErrWrongEra"], Just (show m))
+    HeaderEnvelopeError (OtherHeaderEnvelopeError (HardForkEnvelopeErrFromEra (OneEraEnvelopeErr ns))) ->
+      eraPath ["HeaderEnvelopeError", "OtherHeaderEnvelopeError", "HardForkEnvelopeErrFromEra"] (nsShow @WrapEnvelopeErr ns)
+    HeaderEnvelopeError (OtherHeaderEnvelopeError (HardForkEnvelopeErrWrongEra m)) ->
+      (["HeaderEnvelopeError", "OtherHeaderEnvelopeError", "HardForkEnvelopeErrWrongEra"], Just (show m))
+    HeaderEnvelopeError env' -> ("HeaderEnvelopeError" : take 1 (showSpine (show env')), Nothing)
+  ExtValidationErrorPerasEpochContextResolver e -> (["ExtValidationErrorPerasEpochContextResolver"], Just (show e))
+  ExtValidationErrorPerasCertInBlock e -> (["ExtValidationErrorPerasCertInBlock"], Just (show e))
+ where
+  prefix c (p, t) = (c : p, t)
+  eraPath pre (era, inner) = (pre <> [era] <> showSpine inner, Just inner)
+
+-- | The era of a hard-fork 'NS' and the 'Show' of its value, without the
+-- @Wrap...@ newtype's record syntax ('Ouroboros.Consensus.TypeFamilyWrappers'
+-- derives 'Show' for them as single-field records).
+nsShow ::
+  forall f.
+  All (Compose Show f) (CardanoEras StandardCrypto) =>
+  NS f (CardanoEras StandardCrypto) ->
+  (Text, String)
+nsShow ns = (eraName (nsIndex ns), unwrapRecordShow (hcollapse (hcmap (Proxy @(Compose Show f)) (K . show) ns)))
+
+-- | @"Wrap {unwrap = X}"@ to @"X"@; any other text unchanged.
+unwrapRecordShow :: String -> String
+unwrapRecordShow s = case break (== '{') s of
+  (_, '{' : rest) | (_, '=' : ' ' : inner) <- break (== '=') rest, not (null inner), last inner == '}' -> init inner
+  _ -> s
+
+-- | The constructor names along the first-argument spine of a derived 'Show'
+-- text: the outermost constructor, then the constructor that opens its first
+-- argument when that argument is a parenthesised value, a list (its first
+-- element) or a record (its first field), and so on. It stops at the first
+-- argument that is anything else: a number, a string, a hash, or a bare
+-- constructor such as the ledger's @Mismatch (RelEQ) {...}@ payload. For
+-- example @BlockTransitionErrorInternal (InvalidBodyHashBBODY Mismatch ... :| [...])@
+-- gives @BlockTransitionErrorInternal, InvalidBodyHashBBODY@.
+showSpine :: String -> [Text]
+showSpine = go . dropWhile isSpace
+ where
+  go str = case span isIdentChar str of
+    (w@(c : _), rest) | isUpper c -> T.pack w : go (firstArg (dropWhile isSpace rest))
+    _ -> []
+  isIdentChar ch = isAlphaNum ch || ch == '_' || ch == '\'' || ch == '.'
+  firstArg = \case
+    '(' : xs -> dropWhile isSpace xs
+    '[' : xs -> dropWhile isSpace xs
+    '{' : xs -> case break (== '=') xs of
+      (_, '=' : ys) -> dropWhile isSpace ys
+      _ -> ""
+    _ -> ""
 
 {-------------------------------------------------------------------------------
   digests

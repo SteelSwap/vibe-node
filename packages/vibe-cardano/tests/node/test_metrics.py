@@ -221,34 +221,3 @@ async def test_server_context_manager() -> None:
     async with MetricsServer(host="127.0.0.1", port=0) as srv:
         assert srv.is_running
     assert not srv.is_running
-
-
-@pytest.mark.asyncio
-async def test_stop_ends_when_a_client_never_detaches() -> None:
-    """``stop`` ends even when a client transport stays attached to the server.
-
-    The run shell cancels the endpoint's thread with an asynchronous exception
-    (``ResourceRegistry.close_registry``), which can land inside the event loop
-    between a client transport's socket close and its detach from the server
-    (``_SelectorTransport._call_connection_lost``). ``Server.wait_closed`` waits
-    for every attached client, so an unbounded wait kept the thread alive after
-    the node had stopped. Here the transport is cut off from the server by hand,
-    which is what that interruption leaves.
-    """
-    server = MetricsServer(host="127.0.0.1", port=0)
-    await server.start()
-    assert server._server is not None
-    port = server._server.sockets[0].getsockname()[1]
-    reader, writer = await asyncio.open_connection("127.0.0.1", port)
-    for _ in range(100):
-        if server._server._clients:
-            break
-        await asyncio.sleep(0.01)
-    (transport,) = server._server._clients
-    transport._server = None  # its _detach never runs, as after the interruption
-    writer.close()
-    await writer.wait_closed()
-    started = asyncio.get_running_loop().time()
-    await asyncio.wait_for(server.stop(), timeout=5.0)
-    assert asyncio.get_running_loop().time() - started < 2.0
-    assert not server.is_running

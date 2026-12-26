@@ -1,0 +1,18 @@
+module = "m7.0.11"
+vnode = "VNODE-560"
+pr = [273]
+state = "merged"
+closes = []
+summary = "Part a of two. The ledger oracle's apply_block op (Forker.applyBlock: the block's key sets, tickThenApply or tickThenReapply on the ExtLedgerState, diffs applied back; decodeDisk refuses leftover bytes), pinned as image e5 (sha256:f75505101b61...). 659 Haskell block verdicts frozen on a db-synthesizer Conway chain (108 valid blocks validated and reapplied; kes_flip, body_indefinite, foreign_body, duplicate and orphan cases), with a Haskell-vs-Haskell control equal to db-analyser's tip and digests at three snapshots. The block harness (ImmutableDB reader with CRC checks, mutations, verdict comparison, chain and ledger sinks) registers strict xfails: the legacy ChainDB adopts a block Haskell rejects for InvalidKesSignatureOCERT (EVID-MISS-1, M7.6.9), and the ledger sink waits for protocol_info_cardano (M7.3.16). It gives block-level evidence for CPH-4, LTX-MISS-1, LTX-1 and EVID-MISS-3, which their modules close. Part b (ChainDB session ops on the oracle; forks, same-hash body swaps, re-signed header mutations) has not started."
+
+[[evidence]]
+label = "Frozen Haskell block verdicts and the Haskell-vs-Haskell control (e5 image)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/block/verdicts.meta.json"
+
+[[evidence]]
+label = "Block differential tests"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/block/test_block_differential.py"
+
+[[evidence]]
+label = "Verdict freezer and --check against the pinned image (vibe.tools.oracle.block_vectors)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-tools/src/vibe/tools/oracle/block_vectors.py"

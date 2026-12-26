@@ -37,6 +37,7 @@ sequenceDiagram
 | `allocate` / `release` / `unsafeRelease` / `releaseAll` / `closeRegistry` | `ResourceRegistry.allocate` / `release` / `unsafe_release` / `release_all` / `close_registry` | resources freed newest first, once each |
 | `forkLinkedThread` / `forkThread` | `ResourceRegistry.fork_linked_thread` / `fork_thread` | forge, mempool sync, ChainSel, network threads |
 | *(none: Haskell has no event loops)* | `ResourceRegistry.fork_linked_task` | asyncio tasks of the network threads |
+| *(none: Haskell has no event loops)* | `asyncio_run` | an event loop in a thread a registry cancels (the `PrometheusSimple` endpoint) |
 | `cancelThread` / `waitThread` | `Thread.cancel_thread` / `wait_thread` | |
 | `ExceptionInLinkedThread`, `AsyncCancelled` | `ExceptionInLinkedThread`, `AsyncCancelled` | asynchronous exceptions |
 | `RegistryClosedException`, `ResourceRegistryThreadException` | same names; the two constructors are subclasses | misuse of a registry |
@@ -52,7 +53,8 @@ sequenceDiagram
 | `cancelThread` waits until the thread ends | a thread blocked in C cannot be cancelled | waits at most `THREAD_CANCEL_GRACE_S` (1 s) per thread or per registry close; a stuck thread is abandoned and ends with the process (threads are daemon threads, as GHC threads end when `main` returns) |
 | `mask`: a `throwTo` to a masked thread waits until it unmasks (or blocks) | no masking | a per-thread mask depth that the registry's own `throwTo` honours: a throw to a masked thread is deferred and the thread raises it itself when it unmasks (m7.8.16b) |
 | `withMVar` / `RAWLock.withWriteAccess` (`bracket`): acquire and release masked, body unmasked | a failure landing just after a bare `threading.Lock` acquire leaves it held | `MaskedLock`: `with lock:` is `withMVar`, `with lock.masked():` is `withMVarMasked`; the registry's own locks use the masked form |
-| `closeRegistry` runs with exceptions masked | no masking | once closing starts, failures are recorded and raised after the close |
+| `closeRegistry` runs with exceptions masked; `cancelThread` is `uninterruptibleCancel` | no masking | the close is masked: a throw to the owner is raised after every thread is cancelled and waited for and every resource freed, and a close step a waiting lock acquire lets it interrupt is retried; the registry's own linked failures are recorded and raised after the close (m7.2.11c) |
+| a thread blocked in an interruptible operation receives a `throwTo` | asyncio is not safe against an exception at an arbitrary bytecode: a cancel inside it can wedge `asyncio.run`'s shut-down | `asyncio_run` runs the loop masked; a throw cancels the loop's main task and is raised once the loop has shut down (m7.2.11c) |
 | `linkTo` throws once; an owner that swallows it runs on | `except BaseException:` swallows it easily | the first linked failure is raised again when the `with_registry` block exits (deviation recorded in `docs/specs/gaps/block_production.md`) |
 
 ### Masked locks (m7.8.16b, VNODE-641)

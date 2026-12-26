@@ -8,8 +8,8 @@ implements the ``LedgerOracle`` contract (:mod:`vibe.tools.oracle.types`,
 module m7.0.2): decode (m7.0.8), the ledger-binary primitive decoders and the
 ledger-state endpoints ``load_snapshot``/``tick``/``apply_tx``/``digests``
 (m7.0.10), the encoders ``encode``/``update_cost_models`` (m7.0.10b), and
-the plutus-ledger-api ``plutus.*`` endpoints (m7.5.7).
-``apply_block`` arrives with m7.0.11.
+the plutus-ledger-api ``plutus.*`` endpoints (m7.5.7) and ``apply_block``
+(m7.0.11a: the LedgerDB forker's ``tickThenApply``/``tickThenReapply``).
 
 The image is pinned by image ID, like the toolbox (:data:`PINNED_IMAGES`,
 ``infra/ledger-oracle/README.md`` "Pinned image"): the client refuses an image
@@ -60,7 +60,13 @@ from fractions import Fraction
 from typing import Literal
 
 from vibe.tools.oracle.toolbox import ImagePin
-from vibe.tools.oracle.types import ApplyTxResult, DecodeResult, Era, LedgerDigests
+from vibe.tools.oracle.types import (
+    ApplyBlockResult,
+    ApplyTxResult,
+    DecodeResult,
+    Era,
+    LedgerDigests,
+)
 
 __all__ = [
     "ALLOW_UNPINNED_ENV",
@@ -133,6 +139,11 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
         config_digest="sha256:cc7754fdd61fc673bc5b18deb2cf9a1516e5e5f15018dc44b5ca25876b86714f",
     ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060",
+        config_digest="sha256:79cf65c86805dacb025671758eaf63b6cdd9d3a86d6fdfe10a66735868b5c60e",
+    ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
 m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
@@ -152,7 +163,9 @@ e3 (m7.5.7r plus wave E3's ops: m7.3.8b's ``envelope_checks`` and
 ``11.2.4-e3`` and, uncached, ``11.2.4-e3-c``), then e4 (e3 plus m7.3.8c's
 ``block_integrity``, VNODE-637's ``encode_real_point``, ``decode_real_point`` and
 ``decode_snapshot_envelope``, and VNODE-624's ``map_term`` and ``set_term`` primitive
-decoders; ``11.2.4-e4`` and, uncached, ``11.2.4-e4-c``).
+decoders; ``11.2.4-e4`` and, uncached, ``11.2.4-e4-c``), then e5 (e4 plus m7.0.11a's
+``apply_block``: the LedgerDB forker's ``tickThenApply``/``tickThenReapply`` of one
+disk-encoded block on a held state; ``11.2.4-e5`` and, uncached, ``11.2.4-e5-c``).
 Each later build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,
@@ -345,6 +358,22 @@ def image_available(image: str = DEFAULT_IMAGE) -> bool:
         check=False,
     )
     return proc.returncode == 0
+
+
+def _ledger_digests(d: Mapping[str, object]) -> LedgerDigests:
+    """:class:`LedgerDigests` from a ``digests`` answer of an unticked state."""
+
+    def b(key: str) -> bytes:
+        return bytes.fromhex(str(d[key]))
+
+    return LedgerDigests(
+        ext_ledger_state_sha256=b("ext_ledger_state_sha256"),
+        utxo_sha256=b("utxo_sha256"),
+        pparams_cbor=b("pparams_cbor"),
+        pool_distr_cbor=b("pool_distr_cbor"),
+        praos_state_cbor=b("praos_state_cbor"),
+        gov_state_sha256=b("gov_state_sha256"),
+    )
 
 
 def _unhex(value: object) -> bytes | None:
@@ -775,17 +804,7 @@ class SubprocessLedgerOracle:
         if d.get("ticked"):
             raise LedgerOracleError("digests of a ticked state have no ExtLedgerState hash")
 
-        def b(key: str) -> bytes:
-            return bytes.fromhex(str(d[key]))
-
-        return LedgerDigests(
-            ext_ledger_state_sha256=b("ext_ledger_state_sha256"),
-            utxo_sha256=b("utxo_sha256"),
-            pparams_cbor=b("pparams_cbor"),
-            pool_distr_cbor=b("pool_distr_cbor"),
-            praos_state_cbor=b("praos_state_cbor"),
-            gov_state_sha256=b("gov_state_sha256"),
-        )
+        return _ledger_digests(d)
 
     def summary(self, state_id: str) -> bytes:
         """``encode (mkInterpreter (hardForkSummary (configLedger cfg) st))`` of an unticked state.
@@ -907,9 +926,69 @@ class SubprocessLedgerOracle:
             raise LedgerOracleError(f"oracle rejected the request: {answer.get('error_text')}")
         return answer
 
-    def apply_block(self, state_id: str, block_cbor: bytes, mode: str) -> object:
-        """``tickThenApply``/``tickThenReapply``: m7.0.11 adds this endpoint."""
-        raise NotImplementedError("ledger oracle: apply_block arrives with m7.0.11")
+    def apply_block_detailed(
+        self,
+        state_id: str,
+        block_cbor: bytes,
+        mode: Literal["validate", "reapply"] = "validate",
+        *,
+        digests: bool = False,
+    ) -> dict[str, object]:
+        """The raw ``apply_block`` answer (infra/ledger-oracle/README.md, "apply_block").
+
+        ``block_cbor`` is a disk-encoded Cardano block (the bytes an ImmutableDB
+        chunk holds, ``[era, block]``). ``validate`` is the LedgerDB forker's
+        ``ApplyVal`` (``tickThenApply``), ``reapply`` its ``ReapplyVal``
+        (``tickThenReapply``, only for a block already applied to the same
+        state: an invalid one is an error object, never a verdict). The
+        answer is ``{accepted: true, state, tip_slot, tip_hash, block_no,
+        block_slot, block_hash, era, digests}`` or ``{accepted: false, stage,
+        err_text, err_path, era_err_text, block_slot, block_no, block_hash}``
+        (``stage`` ``decode`` or ``tickThenApply``). Needs the e5 image or later.
+
+        Haskell: ``applyBlock`` of ouroboros-consensus
+        Storage/LedgerDB/Forker.hs:424-457, ``tickThenApply``/``tickThenReapply``
+        of Ledger/Abstract.hs:244-262.
+        """
+        payload: dict[str, object] = {
+            "op": "apply_block",
+            "state": int(state_id),
+            "block": block_cbor.hex(),
+            "mode": mode,
+            "digests": digests,
+        }
+        return self._checked(payload, "accepted")
+
+    def apply_block(
+        self,
+        state_id: str,
+        block_cbor: bytes,
+        mode: Literal["validate", "reapply"] = "validate",
+    ) -> ApplyBlockResult:
+        """``LedgerOracle.apply_block``: the verdict, the new state and its digests."""
+        a = self.apply_block_detailed(state_id, block_cbor, mode, digests=True)
+        if not a["accepted"]:
+            path = a.get("err_path")
+            stage = a.get("stage")
+            return ApplyBlockResult(
+                ok=False,
+                state_id=None,
+                digests=None,
+                err_cbor=None,
+                err_text=a.get("err_text"),  # type: ignore[arg-type]
+                err_path=tuple(path) if isinstance(path, list) else (str(stage),),
+            )
+        d = a.get("digests")
+        return ApplyBlockResult(
+            ok=True,
+            state_id=str(a["state"]),
+            digests=_ledger_digests(d) if isinstance(d, dict) else None,
+            err_cbor=None,
+            err_text=None,
+            tip_slot=a.get("tip_slot"),  # type: ignore[arg-type]
+            tip_hash=_unhex(a.get("tip_hash")),
+            block_no=a.get("block_no"),  # type: ignore[arg-type]
+        )
 
     def model_traces(self, model: str, seed: int, count: int) -> object:
         """Storage reference-model traces: m7.0.10b adds this endpoint."""
