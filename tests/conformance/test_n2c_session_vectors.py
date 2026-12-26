@@ -23,8 +23,9 @@ are the ones Haskell's server gives over a ChainDB follower (the initial
 rollback to Origin, a follower that does not move on ``MsgIntersectNotFound``,
 the first offered point on the chain, the rollback to it, ``MsgAwaitReply`` at
 the tip). The message framing here is transcribed from
-``ChainSync/Codec.hs:106-178``; m7.8.14b replays the same rows through m7.7.7's
-codec and vibe's server.
+``ChainSync/Codec.hs:106-178``. vibe's own server answering the same rows byte
+for byte is ``tests/conformance/network/test_local_chain_sync_session_differential.py``
+(m7.8.14b).
 
 Until the vectors are captured the replay tests skip; the capture plan's
 bytes are checked against vibe's encoder now.
