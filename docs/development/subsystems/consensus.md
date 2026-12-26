@@ -41,6 +41,7 @@ flowchart LR
         HV["header_validation<br/>HeaderState, validateHeader, HeaderStateHistory"]
         SB["shelley/block<br/>ShelleyHeader, envelopeChecks"]
         SI["shelley/integrity<br/>verifyBlockIntegrity"]
+        BI["byron/integrity<br/>verifyBlockIntegrity (Byron)"]
         FC["forecast<br/>Forecast, ledgerViewForecastAt"]
     end
     COM --> ABS
@@ -69,6 +70,8 @@ flowchart LR
 | `consensus/hardfork/combinator/block.py` | `Ouroboros.Consensus.HardFork.Combinator.Block` (`OneEraTipInfo`, `distribAnnTip`, `BasicEnvelopeValidation (HardForkBlock xs)`) | m7.3.8a |
 | `consensus/shelley/block.py` | `Ouroboros.Consensus.Shelley.Ledger.Block` (+ `.Ledger.Protocol`, `.Protocol.Praos`, `.Protocol.EnvelopeChecks`) | m7.3.5 (views), m7.3.8a (header accessors and fields), m7.3.8b (`EnvelopeError`, `envelopeCheck`, `envelopeChecks`, `additionalEnvelopeChecks`), m7.3.8c (block wrappers, `pHeaderHash`, `pHeaderBodyHash`, `blockMatchesHeader`) |
 | `consensus/shelley/integrity.py` | `Ouroboros.Consensus.Shelley.Ledger.Integrity` (+ `verifyHeaderIntegrity` of `.Protocol.Praos`) | m7.3.8b (`verifyHeaderIntegrity`, Praos), m7.3.8c (`verifyBlockIntegrity`, the TPraos `verifyHeaderIntegrity`) |
+| `consensus/byron/integrity.py` | `Ouroboros.Consensus.Byron.Ledger.Integrity` (+ `validateView` of `.Ledger.PBFT`, `verifyDSIGN` of `.Crypto.DSIGN`, `ByronConfig` of `.Ledger.Config`) | m7.3.8d (`verifyHeaderSignature`, `verifyHeaderIntegrity`, `verifyBlockIntegrity`) |
+| `consensus/byron/serialisation.py` (`block_matches_header`), `ledger/eras/byron/chain/block/validation.py`, `ledger/eras/byron/chain/merkle.py`, `ledger/eras/byron/signing.py` | `Byron.Ledger.Block` (`blockMatchesHeader`); cardano-ledger `Cardano.Chain.Block.Validation` (`validateHeaderMatchesBody`), `.Block.Proof`, `.UTxO.TxProof`, `.Common.Merkle`, `Cardano.Crypto.Signing.Tag`/`.Signature` (`verifySignatureRaw`) | m7.3.8d (`abobMatchesBody`, `recoverTxProof`, `recoverHashedBytes`, the Merkle root, sign tags, the measured `CC.verify` rules) |
 | `consensus/hardfork/combinator/basics.py` | `Ouroboros.Consensus.HardFork.Combinator.Basics` (`completeConsensusConfig'`, `completeLedgerConfig'`, `distribTopLevelConfig`) | m7.3.8b |
 | `consensus/forecast.py` | `Ouroboros.Consensus.Forecast`, `LedgerSupportsProtocol` (Praos instance) | m7.3.11a (`Forecast` and its bounds, `crossEraForecastBound`, `protocolLedgerView`, the view at the tip) |
 | `node/kernel.py` (`NodeKernel.ledger_view`, `set_ext_ledger_state`) | `Ouroboros.Consensus.NodeKernel.Forge.getLedgerView` | m7.3.11b (the live ledger view of the forge loop, on one held `ExtLedgerState`; interim D-I2 for later slots) |
@@ -99,8 +102,11 @@ that check block integrity on open wait on them. Elder split 3.8 into three
 parts (2026-12-24): 3.8a (generic `HeaderValidation`, VNODE-570), 3.8b (the
 Praos envelope checks, the per-era hook and `verify_header_integrity`,
 VNODE-645) and 3.8c (`block_matches_header` and `verify_block_integrity`,
-after the body hash of plan module 1.12, VNODE-646). The module is done when
-all three are; its status file is written by the last part.
+after the body hash of plan module 1.12, VNODE-646). Wave O added 3.8d
+(Byron's `verifyBlockIntegrity` and `blockMatchesHeader`, VNODE-747), so
+that the storage modules' `nodeCheckIntegrity` covers Byron blocks and EBBs
+too. The module is done when all parts are; its status file is written by
+the last part.
 
 Chain order has two parts, as in Haskell. `prefer_candidate` (`preferCandidate`)
 decides whether to switch, and it is not transitive in Conway (restricted VRF
@@ -270,6 +276,43 @@ of `verifyHeaderIntegrity`, and `verify_block_integrity`. Evidence:
   `abbTxs` are strict), so `mk_shelley_block` raises `AlignedValidFlagsError`
   there instead of letting the checks answer (gap entry in
   `docs/specs/gaps/serialization.md`).
+
+m7.3.8d (VNODE-747) ports Byron's block integrity as a library:
+`verify_header_signature`, `verify_header_integrity` and
+`verify_block_integrity` over a `ByronBlockConfig` (protocol magic, `10 k`
+epoch slots; `byron_block_config` of the Byron genesis), Byron's
+`block_matches_header` (`abobMatchesBody`: the transaction Merkle root and
+witness hash, the delegation and update payload hashes; EBBs always match),
+and the combinator's `block_matches_header` for a Byron pair. Evidence
+(`packages/vibe-cardano/tests/consensus/test_byron_integrity.py`):
+
+- primary: the 46 Byron blocks cardano-node 11.2.4 wrote for preprod (45
+  regular, 1 EBB) pass under the preprod genesis (magic 1, 21,600 epoch
+  slots), and the Byron consensus goldens (disk, N2N, N2C blocks and
+  headers) pass under `CC.dummyConfig` (magic 55550001, 100 epoch slots);
+- 19 crafted delegate keys and signatures over preprod block 1, judged by
+  db-analyser 11.2.4's full ledger validation
+  (`capture_byron_dsign_db_analyser.py`,
+  `tests/fixtures/haskell-db/preprod/byron-dsign-db-analyser.json`): our
+  `header_signature` is Haskell's on all 19, including the eleven where
+  cardano-crypto's `CC.verify` accepts what libsodium rejects (`S + L`,
+  keys of order 1, 2, 4 and 8, non-canonical and mixed-order keys; gap
+  entry "Byron block integrity");
+- 53 rows (Haskell-written blocks, their mutations, and blocks of 2 to 17
+  distinct transactions whose header proof carries our Merkle root, or a
+  root with the children swapped) with the verdict that follows from
+  Haskell's code for each of `matches_header`, `header_signature`,
+  `header_integrity` and `integrity`; every row's `matches_header` is
+  measured with ouroboros-consensus's own `blockMatchesHeader` (the pinned
+  `blockfetch-client-traces` image, `capture_byron_matches_header.py`,
+  `tests/fixtures/haskell-db/byron-matches-header-blockfetch.json`). Also
+  the ledger's `block/Header` and `block/Body` goldens (`mkProof`), the
+  exhaustive one-byte `detectCorruption` port, and the Byron pairs of the
+  blockfetch-client vectors (Haskell's `blockMatchesHeader` and block
+  point); 11 planted mutants are each caught;
+- supporting: the live rows of the other three outputs wait for the
+  oracle's Byron `block_integrity` branch (VNODE-747, oracle lane); until
+  then the oracle test skips naming the card.
 
 Byron's `TipInfoIsEBB` rules are DEFER-LOW (gap entry in
 `docs/specs/gaps/consensus.md`).
