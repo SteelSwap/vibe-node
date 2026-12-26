@@ -50,7 +50,7 @@ flowchart LR
 | `network/block.py` | `Ouroboros.Network.Block` | value types here; codecs m7.7.1 |
 | `network/anchored_fragment.py` | `Ouroboros.Network.AnchoredFragment` / `AnchoredSeq` | m7.7.1 |
 | `network/mux/api.py` | `Network.Mux.Types`, `Network.Mux`, `Protocol.Limits`, `Driver.Limits` | m7.7.2 (mux), m7.7.3 (driver) |
-| `network/blockfetch/consensus_interface.py` | `Ouroboros.Network.BlockFetch.ConsensusInterface` | consensus side, wired by m7.7.12 |
+| `network/blockfetch/consensus_interface.py` | `Ouroboros.Network.BlockFetch.ConsensusInterface` | consensus side; read by the fetch logic (m7.7.12a), wired by m7.7.12 |
 | `network/txsubmission/mempool.py` | `TxSubmission.Mempool.Reader`, `TxSubmissionMempoolWriter` | mempool (m7.8.7) |
 
 `Tip` keeps the wire layout of `encodeTip` (`[point, blockNo]`, with Haskell's
@@ -329,16 +329,17 @@ What the build changed:
   set, as `keepAliveClient` opens with `SendMsgKeepAlive` and reads
   `Terminate` only after a pong (`KeepAlive.hs:55-59, 94-103`). A peer-sharing reply with more peers than requested is
   `PeerSharingProtocolViolation`, where it used to be truncated silently.
-- **PeerGSV.** Each keep-alive round trip can feed a `PeerGSVRegistry`
-  (`gsv_registry=`, `gsv_peer=`). The arithmetic is Haskell's `Pico` arithmetic
-  in whole picoseconds, with the 1000 s EWMA. Nothing in the node passes a
-  registry yet; the block-fetch decision logic is its consumer.
+- **PeerGSV.** Each keep-alive round trip can feed the `dqRegistry` of a
+  `KeepAliveRegistry` (`dq_registry=`, `gsv_peer=`; `keepalive_registry.add_sample`,
+  `KeepAlive.hs:111-133`). The arithmetic is Haskell's `Pico` arithmetic in
+  whole picoseconds, with the 1000 s EWMA. The registry and its bracket are
+  m7.7.12a (below); nothing in the node passes one yet.
 
 ```mermaid
 sequenceDiagram
     participant C as keep-alive client
     participant S as keep-alive server
-    participant R as PeerGSVRegistry
+    participant R as KeepAliveRegistry (dqRegistry)
     C->>S: MsgKeepAlive cookie (StClient to StServer)
     Note over C: waits at most 60 s (StServer)
     S->>C: MsgKeepAliveResponse cookie
@@ -692,7 +693,7 @@ from ouroboros-consensus (pin 88ae3dbc):
 
 ```mermaid
 sequenceDiagram
-    participant D as fetch decision (m7.7.12)
+    participant D as fetch logic (m7.7.12a)
     participant V as FetchClientStateVars
     participant S as client sender
     participant R as client receiver
@@ -747,9 +748,10 @@ sequenceDiagram
 - **Not wired yet.** The node still fetches with
   `blockfetch_protocol.run_block_fetch_pipelined` from the peer manager.
   The fetch logic that registers a client per peer and posts the decision's
-  requests (`blockFetchLogic`, `FetchClientRegistry`), the binding of
-  `addFetchedBlock` to `ChainDB.addBlockAsync`, and the deletion of the
-  interim client are m7.7.12.
+  requests (`blockFetchLogic`, `FetchClientRegistry`) is the m7.7.12a
+  library below. Running it in the node, the binding of `addFetchedBlock` to
+  `ChainDB.addBlockAsync`, and the deletion of the interim client are the
+  m7.7.12 cutover.
 
 Tests: `packages/vibe-cardano/tests/network/test_blockfetch_client.py` (the
 codec bytes, every sender and receiver branch, the `FetchRequest`
@@ -775,8 +777,8 @@ until a run captures them.
 The decision of which blocks to request from which peer is a pure port of
 the Praos branch of ouroboros-network `Ouroboros.Network.BlockFetch.Decision`
 and `BlockFetch.DeltaQ` (pin f4bf3dd0, the 2.1.1.0 that cardano-node 11.2.4
-links). Nothing calls it yet. The loop that calls it every 10 ms
-(`fetchLogicIterations`) and the wiring into the node are m7.7.12.
+links). The loop that calls it every 10 ms (`fetchLogicIterations`) is
+m7.7.12a, below; the wiring into the node is the m7.7.12 cutover.
 
 | vibe module | Haskell |
 |---|---|
@@ -831,6 +833,101 @@ each stage, run by the `fetch-decision-traces` image
 (`infra/ledger-oracle/fetch-decision-traces/`). Every stage, every decline
 and every helper agree. The live check, the same decisions on a devnet with
 two Haskell nodes, comes with m7.7.12.
+
+## Block-fetch logic and the client registries (m7.7.12a, VNODE-567)
+
+The loop that runs the decision, and the registries that tie each peer's
+fetch client to its chain-sync client and keep-alive client, are ports of
+ouroboros-network (pin f4bf3dd0) `Ouroboros.Network.BlockFetch`,
+`BlockFetch.State`, `BlockFetch.ClientRegistry` and `KeepAlive.Registry`.
+They are a library: the node does not run them yet. The cutover (m7.7.12)
+starts them per connection and deletes the legacy range tracker. In library
+form this closes NET-7 (per-peer candidates feed the decision loop and the
+registries); the live closure is the cutover's.
+
+| vibe module | Haskell |
+|---|---|
+| `network/blockfetch_logic.py` | `BlockFetchConfiguration`, `GenesisBlockFetchConfiguration`, `blockFetchLogic` and its `fetchDecisionPolicy` projection (`BlockFetch.hs:136-252`); `defaultBlockFetchConfiguration` (cardano-diffusion `Configuration.hs:89-99`) |
+| `network/blockfetch_state.py` | `fetchLogicIterations`, `fetchLogicIteration`, `fetchDecisionsForStateSnapshot`, `fetchLogicIterationAct`, `readStateVariables`, `FetchStateFingerprint`, `FetchStateSnapshot`, `PeersOrder`, `TraceDecisionEvent` (`BlockFetch/State.hs`) |
+| `network/blockfetch_client_registry.py` | `FetchClientRegistry`, `bracketFetchClient`, `bracketSyncWithFetchClient`, `setFetchClientContext`, `readFetchClientsStatus`, `readFetchClientsStateVars` (`BlockFetch/ClientRegistry.hs`) |
+| `network/keepalive_registry.py` | `KeepAliveRegistry` (`dqRegistry`, `keepRegistry`, `dyingRegistry`), `bracketKeepAliveClient`, `readPeerGSVs` (`KeepAlive/Registry.hs`); the GSV update of `keepAliveClient` (`KeepAlive.hs:111-133`) |
+| `vibe-core: core/timer.py` | `registerDelay` and `timeout` (io-classes `MonadTimer.SI`) |
+
+```mermaid
+sequenceDiagram
+    participant L as fetchLogicIterations
+    participant T as trigger TVars
+    participant N as non-trigger TVars
+    participant D as fetchDecisions (m7.7.10)
+    participant V as per-peer FetchClientStateVars
+    loop every iteration
+        L->>L: registerDelay bulkSyncGracePeriod
+        L->>T: atomically: current head, candidate heads, peer statuses, comparison fingerprint
+        Note over L,T: check (fingerprint changed or grace expired), else retry until a trigger commits
+        L->>N: fetched blocks, state vars, GSVs, fetch mode, max slot, starvation
+        L->>D: peers in all three maps, in ascending peer order
+        D-->>L: one decision per peer
+        L->>V: addNewFetchRequest for each FetchRequest (declines are only traced)
+        L->>L: fold the posted statuses into the fingerprint
+        L->>L: sleep loopInterval - elapsed (10 ms Praos), never a negative amount
+    end
+```
+
+```mermaid
+sequenceDiagram
+    participant K as keep-alive client
+    participant S as chain-sync client
+    participant F as fetch client
+    participant R as FetchClientRegistry
+    participant Q as KeepAliveRegistry
+    K->>Q: bracketKeepAliveClient: wait until the old entry is gone, dq := defaultGSV
+    F->>R: bracketFetchClient: wait for the context, the sync side, and Q
+    F->>R: register state vars and status; put the start TMVar
+    S->>R: bracketSyncWithFetchClient: take the start TMVar
+    F->>F: run the block-fetch client
+    S->>R: on exit: Shutdown to the fetch client, wait at most 300 s (1 s on an exception)
+    F->>R: unregister (uninterruptible)
+    K->>Q: on exit with a fetch client: mark dying, throwTo it, wait, then drop dq
+```
+
+- **The STM is real.** The loop and the brackets run on `vibe.core.stm`
+  in OS threads, as Haskell's do in `IO`. `readStateVariables` retries
+  until a trigger variable's fingerprint changes or the grace period ends,
+  and reads the other variables after the `check`, so their writes do not
+  wake it.
+- **Peer order is `Map.toList`.** The snapshot hands the decision the peers
+  present in the candidate, state and GSV maps in ascending `Ord` order,
+  not insertion order. That order matters: `comparePeerGSV` is a stable sort
+  over ties.
+- **`uninterruptibleMask` waits.** The unregister waits (Haskell under
+  `uninterruptibleMask_`) hold off an asynchronous exception until the wait
+  ends and the cleanup has run, then raise it.
+- **`throwTo` lands at the next bytecode.** A thread blocked in a C call
+  sees the exception only when the call returns; the fetch and keep-alive
+  threads sleep and wait in short slices (see the gaps page).
+- **Genesis is not ported.** A Genesis fetch mode raises
+  `NotImplementedError`; 11.2.4's Praos run never reaches it.
+
+Tests: `packages/vibe-cardano/tests/network/test_blockfetch_logic.py`
+transcribes `blockFetchExample1` and `blockFetchExample0`
+(`tests/lib/Ouroboros/Network/BlockFetch/Examples.hs`): two real fetch
+clients against `mockBlockFetchServer1`, a keep-alive and a chain-sync
+stand-in per peer, and `blockFetchLogic` in its own thread, over Haskell's
+`TestChainFork` generator. It checks `prop_blockFetchStaticNoOverlap`,
+`prop_blockFetchStaticWithOverlap` (both Praos modes), the client-state and
+in-flight trace properties, and `prop_terminate`
+(`Test/Ouroboros/Network/BlockFetch.hs`). Because the threads are real,
+the events are put in commit order before the in-flight property is
+checked. `test_blockfetch_client_registry.py` transcribes
+`unit_bracketSyncWithFetchClient` (all eleven steps and both deadlocks).
+`test_blockfetch_state.py` covers each branch of `readStateVariables`,
+the snapshot, the act, the loop's sleep and the timer.
+`test_keepalive_registry.py` covers the keep-alive bracket and `readPeerGSVs`.
+On the local machine one decision over a 30-block fork costs about 0.13 ms
+for 2 peers and 0.8 ms for 10 (a measurement, not a gate). The live checks
+(one peer at a time, no duplicate requests, a `MsgNoBlocks` range refetched
+from the other peer, bytes in flight within the limits) need the cutover and
+a devnet with two Haskell nodes.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

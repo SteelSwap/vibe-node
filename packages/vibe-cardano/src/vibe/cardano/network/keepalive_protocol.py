@@ -42,10 +42,12 @@ from vibe.cardano.network.keepalive import (
     KeepAliveProtocol,
     KeepAliveState,
 )
+from vibe.cardano.network.keepalive_registry import add_sample
 from vibe.cardano.network.mux.api import ExceededTimeLimit, ProtocolTimeLimits
-from vibe.cardano.network.peer_gsv import PeerGSVRegistry, monotonic_time
+from vibe.cardano.network.peer_gsv import monotonic_time
 from vibe.core.protocols.agency import Message, PeerRole, ProtocolError
 from vibe.core.protocols.runner import ProtocolRunner
+from vibe.core.stm import TVar, atomically
 
 __all__ = [
     "KaMsgDone",
@@ -135,7 +137,7 @@ async def run_keep_alive_client(
     timeout: float | None = KEEP_ALIVE_TIME_LIMITS.SERVER,
     stop_event: asyncio.Event | None = None,
     peer_info: str = "unknown",
-    gsv_registry: PeerGSVRegistry | None = None,
+    dq_registry: TVar | None = None,
     gsv_peer: Hashable | None = None,
 ) -> None:
     """``keepAliveClient`` (KeepAlive.hs:42-103) on a mux channel.
@@ -150,10 +152,12 @@ async def run_keep_alive_client(
         ``keepAliveInterval``, 10 s in the node (NodeToNode.hs:1107).
     timeout : float | None
         The ``StServer`` time limit, 60 s (``timeLimitsKeepAlive``).
-    gsv_registry, gsv_peer
-        When both are given, each round trip updates ``gsv_peer``'s entry
-        (KeepAlive.hs:79-91); the peer must be registered
-        (``bracketKeepAliveClient``). Not wired in the node yet.
+    dq_registry, gsv_peer
+        When both are given, each round trip updates ``gsv_peer``'s entry of
+        ``dq_registry`` (the ``dqCtx`` ``TVar`` that ``bracketKeepAliveClient``
+        hands the client) in one transaction (KeepAlive.hs:79-91,
+        :func:`~vibe.cardano.network.keepalive_registry.add_sample`); the peer
+        must be registered. Not wired in the node yet.
 
     Raises:
     ------
@@ -179,8 +183,9 @@ async def run_keep_alive_client(
         end = monotonic_time()
         rtt = (end - start) / 1e12
 
-        if gsv_registry is not None and gsv_peer is not None:
-            gsv = gsv_registry.add_sample(gsv_peer, start, end)
+        if dq_registry is not None and gsv_peer is not None:
+            registry, peer = dq_registry, gsv_peer
+            gsv = atomically(lambda tx: add_sample(tx, registry, peer, start, end))
             logger.debug("KeepAlive.Client.AddSample: peer=%s gsv=%s", peer_info, gsv)
         # Haskell's TraceKeepAliveClient AddSample, for log correlation.
         logger.info("KeepAlive.Client.AddSample: peer=%s rtt=%.6fs", peer_info, rtt)

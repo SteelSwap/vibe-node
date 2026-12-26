@@ -51,9 +51,14 @@ from vibe.cardano.network.keepalive_protocol import (
     run_keep_alive_client,
     run_keep_alive_server,
 )
+from vibe.cardano.network.keepalive_registry import (
+    bracket_keep_alive_client,
+    new_keep_alive_registry,
+)
 from vibe.cardano.network.mux.api import ExceededTimeLimit
-from vibe.cardano.network.peer_gsv import PICO, PeerGSVRegistry
+from vibe.cardano.network.peer_gsv import PICO
 from vibe.core.protocols import Agency, ProtocolError
+from vibe.core.stm import TVar, atomically
 
 # ---------------------------------------------------------------------------
 # Codec: encodeMsg (Codec.hs:43-56)
@@ -382,28 +387,35 @@ async def test_server_echoes_until_done() -> None:
     await asyncio.wait_for(server, 1)
 
 
-async def test_client_feeds_the_gsv_registry() -> None:
-    """KeepAlive.hs:79-92: each pong's sample updates the peer's PeerGSV."""
-    client_end, server_end = _pair()
-    registry = PeerGSVRegistry()
-    stop = asyncio.Event()
-    async with registry.bracket("peer"):
-        assert registry.read_peer_gsvs()["peer"].sample_time == 0
+def test_client_feeds_the_gsv_registry() -> None:
+    """KeepAlive.hs:79-92: each pong's sample updates the peer's PeerGSV in ``dqCtx``.
+
+    The client runs inside ``bracketKeepAliveClient`` (KeepAlive/Registry.hs:43-50),
+    which hands it ``dqRegistry``.
+    """
+
+    def read(dq: TVar) -> dict:
+        return atomically(lambda tx: tx.read(dq))
+
+    async def body(dq: TVar) -> None:
+        client_end, server_end = _pair()
+        stop = asyncio.Event()
+        assert read(dq)["peer"].sample_time == 0
         server = asyncio.create_task(run_keep_alive_server(server_end))
         client = asyncio.create_task(
             run_keep_alive_client(
                 client_end,
                 interval=3600,
                 stop_event=stop,
-                gsv_registry=registry,
+                dq_registry=dq,
                 gsv_peer="peer",
             )
         )
         for _ in range(100):
-            if registry.read_peer_gsvs()["peer"].sample_time != 0:
+            if read(dq)["peer"].sample_time != 0:
                 break
             await asyncio.sleep(0.01)
-        gsv = registry.read_peer_gsvs()["peer"]
+        gsv = read(dq)["peer"]
         # fromSample: G is half the round trip, S 2e-6 s per byte, V 0.
         assert gsv.sample_time > 0
         assert 0 <= gsv.outbound.g < PICO
@@ -412,6 +424,10 @@ async def test_client_feeds_the_gsv_registry() -> None:
         stop.set()
         await asyncio.wait_for(client, 1)
         await asyncio.wait_for(server, 1)
+
+    registry = new_keep_alive_registry()
+    bracket_keep_alive_client(registry, "peer", lambda dq: asyncio.run(body(dq)))
+    assert read(registry.dq_registry) == {}
 
 
 def test_protocol_module_reexports_the_type_names() -> None:
