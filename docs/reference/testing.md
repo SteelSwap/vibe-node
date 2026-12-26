@@ -137,12 +137,16 @@ flowchart LR
 | Evidence names a pinned Haskell build | `test_evidence_gate.py`, `vibe.tools.conformance.provenance` | A frozen record (every `*meta.json` and every evidence JSON with its own `meta`/`oracle`) naming an image digest that is not pinned, or naming none and no `cardano-node --version` at the pinned rev (the `vendor/cardano-node` gitlink); a frozen file no record covers |
 | EVID-11 stays closed | `test_evidence_gate.py` | A deleted self-referential test or its assertion coming back (stake total, chain order, N2C V16 to V19, the `10.` devnet image) |
 
-**Evidence** is every tracked file under `tests/conformance/vectors/` and
-`tests/conformance/differential/*/vectors/`, and every `*.oracle.*` file in a
+**Evidence** is every tracked file under a `vectors/` directory of
+`tests/conformance/` (`vectors/`, `differential/*/vectors/`,
+`network_oracle/vectors/`, ...), and every `*.oracle.*` file in a
 test tree, except upstream inputs (`provenance.INPUTS`: the published preprod
 configuration). **Pins** are every `PINNED_IMAGES` tuple in
 `vibe.tools.oracle` (read from the source, so an import error cannot hide one)
-and the image IDs the build recipes record in `infra/**/README.md`. A record
+and the image IDs the build recipes record in `infra/**/README.md`. A run's
+results README (`infra/**/results/`) is not a recipe, and it records
+vibe-node's own images too; a base image row (`| Base ...`) names no Haskell
+build. Neither gives a pin. A record
 is covered by itself, by `<stem>.meta.json` beside the file, or by a record in
 its directory or a parent below the evidence root.
 
@@ -152,7 +156,9 @@ Frozen evidence whose producer is not pinned is a registered divergence
 nothing says which build answered. The owner re-freezes with a pinned image
 (or records the pin) and deletes the entry.
 
-To skip a test because its frozen data is not committed yet:
+To skip a test because its frozen data is not committed yet (only then: a
+committed file is read directly, so deleting it fails the test instead of
+turning it into a pending skip):
 
 ```python
 from vibe.tools.conformance.divergences import require_frozen
@@ -162,7 +168,7 @@ rows = require_frozen(VECTORS, "VNODE-637: the e4 image's ops are not frozen").r
 pytest.param(None, marks=pytest.mark.pending_evidence(path="<repo-relative path>", reason="..."))
 ```
 
-**Cost.** On the same machine, `test_evidence_gate.py` (161 tests) takes
+**Cost.** On the same machine, `test_evidence_gate.py` (163 tests) takes
 about 0.7 s of one worker and the plugin's extra checks add no measurable time;
 the unit job (about 17 minutes today) grows by about a second.
 

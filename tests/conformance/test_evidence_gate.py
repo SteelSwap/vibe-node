@@ -104,6 +104,25 @@ def test_pins_are_read() -> None:
     assert len(RECORDS) > 50
 
 
+def test_pins_name_only_haskell_builds() -> None:
+    """A results README's vibe-node image and the oracle's base image are not pins.
+
+    ``infra/devnet/results/m7.0.14/README.md`` records the chaos run's
+    ``vibe-devnet-chaos-vibe:local`` image; ``infra/haskell-oracle/README.md``
+    records the ``debian:trixie-slim`` base. A record naming either must not
+    pass as tied to a pinned Haskell build.
+    """
+    pins = prov.pinned_image_ids(ROOT)
+    vibe_chaos = "sha256:af3d98c377082b3410f4e91eecf7422bb7479ffc16cb940030e2aecd7bc16606"
+    debian_base = "sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
+    assert vibe_chaos in (ROOT / "infra/devnet/results/m7.0.14/README.md").read_text()
+    assert debian_base in (ROOT / "infra/haskell-oracle/README.md").read_text()
+    assert vibe_chaos not in pins
+    assert debian_base not in pins
+    record = prov.Record("x.meta.json", {"image_id": vibe_chaos})
+    assert prov.check_record(record, pins, prov.pinned_node_rev(ROOT))
+
+
 def test_input_exemptions_match_files() -> None:
     """Every :data:`~vibe.tools.conformance.provenance.INPUTS` prefix still names files."""
     files = prov.tracked_files(ROOT)

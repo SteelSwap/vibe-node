@@ -8,8 +8,9 @@ to the code that wrote it, at the same commit); here the producer is an image
 or a release binary, so the tie is recorded next to the data and checked.
 
 Evidence
-    Every tracked file under ``tests/conformance/vectors/`` or a
-    ``tests/conformance/differential/*/vectors/`` directory, and every
+    Every tracked file under a ``vectors/`` directory of ``tests/conformance/``
+    (``tests/conformance/vectors/``, ``differential/*/vectors/``,
+    ``network_oracle/vectors/``, ...), and every
     ``*.oracle.*`` file under ``tests/`` or ``packages/*/tests/``, except the
     inputs in :data:`INPUTS` (upstream files the node reads, not Haskell
     output).
@@ -29,7 +30,9 @@ Tied to a pinned Haskell build
     answered. The pins are every ``PINNED_IMAGES`` tuple in
     ``vibe.tools.oracle`` (read from the source, so a broken import cannot
     hide one) and the image IDs the build recipes record in
-    ``infra/**/README.md``.
+    ``infra/**/README.md``. A run's results README (``infra/**/results/``)
+    is not a build recipe and also records vibe-node's own images, and a
+    base image row (``| Base ...``) names no Haskell build: neither is a pin.
 """
 
 from __future__ import annotations
@@ -56,8 +59,7 @@ __all__ = [
 ]
 
 ORACLE_PACKAGE = "packages/vibe-tools/src/vibe/tools/oracle"
-VECTOR_ROOTS = ("tests/conformance/vectors/",)
-_DIFFERENTIAL = re.compile(r"^tests/conformance/differential/[^/]+/vectors/")
+_VECTORS = re.compile(r"^tests/conformance/(.+/)?vectors/")
 _ORACLE_FILE = re.compile(r"^(tests|packages/[^/]+/tests)/.*\.oracle\.")
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 _IMAGE_KEY = re.compile(r"(^|_)image_id$|^(manifest|config)_digest$|^[a-z0-9]+_(manifest|config)$")
@@ -97,8 +99,7 @@ def evidence_files(repo: Path) -> list[str]:
     return [
         f
         for f in tracked_files(repo)
-        if (f.startswith(VECTOR_ROOTS) or _DIFFERENTIAL.match(f) or _ORACLE_FILE.match(f))
-        and not f.startswith(tuple(INPUTS))
+        if (_VECTORS.match(f) or _ORACLE_FILE.match(f)) and not f.startswith(tuple(INPUTS))
     ]
 
 
@@ -121,7 +122,11 @@ def pinned_image_ids(repo: Path) -> frozenset[str]:
                     if isinstance(call.value, ast.Constant) and isinstance(call.value.value, str):
                         pins.add(call.value.value)
     for readme in sorted((repo / "infra").rglob("README.md")):
-        pins.update(re.findall(r"sha256:[0-9a-f]{64}", readme.read_text()))
+        if "results" in readme.relative_to(repo).parts:
+            continue  # a run's results, not a build recipe (it lists vibe's images too)
+        for line in readme.read_text().splitlines():
+            if not line.lstrip().startswith("| Base"):  # a base image is no Haskell build
+                pins.update(re.findall(r"sha256:[0-9a-f]{64}", line))
     return frozenset(pins)
 
 

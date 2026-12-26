@@ -57,8 +57,9 @@ CLIENTS = ("haskell", "vibe")
 
 def _load(client: str) -> tuple[dict, list[dict]]:
     path = VECTORS / f"chainsync_client_{client}.jsonl"
-    reason = "a devnet run captures it (the module docstring)"
-    rows = [json.loads(x) for x in require_frozen(path, reason).read_text().splitlines() if x]
+    if client == "vibe":  # Haskell's capture is frozen, so it never skips; vibe's is pending
+        path = require_frozen(path, "a devnet run captures it (the module docstring)")
+    rows = [json.loads(x) for x in path.read_text().splitlines() if x]
     meta = rows[0]
     assert meta["kind"] == "meta" and meta["client"] == client
     msgs = [r for r in rows[1:] if r["kind"] == "chain-sync"]

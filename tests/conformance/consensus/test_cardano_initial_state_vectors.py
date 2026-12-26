@@ -44,7 +44,6 @@ from vibe.cardano.node.kernel import NodeKernel
 from vibe.cardano.node.protocol.cardano import read_genesis_files
 from vibe.cardano.storage.fs.api import MountPoint
 from vibe.cardano.storage.fs.io import io_has_fs
-from vibe.tools.conformance.divergences import require_frozen
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
@@ -92,7 +91,7 @@ def _vibe_tables(pinfo: ProtocolInfo) -> dict[bytes, bytes]:
 
 
 def _forecast_row() -> dict[str, Any]:
-    for line in require_frozen(FORECAST, "ledger-view-forecast vectors").read_text().splitlines():
+    for line in FORECAST.read_text().splitlines():  # frozen: a missing file fails, never skips
         row = json.loads(line)
         if row["name"] == "devnet-1349":
             return row

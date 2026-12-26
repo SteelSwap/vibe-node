@@ -101,9 +101,9 @@ FROZEN_MARKERS = frozenset({"conformance", "golden"})
 LIVE_MARKERS = frozenset({"oracle", "devnet"})
 """Checks that need a live oracle: may skip where it is absent (m7.0.15)."""
 NO_CHECK_MARKER = "no_haskell_check"
+"""Marks a test with no Haskell check to port; skipped with its reason (m7.0.4b)."""
 PENDING_MARKER = "pending_evidence"
 """Marks a test whose frozen evidence is not committed yet; skipped until it is (m7.0.15)."""
-"""Marks a test with no Haskell check to port; skipped with its reason (m7.0.4b)."""
 
 _REQUIRED = ("test_id", "finding", "owner_branch", "note")
 _OPTIONAL = ("match",)

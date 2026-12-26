@@ -138,6 +138,13 @@ raises = ["AssertionError"]
 note = "preview-past-bounds.json is cut from a Haskell preview node's snapshot with no record of the node or the snapshot; add a meta naming them, or re-cut from a pinned oracle"
 
 [[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/network_oracle/vectors]"
+finding = "EVID-4"
+owner_branch = "m7.7.4-handshake-n2n-bundle"
+raises = ["AssertionError"]
+note = "mux_teardown.json (M7.7.4b devnet capture) records only node_version 'cardano-node 11.2.4 - linux-x86_64 - ghc-9.6', no image ID and no 'git rev'; re-capture with the node's full --version or the image ID, or add a meta naming them"
+
+[[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_retired_assertion_is_gone[stake-total]"
 finding = "EVID-11"
 owner_branch = "m7.8.18-node-kernel-record"
