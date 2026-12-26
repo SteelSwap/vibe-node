@@ -41,7 +41,7 @@ from vibe.cardano.consensus.shelley.diffusion_pipelining import (
     ShelleyTentativeHeaderState,
     ShelleyTentativeHeaderView,
 )
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.network.block import ORIGIN
 
 PL = CARDANO_DIFFUSION_PIPELINING

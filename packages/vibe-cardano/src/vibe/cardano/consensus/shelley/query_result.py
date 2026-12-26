@@ -114,9 +114,9 @@ from vibe.cardano.consensus.shelley.query import (
     _enc_either_coin_credential,
     _era_prot_ver_low,
 )
+from vibe.cardano.core_types import Credential
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import Credential
 from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
 from vibe.cardano.ledger.core.state_codec import dec_pool_distr, enc_pool_distr
 from vibe.cardano.network.block import ORIGIN, Origin, Point, PointOrOrigin, encode_point

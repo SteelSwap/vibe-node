@@ -42,10 +42,10 @@ import sys
 import threading
 import time
 
-Address = tuple[int, object]  # (address family, sockaddr)
+SockAddress = tuple[int, object]  # (address family, sockaddr)
 
 
-def parse_address(text: str) -> Address:
+def parse_address(text: str) -> SockAddress:
     """``unix:<path>`` or a path with ``/`` is ``AF_UNIX``; ``host:port`` is TCP."""
     if text.startswith("unix:"):
         return socket.AF_UNIX, text[len("unix:") :]
@@ -55,7 +55,7 @@ def parse_address(text: str) -> Address:
     return socket.AF_INET, (host.strip("[]"), int(port))
 
 
-def _connect(addr: Address) -> socket.socket:
+def _connect(addr: SockAddress) -> socket.socket:
     family, sockaddr = addr
     if family == socket.AF_UNIX:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -68,7 +68,7 @@ def _connect(addr: Address) -> socket.socket:
 class Relay:
     """Accept on ``listen``, forward each connection to ``target``, record it."""
 
-    def __init__(self, listen: Address, target: Address) -> None:
+    def __init__(self, listen: SockAddress, target: SockAddress) -> None:
         self.target = target
         self.records: list[dict] = []
         self._lock = threading.Lock()

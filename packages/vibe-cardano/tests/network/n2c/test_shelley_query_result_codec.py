@@ -55,14 +55,15 @@ from vibe.cardano.consensus.shelley import legacy_shelley_genesis as lsg
 from vibe.cardano.consensus.shelley import query as sq
 from vibe.cardano.consensus.shelley import query_result as sqr
 from vibe.cardano.consensus.shelley.network_protocol_version import ShelleyNodeToClientVersion
+from vibe.cardano.core_types import KeyHash, VRFVerKeyHash
 from vibe.cardano.ledger.core.base_types import (
     Network,
     NonZero,
     PositiveUnitInterval,
 )
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import GenDelegPair, KeyHash, ScriptHash, VRFVerKeyHash
+from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
+from vibe.cardano.ledger.core.keys import GenDelegPair
 from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake, PoolDistr
 from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
 from vibe.cardano.ledger.eras.shelley.genesis import (
@@ -140,8 +141,8 @@ H1, H2, H3 = (_mk_dummy_hash28(i) for i in (1, 2, 3))
 NON_MYOPIC = sqr.NonMyopicMemberRewards(
     {
         Coin(100): {KeyHash(H2): Coin(3)},
-        ScriptHashObj(ScriptHash(H1)): {},
-        KeyHashObj(KeyHash(H2)): {KeyHash(H3): Coin(9)},
+        script_hash_obj(H1): {},
+        key_hash_obj(H2): {KeyHash(H3): Coin(9)},
     }
 )
 

@@ -45,10 +45,11 @@ from vibe.cardano.consensus.ledger.query_result import (
     encode_utc_time_into,
     utc_time_of_system_start,
 )
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core._aeson import show_rational
 from vibe.cardano.ledger.core.base_types import Network, NonZero, PositiveUnitInterval
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.keys import GenDelegPair, KeyHash
+from vibe.cardano.ledger.core.keys import GenDelegPair
 from vibe.cardano.ledger.core.state_codec import _dec_gen_deleg_pair, dec_key_hash
 from vibe.cardano.ledger.eras.shelley.api.byron_translation import shelley_pparams_from_genesis
 from vibe.cardano.ledger.eras.shelley.genesis import (
