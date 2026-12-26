@@ -120,9 +120,7 @@ async def _run(out: Path, image: str) -> None:
         (tx_dir / Path(cases.TX_FILE).name).write_text(cases.tx_envelope(GOLDEN_TX.read_bytes()))
 
         shutdown = asyncio.Event()
-        server = asyncio.create_task(
-            run_n2c_server(vibe_sock, cases.MAGIC, None, None, None, shutdown)
-        )
+        server = asyncio.create_task(run_n2c_server(vibe_sock, cases.MAGIC, None, None, shutdown))
         while not os.path.exists(vibe_sock):
             await asyncio.sleep(0.05)
         port = _free_port()

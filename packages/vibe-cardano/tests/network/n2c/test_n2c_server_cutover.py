@@ -125,11 +125,11 @@ class Conn:
 
 @pytest.fixture
 async def n2c_socket() -> AsyncIterator[str]:
-    """``run_n2c_server`` on a fresh Unix socket, with no ChainDB, LedgerDB or mempool."""
+    """``run_n2c_server`` on a fresh Unix socket, with no ChainDB, ``TopLevelConfig`` or mempool."""
     tmp = tempfile.mkdtemp(prefix="vn-n2c-")
     path = os.path.join(tmp, "node.socket")
     shutdown = asyncio.Event()
-    task = asyncio.create_task(run_n2c_server(path, MAGIC, None, None, None, shutdown))
+    task = asyncio.create_task(run_n2c_server(path, MAGIC, None, None, shutdown))
     for _ in range(500):
         if os.path.exists(path):
             break
@@ -175,7 +175,7 @@ async def n2c_socket_mempool() -> AsyncIterator[str]:
         mempool, _ = nl.open_node_mempool(
             reg, _DEVNET_PP, ledger=nl.InterimNodeLedger(nl.NodeMempoolLedgerState(tip))
         )
-        task = asyncio.create_task(run_n2c_server(path, MAGIC, None, None, mempool, shutdown))
+        task = asyncio.create_task(run_n2c_server(path, MAGIC, None, mempool, shutdown))
         for _ in range(500):
             if os.path.exists(path):
                 break
@@ -387,6 +387,47 @@ async def test_responder_that_returns_is_restarted(n2c_socket: str) -> None:
         await conn.send(6, b"\x81\x03")
         assert not await conn.closes_within(0.3)
         await conn.send(6, b"\xff\xff")
+        assert await conn.closes_within(1.0)
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Local state-query (mini-protocol 7, m7.8.12c): fail closed without a ChainDB
+# ---------------------------------------------------------------------------
+
+LOCAL_STATE_QUERY = 7
+
+
+async def test_local_state_query_without_chain_db_fails_closed(n2c_socket: str) -> None:
+    """With no ``TopLevelConfig`` and ChainDB, the first state-query message closes the connection.
+
+    Haskell always runs ``aStateQueryServer`` over ``getChainDB``
+    (NodeToClient.hs:467-479); the running node has neither until the ChainDB
+    cutover (M7.6.9) and ``protocol_info_cardano`` (m7.3.16), so protocol 7
+    fails closed (gap entry "LocalStateQuery fails closed"): nothing changes
+    while the client sends nothing on 7, and then the responder throws, which
+    fails the mux (Mux.hs:614-621). The client gets no state-query bytes, only EOF.
+    """
+    conn = await _handshake_v23(n2c_socket)
+    try:
+        assert not await conn.closes_within(0.3)
+        await conn.send(LOCAL_STATE_QUERY, b"\x81\x08")  # MsgAcquire VolatileTip
+        assert await conn.closes_within(1.0), "a state-query message got no close"
+    finally:
+        conn.close()
+
+
+async def test_local_state_query_shim_leaves_other_protocols_alone(
+    n2c_socket_mempool: str,
+) -> None:
+    """Until protocol 7 is used, the other responders run as before (local tx-monitor here)."""
+    conn = await _handshake_v23(n2c_socket_mempool)
+    try:
+        await conn.send(LOCAL_TX_MONITOR, b"\x81\x01")  # MsgAcquire
+        assert (await _ltm_reply(conn)).hex() == "820219052f"
+        assert not await conn.closes_within(0.3)
+        await conn.send(LOCAL_STATE_QUERY, b"\x81\x08")
         assert await conn.closes_within(1.0)
     finally:
         conn.close()

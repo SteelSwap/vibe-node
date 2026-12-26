@@ -1,0 +1,25 @@
+module = "m7.8.12"
+vnode = "VNODE-546"
+state = "merged"
+closes = ["N2C-04", "N2C-07"]
+summary = "LocalStateQuery server over the ChainDB's read-only forker, on N2C mini-protocol 7. Part a ports the top-level and hard fork result codecs (encodeResult/decodeResult, encodeEitherMismatch, the QueryAnytime and QueryHardFork results), checked against the Result_* goldens and the live 11.2.4 GetSystemStart/GetChainPoint replies. Part b ports ouroboros-network's localStateQueryServerPeer under Stateful.runPeer and consensus's localStateQueryServer, whose getView is allocInRegistryReadOnlyForkerAtPoint, with answerQuery and the hard fork BlockSupportsLedgerQuery instance (GetSystemStart, GetChainBlockNo, GetChainPoint, QueryAnytime GetEraStart, QueryHardFork GetInterpreter/GetCurrentEra, every era mismatch); it passes the transcribed prop_localStateQueryServer and prop_connect, and the frozen live 11.2.4 session byte for byte. Part c puts it on the N2C listener as Haskell's aStateQueryServer: the handshake's application gives the agreed NodeToClientVersion and block version, default_codec_local_state_query is cStateQueryCodec, and each run has its own resource registry, so a forker never outlives its run. The pre-M7 network/local_statequery*.py, with its invented query envelope and its ledgerdb= wiring, and its self-referential tests are deleted. Over the running listener's Unix socket the frozen live session and the four cardano-cli 11.7.0.0 connections vibe can answer (query tip, era-history, protocol-parameters, slot-number) get the 11.2.4 node's bytes, the responder restarts after MsgDone, and a failed query or a client that closes while acquired leaves no forker open. Interim, until the ChainDB cutover (M7.6.9) and protocol_info_cardano (m7.3.16) give the running node a TopLevelConfig and an M7 ChainDB: protocol 7 fails closed (the first message closes the connection with no reply), a shim listed in the C2 cutover manifest. Held off: the era answers (m7.8.13), DebugLedgerConfig (M7.4.27, DEFER-LOW). Pending on the devnet: cardano-cli query tip, era-history, protocol-parameters and slot-number against the running vibe node (after M7.6.9 and m7.8.13), and m7.8.2's live LocalStateQuery bad-prefix differential on the socket."
+
+[[evidence]]
+label = "the server against prop_localStateQueryServer, prop_connect, the frozen live 11.2.4 session, and that session over the running listener's socket with a restart after MsgDone and forker release"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/n2c/test_lsq_server.py"
+
+[[evidence]]
+label = "every cardano-cli 11.7.0.0 LocalStateQuery connection into the server and through run_n2c_server, byte for byte against the 11.2.4 node"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_n2c_cli_vectors.py"
+
+[[evidence]]
+label = "the result codecs against the Result_* goldens and the live GetSystemStart/GetChainPoint replies"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/n2c/test_lsq_result_codec.py"
+
+[[evidence]]
+label = "answerQuery's hard fork answers on the Haskell-written devnet snapshots (GetInterpreter against the ledger oracle's hardForkSummary bytes)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/n2c/test_lsq_answer_hfc.py"
+
+[[evidence]]
+label = "the listener without a TopLevelConfig and ChainDB: protocol 7 fails closed, other protocols unaffected"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py"

@@ -28,7 +28,7 @@ owner_branch = "m7.8.10-local-txsubmission"
 raises = ["CodecError"]
 note = "vibe's MsgSubmitTx codec expects a flat [0, era, bytes] and rejects Haskell's [0, [era_index, #6.24(tx)]] (LocalTxSubmission/Codec.hs:112-115, AcrossEras.hs:128-138, Shelley/Ledger/Mempool.hs:280-290); once the frame decodes, a GenTx that does not decode (1.13 gentx-codecs) must still be a codec error, never MsgRejectTx"
 
-# --- m7.0.4 golden corpus (VNODE-447): ApplyTxErr (m7.8.10), LedgerConfig (m7.8.12) and the Dijkstra cases (upgrade track). The SlotNo entries were deleted by m7.8.11a, and the Shelley-era LocalStateQuery results pass since m7.8.13a.
+# --- m7.0.4 golden corpus (VNODE-447): ApplyTxErr (m7.8.10), LedgerConfig (M7.4.27, m7.8.13) and the Dijkstra cases (upgrade track). The SlotNo entries were deleted by m7.8.11a, and the Shelley-era LocalStateQuery results pass since m7.8.13a.
 # Each entry is one vendored golden file (case id in brackets); see
 # docs/development/test-matrix.md for the per-kind table. The owner deletes the
 # entries its PR turns into XPASS.
@@ -85,9 +85,9 @@ note = "cardano/n2c/ApplyTxErr shelley: the m7.8.10a HFC ApplyTxErr codec reads 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/LedgerConfig]"
 finding = "N2C-07"
-owner_branch = "m7.8.12-lsq-server-forker"
+owner_branch = "m7.4.27-byron-ledger-pbft"
 raises = ["MissingCodecError"]
-note = "cardano/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result). Held off by m7.8.12b: the Byron PerEraLedgerConfig encoder is DEFER-LOW (M7.4.27), so answer_query raises UnsupportedQuery for DebugLedgerConfig and the connection closes (gap entry: LocalStateQuery fails closed)"
+note = "cardano/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result); the Cardano result needs Byron's PerEraLedgerConfig encoder, DEFER-LOW (M7.4.27). answer_query raises UnsupportedQuery for DebugLedgerConfig until M7.4.27 (DEFER-LOW), and the connection closes (gap entry: LocalStateQuery fails closed)"
 
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[cardano/QueryVersion3/CardanoNodeToClientVersion19/Query_Dijkstra_GetAllLedgerPeerSnapshot]"
@@ -232,9 +232,9 @@ note = "shelley/n2c/ApplyTxErr shelley: no vibe HFC ApplyTxErr codec (LocalTxSub
 [[divergence]]
 test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[shelley/QueryVersion3/ShelleyNodeToClientVersion15/LedgerConfig]"
 finding = "N2C-07"
-owner_branch = "m7.8.12-lsq-server-forker"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
-note = "shelley/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result). Held off by m7.8.12b, which answers DebugLedgerConfig with UnsupportedQuery: the Cardano result also needs the Byron encoder (DEFER-LOW, M7.4.27)"
+note = "shelley/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result); the Shelley block's LedgerConfig N2C codec is a Shelley result codec (m7.8.13). answer_query answers DebugLedgerConfig with UnsupportedQuery: the Cardano result also needs the Byron encoder (DEFER-LOW, M7.4.27)"
 
 [[divergence]]
 test_id = "packages/vibe-cardano/tests/network/n2c/test_lsq_query_codec.py::test_utxo_by_tx_in_decodes"
@@ -255,9 +255,9 @@ note = "GetUTxOByAddress (2, 6) reads Set Addr with LC.fromEraCBOR @era (Shelley
 # proxy by infra/ledger-oracle/scripts/n2c_cli_capture.py). Tests 7-8 decode and
 # re-encode every message cardano-cli and the node exchanged; test 9 replays each
 # LocalStateQuery connection into the m7.8.12b server over the capture's own
-# snapshot. A connection id is "<command>/<connection index>"; connection 0 of
-# every query is the same era probe (GetCurrentEra, GetGenesisConfig), tested once
-# under query-tip/0. The owner deletes the entries its PR turns into XPASS.
+# snapshot and through the running listener (m7.8.12c). A connection id is
+# "<command>/<connection index>"; connection 0 of every query is the same era
+# probe (GetCurrentEra, GetGenesisConfig), tested once under query-tip/0. The owner deletes the entries its PR turns into XPASS.
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_version_query_connection_closes_like_haskell"
@@ -685,13 +685,6 @@ finding = "N2C-16"
 owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["AssertionError"]
 note = "query-kes-period-info/1: the server fails closed (UnsupportedQuery) on GetGenesisConfig, a Conway era query m7.8.13 answers"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_running_listener_query_tip"
-finding = "N2C-16"
-owner_branch = "m7.8.12-lsq-server-forker"
-raises = ["AssertionError"]
-note = "run_n2c_server still serves the pre-M7 LocalStateQuery body: it fails on cardano-cli's first message, MsgAcquire VolatileTip [8] ('Unknown local state-query message ID: 8'), and closes the connection with no reply; the wiring of the m7.8.12b server into the listener (VNODE-546) fixes that, and the session's GetGenesisConfig needs m7.8.13's era results"
 
 # m7.0.9 tx differential, N2C sink (VNODE-552): vibe's LocalTxSubmission server
 # against a live 11.2.4 node's answers (accept, MsgRejectTx bytes, or a closed
