@@ -62,7 +62,14 @@ from vibe.cardano.storage.volatile_db import api as vol
 from vibe.cardano.testing.chain_blocks import add, add_inline, open_volatile_db, synth_block
 from vibe.core.resource_registry import ExceptionInLinkedThread, with_registry
 
-from .test_forge_loop_gates import DEVNET, SLOT, _Lock, _TrailingFragment, _TrailingTip
+from .test_forge_loop_gates import (
+    DEVNET,
+    SLOT,
+    _Lock,
+    _sole_pool_view,
+    _TrailingFragment,
+    _TrailingTip,
+)
 from .test_node import _make_pool_keys
 
 MAGIC = 42
@@ -506,10 +513,10 @@ def _run_forge_loop_until_store(error: BaseException) -> tuple[BaseException | N
     )
     sc = SlotConfig(system_start=start, slot_length=SLOT, epoch_length=10_000)
     pool_id = hashlib.blake2b(keys.cold_vk, digest_size=28).digest()
+    view = _sole_pool_view(pool_id)
     kernel = SimpleNamespace(
         epoch_nonce=SimpleNamespace(value=b"\x00" * 32),
-        stake_distribution={pool_id: 1},
-        stake_tvar=SimpleNamespace(value={}),
+        ledger_view=lambda _slot: view,
     )
     stores = [0]
 

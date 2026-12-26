@@ -38,7 +38,8 @@ from vibe.cardano.consensus.shelley.block import (
     p_header_issue_no,
     p_header_issuer,
 )
-from vibe.cardano.ledger.core.keys import KeyHash, hash_key
+from vibe.cardano.core_types import KeyHash
+from vibe.cardano.ledger.core.keys import hash_key
 from vibe.cardano.network.block import ORIGIN, Origin
 
 __all__ = [

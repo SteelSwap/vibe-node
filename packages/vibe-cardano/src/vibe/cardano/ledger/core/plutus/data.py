@@ -39,13 +39,13 @@ from vibe.cardano.binary.encoder import Encoder, encode_nested_cbor_bytes
 from vibe.cardano.binary.memo_bytes import MemoBytes, SafeHash, hash_annotated
 from vibe.cardano.core_types import (
     DataDecodeError,
+    DataHash,
     PlutusData,
     data_eq,
     decode_data,
     decode_data_at,
     encode_data,
 )
-from vibe.cardano.ledger.core.keys import DataHash
 
 __all__ = [
     "NO_DATUM",
@@ -184,7 +184,7 @@ def hash_data(d: Data) -> DataHash:
     ``HashAnnotated (Data era) EraIndependentData`` = ``getMemoSafeHash``
     (Data.hs:131-132).
     """
-    return DataHash(d.memo.safe_hash())
+    return d.memo.safe_hash()
 
 
 # ---------------------------------------------------------------------------
@@ -261,7 +261,7 @@ def hash_binary_data(bd: BinaryData) -> DataHash:
     ``HashAnnotated (BinaryData era) EraIndependentData`` over the
     newtype-derived ``originalBytes`` (Data.hs:211-215).
     """
-    return DataHash(SafeHash(hash_annotated(bd.binary)))
+    return SafeHash(hash_annotated(bd.binary))
 
 
 def dec_binary_data(d: Decoder) -> BinaryData:
@@ -316,7 +316,7 @@ Datum = NoDatum | DatumHash | InlineDatum
 
 def _dec_data_hash(d: Decoder) -> DataHash:
     # DecCBOR (SafeHash i) = DecCBOR (Hash HASH i): 32 bytes.
-    return DataHash(SafeHash(d.decode_fixed_sized(_HASH32)))
+    return SafeHash(d.decode_fixed_sized(_HASH32))
 
 
 def dec_datum(d: Decoder) -> DatumHash | InlineDatum:

@@ -33,9 +33,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from vibe.cardano.core_types import Credential
 from vibe.cardano.ledger.core.base_types import EpochInterval, NonNegativeInterval
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import Credential
 from vibe.cardano.ledger.core.plutus.cost_models import CostModel
 from vibe.cardano.ledger.eras.conway.governance.procedures import Anchor, Constitution
 from vibe.cardano.ledger.eras.conway.governance.state import Committee

@@ -1400,7 +1400,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** none for a node started from a Conway Mithril snapshot. Syncing Byron from genesis needs the Byron block (m7.4.27). No live call site validates headers with this code before the ChainDB cutover.
 
-**Status:** Byron EBB paths kept (DEFER-LOW). Which part of M7.3.8 covers what: 3.8a the generic `HeaderValidation` and the HFC header instances; 3.8b (VNODE-645) the Praos envelope checks, the per-era hook and `verifyHeaderIntegrity`; 3.8c (VNODE-646) the block wrappers, `blockMatchesHeader`, the TPraos `verifyHeaderIntegrity` and `verifyBlockIntegrity`, over the body hash of M7.1.12a.
+**Status:** Byron EBB paths kept (DEFER-LOW, m7.4.27, VNODE-584). Which part of M7.3.8 covers what: 3.8a the generic `HeaderValidation` and the HFC header instances; 3.8b (VNODE-645) the Praos envelope checks, the per-era hook and `verifyHeaderIntegrity`; 3.8c (VNODE-646) the block wrappers, `blockMatchesHeader`, the TPraos `verifyHeaderIntegrity` and `verifyBlockIntegrity`, over the body hash of M7.1.12a (VNODE-679).
 
 **Discovered during:** M7.3.8a (VNODE-570)
 
@@ -1440,7 +1440,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** off-by-one slots at exact sub-slot boundaries on fractional-slot devnets, which can misplace a forge or a future-block check by one slot. Mainnet's 1 s slots are exact. Module 3.17 reroutes conversions through the HFC summary and deletes `slot_arithmetic.py`; it should use exact (fixed-point or `Fraction`) time.
 
-**Status:** kept, documented here, until part 3.17b. Part 3.17a (VNODE-650) added the exact replacement: `blockchain_time.hard_fork_blockchain_time` and `in_future_check.real_header_in_future_check` compute with `Fraction` time over the HFC `Summary` and are checked against Haskell's `wallclockToSlot`/`slotToWallclock` answers, including 0.1 s devnet slots (0.3 s is slot 3). Part 3.17b replaces `SlotClock` with them and deletes `slot_arithmetic.py`, which closes this entry.
+**Status:** kept, documented here, until part 3.17b. Part 3.17a (VNODE-650) added the exact replacement: `blockchain_time.hard_fork_blockchain_time` and `in_future_check.real_header_in_future_check` compute with `Fraction` time over the HFC `Summary` and are checked against Haskell's `wallclockToSlot`/`slotToWallclock` answers, including 0.1 s devnet slots (0.3 s is slot 3). Part 3.17b (VNODE-684, Backlog until M7.3.14 and M7.3.16 merge) replaces `SlotClock` with them and deletes `slot_arithmetic.py`, which closes this entry.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
@@ -1520,7 +1520,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** selection only, so no new rejection before checkpoint C2. The bridge goes when ChainSel moves to typed headers (decision of 2026-12-23: its deletion folds into modules 3.14 and 6.9), which should also take the initial selection through `prefer_candidate_select_view` and add an HFC cross-era vector.
 
-**Status:** interim, until modules 3.14 and 6.9.
+**Status:** interim, until part 3.14b (no card yet; the work stays on VNODE-523) and module 6.9 (VNODE-566).
 
 **Discovered during:** M7.3.5 (VNODE-554)
 
@@ -1540,7 +1540,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** none for a node started from a Conway Mithril snapshot, which only ever asks the Conway question. Replaying pre-Conway history with protocol-version triggers (mainnet and preprod from genesis) stops with a typed error instead of guessing an era boundary. The projection reads the same parameters Haskell reads from a term the snapshot load already accepted, but it does not re-validate the skipped fields.
 
-**Status:** kept until m7.4.3 types the gov state in the `NewEpochState` codec and the ledger ports `ShelleyGovState` (then the projection in `ledger_state._gov_state_pparams` goes away). The same projection feeds the ledger view (`getPParams`, `mkBabbageForecast`): see the m7.3.11a entry below.
+**Status:** kept until m7.4.3 (VNODE-491) types the gov state in the `NewEpochState` codec and the ledger ports `ShelleyGovState` (then the projection in `ledger_state._gov_state_pparams` goes away). The same projection feeds the ledger view (`getPParams`, `mkBabbageForecast`): see the m7.3.11a entry below.
 
 **Evidence (preview, run 2026-12-23):** a preview relay snapshot at slot 131397079, written after cardano-node 10.7 (`meta`: backend `utxohd-mem`, `tablesCodecVersion` 1; `state` 50,420,608 bytes, SHA-256 `84ae9b59…9f5529`; `tables` 673,564,115 bytes). The pinned ledger oracle (`sha256:e3949e62817bb893123dc6d908d567ddceb18f27827cf80e5bf0f7bfe4f5d9ae`, cardano-node 11.2.4 code) loaded it twice with the preview `config.json`: once with the real `tables` (V2 `loadSnapshot`, which checks `crcOfConcat` of the two files against `meta`, ouroboros-consensus 5.5.0.0 `Storage/LedgerDB/V2/InMemory.hs:231-275`), once with the `state` alone beside an empty table (the `hfc_summary_vectors --preview-state` layout). vibe decoded the same `state` through `serialise_disk.decode_disk_ledger_state_from` and `decode_disk_chain_dep_state_from` and computed `encode_interpreter(mk_interpreter(hard_fork_summary(cfg, st)))` with the `HardForkLedgerConfig` built from the same file. Every field agrees:
 
@@ -1576,7 +1576,7 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Implications:** none for a Conway chain. Syncing from genesis through Byron needs the Byron ledger (m7.4.27).
 
-**Status:** kept (DEFER-LOW) for the Byron ledger state; the protocol-state part is closed by M7.3.15 (VNODE-530).
+**Status:** kept (DEFER-LOW, m7.4.27, VNODE-584) for the Byron ledger state; the protocol-state part is closed by M7.3.15 (VNODE-530).
 
 **Discovered during:** M7.3.12 (VNODE-512)
 
@@ -1594,9 +1594,9 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Delta:** m7.3.11a ports the `Forecast` type and its helpers, `crossEraForecastBound`, `protocolLedgerView`, the Praos `ledgerViewForecastAt` with its bound, `forecastToPraosLedgerView`, the ledger's `mkForecast`/`currentForecast`/`forecastChainChecks`, the `TPraosLedgerView` record and the TPraos → Praos `translateLedgerView`. Not ported yet: (1) the future branch: `future_forecast` (TICKF) is m7.4.24's stub and the pool distribution it would compute at an epoch boundary needs m7.4.13's `calculatePoolDistr`, so a slot after the tip but inside the range raises m7.4.24's `NotImplementedError` (plan module 3.11b); (2) the TPraos instance and `forecastToTPraosLedgerView` (with TPraos validation, plan module 3.18, DEFER-LOW); (3) the HFC instance (plan module 3.13). Babbage's gov state (`ShelleyGovState`) has no decoder (entry above), so `protocol_ledger_view` of a Babbage state fails to decode rather than answer; the Python `NewEpochState` carries no era tag, so the Conway record layout is assumed and a Babbage term is rejected by its record length.
 
-**Implications:** none on a live path: nothing in the running node calls the ledger view yet (the forge loop and chain-sync still use the interim float-sigma sources, replaced by 3.11b with the rest of CPH-7/CPH-12). On a Haskell-written Conway devnet snapshot the view at the tip matches Haskell's `nesPd` and current parameters exactly, and the stability window matches Haskell's era history.
+**Implications:** the forge loop's leader check reads the view through `NodeKernel.ledger_view` (part 3.11b, entry below); chain-sync's header validation does not yet (M7.7.13). On a Haskell-written Conway devnet snapshot the view at the tip matches Haskell's `nesPd` and current parameters exactly, and the stability window matches Haskell's era history.
 
-**Status:** open; closed by plan module 3.11b (future branch, PoolDistr check against Haskell for epoch e+1, float-sigma cleanup) and module 3.13 (HFC forecast). Haskell's own `forecastFor` verdicts (`OutsideForecastRange` fields, view at the tip, `protocolLedgerView` of Haskell's ticks) come from the ledger oracle's `ledger_view_forecast` / `protocol_ledger_view` ops in the pinned e3 image, frozen in `tests/conformance/vectors/consensus/ledger-view-forecast/forecast.oracle.jsonl`; `tests/conformance/consensus/test_ledger_view_forecast_vectors.py` compares vibe with them offline (the future-branch slots stay 3.11b's).
+**Status:** open for the future branch (TICKF, M7.4.24, VNODE-581) and the HFC forecast (module 3.13). Part 3.11b (VNODE-709) did the float-sigma cleanup and checked the `PoolDistr` of epoch e+1 against Haskell, through the kernel's interim (entry below); the library's future branch still raises M7.4.24's error. Haskell's own `forecastFor` verdicts (`OutsideForecastRange` fields, view at the tip, `protocolLedgerView` of Haskell's ticks) come from the ledger oracle's `ledger_view_forecast` / `protocol_ledger_view` ops in the pinned e3 image, frozen in `tests/conformance/vectors/consensus/ledger-view-forecast/forecast.oracle.jsonl`; `tests/conformance/consensus/test_ledger_view_forecast_vectors.py` compares vibe with them offline (the future-branch slots stay 3.11b's).
 
 **Discovered during:** M7.3.11a (VNODE-648)
 
@@ -1616,7 +1616,7 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Implications:** a wrong-era block or header, and a transaction across the Byron/Shelley boundary, gets Haskell's verdict and error value now; a transaction tagged with another Shelley-based era gets Haskell's dispatch but a verdict only once m7.1.13's codecs are registered and m7.8.9's era steps land; a matched one gets a verdict only when its era's step lands. m7.8.9 must reconcile the two `Except` conventions when it wires the HFC instance into the mempool. Nothing in the running node calls this code before the ChainDB cutover (6.9), chain-sync header validation (7.13) and the mempool cutover (8.9).
 
-**Status:** open; closes with the rest of M7.3.13 (3.13b) and the era steps' owners. `matchTx` re-decode ported (M7.8.9a); rematch/reapplyTxs M7.8.9b.
+**Status:** open; closes with the rest of M7.3.13: 3.13b (VNODE-680, the tick-then-apply library), 3.13c (the devnet wrong-era block check; no card yet, the work stays on VNODE-516) and the era steps' owners. `matchTx` re-decode ported (M7.8.9a); rematch/reapplyTxs M7.8.9b.
 
 **Discovered during:** M7.3.13a (VNODE-649)
 
@@ -1682,23 +1682,45 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 ---
 
-## Consensus — the Byron to Shelley translation handles only an empty Byron UTxO and an empty AVVM stash
+## Consensus — the Byron to Shelley translation handles the genesis UTxO but not AVVM balances
 
-**Spec reference:** none (consensus). Haskell: `translateLedgerStateByronToShelleyWrapper` (ouroboros-consensus-cardano `Cardano/CanHardFork.hs:342-367`), `translateToShelleyLedgerState` (cardano-ledger `Shelley/API/ByronTranslation.hs`), `translateLedgerStateShelleyToAllegraWrapper` (`CanHardFork.hs:481-545`), `returnRedeemAddrsToReserves` (`Shelley/LedgerState/NewEpochState.hs:126-145`).
+**Spec reference:** none (consensus). Haskell: `translateLedgerStateByronToShelleyWrapper` (ouroboros-consensus-cardano `Cardano/CanHardFork.hs:342-367`), `translateToShelleyLedgerState` and `translateUTxOByronToShelley` (cardano-ledger `Shelley/API/ByronTranslation.hs`), `genesisUtxo` (cardano-ledger `byron/ledger/impl/src/Cardano/Chain/UTxO/GenesisUTxO.hs`), `translateLedgerStateShelleyToAllegraWrapper` (`CanHardFork.hs:481-545`), `returnRedeemAddrsToReserves` (`Shelley/LedgerState/NewEpochState.hs:126-145`).
 
 **Era:** Byron → Shelley, Shelley → Allegra
 
 **Spec says:** the Shelley ledger spec's Byron translation turns every Byron UTxO entry into a Shelley one and stashes the redeem (AVVM) addresses. The Allegra translation returns their coin to the reserves.
 
-**Haskell does:** translates the whole Byron `cvsUtxo`, stashes the AVVM entries in `stashedAVVMAddresses`, and at the Allegra boundary deletes them from the UTxO table (`isBootstrapRedeemer`) and adds their coin to the reserves.
+**Haskell does:** the genesis Byron UTxO is `genesisUtxo`: one entry `TxInUtxo (hash addr) 0` per `nonAvvmBalances` address and one per AVVM key (`makeRedeemAddress`). The translation carries every entry over (the Byron `TxId` bytes become the Shelley `TxId`, the address becomes a bootstrap `TxOutCompact`; a zero-value output is dropped), takes `maxLovelaceSupply - sumCoinUTxO` as the reserves, stashes the redeem entries in `stashedAVVMAddresses`, and at the Allegra boundary deletes them from the UTxO table (`isBootstrapRedeemer`) and adds their coin to the reserves.
 
-**Delta:** vibe has no Byron ledger or Byron address type (DEFER-LOW, m7.4.27). `consensus.byron.ledger.ByronLedgerState` holds only the tip and the UTxO the translation reads. A non-empty Byron UTxO, or a non-empty stash at the Allegra boundary, raises `ByronUTxONotTranslated`. Everything else in the translation is ported: the tip (`translatePointByronToShelley`), the reserves (`maxLovelaceSupply` minus the UTxO), the genesis delegates, the parameters, and the instant stake (empty, as in Haskell). The Shelley state is also built with `emptySnapShots`, m7.4.13's (`ledger.core.state.snapshots`). An empty Byron ledger crosses into Shelley (`test_byron_genesis_state_crosses_into_shelley` in `packages/vibe-cardano/tests/consensus/test_can_hard_fork.py`).
+**Delta:** since M7.3.16 (VNODE-540) vibe builds `genesisUtxo` for `nonAvvmBalances` (`ledger.eras.byron.chain.genesis_utxo`: base58 address decode, the `Address` re-encoding, `blake2b-256` of the serialized address) and translates it as Haskell does (`translate_utxo_byron_to_shelley`; the reserves from the UTxO; the stash from `isBootstrapRedeemer`, `is_redeem_address`). Under LedgerDB V2 (decision A2) the translated UTxO lands in the Shelley state's `UTxOTables`, not in the NES, so that the Allegra translation (which stows only the stash) keeps it. AVVM balances need `makeRedeemAddress` and the redeem verification key type, which are not ported: a genesis with a non-empty `avvmDistr` builds a lazy UTxO that raises `AvvmBalancesNotBuilt` (m7.4.27) when first read, as Haskell's lazy `genesisUtxo` is only forced by the translation. A Byron start (mainnet, preprod) never reads it at start-up. Tested: `tests/conformance/consensus/test_cardano_initial_state_vectors.py` (the Conway devnet's three Byron balances equal Haskell's UTxO table entries byte for byte) and `packages/vibe-cardano/tests/consensus/test_cardano_initial_state.py` (base58 round trips for the devnet and preview genesis, zero-value drop, reserves, the lazy AVVM refusal).
 
-**Implications:** a chain that starts in Byron with an empty Byron genesis UTxO crosses as Haskell does (since m7.4.13). A Byron genesis with non-AVVM balances cannot cross yet. The repo's Conway devnet vector (`tests/conformance/vectors/ledger/devnet-conway/env/byron-genesis.json`) has three, so a node started from that genesis needs the Byron UTxO translation (Byron addresses in `TxOut`, m7.1.8 and m7.4.27). Mainnet and preprod from genesis cannot cross either, and they need the Byron ledger anyway. A Mithril-started Conway node never crosses.
+**Implications:** a test network forked to a Shelley-based era at epoch 0 with Byron `nonAvvmBalances` now starts with Haskell's UTxO. A chain with AVVM balances (mainnet) can only cross into Shelley after m7.4.27, and needs the Byron ledger for replay anyway (DEFER-LOW). A Mithril-started node never crosses.
 
-**Status:** kept (DEFER-LOW). The empty-snapshot step is closed by m7.4.13.
+**Status:** narrowed by M7.3.16; AVVM kept (m7.4.27, VNODE-584). The empty-snapshot step is closed by m7.4.13. Since the M7.3.15 checks (VNODE-530) the table diff these two boundaries produce is compared with Haskell's: the Shelley → Allegra row of `translate_era` reports `diff_deletes` 0 for the golden `LedgerState_Shelley` (an empty stash), and vibe's count, the outputs of the input state's `stashedAVVMAddresses`, is the same (`test_translation_diff_counts_match_haskell` in `tests/conformance/test_era_translation_vectors.py`; a mutation with a two-output stash gives 2). The Byron → Shelley inserts (the translated UTxO) have no Haskell row: the golden `LedgerState_Byron` holds a non-empty Byron UTxO, which needs the Byron ledger codec (m7.4.27), so that row is held off in `docs/development/milestones.md` (S1/S3/S5).
 
-**Discovered during:** M7.3.15 (VNODE-530)
+**Discovered during:** M7.3.15 (VNODE-530); narrowed in M7.3.16 (VNODE-540)
+
+---
+
+## Consensus — `protocolInfoCardano` builds the ledger and consensus configs and the initial state only
+
+**Spec reference:** none (consensus). Haskell: `protocolInfoCardano` and `mkInitExtLedgerStateCardano` (ouroboros-consensus 88ae3dbc `ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:495-530, 880-960`), `seedInitialStakeSnapshots` (`Node.hs:378-411`), `injectInitialExtLedgerState` (`ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Embed/Nary.hs:290-360`), cardano-ledger 8af7a3a9 `initialLeiosMaxKeyAge` (`libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:137-146`).
+
+**Era:** every era (start-up)
+
+**Spec says:** nothing.
+
+**Haskell does:** returns `ProtocolInfo { pInfoConfig, pInfoInitLedger }` and the block forgings. `pInfoConfig` is the full `TopLevelConfig`: the HFC consensus, ledger, block, codec and storage configs and the checkpoints. `pInfoInitLedger` is the Byron genesis `ExtLedgerState` injected at slot 0 into the first era (`extendToSlot 0` through every `AtEpoch 0` boundary, the chain-dependent state aligned with `translateChainDepState`), then, in the current era only, `injectIntoTestState` and `seedInitialStakeSnapshots` (go and set from mark for `AtEpoch 0`, set only for `AtEpoch 1`). `initialLeiosMaxKeyAge` is a lazy field of the seeded `mkSetSnapShot`.
+
+**Delta:** `consensus.hardfork.cardano.node.protocol_info_cardano` builds the ledger config, the consensus config (the Praos partial configs; the PBft and TPraos partial configs are `None` until their protocols are built, M7.3.18 and the Byron ledger), the checkpoints and `pInfoInitLedger` as Haskell does. The block, codec and storage configs are `None` (their owners build them where they are used), and the block forgings are built by the node's credentials path, not here. `initialLeiosMaxKeyAge` is computed only when the mark snapshot has a non-zero Leios committee size (no era before Dijkstra has one), because 11.2.4 accepts an epoch length of 0 at this point and fails later with `divide by zero` (the start-up goldens `shelley_epoch_length_zero`). The Peras state is `NoPerasEnabled` as at `Origin`. The pre-Conway `injectIntoTestState` (`shelleyRegisterInitialFundsThenStaking`, Alonzo and Babbage after `alonzoInjectCostModels`) is `ledger.eras.shelley.pre_conway_transition`; the Conway one is m7.4.18's.
+
+**Implications:** an empty-database start (`node/run.py`) feeds the kernel this state, as the LedgerDB's `initFromGenesis` does, so the forge loop's sigma on a devnet is the genesis `nesPd` from slot 0. The `None` configs are not read on that path.
+
+**Evidence:** `tests/conformance/consensus/test_cardano_initial_state_vectors.py` against the 11.2.4 Conway devnet db-analyser snapshot at slot 1349 (no transaction before it, so its stake is the genesis stake): the nine UTxO table entries byte for byte, `nesPd` equal to the snapshot's and to the pinned oracle's `protocol_ledger_view` and `ledgerViewForecastAt` (3 pools, sigma 1/3 each), the 3 pools, 3 DReps, 3 delegations, committee state, committee, constitution and current parameters equal, the forge loop's sigma at slots 1, 499, 500 and 999; the 270 start-up goldens (both dialects) including `shelley_initialfunds_neg_coin`, which needed the injection. The direct check of `pInfoInitLedger` waits for an `init_ext_ledger_state` oracle op (VNODE-540, skipped test).
+
+**Status:** open for the `None` configs (their owners), the oracle op (VNODE-540) and the 48 h devnet sync from slot 0.
+
+**Discovered during:** M7.3.16 (VNODE-540)
 
 ---
 
@@ -1712,13 +1734,15 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Haskell does:** forecasts a ledger view across a boundary. Inside the bound (`boundSlot + stabilityWindow` from Byron, `crossEraForecastBound` otherwise) it takes the source era's forecast, translated (TPraos → Praos at Alonzo → Babbage). At or past the bound it returns `OutsideForecastRange`.
 
-**Delta:** `consensus.hardfork.cardano.can_hard_fork.forecast_byron_to_shelley` and `forecast_across_shelley` port the bounds, the error and the translation. `crossEraForecastBound` and the Praos `ledgerViewForecastAt` are ported (m7.3.11a, `consensus.forecast`), so `forecast_across_shelley` now runs the source era's forecast inside the bound, with three limits: (1) out of Shelley … Alonzo `ledgerViewForecastAt` is the TPraos instance (`forecastToTPraosLedgerView`, plan module 3.18), so those eras raise `NotImplementedError` naming m7.3.18 rather than answer with a Praos-shaped view; (2) a slot after the tip takes the ledger's `futureForecast` (TICKF), m7.4.24's stub (plan module 3.11b); (3) out of Babbage the forecast reads the gov state through the Conway record layout (the 3.11a entry above), so the Babbage golden ledger state fails to decode. From Byron the forecast is `mkInitialShelleyForecast` (m7.4.24), so inside the bound it raises `NotImplementedError`. Haskell turns a failure of the inner forecast into `error`; vibe lets the inner `OutsideForecastRange` through, which Haskell says cannot happen (`futureLedgerView`'s bounds are never below `maxFor`). Tested: `OutsideForecastRange` from Byron and across Shelley-based eras, and the 3.18 refusal out of the Shelley, Mary and Alonzo golden ledger states.
+**Delta:** `consensus.hardfork.cardano.can_hard_fork.forecast_byron_to_shelley` and `forecast_across_shelley` port the bounds, the error and the translation. `crossEraForecastBound` and the Praos `ledgerViewForecastAt` are ported (m7.3.11a, `consensus.forecast`), so `forecast_across_shelley` now runs the source era's forecast inside the bound, with three limits: (1) out of Shelley … Alonzo `ledgerViewForecastAt` is the TPraos instance (`forecastToTPraosLedgerView`, plan module 3.18), so those eras raise `NotImplementedError` naming m7.3.18 rather than answer with a Praos-shaped view; (2) a slot after the tip takes the ledger's `futureForecast` (TICKF), m7.4.24's stub; (3) out of Babbage the forecast reads the gov state through the Conway record layout (the 3.11a entry above), so the Babbage golden ledger state fails to decode. From Byron the forecast is `mkInitialShelleyForecast` (m7.4.24), so inside the bound it raises `NotImplementedError`. Haskell turns a failure of the inner forecast into `error`; vibe lets the inner `OutsideForecastRange` through, which Haskell says cannot happen (`futureLedgerView`'s bounds are never below `maxFor`). Tested: `OutsideForecastRange` from Byron and across Shelley-based eras, and the 3.18 refusal out of the Shelley, Mary and Alonzo golden ledger states.
 
 **Implications:** header validation across an era boundary from a node in the earlier era cannot use a forecast yet. A Conway node has no later era to forecast into.
 
-**Status:** open; closes with m7.3.18 (TPraos forecast), m7.3.11b and m7.4.24 (TICKF), and the typed pre-Conway gov state in the ledger view.
+**Status:** open; closes with m7.3.18 (TPraos forecast, VNODE-585, DEFER-LOW), m7.4.24 (TICKF, VNODE-581), and the typed pre-Conway gov state in the ledger view. Part 3.11b (VNODE-709) added nothing across eras: the kernel's ledger view refuses a non-Praos held state and assumes no era transition after the held one.
 
 **Discovered during:** M7.3.15 (VNODE-530)
+
+---
 
 ## Consensus — Byron headers have no tiebreaker view or tentative header view (DEFER-LOW)
 
@@ -1737,3 +1761,65 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 **Status:** DEFER-LOW; closes with the typed Byron block.
 
 **Discovered during:** M7.6.6b, ChainSel's Cardano instances
+
+---
+
+## Consensus — vibe's era translations return no table diff; the diff is derived and checked against Haskell's
+
+**Spec reference:** none (consensus, UTxO-HD). Haskell: `translateLedgerStateWith` of `TranslateLedgerState` returns `LedgerState blk' DiffMK` (`HardFork/Combinator/State/Types.hs`); `translateLS` in `extendToSlot` (`HardFork/Combinator/State.hs:327-330`); `translateLedgerStateByronToShelleyWrapper` (`valuesAsDiffs . unstowLedgerTables`, `Cardano/CanHardFork.hs:342-367`), `translateLedgerStateShelleyToAllegraWrapper` (`avvmsAsDeletions`, :481-545), the Allegra … Conway wrappers (`noNewTickingDiffs`, :560-711).
+
+**Era:** every boundary
+
+**Spec says:** nothing (the ledger specs have no tables).
+
+**Haskell does:** each translation returns the new era's state with a UTxO table diff: inserts for every output of the translated Byron UTxO, deletes for every stashed AVVM output at Shelley → Allegra, and an empty diff at every other boundary. `upgradeTxOut` keeps every output's compact constructor and memoised bytes (`upgradeAlonzoTxOut`, `upgradeBabbageTxOut`, `translateDatum`, `translateTimelock`).
+
+**Delta:** `consensus.hardfork.cardano.can_hard_fork` returns the translated `ShelleyLedgerState` alone; the table diff is the LedgerDB's to apply (plan module 6.3), and `upgradeTxOut` is the identity on vibe's `CompactTxOut` (its MemPack bytes). The diff is checked rather than carried: `vibe.tools.oracle.era_translation_vectors.vibe_translation_diff` derives vibe's counts from the input and output states (Byron → Shelley: the output's UTxO, counted in its `NewEpochState` and in its `shelley_ledger_tables`, where M7.3.16's Byron → Shelley translation unstows the genesis UTxO; Shelley → Allegra: the input's stash; otherwise none, and the state's tables must be unchanged). Evidence on the pinned e3 image: the counts equal `diff_inserts` / `diff_deletes` on all five `translate_era` rows of `vectors.json` and on the 11 accepted rows of `datum_memo_probes.json`; no translated state of the 11 rows of `vectors.json` or the 11 accepted probes holds an `UndecodedTerm` (`undecoded_terms`, which walks every `Mapping`, including the `MappingProxyType` maps the states are built from); and the 18 probes (inline datums with non-canonical CBOR, a datum that is not `Data`, datum hashes, native and Plutus reference scripts, and 7 refused inputs) give Haskell's translated bytes or Haskell's refusal offset (`tests/conformance/test_datum_memo_probe_vectors.py`). Mutations: a two-output AVVM stash gives 2 deletes, a translation that touches the tables is refused, an `UndecodedTerm` put back into a translated state, as a field or inside a read-only map, is found at its path, the translated UTxO moved into the tables still counts as inserts, and a canonically re-encoded inline datum no longer equals Haskell's bytes.
+
+**Implications:** none for verdicts while the derived counts agree. When the LedgerDB applies a Byron → Shelley or Shelley → Allegra translation with a non-empty UTxO or stash (m7.4.27, DEFER-LOW), it has to produce these diffs itself; the check above then compares them.
+
+**Status:** kept (structural: vibe's LedgerDB, not the translation, owns the tables). Checked since M7.3.15 (VNODE-530; closes BHFC-5 and BHFC-9 together with the devnet items held off in `docs/development/milestones.md`).
+
+**Discovered during:** M7.3.15 (VNODE-530)
+
+---
+
+## Consensus — the forge loop's ledger view comes from one held ledger state
+
+**Spec reference:** none (consensus); Ouroboros Praos (the stability window of 3k/f slots). Haskell: `getLedgerView` (ouroboros-consensus 88ae3dbc, `ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/NodeKernel/Forge.hs:325-352`), called on the read-only forker at `bcPrevPoint` (`Forge.hs:91-100`); `ledgerViewForecastAt` of the Praos instance (`ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/SupportsProtocol.hs:100-127`); `meetsLeaderThreshold` (`ouroboros-consensus-protocol/.../Protocol/Praos.hs:541-561`); cardano-ledger 8af7a3a9 `calculatePoolDistr` (`libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:647-667`), `mkStakePoolSnapShot` (`:217-258`), Conway `newEpochTransition`'s `pd'` (`eras/conway/impl/src/Cardano/Ledger/Conway/Rules/NewEpoch.hs:178`) and TICKF (`Rules/Tickf.hs:34-66`).
+
+**Era:** Babbage, Conway (Praos)
+
+**Spec says:** the slot leader's stake is its share of the stake distribution two epochs back; a view is only safe up to the stability window past the ledger tip.
+
+**Haskell does:** for every slot, `forecastFor (ledgerViewForecastAt cfg (ledgerState unticked)) currentSlot` on the ledger state at the block the forge builds on (`bcPrevPoint`). At that state's tip the view is `currentForecast` (`plvPoolDistr = nesPd`); for a later slot below `maxFor = stabilityWindow + succWithOrigin at` it is `futureForecast` (TICKF: inside an epoch nothing changes, across a boundary `nesPd := ssStakeMarkPoolDistr` and the next-epoch parameters); from `maxFor` on it is `OutsideForecastRange`, traced as `TraceNoLedgerView`, and nothing is forged. The leader check reads `individualPoolStake`, an exact `Rational`, 0 for a pool not in the distribution.
+
+**Delta:** vibe-node's `NodeKernel` holds one `ExtLedgerState` (`set_ext_ledger_state`; on a Mithril start the snapshot's, decoded by `decode_ext_ledger_state`), which block application does not advance yet (M7.4.25, M7.6.9). `NodeKernel.ledger_view(slot)` answers (decision D-I2, interim): (1) at the held tip, the library forecast, exactly as Haskell; (2) a later slot of the held epoch, `protocolLedgerView` of the held state ticked inside the epoch, with **no** range exit; (3) a slot of a later epoch, the same view with the pool distribution held for that epoch: for the epoch after the held state, `ssStakeMarkPoolDistr` of its snapshots (what NEWEPOCH and TICKF install; exact), and after that the epoch-boundary hook's result (`NodeKernel.rotate_snapshots`), turned into an exact `PoolDistr` with `calculatePoolDistr` (`consensus/snap.mark_pool_distr`) from the kernel's legacy stake copy; the size limits and protocol version stay the held state's (the TICKF pparams half is M7.4.24's); (4) no state, a non-Praos era, a slot before the held tip, or an epoch with no pool distribution: `NoHeldLedgerView`, which the forge loop traces as `TraceNoLedgerView` and forges nothing. The forge loop still applies Haskell's range bound against `bcPrevPoint` (`slot >= stabilityWindow + succWithOrigin bcPrevPoint` traces `TraceNoLedgerView`). The epoch of a slot is the held era's (`slotToEpoch` with its start bound and epoch size), assuming no later era. No float is involved anywhere.
+
+**Implications:** this is on the running node's forge path. Within the held epoch and the next one (the Mithril snapshot's epoch, or devnet epochs 0 and 1 from the genesis state M7.3.16 feeds) the sigma is exactly Haskell's, so vibe-node leads in exactly the slots Haskell would let it. Past `maxFor` of the held tip the deviation is only the value source: the bound against the chain tip is Haskell's, so no slot is forged that Haskell would skip for the range, and the value is the same as long as the held epoch's `nesPd` is. From the second epoch after the held state the sigma is exact over the legacy stake copy but that copy is not the ledger's (it is updated from block bodies outside the ledger rules, and its boundary fires after the first block of the new epoch is applied), so it can differ from Haskell's `nesPd`; a wrong sigma only changes whether vibe-node forges (a block it forges with too high a sigma fails Haskell's header validation with `VRFLeaderValueTooBig`). It never changes which blocks vibe-node accepts, because chain-sync does not read this view (M7.7.13). An empty-DB start holds the genesis `ExtLedgerState` (M7.3.16, `protocol_info_cardano`), so in epochs 0 and 1 its sigma is the genesis `nesPd` (epoch 1's is the genesis mark's `ssStakeMarkPoolDistr`). From epoch 2 the epoch-boundary hook's input, the legacy stake copy, is all there is. Until M7.3.16b an empty-DB start never seeded it, so the epoch-2 `PoolDistr` was empty and every pool's sigma 0 (at f < 1 the node stopped leading from epoch 2). M7.3.16b seeds it from `pInfoInitLedger` (next entry): epoch 2 is now exactly Haskell's, and from epoch 3 the copy lacks the rewards NEWEPOCH credits (measured: sigma 1/3 where Haskell's is 208378334509/625299855060 for one pool in epoch 3). Mutation checks: the next-epoch view kept as `nesPd`, or the in-epoch branch removed, fail the vectors below.
+
+**Evidence:** `tests/conformance/consensus/test_kernel_ledger_view_vectors.py` builds the kernel from vibe's own decode of the Conway devnet db-analyser snapshots (slots 1349 and 1358, the 3.11a vectors from the pinned e3 image) and compares, pool by pool as exact rationals with VRF key hashes and the total active stake (Haskell's `pool_distr_cbor` read with `cbor2`): the whole view at the tip and a later slot of the epoch (2 slots per snapshot), the next epoch's pool distribution at two `ledgerViewForecastAt` slots and Haskell's `protocolLedgerView` across the boundary (3 per snapshot), every devnet pool's leader-check sigma (12 per snapshot), the library's `OutsideForecastRange` at `maxFor` with Haskell's `outsideForecastMaxFor`, and the Mithril boot path's snapshot choice. `packages/vibe-cardano/tests/node/test_kernel_ledger_view.py` checks that the forge loop hands `checkLeaderNatValue` the view's `Fraction` unchanged, and forges nothing without a view or for a pool absent from it. Since M7.8.15a the view reaches the leader check inside `checkShouldForge`, as the ledger view of the interim ticked state (`InterimTickedLeaderView` in `node/forge.py`), which calls `meets_leader_threshold` on it; all 600 `checkIsLeader` oracle answers go through that path (`packages/vibe-cardano/tests/node/test_forge_leader_oracle.py`).
+
+**Status:** interim (decision D-I2). Owners: the range exit of an advancing ledger state, M7.4.25 and M7.6.9 (VNODE-566); exactness from the second epoch after the held state, M7.4.23a, M7.4.15b and per-block application; the TICKF pparams half and the library's future branch, M7.4.24 (VNODE-581); the chain-sync client's ledger view, M7.7.13; cross-era views, M7.3.18 (VNODE-585). The empty-DB feed is closed by M7.3.16 (VNODE-540); its legacy stake copy by the interim M7.3.16b (VNODE-746).
+
+**Discovered during:** M7.3.11b (VNODE-709)
+
+## Consensus — an empty-DB start seeds the legacy stake copy from pInfoInitLedger (interim)
+
+**Spec reference:** Shelley ledger spec, SNAP (stake distribution snapshots) and NEWEPOCH. Haskell: cardano-ledger 8af7a3a9 `snapTransition` (`eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Snap.hs:77-102`), `snapShotFromInstantStake` (`libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:619-631`), `resolveActiveInstantStakeCredentials` (`libs/cardano-ledger-core/src/Cardano/Ledger/State/Stake.hs:220-246`), Conway `newEpochTransition` (`updateRewards` before EPOCH, `eras/conway/impl/src/Cardano/Ledger/Conway/Rules/NewEpoch.hs:168-175`; `pd' = ssStakeMarkPoolDistr`, `:178`); ouroboros-consensus 88ae3dbc `protocolInfoCardano`'s `pInfoInitLedger` (`ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:880-960`).
+
+**Era:** Babbage, Conway (Praos); a Byron-start state is left alone.
+
+**Spec says:** at each epoch boundary SNAP takes the mark snapshot of the current stake (UTxO stake per credential plus the account balance of each registered, delegating account), and NEWEPOCH installs the previous mark's pool distribution as `nesPd`.
+
+**Haskell does:** the LedgerDB of an empty database starts from `pInfoInitLedger`, and every boundary runs NEWEPOCH on the ledger state the applied blocks produced: `applyRUpd` credits the rewards, then EPOCH's SNAP takes the mark from the instant stake and the accounts.
+
+**Delta:** vibe-node does not apply blocks to its held ledger state yet (M7.4.25, M7.6.9); from the second epoch after the held state its ledger view reads the epoch-boundary hook's pool distribution, computed from the kernel's legacy stake copy. On an empty database `node/run.py` now seeds that copy from `pInfoInitLedger` (`seed_legacy_stake_copy_from_genesis`): per credential the instant stake plus the registered account's balance, the accounts as the registration index, their pool delegations, and the `PState` pools rebuilt with `stakePoolStateToStakePoolParams`. The copy has no reward accounting, so from epoch 3 of a genesis start its stake lacks the reward balances Haskell's mark includes. The seed is a no-op on a non-empty database and on a copy a Mithril bootstrap or a replay already wrote.
+
+**Implications:** forge-side only (chain-sync does not read this view, so no inbound verdict changes). Epoch 2 of a genesis start is exactly Haskell's (the whole `PoolDistr`). From epoch 3 each pool's sigma is the genesis share where Haskell's includes the rewards; on the epoch-boundary devnet chain one pool's sigma is 1/3 where Haskell's is 0.333185 in epoch 4, so in a slot whose VRF value falls between the two thresholds vibe-node would forge a block the Haskell nodes reject (`VRFLeaderValueTooBig`), and the gap grows as rewards accrue. Held off with the legacy copy (milestones S1/S3/S5, the M7.3.16b rows).
+
+**Evidence:** `tests/conformance/consensus/test_cardano_initial_state_vectors.py`: on the Conway devnet (slot 1349) sigma in epoch 2 equals Haskell's `nesPd`, and the unseeded run gives 0 (mutation); the seed's `mark_pool_distr` equals vibe's SNAP of `pInfoInitLedger` and its `ssStakeMarkPoolDistr`, and, seeded from Haskell's slot-1348 state whose accounts hold rewards, vibe's SNAP of that state (mutation: dropping the balances fails); on the `epoch-boundary/chain` devnet (Haskell states at slots 1348, 1898 and the oracle's tick to 2000) epoch 2's `PoolDistr` is Haskell's exactly, and in epochs 3 and 4 vibe's per-pool stake plus the delegator's credited reward balance is Haskell's, with equal VRF keys (the strict xfail `test_sigma_at_epochs_3_and_4_of_a_genesis_start_is_haskells` pins the residual); `run.py`'s boot seeds an empty database and leaves a non-empty one alone.
+
+**Status:** interim (M7.3.16b, VNODE-746, Elder-approved 2026-12-26). Deleted when the ledger's own boundary (M7.4.23a, M7.4.15b) runs on applied blocks and the M7.4.25 / M7.6.9 cutover lands (owner m7.6.9 / S6 with m7.4.23a / S4b; gate C2); M7.8.18 deletes the legacy copy.
+
+**Discovered during:** M7.3.16 review (PR #274)

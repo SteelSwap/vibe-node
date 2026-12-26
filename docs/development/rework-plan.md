@@ -436,7 +436,8 @@ Each item is deleted by exactly one module.
 |---|---|
 | `VC/consensus/{praos.py,chain_selection.py}`, `__init__` re-exports, `validate_checkpoint`/`Checkpoints`, chain-selection/apply_header tests and benchmark | 3.1 |
 | `hfc.Era`, `PROTOCOL_VERSION_ERA`, `ERA_MIN_PROTOCOL_VERSION`, `detect_era_transition`, `serialization/block.Era`, `max(0, era_tag-1)` arithmetic, LSQ ad-hoc era numbering | 3.2 |
-| `VC/consensus/{praos_state,nonce}.py`, `praos_state.cache.json`, `praos_state.json` legacy oracle, `VIBE_USE_LEGACY_PRAOS_ORACLE`, praos cache save in `chaindb.py`, `run.py` oracle branch, 7 nonce/praos test files | 3.3 |
+| `VC/consensus/{praos_state,nonce}.py`, `praos_state.json` legacy oracle, `VIBE_USE_LEGACY_PRAOS_ORACLE`, `run.py` oracle branch, 7 nonce/praos test files | 3.3 |
+| The praos nonce cache: `praos_state.cache.json`, the praos cache save in `chaindb.py`, the cache constants in `VC/consensus/praos_state.py`, and the diagnostics that name it (`infra/preview-sync/diagnostics/{diagnose_inspect_tvar,diagnose_live}.py`) (moved from 3.3 and 3.14 on 2026-12-25: 3.3 is library-only and left them live; VNODE-710, gate `test_gate_no_nonce_cache`) | 6.9 |
 | `hfc.EraParams`, `MAINNET_TRANSITIONS`, `HFCState`, `slot_to_epoch_hfc`, `PastHorizonError`, `invariant_check` | 3.4 |
 | Inline VRF tiebreak in `chaindb.py`, persisted `vrf_output` plumbing | 3.5 |
 | `crypto/vrf.certified_nat_max_check`, `forge/leader.py`, Decimal/float leader tests | 3.6 |
@@ -451,7 +452,7 @@ Each item is deleted by exactly one module.
 | Dead strict cert path `ledger/shelley_delegation.py:202-609` | 4.10 |
 | Dead `epoch_boundary.py` parts; `consensus/rewards.py` | 4.13; 4.14 |
 | `ledger/{delegation,shelley_delegation,stake_credential}.py`, `consensus/{snap,epoch_boundary,journal}.py`, Mithril positional ledger decoders, the pycardano and cbor2 submodules once nothing imports them (D2; 0.1 removes cbor2 earlier if it is already unused). The pycardano *dependency* stays: vibe-node builds on Elder's pycardano fork (B3) | 4.26 |
-| `vendor/uplc` (replaced by Elder's uplc fork as the evaluator, B5), `plutus/evaluate.py` glue, uplc#35 property test | 5.10 |
+| `plutus/evaluate.py` glue, uplc#35 property test. (`vendor/uplc` stays: decision B5 made it Elder's uplc fork, the evaluator, and dropped its removal; VNODE-571 comment of 2026-12-22) | 5.10 |
 | `plutus/cost_model.py` (5.3 tables, 5.8 types), `plutus/context.py` (5.9a/5.9b), duplicate Plutus types in `alonzo_types.py` (5.8 shim), `PYSECP_SO` crutch in `conftest.py` (5.5b), `VIBE_NODE_ROOT` hack (5.6) | as listed |
 | `VC/security.py`, `test_cardano_type_roundtrips` | 1.1 |
 | Three Ed25519 backends collapsed to one: PyNaCl (libsodium) for Ed25519 and KES after a differential test against Haskell; the native extension is VRF-only (B4) | 1.2 (1.10 drops its last caller) |
@@ -481,6 +482,8 @@ Each item is deleted by exactly one module.
 | `test_cddl_conformance.py` | 0.5 |
 | Unpinned or stale oracle images, devnet on 10.4.1, hand-written devnet genesis/config, `uv run` entrypoint, any devnet step in CI workflows | 0.1, 0.6 |
 | Self-referential tests | Each owning module deletes its own; **0.15** gates that none remain (EVID-11) |
+
+EPOCH-08 and EPOCH-09 close with 6.9 (registry), not with the deletions above: 6.9 is the swap that stops the live path from mutating the kernel's epoch, stake and cert globals per received block, and from gating SNAP on being near the tip. The kernel copies (8.18) and `forge_loop.py`'s copies (8.15) are deleted after C2 as dead code. Until they are, no reader of them may decide a verdict: from 6.9 on, the forge's leader check reads stake and nonces from the LedgerDB tip's ledger view (or the copies are fed from it), never a copy that 6.9 stopped updating. 6.9's acceptance shows this. (Settled between the lanes, 2026-12-25.)
 
 ## After the repair: upgrade track, NEW and DEFER-LOW
 

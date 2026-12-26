@@ -29,6 +29,8 @@ from fractions import Fraction
 from typing import Any
 
 from vibe.cardano.consensus.hardfork.cardano.eras import ByronBlockNotSupported, CardanoEra
+from vibe.cardano.consensus.praos_state import tick_praos_state
+from vibe.cardano.consensus.protocol.praos import PraosLedgerView
 from vibe.cardano.forge.api import BlockContext, TraceBlockFromFuture, TraceSlotIsImmutable
 from vibe.cardano.forge.block_context import mk_current_block_context
 from vibe.cardano.network.anchored_fragment import (
@@ -41,8 +43,9 @@ from vibe.cardano.network.block import HeaderFields, Point
 
 from .config import NodeConfig
 from .exit import is_storage_failure
+from .kernel import NoHeldLedgerView
 
-__all__ = ["current_chain", "forge_era", "forge_loop", "get_block_context"]
+__all__ = ["current_chain", "forge_era", "forge_loop", "get_block_context", "leader_sigma"]
 
 logger = logging.getLogger(__name__)
 
@@ -246,6 +249,16 @@ def forge_era(chain_db: Any, params: Any, slot: int, epoch_length: int) -> Carda
     return None if era is CardanoEra.BYRON else era
 
 
+def leader_sigma(ledger_view: PraosLedgerView, pool_id: bytes) -> Fraction:
+    """The pool's relative stake in the view: ``maybe 0 individualPoolStake``.
+
+    What ``meetsLeaderThreshold`` compares against (Praos.hs:558-561), an exact
+    ``Rational``; for logs and checks only.
+    """
+    entry = ledger_view.plv_pool_distr.un_pool_distr.get(pool_id)
+    return entry.individual_pool_stake if entry is not None else Fraction(0)
+
+
 def forge_loop(
     config: NodeConfig,
     slot_config: Any,
@@ -275,16 +288,18 @@ def forge_loop(
     Haskell's does. ``finalize`` runs once when the thread ends
     (``forkLinkedWatcherAllocate ... finalize``, NodeKernel.hs:539-570).
 
+    The ledger view is ``NodeKernel.ledger_view(slot)``, forecast from the one
+    ``ExtLedgerState`` the kernel holds (M7.3.11b); the leader check reads its
+    pool's sigma from that view's ``plvPoolDistr`` and from nothing else.
+
     Interim until the full port (M7.8.15, VNODE-579): no forker at
     ``bcPrevPoint`` (FORGE-1), so no ``TraceNoLedgerState``/``TraceLedgerState``
-    and the ticked chain-dependent state is the interim view of
+    and the ticked chain-dependent state's epoch nonce is the interim view of
     :mod:`vibe.cardano.node.forge`; FORGE-6 gates 1, 3 and 4; no mempool
     (MEMP-5); the forged block is adopted unvalidated (FORGE-4).
     """
     if config.pool_keys is None:
         return
-
-    import hashlib
 
     from vibe.cardano.consensus.forecast import OutsideForecastRange
     from vibe.cardano.consensus.ledger.extended import TopLevelConfig
@@ -326,18 +341,18 @@ def forge_loop(
         INTERIM_PRAOS_LEADER_PROTOCOL,
         InterimTickedLeaderView,
         get_is_leader_proof,
-        interim_pool_sigma,
     )
 
     pool_keys = config.pool_keys
 
-    # The epoch nonce comes only from the kernel's chain-dependent state; there
-    # is no stand-in value to forge with.
+    # The epoch nonce comes only from the kernel's chain-dependent state, and the
+    # ledger view (the stake) only from the kernel's ledger state; there is no
+    # stand-in value to forge with.
     if node_kernel is None:
-        raise ValueError("forge_loop needs the node kernel: it holds the epoch nonce")
+        raise ValueError(
+            "forge_loop needs the node kernel: it holds the epoch nonce and the ledger view"
+        )
     epoch_nonce = node_kernel.epoch_nonce.value
-
-    pool_id = hashlib.blake2b(pool_keys.cold_vk, digest_size=28).digest()
 
     # praosLeaderF: the genesis activeSlotsCoeff as a PositiveUnitInterval
     # (mkActiveSlotCoeff, BaseTypes.hs:742-756). Interim: the config holds a
@@ -544,13 +559,21 @@ def forge_loop(
             if slot >= max_for:
                 trace(TraceNoLedgerView(slot, OutsideForecastRange(at, max_for, slot)))
                 continue
+            # The view itself (Forge.hs:97, 325-352): forecast from the one ledger
+            # state the kernel holds (M7.3.11b), whose plvPoolDistr is the ledger's
+            # nesPd. No view (NoHeldLedgerView is vibe's interim exit, decision
+            # D-I2): TraceNoLedgerView, forge nothing (exitEarly).
+            try:
+                ledger_view = node_kernel.ledger_view(slot)
+            except (OutsideForecastRange, NoHeldLedgerView) as err:
+                trace(TraceNoLedgerView(slot, err))
+                continue
             trace(TraceLedgerView(slot))
             if tip_snap is not None:
                 # NOT in Haskell (FORGE-6 gates 3 and 4, kept on purpose): Haskell
-                # ticks the chain-dependent state and forecasts the ledger view
-                # across the boundary. This loop has neither, as its stake snapshot
-                # and nonce are the tip epoch's, so forging past the boundary
-                # could make an invalid block. M7.8.15's forge port (VNODE-579) deletes this.
+                # ticks the chain-dependent state across the boundary. This loop
+                # does not (its nonce is the tip epoch's), so forging past the
+                # boundary could make an invalid block. M7.8.15's forge port (VNODE-579) deletes this.
                 # Epoch boundary guard: if the forge slot is in a newer epoch
                 # than the tip AND the nonce hasn't been updated yet, the
                 # epoch boundary block is still queued. Skip this slot.
@@ -581,11 +604,8 @@ def forge_loop(
                     continue
 
             # Prefer the full PraosState TVar so the forge loop can pick the
-            # correct nonce across an epoch boundary: when the forge slot is
-            # in a later epoch than the published state, the next epoch's
-            # leader-election nonce is candidate_nonce (per Haskell
-            # tickChainDepState). Falling back to the bytes TVar preserves
-            # behavior for callers that don't wire praos_state_tvar.
+            # nonce across an epoch boundary (below). Falling back to the bytes
+            # TVar preserves behavior for callers that don't wire praos_state_tvar.
             epoch_nonce = chain_db.praos_nonce_tvar.value if chain_db is not None else epoch_nonce
             if chain_db is not None:
                 praos_state_snap = getattr(chain_db, "praos_state_tvar", None)
@@ -594,23 +614,31 @@ def forge_loop(
                     if ps is not None:
                         forge_epoch_for_nonce = slot // ps.epoch_length
                         if forge_epoch_for_nonce > ps.current_epoch:
-                            # FORGE-2: unreachable while gates 3 and 4 hold.
-                            # Forge slot is in a later epoch than the
-                            # published state. Use candidate_nonce as the
-                            # next epoch's leader-election nonce. This is the
-                            # exact behavior of tickChainDepState when no
-                            # boundary block has been observed yet.
-                            epoch_nonce = ps.candidate_nonce
+                            # FORGE-2: unreachable while gates 3 and 4 hold
+                            # and the published state is in the tip's epoch.
+                            # The slot is in a later epoch than the published
+                            # state. tickChainDepState on a new epoch
+                            # (Praos.hs:447-462 at 88ae3dbc) sets
+                            # praosStateEpochNonce = praosStateCandidateNonce
+                            # ⭒ praosStateLastEpochBlockNonce, once however
+                            # many epochs it crosses; tick_praos_state is that
+                            # rule, and raises on a nonce that is not 32 bytes.
+                            # Still interim: the state is the published one,
+                            # not the ChainDepState at bcPrevPoint (M7.8.15).
+                            epoch_nonce = tick_praos_state(ps, forge_epoch_for_nonce).epoch_nonce
                         else:
                             epoch_nonce = ps.epoch_nonce
 
             # The ticked chain-dependent state (getTickedChainDepState,
-            # Forge.hs:358-375), interim until M7.3.11: the epoch nonce from the
-            # nonce TVars (raw bytes; empty bytes are NeutralNonce) and our
-            # pool's sigma read now, 0 when the pool is absent (EPOCH-M4).
+            # Forge.hs:358-375): TickedPraosState carries the slot's ledger view
+            # (tickChainDepState, Praos.hs:442-450), the one read above; checkIsLeader
+            # reads our pool's sigma from its plvPoolDistr (Praos.hs:408-430,
+            # 541-561). Interim until M7.8.15: the epoch nonce comes from the nonce
+            # TVars (raw bytes; empty bytes are NeutralNonce), not from ticking the
+            # ChainDepState at bcPrevPoint.
             ticked = InterimTickedLeaderView(
                 epoch_nonce=Nonce(epoch_nonce) if epoch_nonce else NEUTRAL_NONCE,
-                pool_sigma=interim_pool_sigma(node_kernel, pool_id),
+                ledger_view=ledger_view,
             )
             # getIsLeaderProof (Forge.hs:102-109, 377-413): updateForgeState
             # evolves the HotKey to the slot's KES period, then checkIsLeader

@@ -32,9 +32,9 @@ from vibe.cardano.binary.decoder import (
     decode_set,
     decode_set_like_enforce_no_duplicates,
 )
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.keys import KeyHash
 
 __all__ = [
     "Reward",

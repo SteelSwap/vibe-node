@@ -21,7 +21,14 @@ Haskell (11.2.4 pins, under ``vendor/cardano-ledger/``):
 * :func:`encode_block`: ``encodeListLen 4|5 <> encCBOR h <> encCBORGroup txns``
   (the same files);
 * :func:`hash_block_body`, :func:`block_body_size`: ``hashBlockBody`` and
-  ``blockBodySize`` of ``class EraBlockBody`` (libs/cardano-ledger-core/src/Cardano/Ledger/Core.hs).
+  ``blockBodySize`` of ``class EraBlockBody`` (libs/cardano-ledger-core/src/Cardano/Ledger/Core.hs);
+* :func:`block_issuer_block_header`, :func:`block_header_size_block_header`,
+  :func:`block_body_size_block_header`, :func:`block_body_hash_block_header`,
+  :func:`slot_no_block_header`, :func:`prot_ver_block_header`: the getters of
+  ``class EraBlockHeader`` and ``class PraosEraBlockHeader``
+  (libs/cardano-ledger-core/src/Cardano/Ledger/Block.hs:120-131), whose instances
+  for the Praos ``Header`` (libs/cardano-protocol/src/Cardano/Protocol/Praos/BlockHeader.hs:241-255)
+  and the TPraos ``BHeader`` read the same header-body fields.
 
 The header is ``ShelleyProtocolHeader proto``: TPraos ``BHeader`` (module
 1.5b) for Shelley to Alonzo and Praos ``Header`` (module 1.5) for Babbage and
@@ -63,14 +70,22 @@ __all__ = [
     "SHELLEY_BASED_ERAS",
     "Block",
     "BlockBody",
+    "PraosBbodySignal",
+    "TPraosBbodySignal",
+    "block_body_hash_block_header",
     "block_body_size",
+    "block_body_size_block_header",
+    "block_header_size_block_header",
+    "block_issuer_block_header",
     "block_list_len",
     "decode_block",
     "encode_block",
     "hash_block_body",
+    "prot_ver_block_header",
     "register_block_decoders",
     "register_header_decoders",
     "register_tx_part_decoders",
+    "slot_no_block_header",
 ]
 
 BlockBody = ShelleyBlockBody | AlonzoBlockBody
@@ -96,6 +111,26 @@ class Block:
 
     block_header: Any
     block_body: BlockBody
+
+
+@dataclass(frozen=True, slots=True)
+class TPraosBbodySignal:
+    """``data TPraosBbodySignal era = TPraosBbodySignal (Block h era)``: BBODY's signal, Shelley to Alonzo.
+
+    Haskell: Block.hs:111-112 (``h`` a TPraos header).
+    """
+
+    block: Block
+
+
+@dataclass(frozen=True, slots=True)
+class PraosBbodySignal:
+    """``data PraosBbodySignal era = PraosBbodySignal (Block h era)``: BBODY's signal, Babbage and Conway.
+
+    Haskell: Block.hs:114-115 (``h`` a Praos header, ``PraosEraBlockHeader``).
+    """
+
+    block: Block
 
 
 def _check_era(era: str) -> None:
@@ -158,6 +193,51 @@ def hash_block_body(body: BlockBody) -> bytes:
 def block_body_size(body: BlockBody, version: Version | None = None) -> int:
     """``blockBodySize (ProtVer v _)``: the length of the body's segments (``v`` changes nothing)."""
     return body.size
+
+
+# ---------------------------------------------------------------------------
+# EraBlockHeader / PraosEraBlockHeader getters (Block.hs:120-131)
+# ---------------------------------------------------------------------------
+#
+# The Praos ``Header`` (Babbage, Conway) and the TPraos ``BHeader`` (Shelley to
+# Alonzo) both expose their signed part as ``.body`` with the same field names,
+# and their original bytes as ``.memo``, so one getter serves both instances.
+
+
+def block_issuer_block_header(blk: Block) -> bytes:
+    """``blockIssuerBlockHeaderG``: ``hashKey`` of the header's cold key (a 28-byte ``KeyHash``).
+
+    Haskell: ``to (hashKey . hbVk)`` (Praos/BlockHeader.hs:244-245); TPraos reads
+    ``bheaderVk``.
+    """
+    from vibe.cardano.ledger.core.keys import hash_key
+
+    return hash_key(blk.block_header.body.issuer_vk)
+
+
+def block_header_size_block_header(blk: Block) -> int:
+    """``blockHeaderSizeBlockHeaderG``: ``originalBytesSize`` of the header (Praos/BlockHeader.hs:242-243)."""
+    return blk.block_header.memo.original_bytes_size()
+
+
+def block_body_size_block_header(blk: Block) -> int:
+    """``blockBodySizeBlockHeaderL``: the body size the header claims, ``hbBodySize`` (a ``Word32``)."""
+    return blk.block_header.body.body_size
+
+
+def block_body_hash_block_header(blk: Block) -> bytes:
+    """``blockBodyHashBlockHeaderL``: the body hash the header claims, ``hbBodyHash``."""
+    return bytes(blk.block_header.body.body_hash)
+
+
+def slot_no_block_header(blk: Block) -> int:
+    """``slotNoBlockHeaderL``: ``hbSlotNo``."""
+    return blk.block_header.body.slot_no
+
+
+def prot_ver_block_header(blk: Block) -> Any:
+    """``protVerBlockHeaderL`` (``PraosEraBlockHeader``, Praos/BlockHeader.hs:253-255): ``hbProtVer``."""
+    return blk.block_header.body.prot_ver
 
 
 # ---------------------------------------------------------------------------

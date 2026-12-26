@@ -44,6 +44,7 @@ import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -506,8 +507,7 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
     # the forge loop has correct stake after restarts.
     _mithril_praos_state = None
     _mithril_protocol_params = None
-    _mithril_stake_dist: dict[bytes, int] | None = None
-    _mithril_total_stake: int = 0
+    _mithril_ext_ledger_state: Any = None
     _mithril_delegations = None
     if config.mithril_snapshot_path is not None:
         # --- One-time block import (first boot only) ---
@@ -579,12 +579,12 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
 
             from vibe.cardano.sync.mithril import (
                 bootstrap_delegation_state,
-                bootstrap_stake_distribution,
+                bootstrap_ext_ledger_state,
             )
 
-            _mithril_stake_dist, _mithril_total_stake = bootstrap_stake_distribution(
-                snapshot_dir=config.mithril_snapshot_path,
-            )
+            # The snapshot's typed ExtLedgerState (3.14a's decoder): the source of
+            # the ledger view (M7.3.11b), in place of the raw nesPd read.
+            _mithril_ext_ledger_state = bootstrap_ext_ledger_state(config.mithril_snapshot_path)
             _mithril_delegations = bootstrap_delegation_state(
                 snapshot_dir=config.mithril_snapshot_path,
             )
@@ -592,6 +592,7 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
             logger.warning("Mithril bootstrap failed: %s", exc)
 
     tip = await chain_db.get_tip()
+    _db_empty = tip is None
     # Ledger restore
     snapshot_dir = db_path / "ledger-snapshots"
     if snapshot_dir.exists():
@@ -841,10 +842,9 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         for cred, pool in deleg_map.items():
             node_kernel._delegation_state.delegations[cred] = pool
         for pid, params in pool_params.items():
-            # Phase 2B / VNODE-416: seed real PoolParams so build_pool_info_map
-            # can read vrf_keyhash. Empty-dict seeding silently produced
-            # PoolInfo.vrf_vk == b"" and broke inbound header validation for
-            # every Mithril-seeded pool.
+            # Phase 2B / VNODE-416: seed real PoolParams so the boundary hook's
+            # mark_pool_distr can read vrf_keyhash (an empty dict would give
+            # an empty VRF key hash in the next epoch's PoolDistr).
             if pid not in node_kernel._delegation_state.pools:
                 node_kernel._delegation_state.pools[pid] = params
         node_kernel._cred_stakes = cred_stakes
@@ -857,29 +857,30 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
             len(pool_params),
         )
 
-    # Phase 2B: seed mark=set=go=<Mithril snapshot> through the
-    # SnapShots ring.
-    if _mithril_stake_dist:
-        # NOTE: total_stake must be the NETWORK total (compact_total_stake from
-        # nesPd[1]), NOT sum(_mithril_stake_dist.values()). Summing per-pool
-        # absolute stakes excludes undelegated registered credentials and gives
-        # sigmas ~2.4× too high on preview, which manifests as
-        # VRFLeaderValueTooBig at the leader check.
-        node_kernel.bootstrap_snapshots_from_mithril(
-            pool_stakes_direct=_mithril_stake_dist,
-            total_stake=_mithril_total_stake,
+    # The ledger view's source (M7.3.11b): the Mithril snapshot's ExtLedgerState,
+    # whose nesPd is the exact leader-check stake (getLedgerView). An empty DB
+    # with no snapshot starts from ``pInfoInitLedger`` (M7.3.16): the genesis
+    # ExtLedgerState ``protocolInfoCardano`` built at start-up, which the
+    # LedgerDB starts from on an empty database (``initialize`` falling back to
+    # ``initFromGenesis``, LedgerDB/API.hs:532-658; that path is plan module 6.4's).
+    # Its nesPd is the genesis staking, so the node leads from slot 0 as the
+    # Haskell nodes do.
+    if _mithril_ext_ledger_state is not None and config.cardano_protocol_params is not None:
+        from vibe.cardano.consensus.hardfork.cardano.node import cardano_ledger_config
+
+        node_kernel.set_ext_ledger_state(
+            cardano_ledger_config(config.cardano_protocol_params), _mithril_ext_ledger_state
         )
-        logger.info(
-            "Phase 2B snapshot ring seeded from Mithril: %d pools, total=%d",
-            len(_mithril_stake_dist),
-            _mithril_total_stake,
-        )
-    elif config.initial_pool_stakes:
-        total_stake = sum(config.initial_pool_stakes.values())
-        node_kernel.bootstrap_snapshots_from_mithril(
-            pool_stakes_direct=dict(config.initial_pool_stakes),
-            total_stake=total_stake,
-        )
+    elif _db_empty and config.protocol_info is not None:
+        pinfo = config.protocol_info
+        node_kernel.set_ext_ledger_state(pinfo.pinfo_config.ledger, pinfo.pinfo_init_ledger)
+        # Interim (M7.3.16b, Elder-approved): the epoch-boundary hook's input
+        # starts from the genesis stake, as the ledger's SNAP does. A failure
+        # leaves the copy unseeded: sigma 0 from epoch 2, as before M7.3.16b.
+        try:
+            seed_legacy_stake_copy_from_genesis(node_kernel, pinfo.pinfo_init_ledger)
+        except Exception as exc:
+            logger.error("Genesis seed of the legacy stake copy failed: %s", exc)
     _final_params = (
         _mithril_protocol_params if _mithril_protocol_params else config.protocol_params
     )
@@ -908,6 +909,144 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         "slot_clock": slot_clock,
         "ledger_db": ledger_db,
     }
+
+
+@dataclass(frozen=True, slots=True)
+class _LegacyPoolParams:
+    """A pool's parameters as the legacy stake copy's reader takes them (interim, M7.3.16b).
+
+    ``consensus/snap.mark_pool_distr`` reads exactly these five fields of a
+    ``DelegationState.pools`` value; the copy's other writers hold pycardano
+    ``PoolParams`` there, which only ``vibe.cardano.core_types`` and the legacy
+    modules may import. Deleted with :func:`seed_legacy_stake_copy_from_genesis`.
+
+    Haskell: the ``StakePoolParams`` fields ``sppVrf``, ``sppPledge``, ``sppCost``,
+    ``sppMargin`` and ``sppOwners`` (cardano-ledger-core State/StakePool.hs:461-473).
+    """
+
+    vrf_keyhash: bytes
+    pledge: int
+    cost: int
+    margin: Fraction
+    pool_owners: tuple[bytes, ...]
+
+
+def seed_legacy_stake_copy_from_genesis(node_kernel: Any, ext: Any) -> bool:
+    """Seed the kernel's legacy stake copy from the genesis ``ExtLedgerState`` (interim).
+
+    INTERIM (M7.3.16b, VNODE-746, Elder-approved 2026-12-26): deleted when the
+    ledger's own epoch boundary (M7.4.23a, M7.4.15b) runs on applied blocks and
+    the M7.4.25 / M7.6.9 cutover lands (owner m7.6.9 / S6 with m7.4.23a / S4b;
+    gate C2). Recorded in ``docs/specs/gaps/consensus.md`` ("an empty-DB start
+    seeds the legacy stake copy from pInfoInitLedger") and the milestones
+    S1/S3/S5 held-off table.
+
+    On an empty database the kernel holds ``pInfoInitLedger`` (M7.3.16), whose
+    ``nesPd`` gives the leader-check stake of epochs 0 and 1. From epoch 2 the
+    kernel's ledger view reads the pool distribution the epoch-boundary hook
+    (``NodeKernel.rotate_snapshots``) builds from the legacy copy
+    (``_cred_stakes``, ``_delegation_state``), which nothing else seeds on an
+    empty-DB start, so every pool's sigma was 0. This writes into the copy what
+    Haskell's SNAP reads at the next boundary (``snapTransition``: the mark is
+    ``snapShotFromInstantStake instantStake dState pState``, and NEWEPOCH installs
+    its ``calculatePoolDistr`` as ``nesPd`` one boundary later):
+
+    * ``_cred_stakes``: per credential, the instant stake (``instantStakeCredentialsL``)
+      plus the account balance of a registered credential, the sum
+      ``resolveActiveInstantStakeCredentials`` makes for a delegating account;
+    * ``_delegation_state.rewards``: every registered account with its balance
+      (the copy's registration index), ``delegations`` the accounts' pool
+      delegations, ``pools`` / ``future_pools`` / ``retiring`` the ``PState``'s,
+      each pool's ``stakePoolStateToStakePoolParams`` fields kept as
+      :class:`_LegacyPoolParams`, the fields the copy's reader
+      (``consensus/snap.mark_pool_distr``) takes.
+
+    The copy keeps only 28-byte credential hashes (``credential_hash``), as its
+    other writers do, and no pointer stake (``instantStakeCredentialsL`` only; the
+    copy's live path counts none either, Conway's rule). The copy has no reward accounting, so from the third
+    epoch after genesis its stake lacks the rewards the ledger credits at each
+    boundary (held off with the copy itself; ``docs/specs/gaps/consensus.md``).
+
+    A no-op (``False``) when the copy is already seeded (a Mithril bootstrap or a
+    replay wrote it) or the state is in Byron (no Shelley stake).
+
+    Haskell: Cardano.Ledger.Shelley.Rules.Snap.snapTransition
+    (vendor/cardano-ledger eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Snap.hs:77-102);
+    Cardano.Ledger.State.SnapShots.snapShotFromInstantStake (SnapShots.hs:619-631);
+    Cardano.Ledger.State.Stake.resolveActiveInstantStakeCredentials (Stake.hs:220-246);
+    Cardano.Ledger.State.StakePool.stakePoolStateToStakePoolParams (StakePool.hs:310-328);
+    Ouroboros.Consensus.Cardano.Node.protocolInfoCardano's ``pInfoInitLedger``.
+
+    Returns:
+        ``True`` when the copy was seeded.
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.ledger.core.credential import credential_hash
+
+    hfs = ext.ledger_state
+    if hfs.era == CardanoEra.BYRON:
+        return False
+    ds = node_kernel._delegation_state
+    if node_kernel._cred_stakes or ds.delegations or ds.pools or ds.rewards:
+        logger.info("Legacy stake copy already seeded; the genesis seed is skipped")
+        return False
+    ls = hfs.current.current_state.shelley_ledger_state.nes_es.es_l_state
+    cert_state = ls.ls_cert_state
+
+    def pool_params(vrf: Any, pledge: Any, cost: Any, margin: Any, owners: Any) -> Any:
+        # stakePoolStateToStakePoolParams's fields, as the copy's reader takes them.
+        return _LegacyPoolParams(
+            vrf_keyhash=bytes(vrf),
+            pledge=pledge.un_coin,
+            cost=cost.un_coin,
+            margin=margin.unbound_rational(),
+            pool_owners=tuple(sorted(bytes(o) for o in owners)),
+        )
+
+    # Built aside and published at the end, so a failure leaves the copy unseeded.
+    cred_stakes: dict[bytes, int] = {}
+    for cred, coin in ls.ls_utxo_state.utxos_instant_stake.instant_stake_credentials.items():
+        h = credential_hash(cred)
+        cred_stakes[h] = cred_stakes.get(h, 0) + coin.un_compact_coin
+    rewards: dict[bytes, int] = {}
+    delegations: dict[bytes, bytes] = {}
+    for cred, acct in cert_state.dstate.ds_accounts.accounts_map.items():
+        h = credential_hash(cred)
+        balance = acct.balance.un_compact_coin
+        rewards[h] = balance
+        if balance:
+            cred_stakes[h] = cred_stakes.get(h, 0) + balance
+        if acct.stake_pool_delegation is not None:
+            delegations[h] = bytes(acct.stake_pool_delegation)
+    pstate = cert_state.pstate
+    pools = {
+        bytes(pool): pool_params(
+            sps.sps_vrf, sps.sps_pledge, sps.sps_cost, sps.sps_margin, sps.sps_owners
+        )
+        for pool, sps in pstate.ps_stake_pools.items()
+    }
+    future_pools = {
+        bytes(pool): pool_params(
+            spp.spp_vrf, spp.spp_pledge, spp.spp_cost, spp.spp_margin, spp.spp_owners
+        )
+        for pool, spp in pstate.ps_future_stake_pool_params.items()
+    }
+    retiring = {bytes(pool): int(epoch) for pool, epoch in pstate.ps_retiring.items()}
+    ds.rewards.update(rewards)
+    ds.delegations.update(delegations)
+    ds.pools.update(pools)
+    ds.future_pools.update(future_pools)
+    ds.retiring.update(retiring)
+    node_kernel._cred_stakes = cred_stakes
+    logger.info(
+        "Legacy stake copy seeded from the genesis ledger state (interim, M7.3.16b): "
+        "%d cred_stakes, %d accounts, %d delegations, %d pools",
+        len(cred_stakes),
+        len(ds.rewards),
+        len(ds.delegations),
+        len(ds.pools),
+    )
+    return True
 
 
 def _legacy_replay_cred_stakes(

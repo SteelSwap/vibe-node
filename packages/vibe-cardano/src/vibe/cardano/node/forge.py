@@ -7,25 +7,25 @@ ouroboros-consensus-diffusion/Ouroboros/Consensus/NodeKernel/Forge.hs at
 88ae3dbc): ``getIsLeaderProof`` (Forge.hs:377-413). The rest of ``forge``
 (Forge.hs:72-149) still lives in :mod:`vibe.cardano.node.forge_loop`.
 
-Interim until M7.3.11 (the forecast ``PraosLedgerView`` and a real
-``TickedPraosState`` at ``bcPrevPoint``): :class:`InterimTickedLeaderView`,
-:data:`INTERIM_PRAOS_LEADER_PROTOCOL` and :func:`interim_pool_sigma` stand in
-for ``Ticked (ChainDepState (Praos c))`` and Praos's ``checkIsLeader`` on it
-(gap entry "Forging — the forge loop's leader check reads sigma and f from
-interim sources", docs/specs/gaps/block_production.md).
+Interim until M7.8.15 (a real ``TickedPraosState`` at ``bcPrevPoint``):
+:class:`InterimTickedLeaderView` and :data:`INTERIM_PRAOS_LEADER_PROTOCOL` stand
+in for ``Ticked (ChainDepState (Praos c))`` and Praos's ``checkIsLeader`` on it.
+The ledger view in it is the real one, ``NodeKernel.ledger_view`` (M7.3.11b),
+and the leader check reads sigma from that view only; the epoch nonce is the
+interim part (gap entry "Forging — the forge loop's leader check reads sigma and
+f from interim sources", docs/specs/gaps/block_production.md).
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from fractions import Fraction
 from typing import Any
 
-from vibe.cardano.consensus.protocol.leader import check_leader_value, mk_input_vrf
-from vibe.cardano.consensus.protocol.praos import PraosConfig, PraosIsLeader
+from vibe.cardano.consensus.protocol.leader import meets_leader_threshold, mk_input_vrf
+from vibe.cardano.consensus.protocol.praos import PraosConfig, PraosIsLeader, PraosLedgerView
 from vibe.cardano.consensus.protocol.praos_common import PraosCanBeLeader
-from vibe.cardano.crypto.vrf import CertifiedVRF, vrf_leader_value, vrf_proof_to_hash, vrf_prove
+from vibe.cardano.crypto.vrf import CertifiedVRF, vrf_proof_to_hash, vrf_prove
 from vibe.cardano.forge.api import (
     BlockForging,
     CannotForge,
@@ -41,13 +41,13 @@ from vibe.cardano.forge.trace import (
     TraceNodeNotLeader,
 )
 from vibe.cardano.ledger.core.base_types import Nonce
+from vibe.cardano.ledger.core.keys import hash_key
 
 __all__ = [
     "INTERIM_PRAOS_LEADER_PROTOCOL",
     "InterimPraosLeaderProtocol",
     "InterimTickedLeaderView",
     "get_is_leader_proof",
-    "interim_pool_sigma",
 ]
 
 
@@ -97,7 +97,7 @@ def get_is_leader_proof(
 
 
 # ---------------------------------------------------------------------------
-# Interim until M7.3.11: the ticked chain-dependent state and checkIsLeader
+# Interim until M7.8.15: the ticked chain-dependent state and checkIsLeader
 # ---------------------------------------------------------------------------
 
 
@@ -105,24 +105,26 @@ def get_is_leader_proof(
 class InterimTickedLeaderView:
     """What Praos's ``checkIsLeader`` reads from ``Ticked (ChainDepState (Praos c))``.
 
-    Interim until M7.3.11. ``epoch_nonce`` stands for
-    ``praosStateEpochNonce (tickedPraosStateChainDepState t)``; ``pool_sigma``
-    for ``individualPoolStake`` of our pool in the ticked ledger view's
-    ``PoolDistr``, ``0`` when the pool is absent (Praos.hs:408-430, 541-561).
+    Interim until M7.8.15. ``epoch_nonce`` stands for
+    ``praosStateEpochNonce (tickedPraosStateChainDepState t)``; ``ledger_view``
+    is ``tickedPraosStateLedgerView t``, the slot's ``PraosLedgerView`` from
+    ``NodeKernel.ledger_view`` (M7.3.11b), as ``tickChainDepState`` stores it
+    (Praos.hs:408-450).
     """
 
     epoch_nonce: Nonce
-    pool_sigma: Fraction
+    ledger_view: PraosLedgerView
 
 
 class InterimPraosLeaderProtocol:
-    """Praos's ``checkIsLeader`` on an :class:`InterimTickedLeaderView`. Interim until M7.3.11.
+    """Praos's ``checkIsLeader`` on an :class:`InterimTickedLeaderView`. Interim until M7.8.15.
 
     ``rho = evalCertified () (mkInputVRF slot eta0) praosCanBeLeaderSignKeyVRF``;
-    leader iff ``checkLeaderNatValue (vrfLeaderValue rho) sigma praosLeaderF``,
-    giving ``PraosIsLeader rho``. The same steps as
-    :func:`vibe.cardano.consensus.protocol.leader.check_is_leader`, with sigma
-    given instead of looked up in a ``PoolDistr``.
+    leader iff ``meetsLeaderThreshold cfg lv (hashKey praosCanBeLeaderColdVerKey)
+    rho``, which reads sigma as ``maybe 0 individualPoolStake`` of the view's
+    ``plvPoolDistr``, giving ``PraosIsLeader rho``. The same steps as
+    :func:`vibe.cardano.consensus.protocol.leader.check_is_leader`, with the epoch
+    nonce given instead of read from a ticked ``PraosState``.
 
     Haskell: ``checkIsLeader`` and ``meetsLeaderThreshold`` (Praos.hs:408-430, 541-561).
     """
@@ -142,49 +144,12 @@ class InterimPraosLeaderProtocol:
             mk_input_vrf(slot, ticked.epoch_nonce),
         )
         rho = CertifiedVRF(output=vrf_proof_to_hash(proof), proof=proof)
-        # vrfLeaderValue's 32-byte hash read with checkLeaderValue's 2^(8 * 32)
-        # bound is vrfLeaderValue's BoundedNatural (cardano-protocol VRF.hs:111-118).
-        if check_leader_value(
-            vrf_leader_value(rho.output), ticked.pool_sigma, cfg.praos_params.praos_leader_f
-        ):
+        # vkhCold = hashKey praosCanBeLeaderColdVerKey (Praos.hs:427).
+        vkh_cold = hash_key(can_be_leader.praos_can_be_leader_cold_ver_key)
+        if meets_leader_threshold(cfg, ticked.ledger_view, vkh_cold, rho):
             return PraosIsLeader(praos_is_leader_vrf_res=rho)
         return None
 
 
-#: The single :class:`InterimPraosLeaderProtocol`. Interim until M7.3.11.
+#: The single :class:`InterimPraosLeaderProtocol`. Interim until M7.8.15.
 INTERIM_PRAOS_LEADER_PROTOCOL = InterimPraosLeaderProtocol()
-
-
-def interim_pool_sigma(node_kernel: Any, pool_id: bytes) -> Fraction:
-    """Our pool's relative stake, read now, with nothing carried between slots.
-
-    Interim until M7.3.11 (EPOCH-M4 fixed here: no stale sigma). The sources and
-    their precision are CPH-7's, EPOCH-12's and EPOCH-16's:
-
-    1. ``stake_tvar`` is non-empty: an absent pool is ``0``; a ``PoolInfo`` gives
-       its ``relative_stake``; a legacy ``int`` gives ``entry / sum`` of the
-       integer values (``0`` if that is ``0``).
-    2. Otherwise ``stake_distribution``: an absent pool is ``0``, else
-       ``pool / total`` (``0`` if the total is ``0``).
-    3. Otherwise ``0``.
-
-    Haskell: ``r = maybe 0 individualPoolStake (Map.lookup keyHash poolDistr)``
-    (``meetsLeaderThreshold``, Praos.hs:551-554), on the ledger view of the slot.
-    """
-    snap = node_kernel.stake_tvar.value
-    if snap:
-        entry = snap.get(pool_id)
-        if entry is None:
-            return Fraction(0)
-        if hasattr(entry, "relative_stake"):
-            return Fraction(entry.relative_stake)
-        total = sum(v for v in snap.values() if isinstance(v, int | float))
-        return Fraction(entry) / Fraction(total) if total > 0 else Fraction(0)
-    dist = getattr(node_kernel, "stake_distribution", None)
-    if dist:
-        stake = dist.get(pool_id)
-        if stake is None:
-            return Fraction(0)
-        total = sum(dist.values())
-        return Fraction(stake, total) if total > 0 else Fraction(0)
-    return Fraction(0)

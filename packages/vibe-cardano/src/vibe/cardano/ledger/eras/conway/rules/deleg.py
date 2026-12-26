@@ -36,11 +36,11 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import Mismatch
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
 from vibe.cardano.ledger.core.state.stake_pool import StakePoolState
 from vibe.cardano.ledger.core.state.state_map import set_with_delta
 from vibe.cardano.ledger.core.state_codec import enc_coin, enc_credential
@@ -222,9 +222,9 @@ def enc_conway_deleg_pred_failure(e: Enc, f: ConwayDelegPredFailure) -> None:
 def drep_to_cred(drep: DRep) -> Credential | None:
     """``dRepToCred`` (libs/cardano-ledger-core/src/Cardano/Ledger/DRep.hs:121-124)."""
     if isinstance(drep, DRepKeyHash):
-        return KeyHashObj(drep.key_hash)
+        return key_hash_obj(drep.key_hash)
     if isinstance(drep, DRepScriptHash):
-        return ScriptHashObj(drep.script_hash)
+        return script_hash_obj(drep.script_hash)
     return None
 
 

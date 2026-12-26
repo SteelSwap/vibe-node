@@ -246,20 +246,6 @@ owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["MissingCodecError"]
 note = "shelley/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerConfig result); the Shelley block's LedgerConfig N2C codec is a Shelley result codec (m7.8.13). answer_query answers DebugLedgerConfig with UnsupportedQuery: the Cardano result also needs the Byron encoder (DEFER-LOW, M7.4.27)"
 
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/network/n2c/test_lsq_query_codec.py::test_utxo_by_tx_in_decodes"
-finding = "N2C-05"
-owner_branch = "m7.1.4b-core-types-swap"
-raises = ["NotImplementedError"]
-note = "GetUTxOByTxIn (2, 15) reads Set TxIn with LC.fromEraCBOR @era (Shelley/Ledger/Query.hs:852); the element decoder is m7.1.4's decode_tx_in (DecCBOR TxIn, TxIn.hs:130-136), still a stub"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/network/n2c/test_lsq_query_codec.py::test_utxo_by_address"
-finding = "N2C-05"
-owner_branch = "m7.1.4b-core-types-swap"
-raises = ["NotImplementedError"]
-note = "GetUTxOByAddress (2, 6) reads Set Addr with LC.fromEraCBOR @era (Shelley/Ledger/Query.hs:843); DecCBOR/EncCBOR Addr are m7.1.4's from_cbor_both_addr and serialise_addr (Address.hs:375-381), still stubs"
-
 # --- m7.8.17a (N2C-16): cardano-cli 11.7.0.0 against a live 11.2.4 node
 # (tests/conformance/vectors/network/n2c_cli.jsonl, captured through a recording
 # proxy by infra/ledger-oracle/scripts/n2c_cli_capture.py). Tests 7-8 decode and
@@ -298,20 +284,6 @@ raises = ["AssertionError"]
 note = "cardano-cli ping --mode query (text output): the same version-query close as ping-query; vibe's listener holds the connection 20 s after MsgQueryReply, the 11.2.4 node closes it at once"
 
 [[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[query-utxo-address/1]"
-finding = "N2C-16"
-owner_branch = "m7.1.4b-core-types-swap"
-raises = ["NotImplementedError"]
-note = "query-utxo-address/1: the GetUTxOByAddress (2, 6) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[query-utxo-txin/1]"
-finding = "N2C-16"
-owner_branch = "m7.1.4b-core-types-swap"
-raises = ["NotImplementedError"]
-note = "query-utxo-txin/1: the GetUTxOByTxIn (2, 15) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub"
-
-[[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_client_messages_round_trip[submit-valid/0]"
 finding = "N2C-16"
 owner_branch = "m7.1.13-gentx-codecs"
@@ -342,16 +314,16 @@ note = "query-utxo-whole/1: the Conway era's query result (decodeShelleyResult, 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-utxo-address/1]"
 finding = "N2C-16"
-owner_branch = "m7.1.4b-core-types-swap"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["NotImplementedError"]
-note = "query-utxo-address/1: the GetUTxOByAddress (2, 6) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub"
+note = "query-utxo-address/1: cardano-cli's GetUTxOByAddress (2, 6) query: its argument decodes since m7.1.4b; the Conway era's GetUTxOByAddress result (encodeShelleyResult/decodeShelleyResult, Shelley/Ledger/Query.hs:891-981) has no vibe codec yet"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-utxo-txin/1]"
 finding = "N2C-16"
-owner_branch = "m7.1.4b-core-types-swap"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["NotImplementedError"]
-note = "query-utxo-txin/1: the GetUTxOByTxIn (2, 15) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub"
+note = "query-utxo-txin/1: cardano-cli's GetUTxOByTxIn (2, 15) query: its argument decodes since m7.1.4b; the Conway era's GetUTxOByTxIn result (encodeShelleyResult/decodeShelleyResult, Shelley/Ledger/Query.hs:891-981) has no vibe codec yet"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-stake-pools/1]"
@@ -433,23 +405,23 @@ note = "query-constitution/1: the Conway era's query result (decodeShelleyResult
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-drep-state-all/1]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["NotImplementedError"]
-note = "query-drep-state-all/1: cardano-cli's GetDRepState (2, 25) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-drep-state-all/1: cardano-cli's GetDRepState (2, 25) query: its argument decodes since m7.8.6c; the Conway era's GetDRepState result (encodeShelleyResult/decodeShelleyResult, Shelley/Ledger/Query.hs:891-981) has no vibe codec yet"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-drep-state-all/2]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["NotImplementedError"]
-note = "query-drep-state-all/2: cardano-cli's GetDRepStakeDistr (2, 26) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-drep-state-all/2: cardano-cli's GetDRepStakeDistr (2, 26) query: its argument decodes since m7.8.6c; the Conway era's GetDRepStakeDistr result (encodeShelleyResult/decodeShelleyResult, Shelley/Ledger/Query.hs:891-981) has no vibe codec yet"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-committee-state/1]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["NotImplementedError"]
-note = "query-committee-state/1: cardano-cli's GetCommitteeMembersState (4, 27) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-committee-state/1: cardano-cli's GetCommitteeMembersState (4, 27) query: its argument decodes since m7.8.6c; the Conway era's GetCommitteeMembersState result (encodeShelleyResult/decodeShelleyResult, Shelley/Ledger/Query.hs:891-981) has no vibe codec yet"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-treasury/1]"
@@ -461,9 +433,9 @@ note = "query-treasury/1: the Conway era's query result (decodeShelleyResult, Sh
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-proposals-all/1]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["NotImplementedError"]
-note = "query-proposals-all/1: cardano-cli's GetProposals (2, 31) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-proposals-all/1: cardano-cli's GetProposals (2, 31) query: its argument decodes since m7.8.6c; the Conway era's GetProposals result (encodeShelleyResult/decodeShelleyResult, Shelley/Ledger/Query.hs:891-981) has no vibe codec yet"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[query-ratify-state/1]"
@@ -531,16 +503,16 @@ note = "query-utxo-whole/1: the server fails closed (UnsupportedQuery) on GetUTx
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-utxo-address/1]"
 finding = "N2C-16"
-owner_branch = "m7.1.4b-core-types-swap"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["AssertionError"]
-note = "query-utxo-address/1: the GetUTxOByAddress (2, 6) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub; the server then needs m7.8.13's UTxO answers and the snapshot's tables"
+note = "query-utxo-address/1: the argument decodes since m7.1.4b; the server then fails closed (UnsupportedQuery) on GetUTxOByAddress, a Conway era query m7.8.13 answers (it also needs the snapshot's UTxO tables in the test's LedgerDB)"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-utxo-txin/1]"
 finding = "N2C-16"
-owner_branch = "m7.1.4b-core-types-swap"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["AssertionError"]
-note = "query-utxo-txin/1: the GetUTxOByTxIn (2, 15) argument's element decoder (DecCBOR Addr / TxIn) is m7.1.4's stub; the server then needs m7.8.13's UTxO answers and the snapshot's tables"
+note = "query-utxo-txin/1: the argument decodes since m7.1.4b; the server then fails closed (UnsupportedQuery) on GetUTxOByTxIn, a Conway era query m7.8.13 answers (it also needs the snapshot's UTxO tables in the test's LedgerDB)"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-stake-pools/1]"
@@ -629,23 +601,23 @@ note = "query-constitution/1: the server fails closed (UnsupportedQuery) on GetC
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-drep-state-all/1]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["AssertionError"]
-note = "query-drep-state-all/1: cardano-cli's GetDRepState (2, 25) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-drep-state-all/1: the argument decodes since m7.8.6c; the server then fails closed (UnsupportedQuery) on GetDRepState, a Conway era query m7.8.13 answers"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-drep-state-all/2]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["AssertionError"]
-note = "query-drep-state-all/2: cardano-cli's GetDRepStakeDistr (2, 26) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-drep-state-all/2: the argument decodes since m7.8.6c; the server then fails closed (UnsupportedQuery) on GetDRepStakeDistr, a Conway era query m7.8.13 answers"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-committee-state/1]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["AssertionError"]
-note = "query-committee-state/1: cardano-cli's GetCommitteeMembersState (4, 27) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-committee-state/1: the argument decodes since m7.8.6c; the server then fails closed (UnsupportedQuery) on GetCommitteeMembersState, a Conway era query m7.8.13 answers"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-treasury/1]"
@@ -657,9 +629,9 @@ note = "query-treasury/1: the server fails closed (UnsupportedQuery) on GetAccou
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-proposals-all/1]"
 finding = "N2C-16"
-owner_branch = "m7.8.6c-lsq-gov-query-args"
+owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["AssertionError"]
-note = "query-proposals-all/1: cardano-cli's GetProposals (2, 31) query: its argument decoder is a stub (VNODE-675); its result is m7.8.13's after that"
+note = "query-proposals-all/1: the argument decodes since m7.8.6c; the server then fails closed (UnsupportedQuery) on GetProposals, a Conway era query m7.8.13 answers"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-ratify-state/1]"

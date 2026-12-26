@@ -82,13 +82,13 @@ def vkey(name: str) -> bytes:
 
 def kh(name: str) -> Any:
     """The key hash of ``name``'s verification key (``hashKey``, Blake2b-224)."""
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.core_types import KeyHash
 
     return KeyHash(hashlib.blake2b(vkey(name), digest_size=28).digest())
 
 
 def vrf(name: str) -> Any:
-    from vibe.cardano.ledger.core.keys import VRFVerKeyHash
+    from vibe.cardano.core_types import VRFVerKeyHash
 
     return VRFVerKeyHash(hashlib.blake2b(b"vrf/" + name.encode(), digest_size=32).digest())
 
@@ -100,16 +100,16 @@ def sign(name: str, msg: bytes) -> bytes:
 
 
 def cred(name: str) -> Any:
-    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.core.credential import key_hash_obj
 
-    return KeyHashObj(kh(name))
+    return key_hash_obj(kh(name))
 
 
 def script_cred(name: str) -> Any:
-    from vibe.cardano.ledger.core.credential import ScriptHashObj
-    from vibe.cardano.ledger.core.keys import ScriptHash
+    from vibe.cardano.core_types import ScriptHash
+    from vibe.cardano.ledger.core.credential import script_hash_obj
 
-    return ScriptHashObj(
+    return script_hash_obj(
         ScriptHash(hashlib.blake2b(b"script/" + name.encode(), digest_size=28).digest())
     )
 
@@ -126,6 +126,7 @@ def script_cred(name: str) -> Any:
 
 
 def _drep(spec: Sequence[Any]) -> Any:
+    from vibe.cardano.ledger.core.credential import credential_hash
     from vibe.cardano.ledger.eras.conway.tx_cert import (
         DRepAlwaysAbstain,
         DRepAlwaysNoConfidence,
@@ -137,7 +138,7 @@ def _drep(spec: Sequence[Any]) -> Any:
         case "key":
             return DRepKeyHash(kh(spec[1]))
         case "script":
-            return DRepScriptHash(script_cred(spec[1]).script_hash)
+            return DRepScriptHash(credential_hash(script_cred(spec[1])))
         case "abstain":
             return DRepAlwaysAbstain()
         case "noconf":
@@ -477,9 +478,14 @@ def setup_nes(nes: Any, pv: int) -> Any:
     return dc.replace(nes, nes_es=dc.replace(es, es_l_state=ls2))
 
 
-def write_setup_snapshot(src: Path, dst: Path, pv: int) -> Path:
+def write_setup_snapshot(
+    src: Path, dst: Path, pv: int, extra_outputs: Sequence[tuple[bytes, int]] = ()
+) -> Path:
     """``src``'s snapshot with the set-up state and the funding output (cf.
     epoch_boundary_mutations.write_mutated_snapshot).
+
+    ``extra_outputs`` (module m7.4.9a's collateral outputs): ``(address, coin)`` pairs
+    added as ``FUND_TXID#1``, ``FUND_TXID#2``, … next to the funding output ``#0``.
     """
     from vibe.cardano.consensus.ledger.tables import InMemoryUTxOTables, iter_tables
     from vibe.cardano.consensus.shelley.snapshot_codec import (
@@ -488,7 +494,7 @@ def write_setup_snapshot(src: Path, dst: Path, pv: int) -> Path:
         encode_snapshot_state,
         encode_snapshot_tables,
     )
-    from vibe.cardano.ledger.core.tx_in import TxId, TxIn
+    from vibe.cardano.core_types import TxId, TxIn
     from vibe.cardano.ledger.core.tx_out import mk_tx_out
 
     data = (src / "state").read_bytes()
@@ -506,6 +512,8 @@ def write_setup_snapshot(src: Path, dst: Path, pv: int) -> Path:
         raise ValueError(f"{src}: the tables file does not round-trip")
     entries = dict(iter_tables(tables))
     entries[TxIn(TxId(FUND_TXID), 0)] = mk_tx_out(pay_address(), FUNDS)
+    for ix, (addr, coin) in enumerate(extra_outputs, start=1):
+        entries[TxIn(TxId(FUND_TXID), ix)] = mk_tx_out(addr, coin)
     tnew = encode_snapshot_tables(ledger, InMemoryUTxOTables(entries))
     out = dst / src.name
     out.mkdir(parents=True)

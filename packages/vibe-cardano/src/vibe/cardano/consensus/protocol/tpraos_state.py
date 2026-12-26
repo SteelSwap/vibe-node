@@ -43,8 +43,8 @@ from vibe.cardano.binary.decoding import (
     DecoderErrorUnknownTag,
     Version,
 )
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core.base_types import NEUTRAL_NONCE, Nonce
-from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.network.block import ORIGIN, Origin, WithOrigin
 
 if TYPE_CHECKING:
@@ -205,7 +205,7 @@ def _dec_prtcl_state(d: Decoder) -> PrtclState:
     def body(d: Decoder) -> PrtclState:
         counters = decode_map(
             d,
-            lambda d: KeyHash(d.decode_fixed_sized(_KEY_HASH_SIZE)),  # type: ignore[attr-defined]
+            lambda d: d.decode_fixed_sized(_KEY_HASH_SIZE),  # type: ignore[attr-defined]
             lambda d: d.decode_word64(),
         )
         return PrtclState(MappingProxyType(counters), _dec_nonce(d), _dec_nonce(d))

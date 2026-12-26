@@ -379,6 +379,30 @@ class Rule(Protocol):
         """``trans``: run sub rule ``sub`` and embed its failures and events."""
         ...
 
+    def trans_snoc_fold(
+        self,
+        self_sts: type[STS],
+        step: type[STS],
+        env: Any,
+        state: Any,
+        signals: Sequence[Any],
+        step_ctx: Callable[[Any, Any, Any], TRC[Any, Any, Any]],
+    ) -> Any:
+        """The left-recursive self-``trans`` over a ``Seq``, run without Python recursion.
+
+        Exactly what this rule body does, failure for failure and event for event::
+
+            case signals of
+              Empty -> pure state
+              gamma :|> x -> do
+                state' <- trans @self_sts $ TRC (env, state, gamma)
+                trans @step $ step_ctx env state' x
+
+        when ``self_sts``'s only transition rule is that body (Conway
+        ``conwayCertsTransition``, Certs.hs:212-225). See :meth:`_RuleRunner.trans_snoc_fold`.
+        """
+        ...
+
     def tell_event(self, event: Any) -> None:
         """``tellEvent``."""
         ...
@@ -534,6 +558,72 @@ class _RuleRunner:
         if self._opts.events is EventPolicy.EVENT_POLICY_RETURN:
             self.events.extend(self._sts.wrap_event(sub, e) for e in sub_events)
         return state
+
+    def trans_snoc_fold(
+        self,
+        self_sts: type[STS],
+        step: type[STS],
+        env: Any,
+        state: Any,
+        signals: Sequence[Any],
+        step_ctx: Callable[[Any, Any, Any], TRC[Any, Any, Any]],
+    ) -> Any:
+        """The recursion of :meth:`Rule.trans_snoc_fold`, unrolled into a loop.
+
+        A Haskell rule that recurses on itself (``trans @self`` of all but the last
+        signal, then ``trans @step`` of the last) nests one interpreter level per
+        signal. Each level prepends its sub-rule's failures one by one
+        (``runClause (SubTrans ...)``, Extended.hs:721-731), so with ``F(k)`` the
+        failures (newest first) of the level over the first ``k`` signals and
+        ``G(k)`` those of ``step`` on signal ``k``::
+
+            F(0) = []
+            F(k) = reverse (map wrap G(k)) ++ reverse F(k - 1)
+
+        (``instance Embed sts sts``, Extended.hs:279, makes the self-embedding the
+        identity). Every inner level starts with no failures, so it passes its own
+        ``already_failing`` down unchanged, and ``step`` on signal ``k`` runs with
+        ``already_failing or F(k - 1) != []``. Events are appended in signal order.
+        This computes the same ``F`` with a deque and an orientation flag, one level
+        per loop turn, so a transaction of a few hundred certificates does not hit
+        Python's recursion limit. The outermost level is this runner: it embeds
+        ``F(n - 1)`` as ``trans @self_sts`` would, then runs ``step`` on the last
+        signal through :meth:`trans`.
+
+        ``self_sts`` must have no assertions (none of the rules using this has any).
+        """
+        from collections import deque
+
+        if self_sts.assertions:
+            raise TypeError(f"trans_snoc_fold: {self_sts.__name__} has assertions")
+        if not signals:
+            return state
+        failing = self._is_failing()
+        keep_events = self._opts.events is EventPolicy.EVENT_POLICY_RETURN
+        # The inner levels over signals[:1] ... signals[:n-1]. ``acc`` holds F(k):
+        # ``acc`` in order when ``flipped`` is false, reversed when it is true.
+        acc: deque[Any] = deque()
+        flipped = False
+        events: list[Any] = []
+        st = state
+        for x in signals[:-1]:
+            st, sub_failures, sub_events = _apply_sts_internal(
+                step, step_ctx(env, st, x), self._base, self._opts, failing or bool(acc)
+            )
+            wrapped = [self_sts.wrap_failed(step, f) for f in sub_failures]
+            flipped = not flipped  # reverse F(k - 1)
+            if flipped:
+                acc.extend(wrapped)  # logical front gains reverse wrapped
+            else:
+                acc.extendleft(wrapped)
+            if keep_events:
+                events.extend(self_sts.wrap_event(step, e) for e in sub_events)
+        inner = list(reversed(acc)) if flipped else list(acc)
+        # ``trans @self_sts`` of the first n - 1 signals in this runner.
+        self.failures[:0] = [self._sts.wrap_failed(self_sts, f) for f in reversed(inner)]
+        if keep_events:
+            self.events.extend(self._sts.wrap_event(self_sts, e) for e in events)
+        return self.trans(step, step_ctx(env, st, signals[-1]))
 
     # runClause (Writer ...) (Extended.hs:732-734)
     def tell_event(self, event: Any) -> None:

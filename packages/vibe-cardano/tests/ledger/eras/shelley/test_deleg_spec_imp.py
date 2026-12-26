@@ -19,9 +19,9 @@ from __future__ import annotations
 
 import pytest
 
+from vibe.cardano.core_types import ScriptHash
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import ScriptHashObj
-from vibe.cardano.ledger.core.keys import ScriptHash
+from vibe.cardano.ledger.core.credential import script_hash_obj
 from vibe.cardano.ledger.eras.conway.rules.deleg import (
     DelegAccountAlreadyRegistered,
     StakeKeyHasNonZeroAccountBalanceDELEG,
@@ -103,7 +103,7 @@ def test_with_correct_deposit_or_without_any_deposit(pv: int, with_deposit: bool
 def test_when_already_registered(pv: int, with_deposit: bool) -> None:
     """DelegSpec.hs:150-162 (a native-script credential)."""
     imp = Imp(pv)
-    cred = ScriptHashObj(ScriptHash(b"\x0a" * 28))
+    cred = script_hash_obj(ScriptHash(b"\x0a" * 28))
     cert = _reg(cred, with_deposit)
     imp.submit(cert)
     imp.submit_failing(
@@ -119,7 +119,7 @@ def test_when_already_registered(pv: int, with_deposit: bool) -> None:
 def test_when_registered(pv: int, with_deposit: bool) -> None:
     """DelegSpec.hs:165-178."""
     imp = Imp(pv)
-    cred = ScriptHashObj(ScriptHash(b"\x0b" * 28))
+    cred = script_hash_obj(ScriptHash(b"\x0b" * 28))
     imp.submit(_reg(cred, with_deposit))
     assert _registered(imp, cred)
     imp.submit(_unreg(imp, cred, with_deposit))

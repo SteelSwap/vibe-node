@@ -34,11 +34,14 @@ from hypothesis import strategies as st
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_vmap, decode_vmap_into
 from vibe.cardano.binary.decoding import DecoderError
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.credential import (
+    cred_ord,
+    key_hash_obj,
+)
 from vibe.cardano.ledger.core.state.leios_committee import EMPTY_LEIOS_COMMITTEE
 from vibe.cardano.ledger.core.state.snapshots import (
     GoSnapShot,
@@ -51,7 +54,6 @@ from vibe.cardano.ledger.core.state.snapshots import (
 from vibe.cardano.ledger.core.state.stake import ActiveStake, StakeWithDelegation
 from vibe.cardano.ledger.core.state_codec import (
     calculate_pool_distr,
-    cred_ord,
     dec_credential,
     dec_credential_key,
     dec_stake_with_delegation,
@@ -183,13 +185,13 @@ def _ref_snap_shot(ist: Any, dstate: Any, pstate: Any) -> SnapShot:
     pools = {}
     for pid, sps in pstate.ps_stake_pools.items():
         delegs = set(sps.sps_delegators)
-        owners = frozenset(o for o in sps.sps_owners if KeyHashObj(o) in delegs)
+        owners = frozenset(o for o in sps.sps_owners if key_hash_obj(o) in delegs)
         stake = stake_of(delegs)
         pools[pid] = StakePoolSnapShot(
             CompactCoin(stake),
             Fraction(stake, nz.un_non_zero.un_coin),
             owners,
-            Coin(stake_of(KeyHashObj(o) for o in owners)),
+            Coin(stake_of(key_hash_obj(o) for o in owners)),
             sps.sps_vrf,
             sps.sps_bls_key,
             sps.sps_pledge,
@@ -484,8 +486,8 @@ def _delegate(w: _World, pool: bytes) -> None:
 
     from .test_state_store import _with_parts
 
-    cred = KeyHashObj(KeyHash(hashlib.sha256(pool).digest()[:28]))
-    st_ = ConwayAccountState(CompactCoin(5_000_000), CompactCoin(2_000_000), KeyHash(pool), None)
+    cred = key_hash_obj(hashlib.sha256(pool).digest()[:28])
+    st_ = ConwayAccountState(CompactCoin(5_000_000), CompactCoin(2_000_000), pool, None)
     for chain in (w.sys, w.ref):
         acc, ist, ps, vs = _parts(chain[-1])
         chain.append(_with_parts(chain[-1], acc.with_delta({cred: st_}), ist, ps, vs))
@@ -907,7 +909,7 @@ _creds = st.lists(st.binary(min_size=28, max_size=28), min_size=0, max_size=60, 
 
 def _swd(rng: random.Random) -> StakeWithDelegation:
     return StakeWithDelegation(
-        unsafe_non_zero(CompactCoin(rng.randrange(1, _U64))), KeyHash(rng.randbytes(28))
+        unsafe_non_zero(CompactCoin(rng.randrange(1, _U64))), rng.randbytes(28)
     )
 
 
@@ -918,14 +920,14 @@ def _swd(rng: random.Random) -> StakeWithDelegation:
 def test_frozen_active_stake_is_in_haskell_ord(
     tmp_path_factory: pytest.TempPathFactory, hashes: list[bytes], flags: list[bool], cut: int
 ) -> None:
-    from vibe.cardano.ledger.core.credential import ScriptHashObj
-    from vibe.cardano.ledger.core.keys import ScriptHash
+    from vibe.cardano.ledger.core.credential import (
+        script_hash_obj,
+    )
     from vibe.cardano.ledger.state_store.snapshots import _materialize_snap_shot
 
     rng = random.Random(len(hashes))
     creds = [
-        ScriptHashObj(ScriptHash(h)) if f else KeyHashObj(KeyHash(h))
-        for h, f in zip(hashes, flags, strict=False)
+        script_hash_obj(h) if f else key_hash_obj(h) for h, f in zip(hashes, flags, strict=False)
     ]
     active = {c: _swd(rng) for c in creds}
     with StateStore.open(tmp_path_factory.mktemp("s")) as store:

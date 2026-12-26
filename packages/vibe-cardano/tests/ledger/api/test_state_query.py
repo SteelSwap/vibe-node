@@ -30,6 +30,7 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import decode_full, decode_list
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.api import query_codec as q
 from vibe.cardano.ledger.api import state_query as sq
 from vibe.cardano.ledger.core._encoder import Enc
@@ -43,8 +44,7 @@ from vibe.cardano.ledger.core.base_types import (
     ProtVer,
 )
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin, DeltaCoin
-from vibe.cardano.ledger.core.credential import Credential
-from vibe.cardano.ledger.core.keys import GenDelegs, KeyHash
+from vibe.cardano.ledger.core.keys import GenDelegs
 from vibe.cardano.ledger.core.state.cert_state import (
     CommitteeHotCredential,
     CommitteeMemberResigned,
@@ -84,6 +84,7 @@ from vibe.cardano.ledger.eras.conway.governance.procedures import Constitution, 
 from vibe.cardano.ledger.eras.conway.governance.proposals import GovActionState
 from vibe.cardano.ledger.eras.conway.governance.state import Committee, DefaultVote
 from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+from vibe.cardano.ledger.eras.conway.rules.certs import update_dormant_drep_expiry
 from vibe.cardano.ledger.eras.conway.state.account import ConwayAccounts, ConwayAccountState
 from vibe.cardano.ledger.eras.conway.state.cert_state import ConwayCertState
 from vibe.cardano.ledger.eras.conway.state.stake import ConwayInstantStake
@@ -699,7 +700,7 @@ def test_query_drep_state() -> None:
 def test_update_dormant_drep_expiry_wraps_as_word64() -> None:
     """``binOpEpochNo (+)`` is ``Word64`` addition (Certs.hs:304)."""
     vs = VState({key(1): DRepState(W64 - 1, None, CompactCoin(0), NONE)}, CommitteeState({}), 2)
-    out = sq.update_dormant_drep_expiry(0, vs)
+    out = update_dormant_drep_expiry(0, vs)
     assert out.vs_dreps[key(1)].drep_expiry == 1 and out.vs_num_dormant_epochs == 0
 
 
@@ -721,7 +722,7 @@ def example_ratify_state() -> RatifyState:
 
 def _gid(n: int) -> GovActionId:
     """``mkGid n = GovActionId (TxId (mkDummySafeHash n)) (GovActionIx 0)`` (E:443-447, 622-626)."""
-    from vibe.cardano.ledger.core.tx_in import TxId
+    from vibe.cardano.core_types import TxId
 
     return GovActionId(TxId(mk_dummy_safe_hash(n)), 0)
 

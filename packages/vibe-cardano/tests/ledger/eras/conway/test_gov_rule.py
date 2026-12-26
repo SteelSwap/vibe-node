@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import pytest
 
+from vibe.cardano.core_types import TxId
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import MAX_VERSION, ProtVer
-from vibe.cardano.ledger.core.tx_in import TxId
 from vibe.cardano.ledger.eras.conway.governance.procedures import (
     GovActionId,
     HardForkInitiation,

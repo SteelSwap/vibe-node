@@ -30,8 +30,8 @@ Haskell: Cardano.Ledger.Api.State.Query
 (vendor/cardano-ledger/libs/cardano-ledger-api/src/Cardano/Ledger/Api/State/Query.hs),
 Cardano.Ledger.Api.State.Query.Governance (``.../Query/Governance.hs``) and
 Cardano.Ledger.Api.State.Query.Account (``.../Query/Account.hs``), at cardano-ledger
-8af7a3a9. ``updateDormantDRepExpiry`` (Conway Rules/Certs.hs:287-307) is ported here
-until the CERTS rule module owns it (docs/specs/gaps/ledger.md).
+8af7a3a9. ``updateDormantDRepExpiry`` is the CERTS rule module's
+(``eras.conway.rules.certs``, Conway Rules/Certs.hs:286-307), as in Haskell.
 
 Python representation: ``Map`` is ``Mapping``, ``Set`` is ``AbstractSet``,
 ``StrictSeq``/``Seq`` are ``Sequence``, ``Maybe``/``StrictMaybe a`` is ``a | None``,
@@ -356,31 +356,6 @@ def query_constitution_hash(nes: NewEpochState) -> SafeHash:
     return query_constitution(nes).anchor.data_hash
 
 
-def update_dormant_drep_expiry(current_epoch: int, vstate: VState) -> VState:
-    """``updateDormantDRepExpiry``: add the dormant epochs to each DRep's expiry.
-
-    Unchanged when ``vsNumDormantEpochs`` is 0. Otherwise the counter goes to 0 and each
-    expiry becomes ``expiry + dormant`` (``binOpEpochNo (+)``, ``Word64`` addition)
-    unless that is before ``current_epoch``, in which case it is kept.
-
-    Haskell: Cardano.Ledger.Conway.Rules.Certs.updateDormantDRepExpiry
-    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Certs.hs:287-307).
-    The CERTS rule owns it; until that module exports it, the query uses this port.
-    """
-    import dataclasses
-
-    dormant = vstate.vs_num_dormant_epochs
-    if dormant == 0:
-        return vstate
-
-    def update(s: DRepState) -> DRepState:
-        actual = (dormant + s.drep_expiry) % _W64
-        return s if actual < current_epoch else dataclasses.replace(s, drep_expiry=actual)
-
-    dreps = {c: update(s) for c, s in vstate.vs_dreps.items()}
-    return dataclasses.replace(vstate, vs_dreps=dreps, vs_num_dormant_epochs=0)
-
-
 def query_drep_state(nes: NewEpochState, creds: Set[Credential]) -> Mapping[Credential, DRepState]:
     """DRep states, all when ``creds`` is empty, with the dormant epochs applied.
 
@@ -395,30 +370,32 @@ def query_drep_state(nes: NewEpochState, creds: Set[Credential]) -> Mapping[Cred
     vstate = nes.nes_es.es_l_state.ls_cert_state.vstate
     if creds:
         vstate = dataclasses.replace(vstate, vs_dreps=_restrict(vstate.vs_dreps, creds))
+    from vibe.cardano.ledger.eras.conway.rules.certs import update_dormant_drep_expiry
+
     out = update_dormant_drep_expiry(nes.nes_el, vstate).vs_dreps
     return dict(out.items())
 
 
 def _drep_to_cred(drep: DRep) -> Credential | None:
     """``dRepToCred`` (DRep.hs:74-78): the credential of a ``DRepCredential``, else ``Nothing``."""
-    from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
+    from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
     from vibe.cardano.ledger.eras.conway.tx_cert import DRepKeyHash, DRepScriptHash
 
     if isinstance(drep, DRepKeyHash):
-        return KeyHashObj(drep.key_hash)
+        return key_hash_obj(drep.key_hash)
     if isinstance(drep, DRepScriptHash):
-        return ScriptHashObj(drep.script_hash)
+        return script_hash_obj(drep.script_hash)
     return None
 
 
 def _cred_to_drep(cred: Credential) -> DRep:
     """``credToDRep`` (DRep.hs:80-82)."""
-    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.core.credential import credential_hash, is_key_hash_obj
     from vibe.cardano.ledger.eras.conway.tx_cert import DRepKeyHash, DRepScriptHash
 
-    if isinstance(cred, KeyHashObj):
-        return DRepKeyHash(cred.key_hash)
-    return DRepScriptHash(cred.script_hash)
+    if is_key_hash_obj(cred):
+        return DRepKeyHash(credential_hash(cred))
+    return DRepScriptHash(credential_hash(cred))
 
 
 def query_drep_delegations(nes: NewEpochState, dreps: Set[DRep]) -> Mapping[DRep, Set[Credential]]:

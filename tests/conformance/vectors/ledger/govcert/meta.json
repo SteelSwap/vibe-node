@@ -1,0 +1,101 @@
+{
+  "oracle": {
+    "image_id": "sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060",
+    "target": "cardano-node 11.2.4"
+  },
+  "fixture": "tests/conformance/vectors/ledger/devnet-conway",
+  "pvs": [
+    9,
+    10,
+    11
+  ],
+  "cases": [
+    "r01-regdrep",
+    "r02-regdrep-anchor",
+    "r03-regdrep-wrong-deposit",
+    "r04-regdrep-zero-deposit",
+    "r05-regdrep-already-registered",
+    "r06-regdrep-registered-wrong-deposit",
+    "r07-regdrep-twice",
+    "r08-unregdrep-old-deposit",
+    "r09-unregdrep-current-deposit-for-old",
+    "r10-unregdrep-unregistered",
+    "r11-unregdrep-clears-delegations",
+    "r12-unregdrep-clears-stale-delegations",
+    "r13-unregdrep-twice",
+    "r14-unregdrep-wrong-refund-then-reg",
+    "r15-updrep",
+    "r16-updrep-expired",
+    "r17-updrep-unregistered",
+    "r18-reg-update-unreg",
+    "r19-unreg-then-update",
+    "c01-auth-member",
+    "c02-auth-member-same-hot-key",
+    "c03-auth-non-member-with-hot-key",
+    "c04-auth-resigned-member",
+    "c05-auth-proposed-member",
+    "c06-auth-unknown",
+    "c07-resign-member",
+    "c08-resign-member-anchor",
+    "c09-resign-resigned",
+    "c10-resign-unknown",
+    "c11-resign-proposed-member",
+    "c12-resign-non-member",
+    "c13-resign-then-auth",
+    "c14-three-unknown-or-resigned",
+    "c15-auth-then-resign-proposed",
+    "o01-every-govcert-tag-and-deleg",
+    "o02-five-failures",
+    "o03-deleg-and-govcert-failures",
+    "o04-reg-then-delegate",
+    "o05-delegate-then-reg",
+    "o06-unreg-then-delegate",
+    "o07-redelegate-then-unreg-old",
+    "o08-unreg-account-then-unreg-drep",
+    "w01-withdraw-full",
+    "w02-withdraw-not-drep-delegated",
+    "w03-withdraw-partial",
+    "w04-withdraw-unregistered",
+    "w05-withdraw-wrong-network",
+    "w06-withdraw-abstain",
+    "w07-withdraw-no-confidence",
+    "w08-withdraw-zero-balance",
+    "w09-withdraw-then-unreg",
+    "w10-unreg-with-balance",
+    "w11-every-withdrawal-failure",
+    "w12-withdraw-then-unreg-drep",
+    "w13-delegate-in-the-same-tx",
+    "w14-withdraw-and-cert-failures",
+    "v01-drep-vote",
+    "v02-proposal-dormant-bump",
+    "v03-proposal-and-vote",
+    "v04-vote-and-regdrep",
+    "v05-vote-unregistered-drep",
+    "v06-vote-and-unregdrep",
+    "v07-proposal-and-updrep",
+    "v08-proposal-and-regdrep",
+    "v09-two-drep-votes-and-cc-vote"
+  ],
+  "summary": {
+    "pv9": {
+      "accepted": 35,
+      "rejected": 30
+    },
+    "pv10": {
+      "accepted": 32,
+      "rejected": 33
+    },
+    "pv11": {
+      "accepted": 32,
+      "rejected": 33
+    }
+  },
+  "sha256": {
+    "pv9/pre.nes.cbor": "72ee4dffcb43bfa21cc3d97320949b8992040b901c6a4043372a6165c060abb5",
+    "pv9/cases.jsonl": "7ca0e7e1619e9ad50d42b0ee3bc743a0186128cba7ef83cd182bfb22b6c4816d",
+    "pv10/pre.nes.cbor": "de9c0afafd9287cce970f4d57fac845975bdbbc9f00b1c4429aa1ee05ff55979",
+    "pv10/cases.jsonl": "bc376d4604dd1bd832d1ef4cbd712fd76727ae4fa4353e8e33343277726af2d4",
+    "pv11/pre.nes.cbor": "f695e7bfc2935f8b8d154ac06c090d16b709dff40e7186ef3516635d61652d34",
+    "pv11/cases.jsonl": "8d589899fc61f15cda904157924310c2d3d5441d78ded94a4cb8362002431b10"
+  }
+}

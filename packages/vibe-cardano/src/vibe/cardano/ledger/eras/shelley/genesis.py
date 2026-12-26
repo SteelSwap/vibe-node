@@ -16,11 +16,11 @@ field, in the same order, with the same aeson messages and paths, so a file
 Haskell refuses is refused here with the text cardano-node 11.2.4 prints
 (goldens: tests/conformance/vectors/node/genesis/). The stake pool
 parameters of ``staking.pools`` and ``extraConfig.stakePools`` are typed
-``StakePoolParams`` (``vibe.cardano.ledger.core._ledger_json``). One part is
-still checked only partly until its owner lands (gap "Genesis files:
-initialFunds addresses are not decoded", docs/specs/gap-analysis.md): the
-address keys of ``initialFunds`` are checked as hex only and kept as the
-address bytes (``decodeAddr`` is m7.1.4's).
+``StakePoolParams`` (``vibe.cardano.ledger.core._ledger_json``). The ``initialFunds``
+address keys are decoded (``decodeAddr``, m7.1.4) and kept as ``serialiseAddr``
+of the decoded address; a negative coin is refused only when the funds are
+injected (gap "Genesis files: initialFunds coins are checked only at
+injection", docs/specs/gap-analysis.md).
 
 The typed values equal Haskell's ``exampleShelleyGenesis`` for the Shelley
 genesis golden (Shelley/Serialisation/Golden/Genesis.hs:192-285;
@@ -38,6 +38,7 @@ from datetime import datetime
 from fractions import Fraction
 from typing import Any
 
+from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core.base_types import (
     ActiveSlotCoeff,
     EpochInterval,
@@ -50,7 +51,7 @@ from vibe.cardano.ledger.core.base_types import (
     mk_active_slot_coeff,
 )
 from vibe.cardano.ledger.core.coin import Coin, CoinPerByte, CompactCoin
-from vibe.cardano.ledger.core.keys import GenDelegPair, KeyHash
+from vibe.cardano.ledger.core.keys import GenDelegPair
 from vibe.cardano.ledger.core.state.stake_pool import StakePoolParams
 
 __haskell_api__ = "Cardano.Ledger.Shelley.Genesis"

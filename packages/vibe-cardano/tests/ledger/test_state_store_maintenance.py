@@ -57,13 +57,14 @@ from .test_state_store import _cred
 
 def _active(rng: random.Random, n: int) -> dict[Any, Any]:
     from vibe.cardano.ledger.core.base_types import unsafe_non_zero
-    from vibe.cardano.ledger.core.credential import KeyHashObj
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.ledger.core.credential import (
+        key_hash_obj,
+    )
     from vibe.cardano.ledger.core.state.stake import StakeWithDelegation
 
     return {
-        KeyHashObj(KeyHash(rng.randbytes(28))): StakeWithDelegation(
-            unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), KeyHash(rng.randbytes(28))
+        key_hash_obj(rng.randbytes(28)): StakeWithDelegation(
+            unsafe_non_zero(CompactCoin(rng.randrange(1, 1 << 40))), rng.randbytes(28)
         )
         for _ in range(n)
     }

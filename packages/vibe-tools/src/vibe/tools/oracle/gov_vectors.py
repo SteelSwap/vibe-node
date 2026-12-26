@@ -18,8 +18,8 @@ certificates, balanced (the inputs pay the fee, the change and the proposals' de
 every guardrails hash a proposal carries (UTXOW needs it for the proposing purpose), so
 the only failures are GOV's, plus MEMPOOL's own unelected-committee check before PV 11
 (Conway Rules/Mempool.hs:126-140). The procedures are hand-encoded here (Conway
-``EncCBOR`` of ``ProposalProcedure`` and ``VotingProcedures``): vibe's decoders are
-M7.1.9's, still stubs.
+``EncCBOR`` of ``ProposalProcedure`` and ``VotingProcedures``), and the offline test
+also decodes them back with M7.1.9's decoders.
 
 Frozen per protocol version under tests/conformance/vectors/ledger/gov/pv<N>/:
 ``pre.nes.cbor`` (the ticked state's ``NewEpochState``) and ``cases.jsonl`` (per case: the
@@ -28,8 +28,8 @@ the post state's ``Proposals`` bytes). The offline test
 tests/conformance/test_gov_matches_haskell.py runs vibe's GOV on ``pre`` and must give
 the same verdict, the same failures as bytes in the same order, and the same
 ``Proposals`` bytes. One case at PV 11 (``a20``, a hard fork to major 13) is refused
-while decoding (``decodeProtVer``, BaseTypes.hs:254-264): no rule runs, so it waits for
-M7.1.9's decoders.
+while decoding (``decodeProtVer``, BaseTypes.hs:254-264): no rule runs, and the test
+checks that M7.1.9's decoder refuses it too.
 
 Usage (needs the oracle image, see infra/ledger-oracle/README.md)::
 
@@ -102,7 +102,7 @@ def sign(name: str, msg: bytes) -> bytes:
 
 def kh(name: str) -> Any:
     """The key hash of ``name``'s verification key (``hashKey``, Blake2b-224)."""
-    from vibe.cardano.ledger.core.keys import KeyHash
+    from vibe.cardano.core_types import KeyHash
 
     return KeyHash(hashlib.blake2b(vkey(name), digest_size=28).digest())
 
@@ -113,14 +113,14 @@ def cred(name: str) -> Any:
 
         return key_hash_obj(bytes(kh(name)))
     except ImportError:
-        from vibe.cardano.ledger.core.credential import KeyHashObj
+        from vibe.cardano.ledger.core.credential import key_hash_obj
 
-        return KeyHashObj(kh(name))
+        return key_hash_obj(kh(name))
 
 
 def native_script_hash(script: bytes) -> Any:
     """``hashScript`` of a ``Timelock``: Blake2b-224 of the tag 0 then the script bytes."""
-    from vibe.cardano.ledger.core.keys import ScriptHash
+    from vibe.cardano.core_types import ScriptHash
 
     return ScriptHash(hashlib.blake2b(b"\x00" + script, digest_size=28).digest())
 
@@ -189,7 +189,7 @@ def gaid(spec: str) -> Any:
     """``"G3"`` is a seeded action; ``"G3:99"`` an id of the seeds' transaction that does
     not exist (``GovActionIx`` 99).
     """
-    from vibe.cardano.ledger.core.tx_in import TxId
+    from vibe.cardano.core_types import TxId
     from vibe.cardano.ledger.eras.conway.governance.procedures import GovActionId
 
     ix = int(spec.split(":")[1]) if ":" in spec else int(spec[1:])
@@ -207,6 +207,7 @@ def _policy(spec: str | None) -> Any:
 
 
 def _ppu(fields: dict[str, int]) -> Any:
+    from vibe.cardano.ledger.core.base_types import EpochInterval
     from vibe.cardano.ledger.core.coin import CoinPerByte, CompactCoin
     from vibe.cardano.ledger.eras.conway.pparams import PParamsUpdate
 
@@ -220,6 +221,16 @@ def _ppu(fields: dict[str, int]) -> Any:
         ),
         "n_opt": ("cpp_n_opt", int),
         "committee_min_size": ("cpp_committee_min_size", int),
+        # The rest of ppuWellFormed's fields (PParams.hs:935-963).
+        "max_b_b_size": ("cpp_max_b_b_size", int),
+        "max_b_h_size": ("cpp_max_b_h_size", int),
+        "max_val_size": ("cpp_max_val_size", int),
+        "collateral_percentage": ("cpp_collateral_percentage", int),
+        "committee_max_term_length": ("cpp_committee_max_term_length", EpochInterval),
+        "gov_action_lifetime": ("cpp_gov_action_lifetime", EpochInterval),
+        "pool_deposit": ("cpp_pool_deposit", CompactCoin),
+        "gov_action_deposit": ("cpp_gov_action_deposit", CompactCoin),
+        "d_rep_deposit": ("cpp_d_rep_deposit", CompactCoin),
     }
     return PParamsUpdate(**{conv[k][0]: conv[k][1](v) for k, v in fields.items()})
 
@@ -270,12 +281,13 @@ def proposal(spec: dict[str, Any], pv: int) -> Any:
     """The typed ``ProposalProcedure`` of a proposal spec: ``{"a": action, "dep": deposit,
     "ret": [name, network]}`` (defaults: the parameter's deposit, ``s1`` on Testnet).
     """
-    from vibe.cardano.ledger.core.coin import Coin
     from vibe.cardano.ledger.eras.conway.governance.procedures import ProposalProcedure
 
     ret = spec.get("ret", ["s1", 0])
+    # ``pProcDeposit`` is an ``int``, as the procedures module holds every ``Coin``
+    # and as its decoder gives it back.
     return ProposalProcedure(
-        Coin(spec.get("dep", GOV_DEPOSIT)),
+        spec.get("dep", GOV_DEPOSIT),
         account(ret[0], ret[1]),
         gov_action(spec["a"], pv),
         anchor("proposal"),
@@ -432,10 +444,10 @@ def proposals_slice(nes_cbor: bytes) -> bytes:
 
 
 def _pool_params(name: str) -> Any:
+    from vibe.cardano.core_types import VRFVerKeyHash
     from vibe.cardano.ledger.core.address import AccountAddress, AccountId
     from vibe.cardano.ledger.core.base_types import Network, UnitInterval
     from vibe.cardano.ledger.core.coin import Coin
-    from vibe.cardano.ledger.core.keys import VRFVerKeyHash
     from vibe.cardano.ledger.core.state.stake_pool import StakePoolParams
 
     return StakePoolParams(
@@ -537,7 +549,7 @@ def write_setup_snapshot(src: Path, dst: Path, pv: int) -> Path:
         encode_snapshot_state,
         encode_snapshot_tables,
     )
-    from vibe.cardano.ledger.core.tx_in import TxId, TxIn
+    from vibe.cardano.core_types import TxId, TxIn
     from vibe.cardano.ledger.core.tx_out import mk_tx_out
 
     data = (src / "state").read_bytes()
@@ -649,7 +661,7 @@ def build_tx(case: dict[str, Any], pv: int) -> bytes:
 
 
 def tx_id(case: dict[str, Any], pv: int) -> Any:
-    from vibe.cardano.ledger.core.tx_in import TxId
+    from vibe.cardano.core_types import TxId
 
     return TxId(hashlib.blake2b(tx_body(case, pv), digest_size=32).digest())  # type: ignore[arg-type]
 
@@ -782,6 +794,55 @@ CASES: list[tuple[str, dict[str, Any]]] = [
     (
         "v19-unelected-and-unknown-cc",
         {"votes": [[["cc", "h3"], "G0", 1], [["cc", "h9"], "G6", 1], [["cc", "h1"], "G6", 1]]},
+    ),
+    # ppuWellFormed, one field at a time (PParams.hs:935-963; GOV's actionWellFormed,
+    # Gov.hs:393-399, run at :502): each field set to zero, then a control with
+    # every one of them non-zero.
+    ("w01-pc-max-b-b-size-zero", {"props": [_p(["pc", None, {"max_b_b_size": 0}, "guard"])]}),
+    ("w02-pc-max-b-h-size-zero", {"props": [_p(["pc", None, {"max_b_h_size": 0}, "guard"])]}),
+    ("w03-pc-max-val-size-zero", {"props": [_p(["pc", None, {"max_val_size": 0}, "guard"])]}),
+    (
+        "w04-pc-collateral-percentage-zero",
+        {"props": [_p(["pc", None, {"collateral_percentage": 0}, "guard"])]},
+    ),
+    (
+        "w05-pc-committee-max-term-length-zero",
+        {"props": [_p(["pc", None, {"committee_max_term_length": 0}, "guard"])]},
+    ),
+    (
+        "w06-pc-gov-action-lifetime-zero",
+        {"props": [_p(["pc", None, {"gov_action_lifetime": 0}, "guard"])]},
+    ),
+    ("w07-pc-pool-deposit-zero", {"props": [_p(["pc", None, {"pool_deposit": 0}, "guard"])]}),
+    (
+        "w08-pc-gov-action-deposit-zero",
+        {"props": [_p(["pc", None, {"gov_action_deposit": 0}, "guard"])]},
+    ),
+    ("w09-pc-d-rep-deposit-zero", {"props": [_p(["pc", None, {"d_rep_deposit": 0}, "guard"])]}),
+    (
+        "w10-pc-well-formed-fields",
+        {
+            "props": [
+                _p(
+                    [
+                        "pc",
+                        None,
+                        {
+                            "max_b_b_size": 90112,
+                            "max_b_h_size": 1100,
+                            "max_val_size": 5000,
+                            "collateral_percentage": 150,
+                            "committee_max_term_length": 146,
+                            "gov_action_lifetime": 6,
+                            "pool_deposit": 500000000,
+                            "gov_action_deposit": 100000000000,
+                            "d_rep_deposit": 500000000,
+                        },
+                        "guard",
+                    ]
+                )
+            ]
+        },
     ),
 ]
 

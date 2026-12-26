@@ -38,7 +38,7 @@ from vibe.cardano.binary.coders import invalid_key
 from vibe.cardano.binary.decoder import decode_record_sum
 from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.binary.encoder import Encoder
-from vibe.cardano.ledger.core.keys import ScriptHash
+from vibe.cardano.core_types import ScriptHash
 from vibe.cardano.ledger.core.plutus.language import (
     Language,
     Plutus,
@@ -190,10 +190,8 @@ def hash_script(script: AlonzoScript | Timelock) -> ScriptHash:
     bytes it was decoded from, so two encodings of one script have two hashes.
     """
     if isinstance(script, PlutusScript):
-        return ScriptHash(hash_plutus_script(script.plutus))
-    return ScriptHash(
-        hashlib.blake2b(NATIVE_MULTI_SIG_TAG + script.original_bytes, digest_size=28).digest()
-    )
+        return hash_plutus_script(script.plutus)
+    return hashlib.blake2b(NATIVE_MULTI_SIG_TAG + script.original_bytes, digest_size=28).digest()
 
 
 # ---------------------------------------------------------------------------
