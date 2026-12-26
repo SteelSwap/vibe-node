@@ -29,13 +29,27 @@ separately from A, and asserts:
   Haskell's, and the ``NewEpochState`` with its UTxO too where it was frozen;
 * at the end, vibe's encoded ``state`` and ``tables`` files are B's, byte for byte.
 
-Two instances:
+Three instances:
 
 * **devnet** (always on): the frozen m7.0.11a chain
   (``tests/conformance/vectors/block/devnet-conway-chain``), A = its slot-0
   snapshot, B = db-analyser's 1812 snapshot: 108 blocks across epochs 0 to 3, a
   ``NewEpochState`` digest after every block; frozen in ``vectors/block/devnet-replay``.
   The chain has no transactions.
+* **tx-chain** (always on; acceptance (3), "a devnet run with an NES digest after
+  every block"): the frozen m7.4.25 transaction chain
+  (``tests/conformance/vectors/block/devnet-conway-tx-chain``, forged by a live
+  11.2.4 producer, infra/devnet/scripts/tx_block_chain.py), A = db-analyser's
+  snapshot at its first block (slot 95), B = its 1462 snapshot: 63 blocks across
+  epochs 0 to 2, 16 transactions in blocks 1 to 5 (Plutus V1 to V3, two ``IsValid =
+  False``, certificates, a withdrawal), the ``ExtLedgerState``, UTxO and whole
+  ``NewEpochState`` digests after every block; frozen in ``vectors/block/tx-chain-replay``.
+  Its UTxO changes, so :class:`~vibe.tools.conformance.blockdiff.UtxoDigest` follows
+  real block diffs here. Frozen (and ``--check``-ed) with ``C=tests/conformance/vectors/block/devnet-conway-tx-chain;
+  python -m vibe.tools.oracle.replay_vectors --snapshot $C/snapshot/95_db-analyser
+  --immutable $C/immutable --config $C/env/configuration.yaml --end-slot 1462
+  --end-snapshot $C/snapshot/1462_db-analyser --nes-every 1 --out
+  tests/conformance/vectors/block/tx-chain-replay``.
 * **preview** (gated): ``VIBE_PREVIEW_DB`` (a preview ChainDB or its
   ``immutable`` directory), ``VIBE_PREVIEW_SNAPSHOT_A`` and
   ``VIBE_PREVIEW_SNAPSHOT_B`` (db-analyser 11.2.4 ``--in-mem`` snapshots, A at
@@ -75,6 +89,7 @@ from vibe.tools.conformance.blockdiff import (
     UtxoDigest,
     _enc_utxo,
     load_cases,
+    read_immutable,
 )
 from vibe.tools.oracle.replay_vectors import (
     META,
@@ -92,6 +107,8 @@ ROOT = Path(__file__).resolve().parents[4]
 VECTORS = ROOT / "tests/conformance/vectors/block"
 DEVNET_CHAIN = VECTORS / "devnet-conway-chain"
 DEVNET_OUT = VECTORS / "devnet-replay"
+TX_CHAIN = VECTORS / "devnet-conway-tx-chain"
+TX_OUT = VECTORS / "tx-chain-replay"
 PREVIEW_OUT = VECTORS / "preview-replay"
 PREVIEW_CONFIG = ROOT / "infra/preview-deploy/haskell-preview/config/config.json"
 PREVIEW_ENV = ("VIBE_PREVIEW_DB", "VIBE_PREVIEW_SNAPSHOT_A", "VIBE_PREVIEW_SNAPSHOT_B")
@@ -109,6 +126,39 @@ def devnet_inputs() -> ReplayInputs:
         1812,
         DEVNET_CHAIN / "snapshot/1812_db-analyser",
     )
+
+
+def tx_chain_inputs() -> ReplayInputs:
+    return ReplayInputs(
+        TX_CHAIN / "snapshot/95_db-analyser",
+        TX_CHAIN / "immutable",
+        TX_CHAIN / "env/configuration.yaml",
+        1462,
+        TX_CHAIN / "snapshot/1462_db-analyser",
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Frozen:
+    """An always-on instance: its inputs, its freeze and what the freeze must hold."""
+
+    inputs: Any
+    out: Path
+    verdicts: str
+    start_slot: int
+    end_slot: int
+    blocks: int
+    epochs: tuple[int, ...]
+    txs: int
+    tx_blocks: int
+
+
+FROZEN = {
+    "devnet": Frozen(devnet_inputs, DEVNET_OUT, "verdicts.jsonl", 0, 1812, 108, (0, 1, 2, 3), 0, 0),
+    "tx-chain": Frozen(
+        tx_chain_inputs, TX_OUT, "tx-chain-verdicts.jsonl", 95, 1462, 63, (0, 1, 2), 16, 5
+    ),
+}  # fmt: skip
 
 
 def preview_inputs() -> ReplayInputs | None:
@@ -202,7 +252,7 @@ def replay(
             out.nes_checked += 1
         bad = sorted(k for k, value in got.items() if k in row and row[k] != value)
         if bad:
-            out.disagreements.append(f"slot {b.slot} block {row['block_no']}: {bad}")
+            out.disagreements.append(f"slot {b.slot} block {row.get('block_no')}: {bad}")
     out.state = st
     return out
 
@@ -242,35 +292,57 @@ def run_instance(inputs: ReplayInputs, out: Path, mode: str) -> ReplayOutcome:
 # ---------------------------------------------------------------------------
 
 
-def test_devnet_freeze_is_e5_and_its_control_agrees() -> None:
-    """The devnet replay was frozen with the pinned e5 image and db-analyser's 1812 snapshot is its end."""
-    meta = load_meta(DEVNET_OUT)
-    rows = load_rows(DEVNET_OUT)
+@pytest.mark.parametrize("name", FROZEN)
+def test_freeze_is_e5_and_its_control_agrees(name: str) -> None:
+    """The replay was frozen with the pinned e5 image and db-analyser's end snapshot is its end."""
+    f = FROZEN[name]
+    meta = load_meta(f.out)
+    rows = load_rows(f.out)
     assert (meta["oracle"]["image_id"], meta["oracle"]["target"]) == (E5, "cardano-node 11.2.4")
     assert meta["control"]["agrees"] and all(meta["control"]["equal"].values())
     assert meta["control"]["state_file_sha256"] == meta["end"]["ext_ledger_state_sha256"]
-    assert (meta["start_slot"], meta["end_slot"], meta["blocks"]) == (0, 1812, 108)
-    assert meta["epochs"] == [0, 1, 2, 3] and meta["nes_every"] == meta["digest_every"] == 1
-    assert meta["digested"] == 108
-    assert hashlib.sha256((DEVNET_OUT / ROWS).read_bytes()).hexdigest() == meta["rows_sha256"]
-    assert all("nes_sha256" in r for r in rows)
+    assert (meta["start_slot"], meta["end_slot"], meta["blocks"]) == (
+        f.start_slot,
+        f.end_slot,
+        f.blocks,
+    )
+    assert (meta["txs"], meta["blocks_with_txs"]) == (f.txs, f.tx_blocks)
+    assert tuple(meta["epochs"]) == f.epochs and meta["nes_every"] == meta["digest_every"] == 1
+    assert meta["digested"] == f.blocks == len(rows)
+    assert hashlib.sha256((f.out / ROWS).read_bytes()).hexdigest() == meta["rows_sha256"]
+    assert all("nes_sha256" in r and "ext_ledger_state_sha256" in r for r in rows)
     assert (rows[-1]["slot"], rows[-1]["hash"]) == (
         meta["end"]["tip_slot"],
         meta["end"]["tip_hash"],
     )
 
 
-def test_devnet_inputs_are_the_frozen_ones() -> None:
+def test_the_tx_chain_freeze_changes_the_utxo() -> None:
+    """Haskell's UTxO digest changes on exactly the transaction blocks (1 to 5)."""
+    rows = load_rows(TX_OUT)
+    start = load_meta(TX_OUT)["start"]["utxo_sha256"]
+    prev = [start, *(r["utxo_sha256"] for r in rows)]
+    changed = [
+        r["block_no"] for r, before in zip(rows, prev, strict=False) if r["utxo_sha256"] != before
+    ]
+    assert changed == [r["block_no"] for r in rows if r["txs"]] == [1, 2, 3, 4, 5]
+
+
+@pytest.mark.parametrize("name", FROZEN)
+def test_inputs_are_the_frozen_ones(name: str) -> None:
     """Every input file's SHA-256 is the meta's, and the rows list the ImmutableDB's blocks."""
-    inputs = devnet_inputs()
-    assert check_inputs(inputs, load_meta(DEVNET_OUT)) == []
-    assert len(list(iter_frozen(DEVNET_OUT, inputs))) == 108
+    f = FROZEN[name]
+    inputs = f.inputs()
+    assert check_inputs(inputs, load_meta(f.out)) == []
+    assert len(list(iter_frozen(f.out, inputs))) == f.blocks
 
 
-def test_devnet_replay_is_the_block_vectors_haskell_states() -> None:
-    """Two freezes, one Haskell: the replay's digests are m7.0.11a's ``valid`` cases' (validate and reapply)."""
-    cases: list[BlockCase] = load_cases(VECTORS / "verdicts.jsonl")
-    rows = load_rows(DEVNET_OUT)
+@pytest.mark.parametrize("name", FROZEN)
+def test_replay_is_the_block_vectors_haskell_states(name: str) -> None:
+    """Two freezes, one Haskell: the replay's digests are the block vectors' ``valid`` cases' (validate and reapply)."""
+    f = FROZEN[name]
+    cases: list[BlockCase] = load_cases(VECTORS / f.verdicts)
+    rows = load_rows(f.out)
     for mode in MODES:
         valid = sorted(
             (c for c in cases if c.kind == "valid" and c.mode == mode), key=lambda c: c.block
@@ -315,18 +387,155 @@ def test_utxo_digest_follows_diffs_across_the_definite_length_limit() -> None:
                 table.pop(k, None)
         assert len(d) == len(table) and d.hexdigest() == full()
     assert len(table) > 23  # the indefinite-length map, with its break
+    # One entry at a time across the limit: 23 entries is still a definite-length map, 24 not.
+    for k in sorted(table)[: len(table) - 21]:
+        d.apply({k: DELETE})
+        table.pop(k)
+        assert len(d) == len(table) and d.hexdigest() == full(), len(table)
+    assert len(table) == 21
 
 
-def test_a_wrong_frozen_digest_is_reported() -> None:
-    """The comparison is not vacuous: one changed frozen digest is one disagreement, at that block."""
+@pytest.mark.parametrize(
+    ("field", "wrong"),
+    [
+        ("ext_ledger_state_sha256", "00" * 32),
+        ("utxo_sha256", "00" * 32),
+        ("nes_sha256", "00" * 32),
+        ("epoch", 7),
+        ("block_no", 99),
+    ],
+)
+def test_a_wrong_frozen_digest_is_reported(field: str, wrong: object) -> None:
+    """The comparison is not vacuous: one changed frozen field is one disagreement, at that block."""
     inputs = devnet_inputs()
     sink = LibraryExtLedgerSink(inputs.config)
     pairs = list(iter_frozen(DEVNET_OUT, inputs))[:12]
     b, row = pairs[10]
-    pairs[10] = (b, {**row, "utxo_sha256": "00" * 32})
+    pairs[10] = (b, {**row, field: wrong})
     outcome = replay(sink, sink.load_state(inputs.snapshot), pairs, "reapply")
     assert outcome.blocks == 12
-    assert outcome.disagreements == [f"slot {b.slot} block {row['block_no']}: ['utxo_sha256']"]
+    block_no = wrong if field == "block_no" else row["block_no"]
+    assert outcome.disagreements == [f"slot {b.slot} block {block_no}: ['{field}']"]
+
+
+def test_a_wrong_frozen_nes_digest_on_a_transaction_block_is_reported() -> None:
+    """On the transaction chain too: one changed ``NewEpochState`` digest, at block 2 (the Plutus
+    and ``IsValid = False`` block), is one disagreement, at that block.
+    """
+    inputs = tx_chain_inputs()
+    sink = LibraryExtLedgerSink(inputs.config)
+    pairs = list(iter_frozen(TX_OUT, inputs))[:4]
+    b, row = pairs[1]
+    assert row["txs"] == 7
+    pairs[1] = (b, {**row, "nes_sha256": "00" * 32})
+    outcome = replay(sink, sink.load_state(inputs.snapshot), pairs, "validate")
+    assert (outcome.blocks, outcome.nes_checked) == (4, 4)
+    assert outcome.disagreements == [f"slot {b.slot} block 2: ['nes_sha256']"]
+
+
+def test_the_block_range_is_db_analysers() -> None:
+    """The blocks after A's slot up to the first at or after the end slot, read from only the
+    chunks that hold them (``storeLedgerStateAt``, Analysis.hs:449-479).
+    """
+    every = read_immutable(DEVNET_CHAIN / "immutable")
+    nonempty = sorted({b.chunk for b in every})
+    full = devnet_inputs()
+    # A block that is not its chunk's last, after a gap of more than one slot: the range must
+    # stop at it although its chunk holds more.
+    target = next(
+        b
+        for b, nxt in zip(every[1:], every[2:], strict=False)
+        if nxt.chunk == b.chunk and every[b.index - 1].slot < b.slot - 1 and b.chunk < nonempty[-1]
+    )
+    for end in (target.slot, target.slot - 1):  # its slot, and the slot before: both stop at it
+        inputs = ReplayInputs(full.snapshot, full.immutable, full.config, end)
+        blocks = inputs.blocks()
+        assert [b.index for b in blocks] == list(range(1, target.index + 1)), end
+        chunks = [int(c) for c in inputs.chunks()]
+        assert chunks == [c for c in nonempty if c <= target.chunk], end
+    later = ReplayInputs(
+        DEVNET_CHAIN / "snapshot/671_db-analyser", full.immutable, full.config, 1812
+    )
+    assert later.blocks()[0].slot > 671 and later.blocks()[-1].slot == 1812
+    assert int(later.chunks()[0]) == next(b.chunk for b in every if b.slot > 671)
+
+
+def test_check_inputs_reports_each_changed_input(tmp_path: Path) -> None:
+    """A changed chunk, start or end snapshot file, or configuration is reported by name."""
+    import shutil
+
+    src = tx_chain_inputs()
+    meta = load_meta(TX_OUT)
+    copies = {}
+    for key, path in (("snapshot", src.snapshot), ("immutable", src.immutable),
+                      ("end", src.end_snapshot), ("env", src.config.parent)):  # fmt: skip
+        assert path is not None
+        copies[key] = tmp_path / key / path.name  # a snapshot's name is its slot
+        shutil.copytree(path, copies[key])
+    inputs = ReplayInputs(
+        copies["snapshot"], copies["immutable"], copies["env"] / src.config.name, src.end_slot,
+        copies["end"],
+    )  # fmt: skip
+    assert check_inputs(inputs, meta) == []
+    chunk = sorted(meta["files"]["chunks"])[3]
+    changes = [
+        (copies["immutable"] / chunk, f"chunks/{chunk}"),
+        (copies["snapshot"] / "state", "start_snapshot/state"),
+        (copies["end"] / "tables", "end_snapshot/tables"),
+        (inputs.config, f"config/{next(iter(meta['files']['config']))}"),
+    ]
+    for path, name in changes:
+        path.write_bytes(path.read_bytes() + b"\x00")
+        assert name in check_inputs(inputs, meta), name
+    assert len(check_inputs(inputs, meta)) == len(changes)
+
+
+def test_iter_frozen_refuses_rows_that_are_not_the_chains(tmp_path: Path) -> None:
+    """Rows naming another block (a changed hash) or one block fewer are refused."""
+    import shutil
+
+    rows = (TX_OUT / ROWS).read_text().splitlines()
+    for i, text in enumerate(
+        (
+            "\n".join([*rows[:5], rows[5].replace('"hash": "', '"hash": "0'), *rows[6:]]) + "\n",
+            "\n".join(rows[:-1]) + "\n",
+        )
+    ):
+        out = tmp_path / str(i)
+        shutil.copytree(TX_OUT, out)
+        (out / ROWS).write_text(text)
+        with pytest.raises(ValueError, match="does not list the ImmutableDB's blocks"):
+            list(iter_frozen(out, tx_chain_inputs()))
+
+
+def test_end_files_disagree_names_the_files_that_differ() -> None:
+    """A's state against B's files: both differ (the transactions changed the UTxO); B's against B's: none."""
+    inputs = tx_chain_inputs()
+    assert inputs.end_snapshot is not None
+    sink = LibraryExtLedgerSink(inputs.config)
+    assert end_files_disagree(sink, sink.load_state(inputs.snapshot), inputs.end_snapshot) == [
+        "state",
+        "tables",
+    ]
+    end = sink.load_state(inputs.end_snapshot)
+    assert end_files_disagree(sink, end, inputs.end_snapshot) == []
+    later = TX_CHAIN / "snapshot/1214_db-analyser"  # no transaction after 171: same tables
+    assert end_files_disagree(sink, end, later) == ["state"]
+
+
+def test_digest_schedule_is_every_nth_the_first_the_last_and_each_epochs_first() -> None:
+    """``--digest-every 25 --digest-at S`` on 60 blocks: 1, 25, 50, 60 and the first at or after S."""
+    from vibe.tools.oracle.replay_vectors import digest_schedule
+
+    @dataclass
+    class B:
+        slot: int
+
+    blocks = [B(100 + 3 * i) for i in range(60)]  # positions 1..60 at slots 100, 103, ...
+    assert digest_schedule(blocks, 25, [131]) == {1, 12, 25, 50, 60}  # 131 -> slot 133, the 12th
+    assert digest_schedule(blocks, 0) == {1, 60}
+    assert digest_schedule(blocks, 1) == set(range(1, 61))
+    assert digest_schedule(blocks, 25, [10_000]) == {1, 25, 50, 60}
 
 
 # ---------------------------------------------------------------------------
@@ -335,18 +544,22 @@ def test_a_wrong_frozen_digest_is_reported() -> None:
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_devnet_replay_through_the_glue(mode: str) -> None:
-    """Every block from the slot-0 snapshot to db-analyser's 1812 one: Haskell's state after each, B's files at the end."""
-    outcome = run_instance(devnet_inputs(), DEVNET_OUT, mode)
+@pytest.mark.parametrize("name", FROZEN)
+def test_replay_through_the_glue(name: str, mode: str) -> None:
+    """Every block from A to db-analyser's B: Haskell's state and NES after each, B's files at the end."""
+    f = FROZEN[name]
+    outcome = run_instance(f.inputs(), f.out, mode)
     assert outcome.disagreements == [], outcome.disagreements[:5]
-    assert outcome.blocks == outcome.digested == outcome.nes_checked == 108
+    assert outcome.blocks == outcome.digested == outcome.nes_checked == f.blocks
 
 
 @pytest.mark.slow
 @pytest.mark.skipif(preview_inputs() is None, reason=PREVIEW_SKIP)
 @pytest.mark.parametrize("mode", MODES)
 def test_preview_replay_through_the_glue(mode: str) -> None:
-    """Preview A to B: Haskell's state after every block, db-analyser's B files at the end."""
+    """Preview A to B: every block accepted with its tip, Haskell's digests on the blocks the
+    freeze digested (none in an ``--inputs-only`` freeze), db-analyser's B files at the end.
+    """
     inputs = preview_inputs()
     assert inputs is not None
     meta = load_meta(PREVIEW_OUT)

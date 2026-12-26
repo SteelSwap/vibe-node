@@ -1018,6 +1018,18 @@ flowchart LR
   ID and the node's version. `block_vectors --run <out> --chain
   devnet-conway-tx-chain` freezes its cases into `tx-chain-verdicts.jsonl`;
   the indefinite-length-body case is made only for blocks with no transactions.
+* **The snapshot-to-slot replays** (m7.4.25). `python -m
+  vibe.tools.oracle.replay_vectors` applies every block after a db-analyser
+  snapshot A up to the first at or after an end slot through e5's
+  `apply_block`, freezing each block's tip and its `ExtLedgerState`, UTxO and
+  (with `--nes-every`) whole `NewEpochState` digests, the SHA-256 of every
+  input file and a control against db-analyser's own snapshot B.
+  `test_preview_replay.py` replays the same blocks through vibe's
+  `ExtLedgerApplyBlock` in both modes and compares every row and, at the end,
+  B's `state` and `tables` files byte for byte: `devnet-replay/` (the
+  db-synthesizer chain, 0 to 1812) and `tx-chain-replay/` (the transaction
+  chain, 95 to 1462) run offline; `preview-replay/` (1,211 preview blocks) is
+  gated on `VIBE_PREVIEW_DB`, `VIBE_PREVIEW_SNAPSHOT_A` and `_B`.
 * **The cases** (`vibe.tools.conformance.blockdiff`), each applied to its
   parent's state: every block (validated, and reapplied with the same
   digests), the block with one KES-signature byte flipped, the body re-encoded

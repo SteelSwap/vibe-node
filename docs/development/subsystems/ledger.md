@@ -4763,12 +4763,24 @@ Evidence:
   `ExtLedgerApplyBlock` in `tick_then_apply` and, separately from A, in
   `tick_then_reapply`, compares each block's tip and digests with Haskell's, and at the end
   compares its encoded `state` and `tables` files with db-analyser's snapshot B byte for
-  byte. Two instances:
+  byte. Three instances:
   - **devnet** (always on): the frozen m7.0.11a chain from its slot-0 snapshot to
     db-analyser's 1812 snapshot, 108 blocks over epochs 0 to 3, the `ExtLedgerState`, UTxO
     and whole `NewEpochState` digests after every block (`vectors/block/devnet-replay`).
     Both modes agree on every block and at B. A test checks that this freeze and the
     m7.0.11a one are the same Haskell states.
+  - **tx-chain** (always on; acceptance (3) to the letter, "a devnet run with an NES digest
+    after every block"): the transaction chain above from db-analyser's snapshot at its
+    first block (slot 95) to its 1462 snapshot, 63 blocks over epochs 0 to 2 with the 16
+    transactions in blocks 1 to 5, frozen with e5 and `--nes-every 1`
+    (`vectors/block/tx-chain-replay`; the Haskell control, the oracle's `tickThenApply`
+    from slot 95 against db-analyser's 1462 snapshot, agrees on all 11 fields, and
+    `--check` reproduces the freeze). After every block vibe's `ExtLedgerState`, UTxO and
+    whole `NewEpochState` (`EncCBOR (NewEpochState era)` with its UTxO) hash to Haskell's,
+    in both modes, and at the end its `state` and `tables` files are the 1462 snapshot's.
+    Haskell's UTxO digest changes on exactly blocks 1 to 5, so the incremental `UtxoDigest`
+    follows real block diffs here; a changed frozen NES digest at block 2 (the Plutus and
+    `IsValid = False` block) is reported at that block.
   - **preview** (gated on `VIBE_PREVIEW_DB`, `VIBE_PREVIEW_SNAPSHOT_A`,
     `VIBE_PREVIEW_SNAPSHOT_B`): db-analyser 11.2.4 `--in-mem` snapshots A = 89735034
     (replayed from genesis) and B = 89771093 (`--analyse-from A --store-ledger B`, which
@@ -4780,7 +4792,7 @@ Evidence:
     `--inputs-only`, without the oracle: e5's `digests` op encodes the whole
     2.8-million-entry UTxO, measured at about 20 s and 6 GB a call (2.8 GB resident after
     `load_snapshot`), so it needs `--rts "-c -M5g"` and about 6 GB of container memory to
-    itself; on a shared Docker VM the kernel killed the oracle mid-replay. The
+    itself; with less, the oracle was killed mid-replay. The
     per-block Haskell digests and the Haskell control (the oracle's `tickThenApply` from A
     against db-analyser's B) are therefore a held-off step; the end state is still
     Haskell's, db-analyser's own snapshot B.
@@ -4792,6 +4804,18 @@ the end vibe's `state` and `tables` files are db-analyser's B files byte for byt
 (more than the card's 1,000) end in exactly the state `db-analyser --store-ledger` wrote,
 and `tick_then_apply`, which runs every Plutus script, ends there too. A scratch run that
 digested vibe's state after every block found the two modes equal at every block.
+
+The acceptance evidence was reviewed by mutation: 28 one-line mutants of the key sets,
+the glue's stow and unstow, the diff plumbing (`diff`, `_block_diffs`, the sink's
+`apply_diff`, `UtxoDigest`), the `IsValid = False` collateral path (collateral removal,
+the collateral return and its `TxIn` index, the collateral fee, the `IsValid` branch), the
+system-start fix and the replay tool (block range, chunk selection, input checks, row
+matching, digest schedule, end-file and digest comparisons). Every one fails a test except
+three: `diff` dropping changed values (equivalent: a UTxO entry's value never changes
+under its key), the `collect.py` system-start wrap removed (equivalent while
+`system_start_posix_seconds` takes the bare `datetime` too), and `PassedUnexpectedly`
+disabled, which the block evidence cannot see (above, held off) and the M7.4.9b UTXOS
+vectors catch.
 
 One disagreement surfaced on both acceptance runs, the tx chain and the preview
 replay, and is fixed at both ends: vibe raised `AttributeError` (in `slotToPOSIXTime`)
@@ -4847,10 +4871,13 @@ needs about 6 GB of container memory to itself, see above); Haskell digests afte
 (the e5 `digests` op encodes the whole UTxO; an op that hashes only the `ExtLedgerState`
 would be a new op); a preview
 `NewEpochState` digest (the oracle client reads answers byte by byte, and a preview
-`nes_cbor` is over a gigabyte of hex); the transaction chain's per-block NES is compared
-as Haskell's `ext_ledger_state` and `utxo` digests (together the whole state) rather than
-as a separate `digests nes:true` hash per block; a mempool vector with a Plutus
+`nes_cbor` is over a gigabyte of hex); a mempool vector with a Plutus
 transaction that has a validity interval (the path the system-start fix also repairs);
+a block that Haskell rejects because an `IsValid = False` transaction's scripts pass
+(`PassedUnexpectedly` through BBODY: every frozen block's `IsValid = False` transactions
+really fail, and a node's mempool never forwards one that does not, so it needs a
+hand-built block; the rule itself is checked against Haskell's bytes by the M7.4.9b UTXOS
+vectors, `test_utxos_phase2_matches_haskell.py`'s `pass-invalid` cases);
 ledger events. Nothing on the live path calls the glue before checkpoint C2: wiring it
 into ChainSel and the LedgerDB is M7.6.9d / M7.7.12c.
 
