@@ -3,11 +3,9 @@
 The cbor2 fork's encoder (6.1.5.post5, fork PR #3) is iterative: definite arrays,
 maps and tags nest up to its ``max_depth`` (100,000) on any thread, so preview's
 16,053-level tx metadata (which ``main``'s pure-Python cbor2pure encoded under the
-deployment shim's recursion limit, and which ``ledger/alonzo.py``
-``_validate_metadata_hash`` and the ``serialization/transaction.py`` tx-hash
-fallbacks re-encode) and a block-sized (90,112-level) item encode from an 8 MB
-stack, the Linux default for the main thread and for new threads, without the
-retry.
+deployment shim's recursion limit) and a block-sized (90,112-level) item encode
+from an 8 MB stack, the Linux default for the main thread and for new threads,
+without the retry.
 
 ``legacy_cbor``'s own encoders for the ``Indefinite*`` types are Python hooks that
 call back into the encoder, so a chain of indefinite containers still recurses on
@@ -16,8 +14,19 @@ the C stack. Plutus Data is such a chain: ``PlutusCore.Data.encodeData``
 ``ds``, and a non-empty field list is written indefinite (plutus-core
 ``test/CBOR/DataStability.hs``), so ``Constr 0 [Constr 0 [... I 0]]`` is
 ``d8 79 9f`` per level, then ``00``, then one ``ff`` per level.
-``compute_script_integrity_hash`` re-encodes decoded redeemers and datums. Those
-chains are what the node's ``NODE_THREAD_STACK_SIZE`` threads and the
+
+Why the node still needs that (m7.1.14a): the live paths that re-encode decoded
+peer and disk data, chiefly ``serialization/transaction.py``'s ``_tx_hash`` over
+every tx body ``decode_block_body_from_array`` decodes (``node/peer_manager.py``,
+``sync/replay.py``) and the header re-encodes (``serialization/block.py``,
+``sync/replay.py``, ``sync/mithril.py``, ``storage/chaindb.py``), decode whatever
+arrived with no schema check first. A body that chains indefinite containers is
+bounded only by its size, and reaches ``dumps`` before anything could refuse it.
+No live path re-encodes Plutus Data any more (``compute_script_integrity_hash``
+has no importer; ``_validate_metadata_hash`` is reached only from the legacy
+validators), so the Plutus chains below stand for the deepest valid indefinite
+shape, and the plain indefinite-array chains for the malformed ones. Those chains
+are what the node's ``NODE_THREAD_STACK_SIZE`` threads and the
 ``DEEP_ENCODE_STACK_SIZE`` retry are for. They run in a subprocess at the
 deployment shim's recursion limit (100,000; at the default of 1,000 such a chain
 stops near 990 levels on any stack).
@@ -80,7 +89,7 @@ def _nested_metadata(depth: int) -> tuple[Any, bytes]:
 def no_retry(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail if ``dumps`` falls back to the deep-stack thread."""
 
-    def refuse(obj: Any, canonical: bool) -> bytes:
+    def refuse(obj: Any) -> bytes:
         raise AssertionError("definite nesting should not need the deep-stack retry")
 
     monkeypatch.setattr(legacy_cbor, "_dumps_on_deep_stack", refuse)
@@ -90,10 +99,9 @@ NO_RETRY = pytest.mark.usefixtures("no_retry")
 
 
 @NO_RETRY
-@pytest.mark.parametrize("canonical", [False, True])
-def test_preview_depth_encodes_on_an_8mb_stack(canonical: bool) -> None:
+def test_preview_depth_encodes_on_an_8mb_stack() -> None:
     value, want = _nested_metadata(PREVIEW_DEPTH)
-    assert _on_thread(lambda: legacy_cbor.dumps(value, canonical=canonical)) == want
+    assert _on_thread(lambda: legacy_cbor.dumps(value)) == want
 
 
 @NO_RETRY
@@ -144,11 +152,11 @@ def test_an_overflow_is_retried_on_a_deep_stack_thread(monkeypatch: pytest.Monke
     real = legacy_cbor._dumps
     threads: list[str] = []
 
-    def overflow_once(obj: Any, canonical: bool) -> bytes:
+    def overflow_once(obj: Any) -> bytes:
         threads.append(threading.current_thread().name)
         if len(threads) == 1:
             raise RecursionError("Stack overflow (simulated)")
-        return real(obj, canonical)
+        return real(obj)
 
     monkeypatch.setattr(legacy_cbor, "_dumps", overflow_once)
     previous = threading.stack_size()
@@ -174,9 +182,9 @@ def arrays(n):
 
 retries = []
 real_retry = legacy_cbor._dumps_on_deep_stack
-def counting_retry(obj, canonical):
+def counting_retry(obj):
     retries.append(1)
-    return real_retry(obj, canonical)
+    return real_retry(obj)
 legacy_cbor._dumps_on_deep_stack = counting_retry
 
 def check(wire, stack, retry_allowed):
