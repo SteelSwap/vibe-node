@@ -4616,6 +4616,26 @@ Evidence:
   is part B's (m7.4.25-apply-block-differential, `test_block_differential.py`). Run
   through the registered glue during the build: 108/108 blocks byte-equal in both modes
   across three epoch boundaries, and all 659 verdicts agree.
+- `tests/conformance/differential/block/test_era_ledger_matches_haskell.py`: part B's
+  per-block replay in both modes, the epoch-boundary blocks by name and db-analyser's
+  stored snapshots.
+
+The glue is checked against Haskell's own ledger states, not against our expectations.
+The m7.0.11a block differential replays a real 11.2.4 devnet chain, forged by
+db-synthesizer and frozen with the pinned e5 ledger oracle, through the exact entry point
+ChainSel and the LedgerDB use: `ExtLedgerApplyBlock`, with the forker's restricted-table
+contract (the block's keys read from the UTxO table, the diff written back), through the
+hard fork combinator to the Conway era ledger and the real TICK, BBODY and LEDGERS rules.
+Of 659 cases, all 659 agree with Haskell. All 108 blocks, with tickThenApply and with
+tickThenReapply, reach Haskell's ExtLedgerState encoding and UTxO table byte for byte
+after every block, across three epoch boundaries. At db-analyser's three stored
+snapshots, vibe's state and tables files equal Haskell's byte for byte. Every rejection
+matches down to the era error: a flipped KES signature, a duplicate, an orphan, an
+indefinite-length body, and a swapped body with real preview Plutus transactions. For the
+last two, Haskell's full list of failures matches in Haskell's order (for the swapped
+body, the eight LEDGERS failures followed by BBODY's hash and size checks). Not yet covered: blocks whose
+transactions change the UTxO, a hard-fork boundary, and a real preview replay, which
+waits for Plutus phase 2 (m7.4.9b) and for 11.2.4 preview snapshots.
 
 Held off: the preview Mithril A-to-B replay and the 1,000-block `tick_then_reapply`
 against `db-analyser --store-ledger` (no 11.2.4 preview ledger snapshot on this machine;
