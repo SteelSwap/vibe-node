@@ -23,6 +23,15 @@ Groups:
 * ``preview``: every Conway transaction of the Haskell-written preview chunks
   30380-30382 (418), with the oracle's TxId, size and auxiliary-data hash; the bytes
   are rebuilt from the chunks;
+* ``witness`` (M7.1.10b, VNODE-715): the witness-set differential (``WitVKey`` and
+  ``BootstrapWitness`` field sizes and counts, the non-empty and duplicate rules, the
+  redeemer and datum forms) and the native scripts the pycardano fork's
+  ``NativeScript`` gets wrong (``RequireMOf`` counts at the ``Int`` bounds, slots at
+  the ``Word64`` bounds and negative, scripts nested 2000 and 15,000 deep), each in
+  every place a Conway transaction carries a native script: witness key 1, the
+  Allegra and Alonzo auxiliary-data forms, an output's reference script and the
+  collateral return's. Frozen with ``--group witness`` (only these rows are asked;
+  the others are kept as they are);
 * ``mutation``: a seeded Hypothesis corpus (``derandomize=True``) of 1000 mutations
   of Haskell-written transactions: the ledger's Conway ``tx.cbor`` golden, accepted
   ``apply_tx`` vectors, preview ImmutableDB transactions and the pycardano fork's
@@ -33,6 +42,7 @@ Usage (needs the pinned image)::
 
     python -m vibe.tools.oracle.conway_tx_vectors          # write the vectors
     python -m vibe.tools.oracle.conway_tx_vectors --check  # compare with the oracle
+    python -m vibe.tools.oracle.conway_tx_vectors --group witness  # only the witness rows
 """
 
 from __future__ import annotations
@@ -574,6 +584,237 @@ def mutations(
     return out
 
 
+# --- the witness-set differential and the native scripts (M7.1.10b) -----------------
+
+INT_MAX = 2**63 - 1
+WORD64_MAX = 2**64 - 1
+BIGNUM_2_64 = tag(2, bstr(b"\x01" + b"\x00" * 8))
+KEY_HASH = bstr(h(0xB0))
+
+
+def _require_sig() -> bytes:
+    return arr(uint(0), KEY_HASH)
+
+
+def nested_native(depth: int) -> bytes:
+    """``[1, [[1, [... [0, keyhash] ...]]]]``: ``RequireAllOf`` nested ``depth`` deep."""
+    return b"\x82\x01\x81" * depth + _require_sig()
+
+
+def native_script_cases() -> list[tuple[str, bytes, bool | None]]:
+    """``(name, timelock, expected)``: the bounds of ``Timelock``'s field decoders.
+
+    ``RequireMOf``'s count is ``decodeInt`` (``Int``), a slot is ``SlotNo``'s
+    ``decodeWord64`` (eras/allegra/impl/src/Cardano/Ledger/Allegra/Scripts.hs:246-259).
+    ``expected`` is informational only; the oracle's answer is what is frozen.
+    """
+    return [
+        ("mof int max", arr(uint(3), uint(INT_MAX), arr()), True),
+        ("mof int max + 1", arr(uint(3), uint(INT_MAX + 1), arr()), False),
+        ("mof int min", arr(uint(3), uint(-INT_MAX - 1), arr()), True),
+        ("mof int min - 1", arr(uint(3), uint(-INT_MAX - 2), arr()), False),
+        ("mof bignum", arr(uint(3), BIGNUM_2_64, arr()), False),
+        ("start word64 max", arr(uint(4), uint(WORD64_MAX)), True),
+        ("start word64 max + 1 (bignum)", arr(uint(4), BIGNUM_2_64), False),
+        ("start negative", arr(uint(4), uint(-1)), False),
+        ("expire word64 max", arr(uint(5), uint(WORD64_MAX)), True),
+        ("expire word64 max + 1 (bignum)", arr(uint(5), BIGNUM_2_64), False),
+        ("expire negative", arr(uint(5), uint(-1)), False),
+        ("nested 2000", nested_native(2000), True),
+        ("nested 15000", nested_native(15000), True),
+    ]
+
+
+def _script_ref_out(timelock: bytes) -> bytes:
+    """A map-form output whose key 3 is ``24(bytes([0, timelock]))``."""
+    ref = tag(24, bstr(arr(uint(0), timelock)))
+    return cmap((uint(0), bstr(ADDR)), (uint(1), uint(5_000_000)), (uint(3), ref))
+
+
+NATIVE_SCRIPT_PLACES = (
+    "witness key 1",
+    "aux allegra",
+    "aux alonzo",
+    "output ref",
+    "collateral ref",
+)
+
+
+def native_script_tx(place: str, timelock: bytes) -> bytes:
+    """A transaction whose only native script is ``timelock``, at ``place``."""
+    if place == "witness key 1":
+        return tx(wits=cmap((uint(1), set258(timelock))))
+    if place == "aux allegra":
+        return tx(aux=arr(cmap(), arr(timelock)))
+    if place == "aux alonzo":
+        return tx(aux=tag(259, cmap((uint(1), arr(timelock)))))
+    if place == "output ref":
+        return tx(
+            cmap(
+                (uint(0), set258(TXIN)),
+                (uint(1), arr(_script_ref_out(timelock))),
+                (uint(2), uint(1)),
+            )
+        )
+    if place == "collateral ref":
+        return tx(body((uint(13), set258(TXIN)), (uint(16), _script_ref_out(timelock))))
+    raise ValueError(place)
+
+
+def _boot_wit(
+    vk: bytes = bstr(h(1, 32)),
+    sig: bytes = bstr(h(2, 64)),
+    cc: bytes = bstr(h(3, 32)),
+    attrs: bytes = bstr(b"\xa0"),
+    *extra: bytes,
+) -> bytes:
+    return arr(vk, sig, cc, attrs, *extra)
+
+
+def _wits(key_: int, value: bytes) -> bytes:
+    return tx(wits=cmap((uint(key_), value)))
+
+
+_RDMR = arr(uint(0), uint(0), uint(0), arr(uint(1), uint(1)))  # [tag, index, data, ex units]
+_RDMR_MAP_ENTRY = (arr(uint(0), uint(0)), arr(uint(0), arr(uint(1), uint(1))))
+
+
+def witness_set_cases() -> list[tuple[str, bytes]]:
+    """The witness-set differential: ``WitVKey``, ``BootstrapWitness``, redeemers, datums.
+
+    ``WitVKey`` is ``decodeRecordNamed "WitVKey" (const 2)`` of a ``VKey`` and a
+    ``SignedDSIGN`` (libs/cardano-ledger-core/src/Cardano/Ledger/Keys/WitVKey.hs:106-110),
+    each ``decodeFixedSized`` (cardano-crypto-class Cardano/Crypto/DSIGN/Ed25519.hs:356-375:
+    32 and 64 bytes). ``BootstrapWitness`` is ``decodeRecordNamed "BootstrapWitness"
+    (const 4)`` (Keys/Bootstrap.hs:109-113): key, signature, a ``ChainCode`` whose 32-byte
+    check starts at version 12 (Bootstrap.hs:79-85) and the attributes, a ``ByteArray``.
+    The vkey and bootstrap sets are ``addrWitsSetDecoder`` (non-empty from 9, duplicates
+    collapsed until 12; eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxWits.hs:633-649).
+    """
+    vk = _vkey_wit()
+    vk_indef = indef(bstr(h(0xA1, 32)), bstr(h(0xA2, 64)))
+    datum = uint(7)
+    return [
+        # WitVKey.
+        ("wit vkey 33-byte key", _wits(0, set258(_vkey_wit(vkey=33)))),
+        ("wit vkey empty key", _wits(0, set258(_vkey_wit(vkey=0)))),
+        ("wit vkey empty signature", _wits(0, set258(_vkey_wit(sig=0)))),
+        (
+            "wit vkey 3 elements",
+            _wits(0, set258(arr(bstr(h(0xA1, 32)), bstr(h(0xA2, 64)), uint(0)))),
+        ),
+        ("wit vkey 1 element", _wits(0, set258(arr(bstr(h(0xA1, 32)))))),
+        ("wit vkey indefinite record", _wits(0, set258(vk_indef))),
+        ("wit vkey key as text", _wits(0, set258(arr(tstr("a" * 32), bstr(h(0xA2, 64)))))),
+        (
+            "wit vkey signature in chunks",
+            _wits(0, set258(arr(bstr(h(0xA1, 32)), _chunks(32, 32)))),
+        ),
+        ("wit vkey key in chunks", _wits(0, set258(arr(_chunks(16, 16), bstr(h(0xA2, 64)))))),
+        ("wit vkey list without tag 258", _wits(0, arr(vk))),
+        ("wit vkey indefinite list", _wits(0, indef(vk))),
+        ("wit vkey two distinct", _wits(0, set258(vk, arr(bstr(h(0xA3, 32)), bstr(h(0xA4, 64)))))),
+        ("wit vkey duplicate, list without tag", _wits(0, arr(vk, vk))),
+        # BootstrapWitness.
+        ("boot 31-byte key", _wits(2, set258(_boot_wit(vk=bstr(h(1, 31)))))),
+        ("boot 33-byte key", _wits(2, set258(_boot_wit(vk=bstr(h(1, 33)))))),
+        ("boot 63-byte signature", _wits(2, set258(_boot_wit(sig=bstr(h(2, 63)))))),
+        ("boot 65-byte signature", _wits(2, set258(_boot_wit(sig=bstr(h(2, 65)))))),
+        ("boot key in chunks", _wits(2, set258(_boot_wit(vk=_chunks(16, 16))))),
+        ("boot signature in chunks", _wits(2, set258(_boot_wit(sig=_chunks(32, 32))))),
+        ("boot chain code in chunks", _wits(2, set258(_boot_wit(cc=_chunks(16, 16))))),
+        ("boot attributes in chunks", _wits(2, set258(_boot_wit(attrs=_chunks(1))))),
+        ("boot 31-byte chain code", _wits(2, set258(_boot_wit(cc=bstr(h(3, 31)))))),
+        ("boot 33-byte chain code", _wits(2, set258(_boot_wit(cc=bstr(h(3, 33)))))),
+        ("boot empty chain code", _wits(2, set258(_boot_wit(cc=bstr(b""))))),
+        ("boot chain code as text", _wits(2, set258(_boot_wit(cc=tstr("c" * 32))))),
+        ("boot attributes empty bytes", _wits(2, set258(_boot_wit(attrs=bstr(b""))))),
+        ("boot attributes not cbor", _wits(2, set258(_boot_wit(attrs=bstr(b"\xff\x00"))))),
+        ("boot attributes as a map", _wits(2, set258(_boot_wit(attrs=cmap())))),
+        ("boot attributes as text", _wits(2, set258(_boot_wit(attrs=tstr("a"))))),
+        ("boot attributes as an int", _wits(2, set258(_boot_wit(attrs=uint(0))))),
+        ("boot 3 elements", _wits(2, set258(arr(bstr(h(1, 32)), bstr(h(2, 64)), bstr(h(3, 32)))))),
+        (
+            "boot 5 elements",
+            _wits(
+                2,
+                set258(
+                    _boot_wit(
+                        bstr(h(1, 32)), bstr(h(2, 64)), bstr(h(3, 32)), bstr(b"\xa0"), uint(0)
+                    )
+                ),
+            ),
+        ),
+        (
+            "boot indefinite record",
+            _wits(2, set258(indef(bstr(h(1, 32)), bstr(h(2, 64)), bstr(h(3, 32)), bstr(b"\xa0")))),
+        ),
+        ("boot witnesses empty", _wits(2, set258())),
+        ("boot witness duplicate", _wits(2, set258(_boot_wit(), _boot_wit()))),
+        # Redeemers and datums (the forms; M7.1.10a's table has their hashes).
+        ("redeemers empty map", _wits(5, cmap())),
+        ("redeemers empty list", _wits(5, arr())),
+        ("redeemers list form", _wits(5, arr(_RDMR))),
+        ("redeemers map form", _wits(5, cmap(_RDMR_MAP_ENTRY))),
+        ("redeemers list holding a map entry", _wits(5, arr(_RDMR, cmap(_RDMR_MAP_ENTRY)))),
+        ("redeemers map holding a list entry", _wits(5, cmap((arr(uint(0), uint(0)), _RDMR)))),
+        ("redeemers map duplicate pointer", _wits(5, head(5, 2) + b"".join(_RDMR_MAP_ENTRY) * 2)),
+        ("redeemers list duplicate pointer", _wits(5, arr(_RDMR, _RDMR))),
+        ("datums duplicate", _wits(4, set258(datum, datum))),
+        ("datums duplicate, list without tag", _wits(4, arr(datum, datum))),
+        ("datums empty", _wits(4, set258())),
+        # The auxiliary data is chosen by its first token; a tag must be 259 (``TagD 259``).
+        ("aux metadata map under tag 28", tx(aux=tag(28, cmap((uint(0), cmap()))))),
+        ("aux metadata map under tag 260", tx(aux=tag(260, cmap((uint(0), cmap()))))),
+    ]
+
+
+def _script_ref_out_raw(key3: bytes) -> bytes:
+    """A map-form output whose key 3 is ``key3`` as given."""
+    return cmap((uint(0), bstr(ADDR)), (uint(1), uint(5_000_000)), (uint(3), key3))
+
+
+def _ref_tx(place: str, out: bytes) -> bytes:
+    if place == "output ref":
+        return tx(cmap((uint(0), set258(TXIN)), (uint(1), arr(out)), (uint(2), uint(1))))
+    return tx(body((uint(13), set258(TXIN)), (uint(16), out)))
+
+
+def script_ref_head_cases() -> list[tuple[str, bytes]]:
+    """The heads around a reference script (wave K review of M7.1.10b).
+
+    ``decodeCIC "Script"`` is ``decodeNestedCborBytes`` = ``decodeNestedCborTag >>
+    decodeBytes`` (libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding.hs:238-239):
+    cborg's ``decodeTag`` takes tag 24 at any head width (an 8-byte head included), and
+    ``decodeBytes`` is definite-only below version 12 (Decoding/Decoder.hs:358-363).
+    """
+    bad = arr(uint(3), uint(INT_MAX + 1), arr())  # ``RequireMOf`` count outside ``Int``
+    good = arr(uint(3), uint(1), arr(_require_sig()))
+    tag24_8 = b"\xdb" + (24).to_bytes(8, "big")
+    out = []
+    for place in ("output ref", "collateral ref"):
+        for name, key3 in (
+            ("tag 24 with an 8-byte head, script out of range", tag24_8 + bstr(arr(uint(0), bad))),
+            ("tag 24 with an 8-byte head", tag24_8 + bstr(arr(uint(0), good))),
+            (
+                "tag 24 around indefinite-length bytes",
+                tag(24, b"\x5f" + bstr(arr(uint(0), good)) + b"\xff"),
+            ),
+        ):
+            out.append((f"script ref {name}, {place}", _ref_tx(place, _script_ref_out_raw(key3))))
+    return out
+
+
+def witness_group_cases() -> list[tuple[str, bytes]]:
+    """Every row of the ``witness`` group, in order."""
+    out = list(witness_set_cases())
+    for name, timelock, _ in native_script_cases():
+        for place in NATIVE_SCRIPT_PLACES:
+            out.append((f"native script {name}, {place}", native_script_tx(place, timelock)))
+    out.extend(script_ref_head_cases())
+    return out
+
+
 # --- asking the oracle -------------------------------------------------------------
 
 _FAILURE = re.compile(r'DeserialiseFailure (\d+) "', re.S)
@@ -645,10 +886,43 @@ def run(oracle: SubprocessLedgerOracle) -> list[dict]:
         out.append(
             {"group": "preview", "name": f"preview tx {i}", "haskell": _compact(_ask(oracle, raw))}
         )
+    out.extend(witness_rows(oracle))
+    return _numbered(out)
+
+
+def witness_rows(oracle: SubprocessLedgerOracle) -> list[dict]:
+    """The ``witness`` group (M7.1.10b): the encoding is stored, the answer compacted."""
+    return [
+        {
+            "group": "witness",
+            "name": name,
+            "cbor": raw.hex(),
+            "haskell": _compact(_ask(oracle, raw)),
+        }
+        for name, raw in witness_group_cases()
+    ]
+
+
+def _numbered(out: list[dict]) -> list[dict]:
     for i, r in enumerate(out):
         r["case"] = i
         r["version"] = VERSION
     return out
+
+
+def _meta(rows: list[dict], image_id: str | None, target: object, witness_oracle: dict) -> dict:
+    return {
+        "oracle": {"image_id": image_id, "target": target},
+        "witness_oracle": witness_oracle,
+        "rows": len(rows),
+        "probes": sum(r["group"] == "probe" for r in rows),
+        "mutations": sum(r["group"] == "mutation" for r in rows),
+        "preview": sum(r["group"] == "preview" for r in rows),
+        "witness": sum(r["group"] == "witness" for r in rows),
+        "mutation_bases": base_digests(),
+        "accepted": sum(bool(r["haskell"]["ok"]) for r in rows),
+        "regenerate": "python -m vibe.tools.oracle.conway_tx_vectors",
+    }
 
 
 def base_digests() -> list[list[str]]:
@@ -662,25 +936,32 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--check", action="store_true", help="compare with the committed vectors")
     p.add_argument("--image", default=DEFAULT_IMAGE)
+    p.add_argument(
+        "--group",
+        choices=("witness",),
+        help="ask the oracle for this group only and keep the other committed rows",
+    )
     args = p.parse_args(argv)
     with SubprocessLedgerOracle(image=args.image) as oracle:
-        rows = run(oracle)
-        meta = {
-            "oracle": {"image_id": oracle.image_id, "target": oracle.version().get("target")},
-            "rows": len(rows),
-            "probes": sum(r["group"] == "probe" for r in rows),
-            "mutations": sum(r["group"] == "mutation" for r in rows),
-            "preview": sum(r["group"] == "preview" for r in rows),
-            "mutation_bases": base_digests(),
-            "accepted": sum(bool(r["haskell"]["ok"]) for r in rows),
-            "regenerate": "python -m vibe.tools.oracle.conway_tx_vectors",
-        }
+        this = {"image_id": oracle.image_id, "target": oracle.version().get("target")}
+        if args.group == "witness":
+            kept = [
+                r
+                for r in (json.loads(x) for x in OUT.read_text().splitlines() if x)
+                if r["group"] != "witness"
+            ]
+            rows = _numbered(kept + witness_rows(oracle))
+            old = json.loads(META.read_text())["oracle"]
+            meta = _meta(rows, old["image_id"], old["target"], this)
+        else:
+            rows = run(oracle)
+            meta = _meta(rows, this["image_id"], this["target"], this)
     text = "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows)
     if args.check:
         same = OUT.read_text() == text
         print(f"{len(rows)} rows; " + ("identical" if same else "DIFFERENT"))
         return 0 if same else 1
-    require_freezable(meta["oracle"]["image_id"])
+    require_freezable(this["image_id"])
     GOLDEN.mkdir(parents=True, exist_ok=True)
     OUT.write_text(text)
     META.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")

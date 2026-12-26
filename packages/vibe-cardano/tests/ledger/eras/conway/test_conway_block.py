@@ -439,3 +439,111 @@ def test_the_flags_come_from_the_is_valid_segment(corpus: dict[str, dict]) -> No
     assert rebuilt.abb_txs_body_bytes == body.abb_txs_body_bytes
     assert rebuilt.hash != body.hash
     assert original_cbor(txs[0].wits) is not None
+
+
+# --- the block's part decoders give the whole transaction's verdict (wave K) --------------
+
+#: The 11.2.4 oracle's Conway tx verdicts (M7.1.11, M7.1.10b's ``witness`` group).
+TX_VECTORS = TESTS / "ledger/golden/conway_tx.oracle.jsonl"
+
+
+def _split_tx(raw: bytes, version: Version) -> tuple[bytes, bytes, bytes | None] | None:
+    """``[body, wits, flag?, aux / null]`` as its parts' bytes; None for a malformed record."""
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.decoding import TokenType
+
+    d = VersionedDecoder(raw, version)
+    try:
+        n = d.decode_list_len()
+        if n not in (3, 4):
+            return None
+        parts = []
+        for i in range(n):
+            start = d.offset()
+            if n == 4 and i == 2:
+                if d.peek_token_type() is not TokenType.BOOL:
+                    return None
+                d.decode_bool()
+                continue
+            null = d.peek_token_type() is TokenType.NULL
+            d.skip_well_formed()  # type: ignore[attr-defined]
+            parts.append(None if null else raw[start : d.offset()])
+        if d.offset() != len(raw) or parts[0] is None or parts[1] is None:
+            return None
+    except DecoderError:
+        return None
+    return parts[0], parts[1], parts[2]
+
+
+def _ok(version: Version, label: str, dec, raw: bytes) -> bool:  # type: ignore[no-untyped-def]
+    try:
+        decode_full(version, label, dec, raw)
+    except DecoderError:
+        return False
+    return True
+
+
+def _parts_vs_whole() -> list[tuple[str, bool, bool]]:
+    """(row id, whole-tx verdict, block parts' verdict) for every well-formed record."""
+    from vibe.tools.oracle import conway_tx_vectors as vectors
+
+    bases = [raw for _, raw in vectors.mutation_bases()]
+    out = []
+    for line in TX_VECTORS.read_text().splitlines():
+        row = json.loads(line)
+        if row["group"] == "mutation":
+            raw = vectors.apply_patch(bases[row["base"]], row["patch"])
+        elif "cbor" in row:
+            raw = bytes.fromhex(row["cbor"])
+        else:
+            continue  # the preview txs: the block corpus above decodes them in place
+        version = Version(row.get("version", int(CONWAY)))
+        if int(version) != int(CONWAY):
+            continue
+        split = _split_tx(raw, version)
+        if split is None:
+            continue
+        try:
+            whole = _ok(version, "Tx", decode_conway_tx, raw)
+        except NotImplementedError:
+            continue
+        body, wits, aux = split
+        parts = (
+            _ok(version, "TxBody", TX_PARTS.body, body)
+            and _ok(version, "TxWits", TX_PARTS.wits, wits)
+            and (aux is None or _ok(version, "TxAuxData", TX_PARTS.aux_data, aux))
+        )
+        out.append((f"{row['group']}/{row['case']}", whole, parts))
+    return out
+
+
+def test_block_parts_give_the_whole_transactions_verdict() -> None:
+    """Haskell's block body decodes each part with the transaction's own ``DecCBOR
+    (Annotator ...)`` (I:212-255), so a part the transaction refuses makes the block
+    undecodable. On every well-formed record of ``conway_tx.oracle.jsonl`` the three
+    part decoders together give ``decode_conway_tx``'s verdict, which those rows hold
+    to Haskell's (``test_conway_tx.py``, ``test_tx_wits.py``): M7.1.10b's ``WitVKey``,
+    bootstrap, native-script and aux-head checks included.
+    """
+    rows = _parts_vs_whole()
+    differ = [(i, w, p) for i, w, p in rows if w != p]
+    assert not differ, differ[:10]
+    # 942 well-formed records at the 11.2.4 pin: 541 accepted, 401 refused, all 119
+    # witness rows among them (79 refused).
+    assert len(rows) >= 900
+    assert sum(1 for i, w, _ in rows if i.startswith("witness/")) == 119
+    assert sum(1 for i, w, _ in rows if i.startswith("witness/") and not w) >= 75
+
+
+def test_block_parts_without_vibes_checks_would_differ(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mutant: the part decoders without M7.1.10b's checks accept witness rows the
+    whole transaction (and Haskell) refuses.
+    """
+    fork_part = conway_tx._fork_part
+
+    def fork_only(d, label, decode, _check):  # type: ignore[no-untyped-def]
+        return fork_part(d, label, decode, lambda c: c.skip_well_formed())
+
+    monkeypatch.setattr(conway_tx, "_fork_part", fork_only)
+    differ = [i for i, w, p in _parts_vs_whole() if w != p]
+    assert any(i.startswith("witness/") for i in differ), differ

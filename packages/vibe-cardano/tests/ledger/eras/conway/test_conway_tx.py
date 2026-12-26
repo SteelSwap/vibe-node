@@ -73,6 +73,7 @@ ROWS = [json.loads(line) for line in VECTORS.read_text().splitlines() if line]
 PROBES = [r for r in ROWS if r["group"] == "probe"]
 MUTATION_ROWS = [r for r in ROWS if r["group"] == "mutation"]
 PREVIEW_ROWS = [r for r in ROWS if r["group"] == "preview"]
+WITNESS_ROWS = [r for r in ROWS if r["group"] == "witness"]  # M7.1.10b: test_tx_wits.py
 SCRIPT_ROWS_FILE = TESTS / "ledger/golden/plutus_data_scripts.oracle.jsonl"
 SCRIPT_ROWS = [json.loads(line) for line in SCRIPT_ROWS_FILE.read_text().splitlines() if line]
 FORK_VECTORS = vectors.FORK_VECTORS
@@ -82,6 +83,8 @@ N2N_GOLDEN = (
 )
 CONWAY = ERA_PROT_VER_LOW["Conway"]
 PINNED_IMAGE = "sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85"
+# The witness group (M7.1.10b) was asked of the e4 image (e3 plus decoders; same decode op).
+WITNESS_IMAGE = "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f"
 
 
 def _require(path: Path) -> Path:
@@ -161,6 +164,9 @@ def test_the_vectors_are_the_pinned_oracles() -> None:
     assert len(ROWS) == META["rows"]
     assert len(MUTATION_ROWS) == META["mutations"] == vectors.MUTATIONS
     assert len(PREVIEW_ROWS) == META["preview"] == 418
+    assert len(WITNESS_ROWS) == META["witness"]
+    assert META["witness_oracle"]["image_id"] == WITNESS_IMAGE
+    assert META["witness_oracle"]["target"] == "cardano-node 11.2.4"
     assert [r["case"] for r in ROWS] == list(range(len(ROWS)))
     assert {r["version"] for r in ROWS} == {9}
 
@@ -179,7 +185,7 @@ def _frozen_inputs() -> list[bytes]:
     txs = list(vectors._chunk_txs())
     out = []
     for r in ROWS:
-        if r["group"] == "probe":
+        if r["group"] in ("probe", "witness"):
             out.append(bytes.fromhex(r["cbor"]))
         elif r["group"] == "mutation":
             out.append(vectors.apply_patch(bases[r["base"]], r["patch"]))
@@ -190,7 +196,11 @@ def _frozen_inputs() -> list[bytes]:
 
 @pytest.mark.oracle
 def test_frozen_vectors_are_the_live_oracles() -> None:
-    """The live pinned oracle still gives every frozen answer (skips without the image)."""
+    """The live pinned oracle still gives every frozen answer (skips without the image).
+
+    The witness group was frozen from the e4 image; e3 and e4 share the ``decode`` op,
+    so either image gives the same answers.
+    """
     from vibe.tools.oracle.ledger import (
         DEFAULT_IMAGE,
         SubprocessLedgerOracle,
