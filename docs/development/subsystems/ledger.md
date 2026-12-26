@@ -119,9 +119,10 @@ procedure wire types (m7.1.9), protocol parameters (m7.4.2) and `DRepState`
 `eras/conway/governance/_wire.py`, which calls the owner's codec where a contract
 declares one and otherwise ports the Haskell instance (the wire-type encoders, and
 the `KeyHash`/`SafeHash`/`GovActionId`/`Vote`/`Anchor`/`Constitution`/`DRep`
-decoders). Until the owners land, the golden tests check these records with the
-three missing leaves read by test stand-ins, and the fully typed round trips are
-strict-xfail entries in `tests/conformance/divergences/ledger-state.toml`.
+decoders). Every leaf now decodes for real: credentials (m7.1.4), the procedure wire
+types (m7.1.9) and `DRepState` (through vstate's port, M7.4.23a), so a real snapshot's
+gov state round-trips fully typed; the golden tests still read the pparams and
+proposal-procedure leaves through stand-ins of their own (`test_gov_state_goldens.py`).
 
 ## Protocol parameters (Conway)
 
@@ -3465,12 +3466,13 @@ path calls this code before checkpoint C2.
   hard fork, `Word64` and `Integer` edges, and an unchanged pre-state.
 * Oracle states: `test_epoch_rule.py` runs EPOCH on the nine frozen 11.2.4
   epoch-boundary pre-states (`tests/conformance/vectors/ledger/epoch-boundary/`), in
-  memory and on the state store, and matches Haskell's post-states in everything but
-  the gov state: snapshots, pots, the recomputed deposit pot, accounts, pool state and
-  VState. On the store, `bulk_section` is entered once per boundary, released after an
-  injected raise, and not entered when the protocol version changes. The genesis gov
-  state stands in for the vectors' own one, which cannot be decoded yet. The committee
-  check is therefore weaker than it looks: it compares against the genesis committee.
+  memory and on the state store, with each vector's own gov state decoded typed, and
+  matches Haskell's post-states: snapshots, pots, the recomputed deposit pot, accounts,
+  pool state, VState and the gov state's bytes. NEWEPOCH on the same nine pre-states
+  gives Haskell's whole post `NewEpochState` byte for byte. On the store, `bulk_section`
+  is entered once per boundary, released after an injected raise, and not entered when
+  the protocol version changes; the store-held gov state has no typed view (M7.4.3), so
+  the store tests type the same gov bytes in memory.
 * Haskell's Imp specs, transcribed: Conway `EpochSpec` :339-345, `DelegSpec` :473-539 and
   the boundary halves of seven Shelley `PoolSpec` cases run in Conway (9 Haskell cases in
   9 runs, `conway/test_epoch_spec_imp.py`, plus one check that the hand-written pool
