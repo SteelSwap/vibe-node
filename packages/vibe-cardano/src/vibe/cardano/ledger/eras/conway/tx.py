@@ -72,11 +72,6 @@ from vibe.cardano.core_types import (
     original_cbor,
 )
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.eras.alonzo.tx import (
-    alonzo_min_fee_tx,
-    get_total_ex_units,
-    size_alonzo_tx,
-)
 from vibe.cardano.ledger.eras.conway.pparams import (
     REF_SCRIPT_COST_MULTIPLIER,
     REF_SCRIPT_COST_STRIDE,
@@ -183,6 +178,10 @@ class ConwayTx:
         Raises:
             ValueError: the size is not a ``Word32`` (Haskell's ``errorFail``).
         """
+        # alonzo/tx.py is an implementation module, not a contract: imported lazily
+        # (tests/contracts/test_api_layering.py).
+        from vibe.cardano.ledger.eras.alonzo.tx import size_alonzo_tx
+
         return size_alonzo_tx(
             self.body.original_bytes(),
             _original(self.wits, "TxWits"),
@@ -298,6 +297,8 @@ def min_fee_of_size(
         pp.cpp_min_fee_ref_script_cost_per_byte.unbound_rational(),
         ref_scripts_size,
     )
+    from vibe.cardano.ledger.eras.alonzo.tx import alonzo_min_fee_tx  # an implementation module
+
     return alonzo_min_fee_tx(pp, size, total_ex_units) + ref_scripts_fee
 
 
@@ -317,6 +318,8 @@ def get_conway_min_fee_tx(pp: ConwayPParams, tx: ConwayTx, ref_scripts_size: int
         ref_scripts_size: ``txNonDistinctRefScriptsSize utxo tx``
             (:func:`vibe.cardano.ledger.eras.conway.utxo.tx_non_distinct_ref_scripts_size`).
     """
+    from vibe.cardano.ledger.eras.alonzo.tx import get_total_ex_units  # an implementation module
+
     return min_fee_of_size(pp, tx.size(), get_total_ex_units(tx.wits), ref_scripts_size)
 
 

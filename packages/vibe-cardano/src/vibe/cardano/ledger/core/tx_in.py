@@ -17,13 +17,9 @@ vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/TxIn.hs
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.core_types import TxIn
-
-if TYPE_CHECKING:
-    from vibe.cardano.binary.encoder import Encoder
+from vibe.cardano.ledger.core.base_types import _Encoder
 
 __haskell_api__ = "Cardano.Ledger.TxIn"
 
@@ -52,7 +48,7 @@ def decode_tx_in(d: Decoder) -> TxIn:
     return decode_record_named(d, "TxIn", lambda _: 2, body)
 
 
-def encode_tx_in(e: Encoder, txin: TxIn) -> None:
+def encode_tx_in(e: _Encoder, txin: TxIn) -> None:
     """Haskell: ``EncCBOR TxIn``: ``encodeListLen 2 <> encCBOR txId <> encCBOR index``, the
     32 id bytes and the ``Word16`` ``TxIx`` (TxIn.hs:124-128).
     """

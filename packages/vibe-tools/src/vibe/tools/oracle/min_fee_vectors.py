@@ -64,6 +64,7 @@ from pathlib import Path
 from typing import Any
 
 from vibe.tools.oracle import deleg_pool_vectors as dp
+from vibe.tools.oracle.deleg_pool_vectors import sign as dp_sign
 
 REPO = dp.REPO
 VECTORS = dp.LEDGER / "min-fee"
@@ -355,7 +356,7 @@ def _signed(body: bytes, redeemers: bytes | None = None) -> bytes:
     t.raw(body)
     t.map_len(1 if redeemers is None else 2)
     t.word(0), t.tag(258), t.list_len(1)
-    t.list_len(2), t.bytes_(dp.vkey("pay")), t.bytes_(dp.sign("pay", txid))
+    t.list_len(2), t.bytes_(dp.vkey("pay")), t.bytes_(dp_sign("pay", txid))
     if redeemers is not None:
         t.word(5)
         t.raw(redeemers)
