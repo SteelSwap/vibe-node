@@ -373,6 +373,7 @@ Since 2026-12-24 a module may be split into parts (`a`, `b`, ...), each with its
 | VNODE-658 | M7.8.5a `mkCurrentBlockContext` as pure functions | S8b | In Progress |
 | VNODE-659 | M7.8.5b block context call sites | S8b | In Progress |
 | VNODE-673 | M7.8.7a Mempool `Impl` core as a library | S8b | In Progress |
+| VNODE-752 | M7.8.7e `chainDBLedgerInterface`: the mempool over the M7 ChainDB (library; live at the C2 cutover, M7.6.9) | S8b | In Progress |
 | VNODE-641 | M7.8.16b masked lock delivery in the thread supervisor | S8b | In Progress |
 | VNODE-660 | M7.8.16b part b: the ledger store's locks | S8b | In Progress |
 | VNODE-663 | M7.8.16b part c: `ResourceRegistry.allocate()` masked | S8b | In Progress |
@@ -583,7 +584,7 @@ Wave F (PR #259), wave G (PR #268), wave H (PR #272), wave I and wave N. Gap ent
 | `serialise` and sop-extras vendored read-only, so the transcribed texts are checked | M7.0.1 follow-up, S0 | VNODE-437 | [N2C gaps](../specs/gaps/miniprotocols_n2c.md): "the LocalStateQuery `result` is `any`" | can start now |
 | Mempool hard timeout judged after validation | M7.8.7, S8b (kept) | VNODE-551 | [mempool gaps](../specs/gaps/mempool.md): "the hard timeout is checked after validation" | kept by decision (2026-12-24) |
 | The M7 mempool opened in the node fails closed: it rejects every transaction | M7.8.7c, S8b | VNODE-551 | [mempool gaps](../specs/gaps/mempool.md): "the M7 mempool fails closed in the node until the Cardano instance lands" | M7.8.9 (VNODE-573) |
-| The mempool follows an interim ledger at Origin, not the LedgerDB tip (MEMP-3, RUN-M2), and takes its capacity from the config's protocol parameters (MEMP-6) | M7.8.9, S8b | VNODE-573 | [mempool gaps](../specs/gaps/mempool.md): "the node's mempool does not follow the LedgerDB tip yet" | M7.8.9 |
+| The node's mempool follows an interim ledger at Origin, not the LedgerDB tip (MEMP-3, RUN-M2): the port, `chain_db_ledger_interface`, is a library since M7.8.7e and the cutover opens the node's mempool over it (manifest `[[symbol]]` entry for `vibe.cardano.mempool.node_ledger`). Its capacity from the ticked ledger (MEMP-6) stays with M7.8.9 (8.9b/8.9d) | M7.6.9, S6 (capacity: M7.8.9, S8b) | VNODE-566, VNODE-734, VNODE-752 (capacity: VNODE-573) | [mempool gaps](../specs/gaps/mempool.md): "the node's mempool does not follow the LedgerDB tip yet"; `c2_cutover_manifest.toml` | the C2 cutover passes the M7 ChainDB to `open_node_mempool` (with 8.9d's Cardano instances) |
 | Mempool timeouts and `MempoolCapacityBytesOverride` from the node configuration (defaults meanwhile) | M7.2.9 follow-up, S2 | VNODE-587 | [mempool subsystem](subsystems/mempool.md) | a config field for them |
 | N2N transactions with a short signature: Haskell fails the `GenTx` decode and disconnects; vibe's interim codec decodes them and the mempool rejects them, with no disconnect | M7.1.11, M7.1.15, S1 | VNODE-526, VNODE-561, VNODE-543 | [N2N gaps](../specs/gaps/miniprotocols_n2n.md): "tx-submission transactions are decoded only as far as their envelope and TxId" | the real `GenTx` decoders (M7.1.13) |
 | Mempool and FIFO locks survive one asynchronous throw, not two; the STM commit is safe at CPython's delivery points only | vibe.core (kept), S8b | VNODE-641 | [mempool gaps](../specs/gaps/mempool.md): "the state and FIFO locks are masked brackets that survive one throw, not two" | kept |
@@ -841,6 +842,13 @@ Wave K, M7.5.6 part 5.6 (VNODE-479, branch `m7.5.6b-cek-differential`; closes th
 |---|---|---|---|---|
 | The timing gate on the devnet host (the benchmark is uplc#20's `benchmarks/cek_max_budget.py`; M7.5.12 starts only if it fails) | devnet lane (M7.0.6) with M7.5.6 (S5) | VNODE-479; M7.5.12 is VNODE-578 | `docs/status/m7.5.6.toml` summary; `subsystems/plutus.md` "Timing feasibility" and "Held for later (S5)" | a devnet run under the devnet-run lock |
 | Text only: the fork prints the BLS12-381 builtin names with the enum's capitals (`bls12_381_G1_Add`, `bls12_381_finalVerify` as `bls12_381_FinalVerify`); Haskell prints `bls12_381_G1_add`, `bls12_381_millerLoop` and so on. The parser reads both, flat is unaffected and no verdict changes; it shows only in printed terms (an evaluation error's cause, `uplc` output) | uplc fork lane, M7.5.1 core-ast-flat (S5) | VNODE-443 (comment) | this row; `tests/test_random_term_differential.py` `_same_result` folds builtin names | the fork prints Haskell's builtin names (`uplc.ast._dumps_term`) |
+
+Wave Q, M7.8.7e chaindb-ledger-interface (VNODE-752, part of VNODE-551; branch `m7.8.7e-chaindb-ledger-interface`; closes MEMP-3, RUN-M2, LTX-14 and MEMP-2's ledger sync in library form): `chainDBLedgerInterface` over the M7 ChainDB, checked over a real ChainDB with ChainSel and a V2 LedgerDB.
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| The node's mempool over `chain_db_ledger_interface(<M7 ChainDB>)` in `run.py`, deleting `InterimNodeLedger` and the fail-closed instances (the live swap; nothing in the legacy LedgerDB changes) | M7.6.9 (S6, C2 train) with M7.8.9 (8.9d) | VNODE-566, VNODE-734, VNODE-573 | [mempool gaps](../specs/gaps/mempool.md): "the node's mempool does not follow the LedgerDB tip yet"; `c2_cutover_manifest.toml` | the C2 cutover |
+| Latency only: ChainSel's tip switch does not wake `vibe.core.stm` waiters, so the mempool's sync watcher sees a new LedgerDB tip at its next STM re-run (any `TVar` commit, or the 1 s re-check), where Haskell's `retry` wakes at once on the LedgerDB `TVar`. No verdict changes. A `wake_retrying()` after the switch's publish closes it | M7.6.9 (S6), with ChainSel (M7.6.6) | VNODE-566 | same gap entry | the cutover wires ChainSel's publish |
 
 ---
 
