@@ -91,6 +91,7 @@ from vibe.core.protocols.limits import DecoderFailure
 from vibe.core.protocols.runner import ChannelReader
 from vibe.core.resource_registry import ResourceRegistry, with_registry
 from vibe.core.stm import atomically
+from vibe.tools.conformance.divergences import require_frozen
 
 pytestmark = pytest.mark.conformance
 
@@ -492,12 +493,12 @@ def test_ltm_mempool_live_session_replays() -> None:
     reference scripts), whose ``sizeInBytes`` the live ``MsgReplyGetSizes``
     confirms.
     """
-    if not LTM_MEMPOOL.is_file():
-        pytest.skip(
-            "tests/conformance/vectors/network/n2c_ltm_mempool.jsonl absent: run "
-            "infra/devnet/devnet-run --purpose 'm7.8.11a LTM mempool session' --duration 20m -- "
-            "infra/ledger-oracle/scripts/n2c_session_capture_devnet.sh --ltm-mempool"
-        )
+    require_frozen(
+        LTM_MEMPOOL,
+        "VNODE-537 (M7.8.11a): run infra/devnet/devnet-run --purpose 'm7.8.11a LTM mempool "
+        "session' --duration 20m -- infra/ledger-oracle/scripts/n2c_session_capture_devnet.sh "
+        "--ltm-mempool",
+    )
     meta = json.loads(LTM_MEMPOOL_META.read_text())
     assert meta["target"] == "cardano-node 11.2.4"
     rows = _jsonl(LTM_MEMPOOL)

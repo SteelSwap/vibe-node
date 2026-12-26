@@ -90,9 +90,11 @@ needs_vibe = pytest.mark.skipif(
     reason="no n2c_cli_vibe vectors: run tests/conformance/network_oracle/capture_n2c_cli.py "
     "under the docker lock",
 )
-needs_both = pytest.mark.skipif(
-    not VIBE_CASES or not HASKELL_CASES,
-    reason="no n2c_cli_haskell vectors yet: run infra/ledger-oracle/scripts/n2c_cli_capture_devnet.sh "
+# The Haskell half is a devnet capture not frozen yet: pending evidence (m7.0.15), so the
+# cross-half tests skip only while the file is absent and run once it is committed.
+needs_both = pytest.mark.pending_evidence(
+    path="tests/conformance/vectors/network/n2c_cli_haskell.json",
+    reason="VNODE-486 (M7.8.1c): run infra/ledger-oracle/scripts/n2c_cli_capture_devnet.sh "
     "through infra/devnet/devnet-run and copy n2c_cli_haskell.json to "
     "tests/conformance/vectors/network/",
 )

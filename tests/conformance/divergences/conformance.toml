@@ -192,3 +192,17 @@ finding = "EVID-11"
 owner_branch = "m7.8.18-node-kernel-record"
 raises = ["AssertionError"]
 note = "test_snap_rotation.py asserts the legacy ring's total_stake (every registered credential, not Haskell's active stake); it is diagnostic only since M7.3.11b, and M7.8.18 deletes the legacy copy with it"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/network/n2c_cli.meta.json]"
+finding = "EVID-4"
+owner_branch = "m7.8.1c-n2c-cli-differential"
+raises = ["AssertionError"]
+note = "frozen in the devnet-init image (sha256:e68ae13f...), which is not pinned; VNODE-486"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/network/n2c_cli_vibe.json]"
+finding = "EVID-4"
+owner_branch = "m7.8.1c-n2c-cli-differential"
+raises = ["AssertionError"]
+note = "cardano-cli from the devnet-init image (sha256:e68ae13f...), which is not pinned; VNODE-486"

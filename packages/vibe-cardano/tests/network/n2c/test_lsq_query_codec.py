@@ -87,6 +87,7 @@ from vibe.cardano.ledger.eras.conway.tx_cert import (
     DRepScriptHash,
 )
 from vibe.cardano.network.node_to_client.version import NodeToClientVersion
+from vibe.tools.conformance.divergences import PendingEvidence
 
 pytestmark = pytest.mark.conformance
 
@@ -1396,7 +1397,11 @@ def test_cardano_cli_governance_queries_round_trip() -> None:
     """
     captured = _cli_gov_queries()
     if not captured:
-        pytest.skip("no cardano-cli governance MsgQuery capture yet (M7.8.17 devnet item)")
+        # Pending evidence (m7.0.15): the capture spans several files, so no single path.
+        raise PendingEvidence(
+            "pending evidence, no cardano-cli governance MsgQuery capture frozen yet: "
+            "VNODE-569 (M7.8.17 devnet item)"
+        )
 
     def decode_msg_query(d: object) -> q.Query:
         d.decode_list_len_of(2)  # type: ignore[attr-defined]
