@@ -291,37 +291,15 @@ class NodeKernel:
         and ``stake_tvar`` are populated. forge_loop reads from both
         and can run its leader check correctly.
 
-        Stake oracle override (task #23): if ``/data/stake_oracle.json``
-        exists, prefer its per-pool stakes over the Mithril seed. This
-        is a band-aid for VRFLeaderValueTooBig caused by Mithril's
-        stake distribution being 2.4× too high vs Haskell's set
-        snapshot. The oracle is hand-seeded from
-        ``cardano-cli query stake-snapshot --all-stake-pools`` so the
-        sigma we compute matches Haskell's leader-check threshold.
-        Remove once the proper SNAP rotation is in place.
+        Stake comes only from the caller: the Mithril seed today, the
+        LedgerDB after the ChainDB cutover (M7.6.9). No file can override
+        it (RUN-14, removed in M7.8.18a). In Haskell the leader check reads
+        ``sigma`` from ``plvPoolDistr`` (``meetsLeaderThreshold``,
+        ouroboros-consensus-protocol ``Protocol/Praos.hs:541-560`` at
+        88ae3dbc), which is the ledger's ``nesPd`` (``Shelley/Ledger/Ledger.hs:879``),
+        and the ledger state comes only from ``LedgerDB.initialize``
+        (``Storage/LedgerDB/API.hs:532-653``). M7.8.18b deletes this shim.
         """
-        import json
-        from pathlib import Path
-
-        oracle_path = Path("/data/stake_oracle.json")
-        if oracle_path.exists():
-            try:
-                data = json.loads(oracle_path.read_text())
-                pool_stakes_direct = {
-                    bytes.fromhex(k): int(v) for k, v in data["pool_stakes"].items()
-                }
-                logger.info(
-                    "Stake oracle override active: loaded %d pools from %s "
-                    "(spec-non-compliant — see task #23)",
-                    len(pool_stakes_direct),
-                    oracle_path,
-                )
-            except Exception as exc:
-                logger.warning(
-                    "Stake oracle present but parse failed (%s); falling back to Mithril seed",
-                    exc,
-                )
-
         self.update_stake_distribution(
             utxo_stakes={},
             pool_stakes_direct=pool_stakes_direct,
@@ -334,8 +312,8 @@ class NodeKernel:
         # boundaries fire (interlock invariant).
         # total_stake is the network-wide registered total (Mithril's
         # compact_total_stake from nesPd[1]). Falling back to the per-pool sum
-        # gives sigmas ~2.4× too high — same bug the stake_oracle workaround
-        # papered over. When caller passes 0 (no Mithril data), fall back to
+        # gives sigmas ~2.4× too high — same bug the removed stake-file
+        # workaround papered over. When caller passes 0 (no Mithril data), fall back to
         # the pool sum so a devnet/test path still seeds something.
         effective_total = total_stake if total_stake > 0 else sum(pool_stakes_direct.values())
         seed_snapshot = StakeSnapshot(

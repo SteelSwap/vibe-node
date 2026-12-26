@@ -41,7 +41,7 @@ These are the capabilities the code has today. The [Haskell-fidelity review](doc
 
 ### Known gaps (honest list)
 
-- **Stake and nonce are not yet self-derived.** Preview forging still uses an env-gated legacy Praos-nonce oracle and a stake oracle. Replaying from a Mithril anchor over-counts per-credential stake (~470×).
+- **Stake and nonce are not yet self-derived.** The node no longer reads any stake or nonce oracle file, but the LedgerDB does not own that state yet. Replaying from a Mithril anchor over-counts per-credential stake (~470×).
 - **Behind upstream.** Mainnet is on PV11 and PV12 (Dijkstra) is coming. cardano-node 11.2.4 speaks only N2C V23, and we offer V16–V20.
 - **Structural fidelity.** The Haskell-fidelity review (2026-12-20) found 289 divergences from cardano-node 11.2.4 across all 14 subsystems; the M7 rework repairs them.
 - **Not yet done:** 10-day soak, memory comparison over 10 days, PV12 support.
