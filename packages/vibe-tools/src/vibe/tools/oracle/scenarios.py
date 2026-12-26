@@ -1208,6 +1208,14 @@ class Devnet:
 _KEY_FLAGS = ("--shelley-", "--bulk-credentials-file", "--byron-signing-key", "--byron-delegation")
 
 
+def due_at(a: Action) -> float:
+    """When the timeline reaches action ``a``.
+
+    That is its earliest moment if a condition may bring it forward, else its time.
+    """
+    return a.earliest if a.when is not None and a.earliest is not None else a.at
+
+
 def forge_guard(argv: Sequence[str]) -> list[str]:
     """The argv words that name a key: the node under test must be keyless."""
     return [w for w in argv if any(w.startswith(f) for f in _KEY_FLAGS)]
@@ -1357,13 +1365,12 @@ def run_subject(
         events["begin"] = {"call": t0, "done": t0}
         say(f"scenario {plan.scenario} seed {plan.seed} ({kind}): begin {_utc(t0)}")
         for a in plan.actions:
-            wait = t0 + a.at - _now()
+            wait = t0 + due_at(a) - _now()
             if wait > 0 and not dry_run:
                 time.sleep(wait)
             early = None
             polls = unreadable = 0
             if a.when is not None and a.earliest is not None and not dry_run:
-                time.sleep(max(0.0, t0 + a.earliest - _now()))
                 early = False
                 live = out_dir / "live-samples.jsonl"
                 while _now() < t0 + a.at:
@@ -1375,7 +1382,6 @@ def run_subject(
                         # The monitor may be writing the last line.
                         rounds_now = tipmon.read_rounds(lines[:-1] if lines else [])
                     except (OSError, ValueError, KeyError):
-                        unreadable += 1
                         rounds_now = []
                     if not rounds_now:
                         unreadable += 1

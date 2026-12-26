@@ -284,6 +284,16 @@ def test_judged_windows_cut_out_each_outage_and_the_settle_after_it():
     assert w == [(T0 + 5, T0 + 29.5)]
 
 
+def test_a_conditional_action_is_due_at_its_earliest_moment():
+    # The live run polls the condition from `earliest`; it waited until `at`
+    # (the limit) before, so the seed-7 partitions healed at their limit.
+    p = sc.make_plan("producer-partition", 7)
+    acts = {a.label: a for a in p.actions}
+    heal = acts["heal"]
+    assert sc.due_at(heal) == heal.earliest < heal.at
+    assert sc.due_at(acts["partition"]) == acts["partition"].at
+
+
 def test_the_watchdog_is_off_only_from_an_isolation_until_every_node_met_again():
     w = sc.split_watchdog([(0, 100), (110, 200)], [(40, 70)])
     assert w == [(0, 40, True), (40, 70, False), (70, 100, True), (110, 200, True)]
