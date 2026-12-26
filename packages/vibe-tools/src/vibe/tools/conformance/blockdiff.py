@@ -542,7 +542,7 @@ class LibraryExtLedgerSink:
             info = protocol_info_cardano(
                 io_has_fs(MountPoint(str(self._config_path.parent))), params
             )
-            self._cfg = ExtLedgerCfg(info.config)
+            self._cfg = ExtLedgerCfg(info.pinfo_config)
         return self._cfg
 
     def load(self, snapshot: Path) -> Any:
