@@ -632,8 +632,7 @@ def test_a_transaction_before_the_first_boundary_moves_the_copy(
     """
     from types import SimpleNamespace as NS
 
-    from pycardano import Address, Network, VerificationKeyHash
-
+    from vibe.cardano.core_types import Address, KeyHash
     from vibe.cardano.node.ledger_updater import (
         InlineEpochCursor,
         _reset_writer_thread_for_tests,
@@ -643,9 +642,7 @@ def test_a_transaction_before_the_first_boundary_moves_the_copy(
 
     def tx(tag: int, cred: bytes, value: int) -> Any:
         out = NS(
-            address=Address(
-                VerificationKeyHash(b"\x01" * 28), VerificationKeyHash(cred), Network.TESTNET
-            ),
+            address=Address(KeyHash(b"\x01" * 28), KeyHash(cred)),
             amount=value,
             datum_hash=b"",
         )
