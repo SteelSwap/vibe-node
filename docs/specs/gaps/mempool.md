@@ -508,6 +508,8 @@ The live Conway tick is the era ledger's. Plan module 4.25 registers it (`Shelle
 
 **Implications:** none for validity. The size that TxSubmission advertises for such a transaction would differ from Haskell's until M7.8.7d (VNODE-751) switches the node to the shelley module's `tx_wire_size`.
 
-**Status:** open until M7.8.7d.
+*Resolved in m7.8.9d (wave Q review).* m7.8.7d measures the re-encoding (`gentx.wire_size_tx`), and since m7.8.9d `node_ledger.tx_wire_size` is the HFC's `tx_wire_size`: the era's `encode_gentx_payload` (tag 24 around the era's `toCBOR`, the same length as `wrapCBORinCBOROverhead (wireSizeTxF)`) plus the `NS` overhead. A three-item Conway tx is the received length plus one (`tests/mempool/test_mempool_gentx.py`). The interim instance no longer uses the received bytes.
+
+**Status:** resolved in m7.8.9d (M7.8.7d's re-encoding, one definition in the HFC instance).
 
 **Discovered during:** M7.8.9b (Conway `LedgerSupportsMempool`)
