@@ -278,7 +278,10 @@ def test_retired_modules_are_gone_and_not_imported() -> None:
 # or reach as a module attribute again. ``compute_script_integrity_hash`` re-encoded
 # the redeemers and datums; the script integrity hash is taken over their original
 # bytes by ``ledger/eras/alonzo/script_integrity.py`` (m7.1.10a, SER-11). Its
-# definition in ``ledger/alonzo_types.py`` is S4a's to delete.
+# definition in ``ledger/alonzo_types.py`` is S4a's to delete. The ``crypto/ocert.py``
+# names are the spec-shaped OCERT check that 3.9b deleted (m7.3.9b): a header's
+# OCERT checks are ``doValidateKESSignature``'s, in consensus/protocol/praos.py
+# (3.9a); ``slot_to_kes_period`` duplicated ``kesPeriod`` (protocol/praos/header.py).
 #
 # ``LEGACY_SERIALIZATION_DELETED`` (m7.1.14a) are the parts of the legacy serialization
 # modules that no src path reached, deleted with their tests: the bytes-level
@@ -300,6 +303,10 @@ LEGACY_SERIALIZATION_DELETED = (
 )
 RETIRED_NAMES = (
     "vibe.cardano.ledger.alonzo_types.compute_script_integrity_hash",
+    "vibe.cardano.crypto.ocert.validate_ocert",
+    "vibe.cardano.crypto.ocert.OCertFailure",
+    "vibe.cardano.crypto.ocert.OCertError",
+    "vibe.cardano.crypto.ocert.slot_to_kes_period",
     *LEGACY_SERIALIZATION_DELETED,
 )
 
