@@ -17,8 +17,9 @@ size is the length of the three segments' bytes (``blockBodySize``). Neither
 ever re-encodes anything.
 
 Transactions are kept as the original bytes of their parts (:class:`SegWitTx`):
-the typed Conway transaction inside a body is plan module 1.12b's, and the
-pre-Conway ones are 1.15's. The decoder checks the segments (each element one
+the pre-Conway transactions are plan module 1.15's (Conway's typed parts,
+1.12b, live in the Alonzo-family body,
+:mod:`vibe.cardano.ledger.eras.alonzo.block_body`). The decoder checks the segments (each element one
 well-formed CBOR item), the aux-data index range (:func:`aux_data_seq_decoder`)
 and the body/witness count, with Haskell's failure texts; a ``TxPartDecoders``
 runs the era's own part decoders too (the strict block codec,
@@ -88,7 +89,7 @@ class SegWitTx:
     Haskell keeps a typed ``Tx TopTx era`` and takes these bytes from it with
     ``originalBytes`` (``coreBodyBytes``, ``coreWitnessBytes``,
     ``coreAuxDataBytes``, I:163-177). Here the bytes are the value until the
-    era's tx decoder lands (1.12b Conway, 1.15 the others).
+    era's tx decoder lands (1.15; Conway, 1.12b, is an Alonzo-family body).
 
     Attributes:
         body: the transaction body's bytes (``bodyTxL``).

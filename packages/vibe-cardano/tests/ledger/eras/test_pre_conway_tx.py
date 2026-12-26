@@ -406,7 +406,7 @@ def test_the_gentx_registry_has_every_shelley_based_era() -> None:
 
 
 def test_the_block_tx_parts_are_the_era_decoders() -> None:
-    """Shelley to Babbage are registered at import; Conway's (m7.1.12b) still raise."""
+    """Shelley to Babbage are registered at import; Conway's (m7.1.12b) by ``register_block_decoders``."""
     for era, rules in RULES.items():
         parts = lb._TX_PARTS[rules.era]
         assert parts is not lb._DEFAULT_TX_PARTS[rules.era], era
@@ -416,7 +416,10 @@ def test_the_block_tx_parts_are_the_era_decoders() -> None:
         assert body.tx_id() == tx.tx_id()
         with pytest.raises(ValueError, match="already registered"):
             lb.register_tx_part_decoders(rules.era, era_tx_part_decoders(rules))
-    assert lb._TX_PARTS["Conway"] is lb._DEFAULT_TX_PARTS["Conway"]
+    from importlib import import_module
+
+    lb.register_block_decoders()
+    assert lb._TX_PARTS["Conway"] is import_module(lb._TX_PARTS_MODULE["Conway"]).TX_PARTS
 
 
 @pytest.fixture(scope="module")

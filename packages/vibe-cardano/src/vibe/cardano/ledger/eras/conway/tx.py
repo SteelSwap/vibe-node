@@ -25,8 +25,20 @@ at the transaction's start with the fork's text (the fork tracks no offsets; hel
 text only). The native scripts inside (witness set, auxiliary data, reference scripts)
 are the fork's ``NativeScript`` until M7.1.10b wires ``dec_timelock`` in.
 
+**Inside a block (m7.1.12b).** A block body decodes each transaction part on its
+own, never the ``[body, wits, flag, aux]`` record. The part decoders are the same
+as this record's parts, at the block's ``eraProtVerLow`` (9): ``decode_conway_tx_body``
+for the body, :func:`decode_conway_tx_wits` (the fork's ``TxWits.from_cbor``) for the
+witness set and :func:`decode_conway_tx_aux_data` (the fork's ``TxAuxData.from_cbor``)
+for the auxiliary data; :mod:`vibe.cardano.ledger.eras.conway.block_body` groups them
+as the strict block codec's ``TX_PARTS``, so a part Haskell refuses makes the block
+undecodable. :func:`conway_seg_wit_tx` assembles a typed :class:`ConwayTx` from the
+parts (``alonzoSegwitTx``); :meth:`ConwayTx.seg_wit_tx` is what
+``AlonzoBlockBody.from_txs`` reads.
+
 Haskell counterpart (11.2.4 pins, ``T`` =
-vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Tx.hs).
+vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Tx.hs; ``I`` =
+vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/BlockBody/Internal.hs).
 """
 
 from __future__ import annotations
@@ -49,6 +61,9 @@ __haskell_api__ = "Cardano.Ledger.Alonzo.Tx"
 
 __all__ = [
     "ConwayTx",
+    "conway_seg_wit_tx",
+    "decode_conway_tx_aux_data",
+    "decode_conway_tx_wits",
     "decode_conway_gen_tx_id_payload",
     "decode_conway_gen_tx_payload",
     "decode_conway_tx",
@@ -171,6 +186,24 @@ class ConwayTx:
         """``EncCBOR``: :meth:`to_cbor` as pre-encoded bytes."""
         e.encode_pre_encoded(self.to_cbor())  # type: ignore[attr-defined]
 
+    def seg_wit_tx(self) -> object:
+        """The parts' ``originalBytes`` and the flag, as the block body's constructor reads them.
+
+        Returns an ``AlonzoSegWitTx`` (:mod:`vibe.cardano.ledger.eras.alonzo.block_body`,
+        imported when called: this contract module imports only contracts).
+
+        Haskell: ``originalBytes . view bodyTxL``, ``witsTxL``, ``auxDataTxL`` and
+        ``isPhase2ValidTxL`` in ``pattern AlonzoBlockBody`` (I:126-160).
+        """
+        from vibe.cardano.ledger.eras.alonzo.block_body import AlonzoSegWitTx
+
+        return AlonzoSegWitTx(
+            self.body.original_bytes(),
+            _original(self.wits, "TxWits"),
+            self.is_valid,
+            None if self.aux_data is None else _aux_bytes_of(self.aux_data),
+        )
+
 
 def conway_tx_view(tx: Tx, data: bytes, version: int) -> ConwayTx:
     """The view over a transaction the fork decoded from all of ``data`` at ``version``.
@@ -258,3 +291,85 @@ def decode_conway_gen_tx_id_payload(d: Decoder) -> TxId:
     a fixed-size byte string.
     """
     return TxId(d.decode_fixed_sized(32))
+
+
+# ---------------------------------------------------------------------------
+# Inside a block: the parts on their own (m7.1.12b)
+# ---------------------------------------------------------------------------
+
+
+def _check_version(version: int, what: str) -> None:
+    if version > _FORK_MAX_VERSION:
+        raise NotImplementedError(
+            f"{what} at protocol version {version}: the pycardano fork decodes up to "
+            f"{_FORK_MAX_VERSION} (Dijkstra is upgrade-track)"
+        )
+
+
+def _fork_part(d: Decoder, label: str, decode: object) -> object:
+    """The next item, judged in full by the fork's ``from_cbor`` at ``d``'s version.
+
+    A refusal is reported at the item's start with the fork's text (text only,
+    held off, as for the whole transaction).
+    """
+    version = int(d.version)
+    _check_version(version, label)
+    start = d.offset()
+    _, raw = _slice(d)
+    try:
+        return decode(raw, protocol_version=version)  # type: ignore[operator]
+    except Exception as e:  # the fork's DeserializeException / DecodingException
+        raise DecoderErrorDeserialiseFailure(label, start, str(e)) from e
+
+
+def decode_conway_tx_wits(d: Decoder) -> TxWits:
+    """A Conway witness set on its own, memoizing its bytes (the facade's ``TxWits``).
+
+    The fork's ``TxWits.from_cbor`` at ``d``'s version: the decoder the whole
+    transaction runs on its second item (``AlonzoTxWits``: the ``SparseKeyed`` map,
+    the fixed 64-byte ``WitVKey`` signature, the version-9 sets, ``PlutusCore.Data``
+    in datums and redeemers).
+
+    Haskell: ``DecCBOR (Annotator (AlonzoTxWits era))``
+    (vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxWits.hs:619-729),
+    ``type TxWits ConwayEra = AlonzoTxWits ConwayEra``.
+
+    Raises:
+        DecoderErrorDeserialiseFailure: on bytes Haskell rejects.
+        NotImplementedError: at version 12 (Dijkstra, upgrade track).
+    """
+    return _fork_part(d, "TxWits", TxWits.from_cbor)  # type: ignore[return-value]
+
+
+def decode_conway_tx_aux_data(d: Decoder) -> TxAuxData:
+    """Conway auxiliary data on its own, memoizing its bytes (the facade's ``TxAuxData``).
+
+    The fork's ``TxAuxData.from_cbor`` at ``d``'s version: Shelley metadata, the
+    Allegra ``[metadata, scripts]`` pair or the Alonzo tag-259 map.
+
+    Haskell: ``DecCBOR (Annotator (AlonzoTxAuxData era))``
+    (vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxAuxData.hs:215-340),
+    ``type TxAuxData ConwayEra = AlonzoTxAuxData ConwayEra``.
+
+    Raises:
+        DecoderErrorDeserialiseFailure: on bytes Haskell rejects.
+        NotImplementedError: at version 12 (Dijkstra, upgrade track).
+    """
+    return _fork_part(d, "TxAuxData", TxAuxData.from_cbor)  # type: ignore[return-value]
+
+
+def conway_seg_wit_tx(
+    body: ConwayTxBody, wits: TxWits, is_valid: bool, aux_data: TxAuxData | None
+) -> ConwayTx:
+    """A transaction from its decoded parts.
+
+    Haskell: ``alonzoSegwitTx`` (I:294-309): ``mkBasicTx txBody & witsTxL .~ txWits &
+    auxDataTxL .~ maybeToStrictMaybe txAuxData & isPhase2ValidTxL .~ txIsPhase2Valid``.
+    """
+    return ConwayTx(
+        tx=Tx(body.tx_body, wits, is_valid, aux_data),
+        body=body,
+        wits=wits,
+        is_valid=is_valid,
+        aux_data=aux_data,
+    )

@@ -1,0 +1,6 @@
+{
+  "generator": "python -m vibe.tools.oracle.conway_block_vectors",
+  "image": "vibe-node/ledger-oracle:11.2.4-e4",
+  "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+  "rows": 544
+}
