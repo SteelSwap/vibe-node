@@ -5,16 +5,17 @@ instances here. They are the Cardano block's (``CardanoBlock``, the hard-fork
 block) where m7.8.7c can give them, and fail closed where it cannot:
 
 * **``HasTxId`` and ``TxLimits.txWireSize`` are Haskell's.** A transaction is a
-  ``vibe.cardano.network.txsubmission.cardano_codec.WireGenTx``, the
-  hard-fork ``GenTx`` as the wire carries it, and its ``txId`` is the
-  ``WireGenTxId`` decoded with it: the Blake2b-256 of the body's original
-  bytes (``txIdTx``), equal to the ``GenTxId`` golden of every era
-  (``tests/mempool/test_mempool_node_wiring.py``). ``txWireSize`` is the HFC
-  instance (``HardFork/Combinator/Mempool.hs:314-326``: two bytes of ``NS``
-  envelope) over the era's (``Shelley/Ledger/Mempool.hs:531-549``:
-  ``wrapCBORinCBOROverhead`` of the serialized size; ``Byron/Ledger/
-  Mempool.hs:150-157``: the ``MempoolPayload``'s bytes plus two), which is the
-  length of the ``GenTx`` on the wire.
+  ``vibe.cardano.serialization.gentx.GenTx``, the hard-fork ``GenTx`` (m7.8.7d;
+  until then the interim ``WireGenTx`` envelope): the era's ledger transaction,
+  decoded in full. Its ``txId`` is ``gentx_id``, the ``NS`` of the TxId of the
+  body's original bytes (``txIdTx``; HardFork/Combinator/Mempool.hs:567-575,
+  Shelley/Ledger/Mempool.hs:255-256), equal to the ``GenTxId`` golden of every
+  Shelley-based era (``tests/mempool/test_mempool_gentx.py``). ``txWireSize``
+  is the HFC instance (``HardFork/Combinator/Mempool.hs:314-326``: two bytes
+  of ``NS`` envelope) over the era's (``Shelley/Ledger/Mempool.hs:531-549``:
+  ``wrapCBORinCBOROverhead`` of ``wireSizeTxF``, the length of Haskell's
+  re-encoding; ``Byron/Ledger/Mempool.hs:150-157``: the ``MempoolPayload``'s
+  bytes plus two), which is the length of the ``GenTx`` Haskell writes.
 * **``LedgerSupportsMempool`` and the rest of ``TxLimits`` fail closed.**
   The Cardano ledger rules (``applyTx``, ``reapplyTx``, ``txMeasure``) are
   plan module M7.8.9. Until it lands :class:`FailClosedCardanoMempool`
@@ -72,11 +73,7 @@ from vibe.cardano.mempool.api import (
 from vibe.cardano.mempool.init import MempoolImpl, open_mempool
 from vibe.cardano.mempool.internal_state import LedgerInterface, MempoolLedgerDBView
 from vibe.cardano.network.block import ORIGIN, PointOrOrigin
-from vibe.cardano.network.txsubmission.cardano_codec import (
-    WireGenTx,
-    WireGenTxId,
-    decode_wire_gentx,
-)
+from vibe.cardano.serialization.gentx import GenTx, GenTxId, gentx_id, wire_size_tx
 from vibe.core.resource_registry import ResourceRegistry
 from vibe.core.stm import Transaction, TVar
 
@@ -97,7 +94,6 @@ __all__ = [
     "node_codec_local_tx_submission",
     "open_node_mempool",
     "tx_wire_size",
-    "wire_gentx",
 ]
 
 _BYRON = 0
@@ -122,20 +118,25 @@ def _wrap_cbor_in_cbor_overhead(size: int) -> int:
     return 2 + head + size
 
 
-def tx_wire_size(tx: WireGenTx) -> int:
+def tx_wire_size(tx: GenTx) -> int:
     """``txWireSize`` of a ``GenTx (CardanoBlock c)``: the size TxSubmission announces.
 
     HFC (HardFork/Combinator/Mempool.hs:314-326): the era's ``txWireSize``
-    plus 2 (``nsToIndex <= 23``, true of every Cardano era). Shelley-based
-    eras: ``wrapCBORinCBOROverhead (tx ^. wireSizeTxF)``, ``wireSizeTxF``
-    being the length of the transaction's serialization (here the bytes the
-    tx was decoded from). Byron (Byron/Ledger/Mempool.hs:150-157): the
-    ``MempoolPayload``'s recovered bytes plus 2.
+    plus 2 (``nsToIndex <= 23``, true of every Cardano era; 3 otherwise).
+    Shelley-based eras (Shelley/Ledger/Mempool.hs:531-549, the Conway instance
+    :896): ``wrapCBORinCBOROverhead (tx ^. wireSizeTxF)``, ``wireSizeTxF``
+    being the length of the transaction's re-encoding
+    (:func:`~vibe.cardano.serialization.gentx.wire_size_tx`), not of the bytes
+    it was decoded from. Byron (Byron/Ledger/Mempool.hs:150-157): the
+    ``MempoolPayload``'s recovered bytes plus 2, the length of the stored
+    ``[tag, payload]`` encoding (its list head and ``Word8`` tag are the 2).
     """
     overhead = 2 if tx.era_index <= 23 else 3
     if tx.era_index == _BYRON:
-        return overhead + len(tx.tx_bytes) + 2
-    return overhead + _wrap_cbor_in_cbor_overhead(len(tx.tx_bytes))
+        if not isinstance(tx.tx, bytes):
+            raise TypeError("a Byron GenTx holds its [tag, payload] encoding")
+        return overhead + len(tx.tx)
+    return overhead + _wrap_cbor_in_cbor_overhead(wire_size_tx(tx))
 
 
 class CardanoTxSubmissionInstances:
@@ -143,48 +144,23 @@ class CardanoTxSubmissionInstances:
 
     Implements ``vibe.cardano.mempool.tx_submission.TxSubmissionInstances``
     for the node's TxSubmission reader and writer (NodeKernel.hs:576-634).
-    A validated tx is the ``WireGenTx`` itself: ``txForgetValidated`` is the
-    identity (no tx is ever validated until M7.8.9).
+    The elements are ``gentx.GenTx`` and ``gentx.GenTxId`` (m7.8.7d); the
+    reader's and writer's methods and shapes are unchanged. A validated tx is
+    the ``GenTx`` itself: ``txForgetValidated`` is the identity (no tx is ever
+    validated until M7.8.9).
     """
 
-    def tx_forget_validated(self, vtx: WireGenTx) -> WireGenTx:
+    def tx_forget_validated(self, vtx: GenTx) -> GenTx:
         """``txForgetValidated`` (SupportsMempool.hs:204)."""
         return vtx
 
-    def tx_id(self, tx: WireGenTx) -> WireGenTxId:
-        """``txId`` (SupportsMempool.hs:278-293): the ``GenTxId`` decoded with the tx."""
-        return tx.tx_id
+    def tx_id(self, tx: GenTx) -> GenTxId:
+        """``txId`` (SupportsMempool.hs:278-293; HFC Mempool.hs:567-573): :func:`~vibe.cardano.serialization.gentx.gentx_id`."""
+        return gentx_id(tx)
 
-    def tx_wire_size(self, tx: WireGenTx) -> int:
+    def tx_wire_size(self, tx: GenTx) -> int:
         """``txWireSize`` (SupportsMempool.hs:399-400); see :func:`tx_wire_size`."""
         return tx_wire_size(tx)
-
-
-def wire_gentx(era_index: int, tx_bytes: bytes) -> WireGenTx:
-    """The ``GenTx`` a node-to-client client submits: era ``era_index``, the transaction's bytes.
-
-    ``tx_bytes`` is the era's ``GenTx`` payload: a Shelley-based era's
-    transaction, Byron's ``MempoolPayload`` (``[tag, payload]``).
-
-    LocalTxSubmission carries the hard-fork ``GenTx`` (era index, then the
-    tx as CBOR-in-CBOR); this builds the ``WireGenTx`` of the two parts with
-    its id exactly as the node-to-node decoder does (``decode_wire_gentx`` of
-    the re-wrapped bytes), for tests. Raises the decoder's error for bytes it
-    cannot read as a transaction.
-    """
-    from vibe.cardano.network.node_to_client._cbor_codec import new_encoder, run_decoder
-    from vibe.cardano.serialization.ns import encode_ns
-
-    e = new_encoder()
-    if era_index == _BYRON:
-        e.encode_pre_encoded(tx_bytes)
-    else:
-        e.encode_tag(24)
-        e.encode_bytes(tx_bytes)
-    value, rest = run_decoder(decode_wire_gentx, encode_ns(era_index, e.result()))
-    if rest:
-        raise ValueError("trailing bytes after the GenTx")
-    return value
 
 
 # ---------------------------------------------------------------------------
@@ -327,9 +303,9 @@ class FailClosedCardanoMempool(CardanoTxSubmissionInstances):
 
     # -- HasTxId's Show, GetTip, IsLedger, BasicEnvelopeValidation -----------
 
-    def show_tx_id(self, txid: WireGenTxId) -> str:
+    def show_tx_id(self, txid: GenTxId) -> str:
         """``show`` of a ``GenTxId``, in the soft-timeout text only (no tx gets that far)."""
-        return f'"{txid.raw_hash.hex()}"'
+        return f'"{bytes(txid.tx_id).hex()}"'
 
     def get_tip(self, st: NodeMempoolLedgerState | TickedNodeMempoolLedgerState) -> PointOrOrigin:
         """``getTip``."""
@@ -503,9 +479,8 @@ def node_codec_local_tx_submission(version: Any = None) -> Any:
     ``default_codec_local_tx_submission`` at ``version`` (default
     ``CardanoNodeToClientVersion19``, the version of ``NodeToClientV_23``)
     with the production ``GenTx`` codec (:mod:`vibe.cardano.serialization.gentx`,
-    plan module m7.1.13) and :func:`encode_node_apply_tx_err`. Never the
-    envelope decoder ``decode_wire_gentx``: it reads only the envelope and the
-    body hash, so it would let a 63-byte signature reach the mempool.
+    plan module m7.1.13) and :func:`encode_node_apply_tx_err`: a 63-byte
+    signature is a decode failure, never a mempool rejection.
     """
     from vibe.cardano.consensus.hardfork.cardano.node_to_client_versions import (
         CARDANO_NODE_TO_CLIENT_VERSION_19,
