@@ -61,7 +61,6 @@ findings = ["LIVE-2", "LIVE-3", "CDB-03"]
 [module.users]
 "vibe.tools.conformance.blockdiff" = "m7.6.9"
 "vibe.cardano.node.run" = "m7.6.9"
-"vibe.cardano.sync.mithril" = "m7.2.7"
 "vibe.tools.devnet.killcheck" = "m7.6.9"
 
 [[module]]
@@ -256,8 +255,6 @@ findings = ["RUN-M1", "VNODE-710"]
 "vibe.cardano.consensus.praos_state" = "m7.6.9"
 "vibe.tools.devnet.killcheck" = "m7.6.9"
 "infra/preview-sync/diagnostics/diagnose_freeze.py" = "m7.3.14"
-"infra/preview-sync/diagnostics/diagnose_praos_divergence.py" = "m7.3.14"
-"infra/preview-sync/diagnostics/diagnose_inspect_tvar.py" = "m7.6.9"
 "infra/preview-sync/diagnostics/diagnose_live.py" = "m7.6.9"
 
 [[file_name]]
