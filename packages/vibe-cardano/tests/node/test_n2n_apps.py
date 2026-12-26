@@ -328,7 +328,9 @@ def test_invalid_block_punishes_the_fetching_thread_only(registry: Any) -> None:
         registry, DiffusionPipeliningSupport.DIFFUSION_PIPELINING_OFF
     )
     assert b.ended.wait(10)
-    assert isinstance(b.outcomes["BlockFetchClient"].error, PeerSentAnInvalidBlockException)
+    assert isinstance(b.outcomes["BlockFetchClient"].error, PeerSentAnInvalidBlockException), (
+        b.outcomes
+    )
     assert a.outcomes == {} and not a.ended.is_set()
     assert node.db.tip() == block_point(trunk[-1])
     assert node.pipelining_stand_in.headers == []
