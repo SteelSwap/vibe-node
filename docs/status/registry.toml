@@ -335,7 +335,9 @@ labels = []
 id = "m7.1.15"
 slug = "pre-conway-tx-decoders"
 session = "S1"
-kind = "defer-low"
+# DEFER-LOW -> repair (Elder, 2026-12-25): decode-only GenTx decoders for
+# Shelley-Babbage and Dijkstra plus HFC matchTx (the other-era envelope verdict).
+kind = "repair"
 findings = []
 labels = []
 
