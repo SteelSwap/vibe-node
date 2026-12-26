@@ -1244,3 +1244,63 @@ Held for later, each with its owner:
 **Status:** ported (m7.1.10a, VNODE-682); closes SER-11. The witness-set differential, `WitVKey` and bootstrap witnesses are 1.10b.
 
 **Discovered during:** M7 rework, module 1.10a (script integrity over original bytes)
+
+---
+
+## Serialization — a GenTx decode failure has Haskell's verdict and offset; the text inside tag 24 is the fork's
+
+**Spec reference:** none (the `GenTx` wire format is the consensus layer's, not the ledger specs'). Haskell: `fromCBOR` of `GenTx (ShelleyBlock proto era)` = `mkShelleyTx <$> unwrapCBORinCBOR (eraDecoder @era decCBOR)` (`vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Mempool.hs:285-290`), `fromSerialised` (`vendor/ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/Block.hs:475-504`), `decodeNS` (`.../HardFork/Combinator/AcrossEras.hs:140-158`).
+
+**Era:** all Shelley-based eras (Conway registered; Shelley to Babbage and Dijkstra wait on their codecs)
+
+**Spec says:** nothing.
+
+**Haskell does:** decodes `[era index, tag 24(bytes)]`: the list must be a definite 2 (`decodeNS`), the index a `Word8` below 8 (non-minimal encodings accepted), the tag any encoding of 24, the bytes a definite byte string (any head width). The bytes are decoded as the era's transaction at its `eraProtVerLow`. A failure inside is reported by `fail` in the outer decoder, so its offset is the end of the tag-24 item, and its text is the inner failure's text (or `trailing bytes in CBOR-in-CBOR` when the transaction does not use up the bytes). The transaction id is `txIdTx`, the hash of the body's original bytes. N2N (`CardanoNodeToNodeVersion2`) and N2C (`CardanoNodeToClientVersion19`) decode identically, all eight eras enabled (`.../Cardano/Node.hs:288-316`).
+
+**Delta:** none in verdicts or offsets. On the 11.2.4 ledger oracle's 1179 rows (79 probes, including the 12 frames a live node answered, and 1100 seeded mutations of Haskell-written Conway transactions: shortened and lengthened signatures and keys, shortened and lengthened byte strings, truncations, trailing bytes, flips, wrong and non-minimal tags, no tag, indefinite and non-minimal byte strings, the `NS` list head, indices 8 to 65535), vibe's `decode_gentx` accepts the same 134 Conway GenTxs with the same era index and TxId, refuses 1002 at Haskell's byte offset and 21 more where Haskell also left input after the value, and raises `NotImplementedError` naming the owner on the 22 rows whose index names an era with no registered codec (Haskell refuses 18 of them and accepts 4, a Conway transaction under the Dijkstra index). The text differs inside tag 24: the transaction's own failure carries the pycardano fork's text (see "Conway transaction decode failures" above), not cardano-ledger's.
+
+**Implications:** text only. A decode failure closes the N2C connection with no `MsgRejectTx` and disconnects an N2N peer, so the text reaches traces only. Evidence: `packages/vibe-cardano/tests/serialization/golden/gentx.oracle.jsonl` (`python -m vibe.tools.oracle.gentx_vectors`, image `11.2.4-e4`), `packages/vibe-cardano/tests/serialization/test_gentx.py`.
+
+**Status:** ported (m7.1.13a, VNODE-718). The live paths switch in M7.6 (N2N), M7.8.7 and M7.8.9 (mempool), M7.8.10 (N2C).
+
+**Discovered during:** M7.1.13a gentx-codecs
+
+---
+
+## Serialization — a GenTx is written back re-encoded, not as it arrived
+
+**Spec reference:** none. Haskell: `toCBOR (ShelleyTx _txid tx) = wrapCBORinCBOR toCBOR tx` (`.../Shelley/Ledger/Mempool.hs:280-283`); `toCBORForMempoolSubmission` (`vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Tx.hs:540-564`); `txWireSize = wrapCBORinCBOROverhead (tx ^. wireSizeTxF)` (`Mempool.hs:549`) with `wireSizeTxF` the length of `serialize (eraProtVerLow @era) (encCBOR tx)` (`vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Core.hs:677-690`).
+
+**Era:** Conway (Alonzo onwards share the encoder)
+
+**Spec says:** nothing about re-encoding.
+
+**Haskell does:** `GenTx` keeps no received bytes (`ShelleyTx !TxId !(Tx TopTx era)`). It writes the transaction back from its parts: always four items `[body, witnesses, is-valid flag, auxiliary data or null]` under a one-byte list head, each memoized part as its original bytes. A three-item transaction (no flag) comes back with `true`; a non-minimal or indefinite list head comes back minimal; a non-minimal tag 24 or byte-string head comes back minimal. The TxId does not change, and the wire size is that of the re-encoding.
+
+**Delta:** none. `encode_gentx` writes `[6, tag24(ConwayTx.to_cbor())]`. On the 134 accepted Conway rows the re-encoded transaction is the oracle's own re-encoding (kind `tx`, `serialize' 9`); 70 of them differ from the bytes received, the goldens (`GenTx_Conway`, N2N and N2C) do not.
+
+**Implications:** relaying and `MsgReplyTxs` send Haskell's bytes; a size computed from the received bytes would differ from Haskell's `txWireSize` by the re-encoding's difference. The mempool's wire size switches with M7.8.7.
+
+**Status:** ported (m7.1.13a, VNODE-718).
+
+**Discovered during:** M7.1.13a gentx-codecs
+
+---
+
+## Serialization — matchTx decodes another era's GenTx again as a transaction of the ledger's era
+
+**Spec reference:** none. Haskell: `matchTx` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/InjectTxs.hs:216-246`), called from `HardFork/Combinator/Mempool.hs:361, 401, 496`.
+
+**Era:** every pair of eras
+
+**Spec says:** nothing.
+
+**Haskell does:** a `GenTx` whose era is not the ledger's is re-serialised with its own era's `toCBOR` and decoded with the ledger era's `fromCBOR`, all bytes consumed. If that succeeds, the transaction is validated as the ledger era's; only if it fails is the answer `ApplyTxErrWrongEra` (`MismatchEraInfo`). A Byron `GenTx` is `[kind, payload]` (`vendor/cardano-ledger/eras/byron/ledger/impl/src/Cardano/Chain/MempoolPayload.hs:71-93`) and a Shelley-based one tag 24, so the two never decode each other. The oracle also shows that a Conway transaction sent under the Dijkstra index (7) decodes: the 4 such rows are accepted, while under the Shelley and Babbage indices they are refused.
+
+**Delta:** vibe has `decode_gentx_in_era`, `encode_gentx_payload` (`ser`) and `rematch_gentx` (`de`; the same era returns the transaction itself). The live `matchTx` (`consensus/hardfork/combinator/mempool.py` `_redecode_in_era`) still raises `NotImplementedError` between two Shelley-based eras; M7.8.9 switches it. Shelley to Babbage (M7.1.15a) and Dijkstra (M7.1.13b) have no registered codec, so a GenTx under their index raises `NotImplementedError` naming the owner, never a verdict.
+
+**Implications:** a verdict once wired: a transaction sent under another era's index is accepted by Haskell when its bytes decode in the ledger's era. Until M7.1.13b registers Dijkstra, vibe cannot decode the Dijkstra-indexed GenTxs Haskell accepts.
+
+**Status:** API ported (m7.1.13a, VNODE-718); wiring held for M7.8.9, eras for M7.1.15a and M7.1.13b (milestones, "Held off", Wave K).
+
+**Discovered during:** M7.1.13a gentx-codecs

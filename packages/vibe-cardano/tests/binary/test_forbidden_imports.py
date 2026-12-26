@@ -37,6 +37,8 @@ from __future__ import annotations
 import ast
 import importlib.metadata
 import json
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -312,3 +314,47 @@ def test_guard_detects_lazy_imports() -> None:
     src = "def f():\n    import cbor2pure\n    from nacl.signing import VerifyKey\n"
     roots = {r for _, r in _imported_roots(ast.parse(src))}
     assert {"cbor2pure", "nacl"} <= roots
+
+
+# The legacy serialization (``serialization.block``, ``serialization.transaction``,
+# ``serialization.legacy_cbor``; M7.1.14 deletes them) may not be reached from the
+# rebuilt codecs listed here, neither by their own imports nor through what those
+# import (m7.1.13a: the GenTx codecs).
+LEGACY_SERIALIZATION = tuple(
+    f"vibe.cardano.serialization.{m}" for m in ("block", "transaction", "legacy_cbor")
+)
+LEGACY_FREE = ("vibe.cardano.serialization.gentx",)
+
+
+def test_rebuilt_codecs_do_not_reach_the_legacy_serialization() -> None:
+    for mod in LEGACY_FREE:
+        path = VC / Path(*mod.split(".")[2:]).with_suffix(".py")
+        tree = ast.parse(path.read_text(), filename=str(path))
+        direct = [
+            (line, name)
+            for line, name in _imported_modules(tree, _package_of(path))
+            if any(name == m or name.startswith(m + ".") for m in LEGACY_SERIALIZATION)
+        ]
+        assert not direct, f"{mod} imports {direct}"
+        code = (
+            f"import sys, {mod}\n"
+            f"print(sorted(m for m in sys.modules if m in {list(LEGACY_SERIALIZATION)!r}))"
+        )
+        out = subprocess.run(
+            [sys.executable, "-W", "ignore", "-c", code],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert out.stdout.strip() == "[]", f"{mod} reaches {out.stdout.strip()}"
+
+
+def test_the_legacy_serialization_guard_sees_a_transitive_import() -> None:
+    code = (
+        "import sys, vibe.cardano.serialization.block\n"
+        f"print(sorted(m for m in sys.modules if m in {list(LEGACY_SERIALIZATION)!r}))"
+    )
+    out = subprocess.run(
+        [sys.executable, "-W", "ignore", "-c", code], capture_output=True, text=True, check=True
+    )
+    assert "vibe.cardano.serialization.block" in out.stdout
