@@ -379,8 +379,8 @@ async def _run_vibe(case: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-CLIENT = _load("client.jsonl") if META.exists() else []
-CLIENT_CASES = bct.client_cases() if META.exists() else []
+CLIENT = _load("client.jsonl")
+CLIENT_CASES = bct.client_cases()
 
 
 @pytest.mark.parametrize(
@@ -486,8 +486,8 @@ def _pt(p: Point | Origin) -> Any:
     return None if isinstance(p, Origin) else [p.slot, p.hash.hex()]
 
 
-GOLDEN = _load("golden.jsonl") if META.exists() else []
-GOLDEN_CASES = bct.golden_cases() if META.exists() else []
+GOLDEN = _load("golden.jsonl")
+GOLDEN_CASES = bct.golden_cases()
 
 
 @pytest.mark.parametrize("v", GOLDEN, ids=[v["case"]["name"] for v in GOLDEN])

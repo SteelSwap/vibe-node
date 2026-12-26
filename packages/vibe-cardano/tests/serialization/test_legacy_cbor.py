@@ -169,8 +169,6 @@ def test_small_inputs_match_main_runtime(row: dict) -> None:
 
 
 def test_vendored_goldens_match_main_runtime() -> None:
-    if not (ROOT / REAL[0]["path"]).exists():
-        pytest.skip("vendor submodules are not checked out")
     mismatches = []
     for row in REAL:
         value = legacy_cbor.loads((ROOT / row["path"]).read_bytes(), raw_tags=row["raw_tags"])

@@ -60,7 +60,10 @@ Recorded from vibe-node's own tree (m7.0.15b)
     repository's own files (the devnet lock's recorded ``m7.0.6`` scripts),
     not Haskell output. It names the commit they were recorded from (40 hex)
     and a ``git_blobs`` map from each file (relative to the record) to its git
-    blob ID, which must equal the committed file's ``git hash-object``.
+    blob ID, which must equal the committed file's ``git hash-object``. The
+    blob check alone is circular (anyone can hash the file beside the
+    record), so the record must also be listed in :data:`VIBE_SOURCE_RECORDS`:
+    a new one is a reviewed change here, as a README-only pin is.
 """
 
 from __future__ import annotations
@@ -77,6 +80,7 @@ from pathlib import Path, PurePosixPath
 __all__ = [
     "INPUTS",
     "README_PINS",
+    "VIBE_SOURCE_RECORDS",
     "RECORDED_ROOTS",
     "Pins",
     "Record",
@@ -160,6 +164,14 @@ README_PINS: Mapping[str, str] = {
 """Image IDs only a build recipe README pins (no ``PINNED_IMAGES`` client), with where.
 
 Adding a README-only pin is a reviewed change here as well as in the README."""
+
+VIBE_SOURCE_RECORDS: Mapping[str, str] = {
+    "tests/conformance/devnet_lock/recorded/meta.json": (
+        "the devnet lock's copies of infra/devnet/lib/host-run.sh and infra/devnet/devnet-run "
+        "at main 7ed5554b (test_devnet_lock.py pins the same blob IDs)"
+    ),
+}
+"""The ``"producer": "vibe-node"`` records the gate accepts, with what they hold (m7.0.15b)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,6 +371,11 @@ def check_record(record: Record, pinned: Pins, repo: Path | None = None) -> list
     ``repo`` is needed only for a ``"producer": "vibe-node"`` record (its blobs).
     """
     if record.data.get("producer") == _VIBE:
+        if record.path not in VIBE_SOURCE_RECORDS:
+            return [
+                "a vibe-node record must be listed in provenance.VIBE_SOURCE_RECORDS "
+                "(its git blobs alone are the files' own hashes)"
+            ]
         if repo is None:
             return ["a vibe-node record is checked against the repository"]
         return _check_vibe_source(record, repo)

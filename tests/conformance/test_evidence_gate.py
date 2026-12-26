@@ -204,6 +204,12 @@ def test_a_vibe_source_record_is_checked_blob_by_blob() -> None:
     assert any("not the recorded blob" in p for p in prov.check_record(tampered, PINS, ROOT))
     no_commit = prov.Record(path, {**record.data, "commit": "7ed5554b"})
     assert any("40-hex commit" in p for p in prov.check_record(no_commit, PINS, ROOT))
+    # The blobs are the files' own hashes, so the record's path must be listed too.
+    elsewhere = prov.Record("tests/conformance/vectors/x/meta.json", dict(record.data))
+    assert any("VIBE_SOURCE_RECORDS" in p for p in prov.check_record(elsewhere, PINS, ROOT))
+    assert set(prov.VIBE_SOURCE_RECORDS) == {
+        p for p, r in RECORDS.items() if r.data.get("producer") == "vibe-node"
+    }
 
 
 def test_transcribed_versions_quote_the_recorded_files() -> None:

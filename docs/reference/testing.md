@@ -190,7 +190,11 @@ checked against that file.
 **vibe-node's own files.** The devnet lock's `recorded/` holds copies of
 vibe-node's scripts, not Haskell output. Its record says
 `"producer": "vibe-node"`, names the commit, and lists each file's git blob ID,
-which must equal the committed file's `git hash-object`.
+which must equal the committed file's `git hash-object`. Those blobs are the
+files' own hashes, so they prove nothing alone: the record must also be
+listed in `provenance.VIBE_SOURCE_RECORDS`, and adding one is a reviewed
+change there (`test_devnet_lock.py` separately pins the blobs main had at the
+recorded commit).
 
 Frozen evidence whose producer is not pinned, or that no record names, is a
 registered divergence (finding EVID-4) owned by the module that froze it, in
@@ -234,11 +238,21 @@ tx-submission outbound and n2n-limits vectors, `test_hfc_forging.py`, the
 reward-info vectors, `test_state_store.py`, `test_n2c_codec_prefix.py`,
 `test_node_configuration.py`, `test_gc_schedule.py`); and replaced the one
 dormant `require_frozen` (`test_local_tx_monitor_server.py`) with a direct
-read. What remains is a live-oracle or platform skip (an image, a preview
-snapshot outside the repository, docker, Linux `/proc`) or a placeholder for
-evidence not captured yet (`test_blockfetch_client_vectors.py`'s devnet
-captures). The gate keeps the module-level part (no `golden`/`conformance`
-module skips at collection); the per-test guards have no automatic check.
+read. Its review removed the guards it had missed in unmarked tests:
+`test_blockfetch_client_vectors.py`'s `... if META.exists() else []`
+parameter lists (an empty list is a silent skip), the vendored-golden and
+committed-config skips of `test_shelley_hfc.py`, `test_hfc_telescope.py`,
+`test_shelley_gov_state_golden.py`, `test_envelope_checks.py` and
+`test_legacy_cbor.py`, and `test_cbor_framing.py`'s `skipif` (its goldens are
+now listed with `iterdir`, so a missing directory fails the collection). What
+remains is a live-oracle or platform skip (an image, a preview snapshot
+outside the repository, docker, Linux `/proc`), a placeholder for evidence
+not captured yet (`test_blockfetch_client_vectors.py`'s devnet captures), and
+`oracle`-marked tests that replay committed data behind an existence
+`skipif` (`test_ledger_db_v2_haskell_traces.py`: the oracle marker exempts
+them from the never-skip rule; held off, milestones S0/S4). The gate keeps
+the module-level part (no `golden`/`conformance` module skips at collection);
+the per-test guards have no automatic check.
 
 **Cost.** On the same machine, `test_evidence_gate.py` (851 tests, most of
 them one per evidence group) takes about 2.4 s of one worker, collection
