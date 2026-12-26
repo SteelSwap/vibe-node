@@ -847,9 +847,9 @@ def test_constitution_with_zero_threshold_and_min_size_two(
     hot_keys: bool, cc_votes: dict[Any, Vote], passes: bool
 ) -> None:
     """``When min size is not 0``, threshold 0: ``... cannot be changed if committee is not
-    active because it doesn't have registered hot credentials`` (RatifySpec.hs:236-255),
-    ``... can be changed when an active committee doesn't vote`` (:256-274), ``... regardless
-    of active committee votes`` (:275-296).
+    active because it doesn't have registered hot credentials`` (RatifySpec.hs:234-252),
+    ``... can be changed when an active committee doesn't vote`` (:253-271), ``... regardless
+    of active committee votes`` (:272-296).
     """
     w = _threshold_zero(initial(pp={"cpp_committee_min_size": 2}, dreps={drep(1): 1_000_000_000}))
     if not hot_keys:
@@ -1218,7 +1218,7 @@ def test_interaction_hard_fork_initiation() -> None:
 
 def test_interaction_zero_thresholds_ratify_automatically() -> None:
     """``A governance action is automatically ratified if threshold is set to 0 for all
-    related governance bodies`` (RatifySpec.hs:1336-1360).
+    related governance bodies`` (RatifySpec.hs:1337-1360).
     """
     over = {
         "cpp_pool_voting_thresholds": dataclasses.replace(
@@ -1301,7 +1301,7 @@ def test_spo_default_votes_after_bootstrap() -> None:
 
 def test_delaying_action_delays_its_child() -> None:
     """``A delaying action delays its child even when both ere proposed and ratified in
-    the same epoch`` (RatifySpec.hs:1610-1639).
+    the same epoch`` (RatifySpec.hs:1610-1636).
     """
     w = initial(dreps={drep(1): 1_000_000})
     v = {"cc": CC, "dreps": [drep(1)]}
@@ -1316,7 +1316,7 @@ def test_delaying_action_delays_its_child() -> None:
 
 def test_delaying_action_delays_all_other_actions() -> None:
     """``A delaying action delays all other actions even when all of them may be ratified
-    in the same epoch`` (RatifySpec.hs:1640-1681).
+    in the same epoch`` (RatifySpec.hs:1637-1681).
     """
     w = initial(dreps={drep(1): 1_000_000})
     v = {"cc": CC, "dreps": [drep(1)]}
@@ -1332,7 +1332,7 @@ def test_delaying_action_delays_all_other_actions() -> None:
 
 def test_action_expires_when_delayed_enough_same_lineage() -> None:
     """``An action expires when delayed enough even after being ratified``, ``Same
-    lineage`` (RatifySpec.hs:1685-1717; disabled in conformance, formal spec issue 923).
+    lineage`` (RatifySpec.hs:1685-1709; disabled in conformance, formal spec issue 923).
     """
     w = initial(pp={"cpp_gov_action_lifetime": EpochInterval(2)}, dreps={drep(1): 1_000_000})
     v = {"cc": CC, "dreps": [drep(1)], "lifetime": 2}
@@ -1349,7 +1349,7 @@ def test_action_expires_when_delayed_enough_same_lineage() -> None:
 
 
 def test_action_expires_when_delayed_enough_other_lineage() -> None:
-    """``Other lineage`` (RatifySpec.hs:1718-1757; disabled in conformance, issue 923)."""
+    """``Other lineage`` (RatifySpec.hs:1712-1757; disabled in conformance, issue 923)."""
     w = initial(pp={"cpp_gov_action_lifetime": EpochInterval(2)}, dreps={drep(1): 1_000_000})
     v = {"cc": CC, "dreps": [drep(1)], "lifetime": 2}
     p0 = prop(1, pc(None, cpp_d_rep_deposit=CompactCoin(1_000_000)), **v)

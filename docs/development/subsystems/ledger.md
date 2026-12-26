@@ -3829,8 +3829,11 @@ PV 11 the vote of the not-yet-elected member fails in GOV with
 `UnelectedCommitteeVoters`, as the case expects. Three mutants are killed: `>=` for
 `>` in the committee expiry test (Ratify.hs:138-165), `<` for `<=` in
 `validCommitteeTerm` (:370-384), and the fresh pulser started at `eNo - 1`. With them,
-the citation audit finds all 46 RatifySpec and all 16 EnactSpec cases cited (eight
-were already transcribed under a bare `:line` reference, now prefixed with the file).
+the citation audit finds all 57 RatifySpec cases of cardano-ledger 8af7a3a9 (the card's
+46 single-line `it` cases, 3 `disableInConformanceIt` and 8 whose name is on the next
+line) and all 16 EnactSpec cases cited (eight were already transcribed under a bare
+`:line` reference, now prefixed with the file; the review corrected eight ranges that
+were a few lines off the vendored file).
 The proposals and votes of `test_ratify_imp_specs.py` are written into the state
 directly; the parts of a case that check GOV itself are GovSpec's (M7.4.12).
 
