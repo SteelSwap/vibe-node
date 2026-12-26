@@ -17,6 +17,16 @@
 # with "Failed" (pytest.fail).
 # A test_id may appear in only one file. See docs/reference/testing.md.
 
+# Local chain-sync (m7.8.14b): the M7 server answers the captured 11.2.4
+# sessions byte for byte, but the node still registers the pre-M7 one.
+
+[[divergence]]
+test_id = "tests/conformance/network/test_local_chain_sync_session_differential.py::test_the_pre_m7_local_chain_sync_roll_forward_is_not_haskells"
+finding = "N2C-13"
+owner_branch = "m7.8.14c-local-chainsync-cutover"
+raises = ["AssertionError"]
+note = "N2C-13 on the live path until m7.8.14c: the pre-M7 local_chainsync.encode_n2c_roll_forward writes the block as a plain byte string, where 11.2.4 writes #6.24 of the stored bytes (SerialiseNodeToClient.hs:351-356, Block.hs:495-499); m7.8.14c deletes the test with the module"
+
 # Raw N2C MsgSubmitTx run (m7.0.10b): a live cardano-node 11.2.4 closed the
 # connection on every 63-byte-signature GenTx and accepted/rejected the
 # controls (tests/conformance/vectors/ledger/n2c_submit.jsonl).

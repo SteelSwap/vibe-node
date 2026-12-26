@@ -23,8 +23,13 @@ Haskell's server would send for it, over:
 The expected answers are the ones ``Impl/Follower.hs`` gives (cited per
 test). The payload of every ``MsgRollForward`` is checked against Haskell's
 goldens: ``SerialisedBlock_*`` and, for real blocks, the N2C ``Block_*``
-encodings, which are ``tag 24`` of the disk ``Block_*`` bytes. The
-message-level session (the generic server and codec of m7.7.7) is m7.8.14b's.
+encodings, which are ``tag 24`` of the disk ``Block_*`` bytes.
+
+The message-level tests (m7.8.14b) run the whole N2C responder,
+:func:`~vibe.cardano.network.node_to_client.local_chain_sync.server.run_local_chain_sync_server`,
+over the same chains and check every frame it writes against bytes written
+with cbor2. The byte differential against the captured 11.2.4 sessions is
+``tests/conformance/network/test_local_chain_sync_session_differential.py``.
 """
 
 from __future__ import annotations
@@ -69,6 +74,7 @@ from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs
 from vibe.cardano.storage.volatile_db.impl import open_db as open_volatile_db
 from vibe.cardano.testing.fakes.fs import SimHasFS
 from vibe.core.protocols.codec import CodecError
+from vibe.core.protocols.limits import DecoderFailure
 
 REPO = Path(__file__).resolve().parents[5]
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures/haskell-db/preview"
@@ -114,6 +120,10 @@ class ChainDb:
     async def new_follower(self, registry: Any, chain_type: ChainType, component: Any) -> Any:
         self.calls.append((registry, chain_type))
         return await new_follower(self.env, self.get_env, registry, chain_type, component)
+
+    def get_current_chain(self) -> AnchoredFragment[Any]:
+        """``getCurrentChain``, which ``getCurrentTip`` reads (API.hs:207-240, :528-531)."""
+        return self.env.chain
 
 
 def _unnest(hdr: CardanoDiskHeader) -> tuple[object, bytes]:
@@ -623,3 +633,190 @@ def test_the_codec_arguments_are_haskells() -> None:
     short = b"\x82\x01\x58\x1f" + bytes(31)
     with pytest.raises(CodecError, match="unexpected size"):
         run_decoder(args.decode_point, short)
+
+
+# ---------------------------------------------------------------------------
+# The whole responder on the wire (m7.8.14b): aChainSyncServer over the follower
+# ---------------------------------------------------------------------------
+
+
+class ScriptChannel:
+    """A channel the test feeds one client message at a time; records every frame sent."""
+
+    def __init__(self) -> None:
+        self.inbox: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self.sent: list[bytes] = []
+
+    async def send(self, data: bytes) -> None:
+        self.sent.append(bytes(data))
+
+    async def recv(self) -> bytes | None:
+        return await self.inbox.get()
+
+
+async def _until(pred: Any) -> None:
+    async with asyncio.timeout(5):
+        while not pred():
+            await asyncio.sleep(0)
+
+
+async def _ask(ch: ScriptChannel, msg: bytes, replies: int = 1) -> list[bytes]:
+    """Send ``msg``; return the next ``replies`` frames the server writes."""
+    n = len(ch.sent) + replies
+    ch.inbox.put_nowait(msg)
+    await _until(lambda: len(ch.sent) >= n)
+    return ch.sent[n - replies : n]
+
+
+def _cbor_pt(pt: Point) -> list[Any]:
+    return [pt.slot, pt.hash]
+
+
+def _cbor_tip(pt: Point, raw: bytes) -> list[Any]:
+    """``encodeTip``'s ``[point, blockNo]`` (Block.hs:302-314), the block number read with cbor2
+    from the header body (``[blockNo, slot, prev, ...]``).
+    """
+    return [_cbor_pt(pt), cbor2.loads(raw)[1][0][0][0]]
+
+
+REQUEST_NEXT = cbor2.dumps([0])
+AWAIT_REPLY = cbor2.dumps([1])
+
+
+def _find_intersect(*pts: Point) -> bytes:
+    return cbor2.dumps([4, [_cbor_pt(p) for p in pts]])
+
+
+async def _stop(task: asyncio.Task[Any]) -> None:
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_the_server_streams_the_stored_bytes_under_tag_24(linear) -> None:
+    """``MsgFindIntersect [p]`` with ``p`` the ImmutableDB's second-last block, then 22
+    ``MsgRequestNext``: ``MsgIntersectFound p tip``, ``MsgRollBackward p tip`` (Follower.hs:495-521),
+    then every block from the ImmutableDB tip on into the in-memory chain as
+    ``[2, #6.24(stored bytes), tip]`` (Server.hs:144-155; ``Serialised``, Block.hs:495-499), and at
+    the head ``MsgAwaitReply`` (Server.hs:134-142). The tip is the fragment's head throughout.
+    """
+    tip = _cbor_tip(*linear.mem_blocks[-1])
+    start = linear.imm_blocks[-2][0]
+    ch = ScriptChannel()
+    task = asyncio.ensure_future(server.run_local_chain_sync_server(linear.db, ch))
+    assert await _ask(ch, _find_intersect(start)) == [cbor2.dumps([5, _cbor_pt(start), tip])]
+    assert await _ask(ch, REQUEST_NEXT) == [cbor2.dumps([3, _cbor_pt(start), tip])]
+    for _pt, raw in linear.imm_blocks[-1:] + linear.mem_blocks:
+        assert await _ask(ch, REQUEST_NEXT) == [cbor2.dumps([2, cbor2.CBORTag(24, raw), tip])]
+    assert await _ask(ch, REQUEST_NEXT) == [AWAIT_REPLY]
+    assert len(ch.sent) == 1 + 22
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert not task.done() and len(ch.sent) == 23
+    await _stop(task)
+    assert linear.env.followers == {}
+
+
+async def test_a_fork_switch_on_the_wire(tmp_path: Path) -> None:
+    """The real fork of ``blocks-6.dat`` through the whole responder. A client at the tip of
+    branch A has had ``MsgAwaitReply``; when the chain switches to branch B (``switchFork``,
+    Follower.hs:540-564), the server sends exactly one ``MsgRollBackward fork_point tip'``
+    (Server.hs:134-142, the blocking answer), then branch B's blocks as stored on each
+    ``MsgRequestNext``, then ``MsgAwaitReply`` at the new head.
+    """
+    blocks = _volatile_file_blocks()
+    anchor_b, prefix, branch_a, branch_b = _fork(blocks)
+
+    def pt(b: Any) -> Point:
+        return Point(slot=b.slot, hash=b.hash)
+
+    imm = _open_immutable(None)
+    vol = open_volatile_db(
+        VolatileDbArgs(check_integrity=bool, codec=CardanoVolatileCodec(), has_fs=SimHasFS())
+    )
+    try:
+        for b in [anchor_b, *prefix, *branch_a, *branch_b]:
+            vol.put_block(decode_cardano_disk_block(b.raw))
+        anchor = anchor_from_block(_header(anchor_b.raw))
+        env: FollowerEnv[Any, Any] = FollowerEnv(
+            imm,
+            vol,
+            _unnest,
+            chain=AnchoredFragment.from_oldest_first(
+                anchor, [_header(b.raw) for b in prefix + branch_a]
+            ),
+        )
+        db = ChainDb(env)
+        tip_a = _cbor_tip(pt(branch_a[-1]), branch_a[-1].raw)
+        tip_b = _cbor_tip(pt(branch_b[-1]), branch_b[-1].raw)
+        ch = ScriptChannel()
+        task = asyncio.ensure_future(server.run_local_chain_sync_server(db, ch))
+        start = pt(prefix[0])
+        assert await _ask(ch, _find_intersect(start)) == [cbor2.dumps([5, _cbor_pt(start), tip_a])]
+        assert await _ask(ch, REQUEST_NEXT) == [cbor2.dumps([3, _cbor_pt(start), tip_a])]
+        for b in prefix[1:] + branch_a:
+            want = cbor2.dumps([2, cbor2.CBORTag(24, b.raw), tip_a])
+            assert await _ask(ch, REQUEST_NEXT) == [want]
+        assert await _ask(ch, REQUEST_NEXT) == [AWAIT_REPLY]
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert ch.sent[-1] == AWAIT_REPLY
+
+        # ``switchTo``: ``fhSwitchFork`` with the old suffix, then the new chain, in one
+        # transaction (ChainSel.hs:946-957).
+        fork_block = prefix[-1]
+        old_suffix = AnchoredFragment.from_oldest_first(
+            anchor_from_block(_header(fork_block.raw)), [_header(b.raw) for b in branch_a]
+        )
+        n = len(ch.sent)
+        with env.lock:
+            for h in list(env.followers.values()):
+                h.switch_fork(old_suffix)
+            env.write_chain(
+                AnchoredFragment.from_oldest_first(
+                    anchor, [_header(b.raw) for b in prefix + branch_b]
+                )
+            )
+        await _until(lambda: len(ch.sent) > n)
+        assert ch.sent[n:] == [cbor2.dumps([3, _cbor_pt(pt(fork_block)), tip_b])]
+        for b in branch_b:
+            want = cbor2.dumps([2, cbor2.CBORTag(24, b.raw), tip_b])
+            assert await _ask(ch, REQUEST_NEXT) == [want]
+        assert await _ask(ch, REQUEST_NEXT) == [AWAIT_REPLY]
+        await _stop(task)
+        assert env.followers == {}
+    finally:
+        vol.close_db()
+        imm.close_db()
+
+
+@pytest.mark.parametrize("end", ["done", "decode-failure", "cancel"])
+async def test_the_entry_point_names_the_thread_and_closes_the_follower(linear, end: str) -> None:
+    """``aChainSyncServer``: ``labelThisThread "LocalChainSyncServer"`` and
+    ``bracketWithPrivateRegistry (chainSyncBlockServerFollower ...) followerClose``
+    (NodeToClient.hs:442-453). However the connection ends, ``MsgDone`` (the server returns,
+    Server.hs:114), a message that does not decode (``runPeer`` throws ``DecoderFailure``,
+    Driver/Simple.hs:92-101) or cancellation, the follower it opened is closed.
+    """
+    ch = ScriptChannel()
+    task = asyncio.ensure_future(server.run_local_chain_sync_server(linear.db, ch))
+    assert await _ask(ch, REQUEST_NEXT) == [
+        cbor2.dumps([3, [], _cbor_tip(*linear.mem_blocks[-1])])
+    ]
+    assert task.get_name() == server.THREAD_LABEL == "LocalChainSyncServer"
+    assert len(linear.env.followers) == 1
+    ((registry, chain_type),) = linear.db.calls
+    assert chain_type is ChainType.SelectedChain
+    assert hasattr(registry, "close_registry")
+    if end == "done":
+        ch.inbox.put_nowait(cbor2.dumps([7]))
+        assert await asyncio.wait_for(task, 5) is None
+    elif end == "decode-failure":
+        # ``MsgAwaitReply`` in ``StIdle``: ``unexpected key (1, 1)`` (ChainSync/Codec.hs:196-201).
+        ch.inbox.put_nowait(AWAIT_REPLY)
+        with pytest.raises(DecoderFailure):
+            await asyncio.wait_for(task, 5)
+    else:
+        await _stop(task)
+    assert len(ch.sent) == 1
+    assert linear.env.followers == {}

@@ -665,20 +665,23 @@ field, tag 4, and port 65537 → 1. Still deferred to the devnet: a live 11.2.4 
 (`infra/ledger-oracle/scripts/n2c_session_capture.py`), the only check of real genesis delegates and domain or SRV
 relays.
 
-## Local chain-sync server (m7.8.14a)
+## Local chain-sync server (m7.8.14a, m7.8.14b)
 
 N2C chain-sync is the node-to-node protocol with whole blocks instead of headers. Haskell has one chain-sync
 server, `chainSyncServerForFollower`, over a ChainDB follower; the N2C side only chooses the follower, the codec
 arguments and the per-connection bracket. Part a ports that N2C side as a library in
-`packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_chain_sync/server.py`. It is not wired into the
-N2C mux yet. The generic server, `chainSyncServerPeer` and the state-directed `codecChainSync` belong to m7.7.7, and
-this module does not copy them. Part b (m7.8.14b) builds `chainSyncBlocksServer` from them, registers it as
-mini-protocol 5 in place of the pre-M7 `network/local_chainsync.py` and `local_chainsync_protocol.py`, and deletes those.
+`packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_chain_sync/server.py`. The generic server,
+`chainSyncServerPeer` and the state-directed `codecChainSync` belong to m7.7.7, and this module does not copy them.
+Part b (m7.8.14b) composes them into the whole responder, `run_local_chain_sync_server`, which is Haskell's
+`aChainSyncServer`: `chainSyncBlocksServer` over the follower, run by `runPeer` with `cChainSyncCodec`. `runPeer`
+has **no byte limit and no time limit**, unlike the node-to-node `runPeerWithLimits` (`NodeToNode.hs:858-883`). It
+is not wired into the N2C mux yet. Part c (m7.8.14c, at the ChainDB cutover) registers it as mini-protocol 5 in
+place of the pre-M7 `network/local_chainsync.py` and `local_chainsync_protocol.py`, and deletes those.
 
 ```mermaid
 sequenceDiagram
   participant C as N2C client
-  participant S as chain-sync server (m7.7.7)
+  participant S as chain-sync server (m7.7.7, composed by m7.8.14b)
   participant F as follower (m7.6.5)
   participant DB as ImmutableDB / VolatileDB
   Note over S,F: aChainSyncServer: private registry,<br/>SelectedChain follower of getSerialisedBlockWithPoint
@@ -705,6 +708,11 @@ sequenceDiagram
 | `encode_serialised_block`, `decode_serialised_block` | `encodeNodeToClient`/`decodeNodeToClient` at `Serialised (HardForkBlock xs)` = `Serialise.encode`/`decode` (`SerialiseNodeToClient.hs:351-356`; `Ouroboros/Network/Block.hs:495-504`) |
 | `N2C_CHAIN_SYNC_CODEC_ARGS` (`ChainSyncCodecArgs`, in `codecChainSync`'s argument order) | `cChainSyncCodec` of `defaultCodecs` (`Network/NodeToClient.hs:199-208`): the block, then `encodePoint`/`decodePoint` and `encodeTip`/`decodeTip` over the raw hash |
 | `a_chain_sync_server(chain_db, run_peer)` | `aChainSyncServer` (`Network/NodeToClient.hs:438-453`): `bracketWithPrivateRegistry` around the follower, `followerClose` on every exit |
+| `c_chain_sync_codec(role)` (m7.8.14b) | `cChainSyncCodec` (`Network/NodeToClient.hs:199-208`): m7.7.7's `codec_chain_sync` given `N2C_CHAIN_SYNC_CODEC_ARGS`, no new codec class |
+| `chain_sync_blocks_server(runner, chain_db, flr, tracer)` (m7.8.14b) | `chainSyncBlocksServer` (`MiniProtocol/ChainSync/Server.hs:77-89`): `chainSyncServerForFollower tracer (getCurrentTip chainDB) flr` |
+| `local_chain_sync_runner(channel)` (m7.8.14b) | `runPeer tracer cChainSyncCodec channel` (`Network/NodeToClient.hs:448-453`; `Driver/Simple.hs:209-228`): a responder `ProtocolRunner` with `size_limits=None`, `time_limits=None` |
+| `run_local_chain_sync_server(chain_db, channel, tracer=...)` (m7.8.14b) | all of `aChainSyncServer them channel` (`Network/NodeToClient.hs:442-453`): `labelThisThread "LocalChainSyncServer"`, the bracket, `runPeer ... chainSyncServerPeer (hChainSyncServer flr)` |
+| `LOCAL_CHAIN_SYNC_ID = 5` (m7.8.14b) | `localChainSyncMiniProtocolNum` (`cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:123-124`); registered by m7.8.14c |
 | `storage/chain_db/api.py` `get_serialised_block_with_point` (stub filled here) | `getSerialisedBlockWithPoint = WithPoint <$> (Serialised <$> GetRawBlock) <*> getPoint` (`ChainDB/API.hs:765-771`) |
 
 The block is never decoded: the payload is `tag 24` of the bytes the ChainDB holds, Byron blocks included (the note at
@@ -731,8 +739,41 @@ the `local-chain-sync` and `local-chain-sync-await` sessions (mini-protocol 5).
 `tests/conformance/test_n2c_session_vectors.py` replays them. It checks that every reply decodes with the N2C
 codec arguments and re-encodes exactly, that Haskell answers as above, and that the capture plan's bytes are what
 a Haskell client writes. The sessions were captured on the devnet on 2026-12-25 (11.2.4, `NodeToClientV_23`, tip
-slot 1326, block 70) and all nine tests pass on them. m7.8.14b adds the byte differential of
-vibe's server against the same chain. See the [gap entry](../../specs/gaps/miniprotocols_n2c.md).
+slot 1326, block 70) and all nine tests pass on them.
+
+**The byte differential (m7.8.14b).** `tests/conformance/network/test_local_chain_sync_session_differential.py`
+feeds the captured client bytes, one message at a time, to `run_local_chain_sync_server` over a ChainDB rebuilt from
+the capture alone. Every block a session streamed goes, as the node sent it inside `tag 24`, into a real M7
+VolatileDB; every other block of the 71 is a `HeaderFields` stand-in in the in-memory fragment that no store holds,
+so a server that tried to send one would fail the test. Results:
+
+- `local-chain-sync`: **17 of 17 replies byte-identical** to the 11.2.4 node's; `MsgDone` gets no reply, the server
+  returns, and its follower is closed. Every reply's tip is `getCurrentTip`.
+- `local-chain-sync-await`: **3 of 3** (`IntersectFound`, `RollBackward`, `MsgAwaitReply`). The server then waits in
+  `followerInstructionBlocking`; cancelled there it closes the follower, and a new block on the chain is sent as
+  `MsgRollForward #6.24(bytes) tip'`.
+- **Malformed client messages:** the five failing chain-sync scripts of the Haskell `immdb-server` capture (a server
+  key or unknown key in `StIdle`, a wrong list length, an indefinite outer list, a 31-byte hash). vibe sends nothing,
+  raises `DecoderFailure`, closes the follower, and the codec fails at cborg's byte offset with cborg's message. The
+  N2N capture is evidence for N2C because the client's `StIdle` messages carry no header, so both instantiations
+  decode them with the same `decodePoint (decodeRawHash p)`.
+- **No limits:** a 3000-point `MsgFindIntersect` (over N2N's 65535-byte `smallByteLimit`) is answered; the N2N runner
+  fails the same bytes with `ExceededSizeLimit`.
+- The 17 frames are valid against `chain-sync.cddl` (`tests/conformance/cddl/test_encode_network.py`).
+
+The message-level tests in `test_local_chain_sync_server.py` run the whole responder over the Haskell-written preview
+chain (the ImmutableDB-to-memory crossing, ending in `MsgAwaitReply`) and the `blocks-6.dat` fork (one
+`MsgRollBackward fork_point tip'`, then the other branch), and check the task name and the follower closing on
+`MsgDone`, a decode failure and cancellation.
+
+**Caveat: in-memory only.** At capture time the 11.2.4 node very likely held most of the 71 blocks in its
+ImmutableDB, so its follower answered the deep points from `FollowerInImmutableDB`. The differential's fixture keeps
+the whole chain in the in-memory fragment. `Follower.hs` answers both the same, and the follower-level preview tests
+cover the ImmutableDB path, but this differential does not. A re-capture that records every block's bytes lets
+m7.8.14c split the chain at the devnet's `k` and run the same session over both paths, and then over the running
+node's socket. Until m7.8.14c the live node still serves the pre-M7 module, whose `MsgRollForward` has no `tag 24`
+(N2C-13); a strict xfail in `tests/conformance/divergences/n2c.toml` records it. See the
+[gap entry](../../specs/gaps/miniprotocols_n2c.md).
 
 ## LocalStateQuery server (m7.8.12b)
 
