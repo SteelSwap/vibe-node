@@ -38,7 +38,7 @@ from vibe.cardano.network.block import HeaderFields, Point
 
 from .config import NodeConfig
 
-__all__ = ["current_chain", "forge_loop", "get_block_context"]
+__all__ = ["current_chain", "forge_era", "forge_loop", "get_block_context"]
 
 logger = logging.getLogger(__name__)
 
@@ -186,6 +186,64 @@ def _trace_no_block_context(event: TraceSlotIsImmutable | TraceBlockFromFuture) 
             event.current_slot,
             extra={"event": "forge.block_from_future", "slot": event.current_slot},
         )
+
+
+#: The eras in ``CardanoEras`` order whose trigger fields ``CardanoHardForkTriggers`` has.
+_TRIGGER_ERAS = (
+    ("shelley", CardanoEra.SHELLEY),
+    ("allegra", CardanoEra.ALLEGRA),
+    ("mary", CardanoEra.MARY),
+    ("alonzo", CardanoEra.ALONZO),
+    ("babbage", CardanoEra.BABBAGE),
+    ("conway", CardanoEra.CONWAY),
+)
+
+
+def forge_era(chain_db: Any, params: Any, slot: int, epoch_length: int) -> CardanoEra | None:
+    """The era of the block forged in ``slot``: interim, NOT Haskell's shape.
+
+    Haskell forges in the era of the ledger state at ``bcPrevPoint`` ticked to
+    the slot (``hardForkForgeBlock`` reads it from the ``TickedHardForkLedgerState``,
+    HardFork/Combinator/Forging.hs:313-326); m7.8.15's forge port does exactly
+    that. This loop holds no ticked ledger state, so it reads:
+
+    * the era tag of the newest fragment entry (``header_cbor = [era, tag24]``):
+      eras change only at epoch boundaries and the loop forges only in its
+      tip's epoch (the FORGE-6 epoch gates), so the tip's era is the slot's;
+    * with no tagged entry (an empty chain), the era at genesis: every era
+      whose ``CardanoHardForkTriggers`` entry is ``AtEpoch 0`` is entered at
+      the start (``TestXHardForkAtEpoch 0``, the devnet configuration). The
+      result is that era if the walk reached Conway or the slot is in epoch 0
+      of a Shelley-based era; otherwise ``None`` (the era needs the hard fork
+      history, m7.8.15) and the caller forges nothing.
+
+    A Byron era is ``None`` too: Byron forging is DEFER-LOW (the Cardano
+    forging has no Byron record, ``OptSkip``).
+    """
+    from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
+        CardanoTriggerHardForkAtEpoch,
+    )
+
+    era: CardanoEra | None = None
+    if chain_db is not None:
+        entries, _index = chain_db.fragment_tvar.value
+        for entry in reversed(entries):
+            hdr = entry.header_cbor
+            if isinstance(hdr, list) and hdr:
+                era = CardanoEra(int(hdr[0]))
+                break
+    if era is None:
+        triggers = params.cardano_hard_fork_triggers
+        era = CardanoEra.BYRON
+        for name, nxt in _TRIGGER_ERAS:
+            if getattr(triggers, name) != CardanoTriggerHardForkAtEpoch(0):
+                break
+            era = nxt
+        if era is not CardanoEra.CONWAY and not (
+            era is not CardanoEra.BYRON and slot < epoch_length
+        ):
+            return None
+    return None if era is CardanoEra.BYRON else era
 
 
 def forge_loop(
@@ -528,6 +586,22 @@ def forge_loop(
         # --- Forge block (pure computation, no shared state) ---
         t_forge_start = time.monotonic()
         try:
+            # forgeShelleyBlock's inputs (m7.8.8a): the header's protocol
+            # version is the block config's shelleyProtocolVersion, the node's
+            # cardanoProtocolVersion (Cardano/Node.hs:627-641); the era is the
+            # ledger's (interim: forge_era). No CardanoProtocolParams (a config
+            # built by hand) raises here, logged below: nothing is forged.
+            params = config.cardano_protocol_params
+            if params is None:
+                raise ValueError("no CardanoProtocolParams: the forge has no block config")
+            era = forge_era(chain_db, params, slot, config.epoch_length)
+            if era is None:
+                logger.warning(
+                    "Forge.Loop.NoForgeEra: slot=%d: the era at the slot is not known "
+                    "without the hard fork history (m7.8.15), or is Byron",
+                    slot,
+                )
+                continue
             forged = forge_block(
                 slot=slot,
                 is_leader=is_leader,
@@ -537,7 +611,10 @@ def forge_loop(
                 kes_period=_current_kes_period,
                 ocert=ocert,
                 pool_vk=pool_keys.cold_vk,
-                vrf_vk=pool_keys.vrf_vk,
+                vrf_sk=pool_keys.vrf_sk,
+                protocol_version=params.cardano_protocol_version,
+                era=era,
+                shelley_genesis=params.cardano_ledger_transition_config.shelley_genesis,
             )
 
             t_forge_done = time.monotonic()
@@ -556,7 +633,7 @@ def forge_loop(
                     block_number=forged.block.block_number,
                     cbor_bytes=forged.cbor,
                     header_cbor=[
-                        int(CardanoEra.CONWAY),
+                        int(forged.era),
                         legacy_cbor.CBORTag(24, forged.block.header_cbor),
                     ],
                     vrf_output=rho.output,
