@@ -526,6 +526,17 @@ def run_example(
         heap = iface.heap.value
         return all(p in heap for c in candidates for p in chain_points(c))
 
+    initial_heap = iface.heap.value
+
+    def trace_caught_up() -> bool:
+        # ``addNewFetchRequest`` commits the request, then traces ``AddedFetchRequest``
+        # (ClientState.hs:484-538). With real threads the client can fetch a whole one-request
+        # fork in that gap, and killing the logic then would lose the trace event; IOSim has
+        # no such gap. So the run counts as finished once every fetched block was also
+        # traced as requested: the logic's pending trace call, not a weaker check.
+        requested = {p for pts in requested_points(trace.client_events()).values() for p in pts}
+        return all(p in requested for p in iface.heap.value - initial_heap)
+
     def all_idle() -> bool:
         def stm(tx: Transaction) -> bool:
             for v in read_fetch_clients_state_vars(tx, fetch_registry).values():
@@ -544,6 +555,7 @@ def run_example(
                     all_fetched()
                     and all_idle()
                     and len(read_registry(fetch_registry)) == len(candidates)
+                    and trace_caught_up()
                 ):
                     finished = True
                     break
