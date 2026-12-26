@@ -1210,6 +1210,24 @@ flowchart LR
   that differ are strict xfails in
   `tests/conformance/divergences/conformance.toml`, owned by the m7.6.9
   cutover.
+* **After the cutover.** A second sink, `ChainSelLibrarySink`
+  (`vibe.tools.conformance.chainsel_library`, a test adapter), drives module
+  6.6a's ChainSel port (`chain_sel.py`, what m7.6.9 wires in) over vibe's
+  real ImmutableDB and VolatileDB on disk, a V2 LedgerDB on the Cardano
+  `ExtLedgerState` from `protocolInfoCardano`'s genesis, and the Cardano
+  Praos chain order (`selectView` of the Conway header, `RestrictedVRFTiebreaker 5`).
+  Behind the forker run the real HFC tick and `applyHelper`, so headers get
+  the envelope and Praos KES, opcert and VRF checks; the Conway era ledger
+  (m7.4.25, with BBODY from m7.4.22) is not on this base, so the era ledger
+  is the test placeholder `ReapplyOnlyEraLedger` with `blockMatchesHeader`
+  (m7.3.8c, BBODY's body-hash check) in front of it.
+  `test_vibe_chainsel_library_sink[kind]` passes for every kind and scenario:
+  the same tip as Haskell after every block and the same invalid set (hashes
+  and error constructors). The control `..._needs_its_validators` shows the
+  invalid kinds differ once every block is accepted, so the cutover closes
+  CDB-08 by itself, and CDB-01 once the real Conway ledger replaces the
+  placeholder. Restarts are not compared: nothing copies blocks to the
+  ImmutableDB without the 6.7 background thread.
 
 `test_chainsel_oracle_live.py` (marker `oracle`) replays every scenario on
 the local image and skips without one that has the ChainDB session ops.

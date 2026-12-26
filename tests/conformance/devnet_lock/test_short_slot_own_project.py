@@ -510,11 +510,7 @@ def scenario_docker_calls(argv: list[str], project: str) -> list[list[str]]:
             dry_run=True,
             say=said.append,
         )
-    return [
-        shlex.split(line[2:])[1:]
-        for line in said
-        if line.startswith("+ docker ")
-    ]
+    return [shlex.split(line[2:])[1:] for line in said if line.startswith("+ docker ")]
 
 
 SHORT_COMMANDS = doc_short_commands()

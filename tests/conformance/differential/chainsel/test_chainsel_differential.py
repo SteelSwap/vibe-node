@@ -23,7 +23,10 @@ run offline:
   signature is ``InvalidKesSignatureOCERT``-class and the genuine block wins);
 * vibe's chain sink (today's ChainDB) is compared tip by tip, kind by kind;
   the kinds where it disagrees are registered divergences
-  (tests/conformance/divergences/conformance.toml).
+  (tests/conformance/divergences/conformance.toml);
+* module 6.6a's ChainSel library (``ChainSelLibrarySink``, what the m7.6.9
+  cutover wires in) is compared the same way and on the final invalid set,
+  with a control that its invalid kinds need the validators behind the forker.
 """
 
 from __future__ import annotations
@@ -49,6 +52,7 @@ from vibe.tools.conformance.chainsel_diff import (
     run_vibe,
     steps_sha256,
 )
+from vibe.tools.conformance.chainsel_library import ChainSelLibrarySink
 from vibe.tools.oracle.ledger import is_pinned
 
 pytestmark = pytest.mark.conformance
@@ -373,3 +377,60 @@ def test_vibe_chain_sink(
         finally:
             sink.close()
         assert diff is None, diff
+
+
+# ---------------------------------------------------------------------------
+# vibe: module 6.6a's ChainSel library (what the C2 cutover, m7.6.9, wires in)
+# ---------------------------------------------------------------------------
+
+CONFIG = FORKS / "env/configuration.yaml"
+
+
+@pytest.mark.parametrize("group", GROUPS)
+def test_vibe_chainsel_library_sink(
+    outcomes: list[ScenarioOutcome], fixture: tuple[dict[str, ForkBlock], dict], group: str
+) -> None:
+    """Module 6.6a's ChainSel port selects Haskell's tip after every block and ends with
+    Haskell's invalid set (hashes and the error's first three constructors).
+
+    The validation behind the forker is the real HFC ``ExtLedgerState`` tick and
+    ``applyHelper`` (Praos header checks included) with the Conway era ledger
+    stood in for (``ChainSelLibrarySink``'s docstring). Stops at the first
+    scenario that differs.
+    """
+    blocks, _ = fixture
+    kind, _, first = group.partition("/")
+    scenarios = [
+        o for o in _kind(outcomes, kind) if o.scenario.sid.startswith(f"{group}/") or not first
+    ]
+    assert scenarios, group
+    for o in scenarios:
+        sink = ChainSelLibrarySink(CONFIG)
+        try:
+            diff = run_vibe(sink, o, blocks)
+            invalid = sink.invalid_paths()
+        finally:
+            sink.close()
+        assert diff is None, diff
+        want = dict(o.final.invalid)
+        assert invalid == want, f"{o.scenario.sid}: vibe invalid {invalid}, Haskell {want}"
+
+
+@pytest.mark.parametrize("kind", ["invalid_body", "invalid_kes", "invalid_first"])
+def test_vibe_chainsel_library_sink_needs_its_validators(
+    outcomes: list[ScenarioOutcome], fixture: tuple[dict[str, ForkBlock], dict], kind: str
+) -> None:
+    """Control: with every block accepted (no header or body check behind the
+    forker) the library adopts the mutated block somewhere in each invalid kind,
+    so its agreement there is the validators', not chain selection's alone.
+    """
+    blocks, _ = fixture
+    for o in _kind(outcomes, kind):
+        sink = ChainSelLibrarySink(CONFIG, validate=False)
+        try:
+            diff = run_vibe(sink, o, blocks)
+        finally:
+            sink.close()
+        if diff is not None:
+            return
+    pytest.fail(f"every {kind} scenario agrees without validation")
