@@ -153,11 +153,16 @@ byte for byte at PV 9-11, and their JSON matches Haskell's golden text exactly.
 
 Against the card (VNODE-453), all from Haskell
 (`packages/vibe-cardano/tests/ledger/eras/test_conway_pparams.py`): the Conway JSON goldens
-`pparams.json` and `pparams-update.json` decode and re-encode to the same JSON value
-(Haskell's own golden test, `goldenJsonPParamsSpec`, only decodes them, and the files
-are not in `eraPParams` order, the update one is alphabetical); the key order of vibe's
-encoding is checked against the JSON Haskell writes, the `queryCurrentPParams` and
-`queryFuturePParams` goldens, text for text; their CBOR round-trips byte for byte; the
+`pparams.json` and `pparams-update.json` decode and re-encode to the same JSON value.
+Haskell's `GoldenSpec` only decodes `pparams.json` (`goldenJsonPParamsSpec`,
+Core/JSON.hs:70-76; the file is not in `eraPParams` order), but `pparams-update.json` is
+Haskell's own output, compared text for text (`goldenJsonPParamsUpdateSpec`, :78-87:
+`encodePretty` of a generated update, keys sorted). vibe's update, keys sorted, is that
+text but for one number: aeson-pretty prints the coin 10124690807669371467, above
+`maxBound :: Int64`, as `1.0124690807669371467e19`, vibe in digits as aeson's `encode`
+does (same value; the wave V review's `test_pparams_update_json_golden_is_haskells_text`).
+The key order of vibe's encoding is also checked against the JSON Haskell writes, the
+`queryCurrentPParams` and `queryFuturePParams` goldens, text for text; their CBOR round-trips byte for byte; the
 version gates of `ppuWellFormed` (PParams.hs:950-954) and the ten `testMalformedProposal`
 cases plus "PPU cannot be empty" of the Conway Imp GovSpec (GovSpec.hs:182-236) are
 transcribed. That makes the module verified.
