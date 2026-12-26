@@ -42,7 +42,6 @@ from vibe.cardano.ledger.eras.conway.rules import utxos as conway
 from vibe.cardano.ledger.eras.conway.rules.utxo import (
     UTXO,
     UtxosFailure,
-    babbage_utxo_validation,
     update_treasury_donation,
 )
 from vibe.cardano.ledger.small_steps import (
@@ -234,11 +233,6 @@ def test_utxo_embeds_utxos() -> None:
     assert conway.embed_utxos_event(ev) == UtxosEvent(ev)
     with pytest.raises(TypeError, match="no Embed"):
         UTXO.wrap_failed(STS, f)
-
-
-def test_babbage_utxo_validation_is_module_4_6s() -> None:
-    with pytest.raises(NotImplementedError, match="m7.4.6"):
-        babbage_utxo_validation(None)
 
 
 def test_treasury_donation_counts_only_for_a_valid_tx() -> None:

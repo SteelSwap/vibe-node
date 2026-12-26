@@ -35,6 +35,38 @@ Your node runs the transaction through the full [ledger rules](ledger.md) gauntl
 
 If any check fails, the transaction is rejected and your wallet gets an error. Nothing was spent.
 
+#### The rules a transaction goes through
+
+The checks are the Haskell ledger's transition rules, nested inside each other. vibe-node ports them one to one from cardano-ledger (at the cardano-node 11.2.4 pins), so it rejects the same transactions, for the same reasons, and reports the same error bytes.
+
+```mermaid
+flowchart TD
+    M["MEMPOOL<br/>duplicate check; before protocol version 11, votes by unelected committee members"]
+    L["LEDGER<br/>treasury value, reference-script size, withdrawals delegated, accounts and amounts"]
+    C["CERTS<br/>each certificate: DELEG, POOL, GOVCERT"]
+    G["GOV<br/>proposals and votes"]
+    W["UTXOW<br/>witnesses, scripts needed, metadata, integrity hash"]
+    U["UTXO<br/>inputs, fee, value, sizes, network, collateral"]
+    S["UTXOS<br/>Plutus scripts, then the UTxO update"]
+    M --> L
+    L --> C
+    L --> G
+    L --> W
+    W --> U
+    U --> S
+```
+
+- **MEMPOOL** runs only for a transaction entering the mempool. If none of its inputs is still unspent, it fails with "All inputs are spent. Transaction has probably already been included", and no other rule runs. Before protocol version 11 it also refuses votes by committee members who were not elected. A block can still carry such a vote; from version 11 GOV refuses it everywhere.
+- **LEDGER** checks the `currentTreasuryValue` the transaction states and the total size of the reference scripts it uses (at most 200 KiB; a script used twice counts twice). From protocol version 10 it checks that every key-hash withdrawal account has a DRep delegation, and every withdrawal must empty a registered account. Then it runs CERTS, GOV and UTXOW in that order. UTXOW sees the certificate state from before the certificates, because it computes the deposits and refunds from it.
+- A transaction marked phase-2 invalid (`is_valid = false`) skips CERTS and GOV and only loses its collateral.
+- Failures accumulate. The error your wallet gets is the list of every failure, each wrapped in the rule it came from. The node-to-client protocol wraps that list in the era tag of its hard-fork envelope.
+
+The rules are in `vibe.cardano.ledger.eras.conway.rules` (`mempool.py`, `ledger.py`, `certs.py`, `gov.py`, `utxow.py`, `utxo.py`, `utxos.py`). The ledger API (`apply_tx`, `reapply_tx`) is in `vibe.cardano.ledger.api.mempool`. Against the 500 transactions the Haskell 11.2.4 node judged on our devnet, vibe gives the same verdict for all 493 transactions that decode, and the same rejection bytes for all 275 rejections.
+
+A larger corpus of 11,105 transactions tries every field of a transaction: inputs, outputs, fees, validity intervals, certificates, withdrawals, votes and proposals, the treasury, reference inputs, collateral, metadata, witnesses, and signatures and hashes of the wrong length. Haskell 11.2.4 judged each one at protocol version 10 and at version 11. vibe reaches the same verdict, with the same error bytes, on all 7,796 transactions per version that reach the ledger. For three accepted transactions of every kind, the ledger state vibe ends with is byte-identical to Haskell's. The 2,759 that Haskell cannot decode, vibe cannot decode either. The 430 transactions that spend a Plutus script wait for the Plutus evaluator (module m7.4.9b).
+
+The node's live mempool switches to these rules at checkpoint C2.
+
 ### 4. Enter the Mempool
 
 Validation passes. The transaction enters the [mempool](mempool.md) — the node's local holding area for valid-but-unconfirmed transactions. Your wallet can now show the transaction as "pending."

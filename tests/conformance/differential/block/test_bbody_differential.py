@@ -12,8 +12,9 @@ Where BBODY alone decides a case, vibe's Conway BBODY
   ``WrongBlockBodySizeBBODY``; compared as Haskell's ``Show`` text.
 * ``foreign_body`` (12 cases): another chain's body (real transactions). Haskell: the
   LEDGERS failures, then BBODY's hash and size failures. BBODY's own two are compared
-  as text with LEDGERS stubbed out (LEDGER is m7.4.21's); the default LEDGERS seam
-  raises ``NotImplementedError("m7.4.21 …")`` once BBODY's prelude has run.
+  as text with LEDGERS stubbed out; the default LEDGERS seam raises
+  ``NotImplementedError("m7.4.25 …")`` once BBODY's prelude has run (Conway's LEDGER is
+  M7.4.21's ``conway_ledgers()``; m7.4.25 injects it).
 * the ``valid`` cases (and the chain's own blocks): BBODY accepts, and the
   ``BlocksMade`` it accumulates over an epoch equals the ``nesBprev`` Haskell stored
   in the next ledger snapshot (``incrBlocks`` of every block, keyed by the issuer's
@@ -250,7 +251,7 @@ def test_foreign_body_bbody_failures_match_haskell(
         assert "LedgersFailure" in head and "BBODY" not in head.replace("LedgersFailure", ""), (
             c.case_id
         )
-        with pytest.raises(NotImplementedError, match=r"^m7\.4\.21"):
+        with pytest.raises(NotImplementedError, match=r"^m7\.4\.25"):
             v.apply_block_either(_DISCARD, VALIDATE_ALL, globals_, nes, blk)
         n += 1
     assert n == 12

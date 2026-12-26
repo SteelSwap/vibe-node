@@ -439,7 +439,9 @@ def _dumps(obj: Any) -> bytes:
 # Plutus Data is such a chain: PlutusCore.Data.encodeData (Data.hs:149) writes a
 # constructor as a tag around its field list, which is indefinite when non-empty
 # (test/CBOR/DataStability.hs), four bytes per constructor, so a transaction can
-# hold about 4,000 nested constructors, beyond what 8 MB encodes.
+# hold about 4,000 nested constructors, beyond what 8 MB encodes (the legacy
+# compute_script_integrity_hash re-encoded decoded redeemers and datums through dumps;
+# it went with ledger/alonzo_types.py in m7.4.21).
 #
 # What still needs the deep stacks (m7.1.14a): the re-encodes of decoded peer and
 # disk data left on live paths, chiefly serialization/transaction.py's _tx_hash
@@ -451,10 +453,8 @@ def _dumps(obj: Any) -> bytes:
 # containers reaches dumps before any decoder could refuse it, where Haskell's
 # decoder (decodeDiskHfcBlock, the era's DecCBOR) rejects it and keeps the original
 # bytes for every hash (MemoBytes originalBytes). No live path re-encodes Plutus
-# Data through dumps any more: compute_script_integrity_hash (ledger/alonzo_types.py)
-# has no importer, and ledger/alonzo.py's _validate_metadata_hash is reached only
-# from the legacy validators, which no node path imports. The stacks go with this
-# module (M7.1.14, after M7.6.9 and M7.7.12 move those paths onto original bytes).
+# Data through dumps any more. The stacks go with this module (M7.1.14, after
+# M7.6.9 and M7.7.12 move those paths onto original bytes).
 #
 # NODE_THREAD_STACK_SIZE is the stack the node gives its threads
 # (configure_thread_stack_size, called by node/run.py before any thread starts):

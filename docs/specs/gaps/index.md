@@ -32,7 +32,7 @@
 
 | Subsystem | Critical Gaps | File |
 |-----------|-------------|------|
-| [Ledger](ledger.md) | 110 | `gaps/ledger.md` |
+| [Ledger](ledger.md) | 113 | `gaps/ledger.md` |
 | [Consensus](consensus.md) | 73 | `gaps/consensus.md` |
 | [Networking](networking.md) | 67 | `gaps/networking.md` |
 | [Plutus](plutus.md) | 39 | `gaps/plutus.md` |
@@ -42,7 +42,7 @@
 | [Mempool](mempool.md) | 11 | `gaps/mempool.md` |
 | [Miniprotocols N2N](miniprotocols_n2n.md) | 4 | `gaps/miniprotocols_n2n.md` |
 | [Miniprotocols N2C](miniprotocols_n2c.md) | 2 | `gaps/miniprotocols_n2c.md` |
-| **Total** | **388** | |
+| **Total** | **391** | |
 
 ## Our Status (from M6.10 audit)
 

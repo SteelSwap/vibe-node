@@ -14,7 +14,18 @@ from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.state.stake_pool import BlsKey, BlsKeyState
 from vibe.cardano.ledger.eras.shelley.rules.pool_reap import RetiredPools
 
-from ._boundary import account, base_nes, boundary, cred, kh, params, pool_state, vrf, with_ledger
+from ._boundary import (
+    account,
+    base_nes,
+    boundary,
+    cred,
+    kh,
+    params,
+    pool_reap,
+    pool_state,
+    vrf,
+    with_ledger,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -196,7 +207,8 @@ def test_the_deposit_pot_drops_by_the_word64_sum_of_unclaimed_and_refunded() -> 
     """``utxosDeposited <-> fromCompact (unclaimed <> refunded)`` (PoolReap.hs:219): the
     two pot shares add as ``CompactForm Coin``, whose ``<>`` is ``Sum Word64``
     (cardano-ledger-core Coin.hs:148-151), so a sum of 2^64 wraps to 0 before the
-    subtraction. Only the treasury and the account see the shares.
+    subtraction. Only the treasury and the account see the shares. EPOCH then sets the
+    pot to the total obligation (Conway Epoch.hs:357), so POOLREAP's own output is read.
     """
     half = 2**63
     p = {i: params(kh(i), vrf(i), cred(50 if i != 2 else 51)) for i in (1, 2)}
@@ -208,9 +220,10 @@ def test_the_deposit_pot_drops_by_the_word64_sum_of_unclaimed_and_refunded() -> 
         retiring={kh(1): 1, kh(2): 1},
         deposited=1234,
     )
+    assert pool_reap(nes, 1).pr_utxo_st.utxos_deposited == Coin(1234)
     n1, _ = boundary(nes, 1)
     ls = _ls(n1)
-    assert ls.ls_utxo_state.utxos_deposited == Coin(1234)
+    assert ls.ls_utxo_state.utxos_deposited == Coin(5 * 2)  # the account deposits
     assert n1.nes_es.es_chain_account_state.cas_treasury == Coin(1000 + half)
     assert ls.ls_cert_state.dstate.ds_accounts.accounts_map[cred(50)].balance == CompactCoin(
         9 + half

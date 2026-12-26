@@ -20,8 +20,11 @@ Evidence:
   transcribed from the Imp ``UtxowSpec`` of the Shelley, Alonzo, Babbage and Conway
   testlibs.
 
-The UTXO sub-rule (m7.4.9a) is not on this branch: a stub that returns the state stands
-in for it, so the comparison leaves out the frozen ``UtxoFailure`` items.
+The UTXO sub-rule is a stand-in that returns the state, so the comparison leaves out the
+frozen ``UtxoFailure`` items. The real UTXO composes since m7.4.21, but these tests build
+their own ``Env`` and ``StAnnTx`` without ``Globals``; UTXOW through the real UTXO is
+checked end to end against Haskell by m7.4.21's gate corpus. Held off (M7.4.21, VNODE-515):
+move to the real ``UtxoEnv`` and ``AlonzoStAnnTx`` when m7.4.9b reworks ``StAnnTx``.
 """
 
 from __future__ import annotations

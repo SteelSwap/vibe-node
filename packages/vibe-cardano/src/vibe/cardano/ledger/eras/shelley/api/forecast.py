@@ -16,7 +16,7 @@ Haskell: Cardano.Ledger.Shelley.API.Forecast
 
 ``mk_forecast``, ``current_forecast`` and ``forecast_chain_checks`` are filled
 in by plan module 3.11a (the ledger view at the ledger tip); ``future_forecast``
-(TICKF) stays m7.4.24's.
+(TICKF) by m7.4.24.
 
 Forward references (not on ``main`` yet; named in annotations only, never imported):
 ``ProtVer``, ``Globals`` (m7.4.0a ``ledger.core.base_types``); ``ChainChecksPParams``
@@ -38,8 +38,6 @@ if TYPE_CHECKING:
     from vibe.cardano.ledger.eras.shelley.ledger_state import NewEpochState
 
 __haskell_api__ = "Cardano.Ledger.Shelley.API.Forecast"
-
-_OWNER = "m7.4.24-tick-tickf-forecast"
 
 
 class Timeline(enum.Enum):
@@ -105,12 +103,25 @@ def current_forecast(nes: NewEpochState) -> Forecast:
 def future_forecast(globals_: Globals, slot: int, nes: NewEpochState) -> Forecast:
     """TICKF ``nes`` to ``slot``, then read the forecast. TICKF cannot fail.
 
+    ``either (absurd . NE.head) (mkForecast @era @Future) $ runReader globals $
+    applySTS @(EraRule "TICKF" era) (TRC ((), nes, slot))``: ``applySTS`` validates
+    everything and discards the events; TICKF's ``PredicateFailure`` is ``Void``, so a
+    failure is impossible (an ``AssertionError`` here). The rule is Conway's
+    (``eras.conway.rules.tickf``); its boundary branch needs the typed
+    ``ConwayGovState``.
+
     Haskell: Cardano.Ledger.Shelley.API.Forecast.futureForecast
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/API/Forecast.hs:84-95);
     TICKF: Cardano.Ledger.Conway.Rules.Tickf
-    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Tickf.hs).
+    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Tickf.hs:20-66).
     """
-    raise NotImplementedError(_OWNER)
+    from vibe.cardano.ledger.eras.conway.rules.tickf import TICKF
+    from vibe.cardano.ledger.small_steps import TRC, STSFailures, apply_sts
+
+    out = apply_sts(TICKF, TRC((), nes, slot), globals_)
+    if isinstance(out, STSFailures):  # PredicateFailure TICKF is Void
+        raise AssertionError(f"TICKF failed: {out.failures!r}")
+    return mk_forecast(out)
 
 
 def forecast_chain_checks(forecast: Forecast) -> ChainChecksPParams:

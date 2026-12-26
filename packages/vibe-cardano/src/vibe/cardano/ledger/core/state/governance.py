@@ -47,18 +47,87 @@ class DefinitePParamsUpdate:
     pparams: PParams
 
 
-@dataclass(frozen=True, slots=True)
+class _Lazy:
+    """A memoised thunk: ``force()`` runs ``thunk`` once and keeps its result.
+
+    A thunk that raises is not replaced, so every ``force()`` raises again.
+    """
+
+    __slots__ = ("thunk", "value")
+
+    def __init__(self, value: Any, thunk: Callable[[], Any] | None) -> None:
+        self.value = value
+        self.thunk = thunk
+
+    def force(self) -> Any:
+        thunk = self.thunk
+        if thunk is not None:
+            self.value = thunk()
+            self.thunk = None
+        return self.value
+
+
+@dataclass(frozen=True, slots=True, init=False, eq=False, repr=False)
 class PotentialPParamsUpdate:
     """A prediction that may still change until it is solidified (CBOR ``[2, [] / [pp]]``).
 
-    Haskell keeps this field lazy (a thunk forced two stability windows before the epoch
-    end by ``solidifyNextEpochPParams``); the port computes it when it is solidified.
+    Haskell keeps this one field lazy on purpose (Governance.hs:96-101): Conway's
+    ``predictFuturePParams`` stores a thunk over the DRep pulser's ratify result
+    (Conway/Governance.hs:303-327), and nothing forces it before
+    ``solidifyFuturePParams`` (:135-140) two stability windows before the epoch end, or
+    the encoder (:150-155). Forcing it earlier would run ``finishDRepPulser`` (the DRep
+    distribution over every account, then RATIFY) on every tick.
+
+    The port is a memoised thunk (the one positional field ``_cell``).
+    ``PotentialPParamsUpdate(pp)`` is an evaluated value; :meth:`lazy` wraps a
+    zero-argument callable that :attr:`pparams` calls once, on first read, and caches.
+    A thunk that raises is not cached, so every read raises again, as a Haskell thunk
+    that errors does. ``==`` forces both sides (``deriving Eq``, :142); the value is
+    unhashable, since hashing would force it. Pickling and ``copy`` force it too (the
+    thunk is not data). The value cannot be reassigned: ``pparams`` has no setter.
 
     Haskell: Cardano.Ledger.State.Governance.PotentialPParamsUpdate
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/Governance.hs:90-102).
     """
 
-    pparams: PParams | None
+    _cell: _Lazy
+
+    __match_args__ = ("pparams",)
+
+    def __init__(self, pparams: PParams | None) -> None:
+        object.__setattr__(self, "_cell", _Lazy(pparams, None))
+
+    @classmethod
+    def lazy(cls, thunk: Callable[[], PParams | None]) -> PotentialPParamsUpdate:
+        """A prediction whose parameters ``thunk()`` computes when first read."""
+        self = cls.__new__(cls)
+        object.__setattr__(self, "_cell", _Lazy(None, thunk))
+        return self
+
+    @property
+    def pparams(self) -> PParams | None:
+        """The predicted parameters (``None``: no change); forces the thunk once."""
+        return self._cell.force()
+
+    @property
+    def is_evaluated(self) -> bool:
+        """Whether :attr:`pparams` is known without running a thunk (a test/debug aid)."""
+        return self._cell.thunk is None
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, PotentialPParamsUpdate):
+            return NotImplemented
+        return self.pparams == other.pparams
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __reduce__(self) -> tuple[type[PotentialPParamsUpdate], tuple[PParams | None]]:
+        return (PotentialPParamsUpdate, (self.pparams,))
+
+    def __repr__(self) -> str:
+        if not self.is_evaluated:
+            return "PotentialPParamsUpdate(<thunk>)"
+        return f"PotentialPParamsUpdate({self._cell.value!r})"
 
 
 type FuturePParams = NoPParamsUpdate | DefinitePParamsUpdate | PotentialPParamsUpdate
@@ -127,6 +196,9 @@ def next_epoch_updated_pparams(gov_state: GovState) -> PParams | None:
 
 def solidify_future_pparams(future: FuturePParams) -> FuturePParams:
     """Turn a potential update into a definite one (or into no update).
+
+    This is where a lazy :class:`PotentialPParamsUpdate` is forced (TICK runs it two
+    stability windows before the epoch end, Shelley/Rules/Tick.hs:149-156).
 
     Haskell: Cardano.Ledger.State.Governance.solidifyFuturePParams
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/Governance.hs:135-140).

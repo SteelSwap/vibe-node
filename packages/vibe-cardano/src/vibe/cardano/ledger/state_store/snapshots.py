@@ -114,6 +114,7 @@ from vibe.cardano.binary.decoder import (
     decode_rec_d,
     decode_set_into,
     decode_strict_maybe,
+    decode_vmap,
     decode_vmap_into,
     match_size,
 )
@@ -179,8 +180,10 @@ __all__ = [
     "StoredPulserGovState",
     "active_stake_split_at",
     "dec_gov_state_into_store",
+    "dec_pulser_into_store",
     "dec_snap_shot_into_store",
     "drep_pulser_page",
+    "freeze_account_keys",
     "freeze_drep_pulser_inputs",
     "ledger_state_groups",
     "rotate_snapshots",
@@ -379,6 +382,10 @@ PULSER_DDL = {
     "drep_delegators": _SET_DDL,
 }
 PULSING_SNAPSHOT_DDL = {"dreps": P_DREPS.ddl(), "drep_delegators": _SET_DDL}
+RUPD_DDL = {"active": ACTIVE.ddl(), "addrs": _SET_DDL}
+"""A reward pulser's own tables (M7.4.15b): a decoded ``RSLP``'s balance (``active``, the
+go snapshot's columns) and ``fvAddrsRew`` (``addrs``, one owner, :data:`_ADDRS_OWNER`)."""
+_ADDRS_OWNER = b""
 
 
 # -- read-only views -------------------------------------------------------------------
@@ -555,6 +562,10 @@ class FrozenSet[A](StateSet[A]):
         self._suffix = suffix
         self._owner = owner
         self._n: int | None = None
+
+    @property
+    def group(self) -> FrozenGroup:
+        return self._group
 
     @property
     def key_order(self) -> Callable[[A], Any]:
@@ -1567,6 +1578,107 @@ def enc_stored_gov_state(e: Enc, gs: StoredPulserGovState) -> None:
     e.raw(gs.tail)
 
 
+# -- the reward pulser (M7.4.15b) ------------------------------------------------------
+
+
+def freeze_account_keys(accounts: Any) -> FrozenSet[Credential] | None:
+    """``Map.keysSet (accounts ^. accountsMapL)`` of a store-backed accounts map, frozen.
+
+    ``startStep``'s ``fvAddrsRew`` (PulsingReward.hs:201): the registered credentials at
+    the start of the reward calculation, which the pulser carries (and its encoding
+    writes) all epoch while the accounts move on. A ``rupd`` group's ``addrs`` table gets
+    the anchor's keys by one ``INSERT ... SELECT`` and the version's diff from memory, as
+    the DRep pulser's copies (``_copy_map``). ``None`` for an in-memory map (the caller
+    keeps a ``frozenset``).
+    """
+    if not isinstance(accounts, SqliteStateMap) or accounts.table is not ACCOUNTS:
+        return None
+    store: StateStore = accounts.node.lineage.store
+
+    def fill(g: FrozenGroup) -> FrozenSet[Credential]:
+        name = g.tables["addrs"]
+        db = store._db
+        lin = accounts.node.lineage
+        cum = lin.cumulative(accounts.node)
+        if not lin.fresh:
+            excl = f" WHERE t.key NOT IN (SELECT key FROM {_dirty_table(db, cum)})" if cum else ""
+            db.execute(
+                f"INSERT INTO {name} SELECT ?, t.key FROM {ACCOUNTS.name} t{excl}", (_ADDRS_OWNER,)
+            )
+        over = [(_ADDRS_OWNER, kb) for kb, v in sorted(cum.items()) if v is not DELETED]
+        if over:
+            db.executemany(f"INSERT OR IGNORE INTO {name} VALUES (?, ?)", over)
+        return FrozenSet(g, "addrs", _ADDRS_OWNER)
+
+    return _mapped_reads(store, lambda: store.building("rupd", {"addrs": _SET_DDL}, fill))
+
+
+def dec_pulser_into_store(d: VersionedDecoder, ix: Interns) -> Any:
+    """``DecCBOR Pulser`` (RewardUpdate.hs:336-338) with the large parts in a ``rupd`` group.
+
+    ``RecD RSLP``: the pulse size (``decodeInt``), ``FreeVars`` (RewardUpdate.hs:238-245)
+    whose ``fvAddrsRew`` set streams into ``addrs``, the balance (``decodeVMap``) streamed
+    into ``active``, then the answer in memory. The bytes accepted and rejected are
+    ``reward_update.dec_pulser``'s.
+    """
+    from vibe.cardano.ledger.core.base_types import ProtVer
+    from vibe.cardano.ledger.core.state_codec import dec_coin, dec_key_hash
+    from vibe.cardano.ledger.eras.shelley.reward_update import (
+        FreeVars,
+        RewardPulser,
+        dec_reward_ans,
+    )
+    from vibe.cardano.ledger.eras.shelley.rewards import dec_pool_reward_info
+
+    store: StateStore = ix.store
+
+    def fill(g: FrozenGroup) -> Any:
+        addrs, active = g.tables["addrs"], g.tables["active"]
+        set_sql = f"INSERT OR IGNORE INTO {addrs} VALUES (?, ?)"
+        active_sql = ACTIVE.insert_sql(active, "INSERT OR REPLACE")
+
+        def addrs_sink(it: Iterator[bytes]) -> int:
+            _insert(store, set_sql, ((_ADDRS_OWNER, kb) for kb in it))
+            return int(store._db.execute(f"SELECT count(*) FROM {addrs}").fetchone()[0])
+
+        def active_sink(it: Iterator[tuple[bytes, StakeWithDelegation]]) -> int:
+            _insert_pooled(store, ACTIVE, active_sql, ((kb, *_swd_row(s)) for kb, s in it))
+            return int(store._db.execute(f"SELECT count(*) FROM {active}").fetchone()[0])
+
+        def free_body(d: VersionedDecoder) -> Any:
+            decode_set_into(d, dec_credential_key, addrs_sink)
+            total = dec_coin(d)
+            pv = ProtVer.decode(d)
+            info = decode_vmap(d, lambda d: dec_key_hash(d, ix), dec_pool_reward_info)
+            return FreeVars(FrozenSet(g, "addrs", _ADDRS_OWNER), total, pv, info)
+
+        def body(d: VersionedDecoder) -> Any:
+            n = d.decode_int()
+            free = decode_rec_d(d, 4, free_body)
+            size = decode_vmap_into(
+                d, dec_credential_key, lambda d, _k: dec_stake_with_delegation(d, ix), active_sink
+            )
+            return RewardPulser(n, free, FrozenMap(g, ACTIVE, size), dec_reward_ans(d, ix))
+
+        return decode_rec_d(d, 4, body)
+
+    return _joined(store, d, lambda: store.building("rupd", RUPD_DDL, fill))
+
+
+def _pulser_groups(ru: Any) -> list[int]:
+    """The frozen groups a ``Pulsing`` reward update reads: its balance (the go snapshot's
+    group, or its own ``rupd`` group) and its frozen ``fvAddrsRew``.
+    """
+    pulser = getattr(ru, "pulser", None)
+    if pulser is None:
+        return []
+    out: list[int] = []
+    for m in (pulser.balance, pulser.free_vars.fv_addrs_rew):
+        if isinstance(m, (FrozenMap, FrozenSet)):
+            out.append(m.group.gid)
+    return out
+
+
 # -- the groups a ledger state refers to -----------------------------------------------
 
 
@@ -1601,4 +1713,8 @@ def ledger_state_groups(nes: Any) -> list[int]:
     ):
         if isinstance(m, FrozenMap) and m.group.gid not in gids:
             gids.append(m.group.gid)
+    # a pulsing reward update (M7.4.15b) reads its balance and its frozen fvAddrsRew
+    for gid in _pulser_groups(getattr(nes, "nes_ru", None)):
+        if gid not in gids:
+            gids.append(gid)
     return gids

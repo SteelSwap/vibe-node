@@ -34,12 +34,10 @@ stops near 990 levels on any stack).
 
 from __future__ import annotations
 
-import hashlib
 import subprocess
 import sys
 import threading
 from collections.abc import Callable
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -108,16 +106,6 @@ def test_preview_depth_encodes_on_an_8mb_stack() -> None:
 def test_preview_depth_encodes_on_the_calling_thread() -> None:
     value, want = _nested_metadata(PREVIEW_DEPTH)
     assert legacy_cbor.dumps(value) == want
-
-
-@NO_RETRY
-def test_metadata_hash_check_on_an_8mb_stack() -> None:
-    from vibe.cardano.ledger.alonzo import _validate_metadata_hash
-
-    value, want = _nested_metadata(PREVIEW_DEPTH)
-    body = SimpleNamespace(auxiliary_data_hash=hashlib.blake2b(want, digest_size=32).digest())
-    witnesses = SimpleNamespace(auxiliary_data=value)
-    assert _on_thread(lambda: _validate_metadata_hash(body, witnesses)) == []
 
 
 @NO_RETRY
