@@ -13,7 +13,9 @@ Haskell source by ``packages/vibe-cardano/tests/plutus/test_contracts.py``.
 Filled by module 5.8 (``m7.5.8-language-costmodels``): script hashing
 (``hashPlutusScript``), ``toMajorProtocolVersion``, ``decodePlutusRunnable``
 and ``isValidPlutus`` (through the uplc fork's ``deserialiseScript``, reached
-via :mod:`vibe.cardano.core_types`). ``legacyPlutusArgsToData`` is 5.10's.
+via :mod:`vibe.cardano.core_types`). Filled by module 5.10
+(``m7.5.10-ledger-evaluate``): ``legacyPlutusArgsToData`` and the ``EncCBOR``/``DecCBOR``
+instances of ``PlutusArgs`` that the ``PlutusWithContext`` debug blob uses.
 
 Haskell indexes ``Plutus``, ``PlutusRunnable`` and ``PlutusArgs`` by the
 language at the type level. Python carries the language as a value instead.
@@ -44,7 +46,9 @@ __all__ = [
     "PlutusV2Args",
     "PlutusV3Args",
     "PlutusV4Args",
+    "dec_plutus_args",
     "decode_plutus_runnable",
+    "enc_plutus_args",
     "guard_plutus",
     "hash_plutus_script",
     "is_valid_plutus",
@@ -54,6 +58,7 @@ __all__ = [
     "legacy_plutus_args_to_data",
     "mk_language_enum",
     "non_native_languages",
+    "plutus_args_language",
     "plutus_language_tag",
     "to_major_protocol_version",
 ]
@@ -324,11 +329,116 @@ class PlutusV4Args:
 PlutusArgs = PlutusV1Args | PlutusV2Args | PlutusV3Args | PlutusV4Args
 
 
+def _context_to_data(ctx: object) -> PlutusData:
+    """``PV3.toData`` of a typed ``ScriptContext`` (the uplc fork's ledger-API value).
+
+    A context already held as its ``Data`` image is returned as it is.
+    """
+    to_data = getattr(ctx, "to_data", None)
+    return to_data() if to_data is not None else ctx  # type: ignore[return-value]
+
+
 def legacy_plutus_args_to_data(args: PlutusArgs) -> tuple[PlutusData, ...]:
     """The script's argument list, in application order.
 
-    Haskell: ``legacyPlutusArgsToData`` (Language.hs:449-452) for V1/V2 and
-    ``(:[]) . toData`` for V3/V4 (the ``evaluatePlutusRunnable`` instances).
-    Implemented by m7.5.10-ledger-evaluate.
+    Haskell: ``legacyPlutusArgsToData`` (Language.hs:449-452) for V1/V2:
+    ``[redeemer, toData ctx]`` or ``[datum, redeemer, toData ctx]``; and, for V3/V4,
+    the ``PV3.toData . unPlutusV3Args`` the ``evaluatePlutusRunnable`` instances apply
+    (Language.hs:568-571, :589-592): the single ``ScriptContext``.
     """
-    raise NotImplementedError("m7.5.10-ledger-evaluate implements legacy_plutus_args_to_data")
+    if isinstance(args, (PlutusV1Args, PlutusV2Args)):
+        a = args.args
+        if isinstance(a, LegacyPlutusArgs2):
+            return (a.redeemer, _context_to_data(a.script_context))
+        return (a.datum, a.redeemer, _context_to_data(a.script_context))
+    if isinstance(args, (PlutusV3Args, PlutusV4Args)):
+        return (_context_to_data(args.script_context),)
+    raise TypeError(f"not a PlutusArgs value: {type(args).__name__}")
+
+
+def plutus_args_language(args: PlutusArgs) -> Language:
+    """The type-level language of a ``PlutusArgs l``, as a value."""
+    for cls, lang in _ARGS_LANGUAGE.items():
+        if isinstance(args, cls):
+            return lang
+    raise TypeError(f"not a PlutusArgs value: {type(args).__name__}")
+
+
+_ARGS_LANGUAGE: dict[type, Language] = {
+    PlutusV1Args: Language.PlutusV1,
+    PlutusV2Args: Language.PlutusV2,
+    PlutusV3Args: Language.PlutusV3,
+    PlutusV4Args: Language.PlutusV4,
+}
+
+
+def enc_plutus_args(e: object, args: PlutusArgs) -> None:
+    """``EncCBOR (PlutusArgs l)``.
+
+    V1/V2: ``encCBOR . legacyPlutusArgsToData`` (Language.hs:408-409), the ledger's
+    ``encodeList`` of ``Data`` (cardano-ledger-binary Encoder.hs:499-508: definite up
+    to 23 elements from version 2); V3/V4: ``encCBOR . PV3.toData`` of the context
+    (``EncCBOR PV3.ScriptContext``, cardano-ledger-binary Encoding/EncCBOR.hs:468-472).
+    ``Data`` is plutus-core's ``encodeData`` (``EncCBOR PV1.Data``, :457-460).
+    """
+    from vibe.cardano.binary.encoder import encode_list
+    from vibe.cardano.core_types import encode_data
+
+    def enc_data(e: object, d: PlutusData) -> None:
+        e.encode_pre_encoded(encode_data(d))  # type: ignore[attr-defined]
+
+    items = legacy_plutus_args_to_data(args)
+    if isinstance(args, (PlutusV1Args, PlutusV2Args)):
+        encode_list(e, enc_data, list(items))  # type: ignore[arg-type]
+    else:
+        enc_data(e, items[0])
+
+
+def _context_from_data(lang: Language, d: PlutusData) -> object:
+    """``decodeScriptContextFromData`` (cardano-ledger-binary Decoding/DecCBOR.hs:701-705)."""
+    from vibe.cardano.core_types import ledger_api_v1, ledger_api_v2, ledger_api_v3
+
+    api = {
+        Language.PlutusV1: ledger_api_v1,
+        Language.PlutusV2: ledger_api_v2,
+        Language.PlutusV3: ledger_api_v3,
+    }[Language(lang)]
+    ctx = api.ScriptContext.from_data(d)
+    if ctx is None:
+        raise ValueError("ScriptContext cannot be decoded from Data")
+    return ctx
+
+
+def dec_plutus_args(d: object, lang: Language) -> PlutusArgs:
+    """``DecCBOR (PlutusArgs l)`` for the language ``lang``.
+
+    V1/V2: a list of 2 or 3 ``Data`` (Language.hs:411-421), the last parsed with
+    ``fromData`` as the language's ``ScriptContext``; V3: one ``Data``, the
+    ``ScriptContext`` (``DecCBOR PV3.ScriptContext``, Decoding/DecCBOR.hs:695-696).
+    PlutusV4 (upgrade track) is refused, as the V4 context type is not ported.
+
+    Raises:
+        ValueError: on a wrong argument count or a context ``fromData`` rejects
+            (Haskell's ``fail``).
+    """
+    from vibe.cardano.binary.decoder import decode_list
+    from vibe.cardano.core_types import decode_data_at
+
+    def dec_data(d: object) -> PlutusData:
+        return d.from_plain_decoder(decode_data_at)  # type: ignore[attr-defined]
+
+    lang = Language(lang)
+    if lang in (Language.PlutusV1, Language.PlutusV2):
+        items = decode_list(d, dec_data)  # type: ignore[arg-type]
+        if len(items) == 2:
+            legacy: LegacyPlutusArgs = LegacyPlutusArgs2(
+                items[0], _context_from_data(lang, items[1])
+            )
+        elif len(items) == 3:
+            legacy = LegacyPlutusArgs3(items[0], items[1], _context_from_data(lang, items[2]))
+        else:
+            raise ValueError(f"Invalid number of aruments {len(items)} is encoded for {lang.name}")
+        return PlutusV1Args(legacy) if lang == Language.PlutusV1 else PlutusV2Args(legacy)
+    if lang == Language.PlutusV3:
+        return PlutusV3Args(_context_from_data(lang, dec_data(d)))
+    raise ValueError("PlutusV4 arguments: Dijkstra, upgrade track (VNODE-598)")
