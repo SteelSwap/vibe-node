@@ -372,6 +372,14 @@ configures the Byron codec; it changes only the slot derived for an EBB.
 Not built yet: a decode kind for node-to-client state-query messages
 (VNODE-661, lane S0a, low priority).
 
+Not built yet: `block_txids`, every transaction of a disk-encoded block as the
+node holds it (`decodeDisk` of `CardanoBlock`, then per transaction `txIdTx`,
+`sizeTxF` and the output count), so Haskell's TxId for each of the preview
+history's transactions takes one request per block (VNODE-534, M7.1.12's C2
+gate, lane S0a with M7.1.12; M7.1.15 reuses it). Until it is built, the gate
+compares a stratified sample through the `tx` decode kind
+(`tests/conformance/vectors/serialization/preview-history/oracle_sample.jsonl`).
+
 All decoders are full decoders: trailing bytes are an error, exactly as in
 `decodeFullDecoder` (`Decoding.hs:109-127`). A Haskell exception during a
 decode becomes `ok: false` with the exception text.

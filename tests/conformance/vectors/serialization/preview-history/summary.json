@@ -1,0 +1,180 @@
+{
+ "chunks": {
+  "count": 20781,
+  "first": 0,
+  "last": 20780
+ },
+ "era_change_chunks": [
+  60,
+  12920
+ ],
+ "generator": "python -m vibe.tools.oracle.preview_history",
+ "haskell": {
+  "analyses": [
+   "--show-slot-block-no",
+   "--count-tx-outputs",
+   "--show-block-header-size",
+   "--show-block-txs-size"
+  ],
+  "eras": {
+   "Alonzo": {
+    "blocks": 13012,
+    "first_block_no": 0,
+    "first_slot": 0,
+    "last_block_no": 13011,
+    "last_hash": "0ad91d3bbe350b1cfa05b13dba5263c47c5eca4f97b3a3105eba96416785a487",
+    "last_slot": 259180,
+    "listing_sha256": "f058c956c319029984737f460e538d6008423c1810d5b779f169e848dc67354d",
+    "outputs": 7,
+    "tuples_sha256": "d067e5cfdb94fee06148c2c08a371dcb9a42b587d2974af6baa39960b75f7379",
+    "tx_bytes": 4420,
+    "txs": 4
+   },
+   "Babbage": {
+    "blocks": 2330997,
+    "first_block_no": 13012,
+    "first_slot": 259215,
+    "last_block_no": 2344008,
+    "last_hash": "bdd4baa2c81d0500a695f836332193ea06c2ce364e585057142220fc0782144c",
+    "last_slot": 55814394,
+    "listing_sha256": "94fd00474ad3cec2ef042a75472d127e03ad538f8841bf369f708d13340549b7",
+    "outputs": 18559703,
+    "tuples_sha256": "46fdd6d328b316d91aaeac545a8237fe75eaa584170c008fc8525afcdab4184e",
+    "tx_bytes": 6842195057,
+    "txs": 4820144
+   },
+   "Conway": {
+    "blocks": 1214954,
+    "first_block_no": 2344009,
+    "first_slot": 55814440,
+    "last_block_no": 3558962,
+    "last_hash": "4ac8bf7229b0c3db8080d645b05fa65cc5ea61fc6566eaf6550e04bfec2ae487",
+    "last_slot": 89771093,
+    "listing_sha256": "f80bab999bde0a366129768ccb3edf10a73cadc6558e2f84edf1b3d0e18dddad",
+    "outputs": 4103660,
+    "tuples_sha256": "799aa0c2e36d8b8efd28d7289a207ba20624b928694fd9574fb5488e6b42848f",
+    "tx_bytes": 1561789487,
+    "txs": 1069626
+   }
+  },
+  "image": "vibe-devnet-init:11.2.4",
+  "image_id": "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1",
+  "tip": {
+   "block_no": 3558962,
+   "hash": "4ac8bf7229b0c3db8080d645b05fa65cc5ea61fc6566eaf6550e04bfec2ae487",
+   "slot": 89771093
+  },
+  "tool": "db-analyser (cardano-node 11.2.4, ouroboros-consensus 88ae3dbc)",
+  "total": {
+   "blocks": 3558963,
+   "first_block_no": 0,
+   "first_slot": 0,
+   "last_block_no": 3558962,
+   "last_hash": "4ac8bf7229b0c3db8080d645b05fa65cc5ea61fc6566eaf6550e04bfec2ae487",
+   "last_slot": 89771093,
+   "listing_sha256": "a8ff9b64ab3d4c3824f5ea9d605da028092849e2ea0e2c8707ad853537aab5ba",
+   "outputs": 22663370,
+   "tuples_sha256": "19917483329c55cc364567658aaaece6dee6bd55bc752a19534a42330629d007",
+   "tx_bytes": 8403988964,
+   "txs": 5889774
+  }
+ },
+ "oracle_sample": {
+  "image": "vibe-node/ledger-oracle:11.2.4-e4",
+  "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+  "refused": 0,
+  "rows": 7434,
+  "sha256": "566a684082a9f948633cfabf9b35f946ef8b2fb48aa922b9942544a479d2379f"
+ },
+ "protocol_magic_id": 2,
+ "provenance": "a preview ImmutableDB written by a 10.x Haskell node, chunks 00000-20780",
+ "tip": {
+  "block_no": 3558962,
+  "hash": "4ac8bf7229b0c3db8080d645b05fa65cc5ea61fc6566eaf6550e04bfec2ae487",
+  "slot": 89771093
+ },
+ "vibe": {
+  "checks": {
+   "crc": 3558963,
+   "decode": 3558963,
+   "header-hash": 3558963,
+   "header-slice": 3558963,
+   "integrity": 3558963,
+   "link": 3558963,
+   "primary-index": 20781,
+   "reencode": 3558963,
+   "slot": 3558963,
+   "tx": 5889774
+  },
+  "eras": {
+   "Alonzo": {
+    "blocks": 13012,
+    "decode_failures": 0,
+    "failures": [],
+    "first_block_no": 0,
+    "first_slot": 0,
+    "last_block_no": 13011,
+    "last_hash": "0ad91d3bbe350b1cfa05b13dba5263c47c5eca4f97b3a3105eba96416785a487",
+    "last_slot": 259180,
+    "listing_sha256": "f058c956c319029984737f460e538d6008423c1810d5b779f169e848dc67354d",
+    "outputs": 7,
+    "tuples_sha256": "d067e5cfdb94fee06148c2c08a371dcb9a42b587d2974af6baa39960b75f7379",
+    "tx_bytes": 4420,
+    "txids_sha256": "bce289cae05bc82c56e209cd3c765d54c9da0a8d8dce3b108c21857fe4e60a71",
+    "txs": 4
+   },
+   "Babbage": {
+    "blocks": 2330997,
+    "decode_failures": 0,
+    "failures": [],
+    "first_block_no": 13012,
+    "first_slot": 259215,
+    "last_block_no": 2344008,
+    "last_hash": "bdd4baa2c81d0500a695f836332193ea06c2ce364e585057142220fc0782144c",
+    "last_slot": 55814394,
+    "listing_sha256": "94fd00474ad3cec2ef042a75472d127e03ad538f8841bf369f708d13340549b7",
+    "outputs": 18559703,
+    "tuples_sha256": "46fdd6d328b316d91aaeac545a8237fe75eaa584170c008fc8525afcdab4184e",
+    "tx_bytes": 6842195057,
+    "txids_sha256": "e3fff9b67a17095570dc01f24ad347e914f2c450088935e1bbf1dd4cfeeac963",
+    "txs": 4820144
+   },
+   "Conway": {
+    "blocks": 1214954,
+    "decode_failures": 0,
+    "failures": [],
+    "first_block_no": 2344009,
+    "first_slot": 55814440,
+    "last_block_no": 3558962,
+    "last_hash": "4ac8bf7229b0c3db8080d645b05fa65cc5ea61fc6566eaf6550e04bfec2ae487",
+    "last_slot": 89771093,
+    "listing_sha256": "f80bab999bde0a366129768ccb3edf10a73cadc6558e2f84edf1b3d0e18dddad",
+    "outputs": 4103660,
+    "tuples_sha256": "799aa0c2e36d8b8efd28d7289a207ba20624b928694fd9574fb5488e6b42848f",
+    "tx_bytes": 1561789487,
+    "txids_sha256": "e89f9f71294c56dd9b007f013921332a1f861d5c95920f4f8984452cf726ae1c",
+    "txs": 1069626
+   }
+  },
+  "link_breaks": [],
+  "total": {
+   "blocks": 3558963,
+   "decode_failures": 0,
+   "first_block_no": 0,
+   "first_slot": 0,
+   "last_block_no": 3558962,
+   "last_hash": "4ac8bf7229b0c3db8080d645b05fa65cc5ea61fc6566eaf6550e04bfec2ae487",
+   "last_slot": 89771093,
+   "listing_sha256": "a8ff9b64ab3d4c3824f5ea9d605da028092849e2ea0e2c8707ad853537aab5ba",
+   "outputs": 22663370,
+   "tuples_sha256": "19917483329c55cc364567658aaaece6dee6bd55bc752a19534a42330629d007",
+   "tx_bytes": 8403988964,
+   "txids_sha256": "ed9ae6a99e6eaa9dd41edbea3a0672477fa148d1f399dffe4a5bc6572db533dd",
+   "txs": 5889774
+  }
+ },
+ "vibe_sample": {
+  "rows": 7434,
+  "sha256": "566a684082a9f948633cfabf9b35f946ef8b2fb48aa922b9942544a479d2379f"
+ }
+}
