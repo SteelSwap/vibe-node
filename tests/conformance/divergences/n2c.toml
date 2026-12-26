@@ -29,14 +29,8 @@ note = "N2C-13 on the live path until m7.8.14c: the pre-M7 local_chainsync.encod
 
 # Raw N2C MsgSubmitTx run (m7.0.10b): a live cardano-node 11.2.4 closed the
 # connection on every 63-byte-signature GenTx and accepted/rejected the
-# controls (tests/conformance/vectors/ledger/n2c_submit.jsonl).
-
-[[divergence]]
-test_id = "tests/conformance/test_ledger_n2c_submit_vectors.py::test_vibe_n2c_codec_reads_the_frames_like_haskell"
-finding = "N2C-SUBMIT-CODEC"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError"]
-note = "the node's LocalTxSubmission codec (node_ledger.node_codec_local_tx_submission, m7.8.10b) reads [0, gentx] (LocalTxSubmission/Codec.hs:150-153) and decodes the GenTx with serialization.gentx, the m7.1.13 stub; its production decoder must split the 12 frames as the node did (the nine 63-byte signatures a codec error, the rest MsgSubmitTx with the row's GenTx and GenTxId), and its merge deletes this entry"
+# controls (tests/conformance/vectors/ledger/n2c_submit.jsonl). The codec test
+# passes since the wave K GenTx codecs (m7.1.13); its entry is deleted.
 
 # --- m7.0.4 golden corpus (VNODE-447): ApplyTxErr (era payloads, m7.4.21), LedgerConfig (M7.4.27, m7.8.13) and the Dijkstra cases (upgrade track). The SlotNo entries were deleted by m7.8.11a, and the Shelley-era LocalStateQuery results pass since m7.8.13a.
 # Each entry is one vendored golden file (case id in brackets); see
@@ -676,76 +670,6 @@ note = "query-kes-period-info/1: the server fails closed (UnsupportedQuery) on G
 # accepted m7.8.9, ledger_reject m7.4.21 (m7.8.9 is needed there too).
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-sig_63]"
-finding = "LTX-13"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
-note = "mutation sig_63: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError (afterwards a DecoderFailure, the closed connection Haskell answers with); Haskell closes the connection (undecodable) on all 12"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-sig_65]"
-finding = "LTX-13"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
-note = "mutation sig_65: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError (afterwards a DecoderFailure, the closed connection Haskell answers with); Haskell closes the connection (undecodable) on all 12"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-vkey_31]"
-finding = "LTX-13"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
-note = "mutation vkey_31: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError (afterwards a DecoderFailure, the closed connection Haskell answers with); Haskell closes the connection (undecodable) on all 12"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-vkey_33]"
-finding = "LTX-13"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
-note = "mutation vkey_33: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError (afterwards a DecoderFailure, the closed connection Haskell answers with); Haskell closes the connection (undecodable) on all 12"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-dup_key_body]"
-finding = "LTX-13"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
-note = "mutation dup_key_body: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError (afterwards a DecoderFailure, the closed connection Haskell answers with); Haskell closes the connection (undecodable) on all 12"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-dup_key_wits]"
-finding = "LTX-13"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
-note = "mutation dup_key_wits: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError (afterwards a DecoderFailure, the closed connection Haskell answers with); Haskell closes the connection (undecodable) on all 12"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-trailing_byte]"
-finding = "LTX-13"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
-note = "mutation trailing_byte: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError (afterwards a DecoderFailure, the closed connection Haskell answers with); Haskell closes the connection (undecodable) on all 12"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-empty_certs_tagged]"
-finding = "LTX-13"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
-note = "mutation empty_certs_tagged: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError (afterwards a DecoderFailure, the closed connection Haskell answers with); Haskell closes the connection (undecodable) on all 12"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-empty_certs_untagged]"
-finding = "LTX-13"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
-note = "mutation empty_certs_untagged: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError (afterwards a DecoderFailure, the closed connection Haskell answers with); Haskell closes the connection (undecodable) on all 12"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-empty_vkey_wits_tagged]"
-finding = "LTX-13"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
-note = "mutation empty_vkey_wits_tagged: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError (afterwards a DecoderFailure, the closed connection Haskell answers with); Haskell closes the connection (undecodable) on all 12"
-
-[[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-untagged_inputs]"
 finding = "LTX-13"
 owner_branch = "m7.4.21-conway-ledger-mempool"
@@ -802,13 +726,6 @@ raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
 note = "mutation nonminimal_wits_len: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply (the fail-closed mempool, no reply) until m7.8.9; Haskell accepts (MsgAcceptTx) on all 12"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-is_valid_int]"
-finding = "LTX-13"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
-note = "mutation is_valid_int: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError (afterwards a DecoderFailure, the closed connection Haskell answers with); Haskell closes the connection (undecodable) on all 12"
-
-[[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-is_valid_false]"
 finding = "LTX-13"
 owner_branch = "m7.4.21-conway-ledger-mempool"
@@ -821,13 +738,6 @@ finding = "LTX-13"
 owner_branch = "m7.8.9-ledger-supports-mempool"
 raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
 note = "mutation tx_3_elements: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply (the fail-closed mempool, no reply) until m7.8.9; Haskell accepts (MsgAcceptTx) on all 12"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-tx_5_elements]"
-finding = "LTX-13"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
-note = "mutation tx_5_elements: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError (afterwards a DecoderFailure, the closed connection Haskell answers with); Haskell closes the connection (undecodable) on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-pool_metadata_hash_31]"
@@ -844,13 +754,6 @@ raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
 note = "mutation pool_metadata_hash_32: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-fee_negative]"
-finding = "LTX-13"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
-note = "mutation fee_negative: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError (afterwards a DecoderFailure, the closed connection Haskell answers with); Haskell closes the connection (undecodable) on all 12"
-
-[[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-network_id_wrong]"
 finding = "LTX-13"
 owner_branch = "m7.4.21-conway-ledger-mempool"
@@ -863,13 +766,6 @@ finding = "LTX-13"
 owner_branch = "m7.4.21-conway-ledger-mempool"
 raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
 note = "mutation output_network_wrong: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 12"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-dup_input]"
-finding = "LTX-13"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
-note = "mutation dup_input: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError (afterwards a DecoderFailure, the closed connection Haskell answers with); Haskell closes the connection (undecodable) on all 12"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-missing_input]"
@@ -1024,13 +920,6 @@ finding = "LTX-13"
 owner_branch = "m7.4.21-conway-ledger-mempool"
 raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
 note = "the m7.0.10 corpus not_yet_valid transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError, then MempoolFailClosedNoReply until m7.8.9, then the era ApplyTxError payload stub until m7.4.21; Haskell rejects with MsgRejectTx of the ApplyTxErr on all 20"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_short_signature]"
-finding = "LTX-13"
-owner_branch = "m7.1.13-gentx-codecs"
-raises = ["NotImplementedError", "MempoolFailClosedNoReply"]
-note = "the m7.0.10 corpus short_signature transactions: vibe's wired LocalTxSubmission ends the run with the m7.1.13 GenTx stub's NotImplementedError (afterwards a DecoderFailure, the closed connection Haskell answers with); Haskell closes the connection (undecodable) on all 7"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_differential.py::test_vibe_matches_haskell[n2c-corpus_wrong_signer]"

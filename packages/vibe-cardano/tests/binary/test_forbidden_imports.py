@@ -517,11 +517,7 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     "packages/vibe-cardano/src/vibe/cardano/consensus/shelley/select_view_bridge.py": frozenset(
         {"block", "legacy_cbor"}
     ),
-    "packages/vibe-cardano/src/vibe/cardano/forge/block.py": frozenset({"legacy_cbor"}),
-    "packages/vibe-cardano/src/vibe/cardano/ledger/alonzo.py": frozenset({"legacy_cbor"}),
-    "packages/vibe-cardano/src/vibe/cardano/ledger/alonzo_types.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/ledger/byron.py": frozenset({"legacy_cbor"}),
-    "packages/vibe-cardano/src/vibe/cardano/mempool/node_ledger.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/network/blockfetch/codec.py": frozenset(
         {"legacy_cbor"}
     ),
@@ -538,17 +534,7 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     "packages/vibe-cardano/src/vibe/cardano/network/local_chainsync.py": frozenset(
         {"legacy_cbor"}
     ),
-    "packages/vibe-cardano/src/vibe/cardano/network/local_statequery.py": frozenset(
-        {"legacy_cbor"}
-    ),
-    "packages/vibe-cardano/src/vibe/cardano/network/local_txmonitor.py": frozenset(
-        {"legacy_cbor"}
-    ),
-    "packages/vibe-cardano/src/vibe/cardano/network/local_txsubmission.py": frozenset(
-        {"legacy_cbor"}
-    ),
     "packages/vibe-cardano/src/vibe/cardano/node/forge_loop.py": frozenset({"legacy_cbor"}),
-    "packages/vibe-cardano/src/vibe/cardano/node/inbound_server.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/node/peer_manager.py": frozenset(
         {"block", "legacy_cbor", "transaction"}
     ),
@@ -569,7 +555,6 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     "packages/vibe-cardano/src/vibe/cardano/testing/chain_blocks.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/consensus/test_cardano_era_index.py": frozenset({"block"}),
     "packages/vibe-cardano/tests/consensus/test_select_view_bridge.py": frozenset({"legacy_cbor"}),
-    "packages/vibe-cardano/tests/mempool/test_mempool_node_wiring.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/network/test_network_parity.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/node/test_forge_loop_block_context.py": frozenset(
         {"block", "legacy_cbor"}
@@ -600,6 +585,14 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     # differential, built in parallel with the ratchet): its legacy-ChainDB adapter
     # hands the header as ``legacy_cbor.CBORTag(24, ...)``. Leaves with M7.6.9.
     "packages/vibe-tools/src/vibe/tools/conformance/blockdiff.py": frozenset({"legacy_cbor"}),
+    # Entered with the wave Q base's merge of #277 (wave I S7/S8b, built in parallel
+    # with the ratchet): the forge and chain-follower tests build their blocks and
+    # headers with ``legacy_cbor``. They leave by M7.1.14 at the latest.
+    "packages/vibe-cardano/tests/consensus/test_praos_block_forging.py": frozenset(
+        {"legacy_cbor"}
+    ),
+    "packages/vibe-cardano/tests/node/test_chain_follower_net_m1.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/tests/node/test_forge_loop_hotkey.py": frozenset({"legacy_cbor"}),
     "tests/benchmark/conftest.py": frozenset({"legacy_cbor"}),
     "tests/benchmark/test_bench_cbor.py": frozenset({"block", "legacy_cbor"}),
     "tests/benchmark/test_bench_forge.py": frozenset({"legacy_cbor"}),
