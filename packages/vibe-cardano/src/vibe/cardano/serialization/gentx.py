@@ -1,29 +1,107 @@
-"""Mempool transactions on the wire: the contract for Shelley-family ``GenTx`` / ``GenTxId``.
+"""Mempool transactions on the wire: the Cardano ``GenTx`` / ``GenTxId`` codecs.
 
-A Shelley-based ``GenTx`` is the ledger transaction plus its TxId. On the
-wire it is the transaction wrapped in CBOR-in-CBOR (tag 24), decoded at the
-era's ``eraProtVerLow``; the TxId is recomputed from the decoded body's
-original bytes, never sent. Across the hard-fork combinator each value is an
-``NS`` (see ``vibe.cardano.serialization.ns``). Module m7.1.13 (gentx-codecs) fills
-the stubs.
+A Shelley-based ``GenTx`` is the ledger transaction plus its TxId. On the wire
+it is the transaction wrapped in CBOR-in-CBOR (tag 24), decoded at the era's
+``eraProtVerLow``; the TxId is recomputed from the decoded body's original
+bytes, never sent. Across the hard-fork combinator each value is an ``NS``
+(see ``vibe.cardano.serialization.ns``): ``[era_index, tag24(tx)]`` and
+``[era_index, txid32]``. The same codecs serve node-to-node tx-submission
+(``CardanoNodeToNodeVersion2``) and node-to-client local tx-submission
+(``CardanoNodeToClientVersion19``): every era is enabled at both, Dijkstra
+included (``N``:288-316).
+
+Per-era registry (m7.1.13a). Each Shelley-based era's transaction codec is
+registered once by the module that owns it (:func:`register_gentx_era`):
+Conway (index 6) here, from m7.1.11's ``decode_conway_tx`` and
+``ConwayTx.to_cbor``; Shelley to Babbage (1-5) here too, from m7.1.15a's era
+decoders (``ledger/eras/<era>/tx.py``, each at its ``eraProtVerLow``) and
+``ShelleyTx.to_cbor`` / ``AlonzoTx.to_cbor``; Dijkstra (7) here too, from m7.1.13b's
+decode-only ``decode_dijkstra_tx`` and ``DijkstraTx.to_cbor`` (Dijkstra's envelope and
+refusals over Conway's decoder: a transaction of Dijkstra-only content is a decode
+failure, where Haskell decodes it and its Conway mempool answers ``WrongEra``). Pre-Conway
+genesis delegation and MIR certificates and protocol-parameter updates are the pycardano
+fork's decoders (M7.1.4e). Byron (index 0) is a different codec (a
+``MempoolPayload`` list, not tag 24) and raises ``ByronBlockNotSupported``
+after its one structural check (M7.4.27 / M7.2.13).
+
+What Haskell *writes* is not what it read: ``toCBOR (ShelleyTx _ tx) =
+wrapCBORinCBOR toCBOR tx`` re-encodes the era transaction
+(``toCBORForMempoolSubmission`` for Alonzo onwards: always four items, each
+memoized part as its original bytes). A three-item transaction therefore
+comes back with the is-valid flag. The TxId does not change (the body keeps
+its bytes). ``txWireSize`` is the length of that re-encoding plus the tag-24
+overhead (``M``:549), so no received bytes are kept: Haskell's ``GenTx`` holds
+none (``ShelleyTx !TxId !(Tx TopTx era)``).
+
+``matchTx`` support (for M7.8.9, ``InjectTxs.hs:216-246``): a transaction of
+another era than the ledger's is re-serialised with its own era's ``toCBOR``
+(:func:`encode_gentx_payload`) and decoded with the ledger era's ``fromCBOR``
+(:func:`decode_gentx_in_era`), all bytes consumed; failure is
+``MismatchEraInfo`` (:func:`rematch_gentx` returns ``None``).
+
+Nothing here is wired into tx-submission, local tx-submission or the mempool:
+their owners switch (M7.6, M7.8.7, M7.8.9, M7.8.10).
 
 Haskell counterparts (11.2.4 pins, ``M`` =
 vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Mempool.hs,
 ``S`` =
-vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Node/Serialisation.hs).
-
-The ledger transaction is typed ``object`` here: per era it is that era's
-``Tx`` contract (``vibe.cardano.ledger.eras.conway.tx.ConwayTx`` for Conway).
+vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Node/Serialisation.hs,
+``N`` =
+vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs,
+``IT`` =
+vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/InjectTxs.hs,
+``NB`` = vendor/ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/Block.hs,
+``BM`` = vendor/cardano-ledger/eras/byron/ledger/impl/src/Cardano/Chain/MempoolPayload.hs).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any, Protocol
 
-from vibe.cardano.binary.decoding import Decoder
+from vibe.cardano.binary.decoding import (
+    ERA_PROT_VER_LOW,
+    MIN_VERSION,
+    Decoder,
+    DecoderError,
+    DecoderErrorLeftover,
+    Version,
+)
+from vibe.cardano.consensus.hardfork.cardano.eras import (
+    DIJKSTRA_ERA_INDEX,
+    ByronBlockNotSupported,
+    CardanoEra,
+    era_name,
+)
 from vibe.cardano.core_types import TxId
+from vibe.cardano.serialization.cardano_block import decode_serialised, encode_serialised
+from vibe.cardano.serialization.ns import NS_ERA_COUNT, decode_ns, encode_ns
 
 __haskell_api__ = "Ouroboros.Consensus.Shelley.Ledger.Mempool"
+
+__all__ = [
+    "EraTx",
+    "GenTx",
+    "GenTxId",
+    "decode_gentx",
+    "decode_gentx_in_era",
+    "decode_gentxid",
+    "encode_gentx",
+    "encode_gentx_payload",
+    "encode_gentxid",
+    "gentx_id",
+    "register_gentx_era",
+    "rematch_gentx",
+]
+
+
+class EraTx(Protocol):
+    """What the registry needs of an era transaction: ``txIdTx`` over the body's
+    original bytes (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Core.hs:671-672).
+    """
+
+    def tx_id(self) -> TxId: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,14 +113,24 @@ class GenTx:
     (M:228-230). Wrapped in the hard-fork ``NS`` with ``era_index``.
 
     Attributes:
-        era_index: The ``NS`` index (1 = Shelley ... 6 = Conway).
+        era_index: The ``NS`` index (0 = Byron, 1 = Shelley ... 6 = Conway,
+            7 = Dijkstra).
         tx_id: The TxId of ``tx``'s body.
-        tx: The ledger transaction (that era's ``Tx`` contract).
+        tx: The ledger transaction (that era's ``Tx`` contract, e.g.
+            ``vibe.cardano.ledger.eras.conway.tx.ConwayTx``). For Byron, until
+            its codecs land (M7.4.27), the Byron ``GenTx``'s own encoding as
+            ``bytes`` (``encCBOR`` of ``AMempoolPayload ByteString``: ``[tag,
+            recoverBytes payload]``, BM:71-79); only :func:`encode_gentx_payload`
+            reads it.
     """
 
     era_index: int
     tx_id: TxId
     tx: object
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.era_index < NS_ERA_COUNT:
+            raise ValueError(f"GenTx: no era at index {self.era_index}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,40 +142,347 @@ class GenTxId:
     era_index: int
     tx_id: TxId
 
+    def __post_init__(self) -> None:
+        if not 0 <= self.era_index < NS_ERA_COUNT:
+            raise ValueError(f"GenTxId: no era at index {self.era_index}")
+
+
+# ---------------------------------------------------------------------------
+# The per-era registry
+# ---------------------------------------------------------------------------
+
+TxPayloadDecoder = Callable[[Decoder], Any]
+"""Decode one era transaction from ``d``.
+
+``d`` is a decoder over the whole tag-24 contents at the era's
+``eraProtVerLow``; the registry checks that the decoder consumed them all.
+The value must keep its original bytes (``tx_id()`` is over the body's).
+Haskell: ``eraDecoder @era ((. Full) . runAnnotator <$> decCBOR)`` (M:285-290).
+"""
+
+TxEncoder = Callable[[Any], bytes]
+"""The era's ``toCBOR`` of ``Tx TopTx era``, the bytes Haskell writes back
+(``toEraCBOR @era``; for Alonzo onwards ``toCBORForMempoolSubmission``,
+vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Tx.hs:540-574).
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class _EraCodec:
+    decode_payload: TxPayloadDecoder
+    encode_tx: TxEncoder
+
+
+# Which module registers each Shelley-based era (the error raised until it does; every
+# era, Shelley to Dijkstra, is registered at import, below).
+_OWNER = {
+    CardanoEra.SHELLEY: "m7.1.15a pre-conway-tx-decoders",
+    CardanoEra.ALLEGRA: "m7.1.15a pre-conway-tx-decoders",
+    CardanoEra.MARY: "m7.1.15a pre-conway-tx-decoders",
+    CardanoEra.ALONZO: "m7.1.15a pre-conway-tx-decoders",
+    CardanoEra.BABBAGE: "m7.1.15a pre-conway-tx-decoders",
+    CardanoEra.CONWAY: "m7.1.13a gentx-codecs",
+    DIJKSTRA_ERA_INDEX: "m7.1.13b dijkstra-gentx",
+}
+
+_ERAS: dict[int, _EraCodec] = {}
+
+
+def register_gentx_era(
+    era_index: int, decode_payload: TxPayloadDecoder, encode_tx: TxEncoder
+) -> None:
+    """Install the transaction codec of Shelley-based era ``era_index`` (1-7).
+
+    Called once per era by the module that owns its transaction codec; a
+    second registration is a ``ValueError`` (one owner per codec). Byron (0)
+    is not a Shelley-based era and cannot be registered here.
+
+    Haskell: the per-era ``FromCBOR``/``ToCBOR (GenTx (ShelleyBlock proto era))``
+    instances (M:280-290) that the hard-fork ``dispatchDecoder`` selects by
+    ``NS`` index (SerialiseNodeToNode.hs:80-109, SerialiseNodeToClient.hs:258-290).
+    """
+    if era_index not in _OWNER:
+        raise ValueError(f"no Shelley-based era at index {era_index}")
+    if era_index in _ERAS:
+        raise ValueError(f"a GenTx codec for era {era_index} is already registered")
+    _ERAS[era_index] = _EraCodec(decode_payload, encode_tx)
+
+
+def _codec(era_index: int) -> _EraCodec:
+    codec = _ERAS.get(era_index)
+    if codec is None:
+        raise NotImplementedError(
+            f"no {era_name(era_index)} GenTx codec registered yet ({_OWNER[era_index]})"
+        )
+    return codec
+
+
+def _era_version(era_index: int) -> Version:
+    return ERA_PROT_VER_LOW[era_name(era_index)]
+
+
+# ---------------------------------------------------------------------------
+# One era's GenTx
+# ---------------------------------------------------------------------------
+
+
+def _byron_gentx(d: Decoder) -> GenTx:
+    """Byron's ``GenTx`` decoder, as far as it goes without Byron's ledger codecs.
+
+    ``decodeByronGenTx`` (Byron/Ledger/Mempool.hs:346-347) is ``fromByronCBOR``
+    of ``AMempoolPayload``, which starts with ``enforceSize "MempoolPayload" 2``
+    (BM:84-93): anything but a definite 2-item list is a decode failure, as in
+    Haskell. A 2-item list may be a real Byron transaction:
+    ``ByronBlockNotSupported`` (no verdict; M7.4.27 / M7.2.13).
+    """
+    from vibe.cardano.binary.decoder import enforce_size
+
+    enforce_size(d, "MempoolPayload", 2)
+    raise ByronBlockNotSupported("GenTx")
+
+
+def _from_serialised(d: Decoder, era_index: int, dec: TxPayloadDecoder, payload: bytes) -> Any:
+    """Run ``dec`` over all of ``payload`` at the era's ``eraProtVerLow``; any failure
+    fails ``d`` here, after the tag-24 item (where cborg's outer decoder stands).
+
+    Haskell: ``fromSerialised`` (NB:475-486): ``deserialiseFromBytes``, ``fail
+    reason`` on its failure, ``fail "trailing bytes in CBOR-in-CBOR"`` on input
+    left over, ``fail (show err)`` if the annotator fails.
+    """
+    from vibe.cardano.binary.decoder import decode_full
+
+    try:
+        return decode_full(_era_version(era_index), "GenTx", dec, payload)
+    except DecoderErrorLeftover as e:
+        reason, inner = "trailing bytes in CBOR-in-CBOR", e
+    except DecoderError as e:
+        reason, inner = getattr(e, "message", str(e)), e
+    try:
+        d.fail(reason)
+    except DecoderError as outer:
+        raise outer from inner  # the inner error stays reachable as the cause
+
+
+def decode_gentx_in_era(era_index: int, d: Decoder) -> GenTx:
+    """The era's ``FromCBOR (GenTx blk)``: ``tag24(tx bytes)``, the transaction decoded
+    from all of the bytes at the era's ``eraProtVerLow``.
+
+    The tag-24 envelope is plain cborg (any encoding of tag 24, a definite
+    byte string) and is read before the era is looked up, so a broken
+    envelope is a decode failure in every Shelley-based era. A well-formed
+    envelope of an era with no registered codec raises ``NotImplementedError``
+    naming its owner. Byron (0): :func:`_byron_gentx`.
+
+    Haskell: ``fromCBOR = fmap mkShelleyTx $ unwrapCBORinCBOR $ eraDecoder @era $
+    (. Full) . runAnnotator <$> decCBOR`` (M:285-290); ``unwrapCBORinCBOR``
+    (NB:465-467); ``mkShelleyTx`` (M:228-230).
+    """
+    if era_index == CardanoEra.BYRON:
+        return _byron_gentx(d)
+    if era_index not in _OWNER:
+        raise ValueError(f"no era at index {era_index}")
+    payload = decode_serialised(d)
+    codec = _codec(era_index)
+    tx = _from_serialised(d, era_index, codec.decode_payload, payload)
+    return GenTx(era_index, tx.tx_id(), tx)
+
+
+def encode_gentx_payload(tx: GenTx) -> bytes:
+    """The era ``GenTx``'s ``toCBOR``: ``tag24(encode_tx(tx))``, Haskell's re-encoding.
+
+    This is ``ser`` of ``matchTx`` (IT:238). For Byron it is the stored Byron
+    encoding (:class:`GenTx`), ``[tag, payload]``, never tag 24.
+
+    Haskell: ``toCBOR (ShelleyTx _txid tx) = wrapCBORinCBOR toCBOR tx`` (M:280-283);
+    ``wrapCBORinCBOR`` (NB:454-455); Byron ``encodeByronGenTx`` (Byron/Ledger/Mempool.hs:330-331).
+    """
+    if tx.era_index == CardanoEra.BYRON:
+        if not isinstance(tx.tx, bytes):
+            raise ByronBlockNotSupported("GenTx")
+        return tx.tx
+    return encode_serialised(_codec(tx.era_index).encode_tx(tx.tx))
+
+
+# ---------------------------------------------------------------------------
+# The hard-fork GenTx and GenTxId
+# ---------------------------------------------------------------------------
+
 
 def gentx_id(tx: GenTx) -> GenTxId:
     """Haskell: ``txId (ShelleyTx i _) = ShelleyTxId i`` (M:256)."""
-    raise NotImplementedError("m7.1.13 gentx-codecs")
+    return GenTxId(tx.era_index, tx.tx_id)
 
 
 def encode_gentx(tx: GenTx) -> bytes:
-    """``NS`` of ``tag24(original tx bytes)``.
+    """``NS`` of the era ``GenTx``: ``[era_index, tag24(encode_tx(tx))]``.
 
-    Haskell: ``toCBOR (ShelleyTx _txid tx) = wrapCBORinCBOR toCBOR tx`` (M:280-283),
-    used for both N2N (S:222-226) and N2C (S:385-389); the hard-fork layer adds
-    the ``NS`` (``dispatchEncoder``).
+    Haskell: ``encodeNodeToNode = dispatchEncoder `after` (getOneEraGenTx .
+    getHardForkGenTx)`` (SerialiseNodeToNode.hs:153-158; N2C
+    SerialiseNodeToClient.hs:363-367) over ``toCBOR`` (S:222-226, N2C S:385-389).
     """
-    raise NotImplementedError("m7.1.13 gentx-codecs")
+    return encode_ns(tx.era_index, encode_gentx_payload(tx))
 
 
 def decode_gentx(d: Decoder) -> GenTx:
-    """Decode ``NS`` of ``tag24(tx bytes)``, the inner bytes at ``eraProtVerLow``.
+    """Decode ``NS`` of the era ``GenTx`` (:func:`decode_gentx_in_era`).
 
-    The inner decode must consume the whole byte string (``decodeFullAnnotator``
-    semantics of ``unwrapCBORinCBOR``).
-
-    Haskell: ``fromCBOR`` for ``GenTx (ShelleyBlock proto era)`` (M:285-290);
-    ``unwrapCBORinCBOR``
-    (vendor/ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/Block.hs:465-467).
+    Haskell: ``decodeNodeToNode = fmap (HardForkGenTx . OneEraGenTx) .:
+    dispatchDecoder`` (SerialiseNodeToNode.hs:153-158; N2C
+    SerialiseNodeToClient.hs:363-367), ``decodeNS`` (AcrossEras.hs:140-158).
     """
-    raise NotImplementedError("m7.1.13 gentx-codecs")
+    _, tx = decode_ns(d, decode_gentx_in_era)
+    return tx
+
+
+def _encode_tx_id(tx_id: TxId) -> bytes:
+    from vibe.cardano.binary.encoder import Encoder
+
+    e = Encoder(MIN_VERSION)
+    e.encode_bytes(bytes(tx_id))
+    return e.result()
 
 
 def encode_gentxid(txid: GenTxId) -> bytes:
-    """Haskell: ``encodeNodeToNode _ _ = toEraCBOR @era`` (S:229-233; N2C S:392-396)."""
-    raise NotImplementedError("m7.1.13 gentx-codecs")
+    """``[era_index, bytes(32)]``.
+
+    Haskell: ``encodeNodeToNode _ _ = toEraCBOR @era`` (S:229-233; N2C S:392-396);
+    ``EncCBOR TxId`` is the hash's bytes. Byron's ``GenTxId`` (``[tag, id]``,
+    ``encodeByronGenTxId``) waits on M7.4.27.
+    """
+    if txid.era_index == CardanoEra.BYRON:
+        raise ByronBlockNotSupported("GenTxId")
+    return encode_ns(txid.era_index, _encode_tx_id(txid.tx_id))
+
+
+def _decode_era_gentxid(era_index: int, d: Decoder) -> GenTxId:
+    if era_index == CardanoEra.BYRON:
+        raise ByronBlockNotSupported("GenTxId")
+    from vibe.cardano.ledger.eras.conway.tx import decode_conway_gen_tx_id_payload
+
+    enforce = getattr(d, "enforce_decoder_version", None)
+    if enforce is None:
+        raise TypeError("the GenTxId codec needs a VersionedDecoder (decode_full)")
+    # ``DecCBOR TxId`` (``decodeFixedSized``, version-gated: indefinite bytes from
+    # 12) at the era's ``eraProtVerLow``; the same decoder in every Shelley-based era.
+    return GenTxId(era_index, enforce(_era_version(era_index), decode_conway_gen_tx_id_payload))
 
 
 def decode_gentxid(d: Decoder) -> GenTxId:
-    """Haskell: ``decodeNodeToNode _ _ = fromEraCBOR @era`` (S:229-233; N2C S:392-396)."""
-    raise NotImplementedError("m7.1.13 gentx-codecs")
+    """Decode ``NS`` of a 32-byte TxId, at the era's ``eraProtVerLow``.
+
+    Every Shelley-based era (Dijkstra too) decodes its ``GenTxId`` with the
+    same ``DecCBOR TxId``; Byron raises ``ByronBlockNotSupported``.
+
+    Haskell: ``decodeNodeToNode _ _ = fromEraCBOR @era`` (S:229-233; N2C S:392-396).
+    """
+    _, txid = decode_ns(d, _decode_era_gentxid)
+    return txid
+
+
+# ---------------------------------------------------------------------------
+# matchTx
+# ---------------------------------------------------------------------------
+
+
+def rematch_gentx(tx: GenTx, target_era_index: int) -> GenTx | None:
+    """The transaction as a ``GenTx`` of the ledger's era, or ``None`` (``MismatchEraInfo``).
+
+    Same era: ``tx`` itself (``matchTelescope`` matches, no re-serialisation).
+    Another era: ``de`` of ``matchTx``: ``deserialiseFromBytes fromCBOR ser``
+    with ``ser`` = :func:`encode_gentx_payload` of ``tx`` and ``fromCBOR`` the
+    target era's (:func:`decode_gentx_in_era`); ``None`` if it fails or leaves
+    bytes. ``NotImplementedError`` (an unregistered Shelley-based era) is no
+    verdict and propagates.
+
+    When exactly one of the two eras is Byron the answer is ``None`` without
+    re-serialising: a Byron ``ser`` is ``[tag, payload]``
+    (``encodeByronGenTx``, not tag 24), which every Shelley-based ``fromCBOR``
+    refuses at its first token (``decodeTag``); a Shelley-based ``ser`` is
+    tag 24, which Byron's refuses at its first token (``enforceSize
+    "MempoolPayload" 2``). So Byron and the Shelley-based eras never match
+    each other, whatever the Byron payload holds, and a Byron ``GenTx``
+    vibe cannot re-encode yet (M7.4.27) does not raise
+    ``ByronBlockNotSupported`` here.
+
+    Haskell: ``matchTx`` (IT:216-246); callers ``HardFork/Combinator/Mempool.hs``
+    :361, :401, :496 (M7.8.9).
+    """
+    if not 0 <= target_era_index < NS_ERA_COUNT:
+        raise ValueError(f"no era at index {target_era_index}")
+    if tx.era_index == target_era_index:
+        return tx
+    if (tx.era_index == CardanoEra.BYRON) != (target_era_index == CardanoEra.BYRON):
+        return None  # ``de`` fails at the first token (IT:243-247), see above
+    from vibe.cardano.binary.decoder import decode_full
+
+    ser = encode_gentx_payload(tx)
+    try:
+        return decode_full(
+            MIN_VERSION, "GenTx", lambda d: decode_gentx_in_era(target_era_index, d), ser
+        )
+    except DecoderError:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Conway (index 6)
+# ---------------------------------------------------------------------------
+
+
+def _register_conway() -> None:
+    """Conway's ``GenTx``: m7.1.11's ``decode_conway_tx`` and ``ConwayTx.to_cbor``.
+
+    Haskell: ``Tx TopTx ConwayEra`` = ``MkConwayTx (AlonzoTx ...)``; decoder
+    ``DecCBOR (Annotator (AlonzoTx l era))`` (Alonzo/Tx.hs:577-604), encoder
+    ``toCBORForMempoolSubmission`` (Alonzo/Tx.hs:540-564).
+    """
+    from vibe.cardano.ledger.eras.conway.tx import ConwayTx, decode_conway_tx
+
+    register_gentx_era(CardanoEra.CONWAY, decode_conway_tx, ConwayTx.to_cbor)
+
+
+def _register_pre_conway() -> None:
+    """Shelley to Babbage (indices 1-5): m7.1.15a's era decoders and Haskell's re-encodings.
+
+    Haskell: ``Tx TopTx era`` is ``ShelleyTx`` for Shelley, Allegra and Mary (decoder
+    ``DecCBOR (Annotator (ShelleyTx l era))``, Shelley/Tx.hs:185-197; encoder
+    ``EncCBOR (ShelleyTx l era)``, :294-303) and ``AlonzoTx`` for Alonzo and Babbage
+    (Alonzo/Tx.hs:577-604; ``toCBORForMempoolSubmission``, :540-564), each decoded at
+    the era's ``eraProtVerLow``.
+    """
+    from vibe.cardano.ledger.eras.allegra.tx import decode_allegra_era_tx
+    from vibe.cardano.ledger.eras.alonzo.tx import AlonzoTx, decode_alonzo_era_tx
+    from vibe.cardano.ledger.eras.babbage.tx import decode_babbage_era_tx
+    from vibe.cardano.ledger.eras.mary.tx import decode_mary_era_tx
+    from vibe.cardano.ledger.eras.shelley.tx import ShelleyTx, decode_shelley_era_tx
+
+    register_gentx_era(CardanoEra.SHELLEY, decode_shelley_era_tx, ShelleyTx.to_cbor)
+    register_gentx_era(CardanoEra.ALLEGRA, decode_allegra_era_tx, ShelleyTx.to_cbor)
+    register_gentx_era(CardanoEra.MARY, decode_mary_era_tx, ShelleyTx.to_cbor)
+    register_gentx_era(CardanoEra.ALONZO, decode_alonzo_era_tx, AlonzoTx.to_cbor)
+    register_gentx_era(CardanoEra.BABBAGE, decode_babbage_era_tx, AlonzoTx.to_cbor)
+
+
+_register_conway()
+_register_pre_conway()
+
+# ---------------------------------------------------------------------------
+# Dijkstra (index 7)
+# ---------------------------------------------------------------------------
+
+
+def _register_dijkstra() -> None:
+    """Dijkstra's ``GenTx``, decode-only (m7.1.13b): ``decode_dijkstra_tx`` and
+    ``DijkstraTx.to_cbor``.
+
+    Haskell: ``DecCBOR (Annotator (DijkstraTx l era))`` (``decodeDijkstraTopTx``,
+    vendor/cardano-ledger/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Tx.hs:152-175)
+    and ``toCBORForMempoolSubmission`` (Tx.hs:500-514). Blocks and headers of the era
+    stay ``UnsupportedEra`` (upgrade track, VNODE-598).
+    """
+    from vibe.cardano.ledger.eras.dijkstra.tx import DijkstraTx, decode_dijkstra_tx
+
+    register_gentx_era(DIJKSTRA_ERA_INDEX, decode_dijkstra_tx, DijkstraTx.to_cbor)
+
+
+_register_dijkstra()

@@ -33,10 +33,11 @@ must be equal; the sender's ``AcknowledgedFetchRequest`` and
 ``SendFetchRequest`` sequences must start with Haskell's and equal them when
 the run ends normally; ``ClientTerminating`` must close a normal run.
 
-Byron pairs: Haskell answers; vibe raises ``ByronBlockNotSupported`` (no
-Byron consensus blocks yet; gaps/networking.md, "Byron and Dijkstra pairs
-fail closed"). It skips when the
-vectors are absent.
+Byron pairs: ``blockMatchesHeader`` and the block's point answer as Haskell
+does (Byron's ``abobMatchesBody``, m7.3.8d); the receive path still refuses a
+Byron block (``read_cardano_block``) and ``estimateBlockSize`` of a Byron
+header raises ``ByronBlockNotSupported`` (M7.7.9; gaps/networking.md, "Byron
+and Dijkstra pairs fail closed"). It skips when the vectors are absent.
 """
 
 from __future__ import annotations
@@ -59,7 +60,10 @@ from vibe.cardano.consensus.hardfork.cardano.eras import (
     block_tag_of_era,
 )
 from vibe.cardano.consensus.hardfork.combinator.block import block_matches_header
-from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import estimate_block_size
+from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
+    HardForkBlock,
+    estimate_block_size,
+)
 from vibe.cardano.ledger.eras.alonzo.block_body import AlignedValidFlagsError
 from vibe.cardano.network.anchored_fragment import Anchor, AnchoredFragment, AnchorGenesis
 from vibe.cardano.network.block import NO_MAX_SLOT_NO, HeaderFields, Origin, Point
@@ -89,6 +93,7 @@ from vibe.cardano.network.blockfetch_client_state import (
 )
 from vibe.cardano.network.chainsync_client import ControlMessage, read_cardano_header
 from vibe.cardano.network.peer_gsv import GSV, PeerGSV
+from vibe.cardano.serialization.cardano_block import decode_n2n_block_strict
 from vibe.core.stm import atomically
 from vibe.tools.oracle import blockfetch_client_traces as bct
 
@@ -513,16 +518,22 @@ def test_golden_pair_matches_haskell(v: dict[str, Any], cardano_decoders: None) 
             decode_full(0, "Block", read_cardano_block, block_bytes)
         return
     if byron and h["block_era"] == 0:
-        # Fail closed: no Byron consensus block (gaps/networking.md).
+        # The receive path still fails closed on a Byron block (M7.7.9's
+        # hard_fork_block; gaps/networking.md); the pair itself is checked on
+        # the decoded Byron block (m7.3.8d).
         with pytest.raises(Exception, match="Byron"):
             decode_full(0, "Block", read_cardano_block, block_bytes)
-        return
-    blk = decode_full(0, "Block", read_cardano_block, block_bytes)
+        envelope, value = decode_full(0, "Block", decode_n2n_block_strict, block_bytes)
+        blk = HardForkBlock(envelope.era_index, value, envelope)
+        point = block_point(value)
+    else:
+        blk = decode_full(0, "Block", read_cardano_block, block_bytes)
+        point = block_point(blk)
     assert blk.era_index == h["block_era"]
     assert hdr.era_index == h["header_era"]
     if h["header_era"] != 0:
         assert {"ok": True, "value": _pt(block_point(hdr))} == h["header_point"]
-    assert {"ok": True, "value": _pt(block_point(blk))} == h["block_point"]
+    assert {"ok": True, "value": _pt(point)} == h["block_point"]
     assert _forced(lambda: block_matches_header(hdr, blk)) == h["matches"]
     if h["header_era"] == 0:
         assert _forced(lambda: estimate_block_size(hdr)) == {

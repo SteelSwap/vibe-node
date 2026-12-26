@@ -690,10 +690,15 @@ def test_estimate_block_size(era: str, cardano_decoders: None) -> None:
     assert ci.block_fetch_size(_hwt(hdr)) == want
 
 
-def test_byron_fails_closed() -> None:
-    """No Byron consensus block yet: the HFC check and the estimate raise rather
-    than answer (docs/specs/gaps/networking.md, "Byron and Dijkstra pairs fail closed").
+def test_byron_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The receive path has no Byron block yet: ``hard_fork_block`` and the size
+    estimate raise rather than answer (docs/specs/gaps/networking.md, "Byron and
+    Dijkstra pairs fail closed"). ``block_matches_header`` answers for Byron
+    (Byron's ``abobMatchesBody``, m7.3.8d): an EBB header over a regular block
+    does not match, and the era mismatch comes first.
     """
+    from vibe.cardano.consensus.byron import serialisation as bs
+
     with pytest.raises(ByronBlockNotSupported):
         ci.hard_fork_block(0, object())
 
@@ -707,8 +712,15 @@ def test_byron_fails_closed() -> None:
         era_index: int
         block: Any = None
 
-    with pytest.raises(ByronBlockNotSupported):
-        block_matches_header(Hdr(0), Blk(0))
+    seen = []
+
+    def byron(hdr: Any, blk: Any) -> bool:
+        seen.append((hdr, blk))
+        return True
+
+    monkeypatch.setattr(bs, "block_matches_header", byron)
+    assert block_matches_header(Hdr(0, "h"), Blk(0, "b")) is True
+    assert seen == [("h", "b")]
     assert block_matches_header(Hdr(0), Blk(1)) is False  # the era mismatch comes first
     with pytest.raises(ByronBlockNotSupported):
         ci.estimate_block_size(Hdr(0))

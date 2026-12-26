@@ -533,11 +533,12 @@ def test_ledger_core_types_come_from_the_pycardano_fork():
 LEDGER_API_NAMESPACES = {
     "ledger_api_v1": ("uplc.ledger_api", "v1"),
     "ledger_api_v2": ("uplc.ledger_api", "v2"),
+    "ledger_api_v3": ("uplc.ledger_api", "v3"),
 }
 
 
 def test_ledger_api_namespaces_are_the_fork_modules():
-    """``ledger_api_v1``/``ledger_api_v2`` are ``PlutusLedgerApi.V1``/``V2`` from the uplc fork.
+    """``ledger_api_v1``/``_v2``/``_v3`` are ``PlutusLedgerApi.V1``/``V2``/``V3`` from the uplc fork.
 
     V2 re-exports V1's types except the ones ``PlutusLedgerApi.V2`` redefines (the V2
     ``TxOut``, ``TxInInfo``, ``TxInfo`` and ``ScriptContext``), so one Haskell type is one
@@ -557,6 +558,29 @@ def test_ledger_api_namespaces_are_the_fork_modules():
     assert {"OutputDatum", "NoOutputDatum", "OutputDatumHash", "OutputDatumInline"} <= set(
         v2.__all__
     )
+    # V3 (m7.5.9b) re-exports V2's types, except the ones ``PlutusLedgerApi.V3`` redefines.
+    v3 = core_types.ledger_api_v3
+    redefined_v3 = {
+        "TxId",
+        "TxOutRef",
+        "TxInInfo",
+        "TxInfo",
+        "ScriptPurpose",
+        "Spending",
+        "Minting",
+        "Rewarding",
+        "Certifying",
+        "ScriptContext",
+    }
+    for name in v2.__all__:
+        if not isinstance(getattr(v2, name), type) or not hasattr(v3, name):
+            continue
+        if name in redefined_v3:
+            assert getattr(v3, name) is not getattr(v2, name), name
+        else:
+            assert getattr(v3, name) is getattr(v2, name), name
+    assert {"TxOut", "Address", "Value", "Lovelace"} <= set(v3.__all__)
+    assert not hasattr(v3, "DCert"), "V3 has TxCert, not V1's DCert"
 
 
 # --- nobody bypasses the facade -------------------------------------------------------

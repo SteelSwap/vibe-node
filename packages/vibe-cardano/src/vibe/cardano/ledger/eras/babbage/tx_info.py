@@ -21,10 +21,11 @@ The shared pieces (``transTxOutV2``, ``transTxInInfoV2``, ``transTxRedeemers``,
 polymorphic over the era's ``Inject`` instances (:class:`PlutusEra`).
 
 Not here (module 5.11, DEFER-LOW): Babbage's ``EraPlutusContext`` instance
-(``mkSupportedLanguage``, ``mkTxInfoResult``, ``lookupTxInfoResult``, :197-218) and
-pre-Conway certificates beyond Shelley's tags 0-4 (genesis delegation and MIR need
-M7.1.15's decoders). The two translations above are complete otherwise: they are
-what the V1-restriction paths run through.
+(``mkSupportedLanguage``, ``mkTxInfoResult``, ``lookupTxInfoResult``, :197-218). The
+two translations above are complete otherwise, genesis delegation and MIR certificates
+included since the M7.1.4e repin (``transTxCert``'s ``DCertGenesis`` and ``DCertMir``,
+in :mod:`vibe.cardano.ledger.eras.alonzo.plutus.tx_info`): they are what the
+V1-restriction paths run through.
 """
 
 from __future__ import annotations

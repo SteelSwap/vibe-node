@@ -1,0 +1,188 @@
+"""The VolatileDB codec of ``HardForkBlock`` (m7.6.9b) on a chain Haskell wrote.
+
+Evidence: the 109 blocks of the frozen 11.2.4 devnet chain
+(``tests/conformance/vectors/block/devnet-conway-chain``), an ImmutableDB
+written by Haskell's db-synthesizer. Haskell's secondary index records, per
+block, its ``headerOffset`` and ``headerSize`` (``getBinaryBlockInfo`` of the
+block, ``Storage/ImmutableDB/Impl/Index/Secondary.hs:97-136``) and the
+header hash; ``chain.json`` lists each block's slot and block number. The
+codec (``hard_fork_codec``) has to reproduce them, re-write the bytes Haskell
+wrote (``encodeDiskHfcBlock``, ``Cardano/Node.hs:159-180`` at
+ouroboros-consensus ``88ae3dbc``), and reconstruct the nested context the
+ImmutableDB would (``reconstructHfcNestedCtxt``, ``Cardano/Node.hs:209-222``).
+
+A Byron block (ouroboros-consensus's own golden ``disk/Block_Byron_regular``)
+is refused with ``ByronBlockNotSupported``, which stops a VolatileDB open
+rather than truncating its file (DEFER-LOW: the ported ChainSel has no Byron
+headers either).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from vibe.cardano.consensus.hardfork.cardano.eras import ByronBlockNotSupported, CardanoEra
+from vibe.cardano.consensus.hardfork.combinator.block import HardForkHeader
+from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import HardForkBlock
+from vibe.cardano.network.block import GENESIS_HASH, BlockHash
+from vibe.cardano.serialization.cardano_block import NestedCtxt, reconstruct_nested_ctxt
+from vibe.cardano.storage.fs.api import (
+    AllowExisting,
+    ReadMode,
+    WriteMode,
+    h_put_all,
+    mk_fs_path,
+    with_file,
+)
+from vibe.cardano.storage.immutable_db.api import BlockComponent
+from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkDbBlock, HardForkVolatileCodec
+from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs, open_db
+from vibe.cardano.storage.volatile_db.types import mk_blocks_per_file
+from vibe.cardano.testing.fakes.fs import SimHasFS
+from vibe.tools.conformance.blockdiff import ChainBlock, read_immutable
+
+pytestmark = pytest.mark.golden
+
+ROOT = Path(__file__).resolve().parents[5]
+CHAIN = ROOT / "tests/conformance/vectors/block/devnet-conway-chain"
+BYRON_BLOCK = (
+    ROOT
+    / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano/disk"
+    / "Block_Byron_regular"
+)
+
+
+@pytest.fixture(scope="module")
+def chain() -> list[ChainBlock]:
+    return read_immutable(CHAIN / "immutable")
+
+
+@pytest.fixture(scope="module")
+def codec() -> HardForkVolatileCodec:
+    return HardForkVolatileCodec()
+
+
+def test_codec_reproduces_haskells_index_for_every_block(
+    chain: list[ChainBlock], codec: HardForkVolatileCodec
+) -> None:
+    listed = json.loads((CHAIN / "chain.json").read_text())["blocks"]
+    assert len(chain) == len(listed) == 109
+    for b, want in zip(chain, listed, strict=True):
+        blk = codec.decode_disk(b.raw)
+        assert isinstance(blk, HardForkBlock) and isinstance(blk, HardForkDbBlock)
+        assert blk.era_index == CardanoEra.CONWAY
+        # encodeDiskHfcBlock re-writes the bytes Haskell wrote.
+        assert codec.encode_disk(blk) == b.raw, b.index
+        # getHfcBinaryBlockInfo: Haskell's secondary-index headerOffset/headerSize.
+        assert codec.get_binary_block_info(blk) == (b.header_offset, b.header_size), b.index
+        assert codec.block_hash(blk) == b.hash
+        assert (codec.block_slot(blk), codec.block_no(blk)) == (want["slot"], want["block_no"])
+        want_prev = GENESIS_HASH if b.index == 0 else BlockHash(chain[b.index - 1].hash)
+        assert codec.block_prev_hash(blk) == want_prev, b.index
+        assert codec.block_to_is_ebb(blk) is False
+        # unnest (getHeader blk) is the context the ImmutableDB reconstructs from the prefix.
+        ctxt = codec.get_nested_ctxt(blk)
+        assert ctxt == reconstruct_nested_ctxt(b.raw[:2], len(b.raw)) == NestedCtxt(6)
+        hdr = codec.decode_disk_dep(ctxt, b.header)
+        assert isinstance(hdr, HardForkHeader)
+        assert hdr.get_header_fields().hash == b.hash
+        # getHeader (HardFork/Combinator/Block.hs:58-60) as the ledger reads it.
+        assert blk.get_header().get_header_fields() == hdr.get_header_fields()
+
+
+def test_codec_refuses_what_haskells_decoder_refuses(
+    chain: list[ChainBlock], codec: HardForkVolatileCodec
+) -> None:
+    """``decodeDiskHfcBlock``: ``enforceSize "CardanoBlock" 2``, trailing bytes, a bad tag."""
+    from vibe.cardano.binary.decoding import DecoderError, DecoderErrorLeftover
+
+    raw = chain[1].raw
+    with pytest.raises(DecoderErrorLeftover):
+        codec.decode_disk(raw + b"\x00")
+    with pytest.raises(DecoderError):
+        codec.decode_disk(b"\x83" + raw[1:])
+    with pytest.raises(DecoderError, match="CardanoBlock"):
+        codec.decode_disk(b"\x82\x09" + raw[2:])
+    with pytest.raises(ValueError, match="envelope"):
+        codec.encode_disk(HardForkBlock(6, codec.decode_disk(raw).block))
+    with pytest.raises(TypeError, match="NestedCtxt"):
+        codec.decode_disk_dep(6, chain[1].header)
+
+
+def _open(fs: SimHasFS, codec: HardForkVolatileCodec, per_file: int = 8):  # noqa: ANN202
+    return open_db(
+        VolatileDbArgs(
+            check_integrity=lambda _b: True,
+            codec=codec,
+            has_fs=fs,
+            max_blocks_per_file=mk_blocks_per_file(per_file),
+        )
+    )
+
+
+def test_volatile_db_round_trips_the_chain_across_files(
+    chain: list[ChainBlock], codec: HardForkVolatileCodec
+) -> None:
+    """Put all 109 blocks (8 per file), close, reopen: every block parses back as written."""
+    fs = SimHasFS()
+    db = _open(fs, codec)
+    for b in chain:
+        db.put_block(codec.decode_disk(b.raw))
+    db.close_db()
+    assert len(fs.list_directory(mk_fs_path([]))) == 14  # ceil(109 / 8) files
+    db = _open(fs, codec)
+    info = db.get_block_info()
+    succ = db.filter_by_predecessor()
+    for b in chain:
+        bi = info(b.hash)
+        assert bi is not None, b.index
+        assert (bi.slot_no, bi.block_no, bi.header_offset, bi.header_size) == (
+            b.slot,
+            b.index,
+            b.header_offset,
+            b.header_size,
+        )
+        assert bi.prev_hash == (
+            GENESIS_HASH if b.index == 0 else BlockHash(chain[b.index - 1].hash)
+        )
+        nxt = frozenset({chain[b.index + 1].hash}) if b.index + 1 < len(chain) else frozenset()
+        assert succ(BlockHash(b.hash)) == nxt, b.index
+        assert db.get_block_component(BlockComponent.GET_RAW_BLOCK, b.hash) == b.raw
+        assert db.get_block_component(BlockComponent.GET_RAW_HEADER, b.hash) == b.header
+        hdr = db.get_block_component(BlockComponent.GET_HEADER, b.hash)
+        assert hdr.get_header_fields().hash == b.hash
+    assert succ(GENESIS_HASH) == frozenset({chain[0].hash})
+    db.close_db()
+
+
+def _byron_block() -> bytes:
+    if not BYRON_BLOCK.is_file():
+        pytest.skip("Block_Byron_regular not checked out (git submodule update)")
+    return BYRON_BLOCK.read_bytes()
+
+
+def test_a_byron_block_is_refused(codec: HardForkVolatileCodec) -> None:
+    raw = _byron_block()
+    assert raw[:2] == b"\x82\x01"
+    with pytest.raises(ByronBlockNotSupported):
+        codec.decode_disk(raw)
+    with pytest.raises(ByronBlockNotSupported):
+        codec.decode_disk_dep(reconstruct_nested_ctxt(raw[:2], len(raw)), b"\x80")
+
+
+def test_a_byron_block_on_disk_stops_the_open_without_truncating(
+    chain: list[ChainBlock], codec: HardForkVolatileCodec
+) -> None:
+    """``ByronBlockNotSupported`` is not a ``DecoderError``: the parser lets it out, the file stays."""
+    data = chain[0].raw + _byron_block()
+    fs = SimHasFS()
+    path = mk_fs_path(["blocks-0.dat"])
+    with with_file(fs, path, WriteMode(AllowExisting.MUST_BE_NEW)) as h:
+        h_put_all(fs, h, data)
+    with pytest.raises(ByronBlockNotSupported):
+        _open(fs, codec)
+    with with_file(fs, path, ReadMode()) as h:
+        assert fs.h_get_size(h) == len(data)

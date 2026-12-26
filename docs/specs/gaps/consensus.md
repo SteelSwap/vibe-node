@@ -1261,7 +1261,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must replicate all four validation checks in sequence: (1) pool lookup in distribution, (2) VRF key hash comparison, (3) VRF certificate verification with mkInputVRF(slot, eta0), (4) leader nat value check against sigma and f. Each must produce the corresponding error type on failure.
 
-**Our status:** Matches Haskell (m7.3.9a): `do_validate_vrf_signature` (Praos.hs:576-606) raises `VRFKeyUnknown`, `VRFKeyWrongVRFKey`, `VRFKeyBadProof` and `VRFLeaderValueTooBig` in that order, with Haskell's fields; each of the four is compared with the error Haskell printed on 1,000 gen-header samples (`gen-header-crafted`, edits `cold_key_other_counter_kept`, `vrf_key_other`, `nonce_other`, `active_slot_coeff_1_100`).
+**Our status:** Matches Haskell (m7.3.9a): `do_validate_vrf_signature` (Praos.hs:576-606) raises `VRFKeyUnknown`, `VRFKeyWrongVRFKey`, `VRFKeyBadProof` and `VRFLeaderValueTooBig` in that order, with Haskell's fields; each of the four is compared with the error Haskell printed on 1,000 gen-header samples (`gen-header-crafted`, edits `cold_key_other_counter_kept`, `vrf_key_other`, `nonce_other`, `active_slot_coeff_1_100`). Evidence on a real chain (m7.3.9b): all 161 headers of a six-epoch Conway chain Haskell's `db-synthesizer` forged pass these checks against the per-epoch `PoolDistr` (equal to the oracle's `protocolLedgerView` at every header's slot), and the replay's mutation checks (pool removed, foreign VRF key hash, relative stake 10^-12, no nonce rotation) reject with `VRFKeyUnknown`, `VRFKeyWrongVRFKey`, `VRFLeaderValueTooBig` and `VRFKeyBadProof` (`tests/conformance/consensus/test_praos_header_replay.py`). The same replay on preview and preprod epochs, and the crafted headers against a live 11.2.4 node, are held (VNODE-683).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1335,7 +1335,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** vibe-node follows the code: `vibe.cardano.consensus.protocol.praos.update_chain_dep_state` runs the KES checks first. Haskell's verdicts on the 7,000 gen-header samples, whose `validate` also runs the KES check first (`Cardano/Tools/Headers.hs:85`), agree. Plan module 3.18 (TPraos headers) must use the VRF-first order.
 
-**Our status:** Matches Haskell (m7.3.9a).
+**Our status:** Matches Haskell (m7.3.9a). On a Haskell-forged chain (m7.3.9b) the order is visible: with the issuer missing from the `PoolDistr`, its first header is rejected by the KES step's counter lookup (`NoCounterForKeyHashOCERT`), and only a later header, once its counter is in the state, by `VRFKeyUnknown` (`test_mutation_unregistered_pool`).
 
 **Discovered during:** M7.3.9a (VNODE-647)
 
@@ -1355,7 +1355,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** vibe-node implements Haskell's rule and lookup (`do_validate_kes_signature`). Haskell's `CounterOverIncrementedOCERT` verdicts on 2,000 gen-header samples (the `MutateCounterOver1` mutation and the `counters_empty` edit, where the pool starts at 0 and the certificate's counter is at least 10) agree, field for field, and so do its verdicts on 2,000 re-issued headers with counter `2^64 - 1` (`counter_word_max`: rejected; `counter_word_max_minus_1`: accepted).
 
-**Our status:** Matches Haskell (m7.3.9a).
+**Our status:** Matches Haskell (m7.3.9a). m7.3.9b: the replay of a Haskell-forged six-epoch chain from `Origin` ends with the OCert counters db-analyser stored (the `PraosState` is equal byte for byte), and a state whose counter is one above the header's is rejected with `CounterTooSmallOCERT 1 0`. `CounterOverIncrementedOCERT` cannot be provoked on that chain without breaking the cold signature (every certificate there has issue number 0), so its evidence stays the gen-header vectors above. On preview (m7.3.9b, wave R) the same replay over 8,814 real Conway headers of epochs 1036-1039 rejects none, and the OCert counters (in the `PraosState`) at each of six later db-analyser snapshots are equal byte for byte. The spec-shaped `crypto/ocert.validate_ocert`, which had no `n <= m + 1` check (CRYPTO-10), is deleted, and its names are retired in `tests/binary/test_forbidden_imports.py`.
 
 **Discovered during:** M7.3.9a (VNODE-647)
 
@@ -1400,9 +1400,29 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** none for a node started from a Conway Mithril snapshot. Syncing Byron from genesis needs the Byron block (m7.4.27). No live call site validates headers with this code before the ChainDB cutover.
 
-**Status:** Byron EBB paths kept (DEFER-LOW, m7.4.27, VNODE-584). Which part of M7.3.8 covers what: 3.8a the generic `HeaderValidation` and the HFC header instances; 3.8b (VNODE-645) the Praos envelope checks, the per-era hook and `verifyHeaderIntegrity`; 3.8c (VNODE-646) the block wrappers, `blockMatchesHeader`, the TPraos `verifyHeaderIntegrity` and `verifyBlockIntegrity`, over the body hash of M7.1.12a (VNODE-679).
+**Status:** Byron EBB paths kept (DEFER-LOW, m7.4.27, VNODE-584). Which part of M7.3.8 covers what: 3.8a the generic `HeaderValidation` and the HFC header instances; 3.8b (VNODE-645) the Praos envelope checks, the per-era hook and `verifyHeaderIntegrity`; 3.8c (VNODE-646) the block wrappers, `blockMatchesHeader`, the TPraos `verifyHeaderIntegrity` and `verifyBlockIntegrity`, over the body hash of M7.1.12a (VNODE-679); 3.8d (VNODE-747) Byron's `verifyHeaderSignature`, `verifyHeaderIntegrity`, `verifyBlockIntegrity` and `blockMatchesHeader` (`abobMatchesBody`, the body proof and its Merkle root), and the combinator's `blockMatchesHeader` for a Byron pair (next entry: "Byron block integrity").
 
 **Discovered during:** M7.3.8a (VNODE-570)
+
+---
+
+## Consensus — Byron block integrity: cardano-crypto's `CC.verify` is not libsodium's Ed25519, and the check leaves some fields unchecked
+
+**Spec reference:** Byron blockchain spec, "Permissive BFT Header Processing" (step 4: the header signature verifies the signed content, `verify vk_d ⟦bhToSign bh⟧ (bhSig bh)`, with `verify` an abstract relation) and "Block body processing" (the UTxO, delegation and update payloads are checked against their hashes in the header; the VSS payload is not) ([Byron blockchain spec](../ledger/byron-blockchain-spec.md)). Haskell: `verifyHeaderSignature`, `verifyHeaderIntegrity`, `verifyBlockIntegrity` (ouroboros-consensus 88ae3dbc, `ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Ledger/Integrity.hs:22-68`), `validateView` (`Byron/Ledger/PBFT.hs:42-76`), `verifyDSIGN` of `ByronDSIGN` (`Byron/Crypto/DSIGN.hs:108-111`), `abobMatchesBody` (cardano-ledger 8af7a3a9, `eras/byron/ledger/impl/src/Cardano/Chain/Byron/API/Common.hs:145-160`), `validateHeaderMatchesBody` (`Cardano/Chain/Block/Validation.hs:307-327`), `recoverSignedBytes` (`Block/Header.hs:707-720`), `verifySignatureRaw = CC.verify` (`eras/byron/crypto/src/Cardano/Crypto/Signing/Signature.hs:228-233`; `CC` is cardano-crypto's `Cardano.Crypto.Wallet`, not vendored at the pins).
+
+**Era:** Byron
+
+**Spec says:** the header signature must verify under the delegate's key; each signed payload's hash in the header must match the body; the VSS payload is not verified. `verify` is left abstract.
+
+**Haskell does:** `verifyBlockIntegrity` is the PBFT signature (over `"01" <> genesis XPub <> "\x09" <> CBOR(config magic)` followed by the header's signed annotations), the header's protocol magic against the config's, and `blockMatchesHeader` (the transaction Merkle root and witness hash, the delegation and update payload hashes; EBBs always pass). The signature is cardano-crypto's `CC.verify`, measured with db-analyser 11.2.4's full ledger validation (whose PBFT header check runs the same `verifyDSIGN` before the delegation lookup, `Protocol/PBFT.hs:338-363`) on 19 crafted signatures over preprod block 1 (`tests/fixtures/haskell-db/preprod/byron-dsign-db-analyser.json`): it accepts `S + L` (also under a key whose `x` is the `sqrt(-1)` root; rejects `S + 2L`, whose bit 253 is set), small-order, mixed-order and non-canonical public keys (the identity as `y = 1`, `y = 1 + p` and with the sign bit set, points of order 2, 4 and 8, the order-4 point as `y = p`, whose hash is over the bytes as given, and `a·B + T8` with `S` and with `S + L`), and is cofactorless and byte-exact on `R` (a non-canonical or sign-flipped identity `R`, and an `R` that only the cofactored equation accepts, are rejected); a key with no `x` is rejected. Not checked anywhere in the integrity check: the chain code half of the delegate key, the delegation certificate's issuer, epoch and signature (the Byron ledger's job), and the SSC payload.
+
+**Delta:** `consensus.byron.integrity` ports the four functions with Haskell's structure (`ByronBlockConfig` carries the protocol magic and `10 k` epoch slots). `ledger.eras.byron.signing.verify_signature_raw` asks libsodium (`crypto.dsign.ed25519_verify`, the one Ed25519 backend) first and, when it rejects, decides the measured rules with plain Edwards arithmetic: whatever libsodium accepts the rules accept too, and all eleven measured cases where they differ (`S + L` under two keys, and nine small-order, mixed-order or non-canonical keys) take Haskell's side. The rules are a model of the measured verdicts, not a transcription of cardano-crypto's code. The signatures for keys with a torsion part are found by choosing `R = r·B + T` until `T` cancels `h` times the key's torsion part (`capture_byron_dsign_db_analyser.py`).
+
+**Implications:** a Byron block whose signature uses one of these encodings gets Haskell's integrity verdict, where a libsodium-only check would truncate a block Haskell keeps on an ImmutableDB or VolatileDB open after a crash. The Byron PBFT header check (M7.4.27) must use `verify_signature_raw`, not `ed25519_verify`, or it would reject blocks Haskell adopts. Evidence: all 46 Haskell-written preprod Byron blocks (45 regular, 1 EBB) and the Byron consensus goldens (disk, N2N, N2C, headers) pass; 53 rows (those blocks and their mutations, including Merkle roots of 2 to 17 distinct transactions and a root with the children swapped) get the verdict that follows from Haskell's code for each of `matches_header`, `header_signature`, `header_integrity` and `integrity`, and each row's `matches_header` is the one ouroboros-consensus's own `blockMatchesHeader` gives (the pinned `blockfetch-client-traces` image, `tests/fixtures/haskell-db/byron-matches-header-blockfetch.json`); the ledger's `block/Header`/`block/Body` goldens match (`mkProof`); `detectCorruption` (every one-byte change) is ported; 11 planted mutants are each caught (`packages/vibe-cardano/tests/consensus/test_byron_integrity.py`).
+
+**Status:** the library is done (M7.3.8d, VNODE-747); the live rows of all four outputs wait for the oracle's Byron `block_integrity` branch (oracle lane, milestones.md S1/S3/S5 wave O held row). The storage call sites are M7.2.7b's (S2).
+
+**Discovered during:** M7.3.8d (VNODE-747)
 
 ---
 

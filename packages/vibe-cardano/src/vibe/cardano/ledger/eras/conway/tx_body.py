@@ -296,15 +296,25 @@ def decode_body_field(d: Decoder, field: int) -> Any:
     raise ValueError(f"vibe decodes body fields 4, 19 and 20 itself, not {field}")
 
 
+_OUTPUTS = 1
+_COLLATERAL_RETURN = 16
+
+
 def _vibe_fields(data: bytes, start: int, version: Version) -> dict[int, Any]:
     """Run :func:`decode_body_field` on each field 4/19/20 of the body map at ``data[start:]``.
+
+    The outputs (key 1) and the collateral return (key 16) are the fork's, except for
+    their native reference scripts, which :func:`~vibe.cardano.ledger.eras.conway.tx_out.check_native_script_ref`
+    decodes with ``dec_timelock`` (M7.1.10b; the fork's ``NativeScript`` takes
+    out-of-range integers).
 
     Offsets in a failure are offsets into ``data``. A typed ``DecoderError`` of a
     leaf decoder becomes a ``DeserialiseFailure`` where the decoder stopped, as
     ``decode_full`` reports it.
     """
-    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.decoder import VersionedDecoder, decode_list
     from vibe.cardano.binary.decoding import DecoderError
+    from vibe.cardano.ledger.eras.conway.tx_out import check_native_script_ref
 
     d = VersionedDecoder(data, version, offset=start)
     out: dict[int, Any] = {}
@@ -315,6 +325,10 @@ def _vibe_fields(data: bytes, start: int, version: Version) -> dict[int, Any]:
             k = d.decode_word()
             if k in BODY_GUARDS:
                 out[k] = decode_body_field(d, k)
+            elif k == _OUTPUTS:
+                decode_list(d, check_native_script_ref)
+            elif k == _COLLATERAL_RETURN:
+                check_native_script_ref(d)
             else:
                 d.skip_well_formed()  # type: ignore[attr-defined]
             i += 1
