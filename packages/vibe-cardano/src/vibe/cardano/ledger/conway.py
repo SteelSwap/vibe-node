@@ -1,20 +1,13 @@
-"""Conway-era ledger validation rules: governance actions, voting, DRep delegation.
+"""Legacy Conway-era rules: ratification and enactment helpers.
 
-Conway extends Babbage with on-chain governance (CIP-1694), adding:
-
-Governance rules:
-    - **ProposalDepositMismatch**: Proposal deposit must match govActionDeposit param
-    - **ProposalReturnAddrNotReward**: Return address must be a valid reward address
-    - **ProposalExpired**: Proposals expire after govActionLifetime epochs
-    - **DuplicateGovActionId**: No duplicate governance action IDs in a tx
+The GOV rule (proposals and votes, ``ConwayGovPredFailure``) is ported in
+``vibe.cardano.ledger.eras.conway.rules.gov`` (M7.4.12); its earlier stand-ins here
+(``validate_proposal(s)``, ``validate_voting_procedures``, ``validate_spo_vote``,
+``validate_hard_fork_initiation``, ``validate_treasury_withdrawals``, ``apply_conway_tx``)
+are gone. What remains is legacy, replaced by its own M7.4 modules.
 
 The flat DRep and vote-delegation certificate handlers were deleted in m7.4.10:
 Conway DELEG is eras/conway/rules/deleg.py; DRep certificates are GOVCERT's (m7.4.11).
-
-Voting rules:
-    - **VoterNotAuthorized**: Voter must be authorized for their role
-    - **VotingOnExpiredProposal**: Cannot vote on an expired proposal
-    - **GovActionIdNotFound**: Voted-on proposal must exist
 
 Ratification (simplified):
     - Check approval thresholds per action type
@@ -24,184 +17,27 @@ Spec references:
     * Conway ledger formal spec, Section 5 (Governance)
     * Conway ledger formal spec, Section 6 (Ratification)
     * CIP-1694 (on-chain governance)
-    * ``cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Gov.hs``
-    * ``cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/GovCert.hs``
 
 Haskell references:
-    * ``conwayGovTransition`` in ``Cardano.Ledger.Conway.Rules.Gov``
-    * ``ConwayGovPredFailure``: ProposalDepositIncorrect, etc.
+    * ``ratifyTransition`` and ``spoAcceptedRatio`` in ``Cardano.Ledger.Conway.Rules.Ratify``
 """
 
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass
 
 from vibe.cardano.ledger.conway_types import (
     DEFAULT_RATIFICATION_THRESHOLDS,
     ConwayProtocolParams,
     DRep,
     DRepType,
-    GovAction,
     GovActionId,
     GovActionType,
     GovernanceState,
-    ProposalProcedure,
     RatificationThresholds,
     Vote,
-    Voter,
     VoterRole,
-    VotingProcedures,
 )
-
-# ---------------------------------------------------------------------------
-# Proposal validation
-# ---------------------------------------------------------------------------
-
-
-def validate_proposal(
-    proposal: ProposalProcedure,
-    params: ConwayProtocolParams,
-    gov_state: GovernanceState,
-) -> list[str]:
-    """Validate a governance proposal procedure.
-
-    Spec ref: Conway formal spec, ``GOV`` transition rule for proposals.
-    Haskell ref: ``conwayGovTransition`` proposal validation in
-        ``Cardano.Ledger.Conway.Rules.Gov``
-
-    Args:
-        proposal: The proposal to validate.
-        params: Conway protocol parameters.
-        gov_state: Current governance state.
-
-    Returns:
-        List of error strings (empty = valid).
-    """
-    errors: list[str] = []
-
-    # --- Deposit must match govActionDeposit ---
-    # Spec: deposit == govActionDeposit pp
-    # Haskell: ProposalDepositIncorrect
-    if proposal.deposit != params.gov_action_deposit:
-        errors.append(
-            f"ProposalDepositMismatch: deposit={proposal.deposit}, "
-            f"required={params.gov_action_deposit}"
-        )
-
-    # --- Return address must be a valid reward address (29 bytes) ---
-    # Spec: returnAddr must be a valid reward address
-    # Haskell: ProposalProcedureNetworkIdMismatch (simplified)
-    if len(proposal.return_addr) != 29:
-        errors.append(
-            f"ProposalReturnAddrInvalid: return address is "
-            f"{len(proposal.return_addr)} bytes, expected 29"
-        )
-
-    # --- Anchor URL must not be empty ---
-    if not proposal.anchor.url:
-        errors.append("ProposalAnchorEmpty: proposal anchor URL is empty")
-
-    # --- Anchor data hash must be 32 bytes ---
-    if len(proposal.anchor.data_hash) != 32:
-        errors.append(
-            f"ProposalAnchorHashInvalid: anchor hash is "
-            f"{len(proposal.anchor.data_hash)} bytes, expected 32"
-        )
-
-    return errors
-
-
-def validate_proposals(
-    proposals: list[ProposalProcedure],
-    params: ConwayProtocolParams,
-    gov_state: GovernanceState,
-) -> list[str]:
-    """Validate all proposals in a transaction.
-
-    Args:
-        proposals: List of proposals.
-        params: Conway protocol parameters.
-        gov_state: Current governance state.
-
-    Returns:
-        List of error strings (empty = valid).
-    """
-    errors: list[str] = []
-    for i, prop in enumerate(proposals):
-        prop_errors = validate_proposal(prop, params, gov_state)
-        for err in prop_errors:
-            errors.append(f"Proposal[{i}]: {err}")
-    return errors
-
-
-# ---------------------------------------------------------------------------
-# Voting validation
-# ---------------------------------------------------------------------------
-
-
-def validate_voting_procedures(
-    voting_procedures: VotingProcedures,
-    gov_state: GovernanceState,
-    current_epoch: int,
-    params: ConwayProtocolParams,
-) -> list[str]:
-    """Validate all voting procedures in a transaction.
-
-    Spec ref: Conway formal spec, ``GOV`` transition rule for votes.
-    Haskell ref: ``conwayGovTransition`` voting validation in
-        ``Cardano.Ledger.Conway.Rules.Gov``
-
-    Args:
-        voting_procedures: All votes in the transaction.
-        gov_state: Current governance state.
-        current_epoch: Current epoch number.
-        params: Conway protocol parameters.
-
-    Returns:
-        List of error strings (empty = valid).
-    """
-    errors: list[str] = []
-
-    for voter, votes in voting_procedures.items():
-        # --- Voter authorization ---
-        if voter.role == VoterRole.CONSTITUTIONAL_COMMITTEE:
-            # CC member must be in the committee
-            if voter.credential not in gov_state.committee:
-                errors.append(
-                    f"VoterNotAuthorized: CC member "
-                    f"{voter.credential.hex()[:16]}... not in committee"
-                )
-            elif gov_state.committee[voter.credential] < current_epoch:
-                errors.append(
-                    f"VoterExpired: CC member "
-                    f"{voter.credential.hex()[:16]}... term expired at epoch "
-                    f"{gov_state.committee[voter.credential]}"
-                )
-
-        elif voter.role == VoterRole.DREP:
-            # DRep must be registered
-            if voter.credential not in gov_state.dreps:
-                errors.append(
-                    f"VoterNotAuthorized: DRep {voter.credential.hex()[:16]}... not registered"
-                )
-
-        elif voter.role == VoterRole.STAKE_POOL:
-            # SPO must be a registered pool
-            errors.extend(validate_spo_vote(voter, gov_state))
-
-        # --- Each voted-on proposal must exist ---
-        for action_id in votes:
-            if action_id not in gov_state.proposals:
-                errors.append(
-                    f"GovActionIdNotFound: action "
-                    f"tx_id={action_id.tx_id.hex()[:16]}..., "
-                    f"index={action_id.gov_action_index} "
-                    f"not found in active proposals"
-                )
-
-    return errors
-
 
 # ---------------------------------------------------------------------------
 # Default SPO vote logic
@@ -471,160 +307,6 @@ def check_ratification(
 
 
 # ---------------------------------------------------------------------------
-# SPO vote validation
-# ---------------------------------------------------------------------------
-
-
-def validate_spo_vote(
-    voter: Voter,
-    gov_state: GovernanceState,
-) -> list[str]:
-    """Validate that a stake pool operator is authorized to vote.
-
-    SPOs must be registered pool operators to vote on governance actions.
-
-    Spec ref: Conway formal spec, SPO voting authorization.
-    Haskell ref: ``conwayGovTransition`` SPO vote validation in
-        ``Cardano.Ledger.Conway.Rules.Gov``
-
-    Args:
-        voter: The SPO voter.
-        gov_state: Current governance state.
-
-    Returns:
-        List of error strings (empty = valid).
-    """
-    errors: list[str] = []
-    if voter.role != VoterRole.STAKE_POOL:
-        return errors
-
-    if gov_state.registered_pools and voter.credential not in gov_state.registered_pools:
-        errors.append(
-            f"VoterNotAuthorized: SPO pool_id "
-            f"{voter.credential.hex()[:16]}... is not a registered pool"
-        )
-    return errors
-
-
-# ---------------------------------------------------------------------------
-# Hard fork initiation validation
-# ---------------------------------------------------------------------------
-
-
-def validate_hard_fork_initiation(
-    action: GovAction,
-    gov_state: GovernanceState,
-) -> list[str]:
-    """Validate a HardForkInitiation governance action.
-
-    The target protocol version must be exactly one major version higher
-    than the current protocol version.
-
-    Spec ref: Conway formal spec, HardForkInitiation validation.
-    Haskell ref: ``HardForkInitiation`` validation in
-        ``Cardano.Ledger.Conway.Rules.Gov``
-
-    Args:
-        action: The governance action (must be HardForkInitiation).
-        gov_state: Current governance state.
-
-    Returns:
-        List of error strings (empty = valid).
-    """
-    errors: list[str] = []
-
-    if action.action_type != GovActionType.HARD_FORK_INITIATION:
-        return errors
-
-    if action.payload is None:
-        errors.append(
-            "HardForkInitiationMissingVersion: "
-            "HardForkInitiation must specify a target protocol version"
-        )
-        return errors
-
-    target_version = action.payload
-    if not isinstance(target_version, tuple) or len(target_version) != 2:
-        errors.append(
-            f"HardForkInitiationInvalidVersion: "
-            f"target version must be (major, minor) tuple, got {target_version!r}"
-        )
-        return errors
-
-    current_major, _current_minor = gov_state.current_protocol_version
-    target_major, target_minor = target_version
-
-    if target_major != current_major + 1:
-        errors.append(
-            f"HardForkInitiationVersionMismatch: "
-            f"target major version {target_major} must be exactly one "
-            f"higher than current {current_major}"
-        )
-
-    if target_minor < 0:
-        errors.append(
-            f"HardForkInitiationInvalidMinor: "
-            f"target minor version {target_minor} must be non-negative"
-        )
-
-    return errors
-
-
-# ---------------------------------------------------------------------------
-# Treasury withdrawal validation
-# ---------------------------------------------------------------------------
-
-
-def validate_treasury_withdrawals(
-    action: GovAction,
-) -> list[str]:
-    """Validate a TreasuryWithdrawals governance action.
-
-    Withdrawal amounts must be positive and destinations must be valid
-    29-byte reward addresses.
-
-    Spec ref: Conway formal spec, TreasuryWithdrawals validation.
-    Haskell ref: ``TreasuryWithdrawals`` validation in
-        ``Cardano.Ledger.Conway.Rules.Gov``
-
-    Args:
-        action: The governance action (must be TreasuryWithdrawals).
-
-    Returns:
-        List of error strings (empty = valid).
-    """
-    errors: list[str] = []
-
-    if action.action_type != GovActionType.TREASURY_WITHDRAWALS:
-        return errors
-
-    if action.payload is None:
-        errors.append("TreasuryWithdrawalsEmpty: TreasuryWithdrawals must specify withdrawal map")
-        return errors
-
-    if not isinstance(action.payload, dict):
-        errors.append(
-            f"TreasuryWithdrawalsInvalidPayload: "
-            f"expected dict of reward_addr -> amount, got {type(action.payload).__name__}"
-        )
-        return errors
-
-    for addr, amount in action.payload.items():
-        if not isinstance(addr, bytes) or len(addr) != 29:
-            errors.append(
-                f"TreasuryWithdrawalInvalidAddr: "
-                f"reward address must be 29 bytes, got {len(addr) if isinstance(addr, bytes) else type(addr).__name__}"
-            )
-        if not isinstance(amount, int) or amount <= 0:
-            errors.append(
-                f"TreasuryWithdrawalNonPositiveAmount: "
-                f"withdrawal amount must be positive, got {amount}"
-            )
-
-    return errors
-
-
-# ---------------------------------------------------------------------------
 # No confidence effects
 # ---------------------------------------------------------------------------
 
@@ -764,103 +446,6 @@ def validate_withdrawal_delegation(
             f"voting power to any DRep"
         ]
     return []
-
-
-# ---------------------------------------------------------------------------
-# ApplyTx — Conway transaction application
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class ConwayTx:
-    """Simplified Conway transaction for governance processing.
-
-    This is a minimal representation focusing on the governance-relevant
-    fields. Full transaction processing will integrate with the Babbage
-    UTXO rules.
-
-    Spec ref: Conway formal spec, ``ConwayTxBody`` governance fields.
-    Haskell ref: ``ConwayTxBody`` in ``Cardano.Ledger.Conway.TxBody``
-    """
-
-    proposals: list[ProposalProcedure] = None  # type: ignore[assignment]
-    """Governance proposals in this transaction."""
-
-    voting_procedures: VotingProcedures = None  # type: ignore[assignment]
-    """Votes cast in this transaction."""
-
-    tx_id: bytes = b""
-    """Transaction ID (32 bytes)."""
-
-    def __post_init__(self) -> None:
-        if self.proposals is None:
-            self.proposals = []
-        if self.voting_procedures is None:
-            self.voting_procedures = {}
-
-
-def apply_conway_tx(
-    tx: ConwayTx,
-    gov_state: GovernanceState,
-    params: ConwayProtocolParams,
-    current_epoch: int,
-) -> GovernanceState:
-    """Apply a Conway transaction's proposals and votes to the governance state.
-
-    Proposals are validated and added to the active set; votes are validated and
-    recorded. Certificates are not handled here (m7.4.10 deleted the flat handlers;
-    Conway DELEG is eras/conway/rules/deleg.py, CERTS and GOVCERT are m7.4.11's).
-
-    Spec ref: Conway formal spec, ``GOV`` and ``GOVCERT`` transition rules.
-    Haskell ref: ``conwayGovTransition`` in
-        ``Cardano.Ledger.Conway.Rules.Gov``
-
-    Args:
-        tx: The Conway transaction to apply.
-        gov_state: Current governance state.
-        params: Conway protocol parameters.
-        current_epoch: Current epoch number.
-
-    Returns:
-        New GovernanceState with the transaction's effects applied.
-
-    Raises:
-        ConwayValidationError: If proposals or votes fail validation.
-    """
-    new_state = deepcopy(gov_state)
-
-    # --- Validate and add proposals ---
-    if tx.proposals:
-        errors = validate_proposals(tx.proposals, params, new_state)
-        if errors:
-            raise ConwayValidationError(errors)
-
-        for i, proposal in enumerate(tx.proposals):
-            action_id = GovActionId(
-                tx_id=tx.tx_id,
-                gov_action_index=i,
-            )
-            new_state.proposals[action_id] = proposal
-            new_state.votes[action_id] = {}
-
-    # --- Validate and record votes ---
-    if tx.voting_procedures:
-        errors = validate_voting_procedures(
-            tx.voting_procedures,
-            new_state,
-            current_epoch,
-            params,
-        )
-        if errors:
-            raise ConwayValidationError(errors)
-
-        for voter, votes in tx.voting_procedures.items():
-            for action_id, procedure in votes.items():
-                if action_id not in new_state.votes:
-                    new_state.votes[action_id] = {}
-                new_state.votes[action_id][voter] = procedure
-
-    return new_state
 
 
 # ---------------------------------------------------------------------------

@@ -420,6 +420,61 @@ def dec_vote(d: Decoder) -> Vote:
     return Vote(n)
 
 
+def voter_key(v: Any) -> tuple[int, tuple[int, bytes] | bytes]:
+    """Haskell's derived ``Ord Voter``: constructor order, then the credential or pool id.
+
+    ``data Voter = CommitteeVoter !(Credential HotCommitteeRole) | DRepVoter !(Credential
+    DRepRole) | StakePoolVoter !(KeyHash StakePool)`` (Procedures.hs:351-355); credentials
+    compare script hashes first (``cred_ord``).
+    """
+    from vibe.cardano.ledger.core.state_codec import cred_ord
+    from vibe.cardano.ledger.eras.conway.governance.procedures import (
+        CommitteeVoter,
+        DRepVoter,
+    )
+
+    if isinstance(v, CommitteeVoter):
+        return (0, cred_ord(v.credential))
+    if isinstance(v, DRepVoter):
+        return (1, cred_ord(v.credential))
+    return (2, bytes(v.pool_id))
+
+
+def enc_voter(v: Any) -> bytes:
+    """``EncCBOR Voter``: ``[0|1, hot]``, ``[2|3, drep]`` or ``[4, pool]`` (key hash, then
+    script hash; Procedures.hs:394-406). The tag is an ``encodeWord8``.
+    """
+    from vibe.cardano.ledger.core.state_codec import cred_ord
+    from vibe.cardano.ledger.eras.conway.governance.procedures import (
+        CommitteeVoter,
+        DRepVoter,
+    )
+
+    if isinstance(v, CommitteeVoter | DRepVoter):
+        is_script, h = cred_ord(v.credential)
+        base = 0 if isinstance(v, CommitteeVoter) else 2
+        return _sum_head(2, base + (1 if is_script == 0 else 0)) + enc_hash(h)
+    return _sum_head(2, 4) + enc_hash(bytes(v.pool_id))
+
+
+def enc_voting_procedure(vp: Any) -> bytes:
+    """``EncCBOR (VotingProcedure era)``: ``[vote, anchor / null]`` (``Rec``, Procedures.hs:514-519)."""
+    return _list_len(2) + enc_vote(vp.vote) + enc_null_strict_maybe(vp.anchor, enc_anchor)
+
+
+def enc_voting_procedures(vps: Any) -> bytes:
+    """``EncCBOR (VotingProcedures era)``: ``encodeMap`` of voters to ``encodeMap`` of
+    action ids to procedures (newtype-derived, Procedures.hs:431-435): keys ascending,
+    variable length.
+    """
+    return enc_map(
+        vps.procedures,
+        enc_voter,
+        lambda votes: enc_map(votes, enc_gov_action_id, enc_voting_procedure),
+        voter_key,
+    )
+
+
 def enc_anchor(a: Anchor) -> bytes:
     """``EncCBOR Anchor``: ``[url, dataHash]``.
 

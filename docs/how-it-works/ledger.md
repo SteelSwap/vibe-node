@@ -19,9 +19,14 @@ When a transaction arrives, the ledger runs it through a gauntlet of checks:
 - **Do the inputs exist?** Every UTxO being consumed must actually exist and not have been spent already.
 - **Are the signatures valid?** The owner of each input must have signed the transaction.
 - **Does the balance add up?** Total inputs must equal total outputs plus the fee. No ADA can appear or vanish.
-- **Is the fee sufficient?** The fee must meet the minimum required by the current protocol parameters.
+- **Is the fee sufficient?** The fee must meet the minimum required by the current protocol parameters: a fixed part, a price per byte of the transaction, the price of the script execution budgets it declares, and, since Conway, a fee for the reference scripts it uses. That last fee gets dearer by tiers: every 25,600 bytes of reference script the price per byte goes up by a factor of 1.2, and the total is rounded down only once, at the end. The size that counts is the size of the bytes the transaction arrived with (without its is-valid flag), never a re-encoding. Every output must also hold a minimum amount of ADA: 160 bytes of overhead plus the output's own size, times the per-byte price. vibe-node's fee, size and minimum-ADA arithmetic is checked against the numbers the Haskell node reported for 500 test transactions.
 - **Are native tokens balanced?** If the transaction involves tokens (NFTs, fungible tokens), those must balance too.
-- **Do scripts pass?** If any input is locked by a smart contract, that contract must approve the spend (see [Script Evaluation](plutus.md)).
+- **Do scripts pass?** If any input is locked by a smart contract, that contract must approve the spend (see [Script Evaluation](plutus.md)). The simplest scripts, native scripts, are just rules about signatures and time: "signed by this key", "all of", "any of", "at least m of" these rules, "not before slot s", "not after slot s". The time rules are judged against the transaction's own validity interval, not against the slot the node happens to be at: a "not before slot s" rule holds only if the transaction itself says it is invalid before some slot at or after s; a transaction with no such lower bound never satisfies it, however late it is submitted. Only ordinary key witnesses count as signatures. The scripts a transaction must run are found by position: each certificate, proposal, withdrawal, vote or input that needs a script gets the index it has among all items of its kind, and that index is how a redeemer points at it.
+- **Is it on time?** A transaction may say "not valid before slot a" and "not valid from slot b on"; the slot it is applied in must fall inside that window.
+- **Is it small enough?** The transaction must fit the maximum size, its scripts' declared budgets must fit the per-transaction limit (memory and steps each), and it may use only so many collateral inputs.
+- **Does an input appear twice?** At protocol versions 9 and 10 an input may not be both spent and referenced; from version 11 that is allowed.
+
+In the Haskell node, which vibe-node copies, the checks of one rule do not stop at the first problem: they all run, and the transaction is rejected with the list of everything that failed, in a fixed order. The error the node sends back is that list, encoded the same way every time, and vibe-node's encoding of these failures is checked byte for byte against the Haskell node's answers for 75 rejected test transactions.
 
 The ledger also handles staking operations (delegation, pool registration), governance actions (votes, proposals), and protocol parameter updates — each with their own set of rules.
 
@@ -47,6 +52,31 @@ does. When the sets live on disk, a delegation therefore writes one row, not a w
 state and error bytes as the Haskell node's ledger. These rules are not yet on the node's
 live path. The certificate dispatch and DRep certificates (M7.4.11) and the live
 certificate path (M7.4.26) come next.
+
+Proposals and votes go through the **GOV** rule, a port of the Haskell node's
+`Conway.Rules.Gov`. Each proposal must pay exactly the governance-action deposit, return
+it to a registered stake account on the right network, be well formed (no empty or
+out-of-range parameter change, no zero treasury withdrawal), carry the constitution's
+guardrails script hash when it changes parameters or withdraws from the treasury, and
+point at the right parent: the last enacted action of its kind or a pending one of the
+same kind. A hard fork must step to the next version (the next minor, or the next major
+with minor 0). Each vote must come from a known voter (a committee hot key, a registered
+DRep or a registered pool), name a live action, and be one that voter may cast: pools
+do not vote on a new constitution or treasury withdrawals, the committee does not vote
+on its own replacement or on no-confidence. In the bootstrap phase (protocol version 9)
+only parameter changes, hard forks and info actions may be proposed, the committee and
+pools vote only on those, and DReps only on info actions. The failures, their order and their bytes are checked against the Haskell node's
+`applyTx` at protocol versions 9, 10 and 11 (59 transactions at each, frozen in
+`tests/conformance/vectors/ledger/gov/`), and the Haskell node's own GOV tests are
+transcribed.
+
+```mermaid
+flowchart TD
+    T["transaction:<br/>proposals + votes"] --> U{"PV 11+:<br/>unelected committee voters?"}
+    U --> P["each proposal in order:<br/>bootstrap, hard-fork step, well-formed,<br/>accounts, deposit, network,<br/>guardrails, parent"]
+    P --> V["votes: voters exist?<br/>actions exist? bootstrap?<br/>expired? allowed?"]
+    V --> A["add proposals and votes;<br/>drop votes of DReps<br/>unregistered by this tx"]
+```
 
 Governance votes are weighed by stake: a DRep's vote counts as much ADA as is delegated
 to it. Adding that up for every stake account at once would make one block slow at the

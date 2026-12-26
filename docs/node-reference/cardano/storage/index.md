@@ -1054,8 +1054,17 @@ every traced block is in `volatile/` or `immutable/` (an empty trace, or a relay
 before its kill, fails). After each restart the harness measures how long vibe takes to pass
 the higher of its pre-kill tip and the tip it restored, and at the end it compares vibe's tip
 with both Haskell nodes' tips; `infra/devnet/README.md` ("Kill cycles") has the command and the outputs.
-The power-loss invariant (no corruption, and an ImmutableDB tip that never regresses below what
-was fsynced) is the checker's `--mode power-loss`, left to m7.0.14.
+The power loss is a separate lane (m7.0.14, `killcycle.sh MODE=power-loss`). The relay's
+database sits on LazyFS (`infra/devnet/chaos/`), a FUSE file system that writes file data to the
+volume only on `fsync` or at its 30 s writeback checkpoint. A cut, aimed at an ImmutableDB chunk
+append, a VolatileDB block write or a ledger snapshot write, drops every un-fsynced page. Because
+nothing is fsynced, as in Haskell, blocks may be lost. The invariant is the recovery: the clean
+marker is gone, the restart traces `TraceLastShutdownUnclean` and validates everything
+(Recovery.hs:28-113), and the node re-converges on the Haskell tip with no intervention. The
+checker's `--mode power-loss` opens a copy of what the volume holds and counts the lost adopted
+blocks without failing them. A keyless Haskell 11.2.4 relay under the same schedule is the
+control. `infra/devnet/README.md` ("Power-loss cycles") has the commands and outputs, and
+`infra/devnet/results/m7.0.14/` has the recorded runs.
 
 The nonce cache is not part of Haskell's ChainDB (the nonces live in the LedgerDB's ledger
 states), so the boot checks it against the restored chain in `node/run.py`

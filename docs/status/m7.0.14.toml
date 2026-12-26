@@ -1,0 +1,14 @@
+module = "m7.0.14"
+vnode = "VNODE-482"
+pr = [273]
+state = "merged"
+closes = ["EVID-10"]
+summary = "Power-loss chaos lane: LazyFS (pinned 3edad01a, sources hash-checked) under a keyless relay's database, seeded file-class cuts (immutable chunk, volatile block, ledger snapshot, timed) through killcycle.sh MODE=power-loss, a database census and killcheck's power-loss check (it opens a copy of what the volume holds with the node's own code). Each cycle must leave no clean marker, trace LastShutdownUnclean and resync; at the end the node must agree with both Haskell nodes. Haskell 11.2.4 control: 50/50 cycles (seed 1414), vibe-relay 20/20. Caveats: H2, the praos nonce cache is empty after most cuts (M7.6.9); H3, vibe keeps running after an FsError (runtime); vibe's stores are still the legacy ones until M7.2.7/M7.3.8, when the 50 vibe cycles are re-run; the devnet runs predate a12bd210's fault-arming change, which the next VNODE-482 run confirms."
+
+[[evidence]]
+label = "Power-loss results: Haskell control 50/50 and vibe 20/20 cycles, seed 1414, with the caveats"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/results/m7.0.14/README.md"
+
+[[evidence]]
+label = "Power-loss harness tests (schedule, crash patterns, census, report, compose override)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/test_power_loss_harness.py"

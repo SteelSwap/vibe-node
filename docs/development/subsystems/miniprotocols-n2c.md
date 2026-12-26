@@ -985,7 +985,7 @@ commands, frozen in `tests/conformance/vectors/network/n2c_cli.jsonl` and replay
 LocalStateQuery server by `tests/conformance/test_n2c_cli_vectors.py`, with a two-socket differential for C3
 ([cardano-cli conformance](#cardano-cli-conformance-m7817a)), and its handshake cases against vibe's listener,
 frozen in `n2c_cli_vibe.json` and compared by `tests/conformance/test_n2c_cli_handshake_vectors.py`
-([part c](#the-cardano-cli-differential-part-c)). Codec and server modules are verified on the
+([part c](#the-cardano-cli-differential-part-c)). The LocalTxSubmission server (8.10) plugs into the tx differential (m7.0.9) as its `n2c` sink: one `MsgSubmitTx` per mutation or corpus case, compared with Haskell's accept, `MsgRejectTx` bytes, or closed connection for an undecodable GenTx (strict xfails owned by M7.8.10 in `tests/conformance/divergences/n2c.toml`; see the [Testing Guide](../../reference/testing.md#tx-differential-m709)). Codec and server modules are verified on the
 `CardanoNodeToClientVersion19` golden corpus, the CDDL specs and byte diffs against a live 11.2.4 socket.
 
 ## Phase Assignment
