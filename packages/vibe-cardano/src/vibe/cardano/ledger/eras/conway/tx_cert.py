@@ -16,6 +16,12 @@ Placeholders: ``Coin`` and ``EpochNo`` are ``int`` (the DELEG/POOL rules build a
 read them as ``int``). ``StakePoolParams`` is the ledger state contract's
 (``ledger/core/state/stake_pool.py``, ``Cardano.Ledger.State.StakePool``).
 
+The deposit and refund folds of a certificate sequence (``getTotalDepositsTxCerts``,
+``getTotalRefundsTxCerts``: ``conwayTotalDepositsTxCerts`` and
+``conwayTotalRefundsTxCerts`` over Shelley's, T:863-904) are here too (m7.4.9a); the UTXO
+rule's deposit pot (``updateUTxOStateDeposits``) and value conservation read them through
+``ConwayTxBody``'s ``getTotalDepositsTxBody``/``getTotalRefundsTxBody``.
+
 ``decode_conway_tx_cert`` (m7.1.9) decodes on the caller's ``Decoder`` at the
 caller's version, so the transaction-body decoder (m7.1.11) can run it on the
 memoised body's key-4 slice and get Haskell's failure offsets. Its leaf decoders are
@@ -26,14 +32,16 @@ imported when it runs (contracts import only contracts at import time):
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.core_types import Credential, KeyHash, ScriptHash
 from vibe.cardano.ledger.eras.conway.governance.procedures import Anchor
 
 if TYPE_CHECKING:
+    from vibe.cardano.ledger.core.coin import Coin
     from vibe.cardano.ledger.core.state.stake_pool import StakePoolParams
 
 __haskell_api__ = "Cardano.Ledger.Conway.TxCert"
@@ -361,3 +369,135 @@ def decode_conway_tx_cert(d: Decoder) -> ConwayTxCert:
         return conway(d, tag)
 
     return decode_record_sum(d, "ConwayTxCert", by_tag)
+
+
+# ---------------------------------------------------------------------------
+# Deposits and refunds of a certificate sequence (EraTxCert, T:138-150, 863-904)
+# ---------------------------------------------------------------------------
+
+
+def lookup_reg_stake_tx_cert(cert: ConwayTxCert) -> Credential | None:
+    """``lookupRegStakeTxCert`` of ``EraTxCert ConwayEra`` (T:138-142).
+
+    The registered credential of ``RegTxCert`` / ``RegDepositTxCert`` (``ConwayRegCert``,
+    with or without a deposit) and ``RegDepositDelegTxCert`` (``ConwayRegDelegCert``).
+    """
+    if isinstance(cert, (ConwayRegCert, ConwayRegDelegCert)):
+        return cert.credential
+    return None
+
+
+def lookup_unreg_stake_tx_cert(cert: ConwayTxCert) -> Credential | None:
+    """``lookupUnRegStakeTxCert`` of ``EraTxCert ConwayEra`` (T:143-146): ``ConwayUnRegCert``."""
+    return cert.credential if isinstance(cert, ConwayUnRegCert) else None
+
+
+def shelley_total_deposits_tx_certs(
+    pp: Any, is_reg_pool_registered: Callable[[KeyHash], bool], certs: Iterable[ConwayTxCert]
+) -> Coin:
+    """The key and pool deposits a certificate sequence takes.
+
+    ``numKeys <×> ppKeyDeposit <+> numNewRegPoolCerts <×> ppPoolDeposit``: the key deposit
+    *parameter* for every registration (``isRegStakeTxCert``), and the pool deposit for
+    each pool that is neither registered nor registered earlier in ``certs``.
+
+    Haskell: ``shelleyTotalDepositsTxCerts``
+    (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/TxCert.hs:670-690).
+    """
+    from vibe.cardano.ledger.core.coin import Coin
+
+    num_keys = 0
+    new_pools: set[KeyHash] = set()
+    for c in certs:
+        if lookup_reg_stake_tx_cert(c) is not None:
+            num_keys += 1
+        elif isinstance(c, RegPool):
+            pid = c.params.spp_id
+            if not (is_reg_pool_registered(pid) or pid in new_pools):
+                new_pools.add(pid)
+    return Coin(
+        num_keys * pp.cpp_key_deposit.un_compact_coin
+        + len(new_pools) * pp.cpp_pool_deposit.un_compact_coin
+    )
+
+
+def shelley_total_refunds_tx_certs(
+    pp: Any, lookup_deposit: Callable[[Credential], Coin | None], certs: Iterable[ConwayTxCert]
+) -> Coin:
+    """The key-deposit refunds of a certificate sequence.
+
+    A left fold keeping the credentials registered so far in ``certs``: an
+    unregistration of one of them refunds the key deposit *parameter* (and forgets it);
+    otherwise it refunds the deposit ``lookup_deposit`` finds for the credential.
+
+    Haskell: ``shelleyTotalRefundsTxCerts``
+    (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/TxCert.hs:692-720).
+    """
+    from vibe.cardano.ledger.core.coin import Coin
+
+    key_deposit = pp.cpp_key_deposit.un_compact_coin
+    reg_creds: set[Credential] = set()
+    total = 0
+    for c in certs:
+        k = lookup_reg_stake_tx_cert(c)
+        if k is not None:
+            reg_creds.add(k)
+            continue
+        cred = lookup_unreg_stake_tx_cert(c)
+        if cred is None:
+            continue
+        if cred in reg_creds:
+            reg_creds.discard(cred)
+            total += key_deposit
+            continue
+        deposit = lookup_deposit(cred)
+        if deposit is not None:
+            total += deposit.un_coin
+    return Coin(total)
+
+
+def conway_d_rep_deposits_tx_certs(pp: Any, certs: Iterable[ConwayTxCert]) -> Coin:
+    """``nDReps <×> ppDRepDeposit``: the DRep deposit parameter per ``RegDRepTxCert``.
+
+    Haskell: ``conwayDRepDepositsTxCerts`` (T:874-883).
+    """
+    from vibe.cardano.ledger.core.coin import Coin
+
+    n = sum(1 for c in certs if isinstance(c, ConwayRegDRep))
+    return Coin(n * pp.cpp_d_rep_deposit.un_compact_coin)
+
+
+def conway_d_rep_refunds_tx_certs(certs: Iterable[ConwayTxCert]) -> Coin:
+    """The refund each ``UnRegDRepTxCert`` names (its own field).
+
+    Haskell: ``conwayDRepRefundsTxCerts`` (T:898-904).
+    """
+    from vibe.cardano.ledger.core.coin import Coin
+
+    return Coin(sum(c.deposit for c in certs if isinstance(c, ConwayUnRegDRep)))
+
+
+def conway_total_deposits_tx_certs(
+    pp: Any, is_reg_pool_registered: Callable[[KeyHash], bool], certs: Iterable[ConwayTxCert]
+) -> Coin:
+    """``getTotalDepositsTxCerts`` of ``EraTxCert ConwayEra``: Shelley's plus the DRep deposits.
+
+    Haskell: ``conwayTotalDepositsTxCerts`` (T:863-872).
+    """
+    cs = tuple(certs)
+    return shelley_total_deposits_tx_certs(
+        pp, is_reg_pool_registered, cs
+    ) + conway_d_rep_deposits_tx_certs(pp, cs)
+
+
+def conway_total_refunds_tx_certs(
+    pp: Any, lookup_deposit: Callable[[Credential], Coin | None], certs: Iterable[ConwayTxCert]
+) -> Coin:
+    """``getTotalRefundsTxCerts`` of ``EraTxCert ConwayEra``: Shelley's plus the DRep refunds.
+
+    Haskell: ``conwayTotalRefundsTxCerts`` (T:885-896).
+    """
+    cs = tuple(certs)
+    return shelley_total_refunds_tx_certs(pp, lookup_deposit, cs) + conway_d_rep_refunds_tx_certs(
+        cs
+    )

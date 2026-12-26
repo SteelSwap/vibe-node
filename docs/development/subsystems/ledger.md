@@ -3501,7 +3501,6 @@ of exactly 0.5.
 | `GetNonMyopicMemberRewards` end to end over LSQ on the devnet. The function itself is checked against Haskell's (vectors above). | S8a (M7.8.12, M7.8.13) |
 | The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON` | S8a (Elder, 2026-12-25); the divergence register names `m7.8.13-lsq-shelley-results` |
 | Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`. | M7.4.20b (VNODE-695; Elder, 2026-12-25) |
-| `updateDormantDRepExpiry` lives in the query module (gap entry) | M7.4.11 |
 | `queryRatifyState`, and `queryCommitteeMembersState` whenever it needs the next committee, must finish a still-pulsing pulser, which runs RATIFY. Until RATIFY is ported, `dp_ratify` is `ratify_unavailable`, so these raise `NotImplementedError("m7.4.17-ratify-enact")` for most of each epoch. The stake queries never force RATIFY. | M7.4.17 |
 
 ### Staking certificates: Conway DELEG and Shelley POOL (m7.4.10)
@@ -3530,10 +3529,9 @@ existing pool or DRep stops being a store set, which is what a whole-set rewrite
 
 **Test tooling.** The certificate decoder is a stub until M7.1.9, so the vector generator
 hand-encodes the Conway certificates (`vibe.tools.oracle.deleg_pool_vectors.enc_cert`).
-The CERTS > CERT dispatch and the MEMPOOL > LEDGER failure nesting are test-only stand-ins
-(`vibe.tools.oracle.certs_standin`). The real rules are M7.4.11's (CERTS, CERT, GOVCERT)
-and M7.4.21's (LEDGER, MEMPOOL). The stand-ins copy Haskell's order: the `ApplyTxError`
-lists one certificate's failures newest first.
+The tests run the certificates through vibe's CERTS and CERT (M7.4.11, below) inside
+test-only MEMPOOL > LEDGER stand-ins (`vibe.tools.oracle.certs_standin`; the real rules are
+M7.4.21's). The `ApplyTxError` lists one certificate's failures newest first.
 
 **Not wired.** Nothing on the live path calls DELEG or POOL. The live certificate path
 (`ledger/delegation.py`, lenient) stays until M7.4.26, which also deletes what is left of
@@ -3580,20 +3578,107 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 
 | What | Owner |
 |---|---|
-| CERTS/CERT dispatch, GOVCERT (DRep and committee certificates) | M7.4.11 |
+| CERTS/CERT dispatch, GOVCERT (DRep and committee certificates) | done in M7.4.11 |
 | LEDGER/MEMPOOL failure nesting (the stand-in's other half) | M7.4.21 |
 | The certificate decoder (the hand encoder in the test tooling) | M7.1.9 |
 | The live certificate path and the rest of `shelley_delegation.py` | M7.4.26 |
 | `ShelleyProtocolParams` and the legacy validators | M7.4.21 |
 | Conway `DelegSpec` "Twice the same certificate" (`OSet` in the body). Through the oracle's `applyTx`, a body whose certificate set holds two byte-identical certificates fails at the decode stage at PV 9, 10 and 11; two different certificates with the same effect reach DELEG/POOL and agree with vibe. | M7.1.9 |
-| Conway `DelegSpec` "unregistered and reregistered DRep" (treasury withdrawals ratified) | M7.4.11, M7.4.17 |
+| Conway `DelegSpec` "unregistered and reregistered DRep" (treasury withdrawals ratified; GOVCERT is M7.4.11's, done) | M7.4.17 |
 | Conway `DelegSpec` "Delegate vote and unregister after hardfork" | M7.4.17, M7.4.23, M7.4.15 |
 | Conway `DelegSpec` "Transition creates the delegations" | M7.4.18 |
 | Shelley `PoolSpec` "owner w/o a vkey witness" (UTXOW) | M7.4.8 |
 | Shelley `PoolSpec` "Two Pools", Babbage `PoolSpec` "Pool to pool member rewards" (reward events) | M7.4.15 |
 | Pre-Conway DELEGS/DELPL/Shelley DELEG | DEFER-LOW |
-| EPOCH-M1's other half, split (Elder, 2026-12-25): its CERTS half (`Certs.hs:219-225`) | M7.4.11 |
+| EPOCH-M1's other half, split (Elder, 2026-12-25): its CERTS half (`Certs.hs:219-225`) | done in M7.4.11 |
 | EPOCH-M1's live verdict | M7.4.26 |
+
+### Certificates: Conway CERTS, CERT and GOVCERT (m7.4.11)
+
+The rules above DELEG and POOL, and the DRep and committee certificates, on
+`vibe.cardano.ledger.small_steps`. They judge the typed certificates of
+`eras/conway/tx_cert.py` in the body order that m7.1.9's decoder keeps (`ConwayTxBodyRaw.certs`,
+an `OSet`). This closes EPOCH-05 and EPOCH-M3 at the library level and EPOCH-M1's CERTS
+half. Line numbers are at cardano-ledger 8af7a3a9.
+
+| Haskell | vibe | Notes |
+|---|---|---|
+| Conway `Rules/Certs.hs:177-225` `CERTS`, `conwayCertsTransition` | `eras.conway.rules.certs.CERTS`, `conway_certs_transition` | `trans @CERTS` of all but the last certificate, then `trans @CERT` of the last. The recursion runs as a loop (`Rule.trans_snoc_fold`, below). `CertsEnv` carries the parameters, the epoch, the committee and the committee proposals. |
+| `Certs.hs:157-165, 274-284` `ConwayCertsPredFailure`, `CertEvent` | `CertFailure`, `CertEvent`, `enc_conway_certs_pred_failure` | `[1, cert failure]`. |
+| `Certs.hs:227-307` `updateDormantDRepExpiries`, `updateVotingDRepExpiries`, `updateDormantDRepExpiry` | `update_dormant_drep_expiries`, `update_voting_drep_expiries`, `update_dormant_drep_expiry` | LEDGER calls these before CERTS (Ledger.hs:399-403). `Word64` expiry sums. The dormant bump runs only for a transaction with proposals, and an expiry is bumped only if the sum is at least the current epoch. `queryDRepState` uses the same function (the copy in the query module is gone). |
+| Conway `Rules/Cert.hs:164-232` `CERT`, `certTransition` | `eras.conway.rules.cert.CERT`, `cert_transition` | DELEG gets `psStakePools` of the state CERT starts from. POOL runs on the `PState` and its result replaces it. GOVCERT gets `ConwayGovCertEnv`. POOL's events are wrapped in `PoolEvent`; DELEG and GOVCERT have none (`Void`). |
+| `Cert.hs:118-150, 234-281` `ConwayCertPredFailure` | `DelegFailure`, `PoolFailure`, `GovCertFailure`, `enc_conway_cert_pred_failure` | Tags 1-3. |
+| Conway `Rules/GovCert.hs:170-276` `conwayGovCertTransition` | `eras.conway.rules.govcert.GOVCERT`, `conway_gov_cert_transition` | Every check is `?!` or `failOnJust`, and the state is updated even when a check fails. **RegDRep**: not registered, deposit equals `ppDRepDeposit`; stores the parameter's deposit, an empty `drepDelegs` and `computeDRepExpiryVersioned` (dormant epochs counted from PV 10). **UnRegDRep**: registered, refund equals the paid deposit; `Map.delete`, then every account in its `drepDelegs` loses its DRep delegation, including a stale PV 9 entry. **UpdateDRep**: registered; renews the expiry (`computeDRepExpiry`) and the anchor. **Auth and Resign**: not resigned before (`failOnJust`), and a current member or one some `UpdateCommittee` proposal adds; then `Map.insert`. |
+| `GovCert.hs:108-146` `ConwayGovCertPredFailure` | the six failure dataclasses, `enc_conway_gov_cert_pred_failure` | Tags 0-5; a `Mismatch` is `ToGroup` (supplied, expected inline). |
+| `GovCert.hs:278-306` `computeDRepExpiryVersioned`, `computeDRepExpiry` | `compute_drep_expiry_versioned`, `compute_drep_expiry` | `Word64` subtraction. |
+| Core `State/Account.hs:198-278, 312-331` `withdrawalsThatDoNotDrainAccounts`, `drainAccounts` | `core.state.account.withdrawals_that_do_not_drain_accounts`, `drain_accounts` | LEDGER's withdrawal checks and drain. A wrong network counts as a missing account; the drain skips unregistered credentials. |
+| Conway `Governance/Proposals.hs:274-294` `proposalsWithPurpose` | `governance.proposals.proposals_with_purpose` | The committee proposals CERTS gets. |
+
+**Withdrawals are LEDGER's.** In this Haskell version CERTS does no withdrawals. LEDGER
+first checks `validateWithdrawalsDelegated` (from PV 10, on the accounts before the
+certificates; `ConwayWdrlNotDelegatedToDRep`), then `ConwayWithdrawalsMissingAccounts` and
+`ConwayIncompleteWithdrawals` (Shelley `testIncompleteAndMissingWithdrawals`). Next it
+applies the two DRep-expiry updates and `drainAccounts`, and only then runs CERTS and GOV
+(Ledger.hs:375-436, phase-2-valid transactions only). M7.4.11 ports the library pieces
+(the account functions, the expiry updates). The composition lives in the test-only
+LEDGER stand-in until M7.4.21 ports LEDGER. See gap entry 110.
+
+**The fold.** Haskell's CERTS nests one interpreter level per certificate, and each level
+prepends its sub-rule's failures one by one. With a few hundred certificates in one
+transaction, the literal recursion would hit Python's recursion limit.
+`Rule.trans_snoc_fold` (`small_steps.py`) computes the same failure list in a loop:
+`F(k) = reverse (wrap G(k)) ++ reverse F(k-1)`, with a deque and an orientation flag. It
+also passes on the same "already failing" flag at each step and appends events in
+certificate order. A unit test checks it against the literal recursion on 40 seeded
+certificate lists, with and without failures before CERTS, and runs 600 certificates.
+
+**Verification.**
+
+* Oracle: 65 transactions, each at PV 9, 10 and 11, applied with the 11.2.4 ledger
+  oracle's `applyTx` (pinned image e5) to a devnet state. The state has three DReps, one
+  with an old deposit and one with a stale delegator, seven accounts with balances and
+  every kind of DRep delegation, three dormant epochs, and m7.4.12's committee and
+  proposals. All 195 cases agree with vibe: verdict, `ApplyTxError` bytes, and the
+  post-state `CertState` and `Proposals` bytes. vibe reads every transaction with its own
+  decoder (`decode_conway_tx`), so the certificate order is the wire order. The cases cover:
+  - DRep registration, unregistration and update, including a refund against an old deposit, an unregistration that clears stale delegations, and a failed certificate followed by another;
+  - committee authorization and resignation for a member, a resigned member, a non-member holding a hot key, a member an `UpdateCommittee` proposal would add, and an unknown credential;
+  - certificate order across DELEG and GOVCERT;
+  - withdrawals: full, partial, unregistered, wrong network, every failure at once, a drain before an unregistration, and a delegation in the same transaction, which does not count;
+  - the DRep-expiry updates: a vote, a proposal (the dormant bump), both, and with registration, update or unregistration.
+
+  At PV 9 35 are accepted and 30 rejected; at PV 10 and 11, 32 and 33. The vectors are in
+  `tests/conformance/vectors/ledger/govcert`, compared offline by
+  `tests/conformance/test_govcert_matches_haskell.py` (in memory and on the store) and
+  re-checked by `python -m vibe.tools.oracle.govcert_vectors --check`
+  (`tests/conformance/test_govcert_oracle.py`, marked `oracle`). Removing any one of the
+  dormant bump, the voting renewal, the drain, the delegation clean-up or the versioned
+  expiry makes 8 to 17 cases fail.
+* Haskell's Imp specs, transcribed: Conway `GovCertSpec` (12 of 14 cases, 1 in part) and
+  `CertsSpec` (3 of 3, 1 in part), each at PV 9, 10 and 11
+  (`tests/ledger/eras/conway/test_govcert_spec_imp.py`). The Imp harness (`_certs.py`) now
+  registers and unregisters DReps with real certificates, and the DELEG and POOL
+  transcriptions run through the real CERTS and CERT.
+* Unit: the CBOR of the six GOVCERT failures, of CERT and CERTS, the expiry arithmetic,
+  the fold, the expiry updates, and the withdrawal functions
+  (`tests/ledger/eras/conway/test_govcert_rules.py`).
+
+**Not wired.** Nothing on the live path calls CERTS, CERT or GOVCERT. The live certificate
+path (`ledger/delegation.py`, which drops some tags and has no phase-2 filter) stays until
+M7.4.26.
+
+**Cleanup.** Deleted `TestCommitteeMemberResignation` from
+`tests/unit/test_conway_enact_drep.py`. It deleted a member from a dict, while Haskell
+records a resignation in the committee state and keeps the committee.
+
+**Deferred, with owners.**
+
+| What | Owner |
+|---|---|
+| LEDGER itself: the withdrawal checks, the expiry updates, the drain, the `isValid` gate, the treasury and reference-script checks, CERTS then GOV then UTXOW (`Ledger.hs:365-451`; the stand-in has this composition) | M7.4.21 |
+| `GovCertSpec` "the vote is counted / discarded" at PV 10 (RATIFY and ENACT) | M7.4.17 |
+| `GovCertSpec` "cannot vote until elected" (the vote failures are GOV's) and `CertsSpec` "wrong network" (`WrongNetworkWithdrawal` is UTXO's) | M7.4.12, M7.4.6 |
+| The live certificate path | M7.4.26 |
 
 ### Fees and minimum UTxO (m7.4.5)
 
@@ -3661,9 +3746,10 @@ oracle op evaluates a timelock or computes scripts needed; a transaction-level c
 goes through `apply_tx` (`ScriptWitnessNotValidatingUTXOW`,
 `MissingScriptWitnessesUTXOW`).
 
-The spending, withdrawing, minting and voting parts of `getConwayScriptsNeeded` wait on
-the credential and address types of #265 (their indices follow the `Ord` of `TxIn`,
-`AccountAddress` and `Voter`) and on `MultiAsset` (m7.1.8).
+m7.4.8 adds the spending, withdrawing, minting and voting parts of
+`getConwayScriptsNeeded` (Conway/UTxO.hs:62-105, Alonzo/UTxO.hs:364-411) over the wave I
+types: each index follows the `Ord` of `TxIn`, `AccountAddress`, policy id and `Voter`
+over the whole set, so a key-locked input still takes its index.
 
 ### Conway UTXO (m7.4.6, partial)
 
@@ -3700,7 +3786,217 @@ Held off, with owners: the CBOR of the nine constructors that carry a `TxOut`, a
 m7.4.11's deposits and refunds); output minimums, sizes and boot-address attributes,
 address and withdrawal networks (m7.1.8, #265); `OutsideForecast` (the epoch info,
 m7.3.0b); the script and multi-asset parts of `validateTotalCollateral` (#265, m7.1.8);
-the rule itself, `conwayUtxoTransition` with UTXOS (m7.1.11 for `StAnnTx`, m7.4.9a).
+composing the validators into `babbageUtxoValidation` as one rule step (m7.4.6; the step,
+`babbage_utxo_validation`, raises `NotImplementedError` until then). The rule around it,
+`conwayUtxoTransition`, is built (next section).
+
+### Conway UTXOS and the UTxO state update (m7.4.9a)
+
+At the 11.2.4 pins Conway's UTXOS (Conway/Rules/Utxos.hs) only judges the scripts: its
+environment and state are `()`, its signal the annotated transaction (`StAnnTx`), and the
+UTxO, deposit pot, fee pot and donation are updated by UTXO after it
+(`Babbage.updateUTxOState`). vibe follows that layout:
+
+```mermaid
+flowchart TB
+    U["UTXO: conwayUtxoTransition<br/>(conway/rules/utxo.py)"] --> V["babbageUtxoValidation<br/>(m7.4.6, held off)"]
+    V --> S["UTXOS: utxosTransition<br/>(conway/rules/utxos.py)"]
+    S -->|IsValid True| E["expectScriptsToPass<br/>collect ?!: CollectErrors<br/>when2Phase: scripts must pass"]
+    S -->|IsValid False| I["babbageEvalScriptsTxInvalid<br/>collect ?!: CollectErrors<br/>when2Phase: scripts must fail"]
+    E --> P{{"phase-2 seam<br/>alonzo/plutus/evaluate.py<br/>(m7.4.9b fills it)"}}
+    I --> P
+    S --> T["updateTreasuryDonation"] --> W["Babbage.updateUTxOState<br/>(babbage/rules/utxo.py)"]
+    W -->|IsValid True| X["Shelley: deposits - refunds,<br/>inputs out, outputs in, fee"]
+    W -->|IsValid False| Y["collateral out, collateral return in<br/>at TxIn txId (length outputs),<br/>fees += collateral balance"]
+```
+
+Built, each traced to its Haskell function in its docstring:
+
+| vibe | Haskell |
+|---|---|
+| `eras/conway/rules/utxos.py`: `ConwayUtxosPredFailure` (`ValidationTagMismatch` 0, `CollectErrors` 1) with CBOR, `ConwayUtxosEvent`, the Alonzo injections, the `UTXOS` STS, `utxos_transition`, `conway_eval_scripts_tx_valid` | Conway/Rules/Utxos.hs:53-249 |
+| `eras/alonzo/rules/utxos.py`: `FailureDescription` (`PlutusFailure`, tag 1), `TagMismatchDescription`, `AlonzoUtxosPredFailure`, `AlonzoUtxosEvent`, `when2Phase` and its labels, `scriptFailureToFailureDescription` | Alonzo/Rules/Utxos.hs:125-418 |
+| `eras/babbage/rules/utxos.py`: `expectScriptsToPass`, `babbageEvalScriptsTxInvalid` | Babbage/Rules/Utxos.hs:130-222 |
+| `eras/conway/rules/utxo.py`: the `UTXO` STS, `conwayUtxoTransition`, `updateTreasuryDonation`, the `Embed UTXOS UTXO` instance | Conway/Rules/Utxo.hs:216-310 |
+| `eras/babbage/rules/utxo.py`, `eras/babbage/collateral.py`: `updateUTxOState`, `collOuts`, `mkCollateralTxIn` | Babbage/Rules/Utxo.hs:464-500, Babbage/Collateral.hs:43-60 |
+| `eras/shelley/rules/utxo.py`: `UtxoEnv`, `updateUTxOState`, `updateUTxOStateDeposits`, `updateUTxOAndInstantStake` | Shelley/Rules/Utxo.hs:107-112, 591-656 |
+| `eras/alonzo/rules/utxo.py`: `AlonzoUtxoEvent` | Alonzo/Rules/Utxo.hs:231-240 |
+| `eras/alonzo/tx.py`: `AlonzoStAnnTx`, `mkAlonzoStAnnTx` | Alonzo/Tx.hs:607-617, Alonzo.hs:127-170 |
+| `core/state/utxo.py`: `txouts` | State/UTxO.hs:146-158 |
+| `eras/conway/tx_cert.py`, `tx_body.py`, `state/cert_state.py`: the deposit and refund folds (`conwayTotalDepositsTxCerts`, `conwayTotalRefundsTxCerts` over Shelley's, `conwayProposalsDeposits`, `certsTotalDepositsTxBody`, `certsTotalRefundsTxBody`) | Conway/TxCert.hs:863-904, Shelley/TxCert.hs:670-720, Conway/TxBody.hs:357-389, Conway/State/CertState.hs:117-136 |
+
+**The phase-2 seam.** `vibe.cardano.ledger.eras.alonzo.plutus.evaluate.PHASE2` is the one
+place the ledger reaches a Plutus evaluator (`collectPlutusScriptsWithContext`, which
+`mkAlonzoStAnnTx` stores in the annotation, and `evalPlutusScripts`). Until m7.4.9b
+installs the real evaluator it is `PendingPlutusEvaluator`: a transaction that provides no
+Plutus script resolves none, so the collect step is `Right []` and the evaluation
+`Passes []`, exactly as in Haskell; a transaction whose witnesses hold a Plutus script, or
+whose spending or reference inputs carry a reference script, raises
+`NotImplementedError("m7.4.9b")`. Tests substitute `FakePlutusEvaluator` there; a test that
+does so never verifies a script verdict.
+
+Evidence (Haskell, 11.2.4):
+
+* `tests/conformance/vectors/ledger/utxos/`, frozen by
+  `python -m vibe.tools.oracle.utxos_vectors --run` with the pinned oracle image
+  `sha256:0d75268a21b0…`: ten transactions applied to module m7.4.10's PV 10 set-up
+  state. For the nine Haskell accepts, the `UTxOState` vibe computes holds Haskell's bytes
+  field by field (UTxO, deposit pot, fee pot, instant stake, donation): plain payments,
+  a donation, key, pool, DRep and proposal deposits with stored and same-transaction
+  refunds, and four `IsValid False` transactions with a failing Plutus V3 minting
+  policy (collateral with and without a return, two collateral inputs, certificates
+  and a donation left untouched). For the tenth, the same script under `IsValid True`,
+  vibe's UTXOS builds Haskell's `ValidationTagMismatch Phase2Valid (FailedUnexpectedly
+  [PlutusFailure …])` byte for byte once given Haskell's message and reconstruction
+  blob (the blob is module 5.10's `encode_plutus_with_context`)
+  (`tests/conformance/test_utxos_matches_haskell.py`; `--check` re-runs the oracle,
+  `tests/conformance/test_utxos_oracle.py`). Every address in this set is enterprise, so
+  its instant stake never moves.
+* `tests/conformance/vectors/ledger/utxos-stake/` (`--run --set stake`, same image): three
+  more accepted transactions whose input, outputs, collateral and collateral return carry
+  stake credentials, so the instant stake moves in both branches of `updateUTxOState`, and
+  whose certificates re-register a pool (no deposit), register a new pool twice (one
+  deposit) and use `RegDepositDelegTxCert`. vibe's `UTxOState` holds Haskell's bytes in
+  all six fields.
+* The 12 `is_valid_false` mutations of the transaction differential: vibe's UTXOS gives
+  `ValidationTagMismatch Phase2Invalid PassedUnexpectedly`, and its CBOR inside the
+  `ApplyTxErr` envelope equals Haskell's `err_cbor`.
+* The 218 accepted apply_tx transactions, applied in order from the mempool's start
+  state: the resulting UTxO's SHA-256 and size equal Haskell's mempool digest.
+
+Held off: `babbageUtxoValidation` (m7.4.6); script evaluation and the `CollectError` and
+`PlutusWithContext` encodings (m7.4.9b, m7.5.10); the scripts-needed, scripts-provided and
+languages fields of `AlonzoStAnnTx` (m7.4.7, m7.4.8: UTXOS does not read them); the
+reference-script language of an in-state output (m7.4.4); the size assertion
+`validSizeComputationCheck` (assertions are off in the node, and vibe's size is the
+bytes' length). Nothing on the live path calls these modules before checkpoint C2.
+
+### Conway UTXOW (m7.4.8)
+
+`vibe.cardano.ledger.eras.conway.rules.utxow` is the UTXOW rule: `class UTXOW(STS)`,
+whose one transition is `babbageUtxowTransition`
+(vendor/cardano-ledger/eras/babbage/impl/src/Cardano/Ledger/Babbage/Rules/Utxow.hs:343-406),
+and `ConwayUtxowPredFailure` (Conway/Rules/Utxow.hs:63-117): 19 classes in constructor
+order, each with its CBOR tag (`TAG`, 0-18) and Haskell's `EncCBOR` (Utxow.hs:230-256).
+The checks it composes live in the era that defines them, as in Haskell:
+
+| Module | Haskell | What |
+|---|---|---|
+| `eras.shelley.rules.utxow` | Shelley/Rules/Utxow.hs:377-454 | failed native scripts, missing scripts, `validateVerifiedWits` (vkey and bootstrap signatures), `validateNeededWitnesses`, `validateMetadata` |
+| `eras.alonzo.rules.utxow` | Alonzo/Rules/Utxow.hs:222-298 | `missingRequiredDatums`, `hasExactSetOfRedeemers`, `checkScriptIntegrityHash` |
+| `eras.babbage.rules.utxow` | Babbage/Rules/Utxow.hs:208-406 | `babbageMissingScripts`, `validateFailedBabbageScripts`, well-formed scripts, the transition |
+| `eras.alonzo.tx_wits` | WitVKey.hs:71-80, Bootstrap.hs:115-116 | the witness set's fields with Haskell's `Set` order |
+| `eras.alonzo.tx_aux_data` | Alonzo/TxAuxData.hs:362-515 | `validateAlonzoTxAuxData` |
+| `eras.babbage.utxo` | Babbage/UTxO.hs:74-166 | scripts provided (reference scripts first), supplemental datums |
+| `eras.conway.utxo` | Conway/UTxO.hs:62-194 | scripts needed, witnesses needed (inputs, collateral, certificates, pool owners, withdrawals, required signers, voters) |
+| `core.rules.validation_mode` | ValidationMode.hs:71-104 | `runTest`, `runTestOnSignal` under the `static` label |
+
+```mermaid
+flowchart TB
+    A[failed native scripts] --> B["missing / extraneous scripts<br/>(reference scripts count)"] --> C[required datums]
+    C --> D[exact set of redeemers] --> E["vkey and bootstrap signatures<br/>(static)"]
+    E --> F[needed witnesses] --> G["metadata<br/>(static)"] --> H["well-formed scripts<br/>(static)"]
+    H --> I["script integrity hash<br/>(PV 11 informative)"] --> J["UTXO sub-rule<br/>(m7.4.9a)"]
+```
+
+Every check runs and its failures accumulate (`validateTrans`); the three marked static
+run under `lblStatic`, so a validation policy that skips static checks (the mempool's
+re-application) skips them. Each failure is lifted with `shelleyTo`/`alonzoTo`/
+`babbageToConwayUtxowPredFailure` (Utxow.hs:289-327); the MIR failure has no Conway
+constructor and raises, as Haskell's `error "Impossible"` does. The UTXO sub-rule is
+found when called: m7.4.9a builds it, so on this branch the rule raises
+`NotImplementedError` unless a test supplies one (`UTXOW.sub_rule`). Nothing on the live
+path calls the rule yet; the live mempool still fails closed until M7.8.9.
+
+Evidence (`packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxow.py`): every
+transaction of the frozen apply_tx corpus that the 11.2.4 ledger judged (413 of 500,
+the UTxO threaded from the mempool start through the accepted ones) yields exactly the
+frozen `ConwayUtxowFailure` items, other than the UTXO sub-rule's, in order and byte for
+byte: the 70 rejections of `bad_signature`, `missing_witness` and `wrong_signer`, and
+none for the rest. The frozen mutation corpus agrees the same way for every mutant the
+ledger judged (`InvalidWitnessesUTXOW` of an altered body, `MissingVKeyWitnessesUTXOW`
+of an added pool registration, `MissingTxBodyMetadataHash`, `PPViewHashesDontMatch`,
+`ExtraRedeemers` of an out-of-range redeemer). The other constructors are checked
+against hand-built encodings, and the helpers against the cases of the Shelley, Alonzo,
+Babbage and Conway Imp `UtxowSpec`s.
+
+Held off, with owners: the CBOR of `MissingRedeemers` for a certifying purpose (the
+`ConwayTxCert` encoder, m7.1.9); the UTXO rule and the `UtxoEnv`/`AlonzoStAnnTx` types
+(m7.4.9a; UTXOW reads their fields by Haskell's names); the Plutus scripts with context
+for phase 2 (m7.4.9b); a ledger-level differential sink (m7.4.21).
+
+### Block bodies: BBODY, the LEDGERS fold and `applyBlock` (m7.4.22)
+
+Conway's BBODY is one STS transition, `bbodyTransition` (Conway/Rules/Bbody.hs:288-330)
+followed by Alonzo's (Alonzo/Rules/Bbody.hs:177-217), which calls Shelley's two body
+checks (Shelley/Rules/Bbody.hs:250-295). LEDGERS is an embedded sub-rule, injected
+into the BBODY class: the default is Shelley's LEDGERS fold over a LEDGER seam that
+m7.4.21 replaces.
+
+```mermaid
+flowchart TB
+    subgraph CB["Conway bbodyTransition"]
+        A["HeaderProtVerTooHigh<br/>(Mainnet only)"] --> B["BodyRefScriptsSizeTooBig<br/>(totalRefScriptSizeInBlock, 1 MiB)"]
+    end
+    subgraph AB["Alonzo bbodyTransition"]
+        C[WrongBlockBodySizeBBODY] --> D[InvalidBodyHashBBODY] --> E["LEDGERS fold<br/>LEDGER per tx, TxIx 0.."] --> F["TooManyExUnits<br/>(sum of getTotalExUnits)"] --> G["incrBlocks<br/>(issuer's key hash)"]
+    end
+    B --> C
+```
+
+| vibe | Haskell |
+|---|---|
+| `eras.conway.rules.bbody.BBODY`, `make_conway_bbody(ledgers, ref_script_size)` | `instance STS (BBODY ConwayEra)`, `Embed LEDGERS BBODY` (Conway/Rules/Bbody.hs:250-341) |
+| `eras.conway.rules.bbody.ConwayBbodyPredFailure` (six classes, CBOR tags 0-5) | `ConwayBbodyPredFailure` and its `EncCBOR` (Conway/Rules/Bbody.hs:106-145) |
+| `eras.conway.rules.bbody.total_ref_script_size_in_block` | `totalRefScriptSizeInBlock` (Conway/Rules/Bbody.hs:371-384) |
+| `eras.conway.rules.bbody.tx_seq_block_body` | `txSeqBlockBodyL` of `AlonzoBlockBody` (Alonzo/BlockBody/Internal.hs) |
+| `eras.alonzo.rules.bbody.bbody_transition`, `validate_ex_units`, `TooManyExUnits` | `bbodyTransition`, `validateExUnits`, `AlonzoBbodyPredFailure` (Alonzo/Rules/Bbody.hs:65-217) |
+| `eras.shelley.rules.bbody.validate_block_body_size`, `validate_block_body_hash`, `BbodyEnv`, `ShelleyBbodyState` | Shelley/Rules/Bbody.hs:86-107, 250-295 |
+| `eras.shelley.rules.ledgers.LEDGERS`, `make_ledgers(ledger, mk_st_ann_tx)` | `ledgersTransition` (Shelley/Rules/Ledgers.hs:203-232) |
+| `eras.shelley.block_body.incr_blocks`, `core.slot.is_overlay_slot`, `slot_to_epoch_boundary` | `incrBlocks` (Shelley/BlockBody/Internal.hs:296-314), Slot.hs:93-130 |
+| `eras.alonzo.tx.get_total_ex_units` | `getTotalExUnits` (Alonzo/Tx.hs:330-331) |
+| `eras.shelley.api.validation.apply_block`, `apply_block_either`, `apply_block_either_no_events`, `apply_block_no_validation` | `applyBlock*`, `applyBlockNoValidaton` (Shelley/API/Validation.hs:88-183) |
+| `eras.shelley.api.validation.mk_bbody_env`, `update_new_epoch_state` | `mkBbodyEnv`, `updateNewEpochState` / `updateNES` (Validation.hs:210-229) |
+| `eras.shelley.api.validation.chain_checks`, `pparams_to_chain_checks_pparams` | `chainChecks`, `pparamsToChainChecksPParams` (Chain.hs:40-81) |
+
+Every check accumulates; the interpreter prepends, so the failure list is newest first.
+A sub-rule's failures are prepended one by one (small-steps Extended.hs:733), so the
+LEDGERS failures of a block come out in transaction order, ahead of BBODY's own.
+`BlockTransitionError` holds that `NonEmpty` list and has no CBOR (none in Haskell
+11.2.4). The checks whose inputs cost something (the reference-script total, the
+execution-unit sum) are computed only when the predicate runs, so `ValidateNone`
+(`apply_block_no_validation`) skips them as Haskell's laziness does.
+
+The block's transactions are decoded once per BBODY run, and only for a body that has
+any: each one is put back together from its four segments' original bytes and decoded
+with Conway's transaction decoder, so TxIds and sizes come from the original bytes
+(EVID-MISS-3).
+
+Evidence (`tests/conformance/differential/block/test_bbody_differential.py`, against
+the frozen e5 `apply_block` verdicts):
+
+- all 108 `body_indefinite` cases give Haskell's `BlockTransitionError`, compared as
+  `Show` text (`InvalidBodyHashBBODY` then `WrongBlockBodySizeBBODY`);
+- on all 12 `foreign_body` cases, with LEDGER stubbed out, BBODY's hash and size
+  failures are the end of Haskell's list and every LEDGERS failure comes before them;
+  with the default seam the rule raises `NotImplementedError("m7.4.21 …")` after its
+  prelude;
+- BBODY accepts the valid blocks, and the `BlocksMade` it builds from each Haskell
+  snapshot to the end of that epoch equals the `nesBprev` of the next snapshot (three
+  epochs).
+
+Unit tests (`packages/vibe-cardano/tests/ledger/eras/conway/test_bbody_rule.py`)
+transcribe the Imp specs that BBODY alone decides: Shelley `WrongBlockBodySizeBBODY`,
+`InvalidBodyHashBBODY` and `LedgersFailure` (the body's transactions repeated),
+Alonzo `enforces ppMaxBlockExUnits`, Conway `BodyRefScriptsSizeTooBig`,
+`totalRefScriptSizeInBlock` and the collateral-return case, and the CBOR of every
+constructor.
+
+Held off, with owners: the LEDGER rule and `mkStAnnTx` (m7.4.21); the reference-script
+size of an in-state `CompactTxOut` (m7.4.4; the facade's `TxOut` is handled);
+restoring the block's UTxO keys into the state before BBODY (the forker's tables, m7.4.25
+with the LedgerDB); `applyTick` (m7.4.24); the TPraos BBODY of the Shelley to Alonzo
+eras (not in scope). Nothing on the live path calls BBODY before checkpoint C2.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
