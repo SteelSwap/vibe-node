@@ -499,8 +499,10 @@ def test_the_legacy_serialization_guard_sees_a_transitive_import() -> None:
 # ``test_legacy_serialization_importers_only_shrink``, and a file that stopped
 # importing must leave this table (``..._table_has_no_stale_entries``), so the
 # allowance cannot grow back. Frozen on the wave I base (60 files, 78 file-module
-# pairs, this guard excluded), plus the one file the wave K merge of origin/main
-# brought in.
+# pairs, this guard excluded), plus the files merges of origin/main brought in: one
+# in wave K, and three tests in wave O's catch-up (main's #277: M7.8.15a's
+# test_praos_block_forging.py and test_forge_loop_hotkey.py, M7.7.7d's
+# test_chain_follower_net_m1.py), less forge/block.py, which M7.8.8a moved off.
 LEGACY_SERIALIZATION = ("block", "transaction", "legacy_cbor")
 _LEGACY_PREFIX = "vibe.cardano.serialization."
 LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
@@ -516,7 +518,6 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     "packages/vibe-cardano/src/vibe/cardano/consensus/shelley/select_view_bridge.py": frozenset(
         {"block", "legacy_cbor"}
     ),
-    "packages/vibe-cardano/src/vibe/cardano/forge/block.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/ledger/alonzo.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/ledger/alonzo_types.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/ledger/byron.py": frozenset({"legacy_cbor"}),
@@ -564,12 +565,17 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     ),
     "packages/vibe-cardano/src/vibe/cardano/testing/chain_blocks.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/consensus/test_cardano_era_index.py": frozenset({"block"}),
+    "packages/vibe-cardano/tests/consensus/test_praos_block_forging.py": frozenset(
+        {"legacy_cbor"}
+    ),
     "packages/vibe-cardano/tests/consensus/test_select_view_bridge.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/mempool/test_mempool_node_wiring.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/network/test_network_parity.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/tests/node/test_chain_follower_net_m1.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/node/test_forge_loop_block_context.py": frozenset(
         {"block", "legacy_cbor"}
     ),
+    "packages/vibe-cardano/tests/node/test_forge_loop_hotkey.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/node/test_node.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/serialization/test_conway_header_decode.py": frozenset({"block"}),
     "packages/vibe-cardano/tests/serialization/test_legacy_cbor.py": frozenset({"legacy_cbor"}),
