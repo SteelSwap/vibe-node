@@ -231,8 +231,12 @@ def test_every_row_outcome_is_haskells() -> None:
     assert not bad, bad[:20]
     # Rows whose Conway decode is already wrong in vibe (the data-nesting limit and the
     # indefinite-length vkey of the pinned fork; the VNODE-686 repin): counted, not judged.
+    # M7.1.10b's witness walker (``tx_wits.check_tx_wits``) refuses the chunked vkey, so
+    # with it on the branch the 2 vkey rows agree and only the 50 deep-data rows remain.
+    from vibe.cardano.ledger.eras.conway import tx_wits
+
     inherited = sum(n for (_, cls), n in seen.items() if cls == "inherited")
-    assert inherited == 52, seen
+    assert inherited == (50 if hasattr(tx_wits, "check_tx_wits") else 52), seen
     assert seen[("corpus", "accepted")] > 1400 and seen[("corpus", "refused here")] > 400, seen
     assert seen[("mutation", "refused here")] > 350 and seen[("mutation", "residual")] > 30, seen
 

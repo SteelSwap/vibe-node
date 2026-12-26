@@ -411,13 +411,21 @@ def probe_cases() -> list[tuple[str, bytes]]:
 # --- the corpus --------------------------------------------------------------------
 
 
+#: The ``conway_tx.oracle.jsonl`` groups this corpus was frozen from. M7.1.10b appends a
+#: ``witness`` group (and may append more); those rows stay out, so merging it does not
+#: shift this corpus or its frozen rows.
+CORPUS_GROUPS = frozenset({"probe", "mutation", "preview"})
+
+
 def conway_corpus() -> list[tuple[dict, bytes]]:
-    """Every row of ``conway_tx.oracle.jsonl`` with its transaction's bytes."""
+    """Every row of ``conway_tx.oracle.jsonl`` in :data:`CORPUS_GROUPS`, with its bytes."""
     rows = [json.loads(x) for x in conway.OUT.read_text().splitlines() if x]
     bases = [raw for _, raw in conway.mutation_bases()]
     preview = iter(conway._chunk_txs())
     out = []
     for r in rows:
+        if r["group"] not in CORPUS_GROUPS:
+            continue
         if r["group"] == "probe":
             raw = bytes.fromhex(r["cbor"])
         elif r["group"] == "mutation":
