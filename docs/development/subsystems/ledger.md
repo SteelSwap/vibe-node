@@ -1507,7 +1507,7 @@ blocks). At 2.6 M accounts, N = 10 reached 1.35 s cold and 2.35 s warm.
   opens, and that reader connections are `query_only`.
 * *The harness needed the cbor2 fork.* After main's #197 the node's packages import cbor2,
   so the image of `benchmarks/state_store/linux/Dockerfile` now installs the fork's
-  6.1.5.post5 wheel, the one the lock file pins.
+  wheel the lock file pins (6.1.5.post5 then, 6.3.0.post1 since M7.1.4d).
 
 **Follow-up 2: the cheap boundary fixes (decided by Elder Millenial, 2026-12-22).** The
 review probe measured the whole boundary at 4.7-5.3 / 8.7-10.0 / 18.5-24.5 s against a

@@ -68,6 +68,7 @@ __all__ = [
     "NodeKernel",
     "OutsideForecastRange",
     "StakeJournalEntry",
+    "UnprovenLeaderStake",
 ]
 
 #: The eras whose ledger view is Praos's (``LedgerSupportsProtocol (ShelleyBlock
@@ -90,6 +91,24 @@ class NoHeldLedgerView(Exception):
         super().__init__(f"no ledger view for slot {slot}: {reason}")
         self.slot = slot
         self.reason = reason
+
+
+@dataclass(frozen=True, slots=True)
+class UnprovenLeaderStake:
+    """The forge's fail-closed verdict for a slot (M7.3.16c, a deliberate divergence).
+
+    The pool distribution :meth:`NodeKernel.ledger_view` would give the leader
+    check for ``slot`` (in ``epoch``) is not provably Haskell's ``nesPd``, so the
+    forge treats the slot as not ours. ``reason`` says why. Haskell has no such
+    verdict: its forge reads ``nesPd`` from the ledger state at ``bcPrevPoint``
+    (``getLedgerView``, NodeKernel/Forge.hs:325-352). Deleted at C2 with the
+    legacy stake copy's seed (``docs/specs/gaps/consensus.md``, "the forge fails
+    closed when its leader-check stake is not the ledger's").
+    """
+
+    slot: int
+    epoch: int
+    reason: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -400,6 +419,56 @@ class NodeKernel:
         if pool_distr is None:
             raise NoHeldLedgerView(slot, f"no pool distribution is known for epoch {epoch}")
         return dataclasses.replace(view, plv_pool_distr=pool_distr)
+
+    def leader_stake_unproven(self, slot: int) -> UnprovenLeaderStake | None:
+        """The forge's fail-closed gate: ``None`` when the slot's leader-check stake is Haskell's.
+
+        DELIBERATE DIVERGENCE (M7.3.16c, Elder's decision of 2026-12-26: skip a slot
+        whenever its stake cannot come straight from the ledger state the node holds;
+        liveness only, deleted at C2 with the genesis seed, M7.8.18 deleting the
+        legacy copy). Haskell's forge reads ``plvPoolDistr`` of the ledger view
+        forecast from the ledger state at ``bcPrevPoint`` (``getLedgerView``,
+        NodeKernel/Forge.hs:325-352; ``checkIsLeader``, Protocol/Praos.hs:408-430,
+        541-561), which is always the ledger's ``nesPd``. vibe-node's
+        :meth:`ledger_view` reads it from the held ``ExtLedgerState`` for the held
+        epoch and the next one, and from the epoch-boundary hook's pool distribution,
+        built from the legacy stake copy, after that. So the gate passes exactly:
+
+        * a slot of a Praos era whose epoch is at most one after the held state's:
+          the held state's ``nesPd``, or its ``ssStakeMarkPoolDistr``, which NEWEPOCH
+          installs as the next ``nesPd`` (Conway Rules/NewEpoch.hs:178) and which no
+          block of the held epoch can change;
+
+        and refuses every other slot (no held state, a non-Praos held state, any
+        epoch whose distribution would come from the legacy copy). The copy is never
+        provably Haskell's, not even epoch 2 of a genesis start: it has no reward
+        accounting (rewards reach the mark from epoch 3 of a genesis start), the
+        Arrow LedgerDB of an empty start holds no genesis UTxO so a spent genesis
+        output is never debited from it, and the boundary hook rotates after the
+        new epoch's first block is applied where Haskell's SNAP runs in TICK before
+        it (``docs/specs/gaps/consensus.md``, "the forge fails closed when its
+        leader-check stake is not the ledger's").
+
+        Never raises: an error while deciding is itself unproven. Read by the forge
+        loop only; chain-sync and validation do not read the ledger view.
+        """
+        try:
+            with self._journal_lock:
+                held = self._held
+            if held is None:
+                return UnprovenLeaderStake(slot, -1, "no ledger state is held")
+            epoch = held.epoch_of(slot)
+            if held.era in _PRAOS_ERAS and epoch <= held.epoch + 1:
+                return None
+            return UnprovenLeaderStake(
+                slot,
+                epoch,
+                f"the leader-check stake of epoch {epoch} would come from the legacy stake "
+                "copy, not from the held ledger state (held epoch "
+                f"{held.epoch if held.era in _PRAOS_ERAS else '-'}, era {held.era.name})",
+            )
+        except Exception as exc:  # never raise: an undecidable slot is not ours
+            return UnprovenLeaderStake(slot, -1, f"the gate could not decide: {exc!r}")
 
     # ------------------------------------------------------------------
     # Protocol parameters

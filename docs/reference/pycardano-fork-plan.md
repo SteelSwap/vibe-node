@@ -1,7 +1,7 @@
 # pycardano Fork Plan
 
 ## Package Info
-- **Current version:** 0.20.0 (fork `theeldermillenial/pycardano`, the fork's `main` at `796d8a8`, the merge of PR #22)
+- **Current version:** 0.20.0 (fork `theeldermillenial/pycardano`, the fork's `main` at `d90657b`, the merge of PR #23, the cbor2 6.3.0.post1 index bump, on top of the PR #22 merge `796d8a8`)
 - **Role since m7.1.4:** the wire layer for the ledger's hashes, credentials, `TxIn`, witnesses and address parsing, re-exported under Haskell names by `vibe.cardano.core_types` (the only importer outside the legacy allowlist). PR #15 made the hash types `bytes` subclasses with no `__dict__`, the credentials immutable two-slot records (tag, exact hash bytes) and `TransactionInput` a two-slot record (exact tx-id bytes, index), at memory parity with vibe's former dataclasses (decisions E1-E6, 2026-12-23). PR #15 also ported Haskell's address decoder and error texts, PR #16 Haskell's definite or indefinite record decoders and `invalidKey` texts on the transaction, certificate and governance path, PR #18 the pre-Conway genesis delegation, MIR and update-proposal decoders, PR #19 the refusal of indefinite byte strings and malformed rationals below version 12, PR #20 the `MultiAsset` size bound, the refusal of PlutusV3 reference scripts in Babbage and of a null under an optional map key, PR #21 deep Plutus data and the reference tags, and PR #22 `NativeScript` at any depth with Haskell's `Int` and `Word64` bounds.
 - **PyPI:** https://pypi.org/project/pycardano/
 - **Source:** https://github.com/Python-Cardano/pycardano
