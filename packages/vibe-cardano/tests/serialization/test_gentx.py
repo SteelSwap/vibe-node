@@ -411,6 +411,21 @@ def test_byron_never_matches_a_shelley_based_era() -> None:
     assert g.rematch_gentx(conway, 0) is None
 
 
+@pytest.mark.parametrize("target", range(1, 8))
+def test_a_byron_gentx_vibe_cannot_encode_is_still_a_mismatch(target: int) -> None:
+    """A Byron ``GenTx`` holding a decoded value (not its bytes) cannot be re-encoded
+    before M7.4.27, but ``matchTx``'s ``de`` needs no bytes to fail: Byron's ``toCBOR``
+    is ``[tag, payload]`` and every Shelley-based ``fromCBOR`` refuses the list at its
+    first token (InjectTxs.hs:216-246). ``MismatchEraInfo``, not ``ByronBlockNotSupported``,
+    and the same the other way round.
+    """
+    btx = g.GenTx(0, TxId(bytes(32)), object())
+    with pytest.raises(ByronBlockNotSupported):
+        g.encode_gentx_payload(btx)
+    assert g.rematch_gentx(btx, target) is None
+    assert g.rematch_gentx(g.GenTx(target, TxId(bytes(32)), object()), 0) is None
+
+
 class _Fake:
     def __init__(self, raw: bytes) -> None:
         self.raw = raw
