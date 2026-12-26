@@ -2,7 +2,8 @@
 
 ``python -m vibe.tools.oracle.utxos_vectors --check`` rebuilds the set-up snapshot,
 applies every case's transaction through the oracle again and compares the bytes with
-tests/conformance/vectors/ledger/utxos/. Needs the oracle image, so ``oracle``: never in
+tests/conformance/vectors/ledger/utxos/ (and, with ``--set stake``,
+tests/conformance/vectors/ledger/utxos-stake/). Needs the oracle image, so ``oracle``: never in
 CI, skipped without a pinned image.
 """
 
@@ -22,3 +23,4 @@ def test_oracle_reproduces_the_utxos_vectors() -> None:
     if not is_pinned(image_id(DEFAULT_IMAGE)):
         pytest.skip(f"{DEFAULT_IMAGE} is not a pinned build")
     assert utxos_vectors.main(["--check"]) == 0
+    assert utxos_vectors.main(["--check", "--set", "stake"]) == 0

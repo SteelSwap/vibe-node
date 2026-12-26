@@ -3765,7 +3765,14 @@ Evidence (Haskell, 11.2.4):
   [PlutusFailure …])` byte for byte once given Haskell's message and reconstruction
   blob (the blob is module 5.10's `encode_plutus_with_context`)
   (`tests/conformance/test_utxos_matches_haskell.py`; `--check` re-runs the oracle,
-  `tests/conformance/test_utxos_oracle.py`).
+  `tests/conformance/test_utxos_oracle.py`). Every address in this set is enterprise, so
+  its instant stake never moves.
+* `tests/conformance/vectors/ledger/utxos-stake/` (`--run --set stake`, same image): three
+  more accepted transactions whose input, outputs, collateral and collateral return carry
+  stake credentials, so the instant stake moves in both branches of `updateUTxOState`, and
+  whose certificates re-register a pool (no deposit), register a new pool twice (one
+  deposit) and use `RegDepositDelegTxCert`. vibe's `UTxOState` holds Haskell's bytes in
+  all six fields.
 * The 12 `is_valid_false` mutations of the transaction differential: vibe's UTXOS gives
   `ValidationTagMismatch Phase2Invalid PassedUnexpectedly`, and its CBOR inside the
   `ApplyTxErr` envelope equals Haskell's `err_cbor`.

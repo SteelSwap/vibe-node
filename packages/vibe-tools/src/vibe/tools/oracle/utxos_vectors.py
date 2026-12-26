@@ -30,10 +30,17 @@ The offline test tests/conformance/test_utxos_matches_haskell.py runs vibe's UTX
 ``updateUTxOState`` on ``pre`` and must give the same ``UTxOState`` field bytes (the
 governance state, GOV's, excepted), and for the rejected case the same failure bytes.
 
+A second set, ``--set stake`` (:data:`STAKE_CASES`), frozen under
+tests/conformance/vectors/ledger/utxos-stake/ the same way, covers what the first leaves
+vacuous: every address there is enterprise, so the instant stake never moves; and no
+certificate there re-registers a pool, registers one twice or is a
+``RegDepositDelegTxCert``.
+
 Usage (needs the oracle image, see infra/ledger-oracle/README.md)::
 
     python -m vibe.tools.oracle.utxos_vectors --run     # compute and freeze
     python -m vibe.tools.oracle.utxos_vectors --check   # recompute, compare bytes
+    python -m vibe.tools.oracle.utxos_vectors --check --set stake
 """
 
 from __future__ import annotations
@@ -72,6 +79,13 @@ ANCHOR_URL = "https://example.com/vibe-m7.4.9a"
 def script_hash(binary: bytes) -> bytes:
     """``hashScript`` of a Plutus V3 script: Blake2b-224 of ``0x03 || PlutusBinary``."""
     return hashlib.blake2b(b"\x03" + binary, digest_size=28).digest()
+
+
+def base_address(stake: str) -> bytes:
+    """A testnet base address (header ``0x00``: key payment, key stake) of the ``pay`` key
+    staked to ``stake``: its coin counts in the instant stake of ``stake``'s credential.
+    """
+    return b"\x00" + bytes(dp.kh("pay")) + bytes(dp.kh(stake))
 
 
 def reward_account(name: str) -> bytes:
@@ -159,7 +173,16 @@ def build_tx(case: dict[str, Any], cs: Any, pp: Any) -> bytes:
     donation = case.get("donation", 0)
     script = case.get("script", False)
     fee = SCRIPT_FEE if script else FEE
-    change = dp.FUNDS - fee - deposits + refunds - donation - OUT_COIN
+    extra_inputs = sorted(case.get("extra_inputs", []))
+    change = (
+        dp.FUNDS
+        + sum(STAKE_EXTRA[ix][1] for ix in extra_inputs)
+        - fee
+        - deposits
+        + refunds
+        - donation
+        - OUT_COIN
+    )
     certs = dp.cert_bytes(dp.typed_certs(specs)) + _drep_certs(drep_specs, drep_dep)
     policy = script_hash(FAILING_V3)
     redeemers = _redeemers() if script else None
@@ -170,16 +193,31 @@ def build_tx(case: dict[str, Any], cs: Any, pp: Any) -> bytes:
     def put(key: int, enc: Any) -> None:
         fields.append((key, enc))
 
-    def out(e: Enc, coin: int, token: bool) -> None:
-        e.list_len(2), e.bytes_(dp.pay_address())
+    def out(e: Enc, coin: int, token: bool, stake: str | None = None) -> None:
+        e.list_len(2), e.bytes_(dp.pay_address() if stake is None else base_address(stake))
         if token:
             e.list_len(2), e.word(coin), e.map_len(1), e.bytes_(policy)
             e.map_len(1), e.bytes_(ASSET), e.word(1)
         else:
             e.word(coin)
 
-    put(0, lambda e: (e.tag(258), e.list_len(1), e.list_len(2), e.bytes_(dp.FUND_TXID), e.word(0)))
-    put(1, lambda e: (e.list_len(2), out(e, change, False), out(e, OUT_COIN, script)))
+    ins = [0, *extra_inputs]
+    put(
+        0,
+        lambda e: (
+            e.tag(258),
+            e.list_len(len(ins)),
+            *[(e.list_len(2), e.bytes_(dp.FUND_TXID), e.word(ix)) for ix in ins],
+        ),
+    )
+    put(
+        1,
+        lambda e: (
+            e.list_len(2),
+            out(e, change, False),
+            out(e, OUT_COIN, script, case.get("out_stake")),
+        ),
+    )
     put(2, lambda e: e.word(fee))
     if certs:
         put(4, lambda e: (e.tag(258), e.list_len(len(certs)), *[e.raw(c) for c in certs]))
@@ -199,7 +237,10 @@ def build_tx(case: dict[str, Any], cs: Any, pp: Any) -> bytes:
             ),
         )
         if case.get("collateral_return") is not None:
-            put(16, lambda e: out(e, case["collateral_return"], False))
+            put(
+                16,
+                lambda e: out(e, case["collateral_return"], False, case.get("coll_return_stake")),
+            )
         if case.get("total_collateral") is not None:
             put(17, lambda e: e.word(case["total_collateral"]))
     if n_props:
@@ -295,6 +336,58 @@ CASES: list[tuple[str, dict[str, Any]]] = [
 ]
 
 
+#: The ``utxos-stake`` set (adversarial review of m7.4.9a): what the first set leaves
+#: vacuous. Its set-up state adds two outputs of ``pay`` staked to ``s1``, ``#3`` and
+#: ``#4``, to the first set's ``#1`` and ``#2``; the transactions spend or pledge them and
+#: pay to addresses staked to ``s2``, so the instant stake moves (``addInstantStake`` /
+#: ``deleteInstantStake`` in both branches of ``updateUTxOState``), and the certificates
+#: cover the deposit folds' other branches: a pool already registered (no deposit), a new
+#: pool registered twice (one deposit) and ``RegDepositDelegTxCert``.
+STAKE_VECTORS = dp.LEDGER / "utxos-stake"
+STAKE_EXTRA: dict[int, tuple[str, int]] = {3: ("s1", 50_000_000), 4: ("s1", 10_000_000)}
+
+STAKE_CASES: list[tuple[str, dict[str, Any]]] = [
+    ("k01-stake-in-out", {"extra_inputs": [3], "out_stake": "s2"}),
+    (
+        "k02-pool-rereg-dup-regdeleg",
+        {
+            "certs": [
+                ["regpool", {"pool": "p1", "vrf": "p1"}],
+                ["regpool", {"pool": "p5", "vrf": "p5"}],
+                ["regpool", {"pool": "p5", "vrf": "p5", "cost": dp.MIN_POOL_COST + 1}],
+                ["regdeleg", "n2", ["stake", "p1"], K],
+            ]
+        },
+    ),
+    (
+        "k03-invalid-staked-collateral",
+        {
+            **_INVALID,
+            "extra_inputs": [3],
+            "out_stake": "s2",
+            "collateral": [4],
+            "collateral_return": COLL_RETURN,
+            "coll_return_stake": "s2",
+            "total_collateral": STAKE_EXTRA[4][1] - COLL_RETURN,
+        },
+    ),
+]
+
+
+def _extra_outputs(which: str) -> list[tuple[bytes, int]]:
+    """The set-up outputs ``FUND_TXID#1…`` of a set (``#0`` is ``write_setup_snapshot``'s)."""
+    extra = [(dp.pay_address(), COLL1), (dp.pay_address(), COLL2)]
+    if which == "stake":
+        extra += [(base_address(n), c) for _, (n, c) in sorted(STAKE_EXTRA.items())]
+    return extra
+
+
+SETS: dict[str, tuple[Path, list[tuple[str, dict[str, Any]]]]] = {
+    "base": (VECTORS, CASES),
+    "stake": (STAKE_VECTORS, STAKE_CASES),
+}
+
+
 def utxo_state_fields(nes_cbor: bytes) -> list[bytes]:
     """The six ``UTxOState`` fields' bytes inside a ``NewEpochState``.
 
@@ -318,8 +411,10 @@ def utxo_state_fields(nes_cbor: bytes) -> list[bytes]:
     return [d.with_slice(lambda d: d.skip_term())[1] for _ in range(6)]
 
 
-def compute(image: str | None = None) -> tuple[bytes, list[dict[str, Any]], str, object]:
-    """``(pre, rows, image id, target)``."""
+def compute(
+    image: str | None = None, which: str = "base"
+) -> tuple[bytes, list[dict[str, Any]], str, object]:
+    """``(pre, rows, image id, target)`` of the set ``which`` (:data:`SETS`)."""
     from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
     from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
     from vibe.tools.oracle.ledger import SubprocessLedgerOracle, require_freezable
@@ -334,15 +429,14 @@ def compute(image: str | None = None) -> tuple[bytes, list[dict[str, Any]], str,
         with SubprocessLedgerOracle(
             mounts=[str(fixture.resolve()), str(work.resolve())], **kw
         ) as oracle:
-            extra = [(dp.pay_address(), COLL1), (dp.pay_address(), COLL2)]
-            path = dp.write_setup_snapshot(snap, work / "pv", PV, extra)
+            path = dp.write_setup_snapshot(snap, work / "pv", PV, _extra_outputs(which))
             s = oracle.load_snapshot(str(path.resolve()), cfg)
             t = oracle.tick(s)
             pre = bytes.fromhex(str(oracle.digests_detailed(t, nes=True)["nes_cbor"]))
             pre_nes = nes_codec.decode_new_epoch_state(pre, nes_codec.CONWAY)
             cs = pre_nes.nes_es.es_l_state.ls_cert_state
             pp = cur_pparams_epoch_state(pre_nes.nes_es)
-            for name, case in CASES:
+            for name, case in SETS[which][1]:
                 tx = build_tx(case, cs, pp)
                 a = oracle.apply_tx_detailed(t, tx, intervene=True)
                 row: dict[str, Any] = {
@@ -381,23 +475,28 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--run", action="store_true", help="compute every case and freeze it")
     g.add_argument("--check", action="store_true", help="recompute and compare with the vectors")
     p.add_argument("--image", help="oracle image (default: VIBE_LEDGER_ORACLE_IMAGE or the pin)")
+    p.add_argument("--set", choices=sorted(SETS), default="base", help="the vector set")
     args = p.parse_args(argv)
-    pre, rows, iid, target = compute(args.image)
+    vectors_dir, cases = SETS[args.set]
+    meta_path = vectors_dir / "meta.json"
+    pre, rows, iid, target = compute(args.image, args.set)
     files = {"pre.nes.cbor": pre, "cases.jsonl": _rows_bytes(rows)}
     if args.check:
-        bad = [f for f, data in files.items() if (VECTORS / f).read_bytes() != data]
-        meta = json.loads(META.read_text())
-        print(f"{len(CASES)} cases; image {iid} (frozen with {meta['oracle']['image_id']})")
+        bad = [f for f, data in files.items() if (vectors_dir / f).read_bytes() != data]
+        meta = json.loads(meta_path.read_text())
+        print(f"{len(cases)} cases; image {iid} (frozen with {meta['oracle']['image_id']})")
         if bad:
             print("differ:", *bad, sep="\n  ")
             return 1
         print("every vector agrees")
         return 0
-    if VECTORS.exists():
-        raise SystemExit(f"{VECTORS.relative_to(REPO)} exists: frozen vectors are never rewritten")
-    VECTORS.mkdir(parents=True)
+    if vectors_dir.exists():
+        raise SystemExit(
+            f"{vectors_dir.relative_to(REPO)} exists: frozen vectors are never rewritten"
+        )
+    vectors_dir.mkdir(parents=True)
     for f, data in files.items():
-        (VECTORS / f).write_bytes(data)
+        (vectors_dir / f).write_bytes(data)
     summary = {
         "accepted": sum(r["accepted"] for r in rows),
         "rejected": sum(not r["accepted"] for r in rows),
@@ -406,12 +505,12 @@ def main(argv: list[str] | None = None) -> int:
         "oracle": {"image_id": iid, "target": target},
         "fixture": str(dp.FIXTURE.relative_to(REPO)),
         "pv": PV,
-        "cases": [name for name, _ in CASES],
+        "cases": [name for name, _ in cases],
         "summary": summary,
         "sha256": {f: hashlib.sha256(data).hexdigest() for f, data in files.items()},
     }
-    META.write_text(json.dumps(meta, indent=2) + "\n")
-    print(f"froze {len(CASES)} cases into {VECTORS.relative_to(REPO)}: {summary}")
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n")
+    print(f"froze {len(cases)} cases into {vectors_dir.relative_to(REPO)}: {summary}")
     return 0
 
 

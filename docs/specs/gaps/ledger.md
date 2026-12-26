@@ -1995,7 +1995,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** we follow Haskell's split: `UTXOS` in `vibe.cardano.ledger.eras.conway.rules.utxos` is the pure judgment, and `UTXO` in `conway/rules/utxo.py` runs it and then `update_utxo_state` (`eras/babbage/rules/utxo.py`). Failures and events therefore nest as Haskell's do (`UtxosFailure` inside `UtxoFailure`), which is what the N2C `ApplyTxErr` bytes show.
 
-**Our status:** matches Haskell in the library (M7.4.9a, VNODE-487): the `UTxOState` bytes of nine oracle-applied transactions (both branches; the four `IsValid False` ones with Haskell's recorded script verdict), the 12 `is_valid_false` differential mutations and the 218-transaction apply_tx replay. Script evaluation is M7.4.9b's: until then a transaction that provides a Plutus script raises `NotImplementedError`. Not on the live path.
+**Our status:** matches Haskell in the library (M7.4.9a, VNODE-487): the `UTxOState` bytes of twelve oracle-applied transactions (both branches; the five `IsValid False` ones with Haskell's recorded script verdict; three of them with staked addresses, so the instant stake moves), the 12 `is_valid_false` differential mutations and the 218-transaction apply_tx replay. Script evaluation is M7.4.9b's: until then a transaction that provides a Plutus script raises `NotImplementedError`. Not on the live path.
 
 **Discovered during:** M7.4.9a Conway UTXOS structure (VNODE-487)
 

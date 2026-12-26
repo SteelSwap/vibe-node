@@ -16,6 +16,11 @@ Three kinds of Haskell evidence:
   ``FakePlutusEvaluator``: the script verdict is recorded, not evaluated (module 4.9b's).
 * the 12 ``is_valid_false`` mutations of tests/conformance/differential/tx/: Haskell's
   ``ValidationTagMismatch Phase2Invalid PassedUnexpectedly`` bytes, from vibe's UTXOS.
+* tests/conformance/vectors/ledger/utxos-stake/ (``--run --set stake``, added by the
+  adversarial review): three more accepted transactions whose inputs, outputs, collateral
+  and collateral return carry stake credentials (the first set's addresses are all
+  enterprise, so its instant stake never moves), and whose certificates re-register a
+  pool, register a new pool twice and use ``RegDepositDelegTxCert``;
 * the 218 accepted apply_tx transactions (tests/conformance/vectors/ledger/apply_tx.jsonl):
   applied in order from the mempool's start state, the UTxO is Haskell's mempool UTxO
   (SHA-256 and size).
@@ -192,6 +197,62 @@ def test_the_vectors_are_not_vacuous() -> None:
     rejected = [r for r in ROWS if not r["accepted"]]
     assert [r["name"] for r in rejected] == ["r01-failing-script-flagged-valid"]
     assert "ValidationTagMismatch Phase2Valid (FailedUnexpectedly" in rejected[0]["era_err_text"]
+
+
+# -- the utxos-stake set: instant stake and the deposit folds' other branches -------------
+
+STAKE = HERE / "vectors/ledger/utxos-stake"
+STAKE_META = json.loads((STAKE / "meta.json").read_text())
+
+
+def _stake_file(rel: str) -> bytes:
+    data = (STAKE / rel).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == STAKE_META["sha256"][rel], rel
+    return data
+
+
+STAKE_ROWS: list[dict[str, Any]] = [
+    json.loads(x) for x in _stake_file("cases.jsonl").decode().splitlines()
+]
+
+
+def test_the_stake_vectors_were_frozen_by_a_pinned_11_2_4_oracle() -> None:
+    from vibe.tools.oracle.ledger import is_pinned
+
+    assert STAKE_META["oracle"]["target"] == "cardano-node 11.2.4"
+    assert is_pinned(STAKE_META["oracle"]["image_id"])
+    assert [r["name"] for r in STAKE_ROWS] == STAKE_META["cases"]
+    assert STAKE_META["cases"] == [n for n, _ in vectors.STAKE_CASES]
+    assert all(r["accepted"] for r in STAKE_ROWS)
+
+
+def test_the_stake_vectors_move_what_the_first_set_leaves_still() -> None:
+    """Instant stake moves in both branches; the deposit pot moves on the certificates."""
+    pre = vectors.utxo_state_fields(_stake_file("pre.nes.cbor"))
+    post = {r["name"]: [bytes.fromhex(x) for x in r["post_utxo_state"]] for r in STAKE_ROWS}
+    assert post["k01-stake-in-out"][4] != pre[4]
+    assert post["k03-invalid-staked-collateral"][4] != pre[4]
+    assert post["k03-invalid-staked-collateral"][1] == pre[1]
+    assert post["k02-pool-rereg-dup-regdeleg"][1] != pre[1]
+
+
+@pytest.mark.parametrize("name", [n for n, _ in vectors.STAKE_CASES])
+def test_the_stake_set_utxo_state_is_haskells(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    row = next(r for r in STAKE_ROWS if r["name"] == name)
+    pre_cbor = _stake_file("pre.nes.cbor")
+    nes = nes_codec.decode_new_epoch_state(pre_cbor, nes_codec.CONWAY)
+    pp = cur_pparams_epoch_state(nes.nes_es)
+    built = vectors.build_tx(row["case"], nes.nes_es.es_l_state.ls_cert_state, pp)
+    assert built.hex() == row["tx"]
+    tx = _decode_tx(built)
+    if row["case"].get("script"):
+        monkeypatch.setattr(seam, "PHASE2", _failing_script_evaluator(tx, "recorded"))
+    got = _run(nes, tx)
+    assert not isinstance(got, STSFailures), got
+    want = [bytes.fromhex(x) for x in row["post_utxo_state"]]
+    have = _fields(nes, got)
+    for i, field in enumerate(FIELDS):
+        assert have[i] == want[i], field
 
 
 def _envelope_bytes(utxos_failure: Any) -> bytes:
