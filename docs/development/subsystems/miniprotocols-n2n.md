@@ -280,7 +280,60 @@ a keyless vibe-node dialled both Haskell nodes and was dialled by both, and both
 directions agreed V15 with no handshake error on either side over the hour.
 
 Not in this part, and still on VNODE-460: the port of `mkApps` (`n2n_apps.py`)
-and the per-connection `TaskGroup` runner, held off to 7.7.4c or M7.7.12.
+and the per-connection `TaskGroup` runner, held off to a later M7.7.4 part or M7.7.12.
+
+## Responders start on demand (M7.7.4c, VNODE-460)
+
+A Haskell node does not start a connection's responders when the connection
+comes up. The inbound governor puts each one in its on-demand state, and the
+mux's monitor forks the responder thread only when the peer's first SDU for
+that protocol is queued. Keep-alive, which is `StartOnDemandAny`, also starts
+when any `StartOnDemand` responder of the connection starts. The thread is what
+runs `runPeerWithLimits`, so an idle responder runs no time limit, and what
+opens the chain-sync follower, so an idle connection holds none.
+
+vibe used to start every responder at once. On the M7.7.4b devnet run each
+Haskell node kept its own connection to vibe for chain-sync and ran no
+chain-sync client on vibe's outbound connections, so after 3373 s vibe's
+chain-sync responder hit `ExceededTimeLimit (StIdle)`, closed the connection
+and redialled. Every responder now starts through the mux:
+
+| vibe | Haskell (ouroboros-network f4bf3dd0 unless noted) |
+|---|---|
+| `MiniProtocolChannel.start` (`vibe/core/multiplexer/mux.py`) | `runMiniProtocolSTM` (`network-mux/src/Network/Mux.hs:930-990`): `StatusIdle` required, else `ProtocolAlreadyRunning` |
+| its `StartOnDemand` wait, then `OnDemandStart.start_all` | the monitor's `checkNonEmptyQueue` wait and `EventStartOnDemand` (`Mux.hs:581-606, 747-765`) |
+| its `StartOnDemandAny` wait | `EventStartOnDemandAny` (`Mux.hs:767-770`) |
+| `OnDemandStart` | `MonitorCtx`'s `mcOnDemandAnyProtocols` (`Mux.hs:472-482`) |
+| `ProtocolAlreadyRunning` (`vibe/core/multiplexer/errors.py`) | `RuntimeError` `ProtocolAlreadyRunning` (`network-mux/src/Network/Mux/Types.hs:540-543`) |
+| `launch_responder_bundle`'s `_restarting` (`node/miniprotocol_bundle.py`) | the inbound governor's start and restart through `runResponder` (`framework/lib/Ouroboros/Network/InboundGovernor.hs:338-370, 433-475, 793-827`) |
+| the chain-sync follower opened inside the run | `aChainSyncServer`'s `bracketWithPrivateRegistry` (ouroboros-consensus 88ae3dbc, `Ouroboros/Consensus/Network/NodeToNode.hs:858-880`) |
+| `run_keep_alive_server`, StClient limited from the first wait | `aKeepAliveServer` under `runPeerWithLimits ... timeLimitsKeepAlive` (consensus `NodeToNode.hs:1113-1127`) |
+
+```mermaid
+stateDiagram-v2
+    [*] --> IDLE
+    IDLE --> START_ON_DEMAND: start(), StartOnDemand
+    IDLE --> START_ON_DEMAND_ANY: start(), StartOnDemandAny
+    START_ON_DEMAND --> RUNNING: own SDU queued (EventStartOnDemand)
+    START_ON_DEMAND_ANY --> RUNNING: own SDU queued (EventStartOnDemandAny)
+    START_ON_DEMAND_ANY --> RUNNING: a StartOnDemand responder starts
+    RUNNING --> IDLE: clean end (mark_idle), started on demand again
+    START_ON_DEMAND --> KILLED: connection closed (MuxClosedError)
+    START_ON_DEMAND_ANY --> KILLED: connection closed (MuxClosedError)
+    RUNNING --> KILLED: failure or close
+```
+
+SDUs a finished run did not read stay in the channel and start the next run at
+once, as Haskell's pushed-back bytes do. Tests:
+`packages/vibe-core/tests/multiplexer/test_on_demand_start.py`, including a
+port of `prop_mux_start` (`network-mux/test/Test/Mux.hs:1762-1810, 2040-2068`),
+and `packages/vibe-cardano/tests/node/test_responder_on_demand.py`. Still open:
+the initiators' `StartEagerly` (M7.7.3, VNODE-452), the mux-owned job pool, the
+end-of-run `UnexpectedIngress` check and push-back of the driver's trailing
+bytes; node-to-client responders still start at once (they run without time
+limits, so the start mode is not observable). Devnet verification is pending:
+a 70-minute `n2n_both_ways.sh` run with two Haskell 11.2.4 nodes, with no
+`ExceededTimeLimit` and no redial on vibe's outbound connections.
 
 ## Keep-alive and peer sharing (M7.7.5a, VNODE-653)
 
@@ -314,14 +367,16 @@ What the build changed:
   `mux.api` `ProtocolTimeLimits`/`ProtocolSizeLimits` protocols. The runners
   enforce the receive time limit themselves and raise `ExceededTimeLimit`;
   moving them onto the m7.7.3 driver, which also brings the byte limits, is
-  the rest of m7.7.5. The keep-alive server's first wait in each run has no limit: Haskell
+  the rest of m7.7.5. The keep-alive server's run starts on demand: Haskell
   starts the responder `StartOnDemandAny` (cardano-diffusion
   `NodeToNode.hs:318-321`), so its thread and `runPeerWithLimits` timer exist
-  only once ingress data arrives (network-mux `Mux.hs:592-605, 750-770`), and
-  the inbound governor restarts it the same way after `MsgDone`. An idle or
-  restarted responder therefore never times out. The unlimited first wait stands
-  in for the mux's on-demand start (m7.7.2); it waits for keep-alive's own data,
-  where Haskell also starts it on data for any other on-demand responder. A
+  only once ingress data arrives for it or for another on-demand responder
+  (network-mux `Mux.hs:592-605, 750-770`), and the inbound governor restarts it
+  the same way after `MsgDone`. Since M7.7.4c the mux does that start
+  (`MiniProtocolChannel.start`, see
+  [responders start on demand](#responders-start-on-demand-m774c-vnode-460)), and
+  StClient limits the server's first wait too; M7.7.5a's unlimited first wait,
+  which stood in for it, is gone. A
   timeout fails the whole connection, as any mini-protocol failure does
   (`run_miniprotocol`, m7.7.3; network-mux `Mux.hs:607-621`).
 - **Client.** The keep-alive interval defaults to Haskell's 10 s and the pong
