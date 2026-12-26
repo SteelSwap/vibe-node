@@ -39,7 +39,10 @@ the 6.9d cutover).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -51,13 +54,21 @@ from vibe.cardano.consensus.hardfork.cardano.node import ProtocolInfo, protocol_
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import protocol_params_from_files
 from vibe.cardano.consensus.hardfork.combinator import ledger as hfl
 from vibe.cardano.consensus.hardfork.combinator.reapply_only import ReapplyOnlyEraLedger
+from vibe.cardano.consensus.ledger.extended import ComputeLedgerEvents
 from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state, encode_header_state
 from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import HardForkBlock
 from vibe.cardano.network.block import Point
 from vibe.cardano.node import chain_db_open as cdo
 from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.protocol.cardano import read_genesis_files
-from vibe.cardano.storage.chain_db.args import ChainDbArgs, RelativeMountPoint, default_args
+from vibe.cardano.storage.chain_db.args import (
+    ChainDbArgs,
+    RelativeMountPoint,
+    default_args,
+    update_query_batch_size,
+    update_snapshot_policy_args,
+    update_tracer,
+)
 from vibe.cardano.storage.chain_db.types import (
     OpenedDB,
     OpenedImmutableDB,
@@ -249,12 +260,96 @@ def test_open_in_place_replays_from_1293_to_haskells_1812_header_state(
                 args.imm_db_args.validation_policy == ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK
             )
             assert args.vol_db_args.validation_policy == BlockValidationPolicy.NO_VALIDATION
+            # configLedgerDb cfg evs (Args.hs:221-224): k = 5, the defaults' OmitLedgerEvents.
+            lgr_cfg = args.lgr_db_args.lgr_config
+            assert lgr_cfg.ledger_db_cfg_sec_param == 5
+            assert (
+                lgr_cfg.ledger_db_cfg_compute_ledger_events == ComputeLedgerEvents.OmitLedgerEvents
+            )
+            # The updates work on the complete arguments too (Args.hs:249-278).
+            other: list[Any] = []
+            done = update_tracer(other.append, args)
+            done.imm_db_args.tracer("i")
+            done.vol_db_args.tracer("v")
+            done.lgr_db_args.lgr_tracer("l")
+            assert done.specific.tracer == other.append
+            assert other == [
+                TraceImmutableDBEvent("i"),
+                TraceVolatileDBEvent("v"),
+                TraceLedgerDBEvent("l"),
+            ]
+            assert update_query_batch_size(9, args).lgr_db_args.lgr_query_batch_size == 9
+            policy = object()
+            assert (
+                update_snapshot_policy_args(policy, args).lgr_db_args.lgr_snapshot_policy_args
+                is policy
+            )
+            assert args.lgr_db_args.lgr_query_batch_size != 9
             # Nothing in the vector directory was written: the view refuses writes,
             # and the ImmutableDB opened its current chunk for appending (read-only).
             assert fs.imm.write_opens
             assert fs.ledger.write_opens == []
         finally:
             asyncio.run(db.close_db())
+
+
+BG_THREADS = (
+    "ChainDB.addBlockRunner",
+    "ChainDB.ledgerDbTaskWatcher",
+    "ChainDB.gcBlocksAndPerasScheduleRunner",
+    "ChainDB.copyToImmutableDBRunner",
+)
+"""``launchBgTasks``' threads (Background.hs:96-143; ``snapshotRunner`` is M7.6.7c)."""
+
+
+def _bg_threads() -> list[str]:
+    return sorted(t.name for t in threading.enumerate() if t.name in BG_THREADS)
+
+
+def test_open_chain_db_launches_the_background_threads_and_closes(
+    pinfo_and_storage: tuple[ProtocolInfo, cdo.NodeStorageConfig],
+) -> None:
+    """``openChainDB`` is ``openDBInternal args True`` (Node.hs:850-883, Impl.hs:141-148).
+
+    The entry point the 6.9d boot calls: the background threads run, the
+    returned arguments are what ``customiseArgs`` returned, and ``closeDB``
+    stops the threads. The ``cdbChain`` of this database is empty, so no
+    copy to the ImmutableDB starts, and the LedgerDB's ``tryTakeSnapshot``
+    (still M7.6.7c in V2) is never reached.
+    """
+    pinfo, storage = pinfo_and_storage
+    fs = _InPlace(visible=SNAPS)
+    customised: list[ChainDbArgs] = []
+
+    def customise(a: ChainDbArgs) -> ChainDbArgs:
+        customised.append(dataclasses.replace(a))
+        return customised[-1]
+
+    assert _bg_threads() == []
+    with with_registry() as reg:
+        with hfl.with_era_ledgers({CardanoEra.CONWAY: ReapplyOnlyEraLedger("Conway")}):
+            db, args = cdo.open_chain_db(
+                reg,
+                pinfo.pinfo_config,
+                pinfo.pinfo_init_ledger,
+                fs.mk_imm_fs,
+                fs.mk_vol_fs,
+                storage,
+                def_args=cdo.update_chain_db_defaults(default_args(), tracer=lambda _e: None),
+                customise=customise,
+            )
+        try:
+            assert len(customised) == 1 and args is customised[0]
+            assert _bg_threads() == sorted(BG_THREADS)
+            h1812 = _haskell(1812).header_state.header_state_tip
+            assert db.get_tip_point() == Point(1812, h1812.ann_tip_info.tip_info)
+        finally:
+            asyncio.run(db.close_db())
+        deadline = time.monotonic() + 5
+        while _bg_threads() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert _bg_threads() == []
+        assert fs.ledger.write_opens == []
 
 
 def test_open_in_place_at_the_newest_snapshot_replays_nothing(
@@ -354,12 +449,20 @@ def test_update_chain_db_defaults_follows_node_hs() -> None:
     plain.imm_overrides["tracer"]("i")
     plain.lgr_overrides["lgr_tracer"]("l")
     assert trace == [TraceImmutableDBEvent("i"), TraceLedgerDBEvent("l")]
+    assert "lgr_snapshot_policy_args" not in plain.lgr_overrides
+    assert "lgr_query_batch_size" not in plain.lgr_overrides
+    policy = object()
     forced = cdo.update_chain_db_defaults(
-        default_args(), tracer=trace.append, validate_override=True, query_batch_size=7
+        default_args(),
+        tracer=trace.append,
+        validate_override=True,
+        query_batch_size=7,
+        snapshot_policy_args=policy,
     )
     assert forced.imm_overrides["validation_policy"] == ValidationPolicy.VALIDATE_ALL_CHUNKS
     assert forced.vol_overrides["validation_policy"] == BlockValidationPolicy.VALIDATE_ALL
     assert forced.lgr_overrides["lgr_query_batch_size"] == 7
+    assert forced.lgr_overrides["lgr_snapshot_policy_args"] is policy
 
 
 def test_std_mk_chain_db_has_fs_mounts_each_relative_path(tmp_path: Path) -> None:

@@ -253,10 +253,9 @@ def _complete(
 ) -> ChainDbArgs:
     """``completeChainDbArgs registry cfg initLedger (nodeImmutableDbChunkInfo ...) ...`` (ND:869-882)."""
     from vibe.cardano.consensus.hardfork.cardano.chain_sel import cardano_chain_sel_config
-    from vibe.cardano.consensus.ledger.extended import ExtLedgerCfg
+    from vibe.cardano.consensus.ledger.extended import ComputeLedgerEvents
     from vibe.cardano.consensus.ledger.snapshot import cardano_snapshot_codec
-    from vibe.cardano.storage.ledger_db import ext_ledger as xl
-    from vibe.cardano.storage.ledger_db.api import LedgerDbCfg
+    from vibe.cardano.storage.ledger_db.api import config_ledger_db
     from vibe.cardano.storage.volatile_db.hard_fork_codec import (
         HardForkImmutableCodec,
         HardForkVolatileCodec,
@@ -285,12 +284,12 @@ def _complete(
         def_args=def_args,
         imm_codec=HardForkImmutableCodec(),
         vol_codec=HardForkVolatileCodec(),
-        # ``configLedgerDb cfg``: ``k`` and the extended ledger's config.
-        lgr_config=LedgerDbCfg(
-            ledger_db_cfg_sec_param=cfg.protocol.k,
-            ledger_db_cfg=xl.ExtLedgerApplyBlock(ExtLedgerCfg(cfg)),
-            ledger_db_cfg_compute_ledger_events=None,
-        ),
+        # ``configLedgerDb cfg (ledgerDbCfgComputeLedgerEvents $ lgrConfig
+        # (cdbLgrDbArgs defArgs))`` (Args.hs:221-224): ``k``, the extended
+        # ledger's config and the defaults' ``OmitLedgerEvents``
+        # (LedgerDB/Args.hs:73; vibe's incomplete arguments have no
+        # ``lgrConfig`` to carry another value).
+        lgr_config=config_ledger_db(cfg, ComputeLedgerEvents.OmitLedgerEvents),
     )
 
 
