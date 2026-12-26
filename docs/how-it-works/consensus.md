@@ -99,6 +99,8 @@ flowchart LR
   S -->|empty database| K[node kernel:<br/>ledger view, sigma]
 ```
 
+Until vibe-node applies blocks to that state itself (modules 4.25 and 6.9), its leader check reads the genesis stake for epochs 0 and 1, and from epoch 2 the stake the node's epoch-boundary hook computes from its own legacy stake copy. On an empty database the node seeds that copy from the genesis state (module 3.16b, an interim Elder approved): each stake key's genesis UTxO stake, its registration and delegation, and the registered pools. Epoch 2's stake is then exactly the Haskell node's. The copy does not count rewards, so from epoch 3 each pool's share is a little off (1/3 where Haskell has 0.33325 on a three-pool devnet); that is held off until the ledger's own epoch boundary runs on applied blocks.
+
 vibe's genesis state for the repo's Conway devnet is compared with a snapshot a Haskell 11.2.4 node wrote on that devnet at slot 1349. Nothing was spent by then, so the stake is still the genesis stake: the nine UTxO entries are the same bytes, the pool distribution is the one the Haskell node reports (three pools, one third each), and the pools, DReps, delegations, committee and constitution are equal. A broken genesis is refused at start-up with the Haskell node's message (for example a negative `initialFunds` coin is `Illegal value in TxOut`). Mainnet and preprod start in Byron, so nothing is injected; their AVVM balances need Byron redeem addresses, which come with the Byron ledger (module 4.27).
 
 ```mermaid
