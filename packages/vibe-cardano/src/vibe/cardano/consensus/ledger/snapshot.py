@@ -41,16 +41,20 @@ Haskell (ouroboros-consensus 88ae3dbc,
 (:383-414), ``encodeL``/``decodeLBackwardsCompatible`` (:461-512);
 ``Util/Versioned.hs`` (:96-162); ``Util/CBOR.hs`` ``readIncremental`` (:198-232).
 
-Plan module 3.14a (m7.3.14a-decode-ext-ledger-state): a library, with no call
-sites. Starting the node from it (and deleting the block-replay nonce
-bootstrap) is 3.14b.
+Plan module 3.14a (m7.3.14a-decode-ext-ledger-state): a library. Plan module
+6.4, part c (m7.6.4c) adds :func:`cardano_snapshot_codec`, the
+``CodecConfig (CardanoBlock c)`` snapshot codecs the LedgerDB's
+``loadSnapshot``/``takeSnapshot`` take: this module's ``state`` decoder and
+encoder, the Cardano header hash, ``getTip`` and the Cardano tables codec of
+:mod:`vibe.cardano.consensus.shelley.snapshot_codec`. Starting the node from it
+(and deleting the block-replay nonce bootstrap) is 3.14b and 6.9.
 """
 
 from __future__ import annotations
 
 import mmap
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_full
 from vibe.cardano.binary.decoding import (
@@ -60,6 +64,7 @@ from vibe.cardano.binary.decoding import (
     DecoderErrorLeftover,
     Version,
 )
+from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.consensus.hardfork.combinator.serialise_disk import (
     decode_disk_ann_tip_from,
     decode_disk_chain_dep_state_from,
@@ -85,13 +90,19 @@ from vibe.cardano.consensus.ledger.extended import (
     encode_peras_state,
     read_ext_ledger_state,
 )
+from vibe.cardano.consensus.ledger.tables import InMemoryUTxOTables
 from vibe.cardano.storage.ledger_db.snapshots import (
     SNAPSHOT_ENCODING_VERSION1,
     InvalidSnapshotStart,
+    SnapshotCodec,
     UnknownSnapshotEncodingVersion,
     decode_l_envelope,
     encode_l,
 )
+
+if TYPE_CHECKING:
+    from vibe.cardano.ledger.core.tx_in import TxIn
+    from vibe.cardano.ledger.core.tx_out import CompactTxOut
 
 __all__ = [
     "SNAPSHOT_ENCODING_VERSION1",
@@ -99,6 +110,8 @@ __all__ = [
     "CardanoHeaderState",
     "InvalidSnapshotStart",
     "UnknownSnapshotEncodingVersion",
+    "cardano_snapshot_codec",
+    "cardano_snapshot_get_tip",
     "decode_disk_ext_ledger_state",
     "decode_ext_ledger_state",
     "decode_header_state",
@@ -283,3 +296,79 @@ def encode_ext_ledger_state_file(st: CardanoExtLedgerState) -> bytes:
     ``encodeL`` (:465-469).
     """
     return encode_l(encode_disk_ext_ledger_state(st))
+
+
+# ---------------------------------------------------------------------------
+# The LedgerDB's snapshot codec (CodecConfig (CardanoBlock c))
+# ---------------------------------------------------------------------------
+
+
+def cardano_snapshot_get_tip(st: CardanoExtLedgerState) -> RealPoint | None:
+    """``pointToWithOriginRealPoint . castPoint . getTip``: ``None`` at ``Origin``.
+
+    ``getTip`` of an ``ExtLedgerState`` is its ledger state's, the tip era's
+    ``getTip`` with the hash kept as raw bytes (``OneEraHash``).
+
+    Haskell: ``implTakeSnapshot``/``loadSnapshot`` (V2/InMemory.hs:195-200,
+    :248-252); ``GetTip (ExtLedgerState blk)`` (Ledger/Extended.hs:164-165) over
+    ``GetTip (LedgerState (HardForkBlock xs))`` (HardFork/Combinator/Ledger.hs:136-141).
+    """
+    from vibe.cardano.storage.ledger_db.ext_ledger import ext_get_tip
+
+    pt = ext_get_tip(st)
+    slot = getattr(pt, "slot", None)
+    if slot is None:
+        return None
+    return RealPoint(slot, pt.hash)  # type: ignore[union-attr]
+
+
+def _decode_tables(st: CardanoExtLedgerState, d: Decoder) -> dict[TxIn, CompactTxOut]:
+    from vibe.cardano.consensus.shelley.snapshot_codec import read_tables_with_hint
+
+    return read_tables_with_hint(st.ledger_state, d)
+
+
+def _encode_tables(st: CardanoExtLedgerState, tables: Mapping[TxIn, CompactTxOut]) -> bytes:
+    from vibe.cardano.consensus.shelley.snapshot_codec import encode_tables_with_hint
+
+    t = tables if isinstance(tables, InMemoryUTxOTables) else InMemoryUTxOTables(tables)
+    return encode_tables_with_hint(st.ledger_state, t)
+
+
+def cardano_snapshot_codec() -> SnapshotCodec[CardanoExtLedgerState, dict[TxIn, CompactTxOut]]:
+    """The snapshot codecs of ``CodecConfig (CardanoBlock c)``, for the LedgerDB.
+
+    * ``decode_ext_ledger_state``/``encode_ext_ledger_state``:
+      ``decodeDiskExtLedgerState``/``encodeDiskExtLedgerState``
+      (:func:`read_disk_ext_ledger_state`, :func:`encode_disk_ext_ledger_state`),
+      read into memory (no ``StateStore``: the in-memory backend);
+    * ``decode_header_hash``: ``decode @(HeaderHash (CardanoBlock c))``,
+      ``OneEraHash``, a ``ShortByteString`` (``decodeBytes``;
+      HardFork/Combinator/AcrossEras.hs:436-437), read only by the
+      pre-versioned envelope;
+    * ``get_tip``: :func:`cardano_snapshot_get_tip`;
+    * ``decode_tables_with_hint``/``encode_tables_with_hint``: the Cardano
+      ``SerializeTablesWithHint`` with the state's ledger state as the hint
+      (:func:`~vibe.cardano.consensus.shelley.snapshot_codec.read_tables_with_hint`,
+      :func:`~vibe.cardano.consensus.shelley.snapshot_codec.encode_tables_with_hint`;
+      the ``valuesMK*`` 1-list is the LedgerDB's).
+
+    The tables value is a plain ``dict[TxIn, CompactTxOut]``: the decoder returns
+    the dict it built and the in-memory handle (``newInMemoryLedgerTablesHandle``)
+    takes it as its base table, so after loading only the handle holds the UTxO.
+    The encoder takes any ``Mapping`` (the handle passes a plain dict) and wraps it
+    in an :class:`~vibe.cardano.consensus.ledger.tables.InMemoryUTxOTables`
+    without copying it.
+
+    Haskell: the ``CodecConfig blk`` argument of ``loadSnapshot`` and
+    ``implTakeSnapshot`` (Storage/LedgerDB/V2/InMemory.hs:189-275), taken from
+    ``configCodec`` by ``snapshotManager`` (V2/InMemory.hs:173-190, V2/Backend.hs:79-86).
+    """
+    return SnapshotCodec(
+        decode_ext_ledger_state=read_disk_ext_ledger_state,
+        encode_ext_ledger_state=encode_disk_ext_ledger_state,
+        decode_header_hash=lambda d: d.decode_bytes(),
+        get_tip=cardano_snapshot_get_tip,
+        decode_tables_with_hint=_decode_tables,
+        encode_tables_with_hint=_encode_tables,
+    )

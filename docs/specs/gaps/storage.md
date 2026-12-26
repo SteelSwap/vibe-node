@@ -1110,10 +1110,21 @@ A later way to close the reopen window, not done now: open the writer with `busy
 **Era:** all
 **Spec says:** a snapshot is taken periodically and the oldest are trimmed.
 **Haskell does:** `mkLedgerDb` traces `ConfiguredSnapshotPolicy` and makes a delayed snapshot request queue; `tryTakeSnapshot` (called by the ChainDB after each copy to the ImmutableDB) enqueues a request when the policy says so, and a background thread serves it, writes the snapshot and trims the old temporary ones.
-**Delta:** M7.6.4b ports `initialize`, the `SnapshotManager` and the test internals, but `V2LedgerDB.try_take_snapshot` and `snapshot_request_queue` still raise `NotImplementedError` (6.4c), and `mk_ledger_db` traces no `ConfiguredSnapshotPolicy`.
-**Implications:** the library takes snapshots only through `take_snapshot_now`; the node keeps its legacy snapshot loop until 6.4c and 6.9. No block, transaction or tip verdict depends on when a snapshot is taken; the cadence and the trim against an 11.2.4 node's `ledger/` directory are a 6.4c devnet check.
-**Status:** open, M7.6.4c.
+**Delta:** M7.6.4b ports `initialize`, the `SnapshotManager` and the test internals, but `V2LedgerDB.try_take_snapshot` and `snapshot_request_queue` still raise `NotImplementedError` (6.4d), and `mk_ledger_db` traces no `ConfiguredSnapshotPolicy`.
+**Implications:** the library takes snapshots only through `take_snapshot_now`; the node keeps its legacy snapshot loop until 6.4d and 6.9. No block, transaction or tip verdict depends on when a snapshot is taken; the cadence and the trim against an 11.2.4 node's `ledger/` directory are a 6.4d devnet check.
+**Status:** open, M7.6.4d (M7.6.4c, the Cardano snapshot codec, did not change it).
 **Discovered during:** M7.6.4b, LedgerDB initialize and replay
+
+## Storage — LedgerDB: a CBOR-encoded `TxOut` in a snapshot's `tables` file is refused
+
+**Spec reference:** none. Haskell: `decodeTablesWithHint` of `SerializeTablesWithHint LedgerState (HardForkBlock (CardanoEras c))` (`vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Ledger.hs:213-255`, the value decoder `decShareCBOR certInterns` at :244-255) and `DecShareCBOR (BabbageTxOut era)` (`vendor/cardano-ledger/eras/babbage/impl/src/Cardano/Ledger/Babbage/TxOut.hs:531-541`), at 88ae3dbc / 8af7a3a9.
+**Era:** Shelley to Conway (every Shelley-based era's table)
+**Spec says:** nothing.
+**Haskell does:** each table value is read by `decShareCBOR`, which takes MemPack bytes (a CBOR byte string) or, for any other token, the era's CBOR `TxOut` (`decodeBabbageTxOut`); the pinned ledger oracle loads a snapshot whose first value is the CBOR `[address, coin]` with the same UTxO.
+**Delta:** `consensus/shelley/snapshot_codec.py` `_dec_tx_out` reads MemPack only and raises `NotImplementedError` for the CBOR form: the CBOR `TxOut` decoder is m7.1.8's (as inside `UTxOState`).
+**Implications:** cardano-node 11.2.4 writes MemPack only (`encodeMemPack`, Cardano/Ledger.hs:191-211), so no snapshot a node or Mithril produces has the CBOR form; only a hand-made one does, and vibe then stops instead of loading or skipping it. Strict xfail `test_cardano_codec.py::test_a_cbor_tx_out_in_the_tables_is_accepted_by_haskell` (finding CDB-16).
+**Status:** open, m7.1.8-value-txout.
+**Discovered during:** M7.6.4c, the Cardano snapshot codec (ledger damage case L11)
 
 ## Storage — LedgerDB: the sqlite (store) backend cannot restore a snapshot yet
 
@@ -1121,7 +1132,7 @@ A later way to close the reopen window, not done now: open the writer with `busy
 **Era:** all
 **Spec says:** nothing.
 **Haskell does:** every V2 backend restores a `StateRef` from a snapshot and has a `SnapshotManager`; the in-memory one reads the `tables` file into a fresh table.
-**Delta:** in M7.6.4b only the in-memory backend implements the two methods (`v2/in_memory.py`). The sqlite UTxO group of the single ledger store (`v2/sqlite_backend.py`) has no restore: its tables and the store must be rebuilt together before the backend opens (handle-style note §11), which is 6.4c. `MirrorResources` (`testing/store_mirror.py`) inherits the in-memory methods, so a restore through it does not seed its mirror store.
+**Delta:** in M7.6.4b only the in-memory backend implements the two methods (`v2/in_memory.py`). The sqlite UTxO group of the single ledger store (`v2/sqlite_backend.py`) has no restore: its tables and the store must be rebuilt together before the backend opens (handle-style note §11), which is 6.4e. `MirrorResources` (`testing/store_mirror.py`) inherits the in-memory methods, so a restore through it does not seed its mirror store.
 **Implications:** a LedgerDB on the store backend opens from genesis and replays; none opens from a snapshot. The node does not use the LedgerDB yet (6.9).
-**Status:** open, M7.6.4c.
+**Status:** open, M7.6.4e.
 **Discovered during:** M7.6.4b, LedgerDB initialize and replay

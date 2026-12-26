@@ -16,3 +16,10 @@
 # An optional `match` regex narrows `raises` to a message; it is required
 # with "Failed" (pytest.fail).
 # A test_id may appear in only one file. See docs/reference/testing.md.
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/storage/ledger_db_snapshots/test_cardano_codec.py::test_a_cbor_tx_out_in_the_tables_is_accepted_by_haskell"
+finding = "CDB-16"
+owner_branch = "m7.1.8-value-txout"
+raises = ["NotImplementedError"]
+note = "a CBOR-encoded TxOut in a LedgerDB tables file: Haskell's decShareCBOR decodes it, vibe's table decoder needs m7.1.8's wire TxOut decoder; 11.2.4 writes MemPack only"
