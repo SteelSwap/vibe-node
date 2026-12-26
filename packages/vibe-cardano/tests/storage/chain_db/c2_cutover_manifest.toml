@@ -34,6 +34,7 @@ haskell = "Storage.ChainDB.Impl.openDBInternal (Storage/ChainDB/Impl.hs:141-381)
 replacement = "vibe.cardano.storage.chain_db.impl.open_db (6.7b) over chain_db.{chain_sel,background,query,follower_impl,iterator_impl,types}"
 findings = ["CDB-03", "EVID-MISS-1", "RUN-2"]
 [module.users]
+"vibe.tools.conformance.blockdiff" = "m7.6.9"
 "vibe.cardano.node.run" = "m7.6.9"
 "vibe.tools.devnet.killcheck" = "m7.6.9"
 
@@ -58,6 +59,7 @@ haskell = "the UTxO lives in the LedgerTables of the ExtLedgerState in the Ledge
 replacement = "vibe.cardano.storage.ledger_db.v2.{in_memory,sqlite_backend} under vibe.cardano.storage.ledger_db.v2.impl"
 findings = ["LIVE-2", "LIVE-3", "CDB-03"]
 [module.users]
+"vibe.tools.conformance.blockdiff" = "m7.6.9"
 "vibe.cardano.node.run" = "m7.6.9"
 "vibe.cardano.sync.mithril" = "m7.2.7"
 "vibe.tools.devnet.killcheck" = "m7.6.9"
@@ -176,6 +178,7 @@ haskell = "launchBgTasks forks addBlockRunner as a linked thread (Storage/ChainD
 replacement = "vibe.cardano.storage.chain_db.impl.open_db launching the background tasks (6.7b)"
 findings = ["RUN-2"]
 [attribute.users]
+"vibe.tools.conformance.blockdiff" = "m7.6.9"
 "vibe.cardano.node.run" = "m7.6.9"
 
 [[attribute]]
@@ -184,6 +187,7 @@ haskell = "closeDB (Storage/ChainDB/Impl.hs:430-437); the runner is a ResourceRe
 replacement = "ChainDB.close_db (vibe.cardano.storage.chain_db.api)"
 findings = ["RUN-2"]
 [attribute.users]
+"vibe.tools.conformance.blockdiff" = "m7.6.9"
 "vibe.cardano.node.run" = "m7.6.9"
 
 [[attribute]]
@@ -278,6 +282,7 @@ haskell = "the LedgerDB lists only its ledger/ mount, newest number first (defau
 replacement = "vibe.cardano.storage.ledger_db.snapshots.default_list_snapshots (6.4a)"
 findings = ["LIVE-3", "LIVE-4"]
 [file_name.users]
+"vibe.tools.oracle.chaos" = "m7.6.9"
 "vibe.cardano.node.run" = "m7.6.9"
 
 [[file_name]]
@@ -286,6 +291,7 @@ haskell = "snapshots are ledger/<slot>[_suffix] directories named by the state's
 replacement = "vibe.cardano.storage.ledger_db.snapshots.take_snapshot (6.4a)"
 findings = ["LIVE-3", "LIVE-4"]
 [file_name.users]
+"vibe.tools.oracle.chaos" = "m7.6.9"
 "vibe.cardano.node.run" = "m7.6.9"
 
 # ---------------------------------------------------------------------------
