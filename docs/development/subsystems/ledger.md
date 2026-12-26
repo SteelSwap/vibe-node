@@ -4805,7 +4805,7 @@ the end vibe's `state` and `tables` files are db-analyser's B files byte for byt
 and `tick_then_apply`, which runs every Plutus script, ends there too. A scratch run that
 digested vibe's state after every block found the two modes equal at every block.
 
-The acceptance evidence was reviewed by mutation: 28 one-line mutants of the key sets,
+The acceptance evidence was reviewed by mutation: 29 one-line mutants of the key sets,
 the glue's stow and unstow, the diff plumbing (`diff`, `_block_diffs`, the sink's
 `apply_diff`, `UtxoDigest`), the `IsValid = False` collateral path (collateral removal,
 the collateral return and its `TxIn` index, the collateral fee, the `IsValid` branch), the
