@@ -5,9 +5,12 @@ not already present in the codebase. Focuses on:
 
   1. All-era CBOR round-trip (encode -> decode -> verify match) for block headers
      across Byron, Shelley, Allegra, Mary, Alonzo, Babbage, Conway
-  2. Transaction body field completeness per era (era-specific CDDL fields)
-  3. Edge cases: empty blocks, blocks with many transactions, maximum-size fields,
-     boundary integer encodings
+  2. Edge cases: empty blocks, maximum-size fields, boundary integer encodings
+
+The tests of the bytes-level ``serialization.transaction.decode_block_body`` (tx body
+fields per era, many-transaction blocks, auxiliary data, header/body era agreement)
+went with it in part M7.1.14a: it had no src caller. The header decoders and
+``_tx_hash`` tested here are still live; the file goes with them (M7.1.14).
 
 Haskell test references:
   - cardano-ledger/eras/shelley/impl/test/Test/Cardano/Ledger/Shelley/Serialisation/
@@ -65,7 +68,6 @@ def _strip_tag(cbor_bytes: bytes) -> tuple[int, bytes]:
 
 from vibe.cardano.serialization.transaction import (
     _tx_hash,
-    decode_block_body,
 )
 
 # ---------------------------------------------------------------------------
@@ -390,218 +392,6 @@ class TestVRFOutputExtraction:
 # ===========================================================================
 
 
-class TestTransactionBodyFieldsPerEra:
-    """Transaction body field completeness per era.
-
-    CDDL field keys per era:
-      Shelley: 0=inputs, 1=outputs, 2=fee, 3=ttl, 4=certs, 5=withdrawals,
-               6=update, 7=auxiliary_data_hash
-      Alonzo adds: 8=validity_interval_start, 9=mint, 11=script_data_hash,
-                   13=collateral, 14=required_signers
-      Babbage adds: 15=network_id, 16=collateral_return, 17=total_collateral,
-                    18=reference_inputs
-      Conway adds: 19=voting_procedures, 20=proposal_procedures, 21=treasury_value,
-                   22=donation
-    """
-
-    def test_shelley_minimal_tx_body(self):
-        """Shelley tx body: inputs(0), outputs(1), fee(2) are mandatory."""
-        body = _make_tx_body(fee=180_000, ttl=50_000)
-        block_cbor = _wrap_block(
-            CardanoEra.SHELLEY,
-            _make_shelley_header_body(),
-            tx_bodies=[body],
-            tx_witnesses=[{}],
-        )
-        result = decode_block_body(block_cbor)
-        assert result.tx_count == 1
-        tx = result.transactions[0]
-        assert 0 in tx.body_raw  # inputs
-        assert 1 in tx.body_raw  # outputs
-        assert 2 in tx.body_raw  # fee
-        assert 3 in tx.body_raw  # ttl
-
-    def test_shelley_tx_with_certs_and_withdrawals(self):
-        """Shelley tx body with optional fields 4 (certs) and 5 (withdrawals)."""
-        body = _make_tx_body(
-            fee=180_000,
-            extra_fields={
-                4: [[0, b"\x33" * 28]],  # dummy stake registration cert
-                5: {b"\xe0" + b"\x44" * 28: 5_000_000},  # dummy withdrawal
-            },
-        )
-        block_cbor = _wrap_block(
-            CardanoEra.SHELLEY,
-            _make_shelley_header_body(),
-            tx_bodies=[body],
-            tx_witnesses=[{}],
-        )
-        result = decode_block_body(block_cbor)
-        tx = result.transactions[0]
-        assert 4 in tx.body_raw
-        assert 5 in tx.body_raw
-
-    def test_alonzo_tx_body_with_collateral(self):
-        """Alonzo tx body with script_data_hash(11) and collateral(13).
-
-        CDDL (alonzo.cddl):
-          transaction_body = {
-            ...
-            ? 11 : script_data_hash
-            ? 13 : set<transaction_input>  ; collateral inputs
-            ? 14 : set<$hash28>            ; required_signers
-          }
-        """
-        body = _make_tx_body(
-            fee=500_000,
-            extra_fields={
-                11: HASH32,  # script_data_hash
-                13: [[HASH32, 1]],  # collateral input
-                14: [b"\x55" * 28],  # required signer
-            },
-        )
-        block_cbor = _wrap_block(
-            CardanoEra.ALONZO,
-            _make_shelley_header_body(),
-            tx_bodies=[body],
-            tx_witnesses=[{}],
-        )
-        result = decode_block_body(block_cbor)
-        tx = result.transactions[0]
-        assert tx.body_raw[11] == HASH32
-        assert tx.body_raw[13] == [[HASH32, 1]]
-        assert tx.body_raw[14] == [b"\x55" * 28]
-
-    def test_alonzo_tx_body_with_validity_interval_start(self):
-        """Alonzo tx body with validity_interval_start(8).
-
-        Alonzo changed TTL to an optional upper bound and added
-        validity_interval_start as the lower bound.
-        """
-        body = _make_tx_body(
-            fee=300_000,
-            extra_fields={
-                8: 1_000_000,  # validity_interval_start (slot)
-            },
-        )
-        block_cbor = _wrap_block(
-            CardanoEra.ALONZO,
-            _make_shelley_header_body(),
-            tx_bodies=[body],
-            tx_witnesses=[{}],
-        )
-        result = decode_block_body(block_cbor)
-        tx = result.transactions[0]
-        assert tx.body_raw[8] == 1_000_000
-
-    def test_babbage_tx_body_with_reference_inputs(self):
-        """Babbage tx body with reference_inputs(18) and collateral_return(16).
-
-        CDDL (babbage.cddl):
-          transaction_body = {
-            ...
-            ? 16 : transaction_output   ; collateral return
-            ? 17 : coin                 ; total collateral
-            ? 18 : set<transaction_input>  ; reference inputs
-          }
-        """
-        body = _make_tx_body(
-            fee=400_000,
-            extra_fields={
-                16: [ADDR_BYTES, 1_500_000],  # collateral return output
-                17: 2_000_000,  # total collateral
-                18: [[HASH32, 2]],  # reference input
-            },
-        )
-        block_cbor = _wrap_block(
-            CardanoEra.BABBAGE,
-            _make_babbage_header_body(),
-            tx_bodies=[body],
-            tx_witnesses=[{}],
-        )
-        result = decode_block_body(block_cbor)
-        tx = result.transactions[0]
-        assert tx.body_raw[16] == [ADDR_BYTES, 1_500_000]
-        assert tx.body_raw[17] == 2_000_000
-        assert tx.body_raw[18] == [[HASH32, 2]]
-
-    def test_conway_tx_body_with_governance_fields(self):
-        """Conway tx body with voting_procedures(19) and proposal_procedures(20).
-
-        CDDL (conway.cddl):
-          transaction_body = {
-            ...
-            ? 19 : voting_procedures
-            ? 20 : proposal_procedures
-            ? 21 : coin            ; treasury_value (current treasury amt)
-            ? 22 : positive_coin   ; donation
-          }
-        """
-        body = _make_tx_body(
-            fee=500_000,
-            extra_fields={
-                19: {
-                    b"\x66" * 28: {HASH32: 1}
-                },  # voting procedures (voter -> govActionId -> vote)
-                20: [[0, HASH32, 1_000_000, HASH32]],  # proposal procedures
-                21: 50_000_000_000,  # treasury value
-                22: 1_000_000,  # donation
-            },
-        )
-        block_cbor = _wrap_block(
-            CardanoEra.CONWAY,
-            _make_babbage_header_body(proto_major=9),
-            tx_bodies=[body],
-            tx_witnesses=[{}],
-        )
-        result = decode_block_body(block_cbor)
-        tx = result.transactions[0]
-        assert 19 in tx.body_raw
-        assert 20 in tx.body_raw
-        assert tx.body_raw[21] == 50_000_000_000
-        assert tx.body_raw[22] == 1_000_000
-
-    def test_conway_tx_body_all_field_keys_preserved(self):
-        """All Conway CDDL field keys (0-22) are preserved in body_raw.
-
-        This ensures the decoder does not drop unknown fields — a critical
-        property for forward compatibility.
-        """
-        all_fields = {
-            0: [[HASH32, 0]],  # inputs
-            1: [[ADDR_BYTES, 2_000_000]],  # outputs
-            2: 300_000,  # fee
-            3: 100_000,  # ttl
-            4: [],  # certs
-            5: {},  # withdrawals
-            7: HASH32,  # auxiliary_data_hash
-            8: 500,  # validity_interval_start
-            9: {b"\x00" * 28: {b"TOKEN": 100}},  # mint (policy_id -> {asset -> amount})
-            11: HASH32,  # script_data_hash
-            13: [[HASH32, 1]],  # collateral
-            14: [b"\x55" * 28],  # required_signers
-            15: 1,  # network_id (mainnet)
-            16: [ADDR_BYTES, 1_000_000],  # collateral_return
-            17: 2_000_000,  # total_collateral
-            18: [[HASH32, 3]],  # reference_inputs
-            19: {},  # voting_procedures
-            20: [],  # proposal_procedures
-            21: 10_000_000_000,  # treasury_value
-            22: 500_000,  # donation
-        }
-        block_cbor = _wrap_block(
-            CardanoEra.CONWAY,
-            _make_babbage_header_body(proto_major=9),
-            tx_bodies=[all_fields],
-            tx_witnesses=[{}],
-        )
-        result = decode_block_body(block_cbor)
-        tx = result.transactions[0]
-
-        for key in all_fields:
-            assert key in tx.body_raw, f"Field key {key} missing from body_raw"
-
-
 # ===========================================================================
 # Section 5: Edge cases — empty blocks, many transactions, boundary values
 #
@@ -618,21 +408,6 @@ class TestEmptyBlocks:
     """
 
     @pytest.mark.parametrize("era", ALL_POST_BYRON_ERAS, ids=lambda e: e.name)
-    def test_empty_block_round_trip(self, era: CardanoEra):
-        """Empty block decodes successfully with tx_count=0 for all eras."""
-        if era in SHELLEY_FAMILY_ERAS:
-            body = _make_shelley_header_body()
-        else:
-            body = _make_babbage_header_body()
-
-        block_cbor = _wrap_block(era, body)
-        result = decode_block_body(block_cbor)
-
-        assert result.era == era
-        assert result.tx_count == 0
-        assert result.transactions == []
-
-    @pytest.mark.parametrize("era", ALL_POST_BYRON_ERAS, ids=lambda e: e.name)
     def test_empty_block_header_still_valid(self, era: CardanoEra):
         """Header decodes correctly even when block body is empty."""
         if era in SHELLEY_FAMILY_ERAS:
@@ -646,51 +421,6 @@ class TestEmptyBlocks:
         assert hdr.era == era
         assert hdr.block_number == 0
         assert hdr.slot == 0
-
-
-class TestManyTransactions:
-    """Blocks with many transactions test decode scalability.
-
-    Haskell property tests generate blocks with arbitrary tx counts.
-    We verify our decoder handles realistic counts (up to 100).
-    """
-
-    @pytest.mark.parametrize("tx_count", [1, 5, 10, 50, 100])
-    def test_multi_tx_block_decode(self, tx_count: int):
-        """Block with N transactions decodes all of them."""
-        bodies = [_make_tx_body(fee=200_000 + i) for i in range(tx_count)]
-        witnesses = [{} for _ in range(tx_count)]
-
-        block_cbor = _wrap_block(
-            CardanoEra.BABBAGE,
-            _make_babbage_header_body(),
-            tx_bodies=bodies,
-            tx_witnesses=witnesses,
-        )
-        result = decode_block_body(block_cbor)
-
-        assert result.tx_count == tx_count
-        assert len(result.transactions) == tx_count
-
-        # Each transaction has a unique fee (and therefore unique hash)
-        hashes = {tx.tx_hash for tx in result.transactions}
-        assert len(hashes) == tx_count, "All transactions should have unique hashes"
-
-    def test_tx_indices_are_sequential(self):
-        """Transaction indices are 0-based and sequential."""
-        bodies = [_make_tx_body(fee=100_000 + i) for i in range(20)]
-        witnesses = [{} for _ in range(20)]
-
-        block_cbor = _wrap_block(
-            CardanoEra.CONWAY,
-            _make_babbage_header_body(proto_major=9),
-            tx_bodies=bodies,
-            tx_witnesses=witnesses,
-        )
-        result = decode_block_body(block_cbor)
-
-        for i, tx in enumerate(result.transactions):
-            assert tx.index == i, f"Transaction at position {i} has index {tx.index}"
 
 
 class TestBoundaryValues:
@@ -750,22 +480,6 @@ class TestBoundaryValues:
         cbor_bytes = _wrap_block(CardanoEra.BABBAGE, body)
         hdr = decode_block_header(cbor_bytes)
         assert hdr.block_body_size == body_size
-
-    @pytest.mark.parametrize(
-        "fee",
-        [0, 1, 255, 256, 65535, 65536, 2**32 - 1, 2**32, 45_000_000_000_000],
-    )
-    def test_tx_fee_boundary_round_trip(self, fee: int):
-        """Transaction fees at encoding boundaries survive round-trip."""
-        body = _make_tx_body(fee=fee)
-        block_cbor = _wrap_block(
-            CardanoEra.BABBAGE,
-            _make_babbage_header_body(),
-            tx_bodies=[body],
-            tx_witnesses=[{}],
-        )
-        result = decode_block_body(block_cbor)
-        assert result.transactions[0].body_raw[2] == fee
 
 
 class TestNullPrevHash:
@@ -857,23 +571,6 @@ class TestTransactionHashDeterminism:
         expected = hashlib.blake2b(body_cbor, digest_size=32).digest()
         assert _tx_hash(body) == expected
 
-    def test_tx_hash_in_decoded_block(self):
-        """Transaction hashes in decoded blocks match manual computation."""
-        bodies = [_make_tx_body(fee=100_000 + i) for i in range(5)]
-        witnesses = [{} for _ in range(5)]
-
-        block_cbor = _wrap_block(
-            CardanoEra.CONWAY,
-            _make_babbage_header_body(proto_major=9),
-            tx_bodies=bodies,
-            tx_witnesses=witnesses,
-        )
-        result = decode_block_body(block_cbor)
-
-        for i, tx in enumerate(result.transactions):
-            expected_hash = hashlib.blake2b(_dumps(bodies[i]), digest_size=32).digest()
-            assert tx.tx_hash == expected_hash, f"Tx {i} hash mismatch"
-
     def test_tx_hash_length_always_32(self):
         """Transaction hash is always exactly 32 bytes."""
         for fee in [0, 1, 2**32, 2**63 - 1]:
@@ -887,61 +584,6 @@ class TestTransactionHashDeterminism:
 # Haskell: auxiliary data is a map from tx index to metadata.
 # The block body decoder must handle present, absent, and empty cases.
 # ===========================================================================
-
-
-class TestAuxiliaryDataHandling:
-    """Auxiliary data (metadata) handling in block body decoding.
-
-    CDDL: auxiliary_data = { * transaction_index => auxiliary_data }
-    """
-
-    def test_block_with_no_auxiliary_data(self):
-        """Empty auxiliary data map decodes correctly."""
-        body = _make_tx_body()
-        block_cbor = _wrap_block(
-            CardanoEra.SHELLEY,
-            _make_shelley_header_body(),
-            tx_bodies=[body],
-            tx_witnesses=[{}],
-            aux_data={},
-        )
-        result = decode_block_body(block_cbor)
-        assert result.transactions[0].auxiliary_data is None
-
-    def test_block_with_auxiliary_data_for_tx(self):
-        """Auxiliary data present for a specific transaction index."""
-        body = _make_tx_body()
-        aux = {0: {1: "metadata value"}}  # tx index 0 -> metadata map
-
-        block_cbor = _wrap_block(
-            CardanoEra.BABBAGE,
-            _make_babbage_header_body(),
-            tx_bodies=[body],
-            tx_witnesses=[{}],
-            aux_data=aux,
-        )
-        result = decode_block_body(block_cbor)
-        # Auxiliary data should be present (either as AuxiliaryData or raw)
-        assert result.transactions[0].auxiliary_data is not None
-
-    def test_block_with_null_auxiliary_data(self):
-        """Null auxiliary data is treated as empty.
-
-        Some eras encode empty auxiliary data as CBOR null rather than
-        empty map {}. The decoder should handle both.
-        """
-        header_body = _make_shelley_header_body()
-        header = [header_body, SIG64]
-        body = _make_tx_body()
-        # Manually construct block with null auxiliary_data
-        block_array = [header, [body], [{}], None]
-        payload_cbor = _dumps(block_array)
-        block_cbor = bytes([0xC0 | block_tag_of_era(CardanoEra.SHELLEY)]) + payload_cbor
-
-        result = decode_block_body(block_cbor)
-        assert result.tx_count == 1
-        # With null aux_data, no metadata for any transaction
-        assert result.transactions[0].auxiliary_data is None
 
 
 # ===========================================================================
@@ -966,13 +608,6 @@ class TestByronBlockRejection:
         with pytest.raises(NotImplementedError, match="Byron"):
             decode_block_header(block_cbor)
 
-    @pytest.mark.parametrize("tag", BYRON_TAGS)
-    def test_decode_body_rejects_byron(self, tag: int):
-        """decode_block_body raises NotImplementedError for Byron."""
-        block_cbor = _encode_tagged_block(tag, [[], [], [], {}])
-        with pytest.raises(NotImplementedError, match="Byron"):
-            decode_block_body(block_cbor)
-
     def test_decode_header_raw_rejects_byron(self):
         """decode_block_header_raw raises NotImplementedError for Byron."""
         with pytest.raises(NotImplementedError, match="Byron"):
@@ -985,32 +620,6 @@ class TestByronBlockRejection:
 # Verify that decode_block_header and decode_block_body agree on era
 # detection and structural parsing when given the same block CBOR.
 # ===========================================================================
-
-
-class TestCrossDecoderConsistency:
-    """Header and body decoders agree on era and structure for the same block."""
-
-    @pytest.mark.parametrize("era", ALL_POST_BYRON_ERAS, ids=lambda e: e.name)
-    def test_header_and_body_agree_on_era(self, era: CardanoEra):
-        """Both decoders report the same era for identical block CBOR."""
-        if era in SHELLEY_FAMILY_ERAS:
-            header_body = _make_shelley_header_body()
-        else:
-            header_body = _make_babbage_header_body()
-
-        body = _make_tx_body()
-        block_cbor = _wrap_block(
-            era,
-            header_body,
-            tx_bodies=[body],
-            tx_witnesses=[{}],
-        )
-
-        hdr = decode_block_header(block_cbor)
-        block_body = decode_block_body(block_cbor)
-
-        assert hdr.era == era
-        assert block_body.era == era
 
 
 # ===========================================================================
@@ -1057,27 +666,3 @@ class TestMalformedInputRejection:
         )
         with pytest.raises(ValueError, match="Expected header as CBOR array of 2"):
             decode_block_header(block_cbor)
-
-    def test_tx_body_witness_count_mismatch(self):
-        """Mismatched tx body and witness counts are rejected."""
-        bodies = [_make_tx_body(), _make_tx_body()]
-        witnesses = [{}]  # One witness for two bodies
-        block_cbor = _wrap_block(
-            CardanoEra.BABBAGE,
-            _make_babbage_header_body(),
-            tx_bodies=bodies,
-            tx_witnesses=witnesses,
-        )
-        with pytest.raises(ValueError, match="does not match"):
-            decode_block_body(block_cbor)
-
-    def test_tx_body_not_dict_rejected(self):
-        """Transaction body that is not a CBOR map is rejected."""
-        block_cbor = _wrap_block(
-            CardanoEra.BABBAGE,
-            _make_babbage_header_body(),
-            tx_bodies=[[1, 2, 3]],  # array instead of map
-            tx_witnesses=[{}],
-        )
-        with pytest.raises(ValueError, match="expected dict"):
-            decode_block_body(block_cbor)
