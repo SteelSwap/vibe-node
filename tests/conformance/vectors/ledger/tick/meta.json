@@ -41,6 +41,42 @@
       }
     },
     {
+      "name": "devnet-conway-t1401",
+      "fixture": "devnet-conway",
+      "snapshot": "1349_db-analyser",
+      "tip_slot": 1349,
+      "tick_slot": 1401,
+      "sha256": {
+        "pre.nes.cbor": "7fe4b00174f97f94594c2e3a155e3b9fe0b31681850bf7c2489cbf199f752f95",
+        "post.nes.cbor": "47e99a0a5179843fa6783a7922229e439d6888c0d4c2c5404bc5367243fc89bb",
+        "post.pd.cbor": "513a2e34b6206d5689293f7ee19a3204989a0f3f9bc18acef275c461308b0335"
+      }
+    },
+    {
+      "name": "devnet-conway-t1450",
+      "fixture": "devnet-conway",
+      "snapshot": "1349_db-analyser",
+      "tip_slot": 1349,
+      "tick_slot": 1450,
+      "sha256": {
+        "pre.nes.cbor": "7fe4b00174f97f94594c2e3a155e3b9fe0b31681850bf7c2489cbf199f752f95",
+        "post.nes.cbor": "47e99a0a5179843fa6783a7922229e439d6888c0d4c2c5404bc5367243fc89bb",
+        "post.pd.cbor": "513a2e34b6206d5689293f7ee19a3204989a0f3f9bc18acef275c461308b0335"
+      }
+    },
+    {
+      "name": "devnet-conway-t1499",
+      "fixture": "devnet-conway",
+      "snapshot": "1349_db-analyser",
+      "tip_slot": 1349,
+      "tick_slot": 1499,
+      "sha256": {
+        "pre.nes.cbor": "7fe4b00174f97f94594c2e3a155e3b9fe0b31681850bf7c2489cbf199f752f95",
+        "post.nes.cbor": "47e99a0a5179843fa6783a7922229e439d6888c0d4c2c5404bc5367243fc89bb",
+        "post.pd.cbor": "513a2e34b6206d5689293f7ee19a3204989a0f3f9bc18acef275c461308b0335"
+      }
+    },
+    {
       "name": "chain-e1-potential-t874",
       "fixture": "epoch-boundary/chain",
       "snapshot": "873_db-analyser",
@@ -115,6 +151,42 @@
       "sha256": {
         "pre.nes.cbor": "a8ed028e7541669ac12f6322c8278cb6c0ba227d6fba272c977c246678ad169d",
         "post.nes.cbor": "254fbe2b795cc412b71ef03b630f19e7a56769d0afe6534cfd5a54c8d226c9f2",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "chain-e1-t901",
+      "fixture": "epoch-boundary/chain",
+      "snapshot": "873_db-analyser",
+      "tip_slot": 873,
+      "tick_slot": 901,
+      "sha256": {
+        "pre.nes.cbor": "58830c7f137ed685972afa9a4fdff32e75b79c82e659349948ebb6e05fa5b974",
+        "post.nes.cbor": "777a0406793f604a735b359b7d474f1215a456195cd189b8384492455b92997f",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "chain-e1-t950",
+      "fixture": "epoch-boundary/chain",
+      "snapshot": "873_db-analyser",
+      "tip_slot": 873,
+      "tick_slot": 950,
+      "sha256": {
+        "pre.nes.cbor": "58830c7f137ed685972afa9a4fdff32e75b79c82e659349948ebb6e05fa5b974",
+        "post.nes.cbor": "777a0406793f604a735b359b7d474f1215a456195cd189b8384492455b92997f",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "chain-e1-t999",
+      "fixture": "epoch-boundary/chain",
+      "snapshot": "873_db-analyser",
+      "tip_slot": 873,
+      "tick_slot": 999,
+      "sha256": {
+        "pre.nes.cbor": "58830c7f137ed685972afa9a4fdff32e75b79c82e659349948ebb6e05fa5b974",
+        "post.nes.cbor": "777a0406793f604a735b359b7d474f1215a456195cd189b8384492455b92997f",
         "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
       }
     }

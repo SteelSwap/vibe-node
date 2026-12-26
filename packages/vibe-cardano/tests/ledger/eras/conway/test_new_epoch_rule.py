@@ -6,7 +6,8 @@ Haskell (cardano-ledger 8af7a3a9), eras/conway/impl/src/Cardano/Ledger/Conway/Ru
   ``predictFuturePParams`` (:162-166), nothing else; a jump of two or more epochs and a
   repeated epoch take this branch;
 * at the boundary (:167-188): ``es1`` from ``nesRu`` (``SNothing`` -> ``es0``,
-  ``Complete`` -> ``updateRewards``, ``Pulsing`` -> M7.4.15b), ``es2 = EPOCH es1 eNo``,
+  ``Complete`` -> ``updateRewards``, ``Pulsing`` -> ``updateRewards`` of ``completeRupd``),
+  ``es2 = EPOCH es1 eNo``,
   ``nesPd = ssStakeMarkPoolDistr (esSnapshots es0)``, ``nesBprev = bcur``,
   ``nesBcur = mempty``, ``nesRu = SNothing``;
 * ``updateRewards`` (:198-212) = ``fst (applyRUpdFiltered ru es)``.
@@ -321,18 +322,33 @@ def test_boundary_applies_a_complete_reward_update_before_epoch(epoch: _Epoch) -
     assert out.nes_es.es_chain_account_state == es1.es_chain_account_state
 
 
-def test_boundary_with_a_pulsing_reward_update_raises_first(
+def test_boundary_completes_a_pulsing_reward_update_then_applies_it(
     epoch: _Epoch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    applied: list[Any] = []
-    monkeypatch.setattr(new_epoch_rule, "update_rewards", lambda *a: applied.append(a))
+    """``SJust p@(Pulsing _ _) -> do (ans, event) <- liftSTS (completeRupd p); ..;
+    updateRewards es0 eNo ans`` (NewEpoch.hs:170-173): the pulser's answer is applied
+    to ``es0`` before EPOCH, exactly as a ``Complete`` one.
+    """
+    from vibe.cardano.ledger.eras.shelley import pulsing_reward
+
+    seen: list[Any] = []
     ru = Pulsing(SimpleNamespace(name="snapshot"), SimpleNamespace(name="pulser"))  # type: ignore[arg-type]
+
+    def complete(p: Any) -> Any:
+        seen.append(p)
+        return _reward_update(), {}
+
+    monkeypatch.setattr(pulsing_reward, "complete_rupd", complete)
     nes0 = _nes(nes_ru=ru)
     es0 = nes0.nes_es
-    with pytest.raises(NotImplementedError, match=r"^m7\.4\.15b-rupd-pulser$"):
-        new_epoch_transition(GLOBALS, nes0, E_L + 1)
-    assert epoch.calls == [] and applied == []
-    assert nes0.nes_ru is ru and nes0.nes_es is es0 and nes0.nes_el == E_L
+    out = new_epoch_transition(GLOBALS, nes0, E_L + 1)
+    assert seen == [ru]
+    [(_, es1, _)] = epoch.calls
+    reference = new_epoch_rule.update_rewards(es0, E_L + 1, _reward_update())
+    assert encode_new_epoch_state(dataclasses.replace(nes0, nes_es=es1, nes_ru=None)) == (
+        encode_new_epoch_state(dataclasses.replace(nes0, nes_es=reference, nes_ru=None))
+    )
+    assert out.nes_ru is None and nes0.nes_ru is ru and nes0.nes_es is es0
 
 
 def test_boundary_with_an_unknown_reward_update_raises(epoch: _Epoch) -> None:

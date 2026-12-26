@@ -195,7 +195,7 @@ classDiagram
     SetSnapShot --> LeiosCommittee : ss_leios_committee
     class NewEpochState {
         nes_el epoch
-        nes_ru reward update (m7.4.15)
+        nes_ru reward update (m7.4.15a, pulser m7.4.15b)
     }
     class UTxOState {
         utxos_deposited / utxos_fees / utxos_donation
@@ -3274,15 +3274,15 @@ rule (closing EPOCH-04, EPOCH-12 and EPOCH-13). Line numbers are at cardano-ledg
 | `SnapShots.hs:128-139, 217-258, 496-521, 578-667` | `core.state.snapshots` | `sumStakePerPool`, `mkStakePoolSnapShot`, `mkSetSnapShot`, `mkGoSnapShot`, `emptySnapShot(s)`, `resetStakePoolsSnapShot`, `snapShotFromInstantStake`, `calculatePoolStake` (Word64 sums), `calculatePoolDistr` (the `numDelegators > 0` guard; `IndividualPoolStake` with the snapshot's `Rational` ratio over `ssTotalActiveStake`). |
 | `LeiosCommittee.selectLeiosCommittee` (`LeiosCommittee.hs:58-94`) | `core.state.leios_committee.select_leios_committee` | Size 0 only (`:67`). |
 | Conway `NewEpoch.hs:178-188` | `eras.conway.rules.new_epoch.new_epoch_pool_distr`, `new_epoch_boundary_state` | `nesPd = ssStakeMarkPoolDistr (esSnapshots es0)` and the result record. The rest of NEWEPOCH is m7.4.23a's (rows below). |
-| Conway `NewEpoch.hs:133-188` (`newEpochTransition`), the `STS` instance `:89-131` | `eras.conway.rules.new_epoch.new_epoch_transition`, `NEWEPOCH` | m7.4.23a. `eNo /= succ eL` (`:161`): one `pulseDRepPulsingState`, then `predictFuturePParams` (`:162-166`). Otherwise `nesRu`: `SNothing` gives `es0`, `Complete` gives `update_rewards`, `Pulsing` raises `m7.4.15b-rupd-pulser` (`:168-174`); then EPOCH (`:175`) and the result record. An untyped gov state raises `m7.4.3-conway-gov-types`. `initialRules` (`:119-129`) not ported. |
+| Conway `NewEpoch.hs:133-188` (`newEpochTransition`), the `STS` instance `:89-131` | `eras.conway.rules.new_epoch.new_epoch_transition`, `NEWEPOCH` | m7.4.23a. `eNo /= succ eL` (`:161`): one `pulseDRepPulsingState`, then `predictFuturePParams` (`:162-166`). Otherwise `nesRu`: `SNothing` gives `es0`, `Complete` gives `update_rewards`, `Pulsing` runs `completeRupd` first (M7.4.15b) then `update_rewards` (`:168-174`); then EPOCH (`:175`) and the result record. An untyped gov state raises `m7.4.3-conway-gov-types`. `initialRules` (`:119-129`) not ported. |
 | Conway `NewEpoch.hs:198-212` (`updateRewards`) | `eras.conway.rules.new_epoch.update_rewards` | m7.4.23a. `fst (applyRUpdFiltered ru es)`; the `assert` (compiled out of release builds) and the reward events are not state. |
 | Shelley `IncrementalStake.hs:95-128` (`applyRUpdFiltered`), `:130-143` (`FilteredRewards`), `:154-169` (`filterAllRewards'`) | `eras.shelley.incremental_stake.apply_r_upd_filtered`, `FilteredRewards`, `filter_all_rewards` | m7.4.23a. Treasury `+ deltaT + frTotalUnregistered`, reserves `+ deltaR`, fees `+ deltaF` (`Integer` `Coin`s), registered balances `+ aggregateCompactRewards` (`Word64`, one `with_delta`), `esNonMyopic` replaced; the protocol version from the previous pparams of any era (`ppProtocolVersionL`, `Core/PParams.hs:495-497`). |
 | Conway `Epoch.hs:248-376` (`epochTransition`), the `STS` instance `:146-181`, events `:112-126`, `Embed` `:378-421` | `eras.conway.rules.epoch.epoch_transition`, `epoch_transition_rule`, `EPOCH`, `SnapEvent`, `PoolReapEvent`, `GovInfoEvent`, `EpochBoundaryRatifyState` | m7.4.23a. Haskell's step order; `mkConwayCertState` (`Conway/State/CertState.hs:86-89`) is `ConwayCertState(v, p, d)`. HARDFORK (`:371-375`) runs at Haskell's place, after the rotation and before `setFreshDRepPulsingState`, when the new `cur` and `prev` versions differ (m7.4.23b; `HardForkEvent`). Store-backed accounts: one `bulk_section`. |
 | Conway `HardFork.hs:66-118` (`hardforkTransition`, `updateDRepDelegations`, `oldPopulateVRFKeyHashes`), the `STS` instance `:53-64`, `ConwayHardForkEvent` `:47-49` | `eras.conway.rules.hard_fork.hardfork_transition`, `HARDFORK`, `update_drep_delegations`, `old_populate_vrf_key_hashes`, `ConwayHardForkEvent` | m7.4.23b. Selected by `eras.conway.era.hard_fork_state_update` (major 10, 11, else `id`). The DRep sets rebuilt from the accounts, a delegation to an unregistered DRep cleared; store-backed sets updated as deltas. The VRF counts added on top of the existing ones, future parameters counted even when equal (bug-compatible). |
 | `CertState.hs:501-511` (`addVRFKeyHashOccurrence`) | `core.state.cert_state.add_vrf_key_hash_occurrence` | m7.4.23b. `Map.insertWith`, saturating at `maxBound :: Word64`. |
-| Shelley `Tick.hs:244-278` (`bheadTransition`), `:158-181` (`validatingTickTransition`), the `STS` instance `:85-109`, events `:66-68`, `Embed` `:280-297` | `eras.shelley.rules.tick.TICK`, `bhead_transition`, `validating_tick_transition`, `TickNewEpochEvent`, `TickRupdEvent` | m7.4.24. Solidify, NEWEPOCH with `epochInfoEpoch` of the slot, `adoptGenesisDelegs`, then RUPD with `RupdEnv bprev es` of the *input* state. The sub-rules are class attributes (`newepoch`, Conway's NEWEPOCH by default; `rupd`), so M7.4.15b plugs in the pulsing RUPD. Conway's `EraRule "TICK"` is this rule (`Conway/Era.hs:251`). |
+| Shelley `Tick.hs:244-278` (`bheadTransition`), `:158-181` (`validatingTickTransition`), the `STS` instance `:85-109`, events `:66-68`, `Embed` `:280-297` | `eras.shelley.rules.tick.TICK`, `bhead_transition`, `validating_tick_transition`, `TickNewEpochEvent`, `TickRupdEvent` | m7.4.24. Solidify, NEWEPOCH with `epochInfoEpoch` of the slot, `adoptGenesisDelegs`, then RUPD with `RupdEnv bprev es` of the *input* state. The sub-rules are class attributes (`newepoch`, Conway's NEWEPOCH by default; `rupd`), and `rupd` is the pulsing RUPD (M7.4.15b). Conway's `EraRule "TICK"` is this rule (`Conway/Era.hs:251`). |
 | Shelley `Tick.hs:111-139` (`adoptGenesisDelegs`), `:141-156` (`solidifyNextEpochPParams`) | `eras.shelley.rules.tick.adopt_genesis_delegs`, `solidify_next_epoch_pparams` | m7.4.24. Due means `s <= slot`; the latest slot per genesis key wins; `Map.union` keeps the old pairs of other keys. `solidifyFuturePParams` at `slot >= slotOfNoReturn`; `No`/`Definite` are fixed points. |
-| Shelley `Rupd.hs:65-152` (`RupdEnv`, `RupdEvent`, `determineRewardTiming`, `rupdTransition`) | `eras.shelley.rules.tick.RUPD`, `rupd_transition`, `determine_reward_timing` | m7.4.24, the branches without reward work: too early (`s <= first + 4k/f`) gives `SNothing` whatever was there; a `Complete` update is kept. Starting, pulsing or completing (`startStep`, `pulseStep`, `completeStep`) raises `NotImplementedError("m7.4.15b-rupd-pulser")`. |
+| Shelley `Rupd.hs:65-152` (`RupdEnv`, `RupdEvent`, `determineRewardTiming`, `rupdTransition`) | `eras.shelley.rules.rupd.RUPD`, `rupd_transition`, `determine_reward_timing` (re-exported by `rules.tick`) | m7.4.24 then m7.4.15b: too early (`s <= first + 4k/f`) gives `SNothing` whatever was there; a `Complete` update is kept; otherwise `startStep`, `pulseStep` or `completeStep` (`eras.shelley.pulsing_reward`, section "The reward pulser" below). |
 | `Slot.hs:63-64` (`*-`), `:102-114` (`getTheSlotOfNoReturn`) | `core.slot.slot_minus_duration`, `get_the_slot_of_no_return` | m7.4.24. `epochInfoFirst (succ e) *- 2 * stabilityWindow`, saturating at 0; through `Globals.epoch_info` only. |
 | Conway `Tickf.hs:20-66` (`TICKF`) | `eras.conway.rules.tickf.TICKF`, `tickf_transition` | m7.4.24. Solidify; at `succ nesEL` only `nesPd = ssStakeMarkPoolDistr` and `cur = nextEpochPParams`, `prev = cur`, `future = NoPParamsUpdate`; `nesEL` unchanged. |
 | `API/Forecast.hs:84-95` (`futureForecast`), `API/Validation.hs:55-86, 186-193` (`applyTick`, `applyTickNoEvents`) | `eras.shelley.api.forecast.future_forecast`, `eras.shelley.api.validation.apply_tick`, `apply_tick_no_events` | m7.4.24. `applySTS @TICKF` then `mkForecast`; TICK under `globalAssertionPolicy`, `ValidateNone` and the caller's event policy. `Globals.epoch_info` is typed as the `EpochInfo` protocol (`BaseTypes.hs:768-801`). |
@@ -3342,8 +3342,8 @@ ring. Its own boundary processing is deleted, along with its tests.
   state, the deposit pot, the pots and the accounts are equal in value and in bytes
   (`tests/conformance/test_epoch_boundary_matches_haskell.py`). Each pre-boundary state is
   taken before its epoch's reward-update window. `applyRUpdFiltered` is ported in
-  M7.4.23a; boundaries with a reward update computed by Haskell's own pulser need
-  M7.4.15b.
+  M7.4.23a; the boundaries with a reward update computed by Haskell's own pulser are
+  M7.4.15b's `rupd` vectors (section "The reward pulser" below).
 * Oracle, edited states: the devnet chains have no transactions, so at their boundaries
   POOLREAP changes nothing and every pool has one delegator. Four more cases edit the
   first boundary's pre-state inside its snapshot file
@@ -3364,7 +3364,7 @@ ring. Its own boundary processing is deleted, along with its tests.
 | EPOCH-12 | Split. The ledger half (`calculatePoolDistr`, `nesPd`) closes here. The live sigma half, while consensus still reads `consensus/snap.py`, closes with M7.3.11b. |
 | EPOCH-21 | Credited in part: this module deletes the dead boundary code in `consensus/epoch_boundary.py`. It closes when M7.4.26 deletes `StakeSnapshot`. |
 | Leios committee selection with a non-zero size (Dijkstra only, BLS proof-of-possession) | Rolled into the 11.3 watch-list card (VNODE-598), for the Dijkstra planning pass. |
-| M7.4.14's pledge-influence term (a0 > 0), which has no Haskell-computed check yet | Waits for M7.4.15's end-to-end reward balances; no new oracle op. |
+| M7.4.14's pledge-influence term (a0 > 0), which has no Haskell-computed check yet | M7.4.15b's end-to-end balances have `a0 = 0` (the devnet's); waits for a reward update with `a0 > 0` and a pledge through the oracle (an edited pre-state or a preview epoch); no new oracle op. |
 | PoolRank query-side ranking for `GetNonMyopicMemberRewards` | Rolled into M7.4.20 (VNODE-572). |
 | The three functions in `ledger/api/state_query.py` (`_OWNER = "m7.4.20-api-state-query"`) | Kept unchanged as M7.4.20's contract; M7.4.20 (VNODE-572) replaces or verifies them. |
 | `predictFuturePParams` (Conway `Governance.hs`), not ported in M7.4.16a | Moved to M7.4.23a (VNODE-688) with Elder's approval (2026-12-25), since NEWEPOCH calls it (NewEpoch.hs:166); first held for M7.4.24 (VNODE-581). *Done in M7.4.23a:* `predict_future_pparams`, lazy as in Haskell (`PotentialPParamsUpdate.lazy`), called by NEWEPOCH outside the boundary and by `set_fresh_drep_pulsing_state`. |
@@ -3394,8 +3394,8 @@ M7.4.15). Line numbers are at cardano-ledger 8af7a3a9,
 
 `dec_new_epoch_state`/`enc_new_epoch_state` use them for `nesRu`
 (`ledger_state_codec`). No input needs the undecoded form any more. The pulsing logic
-(`startStep`, `pulseStep`, `completeStep`) is M7.4.15b; nothing on the live path builds a
-reward update yet.
+(`startStep`, `pulseStep`, `completeStep`) is M7.4.15b (section "The reward pulser"
+below); nothing on the live path builds a reward update yet.
 
 **Verification.** `packages/vibe-cardano/tests/ledger/eras/shelley/test_reward_update_codec.py`:
 the disk goldens `LedgerState_{Shelley..Conway}` (each a `Pulsing` update from
@@ -3424,9 +3424,98 @@ translated Conway state for each, which gives Haskell's own version 9 bytes of a
 size read as an `Integer`, the `Set Reward` order) fails it; the earlier tests did not
 notice those changes.
 
-**Memory.** A decoded `Pulsing` update holds the pulser's delegator map in memory, as
-the snapshots' active stake already is; credentials and pool ids share the state's
-interned objects. Streaming the pulser from the store (Q38) belongs to M7.4.15b.
+**Memory.** Decoded without a store, a `Pulsing` update holds the pulser's delegator map
+in memory; credentials and pool ids share the state's interned objects. Decoded with a
+store (Q38, M7.4.15b), the balance and `fvAddrsRew` go to a `rupd` group and stay there
+(section "The reward pulser" below).
+
+### The reward pulser (m7.4.15b)
+
+The reward update's step logic on top of the m7.4.15a codecs (VNODE-692; closes
+EPOCH-14 with M7.4.14 and M7.4.23). Line numbers are at cardano-ledger 8af7a3a9. The
+plain-language timeline is in [how the ledger works](../../how-it-works/ledger.md#the-rewards-timeline-the-reward-pulser).
+
+| Haskell | Python | Notes |
+|---|---|---|
+| `PulsingReward.hs:89-212` `startStep` | `eras.shelley.pulsing_reward.start_step` | `deltaR1 = floor (min 1 eta * rho * reserves)`, `eta = 1` from `d >= 0.8` (a zero `expectedBlocks` below it raises `ZeroDivisionError`, Haskell's "Ratio has zero denominator"); `rPot`, `deltaT1`, `_R`, `totalStake = circulation`; `mkPoolRewardInfo` per pool of the go snapshot; `collectLRs` with `Map.insertWith Set.union` and the pre-Babbage prefilter; `pulseSize = max 1 (ceiling (n %. 4k))`. The balance is the go snapshot's `ActiveStake` map itself (no copy). |
+| `PulsingReward.hs:217-225` `pulseStep` | `pulse_step` | `done` gives `completeStep`; otherwise one `pulseM` and the pulse's `recentRewardAns` as the event |
+| `PulsingReward.hs:229-235` `completeStep` | `complete_step` | `Complete` of `completeRupd`'s update |
+| `PulsingReward.hs:242-280` `completeRupd` | `complete_rupd` | `completeM`, `rs'' = Map.unionWith Set.union` of members and leaders, `deltaR = -deltaR1 + (R - sumRewards)`, `deltaF = -fees`, `updateNonMyopic`; the event holds every reward only if the pulser never pulsed (`:266-270`) |
+| `PulsingReward.hs:284-299, 304-329` `createRUpd`, `circulation`, `decayFactor`, `updateNonMyopic` | `create_rupd`, `circulation`, `DECAY_FACTOR`, `update_non_myopic` | `decayFactor = 0.9 :: Float`, a single-precision constant; unknown pools are dropped, new ones start from `mempty` |
+| `RewardUpdate.hs:250-275` `rewardStakePoolMember` | `eras.shelley.reward_update.reward_stake_pool_member` | one delegator: `Map.insert` into the accumulator, `Set.singleton` into `recent` |
+| `RewardUpdate.hs:300-311` `Pulsable Pulser`: `done`, `current`, `pulseM`, `completeM` | `pulser_done`, `pulser_current`, `pulser_pulse_m`, `pulser_complete_m` | `VMap.splitAt` of the balance (`FrozenMap.split_at` on the store, `AscendingBalance` in RAM, both sharing their source); `clearRecent` before the fold; an empty balance gives the pulser back unchanged (`pure p`) |
+| `Rupd.hs:65-152` `RupdEnv`, `RupdEvent`, `tellRupd`, `determineRewardTiming`, `rupdTransition` | `eras.shelley.rules.rupd` | moved out of `rules/tick.py` (still re-exported); `RupdEnv` is TICK's input `nes0` (Tick.hs:260, :275) |
+| Conway `NewEpoch.hs:170-173` | `eras.conway.rules.new_epoch.new_epoch_transition` | a `Pulsing` `nesRu` is completed (`completeRupd`), then `updateRewards` |
+
+**Memory.** The pulser never holds the go snapshot's delegators. On the store, the
+balance is the go snapshot's `FrozenMap` and each pulse reads its `pulseSize` rows by
+key; `fvAddrsRew` is frozen into a `rupd` group by `INSERT ... SELECT` from the account
+table (`state_store.snapshots.freeze_account_keys`). A `Pulsing` update decoded with a
+store (a LedgerDB snapshot taken mid-epoch) streams its balance and `fvAddrsRew` into a
+fresh `rupd` group (`dec_pulser_into_store`); `ledger_state_groups` keeps that group
+alive while a version refers to it. The accumulated answer (`RewardAccum`) is
+persistent and chunked, so a pulse appends its chunk without copying the earlier ones;
+like Haskell's `Map`, it is in RAM, and so is a `Complete` update's `rs` (moving them to
+the store is VNODE-699's, with the reward-balance apply; memory, not a verdict).
+Measured (`tests/benchmark/test_bench_rupd_pulser.py`, `tracemalloc`: Python heap
+retained while the decoded value is held, and its peak; SQLite's page cache is bounded
+by the store's `cache_size` and not counted):
+
+| Delegators | CBOR | In RAM: retained / peak | In the store: retained / peak | One pulse on the store: peak |
+|---|---|---|---|---|
+| 100,000 | 9.5 MiB | 34.7 / 73.1 MiB | 0.3 / 3.1 MiB | 0.7 MiB (12 delegators) |
+| 400,000 | 38.1 MiB | 138.6 / 292.5 MiB | 0.3 / 3.1 MiB | 0.7 MiB (47 delegators) |
+
+In RAM a delegator costs 364 bytes; in the store the retained memory does not grow with
+the number of delegators.
+
+**Checked.**
+
+* Oracle, block by block: the e5 ledger oracle
+  (`sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060`) loads the
+  devnet chain's 1293 snapshot and applies each later block (`apply_block`, validating),
+  freezing the `NewEpochState` after each one, plus six ticks without a block (start,
+  pulse and complete in the window; from a started, a pulsed and a completed update to
+  the boundary). Control: the state after the last block equals db-analyser's 1812
+  snapshot, and the tip too. `python -m vibe.tools.oracle.rupd_vectors --check`: every
+  vector agrees (`tests/conformance/vectors/ledger/rupd/`). Haskell starts at 1417
+  (three delegators, pulse size 1), pulses at 1419, 1432 and 1451, completes at 1462 and
+  pays out at 1519.
+* `packages/vibe-cardano/tests/ledger/eras/shelley/test_rupd_vectors.py`: vibe's TICK on
+  Haskell's state before each block, carrying vibe's own `nesRu` from block to block,
+  gives Haskell's `nesRu` byte for byte after every block; after the boundary the
+  accounts, the pots and `NonMyopic` equal Haskell's; Haskell's `Complete` at 1462
+  re-encodes byte for byte; each tick gives Haskell's whole `NewEpochState`; a pulser
+  decoded into the store pulses to Haskell's states; `start_step` on the store-loaded
+  1399 state equals Haskell's 1417 update with the balance being the go snapshot's
+  `FrozenMap`; and RUPD reads TICK's input state, not NEWEPOCH's (a NEWEPOCH stand-in
+  that changes the blocks made and the reserves leaves the start equal to Haskell's).
+* The tick vectors gained six reward-window ticks (devnet to 1401, 1450, 1499;
+  `chain-e1` to 901, 950, 999, default e3 image), compared with `nesRu` byte for byte.
+* `test_pulsing_reward.py`: PoolLifetime (`PoolLifetime.hs`) `rewardUpdateEx4`
+  (:454-462), `rewardUpdateEx6` (:575-583) and `rewardUpdateEx8` (:684-722) from
+  `makeCompletedPulser` (:316-331), exactly, `Ex8` also pulsed one delegator at a time;
+  the prefilter, `pulseSize`, `eta`, `clearRecent`, the never-pulsed event, `createRUpd`,
+  `updateNonMyopic`, the persistent accumulator, the shared reward account. Hand-made
+  mutations (pulse size, decay factor, `deltaT1` rounding, `deltaF` sign, the prefilter,
+  `eta`'s bound, `clearRecent`, the empty-balance case, the never-pulsed test, dropped
+  recent rewards, no leader rewards, `insertWith` without `Set.union`) each fail a test.
+  Dropping the never-pulsed union of the event is an equivalent mutant: a pulser that
+  never pulsed folds every delegator in `completeM`, so its `recent` already holds them.
+* Review additions (the adversarial review found these paths untested; the code was
+  right): a credential with both a member and a leader reward keeps both in `rs`, and
+  `deltaR2` counts only the least of them at protocol version 2 and both from 3
+  (`filterRewards`); pulses take the balance in Haskell's `Ord (Credential kr)` (script
+  hashes first), from memory and from the store; `reward_pparams_view` reads Alonzo's
+  `d` and Babbage's `minBound`; and `freeze_account_keys` on a flushed store with a
+  version diff that registers and deregisters accounts gives that version's keys, keeps
+  them as the accounts move on, and its group is the anchor's once the holding state is
+  flushed (`tests/ledger/test_stake_snapshot_tables.py`).
+
+**Not wired.** Nothing on the live path calls RUPD, NEWEPOCH or the pulser (the C2
+cutover). **Cleanup.** `apply_pending_rewards` (`ledger/shelley_delegation.py`) had no
+caller and is deleted; `DelegationState.pending_rewards` is still written by the legacy
+certificate path and goes with M7.4.26.
 
 ### Conway NEWEPOCH and EPOCH as a library (m7.4.23a)
 
@@ -3518,8 +3607,8 @@ path calls this code before checkpoint C2.
 * The non-identity branch of `predictFuturePParams` is covered by unit tests only: on
   the devnet genesis, TICK solidifies the prediction before NEWEPOCH runs
   (Tick.hs:149-156), so the oracle shows only the identity branch.
-* Out of this part's scope: a `Pulsing` `nesRu` (M7.4.15b, VNODE-692), which raises its
-  owner's `NotImplementedError`. RATIFY and ENACT with proposals are M7.4.17's (ported;
+* A `Pulsing` `nesRu` at the boundary is completed first (`completeRupd`, M7.4.15b,
+  NewEpoch.hs:170-173), then paid out by `updateRewards`. RATIFY and ENACT with proposals are M7.4.17's (ported;
   EPOCH runs them through `setFreshDRepPulsingState`), HARDFORK M7.4.23b's and TICK
   M7.4.24's (next sections).
 
@@ -3610,9 +3699,8 @@ contract stubs (closing EPOCH-03, EPOCH-15 and EPOCH-18).
   the `EpochInfo` raises `PastHorizonException`, as Haskell's tick does
   (`epochInfoPure`).
 * **RUPD.** Too early (`s <= first + 4k/f`): `SNothing`, also over a `Complete` update.
-  After that a `Complete` update is kept, and anything else (start, pulse, complete)
-  raises `NotImplementedError("m7.4.15b-rupd-pulser")`. `TICK.rupd` is the plug-in
-  point for M7.4.15b.
+  After that a `Complete` update is kept; otherwise RUPD starts, pulses or completes
+  the reward pulser (M7.4.15b, section "The reward pulser" below).
 * **TICKF.** At `succ nesEL` the mark's `PoolDistr` becomes `nesPd` and the parameters
   rotate; SNAP, POOLREAP, governance, HARDFORK, RUPD and the genesis delegations are
   skipped, and `nesEL` is not advanced. Solidifying looks at the signal's epoch, so a
@@ -3640,7 +3728,7 @@ and `conway/test_tick_vectors.py` (29):
   epoch-boundary and four hard-fork boundaries through the whole TICK; and the frozen
   `ledger-view-forecast` vectors: every future slot (`futureForecast`, directly and
   through `ledger_view_forecast_at`) and the `protocolLedgerView` of Haskell's ticks at
-  1350/1359 and 1500 equal Haskell's, with 1499 raising M7.4.15b's error. A tick to
+  1350/1359, 1499 (where RUPD starts the reward pulser, M7.4.15b) and 1500 equal Haskell's. A tick to
   slot 2000 from the state at 1349 fails with `PastHorizon` in the oracle and in vibe.
   Mutations (no adoption; earliest instead of latest delegation; no solidify) each fail
   the oracle tests.
@@ -3651,8 +3739,10 @@ and `conway/test_tick_vectors.py` (29):
   and EPOCH's fresh prediction across a boundary are compared too). NEWEPOCH's events
   are not produced yet (it runs EPOCH as a function), so TICK's event list is empty.
 
-**Not yet** (rows in the milestones held-off table): the pulsing RUPD plugged into
-`TICK.rupd` and reward-window tick vectors (M7.4.15b); NEWEPOCH's and EPOCH's events
+Since M7.4.15b the pulsing RUPD is `TICK.rupd`, and six reward-window ticks (devnet to
+1401, 1450 and 1499; `chain-e1` to 901, 950 and 999) compare `nesRu` byte for byte.
+
+**Not yet** (rows in the milestones held-off table): NEWEPOCH's and EPOCH's events
 surfacing through TICK (M7.4.23); un-skipping the future-branch and boundary-tick rows of
 `tests/conformance/consensus/test_ledger_view_forecast_vectors.py` and rewording the
 consensus pages that still call `future_forecast` a stub (M7.3.11b, which needs the
@@ -3871,9 +3961,10 @@ M7.4.21's). The `ApplyTxError` lists one certificate's failures newest first.
 
 **Not wired.** Nothing on the live path calls DELEG or POOL. The live certificate path
 (`ledger/delegation.py`, lenient) stays until M7.4.26, which also deletes what is left of
-`ledger/shelley_delegation.py` (`DelegationState`, `promote_future_pools`,
-`apply_pending_rewards`, the hash helpers, still imported by `consensus/snap.py`,
-`node/kernel.py` and `ledger/delegation.py`).
+`ledger/shelley_delegation.py` (`DelegationState` with its write-only `pending_rewards`,
+`promote_future_pools`, the hash helpers, still imported by `consensus/snap.py`,
+`node/kernel.py` and `ledger/delegation.py`). M7.4.15b deleted `apply_pending_rewards`,
+which had no caller.
 
 **Cleanup.** Nothing on the live path (node/, consensus/, network/, mempool, forge)
 imported any of these, which grep confirmed before each deletion. Deleted:

@@ -1,4 +1,4 @@
-"""TICK, RUPD's early branches, TICKF and the slot of no return (m7.4.24).
+"""TICK, RUPD's branches, TICKF and the slot of no return (m7.4.24, m7.4.15b).
 
 Unit tests of each step against its Haskell definition: ``getTheSlotOfNoReturn`` and
 ``(*-)`` (Cardano/Ledger/Slot.hs:63-64, :102-114) over real ``EpochInfo`` s (the devnet
@@ -39,10 +39,10 @@ from vibe.cardano.ledger.eras.shelley.api.validation import apply_tick, apply_ti
 from vibe.cardano.ledger.eras.shelley.reward_update import Complete, Pulsing
 from vibe.cardano.ledger.eras.shelley.rules.tick import (
     RUPD,
-    RUPD_PULSER_OWNER,
     TICK,
     RewardTiming,
     RupdEnv,
+    RupdEvent,
     TickNewEpochEvent,
     TickRupdEvent,
     adopt_genesis_delegs,
@@ -252,11 +252,105 @@ def test_a_complete_update_is_kept_past_the_window(slot: int) -> None:
     assert _rupd(COMPLETE, slot) is COMPLETE
 
 
-@pytest.mark.parametrize("ru", [None, PULSING])
-@pytest.mark.parametrize("slot", [301, 600, 601, 999])
-def test_starting_or_stepping_the_reward_pulser_is_m7_4_15b(ru: Any, slot: int) -> None:
-    with pytest.raises(NotImplementedError, match=RUPD_PULSER_OWNER):
-        _rupd(ru, slot)
+class _Phases:
+    """Stand-ins for ``startStep``/``pulseStep``/``completeStep`` that record the calls."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from vibe.cardano.ledger.eras.shelley import pulsing_reward
+
+        self.calls: list[tuple[Any, ...]] = []
+        self.started = Pulsing("started", None)  # type: ignore[arg-type]
+        self.pulsed = Pulsing("pulsed", None)  # type: ignore[arg-type]
+        self.done = Complete("done")  # type: ignore[arg-type]
+        monkeypatch.setattr(pulsing_reward, "start_step", self.start)
+        monkeypatch.setattr(pulsing_reward, "pulse_step", self.pulse)
+        monkeypatch.setattr(pulsing_reward, "complete_step", self.complete)
+
+    def start(self, *args: Any) -> Any:
+        self.calls.append(("start", *args))
+        return self.started
+
+    def pulse(self, p: Any) -> Any:
+        self.calls.append(("pulse", p))
+        return self.pulsed, {"pulse": 1}
+
+    def complete(self, p: Any) -> Any:
+        self.calls.append(("complete", p))
+        return self.done, {"complete": 1}
+
+
+def _rupd_told(ru: Any, slot: int) -> tuple[Any, list[Any]]:
+    g = _fixed(1000, randomness_stabilisation_window=300)
+    env = RupdEnv(BlocksMade({kh(3): 2}), base_nes().nes_es)
+    told: list[Any] = []
+    return rupd_transition(g, env, ru, slot, told.append), told
+
+
+@pytest.mark.parametrize("slot", [301, 600])
+def test_just_right_starts_the_pulser_without_an_event(
+    monkeypatch: pytest.MonkeyPatch, slot: int
+) -> None:
+    """``SNothing -> (pure . SJust) (startStep slotsPerEpoch b es maxsupply asc k)``
+    (Rupd.hs:127-130): the epoch's size, ``nesBprev``, ``nesEs``, ``maxLovelaceSupply``,
+    the coefficient and ``k`` of the globals.
+    """
+    ph = _Phases(monkeypatch)
+    out, told = _rupd_told(None, slot)
+    assert out is ph.started and told == []
+    [(name, spe, b, es, ms, asc, k)] = ph.calls
+    g = _fixed(1000, randomness_stabilisation_window=300)
+    assert (name, spe, b) == ("start", 1000, BlocksMade({kh(3): 2}))
+    assert es == base_nes().nes_es
+    assert (ms.un_coin, asc, k) == (
+        g.max_lovelace_supply,
+        g.active_slot_coeff,
+        g.security_parameter,
+    )
+
+
+@pytest.mark.parametrize("slot", [301, 600])
+def test_just_right_pulses_a_pulsing_update_and_tells_the_next_epoch(
+    monkeypatch: pytest.MonkeyPatch, slot: int
+) -> None:
+    """``SJust p@(Pulsing _ _) -> pulseStep p; tellRupd (RupdEvent (succ e) event)``
+    (Rupd.hs:131-135); the slot is in epoch 0, so the event is for epoch 1.
+    """
+    ph = _Phases(monkeypatch)
+    out, told = _rupd_told(PULSING, slot)
+    assert out is ph.pulsed and ph.calls == [("pulse", PULSING)]
+    assert told == [RupdEvent(1, {"pulse": 1})]
+
+
+@pytest.mark.parametrize("slot", [601, 999])
+def test_too_late_completes_what_was_started(monkeypatch: pytest.MonkeyPatch, slot: int) -> None:
+    """``SJust p@(Pulsing _ _) -> completeStep p`` (Rupd.hs:147-151)."""
+    ph = _Phases(monkeypatch)
+    out, told = _rupd_told(PULSING, slot)
+    assert out is ph.done and ph.calls == [("complete", PULSING)]
+    assert told == [RupdEvent(1, {"complete": 1})]
+
+
+@pytest.mark.parametrize("slot", [601, 999])
+def test_too_late_with_nothing_started_starts_then_completes(
+    monkeypatch: pytest.MonkeyPatch, slot: int
+) -> None:
+    """``SNothing -> let pulser = startStep ..; completeStep pulser`` (Rupd.hs:141-146)."""
+    ph = _Phases(monkeypatch)
+    out, told = _rupd_told(None, slot)
+    assert out is ph.done
+    assert [c[0] for c in ph.calls] == ["start", "complete"]
+    assert ph.calls[1] == ("complete", ph.started)
+    assert told == [RupdEvent(1, {"complete": 1})]
+
+
+def test_an_empty_reward_event_is_not_told(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``tellRupd _ (RupdEvent _ m) | Map.null m = pure ()`` (Rupd.hs:94-95)."""
+    from vibe.cardano.ledger.eras.shelley import pulsing_reward
+
+    _Phases(monkeypatch)
+    monkeypatch.setattr(pulsing_reward, "pulse_step", lambda p: (p, {}))
+    out, told = _rupd_told(PULSING, 400)
+    assert out is PULSING and told == []
 
 
 # -- TICK -------------------------------------------------------------------------------
@@ -355,9 +449,27 @@ def test_apply_tick_inside_the_epoch_before_the_reward_window() -> None:
     assert _gov(again).cgs_cur_pparams == _gov(out).cgs_cur_pparams
 
 
-def test_apply_tick_in_the_reward_window_raises_the_pulsers_owner() -> None:
-    with pytest.raises(NotImplementedError, match=RUPD_PULSER_OWNER):
-        apply_tick_no_events(devnet_globals(0), base_nes(), 401)
+def test_apply_tick_in_the_reward_window_starts_the_reward_pulser() -> None:
+    """The devnet's first slot past ``epochInfoFirst 0 + sr`` (400): RUPD runs ``startStep``
+    on the pre-tick ``nesBprev``/``nesEs`` (an empty genesis: no blocks, no delegators).
+    """
+    from vibe.cardano.ledger.core.coin import Coin
+    from vibe.cardano.ledger.eras.shelley.pulsing_reward import start_step
+
+    g = devnet_globals(0)
+    nes = base_nes()
+    out = apply_tick_no_events(g, nes, 401)
+    assert isinstance(out.nes_ru, Pulsing)
+    expect = start_step(
+        g.epoch_info.epoch_info_size(0),
+        nes.nes_bprev,
+        nes.nes_es,
+        Coin(g.max_lovelace_supply),
+        g.active_slot_coeff,
+        g.security_parameter,
+    )
+    assert out.nes_ru == expect
+    assert out.nes_ru.pulser.pulse_size == 1 and len(out.nes_ru.pulser.balance) == 0
 
 
 # -- TICKF ------------------------------------------------------------------------------

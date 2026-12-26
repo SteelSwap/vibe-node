@@ -9,13 +9,10 @@ with its own NEWEPOCH; RUPD is Shelley's.
 
 The sub-rules are class attributes of :class:`TICK`, so an era (or a later module)
 plugs in its own: :attr:`TICK.newepoch` is Conway's NEWEPOCH
-(``eras.conway.rules.new_epoch``) and :attr:`TICK.rupd` is :class:`RUPD`. Only the
-two branches of RUPD that do no reward work are ported here: ``RewardsTooEarly``
-(before the randomness stabilisation window has passed: ``SNothing``) and a
-``Complete`` update past it (kept). Starting, pulsing or completing the reward
-calculation (``startStep``, ``pulseStep``, ``completeStep``) is M7.4.15b's, so in
-that window RUPD raises ``NotImplementedError("m7.4.15b-rupd-pulser")``. Nothing
-on the live node's accept/reject path calls this module before checkpoint C2.
+(``eras.conway.rules.new_epoch``) and :attr:`TICK.rupd` is :class:`RUPD`, the whole
+rule with the reward pulser (``eras.shelley.rules.rupd``, M7.4.15b; its names are
+re-exported here). Nothing on the live node's accept/reject path calls this module
+before checkpoint C2.
 
 Haskell (cardano-ledger 8af7a3a9):
 
@@ -24,10 +21,7 @@ Haskell (cardano-ledger 8af7a3a9):
   ``ShelleyTickEvent`` :66-68, the ``STS`` instance :85-109, ``adoptGenesisDelegs``
   :111-139, ``solidifyNextEpochPParams`` :141-156, ``validatingTickTransition``
   :158-181, ``bheadTransition`` :244-278, the ``Embed`` instances :280-297;
-* ``Cardano.Ledger.Shelley.Rules.Rupd``
-  (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Rupd.hs):
-  ``RupdEnv`` :65-66, the ``STS`` instance :68-83, ``RupdEvent`` :85-89,
-  ``determineRewardTiming`` :101-105, ``rupdTransition`` :107-152;
+* ``Cardano.Ledger.Shelley.Rules.Rupd``: ``eras.shelley.rules.rupd``;
 * ``Cardano.Ledger.Slot.getTheSlotOfNoReturn`` (``ledger.core.slot``);
 * Conway: ``EraRule "TICK"``/``"RUPD"`` = Shelley's
   (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Era.hs:251, :247).
@@ -36,7 +30,6 @@ Haskell (cardano-ledger 8af7a3a9):
 from __future__ import annotations
 
 import dataclasses
-import enum
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -44,10 +37,18 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from vibe.cardano.core_types import KeyHash
 from vibe.cardano.ledger.core.keys import GenDelegPair, GenDelegs
 from vibe.cardano.ledger.core.slot import get_the_slot_of_no_return
+from vibe.cardano.ledger.eras.shelley.rules.rupd import (
+    RUPD,
+    RewardTiming,
+    RupdEnv,
+    RupdEvent,
+    determine_reward_timing,
+    rupd_transition,
+)
 from vibe.cardano.ledger.small_steps import STS, TRC, Rule
 
 if TYPE_CHECKING:
-    from vibe.cardano.ledger.core.base_types import BlocksMade, Globals
+    from vibe.cardano.ledger.core.base_types import Globals
     from vibe.cardano.ledger.core.state.cert_state import FutureGenDeleg
     from vibe.cardano.ledger.eras.shelley.ledger_state import EpochState, NewEpochState
 
@@ -66,9 +67,6 @@ __all__ = [
     "validating_tick_transition",
 ]
 
-#: Starting, pulsing or completing the reward update: ``startStep``/``pulseStep``/
-#: ``completeStep`` are the reward pulser's (M7.4.15b).
-RUPD_PULSER_OWNER = "m7.4.15b-rupd-pulser"
 #: A gov state that is neither the typed ``ConwayGovState`` nor ``ShelleyGovState``.
 _GOV_TYPES_OWNER = "m7.4.3-conway-gov-types"
 
@@ -90,18 +88,6 @@ class TickRupdEvent:
     """``TickRupdEvent (Event (EraRule "RUPD" era))`` (Tick.hs:68)."""
 
     event: Any
-
-
-@dataclass(frozen=True, slots=True)
-class RupdEvent:
-    """``RupdEvent EpochNo (Map (Credential Staking) (Set Reward))`` (Rupd.hs:85-89).
-
-    Told only for a non-empty map (``tellRupd``, Rupd.hs:94-97), and only by the
-    pulsing branches, which are M7.4.15b's.
-    """
-
-    epoch: int
-    rewards: Mapping[Any, Any]
 
 
 # ---------------------------------------------------------------------------
@@ -195,95 +181,6 @@ def _with_future_pparams(nes: NewEpochState, future: Any) -> NewEpochState:
     us2 = dataclasses.replace(us, utxos_gov_state=gov2)
     ls2 = dataclasses.replace(ls, ls_utxo_state=us2)
     return dataclasses.replace(nes, nes_es=dataclasses.replace(es, es_l_state=ls2))
-
-
-# ---------------------------------------------------------------------------
-# RUPD
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class RupdEnv:
-    """``data RupdEnv era = RupdEnv BlocksMade (EpochState era)`` (Rupd.hs:65-66).
-
-    TICK passes the *pre-tick* ``nesBprev`` and ``nesEs`` (``bheadTransition`` binds
-    them from ``nes0``, Tick.hs:260 and :275).
-    """
-
-    blocks_made: BlocksMade
-    epoch_state: EpochState
-
-
-class RewardTiming(enum.Enum):
-    """``data RewardTiming = RewardsTooEarly | RewardsJustRight | RewardsTooLate`` (Rupd.hs:99)."""
-
-    TOO_EARLY = "RewardsTooEarly"
-    JUST_RIGHT = "RewardsJustRight"
-    TOO_LATE = "RewardsTooLate"
-
-
-def determine_reward_timing(
-    current_slot: int, start_after_slot: int, end_slot: int
-) -> RewardTiming:
-    """``determineRewardTiming`` (Rupd.hs:101-105): too late past ``end_slot``, too early
-    at or before ``start_after_slot``, just right between (the late test comes first).
-    """
-    if current_slot > end_slot:
-        return RewardTiming.TOO_LATE
-    if current_slot <= start_after_slot:
-        return RewardTiming.TOO_EARLY
-    return RewardTiming.JUST_RIGHT
-
-
-def rupd_transition(globals_: Globals, env: RupdEnv, ru: Any, s: int) -> Any:
-    """RUPD's new ``nesRu`` (``StrictMaybe PulsingRewUpdate``; ``None`` is ``SNothing``).
-
-    ``e = epochInfoEpoch ei s``; ``slot = epochInfoFirst ei e +* sr`` and ``slotForce =
-    slot +* sr`` with ``sr`` the randomness stabilisation window. ``RewardsTooEarly``
-    gives ``SNothing`` whatever ``ru`` is. Past ``slot`` a ``Complete`` update is kept;
-    any other ``ru`` (start, pulse or complete the reward calculation, with
-    ``RupdEvent`` s) raises ``NotImplementedError("m7.4.15b-rupd-pulser")``.
-
-    Haskell: Cardano.Ledger.Shelley.Rules.Rupd.rupdTransition (Rupd.hs:107-152).
-    """
-    from vibe.cardano.ledger.eras.shelley.reward_update import Complete, Pulsing
-
-    ei = globals_.epoch_info
-    sr = globals_.randomness_stabilisation_window
-    e = ei.epoch_info_epoch(s)
-    slot = ei.epoch_info_first(e) + sr
-    slot_force = slot + sr
-    timing = determine_reward_timing(s, slot, slot_force)
-    if timing is RewardTiming.TOO_EARLY:
-        return None
-    if isinstance(ru, Complete):  # SJust p@(Complete _) -> pure (SJust p)
-        return ru
-    if ru is None or isinstance(ru, Pulsing):
-        # JustRight: startStep / pulseStep; TooLate: startStep + completeStep / completeStep.
-        raise NotImplementedError(RUPD_PULSER_OWNER)
-    raise TypeError(f"nesRu: not a PulsingRewUpdate: {type(ru).__name__}")
-
-
-def _rupd_rule(r: Rule) -> Any:
-    ctx = r.judgment_context()
-    return rupd_transition(r.lift_sts(lambda g: g), ctx.env, ctx.state, ctx.signal)
-
-
-class RUPD(STS):
-    """``instance STS (RUPD era)`` (Rupd.hs:68-83).
-
-    Environment :class:`RupdEnv`; state ``StrictMaybe PulsingRewUpdate``; signal
-    ``SlotNo``; ``BaseM`` ``ShelleyBase``; ``PredicateFailure`` ``Void``; events
-    :class:`RupdEvent`. ``initialRules = [pure SNothing]`` is not ported (no caller
-    starts a chain from it).
-    """
-
-    name = "RUPD"
-
-    @classmethod
-    def transition_rules(cls) -> Sequence[Callable[[Rule], Any]]:
-        """``transitionRules = [rupdTransition]``."""
-        return (_rupd_rule,)
 
 
 # ---------------------------------------------------------------------------
