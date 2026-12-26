@@ -63,6 +63,7 @@ from vibe.tools.oracle.praos_header_replay import (
     header_state_bytes,
     load_replay_dir,
     run_replay,
+    slot_epoch,
 )
 
 REPO = Path(__file__).resolve().parents[6]
@@ -183,7 +184,7 @@ def assemble_live(
     chunks: tuple[int, int],
     start: str,
     snapshots: list[Path],
-    epoch_length: int,
+    epoch_length: int | None = None,
     chain_image: str,
 ) -> dict[str, Any]:
     """Build a replay directory (:class:`~vibe.tools.oracle.praos_header_replay.ReplayInputs`).
@@ -192,8 +193,16 @@ def assemble_live(
     replay reads every header in them and keeps the ones after ``start``'s
     tip); ``snapshot/<name>/`` gets each db-analyser snapshot's ``state``,
     ``tables`` and ``meta`` (the oracle's ``load_snapshot`` reads all three);
-    the latest snapshot is the ``final`` one. Returns ``chain.json``.
+    the latest snapshot is the ``final`` one. ``epoch_length`` is the Shelley
+    genesis ``epochLength`` (given, it must agree). Returns ``chain.json``.
     """
+    genesis = json.loads((config_dir / "shelley-genesis.json").read_text())
+    if epoch_length is None:
+        epoch_length = int(genesis["epochLength"])
+    elif epoch_length != int(genesis["epochLength"]):
+        raise ValueError(
+            f"epoch length {epoch_length} is not the genesis {genesis['epochLength']}"
+        )
     out = Path(out)
     if out.exists():
         shutil.rmtree(out)
@@ -214,7 +223,9 @@ def assemble_live(
     for name in names:
         slot = _snapshot_slot(name)
         role = "start" if name == start else "final" if name == names[-1] else "checkpoint"
-        rows.append({"snapshot": name, "slot": slot, "epoch": slot // epoch_length, "role": role})
+        # No epoch here: it is the era's ``slotToEpoch`` (``slot_epoch``), not
+        # ``slot // epoch_length`` (preprod's Byron epochs are shorter).
+        rows.append({"snapshot": name, "slot": slot, "role": role})
     meta = {
         "network": net,
         "start": start,
@@ -316,7 +327,7 @@ def freeze_live(root: Path, net: str, image: str = DEFAULT_IMAGE) -> dict[str, A
             {
                 "snapshot": snap.name,
                 "slot": snap.tip_slot,
-                "epoch": snap.tip_slot // int(inputs.meta["epoch_length"]),
+                "epoch": slot_epoch(inputs, snap.tip_slot),
                 "role": roles[snap.name],
                 "haskell_sha256": _sha256(haskell),
                 "vibe_sha256": _sha256(ours),
@@ -333,7 +344,7 @@ def freeze_live(root: Path, net: str, image: str = DEFAULT_IMAGE) -> dict[str, A
         "headers": len(inputs.headers),
         "validated": res.validated,
         "rejections": 0,
-        "epochs": sorted({h.slot // epoch_length for h in inputs.headers}),
+        "epochs": sorted({slot_epoch(inputs, h.slot) for h in inputs.headers}),
         "epoch_length": epoch_length,
         "chunks": inputs.meta["chunks"],
         "first": {"slot": first.slot, "block_no": first.block_no, "hash": first.hash.hex()},
@@ -374,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--config-dir", type=Path, help="--assemble: the node's config directory")
     p.add_argument("--chunks", type=int, nargs=2, metavar=("FIRST", "LAST"))
     p.add_argument("--start", help="--assemble: the snapshot the replay starts from")
-    p.add_argument("--epoch-length", type=int, default=86400)
+    p.add_argument("--epoch-length", type=int, help="default: the Shelley genesis epochLength")
     p.add_argument("snapshots", type=Path, nargs="*", help="--assemble: db-analyser snapshots")
     args = p.parse_args(argv)
     if args.assemble:

@@ -123,6 +123,7 @@ __all__ = [
     "read_chunk_headers",
     "replay_headers",
     "run_replay",
+    "slot_epoch",
 ]
 
 
@@ -482,3 +483,19 @@ def run_replay(inputs: ReplayInputs) -> tuple[ReplayResult, EpochLedgerViews]:
         checkpoint_slots=[s.tip_slot for s in inputs.snapshots],
     )
     return res, views
+
+
+def slot_epoch(inputs: ReplayInputs, slot: int) -> int:
+    """The epoch of ``slot`` in the final snapshot's current era.
+
+    ``slotToEpoch`` of that era's ``EraSummary`` (HardFork/History/Qry.hs): its
+    start ``Bound`` and its ``EraParams`` epoch size, as the 3.11b kernel's
+    ``epoch_of``. Not ``slot // epochLength``: a chain whose Byron epochs have
+    another length (preprod's four 21,600-slot epochs) puts every later epoch
+    boundary elsewhere. Valid for slots of that era and of earlier eras with
+    the same epoch size starting on an epoch boundary of it.
+    """
+    hfs = inputs.final.ext.ledger_state
+    start = hfs.current.current_start
+    size = inputs.cfg.ledger.shape.eras[hfs.era].era_epoch_size
+    return start.bound_epoch + (slot - start.bound_slot) // size

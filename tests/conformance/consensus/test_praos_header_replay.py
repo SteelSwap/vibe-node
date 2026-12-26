@@ -45,7 +45,7 @@ import os
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import cbor2
 import pytest
@@ -97,7 +97,7 @@ def replay(inputs: R.ReplayInputs) -> tuple[R.ReplayResult, R.EpochLedgerViews]:
 
 
 def _epoch(inputs: R.ReplayInputs, slot: int) -> int:
-    return slot // int(inputs.meta["epoch_length"])
+    return R.slot_epoch(inputs, slot)
 
 
 # ---------------------------------------------------------------------------
@@ -500,6 +500,25 @@ def _praos_state_bytes(header_state: bytes) -> bytes:
     s0 = r.offset()
     r.skip_term()
     return header_state[s0 : r.offset()]
+
+
+def test_slot_epoch_is_the_eras_slot_to_epoch_not_slot_over_epoch_length() -> None:
+    """``slot_epoch`` counts from the current era's start ``Bound``: on a preprod-shaped
+    chain (four 21,600-slot Byron epochs, then 432,000-slot epochs from slot 86,400)
+    ``slot // epochLength`` would be one epoch off for most of every epoch, and the
+    live test's ">= 3 epochs" count with it.
+    """
+    from types import SimpleNamespace as NS
+
+    bound = NS(bound_slot=86_400, bound_epoch=4)
+    hfs = NS(era=CardanoEra.CONWAY, current=NS(current_start=bound))
+    shape = NS(eras={CardanoEra.CONWAY: NS(era_epoch_size=432_000)})
+    inputs = cast(Any, NS(final=NS(ext=NS(ledger_state=hfs)), cfg=NS(ledger=NS(shape=shape))))
+    assert R.slot_epoch(inputs, 86_400) == 4
+    assert R.slot_epoch(inputs, 86_400 + 432_000 - 1) == 4
+    assert R.slot_epoch(inputs, 86_400 + 432_000) == 5
+    assert R.slot_epoch(inputs, 86_400 + 2 * 432_000 + 5) == 6
+    assert (86_400 + 432_000 - 1) // 432_000 == 1  # the formula it replaces
 
 
 def test_preview_evidence_covers_three_epochs_with_zero_rejections() -> None:
